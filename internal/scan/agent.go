@@ -48,6 +48,9 @@ type agentConfig struct {
 	LockedAt         int64                   `json:"lockedAt,omitempty"`
 	TerminalEnabled  bool                    `json:"terminalEnabled,omitempty"`
 	DiskHousekeeping *diskHousekeepingPolicy `json:"diskHousekeeping,omitempty"`
+	// VMs is whether this machine hosts VMs and within which limits
+	// (reet agent vm). Only a command here changes it.
+	VMs *vmSettings `json:"vms,omitempty"`
 	// BrowseOff refuses folder browsing locally (reet terminal browse off).
 	BrowseOff bool `json:"browseOff,omitempty"`
 	// ClipboardOff refuses OSC 52 clipboard forwarding locally
@@ -237,11 +240,14 @@ func RunAgent(args []string, out io.Writer, version string) error {
 
 func runAgentInput(args []string, in io.Reader, out io.Writer, version string) error {
 	if len(args) == 0 {
-		return errors.New("usage: reet agent enroll|set-server|follow-moves|start|stop|restart|status|run|restore|allow-apply|lock|unlock|disk-housekeeping|terminal|service|skill [--config PATH]; run backgrounds by default; --foreground for debugging")
+		return errors.New("usage: reet agent enroll|set-server|follow-moves|start|stop|restart|status|run|restore|allow-apply|lock|unlock|disk-housekeeping|vm|terminal|service|skill [--config PATH]; run backgrounds by default; --foreground for debugging")
 	}
 	action := args[0]
 	if action == "disk-housekeeping" {
 		return runAgentDiskHousekeeping(args[1:], out)
+	}
+	if action == "vm" {
+		return runAgentVM(args[1:], out)
 	}
 	if action == "library-import" {
 		return ErrLibraryImportRemoved
@@ -302,7 +308,7 @@ func runAgentInput(args []string, in io.Reader, out io.Writer, version string) e
 	skipTerminalSetup := fs.Bool("skip-terminal-setup", false, "skip the interactive terminal connection wizard after enrollment")
 	allow := fs.Bool("allow-apply", false, "allow reet to install and remove skills on this machine so it follows your library")
 	ifNeeded := fs.Bool("if-needed", false, "reuse an enrollment for the same site and machine (installer retries)")
-	endSessions := fs.Bool("end-sessions", false, "with lock: also end every session and chat this machine runs")
+	endSessions := fs.Bool("end-sessions", false, "with lock: also end every session and chat this machine runs, and shut down its VMs")
 	again := fs.Bool("again", false, "enrol this machine again with an enrolment code, keeping every local setting (leaves a personal token behind)")
 	var projects multi
 	fs.Var(&projects, "project", "absolute project directory to track (repeatable at enrollment)")

@@ -1,0 +1,528 @@
+package vmhost
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// standIns gives a Host whose three programs are shell scripts: none of the
+// tests here needs KVM, QEMU or passt. Each script appends its arguments to
+// a file named after it beside the scripts; the two that would keep running
+// wait for a signal. STANDIN_QEMU_FAILS, STANDIN_PASST_FAILS and
+// STANDIN_IMG_FAILS make one fail, and STANDIN_IMG_SLOW makes that one slow.
+func standIns(t *testing.T) (*Host, string) {
+	t.Helper()
+	bin := t.TempDir()
+	script := func(name, body string) string {
+		path := filepath.Join(bin, name)
+		text := "#!/bin/sh\necho \"$@\" >> " + path + ".args\necho $$ > " + path + ".pid\n" + body
+		if err := os.WriteFile(path, []byte(text), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	wait := "sleep 60 & child=$!\ntrap 'kill $child; exit 0' TERM\nwait\n"
+	h := &Host{
+		Dir:     filepath.Join(t.TempDir(), "vms"),
+		QEMUImg: script("qemu-img", "[ -z \"$STANDIN_IMG_SLOW\" ] || sleep 1\n[ -z \"$STANDIN_IMG_FAILS\" ] || { echo 'No space left on device' >&2; exit 1; }\nfor a; do disk=$last; last=$a; done\n: > \"$disk\"\n"),
+		Passt:   script("passt", "[ -z \"$STANDIN_PASST_FAILS\" ] || { echo 'no such option' >&2; exit 1; }\n"+wait),
+		QEMU:    script("qemu", "[ -z \"$STANDIN_QEMU_FAILS\" ] || { echo 'no KVM here' >&2; exit 1; }\n"+wait),
+		Accel:   "kvm",
+		settle:  300 * time.Millisecond,
+	}
+	if err := os.MkdirAll(h.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.Template(), []byte("template"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { // only the processes these tests started, by their PIDs
+		vms, _ := h.List()
+		for _, vm := range vms {
+			if r, err := h.read(vm.Name); err == nil {
+				for _, p := range []struct {
+					pid   int
+					start uint64
+				}{{r.QEMUPid, r.QEMUStart}, {r.PasstPid, r.PasstStart}} {
+					if sameProcess(p.pid, p.start) {
+						syscall.Kill(p.pid, syscall.SIGKILL)
+					}
+				}
+			}
+		}
+	})
+	return h, bin
+}
+
+func args(t *testing.T, bin, program string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(bin, program+".args"))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func gone(pid int, start uint64) bool {
+	for range 50 {
+		if !sameProcess(pid, start) {
+			return true
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return false
+}
+
+func entries(t *testing.T, dir string) []string {
+	t.Helper()
+	es, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range es {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+func TestStartMakesAnOverlayAndRunsBothPrograms(t *testing.T) {
+	h, bin := standIns(t)
+	vm, err := h.Start("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	disk := filepath.Join(h.Dir, "a", "disk.qcow2")
+	if got, want := strings.TrimSpace(args(t, bin, "qemu-img")), "create -q -f qcow2 -b "+h.Template()+" -F qcow2 "+disk+" 20G"; got != want {
+		t.Errorf("qemu-img ran with\n %s\nwant\n %s", got, want)
+	}
+	qemu := args(t, bin, "qemu")
+	for _, want := range []string{"-M q35", "-accel kvm", "-cpu host", "-smp 2", "-m 4096", "-display none", "-no-reboot",
+		"file=" + disk + ",if=none,id=d0,format=qcow2", "-netdev socket,id=n0,fd=3", "name=reet.0",
+		"-qmp unix:" + filepath.Join(h.Dir, "a", "qmp.sock") + ",server=on,wait=off"} {
+		if !strings.Contains(qemu, want) {
+			t.Errorf("QEMU's arguments lack %q:\n%s", want, qemu)
+		}
+	}
+	if strings.Contains(qemu, "-runas") {
+		t.Errorf("an ordinary user's QEMU was told to change user:\n%s", qemu)
+	}
+	if got := strings.TrimSpace(args(t, bin, "passt")); got != "-f -F 3 --no-map-gw" {
+		t.Errorf("passt ran with %q", got)
+	}
+	for path, mode := range map[string]os.FileMode{
+		filepath.Join(h.Dir, "a"):            0o700,
+		filepath.Join(h.Dir, "a", "vm.json"): 0o600,
+	} {
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != mode {
+			t.Errorf("%s: %v, mode %v, want %v", path, err, info.Mode().Perm(), mode)
+		}
+	}
+	vms, err := h.List()
+	if err != nil || len(vms) != 1 || vms[0].Name != "a" || !vms[0].Running || vms[0].PID != vm.PID || vm.PID == 0 {
+		t.Fatalf("List = %+v, %v; Start gave %+v", vms, err, vm)
+	}
+	if _, err := h.Start("a"); err == nil || !strings.Contains(err.Error(), "a is already running") {
+		t.Fatalf("a second start of a running VM: %v", err)
+	}
+}
+
+func TestStartAsRootTellsQEMUToChangeUser(t *testing.T) {
+	h, bin := standIns(t)
+	h.RunAs = "nobody"
+	if _, err := h.Start("a"); err != nil {
+		t.Fatal(err)
+	}
+	if qemu := strings.TrimSpace(args(t, bin, "qemu")); !strings.HasSuffix(qemu, " -runas nobody") {
+		t.Fatalf("QEMU's arguments do not end with -runas nobody:\n%s", qemu)
+	}
+}
+
+func TestStartFailsWithQEMUsOwnErrorAndLeavesNothing(t *testing.T) {
+	h, bin := standIns(t)
+	t.Setenv("STANDIN_QEMU_FAILS", "1")
+	_, err := h.Start("a")
+	if err == nil || !strings.Contains(err.Error(), "no KVM here") {
+		t.Fatalf("Start = %v, want QEMU's own error", err)
+	}
+	if got := entries(t, h.Dir); len(got) != 2 { // the template and the lock
+		t.Fatalf("left behind: %v", got)
+	}
+	// passt has no VM to serve: nothing of this start may still be running.
+	pid, err := os.ReadFile(filepath.Join(bin, "passt.pid"))
+	if err != nil {
+		t.Fatalf("passt was never started, so this did not test that it is stopped: %v", err)
+	}
+	proc := "/proc/" + strings.TrimSpace(string(pid))
+	for range 50 {
+		if _, err := os.Stat(proc); err != nil {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("passt is still running (%s)", proc)
+}
+
+func TestStartRefusesOneMoreThanTheLimit(t *testing.T) {
+	h, _ := standIns(t)
+	h.Limits.MaxVMs = 1
+	if _, err := h.Start("a"); err != nil {
+		t.Fatal(err)
+	}
+	_, err := h.Start("b")
+	if err == nil || err.Error() != "This machine runs at most 1 VMs at once and 1 are running." {
+		t.Fatalf("Start = %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(h.Dir, "b")); !os.IsNotExist(err) {
+		t.Fatalf("a directory was made for the refused VM: %v", err)
+	}
+}
+
+func TestStartRefusesABadNameBeforeTouchingTheDisk(t *testing.T) {
+	h, bin := standIns(t)
+	before := entries(t, filepath.Dir(h.Dir))
+	for _, name := range []string{"../x", "a/b", "", strings.Repeat("a", 200)} {
+		if _, err := h.Start(name); err == nil {
+			t.Errorf("%q was started", name)
+		}
+	}
+	if after := entries(t, filepath.Dir(h.Dir)); len(after) != len(before) || args(t, bin, "qemu-img") != "" {
+		t.Fatalf("something was made: %v, then %v", before, after)
+	}
+}
+
+func TestAStoppedVMStartsAgainFromItsKeptDisk(t *testing.T) {
+	h, bin := standIns(t)
+	vm, err := h.Start("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, _ := h.read("a")
+	syscall.Kill(vm.PID, syscall.SIGKILL)
+	if !gone(r.QEMUPid, r.QEMUStart) {
+		t.Fatal("the stand-in did not die")
+	}
+	if vms, _ := h.List(); len(vms) != 1 || vms[0].Running || vms[0].PID != 0 {
+		t.Fatalf("List = %+v, want a stopped", vms)
+	}
+	again, err := h.Start("a")
+	if err != nil || again.PID == vm.PID {
+		t.Fatalf("second start: %+v, %v", again, err)
+	}
+	if n := strings.Count(args(t, bin, "qemu-img"), "create"); n != 1 {
+		t.Fatalf("an overlay was made %d times; the kept disk must be booted as it is", n)
+	}
+}
+
+func TestAReusedPIDIsNotTakenForTheVM(t *testing.T) {
+	h, _ := standIns(t)
+	if _, err := h.Start("a"); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := h.read("a")
+	real := r.QEMUPid
+	t.Cleanup(func() { syscall.Kill(real, syscall.SIGKILL) })
+	r.QEMUPid = os.Getpid() // some other program now has the recorded number
+	b, _ := json.Marshal(r)
+	if err := os.WriteFile(filepath.Join(h.Dir, "a", "vm.json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if vms, _ := h.List(); len(vms) != 1 || vms[0].Running {
+		t.Fatalf("List = %+v: another program's PID was taken for the VM", vms)
+	}
+}
+
+func TestAFailedOverlayLeavesNoDirectory(t *testing.T) {
+	h, _ := standIns(t)
+	t.Setenv("STANDIN_IMG_FAILS", "1")
+	_, err := h.Start("a")
+	if err == nil || !strings.Contains(err.Error(), "No space left on device") {
+		t.Fatalf("Start = %v, want qemu-img's own error", err)
+	}
+	if _, err := os.Lstat(filepath.Join(h.Dir, "a")); !os.IsNotExist(err) {
+		t.Fatalf("the half-made VM is still there: %v", err)
+	}
+}
+
+func TestListSkipsWhatIsNotAVM(t *testing.T) {
+	h, _ := standIns(t)
+	if err := os.Mkdir(filepath.Join(h.Dir, "stray"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if vms, err := h.List(); err != nil || len(vms) != 0 {
+		t.Fatalf("List = %+v, %v", vms, err)
+	}
+	if vms, err := (&Host{Dir: filepath.Join(t.TempDir(), "none")}).List(); err != nil || len(vms) != 0 {
+		t.Fatalf("List with no directory yet = %+v, %v", vms, err)
+	}
+}
+
+func TestPowerDownSpeaksQMP(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "qmp.sock")
+	l, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	got := make(chan []string, 1)
+	go func() {
+		var said []string
+		defer func() { got <- said }()
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		lines := bufio.NewScanner(c)
+		fmt.Fprintln(c, `{"QMP": {"version": {}, "capabilities": []}}`)
+		for range 2 {
+			if !lines.Scan() {
+				return
+			}
+			said = append(said, lines.Text())
+			fmt.Fprintln(c, `{"return": {}}`)
+		}
+	}()
+	if err := powerDown(socket); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{`{"execute":"qmp_capabilities"}`, `{"execute":"system_powerdown"}`}
+	if said := <-got; !reflect.DeepEqual(said, want) {
+		t.Fatalf("QEMU was told %q, want %q", said, want)
+	}
+	if err := powerDown(filepath.Join(t.TempDir(), "none.sock")); err == nil {
+		t.Fatal("no socket, and no error")
+	}
+}
+
+func TestStopFallsBackToASignalAndKeepsTheDisk(t *testing.T) {
+	h, _ := standIns(t)
+	if _, err := h.Start("a"); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := h.read("a")
+	if err := h.Stop("a", 200*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if !gone(r.QEMUPid, r.QEMUStart) || !gone(r.PasstPid, r.PasstStart) {
+		t.Fatal("a stand-in is still running after Stop")
+	}
+	if _, err := os.Stat(filepath.Join(h.Dir, "a", "disk.qcow2")); err != nil {
+		t.Fatalf("the disk was not kept: %v", err)
+	}
+	if vms, _ := h.List(); len(vms) != 1 || vms[0].Running {
+		t.Fatalf("List = %+v, want a stopped", vms)
+	}
+	if err := h.Stop("a", 0); err != nil {
+		t.Fatalf("stopping a stopped VM: %v", err)
+	}
+	if err := h.Stop("nope", 0); err == nil || err.Error() != "There is no VM named nope." {
+		t.Fatalf("stopping a VM that does not exist: %v", err)
+	}
+}
+
+func TestStopNeverSignalsAProcessThatIsNotTheVMs(t *testing.T) {
+	h, _ := standIns(t)
+	if _, err := h.Start("a"); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := h.read("a")
+	real := r
+	t.Cleanup(func() {
+		syscall.Kill(real.QEMUPid, syscall.SIGKILL)
+		syscall.Kill(real.PasstPid, syscall.SIGKILL)
+	})
+	other := exec.Command("sleep", "30")
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { other.Process.Kill(); other.Wait() })
+	// After a host restart the recorded numbers can belong to anything.
+	r.QEMUPid, r.PasstPid = other.Process.Pid, other.Process.Pid
+	b, _ := json.Marshal(r)
+	if err := os.WriteFile(filepath.Join(h.Dir, "a", "vm.json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, act := range []func() error{
+		func() error { return h.Stop("a", 100*time.Millisecond) },
+		func() error { return h.Destroy("a") },
+	} {
+		if err := act(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(100 * time.Millisecond)
+		if _, alive := processStart(other.Process.Pid); !alive {
+			t.Fatal("a process that is not the VM's was signalled")
+		}
+	}
+}
+
+func TestDestroyRemovesOnlyTheVMsDirectory(t *testing.T) {
+	h, _ := standIns(t)
+	for _, name := range []string{"a", "b"} {
+		if _, err := h.Start(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, _ := h.read("a")
+	if err := h.Destroy("a"); err != nil {
+		t.Fatal(err)
+	}
+	if !gone(r.QEMUPid, r.QEMUStart) || !gone(r.PasstPid, r.PasstStart) {
+		t.Fatal("the destroyed VM's programs are still running")
+	}
+	if _, err := os.Lstat(filepath.Join(h.Dir, "a")); !os.IsNotExist(err) {
+		t.Fatalf("the destroyed VM's directory: %v", err)
+	}
+	if vms, _ := h.List(); len(vms) != 1 || vms[0].Name != "b" || !vms[0].Running {
+		t.Fatalf("List = %+v, want b still running", vms)
+	}
+	if _, err := os.Stat(h.Template()); err != nil {
+		t.Fatalf("the template: %v", err)
+	}
+	if err := h.Destroy("nope"); err == nil || err.Error() != "There is no VM named nope." {
+		t.Fatalf("destroying a VM that does not exist: %v", err)
+	}
+	if err := h.Destroy("../b"); err == nil {
+		t.Fatal("a path was taken for a name")
+	}
+	elsewhere := t.TempDir()
+	if err := os.WriteFile(filepath.Join(elsewhere, "keep"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, filepath.Join(h.Dir, "evil")); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Destroy("evil"); err == nil {
+		t.Fatal("a link to another directory was destroyed as a VM")
+	}
+	if _, err := os.Stat(filepath.Join(elsewhere, "keep")); err != nil {
+		t.Fatalf("what the link points at was touched: %v", err)
+	}
+}
+
+func TestStopAllStopsEveryRunningVM(t *testing.T) {
+	h, _ := standIns(t)
+	for _, name := range []string{"a", "b"} {
+		if _, err := h.Start(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.Stop("a", 0); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := h.StopAll(100 * time.Millisecond); n != 1 || err != nil {
+		t.Fatalf("StopAll = %d, %v, want the one still running", n, err)
+	}
+	if vms, _ := h.List(); len(vms) != 2 || vms[0].Running || vms[1].Running {
+		t.Fatalf("List = %+v, want both stopped and kept", vms)
+	}
+}
+
+// Ctrl-C or a closed terminal during a start ends the command, not the two
+// programs: the record has to be there already, or nothing could stop them.
+func TestAVMIsRecordedBeforeItsStartHasFinished(t *testing.T) {
+	h, _ := standIns(t)
+	h.settle = 2 * time.Second
+	done := make(chan error, 1)
+	go func() { _, err := h.Start("a"); done <- err }()
+	recorded := false
+	for range 50 {
+		if r, err := h.read("a"); err == nil && sameProcess(r.QEMUPid, r.QEMUStart) && sameProcess(r.PasstPid, r.PasstStart) {
+			recorded = true
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("the start had finished before the record was looked for: %v", err)
+	default:
+	}
+	if !recorded {
+		t.Error("a second into its start, the VM's programs run and nothing records them")
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStartFailsWithPasstsOwnErrorAndLeavesNothing(t *testing.T) {
+	h, bin := standIns(t)
+	t.Setenv("STANDIN_PASST_FAILS", "1")
+	_, err := h.Start("a")
+	if err == nil || err.Error() != "passt did not start: no such option" {
+		t.Fatalf("Start with a passt that exits at once: %v", err)
+	}
+	if left := entries(t, h.Dir); len(left) != 2 { // the template and the lock
+		t.Fatalf("left behind: %v", left)
+	}
+	b, err := os.ReadFile(filepath.Join(bin, "qemu.pid"))
+	if err == nil { // QEMU may never have been started at all
+		pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+		start, _ := processStart(pid)
+		if !gone(pid, start) {
+			t.Fatal("QEMU was left running with no network")
+		}
+	}
+}
+
+func TestStartAsksUnderItsLockWhetherItMay(t *testing.T) {
+	h, _ := standIns(t)
+	h.Refuse = func() error { return errors.New("not now") }
+	if _, err := h.Start("a"); err == nil || err.Error() != "not now" {
+		t.Fatalf("Start: %v", err)
+	}
+	if left := entries(t, h.Dir); len(left) != 2 { // the template and the lock
+		t.Fatalf("left behind: %v", left)
+	}
+}
+
+func TestStopAllWaitsForAStartUnderWay(t *testing.T) {
+	h, _ := standIns(t)
+	t.Setenv("STANDIN_IMG_SLOW", "1")
+	done := make(chan error, 1)
+	go func() { _, err := h.Start("a"); done <- err }()
+	time.Sleep(300 * time.Millisecond) // the disk is being made: no record yet
+	n, err := h.StopAll(0)
+	if n != 1 || err != nil {
+		t.Errorf("StopAll during a start = %d, %v, want the VM that was starting", n, err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if vms, _ := h.List(); len(vms) != 1 || vms[0].Running {
+		t.Fatalf("after StopAll: %+v", vms)
+	}
+}
+
+// A start killed while the disk was being made leaves a directory with no
+// record: destroy has to be able to clear it, or nothing in reet can.
+func TestDestroyClearsAHalfMadeVM(t *testing.T) {
+	h, _ := standIns(t)
+	half := filepath.Join(h.Dir, "a")
+	if err := os.Mkdir(half, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Stop("a", 0); err == nil || err.Error() != "There is no VM named a." {
+		t.Fatalf("stopping what never became a VM: %v", err)
+	}
+	if err := h.Destroy("a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(half); !os.IsNotExist(err) {
+		t.Fatalf("the half-made directory: %v", err)
+	}
+}

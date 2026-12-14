@@ -1,0 +1,456 @@
+package vmhost
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/eyupio/reet.sh/internal/filelock"
+)
+
+// record is a VM's vm.json: what the host needs to find it again after the
+// agent, or the host itself, has restarted.
+type record struct {
+	Name string `json:"name"`
+	Base string `json:"base"`
+	// A PID is the VM's only together with its start time: see sameProcess.
+	QEMUPid    int       `json:"qemuPid"`
+	QEMUStart  uint64    `json:"qemuStart"`
+	PasstPid   int       `json:"passtPid"`
+	PasstStart uint64    `json:"passtStart"`
+	StartedAt  time.Time `json:"startedAt"`
+}
+
+func (h *Host) read(name string) (record, error) {
+	var r record
+	b, err := os.ReadFile(filepath.Join(h.Dir, name, "vm.json"))
+	if err != nil {
+		return r, err
+	}
+	return r, json.Unmarshal(b, &r)
+}
+
+// processStart is when the kernel says pid started, in its own ticks: field
+// 22 of /proc/<pid>/stat. A process that has exited and waits to be reaped
+// does not count as there.
+func processStart(pid int) (uint64, bool) {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return 0, false
+	}
+	// The second field is the program's name in brackets and may hold spaces.
+	fields := strings.Fields(string(b[bytes.LastIndexByte(b, ')')+1:]))
+	if len(fields) < 20 || fields[0] == "Z" {
+		return 0, false
+	}
+	start, err := strconv.ParseUint(fields[19], 10, 64)
+	return start, err == nil
+}
+
+// sameProcess reports whether pid is still the process that was recorded
+// with that start time. It is the only way this package decides a process
+// is a VM's, so a number the kernel has given to another program since is
+// never signalled.
+func sameProcess(pid int, start uint64) bool {
+	now, ok := processStart(pid)
+	return ok && pid > 0 && now == start
+}
+
+// List gives the machine's VMs by name. A directory that holds no readable
+// record is not a VM and is left out.
+func (h *Host) List() ([]VM, error) {
+	entries, err := os.ReadDir(h.Dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var vms []VM
+	for _, e := range entries {
+		r, err := h.read(e.Name())
+		if !e.IsDir() || err != nil || r.Name != e.Name() {
+			continue
+		}
+		vm := VM{Name: r.Name}
+		if sameProcess(r.QEMUPid, r.QEMUStart) {
+			vm.Running, vm.PID, vm.StartedAt = true, r.QEMUPid, r.StartedAt
+		}
+		if info, err := os.Stat(filepath.Join(h.Dir, r.Name, "disk.qcow2")); err == nil {
+			vm.DiskBytes = info.Size()
+		}
+		vms = append(vms, vm)
+	}
+	sort.Slice(vms, func(i, j int) bool { return vms[i].Name < vms[j].Name })
+	return vms, nil
+}
+
+// lock keeps two starts from both taking the last place, or the same name.
+func (h *Host) lock() (func(), error) {
+	for end := time.Now().Add(15 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		f, err := filelock.Acquire(filepath.Join(h.Dir, ".lock"))
+		if err == nil {
+			return func() { f.Close() }, nil
+		}
+		if !errors.Is(err, filelock.ErrLocked) || time.Now().After(end) {
+			return nil, fmt.Errorf("another VM is being started on this machine: %w", err)
+		}
+	}
+}
+
+// Start makes a VM as an overlay on the template and boots it, or boots the
+// kept disk of a VM that is stopped. It never falls back to anything else: a
+// start that cannot use KVM fails with QEMU's own error.
+func (h *Host) Start(name string) (VM, error) {
+	if err := ValidName(name); err != nil {
+		return VM{}, err
+	}
+	limits := h.Limits.WithDefaults()
+	if err := limits.Valid(); err != nil {
+		return VM{}, err
+	}
+	if err := os.MkdirAll(h.Dir, 0o700); err != nil {
+		return VM{}, err
+	}
+	unlock, err := h.lock()
+	if err != nil {
+		return VM{}, err
+	}
+	defer unlock()
+	if h.Refuse != nil {
+		if err := h.Refuse(); err != nil {
+			return VM{}, err
+		}
+	}
+	vms, err := h.List()
+	if err != nil {
+		return VM{}, err
+	}
+	running := 0
+	for _, vm := range vms {
+		if vm.Running && vm.Name == name {
+			return VM{}, fmt.Errorf("%s is already running", name)
+		}
+		if vm.Running {
+			running++
+		}
+	}
+	if running >= limits.MaxVMs {
+		return VM{}, fmt.Errorf("This machine runs at most %d VMs at once and %d are running.", limits.MaxVMs, running)
+	}
+	dir := filepath.Join(h.Dir, name)
+	disk := filepath.Join(dir, "disk.qcow2")
+	made := false
+	switch info, err := os.Lstat(dir); {
+	case errors.Is(err, os.ErrNotExist):
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			return VM{}, err
+		}
+		made = true
+		out, err := exec.Command(h.QEMUImg, "create", "-q", "-f", "qcow2", "-b", h.Template(), "-F", "qcow2", disk,
+			fmt.Sprintf("%dG", limits.DiskGiB)).CombinedOutput()
+		if err != nil {
+			os.RemoveAll(dir)
+			return VM{}, fmt.Errorf("making the VM's disk: %s", said(out, err))
+		}
+	case err != nil:
+		return VM{}, err
+	case !info.IsDir():
+		return VM{}, fmt.Errorf("%s is not a VM's directory", dir)
+	default:
+		if _, err := os.Stat(disk); err != nil {
+			return VM{}, fmt.Errorf("%s has no disk to start again", name)
+		}
+	}
+	vm, err := h.boot(name, dir, disk, limits)
+	if err != nil && made {
+		os.RemoveAll(dir)
+	}
+	return vm, err
+}
+
+// said is what a program printed, or failing that how it ended.
+func said(out []byte, err error) string {
+	if text := strings.TrimSpace(string(out)); text != "" {
+		return text
+	}
+	return err.Error()
+}
+
+// boot starts passt and QEMU for a disk that exists, each in a session of
+// its own so that neither ends with the agent, and records them.
+func (h *Host) boot(name, dir, disk string, limits Limits) (VM, error) {
+	in := func(file string) string { return filepath.Join(dir, file) }
+	for _, socket := range []string{"chan.sock", "qmp.sock"} {
+		os.Remove(in(socket)) // left by an earlier run of this VM
+	}
+	// passt and QEMU get one end each of a connected pair, so there is no
+	// socket file for another user of the host to connect to.
+	pair, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return VM{}, err
+	}
+	ends := [2]*os.File{os.NewFile(uintptr(pair[0]), "passt"), os.NewFile(uintptr(pair[1]), "qemu")}
+	defer ends[0].Close()
+	defer ends[1].Close()
+	start := func(log string, end *os.File, program string, args ...string) (*exec.Cmd, chan struct{}, error) {
+		out, err := os.OpenFile(in(log), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer out.Close()
+		cmd := exec.Command(program, args...)
+		cmd.Stdout, cmd.Stderr = out, out
+		cmd.ExtraFiles = []*os.File{end} // file 3 in the program
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		if err := cmd.Start(); err != nil {
+			return nil, nil, err
+		}
+		exited := make(chan struct{})
+		go func() { cmd.Wait(); close(exited) }()
+		return cmd, exited, nil
+	}
+	// --no-map-gw: the guest must not reach the host through the gateway's address.
+	passt, passtExited, err := start("passt.log", ends[0], h.Passt, "-f", "-F", "3", "--no-map-gw")
+	if err != nil {
+		return VM{}, fmt.Errorf("passt did not start: %w", err)
+	}
+	cpu := "host"
+	if h.Accel != "kvm" {
+		cpu = "max"
+	}
+	args := []string{"-M", "q35", "-accel", h.Accel, "-cpu", cpu, "-smp", strconv.Itoa(limits.CPUs),
+		"-m", strconv.Itoa(limits.MemoryMiB), "-display", "none", "-no-reboot",
+		"-serial", "file:" + in("console.log"),
+		"-drive", "file=" + disk + ",if=none,id=d0,format=qcow2", "-device", "virtio-blk-pci,drive=d0",
+		"-netdev", "socket,id=n0,fd=3", "-device", "virtio-net-pci,netdev=n0",
+		"-device", "virtio-serial-pci", "-chardev", "socket,id=c0,path=" + in("chan.sock") + ",server=on,wait=off",
+		"-device", "virtserialport,chardev=c0,name=reet.0",
+		"-qmp", "unix:" + in("qmp.sock") + ",server=on,wait=off"}
+	if h.RunAs != "" {
+		// QEMU changes user once it has opened what it needs: a flaw in the
+		// hypervisor must not be root on the host.
+		args = append(args, "-runas", h.RunAs)
+	}
+	qemu, qemuExited, err := start("qemu.log", ends[1], h.QEMU, args...)
+	if err != nil {
+		passt.Process.Signal(syscall.SIGTERM)
+		return VM{}, fmt.Errorf("QEMU did not start: %w", err)
+	}
+	r := record{Name: name, Base: h.Template(), QEMUPid: qemu.Process.Pid, PasstPid: passt.Process.Pid,
+		StartedAt: time.Now().UTC().Truncate(time.Second)}
+	r.QEMUStart, _ = processStart(r.QEMUPid)
+	r.PasstStart, _ = processStart(r.PasstPid)
+	// Recorded before the wait below. Both programs outlive this command, so
+	// one cut short while it waits (Ctrl-C, a closed terminal) must leave a
+	// VM that stop, destroy and the limit still know about.
+	b, err := json.Marshal(r)
+	if err == nil {
+		if err = os.WriteFile(in("vm.json.new"), b, 0o600); err == nil {
+			err = os.Rename(in("vm.json.new"), in("vm.json"))
+		}
+	}
+	if err != nil {
+		h.stop(r, 0)
+		return VM{}, err
+	}
+	failed := func(program, log string) (VM, error) {
+		h.stop(r, 0)
+		out, _ := os.ReadFile(in(log))
+		return VM{}, fmt.Errorf("%s did not start: %s", program, said(out, errors.New("it exited at once and said nothing")))
+	}
+	select {
+	case <-qemuExited:
+		return failed("QEMU", "qemu.log")
+	case <-passtExited:
+		// passt leaves when QEMU does, so wait a moment to see which went first.
+		select {
+		case <-qemuExited:
+			return failed("QEMU", "qemu.log")
+		case <-time.After(200 * time.Millisecond):
+			return failed("passt", "passt.log") // a guest with no network is not a start
+		}
+	case <-time.After(h.settle):
+	}
+	return VM{Name: name, Running: true, PID: r.QEMUPid, StartedAt: r.StartedAt}, nil
+}
+
+// place is the directory of the VM called name, once it is sure that name
+// is one plain directory among the VMs.
+func (h *Host) place(name string) (string, error) {
+	if err := ValidName(name); err != nil {
+		return "", err
+	}
+	dir := filepath.Join(h.Dir, name)
+	switch info, err := os.Lstat(dir); {
+	case errors.Is(err, os.ErrNotExist):
+		return "", fmt.Errorf("There is no VM named %s.", name)
+	case err != nil:
+		return "", err
+	case !info.IsDir(): // a link among them could point anywhere
+		return "", fmt.Errorf("%s is not a VM's directory", dir)
+	}
+	return dir, nil
+}
+
+// find gives the record of the VM called name. It waits for a start that is
+// under way, so a VM that is still being made is found and not missed.
+func (h *Host) find(name string) (record, error) {
+	if _, err := h.place(name); err != nil {
+		return record{}, err
+	}
+	unlock, err := h.lock()
+	if err != nil {
+		return record{}, err
+	}
+	defer unlock()
+	r, err := h.read(name)
+	if err != nil || r.Name != name {
+		return record{}, fmt.Errorf("There is no VM named %s.", name)
+	}
+	return r, nil
+}
+
+// wait reports whether the process went away within d.
+func wait(pid int, start uint64, d time.Duration) bool {
+	for end := time.Now().Add(d); sameProcess(pid, start); time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(end) {
+			return false
+		}
+	}
+	return true
+}
+
+// end stops one of a VM's two programs and returns once it has gone.
+func end(pid int, start uint64) error {
+	for _, signal := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
+		if !sameProcess(pid, start) {
+			return nil
+		}
+		syscall.Kill(pid, signal)
+		if wait(pid, start, 5*time.Second) {
+			return nil
+		}
+	}
+	return fmt.Errorf("process %d did not stop", pid)
+}
+
+// powerDown asks the guest, through QEMU's control socket, to shut itself
+// down as it would for a press of the power button.
+func powerDown(qmpSocket string) error {
+	c, err := net.DialTimeout("unix", qmpSocket, 2*time.Second)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(5 * time.Second))
+	replies := bufio.NewScanner(c)
+	if !replies.Scan() { // QEMU speaks first
+		return errors.New("QEMU's control socket said nothing")
+	}
+	for _, command := range []string{"qmp_capabilities", "system_powerdown"} {
+		if _, err := fmt.Fprintf(c, "{\"execute\":%q}\n", command); err != nil {
+			return err
+		}
+		for answered := false; !answered; { // events may come before the answer
+			if !replies.Scan() {
+				return fmt.Errorf("QEMU did not answer %s", command)
+			}
+			var reply map[string]json.RawMessage
+			if err := json.Unmarshal(replies.Bytes(), &reply); err != nil {
+				return fmt.Errorf("QEMU answered %s with %q", command, replies.Text())
+			}
+			if said, failed := reply["error"]; failed {
+				return fmt.Errorf("QEMU refused %s: %s", command, said)
+			}
+			_, answered = reply["return"]
+		}
+	}
+	return nil
+}
+
+func (h *Host) stop(r record, grace time.Duration) error {
+	if grace > 0 && sameProcess(r.QEMUPid, r.QEMUStart) &&
+		powerDown(filepath.Join(h.Dir, r.Name, "qmp.sock")) == nil {
+		wait(r.QEMUPid, r.QEMUStart, grace)
+	}
+	// QEMU first: passt going first would cut a guest that is still writing.
+	return errors.Join(end(r.QEMUPid, r.QEMUStart), end(r.PasstPid, r.PasstStart))
+}
+
+// Stop shuts a VM down and keeps its disk. The guest gets grace to shut
+// itself down; after that, or with no grace, QEMU is ended as a power cut
+// would end it. Stopping a VM that is not running is not an error.
+func (h *Host) Stop(name string, grace time.Duration) error {
+	r, err := h.find(name)
+	if err != nil {
+		return err
+	}
+	return h.stop(r, grace)
+}
+
+// StopAll stops every running VM at once and says how many there were.
+func (h *Host) StopAll(grace time.Duration) (int, error) {
+	if _, err := os.Stat(h.Dir); errors.Is(err, os.ErrNotExist) {
+		return 0, nil // this machine never had a VM
+	}
+	// Listed behind any start under way, so the VM it is making is stopped too.
+	unlock, err := h.lock()
+	if err != nil {
+		return 0, err
+	}
+	vms, err := h.List()
+	unlock()
+	if err != nil {
+		return 0, err
+	}
+	var stops sync.WaitGroup
+	errs := make([]error, len(vms))
+	running := 0
+	for i, vm := range vms {
+		if !vm.Running {
+			continue
+		}
+		running++
+		stops.Add(1)
+		go func() {
+			defer stops.Done()
+			errs[i] = h.Stop(vm.Name, grace)
+		}()
+	}
+	stops.Wait()
+	return running, errors.Join(errs...)
+}
+
+// Destroy ends a VM without waiting for its guest and deletes its disk and
+// everything else in its directory. A directory that a start cut short left
+// without a record is cleared the same way: nothing else could remove it.
+func (h *Host) Destroy(name string) error {
+	dir, err := h.place(name)
+	if err != nil {
+		return err
+	}
+	unlock, err := h.lock() // held to the end: no start may boot what is being removed
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if r, err := h.read(name); err == nil && r.Name == name {
+		if err := h.stop(r, 0); err != nil {
+			return err
+		}
+	}
+	return os.RemoveAll(dir)
+}

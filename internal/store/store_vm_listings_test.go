@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -114,5 +115,82 @@ func TestADeletedSkillIsForgottenWithoutItsVMsConfirming(t *testing.T) {
 	reportOf(t, s, uid, host.ID, reportT0.Add(3*time.Minute))
 	if r := skillRemovals(t, s, uid); len(r) != 0 {
 		t.Fatalf("the host confirmed and the name stayed: %+v", r)
+	}
+}
+
+func TestAVMsSkillModeIsItsHosts(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	host, vm := vmUnder(t, s, uid)
+	if _, err := s.db.Exec(`UPDATE sync_agents SET skill_policy=? WHERE user_id=?`, SkillPolicyScan, uid); err != nil {
+		t.Fatal(err)
+	}
+	mode := func(id string) SkillPolicy {
+		t.Helper()
+		p, err := machineSkillPolicy(s.db, uid, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	if err := s.SetMachineSkillPolicyFor(uid, vm.ID, SkillPolicyScan, SkillPolicyBackup); !errors.Is(err, ErrVMSetting) || mode(vm.ID) != SkillPolicyScan {
+		t.Fatalf("a VM's own mode: %v, now %s", err, mode(vm.ID))
+	}
+	if err := s.SetMachineSkillPolicyFor(uid, host.ID, SkillPolicyScan, SkillPolicyBackup); err != nil {
+		t.Fatal(err)
+	}
+	if mode(host.ID) != SkillPolicyBackup || mode(vm.ID) != SkillPolicyBackup {
+		t.Fatalf("after the host's change: host %s, VM %s", mode(host.ID), mode(vm.ID))
+	}
+}
+
+func TestAVMsNameIsNotMergedAndFollowsItsHost(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	host, vm := vmUnder(t, s, uid)
+	named := func(id string) string {
+		t.Helper()
+		var h string
+		if err := s.db.QueryRow(`SELECT host FROM sync_agents WHERE id=?`, id).Scan(&h); err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	var refused MergeRefused
+	for _, pair := range [][2]string{{"vm-1.studio", "other"}, {"other", "vm-1.studio"}} {
+		if err := s.MergeMachinesFor(uid, pair[0], pair[1]); !errors.As(err, &refused) || !strings.Contains(err.Error(), "is a VM") {
+			t.Errorf("merging %s into %s: %v", pair[0], pair[1], err)
+		}
+	}
+	if named(vm.ID) != "vm-1.studio" || named(host.ID) != "studio" {
+		t.Fatalf("a refused merge renamed something: %s, %s", named(host.ID), named(vm.ID))
+	}
+	if err := s.MergeMachinesFor(uid, "studio", "workshop"); err != nil {
+		t.Fatal(err)
+	}
+	if named(host.ID) != "workshop" || named(vm.ID) != "vm-1.workshop" {
+		t.Fatalf("after renaming the host: %s, %s", named(host.ID), named(vm.ID))
+	}
+	if vms, _ := s.VMsOf(uid, host.ID); len(vms) != 1 || vms[0].ID != vm.ID {
+		t.Fatalf("the renamed host's VMs: %+v", vms)
+	}
+}
+
+func TestAVMIsNotAMemberOfASoftwareBatch(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	host, vm := vmUnder(t, s, uid)
+	batch, _, err := s.CreateSoftwareBatchFor(uid, "batch_request_0001", "opencode", []SoftwareBatchMemberInput{pendingMember(0, host), pendingMember(1, vm)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range batch.Members {
+		if want := map[bool]string{true: SoftwareMemberExcluded, false: SoftwareMemberPending}[m.AgentID == vm.ID]; m.State != want {
+			t.Errorf("%s is %s (%s), want %s", m.Host, m.State, m.Code, want)
+		}
+	}
+	// A VM is not a machine a Core addition can be asked for.
+	if _, err := s.RequestCoreAddBatchFor(uid, vm.ID, CoreAddBatchRequest{}, reportT0); !errors.Is(err, ErrRemoteNotFound) {
+		t.Errorf("a Core addition for a VM: %v", err)
 	}
 }

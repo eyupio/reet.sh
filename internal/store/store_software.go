@@ -222,7 +222,7 @@ func (s *Store) CreateSoftwareBatchFor(uid int64, requestID, tool string, member
 
 func enrolledHost(tx *sql.Tx, uid int64, agentID string) (string, bool, error) {
 	var host string
-	err := tx.QueryRow(`SELECT host FROM sync_agents WHERE id=? AND user_id=?`, agentID, uid).Scan(&host)
+	err := tx.QueryRow(`SELECT host FROM sync_agents WHERE id=? AND user_id=? AND parent_id=''`, agentID, uid).Scan(&host)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}

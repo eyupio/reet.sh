@@ -237,6 +237,10 @@ func currentCoreAdd(tx *sql.Tx, uid int64, agent string, in coreAddRow, at time.
 }
 
 func (s *Store) RequestCoreAddBatchFor(uid int64, agent string, in CoreAddBatchRequest, at time.Time) (out *CoreAddBatchReceipt, err error) {
+	// A VM is not a machine a person adds skills to; with none asked for, its poll is offered none.
+	if isVM(s.db, uid, agent) {
+		return nil, ErrRemoteNotFound
+	}
 	if len(in.Choices) == 0 || len(in.Choices) > MaxCoreAddBatch || in.ReportedAt <= 0 {
 		return nil, ErrCoreSkillSelection
 	}

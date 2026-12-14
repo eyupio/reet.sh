@@ -113,3 +113,23 @@ func TestDeletingAnAccountCutsItsVMs(t *testing.T) {
 		t.Error("the VM's connection outlived its account")
 	}
 }
+
+func TestAVMIsNotOfferedWhatAMachineIs(t *testing.T) {
+	srv, st, host, _, _ := privateFixture(t, AuthAccounts, "")
+	uid, _ := st.DefaultOwner()
+	cookie := terminalLogin(t, st, uid)
+	vm := vmOf(t, st, uid, host)
+	policy := `{"agentId":"` + vm.ID + `","expected":"` + string(vm.SkillPolicy) + `","policy":"` + string(store.SkillPolicyBackup) + `"}`
+	if code, body := asBrowser(srv, cookie, "PATCH", "/api/v2/sync/skills/policy", policy); code != 409 || !strings.Contains(body, "A VM takes its skill mode from its host.") {
+		t.Errorf("a VM's own skill mode: %d %s", code, body)
+	}
+	if code, body := asBrowser(srv, cookie, "POST", "/api/v2/machines/merge", `{"from":"vm-1.laptop","to":"other"}`); code < 400 || code >= 500 || !strings.Contains(body, "is a VM") {
+		t.Errorf("merging a VM's name: %d %s", code, body)
+	}
+	if code, body := asBrowser(srv, cookie, "POST", "/api/v2/sync/skills/core-add", `{"agentId":"`+vm.ID+`","reportedAt":1,"choices":[]}`); code != 404 {
+		t.Errorf("a Core addition for a VM: %d %s", code, body)
+	}
+	if all, _ := st.SyncAgentsWithVMsFor(uid); len(all) != 2 || all[0].Host != "laptop" || all[1].Host != "vm-1.laptop" || all[1].SkillPolicy != vm.SkillPolicy {
+		t.Errorf("after three refusals: %+v", all)
+	}
+}

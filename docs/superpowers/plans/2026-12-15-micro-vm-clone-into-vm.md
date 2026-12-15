@@ -160,6 +160,9 @@ VM…", and part 1, "Where VMs appear").
 
 ### Task 3: Wait for the VM's skills
 
+> Not built. A VM gets library skills only in the old skill mode, which no machine that may host VMs can have, so
+> this wait would never run. See `docs/handoffs/log/MICRO-VM-10.md`.
+
 **Files:**
 - Modify: `internal/store/store_skill_reports.go`
 - Modify: `internal/api/folder_projects_vm.go`, `internal/api/folder_projects_github.go` (`cloneJob`, the done answer)

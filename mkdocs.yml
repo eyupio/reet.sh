@@ -185,6 +185,7 @@ nav:
     - Notifications on a device: push-notifications.md
     - Support tickets: support.md
     - Remote machines: remote-machine-operations.md
+    - Sessions in reet microVMs: reet-microvms.md
     - Device checks: device-checks.md
     - Branch pruning: branch-pruning.md
     - Machine maintenance: machine-maintenance.md

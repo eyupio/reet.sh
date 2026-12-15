@@ -59,7 +59,8 @@ guided steps in place of commands that stop without saying what is next.
   - `TestAgentVMMistypedCommandIsCorrected`: `vm prep` fails with
     `reet agent vm has no "prep". Did you mean prepare? reet agent vm help lists every command.` and not the usage.
 
-- [ ] **Step 2: Run them, see them fail.** `go test ./internal/scan -run 'TestAgentVM(OnSays|PrepareRemembers|Mistyped)'`
+- [ ] **Step 2: Run them, see them fail.**
+  `go test ./internal/scan -run 'TestAgentVM(OnSays|PrepareRemembers|Mistyped)'`
 - [ ] **Step 3: Implement.** `vmNext` prints, in order and each only when true: VMs off; something missing (the set-up
   walks through it); the template has no agent reet installed; no `GH_TOKEN`; else the Ready line. `on`, `prepare`
   and `status` call it. A mistyped command is matched by prefix against the commands.
@@ -90,7 +91,8 @@ The steps, each a heading `N of 4  Title`:
 4. **Sign-ins handed to each VM.** `ANTHROPIC_API_KEY` then `GH_TOKEN`: ✓ when handed already, else asks (default
    yes) and runs `signin set`.
 
-It ends with `vmNext`. Not interactive: it prints the same four steps as commands and changes nothing.
+It ends with `vmNext`. Not interactive: it changes nothing and fails with a sentence that names the same steps as
+commands, as `reet agent terminal setup` does.
 
 `--offer`, and `OfferVMHostSetup`: silent unless the machine runs Linux, is enrolled, has terminal access on and has
 VMs off. Not interactive: one line naming `reet agent vm setup`. Interactive: one question, default no; yes runs
@@ -100,7 +102,7 @@ fails the caller.
 - [ ] **Step 1: Failing tests** in `agent_vm_setup_test.go`, driving `runVMSetup` with typed answers:
   `TestVMSetupWalksAFreshMachine` (on, template built with `--agent claude`, both sign-ins stored, ends Ready),
   `TestVMSetupStopsOnAMachineThatCannot` (nothing turned on), `TestVMSetupChangesNothingWhenDeclined`,
-  `TestVMSetupSkipsWhatIsDone`, `TestVMSetupWithoutATerminalPrintsTheCommands`,
+  `TestVMSetupSkipsWhatIsDone`, `TestVMSetupWithoutATerminalChangesNothing`,
   `TestVMSetupStopsWhenInputEnds`, `TestTheOfferAsksOnceAndDefaultsToNo`, `TestTheOfferSaysNothingWhereVMsCannotBe`.
   In `install_test.go`: the script runs `agent vm setup --offer` after sessions are turned on.
 - [ ] **Step 2: Run them, see them fail.**
@@ -117,8 +119,8 @@ fails the caller.
 **Interfaces:**
 - Produces: `vmHostOff(capabilities: Capabilities | undefined): 'off' | 'not-linux' | undefined` in `vmHost.ts`.
 
-- [ ] **Step 1: Failing tests.** Go: `TestTheVMReportSaysItIsCheckingAtFirst` (VMs on, check not answered: a report
-  whose one reason is `Checking whether this machine can run VMs…`, not nil). Web unit: `vmHostOff` is `off` for a
+- [ ] **Step 1: Failing tests.** Go: `TestTheVMReportDoesNotWaitForItsCheck` (VMs on, check not answered: a report
+  whose one reason is `It is still checking whether it can run VMs.`, not nil). Web unit: `vmHostOff` is `off` for a
   Linux machine with `vmEnd` and no report, `not-linux` for another OS, nothing with a report or without `vmEnd`.
   Browser: a machine with VMs off shows **VMs off** and, under **How to turn on**, `reet agent vm setup`; a machine
   that cannot yet names `reet agent vm setup`; 1440 px and 390 px, light and dark.

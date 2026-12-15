@@ -1,0 +1,83 @@
+# Sessions in reet microVMs
+
+An agent session can run in a **reet microVM**: a virtual machine on one of your machines, started for that session
+from the machine's template. The session clones its repository from GitHub inside it. Nothing of the machine's own
+files is shared into the VM. When its sessions are done reet destroys it, unless its clone holds work that is not on
+GitHub yet.
+
+Running VMs is off on every machine until its owner turns it on, on the machine. Nothing in reet's web pages can
+turn it on.
+
+## What a machine needs
+
+- Linux on x86-64, with KVM that the user reet runs as can open (`/dev/kvm`).
+- `qemu-system-x86_64`, `qemu-img` and `passt` installed. On Debian or Ubuntu:
+  `sudo apt-get install qemu-system-x86 qemu-utils passt`.
+- An enrolment with terminal access on. A VM is for a session.
+- A controller that is not on the same machine, and a name server that is not on the machine's own loopback.
+
+`reet agent vm status` lists whatever is missing, in sentences.
+
+## Turn it on
+
+On the machine, in a terminal:
+
+```sh
+reet agent vm setup
+```
+
+It asks about each step in turn and does nothing you did not say yes to:
+
+1. **This machine.** It checks the list above and stops there, saying what to fix, if something is missing.
+2. **Turn VMs on.** The opt-in itself.
+3. **The template.** Every VM starts as a copy of it. Building it downloads a stock image and takes several minutes;
+   the set-up builds it with reet, tmux, git, gh and Claude Code in it.
+4. **Sign-ins handed to each VM.** An Anthropic API key, so Claude Code is signed in inside a VM, and a GitHub
+   token, to clone private repositories and push. Each value is typed hidden.
+
+A step that is done already says so and asks nothing, so the set-up is safe to run again.
+
+Installing reet on a machine with `--terminal`, `reet agent enroll` and `reet agent terminal setup` each ask once,
+in a terminal, whether to run the set-up, with no as the answer if you press Enter. Without a terminal they ask
+nothing and VMs stay off.
+
+### The same by hand
+
+| Step | Command |
+| --- | --- |
+| Turn VMs on | `reet agent vm on` |
+| Make the template with Claude Code | `reet agent vm prepare --agent claude` |
+| Install anything else in the template | `reet agent vm prepare --agent claude --setup FILE` |
+| Hand each VM a sign-in | `reet agent vm signin set GH_TOKEN` |
+| Stop handing one | `reet agent vm signin remove GH_TOKEN` |
+| See what is missing, the limits and the VMs | `reet agent vm status` |
+
+Each command ends with what is left to do.
+
+## Sign-ins
+
+A sign-in is a name and a value, such as `GH_TOKEN` or `ANTHROPIC_API_KEY`. The machine keeps the value in its
+private enrolment file and hands it to each VM when the VM starts, over the VM's own channel. Inside the VM it is
+kept in memory only, never on the VM's disk. reet's pages show the names and never a value.
+
+Without `GH_TOKEN` a VM can clone public repositories only and cannot push. Without a sign-in for its agent, the
+agent in a VM starts signed out.
+
+## Where it shows in reet
+
+- **Machines.** Each connected machine's card says **Can run VMs**, **Cannot run VMs yet** with the machine's own
+  reasons, or **VMs off** with **How to turn on**. A machine that is not on Linux says **No VMs: they need Linux**.
+  A machine with terminal access off, or running a reet from before VMs, says nothing. The card also lists the
+  machine's VMs, each with **Destroy…**.
+- **Start an agent** and Home's launch bar. For a repository on GitHub, on a machine that can run VMs, **Runs**
+  offers **In a reet microVM** and **On the machine**. See [Start an agent session](start-agent-session.md).
+
+## Limits
+
+A machine runs 2 VMs at once by default, each with 2 CPUs, 4 GiB of memory and a disk that can grow to 20 GiB.
+`reet agent vm limits --vms N --cpus N --memory-mib N --disk-gib N` changes them.
+
+## Turn it off
+
+`reet agent vm off` stops new VMs. VMs that are running keep running: `reet agent vm stop NAME` shuts one down and
+keeps its disk, and `reet agent vm destroy NAME --confirm` deletes it.

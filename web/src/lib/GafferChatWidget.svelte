@@ -348,7 +348,7 @@
   }
   async function close() { wantedDraft = null; open = false;full=false; confirming = false; freshConfirm = false; historyOpen = false; choicesOpen = false; optionsOpen = false; workerOpen = false; goalOpen = false; followedOpen = false; relay = false; handedOver = false; dispose(); await tick(); focusEntry() }
   const efforts = $derived(gafferEfforts(provider?.kind ?? '', `Provider default${provider?.reasoningEffort ? ` · ${provider.reasoningEffort}` : ''}`))
-  function chooseProvider(value: string) { providerId = value; model = ''; effort = ''; manualModel = false; invalidateModels() }
+  function chooseProvider(value: string) { providerId = value; model = ''; effort = ''; manualModel = false; invalidateModels(); if (provider?.enabled) void fetchModels() }
   function invalidateModels() { modelEpoch++; modelRequest?.abort(); fetchingModels = false; models = []; modelsError = '' }
   async function fetchModels() {
     if (!provider) return
@@ -362,6 +362,7 @@
   }
   function openChoices() {
     modelBefore = {providerId, model, effort, manual:manualModel}; choicesOpen = true
+    if (provider?.enabled) void fetchModels()
   }
   function closeChoices() {
     if (modelBefore) { providerId=modelBefore.providerId; model=modelBefore.model; effort=modelBefore.effort; manualModel=modelBefore.manual }

@@ -67,6 +67,7 @@
     const p = data?.presets.find(p => p.id === id); if (!p) return
     invalidateModels(); preset = id; kind = p.kind; baseUrl = p.baseUrl; name = p.name; localOnly = p.localOnly
     model = ''; manual = false; key = ''; clearKey = false; if (!efforts().some(([value]) => value === effort)) effort = ''
+    if (p.localOnly && baseUrl) void fetchModels()
   }
   function openForm(p: GafferProvider | null) {
     editing = p; formError = ''; notice = ''; invalidateModels(); key = ''; clearKey = false
@@ -78,6 +79,7 @@
       choosePreset('openai'); effort = ''; enabled = true; allowStatus = false; allowSessions = false; allowCode = false
     }
     makeDefault = !data?.providers.some(x => x.isDefault); manual = false; formOpen = true
+    if (p) void fetchModels()
   }
   function closeForm() {
     if (saving) return
@@ -94,7 +96,7 @@
       const answer = await getGafferModels(input(), request.signal)
       if (request.signal.aborted || life.signal.aborted || mine !== epoch) return
       models = answer.models
-      if (!models.length) modelsError = 'This provider returned an empty list. You can enter its model name below.'
+      if (!models.length) modelsError = 'This provider returned an empty list.'
     } catch (e) { if (!request.signal.aborted && !life.signal.aborted && mine === epoch) modelsError = fail(e) }
     finally { if (!life.signal.aborted && mine === epoch) modelsLoading = false }
   }
@@ -184,8 +186,8 @@
             <label>Name<input bind:this={nameInput} bind:value={name} required maxlength="80" autocomplete="off" /></label>
           </div>
           {#if selectedPreset}<p class="field-help">{selectedPreset.help}</p>{/if}
-          <label>API address<input bind:value={baseUrl} oninput={invalidateModels} type="url" required placeholder="https://your-provider.example/v1" spellcheck="false" autocomplete="off" /></label>
-          <label>API key<input type="password" bind:value={key} oninput={() => { clearKey = false; invalidateModels() }} autocomplete="new-password" spellcheck="false" placeholder={savedKey ? 'Saved key kept when left blank' : 'Your provider’s key, if required'} /></label>
+          <label>API address<input bind:value={baseUrl} oninput={invalidateModels} onchange={() => { if (baseUrl && name && !key && !editing?.hasKey) void fetchModels() }} type="url" required placeholder="https://your-provider.example/v1" spellcheck="false" autocomplete="off" /></label>
+          <label>API key<input type="password" bind:value={key} onchange={() => { if (baseUrl && name && (key || savedKey)) void fetchModels() }} oninput={() => { clearKey = false; invalidateModels() }} autocomplete="new-password" spellcheck="false" placeholder={savedKey ? 'Saved key kept when left blank' : 'Your provider’s key, if required'} /></label>
           {#if editing?.hasKey}<label class="check"><input type="checkbox" bind:checked={clearKey} onchange={event => { if (event.currentTarget.checked) key = ''; invalidateModels() }} />Remove the saved key</label>{/if}
           {#if editing?.hasKey && !savedKey && !key && !clearKey}<p class="field-help">For a changed address, enter its key or choose Remove the saved key before fetching models.</p>{/if}
           <label class="check"><input type="checkbox" bind:checked={localOnly} disabled={!data?.canUseLocal} onchange={invalidateModels} />Local network only</label>
@@ -199,7 +201,7 @@
               <option value="__manual__">Enter a model name…</option>
             </select>
             {#if manual}<label>Exact model name<input bind:value={model} required maxlength="256" autocomplete="off" spellcheck="false" /></label>{/if}
-            {#if modelsError}<p class="field-help bad" role="status">{modelsError} You can also enter the model name.</p>{:else if models.length}<p class="field-help" role="status">Read {models.length} models from this provider. Test your choice after saving.</p>{:else}<p class="field-help">Fetch the provider’s live list, or enter a model name.</p>{/if}
+            {#if modelsLoading}<p class="field-help" role="status">Reading models…</p>{:else if modelsError}<p class="field-help bad" role="status">{modelsError} You can also enter the model name.</p>{:else if models.length}<p class="field-help" role="status">Read {models.length} models from this provider. Test your choice after saving.</p>{:else}<p class="field-help">Fetch the provider’s live list, or enter a model name.</p>{/if}
           </div>
           <label>Reasoning effort<select bind:value={effort}>{#each efforts() as [value, label] (value)}<option {value}>{label}</option>{/each}</select><small>Supported values depend on the model. Test connection checks your choice.</small></label>
           <details class="context-permissions"><summary>Advanced provider permissions</summary><p class="field-help">Session access is normally reviewed when you choose “Look after this session”. These controls set provider-wide data limits. Saving them sends no context.</p>

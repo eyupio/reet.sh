@@ -752,9 +752,9 @@ are those of every machine on your account:
   agent does not offer it, the stage stops when it starts.
 - **Effort** lists every level your machines report for that agent, low,
   medium and high first, and **Default effort** (the effort saved beside that starred
-  model where the machine lists it, else the agent's own). An agent a machine runs and
-  reports no level for (OpenCode and Cline, for example) shows **No effort
-  setting** and saves none. An agent none of your machines runs, or any agent
+  model where the machine lists it, else the agent’s own). When a chat accepts effort
+  but omits its list, try low, medium or high. The live agent checks the choice.
+  An agent none of your machines runs, or any agent
   when you have no machines, offers **Default effort**, low, medium and high,
   with the line under it. A saved level none of your machines offers stays,
   marked "(not offered by your machines)", with a line under it: the stage then
@@ -925,7 +925,8 @@ own agent, only on green checks, as when you approve it yourself.
 1. Choose **Add provider**, then a preset: OpenAI, Anthropic, Ollama Cloud,
    OpenCode Zen, OpenCode Go, Local Ollama or another compatible server.
 2. Give it a name, check the API address and enter its key if required.
-3. Choose **Fetch models**. Search the live results and select a model, or choose
+3. Editing a saved provider, choosing a local preset or leaving a changed key field loads models automatically.
+   Use **Fetch models** to try again. Search the live results and select a model, or choose
    **Enter a model name…** when discovery is unavailable or the list is empty.
 4. Choose the context permissions you want this provider to have. All three
    start off. A future conversation will still require access to the selected

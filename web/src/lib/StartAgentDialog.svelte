@@ -642,7 +642,7 @@
    if (!ghParsed) { ghLeft = true; failed = true; invalidMessage = true; message = ghRepo.trim() ? 'Write the repository as owner/name, or paste its github.com link.' : 'Choose a repository, or type owner/name.'; field('gh-repo')?.focus(); return }
    const host = machine.agentId, name = machine.host, vm = inVM, yolo = yoloChosen
    cloning = true; failed = false; invalidMessage = false
-   message = vm ? `Starting a VM on ${name}…` : `Getting ${ghParsed.owner}/${ghParsed.repo} ready on ${name}…`
+   message = vm ? `Starting a reet microVM on ${name}…` : `Getting ${ghParsed.owner}/${ghParsed.repo} ready on ${name}…`
    const unread = vm && vmUnread?.host === host && vmUnread.repo === ghRepo ? vmUnread.ready : undefined
    vmUnread = undefined
    const ready = unread ?? await cloneForStart(host, name, ghRepo, allProjects, life.signal, { vm, onwaiting: line => { if (!life.signal.aborted) message = line } })
@@ -657,7 +657,7 @@
     const made = await terminalFleet(life.signal).then(fleet => sessionMachines([], fleet.vms, [{ agentId: ready.project.host }])[0], () => undefined)
     cloning = false
     if (life.signal.aborted) return
-    if (!made) { vmUnread = { host, repo: ghRepo, ready }; failed = true; message = 'The VM is ready, but its details could not be read. Start again to read them: reet uses the VM it made.'; void focusAfter(() => startButton); return }
+    if (!made) { vmUnread = { host, repo: ghRepo, ready }; failed = true; message = 'The microVM is ready, but its details could not be read. Start again to read them: reet uses the microVM it made.'; void focusAfter(() => startButton); return }
     vmMachine = made
    }
    // The machine becomes its VM, and a change of machine puts the model, thinking, source and session kind back to
@@ -682,8 +682,8 @@
    }
    // A start in a VM that is not the one the person asked for stops and says so: one without the skills its host's
    // library gives it, or one whose YOLO confirmation, which named the machine, was dropped as the machine became its VM.
-   const pause = !vm ? '' : [ready.withoutSkills ? 'The VM is ready, but its skills had not arrived. Start again to carry on without them.' : '',
-    yolo && !yoloChosen ? `${ready.withoutSkills ? 'YOLO' : 'The VM is ready. YOLO'} was confirmed for ${name}, not for its VM. Choose YOLO again, or start to be asked.` : ''].filter(Boolean).join(' ')
+   const pause = !vm ? '' : [ready.withoutSkills ? 'The microVM is ready, but its skills had not arrived. Start again to carry on without them.' : '',
+    yolo && !yoloChosen ? `${ready.withoutSkills ? 'YOLO' : 'The microVM is ready. YOLO'} was confirmed for ${name}, not for its microVM. Choose YOLO again, or start to be asked.` : ''].filter(Boolean).join(' ')
    if (pause) { message = pause; void focusAfter(() => startButton); return }
    return start()
   }
@@ -925,7 +925,7 @@
     <div class="field approvals" role="radiogroup" aria-labelledby={`${id}-runs-label`} aria-describedby={`${id}-runs-why`}>
      <span class="legend" id={`${id}-runs-label`}>Runs</span>
      <div class="approval-choices">
-      <label class:on={!onMachine}><input type="radio" name={`${id}-runs`} value="vm" checked={!onMachine} disabled={locked} onchange={() => { onMachine = false; edited() }} />In a VM</label>
+      <label class:on={!onMachine}><input type="radio" name={`${id}-runs`} value="vm" checked={!onMachine} disabled={locked} onchange={() => { onMachine = false; edited() }} />In a reet microVM</label>
       <label class:on={onMachine}><input type="radio" name={`${id}-runs`} value="machine" checked={onMachine} disabled={locked} onchange={() => { onMachine = true; edited() }} />On the machine</label>
      </div>
      <p class="hint" id={`${id}-runs-why`}>{onMachine ? `Runs on ${machine?.host} itself.` : runs.line}</p>
@@ -937,7 +937,7 @@
     <div class="field">
      <label for={`${id}-gh-repo`}>Repository</label>
      <RepoField id={`${id}-gh-repo`} {machine} bind:value={ghRepo} problem={ghProblem} disabled={locked} onleave={() => (ghLeft = true)} onsignedout={(e) => onsignedout?.(e)} />
-     {#if inVM && ghParsed && machine}<p class="hint">reet starts a fresh VM on {machine.host}, clones {ghParsed.owner}/{ghParsed.repo} in it and starts the agent there.</p>
+     {#if inVM && ghParsed && machine}<p class="hint">reet starts a fresh microVM on {machine.host}, clones {ghParsed.owner}/{ghParsed.repo} in it and starts the agent there.</p>
      {:else if known}<p class="hint">Starts in your project {known.name}, {known.dir}.</p>
      {:else if ghParsed && machine}<p class="hint">reet clones it to {cloneFolder(ghParsed)} on {machine.host} and starts the agent there. Once its sessions are done reet removes the clone, unless that would lose work.</p>{/if}
     </div>

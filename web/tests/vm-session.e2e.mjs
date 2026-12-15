@@ -16,7 +16,7 @@ const vms = [
  {agentId:'vmagent2',host:'vm-9c02.studio',parentId:'m-studio',ready:false,serverEnabled:true,gone:true},
  {agentId:'vmagent3',host:'vm-77d0.studio',parentId:'m-studio',ready:true,serverEnabled:true,capabilities:caps},
 ]
-const IN_VM = 'studio · in a VM', DESTROYED = 'studio · in a VM, destroyed'
+const IN_VM = 'studio · reet microVM', DESTROYED = 'studio · reet microVM, destroyed'
 const health = () => ({serverNow:Date.now(),machines:[{agentId:studio.agentId,host:studio.host,state:'connected',capabilities:caps,connection:{connected:true,reportFresh:true,missedProbes:0,reconnects:0,path:'direct'}}]})
 const session = (id, agentId, title, state) => ({id,agentId,title,state,createdAt:Date.now()-7_200_000,updatedAt:Date.now()-720_000,exitCode:null,tool:'claude'})
 const sessions = [
@@ -54,7 +54,7 @@ try {
    const {page, context, errors} = await open({width, theme, path:'/sessions'})
    try {
     // Wide, the navigation lists it as well.
-    await expect(page.getByRole('button', {name:/Fix the importer.*studio · in a VM/}).first()).toBeVisible()
+    await expect(page.getByRole('button', {name:/Fix the importer.*studio · reet microVM/}).first()).toBeVisible()
     await noRawNames(page)
     expect(errors).toEqual([])
    } finally { await context.close() }
@@ -81,14 +81,14 @@ try {
     await expect(page.locator('.pane')).toHaveAttribute('data-connection-state','live')
     await expect(page.locator('.session-screen .head')).toContainText(IN_VM)
     // The session navigation, where it is shown beside the session, names the VM's session's machine too.
-    if (width > 800) await expect(page.locator('#terminal-sessions li').filter({hasText:'Fix the im'})).toContainText(/studio · in a vm/i)
+    if (width > 800) await expect(page.locator('#terminal-sessions li').filter({hasText:'Fix the im'})).toContainText(/studio · reet microvm/i)
     await noRawNames(page)
     if (shots) await page.screenshot({path:`${shots}/vm-session-screen-${width}-${theme}.png`})
     // Nothing offers to start on the VM: the chooser names no machine, and Start an agent lists the machines alone.
     await page.getByRole('button', {name:'New session'}).first().click()
     const chooser = page.locator('dialog[open]')
     await expect(chooser.getByText('Agent session')).toBeVisible()
-    await expect(chooser).not.toContainText('in a VM')
+    await expect(chooser).not.toContainText('microVM')
     await chooser.getByText('Agent session').click()
     const start = page.locator('dialog[open]').filter({hasText:'Start an agent'})
     await expect(start.getByLabel('Machine')).toBeVisible()

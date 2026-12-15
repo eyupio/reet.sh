@@ -46,7 +46,7 @@ export function vmCount(n: number): string {
  */
 export function sessionMachines<M extends { agentId: string; host: string; gone?: boolean }>(machines: readonly M[], vms: readonly M[] | undefined, sessions: readonly { agentId: string }[]): M[] {
   const used = new Set(sessions.map(s => s.agentId))
-  return [...machines, ...(vms ?? []).filter(vm => used.has(vm.agentId)).map(vm => ({ ...vm, host: `${vm.host.slice(vm.host.indexOf('.') + 1)} · in a VM${vm.gone ? ', destroyed' : ''}` }))]
+  return [...machines, ...(vms ?? []).filter(vm => used.has(vm.agentId)).map(vm => ({ ...vm, host: `${vm.host.slice(vm.host.indexOf('.') + 1)} · reet microVM${vm.gone ? ', destroyed' : ''}` }))]
 }
 
 /**
@@ -58,10 +58,10 @@ export function vmChoice(machine: { host: string; capabilities?: Capabilities } 
   const report = machine?.capabilities?.vmHost
   if (!machine || !report) return undefined
   const why = vmHostMissing(report)[0]
-  if (why) return { offer: false, line: `${machine.host} cannot run VMs yet. ${why.replace(/\.$/, '')}.` }
+  if (why) return { offer: false, line: `${machine.host} cannot run reet microVMs yet. ${why.replace(/\.$/, '')}.` }
   // The controller refuses a start in a VM on a machine that cannot both make one and end it.
-  if (!machine.capabilities?.vmMake || !machine.capabilities?.vmEnd) return { offer: false, line: `${machine.host} needs a newer reet to start a session in a VM.` }
-  if (!github) return { offer: false, line: 'A VM needs a repository on GitHub. Choose From GitHub to start in one.' }
-  const line = `A fresh VM from this machine's template. Nothing else on ${machine.host} is visible to it.`
-  return { offer: true, line: (report.signIns ?? []).includes('GH_TOKEN') ? line : `${line} Its VMs are handed no GitHub sign-in, so only a public repository can be cloned and nothing can be pushed.` }
+  if (!machine.capabilities?.vmMake || !machine.capabilities?.vmEnd) return { offer: false, line: `${machine.host} needs a newer reet to start a session in a reet microVM.` }
+  if (!github) return { offer: false, line: 'A reet microVM needs a repository on GitHub. Choose From GitHub to start in one.' }
+  const line = `A fresh reet microVM from this machine's template. Nothing else on ${machine.host} is visible to it.`
+  return { offer: true, line: (report.signIns ?? []).includes('GH_TOKEN') ? line : `${line} Its microVMs are handed no GitHub sign-in, so only a public repository can be cloned and nothing can be pushed.` }
 }

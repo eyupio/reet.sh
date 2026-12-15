@@ -354,7 +354,7 @@ export async function terminalHistory(id: string, signal?: AbortSignal): Promise
 export const LOCKED_SENTENCE = 'Locked on the machine. Only someone there can unlock it, with `reet agent unlock`.'
 export function readiness(machine?: TerminalMachine): string {
   if (!machine) return 'Choose an enrolled machine.'
-  if (machine.gone) return 'This VM was destroyed.'
+  if (machine.gone) return 'This microVM was destroyed.'
   if (machine.locked || machine.capabilities?.locked) return LOCKED_SENTENCE
   if (machine.serverEnabled===false) return 'Remote terminals are disabled on this server. Run reet terminal start on the controller, with accounts mode and an HTTPS public URL configured. Monitoring and local shells remain available.'
   const caps = machine.capabilities

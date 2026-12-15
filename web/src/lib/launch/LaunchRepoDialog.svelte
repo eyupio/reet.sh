@@ -62,7 +62,7 @@
     })
     if (life.signal.aborted) return
     working = false
-    if ('project' in answer) { dialog?.close(); onchosen(answer.project, answer.withoutSkills ? 'The VM is ready, but its skills had not arrived. Start to carry on without them.' : undefined); return }
+    if ('project' in answer) { dialog?.close(); onchosen(answer.project, answer.withoutSkills ? 'The microVM is ready, but its skills had not arrived. Start to carry on without them.' : undefined); return }
     if ('signedout' in answer) { onsignedout?.(answer.signedout); return }
     failed = true
     message = answer.sentence
@@ -93,7 +93,7 @@
           <div class="field" role="radiogroup" aria-labelledby={`${id}-runs-label`} aria-describedby={`${id}-runs-why`}>
             <span class="label" id={`${id}-runs-label`}>Runs</span>
             <div class="runs">
-              <label class:on={!onMachine}><input type="radio" name={`${id}-runs`} value="vm" checked={!onMachine} onchange={() => (onMachine = false)} />In a VM</label>
+              <label class:on={!onMachine}><input type="radio" name={`${id}-runs`} value="vm" checked={!onMachine} onchange={() => (onMachine = false)} />In a reet microVM</label>
               <label class:on={onMachine}><input type="radio" name={`${id}-runs`} value="machine" checked={onMachine} onchange={() => (onMachine = true)} />On the machine</label>
             </div>
             <p class="hint" id={`${id}-runs-why`}>{onMachine ? `Runs on ${machine?.host} itself.` : runs.line}</p>
@@ -106,7 +106,7 @@
         </div>
         {#if parsed && machine}
           <p class="where">
-            {#if inVM}reet starts a fresh VM on {machine.host} and clones {parsed.owner}/{parsed.repo} in it. The bar names it when it's done.
+            {#if inVM}reet starts a fresh microVM on {machine.host} and clones {parsed.owner}/{parsed.repo} in it. The bar names it when it's done.
             {:else if known}Uses the project <b>{known.name}</b> on {machine.host}.
             {:else}reet clones it to <span class="path">{cloneFolder(parsed)}</span> on {machine.host} and removes it once nothing uses it and nothing would be lost.{/if}
           </p>

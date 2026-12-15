@@ -87,7 +87,7 @@ func (s *Store) CreateVMEnrolCode(uid int64, parentID, name, hash string, expire
 		if n >= max {
 			return ErrEnrolCodeLimit
 		}
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM sync_agents WHERE user_id=? AND parent_id=?`, uid, parentID).Scan(&vms); err != nil {
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM sync_agents WHERE user_id=? AND parent_id=? AND gone_at=0`, uid, parentID).Scan(&vms); err != nil {
 			return err
 		}
 		if vms+n >= MaxVMsPerHost {
@@ -161,6 +161,13 @@ func (s *Store) EnrolWithCode(hash, host, version, commit, replaces string) (uid
 			return err
 		}
 		existing, err := scanAgent(tx.QueryRow(`SELECT `+agentCols+` FROM sync_agents WHERE user_id=? AND host=? COLLATE NOCASE`, uid, canonical))
+		if err == nil && existing.GoneAt > 0 {
+			// A destroyed VM's record is not a machine to replace: it gives up its name, as it does to a new VM.
+			if err = goneGivesUpNameTx(tx, uid, existing.ID, existing.Host); err != nil {
+				return err
+			}
+			err = sql.ErrNoRows
+		}
 		if errors.Is(err, sql.ErrNoRows) {
 			a = SyncAgent{ID: syncID(), Host: canonical, Version: cleanAgentBuild(version), Commit: cleanAgentBuild(commit), LastSeen: now(), AutoUpdate: true, SkillPolicy: SkillPolicyScan}
 			_, err = tx.Exec(`INSERT INTO sync_agents(id,user_id,host,secret_hash,version,source_commit,last_seen,paused,auto_update,enrolled_via,skill_policy) VALUES(?,?,?,?,?,?,?,0,1,?,?)`, a.ID, uid, a.Host, secretHash(secret), a.Version, a.Commit, a.LastSeen, EnrolledByCode, a.SkillPolicy)
@@ -202,14 +209,25 @@ func vmNameFreeTx(tx *sql.Tx, uid int64, host string) error {
 	if !strings.EqualFold(canonical, host) {
 		return EnrolNameTaken(host + " is another name for " + canonical + ". Give the VM another name.")
 	}
-	var taken string
-	switch err := tx.QueryRow(`SELECT host FROM sync_agents WHERE user_id=? AND host=? COLLATE NOCASE`, uid, host).Scan(&taken); {
+	var taken, id string
+	var gone bool
+	switch err := tx.QueryRow(`SELECT host,id,gone_at>0 FROM sync_agents WHERE user_id=? AND host=? COLLATE NOCASE`, uid, host).Scan(&taken, &id, &gone); {
+	case err == nil && gone:
+		return goneGivesUpNameTx(tx, uid, id, taken)
 	case err == nil:
 		return EnrolNameTaken("A machine called " + taken + " is already enrolled. Give the VM another name.")
 	case !errors.Is(err, sql.ErrNoRows):
 		return err
 	}
 	return nil
+}
+
+// goneGivesUpNameTx renames a destroyed VM's record so that its name is free. "~" is in no VM's name, so the name it
+// takes is free too.
+func goneGivesUpNameTx(tx *sql.Tx, uid int64, id, host string) error {
+	name, rest, _ := strings.Cut(host, ".")
+	_, err := tx.Exec(`UPDATE sync_agents SET host=? WHERE user_id=? AND id=?`, name+"~"+id[:min(6, len(id))]+"."+rest, uid, id)
+	return err
 }
 
 // enrolVMTx enrols a VM under its host with the name its code holds, whatever

@@ -89,6 +89,8 @@ func TestTemporaryProjectWaitsWhileNewOrInUse(t *testing.T) {
 		f := browseAPIFixture(t, cloneRemoveCaps())
 		p := f.temporaryProject(t)
 		f.machineClone(cleanClone(), terminalproto.RepoCloneRemoved{Dir: siteCloneDir})
+		// The controller's own pass would settle an outcome that has nothing to start, and this one is to be running.
+		f.srv.s.gafferProviders.Close()
 		if _, err := f.st.CreateGafferOutcomeFor(f.uid, store.GafferOutcome{Objective: "Ship it", State: "starting", ProjectID: p.ID, AgentID: f.agent, Dir: p.Dir}); err != nil {
 			t.Fatal(err)
 		}

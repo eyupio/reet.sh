@@ -9,10 +9,11 @@
   import { ApiError, getProfile, loadMachineState, listGafferGoals, listGafferOutcomes, loadNewSkills, UnauthorizedError, type NewSkill, type SyncState, type GafferGoalOverviewView } from '../api'
   import { FACTORY_SESSION_END_DEFAULT, factoryMembers, factorySessionEndModeOf, offFinishedFactory, type FactoryMember, type FactorySessionEndMode } from '../gafferOutcome'
   import { gafferChatEntry, GAFFER_GOALS_CHANGED } from '../gafferContext'
-  import { createTerminal, folderProjectList, listProjectGroups, machineHealth, markSessionSeen, readiness, terminalMachines, folderProjectForLegacy, sessionHref, terminalSessions, TerminalError,
+  import { createTerminal, folderProjectList, listProjectGroups, machineHealth, markSessionSeen, readiness, terminalFleet, folderProjectForLegacy, sessionHref, terminalSessions, TerminalError,
     refusalSentence, type FolderProject, type MachineHealth, type ProjectGroup, type TerminalMachine, type TerminalSession } from '../terminal/api'
   import { notStartedText, refusalText, titleFor } from '../agentLaunch'
   import { hasPending } from '../attention'
+  import { sessionMachines } from '../vmHost'
   import { announceWaiting, fleetCards, handedProjects, reporting, inFlight, projectRunning, projectWorktrees, sessionOwners, type FleetCard, type GroupBy, type HomeSession } from '../home'
   import { clampRailWidth, RAIL_DEFAULT, readWidth } from '../shell/workspaceLayout'
   import type { LaunchDefaults } from '../launchBar'
@@ -105,6 +106,11 @@
   }
   // The terminal machines (with readiness and launch capabilities), read with the rest for Start an agent and every start.
   let terminals = $state<TerminalMachine[] | undefined>()
+  // A session may be on a VM, which is never one of the machines to start on. `known` is where a session's machine is
+  // looked up, and `named` is the health report's names with the VMs' beside them.
+  let vmList = $state<TerminalMachine[]>([])
+  const known = $derived(sessionMachines(terminals ?? [], vmList))
+  const named = $derived([...(health ?? []).map(m => ({ agentId: m.agentId, host: m.host })), ...sessionMachines([], vmList).map(m => ({ agentId: m.agentId, host: m.host }))])
   let savedWaiting = $state(0)
   // The project an address chose (/?project=<id>): its card is marked and the board is narrowed to it.
   let chosen = $state(new URLSearchParams(location.search).get('project') ?? '')
@@ -155,7 +161,7 @@
   const machineReporting = $derived(new Map(cards.map(c => [c.agentId, reporting(c)])))
   // What waits for the person, by the one rule every page uses (whatWaits): Factory items, sessions and Gaffer's goals
   // together, oldest first. The bell and the title count all of it; the page shows what is in the chosen project or group.
-  const waits = $derived(whatWaits(sessions ?? [], now, owners, health ?? [], factoryRecords, followups?.goals, desks, newSkills))
+  const waits = $derived(whatWaits(sessions ?? [], now, owners, named, factoryRecords, followups?.goals, desks, newSkills))
   // Home's session lists leave desk sessions out, and the stages the Factory has finished with: their pipeline is the item
   // that says what became of them. A desk session leaves the lists even while its Factory pipeline is working; the
   // pipeline itself still shows as a Factory item.
@@ -334,7 +340,7 @@
         writer ? folderProjectList(bounded()) : Promise.resolve(undefined),
         writer ? listProjectGroups(bounded()) : Promise.resolve(undefined),
         // The launch bar's machines: readiness and launch capabilities change while Home stays open, so they are read with the rest.
-        writer ? terminalMachines(bounded()) : Promise.resolve(undefined),
+        writer ? terminalFleet(bounded()) : Promise.resolve(undefined),
         writer && accounts ? listGafferGoals(bounded()) : Promise.resolve(undefined),
         // The Factory's pipelines, read with the sessions so a pipeline's session is never shown twice while one is late.
         // A failed read keeps the last pipelines and says so; 403 and 404 are an account without Gaffer, and stay quiet.
@@ -367,7 +373,7 @@
         if (s.status === 'fulfilled' && s.value) { sessions = s.value; sessionsFailed = false } else { failed = true; sessionsFailed = sessions === undefined }
         if (p.status === 'fulfilled' && p.value) { projects = p.value.projects; savedWaiting = p.value.savedWaiting ?? 0; projectsFailed = false } else { failed = true; projectsFailed = projects === undefined }
         if (g.status === 'fulfilled' && g.value) { groups = g.value; groupsFailed = false } else { failed = true; groupsFailed = groups === undefined }
-        if (t.status === 'fulfilled' && t.value) terminals = t.value; else failed = true
+        if (t.status === 'fulfilled' && t.value) { terminals = t.value.machines; vmList = t.value.vms } else failed = true
         // Never a problem line nor a sign-out: without the desks Home shows every session, as it did before desks.
         if (d.status === 'fulfilled' && d.value) { desks = d.value; desksFailed = false } else if (writer) desksFailed = true
         if (n.status === 'fulfilled' && n.value) newSkills = n.value
@@ -400,7 +406,7 @@
     try { localStorage.setItem(`reet.home.view.${userId}`, view) } catch { /* The view still works for this visit. */ }
   }
   const continueSessions = $derived((listed ?? []).filter(s => scopedIds === undefined || scopedIds.includes(s.projectId ?? '')))
-  const continueGroups = $derived(inFlight(continueSessions, owners, health ?? [], continueGroup, now))
+  const continueGroups = $derived(inFlight(continueSessions, owners, named, continueGroup, now))
   const continueOffline = $derived((health ?? []).filter(m => m.state !== 'connected' && continueSessions.some(s => s.agentId === m.agentId)).map(m => ({agentId: m.agentId, host: m.host})))
   const projectColours = $derived(new Map((projects ?? []).map(p => [p.id, p.colour])))
   const showWorkbench = $derived(sessions !== undefined && !sessionsFailed && !scope && continueGroups.length === 0)
@@ -519,7 +525,7 @@
   }
   // The next page never arrived (the bar let go after a few seconds): say what started, with the way to it.
   function leaveFailed(session: TerminalSession) {
-    const host = health?.find(m => m.agentId === session.agentId)?.host ?? terminals?.find(m => m.agentId === session.agentId)?.host ?? session.agentId
+    const host = health?.find(m => m.agentId === session.agentId)?.host ?? known.find(m => m.agentId === session.agentId)?.host ?? session.agentId
     notice = { text: `Started ${session.title} on ${host}.`, href: sessionHref(session) }
     void load(true)
   }
@@ -756,13 +762,13 @@
         {/if}
         {#if scope}<p class="continue-scope">{scopeName} <button type="button" class="btn" onclick={() => (scope = null)}>Show all projects</button></p>{/if}
         {#if showWorkbench}<StartWorkbench factory={accounts} onDesks={deskShells} machines={health === undefined ? undefined : { total: cards.length, connected: connected.length }} {canAdd} quiet={guideShowing} onguide={guideBack ? () => void firstRun?.restore() : undefined}
-          machinesHref="/machines" addHref={machinesAt(accounts ? 'add-machine' : 'connect-machine')} onchoose={startFromWorkbench} onplan={() => void planFromWorkbench()} />{:else}<InFlight heading="Continue working" onDesks={deskShells} {factory} groups={continueGroups} {owners} machines={health ?? []} offline={continueOffline} {now} loaded={sessions !== undefined} failed={sessionsFailed}
-          groupBy={continueGroup} onchoose={value => (continueGroup = value)} {projectColours} terminals={terminals ?? []} {removeDefault} {factorySessionEndDefault}
+          machinesHref="/machines" addHref={machinesAt(accounts ? 'add-machine' : 'connect-machine')} onchoose={startFromWorkbench} onplan={() => void planFromWorkbench()} />{:else}<InFlight heading="Continue working" onDesks={deskShells} {factory} groups={continueGroups} {owners} machines={health ?? []} names={named} offline={continueOffline} {now} loaded={sessions !== undefined} failed={sessionsFailed}
+          groupBy={continueGroup} onchoose={value => (continueGroup = value)} {projectColours} terminals={known} {removeDefault} {factorySessionEndDefault}
           onchanged={() => load(true)} onnotice={value => (notice = value)} onsignedout={() => { life.abort(); onsignedout(new UnauthorizedError()) }} />{/if}
       </div>
       {/if}
       <div hidden={homeView !== 'board'}>
-      <SessionBoard bind:this={board} embedded {factory} {userId} sessions={listed} {sessionsFailed} projects={projects ?? []} machines={terminals ?? []} health={health ?? []} {profile} {now} initialProject={launchProject ?? chosen} {removeDefault} {factorySessionEndDefault} onbacklog={count => (backlogCount = count)}
+      <SessionBoard bind:this={board} embedded {factory} {userId} sessions={listed} {sessionsFailed} projects={projects ?? []} machines={terminals ?? []} {known} health={health ?? []} {profile} {now} initialProject={launchProject ?? chosen} {removeDefault} {factorySessionEndDefault} onbacklog={count => (backlogCount = count)}
         scopeIds={scopedIds} scopeKind={scope?.kind} scopeName={scopeName} onclearscope={() => (scope = null)}
         onchanged={() => load(true)} onstart={(opener) => startNewSession(opener)} onsignedout={() => { life.abort(); onsignedout(new UnauthorizedError()) }} />
       </div>

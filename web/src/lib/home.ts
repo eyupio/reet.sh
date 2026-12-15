@@ -258,7 +258,7 @@ export function attentionGroup(s: HomeSession): string {
  * project each session was started in, by name, then the rest under their machine), by machine (the person's machine
  * order), by state, or by attention (what needs the person first).
  */
-export function inFlight(sessions: HomeSession[], owners: Map<string, SessionOwner>, machines: MachineHealth[], groupBy: GroupBy, now: number): Group[] {
+export function inFlight(sessions: HomeSession[], owners: Map<string, SessionOwner>, machines: Pick<MachineHealth, 'agentId' | 'host'>[], groupBy: GroupBy, now: number): Group[] {
   return groupSessions(sessions.filter(s => live(s) || now - s.updatedAt <= FINISHED_KEPT_MS), owners, machines, groupBy)
 }
 

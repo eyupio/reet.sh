@@ -1,5 +1,6 @@
 <script lang="ts">
   import { projectRepo, projectSource } from '../githubRepo'
+  import { sessionMachines } from '../vmHost'
   import { onMount, tick } from 'svelte'
   import AgentControl from '../AgentControl.svelte'
   import InterfaceMark from './InterfaceMark.svelte'
@@ -15,7 +16,7 @@
   import { PROJECT_COLOURS, projectColourHex } from '../projectColour'
   import { listDesks } from '../desks/api'
   import { agentChoicesOf, sessionColourOf, filterSessions, filtersOn, offlineSentence, rowMeta, searchSessions, sessionGroups, stateBucket, tabFromMenu, type MachineName, type SessionFilter, type SessionSort, type StateFilter } from '../sessions'
-  import { folderProjectList, listProjectGroups, machineHealth, sessionHref, terminalMachines, terminalSessions, TerminalError,
+  import { folderProjectList, listProjectGroups, machineHealth, sessionHref, terminalFleet, terminalSessions, TerminalError,
     type FolderProject, type MachineHealth, type ProjectGroup, type TerminalMachine, type TerminalSession } from '../terminal/api'
   import SessionActions from './SessionActions.svelte'
   import { FACTORY_SESSION_END_DEFAULT, factoryMembers, factorySessionEndModeOf, offFinishedFactory, sessionAgent, type FactoryMember, type FactorySessionEndMode } from '../gafferOutcome'
@@ -70,6 +71,9 @@
   let projects = $state<FolderProject[] | undefined>()
   let projectGroups = $state<ProjectGroup[] | undefined>()
   let terminals = $state<TerminalMachine[] | undefined>()
+  // A session may be on a VM, which is never one of the machines: `known` is where a session's machine is looked up.
+  let vmList = $state<TerminalMachine[]>([])
+  const known = $derived(sessionMachines(terminals ?? [], vmList))
   let health = $state<MachineHealth[] | undefined>()
   let now = $state(Date.now())
   let checking = $state(false), failed = $state(false), projectsFailed = $state(false), groupsFailed = $state(false), denied = $state(false)
@@ -96,7 +100,7 @@
 
   // Machine names from the terminal machines, then any the health report adds.
   const machines = $derived.by<MachineName[]>(() => {
-    const out: MachineName[] = (terminals ?? []).map(m => ({ agentId: m.agentId, host: m.host }))
+    const out: MachineName[] = known.map(m => ({ agentId: m.agentId, host: m.host }))
     for (const m of health ?? []) if (!out.some(x => x.agentId === m.agentId)) out.push({ agentId: m.agentId, host: m.host })
     return out
   })
@@ -153,15 +157,15 @@
     const mine = ++generation
     loading = true; checking = true
     try {
-      const [s, p, t, h, g, d, o] = await Promise.allSettled([terminalSessions(bounded()), folderProjectList(bounded()), terminalMachines(bounded()), machineHealth(bounded()), listProjectGroups(bounded()), listDesks(bounded()), listGafferOutcomes(bounded())])
+      const [s, p, t, h, g, d, o] = await Promise.allSettled([terminalSessions(bounded()), folderProjectList(bounded()), terminalFleet(bounded()), machineHealth(bounded()), listProjectGroups(bounded()), listDesks(bounded()), listGafferOutcomes(bounded())])
       if (life.signal.aborted || mine !== generation) return
       if ([s, p, t, h].some(r => r.status === 'rejected' && refused(r.reason))) return signOut()
       // An account that lost terminal access (403) is shown nothing it can no longer open, as the workspace does.
       denied = [s, t].some(r => r.status === 'rejected' && r.reason instanceof TerminalError && r.reason.status === 403)
-      if (denied) { sessions = []; terminals = []; failed = false; return }
+      if (denied) { sessions = []; terminals = []; vmList = []; failed = false; return }
       let bad = false
       if (s.status === 'fulfilled') sessions = s.value; else bad = true
-      if (t.status === 'fulfilled') terminals = t.value; else bad = true
+      if (t.status === 'fulfilled') { terminals = t.value.machines; vmList = t.value.vms } else bad = true
       // The projects keep what was last read; only a first read that fails says so, in their own section.
       if (p.status === 'fulfilled') { projects = p.value.projects; savedWaiting = p.value.savedWaiting ?? 0; projectsFailed = false } else projectsFailed = projects === undefined
       // Without groups the rail shows every project ungrouped; a failed read keeps what it had.
@@ -438,7 +442,7 @@
     <button role="menuitem" onclick={openWorktrees}>Worktrees…</button>
   </div>
 {/if}
-<SessionActions bind:this={actions} machines={machines} {offline} {terminals} {removeDefault} {factorySessionEndDefault}
+<SessionActions bind:this={actions} machines={machines} {offline} terminals={terminals && known} {removeDefault} {factorySessionEndDefault}
   onsignedout={signOut} onchanged={() => load(true)} ondesks={() => void load(true)} onnotice={(n) => (notice = n)}
   onopen={(item) => (openActionsFor = item.id)} onclose={() => (openActionsFor = '')} />
 {#if commandsOpen}<CommandLibrary onclose={() => void closeCommands()} />{/if}

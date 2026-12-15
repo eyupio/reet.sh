@@ -1168,7 +1168,7 @@ try {
   await expect(runsGroup(d).getByRole('radio',{name:'On the machine',exact:true})).not.toBeChecked()
   await expect(runsGroup(d).getByText(FRESH,{exact:true})).toBeVisible()
   await d.getByRole('textbox',{name:'Repository',exact:true}).fill('eyupio/reet.sh')
-  await expect(d.getByText("reet starts a fresh microVM on studio and clones eyupio/reet.sh in it. The bar names it when it's done. The microVM stays on studio until you destroy it on Machines.",{exact:true})).toBeVisible()
+  await expect(d.getByText("reet starts a fresh microVM on studio and clones eyupio/reet.sh in it. The bar names it when it's done. Once its sessions are done reet destroys the microVM, unless that would lose work.",{exact:true})).toBeVisible()
   expect(await noSideways(page)).toBe(true)
   if (process.env.REET_UI_SCREENSHOTS) await page.screenshot({path:`${process.env.REET_UI_SCREENSHOTS}/launch-vm-${screen.width}-${screen.theme}.png`})
   for (const radio of await runsGroup(d).locator('label').all()) expect((await radio.boundingBox()).height, 'a choice a finger can press').toBeGreaterThanOrEqual(screen.touch ? 44 : 36)

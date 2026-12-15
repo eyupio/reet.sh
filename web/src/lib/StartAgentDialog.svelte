@@ -937,7 +937,7 @@
     <div class="field">
      <label for={`${id}-gh-repo`}>Repository</label>
      <RepoField id={`${id}-gh-repo`} {machine} bind:value={ghRepo} problem={ghProblem} disabled={locked} onleave={() => (ghLeft = true)} onsignedout={(e) => onsignedout?.(e)} />
-     {#if inVM && ghParsed && machine}<p class="hint">reet starts a fresh microVM on {machine.host}, clones {ghParsed.owner}/{ghParsed.repo} in it and starts the agent there.</p>
+     {#if inVM && ghParsed && machine}<p class="hint">reet starts a fresh microVM on {machine.host}, clones {ghParsed.owner}/{ghParsed.repo} in it and starts the agent there. Once its sessions are done reet destroys the microVM, unless that would lose work.</p>
      {:else if known}<p class="hint">Starts in your project {known.name}, {known.dir}.</p>
      {:else if ghParsed && machine}<p class="hint">reet clones it to {cloneFolder(ghParsed)} on {machine.host} and starts the agent there. Once its sessions are done reet removes the clone, unless that would lose work.</p>{/if}
     </div>

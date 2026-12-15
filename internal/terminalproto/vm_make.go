@@ -12,6 +12,13 @@ const MaxVMMakeDetail = 300
 // SupportsVMMake reports whether features includes vm-make-v1.
 func SupportsVMMake(features string) bool { return ParseFeatures(features).Has(VMMakeFeature) }
 
+// VMAgainFeature lets the controller ask a machine to start a VM it kept, and
+// lets the machine say what a kept VM's disk takes.
+const VMAgainFeature = "vm-again-v1"
+
+// SupportsVMAgain reports whether features includes vm-again-v1.
+func SupportsVMAgain(features string) bool { return ParseFeatures(features).Has(VMAgainFeature) }
+
 // vmNameRE is a VM's name on its host, as the host itself checks it.
 var vmNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
 
@@ -20,6 +27,9 @@ var vmNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
 // negotiated vm-make-v1.
 type VMMake struct {
 	Name string `json:"name"`
+	// Again boots the VM of that name the machine already has, kept from
+	// before, and makes none. It is sent only where vm-again-v1 was agreed.
+	Again bool `json:"again,omitempty"`
 }
 
 func (VMMake) kind() string  { return "vm_make" }

@@ -15,7 +15,7 @@ const project = {id:'fp-vm',host:VM,machine:'vm-a41f.studio',dir:'/home/ubuntu/r
 const FRESH = "A fresh reet microVM from this machine's template. Nothing else on studio is visible to it."
 
 // One dialog, opened on a machine with `extra` capabilities. `answers` are the clone's status reads, in order.
-async function open({width, theme, extra, answers, routes = {}, known = []}) {
+async function open({width, theme, extra, answers, routes = {}, known = [], vmExtra = {}}) {
  const seen = {clones:[], creates:[], vms:[]}
  const reads = [...answers]
  const opened = await openWorkspace(browser, {width, height:900, theme, touch:width<=800, sessionFocus:false, terminalStatus:active, terminalMachines:[], routes:{
@@ -33,7 +33,7 @@ async function open({width, theme, extra, answers, routes = {}, known = []}) {
   [`/api/v2/folder-projects/clones/${CLONE}`]: () => {
    const answer = reads.shift() ?? {state:'cloning',stage:'clone'}
    // The controller lists the VM once its agent has connected.
-   if (answer.state === 'done') seen.vms = [{agentId:VM,host:'vm-a41f.studio',parentId:A,ready:true,serverEnabled:true,capabilities:{...caps,...extra,vmHost:undefined,vmMake:undefined,vmEnd:undefined}}]
+   if (answer.state === 'done') seen.vms = [{agentId:VM,host:'vm-a41f.studio',parentId:A,ready:true,serverEnabled:true,capabilities:{...caps,...extra,vmHost:undefined,vmMake:undefined,vmEnd:undefined,...vmExtra}}]
    return answer
   },
   '/api/v2/terminal/commands': {commands:[]},
@@ -213,6 +213,101 @@ try {
    expect(seen.creates[0].agentId).toBe(A)
    expect(seen.clones).toEqual([])
    await expect(dialog.getByText(/VM/)).toHaveCount(0)
+  } finally { await context.close() }
+ }
+ // A saved project with a repository on GitHub is offered the microVM too, and it is the choice already made. The VM's
+ // clone is asked for like the project, which is how it gets the project's base branch and settings.
+ const site = {...project, id:'fp-site', host:A, machine:'studio', dir:'/home/u/site', baseBranch:'develop', origin:undefined, cloned:undefined, temporary:undefined, remote:'acme/site'}
+ const notes = {...site, id:'fp-notes', dir:'/home/u/notes', name:'notes', remote:undefined}
+ const saved = {known:[site, notes], routes:{'/api/v2/folder-projects/fp-site': site, '/api/v2/folder-projects/fp-notes': notes}}
+ const SAVED_LINE = "It clones acme/site from GitHub and the agent starts there, on a branch from develop. Work in /home/u/site that isn't on GitHub is not in it. Once its sessions are done reet destroys the microVM, unless its clone holds work that isn't on GitHub."
+ const pick = (dialog, id) => dialog.getByRole('combobox', {name:'Project', exact:true}).selectOption(id)
+ for (const [width, theme] of [[390,'dark'],[1440,'light']]) {
+  const {page, context, dialog, seen, errors} = await open({width, theme, extra:able, answers:[{state:'cloning',stage:'vm'},{state:'done',project}], ...saved})
+  try {
+   await pick(dialog, 'fp-site')
+   await expect(runs(dialog).getByRole('radio', {name:'In a reet microVM', exact:true})).toBeChecked()
+   await expect(runs(dialog).getByText(FRESH, {exact:true})).toBeVisible()
+   await expect(runs(dialog).getByText(SAVED_LINE, {exact:true})).toBeVisible()
+   await expect(dialog.getByText('Starts in /home/u/site.', {exact:true})).toHaveCount(0)
+   // Nothing says the agent starts in the folder on the machine, and the Project field is described by nothing that is gone.
+   await expect(dialog.getByText(/^Starts Claude Code in a clone of acme\/site on studio, in a new reet microVM\./)).toBeVisible()
+   await expect(dialog.getByText(/in \/home\/u\/site on studio/)).toHaveCount(0)
+   expect(await dialog.getByRole('combobox', {name:'Project', exact:true}).getAttribute('aria-describedby')).toBeNull()
+   await expect(dialog.getByRole('combobox', {name:'Repository', exact:true})).toHaveCount(0)
+   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no sideways scroll').toBe(true)
+   if (shots) await page.screenshot({path:`${shots}/vm-start-saved-${width}-${theme}.png`})
+   await dialog.getByRole('textbox', {name:/Opening prompt/}).fill('tidy the readme')
+   await dialog.getByRole('button', {name:'Start', exact:true}).click()
+   await expect(dialog.getByText('Starting a reet microVM on studio…', {exact:true})).toBeVisible()
+   await expect.poll(() => seen.creates.length, {timeout:15000}).toBe(1)
+   expect(seen.clones).toEqual([{host:A, repo:'acme/site', name:'', temporary:true, vm:true, like:'fp-site'}])
+   expect(seen.creates[0].agentId).toBe(VM)
+   expect(seen.creates[0].launch ?? seen.creates[0]).toMatchObject({tool:'claude', dir:project.dir, projectId:'fp-vm', prompt:'tidy the readme'})
+   await expect(dialog).toHaveCount(0)
+   expect(errors).toEqual([])
+  } finally { await context.close() }
+ }
+ {
+  // On the machine is the start it has always been: in the project's folder, and nothing is cloned.
+  const {context, dialog, seen} = await open({width:1440, theme:'light', extra:{...able, with:true}, answers:[], ...saved})
+  try {
+   await pick(dialog, 'fp-site')
+   // What belongs to the folder on the machine is left out while the start is in a microVM, and is back on the machine.
+   const others = dialog.getByRole('group', {name:/Also in this session/}), latest = dialog.getByRole('group', {name:'Code for this worktree', exact:true})
+   await expect(runs(dialog).getByText(SAVED_LINE, {exact:true})).toBeVisible()
+   await expect(others).toHaveCount(0)
+   await expect(latest).toHaveCount(0)
+   await runs(dialog).getByRole('radio', {name:'On the machine', exact:true}).check()
+   await expect(runs(dialog).getByText('Runs on studio itself.', {exact:true})).toBeVisible()
+   await expect(dialog.getByText('Starts in /home/u/site.', {exact:true})).toBeVisible()
+   await expect(others).toBeVisible()
+   await expect(latest).toBeVisible()
+   await expect(dialog.getByText(/^Starts Claude Code in \/home\/u\/site on studio\./)).toBeVisible()
+   await dialog.getByRole('textbox', {name:/Opening prompt/}).fill('tidy the readme')
+   await dialog.getByRole('button', {name:'Start', exact:true}).click()
+   await expect.poll(() => seen.creates.length, {timeout:15000}).toBe(1)
+   expect(seen.clones).toEqual([])
+   expect(seen.creates[0].agentId).toBe(A)
+   expect(seen.creates[0].launch ?? seen.creates[0]).toMatchObject({dir:'/home/u/site', projectId:'fp-site'})
+  } finally { await context.close() }
+ }
+ {
+  // A project with no repository on GitHub is offered no microVM, and the line says what one needs.
+  const {context, dialog} = await open({width:1440, theme:'light', extra:able, answers:[], ...saved})
+  try {
+   await pick(dialog, 'fp-notes')
+   await expect(runs(dialog)).toHaveCount(0)
+   await expect(dialog.getByText('A reet microVM needs a repository on GitHub. Choose From GitHub to start in one.', {exact:true})).toBeVisible()
+   await expect(dialog.getByText('Starts in /home/u/notes.', {exact:true})).toBeVisible()
+  } finally { await context.close() }
+ }
+ {
+  // A mistake the dialog can already see is said before anything is made.
+  const {context, dialog, seen} = await open({width:1440, theme:'light', extra:able, answers:[], ...saved})
+  try {
+   await pick(dialog, 'fp-site')
+   await dialog.getByRole('textbox', {name:/Opening prompt/}).fill('go')
+   await dialog.getByRole('button', {name:'Start', exact:true}).click()
+   await expect(dialog.getByText('Write the opening prompt as at least two words.', {exact:true}).first()).toBeVisible()
+   expect(seen.clones).toEqual([])
+  } finally { await context.close() }
+ }
+ {
+  // A microVM without the agent that was chosen stops and says so: it never starts another in its place unasked.
+  const {context, dialog, seen} = await open({width:1440, theme:'light', extra:able, vmExtra:{tools:['claude']}, answers:[{state:'done',project}], ...saved})
+  try {
+   await pick(dialog, 'fp-site')
+   await dialog.getByRole('combobox', {name:'Agent', exact:true}).selectOption('codex')
+   await dialog.getByRole('textbox', {name:/Opening prompt/}).fill('tidy the readme')
+   await dialog.getByRole('button', {name:'Start', exact:true}).click()
+   await expect(dialog.getByText('The microVM is ready, but it has no Codex. Start again to start Claude Code there, or choose another agent.', {exact:true})).toBeVisible({timeout:15000})
+   expect(seen.creates).toEqual([])
+   await dialog.getByRole('button', {name:'Start', exact:true}).click()
+   await expect.poll(() => seen.creates.length, {timeout:15000}).toBe(1)
+   expect(seen.clones.length).toBe(1)
+   expect(seen.creates[0].agentId).toBe(VM)
+   expect(seen.creates[0].launch ?? seen.creates[0]).toMatchObject({tool:'claude', projectId:'fp-vm'})
   } finally { await context.close() }
  }
  console.log('vm-start: ok')

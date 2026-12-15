@@ -153,12 +153,17 @@
  let vmMachine = $state<TerminalMachine | undefined>()
  // A VM that was made for a start whose details the fleet did not give: the next Start on the same machine and repository
  // reads them again, and never makes another VM.
- let vmUnread: { host: string; repo: string; ready: { project: FolderProject; withoutSkills?: boolean } } | undefined
+ let vmUnread: { host: string; repo: string; like: string; ready: { project: FolderProject; withoutSkills?: boolean } } | undefined
  const machine = $derived(machines.find(m => m.agentId === agentId) ?? (vmMachine?.agentId === agentId ? vmMachine : undefined))
  // Where the session runs: in a fresh VM unless the person says otherwise, wherever the machine offers one.
  let onMachine = $state(false)
- const runs = $derived(vms ? vmChoice(machine, githubVisible) : undefined)
+ // The repository on GitHub of a saved project, which a VM clones for itself: where reet cloned it from, or what its
+ // machine reported of the folder.
+ const projectRepo = $derived(pickedProject?.origin || pickedProject?.remote || '')
+ const runs = $derived(vms ? vmChoice(machine, githubVisible || !!projectRepo) : undefined)
  const inVM = $derived(!!runs?.offer && !onMachine)
+ // A saved project started in a VM is cloned afresh there, so nothing about its folder on the machine applies.
+ const savedInVM = $derived(inVM && !githubVisible)
  const choices = $derived(toolChoices(machine))
  // While a request is held or its outcome unknown, the tool is the one it asked for: a machine-list refresh can't change it.
  const chosenTool = $derived(operation ? operation.launch.tool : choices.find(c => c.id === tool && c.available)?.id ?? choices.find(c => c.available)?.id ?? '')
@@ -372,7 +377,7 @@
  function startYolo() { if (!yoloCanStart(yoloGateList)) return; yoloChosen = true; yoloOpen = false; edited() }
  // While a request is held, the line says what was asked for, not what the current machine list would offer.
  const launchProvider = $derived(launchSource(chosenTool, structured, machine?.capabilities, chosenSource) || terminalSource(chosenTool, structured, machine?.capabilities, chosenSource))
- const sentence = $derived(operation ? launchSentence(operation.launch.tool, operation.launch.dir ?? '', operation.host, !!operation.launch.prompt, !!operation.launch.structured, operation.launch.provider ?? '') : machine && chosenTool ? launchSentence(chosenTool, dir, machine.host, prompt !== '', structured, launchProvider) : '')
+ const sentence = $derived(operation ? launchSentence(operation.launch.tool, operation.launch.dir ?? '', operation.host, !!operation.launch.prompt, !!operation.launch.structured, operation.launch.provider ?? '') : machine && chosenTool ? (savedInVM ? launchSentence(chosenTool, `a clone of ${projectRepo}`, `${machine.host}, in a new reet microVM`, prompt !== '', structured, launchProvider) : launchSentence(chosenTool, dir, machine.host, prompt !== '', structured, launchProvider)) : '')
 
  // The machine's list follows the machine and agent. A read failure is a status line: suggestions, Other and Start stay.
  function failedModels(tool: string, sentence: string, previous: MachineModels | null): MachineModels {
@@ -548,7 +553,7 @@
  // A pick for a project that no longer fits (another machine, another main project) is simply not in withChosen, so nothing resets it.
  const MAX_WITH = 4
  let withPicks = $state<Record<string, 'change' | 'reference' | undefined>>({})
- const withOffered = $derived(usingProject && !structured && machine?.capabilities?.with ? allProjects.filter(p => p.id !== pickedProject?.id && p.host === machine.agentId) : [])
+ const withOffered = $derived(usingProject && !savedInVM && !structured && machine?.capabilities?.with ? allProjects.filter(p => p.id !== pickedProject?.id && p.host === machine.agentId) : [])
  const withChosen = $derived(withOffered.filter(p => withPicks[p.id]).slice(0, MAX_WITH))
  function toggleWith(id: string, on: boolean) { withPicks = { ...withPicks, [id]: on ? 'change' : undefined } }
  const latestChoice = $derived<LatestChoice>(latestOverride === null ? (startsFromLatest(pickedProject, accountDefaults ?? {}) ? 'github' : 'machine') : latestOverride ? 'github' : 'machine')
@@ -631,21 +636,33 @@
  function rememberSourceDefault(saved: string) {
   accountDefaults = { ...(accountDefaults ?? {}), defaultClineSource: saved }
  }
+ // A mistake the dialog already shows stops a start where it stands, with the field it is in.
+ function mistaken(): boolean {
+  const invalid = modelError ? ['model', modelError] : effortError ? ['effort', effortError] : dirError ? ['dir', dirError] : promptError ? ['prompt', promptError] : null
+  if (invalid) { failed = true; message = invalid[1]!; invalidMessage = true; field(invalid[0]!)?.focus(); return true }
+  if (imageReason) { failed = true; field('prompt')?.focus(); return true }
+  return false
+ }
  async function start() {
   if (busy || cloning || checking || life.signal.aborted) return
   pickerOpen = false
   attempted = true
-  if (!operation && githubVisible) {
+  if (!operation && (githubVisible || inVM)) {
    // A repository From GitHub: make it a project first (its clone, or the project already there), then start on it as
    // on any project, worktree and base branch included. The dialog can be closed while it clones; the clone carries on.
+   // A saved project started in a VM is the same start: the VM clones its repository, like the project.
    if (projectBlocked || blocked || !machine) return
-   if (!ghParsed) { ghLeft = true; failed = true; invalidMessage = true; message = ghRepo.trim() ? 'Write the repository as owner/name, or paste its github.com link.' : 'Choose a repository, or type owner/name.'; field('gh-repo')?.focus(); return }
-   const host = machine.agentId, name = machine.host, vm = inVM, yolo = yoloChosen
+   const like = githubVisible ? '' : pickedProject?.id ?? ''
+   const repo = like ? projectRepo : ghRepo
+   if (!like && !ghParsed) { ghLeft = true; failed = true; invalidMessage = true; message = ghRepo.trim() ? 'Write the repository as owner/name, or paste its github.com link.' : 'Choose a repository, or type owner/name.'; field('gh-repo')?.focus(); return }
+   // Said before a VM is made or anything is cloned for a start that would then be refused.
+   if (mistaken()) return
+   const host = machine.agentId, name = machine.host, vm = inVM, yolo = yoloChosen, wanted = chosenTool
    cloning = true; failed = false; invalidMessage = false
-   message = vm ? `Starting a reet microVM on ${name}…` : `Getting ${ghParsed.owner}/${ghParsed.repo} ready on ${name}…`
-   const unread = vm && vmUnread?.host === host && vmUnread.repo === ghRepo ? vmUnread.ready : undefined
+   message = vm ? `Starting a reet microVM on ${name}…` : `Getting ${ghParsed!.owner}/${ghParsed!.repo} ready on ${name}…`
+   const unread = vm && vmUnread?.host === host && vmUnread.repo === repo && vmUnread.like === like ? vmUnread.ready : undefined
    vmUnread = undefined
-   const ready = unread ?? await cloneForStart(host, name, ghRepo, allProjects, life.signal, { vm, onwaiting: line => { if (!life.signal.aborted) message = line } })
+   const ready = unread ?? await cloneForStart(host, name, repo, allProjects, life.signal, { vm, like, onwaiting: line => { if (!life.signal.aborted) message = line } })
    cloning = false
    if (life.signal.aborted) return
    if ('signedout' in ready) { if (onsignedout) onsignedout(ready.signedout); else { failed = true; message = 'You were signed out. Sign in again, then start.' } return }
@@ -657,7 +674,7 @@
     const made = await terminalFleet(life.signal).then(fleet => sessionMachines([], fleet.vms, [{ agentId: ready.project.host }])[0], () => undefined)
     cloning = false
     if (life.signal.aborted) return
-    if (!made) { vmUnread = { host, repo: ghRepo, ready }; failed = true; message = 'The microVM is ready, but its details could not be read. Start again to read them: reet uses the microVM it made.'; void focusAfter(() => startButton); return }
+    if (!made) { vmUnread = { host, repo, like, ready }; failed = true; message = 'The microVM is ready, but its details could not be read. Start again to read them: reet uses the microVM it made.'; void focusAfter(() => startButton); return }
     vmMachine = made
    }
    // The machine becomes its VM, and a change of machine puts the model, thinking, source and session kind back to
@@ -680,10 +697,12 @@
     if (byHand.sessionTouched) { sessionTouched = true; structured = byHand.structured }
     await tick()
    }
-   // A start in a VM that is not the one the person asked for stops and says so: one without the skills its host's
+   // A start in a VM that is not the one the person asked for stops and says so: one without the agent that was chosen, one without the skills its host's
    // library gives it, or one whose YOLO confirmation, which named the machine, was dropped as the machine became its VM.
-   const pause = !vm ? '' : [ready.withoutSkills ? 'The microVM is ready, but its skills had not arrived. Start again to carry on without them.' : '',
-    yolo && !yoloChosen ? `${ready.withoutSkills ? 'YOLO' : 'The microVM is ready. YOLO'} was confirmed for ${name}, not for its microVM. Choose YOLO again, or start to be asked.` : ''].filter(Boolean).join(' ')
+   const lacks = !!wanted && chosenTool !== wanted
+   const pause = !vm ? '' : [lacks ? `The microVM is ready, but it has no ${toolName(wanted)}. ${chosenTool ? `Start again to start ${toolName(chosenTool)} there, or choose another agent.` : 'Choose another agent.'}` : '',
+    ready.withoutSkills ? 'The microVM is ready, but its skills had not arrived. Start again to carry on without them.' : '',
+    yolo && !yoloChosen ? `${ready.withoutSkills || lacks ? 'YOLO' : 'The microVM is ready. YOLO'} was confirmed for ${name}, not for its microVM. Choose YOLO again, or start to be asked.` : ''].filter(Boolean).join(' ')
    if (pause) { message = pause; void focusAfter(() => startButton); return }
    return start()
   }
@@ -693,9 +712,7 @@
    const yes = baseYes; baseYes = ''
    if (projectBlocked || blocked || !machine) return
    // The errors are derived, so they already count this attempt; no await here, or a second press could slip past the busy guard.
-   const invalid = modelError ? ['model', modelError] : effortError ? ['effort', effortError] : dirError ? ['dir', dirError] : promptError ? ['prompt', promptError] : null
-   if (invalid) { failed = true; message = invalid[1]; invalidMessage = true; field(invalid[0])?.focus(); return }
-   if (imageReason) { failed = true; field('prompt')?.focus(); return }
+   if (mistaken()) return
    const launch: LaunchRequest & { tool: string } = { tool: chosenTool }
    if (structured) { launch.structured = true; if (chatNeedsTrust(chosenTool)) launch.trust = true }
    if (model) launch.model = model
@@ -868,7 +885,7 @@
   <fieldset disabled={locked}>
    <div class="field">
     <label for={`${id}-project`}>Project</label>
-    <select id={`${id}-project`} bind:this={projectSelect} value={projectSel} aria-required="true" aria-describedby={[projectBlocked ? `${id}-project-error` : '', usingProject ? `${id}-project-dir` : ''].filter(Boolean).join(' ') || undefined} onchange={(event) => pickProject((event.currentTarget as HTMLSelectElement).value)}>
+    <select id={`${id}-project`} bind:this={projectSelect} value={projectSel} aria-required="true" aria-describedby={[projectBlocked ? `${id}-project-error` : '', usingProject && !savedInVM ? `${id}-project-dir` : ''].filter(Boolean).join(' ') || undefined} onchange={(event) => pickProject((event.currentTarget as HTMLSelectElement).value)}>
      <option value="" disabled>Choose a project</option>
      {#each allProjects as item (item.id)}<option value={item.id} disabled={item.id !== projectSel && !projectReady(item)}>{item.name}{item.machine ? ` · ${item.machine}` : ''}{projectReady(item) ? '' : ' · machine not ready'}</option>{/each}
      <option value={GITHUB}>A repository from GitHub…</option>
@@ -876,12 +893,12 @@
     </select>
     {#if projectBlocked}
      <p class="reason" class:hint={!projectSel} id={`${id}-project-error`}>{projectBlocked}</p>
-    {:else if usingProject}
+    {:else if usingProject && !savedInVM}
      <p class="hint" id={`${id}-project-dir`}>Starts in {pickedProject!.dir}.</p>
     {/if}
    </div>
 
-   {#if launchesInWorktree}
+   {#if launchesInWorktree && !savedInVM}
     <div class="field">
      <LatestCodeChoice agentId={machine!.agentId} host={machine!.host} dir={pickedProject!.dir} base={launchBranch}
        value={latestChoice} disabled={locked}
@@ -922,13 +939,14 @@
    </div>
 
    {#if runs?.offer}
-    <div class="field approvals" role="radiogroup" aria-labelledby={`${id}-runs-label`} aria-describedby={`${id}-runs-why`}>
+    <div class="field approvals" role="radiogroup" aria-labelledby={`${id}-runs-label`} aria-describedby={`${id}-runs-why${savedInVM ? ` ${id}-runs-clone` : ''}`}>
      <span class="legend" id={`${id}-runs-label`}>Runs</span>
      <div class="approval-choices">
       <label class:on={!onMachine}><input type="radio" name={`${id}-runs`} value="vm" checked={!onMachine} disabled={locked} onchange={() => { onMachine = false; edited() }} />In a reet microVM</label>
       <label class:on={onMachine}><input type="radio" name={`${id}-runs`} value="machine" checked={onMachine} disabled={locked} onchange={() => { onMachine = true; edited() }} />On the machine</label>
      </div>
      <p class="hint" id={`${id}-runs-why`}>{onMachine ? `Runs on ${machine?.host} itself.` : runs.line}</p>
+     {#if savedInVM && pickedProject}<p class="hint" id={`${id}-runs-clone`}>It clones {projectRepo} from GitHub and the agent starts there{pickedProject.baseBranch ? `, on a branch from ${pickedProject.baseBranch}` : ''}. Work in {pickedProject.dir} that isn't on GitHub is not in it. Once its sessions are done reet destroys the microVM, unless its clone holds work that isn't on GitHub.</p>{/if}
     </div>
    {/if}
 

@@ -388,7 +388,10 @@ A FolderProject is `{id, host, machine, dir, name, isRepo, baseBranch, worktreeD
 defaultModel, defaultEffort, hasStarterPrompt, starterPrompt?, note, position, createdAt, updatedAt, version,
 origin?, cloned?, temporary?, keptBecause?, remote?}`; `origin` (`owner/name`) and `cloned` are there only for a project added
 from GitHub, `remote` (`owner/name`) only for a repository added by path whose machine reported an `origin` on github.com, `temporary` only for a temporary project, and `keptBecause` only once reet has left one in place. A
-`from-github` body may carry `temporary: true` (Start an agent and Factory send it).
+`from-github` body may carry `temporary: true` (Start an agent and Factory send it), `vm: true` (the machine makes
+a reet microVM and the clone lands there; the project's `host` is then the microVM) and, with `vm`, `like` (the id of
+a saved project: the machine and the repository are that project's own, and the microVM's project takes its base
+branch and settings; 404 `project_not_found`, 422 `like_needs_vm`, 422 `no_github`).
 `machine` is the machine's current name, `""` once it is no longer enrolled (the card says "machine
 not enrolled"). A terminal create may carry `projectId`; the controller checks it belongs to the
 account and to that machine (404 `project_not_found`, 422 `project_machine_mismatch`) and never

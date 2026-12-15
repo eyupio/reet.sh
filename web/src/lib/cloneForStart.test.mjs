@@ -37,6 +37,12 @@ test('a start in a VM clones afresh, says each step and passes on that the skill
   assert.deepEqual([...new Set(lines)], ['Starting a reet microVM on studio…', 'Cloning acme/reet in the microVM…', 'Fetching skills…'])
 })
 
+test('a saved project started in a VM is asked for like it', async () => {
+  const asked = standIn([{ state: 'done', project: made }])
+  assert.deepEqual(await cloneForStart('m1', 'studio', 'acme/reet', [known], new AbortController().signal, { vm: true, like: 'fp-saved' }), { project: made })
+  assert.deepEqual(asked, [{ host: 'm1', repo: 'acme/reet', options: { temporary: true, vm: true, like: 'fp-saved' } }])
+})
+
 test('a start on the machine still uses the project already there, and asks for no VM', async () => {
   const asked = standIn([{ state: 'done', project: made }])
   assert.deepEqual(await cloneForStart('m1', 'studio', 'acme/reet', [known], new AbortController().signal), { project: known })

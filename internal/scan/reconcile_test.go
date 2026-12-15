@@ -1079,10 +1079,10 @@ func TestReconcileReportsACopyInAnAgentsOwnFolder(t *testing.T) {
 	if e := entryOf(t, rep, "~/.agents/skills", "alpha"); e.State != "installed" {
 		t.Fatalf("%+v", e)
 	}
-	if e := entryOf(t, rep, "~/.codex/skills", "alpha"); e.State != "failed" || e.Detail != "Codex has its own copy in ~/.codex/skills, so it lists this skill twice and $alpha stops working. Delete that copy; reet does not change ~/.codex/skills." {
+	if e := entryOf(t, rep, "~/.codex/skills", "alpha"); e.State != "failed" || e.Detail != "Codex has its own copy in ~/.codex/skills, so it lists this skill twice and $alpha stops working. Remove that copy, or delete it yourself." {
 		t.Fatalf("%+v", e)
 	}
-	if e := entryOf(t, rep, "~/.pi/agent/skills", "alpha"); e.State != "failed" || e.Detail != "Pi has its own copy in ~/.pi/agent/skills and uses it instead of your library's. Delete that copy; reet does not change ~/.pi/agent/skills." {
+	if e := entryOf(t, rep, "~/.pi/agent/skills", "alpha"); e.State != "failed" || e.Detail != "Pi has its own copy in ~/.pi/agent/skills and uses it instead of your library's. Remove that copy, or delete it yourself." {
 		t.Fatalf("%+v", e)
 	}
 	for _, e := range rep.Entries {
@@ -1102,10 +1102,10 @@ func TestReconcileReportsACopyInAnAgentsOwnFolder(t *testing.T) {
 		writeSkill(t, filepath.Join(home, ".gemini", "config", "skills", "alpha"))
 		writeSkill(t, filepath.Join(home, ".copilot", "skills", "alpha"))
 		rep, _ := reconcileSkills(context.Background(), home, store.DesiredState{Version: "v1", Active: []store.DesiredSkill{a}}, map[string]string{}, stub.fetch, reconcileNow)
-		if e := entryOf(t, rep, "~/.gemini/config/skills", "alpha"); e.State != "failed" || e.Detail != "Antigravity has its own copy in ~/.gemini/config/skills and uses it instead of your library's. Delete that copy; reet does not change ~/.gemini/config/skills." {
+		if e := entryOf(t, rep, "~/.gemini/config/skills", "alpha"); e.State != "failed" || e.Detail != "Antigravity has its own copy in ~/.gemini/config/skills and uses it instead of your library's. Remove that copy, or delete it yourself." {
 			t.Fatalf("%+v", e)
 		}
-		if e := entryOf(t, rep, "~/.copilot/skills", "alpha"); e.State != "failed" || e.Detail != "Copilot has its own copy in ~/.copilot/skills and may use it instead of your library's. Delete that copy; reet does not change ~/.copilot/skills." {
+		if e := entryOf(t, rep, "~/.copilot/skills", "alpha"); e.State != "failed" || e.Detail != "Copilot has its own copy in ~/.copilot/skills and may use it instead of your library's. Remove that copy, or delete it yourself." {
 			t.Fatalf("%+v", e)
 		}
 	})

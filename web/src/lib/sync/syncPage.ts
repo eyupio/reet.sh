@@ -129,6 +129,8 @@ export function activityText(g: ActivityGroup): { lead: string; name: string; re
       return line('Found ', ` on ${where}. Waiting for you on Skills.`)
     case 'retrying':
       return line(`Asked ${where} to try `, ' again.')
+    case 'removing copy':
+      return line(`Asked ${where} to remove `, ' from its own folder.')
     case 'failed': {
       const why = g.detail.trim()
       return line('', why ? ` failed on ${where}: ${why}${/[.!?]$/.test(why) ? '' : '.'}` : ` failed on ${where}.`)

@@ -84,6 +84,7 @@ test('activity names the skill and every machine that did the same', () => {
   assert.deepEqual(one('edited'), { lead: '', name: 'askme', rest: " was edited on 3 machines; reet's copy put back." })
   assert.deepEqual(one('found'), { lead: 'Found ', name: 'askme', rest: ' on 3 machines. Waiting for you on Skills.' })
   assert.deepEqual(one('retrying'), { lead: 'Asked 3 machines to try ', name: 'askme', rest: ' again.' })
+  assert.deepEqual(one('removing copy'), { lead: 'Asked 3 machines to remove ', name: 'askme', rest: ' from its own folder.' })
   assert.deepEqual(one('failed', 'Busy.'), { lead: '', name: 'askme', rest: ' failed on 3 machines: Busy.' })
 })
 

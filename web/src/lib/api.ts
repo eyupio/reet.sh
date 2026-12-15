@@ -750,7 +750,7 @@ export type SkillPolicy = 'legacy' | 'scan-only' | 'backup-only' | 'follow-core'
 export type SyncMachineState = Exclude<SkillPolicy, 'legacy'> | 'ok' | 'installing' | 'removing' | 'updating' | 'failed' | 'offline' | 'blocked' | 'paused' | 'needs-update' | 'needs-newer-controller'
 /** Whether one agent reads the skills a machine holds; note says why when it is not plainly reached. */
 export type SkillReach = { tool: string; label: string; state: 'reached' | 'partly' | 'not'; note: string }
-export type SyncMachine = { agentId: string; host: string; paused: boolean; online: boolean; protocol: number; skillPolicy?: SkillPolicy; state: SyncMachineState; failed: { name: string; detail: string }[]; waiting: string[]; lastSeen: number; /** false when it is enrolled but has no card on Machines */ listed?: boolean; /** which agents read this machine's skills; empty when it holds none */ reach?: SkillReach[]; /** why a blocked machine leaves skills alone */ blocked?: 'allow-apply' | 'locked' | 'other-enrolment' | '' }
+export type SyncMachine = { agentId: string; host: string; paused: boolean; online: boolean; protocol: number; skillPolicy?: SkillPolicy; state: SyncMachineState; failed: { name: string; detail: string; folder?: string }[]; waiting: string[]; lastSeen: number; /** false when it is enrolled but has no card on Machines */ listed?: boolean; /** which agents read this machine's skills; empty when it holds none */ reach?: SkillReach[]; /** why a blocked machine leaves skills alone */ blocked?: 'allow-apply' | 'locked' | 'other-enrolment' | '' }
 export type SkillActivity = { at: number; host: string; name: string; action: string; detail: string }
 export type SyncSkills = { machines: SyncMachine[]; activity: SkillActivity[]; work: SkillWork; active: number }
 export async function loadSyncSkills(signal?: AbortSignal): Promise<SyncSkills> {
@@ -760,6 +760,11 @@ export async function loadSyncSkills(signal?: AbortSignal): Promise<SyncSkills> 
 export async function retryMachineSkills(agentId: string, names: string[]): Promise<string[]> {
   const r = await (await req('/api/v2/sync/skills/retry', { method: 'POST', body: json({ agentId, names }) })).json() as { names?: string[] }
   return r.names ?? []
+}
+/** Remove copy: ask a machine to remove one skill's copy from one agent's own skills folder. The machine refuses a
+ *  copy that differs from the library's. */
+export async function removeMachineCopy(agentId: string, folder: string, name: string): Promise<void> {
+  await req('/api/v2/sync/skills/remove-copy', { method: 'POST', body: json({ agentId, folder, name }) })
 }
 /** The skills New on a machine, for Home's Waiting for you and the bell, without the whole Skills page. A background
  *  read: it does not drive the progress bar. */

@@ -223,7 +223,7 @@ var skillReportsSent = struct {
 // names skills someone asked to have tried again: their waits end, so this
 // pass tries them, and its report is sent even if it says what the last did,
 // so the controller hears how the retry went.
-func reconcileAgentSkills(ctx context.Context, c agentConfig, config string, fresh, cached *store.DesiredState, retry []string, version string, now time.Time, out io.Writer) error {
+func reconcileAgentSkills(ctx context.Context, c agentConfig, config string, fresh, cached *store.DesiredState, retry []string, removals []ownCopyOutcome, version string, now time.Time, out io.Writer) error {
 	var errs []error
 	d := cached
 	if fresh != nil {
@@ -271,7 +271,13 @@ func reconcileAgentSkills(ctx context.Context, c agentConfig, config string, fre
 		installed := readInstalledSkills(config, now, out)
 		// Each edit or removal is kept the moment its backup is made, so an
 		// agent stopped before the report still reports it.
-		opts := reconcileOptions{unmanaged: c.Projects,
+		removalResults := map[string]string{}
+		for _, o := range removals {
+			if o.Detail != "" {
+				removalResults["~/"+strings.TrimPrefix(o.Folder, "~/")+"\x00"+skillKey(o.Name)] = o.Detail
+			}
+		}
+		opts := reconcileOptions{unmanaged: c.Projects, removalResults: removalResults,
 			room: func() bool { return len(unsent) < unsentKept },
 			news: func(e store.SkillReportEntry) {
 				unsent = append(unsent, e)

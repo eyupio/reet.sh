@@ -71,9 +71,10 @@ func (e reconcileEnv) call(t *testing.T, path, body string, protocol bool, extra
 }
 
 type skillPollReply struct {
-	Agent   store.SyncAgent
-	Job     *store.SyncJob
-	Desired *store.DesiredState
+	Agent        store.SyncAgent
+	Job          *store.SyncJob
+	Desired      *store.DesiredState
+	RemoveCopies []store.OwnCopyRemoval
 }
 
 func (e reconcileEnv) poll(t *testing.T, version string, protocol bool) (skillPollReply, string) {
@@ -144,6 +145,34 @@ func TestPollSendsDesiredToProtocol2(t *testing.T) {
 	}
 	if paused, raw := e.poll(t, "", true); paused.Desired != nil || !paused.Agent.Paused {
 		t.Fatalf("paused: %s", raw)
+	}
+}
+
+// Remove copy asks the named machine once, and only for a folder reet knows
+// and a name that is one path element.
+func TestRemoveOwnCopyIsAskedOfTheMachineOnce(t *testing.T) {
+	e := newReconcileEnv(t)
+	e.poll(t, "", true)
+	for _, body := range []string{
+		`{"agentId":"` + e.agent.ID + `","folder":"~/.claude/skills","name":"alpha"}`,
+		`{"agentId":"` + e.agent.ID + `","folder":"~/.codex/skills","name":"../alpha"}`,
+		`{"agentId":"` + e.agent.ID + `","folder":"~/.codex/skills","name":"a/b"}`,
+		`{"agentId":"` + e.agent.ID + `","folder":"~/.codex/skills","name":".."}`,
+	} {
+		if code, raw := e.call(t, "/api/v2/sync/skills/remove-copy", body, false); code != 400 {
+			t.Fatalf("remove-copy %.80s: %d %s", body, code, raw)
+		}
+	}
+	body := `{"agentId":"` + e.agent.ID + `","folder":"~/.codex/skills","name":"alpha"}`
+	if code, raw := e.call(t, "/api/v2/sync/skills/remove-copy", body, false); code != 202 {
+		t.Fatalf("remove-copy: %d %s", code, raw)
+	}
+	reply, raw := e.poll(t, "", true)
+	if len(reply.RemoveCopies) != 1 || reply.RemoveCopies[0].Folder != "~/.codex/skills" || reply.RemoveCopies[0].Name != "alpha" {
+		t.Fatalf("the poll did not carry the removal: %s", raw)
+	}
+	if again, raw := e.poll(t, "", true); len(again.RemoveCopies) != 0 {
+		t.Fatalf("the removal was sent twice: %s", raw)
 	}
 }
 

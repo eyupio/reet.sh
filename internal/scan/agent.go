@@ -769,6 +769,9 @@ func agentCycle(ctx context.Context, c agentConfig, config string, out io.Writer
 		// Retry names skills someone asked to have tried again now: their
 		// waits end this cycle. The controller sends each request once.
 		Retry []string
+		// RemoveCopies are copies in agents' own folders someone asked to
+		// remove. Each is compared with the library's copy first.
+		RemoveCopies []store.OwnCopyRemoval
 	}
 	if err := agentRequestContext(ctx, c, "/api/v2/sync/poll", map[string]string{"skillsVersion": skillsVersion}, &reply, version); err != nil {
 		return err
@@ -782,7 +785,19 @@ func agentCycle(ctx context.Context, c agentConfig, config string, out io.Writer
 	// and a desired state kept from before is left unused, not deleted.
 	var skillErr error
 	if reply.Agent.SkillsProtocol == store.CurrentSkillsProtocol {
-		skillErr = reconcileAgentSkills(ctx, c, config, reply.Desired, cached, reply.Retry, version, time.Now(), out)
+		desired := cached
+		if reply.Desired != nil {
+			desired = reply.Desired
+		}
+		outcomes := processOwnCopyRemovals(c.Home, reply.RemoveCopies, desired, out)
+		if len(outcomes) > 0 {
+			// The report after a removal says what happened, even if it reads
+			// as the last one did.
+			skillReportsSent.Lock()
+			delete(skillReportsSent.last, config)
+			skillReportsSent.Unlock()
+		}
+		skillErr = reconcileAgentSkills(ctx, c, config, reply.Desired, cached, reply.Retry, outcomes, version, time.Now(), out)
 	}
 	if supportsCoreAdd() {
 		skillErr = errors.Join(skillErr, processCoreAdd(ctx, c, config, version, reply.CoreAdd))

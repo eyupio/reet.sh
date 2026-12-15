@@ -47,7 +47,7 @@
  // folder and a prompt; the machine decides the program and its flags. Nothing here is kept in browser storage or the URL, and
  // the prompt lives only in this component: it is cleared when the dialog closes.
  // opener is the element the person pressed to open this, which gets focus back on close.
- let { machines, snapshot, projects = [], initialAgent = '', projectId = '', opener = null, onstarted, onleavefailed, onaddmachine, onsignedout, onclose }: {
+ let { machines, snapshot, projects = [], initialAgent = '', projectId = '', opener = null, vms = true, onstarted, onleavefailed, onaddmachine, onsignedout, onclose }: {
   /** The machines from /api/v2/terminal/machines, with their readiness and launch capabilities. */
   machines: TerminalMachine[]
   /** The machines' reported folders (from the sync state), or undefined while they are unknown: the home folder and a typed path still work. */
@@ -62,6 +62,8 @@
    *  so the session is listed under it. */
   projectId?: string
   opener?: HTMLElement | null
+  /** Whether a start may be in a VM. A page that shows sessions on its machines only (a desk) says no. */
+  vms?: boolean
   /** Hands over the started session. A page that answers 'leaving' is opening it at another address: the dialog then stays in
    *  its Starting… state, with nothing left to press, until the page unloads. */
   onstarted: (session: TerminalSession) => void | 'leaving'
@@ -149,10 +151,13 @@
 
  // A VM made for this start is the machine of the project cloned into it. It is never one of the machines to choose.
  let vmMachine = $state<TerminalMachine | undefined>()
+ // A VM that was made for a start whose details the fleet did not give: the next Start on the same machine and repository
+ // reads them again, and never makes another VM.
+ let vmUnread: { host: string; repo: string; ready: { project: FolderProject; withoutSkills?: boolean } } | undefined
  const machine = $derived(machines.find(m => m.agentId === agentId) ?? (vmMachine?.agentId === agentId ? vmMachine : undefined))
  // Where the session runs: in a fresh VM unless the person says otherwise, wherever the machine offers one.
  let onMachine = $state(false)
- const runs = $derived(vmChoice(machine, githubVisible))
+ const runs = $derived(vms ? vmChoice(machine, githubVisible) : undefined)
  const inVM = $derived(!!runs?.offer && !onMachine)
  const choices = $derived(toolChoices(machine))
  // While a request is held or its outcome unknown, the tool is the one it asked for: a machine-list refresh can't change it.
@@ -638,21 +643,26 @@
    const host = machine.agentId, name = machine.host, vm = inVM, yolo = yoloChosen
    cloning = true; failed = false; invalidMessage = false
    message = vm ? `Starting a VM on ${name}…` : `Getting ${ghParsed.owner}/${ghParsed.repo} ready on ${name}…`
-   const ready = await cloneForStart(host, name, ghRepo, allProjects, life.signal, { vm, onwaiting: line => { if (!life.signal.aborted) message = line } })
+   const unread = vm && vmUnread?.host === host && vmUnread.repo === ghRepo ? vmUnread.ready : undefined
+   vmUnread = undefined
+   const ready = unread ?? await cloneForStart(host, name, ghRepo, allProjects, life.signal, { vm, onwaiting: line => { if (!life.signal.aborted) message = line } })
    cloning = false
    if (life.signal.aborted) return
    if ('signedout' in ready) { if (onsignedout) onsignedout(ready.signedout); else { failed = true; message = 'You were signed out. Sign in again, then start.' } return }
    if ('sentence' in ready) { failed = true; message = ready.sentence; void focusAfter(() => ready.field === 'repo' ? field('gh-repo') : ready.field === 'host' ? field('machine') : startButton); return }
-   added = [...added, ready.project]
+   if (!added.some(a => a.id === ready.project.id)) added = [...added, ready.project]
    if (vm) {
     // The project's machine is the new VM, which no list of machines names: the fleet does.
     cloning = true
     const made = await terminalFleet(life.signal).then(fleet => sessionMachines([], fleet.vms, [{ agentId: ready.project.host }])[0], () => undefined)
     cloning = false
     if (life.signal.aborted) return
-    if (!made) { failed = true; message = `The VM is ready, but its details could not be read. It is under ${name} on Machines.`; void focusAfter(() => startButton); return }
+    if (!made) { vmUnread = { host, repo: ghRepo, ready }; failed = true; message = 'The VM is ready, but its details could not be read. Start again to read them: reet uses the VM it made.'; void focusAfter(() => startButton); return }
     vmMachine = made
    }
+   // The machine becomes its VM, and a change of machine puts the model, thinking, source and session kind back to
+   // their defaults. What the person chose by hand for this start is put back once the VM's project has been read.
+   const byHand = vm ? { explicitModel, modelChoice, modelOther, explicitEffort, effort, explicitSource, sourceChoice, sessionTouched, structured } : undefined
    projectSel = ready.project.id
    agentId = ready.project.host
    // The project's own agent, model and thinking apply, as when it is chosen by hand: wait for them before starting.
@@ -663,9 +673,16 @@
    if (life.signal.aborted) return
    message = ''
    await tick()
-   // A start that is not the one the person asked for stops and says so: one without the skills its host's library gives
-   // it, or one whose YOLO confirmation, which named the machine, was dropped as the machine became its VM.
-   const pause = [ready.withoutSkills ? 'The VM is ready, but its skills had not arrived. Start again to carry on without them.' : '',
+   if (byHand) {
+    if (byHand.explicitModel) { explicitModel = true; modelChoice = byHand.modelChoice; modelOther = byHand.modelOther }
+    if (byHand.explicitEffort) { explicitEffort = true; effort = byHand.effort }
+    if (byHand.explicitSource) { explicitSource = true; sourceChoice = byHand.sourceChoice }
+    if (byHand.sessionTouched) { sessionTouched = true; structured = byHand.structured }
+    await tick()
+   }
+   // A start in a VM that is not the one the person asked for stops and says so: one without the skills its host's
+   // library gives it, or one whose YOLO confirmation, which named the machine, was dropped as the machine became its VM.
+   const pause = !vm ? '' : [ready.withoutSkills ? 'The VM is ready, but its skills had not arrived. Start again to carry on without them.' : '',
     yolo && !yoloChosen ? `${ready.withoutSkills ? 'YOLO' : 'The VM is ready. YOLO'} was confirmed for ${name}, not for its VM. Choose YOLO again, or start to be asked.` : ''].filter(Boolean).join(' ')
    if (pause) { message = pause; void focusAfter(() => startButton); return }
    return start()

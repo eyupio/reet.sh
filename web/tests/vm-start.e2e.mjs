@@ -15,30 +15,31 @@ const project = {id:'fp-vm',host:VM,machine:'vm-a41f.studio',dir:'/home/ubuntu/r
 const FRESH = "A fresh VM from this machine's template. Nothing else on studio is visible to it."
 
 // One dialog, opened on a machine with `extra` capabilities. `answers` are the clone's status reads, in order.
-async function open({width, theme, extra, answers}) {
+async function open({width, theme, extra, answers, routes = {}, known = []}) {
  const seen = {clones:[], creates:[], vms:[]}
  const reads = [...answers]
  const opened = await openWorkspace(browser, {width, height:900, theme, touch:width<=800, sessionFocus:false, terminalStatus:active, terminalMachines:[], routes:{
-  '/api/v2/terminal/machines': () => ({machines:[{agentId:A,host:'studio',ready:true,serverEnabled:true,capabilities:{...caps,...extra}}], vms:seen.vms}),
+  '/api/v2/terminal/machines': () => seen.fleetDown && seen.vms.length ? {status:500, json:{error:'unavailable'}} : ({machines:[{agentId:A,host:'studio',ready:true,serverEnabled:true,capabilities:{...caps,...extra}}], vms:seen.vms}),
   '/api/v2/terminal/sessions': req => {
    if (req.method() !== 'POST') return {sessions:seen.creates.length ? [seen.session] : []}
    const body = req.postDataJSON(); seen.creates.push(body)
    seen.session = {id:'s-new',agentId:body.agentId,title:body.title||'site',state:'running',createdAt:now,updatedAt:now,exitCode:null,tool:'claude'}
    return seen.session
   },
-  '/api/v2/folder-projects': () => ({projects:seen.vms.length ? [project] : [],savedWaiting:0}),
+  '/api/v2/folder-projects': () => ({projects:[...known, ...(seen.vms.length ? [project] : [])],savedWaiting:0}),
   '/api/v2/folder-projects/fp-vm': project,
   '/api/v2/folder-projects/github-repos': {repos:[{name:'acme/site',private:false,pushedAt:0}],more:false},
   '/api/v2/folder-projects/from-github': req => { seen.clones.push(req.postDataJSON()); return {status:202, json:{cloneId:CLONE, dir:'~/reet/repos/acme/site'}} },
   [`/api/v2/folder-projects/clones/${CLONE}`]: () => {
    const answer = reads.shift() ?? {state:'cloning',stage:'clone'}
    // The controller lists the VM once its agent has connected.
-   if (answer.state === 'done') seen.vms = [{agentId:VM,host:'vm-a41f.studio',parentId:A,ready:true,serverEnabled:true,capabilities:caps}]
+   if (answer.state === 'done') seen.vms = [{agentId:VM,host:'vm-a41f.studio',parentId:A,ready:true,serverEnabled:true,capabilities:{...caps,...extra,vmHost:undefined,vmMake:undefined,vmEnd:undefined}}]
    return answer
   },
   '/api/v2/terminal/commands': {commands:[]},
   '/api/v2/settings/yolo': {allowed:true, changedBy:'Sam'},
   '/api/v2/terminal/worktrees/status': {path:'',branch:'',changed:0,unpushed:0,paths:[],unreferenced:0,hidden:0,nested:false,incomplete:false},
+  ...routes,
  }})
  await opened.page.route('**/api/v2/terminal/sessions/*/attachments', route => route.fulfill({json:{ticket:'vm-start-ticket-0001'}}))
  await opened.context.routeWebSocket('**/api/v2/terminal/socket', socket => { socket.onMessage(message => { if (typeof message === 'string' && JSON.parse(message).ticket) { socket.send('{"type":"ready"}'); socket.send(Buffer.from('ready> ')) } }) })
@@ -159,6 +160,59 @@ try {
    expect(seen.creates[0].agentId).toBe(VM)
    expect(seen.creates[0].launch ?? seen.creates[0]).not.toHaveProperty('yolo')
    expect(errors).toEqual([])
+  } finally { await context.close() }
+ }
+ // What the person chose by hand is theirs: the model, the thinking level and the agent's own terminal go into the VM
+ // with the start, though the machine the dialog names has changed under them.
+ {
+  const chat = {acp:true, acpAgents:[{tool:'claude',adapter:'claude-agent-acp',state:'available',minimumVersion:'0.99.1',approval:true}]}
+  const {page, context, dialog, seen, errors} = await open({width:1440, theme:'light', extra:{...able, ...chat}, answers:[{state:'done',project}]})
+  try {
+   await expect(dialog.getByLabel('Session', {exact:true})).toHaveValue('reet')
+   await dialog.getByLabel('Session', {exact:true}).selectOption('terminal')
+   await dialog.getByRole('button', {name:/^Model:/}).click()
+   await page.getByRole('listbox', {name:'Model'}).getByRole('option', {name:'Other…', exact:true}).click()
+   await page.getByRole('textbox', {name:'Model name', exact:true}).fill('by-hand-1')
+   await page.getByRole('button', {name:'Use', exact:true}).click()
+   await dialog.getByRole('combobox', {name:'Thinking', exact:true}).selectOption('high')
+   await startOn(dialog)
+   await expect.poll(() => seen.creates.length, {timeout:15000}).toBe(1)
+   expect(seen.creates[0].agentId).toBe(VM)
+   const launch = seen.creates[0].launch ?? seen.creates[0]
+   expect(launch).toMatchObject({tool:'claude', model:'by-hand-1', effort:'high', projectId:'fp-vm'})
+   expect(launch).not.toHaveProperty('structured')
+   expect(errors).toEqual([])
+  } finally { await context.close() }
+ }
+ // The VM was made but its details could not be read: the next Start reads them again and uses that VM. It never makes
+ // another one.
+ {
+  const {context, dialog, seen} = await open({width:1440, theme:'light', extra:able, answers:[{state:'done',project}]})
+  try {
+   seen.fleetDown = true
+   await startOn(dialog)
+   await expect(dialog.getByText('The VM is ready, but its details could not be read. Start again to read them: reet uses the VM it made.', {exact:true})).toBeVisible({timeout:10000})
+   expect(seen.creates).toEqual([])
+   seen.fleetDown = false
+   await dialog.getByRole('button', {name:'Start', exact:true}).click()
+   await expect.poll(() => seen.creates.length, {timeout:15000}).toBe(1)
+   expect(seen.creates[0].agentId).toBe(VM)
+   expect(seen.clones.length).toBe(1)
+  } finally { await context.close() }
+ }
+ // A machine that says nothing about VMs never speaks of one, whatever else moves: here the repository is already a
+ // project whose own agent is another, which drops the YOLO confirmation as it always has.
+ {
+  const there = {...project, id:'fp-old', host:A, machine:'studio', dir:'/home/dev/reet/repos/acme/site', defaultTool:'codex', origin:'acme/site'}
+  const {page, context, dialog, seen} = await open({width:1440, theme:'light', extra:{yolo:true}, answers:[], known:[there], routes:{'/api/v2/folder-projects/fp-old': there}})
+  try {
+   await dialog.getByRole('radio', {name:'YOLO', exact:true}).click()
+   await page.getByRole('alertdialog').getByRole('button', {name:'Start with YOLO'}).click()
+   await startOn(dialog)
+   await expect.poll(() => seen.creates.length, {timeout:15000}).toBe(1)
+   expect(seen.creates[0].agentId).toBe(A)
+   expect(seen.clones).toEqual([])
+   await expect(dialog.getByText(/\bVMs?\b/)).toHaveCount(0)
   } finally { await context.close() }
  }
  console.log('vm-start: ok')

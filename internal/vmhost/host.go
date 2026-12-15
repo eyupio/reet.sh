@@ -25,6 +25,9 @@ type Host struct {
 	Refuse func() error
 	// settle is how long a started QEMU is watched for an early exit.
 	settle time.Duration
+	// readFile reads the machine's resolver lists; unset, they are read
+	// from the machine. Tests give their own.
+	readFile func(string) ([]byte, error)
 }
 
 // New is the host for the agent whose home folder is home.

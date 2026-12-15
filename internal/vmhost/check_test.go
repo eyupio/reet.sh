@@ -55,6 +55,41 @@ func able() Env {
 		Server:   "https://reet.example",
 		Resolve:  func(string) ([]net.IP, error) { return []net.IP{net.ParseIP("203.0.113.9")}, nil },
 		OwnAddrs: func() ([]net.IP, error) { return []net.IP{net.ParseIP("192.0.2.4")}, nil },
+		ReadFile: resolvers("nameserver 192.0.2.53\n", ""),
+	}
+}
+
+// resolvers is a machine with these two resolver lists.
+func resolvers(etc, upstream string) func(string) ([]byte, error) {
+	return func(file string) ([]byte, error) {
+		if file == "/etc/resolv.conf" {
+			return []byte(etc), nil
+		}
+		return []byte(upstream), nil
+	}
+}
+
+func TestAGuestGetsNameServersItCanReach(t *testing.T) {
+	stub := "# stub\nnameserver 127.0.0.53\nnameserver ::1\noptions edns0\n"
+	for name, c := range map[string]struct {
+		etc, upstream string
+		dns           string
+		ok            bool
+	}{
+		"a reachable server is left to passt":   {"nameserver 127.0.0.53\nnameserver 192.0.2.53\n", "nameserver 198.51.100.1\n", "", true},
+		"a stub gives way to what is behind it": {stub, "nameserver 198.51.100.1\nnameserver fe80::1%eth0\nnameserver 127.0.0.1\n", "198.51.100.1 fe80::1", true},
+		"a stub with nothing behind it":         {stub, "", "", false},
+		"no list at all":                        {"", "", "", false},
+	} {
+		dns, ok := guestDNS(resolvers(c.etc, c.upstream))
+		if got := strings.Join(dns, " "); got != c.dns || ok != c.ok {
+			t.Errorf("%s: got %q %v, want %q %v", name, got, ok, c.dns, c.ok)
+		}
+	}
+	e := able()
+	e.ReadFile = resolvers(stub, "")
+	if missing := Check(e); len(missing) != 1 || !strings.Contains(missing[0], "loopback") {
+		t.Errorf("a host with only a loopback stub: Check said %q", missing)
 	}
 }
 

@@ -49,6 +49,8 @@ func standIns(t *testing.T) (*Host, string) {
 			"file=*seed.iso,*) f=${a#file=}; cp \"${f%%,*}\" \"$(dirname \"$0\")/seed.iso\" ;;\nesac; done\nsleep 0.6\nexit 0\nfi\n"+wait),
 		Accel:  "kvm",
 		settle: 300 * time.Millisecond,
+		// Only a loopback stub, with one name server behind it.
+		readFile: resolvers("nameserver 127.0.0.53\n", "nameserver 198.51.100.1\n"),
 	}
 	if err := os.MkdirAll(h.Dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -114,7 +116,7 @@ func TestStartMakesAnOverlayAndRunsBothPrograms(t *testing.T) {
 	if strings.Contains(qemu, "-runas") {
 		t.Errorf("an ordinary user's QEMU was told to change user:\n%s", qemu)
 	}
-	if got := strings.TrimSpace(args(t, bin, "passt")); got != "-f -F 3 --no-map-gw" {
+	if got := strings.TrimSpace(args(t, bin, "passt")); got != "-f -F 3 --no-map-gw -D 198.51.100.1" {
 		t.Errorf("passt ran with %q", got)
 	}
 	for path, mode := range map[string]os.FileMode{

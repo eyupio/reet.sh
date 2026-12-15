@@ -1414,3 +1414,62 @@ func TestAVMThatWasAnsweredForCarriesNoMark(t *testing.T) {
 		t.Fatalf("after a sweep: %+v", vms)
 	}
 }
+
+// A directory the host does not list (a disk whose record is gone or cannot
+// be read) is still somebody's VM: it is neither booted nor, when the
+// request fails, removed. The check is made when the start has its turn.
+func TestAControllerCannotTakeADirectoryTheHostDoesNotList(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	dir := filepath.Join(h.Dir, "vm-a")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "disk.qcow2"), []byte("work"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if vms, _ := h.List(); len(vms) != 0 {
+		t.Fatalf("the host lists it: %+v", vms)
+	}
+	asking(t, "failed")
+	if r := makeVM(t, t.Context(), config, "vm-a"); r != vmFailed("This machine already has a VM called vm-a.") {
+		t.Fatalf("the answer: %+v", r)
+	}
+	if kept, err := os.ReadFile(filepath.Join(dir, "disk.qcow2")); err != nil || string(kept) != "work" {
+		t.Fatalf("its disk: %q %v", kept, err)
+	}
+	if found, _ := filepath.Glob(filepath.Join(h.Dir, "*.making")); len(found) != 0 {
+		t.Fatalf("marked for removal: %v", found)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Fatalf("something was started in it: %v", entries)
+	}
+}
+
+// A mark is only ever on a VM this request made: a name the host has is not
+// left marked, and a VM that an earlier agent could not remove keeps its
+// mark when its name is asked for again.
+func TestAMarkIsOnlyOnAVMTheRequestMade(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	vmOK(t, config, "start", "vm-a")
+	mark := vmMaking(h, "vm-a")
+	if r := makeVM(t, t.Context(), config, "vm-a"); r.Reason != terminalproto.VMMakeFailed {
+		t.Fatalf("a name the host has: %+v", r)
+	}
+	if _, err := os.Stat(mark); err == nil {
+		t.Fatal("a VM the host has was left marked")
+	}
+	// One an earlier agent left marked stays marked.
+	if err := os.WriteFile(mark, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := makeVM(t, t.Context(), config, "vm-a"); r.Reason != terminalproto.VMMakeFailed {
+		t.Fatalf("a marked name: %+v", r)
+	}
+	if _, err := os.Stat(mark); err != nil {
+		t.Fatal("its mark was removed:", err)
+	}
+}

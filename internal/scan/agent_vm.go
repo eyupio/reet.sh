@@ -259,29 +259,31 @@ func vmMake(config, version string) func(context.Context, string) terminalproto.
 		if missing := vmCheck(h, c, true); len(missing) > 0 {
 			return failed("This machine cannot host VMs yet. %s", strings.Join(missing, " "))
 		}
-		vms, err := h.List()
-		if err != nil {
-			return failed("%v", err)
-		}
-		// shortcut: looked at before the start has its turn, so a VM the owner makes by hand under this
-		// name in that moment is taken for this one; have Start refuse an existing VM if that is ever seen.
-		for _, vm := range vms {
-			if vm.Name == name {
-				return failed("This machine already has a VM called %s.", name)
+		// Asked when the start has its turn, with the machine's VMs held to
+		// it: only a name with nothing under it is started, so nothing the
+		// owner made or kept, listed or not, is booted or removed here.
+		mark, marked, locked := vmMaking(h, name), false, vmRefuseLocked(config)
+		h.Refuse = func() error {
+			if err := locked(); err != nil {
+				return err
 			}
+			if _, err := os.Lstat(filepath.Join(h.Dir, name)); !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("This machine already has a VM called %s.", name)
+			}
+			// Marked until it is answered for: an agent that is restarted or
+			// killed before then tells nobody, and removes it when it next
+			// starts. Written only here, where the name has nothing under it,
+			// so a mark is never on a VM this request did not make.
+			if err := os.WriteFile(mark, nil, 0o600); err != nil {
+				return err
+			}
+			marked = true
+			return nil
 		}
-		// Marked until it is answered for: an agent that is restarted or killed
-		// before then tells nobody, and removes it when it next starts.
-		mark := vmMaking(h, name)
-		if err := os.MkdirAll(h.Dir, 0o700); err != nil {
-			return failed("%v", err)
-		}
-		if err := os.WriteFile(mark, nil, 0o600); err != nil {
-			return failed("%v", err)
-		}
-		h.Refuse = vmRefuseLocked(config)
 		if _, err := h.Start(name); err != nil {
-			os.Remove(mark)
+			if marked {
+				os.Remove(mark)
+			}
 			return failed("%v", err)
 		}
 		_, values := c.VMs.signIns()

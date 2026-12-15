@@ -27,6 +27,11 @@ What changed.
   removed once the request is answered for. An agent that is restarted, updated or killed mid-make answers nobody
   and QEMU outlives it, so the agent destroys marked VMs when it starts (`vmSweepUnfinished`, from
   `terminalControl`). A VM that could not be removed keeps its mark for the next start.
+- The name is checked, and the mark written, when the start has its turn and holds the machine's VMs to itself
+  (the host's `Refuse` hook). Only a name with nothing under it is started: a directory the host does not list (a
+  disk whose record is gone) is left alone too, and a mark is never on a VM the request did not make. This was a
+  finding of the automated review of the pull request: the check used to read the list of VMs before the start had
+  its turn, and the mark was written before it.
 - The controller's call is `Broker.MakeVM` (`internal/terminalbroker/vm_make.go`), with 3 minutes 15 seconds to
   answer. It sends nothing to a machine that does not offer the capability. Nothing calls it yet.
 
@@ -57,10 +62,6 @@ Known and left.
   and the controller was told the machine went offline. The same holds for a controller that gives up first, which
   the 15 seconds between the two limits are there to prevent. The start of a session should look for the VM's
   record before it treats an offline or timed-out answer as no VM.
-- The check for a name the host already has runs before the start has its turn. An owner who makes a VM of the same
-  name by hand in that moment has it taken for the controller's. The check also reads the list of VMs, which leaves
-  out a directory with a disk and no record (hand-altered state): a request for that exact name would boot and then
-  remove it. Having `Start` refuse an existing directory under the host's lock closes both.
 - After `timed_out`, or a connection that ended, the slot is free while the work is still removing its VM, so a
   second request can start beside it; the host's own lock keeps the two apart. If the removal fails, the answer says
   so and the VM is still there, marked.

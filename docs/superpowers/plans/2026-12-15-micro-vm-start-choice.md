@@ -77,8 +77,8 @@ only, if `CloneStatus`/`CloneEnd` live there); Test `web/src/lib/cloneForStart.t
   `{ project, withoutSkills?: boolean }` on success. `api` is `{ addFromGitHub, cloneStatus }`, the real ones by
   default, so the test needs no module mocking.
 - Produces: `vmStageLine(stage: string | undefined, repo: string, machine: string): string`: `vm` and `connect` →
-  `Starting a VM on studio…`; `clone` → `Cloning owner/name in the VM…`; `skills` → `Fetching skills…`; anything else
-  → `Starting a VM on studio…`.
+  `Starting a VM on studio…`; `clone` → `Cloning owner/name in the VM…`; `skills` → `Fetching skills…`; anything
+  else → `Starting a VM on studio…`.
 
 - [ ] Step 1: failing tests: with `vm`, a project already cloned on the machine is not reused and the request
   carries `{ temporary: true, vm: true }`; each status answer's stage reaches `onwaiting` in the words above; a done
@@ -109,8 +109,8 @@ Behaviour:
   for this start only: the machine picker shows it as its one extra, chosen option; no other picker changes.
 - When the done answer has `withoutSkills`, stop before starting and say `The VM is ready, but its skills had not
   arrived. Start again to carry on without them.`; the next Start starts on the VM without cloning again.
-- When the VM cannot be read from the fleet: `The VM is ready, but its details could not be read. It is under studio
-  on Machines.` and nothing starts.
+- When the VM cannot be read from the fleet: `The VM is ready, but its details could not be read. It is under
+  studio on Machines.` and nothing starts.
 
 - [ ] Step 1: failing browser suite `vm-start.e2e.mjs` at 390 and 1440 px, light and dark, with synthetic answers:
   a machine able to run VMs shows the group with "In a VM" checked and the line; Start posts `vm: true`, shows

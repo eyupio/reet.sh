@@ -190,6 +190,11 @@ func agentRequestWith(ctx context.Context, client *http.Client, c agentConfig, p
 	req.Header.Set("Content-Type", "application/json")
 	setAgentHeaders(req.Header, c, version)
 	req.Header.Set("X-Reet-Skills-Protocol", "2")
+	if path == "/api/v2/sync/poll" {
+		// A controller holds back a Remove copy request until the machine can
+		// act on it, so an older connector does not consume one it ignores.
+		req.Header.Set("X-Reet-Remove-Copies", "1")
+	}
 	if path == "/api/v2/sync/poll" && supportsCoreAdd() {
 		req.Header.Set("X-Reet-Core-Add", "1")
 		req.Header.Set("X-Reet-Core-Update", "1")
@@ -785,19 +790,7 @@ func agentCycle(ctx context.Context, c agentConfig, config string, out io.Writer
 	// and a desired state kept from before is left unused, not deleted.
 	var skillErr error
 	if reply.Agent.SkillsProtocol == store.CurrentSkillsProtocol {
-		desired := cached
-		if reply.Desired != nil {
-			desired = reply.Desired
-		}
-		outcomes := processOwnCopyRemovals(c.Home, reply.RemoveCopies, desired, out)
-		if len(outcomes) > 0 {
-			// The report after a removal says what happened, even if it reads
-			// as the last one did.
-			skillReportsSent.Lock()
-			delete(skillReportsSent.last, config)
-			skillReportsSent.Unlock()
-		}
-		skillErr = reconcileAgentSkills(ctx, c, config, reply.Desired, cached, reply.Retry, outcomes, version, time.Now(), out)
+		skillErr = reconcileAgentSkills(ctx, c, config, reply.Desired, cached, reply.Retry, reply.RemoveCopies, version, time.Now(), out)
 	}
 	if supportsCoreAdd() {
 		skillErr = errors.Join(skillErr, processCoreAdd(ctx, c, config, version, reply.CoreAdd))

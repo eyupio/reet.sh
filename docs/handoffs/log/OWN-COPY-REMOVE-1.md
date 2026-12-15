@@ -8,8 +8,10 @@ What changed.
 
 - `POST /api/v2/sync/skills/remove-copy` (`internal/api/skill_reconcile.go`) takes an agent, one of the four own
   folders and one skill name. The folder must be one of the four and the name one plain path element; anything else
-  is a 400. It queues the request in `own_copy_removals`, and the next poll hands it to the machine once. The route
-  is a normal machine action, like Retry and a Core addition: the machine does the work.
+  is a 400. It queues the request in `own_copy_removals`, and the next poll from a connector that advertises
+  `X-Reet-Remove-Copies: 1` hands it to the machine once; an older connector leaves it queued rather than consuming
+  work it would ignore. The route is a normal machine action, like Retry and a Core addition: the machine does the
+  work, behind the same allow-apply, lock and home-ownership checks as the rest of a reconcile.
 - `internal/ownfolders` holds the four own folders and their sentences, so the scan and the API agree on them. The
   scan's `ownFolders` is now `ownfolders.All`. The sentences end "Remove that copy, or delete it yourself." and no
   longer promise that reet never changes the folder.

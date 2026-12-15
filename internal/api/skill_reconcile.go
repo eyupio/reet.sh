@@ -282,11 +282,16 @@ func (s *server) pollSkillsAgent(w http.ResponseWriter, r *http.Request, a store
 		} else if len(retry) > 0 {
 			reply["retry"] = retry
 		}
-		removals, err := s.st.TakeOwnCopyRemovalsFor(uid, a.ID)
-		if err != nil {
-			log.Printf("own copy removals of %s: %v", a.ID, err)
-		} else if len(removals) > 0 {
-			reply["removeCopies"] = removals
+		// Taken only from a machine that says it can act on them: an older
+		// connector would ignore the field, and the request must survive
+		// until an updated one asks again.
+		if r.Header.Get("X-Reet-Remove-Copies") == "1" {
+			removals, err := s.st.TakeOwnCopyRemovalsFor(uid, a.ID)
+			if err != nil {
+				log.Printf("own copy removals of %s: %v", a.ID, err)
+			} else if len(removals) > 0 {
+				reply["removeCopies"] = removals
+			}
 		}
 	}
 	writeJSON(w, 200, reply)

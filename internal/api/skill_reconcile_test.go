@@ -80,7 +80,7 @@ type skillPollReply struct {
 func (e reconcileEnv) poll(t *testing.T, version string, protocol bool) (skillPollReply, string) {
 	t.Helper()
 	body, _ := json.Marshal(map[string]string{"skillsVersion": version})
-	code, raw := e.call(t, "/api/v2/sync/poll", string(body), protocol)
+	code, raw := e.call(t, "/api/v2/sync/poll", string(body), protocol, "X-Reet-Remove-Copies", "1")
 	if code != 200 {
 		t.Fatalf("poll: %d %s", code, raw)
 	}
@@ -166,6 +166,16 @@ func TestRemoveOwnCopyIsAskedOfTheMachineOnce(t *testing.T) {
 	body := `{"agentId":"` + e.agent.ID + `","folder":"~/.codex/skills","name":"alpha"}`
 	if code, raw := e.call(t, "/api/v2/sync/skills/remove-copy", body, false); code != 202 {
 		t.Fatalf("remove-copy: %d %s", code, raw)
+	}
+	// A connector that does not say it handles removals keeps the request
+	// queued rather than consuming one it would ignore.
+	var bare skillPollReply
+	if code, raw := e.call(t, "/api/v2/sync/poll", `{}`, true); code != 200 {
+		t.Fatalf("poll without the removal header: %d %s", code, raw)
+	} else if err := json.Unmarshal([]byte(raw), &bare); err != nil {
+		t.Fatal(err)
+	} else if len(bare.RemoveCopies) != 0 {
+		t.Fatalf("an older connector was handed a removal: %s", raw)
 	}
 	reply, raw := e.poll(t, "", true)
 	if len(reply.RemoveCopies) != 1 || reply.RemoveCopies[0].Folder != "~/.codex/skills" || reply.RemoveCopies[0].Name != "alpha" {

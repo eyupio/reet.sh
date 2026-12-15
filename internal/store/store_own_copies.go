@@ -33,8 +33,8 @@ func (s *Store) RequestOwnCopyRemovalFor(uid int64, agentID, folder, name string
 		var paused bool
 		var protocol int
 		var policy SkillPolicy
-		var host string
-		if err := tx.QueryRow(`SELECT host,paused,skills_protocol,skill_policy FROM sync_agents WHERE id=? AND user_id=?`, agentID, uid).Scan(&host, &paused, &protocol, &policy); errors.Is(err, sql.ErrNoRows) {
+		var host, blocked string
+		if err := tx.QueryRow(`SELECT a.host,a.paused,a.skills_protocol,a.skill_policy,COALESCE(r.blocked,'') FROM sync_agents a LEFT JOIN machine_skill_reports r ON r.agent_id=a.id WHERE a.id=? AND a.user_id=?`, agentID, uid).Scan(&host, &paused, &protocol, &policy, &blocked); errors.Is(err, sql.ErrNoRows) {
 			return ErrNoSuchMachine
 		} else if err != nil {
 			return err
@@ -42,6 +42,8 @@ func (s *Store) RequestOwnCopyRemovalFor(uid int64, agentID, folder, name string
 		switch {
 		case paused:
 			return ErrOwnCopyRemovalRefused("Sync is paused on " + host + ". Turn it back on to remove this copy.")
+		case skillBlockedValue(blocked):
+			return ErrOwnCopyRemovalRefused("Sync is not changing skills on " + host + " right now, so this copy was not removed.")
 		case policy != SkillPolicyLegacy:
 			return ErrOwnCopyRemovalRefused("This machine does not receive automatic skill changes.")
 		case protocol < CurrentSkillsProtocol:

@@ -56,6 +56,9 @@ Known and left.
 - With `GH_TOKEN` handed, gh answers git for github.com before a helper a command names with `-c`.
 - A chat keeps its base environment, the handed values in it, in memory for as long as it runs.
 - A plain shell on a VM has none of this in its environment.
+- A Codex chat on a VM with no `~/.codex` still answers that Codex is not signed in, whatever key was handed: the
+  check for its login folder comes first (`LoginFolderMustExist`). Whether the adapter signs in from a handed key
+  alone has not been seen, so the folder is not made for it. A Codex terminal session is not affected.
 - A reet that cannot find its own binary starts the agent without its sign-ins, and says nothing.
 - What MICRO-VM-11 left still stands, but for its first item.
 

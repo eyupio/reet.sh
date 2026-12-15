@@ -3,7 +3,7 @@
 An agent session can run in a **reet microVM**: a virtual machine on one of your machines, started for that session
 from the machine's template. The session clones its repository from GitHub inside it. Nothing of the machine's own
 files is shared into the VM. When its sessions are done reet destroys it, unless its clone holds work that is not on
-GitHub yet.
+GitHub yet: [that VM is kept](#a-vm-that-holds-work-is-kept).
 
 Running VMs is off on every machine until its owner turns it on, on the machine. Nothing in reet's web pages can
 turn it on.
@@ -69,9 +69,28 @@ agent in a VM starts signed out.
 - **Machines.** Each connected machine's card says **Can run VMs**, **Cannot run VMs yet** with the machine's own
   reasons, or **VMs off** with **How to turn on**. A machine that is not on Linux says **No VMs: they need Linux**.
   A machine with terminal access off, or running a reet from before VMs, says nothing. The card also lists the
-  machine's VMs, each with **Destroy…**.
+  machine's VMs, each with **Destroy…**, and a kept one with **Start it again**.
 - **Start an agent** and Home's launch bar. For a repository on GitHub, on a machine that can run VMs, **Runs**
   offers **In a reet microVM** and **On the machine**. See [Start an agent session](start-agent-session.md).
+
+## A VM that holds work is kept
+
+reet never destroys a VM whose clone has work that is not on GitHub: commits that were not pushed, or changes that
+were not committed. The project says why it stayed.
+
+Once such a VM has had no session and no terminal for about 30 minutes, reet shuts it down and keeps its disk, so it
+stops using the machine's memory and one of its VM places. On **Machines** its row says **kept**, with the disk's
+size and the reason, and has two buttons:
+
+- **Start it again** boots it from its disk, with the same name and the sign-ins the machine hands every VM. Its
+  project and its clone are as they were, so the work can be pushed. It counts towards the machine's limit again.
+- **Destroy…** deletes the disk and the work on it. Only you do that: reet never destroys a kept VM.
+
+`reet agent vm start NAME`, run on the machine, starts one again too. A machine that is locked, has VMs off or runs
+a reet from before this starts none from the web: the page says which, and names that command.
+
+A VM you shut down yourself with `reet agent vm stop NAME`, or that stopped when its machine restarted, is not said
+to be kept and has no **Start it again**: start it on the machine.
 
 ## Limits
 

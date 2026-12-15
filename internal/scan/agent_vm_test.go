@@ -91,7 +91,8 @@ func TestAgentVMStatusSaysWhatIsMissing(t *testing.T) {
 	config, _ := vmMachine(t, "This machine has no /dev/kvm.", "passt is not installed.")
 	want := "VMs on this machine: off\n" +
 		"Cannot host VMs yet:\n  This machine has no /dev/kvm.\n  passt is not installed.\n" +
-		"Limits: 2 VMs at once, 2 CPUs, 4096 MiB, 20 GiB disk each\nSign-ins handed to each VM: none\n"
+		"Limits: 2 VMs at once, 2 CPUs, 4096 MiB, 20 GiB disk each\nSign-ins handed to each VM: none\n" +
+		"Next: reet agent vm setup turns VMs on and walks through the rest, a step at a time.\n"
 	if out := vmOK(t, config, "status"); out != want {
 		t.Fatalf("status:\n%s\nwant:\n%s", out, want)
 	}
@@ -105,7 +106,7 @@ func TestAgentVMStatusSaysWhatIsMissing(t *testing.T) {
 		}
 	}
 	var help bytes.Buffer
-	if err := RunAgent([]string{"vm", "--help"}, &help, "test"); err != nil || !strings.Contains(help.String(), "reet agent vm status|on|off") {
+	if err := RunAgent([]string{"vm", "--help"}, &help, "test"); err != nil || !strings.Contains(help.String(), "reet agent vm setup|status|on|off") {
 		t.Fatalf("help: %q %v", help.String(), err)
 	}
 }
@@ -386,12 +387,14 @@ func TestAgentVMPrepareHandsOverWhatTheOwnerAsked(t *testing.T) {
 	}
 	out := vmOK(t, config, "prepare", "--agent", "claude", "--setup", setup)
 	want := "Fetching the stock image.\nStarting the build VM. This takes several minutes.\ninstalled reet test\n" +
-		"The template is ready. VMs started from now on are made from it.\n"
+		"The template is ready. VMs started from now on are made from it.\n" +
+		"Next: reet agent vm setup turns VMs on and walks through the rest, a step at a time.\n"
 	if out != want {
 		t.Fatalf("prepare said:\n%s\nwant:\n%s", out, want)
 	}
-	if len(needed) != 1 || needed[0] {
-		t.Fatalf("prepare asked for a template to exist: %v", needed)
+	// Before it builds, no template is needed; once it has built one, what is next is read with one.
+	if len(needed) != 2 || needed[0] || !needed[1] {
+		t.Fatalf("prepare asked for a template to exist before it made one: %v", needed)
 	}
 	self, _ := os.Executable()
 	o := (*asked)[0]
@@ -1005,7 +1008,7 @@ func TestAGuestSaysWhenItCouldNotEnrol(t *testing.T) {
 func reported(t *testing.T, report func() *terminalproto.VMHost) *terminalproto.VMHost {
 	t.Helper()
 	for range 400 {
-		if r := report(); r != nil {
+		if r := report(); r != nil && !(len(r.Missing) == 1 && r.Missing[0] == vmChecking) {
 			return r
 		}
 		time.Sleep(5 * time.Millisecond)
@@ -1075,8 +1078,10 @@ func TestTheVMReportDoesNotWaitForItsCheck(t *testing.T) {
 	}
 	report := vmHostReport(config)
 	began := time.Now()
+	// Until it answers the machine says that it is checking, and its limits: saying nothing would read as
+	// VMs being off.
 	for range 3 {
-		if r := report(); r != nil {
+		if r := report(); r == nil || len(r.Missing) != 1 || r.Missing[0] != "It is still checking whether it can run VMs." || !r.Valid() {
 			t.Fatalf("a report before its check answered: %+v", r)
 		}
 	}
@@ -1109,7 +1114,7 @@ func TestTheVMReportForgetsItsAnswerWhileVMsAreOff(t *testing.T) {
 	release := make(chan struct{})
 	vmCheck = func(*vmhost.Host, agentConfig, bool) []string { <-release; return nil }
 	for range 3 {
-		if r := report(); r != nil {
+		if r := report(); r == nil || len(r.Missing) != 1 || r.Missing[0] != vmChecking {
 			t.Fatalf("an answer from before VMs were off: %+v", r)
 		}
 	}
@@ -1137,10 +1142,11 @@ func TestTheVMReportChecksAgainWhenTheTemplateChanges(t *testing.T) {
 	}
 	for range 400 {
 		r := report()
-		if r != nil && r.TemplateAt != 0 && len(r.Missing) != 0 {
+		checking := r != nil && len(r.Missing) == 1 && r.Missing[0] == vmChecking
+		if r != nil && r.TemplateAt != 0 && len(r.Missing) != 0 && !checking {
 			t.Fatalf("a template's time beside a missing template: %+v", r)
 		}
-		if r != nil && r.TemplateAt != 0 {
+		if r != nil && r.TemplateAt != 0 && !checking {
 			return
 		}
 		time.Sleep(5 * time.Millisecond)
@@ -1618,5 +1624,91 @@ func TestAVMThatCannotBeEndedSaysWhy(t *testing.T) {
 	}
 	if r := vmEnd(filepath.Join(t.TempDir(), "none.json"))(t.Context(), "vm-a", false); r != (terminalproto.VMEndResult{Reason: terminalproto.VMMakeDenied}) {
 		t.Fatalf("unreadable settings: %+v", r)
+	}
+}
+
+const vmReady = "Ready. In reet, choose Start an agent, then Runs: In a reet microVM.\n"
+
+// With terminal access off the machine starts no session at all, so no command
+// may call it ready.
+func TestAgentVMIsNotReadyWithTerminalAccessOff(t *testing.T) {
+	config, _ := vmMachine(t)
+	if err := editAgentConfig(config, func(c *agentConfig) error { c.TerminalEnabled = false; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{"on", "status"} {
+		out := vmOK(t, config, command)
+		if strings.Contains(out, "Ready.") || !strings.HasSuffix(out, "Terminal access is off, and a VM is for a session. reet agent terminal setup turns it on.\n") {
+			t.Fatalf("%s with terminal access off:\n%s", command, out)
+		}
+	}
+}
+
+func TestAgentVMOnSaysWhatIsNext(t *testing.T) {
+	config, _ := vmMachine(t, "There is no template yet.")
+	if out := vmOK(t, config, "status"); !strings.HasSuffix(out, "Next: reet agent vm setup turns VMs on and walks through the rest, a step at a time.\n") {
+		t.Fatalf("status while VMs are off: %q", out)
+	}
+	out := vmOK(t, config, "on")
+	if !strings.HasSuffix(out, "Next: reet agent vm setup walks through what is missing, a step at a time.\n") || strings.Contains(out, "Ready.") {
+		t.Fatalf("on with something missing: %q", out)
+	}
+	config, _ = vmMachine(t)
+	out = vmOK(t, config, "on")
+	if !strings.Contains(out, "reet agent vm signin set GH_TOKEN hands one.\n") || !strings.HasSuffix(out, vmReady) {
+		t.Fatalf("on with nothing missing: %q", out)
+	}
+	typed(t, "ghp_hidden-value\n")
+	vmOK(t, config, "signin", "set", "GH_TOKEN")
+	if out := vmOK(t, config, "on"); out != "VMs are on for studio.\n"+vmReady {
+		t.Fatalf("on with a token handed: %q", out)
+	}
+	if out := vmOK(t, config, "off"); strings.Contains(out, "Next:") || strings.Contains(out, "Ready.") {
+		t.Fatalf("off: %q", out)
+	}
+}
+
+func TestAgentVMPrepareRemembersItsAgent(t *testing.T) {
+	config, _ := vmMachine(t)
+	preparing(t)
+	vmOK(t, config, "on")
+	noAgent := "The template has no agent that reet installed. reet agent vm prepare --agent claude builds one with Claude Code.\n"
+	if out := vmOK(t, config, "status"); strings.Contains(out, noAgent) {
+		t.Fatalf("a template nothing is known of was called one with no agent: %q", out)
+	}
+	if out := vmOK(t, config, "prepare"); !strings.Contains(out, noAgent) || !strings.HasSuffix(out, vmReady) {
+		t.Fatalf("prepare with no agent: %q", out)
+	}
+	if c := loaded(t, config); c.VMs.TemplateAgent != "none" {
+		t.Fatalf("stored %q", c.VMs.TemplateAgent)
+	}
+	for _, mode := range []string{"status", "on"} {
+		if out := vmOK(t, config, mode); !strings.Contains(out, noAgent) {
+			t.Fatalf("%s after a template with no agent: %q", mode, out)
+		}
+	}
+	out := vmOK(t, config, "prepare", "--agent", "claude")
+	if strings.Contains(out, noAgent) || !strings.Contains(out, "reet agent vm signin set ANTHROPIC_API_KEY hands it a key.\n") {
+		t.Fatalf("prepare with Claude Code: %q", out)
+	}
+	if c := loaded(t, config); c.VMs.TemplateAgent != "claude" || !c.VMs.On {
+		t.Fatalf("stored %+v", c.VMs)
+	}
+	typed(t, "sk-hidden-value")
+	vmOK(t, config, "signin", "set", "ANTHROPIC_API_KEY")
+	if out := vmOK(t, config, "status"); strings.Contains(out, "ANTHROPIC_API_KEY hands") {
+		t.Fatalf("status with a key handed: %q", out)
+	}
+}
+
+func TestAgentVMMistypedCommandIsCorrected(t *testing.T) {
+	config, _ := vmMachine(t)
+	for typedMode, want := range map[string]string{
+		"prep":   `reet agent vm has no "prep". Did you mean prepare? reet agent vm help lists every command.`,
+		"enable": `reet agent vm has no "enable". reet agent vm help lists every command.`,
+	} {
+		if _, err := vm(t, config, typedMode); err == nil || err.Error() != want {
+			t.Fatalf("%s: %v", typedMode, err)
+		}
 	}
 }

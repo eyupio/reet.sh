@@ -14,9 +14,16 @@ const reports = {
   can: {...limits, templateAt:Math.floor(Date.now()/1000)-3*86400, signIns:['ANTHROPIC_API_KEY','GH_TOKEN']},
   cannot: {...limits, missing:['This user cannot open /dev/kvm. Root must add the user to the group that owns it once (usually: usermod -aG kvm USER), then log in again.', markup, 'There is no template yet at /home/dev/.reet/vms/template.qcow2. reet agent vm prepare makes one.']},
   off: undefined,
+  // An older reet, or one with terminal access off, says nothing about VMs at all; nor does the card.
+  silent: undefined,
+  // VMs need Linux: a machine on another system says that and no more.
+  mac: undefined,
 }
 // A machine that is not connected cannot say what is true now, so its last report is not shown.
 reports.away = reports.can
+// Nor is one that sent no report said to have VMs off: it is not there to say.
+reports.gone = undefined
+const away = which => which==='away' || which==='gone'
 // VMs are listed apart from the machines. A host's are named on its card, connected or not; another host's are not,
 // and no VM has a card of its own.
 const vms = [
@@ -27,10 +34,10 @@ const vms = [
 const withVMs = which => which==='can' || which==='away'
 try {
   if(shots) await mkdir(shots,{recursive:true})
-  for (const [width,theme,which] of [[390,'light','cannot'],[390,'dark','can'],[1440,'light','can'],[1440,'dark','cannot'],[1440,'light','off'],[390,'light','away']]) {
+  for (const [width,theme,which] of [[390,'light','cannot'],[390,'dark','can'],[1440,'light','can'],[1440,'dark','cannot'],[1440,'light','off'],[390,'dark','off'],[1440,'light','silent'],[390,'light','mac'],[390,'light','away'],[1440,'light','gone']]) {
     const {page,context,errors}=await openWorkspace(browser,{width,height:900,theme,touch:width<=800,sync:withVMs(which)?{...sync,vms}:sync,routes:{
-      '/api/v2/machines/health':{serverNow:Date.now(),machines:[{agentId:'machine-studio',host:'studio',state:which==='away'?'disconnected':'connected',capabilities:{vmHost:reports[which]},
-        connection:{connected:which!=='away',reportFresh:true,reportAt:Date.now(),report:{scope:'host',memory:{},disk:{}}}}]},
+      '/api/v2/machines/health':{serverNow:Date.now(),machines:[{agentId:'machine-studio',host:'studio',state:away(which)?'disconnected':'connected',capabilities:{vmHost:reports[which],os:which==='mac'?'darwin':'linux',...(which==='silent'?{}:{vmEnd:true})},
+        connection:{connected:!away(which),reportFresh:true,reportAt:Date.now(),report:{scope:'host',memory:{},disk:{}}}}]},
     }})
     try {
       await page.goto(`${base}/machines`)
@@ -45,9 +52,26 @@ try {
         // A reason is the machine's own text: it is shown as it is and never becomes markup.
         await expect(page.getByText(markup,{exact:true})).toBeVisible()
         expect(await page.evaluate(()=>window.__vmHostRan)).toBeUndefined()
-        await expect(page.getByText('reet agent vm status',{exact:true})).toBeVisible()
+        // What is missing is fixed a step at a time by the set-up, which the card names.
+        await expect(page.getByText('reet agent vm setup',{exact:true})).toBeVisible()
         await expect(page.getByText(/Up to 2 VMs/)).toHaveCount(0)
+      } else if(which==='off') {
+        // VMs are off until the machine's owner turns them on, on the machine: the card says so, and how.
+        await expect(page.getByText('VMs off',{exact:true})).toBeVisible()
+        const how=page.locator('.vm-host details')
+        await expect(how.getByText('reet agent vm setup',{exact:true})).toBeHidden()
+        await how.locator('summary').click()
+        await expect(how.locator('summary')).toHaveText('How to turn on')
+        await expect(how.getByText('reet agent vm setup',{exact:true})).toBeVisible()
+        await expect(how.getByText('reet agent vm prepare --agent claude',{exact:true})).toBeVisible()
+        if(width<=800) expect((await how.locator('summary').boundingBox()).height,'How to turn on height').toBeGreaterThanOrEqual(44)
+        await expect(page.getByText(/Can run VMs|Cannot run VMs/)).toHaveCount(0)
+      } else if(which==='mac') {
+        await expect(page.getByText('No VMs: they need Linux',{exact:true})).toBeVisible()
+        await expect(page.locator('.vm-host details')).toHaveCount(0)
       } else {
+        await expect(page.getByText(/run VMs|VMs off|No VMs/)).toHaveCount(0)
+        await expect(page.locator('.vm-host:not(.vm-list)')).toHaveCount(0)
         await expect(page.getByText(/run VMs/)).toHaveCount(0)
       }
       if(withVMs(which)) {

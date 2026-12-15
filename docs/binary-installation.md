@@ -57,7 +57,10 @@ to written skills follow on agent polls. No browser needs to remain open.
 
 Adding `--terminal` to that command also lets the site start sessions on the
 machine (it needs tmux 3.2 or newer), and `reet agent terminal disable` on the
-machine turns that off.
+machine turns that off. On Linux it then asks once, in a terminal, whether the
+machine should also run agent sessions in [reet microVMs](reet-microvms.md);
+Enter is no. An install given its code in `REET_ENROL_CODE`, or run with
+`REET_NON_INTERACTIVE=1`, is not asked.
 
 The sync service needs neither tmux nor shell access. Terminal setup is separate:
 run `reet agent terminal setup` when you want it. `reet agent service install

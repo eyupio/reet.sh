@@ -1,0 +1,245 @@
+package scan
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	"github.com/eyupio/reet.sh/internal/clientconfig"
+)
+
+// vmInteractive is whether answers can be typed, and vmOS this system; tests
+// replace both.
+var (
+	vmInteractive = clientconfig.Interactive
+	vmOS          = runtime.GOOS
+)
+
+// vmByHand is the set-up as the commands it runs, for where nothing can be asked.
+const vmByHand = "reet agent vm on, then reet agent vm prepare --agent claude, then reet agent vm signin set NAME for each key or token a VM is handed"
+
+// vmSetupCommand is the set-up as it is run again for this enrolment.
+func vmSetupCommand(config string) string {
+	if config == agentConfigPath() {
+		return "reet agent vm setup"
+	}
+	return "reet agent vm setup --config '" + strings.ReplaceAll(config, "'", "'\\''") + "'"
+}
+
+// vmConfirm asks a yes or no question until it has one of them; Enter is def.
+func vmConfirm(in io.Reader, out io.Writer, label, def string) (bool, error) {
+	for {
+		answer, err := clientconfig.Ask(in, out, label+" (yes/no)", def)
+		if err != nil {
+			return false, err
+		}
+		switch strings.ToLower(strings.TrimSpace(answer)) {
+		case "y", "yes":
+			return true, nil
+		case "n", "no":
+			return false, nil
+		}
+		fmt.Fprintln(out, "Choose yes or no.")
+	}
+}
+
+// runVMSetup is reet agent vm setup: what on, prepare and signin do, asked a
+// step at a time. With --offer it first asks whether to, as an install does.
+func runVMSetup(args []string, in io.Reader, out io.Writer, version string) error {
+	f := flag.NewFlagSet("agent vm setup", flag.ContinueOnError)
+	f.SetOutput(out)
+	config := f.String("config", agentConfigPath(), "private machine enrolment file")
+	offer := f.Bool("offer", false, "ask first whether to set VMs up, and say nothing where they cannot be")
+	if err := f.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if f.NArg() != 0 {
+		return errors.New("usage: reet agent vm setup [--offer] [--config PATH]")
+	}
+	path, err := filepath.Abs(*config)
+	if err != nil {
+		return err
+	}
+	if *offer {
+		OfferVMHostSetup(path, version, in, out)
+		return nil
+	}
+	return vmSetup(path, version, false, in, out)
+}
+
+// OfferVMHostSetup asks, where a machine was just connected, whether it should
+// run sessions in VMs too. It keeps a completed enrolment whatever the answer,
+// and says nothing where VMs cannot be or are on already. Enter is no, and
+// automation is never asked: it never gains VM hosting.
+func OfferVMHostSetup(config, version string, in io.Reader, out io.Writer) {
+	config, err := filepath.Abs(config)
+	if vmOS != "linux" || err != nil {
+		return
+	}
+	c, err := loadAgentConfig(config)
+	if err != nil || !c.TerminalEnabled || (c.VMs != nil && c.VMs.On) {
+		return
+	}
+	resume := vmSetupCommand(config)
+	if !vmInteractive(in) {
+		fmt.Fprintf(out, "Running agent sessions in VMs is a separate local opt-in. Run %s in your terminal to turn it on for this machine.\n", resume)
+		return
+	}
+	fmt.Fprintln(out, "\nSessions in VMs · your machine, your consent.")
+	yes, err := vmConfirm(in, out, "Also let reet run agent sessions in VMs on "+c.Host+"? Each VM is a throwaway copy of a template and sees nothing else on this machine.", "no")
+	if err == nil && !yes {
+		fmt.Fprintf(out, "VMs stay off. Turn them on later with %s.\n", resume)
+		return
+	}
+	if err == nil {
+		err = vmSetup(config, version, true, in, out)
+	}
+	if err != nil {
+		fmt.Fprintf(out, "VM set-up paused: %v\nResume with: %s\n", err, resume)
+	}
+}
+
+// vmSetup walks the four steps. consented is a yes already given to turning
+// VMs on. Each step that is done already says so and asks nothing.
+func vmSetup(config, version string, consented bool, in io.Reader, out io.Writer) error {
+	c, err := loadAgentConfig(config)
+	if err != nil {
+		return err
+	}
+	h, err := vmHostFor(c)
+	if err != nil {
+		return err
+	}
+	again := vmSetupCommand(config)
+	if !vmInteractive(in) {
+		return errors.New("VM set-up asks its questions in a terminal; run " + again + " from your shell. For automation: " + vmByHand + ".")
+	}
+	ask := func(label, def string) (bool, error) {
+		yes, err := vmConfirm(in, out, "  "+label, def)
+		if err != nil {
+			return false, fmt.Errorf("%w. What was answered is kept; run %s to carry on", err, again)
+		}
+		return yes, nil
+	}
+	run := func(args ...string) error { return agentVM(append(args, "--config", config), out, version, false) }
+	step := func(n int, title string) { fmt.Fprintf(out, "\n%d of 4  %s\n", n, title) }
+	fmt.Fprintf(out, "reet · run agent sessions in VMs on %s\n", c.Host)
+
+	step(1, "This machine")
+	missing := vmCheck(h, c, false)
+	if !c.TerminalEnabled {
+		missing = append(missing, vmNoTerminal)
+	}
+	if len(missing) > 0 {
+		programs := false
+		for _, line := range missing {
+			fmt.Fprintln(out, "  ✕ "+line)
+			programs = programs || strings.HasSuffix(line, " is not installed.")
+		}
+		if programs {
+			fmt.Fprintln(out, "  On Debian or Ubuntu: sudo apt-get install qemu-system-x86 qemu-utils passt")
+		}
+		return errors.New("This machine cannot run VMs yet. Fix what is listed, then run " + again + " again.")
+	}
+	fmt.Fprintln(out, "  ✓ It can run VMs: Linux with KVM, qemu and passt, and terminal access on")
+
+	step(2, "Turn VMs on")
+	if c.VMs == nil || !c.VMs.On {
+		if !consented {
+			yes, err := ask("Let reet start VMs on "+c.Host+" when you ask for one in reet?", "yes")
+			if err != nil {
+				return err
+			}
+			if !yes {
+				fmt.Fprintln(out, "VMs stay off. Nothing was changed.")
+				return nil
+			}
+		}
+		if err := vmSetOn(config, true); err != nil {
+			return err
+		}
+	}
+	fmt.Fprintln(out, "  ✓ VMs are on")
+
+	step(3, "The template")
+	build, agent := false, ""
+	if c.VMs != nil {
+		agent = c.VMs.TemplateAgent
+	}
+	info, statErr := os.Stat(h.Template())
+	switch {
+	case statErr != nil:
+		fmt.Fprintln(out, "  Every VM starts as a copy of it. Building it downloads an image and takes several minutes.")
+		build, err = ask("Build it now, with Claude Code in it?", "yes")
+	case agent == "claude":
+		fmt.Fprintf(out, "  ✓ Made %s, with Claude Code in it\n", info.ModTime().Local().Format("2006-01-02 15:04"))
+	default:
+		known := "It was made before reet kept which agents are in one."
+		if agent == "none" {
+			known = "reet installed no agent in it."
+		}
+		fmt.Fprintf(out, "  ! Made %s. %s\n", info.ModTime().Local().Format("2006-01-02 15:04"), known)
+		build, err = ask("Build it again, with Claude Code in it? It takes several minutes.", "no")
+	}
+	if err != nil {
+		return err
+	}
+	if build {
+		if err := run("prepare", "--agent", "claude"); err != nil {
+			return fmt.Errorf("%w. What was answered is kept; run %s to carry on", err, again)
+		}
+		agent = "claude"
+	}
+
+	step(4, "Sign-ins handed to each VM")
+	if c, err = loadAgentConfig(config); err != nil {
+		return err
+	}
+	_, handed := c.VMs.signIns()
+	has := func(name string) bool { _, ok := handed[name]; return ok }
+	for _, s := range []struct{ name, also, question string }{
+		{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "Hand each VM an Anthropic API key, so Claude Code is signed in inside it?"},
+		{"GH_TOKEN", "", "Hand each VM a GitHub token, to clone private repositories and push?"},
+	} {
+		switch {
+		case has(s.name):
+			fmt.Fprintf(out, "  ✓ %s is handed to each VM\n", s.name)
+			continue
+		case s.also != "" && has(s.also):
+			fmt.Fprintf(out, "  ✓ %s is handed to each VM\n", s.also)
+			continue
+		case s.name == "ANTHROPIC_API_KEY" && agent == "none":
+			continue // the template has no Claude Code to sign in
+		}
+		yes, err := ask(s.question, "yes")
+		if err != nil {
+			return err
+		}
+		if yes {
+			// The value is asked for hidden, by the command that keeps it. One that is
+			// not kept is said, and the rest of the set-up still happens.
+			if err := run("signin", "set", s.name); err != nil {
+				fmt.Fprintf(out, "  ! %s was not kept: %v. reet agent vm signin set %s hands it later.\n", s.name, err, s.name)
+			}
+		}
+	}
+
+	if c, err = loadAgentConfig(config); err != nil {
+		return err
+	}
+	fmt.Fprintln(out)
+	left := vmCheck(h, c, true)
+	if len(left) > 0 {
+		printVMCheck(out, left)
+	}
+	vmNext(out, c, left)
+	return nil
+}

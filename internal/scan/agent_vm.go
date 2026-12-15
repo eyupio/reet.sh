@@ -26,7 +26,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/vmhost"
 )
 
-const agentVMUsage = "reet agent vm status|on|off|limits|prepare|signin set NAME|signin remove NAME|start NAME|stop NAME|destroy NAME --confirm [--config PATH]; limits [--vms N] [--cpus N] [--memory-mib N] [--disk-gib N]; prepare [--agent claude] [--setup FILE] [--image FILE]"
+const agentVMUsage = "reet agent vm setup|status|on|off|limits|prepare|signin set NAME|signin remove NAME|start NAME|stop NAME|destroy NAME --confirm [--config PATH]; limits [--vms N] [--cpus N] [--memory-mib N] [--disk-gib N]; prepare [--agent claude] [--setup FILE] [--image FILE]; setup [--offer]"
 
 // vmStopGrace is how long a guest gets to shut itself down before its VM is
 // ended as a power cut would end it.
@@ -43,6 +43,9 @@ type vmSettings struct {
 	// SignIns are the named values each VM is handed when it starts. They
 	// are shown nowhere: only their names are.
 	SignIns map[string]string `json:"signIns,omitempty"`
+	// TemplateAgent is the agent reet put in the template when it last made
+	// one: "claude", or "none". Empty for a template made before reet kept this.
+	TemplateAgent string `json:"templateAgent,omitempty"`
 }
 
 func (s *vmSettings) signIns() (names []string, values map[string]string) {
@@ -88,12 +91,16 @@ var vmCheck = func(h *vmhost.Host, c agentConfig, needTemplate bool) []string {
 // vmCheckEvery is how long the report below keeps one check's answer.
 var vmCheckEvery = time.Minute
 
+// vmChecking is the one reason in a report whose check has not answered yet.
+const vmChecking = "It is still checking whether it can run VMs."
+
 // vmHostReport is what this machine tells its controller about hosting VMs:
 // what reet agent vm status says, with the names of its sign-ins and never a
-// value. Nothing while VMs are off. Settings are read at each call. The check
-// resolves the controller's name, which can take seconds, and the caller also
-// reads the machine's lock: so the check runs apart, one at a time, and until
-// it has answered there is no report. An answer is kept for vmCheckEvery, and
+// value. Nothing while VMs are off, which is how a controller knows they are.
+// Settings are read at each call. The check resolves the controller's name,
+// which can take seconds, and the caller also reads the machine's lock: so
+// the check runs apart, one at a time, and until it has answered the report
+// says only that it is checking. An answer is kept for vmCheckEvery, and
 // forgotten when VMs are turned off or the template changes.
 func vmHostReport(config string) func() *terminalproto.VMHost {
 	var (
@@ -140,7 +147,7 @@ func vmHostReport(config string) func() *terminalproto.VMHost {
 		known, found := !checked.IsZero(), missing
 		mu.Unlock()
 		if !known {
-			return nil
+			found = []string{vmChecking}
 		}
 		limits := c.VMs.limits()
 		names, _ := c.VMs.signIns()
@@ -646,6 +653,51 @@ func printVMCheck(out io.Writer, missing []string) {
 	}
 }
 
+// vmNoTerminal is why a machine that can host VMs still starts none.
+const vmNoTerminal = "Terminal access is off, and a VM is for a session. reet agent terminal setup turns it on."
+
+// vmNext ends a command with what is left to do, so that none stops without
+// saying. missing is the check's answer with a template needed.
+func vmNext(out io.Writer, c agentConfig, missing []string) {
+	switch {
+	case c.VMs == nil || !c.VMs.On:
+		fmt.Fprintln(out, "Next: reet agent vm setup turns VMs on and walks through the rest, a step at a time.")
+		return
+	case len(missing) > 0:
+		fmt.Fprintln(out, "Next: reet agent vm setup walks through what is missing, a step at a time.")
+		return
+	case !c.TerminalEnabled:
+		// The check does not cover it, and without it the machine starts no session.
+		fmt.Fprintln(out, vmNoTerminal)
+		return
+	}
+	_, handed := c.VMs.signIns()
+	has := func(name string) bool { _, ok := handed[name]; return ok }
+	switch c.VMs.TemplateAgent {
+	case "none":
+		fmt.Fprintln(out, "The template has no agent that reet installed. reet agent vm prepare --agent claude builds one with Claude Code.")
+	case "claude":
+		if !has("ANTHROPIC_API_KEY") && !has("CLAUDE_CODE_OAUTH_TOKEN") {
+			fmt.Fprintln(out, "Claude Code in a VM is not signed in. reet agent vm signin set ANTHROPIC_API_KEY hands it a key.")
+		}
+	}
+	if !has("GH_TOKEN") {
+		fmt.Fprintln(out, "VMs are handed no GitHub token, so they clone public repositories only and cannot push. reet agent vm signin set GH_TOKEN hands one.")
+	}
+	fmt.Fprintln(out, "Ready. In reet, choose Start an agent, then Runs: In a reet microVM.")
+}
+
+// vmSetOn keeps the owner's answer to hosting VMs on this machine.
+func vmSetOn(config string, on bool) error {
+	return editAgentConfig(config, func(s *agentConfig) error {
+		if s.VMs == nil {
+			s.VMs = &vmSettings{}
+		}
+		s.VMs.On = on
+		return nil
+	})
+}
+
 func vmLimitsLine(l vmhost.Limits) string {
 	return fmt.Sprintf("Limits: %d VMs at once, %d CPUs, %d MiB, %d GiB disk each", l.MaxVMs, l.CPUs, l.MemoryMiB, l.DiskGiB)
 }
@@ -653,13 +705,19 @@ func vmLimitsLine(l vmhost.Limits) string {
 // runAgentVM is reet agent vm: whether this machine hosts VMs, within which
 // limits, and its VMs. No controller message reaches any of it yet.
 func runAgentVM(args []string, out io.Writer, version string) error {
+	return agentVM(args, out, version, true)
+}
+
+// agentVM is runAgentVM; the set-up, which says what is next itself, runs
+// its steps with next false.
+func agentVM(args []string, out io.Writer, version string, next bool) error {
 	usage := errors.New("usage: " + agentVMUsage)
 	if len(args) == 0 {
 		return usage
 	}
 	if args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
 		fmt.Fprintln(out, agentVMUsage)
-		fmt.Fprintln(out, "Virtual machines on this machine, each a copy of its template that reet starts and stops. Off until reet agent vm on.\nstart also enrols a new VM under this machine, with terminal access on, so it is listed under this machine in reet; a VM started again is enrolled already.\nstop keeps the VM's disk, so start boots it again as it was; destroy deletes the disk.\nprepare makes the template every VM starts as: a stock image with reet, tmux, git and gh, Claude Code with --agent claude, and whatever a --setup script installs.\nsignin set NAME asks for a value (an API key, a token; it is not shown, and may be piped in) that each VM is handed as NAME when it starts, in memory only; signin remove NAME stops that.")
+		fmt.Fprintln(out, "Virtual machines on this machine, each a copy of its template that reet starts and stops. Off until reet agent vm on.\nsetup asks about each step in turn: turning VMs on, making the template with Claude Code, and the sign-ins each VM is handed. The other commands are those steps one at a time.\nstart also enrols a new VM under this machine, with terminal access on, so it is listed under this machine in reet; a VM started again is enrolled already.\nstop keeps the VM's disk, so start boots it again as it was; destroy deletes the disk.\nprepare makes the template every VM starts as: a stock image with reet, tmux, git and gh, Claude Code with --agent claude, and whatever a --setup script installs.\nsignin set NAME asks for a value (an API key, a token; it is not shown, and may be piped in) that each VM is handed as NAME when it starts, in memory only; signin remove NAME stops that.")
 		return nil
 	}
 	if args[0] == "take-signins" {
@@ -679,7 +737,13 @@ func runAgentVM(args []string, out io.Writer, version string) error {
 		}
 		name, rest = rest[0], rest[1:]
 	default:
-		return usage
+		// A near miss gets its correction, not the whole usage.
+		for _, known := range []string{"status", "on", "off", "limits", "prepare", "setup", "signin", "start", "stop", "destroy"} {
+			if mode != "" && (strings.HasPrefix(known, mode) || strings.HasPrefix(mode, known)) {
+				return fmt.Errorf("reet agent vm has no %q. Did you mean %s? reet agent vm help lists every command.", mode, known)
+			}
+		}
+		return fmt.Errorf("reet agent vm has no %q. reet agent vm help lists every command.", mode)
 	}
 	f := flag.NewFlagSet("agent vm "+mode, flag.ContinueOnError)
 	f.SetOutput(out)
@@ -765,13 +829,7 @@ func runAgentVM(args []string, out io.Writer, version string) error {
 			return err
 		}
 	case "on", "off":
-		if err := editAgentConfig(path, func(s *agentConfig) error {
-			if s.VMs == nil {
-				s.VMs = &vmSettings{}
-			}
-			s.VMs.On = mode == "on"
-			return nil
-		}); err != nil {
+		if err := vmSetOn(path, mode == "on"); err != nil {
 			return err
 		}
 	case "limits":
@@ -814,7 +872,8 @@ func runAgentVM(args []string, out io.Writer, version string) error {
 	switch mode {
 	case "status":
 		fmt.Fprintf(out, "VMs on this machine: %s\n", onOff(on))
-		printVMCheck(out, vmCheck(h, c, true))
+		missing := vmCheck(h, c, true)
+		printVMCheck(out, missing)
 		fmt.Fprintln(out, vmLimitsLine(c.VMs.limits()))
 		if info, err := os.Stat(h.Template()); err == nil {
 			fmt.Fprintf(out, "Template: made %s\n", info.ModTime().Local().Format("2006-01-02 15:04"))
@@ -835,10 +894,17 @@ func runAgentVM(args []string, out io.Writer, version string) error {
 			}
 			fmt.Fprintf(out, "%s  %s  %d MiB\n", vm.Name, state, vm.DiskBytes>>20)
 		}
+		if next {
+			vmNext(out, c, missing)
+		}
 	case "on":
 		fmt.Fprintf(out, "VMs are on for %s.\n", c.Host)
-		if missing := vmCheck(h, c, true); len(missing) > 0 {
+		missing := vmCheck(h, c, true)
+		if len(missing) > 0 {
 			printVMCheck(out, missing)
+		}
+		if next {
+			vmNext(out, c, missing)
 		}
 	case "off":
 		fmt.Fprintf(out, "VMs are off for %s. Running VMs keep running; stop them with reet agent vm stop.\n", c.Host)
@@ -888,6 +954,25 @@ func runAgentVM(args []string, out io.Writer, version string) error {
 			return err
 		}
 		fmt.Fprintln(out, "The template is ready. VMs started from now on are made from it.")
+		// What reet put in it is kept, so that status and the set-up can say.
+		if err := editAgentConfig(path, func(s *agentConfig) error {
+			if s.VMs == nil {
+				s.VMs = &vmSettings{}
+			}
+			s.VMs.TemplateAgent = "none"
+			if len(agents) > 0 {
+				s.VMs.TemplateAgent = "claude"
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		if c, err = loadAgentConfig(path); err != nil {
+			return err
+		}
+		if next {
+			vmNext(out, c, vmCheck(h, c, true))
+		}
 	case "start":
 		if !on {
 			return errors.New("VMs are off on this machine. Turn them on with reet agent vm on.")

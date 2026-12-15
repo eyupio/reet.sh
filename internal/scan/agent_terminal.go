@@ -121,7 +121,12 @@ func runAgentTerminalInput(args []string, in io.Reader, out io.Writer, version s
 		if !clientconfig.Interactive(in) {
 			return errors.New("terminal setup needs an interactive terminal; run reet agent terminal setup from your shell. For automation, use explicit terminal enable and service install commands")
 		}
-		return SetupTerminalHost(TerminalSetupOptions{Config: *config, Version: version, Ask: func(label, current string) (string, error) { return clientconfig.Ask(in, out, label, current) }}, in, out)
+		if err := SetupTerminalHost(TerminalSetupOptions{Config: *config, Version: version, Ask: func(label, current string) (string, error) { return clientconfig.Ask(in, out, label, current) }}, in, out); err != nil {
+			return err
+		}
+		// A second local opt-in, asked only where the first was given.
+		OfferVMHostSetup(*config, version, in, out)
+		return nil
 	}
 	c, err := loadAgentConfig(*config)
 	if err != nil {

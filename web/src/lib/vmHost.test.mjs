@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import ts from 'typescript'
 
 const source = ts.transpileModule(readFileSync(new URL('./vmHost.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
-const { vmHostLine, vmHostMissing, vmHostDetail, vmsOf, vmCount, sessionMachines, vmChoice } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
+const { vmHostOff, vmHostLine, vmHostMissing, vmHostDetail, vmsOf, vmCount, sessionMachines, vmChoice } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
 
 const limits = { maxVMs: 2, cpus: 2, memoryMiB: 4096, diskGiB: 20 }
 const ago = at => `at ${at}`
@@ -13,6 +13,15 @@ test('a machine that reports nothing about VMs gets no line', () => {
   assert.equal(vmHostLine(undefined, ago), '')
   assert.deepEqual(vmHostMissing(undefined), [])
   assert.equal(vmHostDetail(undefined), '')
+})
+
+test('a machine that sends no report has VMs off, when its reet has VMs at all', () => {
+  // vmEnd is sent by a reet that has the VM code, with terminal access on, whether VMs are on or off.
+  assert.equal(vmHostOff({ os: 'linux', vmEnd: true }), 'off')
+  assert.equal(vmHostOff({ os: 'darwin', vmEnd: true }), 'not-linux')
+  assert.equal(vmHostOff({ os: 'linux', vmEnd: true, vmHost: { ...limits } }), undefined, 'it says for itself')
+  assert.equal(vmHostOff({ os: 'linux' }), undefined, 'an older reet, or terminal access off, says nothing about VMs')
+  assert.equal(vmHostOff(undefined), undefined)
 })
 
 test('a machine that can host VMs says so, with its template\'s age when it gave one', () => {

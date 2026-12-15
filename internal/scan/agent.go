@@ -249,6 +249,9 @@ func runAgentInput(args []string, in io.Reader, out io.Writer, version string) e
 		return runAgentDiskHousekeeping(args[1:], out)
 	}
 	if action == "vm" {
+		if len(args) > 1 && args[1] == "setup" {
+			return runVMSetup(args[2:], in, out, version)
+		}
 		return runAgentVM(args[1:], out, version)
 	}
 	if action == "library-import" {
@@ -455,6 +458,8 @@ func runAgentInput(args []string, in io.Reader, out io.Writer, version string) e
 		fmt.Fprintln(out, "Your shared skill library will sync after the first scan, including skills you write in reet. New library skills follow automatically.")
 		if !*skipTerminalSetup {
 			OfferTerminalHostSetup(TerminalSetupOptions{Config: *config, Version: version}, in, out)
+			// A second local opt-in, asked only where the first was given.
+			OfferVMHostSetup(*config, version, in, out)
 		}
 		return nil
 	case "allow-apply":

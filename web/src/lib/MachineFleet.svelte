@@ -3,7 +3,7 @@
   import Sentence from './Sentence.svelte'
   import CopyButton from './CopyButton.svelte'
   import { lockedStatus, runningLine, runningOnMachine } from './machineLock'
-  import { vmCount, vmHostDetail, vmHostLine, vmHostMissing, vmsOf } from './vmHost'
+  import { vmCount, vmHostDetail, vmHostLine, vmHostMissing, vmHostOff, vmsOf } from './vmHost'
   import { LOCKED_SENTENCE, cardReadiness, folderProjectList, terminalMachines, terminalSessions, type FolderProject, type HealthResponse, type TerminalMachine, type TerminalSession } from './terminal/api'
   import { openTerminalHref } from './terminal/openTerminal'
   import StartAgentDialog from './StartAgentDialog.svelte'
@@ -464,9 +464,24 @@
               <p class="vm-line"><span class="dot {missing.length ? 'paused' : 'current'}" aria-hidden="true"></span><span title={vm.templateAt ? `Template made ${formatWhen(vm.templateAt * 1000, timeZone, dateFormat)}` : undefined}>{vmHostLine(vm, at => agoLabel(at))}</span></p>
               {#if missing.length}
                 <ul>{#each missing as reason}<li>{reason}</li>{/each}</ul>
-                <p>Run <code>reet agent vm status</code> on the machine for the same list.</p>
+                <p>Run <code>reet agent vm setup</code> on the machine to go through these a step at a time.</p>
               {:else}<p>{vmHostDetail(vm)}</p>{/if}
             </div>
+          {:else if reading?.connection?.connected && vmHostOff(reading.capabilities) === 'off'}
+            <!-- No report from a machine that could send one: VMs are off there, and only its owner, on it, turns them on. -->
+            <div class="vm-host">
+              <p class="vm-line"><span class="dot empty" aria-hidden="true"></span><span>VMs off</span></p>
+              <p>Agent sessions here run on the machine itself. Its owner can let them run in VMs, on the machine.</p>
+              <details class="legacy-how">
+                <summary>How to turn on</summary>
+                <p>In a terminal on {machine.host}, run:</p>
+                <pre class="legacy-cmd">reet agent vm setup</pre>
+                <p>It checks that the machine can run VMs (Linux with KVM, qemu and passt), turns them on, builds the template with Claude Code in it, and asks which sign-ins each VM is handed. Nothing is turned on until you say yes there.</p>
+                <p>The same by hand: <code>reet agent vm on</code>, then <code>reet agent vm prepare --agent claude</code>, then <code>reet agent vm signin set GH_TOKEN</code>. <code>reet agent vm status</code> says what is still missing.</p>
+              </details>
+            </div>
+          {:else if reading?.connection?.connected && vmHostOff(reading.capabilities) === 'not-linux'}
+            <div class="vm-host"><p class="vm-line"><span class="dot empty" aria-hidden="true"></span><span>No VMs: they need Linux</span></p></div>
           {/if}
         {/if}
         {#if enrolled}

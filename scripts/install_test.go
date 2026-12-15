@@ -38,6 +38,7 @@ func TestInstallRelease(t *testing.T) {
 		immutable                            bool
 		connect, failConnect, fallback       bool
 		terminal, failTerminal               bool
+		envCode, failVM                      bool
 	}{
 		{name: "environment dev", system: "Linux", arch: "x86_64", envVersion: "dev", omitVersion: true},
 		{name: "environment stable", system: "Linux", arch: "x86_64", envVersion: "latest", omitVersion: true},
@@ -55,6 +56,8 @@ func TestInstallRelease(t *testing.T) {
 		{name: "connect and sync dev", system: "Linux", arch: "x86_64", version: "dev", connect: true},
 		{name: "connect without native services", system: "Linux", arch: "x86_64", version: "latest", connect: true, fallback: true},
 		{name: "connect with sessions", system: "Linux", arch: "x86_64", version: "latest", connect: true, terminal: true},
+		{name: "connect with sessions, code from the environment", system: "Linux", arch: "x86_64", version: "latest", connect: true, terminal: true, envCode: true},
+		{name: "connect with sessions, older reet without the VM question", system: "Linux", arch: "x86_64", version: "latest", connect: true, terminal: true, failVM: true},
 		{name: "connect with sessions but no tmux", system: "Linux", arch: "x86_64", version: "latest", connect: true, terminal: true, failTerminal: true},
 		{name: "connection failure stops enrollment", system: "Linux", arch: "x86_64", version: "latest", connect: true, failConnect: true},
 		{name: "linux latest", system: "Linux", arch: "x86_64", version: "latest"},
@@ -122,7 +125,7 @@ esac
 			}
 			binary := []byte(fmt.Sprintf("#!/bin/sh\nprintf 'reet %s (%s)\\n'\n", fixtureVersion, fixtureCommit))
 			if tc.connect {
-				binary = []byte(fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = --version ]; then printf 'reet %s (%s)\\n'; exit; fi\nprintf '<%%s>' \"$@\" >> \"$REET_FIXTURE/commands\"\nprintf '\\n' >> \"$REET_FIXTURE/commands\"\nif [ \"${REET_CONNECT_FAIL:-}\" = \"$1\" ] || { [ \"${REET_SERVICE_FAIL:-}\" = true ] && [ \"${2:-}\" = service ]; } || { [ \"${REET_TERMINAL_FAIL:-}\" = true ] && [ \"${2:-}\" = terminal ]; }; then exit 17; fi\n", fixtureVersion, fixtureCommit))
+				binary = []byte(fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = --version ]; then printf 'reet %s (%s)\\n'; exit; fi\nprintf '<%%s>' \"$@\" >> \"$REET_FIXTURE/commands\"\nif [ \"${2:-}\" = vm ] && [ -n \"${REET_NON_INTERACTIVE:-}\" ]; then printf '<told, not asked>' >> \"$REET_FIXTURE/commands\"; fi\nprintf '\\n' >> \"$REET_FIXTURE/commands\"\nif [ \"${REET_VM_FAIL:-}\" = true ] && [ \"${2:-}\" = vm ]; then printf 'usage: reet agent vm status\\n' >&2; exit 2; fi\nif [ \"${REET_CONNECT_FAIL:-}\" = \"$1\" ] || { [ \"${REET_SERVICE_FAIL:-}\" = true ] && [ \"${2:-}\" = service ]; } || { [ \"${REET_TERMINAL_FAIL:-}\" = true ] && [ \"${2:-}\" = terminal ]; }; then exit 17; fi\n", fixtureVersion, fixtureCommit))
 			}
 			if tc.cannotRun {
 				binary = []byte("#!/bin/sh\nexit 1\n")
@@ -200,6 +203,14 @@ esac
 			if tc.failTerminal {
 				cmd.Env = append(cmd.Env, "REET_TERMINAL_FAIL=true")
 			}
+			// A made-up code: the fake reet enrols nothing.
+			cmd.Env = append(cmd.Env, "REET_NON_INTERACTIVE=", "REET_TOKEN=", "REET_ENROL_CODE=")
+			if tc.envCode {
+				cmd.Env = append(cmd.Env, "REET_ENROL_CODE=reet_enrol_made_up")
+			}
+			if tc.failVM {
+				cmd.Env = append(cmd.Env, "REET_VM_FAIL=true")
+			}
 			output, installErr := cmd.CombinedOutput()
 			installed, err := os.ReadFile(filepath.Join(installDir, "reet"))
 			if err != nil {
@@ -225,8 +236,22 @@ esac
 				if tc.fallback {
 					want += "<agent><restart>\n"
 				}
+				// Where sessions were turned on, the owner is asked about VMs too; the command itself says
+				// nothing where they cannot be, and asks nothing without a terminal.
+				// An install handed its code by the environment is automation: it is told, never asked.
+				if !tc.failConnect && tc.terminal && !tc.failTerminal {
+					want += "<agent><vm><setup><--offer>"
+					if tc.envCode {
+						want += "<told, not asked>"
+					}
+					want += "\n"
+				}
 				if string(commands) != want {
 					t.Fatalf("connection arguments changed: %q", commands)
+				}
+				// A reet from before the question fails it; the machine is connected all the same.
+				if tc.failVM && (installErr != nil || strings.Contains(string(output), "usage: reet agent vm") || !strings.Contains(string(output), "\nConnected. ")) {
+					t.Fatalf("an older reet's answer to the VM question reached the person or stopped the install: %v: %s", installErr, output)
 				}
 				if tc.failTerminal && !strings.Contains(string(output), "Sessions were not turned on") {
 					t.Fatalf("a failed terminal enable was not reported: %s", output)

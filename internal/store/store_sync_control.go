@@ -375,6 +375,10 @@ func revokeSyncAgentTx(tx *sql.Tx, uid int64, id string) ([]string, error) {
 	if _, err := tx.Exec(`DELETE FROM terminal_chat_events WHERE user_id=? AND session_id IN (SELECT id FROM terminal_sessions WHERE user_id=? AND agent_id=?)`, uid, uid, id); err != nil {
 		return nil, err
 	}
+	// A VM's projects are folders on the disk that goes with it. A machine's own stay, as its folders do.
+	if _, err := tx.Exec(`DELETE FROM folder_projects WHERE user_id=? AND host=? AND EXISTS (SELECT 1 FROM sync_agents WHERE id=? AND user_id=? AND parent_id<>'')`, uid, id, id, uid); err != nil {
+		return nil, err
+	}
 	res, err := tx.Exec(`DELETE FROM sync_agents WHERE id=? AND user_id=?`, id, uid)
 	if err != nil {
 		return nil, err

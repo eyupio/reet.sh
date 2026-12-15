@@ -264,9 +264,10 @@ func folderNameShape(name string) bool {
 }
 
 // machineNames maps each of the account's enrolled machines (its enrollment
-// id, which a project's Host holds) to its current name.
+// id, which a project's Host holds) to its current name. A VM is among them,
+// under the name NAME.HOST: a project cloned into one is on it.
 func (s *server) machineNames(uid int64) (map[string]string, error) {
-	agents, err := s.st.SyncAgentsFor(uid)
+	agents, err := s.st.SyncAgentsWithVMsFor(uid)
 	if err != nil {
 		return nil, err
 	}

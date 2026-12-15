@@ -174,13 +174,9 @@ func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
 	s.syncState(w, r)
 }
 
-// destroyVM has a VM's host delete it, disk and all, and then forgets it. The
-// record goes only when the host says the VM is gone: a record with no VM is
-// harmless and can be asked about again, and a VM with no record could be
-// removed by nobody from here.
-func (s *server) destroyVM(w http.ResponseWriter, r *http.Request, id string) {
-	uid := s.uid(r)
-	var vm, host store.SyncAgent
+// vmHostOf is the account's VM with that id and the machine it runs on. ok
+// is false for a machine, and for an id that is not the account's.
+func (s *server) vmHostOf(uid int64, id string) (vm, host store.SyncAgent, ok bool) {
 	agents, _ := s.st.SyncAgentsWithVMsFor(uid)
 	for _, a := range agents {
 		if a.ID == id {
@@ -192,7 +188,17 @@ func (s *server) destroyVM(w http.ResponseWriter, r *http.Request, id string) {
 			host = a
 		}
 	}
-	if host.ID == "" {
+	return vm, host, host.ID != ""
+}
+
+// destroyVM has a VM's host delete it, disk and all, and then forgets it. The
+// record goes only when the host says the VM is gone: a record with no VM is
+// harmless and can be asked about again, and a VM with no record could be
+// removed by nobody from here.
+func (s *server) destroyVM(w http.ResponseWriter, r *http.Request, id string) {
+	uid := s.uid(r)
+	vm, host, ok := s.vmHostOf(uid, id)
+	if !ok {
 		writeErr(w, 400, "Only a VM can be destroyed from here.")
 		return
 	}

@@ -57,6 +57,9 @@ type SyncAgent struct {
 	// ParentID is the machine that hosts this one, when it is a VM. A VM's
 	// credential opens less than a machine's, and it goes when its host does.
 	ParentID string `json:"parentId,omitempty"`
+	// GoneAt is when a VM was destroyed. Its record is kept, with no secret, while a session of it can still be
+	// opened; it is not a VM anywhere that lists or counts them.
+	GoneAt int64 `json:"goneAt,omitempty"`
 }
 type SyncJob struct {
 	ID        string          `json:"id"`
@@ -94,6 +97,7 @@ func (s *Store) migrateSyncAgents() error {
 		{"sync_agents", "parent_id", "parent_id TEXT NOT NULL DEFAULT ''"},
 		{"enrol_codes", "parent_agent_id", "parent_agent_id TEXT NOT NULL DEFAULT ''"},
 		{"enrol_codes", "vm_name", "vm_name TEXT NOT NULL DEFAULT ''"},
+		{"sync_agents", "gone_at", "gone_at INTEGER NOT NULL DEFAULT 0"},
 	} {
 		ok, err := hasColumn(s.db, c.table, c.name)
 		if err != nil {
@@ -174,12 +178,12 @@ func (s *Store) enrollSyncAgentVia(uid int64, host, version, commit, via string,
 	return a, secret, nil
 }
 
-const agentCols = `id,host,version,source_commit,last_seen,paused,auto_update,skills_protocol,enrolled_via,skill_policy,parent_id`
+const agentCols = `id,host,version,source_commit,last_seen,paused,auto_update,skills_protocol,enrolled_via,skill_policy,parent_id,gone_at`
 
 func scanAgent(row interface{ Scan(...any) error }) (SyncAgent, error) {
 	var a SyncAgent
 	var protocol int
-	err := row.Scan(&a.ID, &a.Host, &a.Version, &a.Commit, &a.LastSeen, &a.Paused, &a.AutoUpdate, &protocol, &a.EnrolledVia, &a.SkillPolicy, &a.ParentID)
+	err := row.Scan(&a.ID, &a.Host, &a.Version, &a.Commit, &a.LastSeen, &a.Paused, &a.AutoUpdate, &protocol, &a.EnrolledVia, &a.SkillPolicy, &a.ParentID, &a.GoneAt)
 	a.SetSkillsProtocol(protocol)
 	a.LegacyToken = a.EnrolledVia == EnrolledByToken
 	return a, err
@@ -389,6 +393,72 @@ func revokeSyncAgentTx(tx *sql.Tx, uid int64, id string) ([]string, error) {
 	return removed, nil
 }
 
+// MarkVMGone is what the controller does once a VM's host has destroyed it. A VM with a session that can still be
+// opened keeps its record, marked gone, so that what its sessions said stays readable: it loses its secret, its
+// work and its projects, and its live sessions end. A VM with none is removed, as a machine is. An id that is not
+// one of the account's VMs is ErrUnknownMachine.
+func (s *Store) MarkVMGone(uid int64, id string) error {
+	return s.withTx(func(tx *sql.Tx) error {
+		var gone int64
+		err := tx.QueryRow(`SELECT gone_at FROM sync_agents WHERE id=? AND user_id=? AND parent_id<>''`, id, uid).Scan(&gone)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrUnknownMachine
+		}
+		if err != nil || gone > 0 {
+			return err
+		}
+		if open, err := vmHasOpenSessionTx(tx, uid, id); err != nil {
+			return err
+		} else if !open {
+			_, err = revokeSyncAgentTx(tx, uid, id)
+			return err
+		}
+		if err := endSyncJobsTx(tx, "cancelled", "VM destroyed.", `j.agent_id=? AND j.user_id=? AND j.status IN ('queued','running','awaiting-approval')`, id, uid); err != nil {
+			return err
+		}
+		if err := clearDeskSessionsForAgentTx(tx, uid, id); err != nil {
+			return err
+		}
+		at := now()
+		for _, q := range []string{
+			// Its projects were folders on the disk that went, and what it last reported is about a VM that is not there.
+			`DELETE FROM folder_projects WHERE user_id=?2 AND host=?3`,
+			`DELETE FROM remote_agent_capabilities WHERE user_id=?2 AND agent_id=?3`,
+			`UPDATE terminal_sessions SET state='ended',updated_at=?1 WHERE user_id=?2 AND agent_id=?3 AND state IN ('creating','running','end_requested')`,
+			`UPDATE sync_agents SET gone_at=?1,secret_hash='' WHERE user_id=?2 AND id=?3`,
+		} {
+			if _, err := tx.Exec(q, at, uid, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// vmHasOpenSessionTx says whether a machine has a session the person can still open: one that is not archived.
+func vmHasOpenSessionTx(tx *sql.Tx, uid int64, id string) (open bool, err error) {
+	err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM terminal_sessions t WHERE t.user_id=? AND t.agent_id=?
+		AND NOT EXISTS(SELECT 1 FROM terminal_session_archives a WHERE a.session_id=t.id))`, uid, id).Scan(&open)
+	return open, err
+}
+
+// dropGoneVMTx removes a destroyed VM's record once none of its sessions can be opened. It does nothing for any
+// other machine.
+func dropGoneVMTx(tx *sql.Tx, uid int64, id string) error {
+	var gone bool
+	if err := tx.QueryRow(`SELECT gone_at>0 FROM sync_agents WHERE id=? AND user_id=?`, id, uid).Scan(&gone); err != nil || !gone {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	if open, err := vmHasOpenSessionTx(tx, uid, id); err != nil || open {
+		return err
+	}
+	_, err := revokeSyncAgentTx(tx, uid, id)
+	return err
+}
+
 func vmIDsTx(tx *sql.Tx, uid int64, parent string) ([]string, error) {
 	rows, err := tx.Query(`SELECT id FROM sync_agents WHERE user_id=? AND parent_id=? AND parent_id<>''`, uid, parent)
 	if err != nil {
@@ -406,13 +476,13 @@ func vmIDsTx(tx *sql.Tx, uid int64, parent string) ([]string, error) {
 	return ids, rows.Err()
 }
 
-// VMsOf is the VMs a machine hosts: the machines enrolled as its children.
+// VMsOf is the VMs a machine hosts: the machines enrolled as its children. A destroyed VM is not among them.
 func (s *Store) VMsOf(uid int64, parentID string) ([]SyncAgent, error) {
 	out := []SyncAgent{}
 	if parentID == "" {
 		return out, nil
 	}
-	rows, err := s.db.Query(`SELECT `+agentCols+` FROM sync_agents WHERE user_id=? AND parent_id=? ORDER BY host`, uid, parentID)
+	rows, err := s.db.Query(`SELECT `+agentCols+` FROM sync_agents WHERE user_id=? AND parent_id=? AND gone_at=0 ORDER BY host`, uid, parentID)
 	if err != nil {
 		return nil, err
 	}
@@ -430,11 +500,11 @@ func (s *Store) VMsOf(uid int64, parentID string) ([]SyncAgent, error) {
 // AgentSecretHash is the stored hash of an enrolled machine's secret, read so a
 // controller can prove it holds the record (see internal/syncproof). It is
 // never returned to a caller outside the server. A machine whose account is
-// disabled has no usable record.
+// disabled has no usable record, and neither has a destroyed VM.
 func (s *Store) AgentSecretHash(id string) (string, bool, error) {
 	var h string
 	// The read pool: the proof route needs no credential, so it must not queue on the write connection.
-	err := s.read.QueryRow(`SELECT a.secret_hash FROM sync_agents a JOIN users u ON u.id=a.user_id WHERE a.id=? AND u.disabled_at=0`, id).Scan(&h)
+	err := s.read.QueryRow(`SELECT a.secret_hash FROM sync_agents a JOIN users u ON u.id=a.user_id WHERE a.id=? AND a.gone_at=0 AND u.disabled_at=0`, id).Scan(&h)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}

@@ -87,7 +87,7 @@ func (s *Store) CreateVMEnrolCode(uid int64, parentID, name, hash string, expire
 		if n >= max {
 			return ErrEnrolCodeLimit
 		}
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM sync_agents WHERE user_id=? AND parent_id=?`, uid, parentID).Scan(&vms); err != nil {
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM sync_agents WHERE user_id=? AND parent_id=? AND gone_at=0`, uid, parentID).Scan(&vms); err != nil {
 			return err
 		}
 		if vms+n >= MaxVMsPerHost {
@@ -202,8 +202,14 @@ func vmNameFreeTx(tx *sql.Tx, uid int64, host string) error {
 	if !strings.EqualFold(canonical, host) {
 		return EnrolNameTaken(host + " is another name for " + canonical + ". Give the VM another name.")
 	}
-	var taken string
-	switch err := tx.QueryRow(`SELECT host FROM sync_agents WHERE user_id=? AND host=? COLLATE NOCASE`, uid, host).Scan(&taken); {
+	var taken, id string
+	var gone bool
+	switch err := tx.QueryRow(`SELECT host,id,gone_at>0 FROM sync_agents WHERE user_id=? AND host=? COLLATE NOCASE`, uid, host).Scan(&taken, &id, &gone); {
+	case err == nil && gone:
+		// A destroyed VM gives up its name to a new one. "~" is in no VM's name, so the name it takes is free.
+		name, rest, _ := strings.Cut(taken, ".")
+		_, err := tx.Exec(`UPDATE sync_agents SET host=? WHERE user_id=? AND id=?`, name+"~"+id[:min(6, len(id))]+"."+rest, uid, id)
+		return err
 	case err == nil:
 		return EnrolNameTaken("A machine called " + taken + " is already enrolled. Give the VM another name.")
 	case !errors.Is(err, sql.ErrNoRows):

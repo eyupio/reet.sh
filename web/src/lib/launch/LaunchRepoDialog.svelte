@@ -106,7 +106,7 @@
         </div>
         {#if parsed && machine}
           <p class="where">
-            {#if inVM}reet starts a fresh VM on {machine.host} and clones {parsed.owner}/{parsed.repo} in it. The bar names it when it's done.
+            {#if inVM}reet starts a fresh VM on {machine.host} and clones {parsed.owner}/{parsed.repo} in it. The bar names it when it's done. The VM stays on {machine.host} until you destroy it on Machines.
             {:else if known}Uses the project <b>{known.name}</b> on {machine.host}.
             {:else}reet clones it to <span class="path">{cloneFolder(parsed)}</span> on {machine.host} and removes it once nothing uses it and nothing would be lost.{/if}
           </p>

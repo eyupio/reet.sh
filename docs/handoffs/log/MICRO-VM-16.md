@@ -30,14 +30,32 @@ stays off, one clone request). The In a VM case and the saved-project case were 
 passes, and so do `vm-start`, `vm-session`, `launch`, `launch-options`, `home`, `session-board`, `sessions` and
 `start-agent`.
 
-Not checked. Nothing here ran against a real VM: every answer in the suite is synthetic.
+After review. One reviewer read the branch; four findings were fixed, each with a case seen to fail first.
+
+- The line about the skills was the bar's passing hint, so the first key typed cleared it, and so did a VM whose reet
+  can run a Gaffer chat. It is now kept for the project the dialog made: it stays while that project is the one
+  chosen and goes when a session starts on it or another project is chosen.
+- The project was chosen before Home had read the fleet, so for one read the bar showed the VM's own record name
+  ("vm-a41f.studio") and "Choose an enrolled machine.", and picked its agent against a machine it did not know. Home
+  now hands the bar the read, and the bar chooses the project once it has answered, saying "The VM is ready. Reading
+  its details…" meanwhile. If the read fails the bar says "The VM is ready, but its details could not be read yet.
+  Home tries again every 15 seconds." in place of the instruction, and Home's next read clears it.
+- The project picker filed a VM's project under the VM's record name. It is filed under "HOST · in a VM".
+- The dialog's line now ends "The VM stays on HOST until you destroy it on Machines."
+
+Not checked. Nothing here ran against a real VM: every answer in the suite is synthetic. The bar's own Machine slot
+is filtered like the other two pickers but no case opens it.
 
 Left.
 
 - The plan had a suite of its own (`vm-launch`); the cases went into the suite that already has the launch bar's
   repository dialog and its fixtures.
-- If the fleet cannot be read after the VM is made, the bar names the project and Start stays off with "Choose an
-  enrolled machine." until Home next reads its machines. The sentence does not say the VM exists.
+- If the fleet cannot be read after the VM is made, the bar's sentence still shows the VM's record name until Home
+  next reads its machines; the status line says why Start is off.
+- `readNewVM` in Home writes the fleet without the generation check the page's other reads use, so a later read that
+  finished first can be overwritten until the next poll. The three places that leave VMs out of a picker are three
+  filters, not one list. The line that stands in place of the choice is not tied to the Machine picker for a screen
+  reader. The button reads "Cloning…" while a VM is being made.
 - Only Home's launch bar knows VMs. Start an agent, the projects bar, desks and the Sessions screen still read a
   project on a VM as one whose machine is not ready.
 - A project with a GitHub remote is still not offered a VM, and there are no "VM only" machines.

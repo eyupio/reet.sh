@@ -260,12 +260,13 @@ func vmEnd(config string) func(context.Context, string, bool) terminalproto.VMEn
 		}
 		if !keep {
 			// A lock keeps what is on the machine. The gate refuses this too;
-			// a lock taken since is read here.
+			// a lock taken since is read here, and again once the destroy has
+			// waited its turn behind a start.
 			if c.Locked {
 				return failed("This machine is locked. Run reet agent unlock first.")
 			}
 			if _, err := os.Lstat(filepath.Join(h.Dir, name)); !errors.Is(err, os.ErrNotExist) {
-				if err := h.Destroy(name); err != nil {
+				if err := h.DestroyUnless(name, vmRefuseLocked(config)); err != nil {
 					return failed("%v", err)
 				}
 			}

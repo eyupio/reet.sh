@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/eyupio/reet.sh/internal/filelock"
 	"net"
 	"os"
 	"os/exec"
@@ -360,6 +361,34 @@ func TestStopNeverSignalsAProcessThatIsNotTheVMs(t *testing.T) {
 		if _, alive := processStart(other.Process.Pid); !alive {
 			t.Fatal("a process that is not the VM's was signalled")
 		}
+	}
+}
+
+// A destroy that waited its turn asks once more whether it may, with the
+// machine's VMs to itself: what was true before it waited may not be now.
+func TestDestroyUnlessAsksOnceItHasItsTurn(t *testing.T) {
+	h, _ := standIns(t)
+	if _, err := h.Start("a"); err != nil {
+		t.Fatal(err)
+	}
+	asked, hadItsTurn := 0, false
+	err := h.DestroyUnless("a", func() error {
+		asked++
+		_, taken := filelock.Acquire(filepath.Join(h.Dir, ".lock"))
+		hadItsTurn = errors.Is(taken, filelock.ErrLocked)
+		return errors.New("kept")
+	})
+	if err == nil || err.Error() != "kept" || asked != 1 || !hadItsTurn {
+		t.Fatalf("err %v, asked %d, had its turn %v", err, asked, hadItsTurn)
+	}
+	if vms, _ := h.List(); len(vms) != 1 || !vms[0].Running {
+		t.Fatalf("a refused destroy touched the VM: %+v", vms)
+	}
+	if err := h.DestroyUnless("a", func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if vms, _ := h.List(); len(vms) != 0 {
+		t.Fatalf("still there: %+v", vms)
 	}
 }
 

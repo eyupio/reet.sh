@@ -1,0 +1,58 @@
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import ts from 'typescript'
+
+// cloneForStart with stand-ins for the two requests it makes (read from globalThis.api) and the watcher's real code
+// on a short interval.
+const compile = name => ts.transpileModule(readFileSync(new URL(name, import.meta.url), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+}).outputText
+const asURL = text => `data:text/javascript;base64,${Buffer.from(text).toString('base64')}`
+const api = asURL(`export class TerminalError extends Error {}
+export const refusalSentence = e => e.message
+export const addFromGitHub = (...args) => globalThis.api.addFromGitHub(...args)
+export const cloneStatus = (...args) => globalThis.api.cloneStatus(...args)`)
+const githubRepo = asURL(compile('./githubRepo.ts').replace('CLONE_POLL_MS = 2000', 'CLONE_POLL_MS = 2'))
+const { cloneForStart, vmStageLine } = await import(asURL(compile('./cloneForStart.ts').replace("'./githubRepo'", JSON.stringify(githubRepo)).replace("'./terminal/api'", JSON.stringify(api))))
+
+const known = { id: 'p1', host: 'm1', name: 'reet', dir: '/home/dev/reet/repos/acme/reet', origin: 'acme/reet', cloned: true }
+const made = { id: 'p2', host: 'vmagent1', name: 'reet', dir: '/home/ubuntu/reet/repos/acme/reet', origin: 'acme/reet', cloned: true, temporary: true }
+// Answers each status read with the next of `answers`, and keeps what the clone was asked with.
+function standIn(answers) {
+  const asked = []
+  globalThis.api = {
+    addFromGitHub: async (host, repo, name, signal, options) => { asked.push({ host, repo, options }); return { cloneId: `c${asked.length}`, dir: '' } },
+    cloneStatus: async () => answers.shift() ?? { state: 'cloning' },
+  }
+  return asked
+}
+
+test('a start in a VM clones afresh, says each step and passes on that the skills had not come', async () => {
+  const asked = standIn([{ state: 'cloning', stage: 'vm' }, { state: 'cloning', stage: 'connect' }, { state: 'cloning', stage: 'clone' }, { state: 'cloning', stage: 'skills' }, { state: 'done', project: made, withoutSkills: true }])
+  const lines = []
+  const end = await cloneForStart('m1', 'studio', 'acme/reet', [known], new AbortController().signal, { vm: true, onwaiting: line => lines.push(line) })
+  assert.deepEqual(end, { project: made, withoutSkills: true })
+  assert.deepEqual(asked, [{ host: 'm1', repo: 'acme/reet', options: { temporary: true, vm: true } }])
+  assert.deepEqual([...new Set(lines)], ['Starting a VM on studio…', 'Cloning acme/reet in the VM…', 'Fetching skills…'])
+})
+
+test('a start on the machine still uses the project already there, and asks for no VM', async () => {
+  const asked = standIn([{ state: 'done', project: made }])
+  assert.deepEqual(await cloneForStart('m1', 'studio', 'acme/reet', [known], new AbortController().signal), { project: known })
+  assert.deepEqual(asked, [])
+  const lines = []
+  assert.deepEqual(await cloneForStart('m1', 'studio', 'acme/other', [known], new AbortController().signal, { onwaiting: line => lines.push(line) }), { project: made })
+  assert.deepEqual(asked, [{ host: 'm1', repo: 'acme/other', options: { temporary: true } }])
+  assert.deepEqual(lines, ['Cloning acme/other on studio… This can take a few minutes; the agent starts when it\'s done.'])
+})
+
+test('a start in a VM that fails says the controller\'s sentence, which names the step', async () => {
+  standIn([{ state: 'cloning', stage: 'vm' }, { state: 'failed', code: 'vm_failed', sentence: 'studio could not start a VM: no template.' }])
+  assert.deepEqual(await cloneForStart('m1', 'studio', 'acme/reet', [], new AbortController().signal, { vm: true }), { sentence: 'studio could not start a VM: no template.' })
+})
+
+test('a step the browser does not know reads as starting the VM', () => {
+  assert.equal(vmStageLine(undefined, 'acme/reet', 'studio'), 'Starting a VM on studio…')
+  assert.equal(vmStageLine('later', 'acme/reet', 'studio'), 'Starting a VM on studio…')
+})

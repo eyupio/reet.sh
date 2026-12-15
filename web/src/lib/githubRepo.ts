@@ -82,7 +82,8 @@ export const cloneFolder = (r: { owner: string; repo: string }): string => `~/re
 
 /** A clone this page started: the controller's job id, the machine (enrollment id and name) and the repository. */
 export type OutstandingClone = { id: string; host: string; machine: string; repo: string }
-export type CloneStatus = { state: 'cloning' } | { state: 'done'; project: FolderProject } | { state: 'failed'; code: string; sentence: string }
+/** `stage` is the step of a clone into a new VM (vm, connect, clone, skills); `withoutSkills` that the VM's skills had not come in time. */
+export type CloneStatus = { state: 'cloning'; stage?: string } | { state: 'done'; project: FolderProject; withoutSkills?: boolean } | { state: 'failed'; code: string; sentence: string }
 /** How a watched clone ended: as the controller said, `gone` when it no longer knows the job, `signedout` on a 401. */
 export type CloneEnd = Exclude<CloneStatus, { state: 'cloning' }> | { state: 'gone' } | { state: 'signedout'; error: unknown }
 

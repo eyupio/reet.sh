@@ -2,7 +2,7 @@ import { repoProject, lostCloneLine, parseGitHubRepo, rememberClone, startUnhear
 import { addFromGitHub, cloneStatus, refusalSentence, TerminalError, type FolderProject } from './terminal/api'
 
 /** What making a repository ready to start in came to: its project, a sentence saying why not, or a lost sign-in. */
-export type CloneForStart = { project: FolderProject } | { sentence: string; field?: 'repo' | 'host' } | { signedout: unknown }
+export type CloneForStart = { project: FolderProject; withoutSkills?: boolean } | { sentence: string; field?: 'repo' | 'host' } | { signedout: unknown }
 
 /**
  * Makes a GitHub repository ready to start an agent or an outcome in, without the person adding a project first. A
@@ -10,18 +10,22 @@ export type CloneForStart = { project: FolderProject } | { sentence: string; fie
  * ~/reet/repos/owner/name and the controller saves it as a temporary project, as Add a project From GitHub does but
  * removed with its clone once nothing uses it and nothing would be lost, and this waits for that to finish. Aborting
  * `signal` stops the waiting, never the clone: the project still appears when it is done.
+ *
+ * With `vm` the machine makes a new VM and the clone lands there, so a project already on the machine is never used:
+ * the project's machine is the VM. `onwaiting` then hears each step, and the answer says when the VM's skills had
+ * not come in time.
  */
 export async function cloneForStart(host: string, machine: string, typed: string, projects: readonly FolderProject[], signal: AbortSignal,
-  { onwaiting }: { onwaiting?: (line: string) => void } = {}): Promise<CloneForStart> {
+  { onwaiting, vm = false }: { onwaiting?: (line: string) => void; vm?: boolean } = {}): Promise<CloneForStart> {
   const parsed = parseGitHubRepo(typed)
   if (!parsed) return { sentence: 'Write the repository as owner/name, or paste its github.com link.', field: 'repo' }
   const repo = `${parsed.owner}/${parsed.repo}`
-  const known = repoProject(projects, { host, repo })
+  const known = vm ? undefined : repoProject(projects, { host, repo })
   if (known) return { project: known }
   let started: { cloneId: string }
   try {
     // Cloned for this start: reet removes it, with its clone, once nothing uses it and nothing would be lost.
-    started = await addFromGitHub(host, repo, '', signal, { temporary: true })
+    started = await addFromGitHub(host, repo, '', signal, vm ? { temporary: true, vm } : { temporary: true })
   } catch (e) {
     if (e instanceof TerminalError && e.status === 401) return { signedout: e }
     const field = e instanceof TerminalError && (e.field === 'repo' || e.field === 'host') ? e.field : undefined
@@ -29,14 +33,26 @@ export async function cloneForStart(host: string, machine: string, typed: string
   }
   const clone = { id: started.cloneId, host, machine, repo }
   rememberClone(clone)
-  onwaiting?.(`Cloning ${repo} on ${machine}… This can take a few minutes; the agent starts when it's done.`)
+  onwaiting?.(vm ? vmStageLine(undefined, repo, machine) : `Cloning ${repo} on ${machine}… This can take a few minutes; the agent starts when it's done.`)
+  const status = !vm ? cloneStatus : async (id: string, s?: AbortSignal) => {
+    const answer = await cloneStatus(id, s)
+    if (answer.state === 'cloning') onwaiting?.(vmStageLine(answer.stage, repo, machine))
+    return answer
+  }
   const end = await new Promise<CloneEnd>(resolve => {
     signal.addEventListener('abort', () => resolve({ state: 'gone' }), { once: true })
-    watchClone(clone, { status: cloneStatus, onend: resolve, signal })
+    watchClone(clone, { status, onend: resolve, signal })
   })
   if (signal.aborted) return { sentence: '' }
-  if (end.state === 'done') return { project: end.project }
+  if (end.state === 'done') return end.withoutSkills ? { project: end.project, withoutSkills: true } : { project: end.project }
   if (end.state === 'failed') return { sentence: end.sentence }
   if (end.state === 'signedout') return { signedout: end.error }
   return { sentence: lostCloneLine(repo) }
+}
+
+/** The step of a clone into a new VM, in the waiting line's words. A step this browser does not know is the first. */
+export function vmStageLine(stage: string | undefined, repo: string, machine: string): string {
+  if (stage === 'clone') return `Cloning ${repo} in the VM…`
+  if (stage === 'skills') return 'Fetching skills…'
+  return `Starting a VM on ${machine}…`
 }

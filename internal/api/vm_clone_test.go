@@ -1,0 +1,293 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"reflect"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/eyupio/reet.sh/internal/terminalbroker"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
+)
+
+// vmCloneHost is how studio and the VMs it makes answer in a test.
+type vmCloneHost struct {
+	refuse func(name string) terminalproto.Body // studio's answer in place of making a VM
+	silent bool                                 // the VM enrols and its agent never connects
+	clone  func() terminalproto.Body            // the VM's answer to the clone; nil clones acme/site
+	end    terminalproto.Body                   // studio's answer when asked to end a VM; nil ends it
+}
+
+func vmCloneCaps() terminalproto.Capabilities {
+	caps := vmEndCaps()
+	caps.VMMake = true
+	return caps
+}
+
+// vmCloneFixture is an account whose machine, studio, makes a VM when asked:
+// the VM is enrolled under it and connects as a machine that can clone.
+func vmCloneFixture(t *testing.T, h vmCloneHost) *browseAPI {
+	t.Helper()
+	f := vmDestroyFixture(t, vmCloneCaps())
+	f.answering(func(body terminalproto.Body) terminalproto.Body {
+		switch op := body.(type) {
+		case terminalproto.VMMake:
+			if h.refuse != nil {
+				return h.refuse(op.Name)
+			}
+			vm := f.addVM(t, f.agent, op.Name)
+			if !h.silent {
+				f.connect(t, vm.ID, repoCloneCaps())
+			}
+			return terminalproto.VMMakeResult{}
+		case terminalproto.RepoClone:
+			if h.clone != nil {
+				return h.clone()
+			}
+			return cloned("acme", "site")
+		case terminalproto.VMEnd:
+			if h.end != nil {
+				return h.end
+			}
+		}
+		return terminalproto.VMEndResult{}
+	})
+	return f
+}
+
+// startVMClone asks for acme/site cloned into a new VM on host.
+func (f *browseAPI) startVMClone(t *testing.T, host string) (int, map[string]any) {
+	t.Helper()
+	f.freshWrites()
+	raw, _ := json.Marshal(map[string]any{"host": host, "repo": "acme/site", "vm": true})
+	return f.post(t, f.cookie, fromGitHubPath, string(raw))
+}
+
+// vmClone starts one and waits for its end.
+func (f *browseAPI) vmClone(t *testing.T) map[string]any {
+	t.Helper()
+	code, out := f.startVMClone(t, f.agent)
+	if code != http.StatusAccepted {
+		t.Fatal(code, out)
+	}
+	return f.waitClone(t, out["cloneId"].(string))
+}
+
+// vmAsked is the name studio was asked to make a VM under.
+func (f *browseAPI) vmAsked(t *testing.T) string {
+	t.Helper()
+	for _, body := range f.sentRequests() {
+		if m, ok := body.(terminalproto.VMMake); ok {
+			return m.Name
+		}
+	}
+	t.Fatal("studio was not asked for a VM")
+	return ""
+}
+
+func (f *browseAPI) ended() []terminalproto.VMEnd {
+	var out []terminalproto.VMEnd
+	for _, body := range f.sentRequests() {
+		if m, ok := body.(terminalproto.VMEnd); ok {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func TestARepositoryIsClonedIntoANewVM(t *testing.T) {
+	f := vmCloneFixture(t, vmCloneHost{})
+	out := f.vmClone(t)
+	if out["state"] != "done" {
+		t.Fatal(out)
+	}
+	name := f.vmAsked(t)
+	if !regexp.MustCompile(`^vm-[0-9a-f]{4}$`).MatchString(name) {
+		t.Fatalf("the VM was named %q", name)
+	}
+	vms, _ := f.st.VMsOf(f.uid, f.agent)
+	if len(vms) != 1 {
+		t.Fatal(vms)
+	}
+	p := out["project"].(map[string]any)
+	if p["host"] != vms[0].ID || p["machine"] != name+".studio" || p["temporary"] != true || p["origin"] != "acme/site" {
+		t.Fatalf("the project: %v", p)
+	}
+	want := []terminalproto.Body{terminalproto.VMMake{Name: name}, terminalproto.RepoClone{Owner: "acme", Repo: "site"}}
+	if sent := f.sentRequests(); !reflect.DeepEqual(sent, want) {
+		t.Fatalf("the machines were asked %+v", sent)
+	}
+}
+
+func TestAVMCloneSaysItsStep(t *testing.T) {
+	f := vmCloneFixture(t, vmCloneHost{clone: func() terminalproto.Body { return nil }})
+	code, out := f.startVMClone(t, f.agent)
+	if code != http.StatusAccepted {
+		t.Fatal(code, out)
+	}
+	f.waitHeld(t, 1)
+	if _, status, raw := f.cloneStatus(t, f.cookie, out["cloneId"].(string)); status["state"] != "cloning" || status["stage"] != "clone" {
+		t.Fatal(raw)
+	}
+}
+
+func TestAHostThatCannotRunVMsIsRefusedAtOnce(t *testing.T) {
+	f := vmDestroyFixture(t, vmEndCaps()) // ends VMs and makes none
+	if code, out := f.startVMClone(t, f.agent); code != 409 || out["code"] != "vm_unsupported" || !strings.HasPrefix(out["error"].(string), "studio cannot run a VM from here.") {
+		t.Fatal(code, out)
+	}
+	g := vmCloneFixture(t, vmCloneHost{})
+	vm := g.addVM(t, g.agent, "vm-1")
+	g.connect(t, vm.ID, vmCloneCaps())
+	if code, out := g.startVMClone(t, vm.ID); code != 409 || out["code"] != "vm_unsupported" {
+		t.Fatal(code, out)
+	}
+	if sent := append(f.sentRequests(), g.sentRequests()...); len(sent) != 0 {
+		t.Fatalf("asked %+v", sent)
+	}
+}
+
+func TestAVMThatWasNotMadeLeavesNothing(t *testing.T) {
+	for _, c := range []struct {
+		reason         terminalproto.VMMakeReason
+		detail         string
+		code, sentence string
+	}{
+		{terminalproto.VMMakeDenied, "", "vm_unsupported", "studio cannot run a VM from here. Turn VMs on there with reet agent vm on, and update its reet if it is older than this one."},
+		{terminalproto.VMMakeBusy, "", "vm_busy", "studio is busy with another VM. Try again in a moment."},
+		{terminalproto.VMMakeFailed, "This machine already has a VM called it.", "vm_failed", "studio could not start a VM. This machine already has a VM called it."},
+	} {
+		t.Run(string(c.reason), func(t *testing.T) {
+			f := vmCloneFixture(t, vmCloneHost{refuse: func(string) terminalproto.Body {
+				return terminalproto.VMMakeResult{Reason: c.reason, Detail: c.detail}
+			}})
+			if out := f.vmClone(t); out["state"] != "failed" || out["code"] != c.code || out["sentence"] != c.sentence {
+				t.Fatal(out)
+			}
+			if ended := f.ended(); len(ended) != 0 {
+				t.Fatalf("a VM that was not made was ended: %+v", ended)
+			}
+		})
+	}
+}
+
+func TestAVMThatDoesNotConnectIsDestroyed(t *testing.T) {
+	old := vmConnectWait
+	vmConnectWait = 50 * time.Millisecond
+	t.Cleanup(func() { vmConnectWait = old })
+	f := vmCloneFixture(t, vmCloneHost{silent: true})
+	out := f.vmClone(t)
+	name := f.vmAsked(t)
+	if out["state"] != "failed" || out["code"] != "vm_connect" || out["sentence"] != name+" started on studio and did not connect." {
+		t.Fatal(out)
+	}
+	if ended := f.ended(); !reflect.DeepEqual(ended, []terminalproto.VMEnd{{Name: name}}) {
+		t.Fatalf("ended %+v", ended)
+	}
+	if got := f.enrolled(t); !reflect.DeepEqual(got, []string{"studio"}) {
+		t.Fatalf("still enrolled: %v", got)
+	}
+}
+
+func TestAVMWhoseCloneFailsIsDestroyed(t *testing.T) {
+	f := vmCloneFixture(t, vmCloneHost{clone: func() terminalproto.Body {
+		return terminalproto.RepoCloneResult{Reason: terminalproto.RepoCloneNotSignedIn}
+	}})
+	out := f.vmClone(t)
+	name := f.vmAsked(t)
+	if out["state"] != "failed" || out["code"] != "not_signed_in" || !strings.HasPrefix(out["sentence"].(string), name+".studio isn't signed in to GitHub.") {
+		t.Fatal(out)
+	}
+	if ended := f.ended(); !reflect.DeepEqual(ended, []terminalproto.VMEnd{{Name: name}}) {
+		t.Fatalf("ended %+v", ended)
+	}
+	if got := f.enrolled(t); !reflect.DeepEqual(got, []string{"studio"}) {
+		t.Fatalf("still enrolled: %v", got)
+	}
+	if list, _ := f.st.ListFolderProjectsFor(f.uid); len(list) != 0 {
+		t.Fatalf("a project was saved: %+v", list)
+	}
+}
+
+func TestAVMThatCannotBeRemovedIsNamed(t *testing.T) {
+	f := vmCloneFixture(t, vmCloneHost{
+		clone: func() terminalproto.Body {
+			return terminalproto.RepoCloneResult{Reason: terminalproto.RepoCloneNotSignedIn}
+		},
+		end: terminalproto.VMEndResult{Reason: terminalproto.VMMakeBusy},
+	})
+	out := f.vmClone(t)
+	name := f.vmAsked(t)
+	if sentence, _ := out["sentence"].(string); out["state"] != "failed" || !strings.HasSuffix(sentence, " "+name+" is still on studio: destroy it on Machines.") {
+		t.Fatal(out)
+	}
+	if got := f.enrolled(t); !reflect.DeepEqual(got, []string{"studio", name + ".studio"}) {
+		t.Fatalf("enrolled: %v", got)
+	}
+}
+
+func TestTwoVMClonesOfOneRepositoryAreTwoVMs(t *testing.T) {
+	hold := make(chan struct{})
+	f := vmCloneFixture(t, vmCloneHost{clone: func() terminalproto.Body { <-hold; return cloned("acme", "site") }})
+	_, first := f.startVMClone(t, f.agent)
+	_, second := f.startVMClone(t, f.agent)
+	close(hold)
+	if first["cloneId"] == second["cloneId"] || first["cloneId"] == nil {
+		t.Fatal(first, second)
+	}
+	for _, out := range []map[string]any{first, second} {
+		if done := f.waitClone(t, out["cloneId"].(string)); done["state"] != "done" {
+			t.Fatal(done)
+		}
+	}
+	if vms, _ := f.st.VMsOf(f.uid, f.agent); len(vms) != 2 {
+		t.Fatalf("VMs: %+v", vms)
+	}
+}
+
+// A host that was asked and not heard from may or may not have a VM of that
+// name. Nothing is removed by name on a guess: the person is told to look.
+func TestAHostThatDoesNotAnswerAboutAVMIsLeftAlone(t *testing.T) {
+	old := terminalbroker.VMMakeCallTimeout
+	terminalbroker.VMMakeCallTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { terminalbroker.VMMakeCallTimeout = old })
+	f := vmCloneFixture(t, vmCloneHost{refuse: func(string) terminalproto.Body { return nil }})
+	out := f.vmClone(t)
+	name := f.vmAsked(t)
+	want := "studio did not answer in time, so " + name + " may still be there. Look under studio on Machines."
+	if out["state"] != "failed" || out["code"] != "vm_unknown" || out["sentence"] != want {
+		t.Fatal(out)
+	}
+	if ended := f.ended(); len(ended) != 0 {
+		t.Fatalf("a VM was ended on a guess: %+v", ended)
+	}
+}
+
+// A server that closes during the clone ends the job and asks the host
+// nothing more: the VM stays, and is named.
+func TestAServerThatClosesDuringAVMCloneAsksNothingMore(t *testing.T) {
+	f := vmCloneFixture(t, vmCloneHost{clone: func() terminalproto.Body { return nil }})
+	_, out := f.startVMClone(t, f.agent)
+	id := out["cloneId"].(string)
+	f.waitHeld(t, 1)
+	done := make(chan struct{})
+	go func() { _ = f.srv.Close(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close waited on a clone into a VM")
+	}
+	name := f.vmAsked(t)
+	f.srv.s.clones.mu.Lock()
+	job := *f.srv.s.clones.jobs[id]
+	f.srv.s.clones.mu.Unlock()
+	if job.state != cloneFailed || !strings.HasSuffix(job.sentence, " "+name+" is still on studio: destroy it on Machines.") {
+		t.Fatalf("%s %q", job.state, job.sentence)
+	}
+	if ended := f.ended(); len(ended) != 0 {
+		t.Fatalf("asked on a closing server: %+v", ended)
+	}
+}

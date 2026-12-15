@@ -52,11 +52,16 @@ type cloneJob struct {
 	// temporary: the clone is for one start (Start an agent or a Factory
 	// outcome), and its project is removed with it once nothing uses it.
 	temporary bool
-	state     cloneState
-	project   store.FolderProject // when done
-	code      string              // when failed
-	sentence  string              // when failed
-	ended     time.Time
+	// vm: the clone goes into a new VM on host, asked for first. agent is the
+	// VM once it is there, and stage the step the job is at.
+	vm       bool
+	host     string
+	stage    string
+	state    cloneState
+	project  store.FolderProject // when done
+	code     string              // when failed
+	sentence string              // when failed
+	ended    time.Time
 }
 
 // repoClones holds the clone jobs of every account in memory. Each job runs
@@ -118,7 +123,8 @@ func (c *repoClones) start(j cloneJob) (id, dir string, fresh bool, err error) {
 	c.forgetEnded()
 	for id, other := range c.jobs {
 		same := other.uid == j.uid && other.agent == j.agent && strings.EqualFold(other.owner, j.owner) && strings.EqualFold(other.repo, j.repo)
-		if same && other.state == cloneRunning {
+		// Each clone into a VM is a VM of its own.
+		if same && other.state == cloneRunning && !j.vm && !other.vm {
 			return id, cloneDir(other.owner, other.repo), false, nil
 		}
 	}
@@ -133,6 +139,13 @@ func (c *repoClones) start(j cloneJob) (id, dir string, fresh bool, err error) {
 	c.jobs[id] = &j
 	c.active.Add(1)
 	return id, cloneDir(j.owner, j.repo), true, nil
+}
+
+// stage records the step a clone into a VM is at.
+func (c *repoClones) stage(id, stage string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.jobs[id].stage = stage
 }
 
 // finish records how job id ended.
@@ -198,6 +211,8 @@ func (s *server) folderProjectFromGitHub(w http.ResponseWriter, r *http.Request)
 		Name string `json:"name"`
 		// Temporary: cloned for one start, removed once it is done with.
 		Temporary bool `json:"temporary"`
+		// VM: cloned into a new VM on the machine, for one start.
+		VM bool `json:"vm"`
 	}
 	if !folderProjectBody(w, r, &in) {
 		return
@@ -232,11 +247,17 @@ func (s *server) folderProjectFromGitHub(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	caps, err := s.st.RemoteCapabilitiesFor(uid, in.Host)
-	if err != nil || !caps.Capabilities.RepoClone {
+	_, _, isVM := s.vmHostOf(uid, in.Host)
+	switch {
+	case in.VM && (err != nil || isVM || !caps.Capabilities.VMMake || !caps.Capabilities.VMEnd):
+		// It must be able to remove what it makes: a start that fails leaves no VM behind.
+		writeErrCode(w, http.StatusConflict, "vm_unsupported", "", sentenceNoVMs(machine), "")
+		return
+	case !in.VM && (err != nil || !caps.Capabilities.RepoClone):
 		writeErrCode(w, http.StatusConflict, "repo_clone_unsupported", "", sentenceRepoCloneOld(machine), "")
 		return
 	}
-	job := cloneJob{uid: uid, agent: in.Host, owner: owner, repo: repo, name: name, temporary: in.Temporary}
+	job := cloneJob{uid: uid, agent: in.Host, owner: owner, repo: repo, name: name, temporary: in.Temporary || in.VM, vm: in.VM, host: in.Host}
 	id, dir, fresh, err := s.clones.start(job)
 	if errors.Is(err, errCloneLimit) {
 		writeErrCode(w, http.StatusTooManyRequests, "clone_limit", "", sentenceCloneLimit, "")
@@ -263,6 +284,19 @@ func sentenceRepoCloneOld(machine string) string {
 // lifetime, bounded by the clone's own deadline.
 func (s *server) runClone(id string, job cloneJob) {
 	defer s.clones.active.Done()
+	failed := func(code, sentence string) { s.clones.finish(id, store.FolderProject{}, code, sentence) }
+	if job.vm {
+		vm, host, code, sentence := s.vmForClone(id, &job)
+		if code != "" {
+			failed(code, sentence)
+			return
+		}
+		// The VM was made for this clone, so it goes when the clone fails.
+		name, _, _ := strings.Cut(vm.Host, ".")
+		failed = func(code, sentence string) {
+			s.clones.finish(id, store.FolderProject{}, code, s.vmLeft(job.uid, vm.ID, name, host, sentence))
+		}
+	}
 	ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.RepoCloneCallTimeout)
 	defer cancel()
 	result, err := s.terminals.CloneRepo(ctx, job.uid, job.agent, terminalproto.RepoClone{Owner: job.owner, Repo: job.repo})
@@ -271,13 +305,12 @@ func (s *server) runClone(id string, job cloneJob) {
 		machine = "that machine"
 	}
 	if err != nil || result.Reason != "" {
-		code, sentence := cloneRefusal(err, result.Reason, machine, job.owner+"/"+job.repo)
-		s.clones.finish(id, store.FolderProject{}, code, sentence)
+		failed(cloneRefusal(err, result.Reason, machine, job.owner+"/"+job.repo))
 		return
 	}
 	saved, refusal := s.saveCloned(job, result)
 	if refusal != nil {
-		s.clones.finish(id, store.FolderProject{}, refusal.code, refusal.sentence)
+		failed(refusal.code, refusal.sentence)
 		return
 	}
 	s.clones.finish(id, saved, "", "")
@@ -360,7 +393,11 @@ func (s *server) folderProjectClone(w http.ResponseWriter, r *http.Request) {
 	case cloneFailed:
 		writeJSON(w, http.StatusOK, map[string]any{"state": cloneFailed, "code": job.code, "sentence": job.sentence})
 	default:
-		writeJSON(w, http.StatusOK, map[string]any{"state": cloneRunning})
+		out := map[string]any{"state": cloneRunning}
+		if job.stage != "" {
+			out["stage"] = job.stage
+		}
+		writeJSON(w, http.StatusOK, out)
 	}
 }
 

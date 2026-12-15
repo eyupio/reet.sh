@@ -498,8 +498,8 @@ func loginShell(name string) string {
 func runVMTakeSignIns(args []string, out io.Writer) error {
 	f := flag.NewFlagSet("agent vm take-signins", flag.ContinueOnError)
 	f.SetOutput(out)
-	port := f.String("port", "/dev/virtio-ports/reet.0", "the guest's end of its channel")
-	to := f.String("to", "/run/reet/signins.json", "the file the values are written to")
+	port := f.String("port", vmhost.GuestPort, "the guest's end of its channel")
+	to := f.String("to", vmhost.SignInsFile, "the file the values are written to")
 	owner := f.String("for", "ubuntu", "the user the file is for, and the VM's agent runs as")
 	enrolment := f.String("enrolment", "", "that user's enrolment file (default: where reet agent enroll writes it)")
 	wait := f.Duration("wait", time.Minute, "how long to ask for each")

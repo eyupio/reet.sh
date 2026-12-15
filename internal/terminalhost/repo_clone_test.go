@@ -699,6 +699,13 @@ func TestExecGH(t *testing.T) {
 		}
 	}
 
+	// A VM's handed sign-in is the one thing added, and what the agent was started with still is not.
+	handed(t, `{"GH_TOKEN":"handed"}`, 0o600)
+	out, err = ExecGH(t.Context(), "auth", "status")
+	if lines := strings.Split(string(out), "\n"); err != nil || !slices.Contains(lines, "GH_TOKEN=handed") || slices.Contains(lines, "GH_TOKEN=secret") {
+		t.Fatalf("gh saw %q, %v", out, err)
+	}
+
 	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\nhead -c 10000 /dev/zero | tr '\\0' x\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}

@@ -57,7 +57,7 @@ func ExecGH(ctx context.Context, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, ghTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, args...)
-	cmd.Env = gitEnvironment(os.Environ())
+	cmd.Env = ghEnvironment()
 	out := &truncatingBuffer{limit: gitOutputLimit}
 	cmd.Stdout, cmd.Stderr = out, out
 	killGroupOnCancel(cmd)

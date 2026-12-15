@@ -1,7 +1,7 @@
 // Account → Profile: the preferences in one panel, grouped by identity,
 // appearance, shelf/terminal and publishing.
 import { chromium, expect } from '@playwright/test'
-import { openWorkspace } from './helpers/workspace.mjs'
+import { modelList, openWorkspace } from './helpers/workspace.mjs'
 
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] })
@@ -29,9 +29,9 @@ const makeState = () => {
     },
   }
 }
-const open = options => {
+const open = ({ routes = {}, ...options } = {}) => {
   const state = makeState()
-  return openWorkspace(browser, { width: 1440, routes: state.routes, ...options }).then((opened) => ({ ...opened, patches: state.patches }))
+  return openWorkspace(browser, { width: 1440, ...options, routes: { ...state.routes, ...routes } }).then((opened) => ({ ...opened, patches: state.patches }))
 }
 const panel = page => page.getByRole('region', { name: 'Your preferences' })
 const count = page => panel(page).getByRole('status').first()
@@ -53,6 +53,22 @@ try {
     expect(patches.at(-1)).toMatchObject({ defaultTool: 'opencode', defaultModel: '', defaultEffort: '' })
     await page.reload()
     await expect(agent).toHaveValue('opencode')
+    await context.close()
+  }
+  if (run('machine models')) {
+    const machines = { machines: [{ ...modelList({ tool: 'opencode' }), agentId: 'a1', host: 'studio' }] }
+    const { context, page, errors } = await open({ routes: { '/api/v2/models': machines } })
+    await page.goto(`${base}/account/agents`)
+    await page.locator('#agents-tool').selectOption('opencode')
+    await page.locator('#agents-model').click()
+    await expect(page.getByRole('status').filter({ hasText: 'Read from studio.' })).toBeVisible()
+    await expect(page.locator('[role=option][data-value="anthropic/claude-sonnet-4-5"]')).toBeVisible()
+    await page.locator('[role=option][data-value="openai/gpt-5"]').click()
+    await expect(page.locator('#agents-model')).toContainText('openai/gpt-5')
+    await page.locator('#agents-add-tool').selectOption('opencode')
+    await page.locator('#agents-add-model').click()
+    await expect(page.locator('[role=option][data-value="anthropic/claude-sonnet-4-5"]')).toBeVisible()
+    expect(errors).toEqual([])
     await context.close()
   }
   if (run('panel and save')) {

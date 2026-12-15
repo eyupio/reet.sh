@@ -334,3 +334,77 @@ func TestCodexRefusesAnAdapterBelowTwoSix(t *testing.T) {
 		t.Fatalf("Cline's refusal: %v", err)
 	}
 }
+
+// keyLoginEnv is the environment of a Codex chat on a VM that was handed a key: no Codex folder, a runtime folder, and the key, which the
+// spec allows because it was handed.
+func keyLoginEnv(t *testing.T, memory bool) (Spec, []string, string) {
+	t.Helper()
+	was := inMemory
+	inMemory = func(string) bool { return memory }
+	t.Cleanup(func() { inMemory = was })
+	spec, runtime := CodexCandidate, t.TempDir()
+	spec.EnvAllowlist = []string{"OPENAI_API_KEY"}
+	return spec, []string{"HOME=" + t.TempDir(), "XDG_RUNTIME_DIR=" + runtime, "OPENAI_API_KEY=made-up"}, filepath.Join(runtime, "reet-codex")
+}
+
+// Codex takes a key only when its adapter is told to sign in with it, and then keeps the key in its login folder. A handed key is never
+// written to the VM's disk, so the chat is given a login folder in memory and the adapter the request to sign in.
+func TestCodexHandedAKeySignsInFromAFolderInMemory(t *testing.T) {
+	spec, env, folder := keyLoginEnv(t, true)
+	got, base := WithKeyLogin(spec, env)
+	if info, err := os.Stat(folder); err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+		t.Fatalf("login folder %v %v", info, err)
+	}
+	child := "\n" + strings.Join(agentEnvironment(got, "/reet/private", base, LaunchEnv{}), "\n") + "\n"
+	for _, want := range []string{"CODEX_HOME=" + folder, `DEFAULT_AUTH_REQUEST={"methodId":"api-key"}`, "OPENAI_API_KEY=made-up"} {
+		if !strings.Contains(child, "\n"+want+"\n") {
+			t.Errorf("the adapter is not given %s: %s", want, child)
+		}
+	}
+	if len(CodexCandidate.EnvAllowlist) != 0 || len(spec.EnvAllowlist) != 1 {
+		t.Fatalf("the shared lists grew: %q %q", CodexCandidate.EnvAllowlist, spec.EnvAllowlist)
+	}
+	// The chat starts, with no ~/.codex on the machine.
+	opts, _ := options(t, "codex-login", "2.13.0")
+	opts.Agent, opts.BaseEnv = got, append(opts.BaseEnv, base...)
+	session, err := Start(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("a chat with a handed key and no Codex folder: %v", err)
+	}
+	session.Close()
+	// A second chat finds the folder already there.
+	if _, again := WithKeyLogin(spec, env); !slices.Equal(again, base) {
+		t.Fatalf("a second chat: %q", again)
+	}
+}
+
+// Without a handed key, a folder in memory or Codex itself, nothing changes: the person is still told to sign in.
+func TestCodexKeyLoginNeedsAHandedKeyAndMemory(t *testing.T) {
+	for name, change := range map[string]func(spec *Spec, env *[]string){
+		"the key is the machine's own, not handed": func(spec *Spec, _ *[]string) { spec.EnvAllowlist = nil },
+		"the key is empty":                         func(_ *Spec, env *[]string) { (*env)[2] = "OPENAI_API_KEY=" },
+		"no runtime folder":                        func(_ *Spec, env *[]string) { (*env)[1] = "XDG_RUNTIME_DIR=" },
+		"another agent":                            func(spec *Spec, _ *[]string) { spec.Key = "claude" },
+	} {
+		spec, env, folder := keyLoginEnv(t, true)
+		change(&spec, &env)
+		got, base := WithKeyLogin(spec, env)
+		if _, err := os.Stat(folder); err == nil || !slices.Equal(base, env) || !slices.Equal(got.EnvAllowlist, spec.EnvAllowlist) {
+			t.Errorf("%s: changed to %q, allowed %q, folder %v", name, base, got.EnvAllowlist, err)
+		}
+	}
+	// A runtime folder on a disk would keep the key there.
+	spec, env, folder := keyLoginEnv(t, false)
+	got, base := WithKeyLogin(spec, env)
+	if _, err := os.Stat(folder); err == nil || !slices.Equal(base, env) {
+		t.Fatalf("a runtime folder on disk: %q %v", base, err)
+	}
+	opts, _ := options(t, "codex-login", "2.13.0")
+	opts.Agent, opts.BaseEnv = got, append(opts.BaseEnv, base...)
+	if session, err := Start(context.Background(), opts); !errors.Is(err, ErrCodexLogin) {
+		if session != nil {
+			session.Close()
+		}
+		t.Fatalf("with nowhere in memory: %v", err)
+	}
+}

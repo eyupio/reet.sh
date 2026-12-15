@@ -42,7 +42,9 @@ func standIns(t *testing.T) (*Host, string) {
 		Dir:     filepath.Join(t.TempDir(), "vms"),
 		QEMUImg: script("qemu-img", "[ -z \"$STANDIN_IMG_SLOW\" ] || sleep 1\n[ -z \"$STANDIN_IMG_FAILS\" ] || { echo 'No space left on device' >&2; exit 1; }\ncase \"$1\" in\nconvert) for a; do last=$a; done; : > \"$last\" ;;\nresize) ;;\n*) for a; do disk=$last; last=$a; done; : > \"$disk\" ;;\nesac\n"),
 		Passt:   script("passt", "[ -z \"$STANDIN_PASST_FAILS\" ] || { echo 'no such option' >&2; exit 1; }\n"+wait),
-		QEMU: script("qemu", "[ -z \"$STANDIN_QEMU_FAILS\" ] || { echo 'no KVM here' >&2; exit 1; }\n"+
+		// A QEMU that fails does so once passt has said it is running, as a real one is slower than passt: a
+		// test of what such a start leaves would otherwise race the passt stand-in's own first lines.
+		QEMU: script("qemu", "if [ -n \"$STANDIN_QEMU_FAILS\" ]; then\nn=0; while [ ! -s \"$(dirname \"$0\")/passt.pid\" ] && [ $n -lt 200 ]; do sleep 0.01; n=$((n+1)); done\necho 'no KVM here' >&2; exit 1\nfi\n"+
 			// A guest that says STANDIN_CONSOLE on its console and powers off.
 			"if [ -n \"$STANDIN_CONSOLE\" ]; then\nfor a; do case \"$a\" in\nfile:*) printf '%s\\n' \"$STANDIN_CONSOLE\" > \"${a#file:}\" ;;\n"+
 			// The first-boot disc is gone once a template is made: keep a copy for the test.

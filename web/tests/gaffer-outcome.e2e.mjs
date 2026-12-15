@@ -380,11 +380,14 @@ try {
       await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption('p-billing')
       // OpenCode runs a folder's plugins, so the person's own trust is asked for and sent; it is off until ticked.
       await outcome.getByRole('combobox',{name:'Agent',exact:true}).selectOption('opencode')
-      // OpenCode's descriptor names no thought levels, so no level is guessed: a stage the agent cannot confirm
-      // would fail the whole launch. The selector says so and stays at the agent's default.
+      // OpenCode confirms the chosen effort once the model starts. The user can still choose the default.
       const effort=outcome.getByRole('combobox',{name:'Effort',exact:true})
-      await expect(effort).toBeDisabled()
+      await expect(effort).toBeEnabled()
       await expect(effort).toHaveValue('')
+      for (const level of ['low','medium','high','']) {
+        await effort.selectOption(level)
+        await expect(effort).toHaveValue(level)
+      }
       await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click()
       const trust=outcome.getByRole('checkbox',{name:/^I trust this folder: OpenCode may run the plugins/})
       await expect(trust).not.toBeChecked();await trust.check()

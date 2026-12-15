@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"regexp"
 	"runtime"
+	"strings"
 )
 
 // Limits are the owner's local caps. A zero field means its default.
@@ -75,6 +76,8 @@ type Env struct {
 	// Resolve gives a host name's addresses and OwnAddrs this machine's.
 	Resolve  func(host string) ([]net.IP, error)
 	OwnAddrs func() ([]net.IP, error)
+	// ReadFile reads this machine's resolver lists.
+	ReadFile func(string) ([]byte, error)
 }
 
 // LocalEnv describes this machine.
@@ -93,6 +96,7 @@ func LocalEnv(template, server string) Env {
 		Stat:     os.Stat,
 		Server:   server,
 		Resolve:  net.LookupIP,
+		ReadFile: os.ReadFile,
 		OwnAddrs: func() ([]net.IP, error) {
 			addrs, err := net.InterfaceAddrs()
 			var ips []net.IP
@@ -138,7 +142,39 @@ func Check(e Env) []string {
 		// own addresses itself, so no opening is made for such a controller.
 		missing = append(missing, fmt.Sprintf("The controller at %s is on this machine, and a VM cannot reach its own host. Give the controller an address that is not this machine's.", e.Server))
 	}
+	if _, ok := guestDNS(e.ReadFile); !ok {
+		missing = append(missing, "This machine's only name servers are on its own loopback, which a VM cannot reach, and no other was found in "+upstreamResolvers+". Add a name server that is not on this machine to /etc/resolv.conf.")
+	}
 	return missing
+}
+
+// upstreamResolvers is where systemd-resolved lists the name servers its
+// loopback stub asks.
+const upstreamResolvers = "/run/systemd/resolve/resolv.conf"
+
+// guestDNS is what to tell passt about name servers. A guest cannot reach its
+// host's loopback, and the usual host lists only a stub there: its guests
+// then get the name servers behind the stub (seen on a host: without them a
+// template build installs nothing). No list means passt's own choice is
+// right; ok is false when a guest would have no name server at all.
+func guestDNS(read func(string) ([]byte, error)) (dns []string, ok bool) {
+	reachable := func(file string) (found []string) {
+		data, _ := read(file)
+		for line := range strings.Lines(string(data)) {
+			if f := strings.Fields(line); len(f) >= 2 && f[0] == "nameserver" {
+				addr, _, _ := strings.Cut(f[1], "%")
+				if ip := net.ParseIP(addr); ip != nil && !ip.IsLoopback() {
+					found = append(found, ip.String())
+				}
+			}
+		}
+		return found
+	}
+	if len(reachable("/etc/resolv.conf")) > 0 {
+		return nil, true
+	}
+	dns = reachable(upstreamResolvers)
+	return dns, len(dns) > 0
 }
 
 // controllerOnThisMachine reports whether the controller's host is loopback

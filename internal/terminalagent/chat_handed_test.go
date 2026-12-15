@@ -1,6 +1,8 @@
 package terminalagent
 
 import (
+	"os"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -34,5 +36,22 @@ func TestAChatAgentOnAVMIsAllowedWhatItWasHanded(t *testing.T) {
 	// An ordinary machine: nothing handed, nothing changed.
 	if got, base := withHanded(spec, env, nil); !slices.Equal(got.EnvAllowlist, before) || !slices.Equal(base, env) {
 		t.Fatalf("with nothing handed: %q %q", got.EnvAllowlist, base)
+	}
+}
+
+// A Codex chat on a VM that was handed a key is told to sign in with it, from a login folder in memory (acpagent.WithKeyLogin).
+func TestACodexChatOnAVMSignsInWithItsHandedKey(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("a VM's guest is Linux: nothing is in memory elsewhere")
+	}
+	shm, err := os.MkdirTemp("/dev/shm", "reet-handed-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(shm) })
+	codex, _ := acpagent.Lookup("codex")
+	got, base := withHanded(codex, []string{"HOME=" + t.TempDir(), "XDG_RUNTIME_DIR=" + shm}, []string{"OPENAI_API_KEY=made-up"})
+	if !slices.Contains(base, "CODEX_HOME="+shm+"/reet-codex") || !slices.Contains(got.EnvAllowlist, "DEFAULT_AUTH_REQUEST") {
+		t.Fatalf("environment %q, allowed %q", base, got.EnvAllowlist)
 	}
 }

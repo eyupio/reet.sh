@@ -56,9 +56,10 @@ Known and left.
 - With `GH_TOKEN` handed, gh answers git for github.com before a helper a command names with `-c`.
 - A chat keeps its base environment, the handed values in it, in memory for as long as it runs.
 - A plain shell on a VM has none of this in its environment.
-- A Codex chat on a VM with no `~/.codex` still answers that Codex is not signed in, whatever key was handed: the
-  check for its login folder comes first (`LoginFolderMustExist`). Whether the adapter signs in from a handed key
-  alone has not been seen, so the folder is not made for it. A Codex terminal session is not affected.
+- A Codex chat with a handed key has not been run against the real adapter: what it does is read from source (see
+  "A Codex chat with a handed key" below). Each chat's Codex history is in memory with its login and is lost when
+  the VM stops, and a Codex config in `~/.codex` on the VM is not read by such a chat. Where the agent has no
+  `XDG_RUNTIME_DIR`, or it is not on a tmpfs, the chat still answers that Codex is not signed in.
 - A reet that cannot find its own binary starts the agent without its sign-ins, and says nothing.
 - What MICRO-VM-11 left still stands, but for its first item.
 
@@ -69,5 +70,20 @@ runner's login shell keeps a history; it now names bash, and stops there where b
 QEMU failed before the stand-in for passt had written its own PID, which the test then reads. The QEMU stand-in now
 fails once passt has said it is running; 0 in 480 under the same load. `TestNativeRealBidirectionalTurns` failed
 too, for the second time that day, and is in `docs/handoffs/flaky-tests.md`.
+
+A Codex chat with a handed key (a review finding, and the owner's choice to fix it here, in memory only). A VM with
+`OPENAI_API_KEY` handed and no `~/.codex` answered "sign in" before the adapter was started. Making the folder would
+not have been enough. Read from the sources of the adapter (`@agentclientprotocol/codex-acp` 2.13.0) and of Codex
+(0.172.0), neither run: Codex's app-server never takes a key from its environment by itself; the adapter fails the
+session with "sign in" unless `DEFAULT_AUTH_REQUEST` tells it to sign in, and with `{"methodId":"api-key"}` it signs
+Codex in from `CODEX_API_KEY` or `OPENAI_API_KEY`; Codex then keeps the key in its login folder, in a file unless its
+own config says otherwise. A handed key is never written to the VM's disk, so `acpagent.WithKeyLogin` (called by
+`withHanded`) gives such a chat a login folder of its own under the runtime folder, `$XDG_RUNTIME_DIR/reet-codex`,
+and only when that folder is on a tmpfs, with the request to sign in. Without a handed key, a runtime folder in
+memory, or off Linux, nothing changes. Tests, seen to fail first: the adapter is given the folder, the request and
+the key and a chat starts with no `~/.codex` (`TestCodexHandedAKeySignsInFromAFolderInMemory`, with the package's
+stand-in adapter); a key that was not handed, an empty key, no runtime folder, another agent and a runtime folder on
+a disk change nothing (`TestCodexKeyLoginNeedsAHandedKeyAndMemory`); and the handed path reaches it, on a real tmpfs
+(`TestACodexChatOnAVMSignsInWithItsHandedKey`).
 
 Next. Keep a destroyed VM's record marked as gone, then the choice at start in the web client.

@@ -339,7 +339,11 @@ func (h *Host) boot(name, dir, disk, base string, limits Limits, extra ...string
 	}
 	// --no-map-gw: the guest must not reach the host through the gateway's address.
 	passtArgs := []string{"-f", "-F", "3", "--no-map-gw"}
-	dns, _ := guestDNS(os.ReadFile)
+	read := h.readFile
+	if read == nil {
+		read = os.ReadFile
+	}
+	dns, _ := guestDNS(read)
 	for _, addr := range dns {
 		passtArgs = append(passtArgs, "-D", addr)
 	}

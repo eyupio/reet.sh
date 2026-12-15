@@ -311,8 +311,8 @@ func (s *server) runClone(id string, job cloneJob) {
 		name, _, _ := strings.Cut(vm.Host, ".")
 		failed = func(code, sentence string) {
 			if code == string(terminalproto.RepoCloneNotSignedIn) {
-				// It is gone by the time this is read, so there is nowhere to run gh auth login.
-				sentence = name + " has no GitHub sign-in to clone " + job.owner + "/" + job.repo + " with."
+				// It is gone by the time this is read, and its sign-ins are its host's to hand it.
+				sentence = name + " has no GitHub sign-in that can read " + job.owner + "/" + job.repo + ". Give " + host.Host + "'s VMs one with reet agent vm signin set GH_TOKEN there, then try again."
 			}
 			s.clones.finish(id, store.FolderProject{}, code, s.vmLeft(job.uid, vm.ID, name, host, sentence))
 		}

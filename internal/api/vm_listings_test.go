@@ -146,8 +146,15 @@ func TestAVMIsNotOfferedWhatAMachineIs(t *testing.T) {
 	if code, body := asBrowser(srv, cookie, "POST", "/api/v2/sync/skills/core-add", `{"agentId":"`+vm.ID+`","reportedAt":1,"choices":[]}`); code != 404 {
 		t.Errorf("a Core addition for a VM: %d %s", code, body)
 	}
+	restore := `{"agentId":"` + vm.ID + `","updateId":"AAAAAAAAAAAAAAAAAAAAAAAAAA","name":"helper","revision":"` + strings.Repeat("a", 32) + `","fromRevision":"` + strings.Repeat("b", 32) + `","version":1,"reportedAt":1}`
+	if code, body := asBrowser(srv, cookie, "POST", "/api/v2/sync/skills/core-restore", restore); code != 404 {
+		t.Errorf("a restore for a VM: %d %s", code, body)
+	}
+	if code, body := asBrowser(srv, cookie, "GET", "/api/v2/sync/skills/core-restore?agentId="+vm.ID, ""); code != 200 || strings.TrimSpace(body) != "null" {
+		t.Errorf("a refused restore left a VM a receipt: %d %s", code, body)
+	}
 	if all, _ := st.SyncAgentsWithVMsFor(uid); len(all) != 2 || all[0].Host != "laptop" || all[1].Host != "vm-1.laptop" || all[1].SkillPolicy != vm.SkillPolicy {
-		t.Errorf("after three refusals: %+v", all)
+		t.Errorf("after four refusals: %+v", all)
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -40,7 +39,7 @@ func ExecGHList(ctx context.Context, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, ghTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, args...)
-	cmd.Env = gitEnvironment(os.Environ())
+	cmd.Env = ghEnvironment()
 	out := &truncatingBuffer{limit: ghListOutputLimit}
 	cmd.Stdout, cmd.Stderr = out, &truncatingBuffer{limit: gitOutputLimit}
 	killGroupOnCancel(cmd)

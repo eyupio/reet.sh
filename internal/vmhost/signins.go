@@ -26,6 +26,10 @@ const (
 	signInHave   = "reet-signins ok"
 	// MaxSignIns is how many a machine may name.
 	MaxSignIns = 16
+	// SignInsFile is where a guest keeps what it was handed: under /run,
+	// which is memory. GuestPort is the guest's end of its channel.
+	SignInsFile = "/run/reet/signins.json"
+	GuestPort   = "/dev/virtio-ports/reet.0"
 	// What a guest sends is no more than a short line, and what a host
 	// sends no more than every value at its largest, wrapped.
 	guestLine = 256

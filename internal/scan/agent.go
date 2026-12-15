@@ -193,9 +193,11 @@ func agentRequestWith(ctx context.Context, client *http.Client, c agentConfig, p
 	if path == "/api/v2/sync/poll" && supportsCoreAdd() {
 		req.Header.Set("X-Reet-Core-Add", "1")
 		req.Header.Set("X-Reet-Core-Update", "1")
+		req.Header.Set("X-Reet-Core-Restore", "1")
 	}
 	if path == coreAddClaimPath && supportsCoreAdd() {
 		req.Header.Set("X-Reet-Core-Update", "1")
+		req.Header.Set("X-Reet-Core-Restore", "1")
 	}
 	resp, err := client.Do(req)
 	if err != nil {

@@ -42,9 +42,10 @@ func GitHubRemote(url string) (owner, repo string, ok bool) {
 // networkGitEnv is the extra environment a git call that may reach
 // github.com needs on top of gitEnvironment: GIT_TERMINAL_PROMPT=0 so a
 // missing or expired gh sign-in fails instead of blocking on a prompt that
-// has nowhere to go.
+// has nowhere to go. On a VM it also carries the GitHub sign-in its host
+// handed it, which gh's credential helper answers git with.
 func networkGitEnv() []string {
-	return []string{"GIT_TERMINAL_PROMPT=0"}
+	return append([]string{"GIT_TERMINAL_PROMPT=0"}, handedGitHubEnv()...)
 }
 
 // ghCredentialArgs returns the git -c argument that names gh's own credential

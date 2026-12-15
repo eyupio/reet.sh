@@ -239,3 +239,94 @@ func TestAGoneVMFollowsItsHostsNewName(t *testing.T) {
 		t.Fatalf("its session: %v", err)
 	}
 }
+
+var goneTestCaps = terminalproto.Capabilities{ProtocolVersion: 1, OS: "linux", OSUser: "tester", TerminalEnabled: true, HealthEnabled: true, Readiness: terminalproto.Ready}
+
+// A connection that proved who it was just before the destroy says hello just after it.
+func TestADestroyedVMCannotFinishAHelloItHadBegun(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	_, vm := vmUnder(t, s, uid)
+	sessionOn(t, s, uid, vm)
+	if err := s.MarkVMGone(uid, vm.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.BeginRemoteConnectionFor(uid, vm.ID, syncID(), goneTestCaps); !errors.Is(err, ErrRemoteNotFound) {
+		t.Fatalf("a hello from a destroyed VM: %v", err)
+	}
+	if _, err := s.RemoteCapabilitiesFor(uid, vm.ID); !errors.Is(err, ErrRemoteNotFound) {
+		t.Errorf("what it can do was stored again: %v", err)
+	}
+}
+
+func TestRemovingAGoneVMsLastSessionFromHistoryRemovesItsRecord(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	_, vm := vmUnder(t, s, uid)
+	session := sessionOn(t, s, uid, vm)
+	if err := s.MarkVMGone(uid, vm.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RequestTerminalEndFor(uid, vm.ID, session.ID, syncID(), true); err != nil {
+		t.Fatal(err)
+	}
+	if a, ok := recordOf(t, s, uid, vm.ID); ok {
+		t.Errorf("the record stayed with nothing to read: %+v", a)
+	}
+}
+
+// One session was asked to end and leave history, another only to end, and neither had ended when the VM went.
+func TestDestroyingAVMFinishesTheEndsItsSessionsWereAsked(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	_, vm := vmUnder(t, s, uid)
+	c, err := s.BeginRemoteConnectionFor(uid, vm.ID, syncID(), goneTestCaps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaving, kept := createTerminal(t, s, uid, vm, c), createTerminal(t, s, uid, vm, c)
+	if got, err := s.RequestTerminalEndFor(uid, vm.ID, leaving.ID, syncID(), true); err != nil || got.State != terminalproto.EndRequested {
+		t.Fatalf("end and remove: %+v %v", got, err)
+	}
+	if got, err := s.RequestTerminalEndFor(uid, vm.ID, kept.ID, syncID()); err != nil || got.State != terminalproto.EndRequested {
+		t.Fatalf("end: %+v %v", got, err)
+	}
+	if err := s.MarkVMGone(uid, vm.ID); err != nil {
+		t.Fatal(err)
+	}
+	var archived, pending int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM terminal_session_archives WHERE session_id=?`, leaving.ID).Scan(&archived); err != nil || archived != 1 {
+		t.Errorf("the session that was to leave history: archived=%d %v", archived, err)
+	}
+	if got, err := s.TerminalSessionFor(uid, kept.ID); err != nil || got.State != terminalproto.Ended {
+		t.Errorf("the session that was to end: %+v %v", got, err)
+	}
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM terminal_operations WHERE agent_id=? AND kind='end' AND state='pending'`, vm.ID).Scan(&pending); err != nil || pending != 0 {
+		t.Errorf("ends still waiting for a VM that is gone: %d %v", pending, err)
+	}
+}
+
+// The owner's code names the gone record as the machine it replaces, and asks for the name it had.
+func TestAMachineDoesNotReplaceAGoneVM(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	_, vm := vmUnder(t, s, uid)
+	sessionOn(t, s, uid, vm)
+	if err := s.MarkVMGone(uid, vm.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateEnrolCode(uid, "code", time.Now().Add(time.Minute).UnixMilli(), 20); err != nil {
+		t.Fatal(err)
+	}
+	_, a, _, replaced, err := s.EnrolWithCode("code", vm.Host, "test", "", vm.ID)
+	if err != nil || replaced || a.ID == vm.ID || a.Host != vm.Host {
+		t.Fatalf("the machine: %+v replaced=%v %v", a, replaced, err)
+	}
+	gone, ok := recordOf(t, s, uid, vm.ID)
+	if !ok || gone.GoneAt == 0 || gone.Host == vm.Host {
+		t.Errorf("the gone record: %+v %v", gone, ok)
+	}
+	if hash, ok, err := s.AgentSecretHash(vm.ID); err != nil || ok || hash != "" {
+		t.Errorf("the gone record was given a secret: %v %v", ok, err)
+	}
+}

@@ -17,10 +17,17 @@ What changed.
   host's VMs, and Destroy itself (asked twice, the second answers "Only a VM can be destroyed from here." and the
   host is not asked). It cannot sign in on any route: its secret's hash is cleared and `AgentSecretHash` answers not
   found. `SyncAgentsWithVMsFor` still returns it, as that is how a session's machine is named.
-- The record goes when the last of its sessions is archived (`dropGoneVMTx`, at the end of `archiveTerminalTx`), and
-  with its host when the host is removed. A renamed host's gone VMs follow the new name as its other VMs do.
-- A new VM may take a destroyed VM's name. The gone record then gives the name up and is called `NAME~<the first six
-  of its id>.HOST`; `~` is in no VM's name.
+- The record goes when the last of its sessions is archived or removed from history (`dropGoneVMTx`, at the end of
+  `archiveTerminalTx` and `archiveTerminalOnClose`), and with its host when the host is removed. A renamed host's
+  gone VMs follow the new name as its other VMs do.
+- A new VM, or a machine, may take a destroyed VM's name. The gone record then gives the name up and is called
+  `NAME~<the first six of its id>.HOST`; `~` is in no VM's name. A machine that enrols naming a gone record as the
+  one it replaces does not replace it.
+- A gone record does nothing as a machine: `lockRemoteAgent` refuses it for everything a machine does, so a
+  connection that proved who it was just before the destroy cannot finish its hello after it. The person can still
+  end, archive and remove its sessions.
+- An end a session had been asked for and the VM never answered is finished by the destroy, and a session that was
+  to leave history leaves it.
 - Starting a session on a destroyed VM, or reconnecting a chat of one, answers 409 `vm_destroyed`: "NAME was
   destroyed, so nothing can start on it. What its sessions said is still here to read." (`goneVM` in
   `internal/api/sync_control.go`). Archiving one of its sessions that had a worktree no longer waits for the machine:
@@ -28,14 +35,18 @@ What changed.
 
 Checked. Tests written first and seen to fail, in `internal/store/store_vm_gone_test.go` and
 `internal/api/vm_gone_test.go`: sessions and transcript kept and the session ended; the old secret refused by the
-sync routes, the private connection and the proof route; a VM with nothing to read removed; a machine never marked;
+store functions the sync routes, the private connection and the proof route sign a machine in with (not over HTTP);
+a hello from a gone record refused; a session removed from history taking the record; ends asked before the destroy
+finished by it; a machine not replacing a gone record; a VM with nothing to read removed; a machine never marked;
 the place and the name freed, twice over; the record gone with its last archived session; a host's removal taking
 gone records and transcripts; a host's rename; destroy over HTTP keeping the transcript and emptying `vms`; a start
 and a reconnect refused, and an offline machine not told it was destroyed; a session with a worktree archived. Seven
 of the new lines were each broken in turn and a test failed each time. `go test ./internal/store/ ./internal/api/`,
 `go vet ./...`, `gofmt` and a darwin build pass.
 
-Not checked. Nothing here ran against a real VM. The web was not changed or opened.
+Not checked. Nothing here ran against a real VM. The web was not changed or opened. The refused hello is tested at
+the store, not over a held websocket; both connection routes close on that refusal. No test covers the cancelled
+queued work or the cleared desk panes.
 
 Left.
 
@@ -48,3 +59,9 @@ Left.
   Factory work does not run in VMs yet; part 3 decides whether an outcome holds the record.
 - Removing a machine by hand (`revoke` on a gone record's id) still deletes it and its history. Nothing in the web
   offers that for a gone record.
+- A start from a desk, the Factory or a project run on a destroyed VM says the machine is offline, not that it was
+  destroyed. The broker's `CreateSessionReserved` is where that sentence belongs.
+- A gone record gives up its name when a code for a VM of that name is made, even if the code is never spent.
+- A session of a gone VM that had a worktree is not removed from history by "end and remove": archive it instead.
+- `reet agent enroll --again` on a machine has the same window a hello had: a machine removed between its proof and
+  its new secret. That is older than VMs and is not changed here.

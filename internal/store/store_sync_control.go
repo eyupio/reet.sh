@@ -431,6 +431,19 @@ func (s *Store) MarkVMGone(uid int64, id string) error {
 				return err
 			}
 		}
+		// An end the VM never answered is finished by its going, and a session that was to leave history leaves it.
+		if _, err := tx.Exec(`UPDATE terminal_operations SET state='succeeded',result_code='ok',updated_at=? WHERE user_id=? AND agent_id=? AND kind='end' AND state='pending'`, at, uid, id); err != nil {
+			return err
+		}
+		leaving, err := stringsTx(tx, `SELECT DISTINCT session_id FROM terminal_operations WHERE user_id=? AND agent_id=? AND kind='end' AND parameters='{"removeHistory":true}'`, uid, id)
+		if err != nil {
+			return err
+		}
+		for _, session := range leaving {
+			if err := archiveTerminalOnClose(tx, uid, id, session); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 }
@@ -460,20 +473,25 @@ func dropGoneVMTx(tx *sql.Tx, uid int64, id string) error {
 }
 
 func vmIDsTx(tx *sql.Tx, uid int64, parent string) ([]string, error) {
-	rows, err := tx.Query(`SELECT id FROM sync_agents WHERE user_id=? AND parent_id=? AND parent_id<>''`, uid, parent)
+	return stringsTx(tx, `SELECT id FROM sync_agents WHERE user_id=? AND parent_id=? AND parent_id<>''`, uid, parent)
+}
+
+// stringsTx answers a query of one text column.
+func stringsTx(tx *sql.Tx, query string, args ...any) ([]string, error) {
+	rows, err := tx.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var ids []string
+	var out []string
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var v string
+		if err := rows.Scan(&v); err != nil {
 			return nil, err
 		}
-		ids = append(ids, id)
+		out = append(out, v)
 	}
-	return ids, rows.Err()
+	return out, rows.Err()
 }
 
 // VMsOf is the VMs a machine hosts: the machines enrolled as its children. A destroyed VM is not among them.

@@ -19,6 +19,9 @@ import (
 // in the clone would be lost, reet removes the project and deletes the clone,
 // with the same checks Remove from reet makes. While something would be lost
 // it stays, and the project says why.
+//
+// A temporary project in a VM is the VM's reason to be: when its clone could
+// be deleted, the VM is destroyed on its host in place of that, disk and all.
 
 var (
 	// temporaryCheckEvery is how often temporary projects are looked at.
@@ -148,6 +151,31 @@ func (s *server) temporaryInUse(uid int64, p store.FolderProject) bool {
 	return false
 }
 
+// vmInUse reports whether anything but the temporary project p uses the VM p
+// is on: a session that has not stopped, anywhere on it, or another project.
+// A list that cannot be read counts as in use.
+func (s *server) vmInUse(uid int64, p store.FolderProject) bool {
+	sessions, err := s.st.TerminalSessionsFor(uid)
+	if err != nil {
+		return true
+	}
+	for _, t := range sessions {
+		if t.AgentID == p.Host && !t.State.Closed() {
+			return true
+		}
+	}
+	projects, err := s.st.ListFolderProjectsFor(uid)
+	if err != nil {
+		return true
+	}
+	for _, other := range projects {
+		if other.Host == p.Host && other.ID != p.ID {
+			return true
+		}
+	}
+	return false
+}
+
 // sweepTemporaryProject removes one temporary project with its clone when it
 // is safe now. Nothing happens while it is new or in use, or while its
 // machine cannot be asked (it is tried again later). When the machine says
@@ -156,16 +184,13 @@ func (s *server) sweepTemporaryProject(uid int64, p store.FolderProject, now tim
 	if !p.Temporary || now.Sub(time.UnixMilli(p.CreatedAt)) < temporaryGrace {
 		return
 	}
-	// shortcut: a VM's project is left to the person, until the slice that ends VMs by themselves.
-	if _, _, onVM := s.vmHostOf(uid, p.Host); onVM {
-		return
-	}
+	vm, vmHost, onVM := s.vmHostOf(uid, p.Host)
 	keep := func(because string) {
 		if because != p.KeptBecause {
 			_ = s.st.SetFolderProjectKeptFor(uid, p.ID, because)
 		}
 	}
-	if s.temporaryInUse(uid, p) {
+	if s.temporaryInUse(uid, p) || onVM && s.vmInUse(uid, p) {
 		keep("")
 		return
 	}
@@ -214,6 +239,21 @@ func (s *server) sweepTemporaryProject(uid int64, p store.FolderProject, now tim
 	}
 	detail := folderAuditDetail(p, names)
 	detail["origin"], detail["cloned"], detail["temporary"] = p.Origin, p.Cloned, true
+	if onVM {
+		// What uses it is looked at once more: the look at the clone took a while, and a VM is not put back.
+		if s.temporaryInUse(uid, p) || s.vmInUse(uid, p) {
+			return
+		}
+		// A VM is named NAME.HOST, and its host knows it as NAME. Its projects go with its record.
+		name, _, _ := strings.Cut(vm.Host, ".")
+		if sentence := s.removeVM(uid, vm.ID, name, vmHost); sentence != "" {
+			keep(sentence)
+			return
+		}
+		detail["agent"], detail["vm"], detail["host"] = vm.ID, name, vmHost.Host
+		s.event(uid, "system", "vm-destroy", "", detail)
+		return
+	}
 	removed, refusal := s.removeProjectClone(uid, p, machine, state.Fingerprint)
 	if refusal != nil {
 		if refusal.code == "clone_unconfirmed" {

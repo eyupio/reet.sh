@@ -10,6 +10,17 @@ import (
 
 var ErrInspectUnsupported = errors.New("Update reet on this machine to inspect session files and GitHub status.")
 
+var (
+	// inspectCallTimeout is the controller's deadline for one inspect request.
+	inspectCallTimeout = 16 * time.Second
+	// inspectBusyWait is how long to wait before asking a machine again that is
+	// already inspecting another folder or reading GitHub.
+	inspectBusyWait = 200 * time.Millisecond
+	// inspectBusyBudget bounds how long a busy machine is asked again. The
+	// machine answers a GitHub inspect by 14 s, so this covers one other read.
+	inspectBusyBudget = 20 * time.Second
+)
+
 // InspectSession binds every view to an account-owned session's recorded workspace.
 func (b *Broker) InspectSession(ctx context.Context, uid int64, session, view, path string) (terminalproto.InspectResult, error) {
 	if (terminalproto.Inspect{Dir: "/", View: view, Path: path}).Validate() != nil {
@@ -34,15 +45,34 @@ func (b *Broker) InspectSession(ctx context.Context, uid int64, session, view, p
 	if !caps.Inspect {
 		return terminalproto.InspectResult{}, ErrInspectUnsupported
 	}
-	body, err := p.ask(ctx, req, 16*time.Second)
-	if err != nil {
-		return terminalproto.InspectResult{}, err
+	return askInspect(ctx, p, req)
+}
+
+// askInspect sends an inspect request and asks again while the machine says
+// another inspect holds its slot.
+func askInspect(ctx context.Context, p *Peer, req terminalproto.Inspect) (terminalproto.InspectResult, error) {
+	deadline := time.NewTimer(inspectBusyBudget)
+	defer deadline.Stop()
+	for {
+		body, err := p.ask(ctx, req, inspectCallTimeout)
+		if err != nil {
+			return terminalproto.InspectResult{}, err
+		}
+		result, ok := body.(*terminalproto.InspectResult)
+		if !ok {
+			return terminalproto.InspectResult{}, ErrMachineAnswer
+		}
+		if result.Reason != "busy" {
+			return *result, nil
+		}
+		select {
+		case <-ctx.Done():
+			return *result, nil
+		case <-deadline.C:
+			return *result, nil
+		case <-time.After(inspectBusyWait):
+		}
 	}
-	result, ok := body.(*terminalproto.InspectResult)
-	if !ok {
-		return terminalproto.InspectResult{}, ErrMachineAnswer
-	}
-	return *result, nil
 }
 
 // InspectFolder reads the status of a folder on the account's machine: for a
@@ -68,13 +98,5 @@ func (b *Broker) InspectFolderView(ctx context.Context, uid int64, agent, dir, v
 	if !caps.Inspect {
 		return terminalproto.InspectResult{}, ErrInspectUnsupported
 	}
-	body, err := p.ask(ctx, req, 16*time.Second)
-	if err != nil {
-		return terminalproto.InspectResult{}, err
-	}
-	result, ok := body.(*terminalproto.InspectResult)
-	if !ok {
-		return terminalproto.InspectResult{}, ErrMachineAnswer
-	}
-	return *result, nil
+	return askInspect(ctx, p, req)
 }

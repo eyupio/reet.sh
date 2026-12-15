@@ -2,7 +2,9 @@ package terminalbroker
 
 import (
 	"errors"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
@@ -45,5 +47,31 @@ func TestInspectSessionOwnershipCapabilitiesAndPaths(t *testing.T) {
 	}
 	if len(old.sentRequests()) != 0 {
 		t.Fatal("sent unsupported request")
+	}
+}
+
+// A machine reads one inspect view at a time and answers busy while another
+// read holds its slot. An inspect asks again rather than showing that busy
+// answer to the panel.
+func TestInspectAsksAgainWhileTheMachineIsBusy(t *testing.T) {
+	caps := modelsCapabilities()
+	caps.Inspect = true
+	f := modelsFixture(t, caps)
+	original := inspectBusyWait
+	inspectBusyWait = time.Millisecond
+	t.Cleanup(func() { inspectBusyWait = original })
+	var asks atomic.Int32
+	f.answering(func(terminalproto.Body) terminalproto.Body {
+		if asks.Add(1) < 3 {
+			return terminalproto.InspectResult{Reason: "busy"}
+		}
+		return terminalproto.InspectResult{Repo: true, Branch: "main"}
+	})
+	got, err := f.b.InspectFolderView(t.Context(), f.uid, f.agent, "/home/dev/project", "github")
+	if err != nil || got.Reason != "" || got.Branch != "main" {
+		t.Fatalf("inspect after busy: %+v %v", got, err)
+	}
+	if asks.Load() != 3 || len(f.sentRequests()) != 3 {
+		t.Fatalf("asked %d times, sent %d, want 3", asks.Load(), len(f.sentRequests()))
 	}
 }

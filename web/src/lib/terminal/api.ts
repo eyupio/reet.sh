@@ -755,9 +755,26 @@ export function structuredAgent(caps: Capabilities | undefined, tool: string | u
  return { tool, adapter: 'opencode', state: 'available', history: caps.acpHistory === true, images: caps.acpImages === true, model: caps.acpModel === true, approval: caps.acpApproval === true }
 }
 
+const INSPECT_BUSY_TRIES = 3
+const INSPECT_BUSY_WAIT_MS = 250
+function waitForInspectRetry(signal?: AbortSignal): Promise<void> {
+  return new Promise(resolve => {
+    if (signal?.aborted) { resolve(); return }
+    const timer = setTimeout(done, INSPECT_BUSY_WAIT_MS)
+    function done() { clearTimeout(timer); signal?.removeEventListener('abort', done); resolve() }
+    signal?.addEventListener('abort', done, { once: true })
+  })
+}
+/** A busy answer means another read holds the machine's inspect slot; ask again a couple of times before showing it. */
 export async function inspectSession(id: string, view: InsightView = 'status', path = '', signal?: AbortSignal): Promise<SessionInsight> {
   const params = new URLSearchParams({ view }); if (path) params.set('path', path)
-  return (await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(id)}/inspect?${params}`, { signal })).json()
+  const url = `/api/v2/terminal/sessions/${encodeURIComponent(id)}/inspect?${params}`
+  for (let attempt = 1; ; attempt++) {
+    const answer = await (await terminalRequest(url, { signal })).json() as SessionInsight
+    if (answer?.reason !== 'busy' || attempt >= INSPECT_BUSY_TRIES || signal?.aborted) return answer
+    await waitForInspectRetry(signal)
+    if (signal?.aborted) return answer
+  }
 }
 
 /** Runtime selectors and delivery capabilities reported by this exact session. */

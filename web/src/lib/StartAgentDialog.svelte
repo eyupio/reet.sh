@@ -22,7 +22,7 @@
  import ClineSourceSelect from './ClineSourceSelect.svelte'
  import { createFavouriteModels } from './favouriteModels'
  import { defaultLabel, modelOptions, modelStatus, resolveLaunchDefaults, starLabel, type MachineModels, type ModelFavourite } from './models'
- import { createTerminal, getFolderProject, launchUpload, machineModels, readiness, refreshMachineModels, refusalSentence, TerminalError, type FolderProject, type LaunchRequest, type TerminalMachine, type TerminalSession } from './terminal/api'
+ import { createTerminal, getFolderProject, launchUpload, machineModels, readiness, refreshMachineModels, refusalSentence, terminalFleet, TerminalError, type FolderProject, type LaunchRequest, type TerminalMachine, type TerminalSession } from './terminal/api'
  import { formatImageSize, imageFiles, imagePrompt, MAX_IMAGES, MAX_IMAGE_TOTAL_BYTES, validateImage } from './terminal/upload'
  import { rememberUpload } from './terminal/thumbs'
  import { MAX_PROMPT_BYTES, cleanModel, holdEffort, notStartedText, folderChoices, launchSentence, modelSuggestions, preselect, refusalField, refusalText, rekey, promptTitle, titleOriginFor, titleFor, toolChoices, toolName, validateDir, validateModel, validatePrompt } from './agentLaunch'
@@ -39,6 +39,7 @@
  import { startsFromLatest } from './launchBar'
  import RepoField from './home/RepoField.svelte'
  import { cloneForStart } from './cloneForStart'
+ import { sessionMachines, vmChoice } from './vmHost'
  import { cloneFolder, parseGitHubRepo, repoProject } from './githubRepo'
  import { yoloCanStart, type YoloGate } from './launchBar'
 
@@ -146,7 +147,13 @@
  let modelList = $state<ModelRead>({ key: '', loading: false, machine: null, error: '' })
  let touch = $state(false), pickerOpen = $state(false)
 
- const machine = $derived(machines.find(m => m.agentId === agentId))
+ // A VM made for this start is the machine of the project cloned into it. It is never one of the machines to choose.
+ let vmMachine = $state<TerminalMachine | undefined>()
+ const machine = $derived(machines.find(m => m.agentId === agentId) ?? (vmMachine?.agentId === agentId ? vmMachine : undefined))
+ // Where the session runs: in a fresh VM unless the person says otherwise, wherever the machine offers one.
+ let onMachine = $state(false)
+ const runs = $derived(vmChoice(machine, githubVisible))
+ const inVM = $derived(!!runs?.offer && !onMachine)
  const choices = $derived(toolChoices(machine))
  // While a request is held or its outcome unknown, the tool is the one it asked for: a machine-list refresh can't change it.
  const chosenTool = $derived(operation ? operation.launch.tool : choices.find(c => c.id === tool && c.available)?.id ?? choices.find(c => c.available)?.id ?? '')
@@ -628,15 +635,24 @@
    // on any project, worktree and base branch included. The dialog can be closed while it clones; the clone carries on.
    if (projectBlocked || blocked || !machine) return
    if (!ghParsed) { ghLeft = true; failed = true; invalidMessage = true; message = ghRepo.trim() ? 'Write the repository as owner/name, or paste its github.com link.' : 'Choose a repository, or type owner/name.'; field('gh-repo')?.focus(); return }
-   const host = machine.agentId, name = machine.host
+   const host = machine.agentId, name = machine.host, vm = inVM, yolo = yoloChosen
    cloning = true; failed = false; invalidMessage = false
-   message = `Getting ${ghParsed.owner}/${ghParsed.repo} ready on ${name}…`
-   const ready = await cloneForStart(host, name, ghRepo, allProjects, life.signal, { onwaiting: line => { if (!life.signal.aborted) message = line } })
+   message = vm ? `Starting a VM on ${name}…` : `Getting ${ghParsed.owner}/${ghParsed.repo} ready on ${name}…`
+   const ready = await cloneForStart(host, name, ghRepo, allProjects, life.signal, { vm, onwaiting: line => { if (!life.signal.aborted) message = line } })
    cloning = false
    if (life.signal.aborted) return
    if ('signedout' in ready) { if (onsignedout) onsignedout(ready.signedout); else { failed = true; message = 'You were signed out. Sign in again, then start.' } return }
    if ('sentence' in ready) { failed = true; message = ready.sentence; void focusAfter(() => ready.field === 'repo' ? field('gh-repo') : ready.field === 'host' ? field('machine') : startButton); return }
    added = [...added, ready.project]
+   if (vm) {
+    // The project's machine is the new VM, which no list of machines names: the fleet does.
+    cloning = true
+    const made = await terminalFleet(life.signal).then(fleet => sessionMachines([], fleet.vms, [{ agentId: ready.project.host }])[0], () => undefined)
+    cloning = false
+    if (life.signal.aborted) return
+    if (!made) { failed = true; message = `The VM is ready, but its details could not be read. It is under ${name} on Machines.`; void focusAfter(() => startButton); return }
+    vmMachine = made
+   }
    projectSel = ready.project.id
    agentId = ready.project.host
    // The project's own agent, model and thinking apply, as when it is chosen by hand: wait for them before starting.
@@ -647,6 +663,11 @@
    if (life.signal.aborted) return
    message = ''
    await tick()
+   // A start that is not the one the person asked for stops and says so: one without the skills its host's library gives
+   // it, or one whose YOLO confirmation, which named the machine, was dropped as the machine became its VM.
+   const pause = [ready.withoutSkills ? 'The VM is ready, but its skills had not arrived. Start again to carry on without them.' : '',
+    yolo && !yoloChosen ? `${ready.withoutSkills ? 'YOLO' : 'The VM is ready. YOLO'} was confirmed for ${name}, not for its VM. Choose YOLO again, or start to be asked.` : ''].filter(Boolean).join(' ')
+   if (pause) { message = pause; void focusAfter(() => startButton); return }
    return start()
   }
   if (!operation) {
@@ -876,17 +897,31 @@
     <select id={`${id}-machine`} bind:this={machineSelect} value={agentId} aria-required="true" aria-describedby={blocked ? `${id}-blocked` : undefined} onchange={(event) => pickMachine((event.currentTarget as HTMLSelectElement).value)}>
      {#if !machine}<option value="" disabled>Choose a machine</option>{/if}
      {#each machines as item (item.agentId)}<option value={item.agentId} disabled={!item.ready}>{item.host}{item.ready ? '' : ' · not ready'}</option>{/each}
+     {#if vmMachine && machine === vmMachine}<option value={vmMachine.agentId}>{vmMachine.host}</option>{/if}
     </select>
-    {#if blocked}<p class="reason" class:hint={blocked === 'Choose a machine.'} id={`${id}-blocked`}><Sentence text={blocked} /></p>{/if}
+    {#if blocked}<p class="reason" class:hint={blocked === 'Choose a machine.'} id={`${id}-blocked`}><Sentence text={blocked} /></p>
+    {:else if runs && !runs.offer}<p class="hint">{runs.line}</p>{/if}
     {#if onaddmachine}<button type="button" class="linklike" onclick={addMachine}>Not listed? Add a machine</button>{/if}
    </div>
+
+   {#if runs?.offer}
+    <div class="field approvals" role="radiogroup" aria-labelledby={`${id}-runs-label`} aria-describedby={`${id}-runs-why`}>
+     <span class="legend" id={`${id}-runs-label`}>Runs</span>
+     <div class="approval-choices">
+      <label class:on={!onMachine}><input type="radio" name={`${id}-runs`} value="vm" checked={!onMachine} disabled={locked} onchange={() => { onMachine = false; edited() }} />In a VM</label>
+      <label class:on={onMachine}><input type="radio" name={`${id}-runs`} value="machine" checked={onMachine} disabled={locked} onchange={() => { onMachine = true; edited() }} />On the machine</label>
+     </div>
+     <p class="hint" id={`${id}-runs-why`}>{onMachine ? `Runs on ${machine?.host} itself.` : runs.line}</p>
+    </div>
+   {/if}
 
    {#if githubVisible}
     {@const known = machine && ghParsed ? repoProject(allProjects, { host: machine.agentId, repo: `${ghParsed.owner}/${ghParsed.repo}` }) : undefined}
     <div class="field">
      <label for={`${id}-gh-repo`}>Repository</label>
      <RepoField id={`${id}-gh-repo`} {machine} bind:value={ghRepo} problem={ghProblem} disabled={locked} onleave={() => (ghLeft = true)} onsignedout={(e) => onsignedout?.(e)} />
-     {#if known}<p class="hint">Starts in your project {known.name}, {known.dir}.</p>
+     {#if inVM && ghParsed && machine}<p class="hint">reet starts a fresh VM on {machine.host}, clones {ghParsed.owner}/{ghParsed.repo} in it and starts the agent there.</p>
+     {:else if known}<p class="hint">Starts in your project {known.name}, {known.dir}.</p>
      {:else if ghParsed && machine}<p class="hint">reet clones it to {cloneFolder(ghParsed)} on {machine.host} and starts the agent there. Once its sessions are done reet removes the clone, unless that would lose work.</p>{/if}
     </div>
    {/if}

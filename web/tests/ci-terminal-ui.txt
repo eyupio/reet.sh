@@ -64,3 +64,4 @@ machine-disk-cleanup
 machine-skill-review
 core-skills
 vm-session
+vm-start

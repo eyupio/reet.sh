@@ -72,4 +72,5 @@
   .hint { margin: 0; color: var(--muted); font-size: 0.875rem; line-height: 1.5; }
   .reason { margin: 0; color: var(--bad); font-size: 0.875rem; line-height: 1.5; }
   @media (max-width: 560px) { select { font-size: 16px; } }
+  @media (pointer: coarse) { select, .star { min-height: 44px; } }
 </style>

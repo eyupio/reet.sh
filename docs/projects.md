@@ -437,7 +437,7 @@ GitHub's and the commit it started at, each left out when the machine reported n
 favourites are per account under `/api/v2/profile/model-favourites`; see
 [agent models](agent-models.md). **Add project** and **Project settings** write the project defaults
 with the shared picker (agent including Cline, model and thinking) and the project's **Approvals**
-choice (Ask me or YOLO), **Settings › Agents** writes the account defaults and favourites, and Home's
+choice (Ask me or YOLO), **Settings › Agents** writes each agent's default model and effort, the account defaults and the starred models, and Home's
 launch bar and Start an agent read them. A project default of YOLO only preselects it; every launch is
 confirmed and audited.
 

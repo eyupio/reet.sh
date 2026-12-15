@@ -159,18 +159,30 @@ export function modelOptions({
   return out
 }
 
+/**
+ * Each agent's own default as a launch reads it: its default model, its default effort, or both. An agent with an
+ * effort and no default model has an empty model, which leaves the model to the agent.
+ */
+export function agentDefaults(favourites: ModelFavourite[], efforts: Record<string, string> = {}): ModelFavourite[] {
+  const out = favourites.filter(f => f.agentDefault).map(f => ({ ...f, effort: efforts[f.tool] ?? f.effort }))
+  for (const [tool, effort] of Object.entries(efforts)) {
+    if (effort && !out.some(f => f.tool === tool)) out.push({ tool, model: '', agentDefault: true, effort })
+  }
+  return out
+}
+
 export function resolveLaunchDefaults({
   explicitAgent = '', project = null, account = null, favouriteDefault = null, availableAgents = [], chosenSource,
 }: ResolveLaunchDefaultsInput): ResolvedLaunchDefaults {
   const agent = explicitAgent || project?.defaultTool || account?.defaultTool || availableAgents[0] || ''
-  // A favourite marked as the default for this agent is the person's own choice for that agent, so it outranks the
-  // project and account defaults: those fill the model only when no default was marked for the agent.
+  // The nearer choice wins: the project's default for this agent, then the person's own default for the agent (Account,
+  // Agents), then the older account default kept from before each agent had its own.
   const favourite = typeof favouriteDefault === 'string'
     ? favouriteDefault
     : favouriteDefault && favouriteDefault.tool === agent ? favouriteDefault.model : ''
   let model = ''
-  if (favourite) model = favourite
-  else if (agent && project?.defaultTool === agent && project.defaultModel) model = project.defaultModel
+  if (agent && project?.defaultTool === agent && project.defaultModel) model = project.defaultModel
+  else if (favourite) model = favourite
   else if (agent && account?.defaultTool === agent && account.defaultModel) model = account.defaultModel
 
   // A Cline default model belongs to the source it was chosen under: it prefills only while the chosen source is the
@@ -178,11 +190,11 @@ export function resolveLaunchDefaults({
   const savedSource = account?.defaultClineSource ?? ''
   if (agent === 'cline' && savedSource && chosenSource !== undefined && chosenSource !== savedSource) model = ''
 
-  // The effort saved beside that default model is the person's own choice for the agent too, so it outranks theirs.
+  // The effort follows the same order, on its own: a project that names a model and no effort leaves the agent's.
   const favouriteEffort = typeof favouriteDefault === 'object' && favouriteDefault?.tool === agent ? favouriteDefault.effort ?? '' : ''
   let effort = ''
-  if (favouriteEffort) effort = favouriteEffort
-  else if (agent && project?.defaultTool === agent && project.defaultEffort) effort = project.defaultEffort
+  if (agent && project?.defaultTool === agent && project.defaultEffort) effort = project.defaultEffort
+  else if (favouriteEffort) effort = favouriteEffort
   else if (agent && account?.defaultTool === agent && account.defaultEffort) effort = account.defaultEffort
   if (!CATALOGUE.find(entry => entry.id === agent)?.effort) effort = ''
 

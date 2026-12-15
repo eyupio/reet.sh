@@ -1,4 +1,4 @@
-// Settings > Agents contract: the account's new-session defaults (agent, model, thinking, base branch, worktrees),
+// Settings > Agents contract: each agent's default model and effort, how a new session opens (agent, base branch, worktrees),
 // the favourite-models manager (star/unstar, add with Other, move, one default per agent, stale order), a viewer's
 // read-only view, and the phone fit. Runs against the built app with every API answer mocked.
 import { chromium, expect } from '@playwright/test'
@@ -12,7 +12,7 @@ const now = Date.now()
 const owner = {id:1, name:'Sam Example', email:'sam@example.test', role:'owner'}
 const viewer = {id:3, name:'Viewer', email:'v@example.test', role:'viewer'}
 let currentUser = owner, profileFailure = false
-let chatEnabled, profile, favourites, patches, addCalls, deleteCalls, orderCalls, defaultCalls, staleOrder, defaultGate
+let chatEnabled, profile, favourites, patches, addCalls, deleteCalls, orderCalls, defaultCalls, effortCalls, staleOrder, defaultGate
 
 function reset(user = owner) {
   currentUser = user
@@ -20,7 +20,7 @@ function reset(user = owner) {
     defaultBaseBranch:'', worktreesByDefault:false, defaultTool:'', defaultModel:'', defaultEffort:''}
   chatEnabled = {claude:false, codex:false}
   favourites = {version:1, favourites:[{tool:'claude', model:'sonnet', agentDefault:false}, {tool:'opencode', model:'anthropic/claude-sonnet-4-5', agentDefault:false}]}
-  patches = []; addCalls = []; deleteCalls = []; orderCalls = []; defaultCalls = []; staleOrder = false; defaultGate = null; profileFailure = false
+  patches = []; addCalls = []; deleteCalls = []; orderCalls = []; defaultCalls = []; effortCalls = []; staleOrder = false; defaultGate = null; profileFailure = false
 }
 
 const extra = {
@@ -40,14 +40,14 @@ const extra = {
       const body = req.postDataJSON()
       addCalls.push(body)
       if (!favourites.favourites.some(f => f.tool === body.tool && f.model === body.model)) {
-        favourites = {version:favourites.version + 1, favourites:[...favourites.favourites, {tool:body.tool, model:body.model, agentDefault:false}]}
+        favourites = {...favourites, version:favourites.version + 1, favourites:[...favourites.favourites, {tool:body.tool, model:body.model, agentDefault:false}]}
       }
       return favourites
     }
     if (req.method() === 'DELETE') {
       const tool = url.searchParams.get('tool'), model = url.searchParams.get('model')
       deleteCalls.push({tool, model})
-      favourites = {version:favourites.version + 1, favourites:favourites.favourites.filter(f => f.tool !== tool || f.model !== model)}
+      favourites = {...favourites, version:favourites.version + 1, favourites:favourites.favourites.filter(f => f.tool !== tool || f.model !== model)}
       return {}
     }
     return favourites
@@ -56,13 +56,22 @@ const extra = {
     const body = req.postDataJSON()
     orderCalls.push(body)
     const byKey = new Map(favourites.favourites.map(f => [`${f.tool}\u0000${f.model}`, f]))
-    favourites = {version:favourites.version + 1, favourites:body.items.map(item => ({...byKey.get(`${item.tool}\u0000${item.model}`), tool:item.tool, model:item.model}))}
+    favourites = {...favourites, version:favourites.version + 1, favourites:body.items.map(item => ({...byKey.get(`${item.tool}\u0000${item.model}`), tool:item.tool, model:item.model}))}
     return favourites
   },
   '/api/v2/profile/model-favourites/default': req => {
     const body = req.postDataJSON()
     defaultCalls.push(body)
-    favourites = {version:favourites.version + 1, favourites:favourites.favourites.map(f => f.tool === body.tool ? {...f, agentDefault:!!body.model && f.model === body.model} : f)}
+    favourites = {...favourites, version:favourites.version + 1, favourites:favourites.favourites.map(f => f.tool === body.tool ? {...f, agentDefault:!!body.model && f.model === body.model} : f)}
+    return favourites
+  },
+  // The effort is the agent's own: kept with or without a default model.
+  '/api/v2/profile/model-favourites/default-effort': req => {
+    const body = req.postDataJSON()
+    effortCalls.push(body)
+    const efforts = {...favourites.efforts}
+    if (body.effort) efforts[body.tool] = body.effort; else delete efforts[body.tool]
+    favourites = {...favourites, version:favourites.version + 1, efforts}
     return favourites
   },
   '/api/v2/models': req => {
@@ -105,85 +114,94 @@ async function open({viewport = {width:1280, height:900}, touch = false, user = 
 }
 
 try {
-  // A writer saves the new-session agent, model, thinking and the existing base-branch/worktree defaults in one PATCH.
+  // Each agent has a row: its model and its effort save as they are chosen, and so does how a new session opens.
   if (run('defaults save')) {
     const {context, page, errors, unmocked} = await open()
-    await page.getByLabel('Default agent', {exact:true}).selectOption('cline')
-    await expect(page.getByLabel('Default effort')).toBeVisible()
-    await page.getByLabel('Default effort').selectOption('high')
-    await page.getByRole('button', {name:/^Model:/}).click()
-    const list = page.getByRole('listbox', {name:'Model'})
+    await expect(page.getByRole('button', {name:'Save defaults'})).toHaveCount(0)
+    await page.getByLabel('Cline effort').selectOption('high')
+    await expect(page.getByRole('status')).toContainText('Cline starts on high effort.')
+    expect(effortCalls).toEqual([{tool:'cline', effort:'high'}])
+    await page.getByRole('button', {name:/^Cline model:/}).click()
+    const list = page.getByRole('listbox', {name:'Cline model'})
     await list.getByRole('option', {name:'Other…'}).click()
     await page.getByLabel('Model name').fill('cline/model-x')
     await page.getByRole('button', {name:'Use', exact:true}).click()
-    await expect(page.getByRole('button', {name:'Model: cline/model-x'})).toBeVisible()
+    await expect(page.getByRole('button', {name:'Cline model: cline/model-x'})).toBeVisible()
+    await expect.poll(() => defaultCalls).toEqual([{tool:'cline', model:'cline/model-x'}])
+    expect(addCalls).toEqual([{tool:'cline', model:'cline/model-x'}])
+    // An agent with no default says the agent decides, and one whose chat or terminal takes no effort says where it reaches.
+    await expect(page.getByRole('button', {name:'Codex model: the agent decides'})).toBeVisible()
+    await expect(page.locator('[data-agent=opencode]')).toContainText('Effort reaches chats only.')
+    await page.getByLabel('Agent to open on', {exact:true}).selectOption('cline')
+    await expect.poll(() => patches.length).toBe(1)
     await page.getByLabel('Base branch for fresh worktrees').fill('main')
-    await page.getByLabel('Worktrees by default').selectOption('true')
-    await page.getByRole('button', {name:'Save defaults'}).click()
-    await expect(page.getByText(/defaults saved/)).toBeVisible()
-    expect(patches).toHaveLength(1)
-    expect(patches[0]).toMatchObject({defaultTool:'cline', defaultModel:'cline/model-x', defaultEffort:'high', defaultBaseBranch:'main', worktreesByDefault:true})
+    await page.getByLabel('Base branch for fresh worktrees').blur()
+    await expect.poll(() => patches.length).toBe(2)
+    await page.getByLabel('Start in a fresh worktree').selectOption('yes')
+    await expect.poll(() => patches.length).toBe(3)
+    expect(patches).toEqual([{defaultTool:'cline'}, {defaultBaseBranch:'main'}, {worktreesByDefault:true}])
     expect(errors).toEqual([])
     expect(unmocked).toEqual([])
     await context.close()
   }
 
-  // A Cline default also offers its billing source, saved in the same PATCH; another agent's save never carries a stale one.
+  // Cline's row carries its billing source, saved on its own as it is chosen.
   if (run('default source')) {
     const {context, page, errors, unmocked} = await open()
-    const source = page.getByLabel('Default source', {exact:true})
-    await expect(source).toHaveCount(0)
-    await page.getByLabel('Default agent', {exact:true}).selectOption('claude')
-    await expect(source).toHaveCount(0)
-    await page.getByLabel('Default agent', {exact:true}).selectOption('cline')
+    const source = page.getByLabel('Cline billing source', {exact:true})
     await expect(source).toBeVisible()
     await expect(source.locator('option')).toHaveText(['Cline’s own choice', 'Usage-Billing', 'ClinePass'])
     await expect(source).toHaveValue('')
     await source.selectOption('cline-pass')
-    await page.getByRole('button', {name:'Save defaults'}).click()
-    await expect(page.getByText(/defaults saved/)).toBeVisible()
-    expect(patches).toHaveLength(1)
-    expect(patches[0]).toMatchObject({defaultTool:'cline', defaultClineSource:'cline-pass'})
-    await page.getByLabel('Default agent', {exact:true}).selectOption('claude')
-    await expect(source).toHaveCount(0)
-    await page.getByRole('button', {name:'Save defaults'}).click()
-    await expect(page.getByText(/defaults saved/)).toBeVisible()
-    expect(patches).toHaveLength(2)
-    expect('defaultClineSource' in patches[1]).toBe(false)
-    await page.getByLabel('Default agent', {exact:true}).selectOption('cline')
-    await expect(source).toHaveValue('cline-pass')
-    await source.selectOption('')
-    await page.getByRole('button', {name:'Save defaults'}).click()
-    await expect.poll(() => patches.length).toBe(3)
-    expect(patches[2]).toMatchObject({defaultTool:'cline', defaultClineSource:''})
+    await expect.poll(() => patches.length).toBe(1)
+    expect(patches[0]).toEqual({defaultClineSource:'cline-pass'})
+    await expect(page.getByLabel('Cline billing source', {exact:true})).toHaveValue('cline-pass')
+    await page.getByLabel('Cline billing source', {exact:true}).selectOption('')
+    await expect.poll(() => patches.length).toBe(2)
+    expect(patches[1]).toEqual({defaultClineSource:''})
     expect(errors).toEqual([])
     expect(unmocked).toEqual([])
     await context.close()
   }
 
-  // A default source reet has no label for — an id saved by an older version — stays visible and selected, and saving
-  // it back keeps the same id untouched.
+  // A default source reet has no label for (an id saved by an older version) stays visible and selected, and another
+  // save leaves it alone.
   if (run('legacy default source')) {
     const {context, page, errors, unmocked} = await open()
-    profile.defaultTool = 'cline'
     profile.defaultClineSource = 'legacy-provider'
     await page.reload()
     await expect(page.getByRole('heading', {name:'Agents', level:2})).toBeVisible()
-    const source = page.getByLabel('Default source', {exact:true})
+    const source = page.getByLabel('Cline billing source', {exact:true})
     await expect(source).toHaveValue('legacy-provider')
     await expect(source.locator('option')).toHaveText(['Cline’s own choice', 'Usage-Billing', 'ClinePass', 'legacy-provider'])
-    // Saving another default keeps the legacy id: it is not sent, so the stored value survives the round-trip.
-    await page.getByLabel('Base branch for fresh worktrees').fill('main')
-    await page.getByRole('button', {name:'Save defaults'}).click()
-    await expect(page.getByText(/defaults saved/)).toBeVisible()
-    expect(patches).toHaveLength(1)
-    expect(patches[0]).toMatchObject({defaultBaseBranch:'main'})
-    expect('defaultClineSource' in patches[0]).toBe(false)
-    await page.reload()
-    await expect(page.getByRole('heading', {name:'Agents', level:2})).toBeVisible()
-    await expect(page.getByLabel('Default source', {exact:true})).toHaveValue('legacy-provider')
+    await page.getByLabel('Start in a fresh worktree').selectOption('yes')
+    await expect.poll(() => patches.length).toBe(1)
+    expect(patches[0]).toEqual({worktreesByDefault:true})
+    await expect(page.getByLabel('Cline billing source', {exact:true})).toHaveValue('legacy-provider')
     expect(errors).toEqual([])
     expect(unmocked).toEqual([])
+    await context.close()
+  }
+
+  // A model and effort saved on the account before each agent had its own: the page offers to move them or drop them,
+  // and choosing another agent to open on drops them too, since they belonged to the old one.
+  if (run('older account default')) {
+    const {context, page, errors} = await open()
+    Object.assign(profile, {defaultTool:'claude', defaultModel:'opus', defaultEffort:'high'})
+    await page.reload()
+    const old = page.locator('[data-legacy]')
+    await expect(old).toContainText('An older default is still saved: Claude Code on opus, high effort')
+    await old.getByRole('button', {name:'Discard'}).click()
+    await expect(old).toHaveCount(0)
+    expect(patches).toEqual([{defaultModel:'', defaultEffort:''}])
+    expect(addCalls).toEqual([])
+    Object.assign(profile, {defaultModel:'opus', defaultEffort:'high'}); patches.length = 0
+    await page.reload()
+    await expect(old).toBeVisible()
+    await page.getByLabel('Agent to open on', {exact:true}).selectOption('codex')
+    await expect(old).toHaveCount(0)
+    expect(patches).toEqual([{defaultTool:'codex', defaultModel:'', defaultEffort:''}])
+    expect(errors).toEqual([])
     await context.close()
   }
 
@@ -218,7 +236,7 @@ try {
     // A refused save restores unchecked before Playwright may finish the click;
     // check() would incorrectly require the rejected state to remain checked.
     await claude.click()
-    await expect(page.getByRole('alert')).toHaveText('down')
+    await expect(group.getByRole('alert')).toHaveText('down')
     // The server still has the chat off, and the box says so.
     await expect(claude).not.toBeChecked()
     expect(patches).toEqual([])
@@ -267,83 +285,89 @@ try {
     await context.close()
   }
 
-  if (run('a failed profile read keeps Save locked')) {
+  if (run('a failed profile read locks how sessions open')) {
     const {context, page, errors} = await open({failProfile:true})
-    const save = page.getByRole('button', {name:'Save defaults'})
-    await expect(save).toBeDisabled()
+    await expect(page.getByLabel('Agent to open on', {exact:true})).toBeDisabled()
+    await expect(page.getByLabel('Start in a fresh worktree')).toBeDisabled()
     await expect(page.getByRole('button', {name:'Retry'})).toBeVisible()
     expect(patches).toEqual([])
     expect(errors).toEqual([])
     await context.close()
   }
 
-  if (run('model needs agent')) {
+  // A refused save says why and the control shows what the server still has.
+  if (run('a refused save puts the control back')) {
     const {context, page, errors} = await open()
-    await page.getByLabel('Default agent', {exact:true}).selectOption('claude')
-    await page.getByRole('button', {name:/^Model:/}).click()
-    await page.getByRole('listbox', {name:'Model'}).getByRole('option', {name:'opus', exact:true}).click()
-    await page.getByLabel('Default agent', {exact:true}).selectOption('')
-    await page.getByRole('button', {name:'Save defaults'}).click()
-    await expect(page.getByRole('button', {name:'Model: Agent default'})).toBeDisabled()
-    await expect(page.getByText('Nothing changed.')).toBeVisible()
+    profileFailure = true
+    await page.getByLabel('Agent to open on', {exact:true}).selectOption('claude')
+    await expect(page.getByRole('alert')).toHaveText('down')
+    await expect(page.getByLabel('Agent to open on', {exact:true})).toHaveValue('')
     expect(patches).toEqual([])
     expect(errors).toEqual([])
     await context.close()
   }
 
-  // Favourites: star/unstar from a picker, add through Other, move, one default per agent, clear, and a stale order.
+  // Starred models: star/unstar from a row's picker, star through Other, move, a stale order; the default is the row's.
   if (run('favourites')) {
     const {context, page, errors, unmocked} = await open()
-    await page.getByLabel('Default agent', {exact:true}).selectOption('claude')
-    await page.getByRole('button', {name:/^Model:/}).click()
-    await page.getByRole('listbox', {name:'Model'}).getByRole('button', {name:'Star haiku for Claude Code'}).click()
-    await expect(page.getByRole('listbox', {name:'Model'}).getByRole('button', {name:'Unstar haiku for Claude Code'})).toBeVisible()
+    await page.getByRole('button', {name:/^Claude Code model:/}).click()
+    await page.getByRole('listbox', {name:'Claude Code model'}).getByRole('button', {name:'Star haiku for Claude Code'}).click()
+    await expect(page.getByRole('listbox', {name:'Claude Code model'}).getByRole('button', {name:'Unstar haiku for Claude Code'})).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(page.getByText('haiku', {exact:true})).toBeVisible()
     expect(addCalls).toEqual([{tool:'claude', model:'haiku'}])
+    // Starring chose nothing: the row is still the agent's to decide.
+    await expect(page.getByRole('button', {name:'Claude Code model: the agent decides'})).toBeVisible()
 
-    await page.getByRole('button', {name:/^Model:/}).click()
-    await page.getByRole('listbox', {name:'Model'}).getByRole('button', {name:'Unstar haiku for Claude Code'}).click()
+    await page.getByRole('button', {name:/^Claude Code model:/}).click()
+    await page.getByRole('listbox', {name:'Claude Code model'}).getByRole('button', {name:'Unstar haiku for Claude Code'}).click()
     await page.keyboard.press('Escape')
     await expect(page.getByText('haiku', {exact:true})).toHaveCount(0)
     expect(deleteCalls).toEqual([{tool:'claude', model:'haiku'}])
 
-    await page.getByLabel('Agent for the new favourite').selectOption('opencode')
-    await page.getByRole('button', {name:'Add a model for OpenCode'}).click()
-    await page.getByRole('listbox', {name:'Add a favourite model'}).getByRole('option', {name:'Other…'}).click()
+    await page.getByLabel('Agent for the model to star').selectOption('opencode')
+    await page.getByRole('button', {name:'Star a model for OpenCode'}).click()
+    await page.getByRole('listbox', {name:'Star a model for OpenCode'}).getByRole('option', {name:'Other…'}).click()
     await page.getByLabel('Model name').fill('vendor/new-model')
     await page.getByRole('button', {name:'Use', exact:true}).click()
     await expect(page.getByText('vendor/new-model', {exact:true})).toBeVisible()
     expect(addCalls.at(-1)).toEqual({tool:'opencode', model:'vendor/new-model'})
+    expect(defaultCalls).toEqual([])
 
     await page.getByRole('button', {name:'Move vendor/new-model up for OpenCode'}).click()
     await expect.poll(() => orderCalls.length).toBe(1)
     expect(orderCalls[0].items.filter(item => item.tool === 'opencode').map(item => item.model)).toEqual(['vendor/new-model', 'anthropic/claude-sonnet-4-5'])
 
-    const newDefault = page.getByRole('button', {name:/^vendor\/new-model /})
-    await newDefault.click()
-    await expect(newDefault).toHaveAttribute('aria-pressed', 'true')
-    expect(defaultCalls[0]).toEqual({tool:'opencode', model:'vendor/new-model'})
-
-    const otherDefault = page.getByRole('button', {name:/^anthropic\/claude-sonnet-4-5 /})
+    // The row's picker makes a starred model the default without starring it again, and the list marks it.
+    const row = page.locator('.favs li')
+    await page.getByRole('button', {name:/^OpenCode model:/}).click()
+    await page.getByRole('listbox', {name:'OpenCode model'}).getByRole('option', {name:/^vendor\/new-model/}).click()
+    await expect(row.filter({hasText:'vendor/new-model'})).toContainText('Default')
+    await expect.poll(() => defaultCalls).toEqual([{tool:'opencode', model:'vendor/new-model'}])
+    await expect(page.getByText('OpenCode starts on vendor/new-model.')).toBeVisible()
+    expect(addCalls).toHaveLength(2)
+    // One default an agent: before the server answers, the other model has already lost the mark.
     let releaseDefault
     defaultGate = new Promise(resolve => { releaseDefault = resolve })
-    const checking = otherDefault.click()
-    // Before the server answers, the local rule must have cleared the other default for the same agent.
-    await expect(newDefault).toHaveAttribute('aria-pressed', 'false')
+    await page.getByRole('button', {name:/^OpenCode model:/}).click()
+    await page.getByRole('listbox', {name:'OpenCode model'}).getByRole('option', {name:/^anthropic\/claude-sonnet-4-5/}).click()
+    await expect(row.filter({hasText:'vendor/new-model'})).not.toContainText('Default')
+    await expect(row.filter({hasText:'anthropic/claude-sonnet-4-5'})).toContainText('Default')
     releaseDefault()
     defaultGate = null
-    await checking
-    await expect(otherDefault).toHaveAttribute('aria-pressed', 'true')
+    await expect.poll(() => defaultCalls.length).toBe(2)
     expect(defaultCalls[1]).toEqual({tool:'opencode', model:'anthropic/claude-sonnet-4-5'})
-
-    await otherDefault.click()
-    await expect(otherDefault).toHaveAttribute('aria-pressed', 'false')
-    expect(defaultCalls[2]).toEqual({tool:'opencode', model:''})
+    // Removing the default's star hands the model back to the agent.
+    await page.getByRole('button', {name:'Remove anthropic/claude-sonnet-4-5 for OpenCode'}).click()
+    await expect(page.getByRole('button', {name:'OpenCode model: the agent decides'})).toBeVisible()
+    await page.getByLabel('Agent for the model to star').selectOption('opencode')
+    await page.getByRole('button', {name:'Star a model for OpenCode'}).click()
+    await page.getByRole('listbox', {name:'Star a model for OpenCode'}).getByRole('option', {name:/^anthropic\/claude-sonnet-4-5/}).click()
+    await expect(row.filter({hasText:'anthropic/claude-sonnet-4-5'})).toBeVisible()
 
     staleOrder = true
     await page.getByRole('button', {name:'Move vendor/new-model down for OpenCode'}).click()
-    await expect(page.getByRole('alert')).toHaveText('Your favourites changed. Reload them, then try again.')
+    await expect(page.getByRole('alert')).toHaveText('Your starred models changed elsewhere. They have been read again; try once more.')
     await expect(page.getByRole('heading', {name:'Agents', level:2})).toBeVisible()
     await expect(page).toHaveURL(`${base}/account/agents`)
     await expect(page.getByText('vendor/new-model', {exact:true})).toBeVisible()
@@ -358,11 +382,12 @@ try {
   // A viewer reads the defaults and favourites, but every mutation is disabled.
   if (run('viewer read only')) {
     const {context, page, errors} = await open({user:viewer})
-    await expect(page.getByText('Viewer accounts can read these defaults but can\'t change them.')).toBeVisible()
-    await expect(page.getByRole('button', {name:'Save defaults'})).toBeDisabled()
-    await expect(page.getByLabel('Default agent', {exact:true})).toBeDisabled()
-    await expect(page.getByRole('button', {name:'Add a model for Claude Code'})).toBeDisabled()
-    await expect(page.getByRole('button', {name:/^sonnet /})).toBeDisabled()
+    await expect(page.getByText('Viewer accounts can read these settings but can\'t change them.')).toBeVisible()
+    await expect(page.getByLabel('Agent to open on', {exact:true})).toBeDisabled()
+    await expect(page.getByRole('button', {name:/^Claude Code model:/})).toBeDisabled()
+    await expect(page.getByLabel('Claude Code effort')).toBeDisabled()
+    await expect(page.getByLabel('Cline billing source', {exact:true})).toBeDisabled()
+    await expect(page.getByRole('button', {name:'Star a model for Claude Code'})).toBeDisabled()
     await expect(page.getByRole('button', {name:'Remove sonnet for Claude Code'})).toBeDisabled()
     await expect(page.getByRole('button', {name:'Move sonnet down for Claude Code'})).toHaveCount(0)
     expect(patches).toEqual([])
@@ -388,9 +413,8 @@ try {
     expect(fit.scale).toBe(1)
     for (const field of fit.fields) expect(field.size, `${field.label} field size`).toBeGreaterThanOrEqual(16)
     for (const target of fit.targets) expect(target.height, `${target.label} target height`).toBeGreaterThanOrEqual(44)
-    await page.getByLabel('Default agent', {exact:true}).selectOption('claude')
-    await page.getByRole('button', {name:/^Model:/}).click()
-    const sheet = page.getByRole('dialog', {name:'Model'})
+    await page.getByRole('button', {name:/^Claude Code model:/}).click()
+    const sheet = page.getByRole('dialog', {name:'Claude Code model'})
     await expect(sheet).toBeVisible()
     await expect(sheet.getByRole('searchbox', {name:'Filter models'})).toBeVisible()
     expect(await sheet.getByRole('searchbox', {name:'Filter models'}).evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16)
@@ -400,7 +424,7 @@ try {
     await context.close()
   }
 
-  console.log('Account Agents: defaults, local model rule, favourites, stale order, viewer and phone fit pass.')
+  console.log('Account Agents: each agent\'s default, how sessions open, the older default, starred models, stale order, viewer and phone fit pass.')
 } finally {
   await browser.close()
 }

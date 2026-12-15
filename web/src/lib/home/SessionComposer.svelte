@@ -9,7 +9,7 @@
   import { useSkillPrompt } from '../install'
   import { defaultTitle } from '../launchBar'
   import { createFavouriteModels } from '../favouriteModels'
-  import { modelOptions, modelStatus, resolveLaunchDefaults, starLabel, type MachineModels, type ModelFavourite } from '../models'
+  import { agentDefaults, modelOptions, modelStatus, resolveLaunchDefaults, starLabel, type MachineModels, type ModelFavourite } from '../models'
   import { saveDraft } from '../sessionBacklog'
   import { insertSkillPrompt } from '../skillPrompt'
   import { chatTrustText, machineModels, machineSkills, refreshMachineModels, structuredAgent, TerminalError, type FolderProject, type TerminalMachine } from '../terminal/api'
@@ -44,9 +44,9 @@
   let modelButton = $state<HTMLButtonElement>(), effortButton = $state<HTMLButtonElement>(), skillButton = $state<HTMLButtonElement>(), promptButton = $state<HTMLButtonElement>()
   let modelOpen = $state(false), effortOpen = $state(false), skillOpen = $state(false), promptOpen = $state(false), touch = $state(false)
   let modelKey = $state(''), modelRead = $state<MachineModels | null>(null), modelLoading = $state(false), modelReadError = $state('')
-  let favourites = $state<ModelFavourite[]>([]), favouriteNote = $state('')
+  let favourites = $state<ModelFavourite[]>([]), favouriteNote = $state(''), agentEfforts = $state<Record<string, string>>({})
   const life = new AbortController()
-  const favs = createFavouriteModels({ signal: life.signal, list: () => favourites, setList: next => { favourites = next }, setNote: note => { favouriteNote = note }, onsignedout: e => onsignedout?.(e) })
+  const favs = createFavouriteModels({ signal: life.signal, list: () => favourites, setList: next => { favourites = next }, setNote: note => { favouriteNote = note }, onsignedout: e => onsignedout?.(e), apply: answer => { favourites = answer.favourites ?? []; agentEfforts = answer.efforts ?? agentEfforts } })
   const enabled = CATALOGUE.filter(a => a.enabled)
   const machine = $derived(machines.find(m => m.agentId === agentId))
   // The skills this agent cannot load on the chosen machine. A failed read leaves it empty and blocks nothing.
@@ -67,6 +67,23 @@
   const modelMachine = $derived(modelKey === modelTargetKey ? modelRead : null)
   const efforts = $derived.by(() => launchEfforts(tool, machine?.capabilities, rules.chat))
   const takesEffort = $derived(efforts.length > 1)
+  // An agent whose chat alone takes an effort (OpenCode) has none in the resolved defaults, which follow the terminal.
+  // Its own default effort fills here once the chat offers that level, and goes again when the start is not a chat. An
+  // untouched form stays untouched.
+  $effect(() => {
+    const own = agentDefaults(favourites, agentEfforts).find(f => f.tool === tool)?.effort ?? ''
+    if (!own || draft || CATALOGUE.find(agent => agent.id === tool)?.effort) return
+    const offered = rules.chat && efforts.includes(own)
+    const next = offered && !effort ? own : !offered && effort === own ? '' : effort
+    if (next === effort) return
+    untrack(() => {
+      if (chosen.effort) return
+      const untouched = original === initial()
+      effort = next
+      if (applied) applied.effort = next
+      if (untouched) original = initial()
+    })
+  })
   const project = $derived(mode === 'project' ? projects.find(p => p.id === projectId) : undefined)
   // An offline capability read must not turn an existing Gaffer plan into a terminal plan.
   const canPlanChat = $derived(!!structuredAgent(machine?.capabilities, tool) || !!draft?.chat && draft.agentId === agentId && draft.tool === tool)
@@ -105,7 +122,7 @@
   function defaults(project?: FolderProject, explicitAgent = '') {
     chosen = { agent: !!explicitAgent, model: false, effort: false }
     const input = { explicitAgent, project, account: profile, availableAgents: enabled.map(a => a.id) }
-    const favouriteDefault = favourites.find(f => f.agentDefault && f.tool === resolveLaunchDefaults(input).agent) ?? null
+    const favouriteDefault = agentDefaults(favourites, agentEfforts).find(f => f.tool === resolveLaunchDefaults(input).agent) ?? null
     const resolved = resolveLaunchDefaults({ ...input, favouriteDefault })
     tool = resolved.agent; model = resolved.model; effort = resolved.effort
     applied = { project, explicitAgent, tool, model, effort }

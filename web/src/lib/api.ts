@@ -1615,7 +1615,7 @@ export async function saveProfile(input: { name?: string; theme?: string; timezo
   return (await req('/api/v2/profile', { method: 'PATCH', body: json(input) })).json()
 }
 
-export type ModelFavourites = { version: number; favourites: ModelFavourite[] }
+export type ModelFavourites = { version: number; favourites: ModelFavourite[]; efforts?: Record<string, string> }
 const modelFavouritesPath = '/api/v2/profile/model-favourites'
 export async function listModelFavourites(signal?: AbortSignal): Promise<ModelFavourites> {
   return (await req(modelFavouritesPath, { signal })).json()

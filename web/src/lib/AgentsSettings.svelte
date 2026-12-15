@@ -1,6 +1,6 @@
 <script lang="ts">
   import Skeleton from './Skeleton.svelte'
-  import { onMount, tick } from 'svelte'
+  import { onMount } from 'svelte'
   import {
     addModelFavourite, ApiError, getProfile, listModelFavourites, removeModelFavourite,
     reorderModelFavourites, saveProfile, setModelFavouriteDefault, setModelFavouriteDefaultEffort, UnauthorizedError,
@@ -14,7 +14,7 @@
   import { cleanModel, modelSuggestions, toolName, validateModel } from './agentLaunch'
   import { createFavouriteModels } from './favouriteModels'
   import {
-    dedupeModels, defaultLabel, effortChoices, favouriteKey, modelOptions, starLabel,
+    dedupeModels, effortChoices, favouriteKey, modelOptions, starLabel,
     type MachineModels, type ModelFavourite,
   } from './models'
   import SlotPicker, { type SlotOption } from './launch/SlotPicker.svelte'
@@ -24,53 +24,71 @@
 
   const agents = CATALOGUE.filter(agent => agent.enabled)
   const life = new AbortController()
-  let loading = $state(true), busy = $state(''), profileLoaded = $state(false)
+  let loading = $state(true), busy = $state(false), profileLoaded = $state(false)
   let chatOn = $state<Record<string, boolean>>({})
-  // Whether this account's machines read plan limits. Its box behaves as a gated chat's does: it applies at once, and a
-  // refused save puts it back as the server has it.
   // The checkboxes themselves: a click changes the box before the save answers, and Svelte does not write an unchanged
   // value back, so a refused save has to put the box back by hand.
   const chatBoxes: Record<string, HTMLInputElement | undefined> = {}
-  let defaultTool = $state(''), defaultModel = $state(''), defaultEffort = $state(''), defaultClineSource = $state('')
-  let defaultBaseBranch = $state(''), worktreesByDefault = $state(false), pullLatestByDefault = $state(false)
-  let formMessage = $state(''), notice = $state('')
-  let modelButton = $state<HTMLButtonElement | null>(null)
-  let agentSelect = $state<HTMLSelectElement | null>(null)
-  let pickerOpen = $state(false), touch = $state(false)
+  // The profile as the server has it. Every control here saves as it changes and shows this again when a save is refused.
+  let saved = $state({ tool: '', model: '', effort: '', source: '', base: '', worktrees: false, latest: true })
+  // Bumped by a refused save, so a select or field the person changed goes back to what the server has.
+  let redraw = $state(0)
+  let touch = $state(false)
 
   let favourites = $state<ModelFavourite[]>([])
+  // Each agent's own default effort, kept with or without a default model.
+  let efforts = $state<Record<string, string>>({})
   let favouritesVersion = $state(0)
   let favouritesLoading = $state(true)
-  let favBusy = $state(''), favMessage = $state(''), favNotice = $state('')
+  let favBusy = $state('')
   // Only the read is shared: a change here is one at a time under favBusy, and carries the list's version.
-  const favs = createFavouriteModels({ signal: life.signal, list: () => favourites, setList: next => { favourites = next }, setNote: note => { favMessage = note }, onsignedout: fail, apply: applyFavourites })
+  const favs = createFavouriteModels({ signal: life.signal, list: () => favourites, setList: next => { favourites = next }, setNote: note => { if (note) tell('stars', note, true) }, onsignedout: fail, apply: applyFavourites })
 
+  // What each part of the page last said, shown beside the controls it is about.
+  type Area = 'defaults' | 'sessions' | 'stars' | 'chats'
+  let said = $state<Record<Area, { text: string; bad: boolean }>>({ defaults: { text: '', bad: false }, sessions: { text: '', bad: false }, stars: { text: '', bad: false }, chats: { text: '', bad: false } })
+  function tell(area: Area, text: string, bad = false) { said[area] = { text, bad } }
+
+  // The model picker: an agent's default (a row of the table), or a model to star.
+  let picker = $state<{ tool: string; star: boolean } | null>(null)
+  const modelButtons: Record<string, HTMLButtonElement | undefined> = {}
   let addTool = $state(agents[0]?.id ?? '')
-  let addMachines = $state<AllModels['machines']>([])
-  let addLoading = $state(false), addError = $state('')
   let addButton = $state<HTMLButtonElement | null>(null)
-  let addPickerOpen = $state(false)
+  let machines = $state<AllModels['machines']>([])
+  let machinesLoading = $state(false), machinesError = $state('')
 
-  const takesEffort = $derived(effortChoices(defaultTool).length > 1)
-  const override = $derived(favourites.find(f => f.tool === defaultTool && f.agentDefault))
-  const modelLabel = $derived(cleanModel(defaultModel) || 'Agent default')
-  const addName = $derived(toolName(addTool))
-  const addModelList = $derived.by(() => {
-    const models = dedupeModels(addMachines.flatMap(machine => machine.models ?? []))
+  const defaultModelOf = (tool: string) => favourites.find(f => f.tool === tool && f.agentDefault)?.model ?? ''
+  // The levels an agent's default can name: its terminal's, or low to high for an agent whose chat alone takes one.
+  function levelsFor(tool: string): string[] {
+    const own = effortChoices(tool, true)
+    if (own.length > 1) return own
+    return CATALOGUE.find(agent => agent.id === tool)?.chatEffort === false ? [''] : ['', 'low', 'medium', 'high']
+  }
+  /** Where an agent's effort does not reach, said under its name. */
+  function effortReach(tool: string): string {
+    const agent = CATALOGUE.find(entry => entry.id === tool)
+    if (agent?.chatEffort === false) return 'Effort reaches terminals only.'
+    if (!agent?.effort) return 'Effort reaches chats only.'
+    return ''
+  }
+  const word = (level: string) => level[0].toUpperCase() + level.slice(1)
+
+  const machineList = $derived.by(() => {
+    const models = dedupeModels(machines.flatMap(machine => machine.models ?? []))
     const list: MachineModels = {
-      tool: pickerOpen ? defaultTool : addTool, state: models.length ? 'listed' : 'unsupported', models,
-      more: addMachines.some(machine => machine.more), source: '', version: '',
+      tool: picker?.tool ?? '', state: models.length ? 'listed' : 'unsupported', models,
+      more: machines.some(machine => machine.more), source: '', version: '',
       fetchedAt: null, checkedAt: null, reason: '', sentence: '',
     }
     return list
   })
-  const addHost = $derived(addMachines.length === 1 ? addMachines[0].host : addMachines.length ? 'any machine' : '')
-  const addStatus = $derived.by(() => {
-    if (addLoading) return 'Reading your machines’ saved model lists…'
-    if (addError) return addError
-    if (!addMachines.length) return 'No machine has a saved model list for this agent yet; favourites, suggestions and Other still work.'
-    if (!addModelList.models.length) return 'The saved lists have no models for this agent; favourites, suggestions and Other still work.'
-    return `Read from ${addMachines.length === 1 ? addHost : `${addMachines.length} machines`}.`
+  const machineHost = $derived(machines.length === 1 ? machines[0].host : machines.length ? 'any machine' : '')
+  const pickerStatus = $derived.by(() => {
+    if (machinesLoading) return 'Reading your machines’ saved model lists…'
+    if (machinesError) return machinesError
+    if (!machines.length) return 'No machine has a saved model list for this agent yet; starred models, suggestions and Other still work.'
+    if (!machineList.models.length) return 'The saved lists have no models for this agent; starred models, suggestions and Other still work.'
+    return `Read from ${machines.length === 1 ? machineHost : `${machines.length} machines`}.`
   })
 
   type Group = { tool: string; name: string; items: { fav: ModelFavourite; inGroup: number; count: number }[] }
@@ -93,42 +111,92 @@
     return out
   })
 
+  // A model or effort saved before each agent had its own default. It still fills a session with no project, behind
+  // the agent's default, so the page offers to move it there or drop it.
+  const legacy = $derived.by(() => {
+    if (!profileLoaded || favouritesLoading || !saved.tool || !(saved.model || saved.effort)) return null
+    const model = saved.model && !defaultModelOf(saved.tool) ? saved.model : ''
+    const effort = saved.effort && !efforts[saved.tool] && levelsFor(saved.tool).includes(saved.effort) ? saved.effort : ''
+    return { tool: saved.tool, name: toolName(saved.tool), model, effort, movable: !!(model || effort) }
+  })
+
   function fail(e: unknown) {
     if (e instanceof UnauthorizedError) onerror?.(e)
     else if (e instanceof ApiError && e.status === 401) onerror?.(new UnauthorizedError())
   }
 
-  let loaded = $state({ tool: '', model: '', effort: '', source: '', base: '', worktrees: false, latest: true })
   function fillProfile(profile: Awaited<ReturnType<typeof getProfile>>['profile']) {
-    defaultTool = profile.defaultTool ?? ''
-    defaultModel = profile.defaultModel ?? ''
-    defaultEffort = profile.defaultEffort ?? ''
-    defaultClineSource = profile.defaultClineSource ?? ''
-    defaultBaseBranch = profile.defaultBaseBranch ?? ''
-    worktreesByDefault = profile.worktreesByDefault ?? false
-    pullLatestByDefault = profile.pullLatestByDefault ?? false
-    loaded = { tool: defaultTool, model: defaultModel, effort: defaultEffort, source: defaultClineSource, base: defaultBaseBranch, worktrees: worktreesByDefault, latest: pullLatestByDefault }
+    saved = {
+      tool: profile.defaultTool ?? '', model: profile.defaultModel ?? '', effort: profile.defaultEffort ?? '',
+      source: profile.defaultClineSource ?? '', base: profile.defaultBaseBranch ?? '',
+      worktrees: profile.worktreesByDefault ?? false, latest: profile.pullLatestByDefault ?? false,
+    }
     profileLoaded = true
   }
 
   async function loadProfile() {
-    loading = true; profileLoaded = false; formMessage = ''
+    loading = true; profileLoaded = false
     try {
       const answer = await getProfile()
       if (life.signal.aborted) return
       fillProfile(answer.profile)
       chatOn = answer.chatEnabled ?? {}
+      tell('sessions', '')
     } catch (e) {
       if (life.signal.aborted) return
       fail(e)
-      formMessage = "Couldn't read your defaults just now. Nothing has been changed."
+      tell('sessions', "Couldn't read your settings just now. Nothing has been changed.", true)
     } finally {
       if (!life.signal.aborted) loading = false
     }
   }
 
+  /** Saves one change to the profile at once. A refused save says why and shows the control as the server has it. */
+  async function saveNow(area: Area, patch: Parameters<typeof saveProfile>[0], done: string): Promise<boolean> {
+    if (!canWrite || busy) { redraw++; return false }
+    busy = true; tell(area, '')
+    try {
+      const answer = await saveProfile(patch)
+      if (life.signal.aborted) return false
+      fillProfile(answer.profile)
+      tell(area, done)
+      return true
+    } catch (err) {
+      if (life.signal.aborted) return false
+      fail(err)
+      redraw++
+      tell(area, err instanceof ApiError && err.message ? err.message : "Couldn't save that just now. Try again.", true)
+      return false
+    } finally {
+      if (!life.signal.aborted) busy = false
+    }
+  }
+
+  // The older account model and effort belong to the agent they were saved under, so a new agent starts without them.
+  function saveTool(tool: string) {
+    const patch: Parameters<typeof saveProfile>[0] = { defaultTool: tool }
+    if (saved.model) patch.defaultModel = ''
+    if (saved.effort) patch.defaultEffort = ''
+    void saveNow('sessions', patch, tool ? `New sessions open on ${toolName(tool)}.` : 'New sessions open on the first agent the machine has.')
+  }
+  function saveBranch(value: string) {
+    const base = value.trim()
+    if (base !== saved.base) void saveNow('sessions', { defaultBaseBranch: base }, base ? `Fresh worktrees start from ${base}.` : 'Fresh worktrees start from the repository’s default branch.')
+  }
+
+  async function moveLegacy() {
+    const old = legacy
+    if (!old || favBusy || busy) return
+    if (old.model && !await setAgentModel(old.tool, old.model)) return
+    if (old.effort && !await setAgentEffort(old.tool, old.effort)) return
+    await saveNow('defaults', { defaultModel: '', defaultEffort: '' }, `Moved to ${old.name}’s default.`)
+  }
+  const dropLegacy = () => void saveNow('defaults', { defaultModel: '', defaultEffort: '' }, 'Discarded the older default.')
+
   function applyFavourites(answer: ModelFavourites) {
     favourites = answer.favourites ?? []
+    // A server from before efforts were the agent's own names them on the default models only.
+    efforts = answer.efforts ?? Object.fromEntries(favourites.filter(f => f.agentDefault && f.effort).map(f => [f.tool, f.effort ?? '']))
     favouritesVersion = typeof answer.version === 'number' ? answer.version : 0
   }
 
@@ -137,302 +205,165 @@
     if (!life.signal.aborted) applyFavourites(answer)
   }
 
-  function snapshotFavourites() {
-    return { favourites: [...favourites], version: favouritesVersion }
+  type Snapshot = { favourites: ModelFavourite[]; efforts: Record<string, string>; version: number }
+  const snapshot = (): Snapshot => ({ favourites: [...favourites], efforts: { ...efforts }, version: favouritesVersion })
+  function restore(previous: Snapshot) {
+    favourites = previous.favourites; efforts = previous.efforts; favouritesVersion = previous.version
   }
-  function restoreFavourites(previous: { favourites: ModelFavourite[]; version: number }) {
-    favourites = previous.favourites
-    favouritesVersion = previous.version
-  }
-  async function favouriteProblem(e: unknown, previous: { favourites: ModelFavourite[]; version: number }) {
+  async function favouriteProblem(area: Area, e: unknown, previous: Snapshot) {
+    redraw++
     if (e instanceof ApiError && e.status === 409) {
-      try { await reloadFavourites() } catch { restoreFavourites(previous) }
-      favMessage = 'Your favourites changed. Reload them, then try again.'
+      try { await reloadFavourites() } catch { restore(previous) }
+      tell(area, 'Your starred models changed elsewhere. They have been read again; try once more.', true)
       return
     }
-    restoreFavourites(previous)
+    restore(previous)
     fail(e)
-    favMessage = e instanceof ApiError && e.message ? e.message : "Couldn't save your favourites just now. Try again."
+    tell(area, e instanceof ApiError && e.message ? e.message : "Couldn't save that just now. Try again.", true)
   }
 
-  async function addFavourite(tool: string, model: string) {
-    const value = cleanModel(model)
-    if (!canWrite || favBusy || !tool || !value) return
-    const previous = snapshotFavourites()
-    const key = favouriteKey(tool, value)
-    if (!favourites.some(favourite => favouriteKey(favourite.tool, favourite.model) === key)) {
-      favourites = [...favourites, { tool, model: value, agentDefault: false }]
-    }
-    favBusy = 'add'; favMessage = ''; favNotice = ''
+  /** One change to the starred models or an agent's default: shown first, then sent; a refusal puts it back. */
+  async function change(area: Area, kind: string, show: () => void, send: () => Promise<ModelFavourites | void>, done: string): Promise<boolean> {
+    if (!canWrite || favBusy) { redraw++; return false }
+    const previous = snapshot()
+    show()
+    favBusy = kind; tell(area, '')
     try {
-      const answer = await addModelFavourite(tool, value)
-      if (life.signal.aborted) return
-      applyFavourites(answer)
-      favNotice = `Starred ${value} for ${toolName(tool)}.`
+      const answer = await send()
+      if (life.signal.aborted) return false
+      if (answer) applyFavourites(answer)
+      tell(area, done)
+      return true
     } catch (e) {
-      if (!life.signal.aborted) await favouriteProblem(e, previous)
+      if (!life.signal.aborted) await favouriteProblem(area, e, previous)
+      return false
     } finally {
       if (!life.signal.aborted) favBusy = ''
     }
   }
 
-  async function removeFavourite(favourite: ModelFavourite) {
-    if (!canWrite || favBusy) return
-    const previous = snapshotFavourites()
+  const isStarred = (tool: string, model: string) => favourites.some(f => favouriteKey(f.tool, f.model) === favouriteKey(tool, model))
+
+  /** Makes model the agent's default, starring it first; '' hands the model back to the agent. */
+  function setAgentModel(tool: string, value: string, area: Area = 'defaults'): Promise<boolean> {
+    const model = cleanModel(value), name = toolName(tool)
+    if (model === defaultModelOf(tool)) return Promise.resolve(true)
+    const starred = isStarred(tool, model)
+    return change(area, 'default',
+      () => {
+        // At most one default per agent: marking one clears the others for that agent first, as the server does.
+        const rest = favourites.map(f => f.tool === tool ? { ...f, agentDefault: f.model === model } : f)
+        favourites = model && !starred ? [...rest, { tool, model, agentDefault: true }] : rest
+      },
+      async () => {
+        if (model && !starred) await addModelFavourite(tool, model)
+        return setModelFavouriteDefault(tool, model)
+      },
+      model ? `${name} starts on ${model}.` : `${name} chooses its own model.`)
+  }
+
+  function setAgentEffort(tool: string, effort: string): Promise<boolean> {
+    const name = toolName(tool)
+    if (effort === (efforts[tool] ?? '')) return Promise.resolve(true)
+    return change('defaults', 'effort',
+      () => { efforts = { ...efforts, [tool]: effort } },
+      () => setModelFavouriteDefaultEffort(tool, effort),
+      effort ? `${name} starts on ${effort} effort. A model that does not offer it starts on the nearest level it has.` : `${name} chooses its own effort.`)
+  }
+
+  function star(tool: string, value: string) {
+    const model = cleanModel(value)
+    if (!tool || !model || isStarred(tool, model)) return
+    void change('stars', 'add',
+      () => { favourites = [...favourites, { tool, model, agentDefault: false }] },
+      () => addModelFavourite(tool, model),
+      `Starred ${model} for ${toolName(tool)}.`)
+  }
+
+  function unstar(favourite: ModelFavourite) {
     const key = favouriteKey(favourite.tool, favourite.model)
-    favourites = favourites.filter(item => favouriteKey(item.tool, item.model) !== key)
-    favBusy = 'remove'; favMessage = ''; favNotice = ''
-    try {
-      await removeModelFavourite(favourite.tool, favourite.model)
-      if (life.signal.aborted) return
-      // Removing answers with no body, so read the list again for its new version; the optimistic row stays if that read fails.
-      try { await reloadFavourites() } catch { /* the next change reloads it after a 409 */ }
-      favNotice = `Removed ${favourite.model} for ${toolName(favourite.tool)}.`
-    } catch (e) {
-      if (!life.signal.aborted) await favouriteProblem(e, previous)
-    } finally {
-      if (!life.signal.aborted) favBusy = ''
-    }
+    void change('stars', 'remove',
+      () => { favourites = favourites.filter(item => favouriteKey(item.tool, item.model) !== key) },
+      async () => {
+        await removeModelFavourite(favourite.tool, favourite.model)
+        // Removing answers with no body, so read the list again for its new version; the row stays gone if that read fails.
+        try { await reloadFavourites() } catch { /* the next change reloads it after a 409 */ }
+      },
+      favourite.agentDefault
+        ? `Removed ${favourite.model}. ${toolName(favourite.tool)} chooses its own model again.`
+        : `Removed ${favourite.model} for ${toolName(favourite.tool)}.`)
   }
 
-  async function setDefault(favourite: ModelFavourite) {
-    if (!canWrite || favBusy) return
-    const previous = snapshotFavourites()
-    const clearing = favourite.agentDefault
-    // At most one default per agent: marking one clears the others for that agent first, as the server does.
-    favourites = favourites.map(item => item.tool === favourite.tool
-      ? { ...item, agentDefault: !clearing && item.model === favourite.model }
-      : item)
-    favBusy = 'default'; favMessage = ''; favNotice = ''
-    try {
-      const answer = await setModelFavouriteDefault(favourite.tool, clearing ? '' : favourite.model)
-      if (life.signal.aborted) return
-      applyFavourites(answer)
-      favNotice = clearing
-        ? `Cleared the default for ${toolName(favourite.tool)}.`
-        : `New sessions that pick ${toolName(favourite.tool)} use ${favourite.model}.`
-    } catch (e) {
-      if (!life.signal.aborted) await favouriteProblem(e, previous)
-    } finally {
-      if (!life.signal.aborted) favBusy = ''
-    }
-  }
-
-  // The thinking level new sessions of an agent start on beside its default model. Every chat agent but Cline takes
-  // one (the server decides), including OpenCode, whose levels depend on the model and are only known once it runs.
-  const favouriteEfforts = (tool: string) => tool === 'cline' ? [] : ['', 'low', 'medium', 'high', ...(CATALOGUE.find(agent => agent.id === tool)?.moreEfforts ?? [])]
-  async function setDefaultEffort(favourite: ModelFavourite, effort: string) {
-    if (!canWrite || favBusy) return
-    const previous = snapshotFavourites()
-    favourites = favourites.map(item => item.tool === favourite.tool ? { ...item, effort } : item)
-    favBusy = 'effort'; favMessage = ''; favNotice = ''
-    try {
-      applyFavourites(await setModelFavouriteDefaultEffort(favourite.tool, effort))
-      favNotice = effort ? `New sessions of ${toolName(favourite.tool)} start on ${effort} effort. If the model does not offer it, they start on the nearest level it does.` : `New sessions of ${toolName(favourite.tool)} inherit effort from session defaults where available.`
-    } catch (e) {
-      if (!life.signal.aborted) await favouriteProblem(e, previous)
-    } finally {
-      if (!life.signal.aborted) favBusy = ''
-    }
-  }
-
-  function moveWithinGroup(favourite: ModelFavourite, delta: number): ModelFavourite[] | null {
+  function moveFavourite(favourite: ModelFavourite, delta: number) {
     const same = favourites.filter(item => item.tool === favourite.tool)
     const at = same.findIndex(item => item.model === favourite.model)
     const to = at + delta
-    if (at < 0 || to < 0 || to >= same.length) return null
+    if (at < 0 || to < 0 || to >= same.length) return
     const reordered = [...same]
     ;[reordered[at], reordered[to]] = [reordered[to], reordered[at]]
-    let next = 0
-    return favourites.map(item => item.tool === favourite.tool ? reordered[next++] : item)
+    let n = 0
+    const next = favourites.map(item => item.tool === favourite.tool ? reordered[n++] : item)
+    const version = favouritesVersion
+    void change('stars', 'order',
+      () => { favourites = next },
+      () => reorderModelFavourites(version, next.map(item => ({ tool: item.tool, model: item.model }))),
+      'Starred models reordered.')
   }
 
-  async function moveFavourite(favourite: ModelFavourite, delta: number) {
-    if (!canWrite || favBusy) return
-    const next = moveWithinGroup(favourite, delta)
-    if (!next) return
-    const previous = snapshotFavourites()
-    favourites = next
-    favBusy = 'order'; favMessage = ''; favNotice = ''
-    try {
-      const answer = await reorderModelFavourites(previous.version, next.map(item => ({ tool: item.tool, model: item.model })))
-      if (life.signal.aborted) return
-      applyFavourites(answer)
-      favNotice = 'Favourites reordered.'
-    } catch (e) {
-      if (!life.signal.aborted) await favouriteProblem(e, previous)
-    } finally {
-      if (!life.signal.aborted) favBusy = ''
-    }
-  }
-
-  async function toggleStar(tool: string, model: string, starred: boolean) {
-    if (!canWrite || !model) return
-    if (starred) {
-      const key = favouriteKey(tool, model)
-      const favourite = favourites.find(item => favouriteKey(item.tool, item.model) === key)
-      if (favourite) await removeFavourite(favourite)
-    } else {
-      await addFavourite(tool, model)
-    }
-  }
-
-  async function toggleDefault(tool: string, model: string, isDefault: boolean) {
-    if (!canWrite || favBusy || !tool || !model) return
-    const previous = snapshotFavourites()
-    const key = favouriteKey(tool, model)
-    const before = favourites.find(f => favouriteKey(f.tool, f.model) === key) ?? null
-    favourites = [...favourites.filter(f => !(isDefault && f.tool === tool && f.agentDefault)), { tool, model, agentDefault: !isDefault }]
-      .filter((f, i, all) => all.findIndex(x => favouriteKey(x.tool, x.model) === favouriteKey(f.tool, f.model)) === i)
-    favBusy = 'default'; favMessage = ''; favNotice = ''
-    try {
-      if (!isDefault && !before) await addModelFavourite(tool, model)
-      const answer = await setModelFavouriteDefault(tool, isDefault ? '' : model)
-      if (life.signal.aborted) return
-      applyFavourites(answer)
-      favNotice = isDefault ? `Cleared the default for ${toolName(tool)}.` : `New sessions that pick ${toolName(tool)} use ${model}.`
-    } catch (e) {
-      if (!life.signal.aborted) await favouriteProblem(e, previous)
-    } finally {
-      if (!life.signal.aborted) favBusy = ''
-    }
-  }
-
-  function withStars(tool: string, options: ReturnType<typeof modelOptions>): SlotOption[] {
-    return options.map(option => option.value === '' ? option : {
+  function pickerOptions(): SlotOption[] {
+    if (!picker) return []
+    const { tool, star: starring } = picker
+    const current = starring ? '' : defaultModelOf(tool)
+    const options = modelOptions({
+      tool, current, machine: machineList.models.length ? machineList : null, favourites, recent: [],
+      suggestions: modelSuggestions(tool), selectedModel: current, host: machineHost, agentName: toolName(tool),
+    })
+    // Starring from the picker that adds a star would be the same act twice; a row's picker stars without choosing.
+    return options.filter(option => !starring || option.value !== '').map(option => option.value === '' || starring ? option : {
       ...option,
       starLabel: starLabel(tool, option.value, !!option.starred),
-      onstar: () => { void toggleStar(tool, option.value, !!option.starred) },
-      defaultLabel: defaultLabel(tool, option.value, !!option.isDefault),
-      ondefault: () => { void toggleDefault(tool, option.value, !!option.isDefault) },
+      onstar: () => {
+        const favourite = favourites.find(f => favouriteKey(f.tool, f.model) === favouriteKey(tool, option.value))
+        if (favourite) unstar(favourite); else star(tool, option.value)
+      },
     })
   }
 
-  function optionsForDefault(): SlotOption[] {
-    if (!defaultTool) return []
-    return withStars(defaultTool, modelOptions({
-      tool: defaultTool, current: defaultModel, machine: addModelList.models.length ? addModelList : null, favourites, recent: [],
-      suggestions: modelSuggestions(defaultTool), selectedModel: defaultModel,
-      host: addHost, agentName: toolName(defaultTool),
-    }))
-  }
-
-  function optionsForAdd(): SlotOption[] {
-    if (!addTool) return []
-    return withStars(addTool, modelOptions({
-      tool: addTool, current: '', machine: addModelList.models.length ? addModelList : null,
-      favourites, recent: [], suggestions: modelSuggestions(addTool),
-      host: addHost, agentName: toolName(addTool),
-    }))
-  }
-
-  function openModelPicker() {
-    if (!canWrite || busy || !defaultTool) return
-    pickerOpen = true
-    void readAddModels(defaultTool)
-  }
-  function pickModel(value: string) {
-    defaultModel = value
-    pickerOpen = false
-    formMessage = ''
-  }
-
   // A slower answer for an agent no longer chosen is dropped, so the picker only lists the chosen agent's models.
-  let addRead = 0
-  async function readAddModels(tool: string) {
-    if (!tool) return
-    addMachines = []
-    const mine = ++addRead
-    addLoading = true; addError = ''
+  let read = 0
+  async function readModels(tool: string) {
+    machines = []
+    const mine = ++read
+    machinesLoading = true; machinesError = ''
     try {
       const answer = await allModels(tool, life.signal)
-      if (life.signal.aborted || mine !== addRead) return
-      addMachines = answer.machines ?? []
+      if (life.signal.aborted || mine !== read) return
+      machines = answer.machines ?? []
     } catch (e) {
-      if (life.signal.aborted || mine !== addRead) return
-      addMachines = []
-      addError = "Couldn't read your machines' saved models just now. Favourites, suggestions and Other still work."
+      if (life.signal.aborted || mine !== read) return
+      machinesError = "Couldn't read your machines' saved models just now. Starred models, suggestions and Other still work."
       fail(e)
     } finally {
-      if (!life.signal.aborted && mine === addRead) addLoading = false
+      if (!life.signal.aborted && mine === read) machinesLoading = false
     }
   }
 
-  async function openAddPicker() {
-    if (!canWrite || favBusy || !addTool) return
-    addPickerOpen = true
-    await readAddModels(addTool)
+  function openPicker(tool: string, starring: boolean) {
+    if (!canWrite || favBusy || !tool) return
+    picker = { tool, star: starring }
+    void readModels(tool)
   }
-  function addToolChanged() {
-    addRead++; addLoading = false
-    addPickerOpen = false
-    addMachines = []
-    addError = ''
-  }
-  async function pickAddModel(value: string) {
-    addPickerOpen = false
-    const model = cleanModel(value)
-    if (model) await addFavourite(addTool, model)
-  }
-
-  function toolChanged() {
-    defaultModel = defaultTool === loaded.tool ? loaded.model : ''
-    defaultEffort = defaultTool === loaded.tool ? loaded.effort : ''
-    notice = ''
-    formMessage = ''
-  }
-
-  function validation(): string {
-    const model = cleanModel(defaultModel)
-    if (model !== '' && defaultTool === '') return 'Choose an agent before setting a model.'
-    const badModel = validateModel(model)
-    if (badModel) return badModel
-    if (defaultEffort !== '' && (!defaultTool || !takesEffort)) return 'A thinking level needs an agent that takes one.'
-    if (!effortChoices(defaultTool, true).includes(defaultEffort)) return "Choose a thinking level the agent offers, or the agent's default."
-    return ''
-  }
-
-  async function save(e: SubmitEvent) {
-    e.preventDefault()
-    if (!canWrite || busy) return
-    const problem = validation()
-    if (problem) {
-      formMessage = problem
-      notice = ''
-      await tick()
-      if (defaultTool === '') agentSelect?.focus()
-      else modelButton?.focus()
-      return
-    }
-    busy = 'profile'; formMessage = ''; notice = ''
-    const model = cleanModel(defaultModel), base = defaultBaseBranch.trim()
-    const patch: Parameters<typeof saveProfile>[0] = {}
-    if (defaultTool !== loaded.tool) patch.defaultTool = defaultTool
-    if (model !== loaded.model) patch.defaultModel = model
-    if (defaultEffort !== loaded.effort) patch.defaultEffort = defaultEffort
-    // The billing source belongs to Cline: only a Cline default carries it, so another agent's save never sends a stale one.
-    if (defaultTool === 'cline' && defaultClineSource !== loaded.source) patch.defaultClineSource = defaultClineSource
-    if (base !== loaded.base) patch.defaultBaseBranch = base
-    if (worktreesByDefault !== loaded.worktrees) patch.worktreesByDefault = worktreesByDefault
-    if (pullLatestByDefault !== loaded.latest) patch.pullLatestByDefault = pullLatestByDefault
-    if (!Object.keys(patch).length) { busy = ''; notice = 'Nothing changed.'; return }
-    try {
-      const answer = await saveProfile(patch)
-      if (life.signal.aborted) return
-      fillProfile(answer.profile)
-      notice = 'Session defaults saved.'
-    } catch (err) {
-      if (life.signal.aborted) return
-      fail(err)
-      formMessage = err instanceof ApiError && err.message ? err.message : "Couldn't save your defaults just now. Try again."
-    } finally {
-      if (!life.signal.aborted) busy = ''
-    }
+  function picked(value: string) {
+    const open = picker
+    picker = null
+    if (!open) return
+    if (open.star) star(open.tool, value)
+    else void setAgentModel(open.tool, value)
   }
 
   // A gated chat's switch applies at once and sends only its own agent. A refused save puts the box back as the server has it.
   async function toggleChat(id: string, on: boolean) {
-    busy = 'chat'; formMessage = ''; notice = ''
+    busy = true; tell('chats', '')
     try {
       const answer = await saveProfile(chatTogglePatch(id, on))
       if (life.signal.aborted) return
@@ -442,9 +373,9 @@
       fail(err)
       const box = chatBoxes[id]
       if (box) box.checked = chatOn[id] === true
-      formMessage = err instanceof ApiError && err.message ? err.message : "Couldn't change that just now. Try again."
+      tell('chats', err instanceof ApiError && err.message ? err.message : "Couldn't change that just now. Try again.", true)
     } finally {
-      if (!life.signal.aborted) busy = ''
+      if (!life.signal.aborted) busy = false
     }
   }
 
@@ -459,89 +390,179 @@
   })
 </script>
 
+{#snippet note(area: Area)}
+  {#if said[area].text}<p class="notice" class:bad={said[area].bad} class:good={!said[area].bad} role={said[area].bad ? 'alert' : 'status'}>{said[area].text}</p>{/if}
+{/snippet}
+
 <section class="block" aria-labelledby="agents-title">
   <h2 id="agents-title">Agents</h2>
-  <p class="muted">Choose what new sessions start with when they don't belong to a project, and keep the models you reach for.</p>
-  {#if !canWrite}<p class="muted readonly">Viewer accounts can read these defaults but can't change them.</p>{/if}
+  <p class="muted lead">What each agent starts on, and how new sessions open. Everything here saves as you change it.</p>
+  {#if !canWrite}<p class="muted readonly">Viewer accounts can read these settings but can't change them.</p>{/if}
 
-  {#if formMessage}<p class="notice bad" role="alert">{formMessage}</p>{/if}
-  {#if notice}<p class="notice good" role="status">{notice}</p>{/if}
+  <h3 id="agents-defaults">Each agent's default</h3>
+  <p class="muted">New sessions and Factory stages start an agent on the model and effort you set here.</p>
+  <ol class="order" aria-label="Which choice wins, weakest first">
+    <li><strong>Your default</strong><span>set here, for every project</span></li>
+    <li><strong>The project's</strong><span>if the project names its own</span></li>
+    <li><strong>Your choice at the start</strong><span>on a session or a Factory stage</span></li>
+  </ol>
+  {@render note('defaults')}
 
-  <h3>New sessions without a project</h3>
-  <form onsubmit={save} aria-busy={busy === 'profile'}>
-    <div class="grid2">
-      <label><span>Agent</span>
-        <select id="agents-tool" aria-label="Default agent" bind:this={agentSelect} value={defaultTool} onchange={event => { defaultTool = event.currentTarget.value; toolChanged() }} disabled={!canWrite || loading || busy === 'profile'}>
-          <option value="">The first available agent</option>
+  {#if legacy}
+    <div class="legacy" data-legacy>
+      <div>
+        <strong>An older default is still saved: {legacy.name}{saved.model ? ` on ${saved.model}` : ''}{saved.effort ? `, ${saved.effort} effort` : ''}</strong>
+        <p>It was set before each agent had its own default, and only reaches sessions without a project. {legacy.movable ? `Move it to ${legacy.name}’s default so it applies everywhere, or discard it.` : `${legacy.name}’s default below already comes first, so it can go.`}</p>
+      </div>
+      <div class="legacyacts">
+        {#if legacy.movable}<button class="btn" type="button" disabled={!canWrite || busy || !!favBusy} onclick={() => void moveLegacy()}>Make it {legacy.name}'s default</button>{/if}
+        <button class="btn quiet" type="button" disabled={!canWrite || busy || !!favBusy} onclick={dropLegacy}>Discard</button>
+      </div>
+    </div>
+  {/if}
+
+  <div class="defaults" role="table" aria-labelledby="agents-defaults" aria-busy={favouritesLoading}>
+    <div class="heads" role="row">
+      <span role="columnheader">Agent</span><span role="columnheader">Model</span><span role="columnheader">Effort</span>
+    </div>
+    {#each agents as agent (agent.id)}
+      {@const model = defaultModelOf(agent.id)}
+      {@const levels = levelsFor(agent.id)}
+      {@const effort = efforts[agent.id] ?? ''}
+      <div class="row" role="row" data-agent={agent.id}>
+        <div class="who" role="rowheader">
+          <strong>{agent.name}</strong>
+          {#if effortReach(agent.id)}<small>{effortReach(agent.id)}</small>{/if}
+        </div>
+        <div class="cell" role="cell">
+          <span class="mini" aria-hidden="true">Model</span>
+          <button id={`agents-model-${agent.id}`} type="button" class="picker" class:unset={!model} bind:this={modelButtons[agent.id]}
+            disabled={!canWrite || favouritesLoading || !!favBusy} aria-haspopup="dialog"
+            aria-label={`${agent.name} model: ${model || 'the agent decides'}`} onclick={() => openPicker(agent.id, false)}>
+            <span class="value">{model || 'The agent decides'}</span><span class="chev" aria-hidden="true">⌄</span>
+          </button>
+        </div>
+        <div class="cell" role="cell">
+          <span class="mini" aria-hidden="true">Effort</span>
+          {#if levels.length > 1}
+            {#key redraw}
+              <select id={`agents-effort-${agent.id}`} class:unset={!effort} aria-label={`${agent.name} effort`} value={effort}
+                disabled={!canWrite || favouritesLoading || !!favBusy} onchange={event => void setAgentEffort(agent.id, event.currentTarget.value)}>
+                <option value="">The agent decides</option>
+                {#each levels.filter(Boolean) as level (level)}<option value={level}>{word(level)}</option>{/each}
+                {#if effort && !levels.includes(effort)}<option value={effort}>{word(effort)}</option>{/if}
+              </select>
+            {/key}
+          {:else}
+            <span class="none">No effort setting</span>
+          {/if}
+        </div>
+        {#if agent.id === 'cline'}
+          <div class="extra">
+            {#key redraw}
+              <ClineSourceSelect label="Cline billing source" value={saved.source} saved={saved.source} disabled={!canWrite || loading || busy} star={false}
+                note="The source new Cline sessions bill to. A default model is only used on this source."
+                onchange={next => void saveNow('defaults', { defaultClineSource: next }, next ? 'New Cline sessions start on that source.' : 'Cline chooses its own source.')} />
+            {/key}
+          </div>
+        {/if}
+      </div>
+    {/each}
+  </div>
+
+  <h3>New sessions</h3>
+  <p class="muted">How a session opens before you change anything. A project can set its own agent and worktree choices.</p>
+  {@render note('sessions')}
+  {#key redraw}
+    <div class="grid2" aria-busy={busy}>
+      <label><span>Agent to open on</span>
+        <select id="agents-tool" aria-label="Agent to open on" value={saved.tool} onchange={event => saveTool(event.currentTarget.value)} disabled={!canWrite || loading || !profileLoaded || busy}>
+          <option value="">The first agent the machine has</option>
           {#each agents as agent (agent.id)}<option value={agent.id}>{agent.name}</option>{/each}
         </select>
-        <small>Changing agent resets the model and effort.</small>
+        <small>Used when the project names no agent.</small>
       </label>
 
-      <div class="field">
-        <span>Model</span>
-        <button id="agents-model" type="button" class="picker" bind:this={modelButton} disabled={!canWrite || !defaultTool || busy === 'profile'}
-          aria-haspopup="dialog" aria-label={`Model: ${modelLabel}`} onclick={openModelPicker}>
-          <span class="value">{modelLabel}</span><span class="chev" aria-hidden="true">⌄</span>
-        </button>
-        {#if !defaultTool}<small>Choose an agent before setting a model.</small>{:else}<small>Choose from your machines or enter a model name.</small>{/if}
-      </div>
-
-      {#if takesEffort}
-        <label><span>Effort</span>
-          <select id="agents-effort" aria-label="Default effort" bind:value={defaultEffort} disabled={!canWrite || busy === 'profile'}>
-            {#each effortChoices(defaultTool, true) as value (value || 'default')}<option value={value}>{value || 'The agent’s default'}</option>{/each}
-          </select>
-          <small>Available levels depend on the machine and model.</small>
-        </label>
-      {/if}
-
-      {#if defaultTool === 'cline'}
-        <ClineSourceSelect label="Default source" value={defaultClineSource} saved={defaultClineSource} disabled={!canWrite || busy === 'profile'} star={false} note="The billing source new Cline sessions start on." onchange={next => { defaultClineSource = next; formMessage = '' }} />
-      {/if}
-
-    </div>
-    {#if override}
-      <div class="priority">
-        <div><strong>{toolName(defaultTool)} uses {override.model}{override.effort ? ' · ' + override.effort + ' effort' : ''}</strong>
-          <p>This favourite takes priority over the model{override.effort ? ' and effort' : ''} above. Clearing it takes effect immediately and keeps the favourite.</p>
-        </div>
-        <button class="btn" type="button" disabled={!canWrite || !!favBusy} onclick={() => override && void setDefault(override)}>Clear override</button>
-      </div>
-    {:else if defaultTool === 'opencode'}
-      <p class="muted">For OpenCode chat effort, set a default in <a href="#agents-favourites">Favourite models</a>. OpenCode terminals have no effort setting.</p>
-    {/if}
-    <div class="grid2">
-      <label><span>Base branch for fresh worktrees</span>
-        <input id="agents-branch" aria-label="Base branch for fresh worktrees" bind:value={defaultBaseBranch} placeholder="The repository's default" autocomplete="off" spellcheck="false" maxlength="255" disabled={!canWrite || busy === 'profile'} />
-        <small>Used when a session starts in a new worktree. Empty follows the repository.</small>
-      </label>
-
-      <label><span>Worktrees by default</span>
-        <select id="agents-worktrees" aria-label="Worktrees by default" bind:value={worktreesByDefault} disabled={!canWrite || busy === 'profile'}>
-          <option value={false}>No — start in the folder itself</option>
-          <option value={true}>Yes — start in a fresh worktree</option>
+      <label><span>Start in a fresh worktree</span>
+        <select id="agents-worktrees" aria-label="Start in a fresh worktree" value={saved.worktrees ? 'yes' : 'no'} disabled={!canWrite || loading || !profileLoaded || busy}
+          onchange={event => { const on = event.currentTarget.value === 'yes'; void saveNow('sessions', { worktreesByDefault: on }, on ? 'New sessions start in a fresh worktree.' : 'New sessions start in the folder itself.') }}>
+          <option value="no">No, start in the folder itself</option>
+          <option value="yes">Yes, a fresh worktree each time</option>
         </select>
-        <small>Projects can override this.</small>
+        <small>A worktree keeps each session's changes apart.</small>
+      </label>
+
+      <label><span>Base branch for fresh worktrees</span>
+        <input id="agents-branch" aria-label="Base branch for fresh worktrees" value={saved.base} placeholder="The repository's default" autocomplete="off" spellcheck="false" maxlength="255"
+          disabled={!canWrite || loading || !profileLoaded || busy} onchange={event => saveBranch(event.currentTarget.value)} />
+        <small>Leave empty to follow each repository.</small>
       </label>
 
       <label><span>Latest code in fresh worktrees</span>
-        <select id="agents-latest" aria-label="Latest code in fresh worktrees" bind:value={pullLatestByDefault} disabled={!canWrite || busy === 'profile'}>
-          <option value={true}>Yes — start from GitHub's latest</option>
-          <option value={false}>No — use this machine's copy</option>
+        <select id="agents-latest" aria-label="Latest code in fresh worktrees" value={saved.latest ? 'yes' : 'no'} disabled={!canWrite || loading || !profileLoaded || busy}
+          onchange={event => { const on = event.currentTarget.value === 'yes'; void saveNow('sessions', { pullLatestByDefault: on }, on ? 'Fresh worktrees start from GitHub’s latest.' : 'Fresh worktrees start from the machine’s copy.') }}>
+          <option value="yes">Yes, start from GitHub's latest</option>
+          <option value="no">No, use the machine's copy</option>
         </select>
-        <small>Projects can override this, and each start can choose.</small>
+        <small>Each start can still choose.</small>
       </label>
     </div>
-    <div class="formacts">
-      <button type="submit" class="btn primary" disabled={!canWrite || !profileLoaded || loading || busy === 'profile'}>{busy === 'profile' ? 'Saving…' : 'Save defaults'}</button>
-      {#if !profileLoaded && !loading}<button type="button" class="btn" onclick={() => void loadProfile()}>Retry</button>{/if}
-    </div>
-  </form>
+  {/key}
+  {#if !profileLoaded && !loading}<p class="retry"><button type="button" class="btn" onclick={() => void loadProfile()}>Retry</button></p>{/if}
 
-  <fieldset class="chatgate" disabled={!canWrite || loading || !profileLoaded || busy !== ''}>
+  <h3 id="agents-favourites">Starred models</h3>
+  <p class="muted">The models you reach for. They come first in every model picker, in this order.</p>
+  {@render note('stars')}
+
+  {#if favouritesLoading}
+    <Skeleton label="Reading your starred models…" shape="rows" count={3} />
+  {:else if groups.length === 0}
+    <p class="muted">No starred models yet. Add one below, or star one from any model picker.</p>
+  {:else}
+    {#each groups as group (group.tool)}
+      <section class="favgroup" aria-labelledby={`agents-fav-${group.tool}`}>
+        <h4 id={`agents-fav-${group.tool}`}>{group.name}</h4>
+        <ul class="favs">
+          {#each group.items as item (favouriteKey(item.fav.tool, item.fav.model))}
+            <li>
+              <span class="name"><strong>{item.fav.model}</strong>{#if item.fav.agentDefault}<span class="tag">✓ Default</span>{/if}</span>
+              <div class="favactions">
+                {#if item.count > 1}
+                <button type="button" class="btn quiet" disabled={!canWrite || !!favBusy || item.inGroup === 0}
+                  aria-label={`Move ${item.fav.model} up for ${group.name}`} onclick={() => moveFavourite(item.fav, -1)}>Move up</button>
+                <button type="button" class="btn quiet" disabled={!canWrite || !!favBusy || item.inGroup === item.count - 1}
+                  aria-label={`Move ${item.fav.model} down for ${group.name}`} onclick={() => moveFavourite(item.fav, 1)}>Move down</button>
+                {/if}
+                <button type="button" class="btn quiet danger" disabled={!canWrite || !!favBusy}
+                  aria-label={`Remove ${item.fav.model} for ${group.name}`} onclick={() => unstar(item.fav)}>Remove</button>
+              </div>
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {/each}
+  {/if}
+
+  <div class="add">
+    <h4>Star a model</h4>
+    <div class="addrow">
+      <label><span>Agent</span>
+        <select id="agents-add-tool" aria-label="Agent for the model to star" bind:value={addTool} disabled={!canWrite || !!favBusy}>
+          {#each agents as agent (agent.id)}<option value={agent.id}>{agent.name}</option>{/each}
+        </select>
+      </label>
+      <button id="agents-add-model" type="button" class="picker addpicker" bind:this={addButton} disabled={!canWrite || !addTool || !!favBusy}
+        aria-haspopup="dialog" aria-label={`Star a model for ${toolName(addTool)}`} onclick={() => openPicker(addTool, true)}>
+        <span class="value">Choose a model</span><span class="chev" aria-hidden="true">⌄</span>
+      </button>
+    </div>
+    <p class="muted">The picker lists the models your machines have saved, then reet's suggestions. Other takes any name the agent accepts.</p>
+  </div>
+
+  <fieldset class="chatgate" disabled={!canWrite || loading || !profileLoaded || busy}>
     <legend>Gaffer chats still being verified</legend>
     <p class="muted">{CHAT_GATE_HELP}</p>
+    {@render note('chats')}
     {#each chatToggles(chatOn) as chat (chat.id)}
       <label class="check"><input type="checkbox" bind:this={chatBoxes[chat.id]} checked={chat.on} onchange={event => void toggleChat(chat.id, event.currentTarget.checked)} /> <span>{chat.label}</span></label>
     {/each}
@@ -552,155 +573,98 @@
     <p class="muted">{PLAN_LIMITS_HELP}</p>
     <p class="see"><a href="/usage">See all usage</a><a href={AGENT_ACCOUNTS_DOC_URL} target="_blank" rel="noopener noreferrer">Which agents reet can read<span class="vh"> (opens in a new tab)</span></a></p>
   </section>
-
-  <h3 id="agents-favourites">Favourite models</h3>
-  <p class="muted">Choose one default per agent. It takes priority over project and account choices. Changes here save immediately.</p>
-  {#if favMessage}<p class="notice bad" role="alert">{favMessage}</p>{/if}
-  {#if favNotice}<p class="notice good" role="status">{favNotice}</p>{/if}
-
-  {#if favouritesLoading}
-    <Skeleton label="Reading your favourite models…" shape="rows" count={3} />
-  {:else if groups.length === 0}
-    <p class="muted">No favourite models yet. Add one below, or star one from a model picker.</p>
-  {:else}
-    {#each groups as group (group.tool)}
-      <section class="favgroup" aria-labelledby={`agents-fav-${group.tool}`}>
-        <h4 id={`agents-fav-${group.tool}`}>{group.name}</h4>
-        <ul class="favs">
-          {#each group.items as item (favouriteKey(item.fav.tool, item.fav.model))}
-            <li class:active={item.fav.agentDefault}>
-              <button type="button" class="choice" aria-pressed={!!item.fav.agentDefault}
-                disabled={!canWrite || !!favBusy} onclick={() => void setDefault(item.fav)}>
-                <strong>{item.fav.model}</strong>
-                <span>{item.fav.agentDefault ? '✓ Default' : 'Set default'}</span>
-              </button>
-              <div class="favactions">
-                {#if item.count > 1}
-                <button type="button" class="btn quiet" disabled={!canWrite || !!favBusy || item.inGroup === 0}
-                  aria-label={`Move ${item.fav.model} up for ${group.name}`} onclick={() => void moveFavourite(item.fav, -1)}>Move up</button>
-                <button type="button" class="btn quiet" disabled={!canWrite || !!favBusy || item.inGroup === item.count - 1}
-                  aria-label={`Move ${item.fav.model} down for ${group.name}`} onclick={() => void moveFavourite(item.fav, 1)}>Move down</button>
-                {/if}
-                <button type="button" class="btn quiet danger" disabled={!canWrite || !!favBusy}
-                  aria-label={`Remove ${item.fav.model} for ${group.name}`} onclick={() => void removeFavourite(item.fav)}>Remove</button>
-              </div>
-              {#if item.fav.agentDefault}
-                {#if favouriteEfforts(group.tool).length}
-                  <fieldset class="levels" disabled={!canWrite || !!favBusy}>
-                    <legend>{group.tool === 'opencode' ? 'Chat effort' : 'Effort'}</legend>
-                    {#each favouriteEfforts(group.tool) as level}
-                      <label>
-                        <input type="radio" name={'effort-' + group.tool} value={level}
-                          checked={(item.fav.effort ?? '') === level} onchange={() => void setDefaultEffort(item.fav, level)} />
-                        <span>{level ? level[0].toUpperCase() + level.slice(1) : 'Inherit'}</span>
-                      </label>
-                    {/each}
-                  </fieldset>
-                {:else}
-                  <small>Cline chat has no effort setting.</small>
-                {/if}
-              {/if}
-            </li>
-          {/each}
-        </ul>
-      </section>
-    {/each}
-  {/if}
-
-  <div class="add">
-    <h4>Add a model</h4>
-    <div class="addrow">
-      <label><span>Agent for the new favourite</span>
-        <select id="agents-add-tool" aria-label="Agent for the new favourite" bind:value={addTool} onchange={addToolChanged} disabled={!canWrite || !!favBusy}>
-          {#each agents as agent (agent.id)}<option value={agent.id}>{agent.name}</option>{/each}
-        </select>
-      </label>
-      <button id="agents-add-model" type="button" class="picker addpicker" bind:this={addButton} disabled={!canWrite || !addTool || !!favBusy}
-        aria-haspopup="dialog" aria-label={`Add a model for ${addName}`} onclick={() => void openAddPicker()}>
-        <span class="value">Choose a model</span><span class="chev" aria-hidden="true">⌄</span>
-      </button>
-    </div>
-    <p class="muted small">The picker reads the saved lists from all your machines, then reet's suggestions; Other takes any name the agent accepts.</p>
-  </div>
 </section>
 
-{#if pickerOpen}
-  <SlotPicker label="Model" options={optionsForDefault()} value={defaultModel} sheet={touch} opener={modelButton}
-    filter="Filter models"
-    status={addStatus}
+{#if picker}
+  <SlotPicker label={picker.star ? `Star a model for ${toolName(picker.tool)}` : `${toolName(picker.tool)} model`} options={pickerOptions()}
+    value={picker.star ? '' : defaultModelOf(picker.tool)} sheet={touch} opener={picker.star ? addButton : modelButtons[picker.tool] ?? null}
+    filter="Filter models" status={pickerStatus}
     other={{ label: 'Other…', field: 'Model name', validate: validateModel }}
-    onpick={pickModel} onclose={() => { pickerOpen = false }} />
-{/if}
-
-{#if addPickerOpen}
-  <SlotPicker label="Add a favourite model" options={optionsForAdd()} value="" sheet={touch} opener={addButton}
-    filter="Filter models" status={addStatus}
-    other={{ label: 'Other…', field: 'Model name', validate: validateModel }}
-    onpick={(value) => void pickAddModel(value)} onclose={() => { addPickerOpen = false }} />
+    onpick={picked} onclose={() => { picker = null }} />
 {/if}
 
 <style>
   .block { margin-top: 24px; padding: clamp(16px, 3vw, 28px); border: 1px solid var(--line); border-radius: 12px; background: var(--card); min-width: 0; }
   h2 { margin: 0; font: 500 1.35rem/1.25 var(--serif); }
-  h3 { margin: 24px 0 0; font: 600 1.02rem/1.3 var(--sans); }
+  h3 { margin: 32px 0 0; font: 600 1.02rem/1.3 var(--sans); }
   h4 { margin: 0 0 8px; font: 600 .9rem/1.3 var(--sans); color: var(--ink); }
-  .muted { margin: 8px 0 0; color: var(--muted); font-size: 0.875rem; line-height: 1.5; }
-  .muted.small { font-size: 0.875rem; }
+  .muted { margin: 6px 0 0; max-width: 68ch; color: var(--muted); font-size: 0.875rem; line-height: 1.5; }
   .readonly { color: var(--ink-soft); }
   .notice { margin: 12px 0 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-size: 0.875rem; }
   .notice.bad { border-color: var(--bad); }
   .notice.good { border-color: var(--good); }
-  form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-top: 12px; }
-  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; min-width: 0; }
-  .grid2 label, .field, .addrow label { display: grid; gap: 4px; font-size: 0.875rem; color: var(--muted); min-width: 0; }
+
+  /* Which choice wins, read left to right: each step outranks the one before it. */
+  .order { list-style: none; counter-reset: step; display: flex; flex-wrap: wrap; gap: 6px 0; margin: 12px 0 0; padding: 0; font-size: 0.875rem; line-height: 1.4; }
+  .order li { counter-increment: step; display: grid; padding-right: 34px; position: relative; }
+  .order li span { color: var(--muted); }
+  .order li:not(:last-child)::after { content: '→'; position: absolute; right: 11px; top: 0; color: var(--muted); }
+
+  .legacy { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 16px; padding: 14px; background: var(--accent-wash); border-radius: 10px; }
+  .legacy > div:first-child { flex: 1 1 280px; min-width: 0; overflow-wrap: anywhere; }
+  .legacy p { margin: 4px 0 0; font-size: .875rem; line-height: 1.5; }
+  .legacyacts { display: flex; flex-wrap: wrap; gap: 8px; }
+
+  .defaults { margin-top: 16px; min-width: 0; }
+  .heads, .row { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(0, 1.4fr) minmax(0, 1fr); gap: 8px 16px; align-items: center; }
+  .heads { padding: 0 0 8px; color: var(--muted); font-size: 0.875rem; }
+  .row { padding: 10px 0; border-top: 1px solid var(--line); }
+  .who { display: grid; gap: 2px; min-width: 0; }
+  .who strong { font-weight: 600; overflow-wrap: anywhere; }
+  .who small, .none { color: var(--muted); font-size: 0.875rem; line-height: 1.4; }
+  .cell { min-width: 0; }
+  .mini { display: none; color: var(--muted); font-size: 0.875rem; }
+  .extra { grid-column: 2 / -1; min-width: 0; }
+  /* A value left to the agent reads quieter than one you set, so the rows you changed stand out. */
+  .unset, .unset .value { color: var(--muted); }
+
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; min-width: 0; margin-top: 12px; }
+  .grid2 label, .addrow label { display: grid; gap: 4px; font-size: 0.875rem; color: var(--muted); min-width: 0; }
   .grid2 small { color: var(--muted); font-size: 0.875rem; line-height: 1.45; }
   select, input { min-width: 0; width: 100%; min-height: 42px; padding: 8px 12px; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+  select.unset { color: var(--muted); }
   select:disabled, input:disabled { opacity: .6; }
   .picker { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; width: 100%; min-height: 42px; padding: 8px 12px; font: inherit; color: var(--ink); text-align: left; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
   .picker:disabled { opacity: .55; cursor: default; }
   .picker .value { min-width: 0; overflow-wrap: anywhere; }
   .picker .chev { flex: none; color: var(--muted); }
-  .formacts { display: flex; justify-content: flex-end; }
+  select:focus-visible, input:focus-visible, .picker:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .retry { margin: 12px 0 0; }
+
   .usage .see { display: flex; flex-wrap: wrap; gap: 0 20px; margin: 4px 0 0; }
   .usage .see a { display: inline-flex; align-items: center; min-height: 32px; color: var(--accent-text); }
   .usage .see a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
   @media (pointer: coarse) { .usage .see a { min-height: 44px; } }
-  .chatgate { margin: 24px 0 0; padding: 0; border: 0; min-width: 0; }
+  .chatgate { margin: 32px 0 0; padding: 0; border: 0; min-width: 0; }
   .chatgate legend { padding: 0; font: 600 1.02rem/1.3 var(--sans); }
   .chatgate .check { display: flex; align-items: center; gap: 10px; min-height: 36px; margin-top: 8px; color: var(--ink); font-size: 0.95rem; }
   .chatgate .check input { flex: none; width: 18px; height: 18px; min-height: 0; padding: 0; accent-color: var(--accent); }
   @media (pointer: coarse) { .chatgate .check { min-height: 44px; } }
+
   .favgroup { margin-top: 16px; min-width: 0; }
-  .favs { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-  .favs li { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; padding: 12px 0; border-bottom: 1px solid var(--line); min-width: 0; }
-  .priority, .active { background: var(--accent-wash); border-radius: 10px; }
-  .priority { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 14px; }
-  .priority div { flex: 1 1 260px; overflow-wrap: anywhere; }
-  .priority p { margin: 4px 0 0; font-size: .875rem; }
-  .favs li { padding: 10px 12px; align-items: center; }
-  .favs li.active { border: 1px solid var(--accent-text); }
-  .choice { flex: 1 1 260px; min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 44px; padding: 0; background: transparent; border: 0; font: inherit; text-align: left; color: var(--ink); cursor: pointer; }
-  .choice strong { overflow-wrap: anywhere; }
-  .choice span { color: var(--accent-text); font-size: .875rem; }
-  .choice:hover span { text-decoration: underline; }
+  .favs { list-style: none; margin: 0; padding: 0; }
+  .favs li { display: flex; align-items: center; justify-content: space-between; gap: 4px 16px; flex-wrap: wrap; padding: 6px 0; border-top: 1px solid var(--line); min-width: 0; }
+  .name { flex: 1 1 220px; min-width: 0; display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+  .name strong { font-weight: 500; overflow-wrap: anywhere; }
+  .tag { color: var(--accent-text); font-size: .875rem; white-space: nowrap; }
   .favactions { display: flex; align-items: center; flex-wrap: wrap; }
-  .levels { min-width: 0; flex-basis: 100%; margin: 0; padding: 0; border: 0; display: flex; gap: 4px; flex-wrap: wrap; }
-  .levels legend { padding: 0 0 6px; font-size: .875rem; }
-  .levels label { position: relative; flex: 1 0 66px; }
-  .levels input { position: absolute; inset: 0; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
-  .levels span { display: grid; place-items: center; min-height: 44px; background: var(--bg); border-radius: 7px; font-size: .875rem; }
-  .levels input:checked + span { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
-  .levels input:focus-visible + span { outline: 2px solid var(--ink); outline-offset: 1px; }
-  .levels:disabled, .choice:disabled { opacity: .65; }
-  .add { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--line); min-width: 0; }
+  .add { margin-top: 20px; min-width: 0; }
   .addrow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: end; }
   .addpicker { align-self: end; }
   /* On a phone a field under 16 px makes the browser zoom in when it is focused. */
   @media (max-width: 650px) { select, input { font-size: 16px; } }
-  @media (max-width: 560px) {
+  @media (max-width: 620px) {
+    .heads { display: none; }
+    .row { grid-template-columns: 1fr; gap: 8px; padding: 14px 0; }
+    .extra { grid-column: 1; }
+    .cell { display: grid; grid-template-columns: 52px minmax(0, 1fr); align-items: center; gap: 8px; }
+    .mini { display: block; }
+    .none { min-height: 42px; display: flex; align-items: center; }
     .grid2, .addrow { grid-template-columns: 1fr; }
-    .formacts { justify-content: stretch; }
-    .formacts button { width: 100%; }
+    .order { display: grid; gap: 8px; }
+    .order li { padding: 0 0 0 22px; }
+    .order li:not(:last-child)::after { content: none; }
+    .order li::before { content: counter(step) '.'; position: absolute; left: 0; color: var(--muted); }
   }
   /* Touch targets are thumb-sized: 44 px for each control. */
   @media (pointer: coarse) {

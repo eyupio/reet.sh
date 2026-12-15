@@ -9,14 +9,23 @@ const only = process.env.REET_E2E_ONLY
 const run = name => !only || only === name
 
 const now = Date.now()
-const makeState = () => {
+const makeState = (saved = {}) => {
   let profile = {
     theme: 'system', timezone: 'Europe/London', dateFormat: 'locale', shelfView: 'list', cardsExpanded: false,
-    hostedPrefix: 'reet-', terminalRemoveOnClose: false, gafferAnimations: true, updatedAt: now,
+    hostedPrefix: 'reet-', terminalRemoveOnClose: false, gafferAnimations: true, updatedAt: now, ...saved,
   }
   const patches = []
+  // The starred models as the server keeps them: one default model an agent, and each agent's own effort.
+  const stars = { version: 1, favourites: [], efforts: {}, calls: [] }
+  const answer = () => ({ version: stars.version, favourites: stars.favourites.map(f => ({ ...f, ...(f.agentDefault && stars.efforts[f.tool] ? { effort: stars.efforts[f.tool] } : {}) })), efforts: stars.efforts })
+  const change = act => request => {
+    const body = request.postDataJSON()
+    stars.calls.push({ path: new URL(request.url()).pathname.split('/').pop(), ...body })
+    act(body); stars.version++
+    return answer()
+  }
   return {
-    patches,
+    patches, stars,
     routes: {
       '/api/v2/profile': request => {
         if (request.method() === 'PATCH') {
@@ -26,45 +35,89 @@ const makeState = () => {
         }
         return { user: { id: 1, name: 'Sam Taylor', email: 'sam@example.test', role: 'owner' }, profile, sessionCount: 1, accounts: true }
       },
+      '/api/v2/profile/model-favourites': request => request.method() === 'POST'
+        ? change(({ tool, model }) => { stars.favourites.push({ tool, model, agentDefault: false }) })(request)
+        : answer(),
+      '/api/v2/profile/model-favourites/default': change(({ tool, model }) => {
+        stars.favourites = stars.favourites.map(f => f.tool === tool ? { ...f, agentDefault: f.model === model } : f)
+      }),
+      '/api/v2/profile/model-favourites/default-effort': change(({ tool, effort }) => {
+        if (effort) stars.efforts[tool] = effort; else delete stars.efforts[tool]
+      }),
     },
   }
 }
-const open = ({ routes = {}, ...options } = {}) => {
-  const state = makeState()
-  return openWorkspace(browser, { width: 1440, ...options, routes: { ...state.routes, ...routes } }).then((opened) => ({ ...opened, patches: state.patches }))
+const open = ({ routes = {}, saved = {}, ...options } = {}) => {
+  const state = makeState(saved)
+  return openWorkspace(browser, { width: 1440, ...options, routes: { ...state.routes, ...routes } }).then((opened) => ({ ...opened, patches: state.patches, stars: state.stars }))
 }
 const panel = page => page.getByRole('region', { name: 'Your preferences' })
 const count = page => panel(page).getByRole('status').first()
 
 try {
   if (run('agent defaults')) {
-    const { context, page, patches } = await open({ width: 390 })
+    // One row an agent: a model and an effort, each saved as it is chosen, and an effort needs no model.
+    const { context, page, patches, stars, errors } = await open({ width: 390 })
     await page.goto(`${base}/account/agents`)
-    const agent = page.locator('#agents-tool')
-    await agent.selectOption('claude')
-    await page.locator('#agents-effort').selectOption('max')
-    await page.locator('#agents-model').click()
+    await page.locator('#agents-effort-claude').selectOption('max')
+    await expect(page.getByText('Claude Code starts on max effort.', { exact: false })).toBeVisible()
+    expect(stars.calls).toEqual([{ path: 'default-effort', tool: 'claude', effort: 'max' }])
+    await page.locator('#agents-model-claude').click()
     await page.locator('[role=option][data-value="opus"]').click({ timeout: 3000 })
-    await page.getByRole('button', { name: 'Save defaults' }).click()
-    await expect(page.getByText('Session defaults saved.')).toBeVisible()
+    await expect(page.locator('#agents-model-claude')).toContainText('opus')
+    await expect(page.getByText('Claude Code starts on opus.')).toBeVisible()
+    expect(stars.calls.slice(1)).toEqual([{ path: 'model-favourites', tool: 'claude', model: 'opus' }, { path: 'default', tool: 'claude', model: 'opus' }])
+    // The model it starred is in the list below, marked as the default; the effort stayed the agent's.
+    await expect(page.locator('.favs li').filter({ hasText: 'opus' })).toContainText('Default')
+    await expect(page.locator('#agents-effort-claude')).toHaveValue('max')
+    // Handing the model back to the agent keeps the star and the effort.
+    await page.locator('#agents-model-claude').click()
+    await page.locator('[role=option][data-value=""]').click({ timeout: 3000 })
+    await expect(page.locator('#agents-model-claude')).toContainText('The agent decides')
+    await expect(page.locator('.favs li').filter({ hasText: 'opus' })).not.toContainText('Default')
+    await expect(page.locator('#agents-effort-claude')).toHaveValue('max')
+    // Cline's chat takes no effort and OpenCode's terminal takes none: each row says where its effort reaches.
+    await expect(page.locator('[data-agent=cline]')).toContainText('Effort reaches terminals only.')
+    await expect(page.locator('[data-agent=opencode]')).toContainText('Effort reaches chats only.')
+    // How a session opens saves at once too, with no button.
+    const agent = page.locator('#agents-tool')
     await agent.selectOption('opencode')
-    await page.getByRole('button', { name: 'Save defaults' }).click()
-    await expect(page.getByText('Session defaults saved.')).toBeVisible()
-    expect(patches.at(-1)).toMatchObject({ defaultTool: 'opencode', defaultModel: '', defaultEffort: '' })
+    await expect(page.getByText('New sessions open on OpenCode.')).toBeVisible()
+    expect(patches.at(-1)).toEqual({ defaultTool: 'opencode' })
+    await page.locator('#agents-worktrees').selectOption('yes')
+    await expect(page.getByText('New sessions start in a fresh worktree.')).toBeVisible()
+    expect(patches.at(-1)).toEqual({ worktreesByDefault: true })
+    await expect(page.getByRole('button', { name: 'Save defaults' })).toHaveCount(0)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'document width at 390px').toBe(true)
     await page.reload()
     await expect(agent).toHaveValue('opencode')
+    expect(errors).toEqual([])
+    await context.close()
+  }
+  if (run('older default')) {
+    // A model and effort saved on the account before each agent had its own: offered once, moved, then gone.
+    const { context, page, patches, stars, errors } = await open({ saved: { defaultTool: 'claude', defaultModel: 'sonnet', defaultEffort: 'high' } })
+    await page.goto(`${base}/account/agents`)
+    const old = page.locator('[data-legacy]')
+    await expect(old).toContainText('An older default is still saved: Claude Code on sonnet, high effort')
+    await old.getByRole('button', { name: "Make it Claude Code's default" }).click()
+    await expect(old).toHaveCount(0)
+    await expect(page.locator('#agents-model-claude')).toContainText('sonnet')
+    await expect(page.locator('#agents-effort-claude')).toHaveValue('high')
+    expect(stars.calls.map(call => call.path)).toEqual(['model-favourites', 'default', 'default-effort'])
+    expect(patches).toEqual([{ defaultModel: '', defaultEffort: '' }])
+    expect(errors).toEqual([])
     await context.close()
   }
   if (run('machine models')) {
     const machines = { machines: [{ ...modelList({ tool: 'opencode' }), agentId: 'a1', host: 'studio' }] }
     const { context, page, errors } = await open({ routes: { '/api/v2/models': machines } })
     await page.goto(`${base}/account/agents`)
-    await page.locator('#agents-tool').selectOption('opencode')
-    await page.locator('#agents-model').click()
+    await page.locator('#agents-model-opencode').click()
     await expect(page.getByRole('status').filter({ hasText: 'Read from studio.' })).toBeVisible()
     await expect(page.locator('[role=option][data-value="anthropic/claude-sonnet-4-5"]')).toBeVisible()
     await page.locator('[role=option][data-value="openai/gpt-5"]').click()
-    await expect(page.locator('#agents-model')).toContainText('openai/gpt-5')
+    await expect(page.locator('#agents-model-opencode')).toContainText('openai/gpt-5')
     await page.locator('#agents-add-tool').selectOption('opencode')
     await page.locator('#agents-add-model').click()
     await expect(page.locator('[role=option][data-value="anthropic/claude-sonnet-4-5"]')).toBeVisible()
@@ -119,4 +172,4 @@ try {
 } finally {
   await browser.close()
 }
-console.log('Account profile: one grouped preferences panel, the save payload and a phone layout.')
+console.log('Account profile: one grouped preferences panel, the save payload, each agent\'s default and a phone layout.')

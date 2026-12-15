@@ -60,7 +60,7 @@
     onaddproject?: (opener: HTMLElement) => void
     /** The project slot's *A repository from GitHub…* made or found this project: the page adds it to its list. The choice
      *  is offered only when this is given and a machine can clone from GitHub. */
-    onprojectadded?: (project: FolderProject) => void
+    onprojectadded?: (project: FolderProject) => void | Promise<void>
     /** A start in several projects moved on (a member started): the page may read its sessions again. */
     onrun?: () => void
     /** The status sheet of a start in several projects was closed: the rail leaves Select. */
@@ -290,15 +290,25 @@
   export function focusPrompt() { field?.focus() }
 
   // The project slot's *A repository from GitHub…*: the machines that can clone now, and the small dialog that names one.
-  const cloners = $derived((machines ?? []).filter(m => !readiness(m) && !!m.capabilities?.repoClone))
+  // A VM is the machine of a project that is on it, never one to choose: no picker here lists one.
+  const cloners = $derived((machines ?? []).filter(m => !m.parentId && !readiness(m) && !!m.capabilities?.repoClone))
   let repoOpen = $state(false)
   let repoOpener: HTMLElement | null = null
   function closeRepo() { repoOpen = false; repoOpener?.focus(); repoOpener = null }
-  async function repoChosen(project: FolderProject) {
+  // The project the repository dialog made last, and what it said of it. The line stays while that project is the one
+  // chosen (typing does not clear it); a start on it, or another choice, ends it.
+  let made = $state<{ id: string; host: string; note: string } | undefined>()
+  $effect(() => { if (made && choice && !locked && !(choice.projectIds.length === 1 && choice.projectIds[0] === made.id)) untrack(() => { made = undefined }) })
+  // A new VM whose details the page could not read: there is no machine to choose, so the bar says that and no more.
+  const unread = $derived(!!made && !machines?.some(m => m.agentId === made?.host))
+  async function repoChosen(project: FolderProject, note = '') {
     repoOpen = false; repoOpener = null
-    onprojectadded?.(project)
+    // A project in a new VM is chosen once the page knows its machine, so the bar names it properly and takes its agents.
+    const reading = onprojectadded?.(project)
+    if (reading) { hint = 'The VM is ready. Reading its details…'; await reading }
     await tick()
     choose(project)
+    if (choice?.projectIds.length === 1 && choice.projectIds[0] === project.id) made = { id: project.id, host: project.host, note }
   }
   /**
    * Start a session in one project at once, with that project's own defaults and the prompt as it is (often empty). A
@@ -527,7 +537,8 @@
   let hint = $state('')
   $effect(() => { if (!locked && choice) untrack(() => { hint = '' }) })
   const UNREAD = "Couldn't read your projects just now. Start waits until they have been read; Home tries again every 15 seconds."
-  const shownStatus = $derived([imagesReason, message || (!choice && projectsFailed ? UNREAD : '') || (!locked ? reason ?? '' : ''), hint].filter(Boolean).join(' '))
+  const VM_UNREAD = 'The VM is ready, but its details could not be read yet. Home tries again every 15 seconds.'
+  const shownStatus = $derived([imagesReason, message || (!choice && projectsFailed ? UNREAD : '') || (!locked ? (unread ? VM_UNREAD : reason ?? '') : ''), hint, !locked && !unread && made?.note].filter(Boolean).join(' '))
   // The session's title, shown before sending (the prompt's first line).
   const titled = $derived(choice?.prompt ? defaultTitle(choice.prompt) : '')
   const promptContext = $derived({ project: one?.name, branch: choice?.branch || one?.baseBranch || '', folder: one?.dir || '', sessionTitle: titled })
@@ -552,9 +563,10 @@
     if (slot === 'project') {
       const out: SlotOption[] = (projects ?? []).map(p => {
         const why = readiness(machineFor(p.host))
-        return { value: p.id, label: p.name, detail: p.dir, group: p.machine || 'Machine not enrolled', disabled: !!why, reason: why || undefined }
+        return { value: p.id, label: p.name, detail: p.dir, group: hostLabel(p.host, machines, p.machine) || 'Machine not enrolled', disabled: !!why, reason: why || undefined }
       })
       for (const m of machines ?? []) {
+        if (m.parentId) continue
         const why = readiness(m)
         out.push({ value: HOME + m.agentId, label: `Home folder on ${m.host}`, group: 'Home folder', disabled: !!why, reason: why || undefined })
       }
@@ -562,7 +574,7 @@
       if (onaddproject) out.push({ value: ADD, label: 'Add a project…', group: ' ' })
       return out
     }
-    if (slot === 'machine') return (machines ?? []).map(m => { const why = readiness(m); return { value: m.agentId, label: m.host, disabled: !!why, reason: why || undefined } })
+    if (slot === 'machine') return (machines ?? []).filter(m => !m.parentId).map(m => { const why = readiness(m); return { value: m.agentId, label: m.host, disabled: !!why, reason: why || undefined } })
     if (slot === 'branch') {
       const read = branchFilter?.result ?? branches
       const names = read && read !== 'failed' ? read.branches : []
@@ -826,6 +838,7 @@
       // A later start in one project: the older run's Show run status goes.
       lastRun = null; clearTimeout(lastPoll)
       const next = afterLaunch(choice!)
+      made = undefined
       if (onstarted(session) === 'leaving') {
         // The page is going to the session: stay locked so nothing is pressed again before the next page arrives.
         phase = 'open'; leaving = true

@@ -105,6 +105,16 @@ func (s *server) claimCoreAdd(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "Could not read the approved skill copy.")
 		return
 	}
+	if out == nil && r.Header.Get("X-Reet-Core-Restore") == "1" {
+		restore, err := s.st.ClaimCoreRestoreFor(s.uid(r), a.ID, in.ID, time.Now())
+		if err != nil {
+			writeErr(w, 500, "Could not read the approved restore.")
+			return
+		}
+		if restore != nil {
+			out = &store.CoreAddGrant{ID: restore.ID, ExpiresAt: restore.ExpiresAt, Restore: restore}
+		}
+	}
 	writeJSON(w, 200, out)
 }
 
@@ -117,7 +127,9 @@ func (s *server) finishCoreAdd(w http.ResponseWriter, r *http.Request) {
 	if !decodeAgentJSON(w, r, 1024, &in, "Invalid addition receipt.") {
 		return
 	}
-	if err := s.st.FinishCoreAddFor(s.uid(r), a.ID, in.ID, in.State); err != nil {
+	// Each store call ignores an id that is not its own and refuses a state that is not its own.
+	addErr := s.st.FinishCoreAddFor(s.uid(r), a.ID, in.ID, in.State)
+	if restoreErr := s.st.FinishCoreRestoreFor(s.uid(r), a.ID, in.ID, in.State); addErr != nil && restoreErr != nil {
 		writeErr(w, 409, "Could not record this addition receipt.")
 		return
 	}
@@ -135,9 +147,50 @@ func (s *server) validateCoreAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	valid, err := s.st.ValidateCoreAddFor(s.uid(r), a.ID, in.ID, time.Now())
+	if err == nil && !valid {
+		valid, err = s.st.ValidateCoreRestoreFor(s.uid(r), a.ID, in.ID, time.Now())
+	}
 	if err != nil {
 		writeErr(w, 500, "Could not verify this addition.")
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"valid": valid})
+}
+
+func (s *server) requestCoreRestore(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if machineAuthenticated(r) {
+		writeErr(w, http.StatusForbidden, "Open the machine review to confirm a restore.")
+		return
+	}
+	var in struct {
+		AgentID string `json:"agentId"`
+		store.CoreRestoreRequest
+	}
+	if !importDecode(w, r, 16<<10, &in) {
+		return
+	}
+	out, err := s.st.RequestCoreRestoreFor(s.uid(r), in.AgentID, in.CoreRestoreRequest, time.Now())
+	switch {
+	case errors.Is(err, store.ErrRemoteNotFound):
+		writeErr(w, 404, "Machine not found.")
+	case errors.Is(err, store.ErrCoreSkillSelection):
+		writeErr(w, 422, "Choose one confirmed update from a current preview.")
+	case errors.Is(err, store.ErrCoreAddChanged), errors.Is(err, store.ErrCoreAddBusy):
+		writeErr(w, 409, err.Error())
+	case err != nil:
+		writeErr(w, 500, "Could not request this restore.")
+	default:
+		writeJSON(w, 202, out)
+	}
+}
+
+func (s *server) coreRestoreReceipt(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	out, err := s.st.CoreRestoreReceiptFor(s.uid(r), r.URL.Query().Get("agentId"), time.Now())
+	if err != nil {
+		writeErr(w, 500, "Could not load the restore receipt.")
+		return
+	}
+	writeJSON(w, 200, out)
 }

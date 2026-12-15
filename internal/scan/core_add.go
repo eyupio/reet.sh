@@ -76,7 +76,13 @@ func processCoreAdd(ctx context.Context, c agentConfig, config, version, id stri
 var errCoreAddBlocked = errors.New("Core addition is no longer allowed")
 
 func placeCoreAdd(c agentConfig, config string, grant *store.CoreAddGrant, approved func() bool) string {
-	if _, err := grant.Copy.Check(); err != nil || !store.ValidLibrarySkillName(grant.Copy.Name) {
+	name := grant.Copy.Name
+	if grant.Restore != nil {
+		name = grant.Restore.Name
+	} else if _, err := grant.Copy.Check(); err != nil {
+		return "failed"
+	}
+	if !store.ValidLibrarySkillName(name) {
 		return "failed"
 	}
 	root := filepath.Join(c.Home, ".agents", "skills")
@@ -99,7 +105,7 @@ func placeCoreAdd(c agentConfig, config string, grant *store.CoreAddGrant, appro
 	}
 	defer home.Close()
 	openParent := mkdirCoreParent
-	if grant.FromDigest != "" {
+	if grant.FromDigest != "" || grant.Restore != nil {
 		openParent = openCoreParent
 	}
 	agents, err := openParent(home, ".agents")
@@ -127,6 +133,9 @@ func placeCoreAdd(c agentConfig, config string, grant *store.CoreAddGrant, appro
 	}
 	if !owned() {
 		return "blocked"
+	}
+	if grant.Restore != nil {
+		return placeCoreRestore(root, shared, grant.Restore, func() bool { return approved() && owned() }, owned)
 	}
 	if grant.FromDigest != "" {
 		return placeCoreUpdate(root, shared, grant, func() bool { return approved() && owned() }, owned)

@@ -53,6 +53,13 @@ for that one machine, or choose **Keep local** to leave it alone. A compatible
 connector checks the local files again and keeps the old folder on the
 destination before installing the new revision. If no receipt arrives, check
 both the live folder and the backup location shown in the machine review.
+After a confirmed update, **Restore previous version** under **Latest update**
+puts that kept folder back on that one machine. The review names the machine,
+the folder and both revisions. A compatible connector checks the installed
+copy and the kept folder again, moves the installed copy to a new backup folder
+named in the receipt, and refuses if either was edited, moved or replaced.
+Restoring changes that installation only: Core keeps its pin, and an agent
+that is already running keeps what it loaded. VMs cannot be restored.
 No automatic updates or removals are scheduled.
 
 ## Review skills found on a machine

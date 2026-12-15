@@ -193,6 +193,11 @@ func TestAVMIsNotAMemberOfASoftwareBatch(t *testing.T) {
 	if _, err := s.RequestCoreAddBatchFor(uid, vm.ID, CoreAddBatchRequest{}, reportT0); !errors.Is(err, ErrRemoteNotFound) {
 		t.Errorf("a Core addition for a VM: %v", err)
 	}
+	// Nor one whose earlier version can be put back, however well formed the request.
+	if _, err := s.RequestCoreRestoreFor(uid, vm.ID, CoreRestoreRequest{UpdateID: "AAAA", Name: "helper",
+		Revision: strings.Repeat("a", 32), FromRevision: strings.Repeat("b", 32), Version: 1, ReportedAt: 1}, reportT0); !errors.Is(err, ErrRemoteNotFound) {
+		t.Errorf("a restore for a VM: %v", err)
+	}
 }
 
 // A skill edited inside a VM is not offered as the version to use, and asking

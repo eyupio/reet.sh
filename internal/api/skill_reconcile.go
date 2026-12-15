@@ -74,6 +74,8 @@ func (s *server) registerSkillReconcile(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v2/sync/skills/core-add/claim", s.claimCoreAdd)
 	mux.HandleFunc("POST /api/v2/sync/skills/core-add/validate", s.validateCoreAdd)
 	mux.HandleFunc("POST /api/v2/sync/skills/core-add/result", s.finishCoreAdd)
+	mux.HandleFunc("GET /api/v2/sync/skills/core-restore", s.coreRestoreReceipt)
+	mux.HandleFunc("POST /api/v2/sync/skills/core-restore", s.requireWriter(s.requestCoreRestore))
 	mux.HandleFunc("GET /api/v2/sync/skills/core", s.readCoreSkills)
 	mux.HandleFunc("PUT /api/v2/sync/skills/core", s.requireWriter(s.saveCoreSkills))
 	mux.HandleFunc("PATCH /api/v2/sync/skills/policy", s.requireWriter(s.changeMachineSkillPolicy))
@@ -200,6 +202,11 @@ func (s *server) pollSkillsAgent(w http.ResponseWriter, r *http.Request, a store
 	if r.Header.Get("X-Reet-Core-Add") == "1" && !a.Paused && a.SkillPolicy == store.SkillPolicyCore && a.SkillsProtocol == store.CurrentSkillsProtocol {
 		if id, err := s.st.NextCoreAddFor(uid, a.ID, time.Now(), r.Header.Get("X-Reet-Core-Update") == "1"); err == nil && id != "" {
 			reply["coreAdd"] = id
+		} else if err == nil && r.Header.Get("X-Reet-Core-Restore") == "1" {
+			// A restore travels as a Core change of its own kind; only a machine that knows the kind is offered one.
+			if id, err := s.st.NextCoreRestoreFor(uid, a.ID, time.Now()); err == nil && id != "" {
+				reply["coreAdd"] = id
+			}
 		}
 	}
 	onProtocol := !wireAgent.Paused && wireAgent.SkillsProtocol == store.CurrentSkillsProtocol

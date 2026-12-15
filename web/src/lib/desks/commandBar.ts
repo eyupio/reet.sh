@@ -1,6 +1,7 @@
 // What the desk's command bar suggests: folders of the shell's current folder to cd into, and the commands the person
 // ran or saved. Pure, so it is tested without a browser. Nothing here runs anything.
 import { hasHiddenChars } from '../terminal/api'
+import type { GafferTurn } from '../api'
 
 export type Suggestion = { text: string; label: string; kind: 'folder' | 'recent' | 'saved' | 'gaffer' }
 export type Folder = { name: string; hidden?: boolean }
@@ -105,4 +106,53 @@ export function suggest(input: string, from: { folders: Folder[]; parent?: boole
   }
   if (pathsFirst) commands()
   return out.slice(0, max)
+}
+
+const SHELL_FENCE = /^(?:|sh|bash|shell|zsh|fish|console|terminal)$/i
+const CONTROL = /^(?:if|then|else|elif|fi|for|while|until|case|esac|do|done|function|select|\{|\(|\))(?:\s|$|[;|&)])/
+// A block whose lines depend on each other cannot be split into safe one-line pastes: keep no command from it.
+function safeShellBlock(lines: string[]): boolean {
+  for (const raw of lines) {
+    const line = raw.trim()
+    if (!line || line.startsWith('#')) continue
+    if (CONTROL.test(line) || /(?:\\|\|\||\||&&|\{\s*$|\b(?:then|do|else))$/.test(line) || line.includes('<<')) return false
+    let quote = '', escaped = false
+    for (const ch of line) {
+      if (escaped) { escaped = false; continue }
+      if (ch === '\\' && quote !== "'") { escaped = true; continue }
+      if (quote === "'") { if (ch === "'") quote = '' }
+      else if (quote === '"') { if (ch === '"') quote = '' }
+      else if (ch === "'" || ch === '"') quote = ch
+    }
+    if (quote || escaped) return false
+  }
+  return true
+}
+
+/** The commands in one Gaffer answer and its terminal tool calls: safe fenced shell blocks, inline code that reads
+ *  like a command, and exact pending terminal proposals, deduplicated in order. Each is one line the bar may paste;
+ *  executed tool calls and multi-line shell control flow are never offered. */
+export function gafferCommands(turn: Pick<GafferTurn, 'answer' | 'tools'>): string[] {
+  const out: string[] = [], seen = new Set<string>()
+  const add = (raw: string) => {
+    const trimmed = raw.trim()
+    const command = trimmed.replace(/^\$\s+/, '')
+    if (!command || trimmed.startsWith('#') || /[\r\n\u0000-\u0008\u000b-\u001f\u007f]/.test(command) || seen.has(command)) return
+    seen.add(command)
+    out.push(command)
+  }
+  for (const tool of turn.tools ?? [])
+    if (tool.state === 'pending' && tool.terminalAction?.kind === 'command' && tool.terminalAction.command) add(tool.terminalAction.command)
+  const answer = turn.answer ?? ''
+  for (const block of answer.matchAll(/```([^\n`]*)\n([\s\S]*?)```/g)) {
+    if (!SHELL_FENCE.test(block[1].trim())) continue
+    const lines = block[2].split('\n')
+    if (!safeShellBlock(lines)) continue
+    for (const line of lines) add(line)
+  }
+  for (const span of answer.matchAll(/`([^`\n]+)`/g)) {
+    const text = span[1].trim()
+    if (/^[a-z:.][\w.-]*$/.test(text) || (/\s/.test(text) && /^[a-z:.]/i.test(text))) add(text)
+  }
+  return out.slice(0, 12)
 }

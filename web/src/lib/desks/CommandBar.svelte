@@ -1,8 +1,12 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte'
   import type { TerminalActions } from '../terminal/TerminalPane.svelte'
   import { browseFolder, commandHistory, hasHiddenChars, savedCommands, type BrowseResult } from '../terminal/api'
-  import { gafferChatEntry, gafferSessionContext } from '../gafferContext'
-  import { askGaffer, pathToken, resolveDir, suggest } from './commandBar'
+  import type { GafferTurn } from '../api'
+  import GafferProse from '../GafferProse.svelte'
+  import { gafferTurnLabel } from '../gafferChat'
+  import { askGaffer, gafferCommands, pathToken, resolveDir, suggest } from './commandBar'
+  import { askGafferInline } from './gafferInline'
 
   // This field owns its text. The PTY can be running anything, so it is never read to guess a shell prompt.
   let { name, actions, session = '', agentId = '', dir = '', shell = false, history = false }: {
@@ -23,10 +27,15 @@
   } = $props()
 
   const id = $props.id()
-  let input = $state<HTMLInputElement>(), list = $state<HTMLElement>(), gafferButton = $state<HTMLButtonElement>()
+  let input = $state<HTMLInputElement>(), list = $state<HTMLElement>()
   let value = $state(''), active = $state<string>(), note = $state('')
   let focused = $state(false), dismissed = $state(false), composing = $state(false)
+  let asking = $state(false), answer = $state<GafferTurn | null>(null), askError = $state(''), asked = $state('')
+  let askAbort: AbortController | undefined, askEpoch = 0
   export function focus() { input?.focus() }
+  function abortAsk() { askEpoch++; askAbort?.abort(); askAbort = undefined; asking = false }
+  function closeReply() { abortAsk(); answer = null; askError = ''; asked = ''; input?.focus() }
+  onDestroy(abortAsk)
 
   const off = $derived(!shell ? (actions ? 'The command bar is for shell panes. Compose writes to an agent.' : 'This pane has no running shell.') : !actions?.live ? 'Waiting for the terminal to connect…' : actions.scrollback ? 'Return to live output to run a command.' : '')
 
@@ -35,6 +44,7 @@
   let saved = $state<string[]>([]), read = $state<string[]>([]), ran = $state<string[]>([])
   $effect(() => { savedCommands().then(items => (saved = items.map(item => item.command))).catch(() => {}) })
   $effect(() => {
+    abortAsk(); answer = null; askError = ''; asked = ''
     ran = []; read = []; value = ''; edited()
     if (!session || !shell || !history) return
     const life = new AbortController()
@@ -73,9 +83,8 @@
     return () => { clearTimeout(wait); life.abort() }
   })
 
-  // Gaffer takes a line only for the shell its chat has in scope: the words become that session's draft, so a mismatch
-  // would drop them. A row is an action among values here because it is the one thing the arrows and Tab can choose.
-  const askable = $derived(!!session && !!$gafferChatEntry && $gafferSessionContext?.id === session)
+  // Gaffer answers for this pane's saved raw-terminal session; there is no chat panel to open from the bar.
+  const askable = $derived(!!session)
   const items = $derived.by(() => {
     if (off) return []
     const list = suggest(value, {
@@ -90,9 +99,8 @@
   const open = $derived(focused && !dismissed && !composing && items.length > 0)
   // Nothing looks chosen until the arrows choose a row, so Enter never takes a row nobody chose.
   const selected = $derived(active === undefined ? -1 : Math.max(0, items.findIndex(item => item.text === active)))
-  // Nothing typed opens the chat for this shell; a typed line goes into its draft.
-  const canAsk = $derived(!off && askable && !hasHiddenChars(value))
-  const gafferTitle = $derived(off || (!session ? 'This pane has no saved session for Gaffer.' : !$gafferChatEntry ? 'Gaffer is not available here.' : !askable ? 'Gaffer is not ready for this shell yet.' : hasHiddenChars(value) ? 'This line has hidden characters, so it is not handed to Gaffer.' : value.trim() ? 'Hand this to Gaffer: turn it into commands, or do the job' : "Open Gaffer's chat for this shell"))
+  const canAsk = $derived(!off && askable && !asking && !hasHiddenChars(value))
+  const gafferTitle = $derived(off ? 'Gaffer needs a live shell.' : !session ? 'This pane has no saved session for Gaffer.' : asking ? 'Gaffer is answering…' : hasHiddenChars(value) ? 'This line has hidden characters, so it is not sent to Gaffer.' : value.trim() ? 'Ask Gaffer about this shell' : 'Type what you want Gaffer to do first')
   $effect(() => { list?.children[selected]?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) })
 
   function edited() { active = undefined; dismissed = false; note = '' }
@@ -112,13 +120,31 @@
     input?.focus()
     input?.setSelectionRange(value.length, value.length)
   }
-  /** Open Gaffer's chat for this shell, handing it what is typed. It becomes the chat's draft, ready to send. */
-  function askGafferHere() {
-    const text = value.trim(), entry = $gafferChatEntry
-    if (!entry || off || !askable || hasHiddenChars(value)) return
-    // Hand the field back as the opener: clearing the line disables the Gaffer button, so it cannot take focus back.
-    // Only words the chat took leave the bar, so Enter cannot run them in the shell; a line kept on Cancel stays here.
-    entry(input ?? gafferButton!, undefined, text || undefined, taken => { if (taken && value.trim() === text) { value = ''; dismissed = true; note = '' } })
+  /** Ask Gaffer about this shell without opening its chat panel. The answer and its commands appear in the bar. */
+  async function askGafferHere() {
+    if (off || !askable || asking || hasHiddenChars(value)) return
+    const text = value.trim()
+    if (!text) { note = 'Type what you want Gaffer to do first.'; input?.focus(); return }
+    abortAsk()
+    const mine = ++askEpoch, controller = new AbortController()
+    askAbort = controller; asking = true; answer = null; askError = ''; asked = text; dismissed = true; note = ''
+    try {
+      await askGafferInline(session, text, controller.signal, turn => { if (mine === askEpoch) answer = turn }, () => {
+        if (mine === askEpoch && value.trim() === text) { value = ''; active = undefined; dismissed = true; note = '' }
+      })
+    } catch (e) {
+      if (mine !== askEpoch || controller.signal.aborted) return
+      askError = e instanceof Error ? e.message : 'Gaffer could not answer just now.'
+    } finally {
+      if (mine === askEpoch) { asking = false; askAbort = undefined }
+    }
+  }
+  /** Paste one command into the live shell without Enter, so the person checks it and presses Enter themselves. */
+  function useCommand(command: string) {
+    if (off || !actions || hasHiddenChars(command)) return
+    if (!actions.send(command, true)) { note = 'Not pasted: the terminal is not connected. The command is kept.'; return }
+    answer = null; askError = ''; asked = ''; note = ''
+    actions.focus()
   }
   function run(event: SubmitEvent) {
     event.preventDefault()
@@ -135,6 +161,7 @@
     if (event.key === 'Escape') {
       event.preventDefault()
       if (open) dismissed = true
+      else if (asking || answer || askError) closeReply()
       else actions?.focus()
       return
     }
@@ -161,8 +188,31 @@
       onfocus={() => { focused = true; dismissed = false }} onblur={() => { focused = false; composing = false }}
       oninput={edited} oncompositionstart={() => (composing = true)} oncompositionend={() => { composing = false; edited() }} />
   </label>
-  <button type="button" class="gaffer" bind:this={gafferButton} disabled={!canAsk} title={gafferTitle} onclick={askGafferHere}>Gaffer</button>
+  <button type="button" class="gaffer" disabled={!canAsk} title={gafferTitle} onclick={askGafferHere}>Gaffer</button>
   <button type="submit" class="run" disabled={!!off || !value.trim()} title="Type it into this shell and press Enter">Run</button>
+  {#if !open && (asking || answer || askError)}
+    {@const commands = answer ? gafferCommands(answer) : []}
+    <div class="gaffer-reply" role="region" aria-label="Gaffer's reply" aria-live="polite">
+      <div class="gr-head">
+        <strong>Gaffer</strong>
+        <span>{asking ? 'Thinking…' : answer ? gafferTurnLabel(answer) : 'Could not answer'}</span>
+        <button type="button" class="gr-close" aria-label="Close Gaffer reply" title="Close Gaffer's reply" onclick={closeReply}>×</button>
+      </div>
+      {#if asked}<p class="gr-ask">{asked}</p>{/if}
+      {#if asking && !answer?.answer}<p class="gr-status" role="status">Gaffer is thinking…</p>{/if}
+      {#if askError}<p class="gr-error" role="alert">{askError}</p>{/if}
+      {#if answer?.error}<p class="gr-error" role="alert">{answer.error}</p>{/if}
+      {#if answer?.answer}<div class="gr-answer"><GafferProse text={answer.answer} /></div>{/if}
+      {#if commands.length}
+        <div class="gr-cmds" role="group" aria-label="Commands from Gaffer">
+          <p class="gr-hint">Choose a command to paste it into the terminal, then press Enter to run it.</p>
+          {#each commands as command (command)}
+            <button type="button" class="gr-cmd" aria-label={`Paste ${command} into the terminal`} title="Paste into the terminal without running it" onclick={() => useCommand(command)}><code>{command}</code></button>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  {/if}
   {#if open}
     <div class="popup">
       <div class="opts" role="listbox" id={`${id}-list`} aria-label="Command suggestions" bind:this={list}>
@@ -205,9 +255,24 @@
   .run:hover:not(:disabled), .gaffer:hover:not(:disabled) { border-color: var(--accent-text); background: var(--tint); }
   .run:disabled, .gaffer:disabled { opacity: 0.45; cursor: default; }
   .gaffer { color: var(--accent-text); }
+  .gaffer-reply { position: absolute; z-index: 3; inset-block-end: calc(100% + 5px); inset-inline-start: 8px; inline-size: min(560px, calc(100% - 16px)); max-height: min(60dvh, 420px); overflow: auto; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--card-raised); box-shadow: 0 8px 18px var(--scrim); }
+  .gr-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+  .gr-head strong { color: var(--ink); font: 700 14px var(--sans); }
+  .gr-head span { color: var(--muted); font: 14px var(--sans); }
+  .gr-close { margin-inline-start: auto; min-width: 28px; min-height: 28px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font: 18px var(--sans); cursor: pointer; }
+  .gr-close:hover { border-color: var(--line-strong); color: var(--ink); }
+  .gr-ask { margin: 0 0 6px; color: var(--muted); font: 14px var(--sans); overflow-wrap: anywhere; }
+  .gr-status { margin: 4px 0; color: var(--muted); font: 14px var(--sans); }
+  .gr-error { margin: 4px 0; color: var(--bad); font: 14px var(--sans); }
+  .gr-answer { color: var(--ink); }
+  .gr-cmds { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line-soft); }
+  .gr-hint { margin: 0; color: var(--muted); font: 14px var(--sans); }
+  .gr-cmd { display: block; width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg-sunk); color: var(--ink); text-align: start; cursor: pointer; }
+  .gr-cmd:hover { border-color: var(--accent-text); background: var(--tint); }
+  .gr-cmd code { font: 14px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
   .note { flex: 1 0 100%; margin: 0; padding: 0 2px 2px; color: var(--bad); }
   .cbar:has(.note) { flex-wrap: wrap; }
-  @media (pointer: coarse) { .field, .opt, .run, .gaffer { min-height: 44px; } .field input { font-size: 16px; } .keys { display: none; } }
+  @media (pointer: coarse) { .field, .opt, .run, .gaffer, .gr-cmd, .gr-close { min-height: 44px; } .field input { font-size: 16px; } .keys { display: none; } }
   @media (prefers-reduced-motion: no-preference) {
     .popup { animation: arrive 110ms cubic-bezier(.16, 1, .3, 1) both; }
     @keyframes arrive { from { transform: translateY(3px); opacity: .8; } }

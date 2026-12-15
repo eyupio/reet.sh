@@ -1,8 +1,10 @@
 package api
 
 import (
+	"database/sql"
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
@@ -447,8 +449,8 @@ func (f *browseAPI) postLike(t *testing.T, body map[string]any) (int, map[string
 func TestAVMCloneLikeASavedProjectCarriesItsSettings(t *testing.T) {
 	f := vmCloneFixture(t, vmCloneHost{})
 	saved := f.savedLike(t, "acme/site")
-	// The machine and the repository are the project's own: neither is sent.
-	code, out := f.postLike(t, map[string]any{"like": saved.ID, "vm": true})
+	// The machine and the repository are the project's own, whatever is sent.
+	code, out := f.postLike(t, map[string]any{"like": saved.ID, "vm": true, "host": "another-machine", "repo": "someone/else"})
 	if code != http.StatusAccepted {
 		t.Fatal(code, out)
 	}
@@ -463,6 +465,10 @@ func TestAVMCloneLikeASavedProjectCarriesItsSettings(t *testing.T) {
 	shown := out["project"].(map[string]any)
 	if shown["host"] != vms[0].ID || shown["temporary"] != true || shown["origin"] != "acme/site" {
 		t.Fatalf("the project: %v", shown)
+	}
+	want2 := []terminalproto.Body{terminalproto.VMMake{Name: f.vmAsked(t)}, terminalproto.RepoClone{Owner: "acme", Repo: "site"}}
+	if sent := f.sentRequests(); !reflect.DeepEqual(sent, want2) {
+		t.Fatalf("the machines were asked %+v", sent)
 	}
 	p, err := f.st.FolderProjectFor(f.uid, shown["id"].(string))
 	if err != nil {
@@ -502,6 +508,82 @@ func TestAVMCloneLikeAProjectIsRefused(t *testing.T) {
 			}
 			if sent := f.sentRequests(); len(sent) != 0 {
 				t.Fatalf("the machines were asked %+v", sent)
+			}
+		})
+	}
+}
+
+// likeRow rewrites the saved project's row as an older reet could have left it.
+func (f *browseAPI) likeRow(t *testing.T, id, set string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(f.st.Path(), "reet.db")+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`UPDATE folder_projects SET `+set+` WHERE id=?`, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// vmLike clones like the saved project and gives the VM's project.
+func (f *browseAPI) vmLike(t *testing.T, id string) store.FolderProject {
+	t.Helper()
+	code, out := f.postLike(t, map[string]any{"like": id, "vm": true})
+	if code != http.StatusAccepted {
+		t.Fatal(code, out)
+	}
+	out = f.waitClone(t, out["cloneId"].(string))
+	if out["state"] != "done" {
+		t.Fatalf("the clone: %v, the machines were asked %+v", out, f.sentRequests())
+	}
+	p, err := f.st.FolderProjectFor(f.uid, out["project"].(map[string]any)["id"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestAVMCloneLikeAProjectWithNoBaseKeepsTheRepositorysOwn(t *testing.T) {
+	f := vmCloneFixture(t, vmCloneHost{})
+	saved := f.savedLike(t, "acme/site")
+	f.likeRow(t, saved.ID, `base_branch=''`)
+	if p := f.vmLike(t, saved.ID); p.BaseBranch != "main" {
+		t.Fatalf("the VM's project starts from %q", p.BaseBranch)
+	}
+}
+
+func TestAVMCloneLikeAProjectAddedFromGitHubUsesWhereItCameFrom(t *testing.T) {
+	f := vmCloneFixture(t, vmCloneHost{})
+	saved := f.savedLike(t, "")
+	f.likeRow(t, saved.ID, `origin='acme/site'`)
+	if p := f.vmLike(t, saved.ID); p.Origin != "acme/site" || p.BaseBranch != "develop" {
+		t.Fatalf("the VM's project: %+v", p)
+	}
+}
+
+// Settings saved before today's rules stay on the project, as they do when
+// it is edited: they are no reason to make a VM and then throw it away.
+func TestAVMCloneLikeAProjectKeepsSettingsSavedUnderOlderRules(t *testing.T) {
+	for name, set := range map[string]string{
+		"a model with no agent":     `default_tool='', default_effort=''`,
+		"a one-word starter prompt": `default_tool='claude', default_effort='', starter_prompt='go'`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := vmCloneFixture(t, vmCloneHost{})
+			saved := f.savedLike(t, "acme/site")
+			f.likeRow(t, saved.ID, set)
+			want, err := f.st.FolderProjectFor(f.uid, saved.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := f.vmLike(t, saved.ID)
+			if want.DefaultTool == "" {
+				// A new project is not saved with a model and no agent.
+				want.DefaultModel = ""
+			}
+			if p.DefaultTool != want.DefaultTool || p.DefaultModel != want.DefaultModel || p.StarterPrompt != want.StarterPrompt {
+				t.Fatalf("the VM's project has %q %q %q", p.DefaultTool, p.DefaultModel, p.StarterPrompt)
 			}
 		})
 	}

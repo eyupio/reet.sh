@@ -374,16 +374,25 @@ func (s *server) saveCloned(job cloneJob, result terminalproto.RepoCloneResult) 
 	}
 	p := store.FolderProject{Host: job.agent, Dir: result.Dir, Name: job.name, IsRepo: true, BaseBranch: result.DefaultBranch,
 		Origin: job.owner + "/" + job.repo, Cloned: result.Marked, Temporary: job.temporary}
-	if like := job.like; like.ID != "" {
+	var like *store.FolderProject
+	if job.like.ID != "" {
 		// Work in the VM starts where work on the saved project does, with
 		// what it starts with. Not DefaultYolo: nothing about a VM turns YOLO on.
+		// Checked as that project is when it is edited: settings it has kept
+		// from before today's rules are no reason to throw the VM away.
+		like = &job.like
 		if like.BaseBranch != "" {
 			p.BaseBranch = like.BaseBranch
 		}
 		p.WorktreeDefault, p.PullLatest, p.StarterPrompt = like.WorktreeDefault, like.PullLatest, like.StarterPrompt
 		p.DefaultTool, p.DefaultModel, p.DefaultEffort = like.DefaultTool, like.DefaultModel, like.DefaultEffort
+		if p.DefaultTool == "" {
+			// A model saved with no agent, which only an older row has: the
+			// store takes no new project with one.
+			p.DefaultModel = ""
+		}
 	}
-	if refusal := s.checkFolderProject(names, &p, nil); refusal != nil {
+	if refusal := s.checkFolderProject(names, &p, like); refusal != nil {
 		return store.FolderProject{}, refusal
 	}
 	saved, err := s.st.CreateFolderProjectFor(job.uid, p)

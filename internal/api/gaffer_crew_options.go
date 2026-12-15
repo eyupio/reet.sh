@@ -169,7 +169,8 @@ func crewProblems(crew map[string]gaffer.WorkOrderMember, options []crewOption) 
 // course (provider/model), so a slash in their models is never remarked on.
 var slashModelTools = []string{"opencode", "cline"}
 
-// crewNotes is advice, never a problem: for each first choice or backup whose
+// crewNotes is advice, never a problem: for each first choice or backup that names an effort for an agent that
+// lists none, it says the effort is not checked. For each one whose
 // model holds a slash on an agent that lists its efforts, where the last part
 // is not one of them, it says that part was read as part of the model name. A
 // mistyped effort ("gpt-6.1-sol/extreme") is read that way, and an agent whose
@@ -184,6 +185,13 @@ func crewNotes(crew map[string]gaffer.WorkOrderMember, options []crewOption, lin
 		}
 		for n, one := range append([]gaffer.WorkOrderMember{member}, member.Backups...) {
 			at := slices.IndexFunc(options, func(o crewOption) bool { return o.Tool == one.Tool })
+			who := tier
+			if n > 0 {
+				who += " backup " + strconv.Itoa(n)
+			}
+			if at >= 0 && one.Effort != "" && !options[at].EffortsListed {
+				notes = append(notes, "Line "+strconv.Itoa(line)+", "+who+": "+options[at].Name+" lists no efforts on this machine, so “"+one.Effort+"” is not checked. The stage starts on the nearest level the agent offers, or on its own default.")
+			}
 			cut := strings.LastIndex(one.Model, "/")
 			if at < 0 || cut < 0 || slices.Contains(slashModelTools, one.Tool) {
 				continue
@@ -191,10 +199,6 @@ func crewNotes(crew map[string]gaffer.WorkOrderMember, options []crewOption, lin
 			opt, last := options[at], one.Model[cut+1:]
 			if !opt.EffortsListed || slices.Contains(opt.Efforts, last) || slices.Contains(opt.all, one.Model) {
 				continue
-			}
-			who := tier
-			if n > 0 {
-				who += " backup " + strconv.Itoa(n)
 			}
 			notes = append(notes, "Line "+strconv.Itoa(line)+", "+who+": “"+last+"” was read as part of the model name “"+one.Model+"”, not as an effort. "+opt.Name+" offers these efforts: "+strings.Join(opt.Efforts, ", ")+". If you meant one, correct it; the start still goes ahead as written.")
 		}

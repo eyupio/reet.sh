@@ -769,3 +769,26 @@ func TestWorkOrderCheckRouteNotesAModelThatEndsInAMistypedEffort(t *testing.T) {
 		t.Fatalf("a valid effort was noted: %s", body)
 	}
 }
+
+// An effort named for an agent that lists none is advice, not a problem: nothing can say it is wrong,
+// and the stage starts on the nearest level the agent offers.
+func TestCrewNotesAnEffortForAnAgentThatListsNone(t *testing.T) {
+	t.Parallel()
+	none := crewOption{Tool: "opencode", Name: "OpenCode"}
+	crew := map[string]gaffer.WorkOrderMember{"heavy": {Tool: "opencode", Model: "opencode/big-pickle", Effort: "ultra"}}
+	got := crewNotes(crew, []crewOption{none}, 4)
+	want := "Line 4, heavy: OpenCode lists no efforts on this machine, so “ultra” is not checked. The stage starts on the nearest level the agent offers, or on its own default."
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("notes: %q", got)
+	}
+	// No effort, or an effort the agent lists, says nothing.
+	crew["heavy"] = gaffer.WorkOrderMember{Tool: "opencode", Model: "opencode/big-pickle"}
+	if got := crewNotes(crew, []crewOption{none}, 4); len(got) != 0 {
+		t.Fatalf("no effort was noted: %q", got)
+	}
+	listed := crewOption{Tool: "opencode", Name: "OpenCode", Efforts: []string{"low"}, EffortsListed: true}
+	crew["heavy"] = gaffer.WorkOrderMember{Tool: "opencode", Model: "opencode/big-pickle", Effort: "low"}
+	if got := crewNotes(crew, []crewOption{listed}, 4); len(got) != 0 {
+		t.Fatalf("a listed effort was noted: %q", got)
+	}
+}

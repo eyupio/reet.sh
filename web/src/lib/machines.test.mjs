@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import ts from 'typescript'
 // Compile the pure comparison helper without a browser or an extra test dependency.
 const { outputText } = ts.transpileModule(readFileSync(new URL('./machines.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } })
-const { inventoryMachines, inventory, agentGroups, machineMatchesSearch, agentBuild, agentUpdateTarget, latestRelease, updateAvailable, versionLess, updateJobFor, updateProgress, agentUpdateState, updateStateLabel, updateStepsShown, updateAction, channelBuild, REMOVE_TOKEN_NOTE, REMOVE_MACHINE_BODY, agentOnline, OFFLINE_AFTER_MS } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`)
+const { fleetMachines, inventoryMachines, inventory, agentGroups, machineMatchesSearch, agentBuild, agentUpdateTarget, latestRelease, updateAvailable, versionLess, updateJobFor, updateProgress, agentUpdateState, updateStateLabel, updateStepsShown, updateAction, channelBuild, REMOVE_TOKEN_NOTE, REMOVE_MACHINE_BODY, agentOnline, OFFLINE_AFTER_MS } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`)
 const now = Date.now()
 const skill = (id, source = 'org/repo') => ({ id, name: id, source, sourceType: source ? 'github' : 'local' })
 const group = (id, skills, changes = {}) => ({ id, agent: 'claude', skills, complete: true, scannedAt: now, ...changes })
@@ -34,6 +34,19 @@ test('shelf environments exclude server-only heartbeats but retain empty and sta
   ]
   assert.deepEqual(inventoryMachines(machines).map(machine => machine.host), ['empty-laptop', 'old-laptop', 'server-with-skills'])
   assert.equal(machines.length, 5)
+})
+
+
+test('the fleet holds every enrolled machine, even one that reported no agent, and no server heartbeat', () => {
+  const machines = [
+    { host: 'container', groups: [group('server', [], { agent: 'reet-server' })], skillCount: 0 },
+    { host: 'Only-Heartbeat', groups: [group('scanner', [], { agent: 'reet' })], skillCount: 0 },
+    { host: 'laptop', groups: [group('claude', [skill('a')])], skillCount: 1 },
+  ]
+  const agents = [{ host: 'only-heartbeat' }, { host: 'laptop' }, { host: 'never-reported' }]
+  assert.deepEqual(fleetMachines(machines, agents).map(machine => machine.host), ['Only-Heartbeat', 'laptop', 'never-reported'])
+  assert.deepEqual(fleetMachines(machines, agents)[2], { host: 'never-reported', groups: [], skillCount: 0 })
+  assert.deepEqual(fleetMachines(machines, undefined).map(machine => machine.host), ['laptop'])
 })
 
 

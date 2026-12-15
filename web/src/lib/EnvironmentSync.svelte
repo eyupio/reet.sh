@@ -10,7 +10,7 @@
   import AddMachineDialog from './AddMachineDialog.svelte'
   import { sameHost } from './contentReview'
   import { elapsed } from './time'
-  import { agentGroups, inventoryMachines, REMOVE_MACHINE_BODY } from './machines'
+  import { agentGroups, fleetMachines, inventoryMachines, REMOVE_MACHINE_BODY } from './machines'
   import ConfirmDialog from './ConfirmDialog.svelte'
   import MachineSkillImports from './MachineSkillImports.svelte'
   import { agoLabel } from './time'
@@ -21,7 +21,9 @@
   let skills = $state<SyncSkills | null>(null)
   let syncState = $state<SyncState>({ environments: [] })
   let machines = $derived(inventoryMachines(syncState.machines ?? []))
-  let serverMachines = $derived((syncState.machines ?? []).filter((machine) => agentGroups(machine).length === 0))
+  // The cards: an enrolled machine has one whether it has reported an agent or not, so it can be seen and removed.
+  let fleet = $derived(fleetMachines(syncState.machines ?? [], syncState.agents))
+  let serverMachines = $derived((syncState.machines ?? []).filter((machine) => !fleet.includes(machine)))
   let reportedMachines = $derived(syncState.machines ?? [])
   // A fresh instance reports its own server scan; that is not a machine anyone connected, so it does not count here.
   let profiles = $state<SetupProfileSummary[]>([])
@@ -61,8 +63,8 @@
   const site = location.origin
   // The machine the page is filtered to (?machine=), cleared when a machine added from the dialog is not the one shown.
   let focusHost = $state(new URLSearchParams(location.search).get('machine') ?? '')
-  const focusedMachine = $derived(focusHost ? machines.find(machine => machine.host.toLowerCase() === focusHost.toLowerCase()) : undefined)
-  const visibleMachines = $derived(focusedMachine ? [focusedMachine] : machines)
+  const focusedMachine = $derived(focusHost ? fleet.find(machine => machine.host.toLowerCase() === focusHost.toLowerCase()) : undefined)
+  const visibleMachines = $derived(focusedMachine ? [focusedMachine] : fleet)
   // Offered to a signed-in account that can write, on the Machines view only (never to a viewer or in a legacy sign-in mode).
   const canAdd = $derived(accounts && canWrite)
   let now = $state(Date.now())

@@ -1242,7 +1242,7 @@
 {/if}
 
 {#if agentStart}
-  <StartAgentDialog {machines} snapshot={undefined} projects={agentStart.projects} initialAgent={startAgent} projectId={agentStart.projectId} opener={agentStart.opener}
+  <StartAgentDialog {machines} snapshot={undefined} projects={agentStart.projects} initialAgent={startAgent} projectId={agentStart.projectId} opener={agentStart.opener} vms={false}
     onstarted={agentStarted} onsignedout={onsignedout} onclose={() => { const o = agentStart?.opener; agentStart = null; o?.focus() }} />
 {/if}
 

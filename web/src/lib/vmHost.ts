@@ -1,5 +1,5 @@
 // What a machine says about hosting VMs (reet agent vm status on the machine), in the card's words.
-import type { VMHost } from './terminal/api'
+import type { Capabilities, VMHost } from './terminal/api'
 
 /** The reasons a machine cannot host VMs yet, in its own words; none when it can or says nothing. */
 export function vmHostMissing(report: VMHost | undefined): string[] {
@@ -47,4 +47,21 @@ export function vmCount(n: number): string {
 export function sessionMachines<M extends { agentId: string; host: string; gone?: boolean }>(machines: readonly M[], vms: readonly M[] | undefined, sessions: readonly { agentId: string }[]): M[] {
   const used = new Set(sessions.map(s => s.agentId))
   return [...machines, ...(vms ?? []).filter(vm => used.has(vm.agentId)).map(vm => ({ ...vm, host: `${vm.host.slice(vm.host.indexOf('.') + 1)} · in a VM${vm.gone ? ', destroyed' : ''}` }))]
+}
+
+/**
+ * What Start an agent says about running a session in a VM on `machine`: whether to offer the choice, and the line
+ * under it (or in its place). Nothing for a machine that says nothing about VMs. `github` is whether what is being
+ * started is a repository on GitHub, the only thing a VM can be given: it clones it for itself.
+ */
+export function vmChoice(machine: { host: string; capabilities?: Capabilities } | undefined, github: boolean): { offer: boolean; line: string } | undefined {
+  const report = machine?.capabilities?.vmHost
+  if (!machine || !report) return undefined
+  const why = vmHostMissing(report)[0]
+  if (why) return { offer: false, line: `${machine.host} cannot run VMs yet. ${why.replace(/\.$/, '')}.` }
+  // The controller refuses a start in a VM on a machine that cannot both make one and end it.
+  if (!machine.capabilities?.vmMake || !machine.capabilities?.vmEnd) return { offer: false, line: `${machine.host} needs a newer reet to start a session in a VM.` }
+  if (!github) return { offer: false, line: 'A VM needs a repository on GitHub. Choose From GitHub to start in one.' }
+  const line = `A fresh VM from this machine's template. Nothing else on ${machine.host} is visible to it.`
+  return { offer: true, line: (report.signIns ?? []).includes('GH_TOKEN') ? line : `${line} Its VMs are handed no GitHub sign-in, so only a public repository can be cloned and nothing can be pushed.` }
 }

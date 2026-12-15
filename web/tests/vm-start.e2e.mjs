@@ -1,0 +1,219 @@
+// Start an agent, From GitHub, on a machine that can run VMs: the choice "In a VM / On the machine", the steps of a
+// start in a VM, and the session started on the new VM. Synthetic API answers and a fixture terminal socket.
+import { chromium, expect } from '@playwright/test'
+import { mkdir } from 'node:fs/promises'
+import { active, openWorkspace } from './helpers/workspace.mjs'
+const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
+const shots = process.env.REET_UI_SCREENSHOTS
+const browser = await chromium.launch({headless:true, executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args:['--no-sandbox']})
+
+const A = 'm-studio', VM = 'vmagent1', CLONE = 'c1'.repeat(16)
+const caps = {protocolVersion:1,os:'linux',osUser:'dev',terminalEnabled:true,terminalControl:true,healthEnabled:true,readiness:'ready',launch:true,tools:['claude','codex'],worktree:true,browse:true,branches:true,agentsV2:true,commandHistory:true,repoClone:true,repoList:true}
+const limits = {maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20}
+const now = Date.now()
+const project = {id:'fp-vm',host:VM,machine:'vm-a41f.studio',dir:'/home/ubuntu/reet/repos/acme/site',name:'site',isRepo:true,baseBranch:'main',worktreeDefault:'inherit',colour:'',defaultTool:'',defaultModel:'',defaultEffort:'',defaultYolo:false,hasStarterPrompt:false,note:'',position:1,createdAt:now,updatedAt:now,version:1,origin:'acme/site',cloned:true,temporary:true}
+const FRESH = "A fresh VM from this machine's template. Nothing else on studio is visible to it."
+
+// One dialog, opened on a machine with `extra` capabilities. `answers` are the clone's status reads, in order.
+async function open({width, theme, extra, answers, routes = {}, known = []}) {
+ const seen = {clones:[], creates:[], vms:[]}
+ const reads = [...answers]
+ const opened = await openWorkspace(browser, {width, height:900, theme, touch:width<=800, sessionFocus:false, terminalStatus:active, terminalMachines:[], routes:{
+  '/api/v2/terminal/machines': () => seen.fleetDown && seen.vms.length ? {status:500, json:{error:'unavailable'}} : ({machines:[{agentId:A,host:'studio',ready:true,serverEnabled:true,capabilities:{...caps,...extra}}], vms:seen.vms}),
+  '/api/v2/terminal/sessions': req => {
+   if (req.method() !== 'POST') return {sessions:seen.creates.length ? [seen.session] : []}
+   const body = req.postDataJSON(); seen.creates.push(body)
+   seen.session = {id:'s-new',agentId:body.agentId,title:body.title||'site',state:'running',createdAt:now,updatedAt:now,exitCode:null,tool:'claude'}
+   return seen.session
+  },
+  '/api/v2/folder-projects': () => ({projects:[...known, ...(seen.vms.length ? [project] : [])],savedWaiting:0}),
+  '/api/v2/folder-projects/fp-vm': project,
+  '/api/v2/folder-projects/github-repos': {repos:[{name:'acme/site',private:false,pushedAt:0}],more:false},
+  '/api/v2/folder-projects/from-github': req => { seen.clones.push(req.postDataJSON()); return {status:202, json:{cloneId:CLONE, dir:'~/reet/repos/acme/site'}} },
+  [`/api/v2/folder-projects/clones/${CLONE}`]: () => {
+   const answer = reads.shift() ?? {state:'cloning',stage:'clone'}
+   // The controller lists the VM once its agent has connected.
+   if (answer.state === 'done') seen.vms = [{agentId:VM,host:'vm-a41f.studio',parentId:A,ready:true,serverEnabled:true,capabilities:{...caps,...extra,vmHost:undefined,vmMake:undefined,vmEnd:undefined}}]
+   return answer
+  },
+  '/api/v2/terminal/commands': {commands:[]},
+  '/api/v2/settings/yolo': {allowed:true, changedBy:'Sam'},
+  '/api/v2/terminal/worktrees/status': {path:'',branch:'',changed:0,unpushed:0,paths:[],unreferenced:0,hidden:0,nested:false,incomplete:false},
+  ...routes,
+ }})
+ await opened.page.route('**/api/v2/terminal/sessions/*/attachments', route => route.fulfill({json:{ticket:'vm-start-ticket-0001'}}))
+ await opened.context.routeWebSocket('**/api/v2/terminal/socket', socket => { socket.onMessage(message => { if (typeof message === 'string' && JSON.parse(message).ticket) { socket.send('{"type":"ready"}'); socket.send(Buffer.from('ready> ')) } }) })
+ const {page} = opened
+ await page.goto(`${base}/sessions?agent=${A}`)
+ // The navigation, where a new session is started, is folded away on a phone.
+ const entry = page.getByRole('button', {name:'Start a new session', exact:true}).first()
+ const toggle = page.locator('.workspace-actions [aria-controls="terminal-sessions"]')
+ await expect(async () => { if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click(); await expect(entry).toBeVisible({timeout:1000}) }).toPass()
+ await entry.click()
+ await page.getByRole('dialog', {name:'New session', exact:true}).getByRole('button', {name:'Agent session', exact:true}).click()
+ const dialog = page.getByRole('dialog', {name:'Start an agent', exact:true})
+ await dialog.getByRole('combobox', {name:'Project', exact:true}).selectOption({label:'A repository from GitHub…'})
+ return {...opened, dialog, seen}
+}
+const able = {vmMake:true, vmEnd:true, vmHost:{...limits, signIns:['GH_TOKEN']}}
+const runs = dialog => dialog.getByRole('radiogroup', {name:'Runs', exact:true})
+async function startOn(dialog, repo = 'acme/site') {
+ await dialog.getByRole('combobox', {name:'Repository', exact:true}).fill(repo)
+ await dialog.getByRole('textbox', {name:/Opening prompt/}).fill('tidy the readme')
+ await dialog.getByRole('button', {name:'Start', exact:true}).click()
+}
+
+try {
+ if (shots) await mkdir(shots, {recursive:true})
+ for (const [width, theme] of [[390,'light'],[390,'dark'],[1440,'light'],[1440,'dark']]) {
+  // In a VM is the default: the steps are said, the VM is made and the session starts on it.
+  const {page, context, dialog, seen, errors} = await open({width, theme, extra:able, answers:[{state:'cloning',stage:'vm'},{state:'cloning',stage:'clone'},{state:'done',project}]})
+  try {
+   await expect(runs(dialog).getByRole('radio', {name:'In a VM', exact:true})).toBeChecked()
+   await expect(runs(dialog).getByRole('radio', {name:'On the machine', exact:true})).not.toBeChecked()
+   await expect(runs(dialog).getByText(FRESH, {exact:true})).toBeVisible()
+   await dialog.getByRole('combobox', {name:'Repository', exact:true}).fill('acme/site')
+   await expect(dialog.getByText('reet starts a fresh VM on studio, clones acme/site in it and starts the agent there.', {exact:true})).toBeVisible()
+   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no sideways scroll').toBe(true)
+   if (shots) await page.screenshot({path:`${shots}/vm-start-${width}-${theme}.png`})
+   await startOn(dialog)
+   await expect(dialog.getByText('Starting a VM on studio…', {exact:true})).toBeVisible()
+   await expect(dialog.getByText('Cloning acme/site in the VM…', {exact:true})).toBeVisible({timeout:10000})
+   await expect.poll(() => seen.creates.length, {timeout:15000}).toBe(1)
+   expect(seen.clones).toEqual([{host:A, repo:'acme/site', name:'', temporary:true, vm:true}])
+   expect(seen.creates[0].agentId).toBe(VM)
+   expect(seen.creates[0].launch ?? seen.creates[0]).toMatchObject({tool:'claude', dir:project.dir, projectId:'fp-vm', prompt:'tidy the readme'})
+   await expect(dialog).toHaveCount(0)
+   expect(errors).toEqual([])
+  } finally { await context.close() }
+ }
+ // On the machine: nothing about a VM is sent, and the line says where it runs.
+ {
+  const {context, dialog, seen, errors} = await open({width:1440, theme:'light', extra:able, answers:[{state:'done',project:{...project,host:A,machine:'studio',dir:'/home/dev/reet/repos/acme/site'}}]})
+  try {
+   await runs(dialog).getByRole('radio', {name:'On the machine', exact:true}).check()
+   await expect(runs(dialog).getByText('Runs on studio itself.', {exact:true})).toBeVisible()
+   await dialog.getByRole('combobox', {name:'Repository', exact:true}).fill('acme/site')
+   await expect(dialog.getByText(/^reet clones it to ~\/reet\/repos\/acme\/site on studio/)).toBeVisible()
+   await startOn(dialog)
+   await expect.poll(() => seen.creates.length, {timeout:15000}).toBe(1)
+   expect(seen.clones).toEqual([{host:A, repo:'acme/site', name:'', temporary:true}])
+   expect(seen.creates[0].agentId).toBe(A)
+   expect(errors).toEqual([])
+  } finally { await context.close() }
+ }
+ // A host that hands its VMs no GitHub sign-in says what that costs.
+ {
+  const {context, dialog} = await open({width:1440, theme:'light', extra:{...able, vmHost:{...limits}}, answers:[]})
+  try { await expect(runs(dialog).getByText(`${FRESH} Its VMs are handed no GitHub sign-in, so only a public repository can be cloned and nothing can be pushed.`, {exact:true})).toBeVisible() } finally { await context.close() }
+ }
+ // A machine that cannot run VMs yet says why in place of the choice, and starts on itself.
+ {
+  const {context, dialog, seen} = await open({width:390, theme:'light', extra:{...able, vmHost:{...limits, missing:['There is no template yet.']}}, answers:[{state:'done',project:{...project,host:A,machine:'studio'}}]})
+  try {
+   await expect(dialog.getByText('studio cannot run VMs yet. There is no template yet.', {exact:true})).toBeVisible()
+   await expect(dialog.getByRole('radio', {name:'In a VM', exact:true})).toHaveCount(0)
+   await startOn(dialog)
+   await expect.poll(() => seen.clones.length, {timeout:15000}).toBe(1)
+   expect(seen.clones[0].vm).toBeUndefined()
+  } finally { await context.close() }
+ }
+ // A machine that says nothing about VMs shows nothing about them.
+ {
+  const {context, dialog} = await open({width:1440, theme:'light', extra:{}, answers:[]})
+  try {
+   await expect(dialog.getByRole('combobox', {name:'Repository', exact:true})).toBeVisible()
+   await expect(dialog.getByRole('radio', {name:'In a VM', exact:true})).toHaveCount(0)
+   await expect(dialog.getByText(/\bVMs?\b/)).toHaveCount(0)
+  } finally { await context.close() }
+ }
+ // A VM whose skills had not come: the start stops and says so, and the next Start uses the VM that was made.
+ {
+  const {context, dialog, seen, errors} = await open({width:1440, theme:'light', extra:able, answers:[{state:'done',project,withoutSkills:true}]})
+  try {
+   await startOn(dialog)
+   await expect(dialog.getByText('The VM is ready, but its skills had not arrived. Start again to carry on without them.', {exact:true})).toBeVisible({timeout:10000})
+   expect(seen.creates).toEqual([])
+   // The machine it will start on is the VM, by its host's name, and nothing else can be picked in its place by mistake.
+   await expect(dialog.getByRole('combobox', {name:'Machine', exact:true}).locator('option:checked')).toHaveText('studio · in a VM')
+   await dialog.getByRole('button', {name:'Start', exact:true}).click()
+   await expect.poll(() => seen.creates.length, {timeout:15000}).toBe(1)
+   expect(seen.creates[0].agentId).toBe(VM)
+   expect(seen.clones.length).toBe(1)
+   expect(errors).toEqual([])
+  } finally { await context.close() }
+ }
+ // YOLO was confirmed for the machine, and a confirmation names what it is for: it is not carried into the VM, and the
+ // start stops to say so instead of quietly starting a session that asks.
+ {
+  const {page, context, dialog, seen, errors} = await open({width:1440, theme:'light', extra:{...able, yolo:true}, answers:[{state:'done',project}]})
+  try {
+   await dialog.getByRole('radio', {name:'YOLO', exact:true}).click()
+   await page.getByRole('alertdialog').getByRole('button', {name:'Start with YOLO'}).click()
+   await expect(dialog.getByRole('radio', {name:'YOLO', exact:true})).toBeChecked()
+   await startOn(dialog)
+   await expect(dialog.getByText('The VM is ready. YOLO was confirmed for studio, not for its VM. Choose YOLO again, or start to be asked.', {exact:true})).toBeVisible({timeout:10000})
+   expect(seen.creates).toEqual([])
+   await expect(dialog.getByRole('radio', {name:'Ask me', exact:true})).toBeChecked()
+   await dialog.getByRole('button', {name:'Start', exact:true}).click()
+   await expect.poll(() => seen.creates.length, {timeout:15000}).toBe(1)
+   expect(seen.creates[0].agentId).toBe(VM)
+   expect(seen.creates[0].launch ?? seen.creates[0]).not.toHaveProperty('yolo')
+   expect(errors).toEqual([])
+  } finally { await context.close() }
+ }
+ // What the person chose by hand is theirs: the model, the thinking level and the agent's own terminal go into the VM
+ // with the start, though the machine the dialog names has changed under them.
+ {
+  const chat = {acp:true, acpAgents:[{tool:'claude',adapter:'claude-agent-acp',state:'available',minimumVersion:'0.99.1',approval:true}]}
+  const {page, context, dialog, seen, errors} = await open({width:1440, theme:'light', extra:{...able, ...chat}, answers:[{state:'done',project}]})
+  try {
+   await expect(dialog.getByLabel('Session', {exact:true})).toHaveValue('reet')
+   await dialog.getByLabel('Session', {exact:true}).selectOption('terminal')
+   await dialog.getByRole('button', {name:/^Model:/}).click()
+   await page.getByRole('listbox', {name:'Model'}).getByRole('option', {name:'Other…', exact:true}).click()
+   await page.getByRole('textbox', {name:'Model name', exact:true}).fill('by-hand-1')
+   await page.getByRole('button', {name:'Use', exact:true}).click()
+   await dialog.getByRole('combobox', {name:'Thinking', exact:true}).selectOption('high')
+   await startOn(dialog)
+   await expect.poll(() => seen.creates.length, {timeout:15000}).toBe(1)
+   expect(seen.creates[0].agentId).toBe(VM)
+   const launch = seen.creates[0].launch ?? seen.creates[0]
+   expect(launch).toMatchObject({tool:'claude', model:'by-hand-1', effort:'high', projectId:'fp-vm'})
+   expect(launch).not.toHaveProperty('structured')
+   expect(errors).toEqual([])
+  } finally { await context.close() }
+ }
+ // The VM was made but its details could not be read: the next Start reads them again and uses that VM. It never makes
+ // another one.
+ {
+  const {context, dialog, seen} = await open({width:1440, theme:'light', extra:able, answers:[{state:'done',project}]})
+  try {
+   seen.fleetDown = true
+   await startOn(dialog)
+   await expect(dialog.getByText('The VM is ready, but its details could not be read. Start again to read them: reet uses the VM it made.', {exact:true})).toBeVisible({timeout:10000})
+   expect(seen.creates).toEqual([])
+   seen.fleetDown = false
+   await dialog.getByRole('button', {name:'Start', exact:true}).click()
+   await expect.poll(() => seen.creates.length, {timeout:15000}).toBe(1)
+   expect(seen.creates[0].agentId).toBe(VM)
+   expect(seen.clones.length).toBe(1)
+  } finally { await context.close() }
+ }
+ // A machine that says nothing about VMs never speaks of one, whatever else moves: here the repository is already a
+ // project whose own agent is another, which drops the YOLO confirmation as it always has.
+ {
+  const there = {...project, id:'fp-old', host:A, machine:'studio', dir:'/home/dev/reet/repos/acme/site', defaultTool:'codex', origin:'acme/site'}
+  const {page, context, dialog, seen} = await open({width:1440, theme:'light', extra:{yolo:true}, answers:[], known:[there], routes:{'/api/v2/folder-projects/fp-old': there}})
+  try {
+   await dialog.getByRole('radio', {name:'YOLO', exact:true}).click()
+   await page.getByRole('alertdialog').getByRole('button', {name:'Start with YOLO'}).click()
+   await startOn(dialog)
+   await expect.poll(() => seen.creates.length, {timeout:15000}).toBe(1)
+   expect(seen.creates[0].agentId).toBe(A)
+   expect(seen.clones).toEqual([])
+   await expect(dialog.getByText(/\bVMs?\b/)).toHaveCount(0)
+  } finally { await context.close() }
+ }
+ console.log('vm-start: ok')
+} finally { await browser.close() }

@@ -3355,6 +3355,26 @@ try {
     console.log('ok - Start an agent from a desk fills the new pane')
   }
 
+  // ── A desk shows sessions on its machines, so Start an agent from a desk offers no VM ──
+  {
+    reset()
+    Object.assign(machines[0].capabilities, { launch: true, tools: ['claude'], agentsV2: true, repoClone: true, vmMake: true, vmEnd: true, vmHost: { maxVMs: 2, cpus: 2, memoryMiB: 4096, diskGiB: 20, signIns: ['GH_TOKEN'] } })
+    try {
+      await openDesk()
+      await quiet()
+      await page.getByRole('button', { name: 'New tab' }).click()
+      await page.getByRole('menuitem', { name: 'Start an agent…' }).click()
+      const dialog = page.getByRole('dialog', { name: 'Start an agent', exact: true })
+      await dialog.getByLabel('Project').selectOption({ label: 'A repository from GitHub…' })
+      await expect(dialog.getByLabel('Repository', { exact: true })).toBeVisible()
+      await expect(dialog.getByRole('radiogroup', { name: 'Runs', exact: true })).toHaveCount(0)
+      await expect(dialog.getByText(/\bVMs?\b/)).toHaveCount(0)
+      await page.keyboard.press('Escape')
+      await expect(dialog).toHaveCount(0)
+    } finally { for (const k of ['repoClone', 'vmMake', 'vmEnd', 'vmHost']) delete machines[0].capabilities[k] }
+    console.log('ok - Start an agent from a desk offers no VM')
+  }
+
   // ── Templates are listed under their own heading, with Open, Rename and Delete ──
   {
     reset()

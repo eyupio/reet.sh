@@ -47,6 +47,7 @@ sync-page
 control
 machine-import
 add-machine
+prompt-editor
 start-agent
 start-agent-source
 terminal-start

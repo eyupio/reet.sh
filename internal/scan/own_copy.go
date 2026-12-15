@@ -57,7 +57,28 @@ func removeOwnCopy(home, folder, name, digest string) error {
 		return errors.New("this is not a plain skill name")
 	}
 	dir := filepath.Join(home, filepath.FromSlash(strings.TrimPrefix(folder, "~/")))
-	target := filepath.Join(dir, name)
+	names, err := skillEntries(dir)
+	if err != nil {
+		return err
+	}
+	matches := names[skillKey(name)]
+	entry := ""
+	for _, n := range matches {
+		if n == name {
+			entry = n
+			break
+		}
+	}
+	if entry == "" && len(matches) == 1 {
+		entry = matches[0]
+	}
+	if entry == "" {
+		if len(matches) == 0 {
+			return errors.New("there is no copy of " + name + " in " + folder)
+		}
+		return errors.New("more than one copy has this name, so reet leaves them alone")
+	}
+	target := filepath.Join(dir, entry)
 	st, err := os.Lstat(target)
 	if err != nil {
 		return err

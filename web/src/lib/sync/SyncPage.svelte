@@ -38,7 +38,6 @@
   // A copy in an agent's own folder that the person is about to remove. The machine compares it with the library's
   // copy first, so a copy that differs is kept.
   let removingCopy = $state<{ m: SyncMachine; f: SyncMachine['failed'][number] } | null>(null)
-  const OWN_FOLDERS = new Set(['~/.codex/skills', '~/.pi/agent/skills', '~/.gemini/config/skills', '~/.copilot/skills'])
 
   const sections: SectionItem[] = [
     { label: 'Inventory & connection', href: '/machines', current: false },
@@ -190,7 +189,7 @@
                     {#each m.failed as f (f.name)}
                       <li>
                         <span><strong>{f.name}</strong>{f.detail ? `: ${f.detail}` : ''}</span>
-                        {#if canWrite && f.folder && OWN_FOLDERS.has(f.folder)}
+                        {#if canWrite && f.folder}
                           <button type="button" class="btn quiet" disabled={!!busy[`remove-copy:${f.name}:${m.agentId}`]} aria-label={`Remove the copy of ${f.name} in ${f.folder} on ${m.host}`} onclick={() => (removingCopy = { m, f })}>Remove copy…</button>
                         {/if}
                       </li>

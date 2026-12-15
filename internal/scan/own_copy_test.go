@@ -1,10 +1,13 @@
 package scan
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/eyupio/reet.sh/internal/store"
 )
 
 // A copy that matches the library is removed, and only that copy.
@@ -26,6 +29,41 @@ func TestRemoveOwnCopyRemovesAMatchingCopy(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "beta")); err != nil {
 		t.Fatalf("another skill went with it: %v", err)
+	}
+}
+
+// A copy whose folder name differs only in case is still the one the report
+// named, so it is found and removed.
+func TestRemoveOwnCopyFindsACopyNamedInAnotherCase(t *testing.T) {
+	home := t.TempDir()
+	a, files := skillBundle(t, "alpha", "first")
+	dir := filepath.Join(home, ".pi", "agent", "skills")
+	placeFiles(t, filepath.Join(dir, "Alpha"), files)
+
+	if err := removeOwnCopy(home, "~/.pi/agent/skills", "alpha", a.Digest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "Alpha")); !os.IsNotExist(err) {
+		t.Fatalf("the copy is still there: %v", err)
+	}
+}
+
+// A refused removal keeps the copy and gives the report a detail saying why.
+func TestProcessOwnCopyRemovalsReportsARefusedCopy(t *testing.T) {
+	home := t.TempDir()
+	a, files := skillBundle(t, "alpha", "first")
+	dir := filepath.Join(home, ".codex", "skills")
+	placeFiles(t, filepath.Join(dir, "Alpha"), files)
+	writeOutput(t, filepath.Join(dir, "Alpha"), "mine")
+	d := &store.DesiredState{Version: "v1", Active: []store.DesiredSkill{a}}
+
+	var out bytes.Buffer
+	outcomes := processOwnCopyRemovals(home, []store.OwnCopyRemoval{{Folder: "~/.codex/skills", Name: "alpha"}}, d, &out)
+	if len(outcomes) != 1 || outcomes[0].Detail != errOwnCopyDiffers.Error() {
+		t.Fatalf("outcomes: %+v", outcomes)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "Alpha", "output", "result.json")); err != nil {
+		t.Fatalf("the edited copy was removed: %v", err)
 	}
 }
 

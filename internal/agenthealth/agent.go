@@ -148,6 +148,8 @@ type AgentConfig struct {
 	vmMake bool
 	// vmEnd is vm-end-v1 negotiated.
 	vmEnd bool
+	// vmAgain is vm-again-v1 negotiated.
+	vmAgain bool
 	// reconcilePartial is reconcile-partial-v1 negotiated.
 	reconcilePartial bool
 	locked           bool
@@ -1291,6 +1293,7 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.vmHost = terminalproto.SupportsVMHost(advertised)
 	cfg.vmMake = terminalproto.SupportsVMMake(advertised)
 	cfg.vmEnd = terminalproto.SupportsVMEnd(advertised)
+	cfg.vmAgain = terminalproto.SupportsVMAgain(advertised)
 	cfg.reconcilePartial = terminalproto.ParseFeatures(advertised).Has(terminalproto.ReconcilePartialFeature)
 }
 
@@ -1529,6 +1532,9 @@ func terminalFeatures(cfg AgentConfig) string {
 	}
 	if cfg.vmEnd {
 		features = append(features, terminalproto.VMEndFeature)
+	}
+	if cfg.vmAgain {
+		features = append(features, terminalproto.VMAgainFeature)
 	}
 	if cfg.mirrorFirst {
 		features = append(features, terminalproto.SoftwareMirrorFirstFeature)
@@ -1831,6 +1837,8 @@ func capabilitiesFor(cfg AgentConfig, enabled bool, readiness terminalproto.Read
 		// Ending one does not need VMs on: off stops new VMs, not the
 		// ending of old ones. It needs a machine that has the VM code.
 		VMEnd:           cfg.vmEnd && control && enabled && cfg.VMHost != nil,
+		// Starting one it kept follows making one: only while VMs are on.
+		VMAgain:         cfg.vmAgain && control && enabled && vmHost(cfg) != nil,
 		TerminalControl: cfg.TerminalSession != nil,
 		CommandHistory:  cfg.commandHistory && cfg.TerminalSession != nil && (osName == "linux" || osName == "darwin"),
 		ProtocolVersion: terminalproto.Version,

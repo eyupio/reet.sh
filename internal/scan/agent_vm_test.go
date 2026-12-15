@@ -1158,7 +1158,7 @@ func TestTheVMReportChecksAgainWhenTheTemplateChanges(t *testing.T) {
 // connection hands the request over.
 func makeVM(t *testing.T, ctx context.Context, config, name string) terminalproto.VMMakeResult {
 	t.Helper()
-	r := vmMake(config, "test")(ctx, name)
+	r := vmMake(config, "test")(ctx, name, false)
 	// Whatever it says must be an answer the controller takes: one it refuses ends the machine's connection.
 	if _, err := terminalproto.Encode(terminalproto.Message{Version: terminalproto.Version, RequestID: "vm-request-0000001", Generation: 1, Body: r}); err != nil {
 		t.Fatalf("an answer the controller would refuse: %+v", r)
@@ -1371,7 +1371,7 @@ func TestAnAgentThatStartsRemovesTheVMItWasStillMaking(t *testing.T) {
 	gone := make(chan struct{})
 	go func() {
 		defer close(gone)
-		vmMake(config, "test")(context.Background(), "vm-a")
+		vmMake(config, "test")(context.Background(), "vm-a", false)
 	}()
 	<-gone
 	if vms, _ := h.List(); len(vms) != 2 || !vms[1].Running {
@@ -1520,15 +1520,23 @@ func TestAControllerShutsAVMDownAndKeepsItsDisk(t *testing.T) {
 	config, h := vmMachine(t)
 	vmOK(t, config, "on")
 	vmOK(t, config, "start", "vm-a")
-	if r := endVM(t, config, "vm-a", true); r != (terminalproto.VMEndResult{}) {
+	// The answer says what the kept disk takes, for the person who is to decide about it.
+	if err := os.WriteFile(filepath.Join(h.Dir, "vm-a", "disk.qcow2"), make([]byte, 4096), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := endVM(t, config, "vm-a", true); r != (terminalproto.VMEndResult{DiskBytes: 4096}) {
 		t.Fatalf("the answer: %+v", r)
 	}
 	if vms, _ := h.List(); len(vms) != 1 || vms[0].Name != "vm-a" || vms[0].Running {
 		t.Fatalf("the kept VM: %+v", vms)
 	}
 	// Shut down already, it is done again.
-	if r := endVM(t, config, "vm-a", true); r != (terminalproto.VMEndResult{}) {
+	if r := endVM(t, config, "vm-a", true); r != (terminalproto.VMEndResult{DiskBytes: 4096}) {
 		t.Fatalf("a second time: %+v", r)
+	}
+	// One the machine does not have is ended already, and has no size.
+	if r := endVM(t, config, "vm-none", true); r != (terminalproto.VMEndResult{}) {
+		t.Fatalf("a VM that is not there: %+v", r)
 	}
 }
 
@@ -1710,5 +1718,104 @@ func TestAgentVMMistypedCommandIsCorrected(t *testing.T) {
 		if _, err := vm(t, config, typedMode); err == nil || err.Error() != want {
 			t.Fatalf("%s: %v", typedMode, err)
 		}
+	}
+}
+
+// againVM is a controller asking this machine to start a VM it kept.
+func againVM(t *testing.T, config, name string) terminalproto.VMMakeResult {
+	t.Helper()
+	r := vmMake(config, "test")(t.Context(), name, true)
+	if _, err := terminalproto.Encode(terminalproto.Message{Version: terminalproto.Version, RequestID: "vm-request-0000001", Generation: 1, Body: r}); err != nil {
+		t.Fatalf("an answer the controller would refuse: %+v", r)
+	}
+	return r
+}
+
+// keptVM is a machine with VMs on, one sign-in and a VM called vm-a that its
+// controller had shut down. handed is what each later boot was served.
+func keptVM(t *testing.T) (config string, h *vmhost.Host, asked, handed *[]string) {
+	t.Helper()
+	onLinux(t)
+	config, h = vmMachine(t)
+	vmOK(t, config, "on")
+	typed(t, "one")
+	vmOK(t, config, "signin", "set", "A_KEY")
+	vmOK(t, config, "start", "vm-a")
+	if r := endVM(t, config, "vm-a", true); r.Reason != "" {
+		t.Fatalf("keeping it: %+v", r)
+	}
+	asked = vmController(t, config, 200, `{"code":"`+aChildCode+`","expiresAt":1,"host":"vm-a.studio"}`)
+	handed = &[]string{}
+	// A VM that is enrolled already asks for no enrolment.
+	vmServe = func(_ context.Context, _ *vmhost.Host, name string, values map[string]string, _ func() (vmhost.Enrolment, error)) (vmhost.Served, error) {
+		*handed = append(*handed, name+" A_KEY="+values["A_KEY"])
+		return vmhost.Served{}, nil
+	}
+	return config, h, asked, handed
+}
+
+func TestAControllerStartsAKeptVMAgain(t *testing.T) {
+	config, h, asked, handed := keptVM(t)
+	if r := againVM(t, config, "vm-a"); r != (terminalproto.VMMakeResult{}) {
+		t.Fatalf("the answer: %+v", r)
+	}
+	if vms, _ := h.List(); len(vms) != 1 || vms[0].Name != "vm-a" || !vms[0].Running {
+		t.Fatalf("the VM: %+v", vms)
+	}
+	// Its sign-ins were in memory only, so it is handed them again; it spends no enrolment code.
+	if len(*handed) != 1 || (*handed)[0] != "vm-a A_KEY=one" || len(*asked) != 0 {
+		t.Fatalf("handed %v, the controller was asked %v", *handed, *asked)
+	}
+	// Running already, it is done: nothing is handed twice.
+	if r := againVM(t, config, "vm-a"); r != (terminalproto.VMMakeResult{}) || len(*handed) != 1 {
+		t.Fatalf("a second time: %+v, handed %v", r, *handed)
+	}
+	if _, err := os.Stat(vmMaking(h, "vm-a")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("a VM that was kept was marked as one being made:", err)
+	}
+}
+
+func TestStartingAgainNeverMakesAVM(t *testing.T) {
+	config, h, _, handed := keptVM(t)
+	if r := againVM(t, config, "vm-b"); r != vmFailed("This machine has no VM called vm-b.") {
+		t.Fatalf("the answer: %+v", r)
+	}
+	if vms, _ := h.List(); len(vms) != 1 || vms[0].Name != "vm-a" || vms[0].Running || len(*handed) != 0 {
+		t.Fatalf("what the machine has: %+v, handed %v", vms, *handed)
+	}
+}
+
+// A VM that boots and does not take its sign-ins is of no use to a session.
+// It is shut down again, so that it is still what its controller calls it:
+// kept. It is never destroyed for that.
+func TestAKeptVMThatDoesNotTakeItsSignInsIsShutDownAgain(t *testing.T) {
+	config, h, _, _ := keptVM(t)
+	vmServe = func(context.Context, *vmhost.Host, string, map[string]string, func() (vmhost.Enrolment, error)) (vmhost.Served, error) {
+		return vmhost.Served{}, context.DeadlineExceeded
+	}
+	want := vmFailed("vm-a started and did not take its sign-ins, so it was shut down again.")
+	if r := againVM(t, config, "vm-a"); r != want {
+		t.Fatalf("the answer: %+v", r)
+	}
+	if vms, _ := h.List(); len(vms) != 1 || vms[0].Name != "vm-a" || vms[0].Running {
+		t.Fatalf("the VM: %+v", vms)
+	}
+}
+
+func TestNoKeptVMIsStartedWhileLockedOrWithVMsOff(t *testing.T) {
+	config, h, _, handed := keptVM(t)
+	vmOK(t, config, "off")
+	if r := againVM(t, config, "vm-a"); r != (terminalproto.VMMakeResult{Reason: terminalproto.VMMakeDenied}) {
+		t.Fatalf("with VMs off: %+v", r)
+	}
+	vmOK(t, config, "on")
+	if err := editAgentConfig(config, func(c *agentConfig) error { c.Locked = true; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if r := againVM(t, config, "vm-a"); r != vmFailed("This machine is locked. Run reet agent unlock first.") {
+		t.Fatalf("while locked: %+v", r)
+	}
+	if vms, _ := h.List(); len(vms) != 1 || vms[0].Running || len(*handed) != 0 {
+		t.Fatalf("the VM: %+v, handed %v", vms, *handed)
 	}
 }

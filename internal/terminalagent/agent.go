@@ -536,7 +536,7 @@ func bodyFeatureError(body terminalproto.Body, features terminalproto.FeatureSet
 			return terminalproto.ErrInvalid
 		}
 	case *terminalproto.VMMake:
-		if !has(terminalproto.VMMakeFeature) {
+		if !has(terminalproto.VMMakeFeature) || b.Again && !has(terminalproto.VMAgainFeature) {
 			return terminalproto.ErrInvalid
 		}
 	case *terminalproto.VMEnd:

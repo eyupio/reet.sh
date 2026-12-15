@@ -36,3 +36,13 @@ export function vmsOf(vms: readonly { id: string; host: string; parentId?: strin
 export function vmCount(n: number): string {
   return n === 1 ? '1 VM' : `${n} VMs`
 }
+
+/**
+ * The machines a session may be on: the machines, then their VMs. A VM is named for its host and says it is one, as a
+ * session on it reads everywhere; a destroyed VM's record, kept while it has sessions to read, says that too. A VM's
+ * record is named `<name>.<its host's name>`. Only for looking up the machine of a session that exists: nothing that
+ * offers machines to choose from reads this.
+ */
+export function sessionMachines<M extends { agentId: string; host: string; gone?: boolean }>(machines: readonly M[], vms: readonly M[] | undefined): M[] {
+  return [...machines, ...(vms ?? []).map(vm => ({ ...vm, host: `${vm.host.slice(vm.host.indexOf('.') + 1)} · in a VM${vm.gone ? ', destroyed' : ''}` }))]
+}

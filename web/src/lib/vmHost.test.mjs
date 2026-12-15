@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import ts from 'typescript'
 
 const source = ts.transpileModule(readFileSync(new URL('./vmHost.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
-const { vmHostLine, vmHostMissing, vmHostDetail, vmsOf, vmCount } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
+const { vmHostLine, vmHostMissing, vmHostDetail, vmsOf, vmCount, sessionMachines } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
 
 const limits = { maxVMs: 2, cpus: 2, memoryMiB: 4096, diskGiB: 20 }
 const ago = at => `at ${at}`
@@ -51,4 +51,23 @@ test('a host lists its own VMs by their own names, and counts them in words', ()
   assert.deepEqual(vmsOf(vms, ''), [])
   assert.equal(vmCount(1), '1 VM')
   assert.equal(vmCount(3), '3 VMs')
+})
+
+test('a session\'s machines are the machines and the VMs, each VM named for its host', () => {
+  const studio = { agentId: 'm1', host: 'studio', ready: true }
+  const out = sessionMachines([studio], [
+    { agentId: 'v1', host: 'vm-a41f.studio', parentId: 'm1', ready: true },
+    { agentId: 'v2', host: 'vm-9c02~a1b2c3.home.lab', parentId: 'm2', ready: false, gone: true },
+    { agentId: 'v3', host: 'odd', parentId: 'm1', ready: false },
+  ])
+  assert.deepEqual(out.map(m => m.host),
+    ['studio', 'studio · in a VM', 'home.lab · in a VM, destroyed', 'odd · in a VM'])
+  assert.equal(out[1].ready, true)
+  assert.equal(out[1].parentId, 'm1')
+})
+
+test('no VMs, or a controller that names none, is the machines alone', () => {
+  const machines = [{ agentId: 'm1', host: 'studio' }]
+  assert.deepEqual(sessionMachines(machines, undefined), machines)
+  assert.deepEqual(sessionMachines(machines, []), machines)
 })

@@ -244,6 +244,16 @@
   heldEffort = next.held
   if (next.effort !== effort) effort = next.effort
  })
+ // An agent whose chat alone takes an effort (OpenCode) has none in the resolved defaults, which follow the terminal.
+ // Its own default effort fills here once the chat offers that level, and goes again when the start is not a chat.
+ $effect(() => {
+  if (explicitEffort || operation || CATALOGUE.find(agent => agent.id === chosenTool)?.effort) return
+  const own = agentDefaults(favourites, efforts).find(f => f.tool === chosenTool)?.effort ?? ''
+  if (!own) return
+  const offered = structured && effortOptions.includes(own)
+  if (offered && !effort) effort = own
+  else if (!offered && effort === own) { effort = ''; heldEffort = '' }
+ })
  const chatCapable = $derived(!!structuredAgent(machine?.capabilities, chosenTool))
  // OpenCode is a chat by default when the machine offers ACP; the checkbox is
  // the explicit terminal escape hatch. A machine or agent change starts over.

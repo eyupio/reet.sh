@@ -20,6 +20,9 @@ What changed.
   default, with the model and effort resolved apart. `agentDefaults` joins the default models and the efforts for the
   launch surfaces (Start an agent, the launch bar, the composer), which now keep the `efforts` map. The launch bar's
   late favourites read no longer overrides a model or effort the project names for that agent.
+- `StartAgentDialog.svelte` and `home/SessionComposer.svelte`: an agent whose chat alone takes an effort (OpenCode) has
+  none in the resolved defaults, which follow the terminal, so both dropped its default effort (found in review). Each
+  now fills it when the start is a chat that offers the level and clears it when it is not.
 - `web/src/lib/terminal/ChatPane.svelte`: clearing the chat's default star clears the agent's effort too, since the
   server no longer does.
 - `web/src/lib/AgentsSettings.svelte`: rewritten. A row an agent (model picker, effort, Cline's billing source), the

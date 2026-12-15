@@ -67,6 +67,23 @@
   const modelMachine = $derived(modelKey === modelTargetKey ? modelRead : null)
   const efforts = $derived.by(() => launchEfforts(tool, machine?.capabilities, rules.chat))
   const takesEffort = $derived(efforts.length > 1)
+  // An agent whose chat alone takes an effort (OpenCode) has none in the resolved defaults, which follow the terminal.
+  // Its own default effort fills here once the chat offers that level, and goes again when the start is not a chat. An
+  // untouched form stays untouched.
+  $effect(() => {
+    const own = agentDefaults(favourites, agentEfforts).find(f => f.tool === tool)?.effort ?? ''
+    if (!own || draft || CATALOGUE.find(agent => agent.id === tool)?.effort) return
+    const offered = rules.chat && efforts.includes(own)
+    const next = offered && !effort ? own : !offered && effort === own ? '' : effort
+    if (next === effort) return
+    untrack(() => {
+      if (chosen.effort) return
+      const untouched = original === initial()
+      effort = next
+      if (applied) applied.effort = next
+      if (untouched) original = initial()
+    })
+  })
   const project = $derived(mode === 'project' ? projects.find(p => p.id === projectId) : undefined)
   // An offline capability read must not turn an existing Gaffer plan into a terminal plan.
   const canPlanChat = $derived(!!structuredAgent(machine?.capabilities, tool) || !!draft?.chat && draft.agentId === agentId && draft.tool === tool)

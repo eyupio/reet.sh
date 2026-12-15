@@ -111,5 +111,27 @@ try {
  expect(state.favourites[0].effort).toBe('xhigh')
  await expect(page.getByText('reet could not keep')).toHaveCount(0)
  expect(errors).toEqual([])
+
+ // OpenCode's effort is its chat's alone, and it needs no default model: Start an agent opens a chat on it where the
+ // machine offers that level, and a terminal of the same agent starts without it.
+ const O = 'connector-effort0000000002'
+ const openMachine = { agentId: O, host: 'open-machine', ready: true, serverEnabled: true, capabilities: { protocolVersion: 1, os: 'linux', osUser: 'dev', terminalControl: true, terminalEnabled: true, healthEnabled: true, readiness: 'ready', launch: true, agentsV2: true, models: true, acp: true, acpLiveControls: true, acpStartOptions: true, acpAgentOptions: true, tools: ['opencode'], acpAgents: [{ tool: 'opencode', adapter: 'opencode', state: 'available', model: true, options: [{ id: 'variant', category: 'thought_level', values: ['low', 'medium', 'high'] }] }] } }
+ const second = await openWorkspace(browser, { width: 1360, height: 900, terminalStatus: active, terminalMachines: [openMachine], routes: {
+  '/api/v2/profile/model-favourites': { version: 1, favourites: [], efforts: { opencode: 'medium' } },
+ } })
+ try {
+  await second.page.goto(`${base}/sessions?agent=${O}`)
+  await second.page.getByRole('button', { name: 'Start a new session', exact: true }).first().click()
+  await second.page.getByRole('dialog', { name: 'New session', exact: true }).getByRole('button', { name: 'Agent session', exact: true }).click()
+  const modal = second.page.getByRole('dialog', { name: 'Start an agent', exact: true })
+  const session = modal.getByRole('combobox', { name: 'Session', exact: true })
+  await expect(session).toHaveValue('reet')
+  await expect(modal.getByRole('combobox', { name: 'Effort', exact: true })).toHaveValue('medium')
+  await session.selectOption({ index: (await session.locator('option').evaluateAll(all => all.findIndex(o => o.value !== 'reet'))) })
+  await expect(modal.getByRole('combobox', { name: 'Effort', exact: true })).toHaveCount(0)
+  await session.selectOption('reet')
+  await expect(modal.getByRole('combobox', { name: 'Effort', exact: true })).toHaveValue('medium')
+  expect(second.errors).toEqual([])
+ } finally { await second.context.close() }
  console.log('Chat default effort passed.')
 } finally { await context.close(); await browser.close() }

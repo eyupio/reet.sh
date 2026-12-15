@@ -308,6 +308,19 @@ from the repository's default branch when the project and the account ask for on
 clones; the clone carries on and the project appears, but no agent starts. A clone that fails says the controller's
 sentence ("studio isn't signed in to GitHub. Run gh auth login there, then try again.") and starts nothing.
 
+On a machine that can run reet microVMs, a project whose repository is on GitHub (and **A repository from GitHub…**)
+also has **Runs**: **In a reet microVM**, which is chosen already, or **On the machine**. In a microVM, **Start** has
+the machine make a fresh one, the microVM clones the repository from GitHub, and the agent starts there on a branch
+from the project's base branch, with the project's agent, model and thinking. Work in the project's folder that isn't
+on GitHub is not in the microVM, and the folder's own choices (**Code for this worktree**, **Also in this session**)
+are left out; **On the machine** is the start described above. The status line says each step ("Starting a reet
+microVM on studio…", "Cloning owner/name in the microVM…", "Fetching skills…"). A mistake the dialog can see (a prompt
+too short, a model it cannot take) is said before a microVM is made. A microVM that turns out not to have the chosen
+agent, or whose skills had not arrived, stops with a line saying so, and **Start** again carries on in the same
+microVM. A project with no repository on GitHub says "A reet microVM needs a repository on GitHub. Choose From GitHub
+to start in one." reet destroys the microVM once its sessions are done, unless its clone holds work that isn't on
+GitHub.
+
 When Claude Code is chosen on a machine that has it installed but reports the adapter its Gaffer chat needs as missing, the dialog
 says reet on the machine cannot find the adapter on its `PATH` and shows the install command
 (`npm install --global @agentclientprotocol/claude-agent-acp@0.99.1`) under the agent list, and the

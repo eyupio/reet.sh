@@ -29,11 +29,44 @@ three refusals ask no machine for anything. `web/src/lib/cloneForStart.test.mjs`
 light), **On the machine** starts in its folder and clones nothing, a project with no repository is offered none.
 Each new case was seen to fail first. `npm run check`, `go vet ./internal/api`.
 
+After review (one reviewer; fixed with tests seen to fail first).
+
+- A microVM that did not have the chosen agent started the first agent it had, silently (the template installs
+  Claude Code only). The start now stops: "The microVM is ready, but it has no Codex. Start again to start Claude
+  Code there, or choose another agent." This covers a repository From GitHub in a microVM too.
+- A mistake the dialog already shows (prompt, model, thinking, images) was acted on only after the VM was made. It is
+  now said first, for a saved project and for a repository From GitHub (`mistaken()` in `StartAgentDialog.svelte`).
+- The line above **Start** still said the agent starts in the folder on the machine. It says "in a clone of
+  owner/name on HOST, in a new reet microVM", and the Project field no longer points at a paragraph that is gone.
+- A saved project with settings from before today's rules made a VM, cloned and destroyed it, every time. The copied
+  settings are now checked as an edit of that project is, and a model saved with no agent is left behind, which the
+  store takes on no new project.
+- Tests added for what the first set did not pin: `host` and `repo` sent with `like` are ignored, a project with no
+  saved base keeps the repository's own, a project added From GitHub (`origin`), the hidden controls coming back.
+  The first two were seen to fail under the change they guard against, in a scratch copy.
+- `docs/start-agent-session.md` and `docs/projects.md` now describe **Runs**, `vm` and `like`.
+
+Rulings.
+
+- A base branch that is not on GitHub is found out only when the session is created in the VM ("That branch isn't in
+  the repository on NAME.HOST."). The VM then waits out the clean-up's half hour. The controller cannot know GitHub's
+  branches without asking a machine, and the machine's own copy may be stale; not checked beforehand.
+- "Open with YOLO selected" is not copied. Start an agent does not read it; the launch bar slice decides it there.
+
 Left.
+
+- Choices made under **On the machine** ("Also in this session", the code choice) are dropped without a word when
+  the start is switched to a microVM.
+- Closing the dialog while a microVM is made leaves the microVM for the clean-up, half an hour later.
+- The VM's project is named "site (2)" beside the saved one, and reads "machine not ready" in the Project list when
+  a start stops part-way.
+- A repository From GitHub started in a microVM still has the line above **Start** say "in the home folder".
+- Whether a microVM should be the choice already made on a host that hands its VMs no GitHub sign-in (nothing can be
+  pushed, so those VMs are kept).
+- The latest-code setting is not applied to a start that names its own worktree, which every terminal start from this
+  dialog does (`isolateWorktree` returns early). Older than this slice, and harmless in a fresh clone.
 
 - Home's launch bar still offers a microVM only through **A repository from GitHub…**. Next.
 - Other projects in the session ("Also in this session") cannot come into a microVM: they are on the machine.
 - The other pages still read a project on a VM as "machine not ready".
-- The user docs (`docs/start-agent-session.md`, `docs/projects.md`) do not describe the microVM choice or `vm` and
-  `like` yet; none of the microVM slices has added it.
 - Not run against a real VM.

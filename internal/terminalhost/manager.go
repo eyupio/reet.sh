@@ -51,6 +51,11 @@ type ManagerOptions struct {
 	// Locked re-reads the machine's local lock (reet agent lock). While it
 	// reports true, Run closes every attachment; sessions keep running.
 	Locked func() bool
+	// MakeVM makes a VM on this machine, starts it and enrols it under the
+	// machine, and answers only when that is done or has failed; what it
+	// made and could not finish, it removes. It reads the machine's own
+	// settings and lock each time. nil where the machine makes none.
+	MakeVM func(ctx context.Context, name string) terminalproto.VMMakeResult
 	// ApplyConsent re-reads the machine's local allow-apply opt-in
 	// (reet agent allow-apply on|off), the one skills use, before a setup
 	// copy is planned, applied or undone. nil or an error refuses it.

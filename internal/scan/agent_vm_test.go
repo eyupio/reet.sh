@@ -1146,3 +1146,330 @@ func TestTheVMReportChecksAgainWhenTheTemplateChanges(t *testing.T) {
 	}
 	t.Fatal("no report of the new template")
 }
+
+// makeVM is a controller asking this machine for a VM, as the terminal
+// connection hands the request over.
+func makeVM(t *testing.T, ctx context.Context, config, name string) terminalproto.VMMakeResult {
+	t.Helper()
+	r := vmMake(config, "test")(ctx, name)
+	// Whatever it says must be an answer the controller takes: one it refuses ends the machine's connection.
+	if _, err := terminalproto.Encode(terminalproto.Message{Version: terminalproto.Version, RequestID: "vm-request-0000001", Generation: 1, Body: r}); err != nil {
+		t.Fatalf("an answer the controller would refuse: %+v", r)
+	}
+	return r
+}
+
+func vmFailed(detail string) terminalproto.VMMakeResult {
+	return terminalproto.VMMakeResult{Reason: terminalproto.VMMakeFailed, Detail: detail}
+}
+
+func TestAControllerMakesAVM(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	typed(t, "one")
+	vmOK(t, config, "signin", "set", "A_KEY")
+	asked := vmController(t, config, 200, `{"code":"`+aChildCode+`","expiresAt":1,"host":"vm-a.studio"}`)
+	var handed []string
+	var got vmhost.Enrolment
+	vmServe = func(_ context.Context, _ *vmhost.Host, name string, values map[string]string, enrol func() (vmhost.Enrolment, error)) (vmhost.Served, error) {
+		handed = append(handed, name+" A_KEY="+values["A_KEY"])
+		e, err := enrol()
+		got = e
+		return vmhost.Served{Asked: true, Enrolled: err == nil, Refused: err}, nil
+	}
+	if r := makeVM(t, t.Context(), config, "vm-a"); r != (terminalproto.VMMakeResult{}) {
+		t.Fatalf("the answer: %+v", r)
+	}
+	if vms, _ := h.List(); len(vms) != 1 || vms[0].Name != "vm-a" || !vms[0].Running {
+		t.Fatalf("the VM: %+v", vms)
+	}
+	if len(*asked) != 1 || (*asked)[0] != `POST /api/v2/sync/vm-enrolments {"name":"vm-a"} `+testMachineID+" "+testMachineSecret {
+		t.Fatalf("the controller was asked %v", *asked)
+	}
+	c := loaded(t, config)
+	if got != (vmhost.Enrolment{Server: c.Server, Code: aChildCode, AllowApply: true, YoloOff: true}) || len(handed) != 1 || handed[0] != "vm-a A_KEY=one" {
+		t.Fatalf("the guest was handed server %q, allowApply %v, yoloOff %v and %v", got.Server, got.AllowApply, got.YoloOff, handed)
+	}
+}
+
+func TestAControllerIsDeniedAVMWhileVMsAreOff(t *testing.T) {
+	config, h := vmMachine(t)
+	denied := terminalproto.VMMakeResult{Reason: terminalproto.VMMakeDenied}
+	if r := makeVM(t, t.Context(), config, "vm-a"); r != denied {
+		t.Fatalf("never turned on: %+v", r)
+	}
+	vmOK(t, config, "on")
+	vmOK(t, config, "off")
+	if r := makeVM(t, t.Context(), config, "vm-a"); r != denied {
+		t.Fatalf("turned off: %+v", r)
+	}
+	if r := makeVM(t, t.Context(), filepath.Join(t.TempDir(), "none.json"), "vm-a"); r != denied {
+		t.Fatalf("with no enrolment to read: %+v", r)
+	}
+	if vms, _ := h.List(); len(vms) != 0 {
+		t.Fatalf("a VM was made: %+v", vms)
+	}
+}
+
+func TestAVMIsNotMadeWhereOneCannotBeHosted(t *testing.T) {
+	config, h := vmMachine(t, "This machine has no /dev/kvm.", "passt is not installed.")
+	vmOK(t, config, "on")
+	if r := makeVM(t, t.Context(), config, "vm-a"); r != vmFailed("This machine cannot host VMs yet. This machine has no /dev/kvm. passt is not installed.") {
+		t.Fatalf("the answer: %+v", r)
+	}
+	if vms, _ := h.List(); len(vms) != 0 {
+		t.Fatalf("a VM was made: %+v", vms)
+	}
+}
+
+// What a machine says of a failure is its own words, and they are made fit to send.
+func TestAFailureSentenceIsOneTheControllerAccepts(t *testing.T) {
+	config, _ := vmMachine(t, "one\ntwo\x00\u2028", strings.Repeat("é", 400))
+	vmOK(t, config, "on")
+	r := makeVM(t, t.Context(), config, "vm-a")
+	if r.Reason != terminalproto.VMMakeFailed || !strings.HasPrefix(r.Detail, "This machine cannot host VMs yet. one two") || len([]rune(r.Detail)) != terminalproto.MaxVMMakeDetail {
+		t.Fatalf("the answer: %q, %d characters", r.Detail, len([]rune(r.Detail)))
+	}
+}
+
+// A name the host already has is a VM somebody else made: a kept one may
+// hold work. It is neither started nor, when this fails, removed.
+func TestAControllerCannotRemakeAVMTheHostHas(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	vmOK(t, config, "start", "vm-a")
+	want := vmFailed("This machine already has a VM called vm-a.")
+	if r := makeVM(t, t.Context(), config, "vm-a"); r != want {
+		t.Fatalf("while it runs: %+v", r)
+	}
+	if vms, _ := h.List(); len(vms) != 1 || !vms[0].Running {
+		t.Fatalf("the running VM: %+v", vms)
+	}
+	vmOK(t, config, "stop", "vm-a")
+	if r := makeVM(t, t.Context(), config, "vm-a"); r != want {
+		t.Fatalf("while it is kept: %+v", r)
+	}
+	if vms, _ := h.List(); len(vms) != 1 || vms[0].Running {
+		t.Fatalf("the kept VM: %+v", vms)
+	}
+}
+
+func TestALockedMachineMakesNoVM(t *testing.T) {
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	// The lock goes on while the request waits its turn: the gate that refuses a locked machine has let it by.
+	vmCheck = func(*vmhost.Host, agentConfig, bool) []string {
+		if err := editAgentConfig(config, func(c *agentConfig) error { c.Locked = true; return nil }); err != nil {
+			t.Error(err)
+		}
+		return nil
+	}
+	if r := makeVM(t, t.Context(), config, "vm-a"); r != vmFailed("This machine is locked. Run reet agent unlock first.") {
+		t.Fatalf("the answer: %+v", r)
+	}
+	if vms, _ := h.List(); len(vms) != 0 {
+		t.Fatalf("a VM was made on a locked machine: %+v", vms)
+	}
+}
+
+// A VM its controller cannot use is no use to anybody, and nobody else
+// would remove it: whatever went wrong after it started, it is destroyed.
+func TestAVMThatDoesNotEnrolIsDestroyed(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	typed(t, "one")
+	vmOK(t, config, "signin", "set", "A_KEY")
+	code := `{"code":"` + aChildCode + `","expiresAt":1,"host":"vm-a.studio"}`
+	guest := func(said string, err error) {
+		vmServe = func(_ context.Context, _ *vmhost.Host, _ string, _ map[string]string, enrol func() (vmhost.Enrolment, error)) (vmhost.Served, error) {
+			if said == "nothing" {
+				return vmhost.Served{}, err
+			}
+			_, refused := enrol()
+			return vmhost.Served{Asked: true, Enrolled: refused == nil && said != "failed", Unfinished: refused == nil && said == "unfinished", Refused: refused}, err
+		}
+	}
+	for _, tc := range []struct {
+		name       string
+		status     int
+		controller string
+		said       string
+		err        error
+		want       string
+	}{
+		{"refused by the controller", 403, `{"error":"Only a machine enrolled with a code can have VMs."}`, "ok", nil, "vm-a was not enrolled: Only a machine enrolled with a code can have VMs."},
+		{"handed one and could not use it", 200, code, "failed", nil, "vm-a was handed an enrolment and did not enrol."},
+		{"enrolled and not set up", 200, code, "unfinished", nil, "vm-a enrolled and did not finish setting itself up."},
+		{"enrolled and without its sign-ins", 200, code, "ok", context.DeadlineExceeded, "vm-a enrolled and did not take its sign-ins."},
+		{"asked for nothing", 200, code, "nothing", nil, "vm-a did not ask to enrol. Its template was made before this reet could enrol VMs."},
+		{"said nothing", 200, code, "nothing", context.DeadlineExceeded, "vm-a did not answer. Was its template made before this reet could enrol VMs?"},
+	} {
+		vmController(t, config, tc.status, tc.controller)
+		guest(tc.said, tc.err)
+		if r := makeVM(t, t.Context(), config, "vm-a"); r != vmFailed(tc.want) {
+			t.Fatalf("%s: %+v", tc.name, r)
+		}
+		if vms, _ := h.List(); len(vms) != 0 {
+			t.Fatalf("%s: the VM is still there: %+v", tc.name, vms)
+		}
+		if _, err := os.Stat(filepath.Join(h.Dir, "vm-a")); !os.IsNotExist(err) {
+			t.Fatalf("%s: its disk is still there: %v", tc.name, err)
+		}
+	}
+}
+
+// The controller's connection ends, or its patience does, while the guest
+// is still starting: the request's context is done, and so is the VM.
+func TestAVMIsDestroyedWhenItsControllerStopsListening(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	ctx, cancel := context.WithCancel(t.Context())
+	vmServe = func(ctx context.Context, _ *vmhost.Host, _ string, _ map[string]string, _ func() (vmhost.Enrolment, error)) (vmhost.Served, error) {
+		if vms, _ := h.List(); len(vms) != 1 || !vms[0].Running {
+			t.Errorf("the VM was not running while its guest was waited for: %+v", vms)
+		}
+		cancel()
+		<-ctx.Done()
+		return vmhost.Served{}, ctx.Err()
+	}
+	if r := makeVM(t, ctx, config, "vm-a"); r.Reason != terminalproto.VMMakeFailed {
+		t.Fatalf("the answer: %+v", r)
+	}
+	if vms, _ := h.List(); len(vms) != 0 {
+		t.Fatalf("the VM is still there: %+v", vms)
+	}
+}
+
+// An agent that is restarted, updated or killed while it makes a VM tells
+// nobody, and QEMU outlives it. The VM carries a mark while it is being
+// made, and the agent removes marked VMs when it next starts.
+func TestAnAgentThatStartsRemovesTheVMItWasStillMaking(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	vmOK(t, config, "start", "kept")
+	mark := filepath.Join(h.Dir, "vm-a.making")
+	// The agent's process ends while the guest is waited for: nothing after that line runs.
+	vmServe = func(context.Context, *vmhost.Host, string, map[string]string, func() (vmhost.Enrolment, error)) (vmhost.Served, error) {
+		if _, err := os.Stat(mark); err != nil {
+			t.Errorf("the VM carries no mark while it is being made: %v", err)
+		}
+		runtime.Goexit()
+		return vmhost.Served{}, nil
+	}
+	gone := make(chan struct{})
+	go func() {
+		defer close(gone)
+		vmMake(config, "test")(context.Background(), "vm-a")
+	}()
+	<-gone
+	if vms, _ := h.List(); len(vms) != 2 || !vms[1].Running {
+		t.Fatalf("before the agent starts again: %+v", vms)
+	}
+	// What starts with the agent: its terminal control.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	t.Cleanup(func() { onAgentRestart(nil) })
+	if terminalControl(ctx, config, loaded(t, config), "test") == nil {
+		t.Fatal("no terminal control for a valid enrolment")
+	}
+	vms, _ := h.List()
+	if len(vms) != 1 || vms[0].Name != "kept" || !vms[0].Running {
+		t.Fatalf("after the agent started again: %+v", vms)
+	}
+	if _, err := os.Stat(mark); !os.IsNotExist(err) {
+		t.Fatalf("the mark is still there: %v", err)
+	}
+}
+
+// A mark is gone once the request is answered, made or not: only a VM
+// nobody answered for is removed when the agent starts.
+func TestAVMThatWasAnsweredForCarriesNoMark(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	marks := func() []string {
+		found, _ := filepath.Glob(filepath.Join(h.Dir, "*.making"))
+		return found
+	}
+	vmController(t, config, 200, `{"code":"`+aChildCode+`","expiresAt":1,"host":"vm-a.studio"}`)
+	asking(t, "ok")
+	if r := makeVM(t, t.Context(), config, "vm-a"); r != (terminalproto.VMMakeResult{}) || len(marks()) != 0 {
+		t.Fatalf("made: %+v, marks %v", r, marks())
+	}
+	asking(t, "failed")
+	if r := makeVM(t, t.Context(), config, "vm-b"); r.Reason != terminalproto.VMMakeFailed || len(marks()) != 0 {
+		t.Fatalf("not enrolled: %+v, marks %v", r, marks())
+	}
+	if r := makeVM(t, t.Context(), config, "vm-a"); r.Reason != terminalproto.VMMakeFailed || len(marks()) != 0 {
+		t.Fatalf("a name the host has: %+v, marks %v", r, marks())
+	}
+	// And the VM that was made is not one a starting agent removes.
+	vmSweepUnfinished(loaded(t, config))
+	if vms, _ := h.List(); len(vms) != 1 || vms[0].Name != "vm-a" || !vms[0].Running {
+		t.Fatalf("after a sweep: %+v", vms)
+	}
+}
+
+// A directory the host does not list (a disk whose record is gone or cannot
+// be read) is still somebody's VM: it is neither booted nor, when the
+// request fails, removed. The check is made when the start has its turn.
+func TestAControllerCannotTakeADirectoryTheHostDoesNotList(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	dir := filepath.Join(h.Dir, "vm-a")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "disk.qcow2"), []byte("work"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if vms, _ := h.List(); len(vms) != 0 {
+		t.Fatalf("the host lists it: %+v", vms)
+	}
+	asking(t, "failed")
+	if r := makeVM(t, t.Context(), config, "vm-a"); r != vmFailed("This machine already has a VM called vm-a.") {
+		t.Fatalf("the answer: %+v", r)
+	}
+	if kept, err := os.ReadFile(filepath.Join(dir, "disk.qcow2")); err != nil || string(kept) != "work" {
+		t.Fatalf("its disk: %q %v", kept, err)
+	}
+	if found, _ := filepath.Glob(filepath.Join(h.Dir, "*.making")); len(found) != 0 {
+		t.Fatalf("marked for removal: %v", found)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Fatalf("something was started in it: %v", entries)
+	}
+}
+
+// A mark is only ever on a VM this request made: a name the host has is not
+// left marked, and a VM that an earlier agent could not remove keeps its
+// mark when its name is asked for again.
+func TestAMarkIsOnlyOnAVMTheRequestMade(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	vmOK(t, config, "start", "vm-a")
+	mark := vmMaking(h, "vm-a")
+	if r := makeVM(t, t.Context(), config, "vm-a"); r.Reason != terminalproto.VMMakeFailed {
+		t.Fatalf("a name the host has: %+v", r)
+	}
+	if _, err := os.Stat(mark); err == nil {
+		t.Fatal("a VM the host has was left marked")
+	}
+	// One an earlier agent left marked stays marked.
+	if err := os.WriteFile(mark, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := makeVM(t, t.Context(), config, "vm-a"); r.Reason != terminalproto.VMMakeFailed {
+		t.Fatalf("a marked name: %+v", r)
+	}
+	if _, err := os.Stat(mark); err != nil {
+		t.Fatal("its mark was removed:", err)
+	}
+}

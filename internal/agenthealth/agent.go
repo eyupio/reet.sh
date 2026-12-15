@@ -144,6 +144,8 @@ type AgentConfig struct {
 	// vmHost is vm-host-v1 negotiated; vmHostNow is the report as last read.
 	vmHost    bool
 	vmHostNow *terminalproto.VMHost
+	// vmMake is vm-make-v1 negotiated.
+	vmMake bool
 	// reconcilePartial is reconcile-partial-v1 negotiated.
 	reconcilePartial bool
 	locked           bool
@@ -661,6 +663,15 @@ func gateMachineRequests(cfg AgentConfig, control func(context.Context, terminal
 				m.Body = terminalproto.RepoCloneRemoved{Reason: terminalproto.RepoCloneDenied}
 				return send(ctx, m)
 			}
+		case *terminalproto.VMMake:
+			// VMs are read again, as the report is: off since the connection
+			// began refuses here.
+			now := cfg
+			now.vmHostNow = readVMHost(cfg)
+			if cfg.vmMake && !currentCapabilities(now).VMMake {
+				m.Body = terminalproto.VMMakeResult{Reason: terminalproto.VMMakeDenied}
+				return send(ctx, m)
+			}
 		case *terminalproto.RepoList:
 			if cfg.repoList && !currentCapabilities(cfg).RepoList {
 				m.Body = terminalproto.RepoListResult{Reason: terminalproto.RepoListDenied}
@@ -867,6 +878,11 @@ func unavailable(m terminalproto.Message, features string) (terminalproto.Messag
 			return m, false
 		}
 		m.Body = terminalproto.RepoCloneResult{Reason: terminalproto.RepoCloneBusy}
+	case *terminalproto.VMMake:
+		if !terminalproto.SupportsVMMake(features) {
+			return m, false
+		}
+		m.Body = terminalproto.VMMakeResult{Reason: terminalproto.VMMakeBusy}
 	case *terminalproto.RepoCloneStatus:
 		if !terminalproto.SupportsRepoCloneRemove(features) || (fetches(m.Body) && !terminalproto.SupportsRepoCloneFetch(features)) {
 			return m, false
@@ -1261,6 +1277,7 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.progress = terminalproto.SupportsProgress(advertised)
 	cfg.machineLock = terminalproto.SupportsMachineLock(advertised)
 	cfg.vmHost = terminalproto.SupportsVMHost(advertised)
+	cfg.vmMake = terminalproto.SupportsVMMake(advertised)
 	cfg.reconcilePartial = terminalproto.ParseFeatures(advertised).Has(terminalproto.ReconcilePartialFeature)
 }
 
@@ -1493,6 +1510,9 @@ func terminalFeatures(cfg AgentConfig) string {
 	}
 	if cfg.vmHost {
 		features = append(features, terminalproto.VMHostFeature)
+	}
+	if cfg.vmMake {
+		features = append(features, terminalproto.VMMakeFeature)
 	}
 	if cfg.mirrorFirst {
 		features = append(features, terminalproto.SoftwareMirrorFirstFeature)
@@ -1790,14 +1810,16 @@ func capabilitiesFor(cfg AgentConfig, enabled bool, readiness terminalproto.Read
 		Locked:              cfg.machineLock && cfg.locked,
 		LockedAt:            lockedAt(cfg),
 		VMHost:              vmHost(cfg),
-		TerminalControl:     cfg.TerminalSession != nil,
-		CommandHistory:      cfg.commandHistory && cfg.TerminalSession != nil && (osName == "linux" || osName == "darwin"),
-		ProtocolVersion:     terminalproto.Version,
-		OS:                  osName,
-		OSUser:              username,
-		TerminalEnabled:     enabled,
-		HealthEnabled:       true,
-		Readiness:           readiness,
+		// A VM is for a session, so making one follows terminal access.
+		VMMake:          cfg.vmMake && control && enabled && vmHost(cfg) != nil,
+		TerminalControl: cfg.TerminalSession != nil,
+		CommandHistory:  cfg.commandHistory && cfg.TerminalSession != nil && (osName == "linux" || osName == "darwin"),
+		ProtocolVersion: terminalproto.Version,
+		OS:              osName,
+		OSUser:          username,
+		TerminalEnabled: enabled,
+		HealthEnabled:   true,
+		Readiness:       readiness,
 	}
 }
 

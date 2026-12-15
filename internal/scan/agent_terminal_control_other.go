@@ -3,11 +3,15 @@
 package scan
 
 import (
+	"context"
+
 	"github.com/eyupio/reet.sh/internal/agenthealth"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
-func terminalControl(string, agentConfig) agenthealth.TerminalFactory { return nil }
+func terminalControl(context.Context, string, agentConfig, string) agenthealth.TerminalFactory {
+	return nil
+}
 
 // launchTools is nil where the connector cannot start terminal sessions.
 var launchTools func() []string

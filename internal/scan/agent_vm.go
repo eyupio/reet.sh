@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/eyupio/reet.sh/internal/clientconfig"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
@@ -167,6 +168,155 @@ var (
 	// vmSignInWait is how long a start waits for the guest to take them.
 	vmSignInWait = 2 * time.Minute
 )
+
+// vmRefuseLocked is the machine's lock as a start reads it when it has its
+// turn: a lock taken while it waited still refuses it.
+func vmRefuseLocked(config string) func() error {
+	return func() error {
+		if lockedNow(config)() {
+			return errors.New("This machine is locked. Run reet agent unlock first.")
+		}
+		return nil
+	}
+}
+
+// vmEnrolment asks the controller for a VM's enrolment under this machine,
+// when the guest asks to enrol. as is told the name it is enrolled under.
+// A refusal is the controller's own sentence, and never holds the code.
+func vmEnrolment(ctx context.Context, c agentConfig, name, version string, as *atomic.Pointer[string]) func() (vmhost.Enrolment, error) {
+	return func() (vmhost.Enrolment, error) {
+		var answer struct{ Code, Host string }
+		if err := agentRequestContext(ctx, c, "/api/v2/sync/vm-enrolments", map[string]string{"name": name}, &answer, version); err != nil {
+			var refused controllerError
+			switch {
+			case errors.As(err, &refused) && refused.Message != "":
+				return vmhost.Enrolment{}, errors.New(refused.Message)
+			case errors.As(err, &refused):
+				return vmhost.Enrolment{}, fmt.Errorf("the controller answered %d.", refused.Status)
+			}
+			return vmhost.Enrolment{}, errors.New("the controller could not be reached.")
+		}
+		as.Store(&answer.Host)
+		return vmhost.Enrolment{Server: c.Server, Code: answer.Code, AllowApply: c.AllowApply, YoloOff: c.YoloOff}, nil
+	}
+}
+
+// vmMaking is the mark of a VM a controller's request is still making: a
+// file beside its directory, under a name no VM can have.
+func vmMaking(h *vmhost.Host, name string) string { return filepath.Join(h.Dir, name+".making") }
+
+// vmSweepUnfinished destroys the VMs a request was still making when the
+// agent last stopped. Restarted, updated or killed mid-make, it answered
+// nobody, QEMU outlived it, and nobody else would remove them. It runs when
+// the agent starts, before any request can be making one.
+func vmSweepUnfinished(c agentConfig) {
+	h, err := vmHostFor(c)
+	if err != nil {
+		return
+	}
+	marks, _ := filepath.Glob(filepath.Join(h.Dir, "*.making"))
+	for _, mark := range marks {
+		name := strings.TrimSuffix(filepath.Base(mark), ".making")
+		if vmhost.ValidName(name) != nil {
+			continue
+		}
+		_, missing := os.Lstat(filepath.Join(h.Dir, name))
+		if errors.Is(missing, os.ErrNotExist) || h.Destroy(name) == nil {
+			os.Remove(mark)
+		}
+	}
+}
+
+// vmMake is a VM made because the controller asked: what reet agent vm start
+// does for a new VM, answered only when the VM runs, is enrolled under this
+// machine and holds its sign-ins. A VM that got less than that is destroyed:
+// its controller cannot use it and nobody else would remove it. Settings and
+// the lock are read at each call. It never touches a VM the machine already
+// has. ctx is the request's: when the controller stops listening, it ends.
+func vmMake(config, version string) func(context.Context, string) terminalproto.VMMakeResult {
+	failed := func(format string, a ...any) terminalproto.VMMakeResult {
+		// The machine's own words, made fit to send: one line, bounded.
+		detail := strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
+				return ' '
+			}
+			return r
+		}, strings.ToValidUTF8(fmt.Sprintf(format, a...), ""))
+		if r := []rune(detail); len(r) > terminalproto.MaxVMMakeDetail {
+			detail = string(r[:terminalproto.MaxVMMakeDetail])
+		}
+		return terminalproto.VMMakeResult{Reason: terminalproto.VMMakeFailed, Detail: detail}
+	}
+	return func(ctx context.Context, name string) terminalproto.VMMakeResult {
+		c, err := loadAgentConfig(config)
+		if err != nil || c.VMs == nil || !c.VMs.On {
+			return terminalproto.VMMakeResult{Reason: terminalproto.VMMakeDenied}
+		}
+		h, err := vmHostFor(c)
+		if err != nil {
+			return failed("%v", err)
+		}
+		if missing := vmCheck(h, c, true); len(missing) > 0 {
+			return failed("This machine cannot host VMs yet. %s", strings.Join(missing, " "))
+		}
+		// Asked when the start has its turn, with the machine's VMs held to
+		// it: only a name with nothing under it is started, so nothing the
+		// owner made or kept, listed or not, is booted or removed here.
+		mark, marked, locked := vmMaking(h, name), false, vmRefuseLocked(config)
+		h.Refuse = func() error {
+			if err := locked(); err != nil {
+				return err
+			}
+			if _, err := os.Lstat(filepath.Join(h.Dir, name)); !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("This machine already has a VM called %s.", name)
+			}
+			// Marked until it is answered for: an agent that is restarted or
+			// killed before then tells nobody, and removes it when it next
+			// starts. Written only here, where the name has nothing under it,
+			// so a mark is never on a VM this request did not make.
+			if err := os.WriteFile(mark, nil, 0o600); err != nil {
+				return err
+			}
+			marked = true
+			return nil
+		}
+		if _, err := h.Start(name); err != nil {
+			if marked {
+				os.Remove(mark)
+			}
+			return failed("%v", err)
+		}
+		_, values := c.VMs.signIns()
+		limited, cancel := context.WithTimeout(ctx, vmSignInWait)
+		var as atomic.Pointer[string]
+		served, err := vmServe(limited, h, name, values, vmEnrolment(limited, c, name, version, &as))
+		cancel()
+		var why string
+		switch {
+		case served.Refused != nil:
+			why = fmt.Sprintf("%s was not enrolled: %v", name, served.Refused)
+		case served.Unfinished:
+			why = name + " enrolled and did not finish setting itself up."
+		case served.Enrolled && err == nil:
+			os.Remove(mark)
+			return terminalproto.VMMakeResult{}
+		case served.Enrolled:
+			why = name + " enrolled and did not take its sign-ins."
+		case as.Load() != nil:
+			why = name + " was handed an enrolment and did not enrol."
+		case err == nil:
+			why = name + " did not ask to enrol. Its template was made before this reet could enrol VMs."
+		default:
+			why = name + " did not answer. Was its template made before this reet could enrol VMs?"
+		}
+		if err := h.Destroy(name); err != nil {
+			// The mark stays: the agent tries again when it next starts.
+			return failed("%s It could not be removed: %v", why, err)
+		}
+		os.Remove(mark)
+		return failed("%s", why)
+	}
+}
 
 // vmSecret reads a value without showing it: typed at a prompt that does not
 // echo, or piped. It is never an argument, which a process list would show.
@@ -608,12 +758,7 @@ func runAgentVM(args []string, out io.Writer, version string) error {
 		return err
 	}
 	on := c.VMs != nil && c.VMs.On
-	refuseLocked := func() error {
-		if lockedNow(path)() {
-			return errors.New("This machine is locked. Run reet agent unlock first.")
-		}
-		return nil
-	}
+	refuseLocked := vmRefuseLocked(path)
 	switch mode {
 	case "status":
 		fmt.Fprintf(out, "VMs on this machine: %s\n", onOff(on))
@@ -719,21 +864,7 @@ func runAgentVM(args []string, out io.Writer, version string) error {
 		// The controller is asked for a code only when the guest asks to enrol:
 		// a VM started again is enrolled already, and spends none.
 		var enrolledAs atomic.Pointer[string] // the asking can outlive the wait by a moment
-		served, err := vmServe(limited, h, name, values, func() (vmhost.Enrolment, error) {
-			var answer struct{ Code, Host string }
-			if err := agentRequestContext(limited, c, "/api/v2/sync/vm-enrolments", map[string]string{"name": name}, &answer, version); err != nil {
-				var refused controllerError
-				switch {
-				case errors.As(err, &refused) && refused.Message != "":
-					return vmhost.Enrolment{}, errors.New(refused.Message)
-				case errors.As(err, &refused):
-					return vmhost.Enrolment{}, fmt.Errorf("the controller answered %d.", refused.Status)
-				}
-				return vmhost.Enrolment{}, errors.New("the controller could not be reached.")
-			}
-			enrolledAs.Store(&answer.Host)
-			return vmhost.Enrolment{Server: c.Server, Code: answer.Code, AllowApply: c.AllowApply, YoloOff: c.YoloOff}, nil
-		})
+		served, err := vmServe(limited, h, name, values, vmEnrolment(limited, c, name, version, &enrolledAs))
 		interrupted := stopped.Err() != nil // read before stop, which ends it too
 		cancel()
 		stop()

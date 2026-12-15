@@ -29,6 +29,7 @@ func TestPrivateControlKeepsTheLinkForEveryMachineAnswer(t *testing.T) {
 		"repo_list_result":         terminalproto.RepoListResult{Reason: terminalproto.RepoListFailed},
 		"accounts_result":          terminalproto.AccountsResult{Reason: terminalproto.AccountsTimedOut},
 		"setup_fleet_result":       terminalproto.SetupFleetResult{Op: terminalproto.SetupOpApply, State: terminalproto.SetupRefused, Reason: terminalproto.SetupReasonBusy},
+		"vm_make_result":           terminalproto.VMMakeResult{Reason: terminalproto.VMMakeFailed, Detail: "vm-a did not enrol."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newGM6Harness(t)

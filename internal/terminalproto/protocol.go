@@ -298,7 +298,10 @@ type Capabilities struct {
 	LockedAt int64 `json:"lockedAt,omitempty"`
 	// VMHost is sent only when vm-host-v1 was negotiated, by a machine whose
 	// owner turned VMs on: whether it can host them, and what is missing.
-	VMHost          *VMHost   `json:"vmHost,omitempty"`
+	VMHost *VMHost `json:"vmHost,omitempty"`
+	// VMMake is sent only when vm-make-v1 was negotiated, by a machine that
+	// hosts VMs: its controller may ask it for one.
+	VMMake          bool      `json:"vmMake,omitempty"`
 	ProtocolVersion int       `json:"protocolVersion"`
 	OS              string    `json:"os"`
 	OSUser          string    `json:"osUser"`
@@ -410,6 +413,9 @@ func (c Capabilities) Validate() error {
 	}
 	if c.VMHost != nil {
 		features = append(features, VMHostFeature)
+	}
+	if c.VMMake {
+		features = append(features, VMMakeFeature)
 	}
 	if c.SoftwareMirrorFirst {
 		features = append(features, SoftwareMirrorFirstFeature)
@@ -550,6 +556,9 @@ func (c Capabilities) ValidateFor(features string) error {
 		return ErrInvalid
 	}
 	if c.VMHost != nil && !(SupportsVMHost(features) && c.VMHost.Valid()) {
+		return ErrInvalid
+	}
+	if c.VMMake && !SupportsVMMake(features) {
 		return ErrInvalid
 	}
 	if c.AgentAccounts && !(c.TerminalControl && c.TerminalEnabled && SupportsAgentAccounts(features)) {
@@ -1187,6 +1196,10 @@ func Decode(data []byte) (Message, error) {
 		b = &RepoCloneRemove{}
 	case "repo_clone_removed":
 		b = &RepoCloneRemoved{}
+	case "vm_make":
+		b = &VMMake{}
+	case "vm_make_result":
+		b = &VMMakeResult{}
 	case "repo_list":
 		b = &RepoList{}
 	case "repo_list_result":

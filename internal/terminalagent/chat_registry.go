@@ -712,10 +712,11 @@ func (s *chatSupervisor) resumeChat(rec chatRecord) {
 		s.mu.Unlock()
 		s.announceRunning(cs)
 	}
+	handedSpec, baseEnv := withHanded(spec, os.Environ(), terminalhost.HandedEnv(os.Environ()))
 	process, err := s.start(startCtx, acpagent.Options{
 		NativeTerminal: rec.Tool == "opencode",
-		Agent:          spec, Binary: binary, Dir: dir, Home: s.opts.Home, Model: rec.Model, Effort: rec.Effort, Provider: rec.Provider, Trust: rec.Trust, Resume: rec.ACPSID,
-		BaseEnv: os.Environ(),
+		Agent:          handedSpec, Binary: binary, Dir: dir, Home: s.opts.Home, Model: rec.Model, Effort: rec.Effort, Provider: rec.Provider, Trust: rec.Trust, Resume: rec.ACPSID,
+		BaseEnv: baseEnv,
 		OnEvent: func(event acpagent.Event) {
 			if restored.Load() {
 				s.publish(cs, event)

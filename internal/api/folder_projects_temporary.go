@@ -156,6 +156,10 @@ func (s *server) sweepTemporaryProject(uid int64, p store.FolderProject, now tim
 	if !p.Temporary || now.Sub(time.UnixMilli(p.CreatedAt)) < temporaryGrace {
 		return
 	}
+	// shortcut: a VM's project is left to the person, until the slice that ends VMs by themselves.
+	if _, _, onVM := s.vmHostOf(uid, p.Host); onVM {
+		return
+	}
 	keep := func(because string) {
 		if because != p.KeptBecause {
 			_ = s.st.SetFolderProjectKeptFor(uid, p.ID, because)

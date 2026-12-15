@@ -164,6 +164,14 @@ func cleanReportText(v string, max int) string {
 
 type reportedRow struct{ state, digest, detail string }
 
+// SkillReportedFor reports whether the machine has sent a skills report: a
+// new machine's first pass has come in.
+func (s *Store) SkillReportedFor(uid int64, agentID string) (bool, error) {
+	var reported bool
+	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM machine_skill_reports WHERE user_id=? AND agent_id=?)`, uid, agentID).Scan(&reported)
+	return reported, err
+}
+
 // RecordSkillReportFor replaces the machine's rows with the report (a row's at
 // stays the time it was first seen in its state), keeps the backup of each
 // edited copy (SkillBackupsFor), adds an activity line for each change from

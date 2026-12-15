@@ -47,8 +47,9 @@ type GHRunner func(ctx context.Context, args ...string) ([]byte, error)
 
 // ExecGH runs gh found by exec.LookPath, only at an absolute path, as an
 // argument vector, never through a shell: stdin empty, environment exactly
-// HOME, PATH and LANG from this process (as git gets), a 15-second timeout
-// and stdout and stderr together capped at 4 KiB.
+// HOME, PATH and LANG from this process (as git gets) and, on a VM, the
+// GitHub sign-in its host handed it; a 15-second timeout and stdout and
+// stderr together capped at 4 KiB.
 func ExecGH(ctx context.Context, args ...string) ([]byte, error) {
 	path, err := exec.LookPath("gh")
 	if err != nil || !filepath.IsAbs(path) {
@@ -57,7 +58,7 @@ func ExecGH(ctx context.Context, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, ghTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, args...)
-	cmd.Env = gitEnvironment(os.Environ())
+	cmd.Env = ghEnvironment()
 	out := &truncatingBuffer{limit: gitOutputLimit}
 	cmd.Stdout, cmd.Stderr = out, out
 	killGroupOnCancel(cmd)
@@ -79,10 +80,13 @@ func ExecCloneGit(ctx context.Context, dir string, args ...string) ([]byte, erro
 // with the machine's own gh sign-in, and answers where it is. It never
 // returns a Go error: every outcome is a RepoCloneResult.
 //
-// The gh sign-in must answer for github.com first; otherwise nothing is
-// made. Every folder from home down to the owner folder must be a real
-// directory of this user's (new ones are made 0700), and no other spelling
-// of the owner or the repository, differing only in case, may be there.
+// The gh sign-in must answer for github.com first; otherwise nothing is made.
+// A VM is the exception, because it has only the sign-ins its host hands it:
+// with none it still tries, which clones a public repository and answers
+// not_signed_in for any other. Every folder from home down to the owner folder
+// must be a real directory of this user's (new ones are made 0700), and no
+// other spelling of the owner or the repository, differing only in case, may
+// be there.
 //
 // A destination that is already there is adopted, untouched, only when it
 // is a clone of the same repository (.git a real directory, origin naming
@@ -113,14 +117,18 @@ func CloneRepo(ctx context.Context, home string, req terminalproto.RepoClone, gi
 	ctx, cancel := context.WithTimeout(ctx, repoCloneTimeout)
 	defer cancel()
 
+	signedOut := false
 	if _, err := gh(ctx, "auth", "status", "--hostname", "github.com"); err != nil {
 		switch {
 		case errors.Is(err, errGHMissing):
 			return refuse(terminalproto.RepoCloneFailed)
 		case ctx.Err() != nil:
 			return refuse(terminalproto.RepoCloneTimedOut)
+		case !inVM():
+			return refuse(terminalproto.RepoCloneNotSignedIn)
 		}
-		return refuse(terminalproto.RepoCloneNotSignedIn)
+		// A VM's host may hand it no GitHub sign-in, and a public repository needs none.
+		signedOut = true
 	}
 
 	realHome, err := filepath.EvalSymlinks(home)
@@ -194,6 +202,9 @@ func CloneRepo(ctx context.Context, home string, req terminalproto.RepoClone, gi
 			return refuse(terminalproto.RepoCloneFailed)
 		case sshRefused(out):
 			return refuse(terminalproto.RepoCloneSSHRewrite)
+		case signedOut && (noAccess(out) || bytes.Contains(out, []byte("Authentication failed"))):
+			// The second is git's word for a handed token GitHub no longer accepts.
+			return refuse(terminalproto.RepoCloneNotSignedIn)
 		case noAccess(out):
 			return refuse(terminalproto.RepoCloneNoAccess)
 		}

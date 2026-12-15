@@ -193,6 +193,8 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	// Run in a VM, the suite would otherwise read the VM's real sign-ins; a test points these where it needs them.
+	handedSignInsFile, vmGuestPort = "/nonexistent/reet-test/signins.json", "/nonexistent/reet-test/port"
 	os.Exit(m.Run())
 }
 

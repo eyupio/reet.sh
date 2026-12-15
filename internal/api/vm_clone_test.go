@@ -199,7 +199,7 @@ func TestAVMWhoseCloneFailsIsDestroyed(t *testing.T) {
 	}})
 	out := f.vmClone(t)
 	name := f.vmAsked(t)
-	if out["state"] != "failed" || out["code"] != "not_signed_in" || out["sentence"] != name+" has no GitHub sign-in to clone acme/site with." {
+	if out["state"] != "failed" || out["code"] != "not_signed_in" || out["sentence"] != name+" has no GitHub sign-in that can read acme/site. Give studio's VMs one with reet agent vm signin set GH_TOKEN there, then try again." {
 		t.Fatal(out)
 	}
 	if ended := f.ended(); !reflect.DeepEqual(ended, []terminalproto.VMEnd{{Name: name}}) {

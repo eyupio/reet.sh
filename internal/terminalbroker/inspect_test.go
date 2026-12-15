@@ -61,13 +61,17 @@ func TestInspectAsksAgainWhileTheMachineIsBusy(t *testing.T) {
 	inspectBusyWait = time.Millisecond
 	t.Cleanup(func() { inspectBusyWait = original })
 	var asks atomic.Int32
+	s, _, err := f.st.ReserveTerminalCreateFor(f.uid, f.agent, ID(), f.peer.Generation, terminalproto.Create{Title: "test", Cols: 80, Rows: 24, Tool: "opencode", Dir: "/home/dev/project"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.answering(func(terminalproto.Body) terminalproto.Body {
 		if asks.Add(1) < 3 {
 			return terminalproto.InspectResult{Reason: "busy"}
 		}
 		return terminalproto.InspectResult{Repo: true, Branch: "main"}
 	})
-	got, err := f.b.InspectFolderView(t.Context(), f.uid, f.agent, "/home/dev/project", "github")
+	got, err := f.b.InspectSession(t.Context(), f.uid, s.ID, "github", "")
 	if err != nil || got.Reason != "" || got.Branch != "main" {
 		t.Fatalf("inspect after busy: %+v %v", got, err)
 	}

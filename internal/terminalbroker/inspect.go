@@ -98,5 +98,13 @@ func (b *Broker) InspectFolderView(ctx context.Context, uid int64, agent, dir, v
 	if !caps.Inspect {
 		return terminalproto.InspectResult{}, ErrInspectUnsupported
 	}
-	return askInspect(ctx, p, req)
+	body, err := p.ask(ctx, req, inspectCallTimeout)
+	if err != nil {
+		return terminalproto.InspectResult{}, err
+	}
+	result, ok := body.(*terminalproto.InspectResult)
+	if !ok {
+		return terminalproto.InspectResult{}, ErrMachineAnswer
+	}
+	return *result, nil
 }

@@ -80,6 +80,7 @@ function reset({ empty = false } = {}) {
   renames = []; folderProjects = []; createFail = []; createClosed = false; patchFail = new Set(); deskReadFail = false
   projectsFail = false; renameFail = false; projectReads = 0; resourceMachines = []
   profileRemove = false; deletes = []; deleteLeft = new Set(); endFail = new Set(); createDeskFail = null; docRefuse = new Map(); adjustDoc = null
+  gafferBySession = new Map(); gafferReply = ''
   machines.splice(1)
   for (const k of ['launch', 'tools', 'agentsV2', 'paneLog', 'acp', 'acpAgents']) delete machines[0].capabilities[k]
   logs = new Map(); logCalls = []
@@ -94,6 +95,8 @@ let bracketed = new Set()
 // The command bar's reads: the account's saved commands and each folder's folders (by path), when a part sets them;
 // until then both are unmocked, as before.
 let savedList = null, folders = null
+// Inline Gaffer answers: one conversation per session and the text each turn answers with.
+let gafferBySession = new Map(), gafferReply = ''
 /** As the controller copies a desk (`from`): the same tabs and panes under fresh ids, and no sessions. */
 let copies = 0
 function copyDoc(doc) {
@@ -278,6 +281,26 @@ const api = async route => {
       entries: (folders.get(at) ?? []).map(name => ({ name, dir: true, hidden: name.startsWith('.') })) }
   }
   else if (path === '/api/v2/skill-buddy/recommendations' && method === 'POST') data = { skills: [], stage: '', editable: true, scope: 'session:sess-a' }
+  else if (path === '/api/v2/gaffer/conversations' && method === 'GET') {
+    const row = gafferBySession.get(url.searchParams.get('sessionId') || '')
+    if (!row) return route.fulfill({ status: 404, json: { error: 'none' } })
+    data = { conversation: row.conversation, turns: row.turns }
+  }
+  else if (path === '/api/v2/gaffer/conversations' && method === 'POST') {
+    const sid = request.postDataJSON().sessionId || ''
+    let row = gafferBySession.get(sid)
+    if (!row) {
+      row = { conversation: { id: (gafferBySession.size + 1).toString(16).padStart(32, '0'), sessionId: sid, providerId: 'p', model: '', revision: 1, createdAt: Date.now(), updatedAt: Date.now() }, turns: [] }
+      gafferBySession.set(sid, row)
+    }
+    data = { conversation: row.conversation, turns: row.turns }
+  }
+  else if (/^\/api\/v2\/gaffer\/conversations\/[^/]+\/turns$/.test(path) && method === 'POST') {
+    const cid = path.split('/').at(-2), body = request.postDataJSON(), now = Date.now()
+    const row = [...gafferBySession.values()].find(item => item.conversation.id === cid)
+    const turn = { id: body.id, conversationId: cid, requestRevision: body.revision, prompt: body.text, answer: gafferReply, state: 'completed', providerId: 'p', providerName: 'Fake', model: 'fake', inputTokens: 0, outputTokens: 0, usageReported: false, cut: false, startedAt: now, updatedAt: now, finishedAt: now }
+    row?.turns.push(turn); data = turn
+  }
   else return route.fulfill({ status: 404, json: { error: `Unmocked ${path}` } })
   await route.fulfill({ json: data })
 }
@@ -558,18 +581,20 @@ async function commandBarPart() {
   await expect(field).toHaveValue('git status')
   await expect(field).toHaveAttribute('aria-expanded', 'false')
   expect(sent('sess-deploy')).toBe('')
-  // A plain-English line the shell cannot complete is offered to Gaffer instead, and either the row or the button opens
-  // Gaffer's chat for this shell with the line as its draft. Nothing was run, the bar keeps no line that Enter would
-  // run, and closing the panel gives the keyboard back to the bar.
+  // A plain-English line the shell cannot complete is offered to Gaffer instead. Asking Gaffer answers above the bar
+  // without opening its chat panel; the line leaves the bar only once accepted and nothing is run.
+  gafferReply = 'Try this:\n```sh\nclear\n```'
   await field.fill('clear some space')
   await expect(labels).toHaveText(['Ask Gaffer to do this'])
   const gaffer = bar.getByRole('button', { name: 'Gaffer' })
   await expect(gaffer).toBeEnabled()
   await gaffer.click()
-  await expect(page.getByRole('textbox', { name: 'Message Gaffer' })).toHaveValue('clear some space')
+  const reply = bar.getByRole('region', { name: "Gaffer's reply" })
+  await expect(reply).toContainText('Try this:')
+  await expect(page.getByRole('textbox', { name: 'Message Gaffer' })).toHaveCount(0)
   await expect(field).toHaveValue('')
   expect(sent('sess-deploy')).toBe('')
-  await page.getByRole('button', { name: 'Close Gaffer' }).click()
+  await page.getByRole('button', { name: 'Close Gaffer reply' }).click()
   await expect(field).toBeFocused()
   await field.fill('')
   await field.pressSequentially('cd w')
@@ -613,7 +638,7 @@ async function commandBarPart() {
   await expect(field).toHaveValue('')
   // With nothing typed the button opens the chat rather than handing a line over.
   await expect(bar.getByRole('button', { name: 'Gaffer' })).toBeEnabled()
-  await expect(bar.getByRole('button', { name: 'Gaffer' })).toHaveAttribute('title', "Open Gaffer's chat for this shell")
+  await expect(bar.getByRole('button', { name: 'Gaffer' })).toHaveAttribute('title', 'Type what you want Gaffer to do first')
   // A touch phone gets a tap-sized list inside the pane, not hardware keyboard hints.
   {
     const desk = desks.get('desk-prod'), mobileDesk = structuredClone(desk)
@@ -678,166 +703,70 @@ async function commandBarPart() {
 
 
 async function gafferDraftPart() {
-  // ── handing a line to Gaffer never loses a draft: each shell keeps its own, and a clash asks first ──
-  // Two machines, a shell on each: reet on studio (tab deploy) and platform logs on lab (tab logs).
+  // ── Gaffer answers inline from the Desk command bar, and a chosen command is pasted without Enter ──
   reset()
   const lab = 'connector-lab0000000001'
   machines.push({ agentId: lab, host: 'lab', ready: true, serverEnabled: true, capabilities: { ...machines[0].capabilities } })
   sessions = sessions.map(s => s.id === 'sess-logs' ? { ...s, agentId: lab } : s)
   desks.get('desk-prod').doc.tabs[1].panes['pane-logs'].host = lab
-  // A hand-off only fills a draft: nothing is sent to a model, typed into a shell, or changed in a permission.
-  const writes = []
-  const watch = request => { if (request.method() !== 'GET' && /\/api\/v2\/(gaffer|terminal\/sessions\/[^/]+\/(permission|gaffer))/.test(new URL(request.url()).pathname)) writes.push(`${request.method()} ${request.url()}`) }
-  page.on('request', watch)
+  gafferReply = 'Try these:\n```bash\ndu -sh /var/log/* | sort -h\n: > app.log\n```'
   await openDesk()
   const barOf = name => page.getByRole('form', { name: `Command bar for ${name}` })
-  const message = page.getByRole('textbox', { name: 'Message Gaffer' })
-  const closeGaffer = () => page.getByRole('button', { name: 'Close Gaffer' }).click()
-  const handOff = async (name, text) => {
-    const field = barOf(name).getByRole('combobox')
-    await field.fill(text)
-    await barOf(name).getByRole('button', { name: 'Gaffer' }).click()
-  }
-  const clash = page.getByRole('dialog', { name: 'Gaffer already has a draft for reet on studio' })
   const field = barOf('reet').getByRole('combobox')
-
-  // No draft: the line becomes reet's draft, and the bar is cleared because the hand-off was taken.
-  await handOff('reet', 'check staging logs')
-  await expect(message).toHaveValue('check staging logs')
+  await field.fill('clear log disk space')
+  await barOf('reet').getByRole('button', { name: 'Gaffer', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'Message Gaffer' })).toHaveCount(0)
+  const reply = barOf('reet').getByRole('region', { name: "Gaffer's reply" })
+  await expect(reply).toBeVisible()
+  await expect(reply).toContainText('Try these:')
   await expect(field).toHaveValue('')
-  await closeGaffer()
-  // Another machine's shell has a draft of its own; reet's is not touched.
+  const command = reply.getByRole('button', { name: 'Paste du -sh /var/log/* | sort -h into the terminal' })
+  await expect(command).toBeVisible()
+  await command.click()
+  await expect.poll(() => sent('sess-deploy')).toBe('du -sh /var/log/* | sort -h')
+  await expect(reply).toHaveCount(0)
+  await expect(pane('pane-deploy').locator('textarea')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect.poll(() => sent('sess-deploy')).toBe('du -sh /var/log/* | sort -h\r')
+  // Another shell asks its own conversation and never opens the chat panel.
   await tab('logs').click()
-  await handOff('platform logs', 'tail the api log')
-  await expect(page.getByRole('dialog', { name: /already has a draft/ })).toHaveCount(0)
-  await expect(message).toHaveValue('tail the api log')
-  await closeGaffer()
-  await tab('deploy').click()
-  // Nothing typed opens reet's chat with its draft as it was.
-  await barOf('reet').getByRole('button', { name: 'Gaffer' }).click()
-  await expect(message).toHaveValue('check staging logs')
-  await closeGaffer()
-
-  // A clash names the machine and shell and shows both texts. Cancel keeps both and gives the keyboard back to the bar.
-  await handOff('reet', 'restart the worker')
-  await expect(clash).toBeVisible()
-  await expect(clash).toContainText('check staging logs')
-  await expect(clash).toContainText('restart the worker')
-  await expect(clash.getByRole('button', { name: 'Cancel' })).toBeFocused()
-  if (shots) {
-    await page.waitForTimeout(300)
-    await page.screenshot({ path: `${shots}/desk-gaffer-clash-light.png` })
-    await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
-    await page.screenshot({ path: `${shots}/desk-gaffer-clash-dark.png` })
-    await page.evaluate(() => { document.documentElement.dataset.theme = 'light' })
-  }
-  await clash.getByRole('button', { name: 'Cancel' }).click()
-  await expect(clash).toHaveCount(0)
-  await expect(message).toBeHidden()
-  await expect(field).toHaveValue('restart the worker')
-  await expect(field).toBeFocused()
-  // From the keyboard: the suggestion row asks again, and Esc dismisses the question just as Cancel does.
-  await field.press('ArrowDown')
-  await field.press('Enter')
-  await expect(clash).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(clash).toHaveCount(0)
-  await expect(field).toHaveValue('restart the worker')
-  await expect(field).toBeFocused()
-  // Append puts the line after the draft; only then is the bar cleared.
-  await barOf('reet').getByRole('button', { name: 'Gaffer' }).click()
-  await clash.getByRole('button', { name: 'Append' }).click()
-  await expect(message).toHaveValue('check staging logs\nrestart the worker')
-  await expect(field).toHaveValue('')
-  await closeGaffer()
-  // Replace swaps the draft for the line.
-  await handOff('reet', 'rotate the keys')
-  await clash.getByRole('button', { name: 'Replace' }).click()
-  await expect(message).toHaveValue('rotate the keys')
-  await expect(field).toHaveValue('')
-  await closeGaffer()
-  // The same line again is no clash: the chat opens with its draft as it was.
-  await handOff('reet', 'rotate the keys')
-  await expect(clash).toHaveCount(0)
-  await expect(message).toHaveValue('rotate the keys')
-  await expect(field).toHaveValue('')
-  await closeGaffer()
-  // lab's shell still has its own draft.
-  await tab('logs').click()
-  await barOf('platform logs').getByRole('button', { name: 'Gaffer' }).click()
-  await expect(message).toHaveValue('tail the api log')
-  await closeGaffer()
-  await tab('deploy').click()
-
-  // The shell changes under the question (another browser put a different session in the pane): nothing is applied
-  // anywhere, and the line is still there to copy.
-  await handOff('reet', 'free some disk')
-  await expect(clash).toBeVisible()
-  const d = desks.get('desk-prod')
-  desks.set(d.id, { ...d, version: d.version + 1, doc: { ...d.doc, tabs: d.doc.tabs.map(t => t.id !== 'tab-deploy' ? t : { ...t, panes: { 'pane-deploy': { ...t.panes['pane-deploy'], session: 'sess-db' } } }) } })
-  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
-  const gone = page.getByRole('dialog', { name: 'reet on studio is no longer in view' })
-  await expect(gone).toBeVisible()
-  await expect(gone).toContainText('free some disk')
-  await expect(gone.getByRole('button', { name: 'Append' })).toHaveCount(0)
-  await gone.getByRole('button', { name: 'Close' }).click()
-  await expect(gone).toHaveCount(0)
-  await expect(message).toBeHidden()
-  await barOf('reet').getByRole('button', { name: 'Gaffer' }).click()
-  await expect(message).toHaveValue('')
-  await closeGaffer()
-
-  // Run and Enter still type into the shell, and nothing above did.
-  const now = barOf('reet').getByRole('combobox')
-  await now.fill('echo ok')
-  await now.press('Enter')
-  await expect.poll(() => sent('sess-db')).toBe('echo ok\r')
-  expect(sent('sess-deploy')).toBe('')
-  expect(sent('sess-logs')).toBe('')
-  page.off('request', watch)
-  expect(writes).toEqual([])
-
-  // A touch phone: the question fits the screen and its buttons take a tap.
+  const logsBar = barOf('platform logs')
+  await logsBar.getByRole('combobox').fill('tail the api log')
+  await logsBar.getByRole('button', { name: 'Gaffer', exact: true }).click()
+  const logsReply = logsBar.getByRole('region', { name: "Gaffer's reply" })
+  await expect(logsReply).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Message Gaffer' })).toHaveCount(0)
+  await logsReply.getByRole('button', { name: 'Close Gaffer reply' }).click()
+  await expect(logsReply).toHaveCount(0)
+  // Touch phone: the reply and its commands take a tap.
   {
     reset()
+    gafferReply = 'Try this:\n```sh\nclear\n```'
     const phone = await browser.newContext({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true })
     const pp = await phone.newPage()
     pp.on('pageerror', error => errors.push(error.message))
     await pp.route('**/api/**', api)
     await pp.routeWebSocket('**/api/v2/terminal/socket', socketStub)
     await pp.goto(`${base}/desks/desk-prod`)
-    const phoneField = pp.getByRole('combobox', { name: 'Command to run in reet' }), phoneGaffer = pp.getByRole('button', { name: 'Gaffer', exact: true })
-    await expect(phoneField).toBeEnabled()
-    await phoneField.tap()
-    await phoneField.fill('check staging logs')
-    await phoneGaffer.tap()
-    await expect(pp.getByRole('textbox', { name: 'Message Gaffer' })).toHaveValue('check staging logs')
-    await pp.getByRole('button', { name: 'Close Gaffer' }).tap()
-    await phoneField.tap()
-    await phoneField.fill('restart the worker')
-    await phoneGaffer.tap()
-    const phoneClash = pp.getByRole('dialog', { name: 'Gaffer already has a draft for reet on studio' })
-    await expect(phoneClash).toBeVisible()
-    // The sheet rises in at 0.97 scale; measure it once it has settled.
-    await pp.waitForTimeout(300)
-    for (const name of ['Cancel', 'Replace', 'Append']) {
-      const box = await phoneClash.getByRole('button', { name }).boundingBox()
-      expect(box.height).toBeGreaterThanOrEqual(44)
-      expect(box.x >= 0 && box.x + box.width <= 390).toBe(true)
-    }
-    if (shots) {
-      await pp.screenshot({ path: `${shots}/desk-gaffer-clash-phone-light.png` })
-      await pp.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
-      await pp.screenshot({ path: `${shots}/desk-gaffer-clash-phone-dark.png` })
-    }
-    await phoneClash.getByRole('button', { name: 'Append' }).tap()
-    await expect(pp.getByRole('textbox', { name: 'Message Gaffer' })).toHaveValue('check staging logs\nrestart the worker')
-    await expect(phoneField).toHaveValue('')
+    await expect(pp.getByRole('heading', { name: 'prod deploy', level: 1 })).toBeVisible()
+    await pp.getByRole('tab', { name: 'deploy', exact: true }).click()
+    const phoneBar = pp.getByRole('form', { name: 'Command bar for reet' })
+    await expect(phoneBar.getByRole('combobox')).toBeEnabled()
+    await phoneBar.getByRole('combobox').fill('clear the log')
+    await phoneBar.getByRole('button', { name: 'Gaffer', exact: true }).tap()
+    const phoneReply = phoneBar.getByRole('region', { name: "Gaffer's reply" })
+    await expect(phoneReply).toBeVisible()
+    const phoneCommand = phoneReply.getByRole('button', { name: 'Paste clear into the terminal' })
+    const box = await phoneCommand.boundingBox()
+    expect(box.height).toBeGreaterThanOrEqual(44)
+    expect(box.x >= 0 && box.x + box.width <= 390).toBe(true)
+    await phoneCommand.tap()
+    await expect.poll(() => sent('sess-deploy')).toBe('clear')
     await phone.close()
   }
   machines.splice(1)
   expect(errors).toEqual([])
-  console.log('ok - a line handed to Gaffer never overwrites a draft: Append, Replace and Cancel, per shell and machine')
+  console.log('ok - Gaffer answers inline and pastes a chosen command into the terminal without running it')
 }
 
 async function terminalTargetsPart() {
@@ -933,6 +862,13 @@ try {
     await commandBarPart()
     expect(errors).toEqual([])
     console.log('ok - only the command bar part ran')
+    await browser.close()
+    process.exit(0)
+  }
+  if (process.env.REET_DESKS_ONLY === 'gaffer-inline') {
+    await gafferDraftPart()
+    expect(errors).toEqual([])
+    console.log('ok - only the Gaffer inline part ran')
     await browser.close()
     process.exit(0)
   }

@@ -138,3 +138,30 @@ test('the typed line can be handed to Gaffer, and an empty bar offers nothing to
   assert.deepEqual(c.askGaffer('  clear some space in /var  '), { text: 'clear some space in /var', label: 'Ask Gaffer to do this', kind: 'gaffer' })
   assert.equal(c.askGaffer('df -h').kind, 'gaffer', 'a command-looking line can be handed over too')
 })
+
+test('commands from a Gaffer answer are one-line shell blocks, inline command code and proposed terminal actions', () => {
+  const turn = {
+    answer: [
+      'Try this:',
+      '```bash',
+      '$ du -sh /var/log/* | sort -h',
+      '# show the biggest first',
+      'sudo journalctl --vacuum-time=7d',
+      '```',
+      'Then check `df -h` and the folder `logs/` or `du -sh` with a run.',
+      '```json',
+      '{"not": "a shell command"}',
+      '```',
+    ].join('\n'),
+    tools: [{ terminalAction: { kind: 'command', command: 'du -sh /var/log/* | sort -h' } }, { terminalAction: { kind: 'command', command: 'ls -la' } }],
+  }
+  assert.deepEqual(c.gafferCommands(turn), ['du -sh /var/log/* | sort -h', 'ls -la', 'sudo journalctl --vacuum-time=7d', 'df -h', 'du -sh'])
+})
+
+test('a command with a control character is never offered to paste', () => {
+  assert.deepEqual(c.gafferCommands({ answer: '```sh\necho ok\rrm -rf /\n```', tools: [{ terminalAction: { kind: 'command', command: 'echo ok\nrm -rf /' } }] }), [])
+})
+
+test('an answer with no shell commands offers none', () => {
+  assert.deepEqual(c.gafferCommands({ answer: 'Which logs, on which machine? ```text\ntruncate or delete?\n```' }), [])
+})

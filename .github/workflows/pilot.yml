@@ -64,16 +64,14 @@ jobs:
         run: |
           echo "${{ needs.build.outputs.sha256 }}  reet" | sha256sum -c
           sudo install -m 0755 reet /usr/local/bin/reet
-          curl -fsSL -o cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
-          chmod +x cloudflared && ./cloudflared --version
-          nohup ./cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080 >tunnel.log 2>&1 &
-          for _ in $(seq 60); do url=$(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' tunnel.log | head -n 1) && [ -n "$url" ] && break || sleep 1; done
-          [ -n "$url" ] || { cat tunnel.log; exit 1; }
+          url=$(lab/pilot/tunnel.sh)
+          echo "tunnel: ${url#https://}" | sed 's/^tunnel: [a-z0-9-]*/tunnel: (random name)/'
           mkdir data
           cookie=$(lab/pilot/controller.sh "$PWD/data" "$url" "$(openssl rand -hex 24)")
           [ -n "$cookie" ]
           echo "::add-mask::$cookie"
-          for _ in $(seq 60); do curl -fsS "$url/api/version" && break || sleep 2; done
+          for _ in $(seq 60); do curl -fsS -o /dev/null "$url/api/version" && break || sleep 2; done
+          curl -fsS "$url/api/version"
           # Only the lab job can read where the controller is and how to sign in.
           until gh run download ${{ github.run_id }} -n pilot-key -D key 2>/dev/null; do sleep 5; done
           openssl rand -hex 32 >pass
@@ -126,7 +124,7 @@ jobs:
           ls -l /dev/kvm && qemu-system-x86_64 --version | head -n 1 && passt --version | head -n 1 && uname -r
       - name: Find the controller
         run: |
-          until gh run download ${{ github.run_id }} -n pilot-box -D box 2>/dev/null; do sleep 5; done
+          for _ in $(seq 180); do gh run download ${{ github.run_id }} -n pilot-box -D box 2>/dev/null && break || sleep 5; done
           openssl pkeyutl -decrypt -inkey priv.pem -in box/pass -out pass
           openssl enc -d -aes-256-cbc -pbkdf2 -pass file:pass -in box/secret -out secret
           cookie=$(sed -n 2p secret)

@@ -417,3 +417,92 @@ func TestAVMThatGetsNoSkillsDoesNotWait(t *testing.T) {
 		t.Fatal(done)
 	}
 }
+
+// savedLike saves a repository project on studio as a person would have it:
+// its own base branch, settings and starter prompt, and the repository on
+// GitHub its machine reported for it ("" for none).
+func (f *browseAPI) savedLike(t *testing.T, remote string) store.FolderProject {
+	t.Helper()
+	p, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: f.agent, Dir: browseTestHome + "/site", Name: "site", IsRepo: true,
+		BaseBranch: "develop", WorktreeDefault: "no", PullLatest: "yes", DefaultTool: "codex", DefaultModel: "m1", DefaultEffort: "high",
+		DefaultYolo: true, StarterPrompt: "Read the README first."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if remote != "" {
+		if err := f.st.SetFolderProjectRemoteFor(f.uid, p.ID, p.Host, p.Dir, remote, time.Now().Unix()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return p
+}
+
+func (f *browseAPI) postLike(t *testing.T, body map[string]any) (int, map[string]any) {
+	t.Helper()
+	f.freshWrites()
+	raw, _ := json.Marshal(body)
+	return f.post(t, f.cookie, fromGitHubPath, string(raw))
+}
+
+func TestAVMCloneLikeASavedProjectCarriesItsSettings(t *testing.T) {
+	f := vmCloneFixture(t, vmCloneHost{})
+	saved := f.savedLike(t, "acme/site")
+	// The machine and the repository are the project's own: neither is sent.
+	code, out := f.postLike(t, map[string]any{"like": saved.ID, "vm": true})
+	if code != http.StatusAccepted {
+		t.Fatal(code, out)
+	}
+	out = f.waitClone(t, out["cloneId"].(string))
+	if out["state"] != "done" {
+		t.Fatal(out)
+	}
+	vms, _ := f.st.VMsOf(f.uid, f.agent)
+	if len(vms) != 1 {
+		t.Fatal(vms)
+	}
+	shown := out["project"].(map[string]any)
+	if shown["host"] != vms[0].ID || shown["temporary"] != true || shown["origin"] != "acme/site" {
+		t.Fatalf("the project: %v", shown)
+	}
+	p, err := f.st.FolderProjectFor(f.uid, shown["id"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := []string{p.BaseBranch, p.WorktreeDefault, p.PullLatest, p.DefaultTool, p.DefaultModel, p.DefaultEffort, p.StarterPrompt}
+	want := []string{"develop", "no", "yes", "codex", "m1", "high", "Read the README first."}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("the VM's project has %q, want %q", got, want)
+	}
+	// Nothing about a VM turns YOLO on.
+	if p.DefaultYolo {
+		t.Fatal("the VM's project opens with YOLO selected")
+	}
+}
+
+func TestAVMCloneLikeAProjectIsRefused(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		body   func(f *browseAPI) map[string]any
+		status int
+		code   string
+	}{
+		{"a project that is not saved", func(*browseAPI) map[string]any { return map[string]any{"like": "nope", "vm": true} }, 404, "project_not_found"},
+		{"a project with no repository on GitHub", func(f *browseAPI) map[string]any {
+			return map[string]any{"like": f.savedLike(t, "").ID, "vm": true}
+		}, 422, "no_github"},
+		{"not for a VM", func(f *browseAPI) map[string]any {
+			return map[string]any{"like": f.savedLike(t, "acme/site").ID}
+		}, 422, "like_needs_vm"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := vmCloneFixture(t, vmCloneHost{})
+			code, out := f.postLike(t, c.body(f))
+			if code != c.status || out["code"] != c.code {
+				t.Fatal(code, out)
+			}
+			if sent := f.sentRequests(); len(sent) != 0 {
+				t.Fatalf("the machines were asked %+v", sent)
+			}
+		})
+	}
+}

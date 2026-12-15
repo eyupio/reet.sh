@@ -57,6 +57,9 @@ type cloneJob struct {
 	vm    bool
 	host  string
 	stage string
+	// like: the saved project this VM's clone stands in for, as it was when
+	// the clone was asked for; the zero project when there is none.
+	like store.FolderProject
 	// withoutSkills: the VM follows the library and had reported no skills
 	// when the wait for them ran out.
 	withoutSkills bool
@@ -223,9 +226,32 @@ func (s *server) folderProjectFromGitHub(w http.ResponseWriter, r *http.Request)
 		Temporary bool `json:"temporary"`
 		// VM: cloned into a new VM on the machine, for one start.
 		VM bool `json:"vm"`
+		// Like: a saved project to start in a VM. The machine and the
+		// repository are that project's own, whatever host and repo say, and
+		// the VM's project takes its settings.
+		Like string `json:"like"`
 	}
 	if !folderProjectBody(w, r, &in) {
 		return
+	}
+	var like store.FolderProject
+	if in.Like != "" {
+		p, err := s.st.FolderProjectFor(s.uid(r), in.Like)
+		switch {
+		case err != nil:
+			folderRefusal(err, "").write(w)
+			return
+		case !in.VM:
+			writeErrCode(w, http.StatusUnprocessableEntity, "like_needs_vm", "like", "A saved project is only cloned afresh for a reet microVM.", "")
+			return
+		case p.Origin == "" && p.Remote == "":
+			writeErrCode(w, http.StatusUnprocessableEntity, "no_github", "like", "A reet microVM needs a repository on GitHub.", "")
+			return
+		}
+		like, in.Host, in.Repo = p, p.Host, p.Origin
+		if in.Repo == "" {
+			in.Repo = p.Remote
+		}
 	}
 	owner, repo, ok := terminalproto.ParseGitHubRepo(in.Repo)
 	if !ok {
@@ -271,7 +297,7 @@ func (s *server) folderProjectFromGitHub(w http.ResponseWriter, r *http.Request)
 		writeErrCode(w, http.StatusConflict, "repo_clone_unsupported", "", sentenceRepoCloneOld(machine), "")
 		return
 	}
-	job := cloneJob{uid: uid, agent: in.Host, owner: owner, repo: repo, name: name, temporary: in.Temporary || in.VM, vm: in.VM, host: in.Host}
+	job := cloneJob{uid: uid, agent: in.Host, owner: owner, repo: repo, name: name, temporary: in.Temporary || in.VM, vm: in.VM, host: in.Host, like: like}
 	id, dir, fresh, err := s.clones.start(job)
 	if errors.Is(err, errCloneLimit) {
 		writeErrCode(w, http.StatusTooManyRequests, "clone_limit", "", sentenceCloneLimit, "")
@@ -348,6 +374,15 @@ func (s *server) saveCloned(job cloneJob, result terminalproto.RepoCloneResult) 
 	}
 	p := store.FolderProject{Host: job.agent, Dir: result.Dir, Name: job.name, IsRepo: true, BaseBranch: result.DefaultBranch,
 		Origin: job.owner + "/" + job.repo, Cloned: result.Marked, Temporary: job.temporary}
+	if like := job.like; like.ID != "" {
+		// Work in the VM starts where work on the saved project does, with
+		// what it starts with. Not DefaultYolo: nothing about a VM turns YOLO on.
+		if like.BaseBranch != "" {
+			p.BaseBranch = like.BaseBranch
+		}
+		p.WorktreeDefault, p.PullLatest, p.StarterPrompt = like.WorktreeDefault, like.PullLatest, like.StarterPrompt
+		p.DefaultTool, p.DefaultModel, p.DefaultEffort = like.DefaultTool, like.DefaultModel, like.DefaultEffort
+	}
 	if refusal := s.checkFolderProject(names, &p, nil); refusal != nil {
 		return store.FolderProject{}, refusal
 	}

@@ -592,6 +592,14 @@ func (h *Host) StopAll(grace time.Duration) (int, error) {
 // everything else in its directory. A directory that a start cut short left
 // without a record is cleared the same way: nothing else could remove it.
 func (h *Host) Destroy(name string) error {
+	return h.DestroyUnless(name, nil)
+}
+
+// DestroyUnless is Destroy for a caller that may be refused: refuse, when
+// set, is asked once the destroy holds the machine's VMs to itself, and its
+// error keeps the VM. A destroy can wait its turn behind a start, and what
+// allowed it before the wait (the machine was not locked) is read again there.
+func (h *Host) DestroyUnless(name string, refuse func() error) error {
 	dir, err := h.place(name)
 	if err != nil {
 		return err
@@ -601,6 +609,11 @@ func (h *Host) Destroy(name string) error {
 		return err
 	}
 	defer unlock()
+	if refuse != nil {
+		if err := refuse(); err != nil {
+			return err
+		}
+	}
 	if r, err := h.read(name); err == nil && r.Name == name {
 		if err := h.stop(r, 0); err != nil {
 			return err

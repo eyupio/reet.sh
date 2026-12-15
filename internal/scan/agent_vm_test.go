@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/filelock"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 	"github.com/eyupio/reet.sh/internal/vmhost"
 )
@@ -1522,6 +1523,34 @@ func TestAControllerShutsAVMDownAndKeepsItsDisk(t *testing.T) {
 	// Shut down already, it is done again.
 	if r := endVM(t, config, "vm-a", true); r != (terminalproto.VMEndResult{}) {
 		t.Fatalf("a second time: %+v", r)
+	}
+}
+
+// A destroy waits its turn behind a start. A lock taken in that wait keeps
+// the VM: the lock is read again once the destroy has the VMs to itself.
+func TestALockTakenWhileADestroyWaitsKeepsTheVM(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	vmOK(t, config, "start", "vm-a")
+	turn, err := filelock.Acquire(filepath.Join(h.Dir, ".lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := make(chan terminalproto.VMEndResult, 1)
+	go func() { answer <- vmEnd(config)(context.Background(), "vm-a", false) }()
+	// Long enough for the request to have read the settings and be waiting.
+	time.Sleep(500 * time.Millisecond)
+	if err := editAgentConfig(config, func(c *agentConfig) error { c.Locked = true; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	turn.Close()
+	want := terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: "This machine is locked. Run reet agent unlock first."}
+	if r := <-answer; r != want {
+		t.Fatalf("the answer: %+v", r)
+	}
+	if vms, _ := h.List(); len(vms) != 1 || !vms[0].Running {
+		t.Fatalf("the VM: %+v", vms)
 	}
 }
 

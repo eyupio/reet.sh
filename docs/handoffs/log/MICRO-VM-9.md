@@ -42,7 +42,9 @@ asks nothing, a refusal is shown and the VM stays, a destroy removes it, the but
 test. A fresh review of the whole branch found three things, each fixed with a test seen to fail first: a shutdown
 asked of a locked machine was let past the gate and then refused further in, so now both forms are refused at the
 gate; a connected host that never answered was worded as not connected; and so was a connected host with terminal
-access off.
+access off. The pull request's own review found one more, fixed the same way: a destroy can wait up to fifteen seconds
+for its turn behind a start, and a lock taken in that wait did not stop it. The lock is now read again once the
+destroy has the machine's VMs to itself (`DestroyUnless` in `internal/vmhost`, as a start already does).
 
 Not checked. No real VM: nothing here has KVM, so no disk was deleted by this path outside the shell-script VMs.
 

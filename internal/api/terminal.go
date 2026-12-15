@@ -370,6 +370,10 @@ func (s *server) terminalCreate(w http.ResponseWriter, r *http.Request) {
 	// under the same name and origin.
 	create.Title, create.TitleOrigin = terminalproto.ResolveTitle(in.Title, in.TitleOrigin, in.Tool, in.Prompt, in.Dir)
 	uid := s.uid(r)
+	if gone := s.goneVM(uid, in.AgentID); gone != "" {
+		writeErrCode(w, 409, "vm_destroyed", "agentId", gone, "")
+		return
+	}
 	// The project is checked before any machine is asked, so an unknown
 	// project is refused the same way whether the machine is online or not.
 	// The store checks it again when it reserves the session. A resend of a

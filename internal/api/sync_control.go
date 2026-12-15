@@ -175,11 +175,12 @@ func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
 }
 
 // vmHostOf is the account's VM with that id and the machine it runs on. ok
-// is false for a machine, and for an id that is not the account's.
+// is false for a machine, for a VM that was destroyed, and for an id that is
+// not the account's.
 func (s *server) vmHostOf(uid int64, id string) (vm, host store.SyncAgent, ok bool) {
 	agents, _ := s.st.SyncAgentsWithVMsFor(uid)
 	for _, a := range agents {
-		if a.ID == id {
+		if a.ID == id && a.GoneAt == 0 {
 			vm = a
 		}
 	}
@@ -191,8 +192,9 @@ func (s *server) vmHostOf(uid int64, id string) (vm, host store.SyncAgent, ok bo
 	return vm, host, host.ID != ""
 }
 
-// destroyVM has a VM's host delete it, disk and all, and then forgets it. The
-// record goes only when the host says the VM is gone: a record with no VM is
+// destroyVM has a VM's host delete it, disk and all, and then marks its record
+// gone, or forgets it when no session of it is left to read. That happens
+// only when the host says the VM is gone: a record with no VM is
 // harmless and can be asked about again, and a VM with no record could be
 // removed by nobody from here.
 func (s *server) destroyVM(w http.ResponseWriter, r *http.Request, id string) {
@@ -213,8 +215,8 @@ func (s *server) destroyVM(w http.ResponseWriter, r *http.Request, id string) {
 }
 
 // removeVM asks host to destroy its VM name and, when the host says it is
-// gone, removes the VM's record (id, which may be empty when none was found)
-// and cuts its connection. It returns nothing then, and otherwise the
+// gone, marks the VM's record gone (id, which may be empty when none was
+// found) and cuts its connection. What its sessions said stays readable. It returns nothing then, and otherwise the
 // sentence that says why the VM is still there.
 func (s *server) removeVM(uid int64, id, name string, host store.SyncAgent) string {
 	byHand := " Run reet agent vm destroy " + name + " --confirm on it."
@@ -251,13 +253,21 @@ func (s *server) removeVM(uid int64, id, name string, host store.SyncAgent) stri
 	if id == "" {
 		return ""
 	}
-	removed, err := s.st.RevokeSyncAgent(uid, id)
-	if err != nil {
+	if err := s.st.MarkVMGone(uid, id); err != nil {
 		return err.Error()
 	}
 	s.terminals.Revoke(uid, id)
-	for _, other := range removed {
-		s.terminals.Revoke(uid, other)
+	return ""
+}
+
+// goneVM is the sentence for a machine that is a destroyed VM, and "" for
+// any other. Nothing can run on one again: its disk and its secret are gone.
+func (s *server) goneVM(uid int64, agentID string) string {
+	agents, _ := s.st.SyncAgentsWithVMsFor(uid)
+	for _, a := range agents {
+		if a.ID == agentID && a.GoneAt > 0 {
+			return a.Host + " was destroyed, so nothing can start on it. What its sessions said is still here to read."
+		}
 	}
 	return ""
 }

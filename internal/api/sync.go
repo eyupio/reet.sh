@@ -31,9 +31,11 @@ func (s *server) syncState(w http.ResponseWriter, r *http.Request) {
 	// VMs are listed apart, so that everything that reads the machines has none; Machines folds them under their host.
 	agents, vms := []store.SyncAgent{}, []store.SyncAgent{}
 	for _, a := range all {
-		if a.ParentID == "" {
+		switch {
+		case a.ParentID == "":
 			agents = append(agents, a)
-		} else {
+		case a.GoneAt == 0:
+			// A destroyed VM's record is kept for its sessions' history; it is not a VM any more.
 			vms = append(vms, a)
 		}
 	}

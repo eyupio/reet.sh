@@ -1190,6 +1190,143 @@ try {
   expect(errors).toEqual([])
   await context.close()
  }
+ // A saved project that is on GitHub, at a machine that can run VMs: the sentence has a slot of its own for where the
+ // session runs, a reet microVM unless the person says the machine itself. Start makes the VM, clones the project's
+ // repository there with the project's settings, and starts the session in it. Nothing about the machine's folder is asked.
+ const site = () => fproject('fp7','site','/home/dev/site',{baseBranch:'develop', remote:'acme/site'})
+ const siteInVM = () => fproject('fp9','site (2)','/home/ubuntu/reet/repos/acme/site',{host:VMID, machine:'vm-a41f.studio', baseBranch:'develop', origin:'acme/site', cloned:true, temporary:true, position:2})
+ const squeezed = async bar => (await bar.locator('.sentence').evaluate(el => el.textContent)).replace(/\s+/g, '')
+ // Opens Home's launch bar on the saved project `site`.
+ async function openSite(page, touch) {
+  await page.goto(base)
+  await page.evaluate(() => { location.hash = 'launch' })
+  const bar = page.getByRole('form',{name:'Start a session'})
+  await expect.poll(() => bar.locator('.sentence').evaluate(el => el.textContent), {timeout:20000}).toMatch(/Notes|site/)
+  const slot = async name => {
+   if (touch) {
+    if (!await page.getByRole('dialog',{name:'Change the launch'}).count()) await bar.getByRole('button',{name:'Change',exact:true}).click()
+    await page.getByRole('dialog',{name:'Change the launch'}).getByRole('button',{name}).click()
+   } else await bar.getByRole('button',{name}).first().click()
+  }
+  const closeSheet = async () => { if (touch) { await page.keyboard.press('Escape'); await expect(page.getByRole('dialog',{name:'Change the launch'})).toHaveCount(0) } }
+  await slot(/^Project/)
+  await page.getByRole('listbox').last().getByRole('option',{name:/^site/}).click()
+  await expect.poll(() => squeezed(bar)).toContain('onsiteatstudio')
+  return {bar, slot, closeSheet}
+ }
+ for (const screen of [{width:1440, theme:'light'}, {width:390, height:780, theme:'dark', touch:true}]) {
+  if (!run(`launch bar saved project in a VM (${screen.width} px)`)) continue
+  const {context,page,errors,box,fleet} = await vmScene({...screen, projects:[notes(), site()]})
+  const {bar, slot, closeSheet} = await openSite(page, screen.touch)
+  await expect.poll(() => squeezed(bar)).toContain('atstudioinareetmicroVMfromdevelop')
+  expect(await squeezed(bar)).not.toContain('worktree')
+  const CLONES = "Clones acme/site from GitHub. Work on studio that isn't there is not in it."
+  if (screen.touch) await expect(bar.locator('.summary-text')).toHaveText(/site at studio · develop · reet microVM/)
+  else await expect(bar.getByText(CLONES,{exact:true})).toBeVisible()
+  // The slot: two choices, the microVM chosen, and what a microVM is said under them.
+  await slot(/^Runs: a reet microVM$/)
+  const list = page.getByRole('listbox',{name:'Runs'})
+  await expect(list.getByRole('option')).toHaveText(['a reet microVM', 'the machine itself'])
+  await expect(list.getByRole('option',{name:'a reet microVM'})).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByText(`${FRESH} Once its sessions are done reet destroys it, unless its clone holds work that isn't on GitHub.`,{exact:true})).toBeVisible()
+  if (screen.touch) await expect(page.getByRole('dialog',{name:'Change the launch'}).getByText(CLONES,{exact:true})).toBeVisible()
+  expect(await noSideways(page)).toBe(true)
+  if (process.env.REET_UI_SCREENSHOTS) await page.screenshot({path:`${process.env.REET_UI_SCREENSHOTS}/launch-saved-vm-${screen.width}-${screen.theme}.png`})
+  await page.keyboard.press('Escape')
+  await closeSheet()
+  await bar.getByRole('textbox',{name:'Describe the job'}).fill('Fix the failing tests')
+  const steps = [{state:'cloning',stage:'clone'}]
+  box.outcome = () => steps.shift() ?? (fleet.vms = [theVM()], box.projects = [notes(), site(), siteInVM()], {state:'done', project:siteInVM()})
+  const start = bar.getByRole('button',{name:/^Start the session$/})
+  await start.click()
+  await expect(bar.locator('.status')).toHaveText('Starting a reet microVM on studio…')
+  await expect(bar.getByText('This can take a few minutes. Please keep this page open.',{exact:true})).toBeVisible()
+  expect(box.starts).toEqual([{host:'a1', repo:'acme/site', name:'', temporary:true, vm:true, like:'fp7'}])
+  // While the VM is made nothing can be started a second time, and nothing has been asked of the machine's folder.
+  await expect(start).toBeDisabled()
+  expect(box.posts).toEqual([])
+  box.finish = true
+  await expect(bar.locator('.status')).toHaveText('Cloning acme/site in the microVM…', {timeout:10000})
+  await expect.poll(() => box.posts.length, {timeout:15000}).toBe(1)
+  expect(box.posts[0]).toMatchObject({agentId:VMID, dir:'/home/ubuntu/reet/repos/acme/site', projectId:'fp9', base:'develop', prompt:'Fix the failing tests'})
+  expect(box.posts[0].yolo).toBeUndefined()
+  expect(box.starts.length).toBe(1)
+  expect(box.checks.filter(c => c.dir === '/home/dev/site')).toEqual([])
+  expect(box.confirms).toBe(0)
+  expect(errors).toEqual([])
+  await context.close()
+ }
+ if (run('launch bar saved project on the machine')) {
+  // The machine itself is the start it has always been: no VM is made, and the folder there is what is checked.
+  const {context,page,box} = await vmScene({projects:[notes(), site()]})
+  const {bar, slot} = await openSite(page)
+  await slot(/^Runs: a reet microVM$/)
+  await page.getByRole('listbox',{name:'Runs'}).getByRole('option',{name:'the machine itself'}).click()
+  await expect.poll(() => squeezed(bar)).toContain('atstudioonthemachineitselffromdevelopinafreshworktree')
+  await expect(bar.getByText(/Clones acme\/site/)).toHaveCount(0)
+  await bar.getByRole('textbox',{name:'Describe the job'}).fill('Fix the failing tests')
+  await bar.getByRole('button',{name:/^Start the session$/}).click()
+  await expect.poll(() => box.checks.some(c => c.dir === '/home/dev/site')).toBe(true)
+  expect(box.starts).toEqual([])
+  await context.close()
+ }
+ if (run('launch bar saved project in a VM that fails')) {
+  // The machine could not make the VM: the reason is said, nothing starts, and the bar still names the saved project.
+  const {context,page,box} = await vmScene({projects:[notes(), site()]})
+  const {bar} = await openSite(page)
+  box.outcome = {state:'failed', code:'vm_failed', sentence:'studio is already running its 2 VMs.'}
+  box.finish = true
+  await bar.getByRole('button',{name:/^Start the session$/}).click()
+  await expect(bar.locator('.status')).toHaveText(/studio is already running its 2 VMs\./, {timeout:10000})
+  expect(box.posts).toEqual([])
+  expect(await squeezed(bar)).toContain('onsiteatstudioinareetmicroVM')
+  await expect(bar.getByRole('button',{name:/^Start the session$/})).toBeEnabled()
+  await context.close()
+ }
+ if (run('launch bar saved project in a VM asks again')) {
+  // A YOLO yes given for the machine is not one for its microVM: once the microVM exists the start is asked for again,
+  // naming it, and nothing starts until then.
+  let {context,page,box,fleet} = await vmScene({projects:[notes(), site()]})
+  let {bar} = await openSite(page)
+  const made = extra => () => (fleet.vms = [theVM(extra)], box.projects = [notes(), site(), siteInVM()], {state:'done', project:siteInVM(), ...(extra?.withoutSkills ? {withoutSkills:true} : {})})
+  await bar.getByRole('radiogroup',{name:'Approvals'}).getByRole('radio',{name:'YOLO'}).click()
+  await page.getByRole('alertdialog',{name:'Turn on YOLO for this launch?'}).getByRole('button',{name:'Turn on YOLO'}).click()
+  box.outcome = made()
+  box.finish = true
+  await bar.getByRole('button',{name:/^Start the session$/}).click()
+  const again = page.getByRole('alertdialog',{name:'Start this session on YOLO?'})
+  await expect(again).toBeVisible({timeout:15000})
+  await expect(again).toContainText('changing files on studio · reet microVM.')
+  expect(box.starts.length).toBe(1)
+  expect(box.posts).toEqual([])
+  await again.getByRole('button',{name:'Start with YOLO'}).click()
+  await expect.poll(() => box.posts.length).toBe(1)
+  expect(box.posts[0]).toMatchObject({agentId:VMID, projectId:'fp9', yolo:true})
+  await context.close()
+  // A microVM whose reet has no such agent: the bar says so at the microVM's project and starts nothing.
+  ;({context,page,box,fleet} = await vmScene({projects:[notes(), site()]}))
+  ;({bar} = await openSite(page))
+  box.outcome = made({capabilities:caps({repoClone:true, tools:[]})})
+  box.finish = true
+  await bar.getByRole('button',{name:/^Start the session$/}).click()
+  await expect.poll(() => squeezed(bar), {timeout:15000}).toContain('onsite(2)atstudio·reetmicroVM')
+  await expect(bar.locator('.status')).not.toHaveText('')
+  expect(box.posts).toEqual([])
+  await context.close()
+  // One whose skills had not arrived: said, and the next press carries on without them, in the same microVM.
+  ;({context,page,box,fleet} = await vmScene({projects:[notes(), site()]}))
+  ;({bar} = await openSite(page))
+  box.outcome = made({withoutSkills:true})
+  box.finish = true
+  await bar.getByRole('button',{name:/^Start the session$/}).click()
+  await expect(bar.getByText('The microVM is ready, but its skills had not arrived. Start to carry on without them.')).toBeVisible({timeout:15000})
+  expect(box.posts).toEqual([])
+  await bar.getByRole('button',{name:/^Start the session$/}).click()
+  await expect.poll(() => box.posts.length).toBe(1)
+  expect(box.posts[0]).toMatchObject({agentId:VMID, projectId:'fp9', base:'develop'})
+  expect(box.starts.length).toBe(1)
+  await context.close()
+ }
  if (run('launch bar repository on the machine')) {
   const {context,page,box} = await vmScene({})
   const {bar, d} = await openRepo(page)
@@ -1202,7 +1339,12 @@ try {
   await d.getByRole('button',{name:'Use this repository',exact:true}).click()
   await expect(d).toHaveCount(0, {timeout:10000})
   expect(box.starts).toEqual([{host:'a1', repo:'eyupio/reet.sh', name:'', temporary:true}])
-  await expect.poll(() => bar.locator('.sentence').evaluate(el => el.textContent)).toContain('atstudiofrom')
+  // The dialog's answer stands in the bar: Start does not move it into a microVM.
+  await expect.poll(() => squeezed(bar)).toContain('atstudioonthemachineitselffrom')
+  await bar.getByRole('button',{name:/^Start the session$/}).click()
+  await expect.poll(() => box.posts.length).toBe(1)
+  expect(box.posts[0]).toMatchObject({agentId:'a1', projectId:'fp9'})
+  expect(box.starts.length).toBe(1)
   await context.close()
  }
  if (run('launch bar repository where VMs cannot run')) {

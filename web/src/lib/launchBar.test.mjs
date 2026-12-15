@@ -711,6 +711,9 @@ test('a project on GitHub at a machine that runs reet microVMs starts in one, un
   assert.equal(words(host), 'Run Claude Code with sonnet on reet at studio on the machine itself from main in a fresh worktree · thinking default')
   assert.deepEqual(slots(host), ['agent', 'model', 'project', 'machine', 'runs', 'branch', 'worktree', 'effort'])
   assert.equal(summary(host), 'Claude Code on reet at studio · main · fresh worktree · thinking default')
+  // The machine itself is said for one project: another project starts in a microVM again, as a second session there does not.
+  assert.equal(withProject(choice({ onMachine: true }), list[1], {}).onMachine, undefined)
+  assert.equal(afterLaunch(choice({ onMachine: true })).onMachine, true)
   // Where none is offered the sentence does not mention it.
   assert.equal(slots(sentence(choice(), projects, all)).includes('runs'), false)
 })

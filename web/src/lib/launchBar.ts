@@ -177,7 +177,7 @@ export function withProject(choice: LaunchChoice, project: LaunchProject, profil
   const sameAgent = next.agent === choice.agent
   const keepModel = !!options.explicitModel && sameAgent
   const keepEffort = !!options.explicitEffort && sameAgent
-  const { homeMachine: _home, chat: _chat, trust: _trust, ...rest } = choice
+  const { homeMachine: _home, chat: _chat, trust: _trust, onMachine: _onMachine, ...rest } = choice
   const chat = supportsChat(next.agent, project.host, options.machines) && choice.chat !== false
   const out: LaunchChoice = {
     ...rest, agent: next.agent, model: keepModel ? choice.model : next.model, projectIds: [project.id],

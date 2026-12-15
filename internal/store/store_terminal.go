@@ -237,11 +237,12 @@ type RemoteAgentCapabilities struct {
 // write before quota/idempotency reads serializes even separate Store handles
 // (SQLite WAL deferred read-then-write transactions cannot safely upgrade).
 func lockRemoteAgent(tx *sql.Tx, uid int64, agentID string, terminal bool) error {
-	role := ""
+	// A destroyed VM's record is kept for its sessions, so the person may still act on those, and the VM may do nothing.
+	role, gone := " AND gone_at=0", ""
 	if terminal {
-		role = " AND u.role<>'viewer'"
+		role, gone = "", " AND u.role<>'viewer'"
 	}
-	r, err := tx.Exec(`UPDATE sync_agents SET id=id WHERE id=? AND user_id=? AND EXISTS(SELECT 1 FROM users u WHERE u.id=? AND u.disabled_at=0`+role+`)`, agentID, uid, uid)
+	r, err := tx.Exec(`UPDATE sync_agents SET id=id WHERE id=? AND user_id=?`+role+` AND EXISTS(SELECT 1 FROM users u WHERE u.id=? AND u.disabled_at=0`+gone+`)`, agentID, uid, uid)
 	if err != nil {
 		return err
 	}
@@ -743,8 +744,11 @@ func archiveTerminalTx(tx *sql.Tx, uid int64, sessionID string) error {
 	if err = clearArchivedDeskSessionTx(tx, uid, session.ID); err != nil {
 		return err
 	}
-	_, err = tx.Exec(`UPDATE terminal_chat_queue SET text='',images='[]',state='removed',note='',revision=revision+1 WHERE session_id=? AND user_id=?`, session.ID, uid)
-	return err
+	if _, err = tx.Exec(`UPDATE terminal_chat_queue SET text='',images='[]',state='removed',note='',revision=revision+1 WHERE session_id=? AND user_id=?`, session.ID, uid); err != nil {
+		return err
+	}
+	// Last, as it takes the session with it: a destroyed VM's record was kept only for what could still be opened.
+	return dropGoneVMTx(tx, uid, session.AgentID)
 }
 
 // clearArchivedPrompt drops the opening prompt of a session that has an archive
@@ -1026,7 +1030,10 @@ func archiveTerminalOnClose(tx *sql.Tx, uid int64, agentID, sessionID string) er
 	if err := clearArchivedPrompt(tx, uid, sessionID); err != nil {
 		return err
 	}
-	return clearArchivedDeskSessionTx(tx, uid, sessionID)
+	if err := clearArchivedDeskSessionTx(tx, uid, sessionID); err != nil {
+		return err
+	}
+	return dropGoneVMTx(tx, uid, agentID)
 }
 
 // ObserveTerminalStateFor applies authenticated, generation-fenced reconciliation.

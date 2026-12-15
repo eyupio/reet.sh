@@ -206,6 +206,10 @@ func (s *server) releaseSessionWorktree(ctx context.Context, uid int64, sess sto
 	default:
 		return &worktreeHold{Status: http.StatusConflict, Code: "session_running", Msg: "End the session and wait for it to stop before removing it. Its worktree is still in use."}
 	}
+	// A destroyed VM's worktrees went with its disk: there is nothing to remove and nobody to ask.
+	if s.goneVM(uid, sess.AgentID) != "" {
+		return nil
+	}
 	// The worktrees made for the session's extra folders go first, so a
 	// session is never left with its own gone and one of theirs unmanaged.
 	if hold := s.releaseExtraWorktrees(ctx, uid, sess, project, run); hold != nil {

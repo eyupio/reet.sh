@@ -396,8 +396,13 @@ func (s *server) terminalChatReattach(w http.ResponseWriter, r *http.Request) {
 	if !terminalOptionalJSON(w, r, &in) {
 		return
 	}
-	if _, err := s.st.TerminalSessionFor(s.uid(r), id); err != nil {
+	session, err := s.st.TerminalSessionFor(s.uid(r), id)
+	if err != nil {
 		writeErr(w, 404, "that reet session is not available")
+		return
+	}
+	if gone := s.goneVM(s.uid(r), session.AgentID); gone != "" {
+		writeErrCode(w, 409, "vm_destroyed", "", gone, "")
 		return
 	}
 	if err := s.terminals.ReattachChat(r.Context(), s.uid(r), id, in.Trust); err != nil {

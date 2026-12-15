@@ -106,7 +106,7 @@ func TestAgentVMStatusSaysWhatIsMissing(t *testing.T) {
 		}
 	}
 	var help bytes.Buffer
-	if err := RunAgent([]string{"vm", "--help"}, &help, "test"); err != nil || !strings.Contains(help.String(), "reet agent vm status|on|off") {
+	if err := RunAgent([]string{"vm", "--help"}, &help, "test"); err != nil || !strings.Contains(help.String(), "reet agent vm setup|status|on|off") {
 		t.Fatalf("help: %q %v", help.String(), err)
 	}
 }

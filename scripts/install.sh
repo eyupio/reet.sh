@@ -187,6 +187,11 @@ if [ -n "$server_url" ]; then
       printf 'Native service setup was unavailable. Starting in the background; run reet agent run again after login or reboot.\n'
       "$install_dir/reet" agent restart
     fi
+    # Sessions in VMs are a second local opt-in. The command asks once, in a terminal only, and says nothing
+    # where VMs cannot be; whatever it does, the machine stays connected.
+    if [ -z "$sync_only" ]; then
+      "$install_dir/reet" agent vm setup --offer || true
+    fi
   }
   # curl | sh uses stdin for the script. Read the enrolment code from the
   # actual terminal, without ever embedding it in the command or shell history.

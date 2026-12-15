@@ -225,6 +225,11 @@ esac
 				if tc.fallback {
 					want += "<agent><restart>\n"
 				}
+				// Where sessions were turned on, the owner is asked about VMs too; the command itself says
+				// nothing where they cannot be, and asks nothing without a terminal.
+				if !tc.failConnect && tc.terminal && !tc.failTerminal {
+					want += "<agent><vm><setup><--offer>\n"
+				}
 				if string(commands) != want {
 					t.Fatalf("connection arguments changed: %q", commands)
 				}

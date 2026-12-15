@@ -26,7 +26,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/vmhost"
 )
 
-const agentVMUsage = "reet agent vm status|on|off|limits|prepare|signin set NAME|signin remove NAME|start NAME|stop NAME|destroy NAME --confirm [--config PATH]; limits [--vms N] [--cpus N] [--memory-mib N] [--disk-gib N]; prepare [--agent claude] [--setup FILE] [--image FILE]"
+const agentVMUsage = "reet agent vm setup|status|on|off|limits|prepare|signin set NAME|signin remove NAME|start NAME|stop NAME|destroy NAME --confirm [--config PATH]; limits [--vms N] [--cpus N] [--memory-mib N] [--disk-gib N]; prepare [--agent claude] [--setup FILE] [--image FILE]; setup [--offer]"
 
 // vmStopGrace is how long a guest gets to shut itself down before its VM is
 // ended as a power cut would end it.
@@ -676,6 +676,17 @@ func vmNext(out io.Writer, c agentConfig, missing []string) {
 	fmt.Fprintln(out, "Ready. In reet, choose Start an agent, then Runs: In a reet microVM.")
 }
 
+// vmSetOn keeps the owner's answer to hosting VMs on this machine.
+func vmSetOn(config string, on bool) error {
+	return editAgentConfig(config, func(s *agentConfig) error {
+		if s.VMs == nil {
+			s.VMs = &vmSettings{}
+		}
+		s.VMs.On = on
+		return nil
+	})
+}
+
 func vmLimitsLine(l vmhost.Limits) string {
 	return fmt.Sprintf("Limits: %d VMs at once, %d CPUs, %d MiB, %d GiB disk each", l.MaxVMs, l.CPUs, l.MemoryMiB, l.DiskGiB)
 }
@@ -683,13 +694,19 @@ func vmLimitsLine(l vmhost.Limits) string {
 // runAgentVM is reet agent vm: whether this machine hosts VMs, within which
 // limits, and its VMs. No controller message reaches any of it yet.
 func runAgentVM(args []string, out io.Writer, version string) error {
+	return agentVM(args, out, version, true)
+}
+
+// agentVM is runAgentVM; the set-up, which says what is next itself, runs
+// its steps with next false.
+func agentVM(args []string, out io.Writer, version string, next bool) error {
 	usage := errors.New("usage: " + agentVMUsage)
 	if len(args) == 0 {
 		return usage
 	}
 	if args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
 		fmt.Fprintln(out, agentVMUsage)
-		fmt.Fprintln(out, "Virtual machines on this machine, each a copy of its template that reet starts and stops. Off until reet agent vm on.\nstart also enrols a new VM under this machine, with terminal access on, so it is listed under this machine in reet; a VM started again is enrolled already.\nstop keeps the VM's disk, so start boots it again as it was; destroy deletes the disk.\nprepare makes the template every VM starts as: a stock image with reet, tmux, git and gh, Claude Code with --agent claude, and whatever a --setup script installs.\nsignin set NAME asks for a value (an API key, a token; it is not shown, and may be piped in) that each VM is handed as NAME when it starts, in memory only; signin remove NAME stops that.")
+		fmt.Fprintln(out, "Virtual machines on this machine, each a copy of its template that reet starts and stops. Off until reet agent vm on.\nsetup asks about each step in turn: turning VMs on, making the template with Claude Code, and the sign-ins each VM is handed. The other commands are those steps one at a time.\nstart also enrols a new VM under this machine, with terminal access on, so it is listed under this machine in reet; a VM started again is enrolled already.\nstop keeps the VM's disk, so start boots it again as it was; destroy deletes the disk.\nprepare makes the template every VM starts as: a stock image with reet, tmux, git and gh, Claude Code with --agent claude, and whatever a --setup script installs.\nsignin set NAME asks for a value (an API key, a token; it is not shown, and may be piped in) that each VM is handed as NAME when it starts, in memory only; signin remove NAME stops that.")
 		return nil
 	}
 	if args[0] == "take-signins" {
@@ -801,13 +818,7 @@ func runAgentVM(args []string, out io.Writer, version string) error {
 			return err
 		}
 	case "on", "off":
-		if err := editAgentConfig(path, func(s *agentConfig) error {
-			if s.VMs == nil {
-				s.VMs = &vmSettings{}
-			}
-			s.VMs.On = mode == "on"
-			return nil
-		}); err != nil {
+		if err := vmSetOn(path, mode == "on"); err != nil {
 			return err
 		}
 	case "limits":
@@ -872,14 +883,18 @@ func runAgentVM(args []string, out io.Writer, version string) error {
 			}
 			fmt.Fprintf(out, "%s  %s  %d MiB\n", vm.Name, state, vm.DiskBytes>>20)
 		}
-		vmNext(out, c, missing)
+		if next {
+			vmNext(out, c, missing)
+		}
 	case "on":
 		fmt.Fprintf(out, "VMs are on for %s.\n", c.Host)
 		missing := vmCheck(h, c, true)
 		if len(missing) > 0 {
 			printVMCheck(out, missing)
 		}
-		vmNext(out, c, missing)
+		if next {
+			vmNext(out, c, missing)
+		}
 	case "off":
 		fmt.Fprintf(out, "VMs are off for %s. Running VMs keep running; stop them with reet agent vm stop.\n", c.Host)
 	case "limits":
@@ -944,7 +959,9 @@ func runAgentVM(args []string, out io.Writer, version string) error {
 		if c, err = loadAgentConfig(path); err != nil {
 			return err
 		}
-		vmNext(out, c, vmCheck(h, c, true))
+		if next {
+			vmNext(out, c, vmCheck(h, c, true))
+		}
 	case "start":
 		if !on {
 			return errors.New("VMs are off on this machine. Turn them on with reet agent vm on.")

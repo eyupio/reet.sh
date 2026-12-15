@@ -1,0 +1,233 @@
+package scan
+
+import (
+	"bytes"
+	"io"
+	"os"
+	"strings"
+	"testing"
+)
+
+// atATerminal makes the set-up read its answers as if they were typed, on a
+// Linux machine.
+func atATerminal(t *testing.T) {
+	t.Helper()
+	oldInteractive, oldOS := vmInteractive, vmOS
+	vmInteractive, vmOS = func(io.Reader) bool { return true }, "linux"
+	t.Cleanup(func() { vmInteractive, vmOS = oldInteractive, oldOS })
+}
+
+func vmSetupRun(t *testing.T, config, answers string, args ...string) (string, error) {
+	t.Helper()
+	var out bytes.Buffer
+	err := runVMSetup(append(args, "--config", config), strings.NewReader(answers), &out, "test")
+	return out.String(), err
+}
+
+func TestVMSetupWalksAFreshMachine(t *testing.T) {
+	config, _ := vmMachine(t)
+	_, asked := preparing(t)
+	atATerminal(t)
+	typed(t, "a-hidden-value\n")
+	out, err := vmSetupRun(t, config, "yes\n\nyes\nno\n")
+	if err != nil {
+		t.Fatalf("set-up: %v\n%s", err, out)
+	}
+	for _, want := range []string{
+		"reet · run agent sessions in VMs on studio\n",
+		"\n1 of 4  This machine\n  ✓ ",
+		"\n2 of 4  Turn VMs on\n",
+		"  ✓ VMs are on\n",
+		"\n3 of 4  The template\n",
+		"The template is ready.",
+		"\n4 of 4  Sign-ins handed to each VM\n",
+		"Each VM started from now on is handed ANTHROPIC_API_KEY.\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("set-up did not say %q:\n%s", want, out)
+		}
+	}
+	if !strings.HasSuffix(out, vmReady) || strings.Count(out, "Ready.") != 1 || strings.Contains(out, "a-hidden-value") {
+		t.Fatalf("set-up ended:\n%s", out)
+	}
+	c := loaded(t, config)
+	if !c.VMs.On || c.VMs.TemplateAgent != "claude" || c.VMs.SignIns["ANTHROPIC_API_KEY"] != "a-hidden-value" {
+		t.Fatalf("stored on=%v agent=%q", c.VMs.On, c.VMs.TemplateAgent)
+	}
+	if _, has := c.VMs.SignIns["GH_TOKEN"]; has {
+		t.Fatal("a sign-in that was declined was stored")
+	}
+	if len(*asked) != 1 || len((*asked)[0].Setup) != 1 {
+		t.Fatalf("the template was built %d times, or without Claude Code", len(*asked))
+	}
+}
+
+func TestVMSetupStopsOnAMachineThatCannot(t *testing.T) {
+	config, _ := vmMachine(t, "This machine has no /dev/kvm.", "passt is not installed.")
+	atATerminal(t)
+	out, err := vmSetupRun(t, config, "yes\nyes\nyes\nyes\n")
+	if err == nil || !strings.Contains(err.Error(), "reet agent vm setup") {
+		t.Fatalf("set-up on a machine that cannot: %v", err)
+	}
+	for _, want := range []string{"  ✕ This machine has no /dev/kvm.\n", "  ✕ passt is not installed.\n", "sudo apt-get install qemu-system-x86 qemu-utils passt\n"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("set-up did not say %q:\n%s", want, out)
+		}
+	}
+	if c := loaded(t, config); (c.VMs != nil && c.VMs.On) || strings.Contains(out, "2 of 4") {
+		t.Fatalf("VMs were turned on where they cannot run:\n%s", out)
+	}
+}
+
+func TestVMSetupChangesNothingWhenDeclined(t *testing.T) {
+	config, _ := vmMachine(t)
+	_, asked := preparing(t)
+	atATerminal(t)
+	out, err := vmSetupRun(t, config, "no\n")
+	if err != nil || !strings.HasSuffix(out, "VMs stay off. Nothing was changed.\n") {
+		t.Fatalf("declined: %v\n%s", err, out)
+	}
+	if c := loaded(t, config); c.VMs != nil || len(*asked) != 0 {
+		t.Fatalf("declining changed something: %+v", c.VMs)
+	}
+}
+
+func TestVMSetupSkipsWhatIsDone(t *testing.T) {
+	config, h := vmMachine(t)
+	_, asked := preparing(t)
+	atATerminal(t)
+	vmOK(t, config, "on")
+	vmOK(t, config, "prepare", "--agent", "claude")
+	if err := os.MkdirAll(h.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.Template(), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"CLAUDE_CODE_OAUTH_TOKEN", "GH_TOKEN"} {
+		typed(t, "a-hidden-value")
+		vmOK(t, config, "signin", "set", name)
+	}
+	// Nothing is asked, so nothing typed is read.
+	out, err := vmSetupRun(t, config, "")
+	if err != nil {
+		t.Fatalf("set-up with everything done: %v\n%s", err, out)
+	}
+	for _, want := range []string{"  ✓ VMs are on\n", ", with Claude Code in it\n", "  ✓ CLAUDE_CODE_OAUTH_TOKEN is handed to each VM\n", "  ✓ GH_TOKEN is handed to each VM\n"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("set-up did not say %q:\n%s", want, out)
+		}
+	}
+	if len(*asked) != 1 || !strings.HasSuffix(out, "\n"+vmReady) {
+		t.Fatalf("a template that has Claude Code was built again, or the end is wrong:\n%s", out)
+	}
+}
+
+func TestVMSetupOffersToRebuildATemplateWithNoAgent(t *testing.T) {
+	config, h := vmMachine(t)
+	_, asked := preparing(t)
+	atATerminal(t)
+	vmOK(t, config, "on")
+	vmOK(t, config, "prepare")
+	if err := os.MkdirAll(h.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.Template(), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Enter keeps the template: building again is never the default.
+	out, err := vmSetupRun(t, config, "\nno\n")
+	if err != nil || !strings.Contains(out, "reet installed no agent in it.\n") || len(*asked) != 1 {
+		t.Fatalf("kept: %v, built %d times\n%s", err, len(*asked), out)
+	}
+	if strings.Contains(out, "Anthropic API key") {
+		t.Fatalf("a key for Claude Code was asked for a template without it:\n%s", out)
+	}
+	if out, err = vmSetupRun(t, config, "yes\nno\nno\n"); err != nil || len(*asked) != 2 || loaded(t, config).VMs.TemplateAgent != "claude" {
+		t.Fatalf("rebuilt: %v, built %d times\n%s", err, len(*asked), out)
+	}
+}
+
+func TestVMSetupWithoutATerminalChangesNothing(t *testing.T) {
+	config, _ := vmMachine(t)
+	out, err := vmSetupRun(t, config, "yes\nyes\nyes\nyes\n")
+	if err == nil || !strings.Contains(err.Error(), "reet agent vm on") || !strings.Contains(err.Error(), "reet agent vm prepare --agent claude") {
+		t.Fatalf("set-up without a terminal: %v\n%s", err, out)
+	}
+	if c := loaded(t, config); c.VMs != nil {
+		t.Fatalf("set-up without a terminal changed %+v", c.VMs)
+	}
+}
+
+func TestVMSetupStopsWhenInputEnds(t *testing.T) {
+	config, _ := vmMachine(t)
+	_, asked := preparing(t)
+	atATerminal(t)
+	out, err := vmSetupRun(t, config, "yes\n")
+	if err == nil || !strings.Contains(err.Error(), "reet agent vm setup") {
+		t.Fatalf("input ended at the template's question: %v\n%s", err, out)
+	}
+	// What was answered yes stays; what was not asked did not happen.
+	if c := loaded(t, config); !c.VMs.On || len(*asked) != 0 {
+		t.Fatalf("on=%v, built %d times", c.VMs.On, len(*asked))
+	}
+}
+
+func TestTheOfferAsksOnceAndDefaultsToNo(t *testing.T) {
+	config, _ := vmMachine(t)
+	_, asked := preparing(t)
+	atATerminal(t)
+	out, err := vmSetupRun(t, config, "\n", "--offer")
+	if err != nil || !strings.Contains(out, "your machine, your consent") || !strings.HasSuffix(out, "VMs stay off. Turn them on later with reet agent vm setup --config '"+config+"'.\n") {
+		t.Fatalf("offer, Enter: %v\n%s", err, out)
+	}
+	if c := loaded(t, config); c.VMs != nil {
+		t.Fatalf("Enter turned VMs on: %+v", c.VMs)
+	}
+	// Yes is the consent: the set-up does not ask to turn VMs on a second time.
+	out, err = vmSetupRun(t, config, "yes\nno\nno\nno\n", "--offer")
+	if err != nil || !loaded(t, config).VMs.On || len(*asked) != 0 || strings.Contains(out, "Let reet start VMs") {
+		t.Fatalf("offer, yes: %v\n%s", err, out)
+	}
+	// Input that ends pauses the set-up and never fails the installer.
+	vmOK(t, config, "off")
+	out, err = vmSetupRun(t, config, "yes\n", "--offer")
+	if err != nil || !strings.Contains(out, "VM set-up paused: ") || !strings.HasSuffix(out, "Resume with: reet agent vm setup --config '"+config+"'\n") {
+		t.Fatalf("offer, input ended: %v\n%s", err, out)
+	}
+}
+
+func TestTheOfferSaysNothingWhereVMsCannotBe(t *testing.T) {
+	config, _ := vmMachine(t)
+	atATerminal(t)
+	vmOS = "darwin"
+	if out, err := vmSetupRun(t, config, "yes\n", "--offer"); err != nil || out != "" {
+		t.Fatalf("offer off Linux: %v %q", err, out)
+	}
+	vmOS = "linux"
+	vmOK(t, config, "on")
+	if out, err := vmSetupRun(t, config, "yes\n", "--offer"); err != nil || out != "" {
+		t.Fatalf("offer with VMs on: %v %q", err, out)
+	}
+	vmOK(t, config, "off")
+	if err := editAgentConfig(config, func(c *agentConfig) error { c.TerminalEnabled = false; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := vmSetupRun(t, config, "yes\n", "--offer"); err != nil || out != "" {
+		t.Fatalf("offer with terminal access off: %v %q", err, out)
+	}
+}
+
+func TestTheOfferWithoutATerminalIsOneLine(t *testing.T) {
+	config, _ := vmMachine(t)
+	oldOS := vmOS
+	vmOS = "linux"
+	t.Cleanup(func() { vmOS = oldOS })
+	want := "Running agent sessions in VMs is a separate local opt-in. Run reet agent vm setup --config '" + config + "' in your terminal to turn it on for this machine.\n"
+	if out, err := vmSetupRun(t, config, "yes\n", "--offer"); err != nil || out != want {
+		t.Fatalf("offer without a terminal: %v %q", err, out)
+	}
+	if c := loaded(t, config); c.VMs != nil {
+		t.Fatalf("it changed %+v", c.VMs)
+	}
+}

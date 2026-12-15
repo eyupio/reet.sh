@@ -13,8 +13,8 @@ What changed.
   yet.
 - A machine offers it (the capability `vmEnd`) to a controller that knows the name, with terminal access on, when
   its agent has the VM code. It does not need VMs to be on: off stops new VMs, not the ending of old ones. A locked
-  machine serves a shutdown and refuses a destroy, at its gate and again where the work reads the lock
-  (`internal/agenthealth/agent.go`, `vmEnd` in `internal/scan/agent_vm.go`).
+  machine ends no VM for its controller, either way: its gate refuses the request, and the work reads the lock again
+  before a destroy (`internal/agenthealth/agent.go`, `vmEnd` in `internal/scan/agent_vm.go`).
 - The handler shares the machine's one VM slot with making one, and holds it until the work returns: a delete
   cannot be stopped, and no VM is made beside one (`internal/terminalagent/conn_vm.go`). It answers `timed_out` at
   2 minutes.
@@ -29,16 +29,20 @@ What changed.
   (`web/src/lib/MachineFleet.svelte`).
 
 Checked. Tests at each layer, each written first and seen to fail: the two bodies and the capability
-(`internal/terminalproto/vm_end_test.go`); negotiation, the capability without VMs on, the gate, and a locked
-machine serving a shutdown and no destroy (`internal/agenthealth/vm_end_test.go`); the handler's feature, consent,
-answer and the slot shared with making one (`internal/terminalagent/vm_end_test.go`); the work against the
-shell-script VMs (`internal/scan/agent_vm_test.go`): destroyed with its disk and its mark, shut down with its disk
-kept, a VM that is gone, a locked machine, VMs off, a failure sentence made plain; the controller's call
-(`internal/terminalbroker/vm_end_test.go`); the route (`internal/api/vm_destroy_test.go`): the host asked for the
-VM's own name, the record and connection gone, the name free again, eight ways the record is kept with its
-sentence, and a machine's id refused. The browser suite `web/tests/machine-vm-host.e2e.mjs` at 390 px light and
-1440 px dark: cancel asks nothing, a refusal is shown and the VM stays, a destroy removes it, the button is 44 px
-tall on a phone. `machines-fleet.e2e.mjs` and `npm run check` pass.
+(`internal/terminalproto/vm_end_test.go`); negotiation, the capability without VMs on, the gate, and a locked machine
+ending no VM (`internal/agenthealth/vm_end_test.go`); the handler's feature, consent, answer and the slot shared with
+making one (`internal/terminalagent/vm_end_test.go`); the work against the shell-script VMs
+(`internal/scan/agent_vm_test.go`): destroyed with its disk and its mark, shut down with its disk kept, a VM that is
+gone, a locked machine, VMs off, a failure sentence made plain; the controller's call
+(`internal/terminalbroker/vm_end_test.go`); the route (`internal/api/vm_destroy_test.go`): the host asked for the VM's
+own name, the record and connection gone, the name free again, ten ways the record is kept with its sentence, and a
+machine's id refused. The browser suite `web/tests/machine-vm-host.e2e.mjs` at 390 px light and 1440 px dark: cancel
+asks nothing, a refusal is shown and the VM stays, a destroy removes it, the button is 44 px tall on a phone.
+`machines-fleet.e2e.mjs` and `npm run check` pass. Six safeguards were switched off one at a time and each failed its
+test. A fresh review of the whole branch found three things, each fixed with a test seen to fail first: a shutdown
+asked of a locked machine was let past the gate and then refused further in, so now both forms are refused at the
+gate; a connected host that never answered was worded as not connected; and so was a connected host with terminal
+access off.
 
 Not checked. No real VM: nothing here has KVM, so no disk was deleted by this path outside the shell-script VMs.
 
@@ -54,6 +58,14 @@ Known and left.
   both.
 - Nothing sends `keep`. Shutting a VM down from the controller is wired on the machine and unused.
 - The host is asked on the server's own context, so a request the browser gave up on runs to its limit.
+- No test proves the slot is held until a delete returns, only that ending and making share it.
+- `vmEnd` trusts the wire's rule for a VM's name and does not check it again.
+- "Another account's VM" is tested with an id that does not exist, not with a second account's VM.
+- A destroy whose outcome is unknown (the host did not answer in time) records no event.
+- The browser suite does not prove "Destroying…", the disabled buttons, or that a read-only viewer sees no button.
+- A host whose agent settings cannot be read is worded as an older reet or terminal access off.
+- A record whose VM was removed by hand, and whose name a new hand-made VM then took, destroys that VM: it is the VM
+  the name says.
 - What MICRO-VM-8 left still stands.
 
 Next. Sessions in VMs: the controller names a VM, asks for it, waits for its agent to connect, has it clone the

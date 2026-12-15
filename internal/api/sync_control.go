@@ -208,7 +208,9 @@ func (s *server) destroyVM(w http.ResponseWriter, r *http.Request, id string) {
 		sentence = host.Host + " is locked. Unlock it on the machine first."
 	case errors.Is(err, terminalbroker.ErrVMEndUnsupported):
 		sentence = cannot
-	case errors.Is(err, terminalbroker.ErrMachineTimeout), errors.Is(err, terminalbroker.ErrMachineAnswer):
+	case errors.Is(err, terminalbroker.ErrMachineTimeout), errors.Is(err, terminalbroker.ErrMachineAnswer),
+		errors.Is(err, context.DeadlineExceeded):
+		// Asked, and not heard from: this request's own limit is the call's.
 		sentence = unknown
 	case err != nil:
 		sentence = offline

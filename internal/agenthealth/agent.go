@@ -718,9 +718,6 @@ func lockAllows(body terminalproto.Body) bool {
 		return true
 	case *terminalproto.PaneLog:
 		return b.Action == terminalproto.PaneLogOff
-	case *terminalproto.VMEnd:
-		// Shutting a VM down stops what runs in it; destroying one deletes.
-		return b.Keep
 	}
 	return false
 }

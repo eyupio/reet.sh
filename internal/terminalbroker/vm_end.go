@@ -26,6 +26,16 @@ var ErrVMEndUnsupported = errors.New("machine does not end VMs for its controlle
 func (b *Broker) EndVM(ctx context.Context, uid int64, agent string, req terminalproto.VMEnd) (terminalproto.VMEndResult, error) {
 	p, caps, err := b.machinePeer(uid, agent, req)
 	if err != nil {
+		// Connected with terminal access off is a machine that does not
+		// offer this, not one that is away.
+		if q, connected := b.peer(uid, agent, false); connected == nil && !errors.Is(err, ErrLocked) && !errors.Is(err, terminalproto.ErrInvalid) {
+			q.mu.Lock()
+			off := !q.enabled
+			q.mu.Unlock()
+			if off {
+				return terminalproto.VMEndResult{}, ErrVMEndUnsupported
+			}
+		}
 		return terminalproto.VMEndResult{}, err
 	}
 	if !caps.VMEnd {

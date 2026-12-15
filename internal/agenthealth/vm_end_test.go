@@ -117,15 +117,15 @@ func TestVMEndUnavailableIsBusy(t *testing.T) {
 	}
 }
 
-// A lock keeps what is on the machine: a VM is shut down, which stops what
-// runs in it, and none is destroyed.
-func TestALockedMachineShutsAVMDownAndDestroysNone(t *testing.T) {
-	for keep, served := range map[bool]bool{true: true, false: false} {
+// A locked machine ends no VM for its controller, neither destroyed nor
+// shut down: its owner's lock --end-sessions stops them on the machine.
+func TestALockedMachineEndsNoVMForItsController(t *testing.T) {
+	for _, keep := range []bool{true, false} {
 		gate, forwarded, sent := lockGate(t, true, true)
 		if err := gate(t.Context(), vmEndAsk(keep)); err != nil {
 			t.Fatal(keep, err)
 		}
-		if (len(*forwarded) == 1) != served || (len(*sent) == 1) == served {
+		if len(*forwarded) != 0 || len(*sent) != 1 {
 			t.Errorf("ending a VM (keep %v) while locked: served %v, refused %v", keep, *forwarded, *sent)
 		}
 	}

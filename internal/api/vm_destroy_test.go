@@ -138,6 +138,26 @@ func TestAVMIsKeptWhenItsHostCannotDestroyIt(t *testing.T) {
 			"studio could not destroy vm-1. This machine is locked. Run reet agent unlock first.", 1},
 		"timed out": {vmEndCaps(), answer(terminalproto.VMEndResult{Reason: terminalproto.VMMakeTimedOut}),
 			"studio did not answer in time, so vm-1 may or may not be gone. Try again.", 1},
+		// Asked, and nothing came back: the VM may be gone, so "not connected" would be untrue.
+		"never answers": {vmEndCaps(), func(f *browseAPI) {
+			ordinary := terminalbroker.VMEndCallTimeout
+			terminalbroker.VMEndCallTimeout = 100 * time.Millisecond
+			t.Cleanup(func() { terminalbroker.VMEndCallTimeout = ordinary })
+			f.answering(func(terminalproto.Body) terminalproto.Body { return nil })
+		}, "studio did not answer in time, so vm-1 may or may not be gone. Try again.", 1},
+		// Connected, with terminal access off on it: it is not asked, and is not said to be away.
+		"connected with terminal access off": {vmEndCaps(), func(f *browseAPI) {
+			f.peers[f.agent].Close()
+			off := browseCaps()
+			off.TerminalEnabled, off.Readiness = false, terminalproto.DisabledLocally
+			record, err := f.st.BeginRemoteConnectionFor(f.uid, f.agent, terminalbroker.ID(), off)
+			if err != nil {
+				panic(err)
+			}
+			if _, err := f.srv.s.terminals.Connect(f.uid, f.agent, record.Generation, false, func(context.Context, terminalproto.Message) error { return nil }); err != nil {
+				panic(err)
+			}
+		}, "studio cannot destroy a VM from here: its reet is from before this, or terminal access is off on it." + byHand, 0},
 		"an answer to another question": {vmEndCaps(), answer(terminalproto.BranchesResult{Current: "main", Default: "main", Branches: []string{"main"}}),
 			"studio did not answer in time, so vm-1 may or may not be gone. Try again.", 1},
 	} {

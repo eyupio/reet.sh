@@ -246,6 +246,37 @@ func (s *server) readMachineModels(ctx context.Context, uid int64, agent, tool s
 	return stored, nil
 }
 
+// machineModelsFirstRead answers a machine with no cached row for this tool.
+// Only a machine that is online and advertises the models capability is asked,
+// once, synchronously; off, update and offline answers are not stored.
+func (s *server) machineModelsFirstRead(ctx context.Context, uid int64, agent, tool string) (store.MachineModels, error) {
+	caps, err := s.st.RemoteCapabilitiesFor(uid, agent)
+	if errors.Is(err, store.ErrRemoteNotFound) {
+		return store.MachineModels{Tool: tool, State: "update"}, nil
+	}
+	if err != nil {
+		return store.MachineModels{}, err
+	}
+	switch {
+	case caps.Capabilities.ModelsOff:
+		return store.MachineModels{Tool: tool, State: store.MachineModelsOff, Reason: terminalproto.ModelsOff}, nil
+	case !caps.Capabilities.Models:
+		return store.MachineModels{Tool: tool, State: "update"}, nil
+	case !s.terminals.Ready(uid, agent):
+		return store.MachineModels{Tool: tool, State: "offline"}, nil
+	}
+	row, err := s.readMachineModels(ctx, uid, agent, tool, false)
+	switch {
+	case errors.Is(err, errModelsUpdate):
+		return store.MachineModels{Tool: tool, State: "update"}, nil
+	case errors.Is(err, terminalbroker.ErrOffline):
+		return store.MachineModels{Tool: tool, State: "offline"}, nil
+	case err != nil:
+		return store.MachineModels{}, err
+	}
+	return row, nil
+}
+
 // machineModels serves the cache first. Only a machine that a first read finds
 // online with the models capability is asked once, synchronously.
 func (s *server) machineModels(w http.ResponseWriter, r *http.Request) {
@@ -261,47 +292,22 @@ func (s *server) machineModels(w http.ResponseWriter, r *http.Request) {
 		terminalError(w, err)
 		return
 	}
+	host := s.machineHost(uid, agent)
 	if found {
-		writeJSON(w, http.StatusOK, machineModelsView(row, s.machineHost(uid, agent)))
+		writeJSON(w, http.StatusOK, machineModelsView(row, host))
 		return
 	}
-	host := s.machineHost(uid, agent)
 	if host == "" {
 		// Another account's id is answered as an offline machine.
 		writeJSON(w, http.StatusOK, machineModelsStatus(tool, "offline", "", host))
 		return
 	}
-	caps, err := s.st.RemoteCapabilitiesFor(uid, agent)
-	if errors.Is(err, store.ErrRemoteNotFound) {
-		writeJSON(w, http.StatusOK, machineModelsStatus(tool, "update", "", host))
-		return
-	}
+	row, err = s.machineModelsFirstRead(r.Context(), uid, agent, tool)
 	if err != nil {
 		terminalError(w, err)
 		return
 	}
-	switch {
-	case caps.Capabilities.ModelsOff:
-		writeJSON(w, http.StatusOK, machineModelsStatus(tool, "off", terminalproto.ModelsOff, host))
-		return
-	case !caps.Capabilities.Models:
-		writeJSON(w, http.StatusOK, machineModelsStatus(tool, "update", "", host))
-		return
-	case !s.terminals.Ready(uid, agent):
-		writeJSON(w, http.StatusOK, machineModelsStatus(tool, "offline", "", host))
-		return
-	}
-	row, err = s.readMachineModels(r.Context(), uid, agent, tool, false)
-	switch {
-	case errors.Is(err, errModelsUpdate):
-		writeJSON(w, http.StatusOK, machineModelsStatus(tool, "update", "", host))
-	case errors.Is(err, terminalbroker.ErrOffline):
-		writeJSON(w, http.StatusOK, machineModelsStatus(tool, "offline", "", host))
-	case err != nil:
-		terminalError(w, err)
-	default:
-		writeJSON(w, http.StatusOK, machineModelsView(row, host))
-	}
+	writeJSON(w, http.StatusOK, machineModelsView(row, host))
 }
 
 // machineModelsRefresh is the person-pressed read. It is rate limited per
@@ -374,8 +380,9 @@ func (s *server) machineModelsRefresh(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, machineModelsView(row, host))
 }
 
-// modelsList reports cached rows only; it never reads a machine. Unknown
-// hosts are omitted, so no other account's row can appear.
+// modelsList reports cached rows and reads machines with no row for this tool
+// once, so a picker opened before any machine list read still gets the lists.
+// Unknown hosts are omitted, so no other account's row can appear.
 func (s *server) modelsList(w http.ResponseWriter, r *http.Request) {
 	tool, ok := modelsQuery(r)
 	if !ok {
@@ -397,13 +404,41 @@ func (s *server) modelsList(w http.ResponseWriter, r *http.Request) {
 	for _, a := range agents {
 		hosts[a.ID] = a.Host
 	}
+	cached := make(map[string]bool, len(rows))
 	out := []modelsListEntry{}
 	for _, row := range rows {
 		host, ok := hosts[row.AgentID]
 		if !ok {
 			continue
 		}
+		cached[row.AgentID] = true
 		out = append(out, modelsListEntryFor(row, host))
+	}
+	missing := []store.SyncAgent{}
+	for _, a := range agents {
+		if !cached[a.ID] {
+			missing = append(missing, a)
+		}
+	}
+	if len(missing) > 0 {
+		var wg sync.WaitGroup
+		read := make([]store.MachineModels, len(missing))
+		readErr := make([]error, len(missing))
+		for i, a := range missing {
+			wg.Add(1)
+			go func(i int, a store.SyncAgent) {
+				defer wg.Done()
+				read[i], readErr[i] = s.machineModelsFirstRead(r.Context(), uid, a.ID, tool)
+			}(i, a)
+		}
+		wg.Wait()
+		for i, a := range missing {
+			if readErr[i] != nil {
+				terminalError(w, readErr[i])
+				return
+			}
+			out = append(out, modelsListEntryFor(read[i], a.Host))
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"machines": out})
 }

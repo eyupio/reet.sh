@@ -59,4 +59,12 @@ Known and left.
 - A reet that cannot find its own binary starts the agent without its sign-ins, and says nothing.
 - What MICRO-VM-11 left still stands, but for its first item.
 
+After the pull request's first CI run. Two tests of this work's own were wrong and are fixed, each reproduced first.
+`TestAPlainShellOnAVMIsNotWrapped` took a desk pane's shell to have a command of its own, which is so only where the
+runner's login shell keeps a history; it now names bash, and stops there where bash is not installed.
+`TestStartFailsWithQEMUsOwnErrorAndLeavesNothing` (MICRO-VM-1) failed 4 times in 480 under load: the stand-in for
+QEMU failed before the stand-in for passt had written its own PID, which the test then reads. The QEMU stand-in now
+fails once passt has said it is running; 0 in 480 under the same load. `TestNativeRealBidirectionalTurns` failed
+too, for the second time that day, and is in `docs/handoffs/flaky-tests.md`.
+
 Next. Keep a destroyed VM's record marked as gone, then the choice at start in the web client.

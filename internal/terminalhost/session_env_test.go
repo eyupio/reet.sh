@@ -55,7 +55,13 @@ func TestAPlainShellOnAVMIsNotWrapped(t *testing.T) {
 	want := []string{"-S", opts.Layout.Socket, "new-session", "-d", "-s", m.name(testSessionID(1)), "-x", "80", "-y", "24", "-c", opts.Home, "-e", "HOME=" + opts.Home}
 	if created := newSessionCalls(calls()); len(created) != 1 || !reflect.DeepEqual(created[0], want) {
 		t.Fatalf("launch arguments:\n got %q\nwant %q", created, want)
-	} // A desk pane's shell has a command of its own, and is still a plain shell.
+	}
+	// A desk pane's shell has a command of its own where its shell keeps a history, and is still a plain shell.
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is not installed on this machine, so a desk pane's shell was not run")
+	}
+	m.shell = bash
 	desk := terminalproto.Create{Title: "Shell", Cols: 80, Rows: 24, Desk: terminalproto.DeskRef{Pane: testDeskPane}}
 	if s, err := m.Create(context.Background(), testRequestID(2), testSessionID(2), desk); err != nil || s.State != terminalproto.Running {
 		t.Fatal(s, err)

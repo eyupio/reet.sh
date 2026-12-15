@@ -64,14 +64,25 @@ jobs:
         run: |
           echo "${{ needs.build.outputs.sha256 }}  reet" | sha256sum -c
           sudo install -m 0755 reet /usr/local/bin/reet
-          url=$(lab/pilot/tunnel.sh)
-          echo "tunnel: ${url#https://}" | sed 's/^tunnel: [a-z0-9-]*/tunnel: (random name)/'
-          mkdir data
-          cookie=$(lab/pilot/controller.sh "$PWD/data" "$url" "$(openssl rand -hex 24)")
+          sha=${{ github.event.pull_request.head.sha }}
+          for provider in cloudflare localtunnel serveo lhr cloudflare; do
+            url=$(lab/pilot/tunnel.sh $provider) || continue
+            rm -rf data && mkdir data
+            cookie=$(lab/pilot/controller.sh "$PWD/data" "$url" "$(openssl rand -hex 24)")
+            # The tunnel must carry this controller, and quickly enough for machines that poll it.
+            for _ in $(seq 15); do
+              seen=$(curl -fsS -m 8 -w ' %{time_total}' "$url/api/version" || true)
+              case $seen in *"$sha"*) break 2 ;; esac
+              sleep 2
+            done
+            echo "$provider did not carry the controller: ${seen:-no answer}"
+            kill "$(cat data/serve.pid)" "$(cat tunnel.pid)" || true
+            cookie=
+          done
           [ -n "$cookie" ]
           echo "::add-mask::$cookie"
-          for _ in $(seq 60); do curl -fsS -o /dev/null "$url/api/version" && break || sleep 2; done
-          curl -fsS "$url/api/version"
+          echo "tunnel: $provider, controller through it: ${seen##* }s"
+          echo "$seen" | cut -d' ' -f1
           # Only the lab job can read where the controller is and how to sign in.
           until gh run download ${{ github.run_id }} -n pilot-key -D key 2>/dev/null; do sleep 5; done
           openssl rand -hex 32 >pass

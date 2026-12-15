@@ -19,7 +19,9 @@ test('a stage is changed while it has not started, and the stage in hand is chan
   assert.match(f.stageChangeBlocker(pipeline([stage('code', 'done')]), 0), /done/)
   assert.match(f.stageChangeBlocker(pipeline([stage('code')], { pathwayId: 'x' }), 0), /pathway/)
   assert.match(f.stageChangeBlocker(pipeline([stage('custom', 'pending', { name: 'Mine' })]), 0), /custom/)
-  assert.match(f.stageChangeBlocker(pipeline([stage('code', 'pending', { part: 'One' })]), 0), /split/)
+  // One part of a split stage is changed on its own, as a stage is.
+  assert.equal(f.stageChangeBlocker(pipeline([stage('code', 'pending', { part: 'One' }), stage('code', 'pending', { part: 'Two' })]), 1), '')
+  assert.match(f.stageChangeBlocker(pipeline([stage('code', 'done', { part: 'One' })]), 0), /done/)
 })
 
 test('only a stage that has not started can be removed, never the stage in hand', () => {

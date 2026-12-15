@@ -21,8 +21,11 @@ fetched nothing and still exited 0, and the build stopped at "installing tmux gi
   (zone suffix kept off, loopback dropped), a stub with nothing behind it, no list, and the `Check` message.
 - `go vet` and the full suites of `internal/vmhost` and `internal/scan`.
 - `-D` is passt's documented option (read from `passt --help`, package 0.0~git20240220).
-- On a real KVM runner whose only resolver is the stub, with the lab's earlier workaround taken out: see the pull
-  request for the run. The temporary workflow and `lab/pilot` were brought back for that run only.
+- On a real KVM runner (run [49514990120](https://github.com/eyupio/reet.sh/actions/runs/49514990120), build
+  `pilot-9d04bb1b0669`) with the lab's earlier workaround taken out: `/etc/resolv.conf` held only `127.0.0.53`, the
+  list behind it held `10.0.0.2`, passt ran as `-f -F 3 --no-map-gw -D 10.0.0.2`, the template built, and the whole
+  native VM lane and the standalone lane passed again. The same lane failed at the template on this kind of host
+  before the change. The temporary workflow and `lab/pilot` were brought back for that run only (commit `9d04bb1`).
 
 ### Not checked, and limits
 

@@ -52,7 +52,7 @@ export async function cloneForStart(host: string, machine: string, typed: string
 
 /** The step of a clone into a new VM, in the waiting line's words. A step this browser does not know is the first. */
 export function vmStageLine(stage: string | undefined, repo: string, machine: string): string {
-  if (stage === 'clone') return `Cloning ${repo} in the VM…`
+  if (stage === 'clone') return `Cloning ${repo} in the microVM…`
   if (stage === 'skills') return 'Fetching skills…'
-  return `Starting a VM on ${machine}…`
+  return `Starting a reet microVM on ${machine}…`
 }

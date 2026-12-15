@@ -1,4 +1,4 @@
-// Start an agent, From GitHub, on a machine that can run VMs: the choice "In a VM / On the machine", the steps of a
+// Start an agent, From GitHub, on a machine that can run VMs: the choice "In a reet microVM / On the machine", the steps of a
 // start in a VM, and the session started on the new VM. Synthetic API answers and a fixture terminal socket.
 import { chromium, expect } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
@@ -12,7 +12,7 @@ const caps = {protocolVersion:1,os:'linux',osUser:'dev',terminalEnabled:true,ter
 const limits = {maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20}
 const now = Date.now()
 const project = {id:'fp-vm',host:VM,machine:'vm-a41f.studio',dir:'/home/ubuntu/reet/repos/acme/site',name:'site',isRepo:true,baseBranch:'main',worktreeDefault:'inherit',colour:'',defaultTool:'',defaultModel:'',defaultEffort:'',defaultYolo:false,hasStarterPrompt:false,note:'',position:1,createdAt:now,updatedAt:now,version:1,origin:'acme/site',cloned:true,temporary:true}
-const FRESH = "A fresh VM from this machine's template. Nothing else on studio is visible to it."
+const FRESH = "A fresh reet microVM from this machine's template. Nothing else on studio is visible to it."
 
 // One dialog, opened on a machine with `extra` capabilities. `answers` are the clone's status reads, in order.
 async function open({width, theme, extra, answers, routes = {}, known = []}) {
@@ -66,19 +66,19 @@ async function startOn(dialog, repo = 'acme/site') {
 try {
  if (shots) await mkdir(shots, {recursive:true})
  for (const [width, theme] of [[390,'light'],[390,'dark'],[1440,'light'],[1440,'dark']]) {
-  // In a VM is the default: the steps are said, the VM is made and the session starts on it.
+  // In a reet microVM is the default: the steps are said, the VM is made and the session starts on it.
   const {page, context, dialog, seen, errors} = await open({width, theme, extra:able, answers:[{state:'cloning',stage:'vm'},{state:'cloning',stage:'clone'},{state:'done',project}]})
   try {
-   await expect(runs(dialog).getByRole('radio', {name:'In a VM', exact:true})).toBeChecked()
+   await expect(runs(dialog).getByRole('radio', {name:'In a reet microVM', exact:true})).toBeChecked()
    await expect(runs(dialog).getByRole('radio', {name:'On the machine', exact:true})).not.toBeChecked()
    await expect(runs(dialog).getByText(FRESH, {exact:true})).toBeVisible()
    await dialog.getByRole('combobox', {name:'Repository', exact:true}).fill('acme/site')
-   await expect(dialog.getByText('reet starts a fresh VM on studio, clones acme/site in it and starts the agent there.', {exact:true})).toBeVisible()
+   await expect(dialog.getByText('reet starts a fresh microVM on studio, clones acme/site in it and starts the agent there.', {exact:true})).toBeVisible()
    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no sideways scroll').toBe(true)
    if (shots) await page.screenshot({path:`${shots}/vm-start-${width}-${theme}.png`})
    await startOn(dialog)
-   await expect(dialog.getByText('Starting a VM on studio…', {exact:true})).toBeVisible()
-   await expect(dialog.getByText('Cloning acme/site in the VM…', {exact:true})).toBeVisible({timeout:10000})
+   await expect(dialog.getByText('Starting a reet microVM on studio…', {exact:true})).toBeVisible()
+   await expect(dialog.getByText('Cloning acme/site in the microVM…', {exact:true})).toBeVisible({timeout:10000})
    await expect.poll(() => seen.creates.length, {timeout:15000}).toBe(1)
    expect(seen.clones).toEqual([{host:A, repo:'acme/site', name:'', temporary:true, vm:true}])
    expect(seen.creates[0].agentId).toBe(VM)
@@ -105,14 +105,14 @@ try {
  // A host that hands its VMs no GitHub sign-in says what that costs.
  {
   const {context, dialog} = await open({width:1440, theme:'light', extra:{...able, vmHost:{...limits}}, answers:[]})
-  try { await expect(runs(dialog).getByText(`${FRESH} Its VMs are handed no GitHub sign-in, so only a public repository can be cloned and nothing can be pushed.`, {exact:true})).toBeVisible() } finally { await context.close() }
+  try { await expect(runs(dialog).getByText(`${FRESH} Its microVMs are handed no GitHub sign-in, so only a public repository can be cloned and nothing can be pushed.`, {exact:true})).toBeVisible() } finally { await context.close() }
  }
  // A machine that cannot run VMs yet says why in place of the choice, and starts on itself.
  {
   const {context, dialog, seen} = await open({width:390, theme:'light', extra:{...able, vmHost:{...limits, missing:['There is no template yet.']}}, answers:[{state:'done',project:{...project,host:A,machine:'studio'}}]})
   try {
-   await expect(dialog.getByText('studio cannot run VMs yet. There is no template yet.', {exact:true})).toBeVisible()
-   await expect(dialog.getByRole('radio', {name:'In a VM', exact:true})).toHaveCount(0)
+   await expect(dialog.getByText('studio cannot run reet microVMs yet. There is no template yet.', {exact:true})).toBeVisible()
+   await expect(dialog.getByRole('radio', {name:'In a reet microVM', exact:true})).toHaveCount(0)
    await startOn(dialog)
    await expect.poll(() => seen.clones.length, {timeout:15000}).toBe(1)
    expect(seen.clones[0].vm).toBeUndefined()
@@ -123,8 +123,8 @@ try {
   const {context, dialog} = await open({width:1440, theme:'light', extra:{}, answers:[]})
   try {
    await expect(dialog.getByRole('combobox', {name:'Repository', exact:true})).toBeVisible()
-   await expect(dialog.getByRole('radio', {name:'In a VM', exact:true})).toHaveCount(0)
-   await expect(dialog.getByText(/\bVMs?\b/)).toHaveCount(0)
+   await expect(dialog.getByRole('radio', {name:'In a reet microVM', exact:true})).toHaveCount(0)
+   await expect(dialog.getByText(/VM/)).toHaveCount(0)
   } finally { await context.close() }
  }
  // A VM whose skills had not come: the start stops and says so, and the next Start uses the VM that was made.
@@ -132,10 +132,10 @@ try {
   const {context, dialog, seen, errors} = await open({width:1440, theme:'light', extra:able, answers:[{state:'done',project,withoutSkills:true}]})
   try {
    await startOn(dialog)
-   await expect(dialog.getByText('The VM is ready, but its skills had not arrived. Start again to carry on without them.', {exact:true})).toBeVisible({timeout:10000})
+   await expect(dialog.getByText('The microVM is ready, but its skills had not arrived. Start again to carry on without them.', {exact:true})).toBeVisible({timeout:10000})
    expect(seen.creates).toEqual([])
    // The machine it will start on is the VM, by its host's name, and nothing else can be picked in its place by mistake.
-   await expect(dialog.getByRole('combobox', {name:'Machine', exact:true}).locator('option:checked')).toHaveText('studio · in a VM')
+   await expect(dialog.getByRole('combobox', {name:'Machine', exact:true}).locator('option:checked')).toHaveText('studio · reet microVM')
    await dialog.getByRole('button', {name:'Start', exact:true}).click()
    await expect.poll(() => seen.creates.length, {timeout:15000}).toBe(1)
    expect(seen.creates[0].agentId).toBe(VM)
@@ -152,7 +152,7 @@ try {
    await page.getByRole('alertdialog').getByRole('button', {name:'Start with YOLO'}).click()
    await expect(dialog.getByRole('radio', {name:'YOLO', exact:true})).toBeChecked()
    await startOn(dialog)
-   await expect(dialog.getByText('The VM is ready. YOLO was confirmed for studio, not for its VM. Choose YOLO again, or start to be asked.', {exact:true})).toBeVisible({timeout:10000})
+   await expect(dialog.getByText('The microVM is ready. YOLO was confirmed for studio, not for its microVM. Choose YOLO again, or start to be asked.', {exact:true})).toBeVisible({timeout:10000})
    expect(seen.creates).toEqual([])
    await expect(dialog.getByRole('radio', {name:'Ask me', exact:true})).toBeChecked()
    await dialog.getByRole('button', {name:'Start', exact:true}).click()
@@ -191,7 +191,7 @@ try {
   try {
    seen.fleetDown = true
    await startOn(dialog)
-   await expect(dialog.getByText('The VM is ready, but its details could not be read. Start again to read them: reet uses the VM it made.', {exact:true})).toBeVisible({timeout:10000})
+   await expect(dialog.getByText('The microVM is ready, but its details could not be read. Start again to read them: reet uses the microVM it made.', {exact:true})).toBeVisible({timeout:10000})
    expect(seen.creates).toEqual([])
    seen.fleetDown = false
    await dialog.getByRole('button', {name:'Start', exact:true}).click()
@@ -212,7 +212,7 @@ try {
    await expect.poll(() => seen.creates.length, {timeout:15000}).toBe(1)
    expect(seen.creates[0].agentId).toBe(A)
    expect(seen.clones).toEqual([])
-   await expect(dialog.getByText(/\bVMs?\b/)).toHaveCount(0)
+   await expect(dialog.getByText(/VM/)).toHaveCount(0)
   } finally { await context.close() }
  }
  console.log('vm-start: ok')

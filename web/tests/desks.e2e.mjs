@@ -3368,7 +3368,7 @@ try {
       await dialog.getByLabel('Project').selectOption({ label: 'A repository from GitHub…' })
       await expect(dialog.getByLabel('Repository', { exact: true })).toBeVisible()
       await expect(dialog.getByRole('radiogroup', { name: 'Runs', exact: true })).toHaveCount(0)
-      await expect(dialog.getByText(/\bVMs?\b/)).toHaveCount(0)
+      await expect(dialog.getByText(/VM/)).toHaveCount(0)
       await page.keyboard.press('Escape')
       await expect(dialog).toHaveCount(0)
     } finally { for (const k of ['repoClone', 'vmMake', 'vmEnd', 'vmHost']) delete machines[0].capabilities[k] }

@@ -1130,12 +1130,12 @@ try {
   await context.close()
  }
 
- // The same dialog on a machine that can run VMs: In a VM unless the person says otherwise. reet makes the VM, clones
+ // The same dialog on a machine that can run VMs: In a reet microVM unless the person says otherwise. reet makes the VM, clones
  // there, and the bar names the project at its VM, which is then where the session starts. No picker offers a VM.
  const VMID = 'vmagent1'
  const able = {repoClone:true, vmMake:true, vmEnd:true, vmHost:{maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20,signIns:['GH_TOKEN']}}
  const inVM = (over={}) => cloned({host:VMID, machine:'vm-a41f.studio', dir:'/home/ubuntu/reet/repos/eyupio/reet.sh', temporary:true, ...over})
- const FRESH = "A fresh VM from this machine's template. Nothing else on studio is visible to it."
+ const FRESH = "A fresh reet microVM from this machine's template. Nothing else on studio is visible to it."
  // `fleet.vms` is what the controller lists beside the machines; once a VM is listed, `fleet.down` fails every read and
  // `fleet.hold` is a promise each read waits for.
  async function vmScene(screen, extra = able) {
@@ -1164,24 +1164,24 @@ try {
   if (!run(`launch bar repository in a VM (${screen.width} px)`)) continue
   const {context,page,errors,box,fleet} = await vmScene(screen)
   const {bar, d} = await openRepo(page, screen.touch)
-  await expect(runsGroup(d).getByRole('radio',{name:'In a VM',exact:true})).toBeChecked()
+  await expect(runsGroup(d).getByRole('radio',{name:'In a reet microVM',exact:true})).toBeChecked()
   await expect(runsGroup(d).getByRole('radio',{name:'On the machine',exact:true})).not.toBeChecked()
   await expect(runsGroup(d).getByText(FRESH,{exact:true})).toBeVisible()
   await d.getByRole('textbox',{name:'Repository',exact:true}).fill('eyupio/reet.sh')
-  await expect(d.getByText("reet starts a fresh VM on studio and clones eyupio/reet.sh in it. The bar names it when it's done. The VM stays on studio until you destroy it on Machines.",{exact:true})).toBeVisible()
+  await expect(d.getByText("reet starts a fresh microVM on studio and clones eyupio/reet.sh in it. The bar names it when it's done. The microVM stays on studio until you destroy it on Machines.",{exact:true})).toBeVisible()
   expect(await noSideways(page)).toBe(true)
   if (process.env.REET_UI_SCREENSHOTS) await page.screenshot({path:`${process.env.REET_UI_SCREENSHOTS}/launch-vm-${screen.width}-${screen.theme}.png`})
   for (const radio of await runsGroup(d).locator('label').all()) expect((await radio.boundingBox()).height, 'a choice a finger can press').toBeGreaterThanOrEqual(screen.touch ? 44 : 36)
   const steps = [{state:'cloning',stage:'clone'}]
   box.outcome = () => steps.shift() ?? (fleet.vms = [theVM()], box.projects = [notes(), inVM()], {state:'done', project:inVM()})
   await d.getByRole('button',{name:'Use this repository',exact:true}).click()
-  await expect(d.getByText('Starting a VM on studio…',{exact:true})).toBeVisible()
+  await expect(d.getByText('Starting a reet microVM on studio…',{exact:true})).toBeVisible()
   expect(box.starts).toEqual([{host:'a1', repo:'eyupio/reet.sh', name:'', temporary:true, vm:true}])
   box.finish = true
-  await expect(d.getByText('Cloning eyupio/reet.sh in the VM…',{exact:true})).toBeVisible({timeout:10000})
+  await expect(d.getByText('Cloning eyupio/reet.sh in the microVM…',{exact:true})).toBeVisible({timeout:10000})
   await expect(d).toHaveCount(0, {timeout:10000})
   await expect.poll(() => bar.locator('.sentence').evaluate(el => el.textContent)).toContain('reet.sh')
-  await expect.poll(() => bar.locator('.sentence').evaluate(el => el.textContent)).toContain('studio · in a VM')
+  await expect.poll(() => bar.locator('.sentence').evaluate(el => el.textContent)).toContain('studio · reet microVM')
   if (screen.touch) { await page.keyboard.press('Escape'); await expect(page.getByRole('dialog',{name:'Change the launch'})).toHaveCount(0) }
   await bar.getByRole('textbox',{name:'Describe the job'}).fill('Fix the failing tests')
   await bar.getByRole('button',{name:/^Start the session$/}).click()
@@ -1209,19 +1209,19 @@ try {
   // Not yet: the reason stands in place of the choice. Nothing about VMs: nothing is said.
   let opened = await vmScene({}, {...able, vmHost:{...able.vmHost, missing:['There is no template yet.']}})
   let {d} = await openRepo(opened.page)
-  await expect(d.getByText('studio cannot run VMs yet. There is no template yet.',{exact:true})).toBeVisible()
-  await expect(d.getByRole('radio',{name:'In a VM',exact:true})).toHaveCount(0)
+  await expect(d.getByText('studio cannot run reet microVMs yet. There is no template yet.',{exact:true})).toBeVisible()
+  await expect(d.getByRole('radio',{name:'In a reet microVM',exact:true})).toHaveCount(0)
   await opened.context.close()
   opened = await vmScene({}, {repoClone:true})
   ;({d} = await openRepo(opened.page))
   await expect(d.getByRole('textbox',{name:'Repository',exact:true})).toBeVisible()
-  await expect(d.getByText(/\bVMs?\b/)).toHaveCount(0)
+  await expect(d.getByText(/VM/)).toHaveCount(0)
   await opened.context.close()
  }
  if (run('launch bar repository in a VM without its skills')) {
   // The line about the skills stays while that project is the one chosen: typing does not clear it, nor does a VM
   // whose reet can run a Gaffer chat (which changes the choice when the fleet names it). Another project does.
-  const NOTE = 'The VM is ready, but its skills had not arrived. Start to carry on without them.'
+  const NOTE = 'The microVM is ready, but its skills had not arrived. Start to carry on without them.'
   const gaffer = {acp:true, acpAgents:[{tool:'claude',adapter:'claude-agent-acp',state:'available',minimumVersion:'0.99.1',approval:true}]}
   for (const chat of [false, true]) {
    const {context,page,box,fleet} = await vmScene({})
@@ -1232,7 +1232,7 @@ try {
    await d.getByRole('button',{name:'Use this repository',exact:true}).click()
    await expect(d).toHaveCount(0, {timeout:10000})
    await expect(bar.getByText(NOTE)).toBeVisible()
-   await expect.poll(() => bar.locator('.sentence').evaluate(el => el.textContent)).toContain('studio · in a VM')
+   await expect.poll(() => bar.locator('.sentence').evaluate(el => el.textContent)).toContain('studio · reet microVM')
    await bar.getByRole('textbox',{name:'Describe the job'}).fill('Fix the failing tests')
    await expect(bar.getByText(NOTE)).toBeVisible()
    if (chat) {
@@ -1261,10 +1261,10 @@ try {
   const list = page.getByRole('listbox').last()
   await expect(list.getByRole('option',{name:/^reet\.sh/})).not.toBeDisabled()
   await expect(list.getByRole('option',{name:/^old\.sh/})).toBeDisabled()
-  await expect(list.getByRole('option',{name:/^old\.sh/})).toContainText('This VM was destroyed.')
+  await expect(list.getByRole('option',{name:/^old\.sh/})).toContainText('This microVM was destroyed.')
   await expect(list.getByRole('option',{name:/^Home folder on/})).toHaveText([/Home folder on studio/, /Home folder on desk/])
   // A project on a VM is filed under its host, which says it is one: never under the VM's own record name.
-  await expect(list).toContainText('studio · in a VM')
+  await expect(list).toContainText('studio · reet microVM')
   await expect(list).not.toContainText(/vm-(a41f|b52e)/)
   // The repository dialog offers the machines, never a VM.
   await list.getByRole('option',{name:'A repository from GitHub…'}).click()
@@ -1273,7 +1273,7 @@ try {
   await repoDialog.getByRole('button',{name:'Cancel',exact:true}).click()
   await bar.getByRole('button',{name:/^Project/}).first().click()
   await page.getByRole('listbox').last().getByRole('option',{name:/^reet\.sh/}).click()
-  await expect.poll(() => bar.locator('.sentence').evaluate(el => el.textContent)).toContain('studio · in a VM')
+  await expect.poll(() => bar.locator('.sentence').evaluate(el => el.textContent)).toContain('studio · reet microVM')
   await bar.getByRole('textbox',{name:'Describe the job'}).fill('Fix the failing tests')
   await bar.getByRole('button',{name:/^Start the session$/}).click()
   await expect.poll(() => box.posts.length).toBe(1)
@@ -1294,14 +1294,14 @@ try {
   await expect.poll(() => bar.locator('.sentence').evaluate(el => el.textContent)).toContain('reet.sh')
   await bar.getByRole('textbox',{name:'Describe the job'}).fill('Fix the failing tests')
   await expect(bar.getByRole('button',{name:/^Start the session$/})).toBeDisabled()
-  const UNREAD = 'The VM is ready, but its details could not be read yet. Home tries again every 15 seconds.'
+  const UNREAD = 'The microVM is ready, but its details could not be read yet. Home tries again every 15 seconds.'
   await expect(bar.getByText(UNREAD)).toBeVisible()
   await expect(bar).not.toContainText('Choose an enrolled machine')
   expect(box.starts.length).toBe(1)
   expect(box.posts).toEqual([])
   // Home's next read names it: the line goes and the session can start there.
   fleet.down = false
-  await expect.poll(() => bar.locator('.sentence').evaluate(el => el.textContent), {timeout:25000}).toContain('studio · in a VM')
+  await expect.poll(() => bar.locator('.sentence').evaluate(el => el.textContent), {timeout:25000}).toContain('studio · reet microVM')
   await expect(bar.getByText(UNREAD)).toHaveCount(0)
   await expect(bar.getByRole('button',{name:/^Start the session$/})).toBeEnabled()
   expect(box.starts.length).toBe(1)
@@ -1318,12 +1318,12 @@ try {
   box.finish = true
   await d.getByRole('button',{name:'Use this repository',exact:true}).click()
   await expect(d).toHaveCount(0, {timeout:10000})
-  await expect(bar.getByText('The VM is ready. Reading its details…')).toBeVisible()
+  await expect(bar.getByText('The microVM is ready. Reading its details…')).toBeVisible()
   expect(await bar.locator('.sentence').evaluate(el => el.textContent)).not.toContain('vm-a41f')
   await expect(bar).not.toContainText('Choose an enrolled machine')
   release()
-  await expect.poll(() => bar.locator('.sentence').evaluate(el => el.textContent)).toContain('studio · in a VM')
-  await expect(bar.getByText('The VM is ready. Reading its details…')).toHaveCount(0)
+  await expect.poll(() => bar.locator('.sentence').evaluate(el => el.textContent)).toContain('studio · reet microVM')
+  await expect(bar.getByText('The microVM is ready. Reading its details…')).toHaveCount(0)
   await context.close()
  }
 

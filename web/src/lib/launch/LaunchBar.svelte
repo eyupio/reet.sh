@@ -305,7 +305,7 @@
     repoOpen = false; repoOpener = null
     // A project in a new VM is chosen once the page knows its machine, so the bar names it properly and takes its agents.
     const reading = onprojectadded?.(project)
-    if (reading) { hint = 'The VM is ready. Reading its details…'; await reading }
+    if (reading) { hint = 'The microVM is ready. Reading its details…'; await reading }
     await tick()
     choose(project)
     if (choice?.projectIds.length === 1 && choice.projectIds[0] === project.id) made = { id: project.id, host: project.host, note }
@@ -537,7 +537,7 @@
   let hint = $state('')
   $effect(() => { if (!locked && choice) untrack(() => { hint = '' }) })
   const UNREAD = "Couldn't read your projects just now. Start waits until they have been read; Home tries again every 15 seconds."
-  const VM_UNREAD = 'The VM is ready, but its details could not be read yet. Home tries again every 15 seconds.'
+  const VM_UNREAD = 'The microVM is ready, but its details could not be read yet. Home tries again every 15 seconds.'
   const shownStatus = $derived([imagesReason, message || (!choice && projectsFailed ? UNREAD : '') || (!locked ? (unread ? VM_UNREAD : reason ?? '') : ''), hint, !locked && !unread && made?.note].filter(Boolean).join(' '))
   // The session's title, shown before sending (the prompt's first line).
   const titled = $derived(choice?.prompt ? defaultTitle(choice.prompt) : '')

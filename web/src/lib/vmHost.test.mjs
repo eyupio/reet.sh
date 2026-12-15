@@ -63,7 +63,7 @@ test('a session\'s machines are the machines and the VMs sessions run on, each V
   ]
   const out = sessionMachines([studio], vms, on(['v1', 'v2', 'v3', 'v1', 'm1']))
   assert.deepEqual(out.map(m => m.host),
-    ['studio', 'studio · in a VM', 'home.lab · in a VM, destroyed', 'odd · in a VM'])
+    ['studio', 'studio · reet microVM', 'home.lab · reet microVM, destroyed', 'odd · reet microVM'])
   assert.equal(out[1].ready, true)
   assert.equal(out[1].parentId, 'm1')
   // A VM no session is on is nobody's machine here: it would only be one more name in a filter.
@@ -78,7 +78,7 @@ test('no VMs, or a controller that names none, is the machines alone', () => {
 })
 
 const able = { vmMake: true, vmEnd: true, vmHost: { ...limits, signIns: ['GH_TOKEN'] } }
-const fresh = 'A fresh VM from this machine\'s template. Nothing else on studio is visible to it.'
+const fresh = 'A fresh reet microVM from this machine\'s template. Nothing else on studio is visible to it.'
 
 test('a machine that says nothing about VMs gets no choice and no line at a start', () => {
   assert.equal(vmChoice(undefined, true), undefined)
@@ -88,23 +88,23 @@ test('a machine that says nothing about VMs gets no choice and no line at a star
 
 test('a machine that cannot run VMs yet says its first reason in place of the choice', () => {
   const missing = { ...able, vmHost: { ...limits, missing: ['There is no template yet.', 'passt is not installed.'] } }
-  assert.deepEqual(vmChoice({ host: 'studio', capabilities: missing }, true), { offer: false, line: 'studio cannot run VMs yet. There is no template yet.' })
+  assert.deepEqual(vmChoice({ host: 'studio', capabilities: missing }, true), { offer: false, line: 'studio cannot run reet microVMs yet. There is no template yet.' })
   assert.deepEqual(vmChoice({ host: 'studio', capabilities: { ...missing, vmHost: { ...limits, missing: ['no template'] } } }, true),
-    { offer: false, line: 'studio cannot run VMs yet. no template.' })
+    { offer: false, line: 'studio cannot run reet microVMs yet. no template.' })
 })
 
 test('a machine whose reet cannot make a VM and end it for a start says it needs a newer reet', () => {
   for (const caps of [{ ...able, vmMake: false }, { ...able, vmEnd: undefined }])
-    assert.deepEqual(vmChoice({ host: 'studio', capabilities: caps }, true), { offer: false, line: 'studio needs a newer reet to start a session in a VM.' })
+    assert.deepEqual(vmChoice({ host: 'studio', capabilities: caps }, true), { offer: false, line: 'studio needs a newer reet to start a session in a reet microVM.' })
 })
 
 test('a VM is offered only for a repository on GitHub', () => {
-  assert.deepEqual(vmChoice({ host: 'studio', capabilities: able }, false), { offer: false, line: 'A VM needs a repository on GitHub. Choose From GitHub to start in one.' })
+  assert.deepEqual(vmChoice({ host: 'studio', capabilities: able }, false), { offer: false, line: 'A reet microVM needs a repository on GitHub. Choose From GitHub to start in one.' })
   assert.deepEqual(vmChoice({ host: 'studio', capabilities: able }, true), { offer: true, line: fresh })
 })
 
 test('a host that hands its VMs no GitHub sign-in says what that costs', () => {
   for (const signIns of [undefined, [], ['A_KEY']])
     assert.deepEqual(vmChoice({ host: 'studio', capabilities: { ...able, vmHost: { ...limits, signIns } } }, true),
-      { offer: true, line: `${fresh} Its VMs are handed no GitHub sign-in, so only a public repository can be cloned and nothing can be pushed.` })
+      { offer: true, line: `${fresh} Its microVMs are handed no GitHub sign-in, so only a public repository can be cloned and nothing can be pushed.` })
 })

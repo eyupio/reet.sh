@@ -34,7 +34,7 @@ test('a start in a VM clones afresh, says each step and passes on that the skill
   const end = await cloneForStart('m1', 'studio', 'acme/reet', [known], new AbortController().signal, { vm: true, onwaiting: line => lines.push(line) })
   assert.deepEqual(end, { project: made, withoutSkills: true })
   assert.deepEqual(asked, [{ host: 'm1', repo: 'acme/reet', options: { temporary: true, vm: true } }])
-  assert.deepEqual([...new Set(lines)], ['Starting a VM on studio…', 'Cloning acme/reet in the VM…', 'Fetching skills…'])
+  assert.deepEqual([...new Set(lines)], ['Starting a reet microVM on studio…', 'Cloning acme/reet in the microVM…', 'Fetching skills…'])
 })
 
 test('a start on the machine still uses the project already there, and asks for no VM', async () => {
@@ -53,6 +53,6 @@ test('a start in a VM that fails says the controller\'s sentence, which names th
 })
 
 test('a step the browser does not know reads as starting the VM', () => {
-  assert.equal(vmStageLine(undefined, 'acme/reet', 'studio'), 'Starting a VM on studio…')
-  assert.equal(vmStageLine('later', 'acme/reet', 'studio'), 'Starting a VM on studio…')
+  assert.equal(vmStageLine(undefined, 'acme/reet', 'studio'), 'Starting a reet microVM on studio…')
+  assert.equal(vmStageLine('later', 'acme/reet', 'studio'), 'Starting a reet microVM on studio…')
 })

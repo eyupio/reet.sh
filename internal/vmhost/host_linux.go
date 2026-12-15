@@ -338,7 +338,12 @@ func (h *Host) boot(name, dir, disk, base string, limits Limits, extra ...string
 		return cmd, exited, nil
 	}
 	// --no-map-gw: the guest must not reach the host through the gateway's address.
-	passt, passtExited, err := start("passt.log", ends[0], h.Passt, "-f", "-F", "3", "--no-map-gw")
+	passtArgs := []string{"-f", "-F", "3", "--no-map-gw"}
+	dns, _ := guestDNS(os.ReadFile)
+	for _, addr := range dns {
+		passtArgs = append(passtArgs, "-D", addr)
+	}
+	passt, passtExited, err := start("passt.log", ends[0], h.Passt, passtArgs...)
 	if err != nil {
 		return VM{}, fmt.Errorf("passt did not start: %w", err)
 	}

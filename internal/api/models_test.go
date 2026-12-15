@@ -460,6 +460,38 @@ func TestMachineModelsRefreshIsStrict(t *testing.T) {
 	}
 }
 
+func TestModelsListReadsMachinesWithNoCachedRowOnce(t *testing.T) {
+	f := modelsAPIFixture(t, modelsCaps())
+	for i := 0; i < 2; i++ {
+		code, out, raw := f.get(t, f.cookie, "/api/v2/models?tool=opencode")
+		if code != 200 {
+			t.Fatal(code, raw)
+		}
+		machines := modelsField(t, out, "machines")
+		if len(machines) != 1 {
+			t.Fatal("machines", raw)
+		}
+		m := machines[0].(map[string]any)
+		if m["host"] != "studio" || m["state"] != store.MachineModelsListed || len(modelsField(t, m, "models")) != 2 {
+			t.Fatal(raw)
+		}
+	}
+	if sent := f.sentRequests(); len(sent) != 1 {
+		t.Fatal("models list asked the machine more than once", len(sent))
+	}
+}
+
+func TestModelsListRefusesCrossSiteReads(t *testing.T) {
+	f := modelsAPIFixture(t, modelsCaps())
+	code, out, raw := f.get(t, f.cookie, "/api/v2/models?tool=opencode", "Sec-Fetch-Site", "cross-site")
+	if code != http.StatusForbidden || out["code"] != "origin_refused" {
+		t.Fatal(code, raw)
+	}
+	if sent := f.sentRequests(); len(sent) != 0 {
+		t.Fatal("a cross-site read reached the machine", sent)
+	}
+}
+
 func TestModelsListIsCacheOnlyAndMapsHosts(t *testing.T) {
 	f := modelsAPIFixture(t, modelsCaps())
 	second := f.addMachine(t, "laptop", modelsCaps())

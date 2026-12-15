@@ -116,7 +116,7 @@
   // A session may be on a VM, which is never one of the machines to start on: `known` is where the machine of a
   // session that exists is looked up, and `machines` stays what is offered.
   let vmList = $state<TerminalMachine[]>([])
-  const known = $derived(sessionMachines(machines, vmList))
+  const known = $derived(sessionMachines(machines, vmList, sessions))
   // The desks, read with the rest of the inventory: a session on a desk leaves the workspace lists, as it leaves Home and
   // the Sessions page, whatever its state. A failed read keeps the last list and says nothing.
   let desks = $state<DeskRef[] | undefined>(), now = $state(Date.now())
@@ -251,7 +251,8 @@
   }
 
   const machineStatus = $derived(health.machines.find(item=>item.agentId===selectedAgent))
-  const setup = $derived(machine?.locked && session ? SESSION_LOCKED : readiness(machine))
+  // A destroyed VM's session has no machine to set up or wait for: its name says what became of it.
+  const setup = $derived(machine?.gone ? '' : machine?.locked && session ? SESSION_LOCKED : readiness(machine))
   /** Why an open shell is not live: the lock's own sentence, else that its machine is away. */
   const awayNote = (m: TerminalMachine) => m.locked ? readiness(m) : `${m.host} is offline. This shell will reconnect when the machine is back.`
   const serverNow = $derived(health.serverNow+elapsed)

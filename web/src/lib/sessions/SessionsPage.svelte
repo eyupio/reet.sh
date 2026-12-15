@@ -73,7 +73,7 @@
   let terminals = $state<TerminalMachine[] | undefined>()
   // A session may be on a VM, which is never one of the machines: `known` is where a session's machine is looked up.
   let vmList = $state<TerminalMachine[]>([])
-  const known = $derived(sessionMachines(terminals ?? [], vmList))
+  const known = $derived(sessionMachines(terminals ?? [], vmList, sessions ?? []))
   let health = $state<MachineHealth[] | undefined>()
   let now = $state(Date.now())
   let checking = $state(false), failed = $state(false), projectsFailed = $state(false), groupsFailed = $state(false), denied = $state(false)

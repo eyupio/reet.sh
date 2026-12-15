@@ -38,11 +38,13 @@ export function vmCount(n: number): string {
 }
 
 /**
- * The machines a session may be on: the machines, then their VMs. A VM is named for its host and says it is one, as a
- * session on it reads everywhere; a destroyed VM's record, kept while it has sessions to read, says that too. A VM's
- * record is named `<name>.<its host's name>`. Only for looking up the machine of a session that exists: nothing that
- * offers machines to choose from reads this.
+ * The machines `sessions` may be on: the machines, then the VMs that one of those sessions runs on. A VM is named for
+ * its host and says it is one, as a session on it reads everywhere; a destroyed VM's record, kept while it has sessions
+ * to read, says that too. A VM's record is named `<name>.<its host's name>`. Only for looking up the machine of a
+ * session that exists: nothing that offers machines to choose from reads this, and a VM no session is on is left out,
+ * so it is never one more name in a filter.
  */
-export function sessionMachines<M extends { agentId: string; host: string; gone?: boolean }>(machines: readonly M[], vms: readonly M[] | undefined): M[] {
-  return [...machines, ...(vms ?? []).map(vm => ({ ...vm, host: `${vm.host.slice(vm.host.indexOf('.') + 1)} · in a VM${vm.gone ? ', destroyed' : ''}` }))]
+export function sessionMachines<M extends { agentId: string; host: string; gone?: boolean }>(machines: readonly M[], vms: readonly M[] | undefined, sessions: readonly { agentId: string }[]): M[] {
+  const used = new Set(sessions.map(s => s.agentId))
+  return [...machines, ...(vms ?? []).filter(vm => used.has(vm.agentId)).map(vm => ({ ...vm, host: `${vm.host.slice(vm.host.indexOf('.') + 1)} · in a VM${vm.gone ? ', destroyed' : ''}` }))]
 }

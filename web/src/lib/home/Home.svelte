@@ -109,8 +109,8 @@
   // A session may be on a VM, which is never one of the machines to start on. `known` is where a session's machine is
   // looked up, and `named` is the health report's names with the VMs' beside them.
   let vmList = $state<TerminalMachine[]>([])
-  const known = $derived(sessionMachines(terminals ?? [], vmList))
-  const named = $derived([...(health ?? []).map(m => ({ agentId: m.agentId, host: m.host })), ...sessionMachines([], vmList).map(m => ({ agentId: m.agentId, host: m.host }))])
+  const known = $derived(sessionMachines(terminals ?? [], vmList, sessions ?? []))
+  const named = $derived([...(health ?? []).map(m => ({ agentId: m.agentId, host: m.host })), ...sessionMachines([], vmList, sessions ?? []).map(m => ({ agentId: m.agentId, host: m.host }))])
   let savedWaiting = $state(0)
   // The project an address chose (/?project=<id>): its card is marked and the board is narrowed to it.
   let chosen = $state(new URLSearchParams(location.search).get('project') ?? '')

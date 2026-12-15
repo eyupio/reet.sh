@@ -53,21 +53,26 @@ test('a host lists its own VMs by their own names, and counts them in words', ()
   assert.equal(vmCount(3), '3 VMs')
 })
 
-test('a session\'s machines are the machines and the VMs, each VM named for its host', () => {
+test('a session\'s machines are the machines and the VMs sessions run on, each VM named for its host', () => {
   const studio = { agentId: 'm1', host: 'studio', ready: true }
-  const out = sessionMachines([studio], [
+  const on = ids => ids.map(agentId => ({ agentId }))
+  const vms = [
     { agentId: 'v1', host: 'vm-a41f.studio', parentId: 'm1', ready: true },
     { agentId: 'v2', host: 'vm-9c02~a1b2c3.home.lab', parentId: 'm2', ready: false, gone: true },
     { agentId: 'v3', host: 'odd', parentId: 'm1', ready: false },
-  ])
+  ]
+  const out = sessionMachines([studio], vms, on(['v1', 'v2', 'v3', 'v1', 'm1']))
   assert.deepEqual(out.map(m => m.host),
     ['studio', 'studio · in a VM', 'home.lab · in a VM, destroyed', 'odd · in a VM'])
   assert.equal(out[1].ready, true)
   assert.equal(out[1].parentId, 'm1')
+  // A VM no session is on is nobody's machine here: it would only be one more name in a filter.
+  assert.deepEqual(sessionMachines([studio], vms, on(['v2'])).map(m => m.agentId), ['m1', 'v2'])
+  assert.deepEqual(sessionMachines([studio], vms, []).map(m => m.agentId), ['m1'])
 })
 
 test('no VMs, or a controller that names none, is the machines alone', () => {
   const machines = [{ agentId: 'm1', host: 'studio' }]
-  assert.deepEqual(sessionMachines(machines, undefined), machines)
-  assert.deepEqual(sessionMachines(machines, []), machines)
+  assert.deepEqual(sessionMachines(machines, undefined, [{ agentId: 'v1' }]), machines)
+  assert.deepEqual(sessionMachines(machines, [], [{ agentId: 'v1' }]), machines)
 })

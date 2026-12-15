@@ -9,10 +9,12 @@ const browser = await chromium.launch({headless:true, executablePath:process.env
 
 const caps = {protocolVersion:1,os:'linux',osUser:'dev',terminalEnabled:true,terminalControl:true,healthEnabled:true,readiness:'ready',launch:true,tools:['claude','codex'],worktree:true,browse:true,branches:true,agentsV2:true,commandHistory:true}
 const studio = {agentId:'m-studio',host:'studio',ready:true,serverEnabled:true,capabilities:caps}
-// The controller lists VMs apart from the machines. The second is a destroyed VM's record, kept for its session.
+// The controller lists VMs apart from the machines. The second is a destroyed VM's record, kept for its session; the
+// third has no session, so it is nobody's machine on these pages.
 const vms = [
  {agentId:'vmagent1',host:'vm-a41f.studio',parentId:'m-studio',ready:true,serverEnabled:true,capabilities:caps},
  {agentId:'vmagent2',host:'vm-9c02.studio',parentId:'m-studio',ready:false,serverEnabled:true,gone:true},
+ {agentId:'vmagent3',host:'vm-77d0.studio',parentId:'m-studio',ready:true,serverEnabled:true,capabilities:caps},
 ]
 const IN_VM = 'studio · in a VM', DESTROYED = 'studio · in a VM, destroyed'
 const health = () => ({serverNow:Date.now(),machines:[{agentId:studio.agentId,host:studio.host,state:'connected',capabilities:caps,connection:{connected:true,reportFresh:true,missedProbes:0,reconnects:0,path:'direct'}}]})
@@ -37,21 +39,36 @@ async function open({width, theme, path}) {
  await opened.page.goto(`${base}${path}`)
  return opened
 }
-// Nothing a person reads names a VM by its record or its id, or calls its machine unavailable.
+// Nothing a person reads names a VM by its record or its id, or calls its machine unavailable. The navigation
+// capitalises its lines, so the words are compared without their case.
 async function noRawNames(page) {
- const text = await page.locator('body').innerText()
- for (const raw of ['vm-a41f', 'vm-9c02', 'vmagent1', 'vmagent2', 'Unavailable machine', 'Choose an enrolled machine.']) expect(text, raw).not.toContain(raw)
+ const text = (await page.locator('body').innerText()).toLowerCase()
+ for (const raw of ['vm-a41f', 'vm-9c02', 'vm-77d0', 'vmagent', 'unavailable machine', 'choose an enrolled machine']) expect(text, raw).not.toContain(raw)
 }
 
 try {
  if (shots) await mkdir(shots, {recursive:true})
  for (const [width, theme] of [[390,'light'],[390,'dark'],[1440,'light'],[1440,'dark']]) {
-  // The Sessions page.
+  // The workspace with no session chosen: its list of sessions to pick up.
   {
    const {page, context, errors} = await open({width, theme, path:'/sessions'})
    try {
+    // Wide, the navigation lists it as well.
+    await expect(page.getByRole('button', {name:/Fix the importer.*studio · in a VM/}).first()).toBeVisible()
+    await noRawNames(page)
+    expect(errors).toEqual([])
+   } finally { await context.close() }
+  }
+  // The Sessions page. Its Machine filter names a VM once for each that a session is on, and no other.
+  {
+   const {page, context, errors} = await open({width, theme, path:'/sessions?view=list'})
+   try {
     await expect(page.getByText('Fix the importer').first()).toBeVisible()
-    await expect(page.getByText(IN_VM).first()).toBeVisible()
+    await expect(page.locator('main').getByText(IN_VM).locator('visible=true').first()).toBeVisible()
+    await expect(page.locator('main').getByText(DESTROYED).locator('visible=true').first()).toBeVisible()
+    await page.getByRole('button', {name:'Filters & sort'}).click()
+    await expect(page.locator('#sessions-filters').getByLabel('Machine', {exact:true})).toBeVisible()
+    expect(await page.locator('#sessions-filters').getByLabel('Machine', {exact:true}).locator('option').allInnerTexts()).toEqual(['Any machine', 'studio', IN_VM, DESTROYED])
     await noRawNames(page)
     if (shots) await page.screenshot({path:`${shots}/vm-session-list-${width}-${theme}.png`})
     expect(errors).toEqual([])
@@ -63,6 +80,8 @@ try {
    try {
     await expect(page.locator('.pane')).toHaveAttribute('data-connection-state','live')
     await expect(page.locator('.session-screen .head')).toContainText(IN_VM)
+    // The session navigation, where it is shown beside the session, names the VM's session's machine too.
+    if (width > 800) await expect(page.locator('#terminal-sessions li').filter({hasText:'Fix the im'})).toContainText(/studio · in a vm/i)
     await noRawNames(page)
     if (shots) await page.screenshot({path:`${shots}/vm-session-screen-${width}-${theme}.png`})
     // Nothing offers to start on the VM: the chooser names no machine, and Start an agent lists the machines alone.
@@ -83,6 +102,10 @@ try {
    try {
     await expect(page.locator('.session-screen .head')).toContainText(DESTROYED)
     await noRawNames(page)
+    // It says the session has ended, and nothing tells the person to set a machine up: there is none to set up.
+    await expect(page.locator('.workspace-notice.ended-banner')).toBeVisible()
+    await expect(page.locator('.workspace-notice:not(.ended-banner)')).toHaveCount(0)
+    await expect(page.getByText(/background agent|reet agent/)).toHaveCount(0)
     expect(errors).toEqual([])
    } finally { await context.close() }
   }

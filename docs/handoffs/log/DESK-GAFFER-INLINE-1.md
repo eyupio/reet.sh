@@ -11,7 +11,8 @@ What changed.
 - `web/src/lib/desks/CommandBar.svelte` shows the answer above the bar and renders commands as buttons. Clicking one
   pastes it into the live terminal with no Enter, then focuses the terminal so the person checks and sends it.
 - `web/src/lib/desks/commandBar.ts` extracts deduplicated commands from fenced shell blocks, inline command code and
-  exact `reet_terminal_run` proposed commands, rejecting control characters.
+  pending `reet_terminal_run` proposed commands, rejecting control characters. A fenced block with shell control
+  flow, continuations, heredocs or unbalanced quotes is omitted, and executed or failed tool calls are never offered.
 - The old Desk draft hand-off and its clash dialog are no longer reached from the command bar; their unused changelog
   fragment is removed. `docs/desks.md` and `docs/gaffer-ai.md` describe the inline answer.
 

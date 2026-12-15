@@ -109,9 +109,29 @@ export function suggest(input: string, from: { folders: Folder[]; parent?: boole
 }
 
 const SHELL_FENCE = /^(?:|sh|bash|shell|zsh|fish|console|terminal)$/i
+const CONTROL = /^(?:if|then|else|elif|fi|for|while|until|case|esac|do|done|function|select|\{|\(|\))(?:\s|$|[;|&)])/
+// A block whose lines depend on each other cannot be split into safe one-line pastes: keep no command from it.
+function safeShellBlock(lines: string[]): boolean {
+  for (const raw of lines) {
+    const line = raw.trim()
+    if (!line || line.startsWith('#')) continue
+    if (CONTROL.test(line) || /(?:\\|\|\||\||&&|\{\s*$|\b(?:then|do|else))$/.test(line) || line.includes('<<')) return false
+    let quote = '', escaped = false
+    for (const ch of line) {
+      if (escaped) { escaped = false; continue }
+      if (ch === '\\' && quote !== "'") { escaped = true; continue }
+      if (quote === "'") { if (ch === "'") quote = '' }
+      else if (quote === '"') { if (ch === '"') quote = '' }
+      else if (ch === "'" || ch === '"') quote = ch
+    }
+    if (quote || escaped) return false
+  }
+  return true
+}
 
-/** The commands in one Gaffer answer and its terminal tool calls: fenced shell blocks, inline code that reads like a
- *  command, and exact proposed terminal commands, deduplicated in order. Each is one line the bar may paste. */
+/** The commands in one Gaffer answer and its terminal tool calls: safe fenced shell blocks, inline code that reads
+ *  like a command, and exact pending terminal proposals, deduplicated in order. Each is one line the bar may paste;
+ *  executed tool calls and multi-line shell control flow are never offered. */
 export function gafferCommands(turn: Pick<GafferTurn, 'answer' | 'tools'>): string[] {
   const out: string[] = [], seen = new Set<string>()
   const add = (raw: string) => {
@@ -122,11 +142,13 @@ export function gafferCommands(turn: Pick<GafferTurn, 'answer' | 'tools'>): stri
     out.push(command)
   }
   for (const tool of turn.tools ?? [])
-    if (tool.terminalAction?.kind === 'command' && tool.terminalAction.command) add(tool.terminalAction.command)
+    if (tool.state === 'pending' && tool.terminalAction?.kind === 'command' && tool.terminalAction.command) add(tool.terminalAction.command)
   const answer = turn.answer ?? ''
   for (const block of answer.matchAll(/```([^\n`]*)\n([\s\S]*?)```/g)) {
     if (!SHELL_FENCE.test(block[1].trim())) continue
-    for (const line of block[2].split('\n')) add(line)
+    const lines = block[2].split('\n')
+    if (!safeShellBlock(lines)) continue
+    for (const line of lines) add(line)
   }
   for (const span of answer.matchAll(/`([^`\n]+)`/g)) {
     const text = span[1].trim()

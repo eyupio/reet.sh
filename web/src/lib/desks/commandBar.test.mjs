@@ -153,15 +153,23 @@ test('commands from a Gaffer answer are one-line shell blocks, inline command co
       '{"not": "a shell command"}',
       '```',
     ].join('\n'),
-    tools: [{ terminalAction: { kind: 'command', command: 'du -sh /var/log/* | sort -h' } }, { terminalAction: { kind: 'command', command: 'ls -la' } }],
+    tools: [{ state: 'pending', terminalAction: { kind: 'command', command: 'du -sh /var/log/* | sort -h' } }, { state: 'pending', terminalAction: { kind: 'command', command: 'ls -la' } }, { state: 'ran', terminalAction: { kind: 'command', command: 'rm -rf /tmp/already-ran' } }],
   }
   assert.deepEqual(c.gafferCommands(turn), ['du -sh /var/log/* | sort -h', 'ls -la', 'sudo journalctl --vacuum-time=7d', 'df -h', 'du -sh'])
 })
 
 test('a command with a control character is never offered to paste', () => {
-  assert.deepEqual(c.gafferCommands({ answer: '```sh\necho ok\rrm -rf /\n```', tools: [{ terminalAction: { kind: 'command', command: 'echo ok\nrm -rf /' } }] }), [])
+  assert.deepEqual(c.gafferCommands({ answer: '```sh\necho ok\rrm -rf /\n```', tools: [{ state: 'pending', terminalAction: { kind: 'command', command: 'echo ok\nrm -rf /' } }] }), [])
 })
 
 test('an answer with no shell commands offers none', () => {
   assert.deepEqual(c.gafferCommands({ answer: 'Which logs, on which machine? ```text\ntruncate or delete?\n```' }), [])
+})
+
+test('multi-line shell control flow and continuations are never split into clickable commands', () => {
+  const lines = ['if test -f backup.sql; then', 'rm production.sql', 'fi']
+  assert.deepEqual(c.gafferCommands({ answer: '```sh\n' + lines.join('\n') + '\n```' }), [])
+  assert.deepEqual(c.gafferCommands({ answer: '```sh\n' + ['cp a b &&\\', '  echo done'].join('\n') + '\n```' }), [])
+  assert.deepEqual(c.gafferCommands({ answer: '```sh\ncat <<EOF > out\nsecret\nEOF\n```' }), [])
+  assert.deepEqual(c.gafferCommands({ answer: '```sh\necho "unfinished\n```' }), [])
 })

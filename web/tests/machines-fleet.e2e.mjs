@@ -211,6 +211,31 @@ try {
       }
     }
   }
+  // An enrolled machine that reported no agent (or nothing at all) is a machine like any other: it has a card, and
+  // can be removed from it. A server's own heartbeat is not a machine.
+  if (run('enrolled without a report')) {
+    const quiet = { ...sync,
+      machines: [...machines, { host: 'spare-1', groups: [scope('spare-1', { id: 'spare-1-reet', agent: 'reet' })], skillCount: 0 }, { host: 'c0ffee', groups: [scope('c0ffee', { id: 'c0ffee-server', agent: 'reet-server' })], skillCount: 0 }],
+      agents: [...sync.agents, agent('spare-1', { paused: true }), agent('spare-2')] }
+    for (const [width, touch] of [[1440, false], [390, true]]) {
+      const { context, page, errors } = await open({ sync: quiet, width, height: 900, touch })
+      await page.goto(`${base}/machines`)
+      await expect(page.locator('.fleet-count')).toHaveText('9 machines')
+      await expect(page.getByRole('article', { name: 'c0ffee' })).toHaveCount(0)
+      await expect(page.getByRole('article', { name: 'spare-2' })).toBeVisible()
+      const card = page.getByRole('article', { name: 'spare-1' })
+      await card.getByLabel('More options for spare-1').click()
+      await card.getByRole('menuitem', { name: 'Settings…' }).click()
+      await page.getByRole('button', { name: 'Remove machine…' }).click()
+      const removed = page.waitForRequest(request => request.method() === 'DELETE' && request.url().includes('/api/v2/machines?host=spare-1'))
+      await page.getByRole('button', { name: 'Remove machine', exact: true }).click()
+      await removed
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `document width at ${width}px`).toBe(true)
+      if (process.env.REET_E2E_SHOTS) await page.screenshot({ path: `${process.env.REET_E2E_SHOTS}/unreported-${width}.png`, fullPage: true })
+      expect(errors.filter(e => !e.includes('/api/v2/machines?host=spare-1'))).toEqual([])
+      await context.close()
+    }
+  }
   if (run('phone')) {
     for (const width of [390, 320]) {
       const { context, page, errors } = await open({ width, height: 812, touch: true })

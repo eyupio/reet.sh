@@ -22,6 +22,17 @@ export function inventoryMachines(machines: Machine[]): Machine[] {
   return machines.filter(machine => agentGroups(machine).length > 0)
 }
 
+/**
+ * The machines the Machines page lists: those that reported an agent, and every enrolled machine whether it has
+ * reported one or not, so that it can be seen and removed there. A server's own heartbeat is neither.
+ */
+export function fleetMachines(machines: Machine[], agents: readonly { host: string }[] | undefined): Machine[] {
+  const enrolled = new Set((agents ?? []).map(agent => agent.host.toLowerCase()))
+  const listed = machines.filter(machine => agentGroups(machine).length > 0 || enrolled.has(machine.host.toLowerCase()))
+  const reported = new Set(machines.map(machine => machine.host.toLowerCase()))
+  return [...listed, ...(agents ?? []).filter(agent => !reported.has(agent.host.toLowerCase())).map(agent => ({ host: agent.host, groups: [], skillCount: 0 }))]
+}
+
 /** A machine is found by its host, an alias, or a skill any of its agent scopes reported. */
 export function machineMatchesSearch(machine: Machine, query: string): boolean {
   const term = query.trim().toLowerCase()

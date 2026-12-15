@@ -105,13 +105,12 @@ reason, sentence}`; the browser adds the relative age.
   Settings › Agents and a live chat's model switch). The server still stores one
   default per agent, and picking a model that is not yet a favourite stars it
   first. The favourites manager keeps its checkbox and order controls.
-- An agent's default can also carry a **thinking level**, saved beside its default model (`effort` on that favourite).
-  A live chat's **Make default** saves the effort the chat is running along with the model, so a new session of that
-  agent opens on both. Only a level the agent's launches take is saved (Claude Code up to max, Codex low to high), and
-  the agent needs a default model first. Changing the effort in the chat makes **Make default** available again, and
-  pressing it saves just the new level. A level belongs to its model: making another model the default, or clearing the
-  default, clears the effort. The Start dialog and launch bar open on it, and a chat keeps it only where the agent
-  offers that level.
+- Each agent also has a **default effort** of its own (`efforts`, a map of agent to level, in the favourites answer;
+  the default favourite repeats it as `effort`). It needs no default model, and it stays when the default model changes
+  or is cleared. **Settings › Agents** sets both in one row an agent. A live chat's **Make default** saves the effort
+  the chat is running along with the model, and clearing that star clears both. Only a level the agent's launches or
+  chats take is saved (Claude Code up to max, Codex low to high). The Start dialog and launch bar open on it, and a chat
+  keeps it only where the agent offers that level.
 - Cline also has a **default source**: the billing source a new Cline session starts on (Usage-Billing, ClinePass
   or Cline's own choice). The account profile stores it as `defaultClineSource`, a provider id Cline reports
   (blank is Cline's own choice), validated by the model-name rule and audited by value. A read-only account cannot
@@ -119,26 +118,28 @@ reason, sentence}`; the browser adds the relative age.
   prefills only while the chosen source is the saved default source (or none is saved), so a model is never
   offered to a source it was not chosen under. The precedence is an explicit choice, then the saved default
   source, then Cline's own.
-- The account profile gains `defaultTool`, `defaultModel` and `defaultEffort`
-  for sessions outside a project. A model needs its agent; an effort needs an
+- The account profile holds `defaultTool`, the agent a session opens on when its
+  project names none. `defaultModel` and `defaultEffort` are older: they were
+  set for sessions outside a project before each agent had its own default, the
+  page no longer writes them, and where one is still saved it offers to move it
+  to the agent's default or discard it. A model needs its agent; an effort needs an
   agent whose preset takes one. An existing profile row with a model but no agent
   stays readable; editing the launch defaults is validated as a whole, while an
   unrelated profile edit is not blocked by that legacy pairing.
 - A folder project gains `defaultEffort`, and its `defaultTool` now accepts
   Cline (`ValidToolV2`), which fixes the old four-agent check. A project model
   needs its project agent; an effort needs an agent that takes one.
-- The **browser** resolves the precedence: explicit choice, then a favourite
-  marked as the default for that agent, then the project default, then the
-  account default, then the agent's own default. A model marked as the agent's
-  default is the person's own choice for that agent, so it is applied even when
-  a project or the account names another model; the effort saved beside it is
-  applied the same way, and where none is saved the project and account efforts
-  still fill it in. The server stores and validates
+- The **browser** resolves the precedence, nearest first: an explicit choice,
+  then the project's default for that agent, then the person's default for the
+  agent (Settings › Agents), then the older account default, then whatever the
+  agent itself chooses. The model and the effort are resolved apart, so a
+  project that names a model and no effort still starts on the agent's default
+  effort. The server stores and validates
   these values and substitutes none into a launch from the browser: what the
   browser sends is what runs. The exception is a Factory stage (a start from the
   Factory page, a work order or MCP, an added pipeline, a stage changed later)
   that names no model or effort: the server gives it the favourite marked as its
-  agent's default, and the effort saved beside it only where the machine's last
+  agent's default, and the agent's default effort only where the machine's last
   report lists that effort for the agent's chat. What a stage names wins. A Cline
   model belongs to a billing source, so with a source saved the starred model is
   filled only for a stage that runs on that source (an MCP start names none). A
@@ -152,15 +153,14 @@ GET    /api/v2/profile/model-favourites
 POST   /api/v2/profile/model-favourites          {tool, model}
 DELETE /api/v2/profile/model-favourites?tool=&model=
 PUT    /api/v2/profile/model-favourites/order    {version, items:[{tool,model}]}
-PUT    /api/v2/profile/model-favourites/default  {tool, model}   # "" clears (and clears its effort)
-PUT    /api/v2/profile/model-favourites/default-effort  {tool, effort}   # "" clears; needs a default model
+PUT    /api/v2/profile/model-favourites/default  {tool, model}   # "" clears; the agent's effort stays
+PUT    /api/v2/profile/model-favourites/default-effort  {tool, effort}   # "" clears; needs no default model
 PATCH  /api/v2/profile                            defaultTool/defaultModel/defaultEffort/defaultClineSource
 PATCH  /api/v2/folder-projects/{id}               defaultEffort (and Cline as defaultTool)
 ```
 
 Errors use `invalid_tool`, `invalid_model`, `invalid_effort`, `favourites_full`,
-`favourite_not_found` and `favourites_stale`. Saving an effort for an agent with no
-default model is `favourite_not_found`. Mutations are writer-only; reads
+`favourite_not_found` and `favourites_stale`. Mutations are writer-only; reads
 are available to any signed-in account. Audit rows name the tool and model only
 (and the effort, for `model-favourite-default-effort`): `model-favourite-added`,
 `model-favourite-removed`, `model-favourite-default`.
@@ -179,10 +179,10 @@ The models UI now exists wherever a model or a default is chosen:
   disables Start.
 - **Add project** and **Project settings** choose the default agent (including
   Cline), model and thinking with the picker for that project's machine.
-- **Settings › Agents** shows **Default source** when the default agent is Cline, and holds the account defaults for sessions without a
-  project, the base-branch/worktree defaults, and the favourites manager (order,
-  removal, add from any machine's cached list, and a default for an agent). Its
-  model picker offers Make default too.
+- **Settings › Agents** has one row an agent with its default model and default effort (Cline's row also has its
+  billing source), then how a new session opens (the agent, the base branch and the worktree choices), then the
+  starred models (order, removal, add from any machine's cached list). Every control saves as it changes. Choosing a
+  model in a row stars it and makes it the agent's default; the list marks which starred model that is.
 - **A live Cline chat's Source control** sits beside Chat model when the session reports more than one billing source. It switches the source, the model list follows, and its star saves the default source. It is disabled while a turn runs.
 - **A live chat's model controls** sit beside Change model: typing or choosing a
   model offers **Make default**, which stars it first when it is not yet a

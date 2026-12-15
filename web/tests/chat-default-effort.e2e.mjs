@@ -92,11 +92,11 @@ try {
  await page.getByRole('button', { name: 'Make opus the default for Claude Code', exact: true }).press('Enter')
  await expect(page.getByText('New claude sessions use opus at high effort.')).toBeVisible()
 
- // Clearing the default clears its effort with it.
+ // The star is the pair: clearing it clears the agent's effort too, which the server now keeps apart from the model.
  state.calls.length = 0
  await pressed.press('Enter')
  await expect(page.getByText('Cleared the default for claude.')).toBeVisible()
- expect(state.calls).toEqual([['default', { tool: 'claude', model: '' }]])
+ expect(state.calls).toEqual([['default', { tool: 'claude', model: '' }], ['effort', { tool: 'claude', effort: '' }]])
  expect(state.favourites.every(f => !f.agentDefault && !f.effort)).toBe(true)
  // A level the chat offers and the terminal now also takes (Codex xhigh) is sent and kept, with no dropped-level notice.
  state.favourites = []; state.calls.length = 0

@@ -338,15 +338,16 @@ func TestProfileModelWithoutToolStaysReadable(t *testing.T) {
 	}
 }
 
-func TestModelFavouriteDefaultEffortBelongsToTheDefaultModel(t *testing.T) {
+func TestModelFavouriteDefaultEffortBelongsToTheAgent(t *testing.T) {
 	dir := t.TempDir()
 	s, err := Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	uid := projectUser(t, s, "a")
-	if _, _, err := s.SetModelFavouriteDefaultEffortFor(uid, "claude", "high"); !errors.Is(err, ErrModelFavouriteNotFound) {
-		t.Fatal("an effort with no default model:", err)
+	// An agent keeps an effort with no default model, and no favourite carries it.
+	if out, changed, err := s.SetModelFavouriteDefaultEffortFor(uid, "claude", "high"); err != nil || !changed || out.Efforts["claude"] != "high" || len(out.Favourites) != 0 {
+		t.Fatal("an effort with no default model:", changed, err, out)
 	}
 	for _, m := range []string{"model-a", "model-b"} {
 		if _, _, err := s.AddModelFavouriteFor(uid, "claude", m); err != nil {
@@ -387,28 +388,19 @@ func TestModelFavouriteDefaultEffortBelongsToTheDefaultModel(t *testing.T) {
 	if got := effortOf(mustFavourites(t, s, uid), "model-a"); got != "max" {
 		t.Fatal("effort lost over a reopen:", got)
 	}
-	// A level belongs to its model: a new default starts with none, and so does one set again after a clear.
+	// The level is the agent's: it follows a new default model, and outlives a cleared one.
 	if _, _, err := s.SetModelFavouriteDefaultFor(uid, "claude", "model-b"); err != nil {
 		t.Fatal(err)
 	}
 	out = mustFavourites(t, s, uid)
-	if effortOf(out, "model-a") != "" || effortOf(out, "model-b") != "" {
-		t.Fatal("a new default kept the old effort", out)
+	if effortOf(out, "model-a") != "" || effortOf(out, "model-b") != "max" || out.Efforts["claude"] != "max" {
+		t.Fatal("a new default model lost the agent's effort", out)
 	}
-	if _, _, err := s.SetModelFavouriteDefaultEffortFor(uid, "claude", "low"); err != nil {
-		t.Fatal(err)
+	if out, _, err = s.SetModelFavouriteDefaultFor(uid, "claude", ""); err != nil || out.Efforts["claude"] != "max" || effortOf(out, "model-b") != "" {
+		t.Fatal("clearing the default model", err, out)
 	}
-	if out, _, err = s.SetModelFavouriteDefaultEffortFor(uid, "claude", ""); err != nil || effortOf(out, "model-b") != "" {
+	if out, _, err = s.SetModelFavouriteDefaultEffortFor(uid, "claude", ""); err != nil || len(out.Efforts) != 0 {
 		t.Fatal("clear", err, out)
-	}
-	if _, _, err := s.SetModelFavouriteDefaultEffortFor(uid, "claude", "low"); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := s.SetModelFavouriteDefaultFor(uid, "claude", ""); err != nil {
-		t.Fatal(err)
-	}
-	if got := effortOf(mustFavourites(t, s, uid), "model-b"); got != "" {
-		t.Fatal("clearing the default kept its effort:", got)
 	}
 }
 
@@ -432,6 +424,35 @@ func TestModelFavouritesTableFromBeforeEffortGainsTheColumn(t *testing.T) {
 	}
 	defer s.Close()
 	if out := mustFavourites(t, s, uid); len(out.Favourites) != 1 || out.Favourites[0].Effort != "" {
+		t.Fatal(out)
+	}
+}
+
+// A level kept on a default model, as it was before the effort became the
+// agent's own, is the agent's after the next start, and still shows on the model.
+func TestAnEffortKeptOnADefaultModelBecomesTheAgents(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid := projectUser(t, s, "a")
+	if _, _, err := s.AddModelFavouriteFor(uid, "claude", "model-a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.SetModelFavouriteDefaultFor(uid, "claude", "model-a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE model_favourites SET effort='high' WHERE user_id=? AND agent_default=1`, uid); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if s, err = Open(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	out := mustFavourites(t, s, uid)
+	if out.Efforts["claude"] != "high" || len(out.Favourites) != 1 || out.Favourites[0].Effort != "high" {
 		t.Fatal(out)
 	}
 }

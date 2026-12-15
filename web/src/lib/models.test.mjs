@@ -10,7 +10,7 @@ const asURL = text => `data:text/javascript;base64,${Buffer.from(text).toString(
 const catalogue = asURL(compile('./catalogue.ts'))
 const modelSource = compile('./models.ts').replace("from './catalogue'", `from '${catalogue}'`)
 const {
-  providerOf, dedupeModels, recentModels, modelOptions, resolveLaunchDefaults,
+  providerOf, dedupeModels, recentModels, modelOptions, resolveLaunchDefaults, agentDefaults,
   modelStatus, formatAge, effortChoices, moveFavourite, favouriteKey, starLabel, defaultLabel,
 } = await import(asURL(modelSource))
 const { CATALOGUE } = await import(catalogue)
@@ -251,8 +251,7 @@ test('launch defaults follow the precedence chain and never take a mismatched de
     availableAgents: ['cline'],
   }), { agent: 'cline', model: 'account-model', effort: 'low' })
 
-  // A favourite marked as the default for the agent is the person's own choice for that agent, so it outranks both the
-  // account and the project default model.
+  // The agent's own default outranks the older account default, and gives way to the project's for that agent.
   assert.deepEqual(resolveLaunchDefaults({
     account: { defaultTool: 'claude', defaultModel: 'account-model' },
     favouriteDefault: { tool: 'claude', model: 'favourite-model' },
@@ -264,7 +263,7 @@ test('launch defaults follow the precedence chain and never take a mismatched de
     account: { defaultTool: 'cline', defaultModel: 'account-model', defaultEffort: 'low' },
     favouriteDefault: { tool: 'cline', model: 'favourite-model' },
     availableAgents: ['cline'],
-  }), { agent: 'cline', model: 'favourite-model', effort: 'high' })
+  }), { agent: 'cline', model: 'project-model', effort: 'high' })
 
   assert.deepEqual(resolveLaunchDefaults({
     favouriteDefault: { tool: 'claude', model: 'favourite-model' },
@@ -276,14 +275,22 @@ test('launch defaults follow the precedence chain and never take a mismatched de
     availableAgents: ['opencode'],
   }), { agent: 'opencode', model: 'string-model', effort: '' })
 
-  // The effort saved beside an agent's default model is the person's own choice for that agent: it outranks the project
-  // and account efforts, and only for its own agent. Without one, the project and account still fill it in.
+  // The agent's own effort follows the same order, apart from the model: the project's effort wins, a project with a
+  // model and no effort leaves the agent's, and an agent with an effort and no default model still fills the effort.
   assert.deepEqual(resolveLaunchDefaults({
     project: { defaultTool: 'claude', defaultEffort: 'low' },
     account: { defaultTool: 'claude', defaultEffort: 'medium' },
     favouriteDefault: { tool: 'claude', model: 'favourite-model', effort: 'max' },
     availableAgents: ['claude'],
-  }), { agent: 'claude', model: 'favourite-model', effort: 'max' })
+  }), { agent: 'claude', model: 'favourite-model', effort: 'low' })
+  assert.deepEqual(resolveLaunchDefaults({
+    project: { defaultTool: 'claude', defaultModel: 'project-model' },
+    account: { defaultTool: 'claude', defaultEffort: 'medium' },
+    favouriteDefault: agentDefaults([], { claude: 'max' })[0],
+    availableAgents: ['claude'],
+  }), { agent: 'claude', model: 'project-model', effort: 'max' })
+  assert.deepEqual(agentDefaults([{ tool: 'claude', model: 'opus', agentDefault: true }, { tool: 'claude', model: 'sonnet', agentDefault: false }], { claude: 'high', codex: 'low' }),
+    [{ tool: 'claude', model: 'opus', agentDefault: true, effort: 'high' }, { tool: 'codex', model: '', agentDefault: true, effort: 'low' }])
   assert.deepEqual(resolveLaunchDefaults({
     explicitAgent: 'cline',
     account: { defaultTool: 'claude', defaultEffort: 'high' },

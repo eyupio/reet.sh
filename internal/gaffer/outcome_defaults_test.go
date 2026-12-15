@@ -329,3 +329,15 @@ func TestAStageEditedOrAddedWithNoModelTakesTheAgentsDefault(t *testing.T) {
 		t.Fatalf("an added stage with no model: %+v", st)
 	}
 }
+
+// The effort is the agent's own: a stage takes it where the agent has no
+// default model, and the model stays the agent's to choose.
+func TestAStageTakesTheAgentsEffortWithNoDefaultModel(t *testing.T) {
+	d := launchDefaults{efforts: map[string]string{"opencode": "medium"}, caps: effortCaps(true, levels("low", "medium", "high")...)}
+	if model, effort := d.fill("opencode", "", "", ""); model != "" || effort != "medium" {
+		t.Fatalf("got model %q effort %q", model, effort)
+	}
+	if model, effort := d.fill("opencode", "my/pick", "high", ""); model != "my/pick" || effort != "high" {
+		t.Fatalf("what the stage names did not win: model %q effort %q", model, effort)
+	}
+}

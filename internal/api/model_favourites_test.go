@@ -333,8 +333,8 @@ func TestFolderProjectClineAndEffort(t *testing.T) {
 func TestModelFavouriteDefaultEffortSetClearAndRefusals(t *testing.T) {
 	f := launchAPIFixture(t, launchCaps("claude"))
 	path := favouritesPath() + "/default-effort"
-	if code, out, raw := f.do(t, f.cookie, "PUT", path, map[string]any{"tool": "claude", "effort": "high"}); code != 404 || out["code"] != "favourite_not_found" {
-		t.Fatal("an effort with no default model", code, raw)
+	if code, out, raw := f.do(t, f.cookie, "PUT", path, map[string]any{"tool": "claude", "effort": "high"}); code != 200 || out["efforts"].(map[string]any)["claude"] != "high" {
+		t.Fatal("an effort with no default model is the agent's to keep", code, raw)
 	}
 	for _, fav := range []map[string]any{{"tool": "claude", "model": "model-a"}, {"tool": "opencode", "model": "model-b"}} {
 		if code, _, raw := f.do(t, f.cookie, "POST", favouritesPath(), fav); code != 201 {
@@ -362,7 +362,7 @@ func TestModelFavouriteDefaultEffortSetClearAndRefusals(t *testing.T) {
 		t.Fatal("a tool reet cannot start", code, raw)
 	}
 	rows := projectEvents(t, f.st, f.uid, "model-favourite-default-effort")
-	if len(rows) != 2 {
+	if len(rows) != 3 {
 		t.Fatal("effort audit", rows)
 	}
 	for _, row := range rows {

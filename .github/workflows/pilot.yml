@@ -132,6 +132,8 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           sudo apt-get -q update && sudo apt-get -q -y install --no-install-recommends qemu-system-x86 qemu-utils passt
+          # A guest cannot reach a resolver on its host's loopback, and this runner's only one is the loopback stub.
+          grep nameserver /etc/resolv.conf && sudo ln -sf /run/systemd/resolve/resolv.conf /etc/resolv.conf && grep nameserver /etc/resolv.conf
           ls -l /dev/kvm && qemu-system-x86_64 --version | head -n 1 && passt --version | head -n 1 && uname -r
       - name: Find the controller
         run: |
@@ -149,9 +151,9 @@ jobs:
             docker run -d --name pilot-$m --hostname pilot-$m -v /usr/local/bin/reet:/usr/local/bin/reet:ro \
               -v /etc/ssl/certs:/etc/ssl/certs:ro ubuntu:24.04 sleep infinity >/dev/null
           done
-          LAB_A="docker exec pilot-a" LAB_B="docker exec pilot-b" lab/pilot/standalone.sh
+          LAB_RESTORE=1 LAB_A="docker exec pilot-a" LAB_B="docker exec pilot-b" lab/pilot/standalone.sh
       - name: Native VM
-        run: LAB_VM=pilot-${{ github.run_id }}-${{ github.run_attempt }} lab/pilot/guest.sh
+        run: LAB_RESTORE=1 LAB_VM=pilot-${{ github.run_id }}-${{ github.run_attempt }} lab/pilot/guest.sh
       - name: What the machines said, if it failed
         if: failure()
         run: |
@@ -159,4 +161,5 @@ jobs:
           reet agent status || true
           reet agent vm status || true
           grep -a -B3 -A12 "REET-PREPARE: failed" ~/.reet/vms/.prepare/console.log || true
+          grep -a -E '^(Err|Ign|W|E):|Temporary failure' ~/.reet/vms/.prepare/console.log | tail -n 30 || true
           tail -n 80 ~/.reet/vms/*/console.log ~/.reet/vms/*/passt.log ~/.reet/vms/*/qemu.log 2>/dev/null || true

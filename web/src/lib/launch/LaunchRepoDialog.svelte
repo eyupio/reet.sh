@@ -106,7 +106,7 @@
         </div>
         {#if parsed && machine}
           <p class="where">
-            {#if inVM}reet starts a fresh microVM on {machine.host} and clones {parsed.owner}/{parsed.repo} in it. The bar names it when it's done. Once its sessions are done reet destroys the microVM, unless that would lose work.
+            {#if inVM}reet starts a fresh microVM on {machine.host} and clones {parsed.owner}/{parsed.repo} in it. The bar names it when it's done. reet destroys the microVM once nothing uses it and everything in its clone is on GitHub.
             {:else if known}Uses the project <b>{known.name}</b> on {machine.host}.
             {:else}reet clones it to <span class="path">{cloneFolder(parsed)}</span> on {machine.host} and removes it once nothing uses it and nothing would be lost.{/if}
           </p>

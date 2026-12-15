@@ -155,14 +155,9 @@ func (s *server) temporaryInUse(uid int64, p store.FolderProject) bool {
 // is on: a session that has not stopped, anywhere on it, or another project.
 // A list that cannot be read counts as in use.
 func (s *server) vmInUse(uid int64, p store.FolderProject) bool {
-	sessions, err := s.st.TerminalSessionsFor(uid)
-	if err != nil {
+	// Not the account's own list of sessions, which leaves out a viewer's, the archived and all past the first hundred.
+	if live, err := s.st.LiveTerminalSessionIDsOn(uid, []string{p.Host}); err != nil || len(live) > 0 {
 		return true
-	}
-	for _, t := range sessions {
-		if t.AgentID == p.Host && !t.State.Closed() {
-			return true
-		}
 	}
 	projects, err := s.st.ListFolderProjectsFor(uid)
 	if err != nil {
@@ -240,14 +235,17 @@ func (s *server) sweepTemporaryProject(uid int64, p store.FolderProject, now tim
 	detail := folderAuditDetail(p, names)
 	detail["origin"], detail["cloned"], detail["temporary"] = p.Origin, p.Cloned, true
 	if onVM {
-		// What uses it is looked at once more: the look at the clone took a while, and a VM is not put back.
-		if s.temporaryInUse(uid, p) || s.vmInUse(uid, p) {
+		// What uses it, and the fence, are looked at once more: the look at the clone took a while, and a VM is
+		// not put back.
+		if s.st.Fenced() || s.temporaryInUse(uid, p) || s.vmInUse(uid, p) {
 			return
 		}
 		// A VM is named NAME.HOST, and its host knows it as NAME. Its projects go with its record.
 		name, _, _ := strings.Cut(vm.Host, ".")
 		if sentence := s.removeVM(uid, vm.ID, name, vmHost); sentence != "" {
-			keep(sentence)
+			// The host's sentence was written for the person who pressed Destroy. Here nobody did, and a host
+			// that did not answer may have destroyed it all the same: say what was tried and what they can do.
+			keep("reet could not destroy " + name + " by itself: " + sentence + " If " + name + " is still listed on Machines, you can destroy it there.")
 			return
 		}
 		detail["agent"], detail["vm"], detail["host"] = vm.ID, name, vmHost.Host

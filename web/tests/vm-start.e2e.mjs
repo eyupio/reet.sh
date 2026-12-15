@@ -73,7 +73,7 @@ try {
    await expect(runs(dialog).getByRole('radio', {name:'On the machine', exact:true})).not.toBeChecked()
    await expect(runs(dialog).getByText(FRESH, {exact:true})).toBeVisible()
    await dialog.getByRole('combobox', {name:'Repository', exact:true}).fill('acme/site')
-   await expect(dialog.getByText('reet starts a fresh microVM on studio, clones acme/site in it and starts the agent there. Once its sessions are done reet destroys the microVM, unless that would lose work.', {exact:true})).toBeVisible()
+   await expect(dialog.getByText('reet starts a fresh microVM on studio, clones acme/site in it and starts the agent there. Once its sessions are done reet destroys the microVM, unless its clone holds work that isn\'t on GitHub.', {exact:true})).toBeVisible()
    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no sideways scroll').toBe(true)
    if (shots) await page.screenshot({path:`${shots}/vm-start-${width}-${theme}.png`})
    await startOn(dialog)

@@ -136,6 +136,22 @@ func TestTheSweepLeavesAVMThatIsInUse(t *testing.T) {
 		f.srv.s.sweepTemporaryProjects(later())
 		quiet(t, f, p)
 	})
+	t.Run("a session the account's own list does not show", func(t *testing.T) {
+		// A viewer's sessions are left out of the list, and they still run.
+		f, vm, p := vmWithProject(t, cleanClone(), terminalproto.VMEndResult{})
+		f.openSession(t, vm.ID, siteCloneDir, terminalproto.Running, "")
+		if err := f.st.UpdateUserRole(f.uid, "viewer"); err != nil {
+			t.Fatal(err)
+		}
+		f.srv.s.sweepTemporaryProjects(later())
+		quiet(t, f, p)
+	})
+	t.Run("its own agent is not connected", func(t *testing.T) {
+		f, vm, p := vmWithProject(t, cleanClone(), terminalproto.VMEndResult{})
+		f.peers[vm.ID].Close()
+		f.srv.s.sweepTemporaryProjects(later())
+		quiet(t, f, p)
+	})
 	t.Run("another project on it", func(t *testing.T) {
 		f, vm, p := vmWithProject(t, cleanClone(), terminalproto.VMEndResult{})
 		if _, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: vm.ID, Dir: browseTestHome + "/notes", Name: "notes"}); err != nil {
@@ -152,7 +168,7 @@ func TestTheSweepSaysWhyAVMCouldNotBeDestroyed(t *testing.T) {
 	f, _, p := vmWithProject(t, cleanClone(), terminalproto.VMEndResult{Reason: terminalproto.VMMakeBusy})
 	f.srv.s.sweepTemporaryProjects(later())
 	got, err := f.st.FolderProjectFor(f.uid, p.ID)
-	if err != nil || got.KeptBecause != "studio is busy with another VM. Try again in a moment." {
+	if err != nil || got.KeptBecause != "reet could not destroy vm-1 by itself: studio is busy with another VM. Try again in a moment. If vm-1 is still listed on Machines, you can destroy it there." {
 		t.Fatalf("kept because %q, %v", got.KeptBecause, err)
 	}
 	if got := f.enrolled(t); len(got) != 2 {
@@ -165,6 +181,70 @@ func TestTheSweepSaysWhyAVMCouldNotBeDestroyed(t *testing.T) {
 	f.srv.s.sweepTemporaryProjects(later())
 	if _, err := f.st.FolderProjectFor(f.uid, p.ID); err == nil {
 		t.Fatal("still there once the host could destroy it")
+	}
+}
+
+// What uses the VM is looked at again after the VM has answered about its
+// clone, and so is the fence: a VM is not put back.
+func TestTheSweepLooksAgainBeforeItDestroysAVM(t *testing.T) {
+	during := func(t *testing.T, change func(f *browseAPI, vm store.SyncAgent)) {
+		t.Helper()
+		f, vm, p := vmWithProject(t, cleanClone(), terminalproto.VMEndResult{})
+		done := false
+		f.answering(func(body terminalproto.Body) terminalproto.Body {
+			if _, ok := body.(terminalproto.VMEnd); ok {
+				return terminalproto.VMEndResult{}
+			}
+			if !done {
+				done = true
+				change(f, vm)
+			}
+			return cleanClone()
+		})
+		f.srv.s.sweepTemporaryProjects(later())
+		if sent := f.vmEndsSent(); len(sent) != 0 {
+			t.Fatalf("the VM was destroyed: %+v", sent)
+		}
+		if _, err := f.st.FolderProjectFor(f.uid, p.ID); err != nil {
+			t.Fatal("the VM's project was removed", err)
+		}
+	}
+	t.Run("a session started meanwhile", func(t *testing.T) {
+		during(t, func(f *browseAPI, vm store.SyncAgent) {
+			f.openSession(t, vm.ID, browseTestHome+"/elsewhere", terminalproto.Running, "")
+		})
+	})
+	t.Run("the controller fenced meanwhile", func(t *testing.T) {
+		during(t, func(f *browseAPI, _ store.SyncAgent) {
+			if _, err := f.st.SetFence(""); err != nil {
+				t.Fatal(err)
+			}
+		})
+	})
+}
+
+// The usual case: the VM had a session, which has ended. The VM goes and the
+// session can still be read.
+func TestTheSweepLeavesADestroyedVMsSessionsToRead(t *testing.T) {
+	f, vm, p := vmWithProject(t, cleanClone(), terminalproto.VMEndResult{})
+	f.openSession(t, vm.ID, siteCloneDir, terminalproto.Ended, "")
+	f.srv.s.sweepTemporaryProjects(later())
+	if sent := f.vmEndsSent(); len(sent) != 1 {
+		t.Fatalf("the host was asked %+v", f.sentRequests())
+	}
+	if _, err := f.st.FolderProjectFor(f.uid, p.ID); err == nil {
+		t.Fatal("the VM's project is still there")
+	}
+	if sessions, err := f.st.TerminalSessionsFor(f.uid); err != nil || len(sessions) != 1 {
+		t.Fatalf("its session: %v, %v", sessions, err)
+	}
+	agents, _ := f.st.SyncAgentsWithVMsFor(f.uid)
+	gone := false
+	for _, a := range agents {
+		gone = gone || a.ID == vm.ID && a.GoneAt > 0
+	}
+	if !gone {
+		t.Fatalf("the VM's record is not marked gone: %+v", agents)
 	}
 }
 

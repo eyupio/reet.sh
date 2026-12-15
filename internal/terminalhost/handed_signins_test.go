@@ -2,6 +2,7 @@ package terminalhost
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -108,5 +109,64 @@ func TestExecGHListCarriesTheHandedSignIn(t *testing.T) {
 	}
 	if lines := strings.Split(string(out), "\n"); !slices.Contains(lines, "GH_TOKEN=handed") || slices.Contains(lines, "GH_TOKEN=ambient") {
 		t.Fatalf("gh saw %q", out)
+	}
+}
+
+// ghOnPath puts a gh on PATH, as ghCredentialArgs looks for one, and answers its path.
+func ghOnPath(t *testing.T) string {
+	t.Helper()
+	bin := shortTempDir(t)
+	gh := filepath.Join(bin, "gh")
+	if err := os.WriteFile(gh, []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	return gh
+}
+
+func TestHandedEnvAddsWhatTheSessionLacks(t *testing.T) {
+	gh := ghOnPath(t)
+	handed(t, `{"GH_TOKEN":"g","ANTHROPIC_API_KEY":"a","PATH":"/x"}`, 0o600)
+	got := HandedEnv([]string{"PATH=/bin", "HOME=/h"})
+	want := []string{
+		"ANTHROPIC_API_KEY=a", "GH_TOKEN=g",
+		"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=credential.https://github.com.helper", "GIT_CONFIG_VALUE_0=!'" + gh + "' auth git-credential",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got  %q\nwant %q", got, want)
+	}
+}
+
+// Settings a session's environment already gives git are numbered from 0 too: adding ours would replace them.
+func TestHandedEnvLeavesGitSettingsThatAreThere(t *testing.T) {
+	ghOnPath(t)
+	handed(t, `{"GH_TOKEN":"g"}`, 0o600)
+	if got := HandedEnv([]string{"GIT_CONFIG_COUNT=2"}); !slices.Equal(got, []string{"GH_TOKEN=g"}) {
+		t.Fatalf("got %q", got)
+	}
+	// A GH_TOKEN the session has is its own: nothing is added for it.
+	if got := HandedEnv([]string{"GH_TOKEN=own"}); len(got) != 0 {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestHandedEnvIsNothingWithoutAFile(t *testing.T) {
+	ghOnPath(t)
+	handedAt(t, filepath.Join(t.TempDir(), "none"))
+	if got := HandedEnv([]string{"PATH=/bin"}); len(got) != 0 {
+		t.Fatalf("got %q", got)
+	}
+}
+
+// git reads the helper from the environment alone: nothing is written in the guest.
+func TestGitTakesTheHelperFromHandedEnv(t *testing.T) {
+	gh := ghOnPath(t)
+	handed(t, `{"GH_TOKEN":"g"}`, 0o600)
+	cmd := exec.Command("git", "config", "--get", "credential.https://github.com.helper")
+	cmd.Dir = t.TempDir()
+	cmd.Env = append([]string{"PATH=/usr/bin:/bin", "HOME=" + t.TempDir()}, HandedEnv(nil)...)
+	out, err := cmd.Output()
+	if err != nil || strings.TrimSpace(string(out)) != "!'"+gh+"' auth git-credential" {
+		t.Fatalf("git said %q, %v", out, err)
 	}
 }

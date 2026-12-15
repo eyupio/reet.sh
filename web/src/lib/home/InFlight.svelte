@@ -16,7 +16,7 @@
   // In flight: live sessions, and finished ones for a day, grouped by Project, Machine or State. Each row says the state word
   // and where it came from (R10): a terminal session reports no steps, so there is no progress bar. A row opens the session;
   // its actions menu (a right-click, Shift+F10 or the menu key) offers the same actions as on the Sessions page.
-  let { heading = 'In flight', factory = new Map(), groups, owners, machines, offline, now, loaded, failed = false, groupBy, onchoose, projectColours = new Map<string, string>(),
+  let { heading = 'In flight', factory = new Map(), groups, owners, machines, names = machines, offline, now, loaded, failed = false, groupBy, onchoose, projectColours = new Map<string, string>(),
     terminals = [], removeDefault = false, factorySessionEndDefault = FACTORY_SESSION_END_DEFAULT, onDesks = 0, onchanged, onnotice, onsignedout }: {
     heading?: string
     /** Shells running on desks, which are not listed here: with any, nothing running is not said. */
@@ -26,6 +26,8 @@
     groups: Group[]
     owners: Map<string, SessionOwner>
     machines: MachineHealth[]
+    /** The names a session's machine is read from: the machines' and, when the page has them, their VMs'. */
+    names?: Pick<MachineHealth, 'agentId' | 'host'>[]
     /** Machines that are not reporting while some of their sessions are listed: those rows are their last known state. */
     offline: { agentId: string; host: string }[]
     now: number
@@ -68,7 +70,7 @@
   }
   const id = $props.id()
   const choices = GROUP_CHOICES
-  const hostOf = (agentId: string) => hostLabel(agentId, machines)
+  const hostOf = (agentId: string) => hostLabel(agentId, names)
   const lastKnown = (s: HomeSession) => offline.some(m => m.agentId === s.agentId)
   // The row's card on hover or keyboard focus, with the machine's last readings and the way in. The row stays the link.
   // The card is a child of the row's item so Tab reaches its controls; a short delay bridges the gap between them.
@@ -164,7 +166,7 @@
     </div>{/if}
   {/if}
 </section>
-<SessionActions bind:this={actions} {machines} offline={offlineIds} {terminals} {removeDefault} {factorySessionEndDefault} {onsignedout} {onchanged} {onnotice} />
+<SessionActions bind:this={actions} machines={names} offline={offlineIds} {terminals} {removeDefault} {factorySessionEndDefault} {onsignedout} {onchanged} {onnotice} />
 
 <style>
   .flight { min-width: 0; display: flex; flex-direction: column; gap: 8px; }

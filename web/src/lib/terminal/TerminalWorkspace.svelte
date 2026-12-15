@@ -1,6 +1,7 @@
 <script lang="ts">
   import Sentence from '../Sentence.svelte'
   import { SESSION_LOCKED } from '../machineLock'
+  import { sessionMachines } from '../vmHost'
   import { listGafferOutcomes } from '../api'
   import { followTarget, readFollow, FOLLOW_KEY } from '../factory/follow'
   import { FACTORY_SESSION_END_DEFAULT, factoryEndWarning, factoryMembers, factorySessionEndModeOf, factorySessionEndRequest, offFinishedFactory, type FactoryMember, type FactorySessionEndMode } from '../gafferOutcome'
@@ -19,7 +20,7 @@
   import FleetPlanMeters from '../FleetPlanMeters.svelte'
   import { onAttentionChanged } from '../attentionSignal'
   import CopyButton from '../CopyButton.svelte'
-  import { createTerminal, folderProjectList, machineHealth, readiness, terminalMachines, terminalSessions, updateFolderProject, type FolderProject, type HealthResponse, type LaunchRequest, type TerminalMachine, type TerminalSession } from './api'
+  import { createTerminal, folderProjectList, machineHealth, readiness, terminalFleet, terminalSessions, updateFolderProject, type FolderProject, type HealthResponse, type LaunchRequest, type TerminalMachine, type TerminalSession } from './api'
   import type { ProjectColour } from '../projectColour'
   import { projectRunning, sessionTabTitle } from '../home'
   import { offDesks, type DeskRef } from '../home/deskSessions'
@@ -112,6 +113,10 @@
   function commitPanelWidth(width:number){setPanelWidth(width);saveLayout()}
   function setPanelResizing(active:boolean){resizing=active}
   let machines = $state<TerminalMachine[]>([]), sessions = $state<TerminalSession[]>([])
+  // A session may be on a VM, which is never one of the machines to start on: `known` is where the machine of a
+  // session that exists is looked up, and `machines` stays what is offered.
+  let vmList = $state<TerminalMachine[]>([])
+  const known = $derived(sessionMachines(machines, vmList, sessions))
   // The desks, read with the rest of the inventory: a session on a desk leaves the workspace lists, as it leaves Home and
   // the Sessions page, whatever its state. A failed read keeps the last list and says nothing.
   let desks = $state<DeskRef[] | undefined>(), now = $state(Date.now())
@@ -153,7 +158,7 @@
   let personEnded = $state<Record<string, true>>({})
   /** Whether a chat is offered a reconnect in place: the machine can reattach it and the server has not said the person ended it. */
   function reconnectable(target: TerminalSession): boolean {
-    return !personEnded[target.id] && canReattachChat(target, machines.find(item => item.agentId === target.agentId))
+    return !personEnded[target.id] && canReattachChat(target, known.find(item => item.agentId === target.agentId))
   }
   /** Whether the explicit Continue with history is offered for a chat: where it cannot reconnect in place, or after a
    *  folder-trust refusal of the reconnect or one that says the person ended the chat (ruling R10). */
@@ -205,7 +210,9 @@
   const endKeys = new Map<string,{key:string;remove:boolean;factory:FactorySessionEndMode}>()
   let refreshing = false, refreshAgain = false, disposed = false, inventoryVersion = 0
   let refreshRequest: AbortController | undefined
-  const machine = $derived(machines.find(item=>item.agentId===selectedAgent))
+  const machine = $derived(known.find(item=>item.agentId===selectedAgent))
+  // What a new session would start on: never a VM, so a control that starts something names a machine or none.
+  const startMachine = $derived(machines.find(item=>item.agentId===selectedAgent))
   const ownSessions = $derived(sessions.filter(item=>item.agentId===selectedAgent))
   // The sessions listed in the workspace: a desk session is never one, whatever its state (the desk is where it is seen).
   // With no desks read, every session is listed (as before desks). The stages the Factory has finished with are left out
@@ -222,7 +229,7 @@
   const createAtQuota=$derived(createActive>=SESSIONS_PER_MACHINE||accountActive>=SESSIONS_PER_ACCOUNT)
   const session = $derived(ownSessions.find(item=>item.id===selectedSession))
   // How the open session can be continued, by chat history (also for a chat that ended in its TUI) or its terminal resume.
-  const continuation = $derived(session && continueOffered(session) ? continuationFor(session, machines.find(item => item.agentId === session.agentId), projects ?? []) : null)
+  const continuation = $derived(session && continueOffered(session) ? continuationFor(session, known.find(item => item.agentId === session.agentId), projects ?? []) : null)
   let presentations=$state<Record<string,'chat'|'terminal'>>({}), terminalMounted=$state<Record<string,boolean>>({})
   let nativeInfo=$state<{key:string;pending:boolean;info:NativeViewInfo}>({key:'',pending:false,info:{available:false}})
   const nativeKey=$derived(session?.structured ? JSON.stringify([session.id,session.state,session.acpSessionId,machine?.capabilities?.nativeView,machine?.ready]) : '')
@@ -244,7 +251,8 @@
   }
 
   const machineStatus = $derived(health.machines.find(item=>item.agentId===selectedAgent))
-  const setup = $derived(machine?.locked && session ? SESSION_LOCKED : readiness(machine))
+  // A destroyed VM's session has no machine to set up or wait for: its name says what became of it.
+  const setup = $derived(machine?.gone ? '' : machine?.locked && session ? SESSION_LOCKED : readiness(machine))
   /** Why an open shell is not live: the lock's own sentence, else that its machine is away. */
   const awayNote = (m: TerminalMachine) => m.locked ? readiness(m) : `${m.host} is offline. This shell will reconnect when the machine is back.`
   const serverNow = $derived(health.serverNow+elapsed)
@@ -378,7 +386,7 @@
     // The Factory read is a helper: bounded on its own, so a slow one cannot hold up the sessions or fail the refresh.
     const factorySignal=AbortSignal.any([request.signal,AbortSignal.timeout(4000)])
     try {
-      const [nextMachines,nextSessions,nextHealth,nextProjects,nextDesks,nextOutcomes]=await Promise.all([terminalMachines(request.signal),terminalSessions(request.signal,selectedSession),machineHealth(request.signal).then(data=>({data,error:''})).catch(()=>({data:null,error:'Resource readings are temporarily unavailable. Existing readings are marked by their observation time.'})),folderProjectList(request.signal).then(answer=>({projects:answer.projects})).catch(()=>({projects:null})),listDesks(request.signal).then(data=>({data})).catch(()=>({data:undefined})),listGafferOutcomes(factorySignal).then(found=>({found})).catch(()=>({found:undefined}))])
+      const [nextMachines,nextSessions,nextHealth,nextProjects,nextDesks,nextOutcomes]=await Promise.all([terminalFleet(request.signal),terminalSessions(request.signal,selectedSession),machineHealth(request.signal).then(data=>({data,error:''})).catch(()=>({data:null,error:'Resource readings are temporarily unavailable. Existing readings are marked by their observation time.'})),folderProjectList(request.signal).then(answer=>({projects:answer.projects})).catch(()=>({projects:null})),listDesks(request.signal).then(data=>({data})).catch(()=>({data:undefined})),listGafferOutcomes(factorySignal).then(found=>({found})).catch(()=>({found:undefined}))])
       if(disposed)return
       // A pre-mutation observation must not overwrite a confirmed local result.
       if(version!==inventoryVersion){refreshAgain=true;return}
@@ -386,7 +394,7 @@
       const selectionBeforeRefresh=selectedSession
       const removedAfterClose=sessions.find(item=>item.id===selectedSession)?.removeHistory&&!nextSessions.some(item=>item.id===selectedSession)
       if(firstLoad&&fromPush&&selectedSession&&!nextSessions.some(item=>item.id===selectedSession)){location.replace('/sessions?view=list&gone=1');return}
-      machines=nextMachines;sessions=nextSessions;listingLoaded=true;healthIssue=nextHealth.error;now=Date.now()
+      machines=nextMachines.machines;vmList=nextMachines.vms;sessions=nextSessions;listingLoaded=true;healthIssue=nextHealth.error;now=Date.now()
       // A desk read that fails keeps the last list and says nothing; the listing's own onDesk mark still keeps one out.
       if(nextDesks.data)desks=nextDesks.data
       // Which sessions belong to a Factory pipeline, so the stages the Factory has finished with leave the lists. A read
@@ -404,7 +412,7 @@
     } catch(e){
       if(!signal?.aborted&&!disposed){
         statusError=request.signal.aborted?'Status refresh timed out. Your existing shell is preserved.':e instanceof TerminalError?e.message:'Could not refresh machines.'
-        if(e instanceof TerminalError&&[401,403].includes(e.status)){accessDenied=true;machines=[];sessions=[]}
+        if(e instanceof TerminalError&&[401,403].includes(e.status)){accessDenied=true;machines=[];vmList=[];sessions=[]}
       }
     }
     finally{
@@ -594,7 +602,7 @@
   async function continueSession(target=session){
     if(!target||actionBusy||recoveryInFlight(target.id,reattach,continuing))return
     const existing=continuations[target.id]
-    const launch=existing?.launch??continuationFor(target,machines.find(item=>item.agentId===target.agentId),projects??[])?.launch
+    const launch=existing?.launch??continuationFor(target,known.find(item=>item.agentId===target.agentId),projects??[])?.launch
     if(!launch)return
     const operation=existing??{requestId:crypto.randomUUID(),title:target.title,launch}
     continuations={...continuations,[target.id]:operation}
@@ -767,7 +775,7 @@
           {#if resumeSessions.length}
             <div class="ended-resume" aria-label="Running sessions">
               <h3>{title}</h3>
-              <ul>{#each resumeSessions.slice(0,8) as {item,status} (item.id)}<li><button type="button" data-status={status} data-held={heldWork(item)?'':undefined} data-stopped={stoppedWaiting(item) ? '' : undefined} onclick={()=>chooseSession(item)}>{#if heldWork(item)}<span class="status-ring" aria-hidden="true"></span>{:else if stoppedWaiting(item)}<span class="status-mark" aria-hidden="true"></span>{:else}<span class="ended-dot" aria-hidden="true"></span>{/if}<span class="ended-copy"><span class="ended-line"><span class="ended-name">{item.title}</span><InterfaceMark session={item} /></span><small>{machines.find(m=>m.agentId===item.agentId)?.host||'Unavailable machine'} · {status==='waiting'?'Needs you':statusLabel(status,heldWork(item),stoppedWaiting(item))}{#if heldWork(item)}<span class="vh">. {HELD_SENTENCE}</span>{:else if stoppedWaiting(item)}<span class="vh">. {STOPPED_LINE}</span>{/if}</small></span></button></li>{/each}</ul>
+              <ul>{#each resumeSessions.slice(0,8) as {item,status} (item.id)}<li><button type="button" data-status={status} data-held={heldWork(item)?'':undefined} data-stopped={stoppedWaiting(item) ? '' : undefined} onclick={()=>chooseSession(item)}>{#if heldWork(item)}<span class="status-ring" aria-hidden="true"></span>{:else if stoppedWaiting(item)}<span class="status-mark" aria-hidden="true"></span>{:else}<span class="ended-dot" aria-hidden="true"></span>{/if}<span class="ended-copy"><span class="ended-line"><span class="ended-name">{item.title}</span><InterfaceMark session={item} /></span><small>{known.find(m=>m.agentId===item.agentId)?.host||'Unavailable machine'} · {status==='waiting'?'Needs you':statusLabel(status,heldWork(item),stoppedWaiting(item))}{#if heldWork(item)}<span class="vh">. {HELD_SENTENCE}</span>{:else if stoppedWaiting(item)}<span class="vh">. {STOPPED_LINE}</span>{/if}</small></span></button></li>{/each}</ul>
               {#if resumeSessions.length>8}<p class="ended-more">{resumeSessions.length-8} more in the sessions panel.</p>{/if}
             </div>
           {/if}
@@ -822,7 +830,7 @@
 <section class="workspace" class:theatre class:keyboard class:resizing bind:this={workspace} style={`--workspace-height:${workspaceHeight}px;--sidebar-width:${sidebarWidth}px;--panel-width:${shown==='mini'?MINI_WIDTH:panelWidth}px`} aria-label="Remote terminal workspace">
   <header class="workspace-toolbar">
     <div class="workspace-title"><a href="/sessions" aria-label="Back to sessions">←</a>{#if !session}<h1>Sessions</h1>{/if}</div>
-    {#if panelView==='closed'}<button class="btn quick-machine" aria-label={selectedAgent ? `New terminal on ${machine?.host || 'selected machine'}` : 'Choose a machine for a new terminal'} title={selectedAgent ? 'Start a terminal on this machine' : 'Choose a machine for a new terminal'} disabled={selectedAgent ? !canCreateFor(selectedAgent) : !machines.length} onclick={()=>openTerminalStart()}>+</button>{/if}
+    {#if panelView==='closed'}<button class="btn quick-machine" aria-label={selectedAgent ? `New terminal on ${startMachine?.host || 'selected machine'}` : 'Choose a machine for a new terminal'} title={selectedAgent ? 'Start a terminal on this machine' : 'Choose a machine for a new terminal'} disabled={selectedAgent ? !canCreateFor(selectedAgent) : !machines.length} onclick={()=>openTerminalStart()}>+</button>{/if}
     <button class="btn find-machine" onclick={()=>{machineSearch='';machineSearchOpen=true}} aria-label="Find machine">Find</button>
     <!-- The session screen's tabs share this row, so the terminal keeps its height. -->
     {#if session && !loading && !accessDenied && !phone}<SessionTabs tabs={tabSessions} current={session.id} onselect={chooseSession} onclose={closeSessionTab} onnew={newSession} />{/if}
@@ -833,7 +841,7 @@
   {#if pendingCreation && !showCreate && session}<p class="workspace-notice" role="status">A creation on this machine is unconfirmed. <button onclick={()=>openTerminalStart()}>Review creation</button></p>{/if}
   {#if error && !showCreate}<p class="workspace-notice bad" role="alert"><Sentence text={error} /> <button onclick={() => void refresh()}>Retry status</button></p>{/if}
   <div class="workspace-body" class:docked={shown==='docked'||shown==='mini'} bind:clientWidth={bodyWidth}>
-    {#if shown!=='closed' && !unread}<SessionSidebar bind:this={sessionPanel} {factory} {machines} sessions={listed} {reconnecting} {projects} projectRunning={runningByProject} currentProject={currentProjectId} onprojectstart={startInProject} onprojectnew={newSessionInProject} onprojectadd={openAddProject} onprojectcolour={saveProjectColour} {serverNow} {selectedAgent} {selectedSession} layout={shown} collapseLabel={phone?'Close session navigation':'Shrink sessions to a mini rail'} pinnable={!phone&&viewportWidth<ALWAYS_DOCKED} pinned={keptOpen} onpin={togglePin} onexpand={expand} onfind={findSessions} onnewsession={newSession} preferenceKey={`${preferenceKey}:sessions`} onnew={quickCreate} cancreate={canCreateFor} onselect={chooseSession} onclose={chevron} onrefresh={()=>void refresh()} onagent={openAgentStart} onaction={openAction} ondisconnect={()=>terminalPane?.disconnect()} busy={actionBusy} />{/if}
+    {#if shown!=='closed' && !unread}<SessionSidebar bind:this={sessionPanel} {factory} {machines} {known} sessions={listed} {reconnecting} {projects} projectRunning={runningByProject} currentProject={currentProjectId} onprojectstart={startInProject} onprojectnew={newSessionInProject} onprojectadd={openAddProject} onprojectcolour={saveProjectColour} {serverNow} {selectedAgent} {selectedSession} layout={shown} collapseLabel={phone?'Close session navigation':'Shrink sessions to a mini rail'} pinnable={!phone&&viewportWidth<ALWAYS_DOCKED} pinned={keptOpen} onpin={togglePin} onexpand={expand} onfind={findSessions} onnewsession={newSession} preferenceKey={`${preferenceKey}:sessions`} onnew={quickCreate} cancreate={canCreateFor} onselect={chooseSession} onclose={chevron} onrefresh={()=>void refresh()} onagent={openAgentStart} onaction={openAction} ondisconnect={()=>terminalPane?.disconnect()} busy={actionBusy} />{/if}
     {#if shown==='drawer'}<div class="drawer-scrim" aria-hidden="true" onclick={()=>{closeDrawer();saveLayout()}}></div>{/if}
     {#if (shown==='docked'||shown==='mini')&&!unread}
       <!-- A focusable window splitter: drag (pointer capture), Left/Right 16 px, Home the mini rail, End the widest, double-click 280 px. -->
@@ -857,7 +865,7 @@
             <button class="follow-close" type="button" aria-label="Dismiss" onclick={()=>followDismissed=session.id}>✕</button>
           </div>
         {/if}
-        <SessionScreen bind:this={sessionScreen} factory={factory.get(session.id)} {session} {sessions} {machines} health={health.machines} {projects} now={serverNow} {theatre} {keyboard} busy={actionBusy}
+        <SessionScreen bind:this={sessionScreen} factory={factory.get(session.id)} {session} {sessions} machines={known} health={health.machines} {projects} now={serverNow} {theatre} {keyboard} busy={actionBusy}
           view={presentation} onview={choosePresentation} nativeAvailable={nativeInfo.key === nativeKey && nativeInfo.info.available} nativePending={nativeInfo.pending} nativeReason={nativeInfo.info.reason} contextControls={sessionDetailsControl} contextKey={`${preferenceKey}:context`} contextId="session-details-panel" bind:contextOpen oncontextclosed={() => contextButton?.focus()} onresizing={active => contextResizing = active}
           onaction={kind => openAction(kind)} ontheatre={() => theatre = !theatre} onrefresh={() => void refresh()} onsignedout={() => { accessDenied = true }}
           insightChat={insightChat?.id === session.id ? insightChat.state : undefined}
@@ -873,7 +881,7 @@
               {@const pane = sideSession}
               <div class="side-terminal">
                 <div class="side-terminal-head"><strong>{pane.title}</strong><button type="button" onclick={closeSideTerminal}>Close</button></div>
-                <TerminalPane {keyboard} session={pane} historySupported={false} uploadsSupported={false} uploadsOff host={machines.find(item => item.agentId === pane.agentId)?.host || 'Unavailable machine'} user={machine?.capabilities?.osUser || ''} actionDisabled={actionBusy} />
+                <TerminalPane {keyboard} session={pane} historySupported={false} uploadsSupported={false} uploadsOff host={known.find(item => item.agentId === pane.agentId)?.host || 'Unavailable machine'} user={machine?.capabilities?.osUser || ''} actionDisabled={actionBusy} />
               </div>
             {/if}
           {/snippet}
@@ -912,7 +920,7 @@
   <label class="machine-search">Machine or shell user<input type="search" bind:this={machineSearchInput} bind:value={machineSearch} placeholder="Search connected machines…" /></label>
   <nav class="machine-results" aria-label="Matching machines">{#each matchingMachines as item (item.agentId)}<button class="machine-result" aria-current={item.agentId===selectedAgent?'true':undefined} onclick={()=>chooseMachine(item.agentId)}><strong>{item.host}</strong><span>{item.capabilities?.osUser || 'Shell user unavailable'} · {#if item.ready}Ready{:else}<Sentence text={readiness(item)} />{/if}</span></button>{:else}<p>No machines match.</p>{/each}</nav>
 </WorkspaceDialog>{/if}
-{#if newSessionOpen}<NewSessionChoice project={newSessionProject?.name ?? ''} machine={newSessionProject ? newSessionProject.machine || machine?.host || '' : machine?.host || ''} factory={!!$gafferChatEntry}
+{#if newSessionOpen}<NewSessionChoice project={newSessionProject?.name ?? ''} machine={newSessionProject ? newSessionProject.machine || startMachine?.host || '' : startMachine?.host || ''} factory={!!$gafferChatEntry}
   onchoose={kind => void chooseNewSession(kind)} onclose={() => { newSessionOpen = false; newSessionProject = null; newSessionOpener = null }} />{/if}
 {#if showCreate}<WorkspaceDialog title="New terminal session" onclose={() => showCreate = false}><p class="dialog-copy">Choose where your terminal will run.</p>{#if error}<p class="dialog-copy" role="alert">{error}</p>{/if}{@render createForm()}</WorkspaceDialog>{/if}
 {#if agentStart}<StartAgentDialog {machines} {projects} snapshot={agentFolders} initialAgent={agentStart.agent} projectId={agentStart.projectId ?? ''} opener={agentStart.opener} onstarted={agentStarted} onaddmachine={()=>location.assign('/machines#add-machine')} onclose={closeAgentStart} />{/if}

@@ -28,13 +28,13 @@
   import SessionActions from '../sessions/SessionActions.svelte'
   import { FACTORY_SESSION_END_DEFAULT, factoryBadge, sessionAgent, type FactoryMember, type FactorySessionEndMode } from '../gafferOutcome'
 
-  let { embedded = false, factory = new Map(), userId, sessions, sessionsFailed = false, projects, machines, health, profile, now, initialProject = '', removeDefault = false, factorySessionEndDefault = FACTORY_SESSION_END_DEFAULT,
+  let { embedded = false, factory = new Map(), userId, sessions, sessionsFailed = false, projects, machines, known = machines, health, profile, now, initialProject = '', removeDefault = false, factorySessionEndDefault = FACTORY_SESSION_END_DEFAULT,
     scopeIds = undefined, scopeKind = undefined, scopeName = '', onclearscope,
     onchanged, onsignedout, onstart, onbacklog }: {
     embedded?: boolean
     /** Sessions that are part of a Factory pipeline, by session id. */
     factory?: Map<string, FactoryMember>
-    userId: number; sessions: TerminalSession[] | undefined; sessionsFailed?: boolean; projects: FolderProject[]; machines: TerminalMachine[]
+    userId: number; sessions: TerminalSession[] | undefined; sessionsFailed?: boolean; projects: FolderProject[]; machines: TerminalMachine[]; /** The machines and their VMs: where a session's own machine is looked up. Nothing starts from it. */ known?: TerminalMachine[]
     health: MachineHealth[]; profile: LaunchDefaults; now: number; initialProject?: string; removeDefault?: boolean
     /** The profile's choice for a Factory outcome when the session working in it is stopped. */
     factorySessionEndDefault?: FactorySessionEndMode
@@ -83,7 +83,7 @@
   let lightbox = $state<{ items: { url: string; name: string }[]; index: number } | null>(null)
   let previewShowTimer: ReturnType<typeof setTimeout> | undefined, previewHideTimer: ReturnType<typeof setTimeout> | undefined
   const imageRequests = new Map<string, Promise<DraftImage[] | undefined>>()
-  const machineNames = $derived(new Map(machines.map(m => [m.agentId, m.host])))
+  const machineNames = $derived(new Map(known.map(m => [m.agentId, m.host])))
   const projectNames = $derived(new Map(projects.map(p => [p.id, p.name])))
   const all = $derived(boardItems(drafts ?? [], sessions ?? []))
   // The rail's choice narrows the board before the filters do.
@@ -100,7 +100,7 @@
     { key: 'models' as const, label: 'Model', options: [...new Set(all.map(i => i.model || 'default'))].map(value => ({ value, label: modelLabel(value) })) },
   ])
   const chips = $derived(filterGroups.flatMap(group => filters[group.key].map(value => ({ key: group.key, value, label: group.options.find(o => o.value === value)?.label ?? value }))))
-  const offline = $derived(new Set(machines.filter(m => !m.ready).map(m => m.agentId)))
+  const offline = $derived(new Set(known.filter(m => !m.ready).map(m => m.agentId)))
 
   function error(e: unknown) {
     if (e instanceof TerminalError && e.status === 401) { onsignedout(); return }
@@ -440,7 +440,7 @@
   {/key}
 {/if}
 {#if lightbox}<ImageLightbox items={lightbox.items} index={lightbox.index} onclose={() => lightbox = null} />{/if}
-<SessionActions bind:this={actions} machines={health} {offline} terminals={machines} {removeDefault} {factorySessionEndDefault} {onsignedout} {onchanged} onnotice={n => notice = n?.text ?? ''}/>
+<SessionActions bind:this={actions} machines={[...health, ...known]} {offline} terminals={known} {removeDefault} {factorySessionEndDefault} {onsignedout} {onchanged} onnotice={n => notice = n?.text ?? ''}/>
 
 <style>
   .heading.embedded { min-height: 0; margin: 0; padding: 0; }

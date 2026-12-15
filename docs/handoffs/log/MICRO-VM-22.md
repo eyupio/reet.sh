@@ -49,6 +49,17 @@ Checked. `go test` for `terminalproto`, `terminalagent`, `terminalhost`, `agenth
 VM at 1440 px light and 390 px dark: the row, 44 px targets, the refusal's sentence, started again, the destroy
 question), `machines-fleet` and `vm-start` on a built UI. `npm run check`. Each new test was seen to fail first.
 
+Review. One fresh reviewer read the branch and found nothing critical. Fixed, each with a test seen failing first:
+
+- A session that came and went between two looks did not restart the wait, so a VM could be shut down a minute
+  after it was used. The wait now also restarts when the newest session on the VM has changed (`newestSessionOn`).
+- A VM that was away (its host restarted, or it was stopped by hand) kept counting as idle, so it was shut down
+  within five minutes of being started on the machine. A VM that cannot be reached is no longer idle.
+- Nothing pinned who may start or destroy a VM. `TestStartingAndDestroyingAVMNeedABrowserSession` does, for an API
+  token and for another site's address; with the check taken out it fails.
+- A destroyed VM's idle entry is forgotten, the comment on `keptAt` says milliseconds, and the docs no longer claim
+  a locked machine's sentence names the start command.
+
 Not checked. Nothing ran on a real VM: this container has no KVM. The Go tests drive the machine side through its
 seams (`vmHostFor`, `vmServe`) and the controller through a fake machine.
 
@@ -57,6 +68,12 @@ Left.
 - Start flows, the projects bar, desks and the Sessions screen still read a project on a kept VM as "machine not
   ready". Continue on such a project's chat should start the VM again; it does not yet.
 - Activity has no sentence for `vm-keep` and `vm-start`.
+- From the review, not fixed: a host whose link drops after it was asked to keep a VM is not counted as unheard,
+  so the VM may be down and unmarked; the project's sentence still says "kept" for up to five minutes after Start
+  it again; un-keeping a VM found running writes no event; `vmAgain` passes the enrolment function, so a kept guest
+  that asked to enrol again would be given a code; a keep for a VM the host does not have answers success; the Start
+  button shares the class `vm-destroy`; the browser suite checks for no sideways scroll only after the kept row is
+  gone; `newestSessionOn` reads the account's first hundred sessions.
 - Kept VMs have no age limit and no count limit: disks stay until the person destroys them.
 - The `offline (native)` check failed once more on the pull request before this one, on the sessions page's Gaffer
   title; `docs/handoffs/flaky-tests.md` has the second sighting.

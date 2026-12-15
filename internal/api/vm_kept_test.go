@@ -1,6 +1,10 @@
 package api
 
 import (
+	"github.com/eyupio/reet.sh/internal/auth"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -281,5 +285,72 @@ func TestAKeptVMIsStillDestroyedByAPerson(t *testing.T) {
 	}
 	if got := f.enrolled(t); len(got) != 1 {
 		t.Fatalf("still enrolled: %v", got)
+	}
+}
+
+// A session that came and went between two looks was use all the same: the wait starts again.
+func TestASessionBetweenTwoLooksStartsTheWaitAgain(t *testing.T) {
+	f, vm, _ := vmHoldingWork(t, vmEndCaps(), terminalproto.VMEndResult{})
+	f.srv.s.sweepTemporaryProjects(later())
+	f.openSession(t, vm.ID, browseTestHome+"/elsewhere", terminalproto.Ended, "")
+	f.srv.s.sweepTemporaryProjects(later().Add(temporaryGrace))
+	if sent := f.vmEndsSent(); len(sent) != 0 {
+		t.Fatalf("shut down straight after a session on it: %+v", sent)
+	}
+	f.srv.s.sweepTemporaryProjects(later().Add(2 * temporaryGrace))
+	if sent := f.vmEndsSent(); len(sent) != 1 {
+		t.Fatalf("never shut down: %+v", f.sentRequests())
+	}
+}
+
+// A VM that was away is not idle for the time it was away: started again by hand, it has the whole wait.
+func TestAVMThatWasAwayHasTheWholeWaitWhenItIsBack(t *testing.T) {
+	f, vm, _ := vmHoldingWork(t, vmEndCaps(), terminalproto.VMEndResult{})
+	f.srv.s.sweepTemporaryProjects(later())
+	f.peers[vm.ID].Close()
+	<-f.peers[vm.ID].Done()
+	f.srv.s.sweepTemporaryProjects(later().Add(time5))
+	f.connect(t, vm.ID, cloneRemoveCaps())
+	f.srv.s.sweepTemporaryProjects(later().Add(temporaryGrace + time5))
+	if sent := f.vmEndsSent(); len(sent) != 0 {
+		t.Fatalf("shut down as soon as it was back: %+v", sent)
+	}
+	f.srv.s.sweepTemporaryProjects(later().Add(2*temporaryGrace + time5))
+	if sent := f.vmEndsSent(); len(sent) != 1 {
+		t.Fatalf("never shut down: %+v", f.sentRequests())
+	}
+}
+
+// Starting and destroying a VM are for a person signed in through the browser, on reet's own address.
+func TestStartingAndDestroyingAVMNeedABrowserSession(t *testing.T) {
+	f, vm, _ := keptVM(t, vmAgainCaps())
+	token := "vm-personal-token"
+	if _, err := f.st.CreateAPIToken(f.uid, "test", auth.HashToken(token)); err != nil {
+		t.Fatal(err)
+	}
+	before := len(f.sentRequests())
+	for _, action := range []string{"start", "destroy"} {
+		for name, set := range map[string]func(*http.Request){
+			"accounts_required": func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+token) },
+			"origin_refused": func(r *http.Request) {
+				r.Header.Set("Origin", "https://elsewhere.example")
+				r.AddCookie(&http.Cookie{Name: sessionCookie, Value: f.cookie})
+			},
+		} {
+			r := httptest.NewRequest("PATCH", "/api/v2/sync/agents", strings.NewReader(`{"id":"`+vm.ID+`","action":"`+action+`"}`))
+			r.Header.Set("Content-Type", "application/json")
+			set(r)
+			w := httptest.NewRecorder()
+			f.srv.ServeHTTP(w, r)
+			if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), name) {
+				t.Errorf("%s, %s: %d %s", action, name, w.Code, w.Body)
+			}
+		}
+	}
+	if after := len(f.sentRequests()); after != before {
+		t.Fatalf("a machine was asked: %+v", f.sentRequests()[before:])
+	}
+	if got := f.vmRecord(t, vm.ID); got.KeptAt == 0 || got.GoneAt != 0 {
+		t.Fatalf("the VM changed: %+v", got)
 	}
 }

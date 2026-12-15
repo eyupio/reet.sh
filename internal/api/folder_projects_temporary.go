@@ -45,11 +45,17 @@ var temporaryGate struct {
 	removing map[string]bool
 }
 
-// vmIdle is when the clean-up first saw each VM with nothing using it, by the VM's id. It is forgotten whenever
-// the VM is seen in use or is started again, and with the controller's memory: a restart only makes the wait longer.
+// vmIdle is when the clean-up first saw each VM with nothing using it, by the VM's id, and the newest session it
+// had then. It is forgotten whenever the VM is seen in use, away or started again, and with the controller's memory:
+// a restart only makes the wait longer.
 var vmIdle struct {
 	sync.Mutex
-	since map[string]time.Time
+	since map[string]vmIdleMark
+}
+
+type vmIdleMark struct {
+	at     time.Time
+	newest int64
 }
 
 // vmUsed forgets how long a VM has been idle.
@@ -60,18 +66,34 @@ func vmUsed(id string) {
 }
 
 // vmIdleFor is how long the clean-up has seen a VM with nothing using it, counted from its first such look.
-func vmIdleFor(id string, now time.Time) time.Duration {
+// newest is when a session on it last changed: a session that came and went between two looks changes it, and
+// the count starts again.
+func vmIdleFor(id string, newest int64, now time.Time) time.Duration {
 	vmIdle.Lock()
 	defer vmIdle.Unlock()
-	since, seen := vmIdle.since[id]
-	if !seen {
+	mark, seen := vmIdle.since[id]
+	if !seen || mark.newest != newest {
 		if vmIdle.since == nil {
-			vmIdle.since = map[string]time.Time{}
+			vmIdle.since = map[string]vmIdleMark{}
 		}
-		vmIdle.since[id] = now
+		vmIdle.since[id] = vmIdleMark{now, newest}
 		return 0
 	}
-	return now.Sub(since)
+	return now.Sub(mark.at)
+}
+
+// newestSessionOn is when a session on agent last changed, 0 with none.
+// shortcut: reads the account's own list of sessions (not a viewer's, the archived or any past the first hundred),
+// upgrade to a query of its own if a VM is ever shut down under such a session.
+func (s *server) newestSessionOn(uid int64, agent string) int64 {
+	sessions, _ := s.st.TerminalSessionsFor(uid)
+	var newest int64
+	for _, t := range sessions {
+		if t.AgentID == agent && t.UpdatedAt > newest {
+			newest = t.UpdatedAt
+		}
+	}
+	return newest
 }
 
 // cloneAnswerStands says the machine answered about the clone itself: busy, timed out, failed and denied say
@@ -267,7 +289,14 @@ func (s *server) sweepTemporaryProject(uid int64, p store.FolderProject, now tim
 		keep(cloneNotFound(machine, p))
 		return
 	}
-	if !s.cloneReachable(uid, p.Host) || s.cloneHeldBack(uid, p, machine) != "" {
+	if !s.cloneReachable(uid, p.Host) {
+		// A VM that is away is not idle: back, it has the whole wait before it.
+		if onVM {
+			vmUsed(vm.ID)
+		}
+		return
+	}
+	if s.cloneHeldBack(uid, p, machine) != "" {
 		return
 	}
 	// From here the project is marked: Keep and Edit wait their turn. It is
@@ -300,7 +329,7 @@ func (s *server) sweepTemporaryProject(uid int64, p store.FolderProject, now tim
 		because := s.cloneStateSentence(uid, p, machine, state)
 		// A VM that holds work and that nothing has used for a while is shut down with its disk kept: it gives
 		// its place on its host back and loses nothing. What uses it, and the fence, are looked at once more.
-		if onVM && cloneAnswerStands(state) && vmIdleFor(vm.ID, now) >= temporaryGrace &&
+		if onVM && cloneAnswerStands(state) && vmIdleFor(vm.ID, s.newestSessionOn(uid, p.Host), now) >= temporaryGrace &&
 			!s.st.Fenced() && !s.temporaryInUse(uid, p) && !s.vmInUse(uid, p) {
 			name, _, _ := strings.Cut(vm.Host, ".")
 			if s.keepVM(uid, vm, vmHost, name, because) {

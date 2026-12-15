@@ -266,6 +266,7 @@ func (s *server) removeVM(uid int64, id, name string, host store.SyncAgent) stri
 	if err := s.st.MarkVMGone(uid, id); err != nil {
 		return err.Error()
 	}
+	vmUsed(id)
 	s.terminals.Revoke(uid, id)
 	return ""
 }

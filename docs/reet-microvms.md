@@ -87,7 +87,7 @@ size and the reason, and has two buttons:
 - **Destroy…** deletes the disk and the work on it. Only you do that: reet never destroys a kept VM.
 
 `reet agent vm start NAME`, run on the machine, starts one again too. A machine that is locked, has VMs off or runs
-a reet from before this starts none from the web: the page says which, and names that command.
+a reet from before this starts none from the web, and the page says why.
 
 A VM you shut down yourself with `reet agent vm stop NAME`, or that stopped when its machine restarted, is not said
 to be kept and has no **Start it again**: start it on the machine.

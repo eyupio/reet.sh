@@ -82,7 +82,7 @@ func TestAStageStartsWithoutAnEffortItsMachineSaysIsNotOffered(t *testing.T) {
 		// A machine whose reet takes no start options is too old: its own
 		// refusal, which says to update it, stands.
 		"no start options":           {effortCaps(false, terminalproto.ACPAgentOption{ID: "variant", Category: terminalproto.AgentOptionModelConfig, Values: []string{"fast"}}), false, ""},
-		"no effort option":           {effortCaps(true, terminalproto.ACPAgentOption{ID: "variant", Category: terminalproto.AgentOptionModelConfig, Values: []string{"fast"}}), true, ""},
+		"no effort option":           {effortCaps(true, terminalproto.ACPAgentOption{ID: "variant", Category: terminalproto.AgentOptionModelConfig, Values: []string{"fast"}}), false, ""},
 		"effort not listed":          {effortCaps(true, terminalproto.ACPAgentOption{ID: "effort", Category: terminalproto.AgentOptionThoughtLevel, Values: []string{"low", "medium"}}), true, "medium"},
 		"only heavier listed":        {effortCaps(true, terminalproto.ACPAgentOption{ID: "effort", Category: terminalproto.AgentOptionThoughtLevel, Values: []string{"default", "max"}}), true, ""},
 		"effort listed":              {effortCaps(true, terminalproto.ACPAgentOption{ID: "effort", Category: terminalproto.AgentOptionThoughtLevel, Values: []string{"low", "high"}}), false, ""},

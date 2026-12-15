@@ -53,7 +53,7 @@ function state(seed = false) {
 }
 
 // The crew's choices come from the account's machines: Claude Code on both (their efforts differ), OpenCode on one with
-// no effort setting, Codex on neither. Model lists are what the controller kept for each machine.
+// no effort list, Codex on neither. Model lists are what the controller kept for each machine.
 const effortOf=values=>[{id:'effort',category:'thought_level',values:['default',...values]}]
 const crewMachine=(agentId,host,agents)=>({agentId,host,ready:true,capabilities:{protocolVersion:1,os:'linux',osUser:'dev',terminalEnabled:true,healthEnabled:false,readiness:'ready',acp:true,acpStartOptions:true,acpAgents:agents}})
 const crewMachines=[
@@ -92,7 +92,7 @@ try {
   const form=page.getByRole('dialog',{name:'Add a provider'})
   await expect(form).toBeVisible()
   await form.getByLabel('API key',{exact:true}).fill('synthetic-browser-key')
-  await form.getByRole('button',{name:'Fetch models'}).click()
+  await form.getByLabel('API key',{exact:true}).blur()
   await expect(form.getByRole('status')).toContainText('Read 3 models')
   await form.getByLabel('Filter provider models').fill('beta')
   await expect(form.getByLabel('Model',{exact:true}).getByRole('option',{name:'model-alpha',exact:true})).toHaveCount(0)
@@ -108,6 +108,8 @@ try {
   await page.getByRole('button',{name:'Edit',exact:true}).click()
   const edit=page.getByRole('dialog',{name:'Edit provider'})
   await expect(edit.getByLabel('API key',{exact:true})).toHaveValue('')
+  await expect(edit.getByRole('status')).toContainText('Read 3 models')
+  expect(fixture.box.models.at(-1).apiKey).toBeUndefined()
   await expect(edit.getByLabel('API key',{exact:true})).toHaveAttribute('placeholder','Saved key kept when left blank')
   await edit.getByRole('button',{name:'Cancel',exact:true}).click()
   await page.getByRole('button',{name:'Remove',exact:true}).click()
@@ -189,10 +191,9 @@ try {
       // Efforts: every machine's levels for the agent, low to high first.
       await expect(field('Heavy effort')).toHaveValue('high')
       await expect(field('Heavy effort').getByRole('option')).toHaveText(['Default effort','Low','Medium','High','Max'])
-      // OpenCode reports no effort setting: nothing to choose.
-      await expect(field('Heavy backup effort')).toBeDisabled()
+      await expect(field('Heavy backup effort')).toBeEnabled()
       await expect(field('Heavy backup effort')).toHaveValue('')
-      await expect(field('Heavy backup effort').getByRole('option')).toHaveText(['No effort setting'])
+      await expect(field('Heavy backup effort').getByRole('option')).toHaveText(['Default effort','Low','Medium','High'])
       await expect(field('Heavy backup model').locator('optgroup[label="On your machines · zen"] option')).toHaveText(['zen/model-a','zen/model-b'])
       // A saved model no machine lists, and an effort none offers, are kept and said so.
       await expect(field('Heavy backup 2 model')).toHaveValue('retired-model')
@@ -203,7 +204,7 @@ try {
       // The hint, the model's note and why an effort cannot be chosen are each tied to their select.
       await expect(field('Heavy backup 2 effort')).toHaveAccessibleDescription('If the agent does not offer this effort, the stage starts on the nearest lower level the agent offers, or on its default effort.')
       await expect(field('Heavy backup 2 model')).toHaveAccessibleDescription('None of your machines lists this model. If the agent does not offer it, the stage stops when it starts.')
-      await expect(field('Heavy backup effort')).toHaveAccessibleDescription('OpenCode has no effort setting')
+      await field('Heavy backup effort').selectOption('high')
       // Each agent's models were read once, and only for agents in the crew.
       expect([...box.modelReads].sort()).toEqual(['claude','opencode'])
       expect(await crew.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
@@ -217,7 +218,7 @@ try {
       await field('Light agent').selectOption('claude')
       await field('Light model').selectOption('model-deep');await field('Light effort').selectOption('medium')
       await field('Light agent').selectOption('opencode')
-      await expect(field('Light model')).toHaveValue('');await expect(field('Light effort')).toHaveValue('');await expect(field('Light effort')).toBeDisabled()
+      await expect(field('Light model')).toHaveValue('');await expect(field('Light effort')).toHaveValue('');await expect(field('Light effort')).toBeEnabled()
       await field('Light agent').selectOption('codex')
       await expect.poll(()=>box.modelReads.filter(tool=>tool==='codex').length).toBe(1)
       // No machine runs Codex, so nothing is known of its efforts: the start levels are offered, with the hint.
@@ -242,7 +243,7 @@ try {
       await crew.getByRole('button',{name:'Save crew',exact:true}).click()
       await expect(crew.getByRole('status').filter({hasText:'Saved.'})).toHaveText('Saved. New outcomes start from this crew.')
       // What is sent is exactly what was chosen, the kept model and effort included.
-      expect(box.saves).toEqual([{heavy:{tool:'claude',model:'model-strong',effort:'max',backup:{tool:'opencode',model:'',effort:''},moreBackups:[{tool:'claude',model:'retired-model',effort:'ultra'}]},standard:{tool:'claude',model:'model-quick',effort:'low'},light:{tool:'codex',model:'model-typed',effort:''},balanceBelow:20,gafferDecides:false,verifySkills:['library:check'],acceptDeliveriesMyself:true}])
+      expect(box.saves).toEqual([{heavy:{tool:'claude',model:'model-strong',effort:'max',backup:{tool:'opencode',model:'',effort:'high'},moreBackups:[{tool:'claude',model:'retired-model',effort:'ultra'}]},standard:{tool:'claude',model:'model-quick',effort:'low'},light:{tool:'codex',model:'model-typed',effort:''},balanceBelow:20,gafferDecides:false,verifySkills:['library:check'],acceptDeliveriesMyself:true}])
       expect([...new Set(box.modelReads)].sort()).toEqual(['claude','codex','opencode']);expect(box.modelReads.length).toBe(3)
       expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
     } finally { await w.context.close() }
@@ -374,7 +375,7 @@ try {
       const crew=page.getByRole('region',{name:'Your Factory crew',exact:true})
       const field=name=>crew.getByRole('combobox',{name,exact:true})
       await expect(field('Heavy model')).toHaveValue('model-strong')
-      await expect(field('Heavy backup effort')).toHaveText('No effort setting')
+      await expect(field('Heavy backup effort')).toBeEnabled()
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`${width} ${theme} page width`).toBe(true)
       expect(await crew.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
       if (width<500) {
@@ -413,6 +414,7 @@ try {
     await expect(dialog).toBeVisible()
     await dialog.getByLabel('Provider',{exact:true}).selectOption('ollama-local')
     await expect(dialog.getByLabel('Local network only')).toBeChecked()
+    await expect(dialog.getByRole('status')).toContainText('Read 3 models')
     await dialog.getByLabel('Model',{exact:true}).selectOption('__manual__')
     await dialog.getByLabel('Exact model name').fill('qwen3:14b')
     const box=await dialog.boundingBox()

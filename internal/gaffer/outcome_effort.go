@@ -71,7 +71,8 @@ func reportedEffort(caps terminalproto.Capabilities, tool, effort string) (said 
 			return effortLacking, nearestEffort(effort, option.Values)
 		}
 	}
-	return effortLacking, ""
+	// Other options alone say nothing about the selected model’s effort.
+	return effortUnsaid, ""
 }
 
 // effortNotReported reports whether the machine's last report of its

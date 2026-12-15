@@ -24,12 +24,9 @@ export function launchEfforts(tool: string, caps: Capabilities | undefined, chat
  return ['', ...START_EFFORTS]
 }
 
-/** The efforts a pipeline stage may be given: only the levels this machine reports for the agent. A level it does not
- * report is not offered; one sent anyway is dropped by the controller, which starts the stage on the agent's default
- * effort and records why. */
+/** Pipeline stages use the same launch choices. A live refusal falls back to the agent default. */
 export function reportedEfforts(tool: string, caps: Capabilities | undefined): string[] {
-  const selector = caps?.acpStartOptions ? structuredAgent(caps, tool)?.options?.find(option => option.category === 'thought_level') : undefined
-  return selector ? ['', ...new Set(selector.values.filter(value => value && value !== 'default'))] : ['']
+  return launchEfforts(tool, caps, true)
 }
 
 /** The source a Gaffer start carries: the saved default, only for a Cline chat on a machine that negotiated sources.

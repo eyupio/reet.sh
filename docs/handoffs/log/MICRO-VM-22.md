@@ -60,6 +60,11 @@ Review. One fresh reviewer read the branch and found nothing critical. Fixed, ea
 - A destroyed VM's idle entry is forgotten, the comment on `keptAt` says milliseconds, and the docs no longer claim
   a locked machine's sentence names the start command.
 
+CI. The `phone-gaffer` check failed twice in `web/tests/account.e2e.mjs`, and `main` fails the same way on a local
+build: the test asked for the one `status` element straight after the page drew, while the boot shell's own empty
+status line (`#boot-slow`) is still there for the 400 ms of its fade, and two matches fail at once without a retry.
+The test now names the notice by its words. Nothing in the product changed for it.
+
 Not checked. Nothing ran on a real VM: this container has no KVM. The Go tests drive the machine side through its
 seams (`vmHostFor`, `vmServe`) and the controller through a fake machine.
 

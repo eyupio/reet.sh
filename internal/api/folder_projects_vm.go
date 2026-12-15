@@ -13,11 +13,13 @@ import (
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
-// vmConnectWait is how long a new VM's agent is given to connect, and
+// vmConnectWait is how long a new VM's agent is given to connect,
+// vmSkillsWait how long its first skills report is waited for, and
 // vmLookEvery how often the controller looks.
 var (
 	vmConnectWait = 2 * time.Minute
 	vmLookEvery   = 500 * time.Millisecond
+	vmSkillsWait  = 45 * time.Second
 )
 
 // The steps of a clone into a new VM, as the job reports them.
@@ -25,6 +27,7 @@ const (
 	stageVM      = "vm"
 	stageConnect = "connect"
 	stageClone   = "clone"
+	stageSkills  = "skills"
 )
 
 func sentenceNoVMs(machine string) string {
@@ -74,6 +77,9 @@ func (s *server) vmForClone(id string, job *cloneJob) (vm, host store.SyncAgent,
 	}
 	name := s.newVMName(uid, host.ID)
 	s.clones.stage(id, stageVM)
+	if !s.terminals.Ready(uid, host.ID) && !s.terminals.Locked(uid, host.ID) {
+		return vm, host, "machine_offline", host.Host + " is offline. Try again when it's back."
+	}
 	ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.VMMakeCallTimeout)
 	result, err := s.terminals.MakeVM(ctx, uid, host.ID, terminalproto.VMMake{Name: name})
 	cancel()
@@ -87,7 +93,8 @@ func (s *server) vmForClone(id string, job *cloneJob) (vm, host store.SyncAgent,
 		// Asked, and not heard from: nothing is removed by name on a guess.
 		return vm, host, "vm_unknown", unknown
 	case err != nil:
-		return vm, host, "machine_offline", host.Host + " is offline. Try again when it's back."
+		// Its connection ended, perhaps after it was asked and had acted.
+		return vm, host, "vm_unknown", unknown
 	case result.Reason == terminalproto.VMMakeDenied:
 		return vm, host, "vm_unsupported", sentenceNoVMs(host.Host)
 	case result.Reason == terminalproto.VMMakeBusy:
@@ -137,4 +144,27 @@ func (s *server) vmLeft(uid int64, id, name string, host store.SyncAgent, senten
 		return sentence
 	}
 	return sentence + " " + name + " is still on " + host.Host + ": destroy it on Machines."
+}
+
+// vmAwaitSkills waits a short while for a new VM's first skills report, so a
+// session started in it has its skills. Only a VM that follows the library
+// is waited for. It reports whether the wait ran out with nothing reported.
+func (s *server) vmAwaitSkills(id string, uid int64, vm store.SyncAgent) (without bool) {
+	if vm.SkillPolicy != store.SkillPolicyLegacy || vm.Paused {
+		return false
+	}
+	s.clones.stage(id, stageSkills)
+	deadline := time.Now().Add(vmSkillsWait)
+	for {
+		if reported, err := s.st.SkillReportedFor(uid, vm.ID); err == nil && reported {
+			return false
+		}
+		if !time.Now().Before(deadline) || s.baseContext().Err() != nil {
+			return true
+		}
+		select {
+		case <-s.baseContext().Done():
+		case <-time.After(min(vmLookEvery, vmSkillsWait)):
+		}
+	}
 }

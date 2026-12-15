@@ -98,7 +98,7 @@ VM…", and part 1, "Where VMs appear").
   string` and `host string` (the machine asked for the VM; `agent` becomes the VM's id once it exists).
   `GET /api/v2/folder-projects/clones/{id}` answers `"stage"` beside `"state":"cloning"` for a VM job: `vm`,
   `connect`, then `clone`. Its done answer is unchanged: the project, whose `host` is the VM's id.
-  `(*repoClones).stage(id, stage string)` and `(*repoClones).moveTo(id, agent string)`.
+  `(*repoClones).stage(id, stage string)`.
   `(*server).removeVM(uid int64, vm, host store.SyncAgent) (sentence string)`: asks the host to destroy the VM and,
   when it says it is gone, removes the record and cuts its connection; the sentences `destroyVM` words today.
 
@@ -160,8 +160,8 @@ VM…", and part 1, "Where VMs appear").
 
 ### Task 3: Wait for the VM's skills
 
-> Not built. A VM gets library skills only in the old skill mode, which no machine that may host VMs can have, so
-> this wait would never run. See `docs/handoffs/log/MICRO-VM-10.md`.
+> Built after the review: it was first left out on the belief that no machine that may host VMs follows the library,
+> which is wrong for a long-standing machine enrolled again by code.
 
 **Files:**
 - Modify: `internal/store/store_skill_reports.go`

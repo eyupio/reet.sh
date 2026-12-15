@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
@@ -198,7 +199,7 @@ func TestAVMWhoseCloneFailsIsDestroyed(t *testing.T) {
 	}})
 	out := f.vmClone(t)
 	name := f.vmAsked(t)
-	if out["state"] != "failed" || out["code"] != "not_signed_in" || !strings.HasPrefix(out["sentence"].(string), name+".studio isn't signed in to GitHub.") {
+	if out["state"] != "failed" || out["code"] != "not_signed_in" || out["sentence"] != name+" has no GitHub sign-in to clone acme/site with." {
 		t.Fatal(out)
 	}
 	if ended := f.ended(); !reflect.DeepEqual(ended, []terminalproto.VMEnd{{Name: name}}) {
@@ -289,5 +290,130 @@ func TestAServerThatClosesDuringAVMCloneAsksNothingMore(t *testing.T) {
 	}
 	if ended := f.ended(); len(ended) != 0 {
 		t.Fatalf("asked on a closing server: %+v", ended)
+	}
+}
+
+// The host made the VM and its connection ended before its answer came:
+// whether there is a VM is not known, so nothing is removed and it is named.
+func TestAHostWhoseConnectionEndsWhileItMakesAVMIsNamed(t *testing.T) {
+	var f *browseAPI
+	f = vmCloneFixture(t, vmCloneHost{refuse: func(name string) terminalproto.Body {
+		vm := f.addVM(t, f.agent, name)
+		f.connect(t, vm.ID, repoCloneCaps())
+		return nil // made, and the answer never arrives
+	}})
+	code, out := f.startVMClone(t, f.agent)
+	if code != http.StatusAccepted {
+		t.Fatal(code, out)
+	}
+	f.waitHeld(t, 1)
+	f.peers[f.agent].Close()
+	done := f.waitClone(t, out["cloneId"].(string))
+	name := f.vmAsked(t)
+	want := "studio did not answer in time, so " + name + " may still be there. Look under studio on Machines."
+	if done["state"] != "failed" || done["code"] != "vm_unknown" || done["sentence"] != want {
+		t.Fatal(done)
+	}
+	if ended := f.ended(); len(ended) != 0 {
+		t.Fatalf("a VM was ended on a guess: %+v", ended)
+	}
+}
+
+// A locked machine is said to be locked, not offline, and is asked nothing.
+func TestALockedHostIsNotAskedForAVM(t *testing.T) {
+	f := vmCloneFixture(t, vmCloneHost{})
+	rec, _ := f.st.RemoteCapabilitiesRawFor(f.uid, f.agent)
+	// As a locked machine reports itself: terminal access off, and nothing offered.
+	caps := browseCaps()
+	caps.TerminalEnabled, caps.Readiness, caps.Locked = false, terminalproto.DisabledLocally, true
+	if err := f.st.UpdateRemoteCapabilitiesFor(f.uid, f.agent, rec.InstanceID, rec.Generation, caps); err != nil {
+		t.Fatal(err)
+	}
+	f.peers[f.agent].Capabilities(false)
+	if code, out := f.startVMClone(t, f.agent); code != 409 || out["code"] != "vm_locked" || out["error"] != "studio is locked. Unlock it on the machine first." {
+		t.Fatal(code, out)
+	}
+	if sent := f.sentRequests(); len(sent) != 0 {
+		t.Fatalf("asked %+v", sent)
+	}
+}
+
+// skillsVMFixture is an account whose machine, studio, follows the library
+// the old way and was enrolled again by code, as a long-standing machine that
+// hosts VMs is. The VMs it makes follow the library too.
+func skillsVMFixture(t *testing.T) *browseAPI {
+	t.Helper()
+	f := browseAPIFixture(t, browseCaps())
+	f.peers[f.agent].Close()
+	code := terminalbroker.ID()
+	if err := f.st.CreateEnrolCode(f.uid, code, time.Now().Add(time.Minute).UnixMilli(), 8); err != nil {
+		t.Fatal(err)
+	}
+	_, again, _, _, err := f.st.EnrolWithCode(code, "studio", "test", "", f.agent)
+	if err != nil || again.SkillPolicy != store.SkillPolicyLegacy {
+		t.Fatal(err, again.SkillPolicy)
+	}
+	f.agent = again.ID
+	f.connect(t, f.agent, vmCloneCaps())
+	f.answering(func(body terminalproto.Body) terminalproto.Body {
+		switch op := body.(type) {
+		case terminalproto.VMMake:
+			vm := f.addVM(t, f.agent, op.Name)
+			if err := f.st.SetAgentSkillsProtocolFor(f.uid, vm.ID, store.CurrentSkillsProtocol); err != nil {
+				panic(err)
+			}
+			f.connect(t, vm.ID, repoCloneCaps())
+			return terminalproto.VMMakeResult{}
+		case terminalproto.RepoClone:
+			return cloned("acme", "site")
+		}
+		return terminalproto.VMEndResult{}
+	})
+	old := vmLookEvery
+	vmLookEvery = 5 * time.Millisecond
+	t.Cleanup(func() { vmLookEvery = old })
+	return f
+}
+
+func TestAVMCloneWaitsForItsSkills(t *testing.T) {
+	f := skillsVMFixture(t)
+	_, out := f.startVMClone(t, f.agent)
+	id := out["cloneId"].(string)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, status, raw := f.cloneStatus(t, f.cookie, id); status["stage"] == "skills" {
+			break
+		} else if status["state"] != "cloning" || time.Now().After(deadline) {
+			t.Fatal("never waited for skills: " + raw)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if list, _ := f.st.ListFolderProjectsFor(f.uid); len(list) != 1 {
+		t.Fatalf("the project is saved before the wait: %+v", list)
+	}
+	vms, _ := f.st.VMsOf(f.uid, f.agent)
+	if err := f.st.RecordSkillReportFor(f.uid, vms[0].ID, store.SkillReport{Version: "v1"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if done := f.waitClone(t, id); done["state"] != "done" || done["withoutSkills"] != nil {
+		t.Fatal(done)
+	}
+}
+
+func TestAVMCloneGoesOnWithoutSkills(t *testing.T) {
+	old := vmSkillsWait
+	vmSkillsWait = 50 * time.Millisecond
+	t.Cleanup(func() { vmSkillsWait = old })
+	f := skillsVMFixture(t)
+	if done := f.vmClone(t); done["state"] != "done" || done["withoutSkills"] != true || done["project"] == nil {
+		t.Fatal(done)
+	}
+}
+
+// A VM whose host gets no skills has none to wait for.
+func TestAVMThatGetsNoSkillsDoesNotWait(t *testing.T) {
+	f := vmCloneFixture(t, vmCloneHost{})
+	if done := f.vmClone(t); done["state"] != "done" || done["withoutSkills"] != nil {
+		t.Fatal(done)
 	}
 }

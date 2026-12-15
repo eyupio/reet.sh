@@ -54,14 +54,17 @@ type cloneJob struct {
 	temporary bool
 	// vm: the clone goes into a new VM on host, asked for first. agent is the
 	// VM once it is there, and stage the step the job is at.
-	vm       bool
-	host     string
-	stage    string
-	state    cloneState
-	project  store.FolderProject // when done
-	code     string              // when failed
-	sentence string              // when failed
-	ended    time.Time
+	vm    bool
+	host  string
+	stage string
+	// withoutSkills: the VM follows the library and had reported no skills
+	// when the wait for them ran out.
+	withoutSkills bool
+	state         cloneState
+	project       store.FolderProject // when done
+	code          string              // when failed
+	sentence      string              // when failed
+	ended         time.Time
 }
 
 // repoClones holds the clone jobs of every account in memory. Each job runs
@@ -146,6 +149,13 @@ func (c *repoClones) stage(id, stage string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.jobs[id].stage = stage
+}
+
+// noSkills records that a clone into a VM ended before the VM's skills came.
+func (c *repoClones) noSkills(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.jobs[id].withoutSkills = true
 }
 
 // finish records how job id ended.
@@ -242,6 +252,10 @@ func (s *server) folderProjectFromGitHub(w http.ResponseWriter, r *http.Request)
 		folderRefusal(err, machine).write(w)
 		return
 	}
+	if in.VM && s.terminals.Locked(uid, in.Host) {
+		writeErrCode(w, http.StatusConflict, "vm_locked", "", machine+" is locked. Unlock it on the machine first.", "")
+		return
+	}
 	if !s.terminals.Ready(uid, in.Host) {
 		writeErrCode(w, http.StatusConflict, "machine_offline", "", machine+" is offline. Try again when it's back.", "")
 		return
@@ -285,15 +299,21 @@ func sentenceRepoCloneOld(machine string) string {
 func (s *server) runClone(id string, job cloneJob) {
 	defer s.clones.active.Done()
 	failed := func(code, sentence string) { s.clones.finish(id, store.FolderProject{}, code, sentence) }
+	var vm store.SyncAgent
 	if job.vm {
-		vm, host, code, sentence := s.vmForClone(id, &job)
+		made, host, code, sentence := s.vmForClone(id, &job)
 		if code != "" {
 			failed(code, sentence)
 			return
 		}
 		// The VM was made for this clone, so it goes when the clone fails.
+		vm = made
 		name, _, _ := strings.Cut(vm.Host, ".")
 		failed = func(code, sentence string) {
+			if code == string(terminalproto.RepoCloneNotSignedIn) {
+				// It is gone by the time this is read, so there is nowhere to run gh auth login.
+				sentence = name + " has no GitHub sign-in to clone " + job.owner + "/" + job.repo + " with."
+			}
 			s.clones.finish(id, store.FolderProject{}, code, s.vmLeft(job.uid, vm.ID, name, host, sentence))
 		}
 	}
@@ -312,6 +332,9 @@ func (s *server) runClone(id string, job cloneJob) {
 	if refusal != nil {
 		failed(refusal.code, refusal.sentence)
 		return
+	}
+	if job.vm && s.vmAwaitSkills(id, job.uid, vm) {
+		s.clones.noSkills(id)
 	}
 	s.clones.finish(id, saved, "", "")
 }
@@ -389,7 +412,11 @@ func (s *server) folderProjectClone(w http.ResponseWriter, r *http.Request) {
 			folderRefusal(err, "").write(w)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"state": cloneDone, "project": viewFolderProject(job.project, names)})
+		out := map[string]any{"state": cloneDone, "project": viewFolderProject(job.project, names)}
+		if job.withoutSkills {
+			out["withoutSkills"] = true
+		}
+		writeJSON(w, http.StatusOK, out)
 	case cloneFailed:
 		writeJSON(w, http.StatusOK, map[string]any{"state": cloneFailed, "code": job.code, "sentence": job.sentence})
 	default:

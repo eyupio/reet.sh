@@ -22,10 +22,17 @@ checks that a machine with no VMs "says nothing about VMs" now look for "VM" any
 too. `npm run check` passes, and so do those suites and `desks`, `sessions`, `home`, `session-board`, `start-agent`,
 `session-workspace`, `sessions-phone`, `terminal-phone` and `machine-vm-host`.
 
+After review. The session navigation capitalises a machine's name, so it drew the name as "Studio · Reet MicroVM".
+What follows the host's name there now keeps its own letters (`web/src/lib/terminal/SessionSidebar.svelte`), with a
+case in `vm-session` that reads the row as drawn and was seen to fail first. The launch bar's new lines from
+MICRO-VM-16's review ("The microVM is ready. Reading its details…", "…could not be read yet…", "The microVM stays on
+HOST until you destroy it on Machines.") use the name too. The fragment `vm-session-machine` now calls it a reet
+microVM throughout.
+
 Left.
 
 - The Machines page (a host's set-up, its list of VMs, destroying one), the command line (`reet agent vm …`) and the
   controller's own sentences in a failed start ("HOST could not start a VM…") still say VM.
-- The session navigation capitalises each word of a row's second line and of a machine's heading, as it does a
-  machine's name, so there it reads "Studio · Reet MicroVM".
+- The design (`docs/superpowers/specs/2026-12-13-micro-vm-sessions-design.md`) still gives the words as "In a VM".
+  Part 3 (the Factory) is built from it: use the name from this entry there.
 - Earlier handoff entries (MICRO-VM-14 to 16) quote the words as they were when written.

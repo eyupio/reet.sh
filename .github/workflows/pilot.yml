@@ -158,4 +158,5 @@ jobs:
           for m in a b; do docker exec pilot-$m sh -c 'reet agent status; tail -n 30 ~/.config/reet/agent-*/agent.log' || true; done
           reet agent status || true
           reet agent vm status || true
-          tail -n 80 ~/.reet/vms/*/console.log ~/.reet/vms/.prepare/console.log ~/.reet/vms/*/passt.log ~/.reet/vms/*/qemu.log 2>/dev/null || true
+          grep -a -B3 -A12 "REET-PREPARE: failed" ~/.reet/vms/.prepare/console.log || true
+          tail -n 80 ~/.reet/vms/*/console.log ~/.reet/vms/*/passt.log ~/.reet/vms/*/qemu.log 2>/dev/null || true

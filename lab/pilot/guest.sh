@@ -41,8 +41,8 @@ sudo systemctl enable pilot-diag.service
 SETUP
 
 say "before prepare: $(reet agent vm status 2>&1 | tr '\n' '|')"
-reet agent vm prepare --setup "$TMP/diag-setup" 2>&1 | tee "$TMP/prepare" | grep -a 'REET-PREPARE' || true
-grep -aq "installed reet .*($commit)" "$TMP/prepare" || { tail -n 30 "$TMP/prepare" >&2; die "the template does not hold the controller's build"; }
+reet agent vm prepare --setup "$TMP/diag-setup" 2>&1 | tee "$TMP/prepare" || { grep -a 'REET-PREPARE' ~/.reet/vms/.prepare/console.log | tail -n 40 >&2; die "the template was not made"; }
+grep -aq "installed reet .*($commit)" "$TMP/prepare" || die "the template does not hold the controller's build"
 say "template holds: $(grep -ao 'installed reet .*' "$TMP/prepare" | head -n 1)"
 reet agent vm on >/dev/null
 reet agent vm status
@@ -87,6 +87,8 @@ snapshot() {
 	call GET /api/v2/sync/skills/core && body -cS .
 	call GET "/api/v2/sync/skills/core-add?agentId=$V" && echo "$CODE $(body -cS .)"
 	call GET "/api/v2/sync/skills/core-add?agentId=$H" && echo "$CODE $(body -cS .)"
+	call GET "/api/v2/sync/skills/core-restore?agentId=$V" && echo "$CODE $(body -cS .)"
+	call GET "/api/v2/sync/skills/core-restore?agentId=$H" && echo "$CODE $(body -cS .)"
 	bash -c "$TREE; tree $S"
 }
 snapshot >"$TMP/before"
@@ -108,12 +110,17 @@ say "comparing the child answers $CODE $(body -c '{state,entries:(.core.entries|
 want 200 GET /api/v2/sync/skills/core
 call POST /api/v2/sync/skills/core-add "$(body -c --arg a "$V" --argjson now "$(date +%s%3N)" '{agentId:$a,version,reportedAt:$now,choices:[.members[0]|{name,revision}]}')"
 refused "a reviewed Core addition"
-if [ -n "${LAB_CHILD_EXTRA-}" ]; then . "$LAB_CHILD_EXTRA"; fi
+if [ -n "${LAB_RESTORE-}" ]; then
+want 200 GET /api/v2/sync/skills/core
+call POST /api/v2/sync/skills/core-restore "$(body -c --arg a "$V" --argjson now "$(date +%s%3N)" \
+	'{agentId:$a,updateId:"AAAAAAAAAAAAAAAAAAAAAAAAAA",name:.members[0].name,revision:("a"*32),fromRevision:.members[0].revision,version,reportedAt:$now}')"
+refused "a reviewed restore"
+fi
 sleep 30 # three of the guest's own reports, and several polls by it and by its host
 snapshot >"$TMP/after"
 cmp -s "$TMP/before" "$TMP/after" || { diff "$TMP/before" "$TMP/after" >&2; die "a refused request left something behind"; }
 [ "$(field skills "$(guest)")" = "$skills_before" ] || die "the guest's skills folder changed"
-say "after the refusals: no import queued, Core and both receipts unchanged, host folder and guest folder ($skills_before) unchanged"
+say "after the refusals: no import queued, Core and all four receipts unchanged, host folder and guest folder ($skills_before) unchanged"
 
 # Stop and start: the same enrolment, not a second one.
 reet agent vm stop "$name"

@@ -135,7 +135,43 @@ previous="$S/.reet-core-backups/$receipt/previous"
 700
 same" ] || die "the new install is not the pinned bytes and modes"
 say "update on A: receipt $receipt, $old to $(rev one); previous folder and new install match, scripts still 0700"
-if [ -n "${LAB_AFTER_UPDATE-}" ]; then . "$LAB_AFTER_UPDATE"; fi
+
+if [ -n "${LAB_RESTORE-}" ]; then
+# Restore the previous version from that confirmed receipt: refused while either folder differs, then done.
+new=$(rev one)
+core_before=$(want 200 GET $core && body -cS .)
+restore() { # asks for the restore from a fresh preview; the answer's status is in $CODE
+	compare
+	call POST /api/v2/sync/skills/core-restore "$(jq -c --arg a "$A" --arg u "$receipt" --arg to "$old" --arg from "$new" \
+		'{agentId:$a,updateId:$u,name:"pilot-one",revision:$to,fromRevision:$from,version:.core.version,reportedAt}' "$TMP/compare")"
+}
+restore_state() { want 200 GET "/api/v2/sync/skills/core-restore?agentId=$A" && body .state; }
+installed=$(on_a "tree $S/pilot-one")
+restore && [ "$CODE" = 202 ] || die "the restore was not accepted: $CODE"
+on_a "cp -p $previous/SKILL.md /tmp/kept && echo tampered >>$previous/SKILL.md"
+cycle
+[ "$(restore_state)" = backup-changed ] || die "a tampered backup was not refused: $(body -c .)"
+[ "$(on_a "tree $S/pilot-one")" = "$installed" ] || die "a refused restore changed the installation"
+on_a "cp -p /tmp/kept $previous/SKILL.md"
+restore && [ "$CODE" = 202 ] || die "the restore was not accepted again: $CODE"
+on_a "cp -p $S/pilot-one/SKILL.md /tmp/live && echo 'my late local edit' >>$S/pilot-one/SKILL.md"
+edited=$(on_a "tree $S/pilot-one")
+cycle
+[ "$(restore_state)" = local-changed ] || die "a late edit did not stop the restore: $(body -c .)"
+[ "$(on_a "tree $S/pilot-one")" = "$edited" ] || die "a late edit was lost to a restore"
+[ "$(on_a "tree $previous")" = "$(on_b "tree $S/pilot-one")" ] || die "a refused restore changed the kept folder"
+on_a "cp -p /tmp/live $S/pilot-one/SKILL.md"
+restore && [ "$CODE" = 202 ] || die "the restore was not accepted a third time: $CODE"
+restored=$(body .id)
+cycle
+[ "$(restore_state)" = restored ] || die "the restore did not confirm: $(body -c .)"
+[ "$(on_a "tree $S/pilot-one")" = "$(on_b "tree $S/pilot-one")" ] || die "the restored install is not the previous bytes and modes"
+[ "$(on_a "tree $S/.reet-core-backups/$restored/previous")" = "$installed" ] || die "the replaced copy was not kept whole"
+[ "$(on_a "ls -A $S/.reet-core-backups/$receipt")" = "" ] || die "the kept folder was copied, not moved"
+[ "$(want 200 GET $core && body -cS .)" = "$core_before" ] || die "the restore changed Core"
+restore && [ "$CODE" = 409 ] || die "a spent receipt restored again: $CODE"
+say "restore on A: tampered backup and late edit each refused with nothing changed; then restore $restored put $old back, kept $new, Core unchanged"
+fi
 
 # A local edit made after approval survives.
 old=$(rev two)

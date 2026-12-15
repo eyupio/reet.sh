@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/eyupio/reet.sh/internal/vmhost"
 )
 
 // handed points this test at a sign-ins file with content and mode, as a
@@ -28,6 +30,14 @@ func handedAt(t *testing.T, path string) {
 	old := handedSignInsFile
 	handedSignInsFile = path
 	t.Cleanup(func() { handedSignInsFile = old })
+}
+
+// This suite may itself be run in a VM, by a session working on reet: it
+// must read no real sign-in, which a failing test would print.
+func TestTheSuiteReadsNoRealSignIn(t *testing.T) {
+	if handedSignInsFile == vmhost.SignInsFile || vmGuestPort == vmhost.GuestPort {
+		t.Fatal("the tests read this machine's own sign-ins file or channel device")
+	}
 }
 
 func TestAHandedSignInIsRead(t *testing.T) {

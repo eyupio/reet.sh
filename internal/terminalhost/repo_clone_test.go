@@ -259,6 +259,19 @@ func TestAVMWithNoSignInIsToldSoForAPrivateRepository(t *testing.T) {
 	wantMissing(t, filepath.Join(f.repos(), "o"))
 }
 
+// A handed token GitHub no longer accepts fails gh's check as none does, and
+// git then says so in other words than for a repository it cannot see.
+func TestAVMWhoseSignInGitHubRejectsIsToldSo(t *testing.T) {
+	f := newCloneFixture(t)
+	asVM(t)
+	f.onClone = func(context.Context, string, []string, GitRunner) ([]byte, error) {
+		return []byte("remote: Invalid username or token. Password authentication is not supported for Git operations.\nfatal: Authentication failed for 'https://github.com/o/r.git/'\n"), errors.New("exit status 128")
+	}
+	r := CloneRepo(t.Context(), f.home, terminalproto.RepoClone{Owner: "o", Repo: "r"}, f.git, signedOut)
+	wantReason(t, r, terminalproto.RepoCloneNotSignedIn)
+	wantMissing(t, filepath.Join(f.repos(), "o"))
+}
+
 func TestAVMWithNoSignInWhoseCloneFailsOtherwiseSaysFailed(t *testing.T) {
 	f := newCloneFixture(t)
 	asVM(t)

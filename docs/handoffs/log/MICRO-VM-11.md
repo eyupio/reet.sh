@@ -30,10 +30,15 @@ or name reads as none; a file readable by its group or by anyone, a link, a fold
 two-line value, an empty value and a file too long each read as none; gh run by `ExecGH` and by `ExecGHList` sees the
 handed value and not the one the agent was started with; network git carries it, and carries nothing with no file; a
 VM with no sign-in clones a public repository, is told `not_signed_in` for one git cannot read, and `failed` for a
-clone that fails another way, with nothing left on disk; an ordinary signed-out machine is still refused before git
+clone that fails another way, with nothing left on disk; a VM whose token GitHub rejects is told `not_signed_in`; an
+ordinary signed-out machine is still refused before git
 runs (the existing test, unchanged). The mode and file-kind checks, and the `not_signed_in` branch, were each switched
 off to see their tests fail. The real `gh` (2.89) was asked as git's credential helper with a made-up `GH_TOKEN` and
-answered with it. `go vet ./...`, `gofmt`, and the suites named in the plan's closing checks.
+answered with it. A fresh review of the whole branch found two things, each fixed with a test seen to fail first: a
+rejected token answered `failed`, with nothing pointing at the token; and the package's own tests, run inside a VM
+by a session working on reet, would have read the VM's real sign-in and printed it on a failure, so the suite now
+points both paths nowhere unless a test sets them. `go vet ./...`, `gofmt`, and the suites named in the plan's closing
+checks.
 
 Not checked. No real VM: nothing here has KVM, so a real guest's file, its owner and a real clone with a real token
 have not been seen together.
@@ -43,15 +48,20 @@ Known and left.
 - Sessions in a VM still get no sign-in: an agent there cannot push, and an agent CLI has no key. That is the next
   slice (MICRO-VM-7 noted it).
 - An ordinary machine is unchanged on purpose: signed out, it still clones nothing, a public repository included.
-- A handed token that GitHub no longer accepts reads as no sign-in: public repositories clone, others answer
-  `not_signed_in`. Sign-ins are handed when a VM starts, so a new value reaches VMs started after it is set.
+- A handed token that GitHub no longer accepts (expired, or mistyped when it was set) fails `gh auth status` as none
+  does: public repositories clone, others answer `not_signed_in`, which also reads git's "Authentication failed".
+  Sign-ins are handed when a VM starts, so a new value reaches VMs started after it is set.
 - The guest says it has its sign-ins a moment before it writes the file. A clone asked for in that instant would not
   see them; the controller asks only after the host has answered and the VM's own agent has connected.
 - `GH_TOKEN` is in git's environment for the clone and the fetches, so a filter or helper named in the VM's own git
   settings would see it. Those settings are the VM's sessions' to write, and sessions are to hold the same sign-in.
 - Only `GH_TOKEN` is read, not `GITHUB_TOKEN`.
-- Nothing tells the controller whether a host hands its VMs a GitHub sign-in, so the start dialog cannot yet say
-  "only a public repository can be cloned and nothing can be pushed" (the spec's part 2) before the clone is tried.
+- The start dialog does not yet say "only a public repository can be cloned and nothing can be pushed" (the spec's
+  part 2). The host already reports the names it hands out (`SignIns` in `internal/terminalproto/vm_host.go`), so
+  the web choice can say it from whether `GH_TOKEN` is among them.
+- For a repository that does not exist, a VM with no sign-in is told to give it one: GitHub answers a missing
+  repository and a private one the same way.
+- A signed-out VM that cannot reach github.com now waits for git to give up, where it was refused at once.
 - `docs/projects.md` is left as it is: it describes the dialog, which does not offer a VM yet.
 - What MICRO-VM-10 left still stands, but for its second item.
 

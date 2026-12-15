@@ -51,10 +51,16 @@ func TestALookupByIdStillFindsAVM(t *testing.T) {
 	if vm.Host != "vm-1.laptop" {
 		t.Fatalf("the VM is named %q", vm.Host)
 	}
-	for _, path := range []string{"/api/v2/terminal/machines", "/api/v2/machines/health"} {
-		if code, body := asBrowser(srv, cookie, "GET", path, ""); code != 200 || !strings.Contains(body, host.ID) || strings.Contains(body, vm.ID) {
-			t.Errorf("%s: %d, wants the host and not its VM: %s", path, code, body)
-		}
+	if code, body := asBrowser(srv, cookie, "GET", "/api/v2/machines/health", ""); code != 200 || !strings.Contains(body, host.ID) || strings.Contains(body, vm.ID) {
+		t.Errorf("health: %d, wants the host and not its VM: %s", code, body)
+	}
+	// The machines a start may choose from name the host and not its VM, which is listed apart.
+	var list struct {
+		Machines json.RawMessage `json:"machines"`
+	}
+	code, body := asBrowser(srv, cookie, "GET", "/api/v2/terminal/machines", "")
+	if err := json.Unmarshal([]byte(body), &list); code != 200 || err != nil || !strings.Contains(string(list.Machines), host.ID) || strings.Contains(string(list.Machines), vm.ID) {
+		t.Errorf("machines: %d %v, wants the host and not its VM: %s", code, err, body)
 	}
 
 	// What names one session's machine still names a VM.
@@ -168,5 +174,60 @@ func TestTheSyncStateListsVMsApartFromMachines(t *testing.T) {
 	agents, vms := read()
 	if len(agents) != 1 || agents[0].ID != host.ID || len(vms) != 1 || vms[0].ID != vm.ID || vms[0].ParentID != host.ID || vms[0].Host != "vm-1.laptop" {
 		t.Fatalf("with a VM: machines %+v, VMs %+v", agents, vms)
+	}
+}
+
+// The pages that name a session's machine read VMs from a list of their own,
+// so that nothing that offers machines offers a VM.
+func TestTheMachineListNamesVMsApart(t *testing.T) {
+	srv, st, host, _, _ := privateFixture(t, AuthAccounts, "")
+	uid, _ := st.DefaultOwner()
+	cookie := terminalLogin(t, st, uid)
+	type item struct {
+		AgentID  string `json:"agentId"`
+		Host     string `json:"host"`
+		ParentID string `json:"parentId"`
+		Ready    bool   `json:"ready"`
+		Gone     bool   `json:"gone"`
+	}
+	read := func() (machines, vms []item, body string) {
+		t.Helper()
+		var got struct {
+			Machines []item `json:"machines"`
+			VMs      []item `json:"vms"`
+		}
+		code, body := asBrowser(srv, cookie, "GET", "/api/v2/terminal/machines", "")
+		if err := json.Unmarshal([]byte(body), &got); code != 200 || err != nil {
+			t.Fatalf("%d %v: %s", code, err, body)
+		}
+		return got.Machines, got.VMs, body
+	}
+	if _, _, body := read(); !strings.Contains(body, `"vms":[]`) {
+		t.Fatalf("with no VM: %s", body)
+	}
+
+	vm := vmOf(t, st, uid, host)
+	machines, vms, body := read()
+	if len(machines) != 1 || machines[0].AgentID != host.ID {
+		t.Errorf("the machines: %s", body)
+	}
+	if len(vms) != 1 || vms[0] != (item{vm.ID, "vm-1.laptop", host.ID, false, false}) {
+		t.Fatalf("the VMs: %s", body)
+	}
+
+	// A destroyed VM with a session to read keeps its record, and the list says it is gone.
+	c, err := st.BeginRemoteConnectionFor(uid, vm.ID, terminalbroker.ID(), terminalproto.Capabilities{ProtocolVersion: 1, OS: "linux", OSUser: "test", TerminalEnabled: true, TerminalControl: true, HealthEnabled: true, Readiness: terminalproto.Ready})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.ReserveTerminalCreateFor(uid, vm.ID, terminalbroker.ID(), c.Generation, terminalproto.Create{Title: "Shell", Cols: 80, Rows: 24}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.MarkVMGone(uid, vm.ID); err != nil {
+		t.Fatal(err)
+	}
+	machines, vms, body = read()
+	if len(machines) != 1 || len(vms) != 1 || vms[0] != (item{vm.ID, "vm-1.laptop", host.ID, false, true}) {
+		t.Fatalf("after the destroy: %s", body)
 	}
 }

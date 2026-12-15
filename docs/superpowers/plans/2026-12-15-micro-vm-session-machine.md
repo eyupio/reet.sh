@@ -70,7 +70,8 @@ var got struct {
   check that its `machines` list does not (the body now names the VM under `vms`); `/api/v2/machines/health` keeps
   the whole-body check.
 
-- [ ] **Step 2: Run it.** `go test -count=1 -run 'TestTheMachineListNamesVMsApart|TestALookupByIdStillFindsAVM' ./internal/api/`
+- [ ] **Step 2: Run it.**
+  `go test -count=1 -run 'TestTheMachineListNamesVMsApart|TestALookupByIdStillFindsAVM' ./internal/api/`
   Expected: FAIL (`vms` absent).
 - [ ] **Step 3: Implement.** `terminalMachines` reads `SyncAgentsWithVMsFor` once and puts each record in `machines`
   or, with a `ParentID`, in `vms` with `parentId`; `GoneAt != 0` adds `gone: true` and forces `ready` false.
@@ -103,7 +104,8 @@ test('a session\'s machines are the machines and the VMs, each VM named for its 
     { agentId: 'v2', host: 'vm-9c02~a1b2c3.home.lab', parentId: 'm2', ready: false, gone: true },
     { agentId: 'v3', host: 'odd', parentId: 'm1', ready: false },
   ])
-  assert.deepEqual(out.map(m => m.host), ['studio', 'studio · in a VM', 'home.lab · in a VM, destroyed', 'odd · in a VM'])
+  assert.deepEqual(out.map(m => m.host),
+    ['studio', 'studio · in a VM', 'home.lab · in a VM, destroyed', 'odd · in a VM'])
   assert.equal(out[1].ready, true)
   assert.equal(out[1].parentId, 'm1')
 })

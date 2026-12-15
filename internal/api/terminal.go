@@ -234,15 +234,18 @@ func terminalError(w http.ResponseWriter, err error) {
 // updating reet on the machine would change nothing.
 const chatOffMessage = "This chat is turned off for your account. Turn it on in Settings > Agents."
 
+// terminalMachines lists the machines a start may choose from and, apart, their VMs: a VM is only ever the machine
+// of a session that exists, so a page that names one reads it from its own list.
 func (s *server) terminalMachines(w http.ResponseWriter, r *http.Request) {
-	agents, err := s.st.SyncAgentsFor(s.uid(r))
+	agents, err := s.st.SyncAgentsWithVMsFor(s.uid(r))
 	if err != nil {
 		terminalError(w, err)
 		return
 	}
-	out := []map[string]any{}
+	machines, vms := []map[string]any{}, []map[string]any{}
 	for _, a := range agents {
-		item := map[string]any{"agentId": a.ID, "host": a.Host, "ready": s.terminalEnabled() && s.terminals.Ready(s.uid(r), a.ID), "serverEnabled": s.terminalEnabled(), "locked": false}
+		gone := a.GoneAt != 0
+		item := map[string]any{"agentId": a.ID, "host": a.Host, "ready": !gone && s.terminalEnabled() && s.terminals.Ready(s.uid(r), a.ID), "serverEnabled": s.terminalEnabled(), "locked": false}
 		if c, e := s.st.RemoteCapabilitiesFor(s.uid(r), a.ID); e == nil {
 			item["capabilities"] = c.Capabilities
 			item["locked"] = c.Capabilities.Locked
@@ -250,9 +253,18 @@ func (s *server) terminalMachines(w http.ResponseWriter, r *http.Request) {
 				item["lockedAt"] = c.Capabilities.LockedAt
 			}
 		}
-		out = append(out, item)
+		if a.ParentID == "" {
+			machines = append(machines, item)
+			continue
+		}
+		item["parentId"] = a.ParentID
+		if gone {
+			// A destroyed VM's record is kept while it has sessions to read.
+			item["gone"] = true
+		}
+		vms = append(vms, item)
 	}
-	writeJSON(w, 200, map[string]any{"machines": out})
+	writeJSON(w, 200, map[string]any{"machines": machines, "vms": vms})
 }
 
 // terminalMachineYolo is the confirmation dialog's gate: whether the machine

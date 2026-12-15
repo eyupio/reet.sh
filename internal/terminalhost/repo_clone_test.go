@@ -222,6 +222,54 @@ func TestCloneRepoRefusesWhenSignedOut(t *testing.T) {
 	}
 }
 
+// asVM makes this test's machine a VM: the device a guest's channel is.
+func asVM(t *testing.T) {
+	t.Helper()
+	old := vmGuestPort
+	vmGuestPort = filepath.Join(t.TempDir(), "port")
+	if err := os.WriteFile(vmGuestPort, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { vmGuestPort = old })
+}
+
+func signedOut(context.Context, ...string) ([]byte, error) {
+	return []byte("You are not logged into any GitHub hosts.\n"), errors.New("exit status 1")
+}
+
+// A VM has only the sign-ins its host hands it, and its host may hand it
+// none for GitHub: a public repository needs none.
+func TestAVMWithNoSignInClonesAPublicRepository(t *testing.T) {
+	f := newCloneFixture(t)
+	asVM(t)
+	r := CloneRepo(t.Context(), f.home, terminalproto.RepoClone{Owner: "o", Repo: "r"}, f.git, signedOut)
+	if r.Reason != "" || r.Dir != filepath.Join(f.repos(), "o", "r") || !r.Marked {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestAVMWithNoSignInIsToldSoForAPrivateRepository(t *testing.T) {
+	f := newCloneFixture(t)
+	asVM(t)
+	f.onClone = func(context.Context, string, []string, GitRunner) ([]byte, error) {
+		return []byte("fatal: could not read Username for 'https://github.com': terminal prompts disabled\n"), errors.New("exit status 128")
+	}
+	r := CloneRepo(t.Context(), f.home, terminalproto.RepoClone{Owner: "o", Repo: "r"}, f.git, signedOut)
+	wantReason(t, r, terminalproto.RepoCloneNotSignedIn)
+	wantMissing(t, filepath.Join(f.repos(), "o"))
+}
+
+func TestAVMWithNoSignInWhoseCloneFailsOtherwiseSaysFailed(t *testing.T) {
+	f := newCloneFixture(t)
+	asVM(t)
+	f.onClone = func(context.Context, string, []string, GitRunner) ([]byte, error) {
+		return []byte("fatal: unable to access 'https://github.com/o/r.git/': Could not resolve host: github.com\n"), errors.New("exit status 128")
+	}
+	r := CloneRepo(t.Context(), f.home, terminalproto.RepoClone{Owner: "o", Repo: "r"}, f.git, signedOut)
+	wantReason(t, r, terminalproto.RepoCloneFailed)
+	wantMissing(t, filepath.Join(f.repos(), "o"))
+}
+
 func TestCloneRepoFailsWithoutGitOrGH(t *testing.T) {
 	f := newCloneFixture(t)
 	noGH := func(context.Context, ...string) ([]byte, error) { return nil, errGHMissing }

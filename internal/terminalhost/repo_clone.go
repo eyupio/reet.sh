@@ -80,7 +80,9 @@ func ExecCloneGit(ctx context.Context, dir string, args ...string) ([]byte, erro
 // returns a Go error: every outcome is a RepoCloneResult.
 //
 // The gh sign-in must answer for github.com first; otherwise nothing is
-// made. Every folder from home down to the owner folder must be a real
+// made. A VM is the exception, because it has only the sign-ins its host
+// hands it: with none it still tries, which clones a public repository and
+// answers not_signed_in for any other. Every folder from home down to the owner folder must be a real
 // directory of this user's (new ones are made 0700), and no other spelling
 // of the owner or the repository, differing only in case, may be there.
 //
@@ -113,14 +115,18 @@ func CloneRepo(ctx context.Context, home string, req terminalproto.RepoClone, gi
 	ctx, cancel := context.WithTimeout(ctx, repoCloneTimeout)
 	defer cancel()
 
+	signedOut := false
 	if _, err := gh(ctx, "auth", "status", "--hostname", "github.com"); err != nil {
 		switch {
 		case errors.Is(err, errGHMissing):
 			return refuse(terminalproto.RepoCloneFailed)
 		case ctx.Err() != nil:
 			return refuse(terminalproto.RepoCloneTimedOut)
+		case !inVM():
+			return refuse(terminalproto.RepoCloneNotSignedIn)
 		}
-		return refuse(terminalproto.RepoCloneNotSignedIn)
+		// A VM's host may hand it no GitHub sign-in, and a public repository needs none.
+		signedOut = true
 	}
 
 	realHome, err := filepath.EvalSymlinks(home)
@@ -194,6 +200,8 @@ func CloneRepo(ctx context.Context, home string, req terminalproto.RepoClone, gi
 			return refuse(terminalproto.RepoCloneFailed)
 		case sshRefused(out):
 			return refuse(terminalproto.RepoCloneSSHRewrite)
+		case noAccess(out) && signedOut:
+			return refuse(terminalproto.RepoCloneNotSignedIn)
 		case noAccess(out):
 			return refuse(terminalproto.RepoCloneNoAccess)
 		}

@@ -19,6 +19,7 @@ try {
     }]}
     let conflict = false, staleReport = false, staleSubmit = false
     let addition = null, reviewedUpdate = false
+    let restoration = null, staleRestore = false, installed = ''
     const requests = [], readTargets = []
     const {page,context,errors} = await openWorkspace(browser,{
       width,theme,touch:width<500,sync,
@@ -38,12 +39,20 @@ try {
           addition = {id:'test-batch',state:'waiting',items:body.choices.map((choice,i) => ({id:'receipt-'+i,...choice,state:'waiting'}))}
           return {status:202,json:addition}
         },
+        '/api/v2/sync/skills/core-restore': r => {
+          if (r.method() === 'GET') return {status:200,json:restoration}
+          if (staleRestore) return {status:409,json:{error:'The preview changed.'}}
+          const {updateId,name,revision,fromRevision} = r.postDataJSON()
+          restoration = {id:'restore-1',updateId,name,revision,fromRevision,state:'waiting'}
+          return {status:202,json:restoration}
+        },
         '/api/v2/sync/skills/compare': r => {
           readTargets.push(new URL(r.url()).searchParams.get('agentId'))
           return {state:staleReport?'stale':'compared',reportedAt:now,skills:[],
             preview:{machine:'laptop',folder:'~/.agents/skills',access:'unknown',entries:[]},
             core:{version:saved.version,count:saved.members.length,access:'inventory-only',entries:staleReport?[]:reviewedUpdate ? [
-              {name,action:'update',path:'~/.agents/skills/'+name,revision:current,fromRevision:older},
+              installed === current ? {name,action:'match',path:'~/.agents/skills/'+name,revision:current}
+                : {name,action:'update',path:'~/.agents/skills/'+name,revision:current,fromRevision:older},
               {name:'local-tools',action:'review',path:'~/.agents/skills/local-tools',revision:older},
             ] : [
               {name,action:'candidate',path:'~/.agents/skills/'+name,revision:older},
@@ -214,6 +223,7 @@ try {
           {name,revision:current,fromRevision:older},
         ],version:saved.version,reportedAt:now}])
         addition = {...addition,state:'updated',items:[{...addition.items[0],state:'updated'}]}
+        installed = current
         await expect(preview.getByText('Updated. The previous folder is still on this machine.')).toBeVisible({timeout:8000})
         const backupPath = '~/.agents/skills/.reet-core-backups/receipt-0/previous'
         const recovery = preview.getByText('Find the previous version', { exact:true })
@@ -243,6 +253,65 @@ try {
         await copy.click()
         await expect(preview.getByText('Could not copy. Select and copy the path above.')).toBeVisible()
         expect(requests).toHaveLength(6)
+
+        // Restore the previous version from the confirmed receipt: reviewed, one skill, this machine.
+        const restoreButton = preview.getByRole('button',{name:'Restore previous version'})
+        if (width < 500) {
+          expect((await restoreButton.boundingBox()).height).toBeGreaterThanOrEqual(44)
+          await restoreButton.tap()
+        } else {
+          await restoreButton.focus()
+          await page.keyboard.press('Enter')
+        }
+        const restoreHeading = preview.getByRole('heading',{name:'Restore '+name+' on laptop'})
+        await expect(restoreHeading).toBeFocused()
+        const restoreReview = preview.locator('form.update-review')
+        await expect(restoreReview.getByText('~/.agents/skills/'+name,{exact:true})).toBeVisible()
+        await expect(restoreReview.locator('div',{hasText:'Installed now'}).locator('dd')).toHaveText(current)
+        await expect(restoreReview.locator('div',{hasText:'Restores'}).locator('dd')).toHaveText(older)
+        await expect(restoreReview.getByText('This changes this installation only.',{exact:false})).toContainText('Core stays pinned to '+current)
+        const confirmRestore = preview.getByRole('button',{name:'Confirm restore'})
+        if (width < 500) expect((await confirmRestore.boundingBox()).height).toBeGreaterThanOrEqual(44)
+        if (shots) await preview.screenshot({path:shots+'/core-restore-review-'+width+'-'+theme+'.png'})
+        await preview.getByRole('button',{name:'Leave it'}).click()
+        await expect(preview.getByRole('button',{name:'Restore previous version'})).toBeFocused()
+        expect(requests).toHaveLength(6)
+        await preview.getByRole('button',{name:'Restore previous version'}).click()
+        staleRestore = true
+        await confirmRestore.click()
+        await expect(preview.getByRole('alert')).toContainText('The preview changed.')
+        await expect(confirmRestore).toBeDisabled()
+        staleRestore = false
+        await preview.getByRole('button',{name:'Refresh and review again'}).click()
+        await preview.getByRole('button',{name:'Restore previous version'}).click()
+        await confirmRestore.click()
+        const restoreStatus = preview.getByRole('heading',{name:'Latest restore on laptop'})
+        await expect(restoreStatus).toBeVisible()
+        expect(await restoreStatus.evaluate(el => el.parentElement === document.activeElement)).toBe(true)
+        expect(requests[7]).toEqual(['POST','/api/v2/sync/skills/core-restore',{agentId:'laptop-id',updateId:'receipt-0',name,
+          revision:older,fromRevision:current,version:saved.version,reportedAt:now}])
+        await expect(preview.getByText('Waiting for this machine. Its connector must support reviewed restores.')).toBeVisible()
+        await expect(preview.getByRole('button',{name:'Restore previous version'})).toHaveCount(0)
+        await expect(preview.getByRole('button',{name:/Review update/})).toHaveCount(0)
+        restoration = {...restoration,state:'restored'}
+        installed = older
+        await expect(preview.getByText('Restored. The copy it replaced is still on this machine.')).toBeVisible({timeout:8000})
+        await expect(preview.getByText('Updated, then restored to the previous version.')).toBeVisible()
+        await expect(preview.getByText('Find the previous version',{exact:true})).toHaveCount(0)
+        const replaced = preview.getByText('Find the copy it replaced',{exact:true})
+        if (width < 500) expect((await replaced.boundingBox()).height).toBeGreaterThanOrEqual(44)
+        await replaced.click()
+        await expect(preview.getByText('~/.agents/skills/.reet-core-backups/restore-1/previous',{exact:true})).toBeVisible()
+        await expect(preview.getByText('Replaced revision:',{exact:false})).toContainText(current)
+        // Spent: the receipt no longer names what is installed, and Core offers its pin again.
+        await expect(preview.getByRole('button',{name:'Restore previous version'})).toHaveCount(0)
+        await expect(preview.getByRole('button',{name:'Review update for '+name})).toBeVisible()
+        if (shots) await preview.screenshot({path:shots+'/core-restore-receipt-'+width+'-'+theme+'.png'})
+        restoration = {...restoration,state:'backup-changed'}
+        await card.getByRole('button',{name:'Refresh comparison'}).click()
+        await expect(preview.getByText('Not restored. The previous folder is missing or is not what the update set aside. Nothing was changed.')).toBeVisible()
+        await expect(preview.getByText('Find the copy it replaced',{exact:true})).toHaveCount(0)
+        expect(requests).toHaveLength(8)
         addition = {...addition,state:'unconfirmed',items:[{...addition.items[0],state:'unconfirmed'}]}
         await card.getByRole('button',{name:'Refresh comparison'}).click()
         await expect(preview.getByText('No receipt from the machine.', {exact:false})).toBeVisible()
@@ -252,5 +321,5 @@ try {
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
     } finally { await context.close() }
   }
-  console.log('Core skills: empty, exact draft, keyboard and touch, stale refusal, viewer, exact-machine, explicit batch and per-skill receipts.')
+  console.log('Core skills: empty, exact draft, keyboard and touch, stale refusal, viewer, exact-machine, explicit batch, per-skill receipts and reviewed restore.')
 } finally { await browser.close() }

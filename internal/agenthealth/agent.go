@@ -1836,7 +1836,7 @@ func capabilitiesFor(cfg AgentConfig, enabled bool, readiness terminalproto.Read
 		VMMake: cfg.vmMake && control && enabled && vmHost(cfg) != nil,
 		// Ending one does not need VMs on: off stops new VMs, not the
 		// ending of old ones. It needs a machine that has the VM code.
-		VMEnd:           cfg.vmEnd && control && enabled && cfg.VMHost != nil,
+		VMEnd: cfg.vmEnd && control && enabled && cfg.VMHost != nil,
 		// Starting one it kept follows making one: only while VMs are on.
 		VMAgain:         cfg.vmAgain && control && enabled && vmHost(cfg) != nil,
 		TerminalControl: cfg.TerminalSession != nil,

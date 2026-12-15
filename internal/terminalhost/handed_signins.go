@@ -3,6 +3,8 @@ package terminalhost
 import (
 	"encoding/json"
 	"os"
+	"sort"
+	"strings"
 
 	"github.com/eyupio/reet.sh/internal/vmhost"
 )
@@ -21,26 +23,64 @@ func inVM() bool {
 	return err == nil
 }
 
-// handedSignIn is the value a VM's host handed it under name, or "" when
-// there is none, which is every ordinary machine. The file is read on each
-// call and kept nowhere: it is in memory (/run), and may be written a moment
-// after the agent starts. Only this user's own private file is believed, and
-// a value its host would not have stored is not passed on. Nothing here
-// reports why: an error must never be able to repeat a value.
-func handedSignIn(name string) string {
+// handedSignIns is what a VM's host handed it, by name, or nothing, which is
+// every ordinary machine. The file is read on each call and kept nowhere: it
+// is in memory (/run), and may be written a moment after the agent starts.
+// Only this user's own private file is believed, and a value its host would
+// not have stored is not passed on. Nothing here reports why: an error must
+// never be able to repeat a value.
+func handedSignIns() map[string]string {
 	info, err := os.Lstat(handedSignInsFile)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o177 != 0 || info.Size() > 512<<10 || ownedByCurrentUser(info) != nil {
-		return ""
+		return nil
 	}
 	b, err := os.ReadFile(handedSignInsFile)
 	if err != nil {
-		return ""
+		return nil
 	}
 	var values map[string]string
-	if json.Unmarshal(b, &values) != nil || vmhost.ValidSignIn(name, values[name]) != nil {
-		return ""
+	if json.Unmarshal(b, &values) != nil {
+		return nil
 	}
-	return values[name]
+	for name, value := range values {
+		if vmhost.ValidSignIn(name, value) != nil {
+			delete(values, name)
+		}
+	}
+	return values
+}
+
+// handedSignIn is the one value handed under name, or "".
+func handedSignIn(name string) string {
+	return handedSignIns()[name]
+}
+
+// HandedEnv is what a session started on a VM is given on top of env: each
+// sign-in the VM was handed that env does not already set, sorted by name.
+// A session's own variables (its PATH, a key its service was given) are never
+// replaced. With GH_TOKEN among them it also names gh as git's credential
+// helper for github.com, as environment, so that a push from the session
+// works and nothing is written in the guest; settings env already gives git
+// that way are left alone. On an ordinary machine it is nothing.
+func HandedEnv(env []string) []string {
+	has := map[string]bool{}
+	for _, entry := range env {
+		name, _, _ := strings.Cut(entry, "=")
+		has[name] = true
+	}
+	handed := handedSignIns()
+	var out []string
+	for name, value := range handed {
+		if !has[name] {
+			out = append(out, name+"="+value)
+		}
+	}
+	sort.Strings(out)
+	if helper := ghCredentialArgs(); len(helper) == 2 && !has["GH_TOKEN"] && !has["GIT_CONFIG_COUNT"] && handed["GH_TOKEN"] != "" {
+		key, value, _ := strings.Cut(helper[1], "=")
+		out = append(out, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0="+key, "GIT_CONFIG_VALUE_0="+value)
+	}
+	return out
 }
 
 // handedGitHubEnv is the one handed sign-in gh and git are given: GH_TOKEN,

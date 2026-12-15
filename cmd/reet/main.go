@@ -61,6 +61,12 @@ func env(k, def string) string {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == terminalhost.SessionEnvCommand {
+		// Not in the help: a VM's tmux runs it to start an agent with the sign-ins the VM was handed. It comes
+		// before anything below reads an argument as reet's own: the rest are the agent's, and Cline's hold --tui.
+		fmt.Fprintln(os.Stderr, terminalhost.RunWithHandedEnv(os.Args[2:]))
+		os.Exit(1)
+	}
 	rawArgs := os.Args[1:]
 	resumed, err := takeHomeContinuation(rawArgs)
 	if err != nil {

@@ -21,6 +21,9 @@ const reports = {
 }
 // A machine that is not connected cannot say what is true now, so its last report is not shown.
 reports.away = reports.can
+// Nor is one that sent no report said to have VMs off: it is not there to say.
+reports.gone = undefined
+const away = which => which==='away' || which==='gone'
 // VMs are listed apart from the machines. A host's are named on its card, connected or not; another host's are not,
 // and no VM has a card of its own.
 const vms = [
@@ -31,10 +34,10 @@ const vms = [
 const withVMs = which => which==='can' || which==='away'
 try {
   if(shots) await mkdir(shots,{recursive:true})
-  for (const [width,theme,which] of [[390,'light','cannot'],[390,'dark','can'],[1440,'light','can'],[1440,'dark','cannot'],[1440,'light','off'],[390,'dark','off'],[1440,'light','silent'],[390,'light','mac'],[390,'light','away']]) {
+  for (const [width,theme,which] of [[390,'light','cannot'],[390,'dark','can'],[1440,'light','can'],[1440,'dark','cannot'],[1440,'light','off'],[390,'dark','off'],[1440,'light','silent'],[390,'light','mac'],[390,'light','away'],[1440,'light','gone']]) {
     const {page,context,errors}=await openWorkspace(browser,{width,height:900,theme,touch:width<=800,sync:withVMs(which)?{...sync,vms}:sync,routes:{
-      '/api/v2/machines/health':{serverNow:Date.now(),machines:[{agentId:'machine-studio',host:'studio',state:which==='away'?'disconnected':'connected',capabilities:{vmHost:reports[which],os:which==='mac'?'darwin':'linux',...(which==='silent'?{}:{vmEnd:true})},
-        connection:{connected:which!=='away',reportFresh:true,reportAt:Date.now(),report:{scope:'host',memory:{},disk:{}}}}]},
+      '/api/v2/machines/health':{serverNow:Date.now(),machines:[{agentId:'machine-studio',host:'studio',state:away(which)?'disconnected':'connected',capabilities:{vmHost:reports[which],os:which==='mac'?'darwin':'linux',...(which==='silent'?{}:{vmEnd:true})},
+        connection:{connected:!away(which),reportFresh:true,reportAt:Date.now(),report:{scope:'host',memory:{},disk:{}}}}]},
     }})
     try {
       await page.goto(`${base}/machines`)

@@ -2,10 +2,14 @@ package scan
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"io"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/eyupio/reet.sh/internal/vmhost"
 )
 
 // atATerminal makes the set-up read its answers as if they were typed, on a
@@ -229,5 +233,60 @@ func TestTheOfferWithoutATerminalIsOneLine(t *testing.T) {
 	}
 	if c := loaded(t, config); c.VMs != nil {
 		t.Fatalf("it changed %+v", c.VMs)
+	}
+}
+
+// A sign-in that is not kept (here: Enter at the hidden prompt) is said, and
+// the set-up carries on to the next one and to what is left.
+func TestVMSetupCarriesOnWhenASignInIsNotKept(t *testing.T) {
+	config, _ := vmMachine(t)
+	preparing(t)
+	atATerminal(t)
+	typed(t, "\n")
+	out, err := vmSetupRun(t, config, "yes\n\nyes\nno\n")
+	if err != nil {
+		t.Fatalf("set-up: %v\n%s", err, out)
+	}
+	for _, want := range []string{
+		"  ! ANTHROPIC_API_KEY was not kept: ",
+		"reet agent vm signin set ANTHROPIC_API_KEY hands it later.\n",
+		"Hand each VM a GitHub token",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("set-up did not say %q:\n%s", want, out)
+		}
+	}
+	if !strings.HasSuffix(out, vmReady) {
+		t.Fatalf("set-up ended:\n%s", out)
+	}
+}
+
+func TestVMSetupSaysHowToCarryOnWhenTheBuildFails(t *testing.T) {
+	config, _ := vmMachine(t)
+	preparing(t)
+	vmPrepare = func(context.Context, *vmhost.Host, vmhost.PrepareOptions) error {
+		return errors.New("the image could not be fetched")
+	}
+	atATerminal(t)
+	out, err := vmSetupRun(t, config, "yes\nyes\n")
+	if err == nil || !strings.Contains(err.Error(), "the image could not be fetched") ||
+		!strings.HasSuffix(err.Error(), "What was answered is kept; run reet agent vm setup --config '"+config+"' to carry on") {
+		t.Fatalf("a failed build: %v\n%s", err, out)
+	}
+	if !loaded(t, config).VMs.On {
+		t.Fatal("the yes to VMs was not kept")
+	}
+}
+
+// The questions name what is handed, so that none reads as the place to paste
+// a key: an answer typed there is shown on the screen.
+func TestVMSetupAsksToHandAKeyNotForTheKey(t *testing.T) {
+	config, _ := vmMachine(t)
+	preparing(t)
+	atATerminal(t)
+	out, err := vmSetupRun(t, config, "yes\nyes\nno\nno\n")
+	if err != nil || !strings.Contains(out, "Hand each VM an Anthropic API key, so Claude Code is signed in inside it? (yes/no)") ||
+		!strings.Contains(out, "Hand each VM a GitHub token, to clone private repositories and push? (yes/no)") {
+		t.Fatalf("questions: %v\n%s", err, out)
 	}
 }

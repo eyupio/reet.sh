@@ -188,9 +188,15 @@ if [ -n "$server_url" ]; then
       "$install_dir/reet" agent restart
     fi
     # Sessions in VMs are a second local opt-in. The command asks once, in a terminal only, and says nothing
-    # where VMs cannot be; whatever it does, the machine stays connected.
+    # where VMs cannot be; whatever it does, the machine stays connected. An install handed its code or token
+    # by the environment is automation, which is told and never asked. A reet from before the question knows
+    # no such command, and its usage error is not shown.
     if [ -z "$sync_only" ]; then
-      "$install_dir/reet" agent vm setup --offer || true
+      if [ -n "${REET_ENROL_CODE:-}" ] || [ -n "${REET_TOKEN:-}" ]; then
+        REET_NON_INTERACTIVE=1 "$install_dir/reet" agent vm setup --offer 2>/dev/null || true
+      else
+        "$install_dir/reet" agent vm setup --offer 2>/dev/null || true
+      fi
     fi
   }
   # curl | sh uses stdin for the script. Read the enrolment code from the

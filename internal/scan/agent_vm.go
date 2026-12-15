@@ -653,6 +653,9 @@ func printVMCheck(out io.Writer, missing []string) {
 	}
 }
 
+// vmNoTerminal is why a machine that can host VMs still starts none.
+const vmNoTerminal = "Terminal access is off, and a VM is for a session. reet agent terminal setup turns it on."
+
 // vmNext ends a command with what is left to do, so that none stops without
 // saying. missing is the check's answer with a template needed.
 func vmNext(out io.Writer, c agentConfig, missing []string) {
@@ -662,6 +665,10 @@ func vmNext(out io.Writer, c agentConfig, missing []string) {
 		return
 	case len(missing) > 0:
 		fmt.Fprintln(out, "Next: reet agent vm setup walks through what is missing, a step at a time.")
+		return
+	case !c.TerminalEnabled:
+		// The check does not cover it, and without it the machine starts no session.
+		fmt.Fprintln(out, vmNoTerminal)
 		return
 	}
 	_, handed := c.VMs.signIns()

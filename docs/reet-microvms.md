@@ -39,7 +39,8 @@ A step that is done already says so and asks nothing, so the set-up is safe to r
 
 Installing reet on a machine with `--terminal`, `reet agent enroll` and `reet agent terminal setup` each ask once,
 in a terminal, whether to run the set-up, with no as the answer if you press Enter. Without a terminal they ask
-nothing and VMs stay off.
+nothing and VMs stay off. An install that is handed its enrolment code in `REET_ENROL_CODE` is not asked either,
+and neither is any command run with `REET_NON_INTERACTIVE=1`: each says in one line how to turn VMs on later.
 
 ### The same by hand
 

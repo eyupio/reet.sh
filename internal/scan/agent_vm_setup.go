@@ -136,7 +136,7 @@ func vmSetup(config, version string, consented bool, in io.Reader, out io.Writer
 	step(1, "This machine")
 	missing := vmCheck(h, c, false)
 	if !c.TerminalEnabled {
-		missing = append(missing, "Terminal access is off, and a VM is for a session. reet agent terminal setup turns it on.")
+		missing = append(missing, vmNoTerminal)
 	}
 	if len(missing) > 0 {
 		programs := false
@@ -194,7 +194,7 @@ func vmSetup(config, version string, consented bool, in io.Reader, out io.Writer
 	}
 	if build {
 		if err := run("prepare", "--agent", "claude"); err != nil {
-			return err
+			return fmt.Errorf("%w. What was answered is kept; run %s to carry on", err, again)
 		}
 		agent = "claude"
 	}
@@ -206,8 +206,8 @@ func vmSetup(config, version string, consented bool, in io.Reader, out io.Writer
 	_, handed := c.VMs.signIns()
 	has := func(name string) bool { _, ok := handed[name]; return ok }
 	for _, s := range []struct{ name, also, question string }{
-		{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "An Anthropic API key, so Claude Code is signed in inside a VM?"},
-		{"GH_TOKEN", "", "A GitHub token, to clone private repositories and push?"},
+		{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "Hand each VM an Anthropic API key, so Claude Code is signed in inside it?"},
+		{"GH_TOKEN", "", "Hand each VM a GitHub token, to clone private repositories and push?"},
 	} {
 		switch {
 		case has(s.name):
@@ -224,9 +224,10 @@ func vmSetup(config, version string, consented bool, in io.Reader, out io.Writer
 			return err
 		}
 		if yes {
-			// The value is asked for hidden, by the command that keeps it.
+			// The value is asked for hidden, by the command that keeps it. One that is
+			// not kept is said, and the rest of the set-up still happens.
 			if err := run("signin", "set", s.name); err != nil {
-				return err
+				fmt.Fprintf(out, "  ! %s was not kept: %v. reet agent vm signin set %s hands it later.\n", s.name, err, s.name)
 			}
 		}
 	}

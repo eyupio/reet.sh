@@ -38,6 +38,21 @@ report. `scripts/install_test.go`: the installer runs the offer only where sessi
 the disclosure's 44 px target; a machine off Linux; a machine that says nothing). Each new case was seen to fail
 first. `go test ./internal/scan ./scripts ./internal/agenthealth ./internal/cliui`, `npm run check`.
 
+Review. One fresh reviewer read the branch and ran it under a pseudo-terminal. Fixed from it, each with a test seen
+to fail first:
+
+- `on` and `status` called a machine with terminal access off "Ready". `vmNext` now says terminal access is off.
+- A sign-in that was not kept (Enter at the hidden prompt) ended the set-up with a bare error. It is now said and
+  the set-up carries on. A template build that fails says how to carry on.
+- The installer waited at the new question in an unattended install that had a terminal. An install handed its
+  code or token by the environment (`REET_ENROL_CODE`, `REET_TOKEN`) is now told in one line and not asked, and
+  both install pages say so, with `REET_NON_INTERACTIVE=1`.
+- A reet from before the question (the script is newer than a pinned or not yet published binary) printed its
+  usage error mid-install. The installer no longer shows it.
+- The sign-in questions read as the place to paste a key, where an answer is shown. They now ask to "Hand each VM".
+- Tests added for the installer cases above and for a machine that is not connected and sent no report (it is not
+  said to have VMs off).
+
 Rulings.
 
 - No new protocol feature for "VMs off". A machine's `vmEnd` already says its reet has the VM code with terminal
@@ -47,8 +62,23 @@ Rulings.
   print the steps and succeed. Automation that calls it learns at once that nothing was done.
 - The set-up offers `ANTHROPIC_API_KEY` for Claude Code and not a subscription token: a handed API key is the
   sign-in that has run in a VM. A machine that already hands `CLAUDE_CODE_OAUTH_TOKEN` is not asked.
+- `reet agent vm setup` turns VMs on at Enter (step 2 defaults to yes): running the command is the ask, as
+  `reet agent vm on` asks nothing. The question at install, enrolment and terminal set-up needs a typed yes.
+- The offer's two call sites in `reet agent enroll` and `reet agent terminal setup` have no test: the offer is
+  silent there unless the terminal set-up before it finished, which needs a real terminal and native services.
+  If wrong: a refactor drops the question from those two commands and no test says so; the installer's is tested.
 
 Left.
+
+- From the review, not done: the offer asks before it checks the machine, so a machine without KVM is asked and
+  then told it cannot; a template built with `--setup FILE` and no `--agent` is said to have no agent that reet
+  installed, with a rebuild named; "with Claude Code in it" is read from the settings, not the template file; a
+  machine handing another Claude sign-in is still told Claude Code is not signed in; the checking report reads
+  "Cannot run VMs yet" for the few seconds it lasts, and an agent from before this branch with VMs on reads "VMs
+  off" for as long; a reason over 300 characters drops the whole report; the set-up on a machine that is not
+  enrolled prints the file error; input that ends says "no defaults saved" and "What was answered is kept"
+  together; `reet agent vm enable` and transposed letters get no correction; "VM set-up paused" names the resume
+  command twice.
 
 - Nothing here ran against a real VM: this container has no KVM. `prepare` and the check are replaced in the tests.
   On a real machine, run `reet agent vm setup` once through.

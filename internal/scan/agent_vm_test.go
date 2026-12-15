@@ -1629,6 +1629,21 @@ func TestAVMThatCannotBeEndedSaysWhy(t *testing.T) {
 
 const vmReady = "Ready. In reet, choose Start an agent, then Runs: In a reet microVM.\n"
 
+// With terminal access off the machine starts no session at all, so no command
+// may call it ready.
+func TestAgentVMIsNotReadyWithTerminalAccessOff(t *testing.T) {
+	config, _ := vmMachine(t)
+	if err := editAgentConfig(config, func(c *agentConfig) error { c.TerminalEnabled = false; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{"on", "status"} {
+		out := vmOK(t, config, command)
+		if strings.Contains(out, "Ready.") || !strings.HasSuffix(out, "Terminal access is off, and a VM is for a session. reet agent terminal setup turns it on.\n") {
+			t.Fatalf("%s with terminal access off:\n%s", command, out)
+		}
+	}
+}
+
 func TestAgentVMOnSaysWhatIsNext(t *testing.T) {
 	config, _ := vmMachine(t, "There is no template yet.")
 	if out := vmOK(t, config, "status"); !strings.HasSuffix(out, "Next: reet agent vm setup turns VMs on and walks through the rest, a step at a time.\n") {

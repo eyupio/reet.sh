@@ -6,6 +6,16 @@ export function vmHostMissing(report: VMHost | undefined): string[] {
   return (report?.missing ?? []).slice(0, 12)
 }
 
+/**
+ * What a machine that sends no report says by that: its VMs are off (`off`), or it cannot have any (`not-linux`).
+ * A reet that has the VM code says `vmEnd` while terminal access is on, whether VMs are on or off, and sends a report
+ * only while they are on. Nothing for a machine that sent a report, and for one that says nothing about VMs at all.
+ */
+export function vmHostOff(capabilities: Pick<Capabilities, 'os' | 'vmEnd' | 'vmHost'> | undefined): 'off' | 'not-linux' | undefined {
+  if (!capabilities?.vmEnd || capabilities.vmHost) return undefined
+  return capabilities.os === 'linux' ? 'off' : 'not-linux'
+}
+
 /** The card's line. `templateAt` is unix seconds; `ago` words a time in milliseconds. */
 export function vmHostLine(report: VMHost | undefined, ago: (atMs: number) => string): string {
   if (!report) return ''

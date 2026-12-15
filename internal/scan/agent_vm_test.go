@@ -1008,7 +1008,7 @@ func TestAGuestSaysWhenItCouldNotEnrol(t *testing.T) {
 func reported(t *testing.T, report func() *terminalproto.VMHost) *terminalproto.VMHost {
 	t.Helper()
 	for range 400 {
-		if r := report(); r != nil {
+		if r := report(); r != nil && !(len(r.Missing) == 1 && r.Missing[0] == vmChecking) {
 			return r
 		}
 		time.Sleep(5 * time.Millisecond)
@@ -1078,8 +1078,10 @@ func TestTheVMReportDoesNotWaitForItsCheck(t *testing.T) {
 	}
 	report := vmHostReport(config)
 	began := time.Now()
+	// Until it answers the machine says that it is checking, and its limits: saying nothing would read as
+	// VMs being off.
 	for range 3 {
-		if r := report(); r != nil {
+		if r := report(); r == nil || len(r.Missing) != 1 || r.Missing[0] != "It is still checking whether it can run VMs." || !r.Valid() {
 			t.Fatalf("a report before its check answered: %+v", r)
 		}
 	}
@@ -1112,7 +1114,7 @@ func TestTheVMReportForgetsItsAnswerWhileVMsAreOff(t *testing.T) {
 	release := make(chan struct{})
 	vmCheck = func(*vmhost.Host, agentConfig, bool) []string { <-release; return nil }
 	for range 3 {
-		if r := report(); r != nil {
+		if r := report(); r == nil || len(r.Missing) != 1 || r.Missing[0] != vmChecking {
 			t.Fatalf("an answer from before VMs were off: %+v", r)
 		}
 	}
@@ -1140,10 +1142,11 @@ func TestTheVMReportChecksAgainWhenTheTemplateChanges(t *testing.T) {
 	}
 	for range 400 {
 		r := report()
-		if r != nil && r.TemplateAt != 0 && len(r.Missing) != 0 {
+		checking := r != nil && len(r.Missing) == 1 && r.Missing[0] == vmChecking
+		if r != nil && r.TemplateAt != 0 && len(r.Missing) != 0 && !checking {
 			t.Fatalf("a template's time beside a missing template: %+v", r)
 		}
-		if r != nil && r.TemplateAt != 0 {
+		if r != nil && r.TemplateAt != 0 && !checking {
 			return
 		}
 		time.Sleep(5 * time.Millisecond)

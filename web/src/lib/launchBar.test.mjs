@@ -699,7 +699,7 @@ test('a project on GitHub at a machine that runs reet microVMs starts in one, un
 
   // The microVM always works in a fresh clone, so there is no worktree to choose: the branch, and what is cloned.
   const parts = sentence(choice(), list, all, 'feature')
-  assert.equal(words(parts), "Run Claude Code with sonnet on reet at studio in a reet microVM from main Clones acme/reet from GitHub. Work on studio that isn't there is not in it. · thinking default")
+  assert.equal(words(parts), "Run Claude Code with sonnet on reet at studio in a reet microVM from main Clones acme/reet from GitHub. Work on studio that isn't on GitHub is not in it. · thinking default")
   assert.deepEqual(slots(parts), ['agent', 'model', 'project', 'machine', 'runs', 'branch', 'checkout', 'effort'])
   // No branch chosen is the repository's default, never the branch the machine's folder happens to be on.
   assert.match(words(sentence(choice({ branch: '' }), list, all, 'feature')), / in a reet microVM from the default branch Clones /)

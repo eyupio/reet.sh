@@ -1140,7 +1140,7 @@ try {
  // `fleet.hold` is a promise each read waits for.
  async function vmScene(screen, extra = able) {
   const fleet = {vms:[], down:false, hold:undefined}
-  const opened = await scene({...screen, routes:{'/api/v2/terminal/machines': async () => (fleet.vms.length && await fleet.hold, fleet.down && fleet.vms.length) ? {status:500, json:{error:'unavailable'}}
+  const opened = await scene({...screen, routes:{...(screen.routes ?? {}), '/api/v2/terminal/machines': async () => (fleet.vms.length && await fleet.hold, fleet.down && fleet.vms.length) ? {status:500, json:{error:'unavailable'}}
    : {machines:[{agentId:'a1',host:'studio',ready:true,serverEnabled:true,capabilities:caps(extra)}, tmachines({})[1]], vms:fleet.vms}}})
   return {...opened, fleet}
  }
@@ -1193,8 +1193,8 @@ try {
  // A saved project that is on GitHub, at a machine that can run VMs: the sentence has a slot of its own for where the
  // session runs, a reet microVM unless the person says the machine itself. Start makes the VM, clones the project's
  // repository there with the project's settings, and starts the session in it. Nothing about the machine's folder is asked.
- const site = () => fproject('fp7','site','/home/dev/site',{baseBranch:'develop', remote:'acme/site'})
- const siteInVM = () => fproject('fp9','site (2)','/home/ubuntu/reet/repos/acme/site',{host:VMID, machine:'vm-a41f.studio', baseBranch:'develop', origin:'acme/site', cloned:true, temporary:true, position:2})
+ const site = (over={}) => fproject('fp7','site','/home/dev/site',{baseBranch:'develop', remote:'acme/site', ...over})
+ const siteInVM = (over={}) => fproject('fp9','site (2)','/home/ubuntu/reet/repos/acme/site',{host:VMID, machine:'vm-a41f.studio', baseBranch:'develop', origin:'acme/site', cloned:true, temporary:true, position:2, ...over})
  const squeezed = async bar => (await bar.locator('.sentence').evaluate(el => el.textContent)).replace(/\s+/g, '')
  // Opens Home's launch bar on the saved project `site`.
  async function openSite(page, touch) {
@@ -1220,7 +1220,7 @@ try {
   const {bar, slot, closeSheet} = await openSite(page, screen.touch)
   await expect.poll(() => squeezed(bar)).toContain('atstudioinareetmicroVMfromdevelop')
   expect(await squeezed(bar)).not.toContain('worktree')
-  const CLONES = "Clones acme/site from GitHub. Work on studio that isn't there is not in it."
+  const CLONES = "Clones acme/site from GitHub. Work on studio that isn't on GitHub is not in it."
   if (screen.touch) await expect(bar.locator('.summary-text')).toHaveText(/site at studio · develop · reet microVM/)
   else await expect(bar.getByText(CLONES,{exact:true})).toBeVisible()
   // The slot: two choices, the microVM chosen, and what a microVM is said under them.
@@ -1239,16 +1239,18 @@ try {
   box.outcome = () => steps.shift() ?? (fleet.vms = [theVM()], box.projects = [notes(), site(), siteInVM()], {state:'done', project:siteInVM()})
   const start = bar.getByRole('button',{name:/^Start the session$/})
   await start.click()
-  await expect(bar.locator('.status')).toHaveText('Starting a reet microVM on studio…')
-  await expect(bar.getByText('This can take a few minutes. Please keep this page open.',{exact:true})).toBeVisible()
+  // What the wait is at is on screen, not only in the line a screen reader hears.
+  await expect(bar.locator('.launch-now')).toHaveText('Starting a reet microVM on studio…')
+  await expect(bar.locator('.launch-sub')).toHaveText('This can take a few minutes. Please keep this page open.')
   expect(box.starts).toEqual([{host:'a1', repo:'acme/site', name:'', temporary:true, vm:true, like:'fp7'}])
   // While the VM is made nothing can be started a second time, and nothing has been asked of the machine's folder.
   await expect(start).toBeDisabled()
   expect(box.posts).toEqual([])
   box.finish = true
-  await expect(bar.locator('.status')).toHaveText('Cloning acme/site in the microVM…', {timeout:10000})
+  await expect(bar.locator('.launch-sub')).toHaveText('Cloning acme/site in the microVM…', {timeout:10000})
+  await expect(bar.locator('.launch-sub')).toBeVisible()
   await expect.poll(() => box.posts.length, {timeout:15000}).toBe(1)
-  expect(box.posts[0]).toMatchObject({agentId:VMID, dir:'/home/ubuntu/reet/repos/acme/site', projectId:'fp9', base:'develop', prompt:'Fix the failing tests'})
+  expect(box.posts[0]).toMatchObject({agentId:VMID, tool:'claude', dir:'/home/ubuntu/reet/repos/acme/site', projectId:'fp9', base:'develop', prompt:'Fix the failing tests'})
   expect(box.posts[0].yolo).toBeUndefined()
   expect(box.starts.length).toBe(1)
   expect(box.checks.filter(c => c.dir === '/home/dev/site')).toEqual([])
@@ -1260,12 +1262,18 @@ try {
   // The machine itself is the start it has always been: no VM is made, and the folder there is what is checked.
   const {context,page,box} = await vmScene({projects:[notes(), site()]})
   const {bar, slot} = await openSite(page)
+  await bar.getByRole('radiogroup',{name:'Approvals'}).getByRole('radio',{name:'YOLO'}).click()
+  await page.getByRole('alertdialog',{name:'Turn on YOLO for this launch?'}).getByRole('button',{name:'Turn on YOLO'}).click()
   await slot(/^Runs: a reet microVM$/)
   await page.getByRole('listbox',{name:'Runs'}).getByRole('option',{name:'the machine itself'}).click()
   await expect.poll(() => squeezed(bar)).toContain('atstudioonthemachineitselffromdevelopinafreshworktree')
   await expect(bar.getByText(/Clones acme\/site/)).toHaveCount(0)
   await bar.getByRole('textbox',{name:'Describe the job'}).fill('Fix the failing tests')
   await bar.getByRole('button',{name:/^Start the session$/}).click()
+  // The yes was given while the sentence said a microVM: on the machine itself it is asked for again.
+  const again = page.getByRole('alertdialog',{name:'Start this session on YOLO?'})
+  await expect(again).toContainText('changing files on studio.')
+  await again.getByRole('button',{name:'Start with YOLO'}).click()
   await expect.poll(() => box.checks.some(c => c.dir === '/home/dev/site')).toBe(true)
   expect(box.starts).toEqual([])
   await context.close()
@@ -1303,15 +1311,28 @@ try {
   await expect.poll(() => box.posts.length).toBe(1)
   expect(box.posts[0]).toMatchObject({agentId:VMID, projectId:'fp9', yolo:true})
   await context.close()
-  // A microVM whose reet has no such agent: the bar says so at the microVM's project and starts nothing.
-  ;({context,page,box,fleet} = await vmScene({projects:[notes(), site()]}))
-  ;({bar} = await openSite(page))
-  box.outcome = made({capabilities:caps({repoClone:true, tools:[]})})
+  // A microVM whose reet does not have the agent picked (the template installs Claude Code only): the bar says the
+  // microVM is ready and what it lacks, and starts nothing, never another agent. Another agent then starts there.
+  ;({context,page,box,fleet} = await vmScene({projects:[notes(), site()]}, {...able, tools:['claude','codex']}))
+  let slot
+  ;({bar, slot} = await openSite(page))
+  await slot(/^Agent/)
+  await page.getByRole('listbox',{name:'Agent'}).getByRole('option',{name:'Codex'}).click()
+  box.outcome = made()
   box.finish = true
   await bar.getByRole('button',{name:/^Start the session$/}).click()
-  await expect.poll(() => squeezed(bar), {timeout:15000}).toContain('onsite(2)atstudio·reetmicroVM')
-  await expect(bar.locator('.status')).not.toHaveText('')
+  await expect(bar.locator('.status')).toContainText('The microVM is ready, but it has no Codex. Choose another agent to start there.', {timeout:15000})
+  await expect(bar.locator('.status')).toBeVisible()
+  expect(await squeezed(bar)).toContain('RunCodex')
+  expect(await squeezed(bar)).toContain('onsite(2)atstudio·reetmicroVM')
   expect(box.posts).toEqual([])
+  await slot(/^Agent/)
+  await page.getByRole('listbox',{name:'Agent'}).getByRole('option',{name:'Claude Code'}).click()
+  await expect(bar.locator('.status')).not.toContainText('it has no Codex')
+  await bar.getByRole('button',{name:/^Start the session$/}).click()
+  await expect.poll(() => box.posts.length).toBe(1)
+  expect(box.posts[0]).toMatchObject({agentId:VMID, tool:'claude', projectId:'fp9'})
+  expect(box.starts.length).toBe(1)
   await context.close()
   // One whose skills had not arrived: said, and the next press carries on without them, in the same microVM.
   ;({context,page,box,fleet} = await vmScene({projects:[notes(), site()]}))
@@ -1325,6 +1346,38 @@ try {
   await expect.poll(() => box.posts.length).toBe(1)
   expect(box.posts[0]).toMatchObject({agentId:VMID, projectId:'fp9', base:'develop'})
   expect(box.starts.length).toBe(1)
+  await context.close()
+ }
+ if (run('launch bar saved project in a VM starts what the sentence said')) {
+  // The agent and the model picked by hand are what start in the microVM, though the project's own agent is another
+  // and that agent has a favourite model marked as its default.
+  let {context,page,box,fleet} = await vmScene({projects:[notes(), site({defaultTool:'claude'})],
+   routes:{'/api/v2/profile/model-favourites': () => modelFavourites([{tool:'codex', model:'fav-model', agentDefault:true}])}}, {...able, tools:['claude','codex']})
+  let {bar, slot} = await openSite(page)
+  await slot(/^Agent/)
+  await page.getByRole('listbox',{name:'Agent'}).getByRole('option',{name:'Codex'}).click()
+  await expect.poll(() => squeezed(bar)).toContain('RunCodexwithfav-model')
+  await slot(/^Model/)
+  await page.getByRole('listbox',{name:'Model'}).getByRole('option',{name:/gpt-5-codex/}).first().click()
+  await expect.poll(() => squeezed(bar)).toContain('RunCodexwithgpt-5-codex')
+  box.outcome = () => (fleet.vms = [theVM({capabilities:caps({repoClone:true, tools:['claude','codex']})})], box.projects = [notes(), site({defaultTool:'claude'}), siteInVM({defaultTool:'claude'})], {state:'done', project:siteInVM({defaultTool:'claude'})})
+  box.finish = true
+  await bar.getByRole('button',{name:/^Start the session$/}).click()
+  await expect.poll(() => box.posts.length, {timeout:15000}).toBe(1)
+  expect(box.posts[0]).toMatchObject({agentId:VMID, tool:'codex', model:'gpt-5-codex', base:'develop'})
+  await context.close()
+  // "the default branch" is the repository's own on GitHub, though the project saves another: no base is sent.
+  ;({context,page,box,fleet} = await vmScene({projects:[notes(), site()]}))
+  ;({bar, slot} = await openSite(page))
+  await slot(/^Branch/)
+  await page.getByRole('listbox',{name:'Branch'}).getByRole('option',{name:'the default branch',exact:true}).click()
+  await expect.poll(() => squeezed(bar)).toContain('inareetmicroVMfromthedefaultbranch')
+  box.outcome = () => (fleet.vms = [theVM()], box.projects = [notes(), site(), siteInVM()], {state:'done', project:siteInVM()})
+  box.finish = true
+  await bar.getByRole('button',{name:/^Start the session$/}).click()
+  await expect.poll(() => box.posts.length, {timeout:15000}).toBe(1)
+  expect(box.posts[0]).toMatchObject({agentId:VMID, projectId:'fp9'})
+  expect(box.posts[0].base).toBeUndefined()
   await context.close()
  }
  if (run('launch bar repository on the machine')) {

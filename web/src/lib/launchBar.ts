@@ -314,7 +314,7 @@ export function sentence(choice: LaunchChoice, projects: LaunchProject[], machin
   if (vm) {
     // No branch chosen is the repository's default on GitHub, not the branch the machine's folder is on.
     if (!chat) parts.push(word('from'), { slot: 'branch', text: choice.branch || 'the default branch' })
-    parts.push({ slot: 'checkout', text: `Clones ${repo} from GitHub. Work on ${machine} that isn't there is not in it.` })
+    parts.push({ slot: 'checkout', text: `Clones ${repo} from GitHub. Work on ${machine} that isn't on GitHub is not in it.` })
   } else if (!chat && picked.some(p => p.isRepo)) {
     if (choice.worktree) {
       const branch = picked.length > 1 ? "each project's default" : choice.branch || current || 'the current branch'

@@ -136,7 +136,7 @@
   })
   const patience = $derived(waited >= 20 ? 'Still working. Slow machines can take a little longer.' : waited >= 5 ? 'This can take up to 30 seconds. Please keep this page open.' : '')
   // The one line under the headline: what the machine reports, else the patience note once a start is slow, else the step's own reassurance.
-  const launchSub = $derived(phase === 'start' && stages.length ? `${STAGES[stages[stages.length - 1].stage] ?? stages[stages.length - 1].stage}…` : (phase === 'vm' ? 'This can take a few minutes. Please keep this page open.' : '') || patience || (phase === 'open' ? 'Nearly there.' : phase === 'upload' ? 'Large images take a moment.' : 'Hold on, this takes a few seconds.'))
+  const launchSub = $derived(phase === 'start' && stages.length ? `${STAGES[stages[stages.length - 1].stage] ?? stages[stages.length - 1].stage}…` : (phase === 'vm' ? (message && message !== `Starting a reet microVM on ${vmOn}…` ? message : 'This can take a few minutes. Please keep this page open.') : '') || patience || (phase === 'open' ? 'Nearly there.' : phase === 'upload' ? 'Large images take a moment.' : 'Hold on, this takes a few seconds.'))
   // One attempt: the request id, the run token and every field, kept while its outcome is unknown so Retry asks about the same
   // start and a lost reply can never start a second agent. Dropped only when the server has definitely answered.
   // A start in several projects keeps its one run request (request id and every field) the same way.
@@ -545,7 +545,10 @@
   $effect(() => { if (!locked && choice) untrack(() => { hint = '' }) })
   const UNREAD = "Couldn't read your projects just now. Start waits until they have been read; Home tries again every 15 seconds."
   const VM_UNREAD = 'The microVM is ready, but its details could not be read yet. Home tries again every 15 seconds.'
-  const shownStatus = $derived([imagesReason, message || (!choice && projectsFailed ? UNREAD : '') || (!locked ? (unread ? VM_UNREAD : reason ?? '') : ''), hint, !locked && !unread && made?.note].filter(Boolean).join(' '))
+  // A microVM just made that does not have the agent chosen: a whole sentence in place of "Not installed on …".
+  const lacking = $derived(made && choice && target?.parentId && agentChoices(target).some(o => o.agent.id === choice!.agent && o.agent.enabled && !o.available)
+    ? `The microVM is ready, but it has no ${toolName(choice.agent)}. Choose another agent to start there.` : '')
+  const shownStatus = $derived([imagesReason, message || (!choice && projectsFailed ? UNREAD : '') || (!locked ? (unread ? VM_UNREAD : lacking || (reason ?? '')) : ''), hint, !locked && !unread && made?.note].filter(Boolean).join(' '))
   // The session's title, shown before sending (the prompt's first line).
   const titled = $derived(choice?.prompt ? defaultTitle(choice.prompt) : '')
   const promptContext = $derived({ project: one?.name, branch: choice?.branch || one?.baseBranch || '', folder: one?.dir || '', sessionTitle: titled })
@@ -907,12 +910,16 @@
     await tick()
     if (life.signal.aborted) return
     busy = false; message = ''
+    const byHand = { model: explicitModel, effort: explicitEffort }
     choose(ready.project)
     if (!(choice?.projectIds.length === 1 && choice.projectIds[0] === ready.project.id)) return
+    // What the sentence said is what starts: the agent, its model and thinking (a favourite never replaces one picked by
+    // hand), and the branch, where none is the repository's own default. YOLO is asked for again.
+    explicitModel = byHand.model; explicitEffort = byHand.effort
+    choice = { ...choice, agent: was.agent, model: was.model, effort: was.effort, chat: was.chat, branch: was.branch, worktree: true, approvals: was.approvals }
     made = { id: ready.project.id, host: ready.project.host, note: ready.withoutSkills ? 'The microVM is ready, but its skills had not arrived. Start to carry on without them.' : '' }
-    // What the sentence said is what starts: the agent, its model and thinking, and the branch. YOLO is asked for again.
-    choice = { ...choice, agent: was.agent, model: was.model, effort: was.effort, chat: was.chat, branch: was.branch || choice.branch, worktree: true, approvals: was.approvals }
-    // A microVM the page cannot read yet, one without that agent, or one without its skills: the bar says so and waits.
+    // A microVM the page cannot read yet, one without that agent (`lacking` says so; never another agent), or one without
+    // its skills: the bar says so and waits.
     if (unread || reason !== null || ready.withoutSkills) return
     return start()
   }

@@ -61,6 +61,12 @@ func env(k, def string) string {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == terminalhost.SessionEnvCommand {
+		// Not in the help: a VM's tmux runs it to start an agent with the sign-ins the VM was handed. It comes
+		// before anything below reads an argument as reet's own: the rest are the agent's, and Cline's hold --tui.
+		fmt.Fprintln(os.Stderr, terminalhost.RunWithHandedEnv(os.Args[2:]))
+		os.Exit(1)
+	}
 	rawArgs := os.Args[1:]
 	resumed, err := takeHomeContinuation(rawArgs)
 	if err != nil {
@@ -255,10 +261,6 @@ backup to preserve accounts, lists, teams and sync references.
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
-	case terminalhost.SessionEnvCommand:
-		// Not in the help: a VM's tmux runs it to start an agent with the sign-ins the VM was handed.
-		fmt.Fprintln(os.Stderr, terminalhost.RunWithHandedEnv(args))
-		os.Exit(1)
 	default:
 		fmt.Fprintln(os.Stderr, "usage: reet serve | reet agent | reet terminal | reet configure | reet install | reet upgrade | reet doctor | reet healthcheck | reet scan | reet setup | reet backup | reet recover-skill | reet branches | reet version | reet help")
 		os.Exit(2)

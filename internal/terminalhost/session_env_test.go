@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -54,6 +55,14 @@ func TestAPlainShellOnAVMIsNotWrapped(t *testing.T) {
 	want := []string{"-S", opts.Layout.Socket, "new-session", "-d", "-s", m.name(testSessionID(1)), "-x", "80", "-y", "24", "-c", opts.Home, "-e", "HOME=" + opts.Home}
 	if created := newSessionCalls(calls()); len(created) != 1 || !reflect.DeepEqual(created[0], want) {
 		t.Fatalf("launch arguments:\n got %q\nwant %q", created, want)
+	} // A desk pane's shell has a command of its own, and is still a plain shell.
+	desk := terminalproto.Create{Title: "Shell", Cols: 80, Rows: 24, Desk: terminalproto.DeskRef{Pane: testDeskPane}}
+	if s, err := m.Create(context.Background(), testRequestID(2), testSessionID(2), desk); err != nil || s.State != terminalproto.Running {
+		t.Fatal(s, err)
+	}
+	created := newSessionCalls(calls())
+	if len(created) != 2 || len(created[1]) <= len(want) || slices.Contains(created[1], SessionEnvCommand) {
+		t.Fatalf("a desk pane's shell: %q", created)
 	}
 }
 

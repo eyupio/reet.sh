@@ -21,5 +21,7 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	// Run in a VM, these tests would start their sessions through this binary and read the VM's real sign-ins.
+	terminalhost.LeaveGuestPathsForTest()
 	goleak.VerifyTestMain(m)
 }

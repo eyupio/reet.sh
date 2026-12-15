@@ -215,5 +215,59 @@ try {
    await expect(dialog.getByText(/VM/)).toHaveCount(0)
   } finally { await context.close() }
  }
+ // A saved project with a repository on GitHub is offered the microVM too, and it is the choice already made. The VM's
+ // clone is asked for like the project, which is how it gets the project's base branch and settings.
+ const site = {...project, id:'fp-site', host:A, machine:'studio', dir:'/home/u/site', baseBranch:'develop', origin:undefined, cloned:undefined, temporary:undefined, remote:'acme/site'}
+ const notes = {...site, id:'fp-notes', dir:'/home/u/notes', name:'notes', remote:undefined}
+ const saved = {known:[site, notes], routes:{'/api/v2/folder-projects/fp-site': site, '/api/v2/folder-projects/fp-notes': notes}}
+ const SAVED_LINE = "reet starts a fresh microVM on studio, clones acme/site from GitHub in it and starts the agent there from develop. Work in /home/u/site that isn't on GitHub is not in it. Once its sessions are done reet destroys the microVM, unless its clone holds work that isn't on GitHub."
+ const pick = (dialog, id) => dialog.getByRole('combobox', {name:'Project', exact:true}).selectOption(id)
+ for (const [width, theme] of [[390,'dark'],[1440,'light']]) {
+  const {page, context, dialog, seen, errors} = await open({width, theme, extra:able, answers:[{state:'cloning',stage:'vm'},{state:'done',project}], ...saved})
+  try {
+   await pick(dialog, 'fp-site')
+   await expect(runs(dialog).getByRole('radio', {name:'In a reet microVM', exact:true})).toBeChecked()
+   await expect(runs(dialog).getByText(SAVED_LINE, {exact:true})).toBeVisible()
+   await expect(dialog.getByText('Starts in /home/u/site.', {exact:true})).toHaveCount(0)
+   await expect(dialog.getByRole('combobox', {name:'Repository', exact:true})).toHaveCount(0)
+   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no sideways scroll').toBe(true)
+   if (shots) await page.screenshot({path:`${shots}/vm-start-saved-${width}-${theme}.png`})
+   await dialog.getByRole('textbox', {name:/Opening prompt/}).fill('tidy the readme')
+   await dialog.getByRole('button', {name:'Start', exact:true}).click()
+   await expect(dialog.getByText('Starting a reet microVM on studio…', {exact:true})).toBeVisible()
+   await expect.poll(() => seen.creates.length, {timeout:15000}).toBe(1)
+   expect(seen.clones).toEqual([{host:A, repo:'acme/site', name:'', temporary:true, vm:true, like:'fp-site'}])
+   expect(seen.creates[0].agentId).toBe(VM)
+   expect(seen.creates[0].launch ?? seen.creates[0]).toMatchObject({tool:'claude', dir:project.dir, projectId:'fp-vm', prompt:'tidy the readme'})
+   await expect(dialog).toHaveCount(0)
+   expect(errors).toEqual([])
+  } finally { await context.close() }
+ }
+ {
+  // On the machine is the start it has always been: in the project's folder, and nothing is cloned.
+  const {context, dialog, seen} = await open({width:1440, theme:'light', extra:able, answers:[], ...saved})
+  try {
+   await pick(dialog, 'fp-site')
+   await runs(dialog).getByRole('radio', {name:'On the machine', exact:true}).check()
+   await expect(runs(dialog).getByText('Runs on studio itself.', {exact:true})).toBeVisible()
+   await expect(dialog.getByText('Starts in /home/u/site.', {exact:true})).toBeVisible()
+   await dialog.getByRole('textbox', {name:/Opening prompt/}).fill('tidy the readme')
+   await dialog.getByRole('button', {name:'Start', exact:true}).click()
+   await expect.poll(() => seen.creates.length, {timeout:15000}).toBe(1)
+   expect(seen.clones).toEqual([])
+   expect(seen.creates[0].agentId).toBe(A)
+   expect(seen.creates[0].launch ?? seen.creates[0]).toMatchObject({dir:'/home/u/site', projectId:'fp-site'})
+  } finally { await context.close() }
+ }
+ {
+  // A project with no repository on GitHub is offered no microVM, and the line says what one needs.
+  const {context, dialog} = await open({width:1440, theme:'light', extra:able, answers:[], ...saved})
+  try {
+   await pick(dialog, 'fp-notes')
+   await expect(runs(dialog)).toHaveCount(0)
+   await expect(dialog.getByText('A reet microVM needs a repository on GitHub. Choose From GitHub to start in one.', {exact:true})).toBeVisible()
+   await expect(dialog.getByText('Starts in /home/u/notes.', {exact:true})).toBeVisible()
+  } finally { await context.close() }
+ }
  console.log('vm-start: ok')
 } finally { await browser.close() }

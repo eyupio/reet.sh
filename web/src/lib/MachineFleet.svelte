@@ -340,6 +340,15 @@
       action: async () => { if (await run(`forget-${group.id}`, () => forgetEnvironment(group.id))) onnotice(`Forgot ${groupLabel(group)}. Installed files are unchanged.`) },
     }
   }
+  function askDestroyVM(vm: { id: string; name: string }, host: string) {
+    confirm = {
+      title: `Destroy ${vm.name} on ${host}?`,
+      body: `This deletes the VM's disk on ${host}. Work on it that was not pushed is lost, and it cannot be undone.`,
+      confirmLabel: 'Destroy VM',
+      danger: true,
+      action: async () => { if (await run(`destroy-${vm.id}`, () => controlSyncAgent(vm.id, 'destroy'))) onnotice(`Destroyed ${vm.name} on ${host}.`) },
+    }
+  }
   function askRevoke(agent: SyncAgent) {
     confirm = {
       title: `Revoke live access for ${agent.host}?`,
@@ -464,7 +473,7 @@
           {@const vms = vmsOf(snapshot.vms, enrolled.id)}
           {#if vms.length}
             <!-- A VM is not a machine of its own: it is named under its host, connected or not, and nowhere else. -->
-            <div class="vm-host vm-list"><p class="vm-line">{vmCount(vms.length)}</p><ul aria-label={`VMs on ${enrolled.host}`}>{#each vms as vm (vm.id)}<li>{vm.name}</li>{/each}</ul></div>
+            <div class="vm-host vm-list"><p class="vm-line">{vmCount(vms.length)}</p><ul aria-label={`VMs on ${enrolled.host}`}>{#each vms as vm (vm.id)}<li><span class="vm-name">{vm.name}</span>{#if canWrite}<button type="button" class="btn vm-destroy" disabled={!!busy} aria-label={`Destroy ${vm.name} on ${enrolled.host}`} onclick={() => askDestroyVM(vm, enrolled.host)}>{busy === `destroy-${vm.id}` ? 'Destroying…' : 'Destroy…'}</button>{/if}</li>{/each}</ul></div>
           {/if}
         {/if}
 
@@ -628,6 +637,10 @@
   .vm-host .vm-line { display: flex; gap: 8px; padding-left: 0; color: var(--ink); }
   .vm-host ul { list-style: disc inside; }
   .vm-host li + li, .vm-host ul + p, .vm-host .vm-line + p, .vm-host .vm-line + ul { margin-top: 4px; }
+  .vm-list ul { list-style: none; }
+  .vm-list li { display: flex; align-items: center; gap: 12px; }
+  .vm-destroy { min-height: 36px; padding: 4px 10px; font-size: 0.875rem; }
+  @media (pointer: coarse) { .vm-destroy { min-height: 44px; } }
   .fleet { margin: 14px 0 0; }
   .fleet-tools { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 14px; margin-bottom: 10px; }
   .fleet-search { flex: 1 1 240px; display: grid; }

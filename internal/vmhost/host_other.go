@@ -17,6 +17,7 @@ func (h *Host) List() ([]VM, error)                           { return nil, nil 
 func (h *Host) Stop(string, time.Duration) error              { return errNotLinux }
 func (h *Host) StopAll(time.Duration) (int, error)            { return 0, nil }
 func (h *Host) Destroy(string) error                          { return errNotLinux }
+func (h *Host) DestroyUnless(string, func() error) error      { return errNotLinux }
 func (h *Host) Prepare(context.Context, PrepareOptions) error { return errNotLinux }
 func (h *Host) GiveSignIns(context.Context, string, map[string]string) error {
 	return errNotLinux

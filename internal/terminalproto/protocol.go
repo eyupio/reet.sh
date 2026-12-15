@@ -301,7 +301,10 @@ type Capabilities struct {
 	VMHost *VMHost `json:"vmHost,omitempty"`
 	// VMMake is sent only when vm-make-v1 was negotiated, by a machine that
 	// hosts VMs: its controller may ask it for one.
-	VMMake          bool      `json:"vmMake,omitempty"`
+	VMMake bool `json:"vmMake,omitempty"`
+	// VMEnd is sent only when vm-end-v1 was negotiated: the machine's
+	// controller may ask it to end one of its VMs.
+	VMEnd           bool      `json:"vmEnd,omitempty"`
 	ProtocolVersion int       `json:"protocolVersion"`
 	OS              string    `json:"os"`
 	OSUser          string    `json:"osUser"`
@@ -416,6 +419,9 @@ func (c Capabilities) Validate() error {
 	}
 	if c.VMMake {
 		features = append(features, VMMakeFeature)
+	}
+	if c.VMEnd {
+		features = append(features, VMEndFeature)
 	}
 	if c.SoftwareMirrorFirst {
 		features = append(features, SoftwareMirrorFirstFeature)
@@ -559,6 +565,9 @@ func (c Capabilities) ValidateFor(features string) error {
 		return ErrInvalid
 	}
 	if c.VMMake && !SupportsVMMake(features) {
+		return ErrInvalid
+	}
+	if c.VMEnd && !SupportsVMEnd(features) {
 		return ErrInvalid
 	}
 	if c.AgentAccounts && !(c.TerminalControl && c.TerminalEnabled && SupportsAgentAccounts(features)) {
@@ -1200,6 +1209,10 @@ func Decode(data []byte) (Message, error) {
 		b = &VMMake{}
 	case "vm_make_result":
 		b = &VMMakeResult{}
+	case "vm_end":
+		b = &VMEnd{}
+	case "vm_end_result":
+		b = &VMEndResult{}
 	case "repo_list":
 		b = &RepoList{}
 	case "repo_list_result":

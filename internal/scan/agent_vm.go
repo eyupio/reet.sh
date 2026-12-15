@@ -227,6 +227,68 @@ func vmSweepUnfinished(c agentConfig) {
 	}
 }
 
+// vmPlain is the machine's own words made fit to send to its controller:
+// one line, bounded.
+func vmPlain(format string, a ...any) string {
+	detail := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
+			return ' '
+		}
+		return r
+	}, strings.ToValidUTF8(fmt.Sprintf(format, a...), ""))
+	if r := []rune(detail); len(r) > terminalproto.MaxVMMakeDetail {
+		detail = string(r[:terminalproto.MaxVMMakeDetail])
+	}
+	return detail
+}
+
+// vmEnd ends a VM for the machine's controller: shut down with its disk
+// kept, or destroyed. It does not need VMs to be on, which only stops new
+// ones. A VM the machine does not have is done already.
+func vmEnd(config string) func(context.Context, string, bool) terminalproto.VMEndResult {
+	failed := func(format string, a ...any) terminalproto.VMEndResult {
+		return terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: vmPlain(format, a...)}
+	}
+	return func(_ context.Context, name string, keep bool) terminalproto.VMEndResult {
+		c, err := loadAgentConfig(config)
+		if err != nil {
+			return terminalproto.VMEndResult{Reason: terminalproto.VMMakeDenied}
+		}
+		h, err := vmHostFor(c)
+		if err != nil {
+			return failed("%v", err)
+		}
+		if !keep {
+			// A lock keeps what is on the machine. The gate refuses this too;
+			// a lock taken since is read here, and again once the destroy has
+			// waited its turn behind a start.
+			if c.Locked {
+				return failed("This machine is locked. Run reet agent unlock first.")
+			}
+			if _, err := os.Lstat(filepath.Join(h.Dir, name)); !errors.Is(err, os.ErrNotExist) {
+				if err := h.DestroyUnless(name, vmRefuseLocked(config)); err != nil {
+					return failed("%v", err)
+				}
+			}
+			os.Remove(vmMaking(h, name))
+			return terminalproto.VMEndResult{}
+		}
+		vms, err := h.List()
+		if err != nil {
+			return failed("%v", err)
+		}
+		for _, vm := range vms {
+			if vm.Name != name {
+				continue
+			}
+			if err := h.Stop(name, vmStopGrace); err != nil {
+				return failed("%v", err)
+			}
+		}
+		return terminalproto.VMEndResult{}
+	}
+}
+
 // vmMake is a VM made because the controller asked: what reet agent vm start
 // does for a new VM, answered only when the VM runs, is enrolled under this
 // machine and holds its sign-ins. A VM that got less than that is destroyed:
@@ -235,17 +297,7 @@ func vmSweepUnfinished(c agentConfig) {
 // has. ctx is the request's: when the controller stops listening, it ends.
 func vmMake(config, version string) func(context.Context, string) terminalproto.VMMakeResult {
 	failed := func(format string, a ...any) terminalproto.VMMakeResult {
-		// The machine's own words, made fit to send: one line, bounded.
-		detail := strings.Map(func(r rune) rune {
-			if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
-				return ' '
-			}
-			return r
-		}, strings.ToValidUTF8(fmt.Sprintf(format, a...), ""))
-		if r := []rune(detail); len(r) > terminalproto.MaxVMMakeDetail {
-			detail = string(r[:terminalproto.MaxVMMakeDetail])
-		}
-		return terminalproto.VMMakeResult{Reason: terminalproto.VMMakeFailed, Detail: detail}
+		return terminalproto.VMMakeResult{Reason: terminalproto.VMMakeFailed, Detail: vmPlain(format, a...)}
 	}
 	return func(ctx context.Context, name string) terminalproto.VMMakeResult {
 		c, err := loadAgentConfig(config)

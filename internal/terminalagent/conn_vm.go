@@ -11,8 +11,8 @@ import (
 )
 
 var (
-	// vmSlot is one VM being made on this machine at a time, whichever
-	// connection asked: each start waits for a guest to enrol.
+	// vmSlot is one VM being made or ended on this machine at a time,
+	// whichever connection asked: each start waits for a guest to enrol.
 	vmSlot     = make(chan struct{}, 1)
 	vmsRunning atomic.Int32
 	// vmMakeAnswerAfter is when a VM that is still being made is answered
@@ -22,6 +22,10 @@ var (
 	// vmMakeStopBefore is how long before that the work is told to stop, so
 	// it removes what it made and says so itself.
 	vmMakeStopBefore = 15 * time.Second
+	// vmEndAnswerAfter is under the controller's 2 minutes 15 seconds
+	// (terminalbroker.VMEndCallTimeout). A shutdown waits a minute for the
+	// guest before the VM is stopped.
+	vmEndAnswerAfter = 2 * time.Minute
 )
 
 func (r *agentReq) handleVMMake(op *terminalproto.VMMake) error {
@@ -38,4 +42,18 @@ func (r *agentReq) handleVMMake(op *terminalproto.VMMake) error {
 			defer cancel()
 			return makeVM(ctx, name)
 		})
+}
+
+func (r *agentReq) handleVMEnd(op *terminalproto.VMEnd) error {
+	callCtx, opts := r.callCtx, r.opts
+	if opts.EndVM == nil || !allowed(opts.Consent) {
+		r.reply.Body = terminalproto.VMEndResult{Reason: terminalproto.VMMakeDenied}
+		return r.send(callCtx, r.reply)
+	}
+	name, keep, endVM := op.Name, op.Keep, opts.EndVM
+	// The VM slot, held until the work has ended: a delete cannot be
+	// stopped, and no VM is made beside one.
+	return r.asideHolding(callCtx, r.reply, vmSlot, &vmsRunning, vmEndAnswerAfter, true,
+		terminalproto.VMEndResult{Reason: terminalproto.VMMakeBusy}, terminalproto.VMEndResult{Reason: terminalproto.VMMakeTimedOut},
+		func(ctx context.Context) terminalproto.Body { return endVM(ctx, name, keep) })
 }

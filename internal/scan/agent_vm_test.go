@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/filelock"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 	"github.com/eyupio/reet.sh/internal/vmhost"
 )
@@ -1471,5 +1472,151 @@ func TestAMarkIsOnlyOnAVMTheRequestMade(t *testing.T) {
 	}
 	if _, err := os.Stat(mark); err != nil {
 		t.Fatal("its mark was removed:", err)
+	}
+}
+
+func endVM(t *testing.T, config, name string, keep bool) terminalproto.VMEndResult {
+	t.Helper()
+	r := vmEnd(config)(t.Context(), name, keep)
+	// As with making one: an answer the controller refuses ends the machine's connection.
+	if _, err := terminalproto.Encode(terminalproto.Message{Version: terminalproto.Version, RequestID: "vm-request-0000001", Generation: 1, Body: r}); err != nil {
+		t.Fatalf("an answer the controller would refuse: %+v", r)
+	}
+	return r
+}
+
+func TestAControllerDestroysAVM(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	vmOK(t, config, "start", "vm-a")
+	vmOK(t, config, "start", "vm-b")
+	// A mark a make left behind goes with its VM.
+	if err := os.WriteFile(vmMaking(h, "vm-a"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := endVM(t, config, "vm-a", false); r != (terminalproto.VMEndResult{}) {
+		t.Fatalf("the answer: %+v", r)
+	}
+	if vms, _ := h.List(); len(vms) != 1 || vms[0].Name != "vm-b" || !vms[0].Running {
+		t.Fatalf("what is left: %+v", vms)
+	}
+	if _, err := os.Stat(filepath.Join(h.Dir, "vm-a")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("its disk is still there:", err)
+	}
+	if _, err := os.Stat(vmMaking(h, "vm-a")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("its mark is still there:", err)
+	}
+}
+
+func TestAControllerShutsAVMDownAndKeepsItsDisk(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	vmOK(t, config, "start", "vm-a")
+	if r := endVM(t, config, "vm-a", true); r != (terminalproto.VMEndResult{}) {
+		t.Fatalf("the answer: %+v", r)
+	}
+	if vms, _ := h.List(); len(vms) != 1 || vms[0].Name != "vm-a" || vms[0].Running {
+		t.Fatalf("the kept VM: %+v", vms)
+	}
+	// Shut down already, it is done again.
+	if r := endVM(t, config, "vm-a", true); r != (terminalproto.VMEndResult{}) {
+		t.Fatalf("a second time: %+v", r)
+	}
+}
+
+// A destroy waits its turn behind a start. A lock taken in that wait keeps
+// the VM: the lock is read again once the destroy has the VMs to itself.
+func TestALockTakenWhileADestroyWaitsKeepsTheVM(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	vmOK(t, config, "start", "vm-a")
+	turn, err := filelock.Acquire(filepath.Join(h.Dir, ".lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := make(chan terminalproto.VMEndResult, 1)
+	go func() { answer <- vmEnd(config)(context.Background(), "vm-a", false) }()
+	// Long enough for the request to have read the settings and be waiting.
+	time.Sleep(500 * time.Millisecond)
+	if err := editAgentConfig(config, func(c *agentConfig) error { c.Locked = true; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	turn.Close()
+	want := terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: "This machine is locked. Run reet agent unlock first."}
+	if r := <-answer; r != want {
+		t.Fatalf("the answer: %+v", r)
+	}
+	if vms, _ := h.List(); len(vms) != 1 || !vms[0].Running {
+		t.Fatalf("the VM: %+v", vms)
+	}
+}
+
+// A controller that asks twice, or after the owner removed it by hand, is
+// told it is done: what it asked for is so.
+func TestEndingAVMThatIsGoneIsDone(t *testing.T) {
+	config, _ := vmMachine(t)
+	vmOK(t, config, "on")
+	for _, keep := range []bool{false, true} {
+		if r := endVM(t, config, "vm-a", keep); r != (terminalproto.VMEndResult{}) {
+			t.Fatalf("keep %v: %+v", keep, r)
+		}
+	}
+}
+
+// The gate refuses a destroy on a locked machine; a lock taken since is
+// read here. Shutting one down is what a lock itself does.
+func TestALockedMachineDestroysNoVM(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	vmOK(t, config, "start", "vm-a")
+	if err := editAgentConfig(config, func(c *agentConfig) error { c.Locked = true; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	want := terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: "This machine is locked. Run reet agent unlock first."}
+	if r := endVM(t, config, "vm-a", false); r != want {
+		t.Fatalf("the answer: %+v", r)
+	}
+	if vms, _ := h.List(); len(vms) != 1 || !vms[0].Running {
+		t.Fatalf("the VM: %+v", vms)
+	}
+	if r := endVM(t, config, "vm-a", true); r != (terminalproto.VMEndResult{}) {
+		t.Fatalf("shut down while locked: %+v", r)
+	}
+	if vms, _ := h.List(); len(vms) != 1 || vms[0].Running {
+		t.Fatalf("the VM after: %+v", vms)
+	}
+}
+
+// Off stops new VMs. The ones the machine has are still ended.
+func TestAVMIsEndedWhileVMsAreOff(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	vmOK(t, config, "start", "vm-a")
+	if err := editAgentConfig(config, func(c *agentConfig) error { c.VMs.On = false; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if r := endVM(t, config, "vm-a", false); r != (terminalproto.VMEndResult{}) {
+		t.Fatalf("the answer: %+v", r)
+	}
+	if vms, _ := h.List(); len(vms) != 0 {
+		t.Fatalf("what is left: %+v", vms)
+	}
+}
+
+func TestAVMThatCannotBeEndedSaysWhy(t *testing.T) {
+	config, _ := vmMachine(t)
+	vmOK(t, config, "on")
+	vmHostFor = func(agentConfig) (*vmhost.Host, error) { return nil, errors.New("no\u2028home\x00 here") }
+	want := terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: "no home  here"}
+	if r := endVM(t, config, "vm-a", false); r != want {
+		t.Fatalf("the answer: %+q", r.Detail)
+	}
+	if r := vmEnd(filepath.Join(t.TempDir(), "none.json"))(t.Context(), "vm-a", false); r != (terminalproto.VMEndResult{Reason: terminalproto.VMMakeDenied}) {
+		t.Fatalf("unreadable settings: %+v", r)
 	}
 }

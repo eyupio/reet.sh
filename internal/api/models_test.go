@@ -481,6 +481,17 @@ func TestModelsListReadsMachinesWithNoCachedRowOnce(t *testing.T) {
 	}
 }
 
+func TestModelsListRefusesCrossSiteReads(t *testing.T) {
+	f := modelsAPIFixture(t, modelsCaps())
+	code, out, raw := f.get(t, f.cookie, "/api/v2/models?tool=opencode", "Sec-Fetch-Site", "cross-site")
+	if code != http.StatusForbidden || out["code"] != "origin_refused" {
+		t.Fatal(code, raw)
+	}
+	if sent := f.sentRequests(); len(sent) != 0 {
+		t.Fatal("a cross-site read reached the machine", sent)
+	}
+}
+
 func TestModelsListIsCacheOnlyAndMapsHosts(t *testing.T) {
 	f := modelsAPIFixture(t, modelsCaps())
 	second := f.addMachine(t, "laptop", modelsCaps())

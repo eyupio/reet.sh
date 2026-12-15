@@ -39,7 +39,7 @@ var errModelsUpdate = errors.New("machine needs an update to list models")
 func (s *server) registerModelRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v2/machines/{agentId}/models", s.terminal(s.sameOriginRead(s.machineModels)))
 	mux.HandleFunc("POST /api/v2/machines/{agentId}/models/refresh", s.terminal(s.machineModelsRefresh))
-	mux.HandleFunc("GET /api/v2/models", s.terminal(s.modelsList))
+	mux.HandleFunc("GET /api/v2/models", s.terminal(s.sameOriginRead(s.modelsList)))
 }
 
 // modelLimits bounds person-pressed refreshes per account and machine. Allow

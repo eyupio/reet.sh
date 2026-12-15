@@ -44,6 +44,12 @@ and a reconnect refused, and an offline machine not told it was destroyed; a ses
 of the new lines were each broken in turn and a test failed each time. `go test ./internal/store/ ./internal/api/`,
 `go vet ./...`, `gofmt` and a darwin build pass.
 
+One older test was made steady on the way. `TestTemporaryProjectWaitsWhileNewOrInUse` ("a Factory outcome still
+running on it") failed once in a whole run of `internal/api` here, and 5 times in 240 when run alone under load: the
+server's own outcome pass, when slow to start, settled the test's outcome that has nothing to start, so the project
+was no longer in use. The subtest now stops that pass first; 0 in 240 under the same load. Nothing in this slice
+touches outcomes.
+
 Not checked. Nothing here ran against a real VM. The web was not changed or opened. The refused hello is tested at
 the store, not over a held websocket; both connection routes close on that refusal. No test covers the cancelled
 queued work or the cleared desk panes.

@@ -8,10 +8,11 @@
   import SkillPromptPicker from './home/SkillPromptPicker.svelte'
   import { CATALOGUE } from './catalogue'
   import { elapsed } from './time'
-  import { toolName } from './agentLaunch'
+  import { modelSuggestions, toolName } from './agentLaunch'
+  import { effortChoices } from './models'
   import type { Skill } from './api'
   import { readPromptLibrary, type PromptLibrary } from './prompts/library'
-  import { removePrompt, savePrompt, TerminalError, type TerminalPrompt, type TerminalPromptWrite } from './terminal/api'
+  import { allModels, removePrompt, savePrompt, TerminalError, type TerminalPrompt, type TerminalPromptWrite } from './terminal/api'
   import { MAX_PROMPT_BODY_BYTES, resolvePrompt, searchPrompts, suggestionLine, validatePrompt, type PromptErrors } from './terminal/prompts'
 
   let { canWrite = true }: { canWrite?: boolean } = $props()
@@ -36,6 +37,7 @@
   let dialog = $state<HTMLDialogElement>(), titleInput = $state<HTMLInputElement>(), bodyInput = $state<HTMLTextAreaElement>()
   let skillOpen = $state(false), skillButton = $state<HTMLButtonElement>()
   let confirmDelete = $state<TerminalPrompt | null>(null), deleting = $state(false)
+  let modelRead = $state<{ tool: string; models: string[] }>({ tool: '', models: [] }), modelLife: AbortController | undefined
   let importing = $state(false), editorOpener: HTMLElement | null = null
   let toast = $state<{ id: number; text: string; bad: boolean } | null>(null), toastSeq = 0
 
@@ -45,6 +47,14 @@
   const preview = $derived(resolvePrompt(form.body, previewContext, skillTexts))
   const suggestion = $derived(suggestionLine(form, toolName))
   const bodyBytes = $derived(new TextEncoder().encode(form.body).length)
+  const modelChoices = $derived.by(() => {
+    const models = [...new Set([...modelSuggestions(form.tool), ...(modelRead.tool === form.tool ? modelRead.models : [])])]
+    return form.model && !models.includes(form.model) ? [form.model, ...models] : models
+  })
+  const effortChoicesForTool = $derived.by(() => {
+    const levels = effortChoices(form.tool, true)
+    return form.effort && !levels.includes(form.effort) ? [...levels, form.effort] : levels
+  })
   const status = $derived(loading ? 'Reading your prompts…' : error ? 'Prompts unavailable' : `${filtered.length} ${filtered.length === 1 ? 'prompt' : 'prompts'}${category ? ` in ${category}` : ''}`)
 
   function notify(text: string, bad = false) { toast = { id: ++toastSeq, text, bad } }
@@ -76,7 +86,7 @@
 
   function closeEditor(force = false) {
     if (!force && dirty) { discardOpen = true; return }
-    discardOpen = false; editorOpen = false; skillOpen = false
+    discardOpen = false; editorOpen = false; skillOpen = false; modelLife?.abort()
     void tick().then(() => { if (editorOpener?.isConnected) editorOpener.focus() })
   }
 
@@ -120,6 +130,19 @@
       if (changed) void load()
     } finally {
       deleting = false; confirmDelete = null
+    }
+  }
+
+  async function readModelChoices(tool: string) {
+    modelLife?.abort()
+    const life = modelLife = new AbortController()
+    try {
+      const answer = await allModels(tool, life.signal)
+      if (life.signal.aborted) return
+      const ids = answer.machines.flatMap(machine => (machine.models ?? []).map(item => item.id)).filter(Boolean)
+      modelRead = { tool, models: [...new Set(ids)] }
+    } catch {
+      if (!life.signal.aborted) modelRead = { tool, models: [] }
     }
   }
 
@@ -205,9 +228,13 @@
     if (!editorOpen && dialog?.open) dialog.close()
   })
 
+  $effect(() => {
+    if (editorOpen && form.tool && modelRead.tool !== form.tool) void readModelChoices(form.tool)
+  })
+
   onMount(() => {
     void load()
-    return () => life?.abort()
+    return () => { life?.abort(); modelLife?.abort() }
   })
 </script>
 
@@ -359,12 +386,17 @@
                 </label>
                 <label class="field">
                   <span>Model</span>
-                  <input bind:value={form.model} maxlength="200" aria-invalid={formErrors.model ? 'true' : undefined} placeholder="Agent default" />
+                  <select bind:value={form.model} aria-invalid={formErrors.model ? 'true' : undefined}>
+                    <option value="">Agent default</option>
+                    {#each modelChoices as model (model)}<option value={model}>{model}</option>{/each}
+                  </select>
                   {#if formErrors.model}<small class="reason" role="alert">{formErrors.model}</small>{/if}
                 </label>
                 <label class="field">
                   <span>Effort</span>
-                  <input bind:value={form.effort} maxlength="64" aria-invalid={formErrors.effort ? 'true' : undefined} placeholder="Agent default" />
+                  <select bind:value={form.effort} aria-invalid={formErrors.effort ? 'true' : undefined}>
+                    {#each effortChoicesForTool as value (value || 'default')}<option value={value}>{value || 'Agent default'}</option>{/each}
+                  </select>
                   {#if formErrors.effort}<small class="reason" role="alert">{formErrors.effort}</small>{/if}
                 </label>
               </div>

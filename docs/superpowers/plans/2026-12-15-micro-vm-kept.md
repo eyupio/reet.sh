@@ -121,7 +121,7 @@ VM messages; `internal/terminalbroker/vm_make_test.go`.
 - `SyncAgent.KeptAt int64` (`json:"keptAt,omitempty"`, Unix milliseconds), `KeptBecause string`
   (`json:"keptBecause,omitempty"`), `KeptBytes int64` (`json:"keptBytes,omitempty"`).
 - `func (s *Store) MarkVMKept(uid int64, id, because string, bytes, at int64) error` (a VM that is not gone only;
-  `sql.ErrNoRows` otherwise) and `func (s *Store) ClearVMKept(uid int64, id string) error`.
+  `ErrUnknownMachine` otherwise) and `func (s *Store) ClearVMKept(uid int64, id string) error`.
 
 - [ ] Tests first: `TestAVMIsMarkedKeptAndStartedAgain` (fields round trip through `SyncAgentsWithVMsFor`; cleared),
   `TestOnlyAVMThatIsStillThereIsKept` (a machine, a gone VM, another account's VM). Fail, implement, PASS

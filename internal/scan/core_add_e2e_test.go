@@ -6,9 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -291,6 +293,28 @@ func TestCoreAddOneEnrolmentEndToEnd(t *testing.T) {
 		}
 		return out
 	}
+	restore := func(agent, updateID, to, from string, staleReport bool, wantStatus int) store.CoreRestoreReceipt {
+		t.Helper()
+		view, err := st.CompareSharedSkillFilesFor(uid, cb.ID, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		reported := view.ReportedAt
+		if staleReport {
+			reported--
+		}
+		raw, _ := json.Marshal(map[string]any{"agentId": agent, "updateId": updateID, "name": "helper", "revision": to, "fromRevision": from,
+			"version": view.Core.Version, "reportedAt": reported})
+		code, body := agentTestRequest(t, srv.URL, "POST", "/api/v2/sync/skills/core-restore", string(raw))
+		if code != wantStatus {
+			t.Fatalf("restore request: %d / %s; want %d", code, body, wantStatus)
+		}
+		var out store.CoreRestoreReceipt
+		if wantStatus == 202 && json.Unmarshal([]byte(body), &out) != nil {
+			t.Fatal(body)
+		}
+		return out
+	}
 	update(202)
 	if id, err := st.NextCoreAddFor(uid, cb.ID, time.Now(), false); err != nil || id != "" {
 		t.Fatal("old connector was offered a replacement", id, err)
@@ -306,6 +330,9 @@ func TestCoreAddOneEnrolmentEndToEnd(t *testing.T) {
 	}
 	cycle(b, cb)
 	receipt(cb.ID, "local-changed")
+	if refused, _ := st.CoreAddReceiptFor(uid, cb.ID, time.Now()); refused != nil {
+		restore(cb.ID, refused.ID, helper.Head, next.Revision.ID, false, 409) // an update that did not confirm proves no backup
+	}
 	if data, _ := os.ReadFile(filepath.Join(target, "SKILL.md")); string(data) != edited {
 		t.Fatal("late edit was overwritten")
 	}
@@ -331,6 +358,110 @@ func TestCoreAddOneEnrolmentEndToEnd(t *testing.T) {
 		t.Fatal("update touched a different enrolment")
 	}
 	cycle(b, cb)
+
+	// Restore the previous version from that confirmed receipt: this machine,
+	// this skill, the exact two versions, and nothing while anything differs.
+	restored := func(want string) {
+		t.Helper()
+		got, err := st.CoreRestoreReceiptFor(uid, cb.ID, time.Now())
+		if err != nil || got == nil || got.State != want {
+			t.Fatalf("restore receipt: %+v / %v; want %s", got, err, want)
+		}
+	}
+	holds := func(folder, digest string) {
+		t.Helper()
+		got, err := skillbundle.Scan(folder, skillbundle.Limits{})
+		if err != nil || got.Digest != digest {
+			t.Fatalf("%s does not hold %s: %+v / %v", folder, digest, got, err)
+		}
+	}
+	write := func(file, body string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old, now := helper.Head, next.Revision.ID
+	restore(ca.ID, confirmed.ID, old, now, false, 409)                 // another machine's receipt
+	restore(cb.ID, "AAAAAAAAAAAAAAAAAAAAAAAAAA", old, now, false, 409) // no such receipt
+	restore(cb.ID, "../helper", old, now, false, 422)                  // not a receipt id at all
+	restore(cb.ID, confirmed.ID, now, old, false, 409)                 // not the versions the receipt names
+	restore(cb.ID, confirmed.ID, old, now, true, 409)                  // an older preview
+	write(filepath.Join(target, "SKILL.md"), edited)
+	cycle(b, cb)
+	restore(cb.ID, confirmed.ID, old, now, false, 409) // a local edit the scan has seen
+	write(filepath.Join(target, "SKILL.md"), nextBody)
+	cycle(b, cb)
+	if got, err := st.CoreRestoreReceiptFor(uid, cb.ID, time.Now()); err != nil || got != nil {
+		t.Fatal("a refused restore left a receipt", got, err)
+	}
+
+	first := restore(cb.ID, confirmed.ID, old, now, false, 202)
+	if again := restore(cb.ID, confirmed.ID, old, now, false, 202); again.ID != first.ID {
+		t.Fatal("the same request made a second restore")
+	}
+	request(cb.ID, "blocked", false, 409) // one writer at a time
+	write(filepath.Join(target, "SKILL.md"), edited)
+	cycle(b, cb)
+	restored("local-changed")
+	if data, _ := os.ReadFile(filepath.Join(target, "SKILL.md")); string(data) != edited {
+		t.Fatal("an edit made after approval was overwritten")
+	}
+	holds(backup, skills["helper"])
+	write(filepath.Join(target, "SKILL.md"), nextBody)
+	cycle(b, cb)
+
+	restore(cb.ID, confirmed.ID, old, now, false, 202)
+	write(filepath.Join(backup, "SKILL.md"), "not what the update set aside")
+	cycle(b, cb)
+	restored("backup-changed")
+	holds(target, next.Revision.ManifestDigest)
+	write(filepath.Join(backup, "SKILL.md"), string(originalBytes))
+	cycle(b, cb)
+
+	wanted := restore(cb.ID, confirmed.ID, old, now, false, 202)
+	if id, err := st.NextCoreAddFor(uid, cb.ID, time.Now(), true); err != nil || id != "" {
+		t.Fatal("a restore was offered as an addition", id, err)
+	}
+	// A connector from before restore existed is offered nothing it would not understand.
+	poll, _ := http.NewRequest("POST", srv.URL+"/api/v2/sync/poll", strings.NewReader(`{}`))
+	poll.Header.Set("Content-Type", "application/json")
+	setAgentHeaders(poll.Header, cb, "test")
+	poll.Header.Set("X-Reet-Skills-Protocol", "2")
+	poll.Header.Set("X-Reet-Core-Add", "1")
+	poll.Header.Set("X-Reet-Core-Update", "1")
+	if res, err := http.DefaultClient.Do(poll); err != nil {
+		t.Fatal(err)
+	} else {
+		reply, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != 200 || strings.Contains(string(reply), `"coreAdd"`) {
+			t.Fatalf("an older connector was offered a restore: %d %s", res.StatusCode, reply)
+		}
+	}
+	cycle(a, ca)
+	restored("waiting")
+	cycle(b, cb)
+	restored("restored")
+	holds(target, skills["helper"])
+	holds(filepath.Join(b.skills(), ".reet-core-backups", wanted.ID, "previous"), next.Revision.ManifestDigest)
+	if _, err := os.Lstat(backup); !os.IsNotExist(err) {
+		t.Fatal("the restored folder is still where the update kept it", err)
+	}
+	if a.present(t, "helper") {
+		t.Fatal("restore touched a different enrolment")
+	}
+	if after, err := st.CoreSkillsFor(uid); err != nil || after.Version != 2 || !slices.ContainsFunc(after.Members, func(m store.CoreSkillMember) bool {
+		return m.Name == "helper" && m.Revision == now
+	}) {
+		t.Fatalf("restore changed Core: %+v / %v", after, err)
+	}
+	cycle(b, cb)
+	restore(cb.ID, confirmed.ID, old, now, false, 409) // spent: Reet no longer holds that update as installed
+	// Core still pins the newer version, and this machine is offered it again, from what it now has.
+	update(202)
+	cycle(b, cb)
+	receipt(cb.ID, "updated")
 
 	request(cb.ID, "blocked", false, 202)
 	cb.AllowApply = false

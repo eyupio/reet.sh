@@ -845,7 +845,7 @@ try {
   let request = page.waitForRequest(r => new URL(r.url()).pathname === '/api/v2/skills/retry')
   await row(page, 'svg-animations').getByRole('button', {name:'Retry svg-animations'}).click()
   await request
-  expect(posts(w, 'retry')).toEqual([{items:['item-svg-animations']}])
+  await expect.poll(() => posts(w, 'retry')).toEqual([{items:['item-svg-animations']}])
   await expect(page.getByRole('status').filter({hasText:'Trying svg-animations again.'})).toBeVisible()
   // Nothing was left to retry: the page does not say it is trying.
   w.retried = 0
@@ -882,7 +882,7 @@ try {
    const request = page.waitForRequest(r => new URL(r.url()).pathname === '/api/v2/skills/retry')
    await button.click()
    await request
-   expect(posts(w, 'retry')).toEqual([{items:['item-svg-animations'], withoutBlocked:true}])
+   await expect.poll(() => posts(w, 'retry')).toEqual([{items:['item-svg-animations'], withoutBlocked:true}])
    await expect(page.getByRole('status').filter({hasText:'Copying svg-animations without the files reet will not copy.'})).toBeVisible()
    await expect(row(page, 'svg-animations').locator('.health')).toContainText('Getting the files')
    await expect(row(page, 'svg-animations').getByRole('button', {name:/without that file/})).toHaveCount(0)

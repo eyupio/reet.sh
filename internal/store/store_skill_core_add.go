@@ -46,6 +46,8 @@ type CoreAddGrant struct {
 	ExpiresAt  int64            `json:"expiresAt"`
 	Copy       skillbackup.Copy `json:"copy"`
 	FromDigest string           `json:"fromDigest,omitempty"`
+	// Restore is set instead of Copy when the grant puts a kept folder back.
+	Restore *CoreRestoreGrant `json:"restore,omitempty"`
 }
 
 type CoreAddBatchReceipt struct {
@@ -89,6 +91,9 @@ func (s *Store) migrateCoreAdds() error {
             user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
             name TEXT NOT NULL, revision TEXT NOT NULL, PRIMARY KEY(agent_id,name)
         )`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(coreRestoresTable); err != nil {
 			return err
 		}
 		var exists bool
@@ -269,6 +274,12 @@ func (s *Store) RequestCoreAddBatchFor(uid int64, agent string, in CoreAddBatchR
 				out = old
 				return nil
 			}
+			return ErrCoreAddBusy
+		}
+		// A restore in progress moves the same folders.
+		if restore, err := readCoreRestore(tx, uid, agent, at); err != nil {
+			return err
+		} else if restore.live() {
 			return ErrCoreAddBusy
 		}
 		c, err := compareForCoreAdd(tx, uid, agent, in.Version, in.ReportedAt, at)

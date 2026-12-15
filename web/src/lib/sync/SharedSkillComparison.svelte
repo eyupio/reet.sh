@@ -88,6 +88,26 @@
     expired: 'Not updated. The machine did not pick up the request in time.',
     unconfirmed: 'No receipt from the machine. Check the skill folder and local backup before retrying.',
   }
+  const restoreText: Record<string, string> = {
+    waiting: 'Waiting for this machine. Its connector must support reviewed restores.',
+    claimed: 'Checking both folders before restoring.',
+    restored: 'Restored. The copy it replaced is still on this machine.',
+    'local-changed': 'Not restored. The installed copy changed and was left alone.',
+    'backup-changed': 'Not restored. The previous folder is missing or is not what the update set aside. Nothing was changed.',
+    occupied: 'Not restored. Another file or folder took its place.',
+    'check-backup': 'Restore not confirmed. Check the skill folder and both backup folders before retrying.',
+    blocked: 'Not restored. The preview or machine permissions changed.',
+    changed: 'Not restored. Refresh the comparison and review again.',
+    failed: 'The restore could not be safely completed.',
+    expired: 'Not restored. The machine did not pick up the request in time.',
+    unconfirmed: 'No receipt from the machine. Check the skill folder and both backup folders before retrying.',
+  }
+  type Restore = { id: string; updateId: string; name: string; revision: string; fromRevision: string; state: string }
+  let restore = $state<Restore | null>()
+  let restoreStatus = $state<HTMLDivElement>()
+  let restoring = $state(false)
+  let restoreHeading = $state<HTMLHeadingElement>()
+  let restoreTrigger = $state<HTMLButtonElement>()
   let receipt = $state<Receipt | null>()
   let receiptStatus = $state<HTMLDivElement>()
   let receiptCheckFailed = $state(false)
@@ -99,15 +119,23 @@
   let needsRefresh = $state(false)
   let sending = $state(false)
   let sendError = $state('')
-  const activeReceipt = $derived(receipt?.state === 'waiting' || receipt?.state === 'claimed')
+  const activeReceipt = $derived(['waiting', 'claimed'].includes(receipt?.state ?? '') || ['waiting', 'claimed'].includes(restore?.state ?? ''))
   const candidates = $derived(core?.entries.filter(e => e.action === 'candidate') ?? [])
   const updates = $derived(core?.entries.filter(e => e.action === 'update') ?? [])
   const canUpdate = $derived(canWrite && mode === 'follow-core' && comparison?.state === 'compared' && !!comparison.reportedAt)
   const leftOut = $derived(core?.entries.filter(e => e.action !== 'candidate' && (e.action !== 'update' || !canUpdate)) ?? [])
   const receiptItems = $derived(receipt?.items ?? (receipt ? [receipt] : []))
   const updateReceipt = $derived(receiptItems.find(item => !!item.fromRevision))
-  const backupPath = $derived(preview && updateReceipt && ['updated', 'check-backup', 'unconfirmed'].includes(updateReceipt.state)
+  const putBack = $derived(restore?.state === 'restored' && restore.updateId === updateReceipt?.id)
+  const backupPath = $derived(preview && updateReceipt && ['updated', 'check-backup', 'unconfirmed'].includes(updateReceipt.state) && !putBack
     ? `${preview.folder}/.reet-core-backups/${updateReceipt.id}/previous` : '')
+  // A restore is offered only from a confirmed update that the last scan still shows installed and unedited.
+  const canRestore = $derived(canUpdate && !activeReceipt && updateReceipt?.state === 'updated' && !!core?.entries.some(e =>
+    e.name === updateReceipt.name && (e.action === 'match' && e.revision === updateReceipt.revision ||
+      e.action === 'update' && e.fromRevision === updateReceipt.revision)))
+  const shownRestore = $derived(restore && (!updateReceipt || restore.updateId === updateReceipt.id) ? restore : undefined)
+  const replacedPath = $derived(preview && shownRestore && ['restored', 'check-backup', 'unconfirmed'].includes(shownRestore.state)
+    ? `${preview.folder}/.reet-core-backups/${shownRestore.id}/previous` : '')
   let copiedBackup = $state<{ path: string; message: string }>()
   async function copyBackup(path: string) {
     const ok = await copyText(path)
@@ -132,6 +160,7 @@
   function refreshReview() {
     chosen = []
     reviewing = undefined
+    restoring = false
     keptLocal = ''
     needsRefresh = false
     sendError = ''
@@ -155,6 +184,34 @@
     reviewing = undefined
     await tick()
     reviewTrigger?.focus()
+  }
+  async function reviewRestore(open: boolean) {
+    if (sending || !canRestore && open) return
+    restoring = open
+    sendError = ''
+    await tick()
+    if (open) restoreHeading?.focus()
+    else restoreTrigger?.focus()
+  }
+  async function submitRestore() {
+    if (!canRestore || !core || !updateReceipt?.fromRevision || sending || needsRefresh) return
+    sending = true
+    sendError = ''
+    try {
+      restore = await (await req('/api/v2/sync/skills/core-restore', {
+        method: 'POST', body: JSON.stringify({ agentId, updateId: updateReceipt.id, name: updateReceipt.name,
+          revision: updateReceipt.fromRevision, fromRevision: updateReceipt.revision,
+          version: core.version, reportedAt: comparison?.reportedAt }),
+      })).json()
+      restoring = false
+      await tick()
+      restoreStatus?.focus()
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) needsRefresh = true
+      sendError = error instanceof Error ? error.message : 'Could not request this restore. Refresh the comparison.'
+    } finally {
+      sending = false
+    }
   }
   function submitAdd() {
     if (!canAdd || !chosen.length || reviewing) return
@@ -196,10 +253,14 @@
     const abort = new AbortController()
     async function readReceipt() {
       try {
-        const result = await (await req(`/api/v2/sync/skills/core-add?agentId=${encodeURIComponent(id)}`, { signal: abort.signal }, true)).json()
+        const [result, restoreResult] = await Promise.all(['core-add', 'core-restore'].map(async kind =>
+          (await req(`/api/v2/sync/skills/${kind}?agentId=${encodeURIComponent(id)}`, { signal: abort.signal }, true)).json()))
         if (!abort.signal.aborted) {
-          if (keepChecking && (['added', 'finished', 'updated', 'local-changed', 'check-backup', 'changed'].includes(result?.state))) refreshReview()
+          const live = (state?: string) => state === 'waiting' || state === 'claimed'
+          if (keepChecking && (live(receipt?.state) && ['added', 'finished', 'updated', 'local-changed', 'check-backup', 'changed'].includes(result?.state) ||
+            live(restore?.state) && !live(restoreResult?.state))) refreshReview()
           receipt = result
+          restore = restoreResult
           receiptCheckFailed = false
         }
       } catch {
@@ -267,7 +328,7 @@
           {#if updateReceipt}
             <h5>Latest update on {preview.machine}</h5>
             <p><strong>{updateReceipt.name}</strong> · <code>{updateReceipt.revision}</code></p>
-            <p role="status" class="receipt-summary">{updateText[updateReceipt.state] ?? 'No confirmed result yet.'}</p>
+            <p role="status" class="receipt-summary">{putBack ? 'Updated, then restored to the previous version.' : updateText[updateReceipt.state] ?? 'No confirmed result yet.'}</p>
             {#if backupPath}
               {#key backupPath}
                 <details class="backup-guide" open={updateReceipt.state !== 'updated'}>
@@ -280,6 +341,29 @@
                   <p>If the backup is there, copy it to a separate folder outside shared skills and compare it with the live copy. Don’t overwrite local edits.</p>
                 </details>
               {/key}
+            {/if}
+            {#if canRestore}
+              <button type="button" class="review-link" disabled={sending || needsRefresh} aria-expanded={restoring} bind:this={restoreTrigger}
+                onclick={() => void reviewRestore(!restoring)}>{restoring ? 'Close review' : 'Restore previous version'}</button>
+              {#if restoring}
+                <form class="update-review" onsubmit={event => { event.preventDefault(); void submitRestore() }}>
+                  <h5 tabindex="-1" bind:this={restoreHeading}>Restore {updateReceipt.name} on {preview.machine}</h5>
+                  <dl>
+                    <div><dt>Machine</dt><dd>{preview.machine}</dd></div>
+                    <div><dt>Folder</dt><dd><code>{preview.folder}/{updateReceipt.name}</code></dd></div>
+                    <div><dt>Installed now</dt><dd><code>{updateReceipt.revision}</code></dd></div>
+                    <div><dt>Restores</dt><dd><code>{updateReceipt.fromRevision}</code></dd></div>
+                  </dl>
+                  <p>Reet rechecks both folders for edits, then moves the installed copy to a new folder under <code>{preview.folder}/.reet-core-backups</code> and puts the previous folder back. The receipt names where the installed copy went.</p>
+                  <p>This changes this installation only. Core stays pinned to <code>{updateReceipt.revision}</code>, and an agent that is already running keeps what it loaded.</p>
+                  <div class="update-buttons">
+                    <button class="btn primary" type="submit" disabled={sending || needsRefresh}>{sending ? 'Confirming…' : 'Confirm restore'}</button>
+                    <button class="btn" type="button" disabled={sending} onclick={() => void reviewRestore(false)}>Leave it</button>
+                  </div>
+                  {#if sendError}<p role="alert">{sendError}</p>{/if}
+                  {#if needsRefresh}<button type="button" onclick={refreshReview}>Refresh and review again</button>{/if}
+                </form>
+              {/if}
             {/if}
             {#if receiptCheckFailed}<p>Could not refresh this result. Showing the last known status.</p>{/if}
           {:else}
@@ -296,6 +380,26 @@
               </li>
             {/each}
           </ul>
+          {/if}
+        </div>
+      {/if}
+      {#if shownRestore}
+        <div class="core-add" tabindex="-1" bind:this={restoreStatus}>
+          <h5>Latest restore on {preview.machine}</h5>
+          <p><strong>{shownRestore.name}</strong> · <code>{shownRestore.revision}</code></p>
+          <p role="status" class="receipt-summary">{restoreText[shownRestore.state] ?? 'No confirmed result yet.'}</p>
+          {#if replacedPath}
+            {#key replacedPath}
+              <details class="backup-guide" open={shownRestore.state !== 'restored'}>
+                <summary>Find the copy it replaced</summary>
+                <p>On <strong>{preview.machine}</strong>, {shownRestore.state === 'restored' ? 'the replaced folder is at:' : 'look for the replaced folder at:'}</p>
+                <p><code>{replacedPath}</code></p>
+                <p>Replaced revision: <code>{shownRestore.fromRevision}</code></p>
+                <button class="btn" type="button" onclick={() => void copyBackup(replacedPath)}>Copy replaced path</button>
+                {#if copiedBackup?.path === replacedPath}<p role="status">{copiedBackup.message}</p>{/if}
+                <p>Core still pins that revision. Review the update again to return to it.</p>
+              </details>
+            {/key}
           {/if}
         </div>
       {/if}

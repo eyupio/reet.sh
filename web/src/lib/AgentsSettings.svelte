@@ -313,7 +313,7 @@
     return withStars(defaultTool, modelOptions({
       tool: defaultTool, current: defaultModel, machine: addModelList.models.length ? addModelList : null, favourites, recent: [],
       suggestions: modelSuggestions(defaultTool), selectedModel: defaultModel,
-      agentName: toolName(defaultTool),
+      host: addHost, agentName: toolName(defaultTool),
     }))
   }
 

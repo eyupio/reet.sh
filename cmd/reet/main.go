@@ -255,6 +255,10 @@ backup to preserve accounts, lists, teams and sync references.
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
+	case terminalhost.SessionEnvCommand:
+		// Not in the help: a VM's tmux runs it to start an agent with the sign-ins the VM was handed.
+		fmt.Fprintln(os.Stderr, terminalhost.RunWithHandedEnv(args))
+		os.Exit(1)
 	default:
 		fmt.Fprintln(os.Stderr, "usage: reet serve | reet agent | reet terminal | reet configure | reet install | reet upgrade | reet doctor | reet healthcheck | reet scan | reet setup | reet backup | reet recover-skill | reet branches | reet version | reet help")
 		os.Exit(2)

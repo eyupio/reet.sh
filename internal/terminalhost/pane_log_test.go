@@ -195,6 +195,14 @@ func TestMain(m *testing.M) {
 	}
 	// Run in a VM, the suite would otherwise read the VM's real sign-ins; a test points these where it needs them.
 	handedSignInsFile, vmGuestPort = "/nonexistent/reet-test/signins.json", "/nonexistent/reet-test/port"
+	if len(os.Args) > 1 && os.Args[1] == SessionEnvCommand {
+		// The child a test starts cannot be handed the test's variables, so it is told the file by name.
+		if file := os.Getenv("REET_TEST_SIGNINS"); file != "" {
+			handedSignInsFile = file
+		}
+		fmt.Fprintln(os.Stderr, RunWithHandedEnv(os.Args[2:]))
+		os.Exit(1)
+	}
 	os.Exit(m.Run())
 }
 

@@ -498,6 +498,9 @@ func (m *Manager) Create(ctx context.Context, requestID, sessionID string, in te
 			args = append(args, "-e", entry)
 		}
 	}
+	if in.Tool != "" {
+		argv = handedArgv(argv)
+	}
 	args = append(args, argv...)
 	for i := range args {
 		args[i] = tmuxArgument(args[i])

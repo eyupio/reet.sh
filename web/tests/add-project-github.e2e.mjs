@@ -1130,6 +1130,156 @@ try {
   await context.close()
  }
 
+ // The same dialog on a machine that can run VMs: In a VM unless the person says otherwise. reet makes the VM, clones
+ // there, and the bar names the project at its VM, which is then where the session starts. No picker offers a VM.
+ const VMID = 'vmagent1'
+ const able = {repoClone:true, vmMake:true, vmEnd:true, vmHost:{maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20,signIns:['GH_TOKEN']}}
+ const inVM = (over={}) => cloned({host:VMID, machine:'vm-a41f.studio', dir:'/home/ubuntu/reet/repos/eyupio/reet.sh', temporary:true, ...over})
+ const FRESH = "A fresh VM from this machine's template. Nothing else on studio is visible to it."
+ // `fleet.vms` is what the controller lists beside the machines; `fleet.down` fails every read once a VM is listed.
+ async function vmScene(screen, extra = able) {
+  const fleet = {vms:[], down:false}
+  const opened = await scene({...screen, routes:{'/api/v2/terminal/machines': () => fleet.down && fleet.vms.length ? {status:500, json:{error:'unavailable'}}
+   : {machines:[{agentId:'a1',host:'studio',ready:true,serverEnabled:true,capabilities:caps(extra)}, tmachines({})[1]], vms:fleet.vms}}})
+  return {...opened, fleet}
+ }
+ const theVM = (over={}) => ({agentId:VMID, host:'vm-a41f.studio', parentId:'a1', ready:true, serverEnabled:true, capabilities:caps({repoClone:true}), ...over})
+ async function openRepo(page, touch) {
+  await page.goto(base)
+  await page.evaluate(() => { location.hash = 'launch' })
+  const bar = page.getByRole('form',{name:'Start a session'})
+  await expect.poll(() => bar.locator('.sentence').evaluate(el => el.textContent), {timeout:20000}).toContain('Notes')
+  if (touch) {
+   await bar.getByRole('button',{name:'Change',exact:true}).click()
+   await page.getByRole('dialog',{name:'Change the launch'}).getByRole('button',{name:/^Project/}).click()
+  } else await bar.getByRole('button',{name:/^Project/}).first().click()
+  await page.getByRole('option',{name:'A repository from GitHub…'}).click()
+  const d = page.getByRole('dialog',{name:'A repository from GitHub',exact:true})
+  await expect(d).toBeVisible()
+  return {bar, d}
+ }
+ const runsGroup = d => d.getByRole('radiogroup',{name:'Runs',exact:true})
+ for (const screen of [{width:1440, theme:'light'}, {width:390, height:780, theme:'dark', touch:true}]) {
+  if (!run(`launch bar repository in a VM (${screen.width} px)`)) continue
+  const {context,page,errors,box,fleet} = await vmScene(screen)
+  const {bar, d} = await openRepo(page, screen.touch)
+  await expect(runsGroup(d).getByRole('radio',{name:'In a VM',exact:true})).toBeChecked()
+  await expect(runsGroup(d).getByRole('radio',{name:'On the machine',exact:true})).not.toBeChecked()
+  await expect(runsGroup(d).getByText(FRESH,{exact:true})).toBeVisible()
+  await d.getByRole('textbox',{name:'Repository',exact:true}).fill('eyupio/reet.sh')
+  await expect(d.getByText("reet starts a fresh VM on studio and clones eyupio/reet.sh in it. The bar names it when it's done.",{exact:true})).toBeVisible()
+  expect(await noSideways(page)).toBe(true)
+  if (process.env.REET_UI_SCREENSHOTS) await page.screenshot({path:`${process.env.REET_UI_SCREENSHOTS}/launch-vm-${screen.width}-${screen.theme}.png`})
+  for (const radio of await runsGroup(d).locator('label').all()) expect((await radio.boundingBox()).height, 'a choice a finger can press').toBeGreaterThanOrEqual(screen.touch ? 44 : 36)
+  const steps = [{state:'cloning',stage:'clone'}]
+  box.outcome = () => steps.shift() ?? (fleet.vms = [theVM()], box.projects = [notes(), inVM()], {state:'done', project:inVM()})
+  await d.getByRole('button',{name:'Use this repository',exact:true}).click()
+  await expect(d.getByText('Starting a VM on studio…',{exact:true})).toBeVisible()
+  expect(box.starts).toEqual([{host:'a1', repo:'eyupio/reet.sh', name:'', temporary:true, vm:true}])
+  box.finish = true
+  await expect(d.getByText('Cloning eyupio/reet.sh in the VM…',{exact:true})).toBeVisible({timeout:10000})
+  await expect(d).toHaveCount(0, {timeout:10000})
+  await expect.poll(() => bar.locator('.sentence').evaluate(el => el.textContent)).toContain('reet.sh')
+  await expect.poll(() => bar.locator('.sentence').evaluate(el => el.textContent)).toContain('studio · in a VM')
+  if (screen.touch) { await page.keyboard.press('Escape'); await expect(page.getByRole('dialog',{name:'Change the launch'})).toHaveCount(0) }
+  await bar.getByRole('textbox',{name:'Describe the job'}).fill('Fix the failing tests')
+  await bar.getByRole('button',{name:/^Start the session$/}).click()
+  await expect.poll(() => box.posts.length).toBe(1)
+  expect(box.posts[0]).toMatchObject({agentId:VMID, dir:'/home/ubuntu/reet/repos/eyupio/reet.sh', projectId:'fp9'})
+  expect(errors).toEqual([])
+  await context.close()
+ }
+ if (run('launch bar repository on the machine')) {
+  const {context,page,box} = await vmScene({})
+  const {bar, d} = await openRepo(page)
+  await runsGroup(d).getByRole('radio',{name:'On the machine',exact:true}).check()
+  await expect(runsGroup(d).getByText('Runs on studio itself.',{exact:true})).toBeVisible()
+  await d.getByRole('textbox',{name:'Repository',exact:true}).fill('eyupio/reet.sh')
+  await expect(d).toContainText('reet clones it to ~/reet/repos/eyupio/reet.sh on studio')
+  box.outcome = {state:'done', project:cloned({temporary:true})}
+  box.finish = true
+  await d.getByRole('button',{name:'Use this repository',exact:true}).click()
+  await expect(d).toHaveCount(0, {timeout:10000})
+  expect(box.starts).toEqual([{host:'a1', repo:'eyupio/reet.sh', name:'', temporary:true}])
+  await expect.poll(() => bar.locator('.sentence').evaluate(el => el.textContent)).toContain('atstudiofrom')
+  await context.close()
+ }
+ if (run('launch bar repository where VMs cannot run')) {
+  // Not yet: the reason stands in place of the choice. Nothing about VMs: nothing is said.
+  let opened = await vmScene({}, {...able, vmHost:{...able.vmHost, missing:['There is no template yet.']}})
+  let {d} = await openRepo(opened.page)
+  await expect(d.getByText('studio cannot run VMs yet. There is no template yet.',{exact:true})).toBeVisible()
+  await expect(d.getByRole('radio',{name:'In a VM',exact:true})).toHaveCount(0)
+  await opened.context.close()
+  opened = await vmScene({}, {repoClone:true})
+  ;({d} = await openRepo(opened.page))
+  await expect(d.getByRole('textbox',{name:'Repository',exact:true})).toBeVisible()
+  await expect(d.getByText(/\bVMs?\b/)).toHaveCount(0)
+  await opened.context.close()
+ }
+ if (run('launch bar repository in a VM without its skills')) {
+  const {context,page,box,fleet} = await vmScene({})
+  const {bar, d} = await openRepo(page)
+  await d.getByRole('textbox',{name:'Repository',exact:true}).fill('eyupio/reet.sh')
+  box.outcome = () => (fleet.vms = [theVM()], box.projects = [notes(), inVM()], {state:'done', project:inVM(), withoutSkills:true})
+  box.finish = true
+  await d.getByRole('button',{name:'Use this repository',exact:true}).click()
+  await expect(d).toHaveCount(0, {timeout:10000})
+  await expect(bar.getByText('The VM is ready, but its skills had not arrived. Start to carry on without them.')).toBeVisible()
+  await bar.getByRole('textbox',{name:'Describe the job'}).fill('Fix the failing tests')
+  await bar.getByRole('button',{name:/^Start the session$/}).click()
+  await expect.poll(() => box.posts.length).toBe(1)
+  expect(box.posts[0]).toMatchObject({agentId:VMID, projectId:'fp9'})
+  await context.close()
+ }
+ if (run('launch bar with projects on VMs')) {
+  // A saved project on a VM starts there; one on a destroyed VM says why not; and no picker lists a VM as a machine.
+  const {context,page,box,fleet} = await vmScene({})
+  fleet.vms = [theVM(), theVM({agentId:'vmagent2', host:'vm-b52e.studio', gone:true, ready:false})]
+  box.projects = [notes(), inVM(), inVM({id:'fp10', name:'old.sh', host:'vmagent2', machine:'vm-b52e.studio'})]
+  await page.goto(base)
+  await page.evaluate(() => { location.hash = 'launch' })
+  const bar = page.getByRole('form',{name:'Start a session'})
+  await expect.poll(() => bar.locator('.sentence').evaluate(el => el.textContent), {timeout:20000}).toContain('Notes')
+  await bar.getByRole('button',{name:/^Project/}).first().click()
+  const list = page.getByRole('listbox').last()
+  await expect(list.getByRole('option',{name:/^reet\.sh/})).not.toBeDisabled()
+  await expect(list.getByRole('option',{name:/^old\.sh/})).toBeDisabled()
+  await expect(list.getByRole('option',{name:/^old\.sh/})).toContainText('This VM was destroyed.')
+  await expect(list.getByRole('option',{name:/^Home folder on/})).toHaveText([/Home folder on studio/, /Home folder on desk/])
+  // The repository dialog offers the machines, never a VM.
+  await list.getByRole('option',{name:'A repository from GitHub…'}).click()
+  const repoDialog = page.getByRole('dialog',{name:'A repository from GitHub',exact:true})
+  await expect(repoDialog.getByRole('combobox',{name:'Machine',exact:true}).locator('option')).toHaveText(['studio'])
+  await repoDialog.getByRole('button',{name:'Cancel',exact:true}).click()
+  await bar.getByRole('button',{name:/^Project/}).first().click()
+  await page.getByRole('listbox').last().getByRole('option',{name:/^reet\.sh/}).click()
+  await expect.poll(() => bar.locator('.sentence').evaluate(el => el.textContent)).toContain('studio · in a VM')
+  await bar.getByRole('textbox',{name:'Describe the job'}).fill('Fix the failing tests')
+  await bar.getByRole('button',{name:/^Start the session$/}).click()
+  await expect.poll(() => box.posts.length).toBe(1)
+  expect(box.posts[0]).toMatchObject({agentId:VMID, projectId:'fp9'})
+  await context.close()
+ }
+ if (run('launch bar repository in a VM the fleet does not name yet')) {
+  // The VM was made but the fleet could not be read: the bar names the project, says why it cannot start, and nothing
+  // is cloned again.
+  const {context,page,box,fleet} = await vmScene({})
+  const {bar, d} = await openRepo(page)
+  await d.getByRole('textbox',{name:'Repository',exact:true}).fill('eyupio/reet.sh')
+  fleet.down = true
+  box.outcome = () => (fleet.vms = [theVM()], box.projects = [notes(), inVM()], {state:'done', project:inVM()})
+  box.finish = true
+  await d.getByRole('button',{name:'Use this repository',exact:true}).click()
+  await expect(d).toHaveCount(0, {timeout:10000})
+  await expect.poll(() => bar.locator('.sentence').evaluate(el => el.textContent)).toContain('reet.sh')
+  await bar.getByRole('textbox',{name:'Describe the job'}).fill('Fix the failing tests')
+  await expect(bar.getByRole('button',{name:/^Start the session$/})).toBeDisabled()
+  expect(box.starts.length).toBe(1)
+  expect(box.posts).toEqual([])
+  await context.close()
+ }
+
  // No machine can clone: the slot does not offer it.
  if (run('launch bar without a machine that can clone')) {
   const {context,page,errors} = await scene({clone:{}})

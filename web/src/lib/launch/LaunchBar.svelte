@@ -290,15 +290,19 @@
   export function focusPrompt() { field?.focus() }
 
   // The project slot's *A repository from GitHub…*: the machines that can clone now, and the small dialog that names one.
-  const cloners = $derived((machines ?? []).filter(m => !readiness(m) && !!m.capabilities?.repoClone))
+  // A VM is the machine of a project that is on it, never one to choose: no picker here lists one.
+  const cloners = $derived((machines ?? []).filter(m => !m.parentId && !readiness(m) && !!m.capabilities?.repoClone))
   let repoOpen = $state(false)
   let repoOpener: HTMLElement | null = null
   function closeRepo() { repoOpen = false; repoOpener?.focus(); repoOpener = null }
-  async function repoChosen(project: FolderProject) {
+  async function repoChosen(project: FolderProject, note = '') {
     repoOpen = false; repoOpener = null
     onprojectadded?.(project)
     await tick()
     choose(project)
+    // After the choice has settled, which clears the line.
+    await tick()
+    hint = note
   }
   /**
    * Start a session in one project at once, with that project's own defaults and the prompt as it is (often empty). A
@@ -555,6 +559,7 @@
         return { value: p.id, label: p.name, detail: p.dir, group: p.machine || 'Machine not enrolled', disabled: !!why, reason: why || undefined }
       })
       for (const m of machines ?? []) {
+        if (m.parentId) continue
         const why = readiness(m)
         out.push({ value: HOME + m.agentId, label: `Home folder on ${m.host}`, group: 'Home folder', disabled: !!why, reason: why || undefined })
       }
@@ -562,7 +567,7 @@
       if (onaddproject) out.push({ value: ADD, label: 'Add a project…', group: ' ' })
       return out
     }
-    if (slot === 'machine') return (machines ?? []).map(m => { const why = readiness(m); return { value: m.agentId, label: m.host, disabled: !!why, reason: why || undefined } })
+    if (slot === 'machine') return (machines ?? []).filter(m => !m.parentId).map(m => { const why = readiness(m); return { value: m.agentId, label: m.host, disabled: !!why, reason: why || undefined } })
     if (slot === 'branch') {
       const read = branchFilter?.result ?? branches
       const names = read && read !== 'failed' ? read.branches : []

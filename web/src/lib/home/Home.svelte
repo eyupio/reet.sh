@@ -111,6 +111,13 @@
   let vmList = $state<TerminalMachine[]>([])
   const known = $derived(sessionMachines(terminals ?? [], vmList, sessions ?? []))
   const named = $derived([...(health ?? []).map(m => ({ agentId: m.agentId, host: m.host })), ...sessionMachines([], vmList, sessions ?? []).map(m => ({ agentId: m.agentId, host: m.host }))])
+  // The launch bar starts on a project's machine, which may be a VM: the VMs that projects are on stand beside the machines.
+  const launchMachines = $derived(terminals && sessionMachines(terminals, vmList, (projects ?? []).map(p => ({ agentId: p.host }))))
+  // A project that arrives on a machine Home does not know (a repository just cloned into a new VM): the fleet names it.
+  async function readNewVM(host: string) {
+    if (!terminals || terminals.some(m => m.agentId === host) || vmList.some(m => m.agentId === host)) return
+    try { const fleet = await terminalFleet(bounded()); if (!life.signal.aborted) { terminals = fleet.machines; vmList = fleet.vms } } catch { /* Home's next read brings it. */ }
+  }
   let savedWaiting = $state(0)
   // The project an address chose (/?project=<id>): its card is marked and the board is narrowed to it.
   let chosen = $state(new URLSearchParams(location.search).get('project') ?? '')
@@ -797,10 +804,10 @@
           onclose={() => (agentStart = null)} />
       {/if}
       {#if launchOpen}
-        <LaunchDialog {projects} {projectsFailed} machines={terminals} {sessions} {profile} initialProject={chosen} selection={selecting ? selected : []}
+        <LaunchDialog {projects} {projectsFailed} machines={launchMachines} {sessions} {profile} initialProject={chosen} selection={selecting ? selected : []}
           ready={projects !== undefined && (sessions !== undefined || sessionsFailed) && profileRead}
           onproject={(id) => (launchProject = id)} onstarted={started} onrun={() => void load(true)} onrundone={() => { if (selecting) setSelecting(false) }} onleavefailed={leaveFailed} onaddproject={openAdd}
-          onprojectadded={(p) => { if (projects && !projects.some(x => x.id === p.id)) settle([...projects, p]) }}
+          onprojectadded={(p) => { if (projects && !projects.some(x => x.id === p.id)) settle([...projects, p]); void readNewVM(p.host) }}
           onsignedout={() => { life.abort(); onsignedout(new UnauthorizedError()) }} onclose={() => (launchOpen = false)} />
       {/if}
     {:else}

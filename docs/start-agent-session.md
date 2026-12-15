@@ -170,6 +170,22 @@ is that repository on that machine, else clones it as a [temporary project](proj
 as Start an agent does, and waits; closing the dialog stops the waiting, not the clone. The bar then
 names the project and the prompt has the keyboard. Nothing starts until you press **Start**.
 
+A project whose repository is on GitHub, on a machine that can run reet microVMs, has one more slot after the machine,
+**Runs**: **a reet microVM**, which is chosen already, or **the machine itself**.
+
+> Run **Claude Code** with **default** on **site** at **studio** in **a reet microVM** from **develop**
+
+In a microVM there is no Worktree slot (the microVM works in its own fresh clone), the Branch slot's first choice is
+**the default branch**, and a line under the sentence says "Clones owner/name from GitHub. Work on studio that isn't
+on GitHub is not in it." **Start** has the machine make the microVM and clone the repository there with the project's
+settings (`like`, as [Start an agent](#the-dialog) sends it), then starts the session in that clone with the agent,
+model, thinking and branch the sentence said. The bar is busy from the press until then, so a second press makes no
+second microVM, and nothing is asked about the folder on the machine. A YOLO start is asked for again once the microVM
+exists, naming it: a yes given for the machine is not one for its microVM. A microVM without the chosen agent ("The
+microVM is ready, but it has no Codex. Choose another agent to start there."), or one whose skills had not arrived, is
+named in the bar and waits for **Start**. The wait shows each step under the stepper's headline. With **the machine
+itself** the sentence and the start are the ones above. Choosing another project goes back to **a reet microVM**.
+
 - **What it opens on.** The last launch, read from the sessions list (never from browser storage),
   with the prompt empty and Approvals on the project's own default: **Ask me**, or **YOLO** when the
   project was saved that way. Choosing **YOLO** in the bar opens the confirmation dialog; confirming

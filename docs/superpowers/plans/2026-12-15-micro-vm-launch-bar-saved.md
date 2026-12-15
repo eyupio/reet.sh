@@ -39,7 +39,8 @@ chose "Own slot" for how it reads in the bar.
 **Files:** Modify `web/src/lib/launchBar.ts`; test `web/src/lib/launchBar.test.mjs`.
 
 **Interfaces (produces):**
-- `LaunchChoice.onMachine?: boolean`; `LaunchProject` also picks `origin` and `remote`; `SentencePart.slot` gains `'runs'`.
+- `LaunchChoice.onMachine?: boolean`; `LaunchProject` also picks `origin` and `remote`; `SentencePart.slot` gains
+  `'runs'`.
 - `microVMRepo(choice, projects, machines): string` (`owner/name`, or `''` when no microVM is offered).
 - `inMicroVM(choice, projects, machines): boolean`.
 

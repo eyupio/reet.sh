@@ -6,6 +6,7 @@ import { launchEfforts, launchSource } from './terminal/launchOptions'
 import { effortChoices, resolveLaunchDefaults, type ModelFavourite } from './models'
 import { MAX_PROMPT_BYTES, cleanModel, codeSentence, promptTitle, refusalText, titleFor, titleOriginFor, toolName, validateModel, validatePrompt } from './agentLaunch'
 import { hostLabel } from './projects'
+import { vmChoice } from './vmHost'
 
 // The launch bar's logic: what the sentence says, what it starts from, whether Start may be pressed, and the one create
 // request per session. Pure: no DOM, no fetch, no storage. The controller and the machine check everything again.
@@ -31,14 +32,16 @@ export type LaunchChoice = {
   chat?: boolean
   /** The person confirmed this folder's OpenCode plugins may run. Reset on a folder change. */
   trust?: boolean
+  /** The person chose the machine itself where a reet microVM is offered (`microVMRepo`); absent is the microVM. */
+  onMachine?: boolean
 }
 /** The person's launch defaults from the profile (`defaultBaseBranch`, `worktreesByDefault`, which is true when absent,
  *  and `pullLatestByDefault`, which is false when absent). */
 export type LaunchDefaults = Partial<Pick<Profile, 'defaultBaseBranch' | 'worktreesByDefault' | 'pullLatestByDefault' | 'defaultTool' | 'defaultModel' | 'defaultEffort' | 'defaultClineSource'>>
-export type LaunchProject = Pick<FolderProject, 'id' | 'name' | 'host' | 'machine' | 'dir' | 'isRepo' | 'baseBranch' | 'worktreeDefault' | 'pullLatest' | 'defaultTool' | 'defaultModel' | 'defaultEffort' | 'defaultYolo'>
+export type LaunchProject = Pick<FolderProject, 'id' | 'name' | 'host' | 'machine' | 'dir' | 'isRepo' | 'baseBranch' | 'worktreeDefault' | 'pullLatest' | 'defaultTool' | 'defaultModel' | 'defaultEffort' | 'defaultYolo' | 'origin' | 'remote'>
 export type LaunchMachine = Pick<TerminalMachine, 'agentId' | 'host' | 'ready' | 'capabilities'>
 /** One piece of the sentence: a named slot is a button; slot '' is a plain word between them. */
-export type SentencePart = { slot: '' | 'agent' | 'chat' | 'model' | 'project' | 'machine' | 'branch' | 'worktree' | 'checkout' | 'effort'; text: string }
+export type SentencePart = { slot: '' | 'agent' | 'chat' | 'model' | 'project' | 'machine' | 'runs' | 'branch' | 'worktree' | 'checkout' | 'effort'; text: string }
 /** What `createTerminal(agentId, requestId, title, cols, rows, signal, launch)` takes for one session. */
 export type LaunchCreate = { agentId: string; requestId: string; title: string; launch: LaunchRequest }
 /** How a launch choice is resolved from the project, account and favourite defaults. */
@@ -232,13 +235,30 @@ export function withHome(choice: LaunchChoice, agentId: string, profile: LaunchD
   return out
 }
 
+/**
+ * The repository a reet microVM would clone for this launch, '' where none is offered: one saved project that is on
+ * GitHub, at a machine that can run microVMs now. The microVM clones it for itself, so nothing else can start in one.
+ */
+export function microVMRepo(choice: LaunchChoice, projects: LaunchProject[], machines: LaunchMachine[]): string {
+  const picked = chosen(choice, projects)
+  if (picked.length !== 1) return ''
+  const repo = picked[0].origin || picked[0].remote || ''
+  return repo && vmChoice(machines.find(m => m.agentId === picked[0].host), true)?.offer ? repo : ''
+}
+
+/** Whether this launch starts in a reet microVM: one is offered and the person did not choose the machine itself. */
+export function inMicroVM(choice: LaunchChoice, projects: LaunchProject[], machines: LaunchMachine[]): boolean {
+  return !choice.onMachine && microVMRepo(choice, projects, machines) !== ''
+}
+
 /** The phone's one summary line: "Claude Code on reet at studio · main · fresh worktree" (the model is in the Change sheet). */
 export function summary(parts: SentencePart[]): string {
   const text = (slot: SentencePart['slot']) => parts.find(p => p.slot === slot)?.text ?? ''
   const out = [`${text('agent')} on ${text('project')} at ${text('machine')}`]
   const chat = parts.some(p => p.slot === 'chat' && p.text === 'Gaffer')
   const worktree = text('worktree')
-  if (!chat && worktree === 'a fresh worktree') out.push(text('branch'), 'fresh worktree')
+  if (text('runs') === 'a reet microVM') out.push(...(text('branch') ? [text('branch')] : []), 'reet microVM')
+  else if (!chat && worktree === 'a fresh worktree') out.push(text('branch'), 'fresh worktree')
   else if (!chat && worktree) out.push(worktree)
   if (parts.some(p => p.slot === 'effort')) out.push(`thinking ${text('effort')}`)
   return out.join(' · ')
@@ -253,6 +273,8 @@ export function afterLaunch(choice: LaunchChoice): LaunchChoice {
  * The launch sentence: "Run [agent] with [model] on [project] at [machine] from [branch] in [a fresh worktree] · thinking
  * [effort]". `current` is the checkout's branch from `listBranches`, when known: an unset branch reads as it (the worktree
  * starts there), and a checkout has no branch slot and ends "Works in the checkout on main."; a folder that isn't a repository (and the home folder) has neither branch nor worktree.
+ * Where a reet microVM is offered the machine is followed by "in [a reet microVM]" or "on [the machine itself]". A
+ * microVM works in its own fresh clone, so it has a branch and no worktree, and ends by saying what is cloned.
  */
 export function sentence(choice: LaunchChoice, projects: LaunchProject[], machines: LaunchMachine[], current = ''): SentencePart[] {
   const picked = chosen(choice, projects)
@@ -286,7 +308,14 @@ export function sentence(choice: LaunchChoice, projects: LaunchProject[], machin
     word('on'), { slot: 'project', text: project },
     word('at'), { slot: 'machine', text: machine },
   ]
-  if (!chat && picked.some(p => p.isRepo)) {
+  const repo = microVMRepo(choice, projects, machines)
+  const vm = repo !== '' && !choice.onMachine
+  if (repo) parts.push(word(vm ? 'in' : 'on'), { slot: 'runs', text: vm ? 'a reet microVM' : 'the machine itself' })
+  if (vm) {
+    // No branch chosen is the repository's default on GitHub, not the branch the machine's folder is on.
+    if (!chat) parts.push(word('from'), { slot: 'branch', text: choice.branch || 'the default branch' })
+    parts.push({ slot: 'checkout', text: `Clones ${repo} from GitHub. Work on ${machine} that isn't there is not in it.` })
+  } else if (!chat && picked.some(p => p.isRepo)) {
     if (choice.worktree) {
       const branch = picked.length > 1 ? "each project's default" : choice.branch || current || 'the current branch'
       parts.push(word('from'), { slot: 'branch', text: branch }, word('in'), { slot: 'worktree', text: 'a fresh worktree' })

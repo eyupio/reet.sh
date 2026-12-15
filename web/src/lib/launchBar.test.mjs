@@ -25,6 +25,8 @@ const source = compile('./launchBar.ts')
   .replace("from './terminal/launchOptions'", `from '${launchOptions}'`)
   .replace("from './models'", `from '${models}'`)
   .replace("from './projects'", `from '${projectsModule}'`)
+  .replace("from './vmHost'", `from '${asURL(compile('./vmHost.ts'))}'`)
+const { microVMRepo, inMicroVM } = await import(asURL(source))
 const { initialChoice, afterLaunch, baseBranchFor, baseFor, sentence, startable, toCreate, defaultTitle, sendKey, projectSlug, startsFromLatest, lastChoice, withProject, withAgent, withHome, summary, toSelectionRun, startedLine, withSelection, runRefusalText, yoloGates, yoloCanStart, chatEffort, effortsFor } = await import(asURL(source))
 const { refusalText } = await import(agentLaunch)
 const { launchSource, terminalSource, launchEfforts } = await import(launchOptions)
@@ -675,4 +677,40 @@ test('a Cline Gaffer start from the launch bar carries the default source', () =
 test('a Cline Gaffer start offers no effort and drops a default one', () => {
   const caps = { acpStartOptions: true, acpAgents: [{ tool: 'cline', state: 'available' }] }
   assert.deepEqual(launchEfforts('cline', caps, true), [''])
+})
+
+test('a project on GitHub at a machine that runs reet microVMs starts in one, unless the person says the machine', () => {
+  const able = { vmMake: true, vmEnd: true, vmHost: { maxVMs: 2, cpus: 2, memoryMiB: 4096, diskGiB: 20, signIns: ['GH_TOKEN'] } }
+  const all = [machine('m-studio', 'studio', able), ...machines.slice(1)]
+  const list = [{ ...reet, remote: 'acme/reet' }, { ...site, remote: 'acme/site' }, notes]
+  assert.equal(microVMRepo(choice(), list, all), 'acme/reet')
+  // A project reet cloned says where it came from.
+  assert.equal(microVMRepo(choice(), [{ ...reet, origin: 'acme/cloned' }], all), 'acme/cloned')
+  // Not offered: no repository on GitHub, a machine that says nothing of VMs or cannot run them yet, several projects, a home folder.
+  assert.equal(microVMRepo(choice(), projects, all), '')
+  assert.equal(microVMRepo(choice(), list, machines), '')
+  assert.equal(microVMRepo(choice(), list, [machine('m-studio', 'studio', { ...able, vmHost: { ...able.vmHost, missing: ['There is no template yet.'] } })]), '')
+  assert.equal(microVMRepo(choice(), list, [machine('m-studio', 'studio', { ...able, vmEnd: false })]), '')
+  assert.equal(microVMRepo(choice({ projectIds: ['p-reet', 'p-site'] }), list, all), '')
+  assert.equal(microVMRepo(choice({ projectIds: [], homeMachine: 'm-studio' }), list, all), '')
+  assert.equal(inMicroVM(choice(), list, all), true)
+  assert.equal(inMicroVM(choice({ onMachine: true }), list, all), false)
+  assert.equal(inMicroVM(choice(), projects, all), false)
+
+  // The microVM always works in a fresh clone, so there is no worktree to choose: the branch, and what is cloned.
+  const parts = sentence(choice(), list, all, 'feature')
+  assert.equal(words(parts), "Run Claude Code with sonnet on reet at studio in a reet microVM from main Clones acme/reet from GitHub. Work on studio that isn't there is not in it. · thinking default")
+  assert.deepEqual(slots(parts), ['agent', 'model', 'project', 'machine', 'runs', 'branch', 'checkout', 'effort'])
+  // No branch chosen is the repository's default, never the branch the machine's folder happens to be on.
+  assert.match(words(sentence(choice({ branch: '' }), list, all, 'feature')), / in a reet microVM from the default branch Clones /)
+  assert.match(words(sentence(choice({ worktree: false }), list, all, 'feature')), / in a reet microVM from main Clones /)
+  assert.equal(summary(parts), 'Claude Code on reet at studio · main · reet microVM · thinking default')
+
+  // The machine itself is the sentence it has always been, with the choice still in it.
+  const host = sentence(choice({ onMachine: true }), list, all)
+  assert.equal(words(host), 'Run Claude Code with sonnet on reet at studio on the machine itself from main in a fresh worktree · thinking default')
+  assert.deepEqual(slots(host), ['agent', 'model', 'project', 'machine', 'runs', 'branch', 'worktree', 'effort'])
+  assert.equal(summary(host), 'Claude Code on reet at studio · main · fresh worktree · thinking default')
+  // Where none is offered the sentence does not mention it.
+  assert.equal(slots(sentence(choice(), projects, all)).includes('runs'), false)
 })

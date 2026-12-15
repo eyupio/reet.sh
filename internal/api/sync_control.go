@@ -122,13 +122,21 @@ func (s *server) enrollSyncAgent(w http.ResponseWriter, r *http.Request) {
 	s.event(uid, eventSource(r), "machine-enrol", "", detail)
 	writeJSON(w, 201, map[string]any{"agent": a, "secret": secret})
 }
+
+var vmAccessWords = accessWords{
+	accounts:  "Destroying a VM needs an account signed in through the browser.",
+	signedOut: "Sign in to destroy a VM.",
+	readOnly:  "This account is read-only, so it can't destroy a VM.",
+}
+
 func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
 	var in struct{ ID, Action string }
 	if !decode(w, r, &in) {
 		return
 	}
 	if in.Action == "destroy" {
-		s.destroyVM(w, r, in.ID)
+		// It makes a machine act, so it takes what a terminal takes: a signed-in browser, not a token.
+		s.featureAccess(vmAccessWords, func(w http.ResponseWriter, r *http.Request) { s.destroyVM(w, r, in.ID) })(w, r)
 		return
 	}
 	// The host is read before the change, as a revoke deletes the row. An id that is not one of this

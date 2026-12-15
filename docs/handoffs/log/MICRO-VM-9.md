@@ -50,8 +50,10 @@ Known and left.
 
 - The record is removed, not kept marked as gone. No VM has sessions yet; the slice that starts sessions in VMs must
   keep a destroyed VM's record while its sessions' history points at it.
-- Destroy is open to whoever may revoke a machine: the same route and guard, a personal API token included. A VM's
-  own credential cannot reach it.
+- Destroy takes what a terminal takes: an account signed in through the browser, from this reet's own address. A
+  personal API token can revoke a machine's record and cannot destroy a VM, as it can open no terminal and clone
+  nothing: it makes no machine act. So nothing destroys a VM where accounts are off, where no machine has terminal
+  access either.
 - A host that is gone for good cannot be asked, so its VMs' records stay until the host itself is removed, which
   removes them.
 - One sentence covers "an older reet" and "terminal access off": the controller sees one capability missing for

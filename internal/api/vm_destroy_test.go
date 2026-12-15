@@ -192,3 +192,33 @@ func TestOnlyAVMIsDestroyed(t *testing.T) {
 		t.Fatal("something was sent or removed", f.sentRequests(), f.enrolled(t))
 	}
 }
+
+// A personal API token makes no machine act: it opens no terminal and clones
+// nothing, and it deletes no VM's disk either.
+func TestAVMIsDestroyedOnlyFromASignedInBrowser(t *testing.T) {
+	f := vmDestroyFixture(t, vmEndCaps())
+	vm := f.addVM(t, f.agent, "vm-1")
+	f.answering(func(terminalproto.Body) terminalproto.Body { return terminalproto.VMEndResult{} })
+	for name, dress := range map[string]func(*http.Request){
+		"a token": func(r *http.Request) { r.Header.Set("Authorization", "Bearer fixture-owner") },
+		"another site": func(r *http.Request) {
+			r.Header.Set("Origin", "https://elsewhere.example")
+			r.AddCookie(&http.Cookie{Name: sessionCookie, Value: f.cookie})
+		},
+	} {
+		r := httptest.NewRequest("PATCH", "/api/v2/sync/agents", strings.NewReader(`{"id":"`+vm.ID+`","action":"destroy"}`))
+		r.Header.Set("Content-Type", "application/json")
+		dress(r)
+		w := httptest.NewRecorder()
+		f.srv.ServeHTTP(w, r)
+		if w.Code != 403 {
+			t.Errorf("%s: %d %s", name, w.Code, w.Body)
+		}
+	}
+	if sent := f.sentRequests(); len(sent) != 0 {
+		t.Fatalf("the host was asked %+v", sent)
+	}
+	if got := f.enrolled(t); !reflect.DeepEqual(got, []string{"studio", vm.Host}) {
+		t.Fatalf("enrolled: %v", got)
+	}
+}

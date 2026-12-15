@@ -19,7 +19,6 @@ export function stageChangeBlocker(pipeline: EditablePipeline, index: number, ar
   if (pipeline.pathwayId) return 'This pipeline’s stages come from a pathway, so they cannot be changed.'
   const stage = stages[index]
   if (stage.kind === 'custom') return 'A custom stage cannot be changed.'
-  if (stage.part) return 'A stage split into parts cannot be changed one part at a time.'
   if (stage.state === 'done') return 'A stage that is done cannot be changed.'
   return ''
 }

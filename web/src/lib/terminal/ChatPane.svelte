@@ -231,8 +231,9 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
   try {
    if (!wasDefault && !selectedIsFavourite) await addModelFavourite(tool, model)
    let answer = await setModelFavouriteDefault(tool, wasDefault ? '' : model)
-   // Clearing the default clears its effort with it; making it saves the level this chat is running beside the model.
+   // The star is the pair: clearing it clears the agent's effort with the model; making it saves the level this chat is running.
    let refused = false
+   if (wasDefault && savedEffort) answer = await setModelFavouriteDefaultEffort(tool, '')
    if (effort) {
     try { answer = await setModelFavouriteDefaultEffort(tool, effort) }
     catch (e) { if (e instanceof ApiError && e.code === 'invalid_effort') refused = true; else throw e }

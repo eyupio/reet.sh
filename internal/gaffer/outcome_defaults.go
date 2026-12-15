@@ -28,6 +28,7 @@ import (
 // the account's saved Cline source: everything the rule reads.
 type launchDefaults struct {
 	favourites  []store.ModelFavourite
+	efforts     map[string]string
 	caps        terminalproto.Capabilities
 	clineSource string
 }
@@ -41,7 +42,7 @@ func (s *Service) launchDefaultsFor(uid int64, agentID string) (launchDefaults, 
 	if err != nil {
 		return launchDefaults{}, err
 	}
-	d := launchDefaults{favourites: favourites.Favourites, clineSource: profile.DefaultClineSource}
+	d := launchDefaults{favourites: favourites.Favourites, efforts: favourites.Efforts, clineSource: profile.DefaultClineSource}
 	// A machine that has not reported offers no effort.
 	if reported, err := s.store.RemoteCapabilitiesFor(uid, agentID); err == nil {
 		d.caps = reported.Capabilities
@@ -72,14 +73,17 @@ func (d launchDefaults) preset(stage *store.GafferOutcomeStage) {
 }
 
 // fill is the model and effort a chat of tool starts on: the ones given, else
-// those of the favourite marked as the agent's default. The effort is the
-// agent's, not the model's, as in the browser.
+// the agent's default model and the agent's default effort. The effort is the
+// agent's, not the model's, as in the browser: an agent can have one without
+// the other.
 func (d launchDefaults) fill(tool, model, effort, provider string) (string, string) {
-	i := slices.IndexFunc(d.favourites, func(f store.ModelFavourite) bool { return f.AgentDefault && f.Tool == tool })
-	if i < 0 {
-		return model, effort
+	var favourite store.ModelFavourite
+	if i := slices.IndexFunc(d.favourites, func(f store.ModelFavourite) bool { return f.AgentDefault && f.Tool == tool }); i >= 0 {
+		favourite = d.favourites[i]
 	}
-	favourite := d.favourites[i]
+	if kept := d.efforts[tool]; kept != "" {
+		favourite.Effort = kept
+	}
 	// A Cline model belongs to the billing source it was chosen under: it is never put on another.
 	otherSource := tool == "cline" && d.clineSource != "" && provider != d.clineSource
 	if model == "" && !otherSource {

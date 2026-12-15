@@ -8,7 +8,7 @@
   import { UnauthorizedError, getYoloSetting, type YoloSetting } from '../api'
   import { CATALOGUE, agentChoices } from '../catalogue'
   import { createFavouriteModels } from '../favouriteModels'
-  import { defaultLabel, modelOptions, modelStatus, recentModels, starLabel, type MachineModels, type ModelFavourite } from '../models'
+  import { agentDefaults, defaultLabel, modelOptions, modelStatus, recentModels, starLabel, type MachineModels, type ModelFavourite } from '../models'
   import { MAX_PROMPT_BYTES, cleanModel, holdEffort, modelSuggestions, notStartedText, refusalText, toolName, validateModel } from '../agentLaunch'
   import { baseKey, baseQuestion, type BaseLaunch } from '../baseGate'
   import { afterLaunch, baseFor, chatEffort, defaultTitle, effortsFor, initialChoice, runRefusalText, sentence, startable, startedLine, summary, toCreate, toSelectionRun, withAgent, withHome, withProject, withSelection, sendKey, yoloCanStart, yoloGates,
@@ -207,7 +207,7 @@
     if (choice || !ready || !projects) return
     untrack(() => {
       explicitModel = false; explicitEffort = false
-      const options = { machines: machines ?? [], favourites }
+      const options = { machines: machines ?? [], favourites: defaults }
       let next = initialChoice(projects!, profile, options)
       const p = initialProject && projects!.find(x => x.id === initialProject)
       if (p) { next = withProject(next, p, profile, options); named = p.id }
@@ -227,17 +227,18 @@
     }
   })
   // Favourites are a help, not a prerequisite: the bar waits for no read, and never overwrites a model the person chose.
-  // A favourite marked as the default for the agent is the person's own choice for that agent, so a late read applies
-  // it over the project and account defaults too, and so is the effort saved beside it (a chat keeps it only where the
-  // agent offers that level).
+  // The agent's own default (Account, Agents) arrives with them: a late read applies its model and effort where the
+  // project names none for this agent (a chat keeps an effort only where the agent offers that level).
   $effect(() => {
     const current = choice
     if (!favouritesRead || !current || locked) return
-    const favourite = favourites.find(f => f.agentDefault && f.tool === current.agent)
+    const favourite = defaults.find(f => f.tool === current.agent)
     if (!favourite) return
-    const host = current.projectIds.length === 1 ? projects?.find(p => p.id === current.projectIds[0])?.host : current.homeMachine
-    const model = !explicitModel && favourite.model ? favourite.model : current.model
-    const effort = !explicitEffort && favourite.effort ? chatEffort({ ...current, effort: favourite.effort }, host, machines ?? []) : current.effort
+    const project = current.projectIds.length === 1 ? projects?.find(p => p.id === current.projectIds[0]) : undefined
+    const host = project ? project.host : current.homeMachine
+    const named = project?.defaultTool === current.agent ? project : undefined
+    const model = !explicitModel && !named?.defaultModel && favourite.model ? favourite.model : current.model
+    const effort = !explicitEffort && !named?.defaultEffort && favourite.effort ? chatEffort({ ...current, effort: favourite.effort }, host, machines ?? []) : current.effort
     if (model !== current.model || effort !== current.effort) choice = { ...current, model, effort }
   })
   // An address that names a project later (an old /projects/<id> link, looked up after the bar opened) chooses it once.
@@ -248,7 +249,7 @@
       const p = projects?.find(x => x.id === want)
       if (!p || locked) return
       named = want
-      const next = withProject(choice!, p, profile, { machines: machines ?? [], favourites, explicitModel, explicitEffort })
+      const next = withProject(choice!, p, profile, { machines: machines ?? [], favourites: defaults, explicitModel, explicitEffort })
       if (next.agent !== choice!.agent) { explicitModel = false; explicitEffort = false }
       yoloConfirmed = false
       choice = next
@@ -263,7 +264,7 @@
     untrack(() => {
       if (choice!.projectIds.every(pid => list.some(p => p.id === pid))) return
       explicitModel = false; explicitEffort = false; yoloConfirmed = false
-      choice = { ...initialChoice(list, profile, { machines: machines ?? [], favourites }), prompt: choice!.prompt }
+      choice = { ...initialChoice(list, profile, { machines: machines ?? [], favourites: defaults }), prompt: choice!.prompt }
     })
   })
 
@@ -280,7 +281,7 @@
     // Nothing changes while a start is out or kept, or before the bar's first choice: the status line says why.
     if (!choice) { hint = 'The bar is still opening. Choose the project again in a moment.'; return }
     if (locked) { hint = busy || leaving ? 'Wait for the current start to finish.' : 'Finish or discard the current start first.'; return }
-    const next = withProject(choice, project, profile, { machines: machines ?? [], favourites, explicitModel, explicitEffort })
+    const next = withProject(choice, project, profile, { machines: machines ?? [], favourites: defaults, explicitModel, explicitEffort })
     if (next.agent !== choice.agent) { explicitModel = false; explicitEffort = false }
     yoloConfirmed = false
     choice = next
@@ -339,7 +340,7 @@
       appliedSelection = key
       // The same projects (a card chosen in Select that the bar already names): nothing changes, so a refusal the bar shows
       // after a kept request stays. Only a different project set is a new start.
-      const next = withSelection(choice!, ids, projects!, profile, { machines: machines ?? [], favourites, explicitModel, explicitEffort })
+      const next = withSelection(choice!, ids, projects!, profile, { machines: machines ?? [], favourites: defaults, explicitModel, explicitEffort })
       if (sameProjects(next, choice!)) return
       if (next.agent !== choice!.agent) { explicitModel = false; explicitEffort = false }
       yoloConfirmed = false
@@ -364,9 +365,11 @@
   // Favourites come from the account once; the machine list is read whenever the single target machine or agent changes. A read
   // failure only changes the picker's status line: Start and `startable` never look at a list.
   let favourites = $state<ModelFavourite[]>([])
+  let efforts = $state<Record<string, string>>({})
+  const defaults = $derived(agentDefaults(favourites, efforts))
   let favouritesRead = $state(false)
   let favouriteNote = $state('')
-  const favs = createFavouriteModels({ signal: life.signal, list: () => favourites, setList: next => { favourites = next }, setNote: note => { favouriteNote = note }, onsignedout: e => onsignedout?.(e) })
+  const favs = createFavouriteModels({ signal: life.signal, list: () => favourites, setList: next => { favourites = next }, setNote: note => { favouriteNote = note }, onsignedout: e => onsignedout?.(e), apply: answer => { favourites = answer.favourites ?? []; efforts = answer.efforts ?? efforts } })
   type ModelRead = { key: string; loading: boolean; machine: MachineModels | null; error: string }
   let modelList = $state<ModelRead>({ key: '', loading: false, machine: null, error: '' })
   const pickedHosts = $derived([...new Set(picked.map(p => p.host))])
@@ -606,7 +609,7 @@
     if (slot === 'agent') {
       const project = picked.length === 1 ? picked[0] : null
       explicitModel = false; explicitEffort = false
-      choice = withAgent(choice, value, project, profile, { machines: machines ?? [], favourites })
+      choice = withAgent(choice, value, project, profile, { machines: machines ?? [], favourites: defaults })
       pickedAgent = choice.agent
     } else if (slot === 'chat') {
       const next: LaunchChoice = { ...choice, chat: value === 'chat' }
@@ -620,15 +623,15 @@
     else if (slot === 'project') {
       if (value === ADD) { const opener = open?.opener; if (opener) onaddproject?.(opener); return }
       if (value === GITHUB) { repoOpener = open?.opener ?? null; repoOpen = true; return }
-      if (value.startsWith(HOME)) { yoloConfirmed = false; choice = withHome(choice, value.slice(HOME.length), profile, { favourites, explicitModel, explicitEffort }); return }
+      if (value.startsWith(HOME)) { yoloConfirmed = false; choice = withHome(choice, value.slice(HOME.length), profile, { favourites: defaults, explicitModel, explicitEffort }); return }
       const p = projects?.find(x => x.id === value)
       if (p) {
-        const next = withProject(choice, p, profile, { machines: machines ?? [], favourites, explicitModel, explicitEffort })
+        const next = withProject(choice, p, profile, { machines: machines ?? [], favourites: defaults, explicitModel, explicitEffort })
         if (next.agent !== choice.agent) { explicitModel = false; explicitEffort = false }
         yoloConfirmed = false
         choice = next
       }
-    } else if (slot === 'machine') { yoloConfirmed = false; choice = withHome(choice, value, profile, { favourites, explicitModel, explicitEffort }) }
+    } else if (slot === 'machine') { yoloConfirmed = false; choice = withHome(choice, value, profile, { favourites: defaults, explicitModel, explicitEffort }) }
     else if (slot === 'branch') choice = { ...choice, branch: value }
     else if (slot === 'worktree') choice = { ...choice, worktree: value === 'yes' }
     else if (slot === 'effort') { explicitEffort = true; choice = { ...choice, effort: value as LaunchChoice['effort'] } }

@@ -21,7 +21,7 @@
  import Sentence from './Sentence.svelte'
  import ClineSourceSelect from './ClineSourceSelect.svelte'
  import { createFavouriteModels } from './favouriteModels'
- import { defaultLabel, modelOptions, modelStatus, resolveLaunchDefaults, starLabel, type MachineModels, type ModelFavourite } from './models'
+ import { agentDefaults, defaultLabel, modelOptions, modelStatus, resolveLaunchDefaults, starLabel, type MachineModels, type ModelFavourite } from './models'
  import { createTerminal, getFolderProject, launchUpload, machineModels, readiness, refreshMachineModels, refusalSentence, terminalFleet, TerminalError, type FolderProject, type LaunchRequest, type TerminalMachine, type TerminalSession } from './terminal/api'
  import { formatImageSize, imageFiles, imagePrompt, MAX_IMAGES, MAX_IMAGE_TOTAL_BYTES, validateImage } from './terminal/upload'
  import { rememberUpload } from './terminal/thumbs'
@@ -144,7 +144,8 @@
  // Favourites and the chosen machine's list are helpers only: a failed read changes the status line and nothing else.
  let favourites = $state<ModelFavourite[]>([])
  let favouriteNote = $state('')
- const favs = createFavouriteModels({ signal: life.signal, list: () => favourites, setList: next => { favourites = next }, setNote: note => { favouriteNote = note }, onsignedout: e => onsignedout?.(e) })
+ let efforts = $state<Record<string, string>>({})
+ const favs = createFavouriteModels({ signal: life.signal, list: () => favourites, setList: next => { favourites = next }, setNote: note => { favouriteNote = note }, onsignedout: e => onsignedout?.(e), apply: answer => { favourites = answer.favourites ?? []; efforts = answer.efforts ?? efforts } })
  type ModelRead = { key: string; loading: boolean; machine: MachineModels | null; error: string }
  let modelList = $state<ModelRead>({ key: '', loading: false, machine: null, error: '' })
  let touch = $state(false), pickerOpen = $state(false)
@@ -189,7 +190,8 @@
  const sourceOffered = $derived(sourceOptions({ saved: accountDefaults?.defaultClineSource ?? '' }))
  const startSource = $derived(resolveStartSource({ explicit: explicitSource ? sourceChoice : undefined, saved: accountDefaults?.defaultClineSource, offered: sourceOffered.map(choice => choice.id) }))
  const chosenSource = $derived(startSource.source)
- // Explicit agent > project > account > the favourite marked for the agent > the first available agent. A model and an
+ // The agent: explicit > project > account > the first available. Its model and effort: the project's for that agent,
+ // then the agent's own default (Account, Agents), then the older account default. A model and an
  // effort only come with the agent they belong to; a project/account model needs no static hint or machine list.
  const resolvedDefaults = $derived.by(() => {
   const chosen = sourceShown ? chosenSource : undefined
@@ -198,7 +200,7 @@
   const next = agent === '' ? { agent: '', model: '', effort: '' }
    : agent === base.agent ? base
    : resolveLaunchDefaults({ explicitAgent: agent, project: projectData, account: accountDefaults, availableAgents, chosenSource: chosen })
-  const favourite = favourites.find(f => f.agentDefault && f.tool === next.agent)
+  const favourite = agentDefaults(favourites, efforts).find(f => f.tool === next.agent)
   return favourite
    ? resolveLaunchDefaults({ explicitAgent: next.agent, project: projectData, account: accountDefaults, favouriteDefault: favourite, availableAgents, chosenSource: chosen })
    : next
@@ -246,6 +248,16 @@
   const next = holdEffort(heldEffort, effort, structured, effortOptions)
   heldEffort = next.held
   if (next.effort !== effort) effort = next.effort
+ })
+ // An agent whose chat alone takes an effort (OpenCode) has none in the resolved defaults, which follow the terminal.
+ // Its own default effort fills here once the chat offers that level, and goes again when the start is not a chat.
+ $effect(() => {
+  if (explicitEffort || operation || CATALOGUE.find(agent => agent.id === chosenTool)?.effort) return
+  const own = agentDefaults(favourites, efforts).find(f => f.tool === chosenTool)?.effort ?? ''
+  if (!own) return
+  const offered = structured && effortOptions.includes(own)
+  if (offered && !effort) effort = own
+  else if (!offered && effort === own) { effort = ''; heldEffort = '' }
  })
  const chatCapable = $derived(!!structuredAgent(machine?.capabilities, chosenTool))
  // OpenCode is a chat by default when the machine offers ACP; the checkbox is

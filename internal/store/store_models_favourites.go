@@ -18,8 +18,9 @@ var (
 )
 
 // ModelFavourite is one starred model. AgentDefault marks the model to use
-// when the person switches to this agent (decision D3). Effort is the thinking
-// level saved beside that default model; only the default carries one.
+// when the person switches to this agent (decision D3). Effort repeats the
+// agent's default thinking level on its default model, for readers that look
+// there; ModelFavourites.Efforts is where it is kept.
 type ModelFavourite struct {
 	Tool         string `json:"tool"`
 	Model        string `json:"model"`
@@ -29,9 +30,12 @@ type ModelFavourite struct {
 
 // ModelFavourites is the account's list and the version a picker sends back
 // with an order change. Version only moves when something really changed.
+// Efforts is the thinking level new sessions of each agent start on: the
+// agent's own, whether or not it has a default model.
 type ModelFavourites struct {
-	Version    int64            `json:"version"`
-	Favourites []ModelFavourite `json:"favourites"`
+	Version    int64             `json:"version"`
+	Favourites []ModelFavourite  `json:"favourites"`
+	Efforts    map[string]string `json:"efforts"`
 }
 
 // ModelFavouriteRef names one favourite in an order change.
@@ -67,11 +71,33 @@ func (s *Store) migrateModelFavourites() error {
 		return err
 	}
 	// The thinking level saved beside an agent's default model came after the table.
-	if ok, err := hasColumn(s.db, "model_favourites", "effort"); err != nil || ok {
+	if ok, err := hasColumn(s.db, "model_favourites", "effort"); err != nil {
 		return err
+	} else if !ok {
+		if _, err := s.db.Exec(`ALTER TABLE model_favourites ADD COLUMN effort TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
 	}
-	_, err := s.db.Exec(`ALTER TABLE model_favourites ADD COLUMN effort TEXT NOT NULL DEFAULT ''`)
-	return err
+	// The level then became the agent's own, kept with or without a default
+	// model. One kept on a default model moves across once: the column is
+	// emptied as it goes, and is not read again.
+	return s.withTx(func(tx *sql.Tx) error {
+		for _, stmt := range []string{
+			`CREATE TABLE IF NOT EXISTS agent_default_efforts (
+				user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+				tool TEXT NOT NULL,
+				effort TEXT NOT NULL,
+				PRIMARY KEY(user_id,tool))`,
+			`INSERT OR IGNORE INTO agent_default_efforts(user_id,tool,effort)
+				SELECT user_id,tool,effort FROM model_favourites WHERE agent_default=1 AND effort<>''`,
+			`UPDATE model_favourites SET effort='' WHERE effort<>''`,
+		} {
+			if _, err := tx.Exec(stmt); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func validModelFavourite(tool, model string) error {
@@ -82,11 +108,26 @@ func validModelFavourite(tool, model string) error {
 }
 
 func modelFavouritesTx(q dbQuerier, uid int64) (ModelFavourites, error) {
-	out := ModelFavourites{Favourites: []ModelFavourite{}}
+	out := ModelFavourites{Favourites: []ModelFavourite{}, Efforts: map[string]string{}}
 	if err := q.QueryRow(`SELECT COALESCE((SELECT version FROM model_favourite_meta WHERE user_id=?),0)`, uid).Scan(&out.Version); err != nil {
 		return out, err
 	}
-	rows, err := q.Query(`SELECT tool,model,agent_default,effort FROM model_favourites WHERE user_id=? ORDER BY position,created_at,model`, uid)
+	efforts, err := q.Query(`SELECT tool,effort FROM agent_default_efforts WHERE user_id=?`, uid)
+	if err != nil {
+		return out, err
+	}
+	defer efforts.Close()
+	for efforts.Next() {
+		var tool, effort string
+		if err := efforts.Scan(&tool, &effort); err != nil {
+			return out, err
+		}
+		out.Efforts[tool] = effort
+	}
+	if err := efforts.Err(); err != nil {
+		return out, err
+	}
+	rows, err := q.Query(`SELECT tool,model,agent_default FROM model_favourites WHERE user_id=? ORDER BY position,created_at,model`, uid)
 	if err != nil {
 		return out, err
 	}
@@ -94,10 +135,12 @@ func modelFavouritesTx(q dbQuerier, uid int64) (ModelFavourites, error) {
 	for rows.Next() {
 		var f ModelFavourite
 		var isDefault int
-		if err := rows.Scan(&f.Tool, &f.Model, &isDefault, &f.Effort); err != nil {
+		if err := rows.Scan(&f.Tool, &f.Model, &isDefault); err != nil {
 			return out, err
 		}
-		f.AgentDefault = isDefault != 0
+		if f.AgentDefault = isDefault != 0; f.AgentDefault {
+			f.Effort = out.Efforts[f.Tool]
+		}
 		out.Favourites = append(out.Favourites, f)
 	}
 	return out, rows.Err()
@@ -262,8 +305,8 @@ func (s *Store) ReorderModelFavouritesFor(uid, version int64, items []ModelFavou
 
 // SetModelFavouriteDefaultFor makes model the one default for its agent, or
 // clears the default when model is empty. A non-empty model must already be
-// starred for that tool. An unchanged default does not move the version. A
-// changed default starts with no saved effort: a level belongs to its model.
+// starred for that tool. An unchanged default does not move the version. The
+// agent's default effort is its own, and stays whatever the model becomes.
 func (s *Store) SetModelFavouriteDefaultFor(uid int64, tool, model string) (out ModelFavourites, changed bool, err error) {
 	validTool := terminalproto.ValidToolV2(tool)
 	validModel := model == "" || terminalproto.ValidModel(model)
@@ -289,7 +332,7 @@ func (s *Store) SetModelFavouriteDefaultFor(uid int64, tool, model string) (out 
 			out, err = modelFavouritesTx(tx, uid)
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE model_favourites SET agent_default=0,effort='',updated_at=MAX(updated_at,?) WHERE user_id=? AND tool=? AND agent_default=1`, now(), uid, tool); err != nil {
+		if _, err := tx.Exec(`UPDATE model_favourites SET agent_default=0,updated_at=MAX(updated_at,?) WHERE user_id=? AND tool=? AND agent_default=1`, now(), uid, tool); err != nil {
 			return err
 		}
 		if model != "" {
@@ -308,24 +351,25 @@ func (s *Store) SetModelFavouriteDefaultFor(uid int64, tool, model string) (out 
 }
 
 // SetModelFavouriteDefaultEffortFor saves the thinking level new sessions of
-// tool start on beside its default model, or clears it when effort is empty.
-// The agent must already have a default model, and the level must be one its
-// preset maps. An unchanged level does not move the version.
+// tool start on, or clears it when effort is empty. The agent needs no default
+// model, and the level must be one its preset maps. An unchanged level does
+// not move the version.
 func (s *Store) SetModelFavouriteDefaultEffortFor(uid int64, tool, effort string) (out ModelFavourites, changed bool, err error) {
 	if !terminalproto.ValidToolV2(tool) || !terminalproto.ValidEffort(effort) || !(terminalproto.ToolTakesEffortLevel(tool, effort) || terminalproto.ChatTakesEffort(tool)) {
 		return ModelFavourites{}, false, terminalproto.ErrInvalid
 	}
 	err = s.withTx(func(tx *sql.Tx) error {
 		var current string
-		err := tx.QueryRow(`SELECT effort FROM model_favourites WHERE user_id=? AND tool=? AND agent_default=1`, uid, tool).Scan(&current)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrModelFavouriteNotFound
-		}
-		if err != nil {
+		if err := tx.QueryRow(`SELECT effort FROM agent_default_efforts WHERE user_id=? AND tool=?`, uid, tool).Scan(&current); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
 		if current != effort {
-			if _, err := tx.Exec(`UPDATE model_favourites SET effort=?,updated_at=MAX(updated_at,?) WHERE user_id=? AND tool=? AND agent_default=1`, effort, now(), uid, tool); err != nil {
+			stmt, args := `DELETE FROM agent_default_efforts WHERE user_id=? AND tool=?`, []any{uid, tool}
+			if effort != "" {
+				stmt, args = `INSERT INTO agent_default_efforts(user_id,tool,effort) VALUES(?,?,?)
+					ON CONFLICT(user_id,tool) DO UPDATE SET effort=excluded.effort`, []any{uid, tool, effort}
+			}
+			if _, err := tx.Exec(stmt, args...); err != nil {
 				return err
 			}
 			if err := bumpModelFavouritesTx(tx, uid); err != nil {
@@ -333,6 +377,7 @@ func (s *Store) SetModelFavouriteDefaultEffortFor(uid int64, tool, effort string
 			}
 			changed = true
 		}
+		var err error
 		out, err = modelFavouritesTx(tx, uid)
 		return err
 	})

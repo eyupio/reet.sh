@@ -1350,3 +1350,45 @@ func TestAMachinesOwnRefusalStartedNothing(t *testing.T) {
 		t.Fatal(m)
 	}
 }
+
+// vm enrols a VM under a machine of its own, enrolled by code as a machine that hosts VMs is.
+func (f *fixture) vm(t *testing.T) store.SyncAgent {
+	t.Helper()
+	future := time.Now().Add(time.Minute).UnixMilli()
+	if err := f.st.CreateEnrolCode(f.uid, "host-code", future, 20); err != nil {
+		t.Fatal(err)
+	}
+	_, host, _, _, err := f.st.EnrolWithCode("host-code", "studio", "test", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.CreateVMEnrolCode(f.uid, host.ID, "vm-1", "vm-code", future, 8); err != nil {
+		t.Fatal(err)
+	}
+	_, vm, _, _, err := f.st.EnrolWithCode("vm-code", "guest", "test", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return vm
+}
+
+// A project whose folder is in a VM starts there as on any machine, until the VM is destroyed.
+func TestARunStartsInAVMUntilItIsDestroyed(t *testing.T) {
+	f := newFixture(t)
+	vm := f.vm(t)
+	o := f.orchestrator(t)
+	p := f.project(t, false, [2]string{vm.ID, "/a/0"})
+	r := f.run(t, p)
+	o.Start(f.uid, r.ID)
+	if m := settle(t, o, f.st, f.uid, r.ID).Members[0]; m.State != store.RunMemberStarted {
+		t.Fatal(m)
+	}
+	if err := f.st.MarkVMGone(f.uid, vm.ID); err != nil {
+		t.Fatal(err)
+	}
+	r = f.run(t, p)
+	o.Start(f.uid, r.ID)
+	if m := settle(t, o, f.st, f.uid, r.ID).Members[0]; m.Code != CodeUnknownMachine {
+		t.Fatal(m)
+	}
+}

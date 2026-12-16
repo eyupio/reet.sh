@@ -687,9 +687,9 @@ try {
     const vm={...machines[0],agentId:'v1',host:'vm-a41f.workshop',parentId:'a1',capabilities:{...machines[0].capabilities,repoClone:true,worktree:true}}
     const cloned={...folder('p-site','site','v1','vm-a41f.workshop'),dir:'/home/ubuntu/reet/repos/acme/site',baseBranch:'main',origin:'acme/site',cloned:true}
     const list=[...projects],starts=[]
-    let made=false
+    let made=false,fleetReads=0
     f.routes['/api/v2/folder-projects']=()=>({projects:list,savedWaiting:0})
-    f.routes['/api/v2/terminal/machines']=()=>({machines:[cloner,machines[1]],vms:made?[vm]:[]})
+    f.routes['/api/v2/terminal/machines']=()=>{fleetReads++;return {machines:[cloner,machines[1]],vms:made?[vm]:[]}}
     f.routes['/api/v2/folder-projects/github-repos']=()=>({repos:[{name:'acme/site',private:true,pushedAt:Math.floor(now/1000)-3600}],more:false})
     f.routes['/api/v2/folder-projects/from-github']=request=>{starts.push(request.postDataJSON());return {status:202,json:{cloneId:'c2'.repeat(16),dir:'~/reet/repos/acme/site'}}}
     f.routes[`/api/v2/folder-projects/clones/${'c2'.repeat(16)}`]=()=>{made=true;if(!list.some(p=>p.id==='p-site'))list.push(cloned);return {state:'done',project:cloned}}
@@ -711,6 +711,12 @@ try {
       expect(starts).toHaveLength(1)
       expect(starts[0]).toMatchObject({host:'a1',repo:'acme/site',temporary:true,vm:true})
       expect(f.box.plans[0].project).toBe('site')
+      // The plan step reads the machines again: the microVM stays the outcome's machine, so the plan can be reviewed.
+      const review=outcome.getByRole('button',{name:/^Review \d+ pipelines?$/})
+      await expect(review).toBeEnabled()
+      await expect.poll(()=>fleetReads,{timeout:15000}).toBeGreaterThan(2)
+      await expect(review).toBeEnabled()
+      await expect(outcome.getByText('The machine is not connected.',{exact:false})).toHaveCount(0)
       expect(w.errors).toEqual([])
     } finally { await w.context.close() }
   }

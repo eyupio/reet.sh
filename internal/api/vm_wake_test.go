@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
@@ -202,5 +203,25 @@ func TestTwoWakesOfOneKeptVMStartItOnce(t *testing.T) {
 	wg.Wait()
 	if sent := f.vmMakesSent(); len(sent) != 1 {
 		t.Fatalf("the host was asked %+v", sent)
+	}
+}
+
+// A Factory stage started in a kept VM starts the VM again first, as a session started there does.
+func TestAFactoryStageInAKeptVMStartsItAgain(t *testing.T) {
+	f, vm, _ := keptVM(t, vmAgainCaps())
+	f.answering(func(body terminalproto.Body) terminalproto.Body {
+		if _, ok := body.(terminalproto.VMMake); ok {
+			f.connect(t, vm.ID, cloneRemoveCaps())
+		}
+		return terminalproto.VMMakeResult{}
+	})
+	_, _, _ = outcomeStarter{f.srv.s}.StartOutcomeSession(t.Context(), f.uid, gaffer.OutcomeLaunch{
+		AgentID: vm.ID, RequestID: terminalbroker.ID(), Title: "Export API", Tool: "claude", Dir: "/tmp", Prompt: "Add the export.",
+	})
+	if sent := f.vmMakesSent(); len(sent) != 1 || sent[0] != (terminalproto.VMMake{Name: "vm-1", Again: true}) {
+		t.Fatalf("the host was asked %+v", sent)
+	}
+	if f.vmRecord(t, vm.ID).KeptAt != 0 {
+		t.Fatal("the VM is still called kept")
 	}
 }

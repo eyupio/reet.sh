@@ -5,7 +5,7 @@
   // the work carries on if it is closed. Nothing starts on the model's say-so: a proposed session is text until Approve.
   import { onMount, tick, untrack } from 'svelte'
   import { ApiError, addGafferPipelines, checkGafferOutcome, checkWorkOrder, sendGafferPipelineBack, tellGafferPipelineAgent, type WorkOrderSteer, getGafferCrewOptions, getMCPAccess, createGafferOutcome, diffGafferTemplate, getGafferCrew, getGafferTemplate, launchGafferTemplate, type Template, type TemplateDiff, type TemplateLaunchInput, type GafferOutcomeInput, type GafferPlanSkills, saveGafferCrew, type GafferCrew, getGafferOutcome, getGafferSettings, getProfile, getYoloSetting, listGafferPathways, listGafferPathwaySkills, listModelFavourites, planGafferOutcome, type GafferOutcomePlan, type Pathway, type PathwaySkill, type GafferPlanPhase, stopGafferOutcome, type GafferOutcome, type GafferProvider, type YoloSetting } from './api'
-  import { chatToolName, launchUpload, listFolderProjects, machineAccounts, machineModels, structuredAgent, terminalFleet, terminalMachines, type FolderProject, type TerminalMachine } from './terminal/api'
+  import { chatToolName, launchUpload, listFolderProjects, machineAccounts, machineModels, structuredAgent, terminalFleet, type FolderProject, type TerminalMachine } from './terminal/api'
   import { inVMFor, sessionMachines, vmChoice } from './vmHost'
   import { imageFiles } from './terminal/upload'
   import ImageAttachment from './ImageAttachment.svelte'
@@ -278,17 +278,17 @@
     cloning = true; planError = ''
     cloneLine = inVM ? `Starting a reet microVM on ${machine.host}…` : `Getting ${ghParsed.owner}/${ghParsed.repo} ready on ${machine.host}…`
     const ready = await cloneForStart(machine.agentId, machine.host, ghRepo, projects, life.signal, { vm: inVM, onwaiting: line => { if (!life.signal.aborted) cloneLine = line.replace('the agent starts', 'Gaffer plans') } })
-    cloning = false; cloneLine = ''
     if (life.signal.aborted) return false
-    if ('signedout' in ready) { planError = 'You were signed out. Sign in again, then try again.'; return false }
-    if ('sentence' in ready) { planError = ready.sentence; return false }
+    if ('signedout' in ready) { cloning = false; cloneLine = ''; planError = 'You were signed out. Sign in again, then try again.'; return false }
+    if ('sentence' in ready) { cloning = false; cloneLine = ''; planError = ready.sentence; return false }
     if (!projects.some(item => item.id === ready.project.id)) projects = [...projects, ready.project]
     // The outcome's machine is the new microVM: the fleet names it, so its agents and readiness are known here.
     if (inVM) {
-      try { const fleet = await terminalFleet(life.signal); machines = sessionMachines(fleet.machines, fleet.vms, [{ agentId: ready.project.host }]) } catch { /* Its details come with the next read. */ }
+      try { machines = await readFleet(projects) } catch { /* Its details come with the next read. */ }
       if (life.signal.aborted) return false
     }
     projectId = ready.project.id
+    cloning = false; cloneLine = ''
     return true
   }
   const crewTools = $derived(CREW_TIERS.map(item => crew[item.tier].tool))
@@ -449,7 +449,9 @@
   // The machine list is read again when the plan opens: the person may have taken a while, and a machine that went away
   // or lost an agent in the meantime must stop Approve now, not after the controller has refused each stage. While a
   // stage cannot start it is read every ten seconds, so a machine that comes back clears the block; no reads otherwise.
-  const readMachines = () => void terminalMachines(life.signal).then(found => { if (!life.signal.aborted) machines = found }).catch(() => { /* the list read before stands */ })
+  // The machines, and the microVMs a project of the account is on: an outcome in a microVM names one as its machine.
+  const readFleet = async (folders: readonly FolderProject[]) => { const fleet = await terminalFleet(life.signal); return sessionMachines(fleet.machines, fleet.vms, folders.map(item => ({ agentId: item.host }))) }
+  const readMachines = () => void readFleet(projects).then(found => { if (!life.signal.aborted) machines = found }).catch(() => { /* the list read before stands */ })
   $effect(() => { if (step === 'plan') readMachines() })
   $effect(() => {
     if (step !== 'plan' || !launch.blocked) return
@@ -612,7 +614,8 @@
     void listModelFavourites(life.signal).then(found => { favourites = found.favourites }).catch(() => { /* a helper only */ })
     // A plan that came back before the list is followed once the list is here, unless the person has chosen since.
     void listGafferPathways(life.signal).then(found => { pathways = found; if (!pathwayTouched && !pathwayId) pathwayId = suggested?.id ?? '' }).catch(() => { /* no pathways to offer */ })
-    void Promise.all([getGafferSettings(life.signal), listFolderProjects(life.signal), terminalMachines(life.signal)]).then(([settings, folders, found]) => {
+    void Promise.all([getGafferSettings(life.signal), listFolderProjects(life.signal)]).then(async ([settings, folders]) => {
+      const found = await readFleet(folders)
       provider = settings.available ? settings.providers.find(item => item.isDefault && item.enabled) ?? null : null
       projects = folders; machines = found
       if (folders.some(item => item.id === wantedProject)) projectId = wantedProject
@@ -1848,7 +1851,8 @@
             <div class="repo-field">
               <label for={`${formId}-gh-repo`}>Repository</label>
               <RepoField id={`${formId}-gh-repo`} machine={machine ?? undefined} bind:value={ghRepo} problem={ghProblem} disabled={planning || cloning} onleave={() => (ghLeft = true)} onsignedout={() => (planError = 'You were signed out. Sign in again, then try again.')} />
-              {#if ghKnown}<p class="hint">Works in your project {ghKnown.name}, {ghKnown.dir}.</p>
+              {#if inVM && ghParsed && machine}<p class="hint">reet makes a microVM on {machine.host} and clones it there before Gaffer plans. Once the outcome is done reet ends the microVM, unless that would lose work.</p>
+              {:else if ghKnown}<p class="hint">Works in your project {ghKnown.name}, {ghKnown.dir}.</p>
               {:else if ghParsed && machine}<p class="hint">reet clones it to {cloneFolder(ghParsed)} on {machine.host} before Gaffer plans. Once the outcome is done reet removes the clone, unless that would lose work.</p>{/if}
             </div>
           {/if}

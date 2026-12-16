@@ -198,10 +198,10 @@ export function continuationFor(
 export function newVMContinuation(
   s: Pick<TerminalSession, 'state' | 'tool' | 'structured' | 'acpSessionId' | 'model' | 'effort' | 'provider' | 'worktreeBranch'>,
   vm: (Pick<TerminalMachine, 'parentId' | 'gone'> & { origin?: string }) | undefined,
-  host: Pick<TerminalMachine, 'agentId' | 'host' | 'ready' | 'capabilities'> | undefined,
+  host: Pick<TerminalMachine, 'agentId' | 'host' | 'ready' | 'locked' | 'capabilities'> | undefined,
 ): { launch: LaunchRequest; chat: boolean; vm: { host: string; hostName: string; repo: string } } | null {
   if (!s.tool || !terminalClosed(s.state) || !vm?.gone || !vm.origin || !vm.parentId) return null
-  if (!host || host.agentId !== vm.parentId || !host.ready || !host.capabilities?.vmMake || !host.capabilities?.vmEnd) return null
+  if (!host || host.agentId !== vm.parentId || !host.ready || host.locked || !host.capabilities?.vmHost || !host.capabilities?.vmMake || !host.capabilities?.vmEnd) return null
   const chat = isChatTool(s.tool) && (s.structured === true || !!s.acpSessionId)
   const launch: LaunchRequest = { tool: s.tool }
   if (chat) launch.structured = true

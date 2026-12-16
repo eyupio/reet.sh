@@ -238,7 +238,7 @@
   const continuation = $derived(session && continueOffered(session)
     ? continuationFor(session, known.find(item => item.agentId === session.agentId), projects ?? []) ?? newVMFor(session) : null)
   const newVMOffered = $derived(!!continuation && 'vm' in continuation)
-  const NEW_VM_NOTE = 'Its microVM was destroyed, so the agent starts fresh in a new reet microVM on the branch it pushed. This transcript stays here.'
+  const newVMNote = (target: TerminalSession) => `Its microVM was destroyed, so the agent starts fresh in a new reet microVM${target.worktreeBranch ? ' on the branch it pushed' : ''}. This transcript stays here.`
   let presentations=$state<Record<string,'chat'|'terminal'>>({}), terminalMounted=$state<Record<string,boolean>>({})
   let nativeInfo=$state<{key:string;pending:boolean;info:NativeViewInfo}>({key:'',pending:false,info:{available:false}})
   const nativeKey=$derived(session?.structured ? JSON.stringify([session.id,session.state,session.acpSessionId,machine?.capabilities?.nativeView,machine?.ready]) : '')
@@ -627,9 +627,11 @@
       // A new microVM is made and the repository cloned into it first; its project stays on the operation, so Continue
       // again after an uncertain failure starts in that same microVM and never makes a second.
       if(operation.vm&&!operation.launch.projectId){
+        // The account's limit is read before a microVM is made, not after: a refused start would leave one unused.
+        if(accountActive>=SESSIONS_PER_ACCOUNT)throw new TerminalError(409,'You are at your limit of running sessions. End one, then continue.')
         const ready=await cloneForStart(operation.vm.host,operation.vm.hostName,operation.vm.repo,projects??[],AbortSignal.timeout(300000),{vm:true})
         if('signedout' in ready){settle();quiet();accessDenied=true;return}
-        if(!('project' in ready))throw new TerminalError(400,ready.sentence)
+        if(!('project' in ready))throw new TerminalError(400,`${ready.sentence||'The new microVM took too long.'} A microVM may still have been made; reet removes an unused one after about half an hour.`.trim())
         projectAdded(ready.project)
         operation.launch={...operation.launch,dir:ready.project.dir,projectId:ready.project.id}
         operation.vm={...operation.vm,host:ready.project.host}
@@ -649,7 +651,9 @@
       if(disposed)return
       // A stated refusal of this request started nothing; an uncertain failure may have, so the operation is kept.
       const definite=e instanceof TerminalError&&[400,401,403,409,422].includes(e.status)
-      if(definite)settle()
+      // Once the microVM exists a refusal keeps it (a new request id, the same project), so Continue again makes no second one.
+      if(definite&&operation.vm&&operation.launch.projectId)continuations={...continuations,[target.id]:{...operation,requestId:crypto.randomUUID()}}
+      else if(definite)settle()
       const reason=e instanceof TerminalError?(e.message||'The session could not be continued.'):'The continuation may have started. Continue again to check the same operation.'
       if(shown)continuing={...continuing,[target.id]:{phase:'failed',reason}}
       // Where the chat pane will not show it (another session on screen, or the pane offers Reconnect), the workspace says it.
@@ -914,7 +918,7 @@
             {#if session.structured}
               {@const reattachable = reconnectable(session)}
               <div class="session-presentation" data-session-presentation="chat" hidden={presentation !== 'chat'} inert={presentation !== 'chat'}>
-              <ChatPane {session} locked={machine?.locked?SESSION_LOCKED:''} project={projects?.find(p => p.id === session.projectId)} planLimits={machine?.capabilities?.agentAccounts===true} planHost={machine?.host??''} usageNote={usageUpdateNote(machine?.capabilities, machine?.host??'')} liveControls={machine?.capabilities?.acpLiveControls??false} reattach={reattach[session.id]} onreattach={reattachable || reattach[session.id] ? () => void reattachSession(session, { auto: false }) : undefined} ontrustreattach={reattachable || reattach[session.id] ? () => void reattachSession(session, { auto: false, trust: true }) : undefined} continuation={continuing[session.id]} oncontinue={continuation?.chat?()=>void continueSession(session):undefined} continueNote={newVMOffered?NEW_VM_NOTE:''} continueLabel={newVMOffered?'Continue in a new reet microVM':''} continueOff={actionBusy||accountActive>=SESSIONS_PER_ACCOUNT||!(newVMOffered||machine?.ready||machine?.kept)||machine?.serverEnabled===false} onnewchat={opener=>openAgentStart(session.agentId,opener)} onterminal={()=>sessionScreen?.showTerminal?.()} terminal={sessionScreen?.getTerminalWay?.()} newChatOff={actionBusy||!machines.length||accountActive>=SESSIONS_PER_ACCOUNT} onstate={(state, progress) => { insightChat = { id: session.id, state, progress } }} onbusy={busy => { chatBusy = { id: session.id, busy } }} uploadsSupported={machine?.capabilities?.uploads??false} uploadsOff={machine?.capabilities?.uploadsOff??false} acpImages={structuredAgent(machine?.capabilities, session.tool)?.images??false} acpModel={structuredAgent(machine?.capabilities, session.tool)?.model??false} agentModes={structuredAgent(machine?.capabilities, session.tool)?.modes??[]} />
+              <ChatPane {session} locked={machine?.locked?SESSION_LOCKED:''} project={projects?.find(p => p.id === session.projectId)} planLimits={machine?.capabilities?.agentAccounts===true} planHost={machine?.host??''} usageNote={usageUpdateNote(machine?.capabilities, machine?.host??'')} liveControls={machine?.capabilities?.acpLiveControls??false} reattach={reattach[session.id]} onreattach={reattachable || reattach[session.id] ? () => void reattachSession(session, { auto: false }) : undefined} ontrustreattach={reattachable || reattach[session.id] ? () => void reattachSession(session, { auto: false, trust: true }) : undefined} continuation={continuing[session.id]} oncontinue={continuation?.chat?()=>void continueSession(session):undefined} continueNote={newVMOffered?newVMNote(session):''} continueLabel={newVMOffered?'Continue in a new reet microVM':''} continueOff={actionBusy||accountActive>=SESSIONS_PER_ACCOUNT||!(newVMOffered||machine?.ready||machine?.kept)||machine?.serverEnabled===false} onnewchat={opener=>openAgentStart(session.agentId,opener)} onterminal={()=>sessionScreen?.showTerminal?.()} terminal={sessionScreen?.getTerminalWay?.()} newChatOff={actionBusy||!machines.length||accountActive>=SESSIONS_PER_ACCOUNT} onstate={(state, progress) => { insightChat = { id: session.id, state, progress } }} onbusy={busy => { chatBusy = { id: session.id, busy } }} uploadsSupported={machine?.capabilities?.uploads??false} uploadsOff={machine?.capabilities?.uploadsOff??false} acpImages={structuredAgent(machine?.capabilities, session.tool)?.images??false} acpModel={structuredAgent(machine?.capabilities, session.tool)?.model??false} agentModes={structuredAgent(machine?.capabilities, session.tool)?.modes??[]} />
               </div>
               {#if terminalMounted[session.id]}
                 <div class="session-presentation" data-session-presentation="terminal" hidden={presentation !== 'terminal'} inert={presentation !== 'terminal'}>

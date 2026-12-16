@@ -34,3 +34,14 @@ whole Go suite is left to CI.
 Left. A project run's precheck does not wake a kept VM; Factory Try again, Send back and restoring an archived
 pipeline do not start a new VM; the projects bar, desks and start flows still read a VM project as not ready;
 Activity has no sentence for `vm-keep` or `vm-start`.
+
+Review. One fresh reviewer (not the usual one: its model was at its limit) found no critical issue and five
+important ones. Fixed: a definite refusal after the VM exists keeps that VM for the next Continue; the account
+session limit is read before a VM is made; the ended note no longer offers "Continue with history" beside the new
+button; the button is not offered for a locked host or one with VMs off (`sessions.test.mjs`, seen to fail first);
+the note says "on the branch it pushed" only when there is one. Not fixed, and the page says so in the failure line:
+an uncertain failure while the VM is being made (the request timed out, the 5 minute wait ran out, the controller
+restarted) settles the operation, so Continue again may make a second VM; the sweep removes an unused one after
+about 30 minutes. Doing it right means resuming the clone by its id, which is a slice of its own. Minor, left: the
+origin is the VM's first project, not the session's; no progress lines while the VM is made; the operation lives
+in memory only; the retry paths of `continueSession` have no test.

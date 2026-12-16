@@ -800,7 +800,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  {:else if ended}
   {@const offer = onreattach ? onreattach : oncontinue}
   <div class="ended-note" class:lost={session.state === 'lost'} role="status">
-   <p>{endedReason(session.state, toolName, !!oncontinue, !!onreattach)}</p>
+   <p>{endedReason(session.state, toolName, !!oncontinue && !continueLabel, !!onreattach)}</p>
    {#if !onreattach && continueNote && oncontinue}<p class="ended-status">{continueNote}</p>{/if}
    {#if !onreattach && continuation?.phase === 'pending'}<p class="ended-status">Starting a new session…</p>{/if}
    {#if !onreattach && continuation?.phase === 'failed'}<p class="notice bad ended-status" role="alert"><Sentence text={continuation.reason ?? ""} /></p>{/if}

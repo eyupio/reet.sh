@@ -424,7 +424,7 @@ test('modelLabel names the adapter default and leaves other values alone', () =>
 })
 
 test('a session that ran in a destroyed reet microVM carries on in a new one, fresh, on the branch it pushed', () => {
-  const host = { agentId: 'h1', host: 'studio', ready: true, capabilities: { vmMake: true, vmEnd: true } }
+  const host = { agentId: 'h1', host: 'studio', ready: true, capabilities: { vmMake: true, vmEnd: true, vmHost: { signIns: [] } } }
   const vm = { agentId: 'v1', host: 'studio · reet microVM, destroyed', parentId: 'h1', gone: true, origin: 'acme/site' }
   const chat = { tool: 'claude', structured: true, acpSessionId: 'ses_1', state: 'ended', model: 'sonnet', effort: 'high', dir: '/home/ubuntu/wt', projectId: 'p-gone', worktreeBranch: 'reet/site-1' }
   const got = newVMContinuation(chat, vm, host)
@@ -443,4 +443,7 @@ test('a session that ran in a destroyed reet microVM carries on in a new one, fr
   assert.equal(newVMContinuation(chat, vm, { ...host, capabilities: { vmMake: true } }), null)
   assert.equal(newVMContinuation(chat, undefined, host), null)
   assert.equal(newVMContinuation({ ...chat, tool: undefined }, vm, host), null)
+  // A locked host, or one with VMs off, refuses a new VM: the button is not offered for it.
+  assert.equal(newVMContinuation(chat, vm, { ...host, locked: true }), null)
+  assert.equal(newVMContinuation(chat, vm, { ...host, capabilities: { vmMake: true, vmEnd: true } }), null)
 })

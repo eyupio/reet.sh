@@ -96,8 +96,10 @@ to be kept and has no **Start it again**: start it on the machine.
 
 **New Factory outcome** offers **Runs: On the machine / In a reet microVM** once the project (or a repository from
 GitHub) is on a machine that can host VMs, and it is on the machine unless you choose otherwise. Choosing a microVM
-makes one when Gaffer is asked for a plan and the whole outcome runs in it, every pipeline sharing it. It is
-destroyed by the rule above once the outcome has finished, and kept if its clone holds work that is not on GitHub.
+gives each pipeline a VM of its own, made when its first stage starts and kept for its later stages, so pipelines do not
+share a disk or an installed tool. A plan with more pipelines than the machine has free places is refused at approval,
+and so is one with a merge stage when the machine hands its VMs no `GH_TOKEN`. A pipeline's VM is kept while the
+pipeline is at work, then destroyed by the rule above, and kept if its clone holds work that is not on GitHub.
 Outcomes started from a work order or over MCP run on the machine.
 
 ## Limits

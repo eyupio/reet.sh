@@ -90,8 +90,8 @@ the rule the temporary-project clean-up already applies, once nothing on its pro
 `outcome_vm_test.go`.
 
 **Interfaces (produces):**
-- `type PipelineVMs interface { Make(ctx context.Context, uid int64, host, projectID string, recorded func(name string)) (store.GafferPipelineVM, error); Free(uid int64, host string) (free int, known bool) }`
-- `func (s *Service) WithPipelineVMs(v PipelineVMs) *Service`.
+- `type PipelineVMs interface { Make(ctx context.Context, uid int64, host, projectID, resume string, recorded func(name string)) (store.GafferPipelineVM, error); Free(uid int64, host string) (free int, known bool); SignIns(uid int64, host string) ([]string, bool) }` (built: `resume` is the recorded name, `SignIns` is what the host hands its VMs)
+- `func (s *Service) SetPipelineVMs(v PipelineVMs)` (built as a setter, like `SetSessionStarter`).
 
 - [ ] Write `TestAPipelineMakesItsOwnVMOnceAndKeepsItForItsStages`: three stages, one `Make` call, all on the VM.
 - [ ] Write `TestAPipelineWaitsForAPlaceWhenNoneIsFree`: `Free` returns 0; the pipeline's note says so, it is not failed,

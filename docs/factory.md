@@ -28,11 +28,13 @@ Adding to an existing outcome keeps its own decision and approval settings.
    one as a [temporary project](projects.md#temporary-projects). Choose the **Agent**, and a **Model** and **Effort**
    if you like, and how many pipelines Gaffer may propose under **Sessions** (up to five).
    Where the machine can run [reet microVMs](reet-microvms.md), a **Runs** choice says where the outcome runs. It is
-   **On the machine** unless you choose **In a reet microVM**. A microVM is made when you ask Gaffer for a plan, clones
-   the repository from GitHub (a saved project's own, or the one you named) and is shared by every pipeline of the
-   outcome. Only the agents in the microVM's template are there, so a stage whose agent is not is flagged in **Launch
-   readiness**. YOLO confirmed for the machine is not carried over: choose it again. Work-order outcomes do not offer
-   the choice yet.
+   **On the machine** unless you choose **In a reet microVM**. Each pipeline then gets a microVM of its own, made when
+   its first stage starts and kept for its later stages. It clones the repository from GitHub (a saved project's own,
+   or the one you named). Only the agents in the microVM's template are there, so a stage whose agent is not is flagged
+   in **Launch readiness**. Approving is refused when the machine has fewer free places than the plan has pipelines, or
+   when a stage merges and the machine hands its VMs no `GH_TOKEN`. A pipeline waits, and says so, if the places are
+   taken by the time it starts. YOLO is not offered with microVMs. Work-order and MCP outcomes do not offer the choice
+   yet.
 2. Choose **Ask Gaffer for a plan**. Gaffer's default provider is sent what you typed and the project's name, nothing
    else, and proposes the pipelines. **Write the plan myself** skips this.
 3. Review the plan. Edit any title or brief, add or remove a pipeline, and tick the stages each runs through.

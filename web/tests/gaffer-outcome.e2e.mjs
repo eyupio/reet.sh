@@ -680,21 +680,19 @@ try {
       await expect(outcome.getByText('in its own worktree',{exact:false})).toBeVisible()
     } finally { await w.context.close() }
   }
-  // A machine that can run reet microVMs offers the choice, on the machine unless the person asks: asking has the machine
-  // make a VM, clone the repository in it and plan in that project, and the outcome's machine is the VM.
+  // A machine that can run reet microVMs offers the choice, on the machine unless the person asks: asking has each
+  // pipeline get a microVM of its own, which the controller makes, so the browser clones the repository on the machine
+  // as before and approves with eachInVm.
   for(const [width,theme] of [[1440,'light'],[390,'dark']]){
     const f=fixture()
     const able={...machines[0].capabilities,repoClone:true,repoList:true,worktree:true}
     const host={...machines[0],capabilities:{...able,vmMake:true,vmEnd:true,vmHost:{maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20,signIns:['GH_TOKEN']}}}
-    const vm={agentId:'vm1',host:'vm-1.workshop',parentId:'a1',ready:true,capabilities:able}
-    const cloned={...folder('p-site','site','vm1','vm-1.workshop'),dir:'/home/ubuntu/reet/repos/acme/site',baseBranch:'main',origin:'acme/site',cloned:true}
+    const cloned={...folder('p-site','site','a1','workshop'),dir:'/home/dev/reet/repos/acme/site',baseBranch:'main',origin:'acme/site',cloned:true}
     const list=[...projects],starts=[],reads=[]
-    let made=false
-    f.routes['/api/v2/terminal/machines']=()=>({machines:[host,machines[1]],vms:made?[vm]:[]})
     f.routes['/api/v2/folder-projects']=()=>({projects:list,savedWaiting:0})
     f.routes['/api/v2/folder-projects/github-repos']=()=>({repos:[{name:'acme/site',private:true,pushedAt:Math.floor(now/1000)-3600}],more:false})
     f.routes['/api/v2/folder-projects/from-github']=request=>{starts.push(request.postDataJSON());return {status:202,json:{cloneId:'c1'.repeat(16),dir:'~/reet/repos/acme/site'}}}
-    f.routes[`/api/v2/folder-projects/clones/${'c1'.repeat(16)}`]=()=>{reads.push(Date.now());if(reads.length<2)return {state:'cloning',stage:'vm'};made=true;if(!list.some(p=>p.id==='p-site'))list.push(cloned);return {state:'done',project:cloned}}
+    f.routes[`/api/v2/folder-projects/clones/${'c1'.repeat(16)}`]=()=>{reads.push(Date.now());if(reads.length<2)return {state:'cloning'};if(!list.some(p=>p.id==='p-site'))list.push(cloned);return {state:'done',project:cloned}}
     const w=await openWorkspace(browser,{width,height:1000,theme,touch:width<1000,terminalMachines:[host,machines[1]],routes:f.routes})
     try {
       const {outcome}=await openOutcome(w)
@@ -704,37 +702,36 @@ try {
       await field.click()
       await field.pressSequentially('site')
       await outcome.getByRole('listbox',{name:"workshop's repositories"}).getByRole('option',{name:/acme\/site/}).click()
-      // On the machine unless asked, and nothing about a VM is said until it is.
+      // On the machine unless asked, and nothing about a microVM is said until it is.
       const runs=outcome.getByRole('radiogroup',{name:'Where it runs',exact:true})
       await expect(runs.getByRole('radio',{name:'On the machine',exact:true})).toBeChecked()
       await expect(outcome.getByText('Runs on workshop itself.',{exact:true})).toBeVisible()
       await runs.getByRole('radio',{name:'In a reet microVM',exact:true}).check()
-      await expect(outcome.getByText('reet clones acme/site in it before Gaffer plans.',{exact:false})).toBeVisible()
-      await expect(outcome.getByText('Every pipeline of this outcome shares it',{exact:false})).toBeVisible()
-      await expect(outcome.getByText('reet clones it to ~/reet/repos',{exact:false})).toHaveCount(0)
+      await expect(outcome.getByText('Each microVM clones acme/site from GitHub',{exact:false})).toBeVisible()
+      await expect(outcome.getByText('Each pipeline gets one of its own when its first stage starts',{exact:false})).toBeVisible()
       expect(await outcome.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
       await outcome.screenshot({path:`${shots}/gaffer-outcome-microvm-${width}-${theme}.png`})
       await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click()
       await expect.poll(()=>f.box.plans.length,{timeout:15000}).toBe(1)
-      expect(starts).toEqual([{host:'a1',repo:'acme/site',name:'',temporary:true,vm:true}])
+      expect(starts).toEqual([{host:'a1',repo:'acme/site',name:'',temporary:true}])
       expect(f.box.plans[0].project).toBe('site')
+      await outcome.getByRole('button',{name:/^Review [0-9]+ pipeline/}).click()
+      await expect(outcome.getByText('Each pipeline runs in a reet microVM of its own on workshop',{exact:false})).toBeVisible()
+      await outcome.getByRole('button',{name:/^Approve and start/}).click()
+      await expect.poll(()=>f.box.approved.length,{timeout:15000}).toBe(1)
+      expect(f.box.approved[0]).toMatchObject({projectId:'p-site',eachInVm:true,yolo:false})
       expect(w.errors).toEqual([])
     } finally { await w.context.close() }
   }
-  // A saved project on GitHub asks the same, and the VM's clone stands in for that project.
+  // A saved project on GitHub asks the same: nothing is cloned by the browser, and the plan is approved for microVMs.
   {
     const f=fixture()
     const able={...machines[0].capabilities,repoClone:true,worktree:true}
     const host={...machines[0],capabilities:{...able,vmMake:true,vmEnd:true,vmHost:{maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20,signIns:['GH_TOKEN']}}}
-    const vm={agentId:'vm1',host:'vm-1.workshop',parentId:'a1',ready:true,capabilities:able}
     const saved={...folder('p-billing','billing','a1','workshop'),origin:'acme/billing'}
-    const cloned={...folder('p-vm','billing','vm1','vm-1.workshop'),baseBranch:'main',origin:'acme/billing',cloned:true}
-    const list=[saved],starts=[]
-    let made=false
-    f.routes['/api/v2/terminal/machines']=()=>({machines:[host],vms:made?[vm]:[]})
-    f.routes['/api/v2/folder-projects']=()=>({projects:list,savedWaiting:0})
-    f.routes['/api/v2/folder-projects/from-github']=request=>{starts.push(request.postDataJSON());return {status:202,json:{cloneId:'c2'.repeat(16),dir:'~/reet/repos/acme/billing'}}}
-    f.routes[`/api/v2/folder-projects/clones/${'c2'.repeat(16)}`]=()=>{made=true;if(!list.some(p=>p.id==='p-vm'))list.push(cloned);return {state:'done',project:cloned}}
+    const starts=[]
+    f.routes['/api/v2/folder-projects']=()=>({projects:[saved],savedWaiting:0})
+    f.routes['/api/v2/folder-projects/from-github']=request=>{starts.push(request.postDataJSON());return {status:500,json:{error:'not expected'}}}
     const w=await openWorkspace(browser,{width:1440,height:1000,theme:'light',terminalMachines:[host],routes:f.routes})
     try {
       const {outcome}=await openOutcome(w)
@@ -743,10 +740,16 @@ try {
       const runs=outcome.getByRole('radiogroup',{name:'Where it runs',exact:true})
       await expect(runs.getByRole('radio',{name:'On the machine',exact:true})).toBeChecked()
       await runs.getByRole('radio',{name:'In a reet microVM',exact:true}).check()
-      await expect(outcome.getByText('It clones acme/billing from GitHub.',{exact:false})).toBeVisible()
+      await expect(outcome.getByText('Each microVM clones acme/billing from GitHub',{exact:false})).toBeVisible()
       await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click()
       await expect.poll(()=>f.box.plans.length,{timeout:15000}).toBe(1)
-      expect(starts).toEqual([{host:'a1',repo:'acme/billing',name:'',temporary:true,vm:true,like:'p-billing'}])
+      // YOLO is confirmed for the machine, so it is not offered with microVMs.
+      await expect(outcome.getByRole('radio',{name:'YOLO',exact:true})).toBeDisabled()
+      await outcome.getByRole('button',{name:/^Review [0-9]+ pipeline/}).click()
+      await outcome.getByRole('button',{name:/^Approve and start/}).click()
+      await expect.poll(()=>f.box.approved.length,{timeout:15000}).toBe(1)
+      expect(f.box.approved[0]).toMatchObject({projectId:'p-billing',eachInVm:true})
+      expect(starts).toEqual([])
       expect(w.errors).toEqual([])
     } finally { await w.context.close() }
   }

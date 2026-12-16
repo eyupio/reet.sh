@@ -51,6 +51,9 @@ type vmsFake struct {
 	free   int
 	known  bool
 	resume []string
+	// signIns is what the host hands its VMs, when it has said.
+	signIns   []string
+	signKnown bool
 }
 
 func (f *vmsFake) Make(_ context.Context, _ int64, host, _, resume string, recorded func(string)) (store.GafferPipelineVM, error) {
@@ -72,6 +75,8 @@ func (f *vmsFake) Free(int64, string) (int, bool) {
 	defer f.mu.Unlock()
 	return f.free, f.known
 }
+
+func (f *vmsFake) SignIns(int64, string) ([]string, bool) { return f.signIns, f.signKnown }
 
 func eachInVM(t *testing.T, r *outcomeRig, vms *vmsFake) store.GafferOutcome {
 	t.Helper()
@@ -170,4 +175,40 @@ func TestARestartWhilePreparingMakesNoSecondVM(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+func TestAPlanThatCannotRunEachPipelineInAVMIsRefused(t *testing.T) {
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	vms := &vmsFake{known: true, free: 1}
+	r.s.SetPipelineVMs(vms)
+	github, err := r.st.CreateFolderProjectFor(r.p.UserID, store.FolderProject{Host: r.project.Host, Dir: "/work/hub", Name: "hub", IsRepo: true, Origin: "acme/hub"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := r.in
+	in.ProjectID, in.EachInVM = github.ID, true
+	refused := func(want string) {
+		t.Helper()
+		if _, err := r.s.DryRunOutcome(r.p.UserID, in); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("want a refusal naming %q, got %v", want, err)
+		}
+	}
+	refused("1 free microVM places and this plan has 2 pipelines")
+	vms.free = 2
+	if _, err := r.s.DryRunOutcome(r.p.UserID, in); err != nil {
+		t.Fatal(err)
+	}
+	in.Sessions = []OutcomeSession{{Title: "Export API", Prompt: "Add the endpoint.", Stages: []OutcomeStageInput{{Kind: "code", Tool: "opencode"}, {Kind: "merge", Tool: "opencode"}}}}
+	vms.signKnown = true
+	refused("GitHub sign-in")
+	vms.signIns = []string{"GH_TOKEN"}
+	if _, err := r.s.DryRunOutcome(r.p.UserID, in); err != nil {
+		t.Fatal(err)
+	}
+	in.ProjectID = r.project.ID
+	refused("repository on GitHub")
+	r.s.SetPipelineVMs(nil)
+	in.ProjectID = github.ID
+	refused("cannot make microVMs")
 }

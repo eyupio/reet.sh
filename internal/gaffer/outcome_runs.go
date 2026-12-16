@@ -151,6 +151,9 @@ type OutcomeInput struct {
 	// AutoMerge lets every pipeline of this outcome merge by itself once it is
 	// green, unless a pipeline says otherwise. It is the person's own choice.
 	AutoMerge bool `json:"autoMerge"`
+	// EachInVM has every pipeline work in a reet microVM of its own, made
+	// when its first stage starts, instead of in the project's folder.
+	EachInVM bool `json:"eachInVm"`
 	// AutoReport has Gaffer report across the outcome by itself when a
 	// pipeline finishes or stops. Each report is one model request, and it
 	// only ever proposes.
@@ -700,6 +703,11 @@ func (s *Service) planOutcome(uid int64, in OutcomeInput) (o store.GafferOutcome
 			return o, false, invalid("images", "The brief and its attached images must fit in "+strconv.Itoa(MaxOutcomePromptBytes)+" bytes together. Shorten the brief or attach fewer images.")
 		}
 	}
+	if in.EachInVM {
+		if err = s.vmRoom(uid, project, sessions); err != nil {
+			return o, false, err
+		}
+	}
 	if !validBalanceBelow(in.BalanceBelow) {
 		return o, false, invalid("balance", "Choose between 5 and 90 percent for when a backup takes over.")
 	}
@@ -722,7 +730,7 @@ func (s *Service) planOutcome(uid int64, in OutcomeInput) (o store.GafferOutcome
 	if in.PullLatest != "" && in.PullLatest != "yes" && in.PullLatest != "no" {
 		return o, false, invalid("pullLatest", "Choose GitHub's latest code, this machine's copy, or the project's default.")
 	}
-	o = store.GafferOutcome{ID: id, Objective: objective, AgentID: project.Host, ProjectID: project.ID, ProjectName: project.Name, Dir: project.Dir, Tool: in.Tool, Model: model, Effort: effort, Provider: providerSource, Trust: in.Trust, Yolo: in.Yolo, PullLatest: in.PullLatest, Images: append([]string(nil), in.Images...), Automation: in.Automation, ControllerID: in.ControllerID, BalanceBelow: balanceBelow, AutoReport: in.AutoReport, ProviderID: provider.ID, MaxReviews: in.MaxReviews, Hours: in.Hours, Sessions: sessions, UsedKeys: outcomeSessionKeys(sessions)}
+	o = store.GafferOutcome{ID: id, Objective: objective, AgentID: project.Host, ProjectID: project.ID, ProjectName: project.Name, Dir: project.Dir, Tool: in.Tool, Model: model, Effort: effort, Provider: providerSource, Trust: in.Trust, Yolo: in.Yolo, PullLatest: in.PullLatest, Images: append([]string(nil), in.Images...), Automation: in.Automation, ControllerID: in.ControllerID, EachInVM: in.EachInVM, BalanceBelow: balanceBelow, AutoReport: in.AutoReport, ProviderID: provider.ID, MaxReviews: in.MaxReviews, Hours: in.Hours, Sessions: sessions, UsedKeys: outcomeSessionKeys(sessions)}
 	if in.Template != nil {
 		o.TemplateID, o.TemplateVersion, o.TemplateName = in.Template.ID, in.Template.Version, in.Template.Name
 	}

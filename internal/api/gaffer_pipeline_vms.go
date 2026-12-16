@@ -27,6 +27,15 @@ func (p pipelineVMs) Free(uid int64, host string) (int, bool) {
 	return max(0, caps.Capabilities.VMHost.MaxVMs-len(vms)), true
 }
 
+// SignIns is what the host says it hands each VM when it starts.
+func (p pipelineVMs) SignIns(uid int64, host string) ([]string, bool) {
+	caps, err := p.s.st.RemoteCapabilitiesFor(uid, host)
+	if err != nil || caps.Capabilities.VMHost == nil {
+		return nil, false
+	}
+	return caps.Capabilities.VMHost.SignIns, true
+}
+
 // Make takes up the VM named resume when it and its clone are still there, and
 // otherwise makes one, removing what an earlier attempt left of it.
 func (p pipelineVMs) Make(ctx context.Context, uid int64, host, projectID, resume string, recorded func(string)) (store.GafferPipelineVM, error) {

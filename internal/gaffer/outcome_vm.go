@@ -2,6 +2,8 @@ package gaffer
 
 import (
 	"context"
+	"slices"
+	"strconv"
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/store"
@@ -17,6 +19,9 @@ type PipelineVMs interface {
 	// Free is how many more VMs the host can hold. known is false when the
 	// host has not said.
 	Free(uid int64, host string) (free int, known bool)
+	// SignIns names what the host hands each VM when it starts (GH_TOKEN
+	// among them); known is false when the host has not said.
+	SignIns(uid int64, host string) (names []string, known bool)
 }
 
 func (s *Service) SetPipelineVMs(v PipelineVMs) {
@@ -108,4 +113,30 @@ func (s *Service) prepareVM(ctx context.Context, o store.GafferOutcome, item sto
 	}
 	after, row := stored(after)
 	return after, row, true, true
+}
+
+// vmRoom refuses a plan that could not run each pipeline in a VM: the project
+// has no repository on GitHub to clone, the host has fewer free places than
+// the plan has pipelines, or a stage merges where no GH_TOKEN is handed in.
+func (s *Service) vmRoom(uid int64, project store.FolderProject, sessions []store.GafferOutcomeSession) error {
+	s.mu.Lock()
+	vms := s.vms
+	s.mu.Unlock()
+	switch {
+	case vms == nil:
+		return invalid("eachInVm", "This controller cannot make microVMs.")
+	case project.Origin == "" && project.Remote == "":
+		return invalid("eachInVm", "A reet microVM needs a project with a repository on GitHub.")
+	}
+	if free, known := vms.Free(uid, project.Host); known && free < len(sessions) {
+		return invalid("eachInVm", "The machine has "+strconv.Itoa(free)+" free microVM places and this plan has "+strconv.Itoa(len(sessions))+" pipelines. Remove some pipelines, or free a place on Machines.")
+	}
+	for _, piece := range sessions {
+		for _, stage := range piece.Stages {
+			if names, known := vms.SignIns(uid, project.Host); stage.Kind == "merge" && known && !slices.Contains(names, "GH_TOKEN") {
+				return invalid("eachInVm", "A microVM merges with a GitHub sign-in, and the machine hands none to its VMs. Set one with reet agent vm signin set GH_TOKEN there, or have the stage stop before the merge.")
+			}
+		}
+	}
+	return nil
 }

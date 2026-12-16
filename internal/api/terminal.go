@@ -390,10 +390,6 @@ func (s *server) terminalCreate(w http.ResponseWriter, r *http.Request) {
 		writeErrCode(w, 409, "vm_destroyed", "agentId", gone, "")
 		return
 	}
-	if asleep := s.wakeKeptVM(r.Context(), uid, in.AgentID); asleep != "" {
-		writeErrCode(w, 409, "vm_not_started", "agentId", asleep, "")
-		return
-	}
 	// The project is checked before any machine is asked, so an unknown
 	// project is refused the same way whether the machine is online or not.
 	// The store checks it again when it reserves the session. A resend of a
@@ -412,6 +408,11 @@ func (s *server) terminalCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.terminalCreateDeskPane(uid, in.AgentID, in.DeskPane, &create)
+	// Last, once nothing the controller knows refuses the session: a kept VM is not booted for a start that cannot be.
+	if asleep := s.wakeKeptVM(r.Context(), uid, in.AgentID); asleep != "" {
+		writeErrCode(w, 409, "vm_not_started", "agentId", asleep, "")
+		return
+	}
 	session, started, err := s.terminals.CreateSession(r.Context(), uid, in.AgentID, in.RequestID, create)
 	if err != nil {
 		s.terminalCreateError(w, err, uid, in.AgentID, in.Tool)

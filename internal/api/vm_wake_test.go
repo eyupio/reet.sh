@@ -11,9 +11,13 @@ import (
 )
 
 // start asks, as the signed-in browser does, for a shell on a machine.
-func (f *browseAPI) start(t *testing.T, agent string) (int, map[string]any) {
+func (f *browseAPI) start(t *testing.T, agent string, extra ...map[string]any) (int, map[string]any) {
 	t.Helper()
-	body, _ := json.Marshal(launchBody(agent, strings.Repeat("a", 32), nil))
+	var more map[string]any
+	if len(extra) > 0 {
+		more = extra[0]
+	}
+	body, _ := json.Marshal(launchBody(agent, strings.Repeat("a", 32), more))
 	return f.ask(t, "POST", "/api/v2/terminal/sessions", string(body))
 }
 
@@ -90,5 +94,18 @@ func TestAStartElsewhereStartsNoVM(t *testing.T) {
 	}
 	if len(f.vmMakesSent()) != 0 {
 		t.Fatalf("a host was asked %+v", f.sentRequests())
+	}
+}
+
+// A start that is refused for its project leaves the VM shut down: nothing is booted for a session that cannot be.
+func TestAStartRefusedForItsProjectLeavesTheVMKept(t *testing.T) {
+	f, vm, p := keptVM(t, vmAgainCaps())
+	asked := len(f.sentRequests())
+	code, out := f.start(t, vm.ID, map[string]any{"projectId": p.ID, "dir": "/home/tester/elsewhere"})
+	if code < 400 || out["code"] == "vm_not_started" {
+		t.Fatal(code, out)
+	}
+	if len(f.sentRequests()) != asked || f.vmRecord(t, vm.ID).KeptAt == 0 {
+		t.Fatalf("the VM was started for it: %+v", f.sentRequests()[asked:])
 	}
 }

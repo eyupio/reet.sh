@@ -10,8 +10,9 @@ What changed.
 - `(*server).wakeKeptVM` (`internal/api/sync_control.go`): for a kept VM it asks the host to start it
   (`startKeptVM`, as the Machines button does), clears the kept mark, records `vm-start` with `because`, and waits
   up to `vmConnectWait` for the VM's own agent. Anything that is not a kept VM answers at once.
-- `terminalCreate` calls it after the destroyed-VM check and answers 409 `vm_not_started` with the host's sentence
-  when the VM cannot start. Continue, a new session and a backlog item's start all go through there.
+- `terminalCreate` calls it last, after the project checks and just before the session is asked for, so a start
+  refused for its project boots nothing. It answers 409 `vm_not_started` with the host's sentence when the VM
+  cannot start. Continue, a new session and a backlog item's start all go through there.
   `gafferStartAgentSession` calls it before it reads what the machine can start.
 - `GET /api/v2/terminal/machines` marks a kept VM `kept`. The session page no longer greys **Continue with history**
   out for one, and gives the request 60 seconds as it does a chat's.
@@ -34,3 +35,7 @@ VM, so the boot time against the 60 seconds is the spike's 8 to 9 seconds, not a
 Left. A project run's precheck does not start a kept VM: it waits and says the machine is unavailable. The page
 does not say that Continue will start the VM first. The projects bar, desks and the start flows still read a kept
 VM as "machine not ready". Activity has no sentence for `vm-keep` or `vm-start`.
+
+Review, automated. The review bot found that the wake ran before the project checks, so a start naming the wrong
+project booted the VM and could hide the project's own refusal. Fixed: the wake is the last step
+(`TestAStartRefusedForItsProjectLeavesTheVMKept`, seen to fail first).

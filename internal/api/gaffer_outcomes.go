@@ -1006,6 +1006,12 @@ func (o outcomeStarter) StartOutcomeSession(ctx context.Context, uid int64, in g
 			return refusal(err)
 		}
 	}
+	// A stage in a VM that was shut down with its work starts the VM again first; nothing is sent until it is back.
+	if !s.terminalCreateRecorded(uid, in.AgentID, in.RequestID) {
+		if asleep := s.wakeKeptVM(ctx, uid, in.AgentID); asleep != "" {
+			return "", "", errors.New(asleep + " No session was started.")
+		}
+	}
 	s.isolateWorktree(uid, in.AgentID, in.RequestID, &create)
 	// The stage's worker is given reet's two skill tools where its machine
 	// takes them. The connection is bound to the session as it is reserved,

@@ -62,3 +62,18 @@ func TestTheControllersLookReadsOnlyOutcomesItMayStillHaveWorkFor(t *testing.T) 
 		t.Fatalf("the look does not use the live index: %q %v", plan, err)
 	}
 }
+
+func TestMachineForIsTheOutcomesUntilThePipelineHasAVM(t *testing.T) {
+	o := GafferOutcome{AgentID: "host", ProjectID: "p-host", Dir: "/work/site"}
+	vm := func(state string) GafferOutcomeSession {
+		return GafferOutcomeSession{VM: &GafferPipelineVM{State: state, AgentID: "vm1", ProjectID: "p-vm", Dir: "/vm/site"}}
+	}
+	for name, item := range map[string]GafferOutcomeSession{"none": {}, "preparing": vm("preparing"), "failed": vm("failed")} {
+		if a, p, d := o.MachineFor(item); a != "host" || p != "p-host" || d != "/work/site" {
+			t.Fatalf("%s: got %q %q %q", name, a, p, d)
+		}
+	}
+	if a, p, d := o.MachineFor(vm("ready")); a != "vm1" || p != "p-vm" || d != "/vm/site" {
+		t.Fatalf("ready: got %q %q %q", a, p, d)
+	}
+}

@@ -11,7 +11,7 @@
   import { agentDefaults, defaultLabel, modelOptions, modelStatus, recentModels, starLabel, type MachineModels, type ModelFavourite } from '../models'
   import { MAX_PROMPT_BYTES, cleanModel, holdEffort, modelSuggestions, notStartedText, refusalText, toolName, validateModel } from '../agentLaunch'
   import { baseKey, baseQuestion, type BaseLaunch } from '../baseGate'
-  import { afterLaunch, baseFor, inMicroVM, microVMRepo, chatEffort, defaultTitle, effortsFor, initialChoice, runRefusalText, sentence, startable, startedLine, summary, toCreate, toSelectionRun, withAgent, withHome, withProject, withSelection, sendKey, yoloCanStart, yoloGates,
+  import { afterLaunch, baseFor, inMicroVM, microVMRepo, vmOnly, chatEffort, defaultTitle, effortsFor, initialChoice, runRefusalText, sentence, startable, startedLine, summary, toCreate, toSelectionRun, withAgent, withHome, withProject, withSelection, sendKey, yoloCanStart, yoloGates,
     type LaunchChoice, type LaunchCreate, type LaunchDefaults, type SelectionRunRequest, type SentencePart } from '../launchBar'
   import { createTerminal, getFolderProject, getSelectionRun, launchProgress, launchUpload, listBranches, machineModels, readiness, refreshMachineModels, refusalSentence, retrySelectionMember, sessionHref, startSelectionRun, TerminalError,
     type BranchesResult, type FolderProject, type TerminalMachine, type TerminalPrompt, type TerminalSession } from '../terminal/api'
@@ -588,7 +588,11 @@
       return out
     }
     if (slot === 'machine') return (machines ?? []).filter(m => !m.parentId).map(m => { const why = readiness(m); return { value: m.agentId, label: m.host, disabled: !!why, reason: why || undefined } })
-    if (slot === 'runs') return [{ value: 'vm', label: 'a reet microVM' }, { value: 'machine', label: 'the machine itself' }]
+    if (slot === 'runs') {
+      // A machine set to VM only starts no agent on itself: the choice is shown, and why it cannot be made.
+      const only = !!choice && vmOnly(choice, shownProjects ?? [], machines ?? [])
+      return [{ value: 'vm', label: 'a reet microVM' }, { value: 'machine', label: 'the machine itself', disabled: only, reason: only ? 'This machine is set to VM only.' : undefined }]
+    }
     if (slot === 'branch') {
       const read = branchFilter?.result ?? branches
       const names = read && read !== 'failed' ? read.branches : []
@@ -606,7 +610,7 @@
     if (slot === 'model') return cleanModel(choice.model)
     if (slot === 'project') return choice.projectIds[0] ?? (choice.homeMachine ? HOME + choice.homeMachine : '')
     if (slot === 'machine') return choice.homeMachine ?? ''
-    if (slot === 'runs') return choice.onMachine ? 'machine' : 'vm'
+    if (slot === 'runs') return vm ? 'vm' : 'machine'
     if (slot === 'branch') return choice.branch
     if (slot === 'worktree') return choice.worktree ? 'yes' : 'no'
     if (slot === 'effort') return choice.effort

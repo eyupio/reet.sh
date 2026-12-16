@@ -162,7 +162,7 @@
  // machine reported of the folder.
  const projectRepo = $derived(pickedProject?.origin || pickedProject?.remote || '')
  const runs = $derived(vms ? vmChoice(machine, githubVisible || !!projectRepo) : undefined)
- const inVM = $derived(!!runs?.offer && !onMachine)
+ const inVM = $derived(!!runs?.offer && (!onMachine || !!runs.only))
  // A saved project started in a VM is cloned afresh there, so nothing about its folder on the machine applies.
  const savedInVM = $derived(inVM && !githubVisible)
  const choices = $derived(toolChoices(machine))
@@ -954,10 +954,10 @@
     <div class="field approvals" role="radiogroup" aria-labelledby={`${id}-runs-label`} aria-describedby={`${id}-runs-why${savedInVM ? ` ${id}-runs-clone` : ''}`}>
      <span class="legend" id={`${id}-runs-label`}>Runs</span>
      <div class="approval-choices">
-      <label class:on={!onMachine}><input type="radio" name={`${id}-runs`} value="vm" checked={!onMachine} disabled={locked} onchange={() => { onMachine = false; edited() }} />In a reet microVM</label>
-      <label class:on={onMachine}><input type="radio" name={`${id}-runs`} value="machine" checked={onMachine} disabled={locked} onchange={() => { onMachine = true; edited() }} />On the machine</label>
+      <label class:on={inVM}><input type="radio" name={`${id}-runs`} value="vm" checked={inVM} disabled={locked} onchange={() => { onMachine = false; edited() }} />In a reet microVM</label>
+      {#if !runs.only}<label class:on={onMachine}><input type="radio" name={`${id}-runs`} value="machine" checked={onMachine} disabled={locked} onchange={() => { onMachine = true; edited() }} />On the machine</label>{/if}
      </div>
-     <p class="hint" id={`${id}-runs-why`}>{onMachine ? `Runs on ${machine?.host} itself.` : runs.line}</p>
+     <p class="hint" id={`${id}-runs-why`}>{onMachine && !runs.only ? `Runs on ${machine?.host} itself.` : runs.line}</p>
      {#if savedInVM && pickedProject}<p class="hint" id={`${id}-runs-clone`}>It clones {projectRepo} from GitHub and the agent starts there{pickedProject.baseBranch ? `, on a branch from ${pickedProject.baseBranch}` : ''}. Work in {pickedProject.dir} that isn't on GitHub is not in it. Once its sessions are done reet destroys the microVM, unless its clone holds work that isn't on GitHub.</p>{/if}
     </div>
    {/if}

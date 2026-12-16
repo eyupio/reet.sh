@@ -34,7 +34,8 @@ export function vmHostDetail(report: VMHost | undefined): string {
   const memory = Math.round(report.memoryMiB / 1024 * 10) / 10
   const limits = `Up to ${report.maxVMs} ${one ? 'VM' : 'VMs'} at once, ${one ? '' : 'each '}with ${report.cpus} ${report.cpus === 1 ? 'CPU' : 'CPUs'}, ${memory} GiB of memory and a disk of up to ${report.diskGiB} GiB.`
   const names = report.signIns ?? []
-  return names.length ? `${limits} Each VM is handed ${list(names)} when it starts.` : limits
+  const only = report.only ? ' VM only: agents start in its VMs and not on the machine itself.' : ''
+  return (names.length ? `${limits} Each VM is handed ${list(names)} when it starts.` : limits) + only
 }
 
 /**
@@ -67,14 +68,18 @@ export function sessionMachines<M extends { agentId: string; host: string; gone?
  * under it (or in its place). Nothing for a machine that says nothing about VMs. `github` is whether what is being
  * started is a repository on GitHub, the only thing a VM can be given: it clones it for itself.
  */
-export function vmChoice(machine: { host: string; capabilities?: Capabilities } | undefined, github: boolean): { offer: boolean; line: string } | undefined {
+export function vmChoice(machine: { host: string; capabilities?: Capabilities } | undefined, github: boolean): { offer: boolean; line: string; only?: true } | undefined {
   const report = machine?.capabilities?.vmHost
   if (!machine || !report) return undefined
+  // The machine's owner set it to start agents in VMs only: the machine itself is not a choice.
+  const only = report.only ? { only: true as const } : {}
   const why = vmHostMissing(report)[0]
-  if (why) return { offer: false, line: `${machine.host} cannot run reet microVMs yet. ${why.replace(/\.$/, '')}.` }
+  if (why) return { offer: false, ...only, line: `${machine.host} cannot run reet microVMs yet. ${why.replace(/\.$/, '')}.` }
   // The controller refuses a start in a VM on a machine that cannot both make one and end it.
-  if (!machine.capabilities?.vmMake || !machine.capabilities?.vmEnd) return { offer: false, line: `${machine.host} needs a newer reet to start a session in a reet microVM.` }
-  if (!github) return { offer: false, line: 'A reet microVM needs a repository on GitHub. Choose From GitHub to start in one.' }
-  const line = `A fresh reet microVM from this machine's template. Nothing else on ${machine.host} is visible to it.`
-  return { offer: true, line: (report.signIns ?? []).includes('GH_TOKEN') ? line : `${line} Its microVMs are handed no GitHub sign-in, so only a public repository can be cloned and nothing can be pushed.` }
+  if (!machine.capabilities?.vmMake || !machine.capabilities?.vmEnd) return { offer: false, ...only, line: `${machine.host} needs a newer reet to start a session in a reet microVM.` }
+  if (!github) return { offer: false, ...only, line: report.only ? `${machine.host} is set to VM only, and a reet microVM needs a repository on GitHub. Choose From GitHub to start there.` : 'A reet microVM needs a repository on GitHub. Choose From GitHub to start in one.' }
+  let line = `A fresh reet microVM from this machine's template. Nothing else on ${machine.host} is visible to it.`
+  if (!(report.signIns ?? []).includes('GH_TOKEN')) line += ' Its microVMs are handed no GitHub sign-in, so only a public repository can be cloned and nothing can be pushed.'
+  if (report.only) line += ` ${machine.host} is set to VM only, so agents start there in a reet microVM and not on the machine itself.`
+  return { offer: true, ...only, line }
 }

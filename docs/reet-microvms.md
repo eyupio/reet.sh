@@ -92,6 +92,22 @@ a reet from before this starts none from the web, and the page says why.
 A VM you shut down yourself with `reet agent vm stop NAME`, or that stopped when its machine restarted, is not said
 to be kept and has no **Start it again**: start it on the machine.
 
+## VM only
+
+`reet agent vm only on`, run on a machine with VMs on, makes it start agents in its VMs and nowhere else. The
+machine itself refuses any new agent session or chat on it, whatever asks. Plain shells and desks still open
+there, and agents already running on it keep running.
+
+Where a session is started, **On the machine** is then not a choice for that machine, and the line under **Runs**
+says it is set to VM only. Its card on **Machines** says so too. A project with no repository on GitHub cannot start
+there at all, since a reet microVM clones from GitHub.
+
+`reet agent vm only off` lets agents start on the machine again. Turning VMs off leaves VM only as it is, so the
+machine then starts no agent until VMs are on again. `reet agent vm status` shows the setting.
+
+VM only keeps agents contained. It is not a wall against the controller, which is trusted with the machine and can
+still open a shell there; `reet agent lock` is what stops the controller.
+
 ## Limits
 
 A machine runs 2 VMs at once by default, each with 2 CPUs, 4 GiB of memory and a disk that can grow to 20 GiB.

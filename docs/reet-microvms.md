@@ -37,6 +37,12 @@ It asks about each step in turn and does nothing you did not say yes to:
 
 A step that is done already says so and asks nothing, so the set-up is safe to run again.
 
+A machine enrolled with a personal API token cannot enrol a VM, since a VM needs the machine's own credential. The
+set-up notices that first, says so, and offers to enrol the machine again there and then: you copy a code from
+**Machines**, **Add a machine** and type it at the hidden prompt. Everything else about the machine is kept, and the
+agent is restarted. Until then the machine's card on **Machines** and `reet agent vm status` say it cannot run VMs, and
+why, instead of a VM failing to start.
+
 Installing reet on a machine with `--terminal`, `reet agent enroll` and `reet agent terminal setup` each ask once,
 in a terminal, whether to run the set-up, with no as the answer if you press Enter. Without a terminal they ask
 nothing and VMs stay off. An install that is handed its enrolment code in `REET_ENROL_CODE` is not asked either,

@@ -133,6 +133,25 @@ func vmSetup(config, version string, consented bool, in io.Reader, out io.Writer
 	step := func(n int, title string) { fmt.Fprintf(out, "\n%d of 4  %s\n", n, title) }
 	fmt.Fprintf(out, "reet · run agent sessions in VMs on %s\n", c.Host)
 
+	if c.Token != "" {
+		fmt.Fprintln(out, "\n  ! This machine is enrolled with a personal token. A VM needs the machine's own credential, so it has to be enrolled again.")
+		fmt.Fprintf(out, "  Open %s, choose Machines, Add a machine, and copy the enrolment code it shows. Nothing else about this machine changes.\n", c.Server)
+		yes, err := ask("Enrol this machine again now?", "yes")
+		if err != nil {
+			return err
+		}
+		if !yes {
+			return errors.New("VMs need this machine enrolled again. Run " + again + " when you have a code")
+		}
+		// shortcut: the default service name, since set-up has no --service-prefix; add the flag if anyone renames the service.
+		if err := enrolAgain(config, "", "reet", in, out, version); err != nil {
+			return fmt.Errorf("%w. Run %s to try again", err, again)
+		}
+		if c, err = loadAgentConfig(config); err != nil {
+			return err
+		}
+	}
+
 	step(1, "This machine")
 	missing := vmCheck(h, c, false)
 	if !c.TerminalEnabled {

@@ -290,3 +290,58 @@ func TestVMSetupAsksToHandAKeyNotForTheKey(t *testing.T) {
 		t.Fatalf("questions: %v\n%s", err, out)
 	}
 }
+
+func TestVMSetupEnrolsAPersonalTokenMachineAgain(t *testing.T) {
+	c := newCodeController(t)
+	config, restarts := tokenEnrolled(t, c, true)
+	vmStubs(t)
+	_, _ = preparing(t)
+	atATerminal(t)
+	typed(t, "a-hidden-value\n")
+	t.Setenv("REET_ENROL_CODE", c.code(t))
+	before := loaded(t, config)
+	out, err := vmSetupRun(t, config, "yes\nyes\n\nyes\nno\n")
+	if err != nil {
+		t.Fatalf("set-up: %v\n%s", err, out)
+	}
+	after := loaded(t, config)
+	if before.Token == "" || after.Token != "" || after.Secret == before.Secret || !after.VMs.On {
+		t.Fatalf("token %q -> %q, VMs on=%v", before.Token, after.Token, after.VMs != nil && after.VMs.On)
+	}
+	for _, want := range []string{"enrolled with a personal token", "Machines, Add a machine", "Enrolled studio again with a code"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("set-up did not say %q:\n%s", want, out)
+		}
+	}
+	if !strings.HasSuffix(out, vmReady) || len(*restarts) != 1 {
+		t.Fatalf("ended %q after %d restarts", out, len(*restarts))
+	}
+}
+
+func TestVMSetupChangesNothingWhenAPersonalTokenIsKept(t *testing.T) {
+	c := newCodeController(t)
+	config, restarts := tokenEnrolled(t, c, true)
+	vmStubs(t)
+	atATerminal(t)
+	before := loaded(t, config)
+	out, err := vmSetupRun(t, config, "no\n")
+	if err == nil || !strings.Contains(err.Error(), "reet agent vm setup") {
+		t.Fatalf("set-up declined: %v\n%s", err, out)
+	}
+	if after := loaded(t, config); after.Token != before.Token || after.Secret != before.Secret || len(*restarts) != 0 {
+		t.Fatal("a declined enrolment changed the machine")
+	}
+}
+
+func TestACheckSaysAPersonalTokenCannotHostVMs(t *testing.T) {
+	check := vmCheck
+	h := vmhost.New(t.TempDir(), vmhost.Limits{})
+	if missing := check(h, agentConfig{Token: "personal"}, false); len(missing) == 0 || !strings.Contains(missing[0], "personal token") || !strings.Contains(missing[0], "reet agent vm setup") {
+		t.Fatalf("a personal token: %q", missing)
+	}
+	for _, line := range check(h, agentConfig{ID: "a", Secret: "b"}, false) {
+		if strings.Contains(line, "personal token") {
+			t.Fatalf("a machine with its own credential: %q", line)
+		}
+	}
+}

@@ -34,13 +34,13 @@ func (r *agentReq) handleVMMake(op *terminalproto.VMMake) error {
 		r.reply.Body = terminalproto.VMMakeResult{Reason: terminalproto.VMMakeDenied}
 		return r.send(callCtx, r.reply)
 	}
-	name, makeVM, limit := op.Name, opts.MakeVM, vmMakeAnswerAfter-vmMakeStopBefore
+	name, again, makeVM, limit := op.Name, op.Again, opts.MakeVM, vmMakeAnswerAfter-vmMakeStopBefore
 	return r.aside(callCtx, r.reply, vmSlot, &vmsRunning, vmMakeAnswerAfter,
 		terminalproto.VMMakeResult{Reason: terminalproto.VMMakeBusy}, terminalproto.VMMakeResult{Reason: terminalproto.VMMakeTimedOut},
 		func(ctx context.Context) terminalproto.Body {
 			ctx, cancel := context.WithTimeout(ctx, limit)
 			defer cancel()
-			return makeVM(ctx, name)
+			return makeVM(ctx, name, again)
 		})
 }
 
@@ -50,10 +50,17 @@ func (r *agentReq) handleVMEnd(op *terminalproto.VMEnd) error {
 		r.reply.Body = terminalproto.VMEndResult{Reason: terminalproto.VMMakeDenied}
 		return r.send(callCtx, r.reply)
 	}
-	name, keep, endVM := op.Name, op.Keep, opts.EndVM
+	name, keep, endVM, sized := op.Name, op.Keep, opts.EndVM, r.features.Has(terminalproto.VMAgainFeature)
 	// The VM slot, held until the work has ended: a delete cannot be
 	// stopped, and no VM is made beside one.
 	return r.asideHolding(callCtx, r.reply, vmSlot, &vmsRunning, vmEndAnswerAfter, true,
 		terminalproto.VMEndResult{Reason: terminalproto.VMMakeBusy}, terminalproto.VMEndResult{Reason: terminalproto.VMMakeTimedOut},
-		func(ctx context.Context) terminalproto.Body { return endVM(ctx, name, keep) })
+		func(ctx context.Context) terminalproto.Body {
+			result := endVM(ctx, name, keep)
+			if !sized {
+				// A controller from before vm-again-v1 refuses a field it does not know.
+				result.DiskBytes = 0
+			}
+			return result
+		})
 }

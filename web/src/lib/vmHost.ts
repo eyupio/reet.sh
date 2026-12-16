@@ -37,10 +37,13 @@ export function vmHostDetail(report: VMHost | undefined): string {
   return names.length ? `${limits} Each VM is handed ${list(names)} when it starts.` : limits
 }
 
-/** A host's VMs, by name. A VM's record is named `<name>.<its host's name>`; the name has no dot. */
-export function vmsOf(vms: readonly { id: string; host: string; parentId?: string }[] | undefined, hostId: string): { id: string; name: string }[] {
+/**
+ * A host's VMs, by name. A VM's record is named `<name>.<its host's name>`; the name has no dot. A VM that was shut
+ * down with its disk because it holds work is `kept`: why, and the disk's size (0 when the host did not say).
+ */
+export function vmsOf(vms: readonly { id: string; host: string; parentId?: string; keptAt?: number; keptBecause?: string; keptBytes?: number }[] | undefined, hostId: string): { id: string; name: string; kept?: { because: string; bytes: number } }[] {
   if (!hostId) return []
-  return (vms ?? []).filter(vm => vm.parentId === hostId).map(vm => ({ id: vm.id, name: vm.host.split('.')[0] })).sort((a, b) => a.name.localeCompare(b.name))
+  return (vms ?? []).filter(vm => vm.parentId === hostId).map(vm => ({ id: vm.id, name: vm.host.split('.')[0], ...(vm.keptAt ? { kept: { because: vm.keptBecause ?? '', bytes: vm.keptBytes ?? 0 } } : {}) })).sort((a, b) => a.name.localeCompare(b.name))
 }
 
 export function vmCount(n: number): string {

@@ -304,7 +304,10 @@ type Capabilities struct {
 	VMMake bool `json:"vmMake,omitempty"`
 	// VMEnd is sent only when vm-end-v1 was negotiated: the machine's
 	// controller may ask it to end one of its VMs.
-	VMEnd           bool      `json:"vmEnd,omitempty"`
+	VMEnd bool `json:"vmEnd,omitempty"`
+	// VMAgain is sent only when vm-again-v1 was negotiated, by a machine that
+	// hosts VMs: its controller may ask it to start one it kept.
+	VMAgain         bool      `json:"vmAgain,omitempty"`
 	ProtocolVersion int       `json:"protocolVersion"`
 	OS              string    `json:"os"`
 	OSUser          string    `json:"osUser"`
@@ -422,6 +425,9 @@ func (c Capabilities) Validate() error {
 	}
 	if c.VMEnd {
 		features = append(features, VMEndFeature)
+	}
+	if c.VMAgain {
+		features = append(features, VMAgainFeature)
 	}
 	if c.SoftwareMirrorFirst {
 		features = append(features, SoftwareMirrorFirstFeature)
@@ -568,6 +574,9 @@ func (c Capabilities) ValidateFor(features string) error {
 		return ErrInvalid
 	}
 	if c.VMEnd && !SupportsVMEnd(features) {
+		return ErrInvalid
+	}
+	if c.VMAgain && !SupportsVMAgain(features) {
 		return ErrInvalid
 	}
 	if c.AgentAccounts && !(c.TerminalControl && c.TerminalEnabled && SupportsAgentAccounts(features)) {

@@ -56,7 +56,13 @@ func (f *browseAPI) addVM(t *testing.T, parent, name string) store.SyncAgent {
 // destroy asks, as the signed-in browser does, for a machine's record to be destroyed.
 func (f *browseAPI) destroy(t *testing.T, id string) (int, map[string]any) {
 	t.Helper()
-	r := httptest.NewRequest("PATCH", "/api/v2/sync/agents", strings.NewReader(`{"id":"`+id+`","action":"destroy"}`))
+	return f.control(t, id, "destroy")
+}
+
+// control asks, as the signed-in browser does, for action on one machine's record.
+func (f *browseAPI) control(t *testing.T, id, action string) (int, map[string]any) {
+	t.Helper()
+	r := httptest.NewRequest("PATCH", "/api/v2/sync/agents", strings.NewReader(`{"id":"`+id+`","action":"`+action+`"}`))
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Origin", "https://reet.example")
 	r.AddCookie(&http.Cookie{Name: sessionCookie, Value: f.cookie})

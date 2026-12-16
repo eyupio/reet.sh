@@ -599,6 +599,10 @@ func Open(dir string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := st.migrateOwnCopyRemovals(); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err := st.migrateSkillBackups(); err != nil {
 		db.Close()
 		return nil, err

@@ -131,5 +131,53 @@ try {
       expect(errors).toEqual([])
     } finally { await context.close() }
   }
+  // A kept VM: shut down with its disk because it holds work. Its row says so and why, and it is started again, or
+  // destroyed, from there.
+  const why = 'studio has 2 commits in acme/app that were not pushed.'
+  const kept = vms.map(vm=>vm.id==='vm-a'?{...vm,keptAt:Math.floor(Date.now()/1000),keptBecause:why,keptBytes:1288490189}:vm)
+  const off = 'studio is not connected, so vm-a41f cannot be started from here. Connect it, or run reet agent vm start vm-a41f on it.'
+  for (const [width,theme] of [[1440,'light'],[390,'dark']]) {
+    const asked=[]
+    let refuse=true
+    const {page,context,errors}=await openWorkspace(browser,{width,height:900,theme,touch:width<=800,sync:{...sync,vms:kept},routes:{
+      '/api/v2/machines/health':{serverNow:Date.now(),machines:[{agentId:'machine-studio',host:'studio',state:'connected',capabilities:{vmHost:reports.can},
+        connection:{connected:true,reportFresh:true,reportAt:Date.now(),report:{scope:'host',memory:{},disk:{}}}}]},
+      '/api/v2/sync/agents':request=>{asked.push(request.postDataJSON());return refuse?{status:409,json:{error:off}}:{...sync,vms}},
+    }})
+    try {
+      await page.goto(`${base}/machines`)
+      const row=page.locator('.vm-list li').filter({hasText:'vm-a41f'})
+      await expect(row.getByText('kept · 1.2 GiB',{exact:true})).toBeVisible()
+      await expect(row.getByText(why,{exact:true})).toBeVisible()
+      // Only a kept VM is started again from here.
+      const start=page.getByRole('button',{name:'Start vm-a41f on studio again'})
+      await expect(start).toHaveText('Start it again')
+      await expect(page.getByRole('button',{name:/^Start vm-/})).toHaveCount(1)
+      await expect(page.getByText(/^kept/)).toHaveCount(1)
+      const destroy=page.getByRole('button',{name:'Destroy vm-a41f on studio'})
+      if(width===390) for(const b of [start,destroy]) expect((await b.boundingBox()).height).toBeGreaterThanOrEqual(44)
+      if(shots) await page.screenshot({path:`${shots}/vm-kept-${width}-${theme}.png`,fullPage:true})
+      // Destroying a kept VM says what would be lost with it.
+      await destroy.click()
+      const dialog=page.getByRole('dialog',{name:'Destroy vm-a41f on studio?'})
+      await expect(dialog.getByText(`${body} reet kept it because: ${why}`,{exact:true})).toBeVisible()
+      await dialog.getByRole('button',{name:'Cancel'}).click()
+      expect(asked).toEqual([])
+      // What the controller refuses is said, and the VM stays kept.
+      await start.click()
+      await expect(page.getByText(off,{exact:true})).toBeVisible()
+      expect(asked).toEqual([{id:'vm-a',action:'start'}])
+      await expect(row.getByText('kept · 1.2 GiB',{exact:true})).toBeVisible()
+      // Started, it is a VM like the other again.
+      refuse=false
+      await start.click()
+      await expect(page.getByText('Started vm-a41f on studio again.',{exact:true})).toBeVisible()
+      await expect(page.getByText(/^kept/)).toHaveCount(0)
+      await expect(page.getByRole('button',{name:/^Start vm-/})).toHaveCount(0)
+      await expect(page.locator('.vm-list li')).toHaveCount(2)
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true)
+      expect(errors).toEqual([])
+    } finally { await context.close() }
+  }
   console.log('machine vm host e2e passed')
 } finally { await browser.close() }

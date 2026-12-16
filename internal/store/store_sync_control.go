@@ -60,6 +60,12 @@ type SyncAgent struct {
 	// GoneAt is when a VM was destroyed. Its record is kept, with no secret, while a session of it can still be
 	// opened; it is not a VM anywhere that lists or counts them.
 	GoneAt int64 `json:"goneAt,omitempty"`
+	// KeptAt is when a VM was shut down with its disk kept, in Unix milliseconds, because nothing used it and
+	// it held work that is on GitHub nowhere. KeptBecause is the sentence that says which, and KeptBytes what
+	// its disk takes on its host, where the host said. All three are cleared when the VM is started again.
+	KeptAt      int64  `json:"keptAt,omitempty"`
+	KeptBecause string `json:"keptBecause,omitempty"`
+	KeptBytes   int64  `json:"keptBytes,omitempty"`
 }
 type SyncJob struct {
 	ID        string          `json:"id"`
@@ -98,6 +104,9 @@ func (s *Store) migrateSyncAgents() error {
 		{"enrol_codes", "parent_agent_id", "parent_agent_id TEXT NOT NULL DEFAULT ''"},
 		{"enrol_codes", "vm_name", "vm_name TEXT NOT NULL DEFAULT ''"},
 		{"sync_agents", "gone_at", "gone_at INTEGER NOT NULL DEFAULT 0"},
+		{"sync_agents", "kept_at", "kept_at INTEGER NOT NULL DEFAULT 0"},
+		{"sync_agents", "kept_because", "kept_because TEXT NOT NULL DEFAULT ''"},
+		{"sync_agents", "kept_bytes", "kept_bytes INTEGER NOT NULL DEFAULT 0"},
 	} {
 		ok, err := hasColumn(s.db, c.table, c.name)
 		if err != nil {
@@ -178,12 +187,12 @@ func (s *Store) enrollSyncAgentVia(uid int64, host, version, commit, via string,
 	return a, secret, nil
 }
 
-const agentCols = `id,host,version,source_commit,last_seen,paused,auto_update,skills_protocol,enrolled_via,skill_policy,parent_id,gone_at`
+const agentCols = `id,host,version,source_commit,last_seen,paused,auto_update,skills_protocol,enrolled_via,skill_policy,parent_id,gone_at,kept_at,kept_because,kept_bytes`
 
 func scanAgent(row interface{ Scan(...any) error }) (SyncAgent, error) {
 	var a SyncAgent
 	var protocol int
-	err := row.Scan(&a.ID, &a.Host, &a.Version, &a.Commit, &a.LastSeen, &a.Paused, &a.AutoUpdate, &protocol, &a.EnrolledVia, &a.SkillPolicy, &a.ParentID, &a.GoneAt)
+	err := row.Scan(&a.ID, &a.Host, &a.Version, &a.Commit, &a.LastSeen, &a.Paused, &a.AutoUpdate, &protocol, &a.EnrolledVia, &a.SkillPolicy, &a.ParentID, &a.GoneAt, &a.KeptAt, &a.KeptBecause, &a.KeptBytes)
 	a.SetSkillsProtocol(protocol)
 	a.LegacyToken = a.EnrolledVia == EnrolledByToken
 	return a, err
@@ -391,6 +400,26 @@ func revokeSyncAgentTx(tx *sql.Tx, uid int64, id string) ([]string, error) {
 		removed = append(removed, id)
 	}
 	return removed, nil
+}
+
+// MarkVMKept records that a VM's host shut it down and kept its disk, with why and what the disk takes. An id that
+// is not one of the account's VMs, or is one that was destroyed, is ErrUnknownMachine.
+func (s *Store) MarkVMKept(uid int64, id, because string, bytes, at int64) error {
+	return s.setVMKept(uid, id, because, bytes, at)
+}
+
+// ClearVMKept records that a kept VM was started again.
+func (s *Store) ClearVMKept(uid int64, id string) error { return s.setVMKept(uid, id, "", 0, 0) }
+
+func (s *Store) setVMKept(uid int64, id, because string, bytes, at int64) error {
+	r, err := s.db.Exec(`UPDATE sync_agents SET kept_at=?,kept_because=?,kept_bytes=? WHERE id=? AND user_id=? AND parent_id<>'' AND gone_at=0`, at, because, bytes, id, uid)
+	if err != nil {
+		return err
+	}
+	if n, _ := r.RowsAffected(); n == 0 {
+		return ErrUnknownMachine
+	}
+	return nil
 }
 
 // MarkVMGone is what the controller does once a VM's host has destroyed it. A VM with a session that can still be

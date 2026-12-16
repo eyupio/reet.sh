@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/ownfolders"
 	"github.com/eyupio/reet.sh/internal/store"
 )
 
@@ -80,6 +81,44 @@ func (s *server) registerSkillReconcile(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/v2/sync/skills/core", s.requireWriter(s.saveCoreSkills))
 	mux.HandleFunc("PATCH /api/v2/sync/skills/policy", s.requireWriter(s.changeMachineSkillPolicy))
 	mux.HandleFunc("POST /api/v2/sync/skills/retry", s.requireWriter(s.retrySyncSkills))
+	mux.HandleFunc("POST /api/v2/sync/skills/remove-copy", s.requireWriter(s.removeOwnCopy))
+}
+
+// removeOwnCopy asks a machine to remove one library skill's copy from one
+// agent's own skills folder. The machine compares the copy with the library's
+// before it removes anything, and refuses a copy that differs.
+func (s *server) removeOwnCopy(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		AgentID string `json:"agentId"`
+		Folder  string `json:"folder"`
+		Name    string `json:"name"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if !ownfolders.Has(in.Folder) {
+		writeErrCode(w, 400, errInvalidArgument, "folder", "That is not an agent's own skills folder.", "")
+		return
+	}
+	if !ownfolders.ValidName(in.Name) {
+		writeErrCode(w, 400, errInvalidArgument, "name", "That is not a plain skill name.", "")
+		return
+	}
+	err := s.st.RequestOwnCopyRemovalFor(s.uid(r), in.AgentID, in.Folder, in.Name, time.Now())
+	var refused store.ErrOwnCopyRemovalRefused
+	switch {
+	case errors.Is(err, store.ErrNoSuchMachine):
+		writeErrCode(w, 404, errMachineNotFound, "agentId", err.Error(), "")
+		return
+	case errors.As(err, &refused):
+		writeErrCode(w, 409, errConflict, "", err.Error(), "")
+		return
+	case err != nil:
+		writeErr(w, 500, err.Error())
+		return
+	}
+	s.eventRequest(r, "sync-skills-remove-copy", "", map[string]string{"agent": in.AgentID, "folder": in.Folder, "name": in.Name})
+	writeJSON(w, 202, map[string]string{"folder": in.Folder, "name": in.Name})
 }
 
 // syncActivityShown is how many activity lines the Sync page shows.
@@ -242,6 +281,17 @@ func (s *server) pollSkillsAgent(w http.ResponseWriter, r *http.Request, a store
 			log.Printf("skill retries of %s: %v", a.ID, err)
 		} else if len(retry) > 0 {
 			reply["retry"] = retry
+		}
+		// Taken only from a machine that says it can act on them: an older
+		// connector would ignore the field, and the request must survive
+		// until an updated one asks again.
+		if r.Header.Get("X-Reet-Remove-Copies") == "1" {
+			removals, err := s.st.TakeOwnCopyRemovalsFor(uid, a.ID)
+			if err != nil {
+				log.Printf("own copy removals of %s: %v", a.ID, err)
+			} else if len(removals) > 0 {
+				reply["removeCopies"] = removals
+			}
 		}
 	}
 	writeJSON(w, 200, reply)

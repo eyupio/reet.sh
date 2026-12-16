@@ -340,10 +340,13 @@
       action: async () => { if (await run(`forget-${group.id}`, () => forgetEnvironment(group.id))) onnotice(`Forgot ${groupLabel(group)}. Installed files are unchanged.`) },
     }
   }
-  function askDestroyVM(vm: { id: string; name: string }, host: string) {
+  async function startVM(vm: { id: string; name: string }, host: string) {
+    if (await run(`start-${vm.id}`, () => controlSyncAgent(vm.id, 'start'))) onnotice(`Started ${vm.name} on ${host} again.`)
+  }
+  function askDestroyVM(vm: { id: string; name: string; kept?: { because: string } }, host: string) {
     confirm = {
       title: `Destroy ${vm.name} on ${host}?`,
-      body: `This deletes the VM's disk on ${host}. Work on it that was not pushed is lost, and it cannot be undone.`,
+      body: `This deletes the VM's disk on ${host}. Work on it that was not pushed is lost, and it cannot be undone.${vm.kept?.because ? ` reet kept it because: ${vm.kept.because}` : ''}`,
       confirmLabel: 'Destroy VM',
       danger: true,
       action: async () => { if (await run(`destroy-${vm.id}`, () => controlSyncAgent(vm.id, 'destroy'))) onnotice(`Destroyed ${vm.name} on ${host}.`) },
@@ -488,7 +491,7 @@
           {@const vms = vmsOf(snapshot.vms, enrolled.id)}
           {#if vms.length}
             <!-- A VM is not a machine of its own: it is named under its host, connected or not, and nowhere else. -->
-            <div class="vm-host vm-list"><p class="vm-line">{vmCount(vms.length)}</p><ul aria-label={`VMs on ${enrolled.host}`}>{#each vms as vm (vm.id)}<li><span class="vm-name">{vm.name}</span>{#if canWrite}<button type="button" class="btn vm-destroy" disabled={!!busy} aria-label={`Destroy ${vm.name} on ${enrolled.host}`} onclick={() => askDestroyVM(vm, enrolled.host)}>{busy === `destroy-${vm.id}` ? 'Destroying…' : 'Destroy…'}</button>{/if}</li>{/each}</ul></div>
+            <div class="vm-host vm-list"><p class="vm-line">{vmCount(vms.length)}</p><ul aria-label={`VMs on ${enrolled.host}`}>{#each vms as vm (vm.id)}<li><span class="vm-name">{vm.name}</span>{#if vm.kept}<span class="vm-kept">kept{vm.kept.bytes ? ` · ${bytes(vm.kept.bytes)}` : ''}</span>{/if}{#if canWrite}{#if vm.kept}<button type="button" class="btn vm-destroy" disabled={!!busy} aria-label={`Start ${vm.name} on ${enrolled.host} again`} onclick={() => startVM(vm, enrolled.host)}>{busy === `start-${vm.id}` ? 'Starting…' : 'Start it again'}</button>{/if}<button type="button" class="btn vm-destroy" disabled={!!busy} aria-label={`Destroy ${vm.name} on ${enrolled.host}`} onclick={() => askDestroyVM(vm, enrolled.host)}>{busy === `destroy-${vm.id}` ? 'Destroying…' : 'Destroy…'}</button>{/if}{#if vm.kept?.because}<p class="vm-why">{vm.kept.because}</p>{/if}</li>{/each}</ul></div>
           {/if}
         {/if}
 
@@ -653,7 +656,9 @@
   .vm-host ul { list-style: disc inside; }
   .vm-host li + li, .vm-host ul + p, .vm-host .vm-line + p, .vm-host .vm-line + ul { margin-top: 4px; }
   .vm-list ul { list-style: none; }
-  .vm-list li { display: flex; align-items: center; gap: 12px; }
+  .vm-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+  /* A kept VM's reason sits under its row, the width of the list. */
+  .vm-list .vm-why { flex-basis: 100%; padding-left: 0; }
   .vm-destroy { min-height: 36px; padding: 4px 10px; font-size: 0.875rem; }
   @media (pointer: coarse) { .vm-destroy { min-height: 44px; } }
   .fleet { margin: 14px 0 0; }

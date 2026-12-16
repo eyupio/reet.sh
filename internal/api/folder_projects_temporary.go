@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -42,6 +43,86 @@ var temporaryMu sync.Mutex
 var temporaryGate struct {
 	sync.Mutex
 	removing map[string]bool
+}
+
+// vmIdle is when the clean-up first saw each VM with nothing using it, by the VM's id, and the newest session it
+// had then. It is forgotten whenever the VM is seen in use, away or started again, and with the controller's memory:
+// a restart only makes the wait longer.
+var vmIdle struct {
+	sync.Mutex
+	since map[string]vmIdleMark
+}
+
+type vmIdleMark struct {
+	at     time.Time
+	newest int64
+}
+
+// vmUsed forgets how long a VM has been idle.
+func vmUsed(id string) {
+	vmIdle.Lock()
+	defer vmIdle.Unlock()
+	delete(vmIdle.since, id)
+}
+
+// vmIdleFor is how long the clean-up has seen a VM with nothing using it, counted from its first such look.
+// newest is when a session on it last changed: a session that came and went between two looks changes it, and
+// the count starts again.
+func vmIdleFor(id string, newest int64, now time.Time) time.Duration {
+	vmIdle.Lock()
+	defer vmIdle.Unlock()
+	mark, seen := vmIdle.since[id]
+	if !seen || mark.newest != newest {
+		if vmIdle.since == nil {
+			vmIdle.since = map[string]vmIdleMark{}
+		}
+		vmIdle.since[id] = vmIdleMark{now, newest}
+		return 0
+	}
+	return now.Sub(mark.at)
+}
+
+// newestSessionOn is when a session on agent last changed, 0 with none.
+// shortcut: reads the account's own list of sessions (not a viewer's, the archived or any past the first hundred),
+// upgrade to a query of its own if a VM is ever shut down under such a session.
+func (s *server) newestSessionOn(uid int64, agent string) int64 {
+	sessions, _ := s.st.TerminalSessionsFor(uid)
+	var newest int64
+	for _, t := range sessions {
+		if t.AgentID == agent && t.UpdatedAt > newest {
+			newest = t.UpdatedAt
+		}
+	}
+	return newest
+}
+
+// cloneAnswerStands says the machine answered about the clone itself: busy, timed out, failed and denied say
+// nothing of what the clone holds, and nothing is done to a VM on the strength of them.
+func cloneAnswerStands(state terminalproto.RepoCloneState) bool {
+	switch state.Reason {
+	case "", terminalproto.RepoCloneNotRemovable, terminalproto.RepoCloneExists:
+		return true
+	}
+	return false
+}
+
+// keepVM asks host to shut its VM name down and keep its disk, and records the VM as kept, with why and what
+// its disk takes where the host said. It says whether the VM is now recorded as kept. A host that was asked and
+// not heard from may have shut it down, and a VM that is down and not called kept could be started by nobody
+// from here; so it is called kept, and the next look that finds it answering takes that back.
+func (s *server) keepVM(uid int64, vm, host store.SyncAgent, name, because string) bool {
+	if s.terminals == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.VMEndCallTimeout)
+	defer cancel()
+	result, err := s.terminals.EndVM(ctx, uid, host.ID, terminalproto.VMEnd{Name: name, Keep: true})
+	unheard := errors.Is(err, terminalbroker.ErrMachineTimeout) || errors.Is(err, terminalbroker.ErrMachineAnswer) ||
+		errors.Is(err, context.DeadlineExceeded) || err == nil && result.Reason == terminalproto.VMMakeTimedOut
+	if !unheard && (err != nil || result.Reason != "") {
+		return false
+	}
+	return s.st.MarkVMKept(uid, vm.ID, because, result.DiskBytes, time.Now().UnixMilli()) == nil
 }
 
 const sentenceTemporaryRemoving = "reet is removing this project and its clone right now. Try again in a moment."
@@ -185,7 +266,16 @@ func (s *server) sweepTemporaryProject(uid int64, p store.FolderProject, now tim
 			_ = s.st.SetFolderProjectKeptFor(uid, p.ID, because)
 		}
 	}
+	// A VM called kept that answers is running: its owner started it on its host, or its host never shut it
+	// down. It is a VM like any other again, with the whole wait before it.
+	if onVM && vm.KeptAt != 0 && s.cloneReachable(uid, p.Host) {
+		_ = s.st.ClearVMKept(uid, vm.ID)
+		vmUsed(vm.ID)
+	}
 	if s.temporaryInUse(uid, p) || onVM && s.vmInUse(uid, p) {
+		if onVM {
+			vmUsed(vm.ID)
+		}
 		keep("")
 		return
 	}
@@ -199,7 +289,14 @@ func (s *server) sweepTemporaryProject(uid int64, p store.FolderProject, now tim
 		keep(cloneNotFound(machine, p))
 		return
 	}
-	if !s.cloneReachable(uid, p.Host) || s.cloneHeldBack(uid, p, machine) != "" {
+	if !s.cloneReachable(uid, p.Host) {
+		// A VM that is away is not idle: back, it has the whole wait before it.
+		if onVM {
+			vmUsed(vm.ID)
+		}
+		return
+	}
+	if s.cloneHeldBack(uid, p, machine) != "" {
 		return
 	}
 	// From here the project is marked: Keep and Edit wait their turn. It is
@@ -229,7 +326,20 @@ func (s *server) sweepTemporaryProject(uid int64, p store.FolderProject, now tim
 		return
 	}
 	if !state.Removable() {
-		keep(s.cloneStateSentence(uid, p, machine, state))
+		because := s.cloneStateSentence(uid, p, machine, state)
+		// A VM that holds work and that nothing has used for a while is shut down with its disk kept: it gives
+		// its place on its host back and loses nothing. What uses it, and the fence, are looked at once more.
+		if onVM && cloneAnswerStands(state) && vmIdleFor(vm.ID, s.newestSessionOn(uid, p.Host), now) >= temporaryGrace &&
+			!s.st.Fenced() && !s.temporaryInUse(uid, p) && !s.vmInUse(uid, p) {
+			name, _, _ := strings.Cut(vm.Host, ".")
+			if s.keepVM(uid, vm, vmHost, name, because) {
+				detail := folderAuditDetail(p, names)
+				detail["agent"], detail["vm"], detail["host"], detail["because"] = vm.ID, name, vmHost.Host, because
+				s.event(uid, "system", "vm-keep", "", detail)
+				because += " reet shut " + name + " down and kept its disk. Start it again on Machines."
+			}
+		}
+		keep(because)
 		return
 	}
 	detail := folderAuditDetail(p, names)

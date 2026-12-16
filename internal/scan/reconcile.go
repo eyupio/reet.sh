@@ -14,26 +14,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/ownfolders"
 	"github.com/eyupio/reet.sh/internal/skillbundle"
 	"github.com/eyupio/reet.sh/internal/store"
 )
 
 // managedFolders are the home skills folders that follow reet, with the agent
 // each belongs to. Reconcile writes nothing else: not project folders, not
-// an agent's own folder (see ownFolders), which it only reads, and not a
+// an agent's own folder (see ownfolders.All), which it only reads, and not a
 // custom CLAUDE_CONFIG_DIR or XDG_CONFIG_HOME.
 var managedFolders = []struct{ Dir, Agent string }{{".agents/skills", "agents"}, {".claude/skills", "claude"}, {".cursor/skills", "cursor"}, {".config/opencode/skills", "opencode"}}
-
-// ownFolders are skills folders other agents keep for themselves, with what
-// a copy of a library skill there does to that agent (<name> is the skill's
-// name). Reconcile reads them
-// and never writes, makes or removes anything in them.
-var ownFolders = []struct{ Dir, Clash string }{
-	{".codex/skills", "Codex has its own copy in ~/.codex/skills, so it lists this skill twice and $<name> stops working. Delete that copy; reet does not change ~/.codex/skills."},
-	{".pi/agent/skills", "Pi has its own copy in ~/.pi/agent/skills and uses it instead of your library's. Delete that copy; reet does not change ~/.pi/agent/skills."},
-	{".gemini/config/skills", "Antigravity has its own copy in ~/.gemini/config/skills and uses it instead of your library's. Delete that copy; reet does not change ~/.gemini/config/skills."},
-	{".copilot/skills", "Copilot has its own copy in ~/.copilot/skills and may use it instead of your library's. Delete that copy; reet does not change ~/.copilot/skills."},
-}
 
 // reservedSkill is why a skill named synced is not written to Claude Code's
 // folder.
@@ -76,6 +66,10 @@ type reconcileOptions struct {
 	// room says whether a backup's record can still be kept until reported;
 	// without it the pass makes no backup.
 	room func() bool
+	// removalResults, by folder and lower-case name, say what an asked-for
+	// removal of a copy in an agent's own folder did. A detail replaces the
+	// clash sentence for that copy; a copy that was removed is gone.
+	removalResults map[string]string
 }
 
 // waitingToReport is why a skill waits while the records of earlier
@@ -102,7 +96,7 @@ const waitingToReport = "Waiting to report earlier changes first"
 // skill in an agent's own folder is reported (see ownCopies).
 func reconcileWith(ctx context.Context, home string, d store.DesiredState, installed map[string]string, fetch bundleFetcher, now time.Time, opts reconcileOptions) (store.SkillReport, map[string]string) {
 	r := &reconciler{ctx: ctx, home: home, now: now, fetch: fetch, installed: installed, news: opts.news, retract: opts.retract, room: opts.room,
-		next: map[string]string{}, bundles: map[string]fetchedBundle{}, digests: map[string]copyDigest{}, shared: map[string]string{}, allowed: map[string]bool{}}
+		next: map[string]string{}, bundles: map[string]fetchedBundle{}, digests: map[string]copyDigest{}, shared: map[string]string{}, allowed: map[string]bool{}, removalResults: opts.removalResults}
 	rep := store.SkillReport{Version: d.Version, Entries: []store.SkillReportEntry{}}
 	active, removals, refused := checkDesired(d)
 	r.entries = refused
@@ -225,21 +219,22 @@ type fetchedBundle struct {
 }
 
 type reconciler struct {
-	ctx           context.Context
-	home          string
-	now           time.Time
-	fetch         bundleFetcher
-	installed     map[string]string
-	next          map[string]string
-	news, retract func(store.SkillReportEntry)
-	room          func() bool
-	bundles       map[string]fetchedBundle // by lower-case name: one fetch a pass
-	digests       map[string]copyDigest    // by path, for real folders read this pass
-	shared        map[string]string        // lower-case name → reet's copy in ~/.agents/skills
-	sharedReal    string                   // where ~/.agents/skills really is, once it exists
-	allowed       map[string]bool          // the real folders this pass may write in
-	entries       []store.SkillReportEntry
-	roots         []rootPlace // every managed folder, for backup's last guard
+	ctx            context.Context
+	home           string
+	now            time.Time
+	fetch          bundleFetcher
+	installed      map[string]string
+	next           map[string]string
+	news, retract  func(store.SkillReportEntry)
+	room           func() bool
+	bundles        map[string]fetchedBundle // by lower-case name: one fetch a pass
+	digests        map[string]copyDigest    // by path, for real folders read this pass
+	shared         map[string]string        // lower-case name → reet's copy in ~/.agents/skills
+	sharedReal     string                   // where ~/.agents/skills really is, once it exists
+	allowed        map[string]bool          // the real folders this pass may write in
+	removalResults map[string]string        // by folder and lower-case name: what an asked-for removal did
+	entries        []store.SkillReportEntry
+	roots          []rootPlace // every managed folder, for backup's last guard
 }
 
 // rootPlace is a managed folder: how a report names it, and where it really
@@ -379,13 +374,13 @@ func (r *reconciler) folder(f *folderRun, active []store.DesiredSkill, removals 
 }
 
 // ownCopies reports, as failed, each Active skill that an agent's own folder
-// (see ownFolders) also holds, under that folder, since the agent then lists
+// (see ownfolders.All) also holds, under that folder, since the agent then lists
 // it twice or uses that copy instead of the library's. An entry that leads
 // into ~/.agents/skills, where reet keeps its copies, is not one, and nor is
 // anything in an own folder that is itself a folder this pass works in: what
 // is there is reet's, or reported under that folder. It only reads.
 func (r *reconciler) ownCopies(home string, active []store.DesiredSkill) {
-	for _, own := range ownFolders {
+	for _, own := range ownfolders.All {
 		dir := filepath.Join(home, filepath.FromSlash(own.Dir))
 		real := resolvePath(dir)
 		managed := false
@@ -405,7 +400,11 @@ func (r *reconciler) ownCopies(home string, active []store.DesiredSkill) {
 				if to := resolvePath(filepath.Join(dir, name)); r.sharedReal != "" && within(to, r.sharedReal) && !samePath(to, r.sharedReal) {
 					continue
 				}
-				r.add("~/"+own.Dir, a.Name, "failed", "", strings.ReplaceAll(own.Clash, "<name>", a.Name), "")
+				detail := strings.ReplaceAll(own.Clash, "<name>", a.Name)
+				if why, ok := r.removalResults["~/"+own.Dir+"\x00"+key]; ok && why != "" {
+					detail = why
+				}
+				r.add("~/"+own.Dir, a.Name, "failed", "", detail, "")
 				break
 			}
 		}

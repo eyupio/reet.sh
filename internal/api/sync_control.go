@@ -129,6 +129,12 @@ var vmAccessWords = accessWords{
 	readOnly:  "This account is read-only, so it can't destroy a VM.",
 }
 
+var vmStartAccessWords = accessWords{
+	accounts:  "Starting a VM needs an account signed in through the browser.",
+	signedOut: "Sign in to start a VM.",
+	readOnly:  "This account is read-only, so it can't start a VM.",
+}
+
 func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
 	var in struct{ ID, Action string }
 	if !decode(w, r, &in) {
@@ -137,6 +143,10 @@ func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
 	if in.Action == "destroy" {
 		// It makes a machine act, so it takes what a terminal takes: a signed-in browser, not a token.
 		s.featureAccess(vmAccessWords, func(w http.ResponseWriter, r *http.Request) { s.destroyVM(w, r, in.ID) })(w, r)
+		return
+	}
+	if in.Action == "start" {
+		s.featureAccess(vmStartAccessWords, func(w http.ResponseWriter, r *http.Request) { s.startVMAgain(w, r, in.ID) })(w, r)
 		return
 	}
 	// The host is read before the change, as a revoke deletes the row. An id that is not one of this
@@ -256,7 +266,64 @@ func (s *server) removeVM(uid int64, id, name string, host store.SyncAgent) stri
 	if err := s.st.MarkVMGone(uid, id); err != nil {
 		return err.Error()
 	}
+	vmUsed(id)
 	s.terminals.Revoke(uid, id)
+	return ""
+}
+
+// startVMAgain has a kept VM's host start it, and then calls it kept no longer. Its own agent connects by itself
+// once it runs.
+func (s *server) startVMAgain(w http.ResponseWriter, r *http.Request, id string) {
+	uid := s.uid(r)
+	vm, host, ok := s.vmHostOf(uid, id)
+	if !ok || vm.KeptAt == 0 {
+		writeErr(w, 400, "Only a VM that was kept can be started again from here.")
+		return
+	}
+	name, _, _ := strings.Cut(vm.Host, ".")
+	if sentence := s.startKeptVM(uid, name, host); sentence != "" {
+		writeErr(w, 409, sentence)
+		return
+	}
+	_ = s.st.ClearVMKept(uid, id)
+	vmUsed(id)
+	s.eventRequest(r, "vm-start", "", map[string]string{"agent": id, "vm": name, "host": host.Host})
+	s.syncState(w, r)
+}
+
+// startKeptVM asks host to start its VM name, which it kept. It returns nothing when the host says the VM runs,
+// and otherwise the sentence that says why it may not.
+func (s *server) startKeptVM(uid int64, name string, host store.SyncAgent) string {
+	byHand := "reet agent vm start " + name + " on it."
+	cannot := host.Host + " cannot start a VM from here: its reet is from before this, VMs are off on it, or terminal access is off. Run " + byHand
+	unknown := host.Host + " did not answer in time, so " + name + " may or may not be running. Try again."
+	offline := host.Host + " is not connected, so " + name + " cannot be started from here. Connect it, or run " + byHand
+	if s.terminals == nil {
+		return offline
+	}
+	// Not a request's: a browser that leaves does not stop the machine.
+	ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.VMMakeCallTimeout)
+	defer cancel()
+	result, err := s.terminals.MakeVM(ctx, uid, host.ID, terminalproto.VMMake{Name: name, Again: true})
+	switch {
+	case errors.Is(err, terminalbroker.ErrLocked):
+		return host.Host + " is locked. Unlock it on the machine first."
+	case errors.Is(err, terminalbroker.ErrVMMakeUnsupported):
+		return cannot
+	case errors.Is(err, terminalbroker.ErrMachineTimeout), errors.Is(err, terminalbroker.ErrMachineAnswer),
+		errors.Is(err, context.DeadlineExceeded):
+		return unknown
+	case err != nil:
+		return offline
+	case result.Reason == terminalproto.VMMakeDenied:
+		return cannot
+	case result.Reason == terminalproto.VMMakeBusy:
+		return host.Host + " is busy with another VM. Try again in a moment."
+	case result.Reason == terminalproto.VMMakeFailed:
+		return host.Host + " could not start " + name + ". " + result.Detail
+	case result.Reason != "":
+		return unknown
+	}
 	return ""
 }
 

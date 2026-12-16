@@ -162,7 +162,7 @@ func cleanReportText(v string, max int) string {
 	return v
 }
 
-type reportedRow struct{ state, digest, detail string }
+type reportedRow struct{ folder, state, digest, detail string }
 
 // SkillReportedFor reports whether the machine has sent a skills report: a
 // new machine's first pass has come in.
@@ -201,6 +201,7 @@ func (s *Store) RecordSkillReportFor(uid int64, agentID string, rep SkillReport,
 				break
 			}
 			name = strings.ToLower(name)
+			r.folder = folder
 			prev[folder+"\x00"+name] = r
 			prevAt[folder+"\x00"+name] = seen
 			prevChanged[folder+"\x00"+name] = changed
@@ -257,7 +258,7 @@ func (s *Store) RecordSkillReportFor(uid int64, agentID string, rep SkillReport,
 			if name == "" {
 				continue
 			}
-			cur := reportedRow{e.State, cleanReportText(e.Digest, 128), cleanReportText(e.Detail, 500)}
+			cur := reportedRow{folder: folder, state: e.State, digest: cleanReportText(e.Digest, 128), detail: cleanReportText(e.Detail, 500)}
 			key := name
 			lname := strings.ToLower(name)
 			// at is the first sighting: a row reported again in the same state

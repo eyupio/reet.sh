@@ -21,6 +21,10 @@ var ErrLaunchUnavailable = errors.New("the requested agent cannot be started her
 var ErrLaunchOptionUnsupported = errors.New("the requested launch option is not supported")
 var ErrYoloRefused = errors.New("approval bypass is not available")
 
+// ErrVMOnly refuses an agent on a machine whose owner set it to run agents in VMs only (reet agent vm only on).
+// Its words are shown to the person who asked as they are.
+var ErrVMOnly = errors.New("This machine is set to VM only, so it starts no agent on itself. Start the session in a reet microVM, or run reet agent vm only off on the machine.")
+
 // ErrFolderGone means a desk pane's folder (Create.Desk.Dir) is missing, not a
 // directory or cannot be entered by this user. It always wraps
 // ErrLaunchUnavailable, so it is answered as launch_failed, with the

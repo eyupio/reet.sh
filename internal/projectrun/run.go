@@ -615,13 +615,17 @@ func (o *Orchestrator) startMember(uid int64, run store.Run, position int, code 
 // the member marked sent.
 func (o *Orchestrator) classify(uid int64, m store.RunMember, request string, session store.TerminalSession, err error) (string, bool) {
 	var refusal *terminalbroker.WorktreeError
+	var own *terminalbroker.ACPUnavailableError
 	switch {
+	// The machine's refusal in its own words, as a VM-only machine asked for an agent on itself gives.
+	case errors.As(err, &own):
+		return CodeMachineRefused, true
 	case err == nil && session.State == terminalproto.Lost:
 		if op, e := o.cfg.Store.TerminalOperationFor(uid, m.Host, "create", request); e == nil && op.State == "failed" {
 			switch op.Code {
 			case terminalproto.Capacity:
 				return CodeSessionLimit, true
-			case terminalproto.Denied, terminalproto.Failed, terminalproto.NotFound:
+			case terminalproto.Denied, terminalproto.Failed, terminalproto.NotFound, terminalproto.ACPUnavailable:
 				return CodeMachineRefused, true
 			case terminalproto.Conflict:
 				// The machine already has something under this request or

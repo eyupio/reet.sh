@@ -291,6 +291,12 @@ func (a *agentSwitch) claim(ctx context.Context, sessionID string, in terminalpr
 		sup.mu.Unlock()
 		return nil, terminalhost.ManagedSession{}, terminalhost.ErrYoloRefused
 	}
+	// A machine set to VM only starts no agent on itself, and either side of a switch is one: refused here, the
+	// session that runs is not stopped for a start that would then be refused.
+	if sup.opts.HostAgents != nil && sup.opts.HostAgents() != nil {
+		sup.mu.Unlock()
+		return nil, terminalhost.ManagedSession{}, terminalhost.ErrVMOnly
+	}
 	if _, busy := sup.swapping[sessionID]; busy || sup.holds[sessionID] > 0 {
 		sup.mu.Unlock()
 		return nil, terminalhost.ManagedSession{}, terminalhost.ErrOperationConflict

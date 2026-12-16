@@ -36,7 +36,7 @@
   const parsed = $derived(parseGitHubRepo(repo))
   let onMachine = $state(false)
   const runs = $derived(vmChoice(machine, true))
-  const inVM = $derived(!!runs?.offer && !onMachine)
+  const inVM = $derived(!!runs?.offer && (!onMachine || !!runs.only))
   const known = $derived(parsed && machine && !inVM ? repoProject(projects, { host: machine.agentId, repo: `${parsed.owner}/${parsed.repo}` }) : undefined)
   const repoProblem = $derived(repoRefused || (left && repo.trim() !== '' && !parsed ? 'Write the repository as owner/name, or paste its github.com link.' : ''))
   const ready = $derived(!!machine && !!parsed)
@@ -93,10 +93,10 @@
           <div class="field" role="radiogroup" aria-labelledby={`${id}-runs-label`} aria-describedby={`${id}-runs-why`}>
             <span class="label" id={`${id}-runs-label`}>Runs</span>
             <div class="runs">
-              <label class:on={!onMachine}><input type="radio" name={`${id}-runs`} value="vm" checked={!onMachine} onchange={() => (onMachine = false)} />In a reet microVM</label>
-              <label class:on={onMachine}><input type="radio" name={`${id}-runs`} value="machine" checked={onMachine} onchange={() => (onMachine = true)} />On the machine</label>
+              <label class:on={inVM}><input type="radio" name={`${id}-runs`} value="vm" checked={inVM} onchange={() => (onMachine = false)} />In a reet microVM</label>
+              {#if !runs.only}<label class:on={onMachine}><input type="radio" name={`${id}-runs`} value="machine" checked={onMachine} onchange={() => (onMachine = true)} />On the machine</label>{/if}
             </div>
-            <p class="hint" id={`${id}-runs-why`}>{onMachine ? `Runs on ${machine?.host} itself.` : runs.line}</p>
+            <p class="hint" id={`${id}-runs-why`}>{onMachine && !runs.only ? `Runs on ${machine?.host} itself.` : runs.line}</p>
           </div>
         {/if}
         <div class="field">

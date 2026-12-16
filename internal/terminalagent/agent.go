@@ -746,14 +746,24 @@ func result(err error) terminalproto.Result {
 	if errors.Is(err, terminalhost.ErrFolderGone) {
 		return terminalproto.Result{Code: terminalproto.LaunchFailed, Detail: terminalproto.FolderGone}
 	}
+	// The machine's own sentence travels as a chat's refusals do; resultFor keeps it from a controller without
+	// chats, which does not know the code.
+	if errors.Is(err, terminalhost.ErrVMOnly) {
+		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: terminalhost.ErrVMOnly.Error()}
+	}
 	return terminalproto.Result{Code: code(err)}
 }
 
 // resultFor is result for a controller whose negotiated features are given: a
 // reattach of a chat that is still starting carries its detail marker only
 // when the controller advertised chat-reattach-detail-v1; an older controller
-// rejects Conflict with a detail, so it gets the plain Conflict.
+// rejects Conflict with a detail, so it gets the plain Conflict. A VM-only
+// refusal is acp_unavailable only for a controller with acp-v1; an older one
+// does not know the code, so it gets the plain launch failure.
 func resultFor(err error, features string) terminalproto.Result {
+	if errors.Is(err, terminalhost.ErrVMOnly) && !terminalproto.SupportsACP(features) {
+		return terminalproto.Result{Code: terminalproto.LaunchFailed}
+	}
 	if errors.Is(err, errReattachStarting) && terminalproto.SupportsChatReattachDetail(features) {
 		return terminalproto.Result{Code: terminalproto.Conflict, Detail: terminalproto.ConflictStarting}
 	}

@@ -107,6 +107,15 @@ try {
   const {context, dialog} = await open({width:1440, theme:'light', extra:{...able, vmHost:{...limits}}, answers:[]})
   try { await expect(runs(dialog).getByText(`${FRESH} Its microVMs are handed no GitHub sign-in, so only a public repository can be cloned and nothing can be pushed.`, {exact:true})).toBeVisible() } finally { await context.close() }
  }
+ // A machine set to VM only offers no start on itself, and says that it insists.
+ for (const [width, theme] of [[1440,'light'],[390,'dark']]) {
+  const {context, dialog} = await open({width, theme, extra:{...able, vmHost:{...able.vmHost, only:true}}, answers:[]})
+  try {
+   await expect(runs(dialog).getByRole('radio', {name:'In a reet microVM', exact:true})).toBeChecked()
+   await expect(runs(dialog).getByRole('radio', {name:'On the machine', exact:true})).toHaveCount(0)
+   await expect(runs(dialog).getByText(`${FRESH} studio is set to VM only, so agents start there in a reet microVM and not on the machine itself.`, {exact:true})).toBeVisible()
+  } finally { await context.close() }
+ }
  // A machine that cannot run VMs yet says why in place of the choice, and starts on itself.
  {
   const {context, dialog, seen} = await open({width:390, theme:'light', extra:{...able, vmHost:{...limits, missing:['There is no template yet.']}}, answers:[{state:'done',project:{...project,host:A,machine:'studio'}}]})

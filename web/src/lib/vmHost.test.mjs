@@ -122,6 +122,16 @@ test('a machine whose reet cannot make a VM and end it for a start says it needs
     assert.deepEqual(vmChoice({ host: 'studio', capabilities: caps }, true), { offer: false, line: 'studio needs a newer reet to start a session in a reet microVM.' })
 })
 
+test('a machine set to VM only offers no start on itself, and says so', () => {
+  const only = { ...able, vmHost: { ...able.vmHost, only: true } }
+  const insists = 'studio is set to VM only, so agents start there in a reet microVM and not on the machine itself.'
+  assert.deepEqual(vmChoice({ host: 'studio', capabilities: only }, true), { offer: true, only: true, line: `${fresh} ${insists}` })
+  // With no repository on GitHub there is nowhere on it for the session to start.
+  assert.deepEqual(vmChoice({ host: 'studio', capabilities: only }, false),
+    { offer: false, only: true, line: 'studio is set to VM only, and a reet microVM needs a repository on GitHub. Choose From GitHub to start there.' })
+  assert.equal(vmHostDetail({ ...limits, only: true }), 'Up to 2 VMs at once, each with 2 CPUs, 4 GiB of memory and a disk of up to 20 GiB. VM only: agents start in its VMs and not on the machine itself.')
+})
+
 test('a VM is offered only for a repository on GitHub', () => {
   assert.deepEqual(vmChoice({ host: 'studio', capabilities: able }, false), { offer: false, line: 'A reet microVM needs a repository on GitHub. Choose From GitHub to start in one.' })
   assert.deepEqual(vmChoice({ host: 'studio', capabilities: able }, true), { offer: true, line: fresh })

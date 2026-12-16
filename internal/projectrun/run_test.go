@@ -1335,3 +1335,18 @@ func TestAPausedOrchestratorStartsNothingAndResumeContinuesAfterTheLift(t *testi
 		t.Fatalf("after the lift: %s, %d creates", got.State, len(f.broker.sent()))
 	}
 }
+
+// A machine that refuses in its own words (a VM-only machine asked for an agent on itself) started nothing, so the
+// member says the machine refused and a retry is a new attempt.
+func TestAMachinesOwnRefusalStartedNothing(t *testing.T) {
+	f := newFixture(t)
+	f.broker.answer = func(s sent) answer {
+		return answer{kind: refuse, err: &terminalbroker.ACPUnavailableError{Detail: "This machine is set to VM only."}}
+	}
+	o := f.orchestrator(t, func(*Config) {})
+	r := f.run(t, f.project(t, true, [2]string{f.laptop, "/a/0"}))
+	o.Start(f.uid, r.ID)
+	if m := settle(t, o, f.st, f.uid, r.ID).Members[0]; m.Code != CodeMachineRefused || m.Sent {
+		t.Fatal(m)
+	}
+}

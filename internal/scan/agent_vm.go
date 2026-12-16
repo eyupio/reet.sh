@@ -26,7 +26,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/vmhost"
 )
 
-const agentVMUsage = "reet agent vm setup|status|on|off|limits|prepare|signin set NAME|signin remove NAME|start NAME|stop NAME|destroy NAME --confirm [--config PATH]; limits [--vms N] [--cpus N] [--memory-mib N] [--disk-gib N]; prepare [--agent claude] [--setup FILE] [--image FILE]; setup [--offer]"
+const agentVMUsage = "reet agent vm setup|status|on|off|only on|only off|limits|prepare|signin set NAME|signin remove NAME|start NAME|stop NAME|destroy NAME --confirm [--config PATH]; limits [--vms N] [--cpus N] [--memory-mib N] [--disk-gib N]; prepare [--agent claude] [--setup FILE] [--image FILE]; setup [--offer]"
 
 // vmStopGrace is how long a guest gets to shut itself down before its VM is
 // ended as a power cut would end it.
@@ -43,6 +43,9 @@ type vmSettings struct {
 	// SignIns are the named values each VM is handed when it starts. They
 	// are shown nowhere: only their names are.
 	SignIns map[string]string `json:"signIns,omitempty"`
+	// Only makes the machine refuse to start an agent on itself: agents run
+	// in its VMs and nowhere else. Shells and desks are not agents.
+	Only bool `json:"only,omitempty"`
 	// TemplateAgent is the agent reet put in the template when it last made
 	// one: "claude", or "none". Empty for a template made before reet kept this.
 	TemplateAgent string `json:"templateAgent,omitempty"`
@@ -154,7 +157,7 @@ func vmHostReport(config string) func() *terminalproto.VMHost {
 		return &terminalproto.VMHost{
 			Missing: found[:min(len(found), terminalproto.MaxVMHostMissing)], TemplateAt: made,
 			MaxVMs: limits.MaxVMs, CPUs: limits.CPUs, MemoryMiB: limits.MemoryMiB, DiskGiB: limits.DiskGiB,
-			SignIns: names,
+			SignIns: names, Only: c.VMs.Only,
 		}
 	}
 }
@@ -757,6 +760,21 @@ func vmSetOn(config string, on bool) error {
 	})
 }
 
+// hostAgents re-reads whether this machine starts agents on itself: an error while it is set to VM only, and
+// while its settings cannot be read, when the switch may be on.
+func hostAgents(config string) func() error {
+	return func() error {
+		c, err := loadAgentConfig(config)
+		if err != nil {
+			return err
+		}
+		if c.VMs != nil && c.VMs.Only {
+			return errors.New("VM only is on locally")
+		}
+		return nil
+	}
+}
+
 func vmLimitsLine(l vmhost.Limits) string {
 	return fmt.Sprintf("Limits: %d VMs at once, %d CPUs, %d MiB, %d GiB disk each", l.MaxVMs, l.CPUs, l.MemoryMiB, l.DiskGiB)
 }
@@ -785,6 +803,11 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 	mode, verb, name, rest := args[0], "", "", args[1:]
 	switch mode {
 	case "status", "on", "off", "limits", "prepare":
+	case "only":
+		if len(rest) == 0 || (rest[0] != "on" && rest[0] != "off") {
+			return usage
+		}
+		verb, rest = rest[0], rest[1:]
 	case "signin":
 		if len(rest) < 2 || (rest[0] != "set" && rest[0] != "remove") || strings.HasPrefix(rest[1], "-") {
 			return usage
@@ -797,7 +820,7 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 		name, rest = rest[0], rest[1:]
 	default:
 		// A near miss gets its correction, not the whole usage.
-		for _, known := range []string{"status", "on", "off", "limits", "prepare", "setup", "signin", "start", "stop", "destroy"} {
+		for _, known := range []string{"status", "on", "off", "only", "limits", "prepare", "setup", "signin", "start", "stop", "destroy"} {
 			if mode != "" && (strings.HasPrefix(known, mode) || strings.HasPrefix(mode, known)) {
 				return fmt.Errorf("reet agent vm has no %q. Did you mean %s? reet agent vm help lists every command.", mode, known)
 			}
@@ -891,6 +914,19 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 		if err := vmSetOn(path, mode == "on"); err != nil {
 			return err
 		}
+	case "only":
+		if err := editAgentConfig(path, func(s *agentConfig) error {
+			if verb == "on" && (s.VMs == nil || !s.VMs.On) {
+				return errors.New("VMs are off on this machine, so VM only would leave it nowhere to run an agent. Turn them on first: reet agent vm on, or reet agent vm setup.")
+			}
+			if s.VMs == nil {
+				s.VMs = &vmSettings{}
+			}
+			s.VMs.Only = verb == "on"
+			return nil
+		}); err != nil {
+			return err
+		}
 	case "limits":
 		if err := editAgentConfig(path, func(s *agentConfig) error {
 			next := s.VMs.limits()
@@ -931,6 +967,9 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 	switch mode {
 	case "status":
 		fmt.Fprintf(out, "VMs on this machine: %s\n", onOff(on))
+		if c.VMs != nil && c.VMs.Only {
+			fmt.Fprintln(out, "VM only: on")
+		}
 		missing := vmCheck(h, c, true)
 		printVMCheck(out, missing)
 		fmt.Fprintln(out, vmLimitsLine(c.VMs.limits()))
@@ -967,6 +1006,15 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 		}
 	case "off":
 		fmt.Fprintf(out, "VMs are off for %s. Running VMs keep running; stop them with reet agent vm stop.\n", c.Host)
+		if c.VMs != nil && c.VMs.Only {
+			fmt.Fprintf(out, "VM only is still on, so %s starts no agent at all until VMs are on again. reet agent vm only off lets agents start on it.\n", c.Host)
+		}
+	case "only":
+		if verb == "on" {
+			fmt.Fprintf(out, "%s now starts agents in VMs only. Agents already running on it keep running; shells and desks still open there.\n", c.Host)
+		} else {
+			fmt.Fprintf(out, "%s starts agents on itself again.\n", c.Host)
+		}
 	case "limits":
 		fmt.Fprintln(out, vmLimitsLine(c.VMs.limits()))
 	case "signin":

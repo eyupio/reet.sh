@@ -865,9 +865,10 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind string, why func(fro
 	}
 	// A stage sent back for its work may move up a tier; with the crew unread it stays where it is.
 	crew, crewErr := s.store.GafferCrewFor(uid)
+	agentID, _, _ := o.MachineFor(*piece)
 	if crewErr != nil {
 		crew = store.GafferCrew{}
-	} else if d, err := s.launchDefaultsFor(uid, o.AgentID); err == nil {
+	} else if d, err := s.launchDefaultsFor(uid, agentID); err == nil {
 		// The stage took its agent's default when it was planned, so the crew it is judged against does too.
 		crew = d.crew(crew)
 	}

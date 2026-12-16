@@ -1335,3 +1335,122 @@ func TestAPausedOrchestratorStartsNothingAndResumeContinuesAfterTheLift(t *testi
 		t.Fatalf("after the lift: %s, %d creates", got.State, len(f.broker.sent()))
 	}
 }
+
+// A machine that refuses in its own words (a VM-only machine asked for an agent on itself) started nothing, so the
+// member says the machine refused and a retry is a new attempt.
+func TestAMachinesOwnRefusalStartedNothing(t *testing.T) {
+	f := newFixture(t)
+	f.broker.answer = func(s sent) answer {
+		return answer{kind: refuse, err: &terminalbroker.ACPUnavailableError{Detail: "This machine is set to VM only."}}
+	}
+	o := f.orchestrator(t, func(*Config) {})
+	r := f.run(t, f.project(t, true, [2]string{f.laptop, "/a/0"}))
+	o.Start(f.uid, r.ID)
+	if m := settle(t, o, f.st, f.uid, r.ID).Members[0]; m.Code != CodeMachineRefused || m.Sent {
+		t.Fatal(m)
+	}
+}
+
+// vm enrols a VM under a machine of its own, enrolled by code as a machine that hosts VMs is.
+func (f *fixture) vm(t *testing.T) store.SyncAgent {
+	t.Helper()
+	future := time.Now().Add(time.Minute).UnixMilli()
+	if err := f.st.CreateEnrolCode(f.uid, "host-code", future, 20); err != nil {
+		t.Fatal(err)
+	}
+	_, host, _, _, err := f.st.EnrolWithCode("host-code", "studio", "test", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.CreateVMEnrolCode(f.uid, host.ID, "vm-1", "vm-code", future, 8); err != nil {
+		t.Fatal(err)
+	}
+	_, vm, _, _, err := f.st.EnrolWithCode("vm-code", "guest", "test", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return vm
+}
+
+// A project whose folder is in a VM starts there as on any machine, until the VM is destroyed.
+func TestARunStartsInAVMUntilItIsDestroyed(t *testing.T) {
+	f := newFixture(t)
+	vm := f.vm(t)
+	o := f.orchestrator(t)
+	p := f.project(t, false, [2]string{vm.ID, "/a/0"})
+	r := f.run(t, p)
+	o.Start(f.uid, r.ID)
+	if m := settle(t, o, f.st, f.uid, r.ID).Members[0]; m.State != store.RunMemberStarted {
+		t.Fatal(m)
+	}
+	if err := f.st.MarkVMGone(f.uid, vm.ID); err != nil {
+		t.Fatal(err)
+	}
+	r = f.run(t, p)
+	o.Start(f.uid, r.ID)
+	if m := settle(t, o, f.st, f.uid, r.ID).Members[0]; m.Code != CodeUnknownMachine {
+		t.Fatal(m)
+	}
+}
+
+// A member whose machine is not connected asks for it to be woken once, and starts when it is back; a machine that
+// cannot be woken is unavailable, as before, and one that is connected is not asked at all.
+func TestARunWakesAMachineThatIsNotConnected(t *testing.T) {
+	f := newFixture(t)
+	vm := f.vm(t)
+	f.broker.setReady(vm.ID, false)
+	var woken []string
+	var mu sync.Mutex
+	o := f.orchestrator(t, func(c *Config) {
+		c.Wake = func(ctx context.Context, uid int64, agent string) string {
+			mu.Lock()
+			woken = append(woken, agent)
+			mu.Unlock()
+			f.broker.setReady(agent, true)
+			return ""
+		}
+	})
+	r := f.run(t, f.project(t, false, [2]string{vm.ID, "/a/0"}))
+	o.Start(f.uid, r.ID)
+	if m := settle(t, o, f.st, f.uid, r.ID).Members[0]; m.State != store.RunMemberStarted {
+		t.Fatal(m)
+	}
+	if len(woken) != 1 || woken[0] != vm.ID {
+		t.Fatalf("woken %v", woken)
+	}
+	// Connected already: nobody is asked.
+	r = f.run(t, f.named(t, "second", false, [2]string{vm.ID, "/b/0"}))
+	o.Start(f.uid, r.ID)
+	settle(t, o, f.st, f.uid, r.ID)
+	if len(woken) != 1 {
+		t.Fatalf("woken again %v", woken)
+	}
+	// One that cannot be woken stays unavailable.
+	f.broker.setReady(vm.ID, false)
+	o2 := f.orchestrator(t, func(c *Config) {
+		c.Wake = func(context.Context, int64, string) string { return "It cannot start." }
+	})
+	r = f.run(t, f.named(t, "third", false, [2]string{vm.ID, "/c/0"}))
+	o2.Start(f.uid, r.ID)
+	if m := settle(t, o2, f.st, f.uid, r.ID).Members[0]; m.Code != CodeMachineUnavailable {
+		t.Fatal(m)
+	}
+}
+
+// A wake that is slow cannot hold a member past its own wait: the wake's context ends at the member's deadline.
+func TestAWakeCannotHoldAMemberPastItsWait(t *testing.T) {
+	f := newFixture(t)
+	vm := f.vm(t)
+	f.broker.setReady(vm.ID, false)
+	o := f.orchestrator(t, func(c *Config) {
+		c.Wake = func(ctx context.Context, uid int64, agent string) string {
+			<-ctx.Done()
+			return "It did not come back in time."
+		}
+	})
+	r := f.run(t, f.project(t, false, [2]string{vm.ID, "/a/0"}))
+	o.Start(f.uid, r.ID)
+	if m := settle(t, o, f.st, f.uid, r.ID).Members[0]; m.Code != CodeMachineUnavailable {
+		t.Fatal(m)
+	}
+}

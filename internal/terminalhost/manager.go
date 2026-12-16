@@ -48,6 +48,10 @@ type ManagerOptions struct {
 	// (reet terminal yolo on|off). nil means YOLO is refused, as it is by
 	// default; an error refuses it too.
 	YoloConsent func() error
+	// HostAgents re-reads whether the machine starts agents on itself
+	// (reet agent vm only on|off). nil means it does, as by default; an
+	// error refuses every agent start, and never a plain shell or a desk.
+	HostAgents func() error
 	// Locked re-reads the machine's local lock (reet agent lock). While it
 	// reports true, Run closes every attachment; sessions keep running.
 	Locked func() bool
@@ -89,6 +93,8 @@ type Manager struct {
 	uploadConsent func() error
 	// yoloConsent nil means YOLO sessions are refused.
 	yoloConsent func() error
+	// hostAgents nil means agents start on the machine itself.
+	hostAgents func() error
 	// clipboardSet and clipboardOn remember the last set-clipboard value the
 	// manager applied to the running tmux server.
 	clipboardSet bool
@@ -169,7 +175,7 @@ func NewManager(ctx context.Context, opts ManagerOptions) (*Manager, error) {
 	if git == nil {
 		git = ExecGit
 	}
-	m := &Manager{enrollment: opts.EnrollmentID, layout: opts.Layout, home: opts.Home, tmux: tmux, consent: opts.Consent, locked: opts.Locked, otherLive: opts.OtherLive, clipboardConsent: opts.ClipboardConsent, uploadConsent: opts.UploadConsent, yoloConsent: opts.YoloConsent, lookPath: exec.LookPath, toolVersion: readToolVersion, git: git, attachments: map[string]*Attachment{}, deadSeen: map[string]time.Time{}, uploadReserved: map[string]uploadReservation{}, liveDir: map[string]string{}, changed: make(chan struct{}), deskStarts: map[string]deskStart{}, deskForget: map[string]*time.Timer{}}
+	m := &Manager{enrollment: opts.EnrollmentID, layout: opts.Layout, home: opts.Home, tmux: tmux, consent: opts.Consent, locked: opts.Locked, otherLive: opts.OtherLive, clipboardConsent: opts.ClipboardConsent, uploadConsent: opts.UploadConsent, yoloConsent: opts.YoloConsent, hostAgents: opts.HostAgents, lookPath: exec.LookPath, toolVersion: readToolVersion, git: git, attachments: map[string]*Attachment{}, deadSeen: map[string]time.Time{}, uploadReserved: map[string]uploadReservation{}, liveDir: map[string]string{}, changed: make(chan struct{}), deskStarts: map[string]deskStart{}, deskForget: map[string]*time.Timer{}}
 	// Validate a present registry even when tmux is offline. Never silently
 	// repair an unreadable file or adopt sessions from another enrollment.
 	lock, err := m.registryLock(ctx)
@@ -339,6 +345,9 @@ func (m *Manager) Create(ctx context.Context, requestID, sessionID string, in te
 	consent := m.yoloConsent == nil || m.yoloConsent() != nil
 	if in.Yolo && consent {
 		return ManagedSession{}, ErrYoloRefused
+	}
+	if in.Tool != "" && m.hostAgents != nil && m.hostAgents() != nil {
+		return ManagedSession{}, ErrVMOnly
 	}
 	lock, err := m.registryLock(ctx)
 	if err != nil {

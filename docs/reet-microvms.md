@@ -86,11 +86,45 @@ size and the reason, and has two buttons:
   project and its clone are as they were, so the work can be pushed. It counts towards the machine's limit again.
 - **Destroy…** deletes the disk and the work on it. Only you do that: reet never destroys a kept VM.
 
+Starting a session on a kept VM starts it again too: **Continue** on a session that ran there, a backlog item for
+its project, a session Gaffer starts, or a run of projects with one in the VM. reet boots the VM, waits for it, then
+starts the session; if the machine cannot start it, the page says why and nothing is started (a run's member says
+the machine is unavailable).
+
 `reet agent vm start NAME`, run on the machine, starts one again too. A machine that is locked, has VMs off or runs
 a reet from before this starts none from the web, and the page says why.
 
 A VM you shut down yourself with `reet agent vm stop NAME`, or that stopped when its machine restarted, is not said
 to be kept and has no **Start it again**: start it on the machine.
+
+## A destroyed VM's chat carries on in a new one
+
+When a VM is destroyed, its sessions stay readable but their disk is gone: the agent's own history, the clone and
+any unpushed work went with it. For a closed session whose VM was destroyed, the session page offers **Continue in
+a new reet microVM**, if its machine can make VMs now.
+reet makes a new VM on that machine, clones the repository the old one was made for, and starts a new session of
+the same agent, model and thinking there, on a worktree from the branch the old session pushed (none: the
+repository's default branch). The agent starts fresh and the old transcript stays where it is. If that branch was
+never pushed, or has been deleted on GitHub, the machine says so after the new VM is made; the VM is kept for the
+next **Continue**, and reet removes it if unused. VMs destroyed before this release name no repository and offer
+nothing.
+
+## VM only
+
+`reet agent vm only on`, run on a machine with VMs on, makes it start agents in its VMs and nowhere else. The
+machine itself refuses any new agent session or chat on it, whatever asks. Plain shells and desks still open
+there, and agents already running on it keep running. A chat that was open on the machine is also picked up there
+again after reet or the machine restarts.
+
+Where a session is started, **On the machine** is then not a choice for that machine, and the line under **Runs**
+says it is set to VM only. Its card on **Machines** says so too. A project with no repository on GitHub cannot start
+there at all, since a reet microVM clones from GitHub.
+
+`reet agent vm only off` lets agents start on the machine again. Turning VMs off leaves VM only as it is, so the
+machine then starts no agent until VMs are on again. `reet agent vm status` shows the setting.
+
+VM only keeps agents contained. It is not a wall against the controller, which is trusted with the machine and can
+still open a shell there; `reet agent lock` is what stops the controller.
 
 ## Factory outcomes
 

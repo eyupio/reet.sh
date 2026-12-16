@@ -269,7 +269,7 @@
   let onMachine = $state(true)
   const projectRepo = $derived(project?.origin || project?.remote || '')
   const runs = $derived(route === 'gaffer' && !pastedOrder && !addTo && !template ? vmChoice(machine ?? undefined, github || !!projectRepo) : undefined)
-  const inVM = $derived(!!runs?.offer && !onMachine)
+  const inVM = $derived(!!runs?.offer && (!onMachine || !!runs.only))
   const tools = $derived(machine ? CHAT_AGENTS.filter(id => structuredAgent(machine.capabilities, id)) : [])
   const cap = $derived(Math.max(1, Math.min(MAX_OUTCOME_SESSIONS, room)))
   const githubBlocker = $derived(!github ? '' : !cloners.length ? 'No machine here can clone from GitHub yet. It needs a current reet, git and the GitHub CLI.' : !machine ? 'Choose the machine to clone it on.' : !ghParsed ? 'Choose a repository, or type owner/name.' : '')
@@ -1848,11 +1848,11 @@
           {#if runs?.offer}
             <fieldset class="approvals"><legend>Runs</legend>
               <div class="choice" role="radiogroup" aria-label="Where it runs">
-                <label class:on={onMachine}><input type="radio" name={`${formId}-runs`} checked={onMachine} disabled={planning || cloning} onchange={() => { onMachine = true }}/>On the machine</label>
-                <label class:on={!onMachine}><input type="radio" name={`${formId}-runs`} checked={!onMachine} disabled={planning || cloning} onchange={() => { onMachine = false }}/>In a reet microVM</label>
+                {#if !runs.only}<label class:on={onMachine}><input type="radio" name={`${formId}-runs`} checked={onMachine} disabled={planning || cloning} onchange={() => { onMachine = true }}/>On the machine</label>{/if}
+                <label class:on={inVM}><input type="radio" name={`${formId}-runs`} checked={inVM} disabled={planning || cloning} onchange={() => { onMachine = false }}/>In a reet microVM</label>
               </div>
-              <p class="hint">{onMachine ? `Runs on ${machine?.host} itself.` : `${runs.line} Each pipeline gets one of its own when its first stage starts, and only the agents in its template are there.`}</p>
-              {#if !onMachine}<p class="hint">Each microVM clones {github && ghParsed ? `${ghParsed.owner}/${ghParsed.repo}` : projectRepo} from GitHub, so work in {project?.dir ?? 'the project’s folder'} that isn’t on GitHub is not in it. reet destroys a microVM some time after its pipeline is done, unless its clone holds work that isn’t on GitHub.</p>{/if}
+              <p class="hint">{!inVM ? `Runs on ${machine?.host} itself.` : `${runs.line} Each pipeline gets one of its own when its first stage starts, and only the agents in its template are there.`}</p>
+              {#if inVM}<p class="hint">Each microVM clones {github && ghParsed ? `${ghParsed.owner}/${ghParsed.repo}` : projectRepo} from GitHub, so work in {project?.dir ?? 'the project’s folder'} that isn’t on GitHub is not in it. reet destroys a microVM some time after its pipeline is done, unless its clone holds work that isn’t on GitHub.</p>{/if}
             </fieldset>
           {/if}
 {/snippet}

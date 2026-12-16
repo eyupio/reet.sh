@@ -66,6 +66,10 @@ type SyncAgent struct {
 	KeptAt      int64  `json:"keptAt,omitempty"`
 	KeptBecause string `json:"keptBecause,omitempty"`
 	KeptBytes   int64  `json:"keptBytes,omitempty"`
+	// Origin is the GitHub repository ("owner/name") of the project a VM's clone was, kept when the VM is destroyed
+	// because the project goes with its disk and a new VM for a session that ran there is made from it. Empty for
+	// a machine and for a VM that exists.
+	Origin string `json:"origin,omitempty"`
 }
 type SyncJob struct {
 	ID        string          `json:"id"`
@@ -107,6 +111,7 @@ func (s *Store) migrateSyncAgents() error {
 		{"sync_agents", "kept_at", "kept_at INTEGER NOT NULL DEFAULT 0"},
 		{"sync_agents", "kept_because", "kept_because TEXT NOT NULL DEFAULT ''"},
 		{"sync_agents", "kept_bytes", "kept_bytes INTEGER NOT NULL DEFAULT 0"},
+		{"sync_agents", "origin", "origin TEXT NOT NULL DEFAULT ''"},
 	} {
 		ok, err := hasColumn(s.db, c.table, c.name)
 		if err != nil {
@@ -187,12 +192,12 @@ func (s *Store) enrollSyncAgentVia(uid int64, host, version, commit, via string,
 	return a, secret, nil
 }
 
-const agentCols = `id,host,version,source_commit,last_seen,paused,auto_update,skills_protocol,enrolled_via,skill_policy,parent_id,gone_at,kept_at,kept_because,kept_bytes`
+const agentCols = `id,host,version,source_commit,last_seen,paused,auto_update,skills_protocol,enrolled_via,skill_policy,parent_id,gone_at,kept_at,kept_because,kept_bytes,origin`
 
 func scanAgent(row interface{ Scan(...any) error }) (SyncAgent, error) {
 	var a SyncAgent
 	var protocol int
-	err := row.Scan(&a.ID, &a.Host, &a.Version, &a.Commit, &a.LastSeen, &a.Paused, &a.AutoUpdate, &protocol, &a.EnrolledVia, &a.SkillPolicy, &a.ParentID, &a.GoneAt, &a.KeptAt, &a.KeptBecause, &a.KeptBytes)
+	err := row.Scan(&a.ID, &a.Host, &a.Version, &a.Commit, &a.LastSeen, &a.Paused, &a.AutoUpdate, &protocol, &a.EnrolledVia, &a.SkillPolicy, &a.ParentID, &a.GoneAt, &a.KeptAt, &a.KeptBecause, &a.KeptBytes, &a.Origin)
 	a.SetSkillsProtocol(protocol)
 	a.LegacyToken = a.EnrolledVia == EnrolledByToken
 	return a, err
@@ -242,6 +247,12 @@ func (s *Store) SyncAgentsFor(uid int64) ([]SyncAgent, error) {
 // hosts.
 func (s *Store) SyncAgentsWithVMsFor(uid int64) ([]SyncAgent, error) {
 	return s.syncAgents(uid, "")
+}
+
+// SyncAgentsToStartOnFor lists the account's machines and the VMs that still
+// exist: everything a session can be started on.
+func (s *Store) SyncAgentsToStartOnFor(uid int64) ([]SyncAgent, error) {
+	return s.syncAgents(uid, ` AND gone_at=0`)
 }
 
 func (s *Store) syncAgents(uid int64, and string) ([]SyncAgent, error) {
@@ -449,6 +460,10 @@ func (s *Store) MarkVMGone(uid int64, id string) error {
 			return err
 		}
 		at := now()
+		if _, err := tx.Exec(`UPDATE sync_agents SET origin=COALESCE((SELECT CASE WHEN origin<>'' THEN origin ELSE remote END FROM folder_projects
+			WHERE user_id=?1 AND host=?2 AND (origin<>'' OR remote<>'') ORDER BY position LIMIT 1),'') WHERE user_id=?1 AND id=?2`, uid, id); err != nil {
+			return err
+		}
 		for _, q := range []string{
 			// Its projects were folders on the disk that went, and what it last reported is about a VM that is not there.
 			`DELETE FROM folder_projects WHERE user_id=?2 AND host=?3`,

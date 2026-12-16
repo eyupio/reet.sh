@@ -330,3 +330,50 @@ func TestAMachineDoesNotReplaceAGoneVM(t *testing.T) {
 		t.Errorf("the gone record was given a secret: %v %v", ok, err)
 	}
 }
+
+// A destroyed VM whose record is kept for its sessions is nothing to start a session on.
+func TestADestroyedVMIsNotListedToStartOn(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	_, vm := vmUnder(t, s, uid)
+	sessionOn(t, s, uid, vm)
+	listed := func() bool {
+		all, err := s.SyncAgentsToStartOnFor(uid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range all {
+			if a.ID == vm.ID {
+				return true
+			}
+		}
+		return false
+	}
+	if !listed() {
+		t.Fatal("a VM that exists is not listed")
+	}
+	if err := s.MarkVMGone(uid, vm.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, kept := recordOf(t, s, uid, vm.ID); !kept || listed() {
+		t.Fatalf("kept %v, listed %v", kept, listed())
+	}
+}
+
+// A destroyed VM keeps the repository it was made for: its project goes with its disk, and a new VM is made from it.
+func TestADestroyedVMKeepsTheRepositoryItWasMadeFor(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	_, vm := vmUnder(t, s, uid)
+	sessionOn(t, s, uid, vm)
+	mustFP(t, s, uid, FolderProject{Host: vm.ID, Dir: "/home/ubuntu/reet/repos/acme/site", IsRepo: true, Origin: "acme/site", Cloned: true, Temporary: true})
+	if a, _ := recordOf(t, s, uid, vm.ID); a.Origin != "" {
+		t.Fatalf("a VM that exists names its repository: %q", a.Origin)
+	}
+	if err := s.MarkVMGone(uid, vm.ID); err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := recordOf(t, s, uid, vm.ID); a.Origin != "acme/site" {
+		t.Fatalf("the destroyed VM's repository: %q", a.Origin)
+	}
+}

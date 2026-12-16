@@ -63,7 +63,7 @@ func (r *agentReq) handleShellCreate(op *terminalproto.Create) error {
 			return
 		}
 		if err != nil {
-			r.reply.Body = result(err)
+			r.reply.Body = resultFor(err, r.featureHeader)
 		} else {
 			// Only a worktree create's session has a worktree to report.
 			r.reply.Body = terminalproto.SessionChanged{

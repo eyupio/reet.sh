@@ -248,7 +248,13 @@ export function microVMRepo(choice: LaunchChoice, projects: LaunchProject[], mac
 
 /** Whether this launch starts in a reet microVM: one is offered and the person did not choose the machine itself. */
 export function inMicroVM(choice: LaunchChoice, projects: LaunchProject[], machines: LaunchMachine[]): boolean {
-  return !choice.onMachine && microVMRepo(choice, projects, machines) !== ''
+  return microVMRepo(choice, projects, machines) !== '' && (!choice.onMachine || vmOnly(choice, projects, machines))
+}
+
+/** Whether the machine this launch is for is set to VM only: the machine itself is then not a choice. */
+export function vmOnly(choice: LaunchChoice, projects: LaunchProject[], machines: LaunchMachine[]): boolean {
+  const picked = chosen(choice, projects)
+  return picked.length === 1 && !!machines.find(m => m.agentId === picked[0].host)?.capabilities?.vmHost?.only
 }
 
 /** The phone's one summary line: "Claude Code on reet at studio · main · fresh worktree" (the model is in the Change sheet). */
@@ -309,7 +315,7 @@ export function sentence(choice: LaunchChoice, projects: LaunchProject[], machin
     word('at'), { slot: 'machine', text: machine },
   ]
   const repo = microVMRepo(choice, projects, machines)
-  const vm = repo !== '' && !choice.onMachine
+  const vm = inMicroVM(choice, projects, machines)
   if (repo) parts.push(word(vm ? 'in' : 'on'), { slot: 'runs', text: vm ? 'a reet microVM' : 'the machine itself' })
   if (vm) {
     // No branch chosen is the repository's default on GitHub, not the branch the machine's folder is on.

@@ -753,6 +753,29 @@ try {
       expect(w.errors).toEqual([])
     } finally { await w.context.close() }
   }
+  // A machine set to VM only has no On the machine choice: pipelines run in microVMs, and the plan is approved for them.
+  {
+    const f=fixture()
+    const able={...machines[0].capabilities,repoClone:true,worktree:true}
+    const host={...machines[0],capabilities:{...able,vmMake:true,vmEnd:true,vmHost:{maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20,signIns:['GH_TOKEN'],only:true}}}
+    f.routes['/api/v2/folder-projects']=()=>({projects:[{...folder('p-billing','billing','a1','workshop'),origin:'acme/billing'}],savedWaiting:0})
+    const w=await openWorkspace(browser,{width:1440,height:1000,theme:'light',terminalMachines:[host],routes:f.routes})
+    try {
+      const {outcome}=await openOutcome(w)
+      await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill(objective)
+      await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'billing · workshop'})
+      const runs=outcome.getByRole('radiogroup',{name:'Where it runs',exact:true})
+      await expect(runs.getByRole('radio',{name:'On the machine',exact:true})).toHaveCount(0)
+      await expect(runs.getByRole('radio',{name:'In a reet microVM',exact:true})).toBeChecked()
+      await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click()
+      await expect.poll(()=>f.box.plans.length,{timeout:15000}).toBe(1)
+      await outcome.getByRole('button',{name:/^Review [0-9]+ pipeline/}).click()
+      await outcome.getByRole('button',{name:/^Approve and start/}).click()
+      await expect.poll(()=>f.box.approved.length,{timeout:15000}).toBe(1)
+      expect(f.box.approved[0]).toMatchObject({eachInVm:true})
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
   // A repository already cloned there is used as it is: nothing is cloned again.
   {
     const f=fixture()

@@ -429,6 +429,9 @@ func (c Capabilities) Validate() error {
 	if c.VMAgain {
 		features = append(features, VMAgainFeature)
 	}
+	if c.VMHost != nil && c.VMHost.Only {
+		features = append(features, VMOnlyFeature)
+	}
 	if c.SoftwareMirrorFirst {
 		features = append(features, SoftwareMirrorFirstFeature)
 	}
@@ -577,6 +580,9 @@ func (c Capabilities) ValidateFor(features string) error {
 		return ErrInvalid
 	}
 	if c.VMAgain && !SupportsVMAgain(features) {
+		return ErrInvalid
+	}
+	if c.VMHost != nil && c.VMHost.Only && !SupportsVMOnly(features) {
 		return ErrInvalid
 	}
 	if c.AgentAccounts && !(c.TerminalControl && c.TerminalEnabled && SupportsAgentAccounts(features)) {

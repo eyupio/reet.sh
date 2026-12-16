@@ -696,6 +696,9 @@ test('a project on GitHub at a machine that runs reet microVMs starts in one, un
   assert.equal(inMicroVM(choice(), list, all), true)
   assert.equal(inMicroVM(choice({ onMachine: true }), list, all), false)
   assert.equal(inMicroVM(choice(), projects, all), false)
+  // A machine set to VM only starts agents nowhere else, whatever was chosen before.
+  const insists = [machine('m-studio', 'studio', { ...able, vmHost: { ...able.vmHost, only: true } }), ...machines.slice(1)]
+  assert.equal(inMicroVM(choice({ onMachine: true }), list, insists), true)
 
   // The microVM always works in a fresh clone, so there is no worktree to choose: the branch, and what is cloned.
   const parts = sentence(choice(), list, all, 'feature')

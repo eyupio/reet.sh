@@ -175,7 +175,7 @@ type Store interface {
 	MarkRunMemberSent(uid int64, runID string, position, attempt int) error
 	ClearRunMemberSent(uid int64, runID string, position, attempt int) error
 	RetryRunMember(uid int64, runID string, position int) (store.RunMember, error)
-	SyncAgentsFor(uid int64) ([]store.SyncAgent, error)
+	SyncAgentsToStartOnFor(uid int64) ([]store.SyncAgent, error)
 	RemoteCapabilitiesFor(uid int64, agent string) (store.RemoteAgentCapabilities, error)
 	TerminalOperationFor(uid int64, agent, kind, requestID string) (store.TerminalOperation, error)
 }
@@ -200,6 +200,10 @@ type Config struct {
 	ResumeWait time.Duration
 	// Poll is how often a waiting member checks its machine; zero means 500ms.
 	Poll time.Duration
+	// Wake is asked, once per check, for a machine that is not connected: for a VM that was shut down with its work
+	// it starts the VM again and waits for it. It answers "" when the machine is back, else the sentence that says why
+	// not. Nil means a machine that is not connected is only waited for.
+	Wake func(ctx context.Context, uid int64, agent string) string
 	// Paused, when it returns true, stops the orchestrator starting any
 	// member. A member it leaves stays pending, so Resume picks it up once
 	// Paused is false again. Nil means never paused.
@@ -477,16 +481,28 @@ func (o *Orchestrator) member(uid int64, run store.Run, host string, position in
 // terminals are off, or when the machine is not connected. Until the deadline
 // it waits for terminals and the machine instead of refusing.
 func (o *Orchestrator) precheck(uid int64, agent string, deadline time.Time) string {
-	agents, err := o.cfg.Store.SyncAgentsFor(uid)
+	agents, err := o.cfg.Store.SyncAgentsToStartOnFor(uid)
 	if err != nil || !slices.ContainsFunc(agents, func(a store.SyncAgent) bool { return a.ID == agent }) {
 		return CodeUnknownMachine
 	}
+	woke := false
 	for {
 		code := ""
 		switch {
 		case o.cfg.Enabled != nil && !o.cfg.Enabled():
 			code = CodeTerminalsDisabled
 		case !o.cfg.Broker.Ready(uid, agent):
+			// Not from the check made in a slot (no deadline): that one must stay a quick read. Not while paused.
+			if o.cfg.Wake != nil && !woke && !deadline.IsZero() && !o.paused() {
+				woke = true
+				// The wake ends with the member's wait, however slow the machine is.
+				ctx, cancel := context.WithDeadline(o.ctx, deadline)
+				if why := o.cfg.Wake(ctx, uid, agent); why != "" {
+					o.cfg.Logf("project run: machine %s was not woken: %s", agent, why)
+				}
+				cancel()
+				continue
+			}
 			code = CodeMachineUnavailable
 			if o.cfg.Broker.Locked(uid, agent) {
 				code = CodeMachineLocked
@@ -615,13 +631,17 @@ func (o *Orchestrator) startMember(uid int64, run store.Run, position int, code 
 // the member marked sent.
 func (o *Orchestrator) classify(uid int64, m store.RunMember, request string, session store.TerminalSession, err error) (string, bool) {
 	var refusal *terminalbroker.WorktreeError
+	var own *terminalbroker.ACPUnavailableError
 	switch {
+	// The machine's refusal in its own words, as a VM-only machine asked for an agent on itself gives.
+	case errors.As(err, &own):
+		return CodeMachineRefused, true
 	case err == nil && session.State == terminalproto.Lost:
 		if op, e := o.cfg.Store.TerminalOperationFor(uid, m.Host, "create", request); e == nil && op.State == "failed" {
 			switch op.Code {
 			case terminalproto.Capacity:
 				return CodeSessionLimit, true
-			case terminalproto.Denied, terminalproto.Failed, terminalproto.NotFound:
+			case terminalproto.Denied, terminalproto.Failed, terminalproto.NotFound, terminalproto.ACPUnavailable:
 				return CodeMachineRefused, true
 			case terminalproto.Conflict:
 				// The machine already has something under this request or

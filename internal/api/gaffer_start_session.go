@@ -81,7 +81,7 @@ func (s *server) gafferStartAgentSession(ctx context.Context, uid int64, args ma
 	if !s.terminalEnabled() || s.terminals == nil {
 		return nil, errors.New("Agent sessions are switched off on this controller. Nothing was started.")
 	}
-	agents, err := s.st.SyncAgentsFor(uid)
+	agents, err := s.st.SyncAgentsToStartOnFor(uid)
 	if err != nil {
 		return nil, errors.New("Your machines could not be read. Nothing was started.")
 	}
@@ -119,6 +119,10 @@ func (s *server) gafferStartAgentSession(ctx context.Context, uid int64, args ma
 			can = strings.Join(chat, ", ")
 		}
 		return nil, errors.New(host + " cannot start a " + tool + " chat. It can start: " + can + ". Nothing was started.")
+	}
+	// What the VM can start is read from its last report, so it is booted only for a start that passed those checks.
+	if asleep := s.wakeKeptVM(ctx, uid, agentID); asleep != "" {
+		return nil, errors.New(asleep + " No session was started.")
 	}
 	var b [16]byte
 	if _, err = rand.Read(b[:]); err != nil {

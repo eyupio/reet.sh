@@ -6,12 +6,17 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/eyupio/reet.sh/internal/ownfolders"
 )
 
 // SyncFailure is a skill a machine reported it could not install or take off.
 type SyncFailure struct {
 	Name   string `json:"name"`
 	Detail string `json:"detail"`
+	// Folder is where the failed copy is, when the failure is a copy in an
+	// agent's own skills folder that the person may remove.
+	Folder string `json:"folder,omitempty"`
 }
 
 // SyncMachine is one machine's row on the Sync page. State is, first that
@@ -118,14 +123,14 @@ func (s *Store) SyncMachinesFor(uid int64, now time.Time) ([]SyncMachine, error)
 		return nil, err
 	}
 	reported := map[string]map[string][]reportedRow{}
-	rows, err = tx.Query(`SELECT m.agent_id,m.name,`+reportedState+`,m.digest,m.detail FROM machine_skills m WHERE m.user_id=? ORDER BY m.folder`, retryCutoff(now), uid)
+	rows, err = tx.Query(`SELECT m.agent_id,m.folder,m.name,`+reportedState+`,m.digest,m.detail FROM machine_skills m WHERE m.user_id=? ORDER BY m.folder`, retryCutoff(now), uid)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var id, name string
 		var r reportedRow
-		if err = rows.Scan(&id, &name, &r.state, &r.digest, &r.detail); err != nil {
+		if err = rows.Scan(&id, &r.folder, &name, &r.state, &r.digest, &r.detail); err != nil {
 			break
 		}
 		name = strings.ToLower(name)
@@ -207,7 +212,11 @@ func (s *Store) SyncMachinesFor(uid int64, now time.Time) ([]SyncMachine, error)
 			case "failed":
 				for _, r := range rows {
 					if r.state == "failed" {
-						m.Failed = append(m.Failed, SyncFailure{Name: name, Detail: r.detail})
+						folder := r.folder
+						if !ownfolders.Has(folder) {
+							folder = ""
+						}
+						m.Failed = append(m.Failed, SyncFailure{Name: name, Detail: r.detail, Folder: folder})
 						break
 					}
 				}

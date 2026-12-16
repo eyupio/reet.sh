@@ -223,7 +223,7 @@ var skillReportsSent = struct {
 // names skills someone asked to have tried again: their waits end, so this
 // pass tries them, and its report is sent even if it says what the last did,
 // so the controller hears how the retry went.
-func reconcileAgentSkills(ctx context.Context, c agentConfig, config string, fresh, cached *store.DesiredState, retry []string, version string, now time.Time, out io.Writer) error {
+func reconcileAgentSkills(ctx context.Context, c agentConfig, config string, fresh, cached *store.DesiredState, retry []string, removals []store.OwnCopyRemoval, version string, now time.Time, out io.Writer) error {
 	var errs []error
 	d := cached
 	if fresh != nil {
@@ -269,9 +269,25 @@ func reconcileAgentSkills(ctx context.Context, c agentConfig, config string, fre
 	}
 	if local.AllowApply && !local.Locked && !foreign && ownerErr == nil {
 		installed := readInstalledSkills(config, now, out)
+		// Removals follow the same local gates as a reconcile: a copy is taken
+		// out only where this machine would make a change on its own.
+		outcomes := processOwnCopyRemovals(c.Home, removals, d, out)
+		if len(outcomes) > 0 {
+			// The report after a removal says what happened, even if it reads
+			// as the last one did.
+			skillReportsSent.Lock()
+			delete(skillReportsSent.last, config)
+			skillReportsSent.Unlock()
+		}
 		// Each edit or removal is kept the moment its backup is made, so an
 		// agent stopped before the report still reports it.
-		opts := reconcileOptions{unmanaged: c.Projects,
+		removalResults := map[string]string{}
+		for _, o := range outcomes {
+			if o.Detail != "" {
+				removalResults["~/"+strings.TrimPrefix(o.Folder, "~/")+"\x00"+skillKey(o.Name)] = o.Detail
+			}
+		}
+		opts := reconcileOptions{unmanaged: c.Projects, removalResults: removalResults,
 			room: func() bool { return len(unsent) < unsentKept },
 			news: func(e store.SkillReportEntry) {
 				unsent = append(unsent, e)

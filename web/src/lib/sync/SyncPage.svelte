@@ -7,7 +7,7 @@
   import UpdateReview from '../UpdateReview.svelte'
   import ConfirmDialog from '../ConfirmDialog.svelte'
   import FleetSoftware from '../FleetSoftware.svelte'
-  import { controlSyncAgent, forgetMachine, getSyncState, loadSyncSkills, retryMachineSkills, UnauthorizedError, updateSyncAgent, type ReleaseInfo, type SyncAgent, type SyncMachine, type SyncSkills } from '../api'
+  import { controlSyncAgent, forgetMachine, getSyncState, loadSyncSkills, removeMachineCopy, retryMachineSkills, UnauthorizedError, updateSyncAgent, type ReleaseInfo, type SyncAgent, type SyncMachine, type SyncSkills } from '../api'
   import { describeError } from '../contentReview'
   import { formatWhen } from '../time'
   import { REMOVE_MACHINE_BODY } from '../machines'
@@ -35,6 +35,9 @@
   let reading = 0
   let softwareOpen = $state(false)
   let removing = $state<SyncMachine | null>(null)
+  // A copy in an agent's own folder that the person is about to remove. The machine compares it with the library's
+  // copy first, so a copy that differs is kept.
+  let removingCopy = $state<{ m: SyncMachine; f: SyncMachine['failed'][number] } | null>(null)
 
   const sections: SectionItem[] = [
     { label: 'Inventory & connection', href: '/machines', current: false },
@@ -100,6 +103,12 @@
   const retry = (m: SyncMachine) => act(m, 'retry', async () => {
     const names = await retryMachineSkills(m.agentId, m.failed.map(f => f.name))
     return `Trying ${andList(names)} again on ${m.host}.`
+  })
+
+  const removeCopy = (m: SyncMachine, f: SyncMachine['failed'][number]) => act(m, `remove-copy:${f.name}`, async () => {
+    if (!f.folder) return ''
+    await removeMachineCopy(m.agentId, f.folder, f.name)
+    return `Asked ${m.host} to remove ${f.folder}/${f.name}. The copy goes only if it matches your library's.`
   })
 
   const remove = (m: SyncMachine) => act(m, 'remove', async () => {
@@ -177,7 +186,14 @@
                 <p class="health" data-tone={line.tone}><span class="dot" aria-hidden="true"></span>{line.text}</p>
                 {#if m.state === 'failed'}
                   <ul class="why">
-                    {#each m.failed as f (f.name)}<li><strong>{f.name}</strong>{f.detail ? `: ${f.detail}` : ''}</li>{/each}
+                    {#each m.failed as f (f.name)}
+                      <li>
+                        <span><strong>{f.name}</strong>{f.detail ? `: ${f.detail}` : ''}</span>
+                        {#if canWrite && f.folder}
+                          <button type="button" class="btn quiet" disabled={!!busy[`remove-copy:${f.name}:${m.agentId}`]} aria-label={`Remove the copy of ${f.name} in ${f.folder} on ${m.host}`} onclick={() => (removingCopy = { m, f })}>Remove copy…</button>
+                        {/if}
+                      </li>
+                    {/each}
                   </ul>
                 {:else if m.state === 'blocked'}
                   <p class="why">{#if m.blocked === 'other-enrolment'}Another reet connector on {m.host} already keeps this home folder's skills in step with a library, so this one leaves them alone. Stop one of the two there, then remove its machine here.{:else if locked.has(m.agentId)}<Sentence text={LOCKED_SENTENCE} />{:else}reet isn't allowed to change skills here. Run <code>reet agent allow-apply on</code> on {m.host}.{/if}</p>
@@ -237,6 +253,17 @@
   <ConfirmDialog title={`Remove ${removing.host}?`} body={REMOVE_MACHINE_BODY} confirmLabel="Remove machine" danger onconfirm={() => { const m = removing; removing = null; if (m) void remove(m) }} oncancel={() => (removing = null)} />
 {/if}
 
+{#if removingCopy}
+  <ConfirmDialog
+    title={`Remove the copy of ${removingCopy.f.name}?`}
+    body={`This deletes ${removingCopy.f.folder}/${removingCopy.f.name} on ${removingCopy.m.host}. If it differs from your library's copy, reet keeps it and says so.`}
+    confirmLabel="Remove copy"
+    danger
+    onconfirm={() => { const r = removingCopy; removingCopy = null; if (r) void removeCopy(r.m, r.f) }}
+    oncancel={() => (removingCopy = null)}
+  />
+{/if}
+
 {#if softwareOpen}<FleetSoftware onclose={() => (softwareOpen = false)} />{/if}
 {#if review}
   <UpdateReview agent={review.agent} releases={review.releases} initial={review.agent.version === 'dev' ? 'dev' : 'latest'} onconfirm={confirmUpdate} oncancel={() => (review = null)} />
@@ -261,6 +288,7 @@
   .health[data-tone='work'] { color: var(--info); }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; transform: translateY(-1px); }
   .why, .why li { margin: 0; font-size: 0.875rem; color: var(--ink-soft); overflow-wrap: anywhere; line-height: 1.45; }
+  .why li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   code { font-family: var(--mono); font-size: 0.875rem; }
   .btn, :global(.page-head .software) { min-height: 44px; }
   .switch { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 4px; border: 0; background: none; color: var(--ink-soft); font: inherit; font-size: 0.875rem; cursor: pointer; border-radius: 8px; }

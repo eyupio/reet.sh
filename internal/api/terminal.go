@@ -262,7 +262,7 @@ func (s *server) terminalMachines(w http.ResponseWriter, r *http.Request) {
 			// A destroyed VM's record is kept while it has sessions to read.
 			item["gone"] = true
 		}
-		if a.KeptAt != 0 {
+		if a.KeptAt != 0 && !gone {
 			// Shut down with its disk: a session asked for there starts it again.
 			item["kept"] = true
 		}
@@ -408,7 +408,8 @@ func (s *server) terminalCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.terminalCreateDeskPane(uid, in.AgentID, in.DeskPane, &create)
-	// Last, once nothing the controller knows refuses the session: a kept VM is not booted for a start that cannot be.
+	// Last of this handler's own checks, so a start refused for its project boots nothing. What the broker refuses
+	// (the session limit, a launch it will not send) is still found after the VM is back.
 	if asleep := s.wakeKeptVM(r.Context(), uid, in.AgentID); asleep != "" {
 		writeErrCode(w, 409, "vm_not_started", "agentId", asleep, "")
 		return

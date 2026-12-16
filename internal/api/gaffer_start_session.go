@@ -99,10 +99,6 @@ func (s *server) gafferStartAgentSession(ctx context.Context, uid int64, args ma
 	if len(str("prompt")) > terminalproto.MaxPromptBytes {
 		return nil, errors.New("The prompt is over 8,000 bytes. Shorten it, or start the session from Start agent. Nothing was started.")
 	}
-	// Before the machine is read: a kept VM is not connected, and says what it can start once it is back.
-	if asleep := s.wakeKeptVM(ctx, uid, agentID); asleep != "" {
-		return nil, errors.New(asleep + " Nothing was started.")
-	}
 	tool := strings.ToLower(str("agent"))
 	caps, err := s.st.RemoteCapabilitiesFor(uid, agentID)
 	if err != nil || !caps.Capabilities.TerminalEnabled {
@@ -123,6 +119,10 @@ func (s *server) gafferStartAgentSession(ctx context.Context, uid int64, args ma
 			can = strings.Join(chat, ", ")
 		}
 		return nil, errors.New(host + " cannot start a " + tool + " chat. It can start: " + can + ". Nothing was started.")
+	}
+	// What the VM can start is read from its last report, so it is booted only for a start that passed those checks.
+	if asleep := s.wakeKeptVM(ctx, uid, agentID); asleep != "" {
+		return nil, errors.New(asleep + " No session was started.")
 	}
 	var b [16]byte
 	if _, err = rand.Read(b[:]); err != nil {

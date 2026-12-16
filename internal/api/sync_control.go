@@ -291,8 +291,8 @@ func (s *server) startVMAgain(w http.ResponseWriter, r *http.Request, id string)
 	s.syncState(w, r)
 }
 
-// wakeKeptVM is for a session asked for on a kept VM: it has the VM started again and waits for the VM's own
-// agent to connect, so the session can go on. It answers "" at once for anything that is not a kept VM, "" when
+// wakeKeptVM is for a session asked for on a kept VM: it has the VM started again, waits for the VM's own
+// agent to connect and only then calls it kept no longer, so the session can go on. It answers "" at once for anything that is not a kept VM, "" when
 // the VM is back, and otherwise the sentence that says why the session cannot start yet.
 func (s *server) wakeKeptVM(ctx context.Context, uid int64, id string) string {
 	vm, host, ok := s.vmHostOf(uid, id)
@@ -303,9 +303,8 @@ func (s *server) wakeKeptVM(ctx context.Context, uid int64, id string) string {
 	if sentence := s.startKeptVM(uid, name, host); sentence != "" {
 		return sentence
 	}
-	_ = s.st.ClearVMKept(uid, id)
-	vmUsed(id)
-	s.event(uid, "ui", "vm-start", "", map[string]string{"agent": id, "vm": name, "host": host.Host, "because": "a session was started on it"})
+	// It is called kept until it is back: asking again then asks the host again, which answers at once for a VM
+	// that runs, and Machines still offers to start it.
 	deadline := time.Now().Add(vmConnectWait)
 	for !s.terminals.Ready(uid, id) {
 		if !time.Now().Before(deadline) || ctx.Err() != nil {
@@ -316,6 +315,9 @@ func (s *server) wakeKeptVM(ctx context.Context, uid int64, id string) string {
 		case <-time.After(vmLookEvery):
 		}
 	}
+	_ = s.st.ClearVMKept(uid, id)
+	vmUsed(id)
+	s.event(uid, "ui", "vm-start", "", map[string]string{"agent": id, "vm": name, "host": host.Host, "because": "a session was started on it"})
 	return ""
 }
 

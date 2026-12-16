@@ -4,6 +4,7 @@
 package vmhost
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -13,6 +14,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"time"
 )
 
 // Limits are the owner's local caps. A zero field means its default.
@@ -95,7 +97,16 @@ func LocalEnv(template, server string) Env {
 		Template: template,
 		Stat:     os.Stat,
 		Server:   server,
-		Resolve:  net.LookupIP,
+		Resolve: func(host string) ([]net.IP, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+			ips := make([]net.IP, 0, len(addrs))
+			for _, a := range addrs {
+				ips = append(ips, a.IP)
+			}
+			return ips, err
+		},
 		ReadFile: os.ReadFile,
 		OwnAddrs: func() ([]net.IP, error) {
 			addrs, err := net.InterfaceAddrs()
@@ -107,6 +118,20 @@ func LocalEnv(template, server string) Env {
 			}
 			return ips, err
 		},
+	}
+}
+
+// CheckWithin is Check, but a check that has not finished in wait answers with
+// that, so a machine's report never stays at "still checking". The check goes
+// on in the background and its answer is dropped.
+func CheckWithin(e Env, wait time.Duration) []string {
+	done := make(chan []string, 1)
+	go func() { done <- Check(e) }()
+	select {
+	case missing := <-done:
+		return missing
+	case <-time.After(wait):
+		return []string{fmt.Sprintf("The check did not finish in %d seconds, so reet cannot say whether this machine can host VMs. reet agent vm status runs it again and shows where it stops.", int(wait.Seconds()))}
 	}
 }
 

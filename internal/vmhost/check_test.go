@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLimitsDefaultsAndRanges(t *testing.T) {
@@ -185,5 +186,21 @@ func TestLocalEnvDescribesThisMachine(t *testing.T) {
 	}
 	if _, err := e.Stat(e.Template); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("Stat of a missing template: %v", err)
+	}
+}
+
+// A check that does not finish says so, instead of leaving a report that "still checks" for ever.
+func TestCheckWithinGivesAReasonWhenTheCheckHangs(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	e := able()
+	e.Server = "https://controller.example"
+	e.Resolve = func(string) ([]net.IP, error) { <-release; return nil, nil }
+	missing := CheckWithin(e, 50*time.Millisecond)
+	if len(missing) != 1 || !strings.Contains(missing[0], "did not finish") || !strings.Contains(missing[0], "reet agent vm status") {
+		t.Fatalf("a hung check: %q", missing)
+	}
+	if got := CheckWithin(able(), time.Second); len(got) != 0 {
+		t.Fatalf("a quick check on a machine that can: %q", got)
 	}
 }

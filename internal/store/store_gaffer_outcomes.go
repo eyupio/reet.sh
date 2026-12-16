@@ -513,12 +513,21 @@ func (o GafferOutcome) Finished() bool {
 		return false
 	}
 	for _, item := range o.Sessions {
-		switch item.State {
-		case "following", "starting", "advancing", "waiting", "delivery_review", "ready_to_merge":
+		if item.Moving() {
 			return false
 		}
 	}
 	return true
+}
+
+// Moving reports whether the pipeline is still at work: following, waiting,
+// advancing, in delivery review or ready to merge.
+func (item GafferOutcomeSession) Moving() bool {
+	switch item.State {
+	case "following", "starting", "advancing", "waiting", "delivery_review", "ready_to_merge":
+		return true
+	}
+	return false
 }
 
 // MaxGafferAutoReports is how many reports Gaffer makes by itself for one outcome.

@@ -228,6 +228,12 @@ func (s *server) temporaryInUse(uid int64, p store.FolderProject) bool {
 		if o.ProjectID == p.ID && !o.Finished() {
 			return true
 		}
+		// A pipeline's own VM is its project, kept while the pipeline is at work.
+		for _, piece := range o.Sessions {
+			if piece.VM != nil && piece.VM.ProjectID == p.ID && piece.Moving() {
+				return true
+			}
+		}
 	}
 	return false
 }

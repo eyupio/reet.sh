@@ -254,6 +254,9 @@ type GafferOutcomeSession struct {
 	// replaced. Their closed goals belong to the pipeline, not to the list of
 	// the person's other sessions.
 	Retired []string `json:"retired,omitempty"`
+	// VM is the reet microVM this pipeline works in, when its outcome runs each pipeline in one. It is made when the
+	// pipeline's first stage starts and kept across its stages.
+	VM *GafferPipelineVM `json:"vm,omitempty"`
 	// Criteria are the acceptance criteria the person agreed for this pipeline
 	// before it started, or edited since. CriteriaRevision counts those edits
 	// from 1; ReviewRevision counts every change to the delivery review
@@ -344,6 +347,28 @@ type GafferApprovalAsk struct {
 	At     int64  `json:"at"`
 }
 
+// GafferPipelineVM is where a pipeline works when it has a microVM of its own. State is "preparing" while it is made
+// and its repository cloned, "ready" once the pipeline's stages can start in it, or "failed" with Note saying why.
+// Host is the machine that makes it, Name the VM's name there (recorded as soon as it is known, so a restart finds it).
+type GafferPipelineVM struct {
+	Host      string `json:"host"`
+	Name      string `json:"name,omitempty"`
+	AgentID   string `json:"agentId,omitempty"`
+	ProjectID string `json:"projectId,omitempty"`
+	Dir       string `json:"dir,omitempty"`
+	State     string `json:"state"`
+	Note      string `json:"note,omitempty"`
+}
+
+// MachineFor is the machine, project and folder a stage of item's pipeline starts on: its microVM's once that is
+// ready, else the outcome's own.
+func (o GafferOutcome) MachineFor(item GafferOutcomeSession) (agentID, projectID, dir string) {
+	if item.VM != nil && item.VM.State == "ready" {
+		return item.VM.AgentID, item.VM.ProjectID, item.VM.Dir
+	}
+	return o.AgentID, o.ProjectID, o.Dir
+}
+
 type GafferOutcome struct {
 	OwnerID     int64  `json:"-"`
 	ID          string `json:"id"`
@@ -368,10 +393,13 @@ type GafferOutcome struct {
 	ProviderID string `json:"providerId"`
 	// Images are the uploaded machine paths the person attached to the
 	// outcome. An outcome saved before images could be attached has none.
-	Images     []string               `json:"images,omitempty"`
-	MaxReviews int                    `json:"maxReviews"`
-	Hours      int                    `json:"hours"`
-	Sessions   []GafferOutcomeSession `json:"sessions"`
+	Images     []string `json:"images,omitempty"`
+	MaxReviews int      `json:"maxReviews"`
+	Hours      int      `json:"hours"`
+	// EachInVM is the person's choice that every pipeline works in a reet microVM of its own, made on the outcome's
+	// machine when the pipeline starts.
+	EachInVM bool                   `json:"eachInVm,omitempty"`
+	Sessions []GafferOutcomeSession `json:"sessions"`
 	// UsedKeys are the pipeline keys this outcome has handed out, kept after
 	// a pipeline is deleted so new work never reuses an identity the page,
 	// its links and its history may still name.
@@ -485,12 +513,21 @@ func (o GafferOutcome) Finished() bool {
 		return false
 	}
 	for _, item := range o.Sessions {
-		switch item.State {
-		case "following", "starting", "advancing", "waiting", "delivery_review", "ready_to_merge":
+		if item.Moving() {
 			return false
 		}
 	}
 	return true
+}
+
+// Moving reports whether the pipeline is still at work: following, waiting,
+// advancing, in delivery review or ready to merge.
+func (item GafferOutcomeSession) Moving() bool {
+	switch item.State {
+	case "following", "starting", "advancing", "waiting", "delivery_review", "ready_to_merge":
+		return true
+	}
+	return false
 }
 
 // MaxGafferAutoReports is how many reports Gaffer makes by itself for one outcome.

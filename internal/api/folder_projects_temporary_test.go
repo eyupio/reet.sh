@@ -100,6 +100,22 @@ func TestTemporaryProjectWaitsWhileNewOrInUse(t *testing.T) {
 		}
 		f.projectKept(t, p.ID)
 	})
+	t.Run("a pipeline working in it as its own VM", func(t *testing.T) {
+		f := browseAPIFixture(t, cloneRemoveCaps())
+		p := f.temporaryProject(t)
+		f.machineClone(cleanClone(), terminalproto.RepoCloneRemoved{Dir: siteCloneDir})
+		f.srv.s.gafferProviders.Close()
+		// The outcome is on another project: only the pipeline's VM names this one.
+		if _, err := f.st.CreateGafferOutcomeFor(f.uid, store.GafferOutcome{Objective: "Ship it", State: "starting", EachInVM: true, ProjectID: "elsewhere", AgentID: f.agent,
+			Sessions: []store.GafferOutcomeSession{{Key: "a", Title: "Part", Prompt: "Do it.", State: "following", VM: &store.GafferPipelineVM{ProjectID: p.ID, State: "ready"}}}}); err != nil {
+			t.Fatal(err)
+		}
+		f.srv.s.sweepTemporaryProjects(later())
+		if sent := f.sentRequests(); len(sent) != 0 {
+			t.Fatalf("asked while a pipeline works in it: %+v", sent)
+		}
+		f.projectKept(t, p.ID)
+	})
 }
 
 // When deleting the clone would lose something, the project stays and says

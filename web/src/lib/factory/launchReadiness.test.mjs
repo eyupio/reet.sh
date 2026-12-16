@@ -64,6 +64,11 @@ test('no sign-in found is something missing that still lets the stage start', ()
   assert.equal(s.level, 'look'); assert.match(s.issue, /No Claude Code sign-in/)
 })
 
+test('an OpenCode model of another provider is not faulted for lacking an OpenCode sign-in', () => {
+  const s = r.launchReadiness(input({ member: { tool: 'opencode', model: 'ollama-cloud/deepseek-v4.1-flash:1214' }, accounts: read({ tool: 'opencode', state: 'none', limitsState: 'not_asked' }) }))
+  assert.equal(s.signIn.state, 'unavailable'); assert.match(s.signIn.text, /own provider key/); assert.doesNotMatch(s.issue, /sign-in/)
+})
+
 test('a machine that cannot read accounts is unavailable for sign-in and the stage may still start', () => {
   for (const state of ['offline', 'update', 'off', 'busy', 'failed']) {
     const s = r.launchReadiness(input({ accounts: { state, sentence: `sentence ${state}`, planLimits: true, checkedAt: null, accounts: [] } }))

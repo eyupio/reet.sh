@@ -112,6 +112,7 @@ func (s *server) vmForClone(id string, job *cloneJob) (vm, host store.SyncAgent,
 			}
 		}
 	}
+	s.clones.named(id, name)
 	s.event(uid, "ui", "vm-make", "", map[string]string{"agent": vm.ID, "vm": name, "host": host.Host})
 	failed := func(code, sentence string) (store.SyncAgent, store.SyncAgent, string, string) {
 		return vm, host, code, s.vmLeft(uid, vm.ID, name, host, sentence)

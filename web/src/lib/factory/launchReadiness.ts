@@ -131,9 +131,11 @@ function signInFact(input: ReadinessInput): Fact {
   if (accounts === null || (!account && accounts.state !== 'read' && !kept(accounts).length)) return fact('unavailable', 'Sign-in not read', accounts?.sentence || 'reet could not read the sign-ins on this machine.')
   // The machine's read covers the agents this connector version recognises.
   if (!account) return fact('unavailable', 'Sign-in not reported', `${host} does not report ${agent}’s sign-in, so reet cannot tell. It is not needed to start.`, { quiet: true })
-  if (account.state === 'none') return account.tool === 'cline'
-    ? fact('unavailable', 'ClinePass sign-in not reported', signInLine(account), { quiet: true })
-    : fact('missing', 'No sign-in found', startHint(account, agent, host))
+  if (account.state === 'none') {
+    if (account.tool === 'cline') return fact('unavailable', 'ClinePass sign-in not reported', signInLine(account), { quiet: true })
+    const hint = startHint(account, agent, host, member.model.trim())
+    return hint ? fact('missing', 'No sign-in found', hint) : fact('unavailable', 'Sign-in not checked', `${member.model.trim()} signs in with its own provider key, which reet cannot read on ${host}. It is not needed to start.`, { quiet: true })
+  }
   if (account.state === 'unreadable') return fact('unavailable', 'Sign-in unreadable', signInLine(account))
   const line = [signInLine(account), limitsNote(account, agent, now)].filter(Boolean).join('. ')
   // Only the read itself is not current: what the controller kept is still what balancing goes by.

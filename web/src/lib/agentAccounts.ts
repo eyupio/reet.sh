@@ -158,6 +158,8 @@ export function limitsNote(account: AgentAccount | undefined, agent: string, now
 }
 
 /** What the Start dialog says before a start that will likely be refused. '' unless the machine looked and found no sign-in. */
-export function startHint(account: AgentAccount | undefined, agent: string, host: string): string {
-  return account?.state === 'none' && account.tool !== 'cline' ? `No ${agent} sign-in was found on ${host}. Sign in to ${agent} there first, or its first message may be refused.` : ''
+export function startHint(account: AgentAccount | undefined, agent: string, host: string, model = ''): string {
+  // An OpenCode model named provider/model, such as ollama-cloud/..., signs in with that provider's own key, which the machine's read does not cover.
+  const own = account?.tool !== 'opencode' || !model.includes('/') || ['opencode', 'opencode-go'].includes(model.split('/')[0])
+  return own && account?.state === 'none' && account.tool !== 'cline' ? `No ${agent} sign-in was found on ${host}. Sign in to ${agent} there first, or its first message may be refused.` : ''
 }

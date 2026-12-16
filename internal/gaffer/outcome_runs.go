@@ -151,6 +151,9 @@ type OutcomeInput struct {
 	// AutoMerge lets every pipeline of this outcome merge by itself once it is
 	// green, unless a pipeline says otherwise. It is the person's own choice.
 	AutoMerge bool `json:"autoMerge"`
+	// EachInVM has every pipeline work in a reet microVM of its own, made
+	// when its first stage starts, instead of in the project's folder.
+	EachInVM bool `json:"eachInVm"`
 	// AutoReport has Gaffer report across the outcome by itself when a
 	// pipeline finishes or stops. Each report is one model request, and it
 	// only ever proposes.
@@ -700,6 +703,14 @@ func (s *Service) planOutcome(uid int64, in OutcomeInput) (o store.GafferOutcome
 			return o, false, invalid("images", "The brief and its attached images must fit in "+strconv.Itoa(MaxOutcomePromptBytes)+" bytes together. Shorten the brief or attach fewer images.")
 		}
 	}
+	if in.EachInVM {
+		if in.Yolo {
+			return o, false, invalid("yolo", "YOLO is confirmed for the machine, not for the microVMs of its pipelines. Choose ordinary approvals, or run on the machine.")
+		}
+		if err = s.vmRoom(uid, project, sessions); err != nil {
+			return o, false, err
+		}
+	}
 	if !validBalanceBelow(in.BalanceBelow) {
 		return o, false, invalid("balance", "Choose between 5 and 90 percent for when a backup takes over.")
 	}
@@ -722,7 +733,7 @@ func (s *Service) planOutcome(uid int64, in OutcomeInput) (o store.GafferOutcome
 	if in.PullLatest != "" && in.PullLatest != "yes" && in.PullLatest != "no" {
 		return o, false, invalid("pullLatest", "Choose GitHub's latest code, this machine's copy, or the project's default.")
 	}
-	o = store.GafferOutcome{ID: id, Objective: objective, AgentID: project.Host, ProjectID: project.ID, ProjectName: project.Name, Dir: project.Dir, Tool: in.Tool, Model: model, Effort: effort, Provider: providerSource, Trust: in.Trust, Yolo: in.Yolo, PullLatest: in.PullLatest, Images: append([]string(nil), in.Images...), Automation: in.Automation, ControllerID: in.ControllerID, BalanceBelow: balanceBelow, AutoReport: in.AutoReport, ProviderID: provider.ID, MaxReviews: in.MaxReviews, Hours: in.Hours, Sessions: sessions, UsedKeys: outcomeSessionKeys(sessions)}
+	o = store.GafferOutcome{ID: id, Objective: objective, AgentID: project.Host, ProjectID: project.ID, ProjectName: project.Name, Dir: project.Dir, Tool: in.Tool, Model: model, Effort: effort, Provider: providerSource, Trust: in.Trust, Yolo: in.Yolo, PullLatest: in.PullLatest, Images: append([]string(nil), in.Images...), Automation: in.Automation, ControllerID: in.ControllerID, EachInVM: in.EachInVM, BalanceBelow: balanceBelow, AutoReport: in.AutoReport, ProviderID: provider.ID, MaxReviews: in.MaxReviews, Hours: in.Hours, Sessions: sessions, UsedKeys: outcomeSessionKeys(sessions)}
 	if in.Template != nil {
 		o.TemplateID, o.TemplateVersion, o.TemplateName = in.Template.ID, in.Template.Version, in.Template.Name
 	}
@@ -1787,6 +1798,15 @@ func (s *Service) endFinishedSession(ctx context.Context, o store.GafferOutcome,
 // the controller is stopping and the session must be picked up again later.
 func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, item store.GafferOutcomeSession) bool {
 	uid := o.OwnerID
+	// A pipeline that works in a microVM of its own gets it before its first session starts.
+	if o.EachInVM && item.SessionID == "" && item.UnsureRequest == "" {
+		var ready, keep bool
+		if o, item, ready, keep = s.prepareVM(ctx, o, item); !ready {
+			return keep
+		}
+	}
+	// The machine, project and folder this pipeline works on: its microVM's once it has one.
+	agentID, projectID, dir := o.MachineFor(item)
 	wrote := false
 	fail := func(state, note string) bool {
 		after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, state, note, &wrote, nil))
@@ -1795,7 +1815,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		}
 		return err == nil
 	}
-	launch := OutcomeLaunch{AgentID: o.AgentID, RequestID: item.RequestID, Title: item.Title, Tool: o.Tool, Model: o.Model, Provider: o.Provider, Trust: o.Trust, Yolo: o.Yolo, PullLatest: o.PullLatest, Dir: o.Dir, ProjectID: o.ProjectID, Prompt: item.Prompt, Images: append([]string(nil), o.Images...)}
+	launch := OutcomeLaunch{AgentID: agentID, RequestID: item.RequestID, Title: item.Title, Tool: o.Tool, Model: o.Model, Provider: o.Provider, Trust: o.Trust, Yolo: o.Yolo, PullLatest: o.PullLatest, Dir: dir, ProjectID: projectID, Prompt: item.Prompt, Images: append([]string(nil), o.Images...)}
 	goal := OutcomeGoal(o.Objective, item.Title)
 	staged := len(item.Stages) > 0 && item.Stage < len(item.Stages)
 	// A launch recorded before it was sent that never reached the machine
@@ -1804,7 +1824,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 	// balancing. The record is hidden from an account that may not start
 	// sessions, so it is read only while this one may.
 	if item.UnsureRequest != "" && item.SessionID == "" {
-		if _, err := s.chatPrincipal(uid); err == nil && !s.launchSent(uid, o.AgentID, item.UnsureRequest) {
+		if _, err := s.chatPrincipal(uid); err == nil && !s.launchSent(uid, agentID, item.UnsureRequest) {
 			if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, item.State, item.Note, &wrote, func(row *store.GafferOutcomeSession) { row.UnsureRequest = "" })); err != nil {
 				return false
 			}
@@ -1904,7 +1924,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 			// is not asked for: the stage starts on the nearest lower level the
 			// agent lists, or on its default.
 			if item.SessionID == "" && item.UnsureRequest == "" {
-				if notOffered, instead := s.effortNotReported(uid, o.AgentID, launch.Tool, launch.Effort); notOffered && s.dropStageEffort(o, item.Key, item.Stage, stage.Label(), launch, instead, "", "reported") {
+				if notOffered, instead := s.effortNotReported(uid, agentID, launch.Tool, launch.Effort); notOffered && s.dropStageEffort(o, item.Key, item.Stage, stage.Label(), launch, instead, "", "reported") {
 					if stage.EffortNotOffered == "" {
 						stage.EffortNotOffered = launch.Effort
 					}
@@ -1917,7 +1937,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 	if item.WorkDir != "" {
 		// A later stage, or a step started again, works where the first one
 		// did. It is not a new project launch, so it gets no worktree of its own.
-		launch.Dir, launch.ProjectID, launch.LinkProjectID = item.WorkDir, "", o.ProjectID
+		launch.Dir, launch.ProjectID, launch.LinkProjectID = item.WorkDir, "", projectID
 	}
 	// The account is read again before every session: a person who lost
 	// write access after approving starts nothing more.
@@ -1976,7 +1996,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 				return id, dir, nil, false
 			}
 			unknown = errors.Is(err, ErrLaunchUnknown) || startCtx.Err() != nil
-			return id, dir, err, unknown && s.launchSent(uid, o.AgentID, request)
+			return id, dir, err, unknown && s.launchSent(uid, agentID, request)
 		}
 		var started, workDir string
 		var err error
@@ -1999,7 +2019,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 				// A request asked again with anything changed since (the person
 				// put the outcome on YOLO, say) is refused whether or not it
 				// started a session, so its record decides, not the refusal.
-				if op, opErr := s.store.TerminalOperationFor(uid, o.AgentID, "create", unsure); opErr == nil && op.State != "failed" {
+				if op, opErr := s.store.TerminalOperationFor(uid, agentID, "create", unsure); opErr == nil && op.State != "failed" {
 					held, heldErr := s.store.TerminalSessionFor(uid, op.SessionID)
 					switch {
 					case heldErr == nil && s.sessionRunning(uid, held.ID):
@@ -2291,7 +2311,13 @@ func (s *Service) endUnansweredLaunch(o store.GafferOutcome, key, request, reaso
 	if request == "" {
 		return
 	}
-	if op, err := s.store.TerminalOperationFor(o.OwnerID, o.AgentID, "create", request); err == nil && op.State != "failed" {
+	agentID := o.AgentID
+	for _, item := range o.Sessions {
+		if item.Key == key {
+			agentID, _, _ = o.MachineFor(item)
+		}
+	}
+	if op, err := s.store.TerminalOperationFor(o.OwnerID, agentID, "create", request); err == nil && op.State != "failed" {
 		s.endFinishedSession(context.Background(), o, key, op.SessionID, reason)
 	}
 }

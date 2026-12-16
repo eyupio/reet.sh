@@ -363,7 +363,8 @@ func (s *Service) recoverPipelineWorker(uid int64, id, key, session string, revi
 			if worker.Tool == stage.Tool {
 				choice.Provider = stage.Provider
 			} else {
-				machine, err := s.store.RemoteCapabilitiesFor(uid, o.AgentID)
+				agentID, _, _ := o.MachineFor(piece)
+				machine, err := s.store.RemoteCapabilitiesFor(uid, agentID)
 				if _, available := machine.Capabilities.ChatAgent(worker.Tool); err != nil || !available {
 					return o, invalid("worker", "That agent is unavailable on the stage’s machine.")
 				}
@@ -380,7 +381,8 @@ func (s *Service) recoverPipelineWorker(uid int64, id, key, session string, revi
 			replacement = &choice
 		} else if replacement != nil && !automatic {
 			// Declined, not swapped for another: the person chose the backup the card named.
-			switch s.backupState(uid, o.AgentID, *replacement) {
+			agentID, _, _ := o.MachineFor(piece)
+			switch s.backupState(uid, agentID, *replacement) {
 			case "available":
 			case "unavailable":
 				return o, invalid("backup", fmt.Sprintf("%s is not available on this stage’s machine, so nothing was started and no other model was tried. Choose another model.", agentWords(*replacement)))

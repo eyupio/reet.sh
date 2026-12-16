@@ -179,7 +179,6 @@
   machineAccounts(id, abort.signal).then(answer => { if (!abort.signal.aborted) signIns = { agentId: id, answer } }).catch(() => {})
   return () => abort.abort()
  })
- const signInHint = $derived(machine && signIns?.agentId === machine.agentId && chosenTool ? startHint(accountFor(signIns.answer, chosenTool), toolName(chosenTool), machine.host) : '')
  const availableAgents = $derived(choices.filter(c => c.available).map(c => c.id))
  // A Cline chat on a machine that negotiated acp-provider-v1, or its TUI on one that negotiated terminal-provider-v1, can
  // start on a chosen billing source. The default model follows the saved default source, so the chosen source feeds the
@@ -238,6 +237,7 @@
  })
  // Any model value the picker gives is sent as chosen; a project/account default needs no static hint.
  const model = $derived(modelChoice === OTHER ? cleanModel(modelOther) : cleanModel(modelChoice))
+ const signInHint = $derived(machine && signIns?.agentId === machine.agentId && chosenTool ? startHint(accountFor(signIns.answer, chosenTool), toolName(chosenTool), machine.host, model) : '')
  const effortOptions = $derived(launchEfforts(chosenTool, machine?.capabilities, structured))
  const effortError = $derived(effort && !effortOptions.includes(effort) ? 'Choose an effort offered by this machine, or Agent default.' : '')
  const effortHint = $derived(effortHelp(chosenTool, machine?.capabilities, structured))

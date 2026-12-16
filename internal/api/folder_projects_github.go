@@ -57,6 +57,8 @@ type cloneJob struct {
 	vm    bool
 	host  string
 	stage string
+	// vmName: the name of the VM the host said it made, once it has.
+	vmName string
 	// like: the saved project this VM's clone stands in for, as it was when
 	// the clone was asked for; the zero project when there is none.
 	like store.FolderProject
@@ -152,6 +154,13 @@ func (c *repoClones) stage(id, stage string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.jobs[id].stage = stage
+}
+
+// named records the name of the VM a clone made.
+func (c *repoClones) named(id, name string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.jobs[id].vmName = name
 }
 
 // noSkills records that a clone into a VM ended before the VM's skills came.

@@ -42,3 +42,14 @@ func TestAVMOnlyMachineRefusesASwitchBeforeEitherSideStops(t *testing.T) {
 		t.Fatalf("the chat was disturbed: %+v %v", s, ok)
 	}
 }
+
+// A controller from before acp-v1 does not know acp_unavailable and would drop the link on it, so it gets the plain
+// launch failure every controller reads.
+func TestAVMOnlyRefusalIsPlainForAControllerWithoutChats(t *testing.T) {
+	if got := resultFor(terminalhost.ErrVMOnly, "launch-v1"); got != (terminalproto.Result{Code: terminalproto.LaunchFailed}) {
+		t.Errorf("without acp-v1: %+v", got)
+	}
+	if got := resultFor(terminalhost.ErrVMOnly, "launch-v1,"+terminalproto.ACPFeature); got.Code != terminalproto.ACPUnavailable || got.Detail == "" {
+		t.Errorf("with acp-v1: %+v", got)
+	}
+}

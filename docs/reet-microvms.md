@@ -96,7 +96,8 @@ to be kept and has no **Start it again**: start it on the machine.
 
 `reet agent vm only on`, run on a machine with VMs on, makes it start agents in its VMs and nowhere else. The
 machine itself refuses any new agent session or chat on it, whatever asks. Plain shells and desks still open
-there, and agents already running on it keep running.
+there, and agents already running on it keep running. A chat that was open on the machine is also picked up there
+again after reet or the machine restarts.
 
 Where a session is started, **On the machine** is then not a choice for that machine, and the line under **Runs**
 says it is set to VM only. Its card on **Machines** says so too. A project with no repository on GitHub cannot start

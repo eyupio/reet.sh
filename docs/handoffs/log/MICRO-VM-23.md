@@ -50,3 +50,25 @@ launch bar's disabled choice have unit tests only.
 
 Left. Factory and Gaffer starts on a VM-only machine get the machine's sentence, with no check before they try.
 A machine set to VM only with a controller from before `vm-only-v1` still shows **On the machine**, and refuses.
+
+Review. One fresh reviewer read the branch: nothing critical, two important findings, both fixed with a test seen
+to fail first.
+
+- Several projects started together on a VM-only machine said the agent may have started. A machine's refusal in
+  its own words is now `machine_refused` and known to have started nothing (`TestAMachinesOwnRefusalStartedNothing`).
+- A controller from before `acp-v1` would have dropped its link on the refusal's code. A terminal create now answers
+  it the plain launch failure (`TestAVMOnlyRefusalIsPlainForAControllerWithoutChats`).
+
+Minor findings left as they are.
+
+- `only on` run in the moment between a switch's check and its start refuses the start and the way back.
+- An unreadable config makes a switch answer with the VM-only sentence.
+- A retried create whose first answer was lost just before `only on` is refused though its session runs.
+- A reattach drops an ended chat's receipt before it is refused.
+- `reet agent vm onlyon` is asked "Did you mean on?", and the long help does not list `only`.
+- `only on` is taken while VMs are on but cannot run yet, with no warning.
+- The Machines card and the line under **Runs** do not say VM only while something is still missing for VMs, and
+  Start stays enabled there and for a project with no GitHub remote.
+- The machine's sentence advises a reet microVM where none can start.
+- No test for a switch from terminal to chat, a reattach, a resumed terminal, a desk pane or the launch bar's
+  disabled choice.

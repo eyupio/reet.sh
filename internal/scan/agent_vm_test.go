@@ -31,6 +31,16 @@ import (
 func vmMachine(t *testing.T, missing ...string) (string, *vmhost.Host) {
 	t.Helper()
 	config := enrolledMachine(t, "https://example.invalid")
+	// A VM needs the machine's own credential, so these machines have no personal token.
+	if err := editAgentConfig(config, func(c *agentConfig) error { c.Token = ""; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	return config, vmStubs(t, missing...)
+}
+
+// vmStubs makes VM hosting local to the test: shell scripts for the programs, and a check that says missing.
+func vmStubs(t *testing.T, missing ...string) *vmhost.Host {
+	t.Helper()
 	bin := t.TempDir()
 	script := func(name, body string) string {
 		path := filepath.Join(bin, name)
@@ -61,7 +71,7 @@ func vmMachine(t *testing.T, missing ...string) (string, *vmhost.Host) {
 		vmHostFor, vmCheck, vmServe = oldHost, oldCheck, oldServe
 		h.StopAll(0) // only what these tests started, by its recorded PIDs
 	})
-	return config, h
+	return h
 }
 
 func vm(t *testing.T, config string, args ...string) (string, error) {

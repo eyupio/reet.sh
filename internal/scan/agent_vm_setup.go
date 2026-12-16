@@ -54,6 +54,7 @@ func runVMSetup(args []string, in io.Reader, out io.Writer, version string) erro
 	f := flag.NewFlagSet("agent vm setup", flag.ContinueOnError)
 	f.SetOutput(out)
 	config := f.String("config", agentConfigPath(), "private machine enrolment file")
+	prefix := f.String("service-prefix", "reet", "native service name prefix, to restart the agent under it")
 	offer := f.Bool("offer", false, "ask first whether to set VMs up, and say nothing where they cannot be")
 	if err := f.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -62,7 +63,7 @@ func runVMSetup(args []string, in io.Reader, out io.Writer, version string) erro
 		return err
 	}
 	if f.NArg() != 0 {
-		return errors.New("usage: reet agent vm setup [--offer] [--config PATH]")
+		return errors.New("usage: reet agent vm setup [--offer] [--config PATH] [--service-prefix NAME]")
 	}
 	path, err := filepath.Abs(*config)
 	if err != nil {
@@ -72,7 +73,7 @@ func runVMSetup(args []string, in io.Reader, out io.Writer, version string) erro
 		OfferVMHostSetup(path, version, in, out)
 		return nil
 	}
-	return vmSetup(path, version, false, in, out)
+	return vmSetup(path, version, *prefix, false, in, out)
 }
 
 // OfferVMHostSetup asks, where a machine was just connected, whether it should
@@ -100,7 +101,7 @@ func OfferVMHostSetup(config, version string, in io.Reader, out io.Writer) {
 		return
 	}
 	if err == nil {
-		err = vmSetup(config, version, true, in, out)
+		err = vmSetup(config, version, "reet", true, in, out)
 	}
 	if err != nil {
 		fmt.Fprintf(out, "VM set-up paused: %v\nResume with: %s\n", err, resume)
@@ -109,7 +110,7 @@ func OfferVMHostSetup(config, version string, in io.Reader, out io.Writer) {
 
 // vmSetup walks the four steps. consented is a yes already given to turning
 // VMs on. Each step that is done already says so and asks nothing.
-func vmSetup(config, version string, consented bool, in io.Reader, out io.Writer) error {
+func vmSetup(config, version, prefix string, consented bool, in io.Reader, out io.Writer) error {
 	c, err := loadAgentConfig(config)
 	if err != nil {
 		return err
@@ -132,6 +133,24 @@ func vmSetup(config, version string, consented bool, in io.Reader, out io.Writer
 	run := func(args ...string) error { return agentVM(append(args, "--config", config), out, version, false) }
 	step := func(n int, title string) { fmt.Fprintf(out, "\n%d of 4  %s\n", n, title) }
 	fmt.Fprintf(out, "reet · run agent sessions in VMs on %s\n", c.Host)
+
+	if c.Token != "" {
+		fmt.Fprintln(out, "\n  ! This machine is enrolled with a personal token. A VM needs the machine's own credential, so it has to be enrolled again.")
+		fmt.Fprintf(out, "  Open %s, choose Machines, Add a machine, and copy the enrolment code it shows. Nothing else about this machine changes.\n", c.Server)
+		yes, err := ask("Enrol this machine again now?", "yes")
+		if err != nil {
+			return err
+		}
+		if !yes {
+			return errors.New("VMs need this machine enrolled again. Run " + again + " when you have a code")
+		}
+		if err := enrolAgain(config, "", prefix, in, out, version); err != nil {
+			return fmt.Errorf("%w. Run %s to try again", err, again)
+		}
+		if c, err = loadAgentConfig(config); err != nil {
+			return err
+		}
+	}
 
 	step(1, "This machine")
 	missing := vmCheck(h, c, false)

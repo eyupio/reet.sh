@@ -88,8 +88,16 @@ var vmCheck = func(h *vmhost.Host, c agentConfig, needTemplate bool) []string {
 	if !needTemplate {
 		e.Stat = func(string) (os.FileInfo, error) { return nil, nil }
 	}
-	return vmhost.Check(e)
+	missing := vmhost.Check(e)
+	if c.Token != "" {
+		missing = append([]string{vmPersonalToken}, missing...)
+	}
+	return missing
 }
+
+// vmPersonalToken is why a machine enrolled with a personal token cannot host VMs: a VM is enrolled
+// by the machine's own id and secret, which that machine does not have.
+const vmPersonalToken = "This machine is enrolled with a personal token, and a VM needs the machine's own credential. reet agent vm setup enrols it again."
 
 // vmCheckEvery is how long the report below keeps one check's answer.
 var vmCheckEvery = time.Minute

@@ -13,14 +13,16 @@ What changed.
   runs `enrolAgain` itself: the code is typed at the existing hidden prompt (or `REET_ENROL_CODE`), local settings
   are kept and the agent restarts. Declining changes nothing.
 - Tests: `TestVMSetupEnrolsAPersonalTokenMachineAgain`, `TestVMSetupChangesNothingWhenAPersonalTokenIsKept`,
-  `TestACheckSaysAPersonalTokenCannotHostVMs`. `vmMachine` now has no personal token, as a VM host has none, and its
+  `TestACheckSaysAPersonalTokenCannotHostVMs`,
+  `TestVMSetupRestartsTheAgentUnderItsServicePrefix`. `vmMachine` now has no personal token, as a VM host has none, and its
   stubs are `vmStubs`.
 
 Rulings.
 
 - The binary cannot mint a code itself: enrolment codes are browser-only on purpose. So it asks for the code. A flow
   where the binary shows a link and the browser approves it would need a controller change; not done.
-- The service name is the default `reet`; `vm setup` has no `--service-prefix`.
+- `vm setup` takes `--service-prefix` (default `reet`) so the restart after re-enrolling finds a renamed service; a
+  review found the first version hard-coded it. The installer's offer passes `reet`.
 - A first report that waits for its check was tried and dropped: `TestTheVMReportDoesNotWaitForItsCheck` says the
   report must not wait, and it is right (the same loop reads the lock).
 

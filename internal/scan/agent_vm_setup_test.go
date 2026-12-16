@@ -345,3 +345,24 @@ func TestACheckSaysAPersonalTokenCannotHostVMs(t *testing.T) {
 		}
 	}
 }
+
+func TestVMSetupRestartsTheAgentUnderItsServicePrefix(t *testing.T) {
+	c := newCodeController(t)
+	config, _ := tokenEnrolled(t, c, true)
+	var prefixes []string
+	controlAgentFn = func(action, cfg, prefix string, out io.Writer) error {
+		prefixes = append(prefixes, prefix)
+		return nil
+	}
+	vmStubs(t)
+	_, _ = preparing(t)
+	atATerminal(t)
+	typed(t, "a-hidden-value\n")
+	t.Setenv("REET_ENROL_CODE", c.code(t))
+	if out, err := vmSetupRun(t, config, "yes\nyes\n\nyes\nno\n", "--service-prefix", "studio"); err != nil {
+		t.Fatalf("set-up: %v\n%s", err, out)
+	}
+	if len(prefixes) != 1 || prefixes[0] != "studio" {
+		t.Fatalf("the agent was restarted under %q", prefixes)
+	}
+}

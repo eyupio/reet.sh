@@ -262,6 +262,10 @@ func (s *server) terminalMachines(w http.ResponseWriter, r *http.Request) {
 			// A destroyed VM's record is kept while it has sessions to read.
 			item["gone"] = true
 		}
+		if a.KeptAt != 0 {
+			// Shut down with its disk: a session asked for there starts it again.
+			item["kept"] = true
+		}
 		vms = append(vms, item)
 	}
 	writeJSON(w, 200, map[string]any{"machines": machines, "vms": vms})
@@ -384,6 +388,10 @@ func (s *server) terminalCreate(w http.ResponseWriter, r *http.Request) {
 	uid := s.uid(r)
 	if gone := s.goneVM(uid, in.AgentID); gone != "" {
 		writeErrCode(w, 409, "vm_destroyed", "agentId", gone, "")
+		return
+	}
+	if asleep := s.wakeKeptVM(r.Context(), uid, in.AgentID); asleep != "" {
+		writeErrCode(w, 409, "vm_not_started", "agentId", asleep, "")
 		return
 	}
 	// The project is checked before any machine is asked, so an unknown

@@ -359,3 +359,21 @@ func TestADestroyedVMIsNotListedToStartOn(t *testing.T) {
 		t.Fatalf("kept %v, listed %v", kept, listed())
 	}
 }
+
+// A destroyed VM keeps the repository it was made for: its project goes with its disk, and a new VM is made from it.
+func TestADestroyedVMKeepsTheRepositoryItWasMadeFor(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	_, vm := vmUnder(t, s, uid)
+	sessionOn(t, s, uid, vm)
+	mustFP(t, s, uid, FolderProject{Host: vm.ID, Dir: "/home/ubuntu/reet/repos/acme/site", IsRepo: true, Origin: "acme/site", Cloned: true, Temporary: true})
+	if a, _ := recordOf(t, s, uid, vm.ID); a.Origin != "" {
+		t.Fatalf("a VM that exists names its repository: %q", a.Origin)
+	}
+	if err := s.MarkVMGone(uid, vm.ID); err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := recordOf(t, s, uid, vm.ID); a.Origin != "acme/site" {
+		t.Fatalf("the destroyed VM's repository: %q", a.Origin)
+	}
+}

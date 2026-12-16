@@ -35,7 +35,8 @@
   import WorkspaceSkeleton from './WorkspaceSkeleton.svelte'
   import PanelResizer from '../shell/PanelResizer.svelte'
   import { HELD_SENTENCE, STOPPED_LINE, heldWork, sessionStatus, statusLabel, stoppedWaiting } from '../sessionStatus'
-  import { canReattachChat, closeTab, continuationFor, openTab } from '../sessions'
+  import { canReattachChat, closeTab, continuationFor, newVMContinuation, openTab } from '../sessions'
+  import { cloneForStart } from '../cloneForStart'
   import { continuationFailureInPane, offersContinueAfterReattach, quietReattachRefusal, reattachTrust, recoveryInFlight, shouldAutoReattach } from './reattachState'
   import ConfirmDialog from '../ConfirmDialog.svelte'
   import HealthHistory from './HealthHistory.svelte'
@@ -144,7 +145,7 @@
   type Creation = { requestId: string; title: string; dir: string; projectId?: string; error: string }
   let creations = $state<Record<string, Creation>>({})
   // A continuation whose reply was lost keeps its request id and launch, so Continue again replays the same operation.
-  type Continuation = { requestId: string; title: string; launch: LaunchRequest }
+  type Continuation = { requestId: string; title: string; launch: LaunchRequest; vm?: { host: string; hostName: string; repo: string } }
   let continuations = $state<Record<string, Continuation>>({})
   // What the chat pane says about a Continue with history in flight for a saved chat, or why the last one failed.
   type PaneOutcome = { phase: 'pending' | 'failed'; reason?: string; code?: string; detail?: string }
@@ -229,7 +230,15 @@
   const createAtQuota=$derived(createActive>=SESSIONS_PER_MACHINE||accountActive>=SESSIONS_PER_ACCOUNT)
   const session = $derived(ownSessions.find(item=>item.id===selectedSession))
   // How the open session can be continued, by chat history (also for a chat that ended in its TUI) or its terminal resume.
-  const continuation = $derived(session && continueOffered(session) ? continuationFor(session, known.find(item => item.agentId === session.agentId), projects ?? []) : null)
+  // A chat or session that ran in a destroyed reet microVM carries on in a new one, fresh: its history went with the disk.
+  function newVMFor(target: TerminalSession) {
+    const vm = known.find(item => item.agentId === target.agentId)
+    return newVMContinuation(target, vm, known.find(item => item.agentId === vm?.parentId))
+  }
+  const continuation = $derived(session && continueOffered(session)
+    ? continuationFor(session, known.find(item => item.agentId === session.agentId), projects ?? []) ?? newVMFor(session) : null)
+  const newVMOffered = $derived(!!continuation && 'vm' in continuation)
+  const newVMNote = (target: TerminalSession) => `Its microVM was destroyed, so the agent starts fresh in a new reet microVM${target.worktreeBranch ? ' on the branch it pushed' : ''}. This transcript stays here.`
   let presentations=$state<Record<string,'chat'|'terminal'>>({}), terminalMounted=$state<Record<string,boolean>>({})
   let nativeInfo=$state<{key:string;pending:boolean;info:NativeViewInfo}>({key:'',pending:false,info:{available:false}})
   const nativeKey=$derived(session?.structured ? JSON.stringify([session.id,session.state,session.acpSessionId,machine?.capabilities?.nativeView,machine?.ready]) : '')
@@ -602,9 +611,11 @@
   async function continueSession(target=session){
     if(!target||actionBusy||recoveryInFlight(target.id,reattach,continuing))return
     const existing=continuations[target.id]
-    const launch=existing?.launch??continuationFor(target,known.find(item=>item.agentId===target.agentId),projects??[])?.launch
+    const plain=existing?null:continuationFor(target,known.find(item=>item.agentId===target.agentId),projects??[])
+    const viaVM=existing||plain?null:newVMFor(target)
+    const launch=existing?.launch??plain?.launch??viaVM?.launch
     if(!launch)return
-    const operation=existing??{requestId:crypto.randomUUID(),title:target.title,launch}
+    const operation:Continuation=existing??{requestId:crypto.randomUUID(),title:target.title,launch,...(viaVM?{vm:viaVM.vm}:{})}
     continuations={...continuations,[target.id]:operation}
     actionBusy=true;error=''
     // A chat's pane says the new session is starting, and keeps saying why if it could not.
@@ -613,7 +624,20 @@
     const settle=()=>{const next={...continuations};delete next[target.id];continuations=next}
     const quiet=()=>{if(!shown)return;const next={...continuing};delete next[target.id];continuing=next}
     try{
-      const created=await createTerminal(target.agentId,operation.requestId,operation.title,100,30,AbortSignal.timeout(operation.launch.structured||known.find(item=>item.agentId===target.agentId)?.kept?60000:15000),operation.launch)
+      // A new microVM is made and the repository cloned into it first; its project stays on the operation, so Continue
+      // again after an uncertain failure starts in that same microVM and never makes a second.
+      if(operation.vm&&!operation.launch.projectId){
+        // The account's limit is read before a microVM is made, not after: a refused start would leave one unused.
+        if(accountActive>=SESSIONS_PER_ACCOUNT)throw new TerminalError(409,'You are at your limit of running sessions. End one, then continue.')
+        const ready=await cloneForStart(operation.vm.host,operation.vm.hostName,operation.vm.repo,projects??[],AbortSignal.timeout(300000),{vm:true})
+        if('signedout' in ready){settle();quiet();accessDenied=true;return}
+        if(!('project' in ready))throw new TerminalError(400,`${ready.sentence||'The new microVM took too long.'} A microVM may still have been made; reet removes an unused one after about half an hour.`.trim())
+        projectAdded(ready.project)
+        operation.launch={...operation.launch,dir:ready.project.dir,projectId:ready.project.id}
+        operation.vm={...operation.vm,host:ready.project.host}
+        continuations={...continuations,[target.id]:{...operation}}
+      }
+      const created=await createTerminal(operation.vm?.host&&operation.launch.projectId?operation.vm.host:target.agentId,operation.requestId,operation.title,100,30,AbortSignal.timeout(operation.launch.structured||operation.vm||known.find(item=>item.agentId===target.agentId)?.kept?60000:15000),operation.launch)
       settle()
       // What was typed, and the queue, carry over to the new session's composer.
       const kept=restoreDraft(target.id);if(kept)keepDraft(created.id,kept)
@@ -627,7 +651,9 @@
       if(disposed)return
       // A stated refusal of this request started nothing; an uncertain failure may have, so the operation is kept.
       const definite=e instanceof TerminalError&&[400,401,403,409,422].includes(e.status)
-      if(definite)settle()
+      // Once the microVM exists a refusal keeps it (a new request id, the same project), so Continue again makes no second one.
+      if(definite&&operation.vm&&operation.launch.projectId)continuations={...continuations,[target.id]:{...operation,requestId:crypto.randomUUID()}}
+      else if(definite)settle()
       const reason=e instanceof TerminalError?(e.message||'The session could not be continued.'):'The continuation may have started. Continue again to check the same operation.'
       if(shown)continuing={...continuing,[target.id]:{phase:'failed',reason}}
       // Where the chat pane will not show it (another session on screen, or the pane offers Reconnect), the workspace says it.
@@ -871,7 +897,7 @@
           insightChat={insightChat?.id === session.id ? insightChat.state : undefined}
           insightProgress={insightChat?.id === session.id ? insightChat.progress : undefined}
           chatBusy={session.structured && chatBusy?.id === session.id ? chatBusy.busy : undefined} onmode={modeSwitched}
-          oncontinue={continuation ? () => void continueSession(session) : undefined} continueChat={continuation?.chat === true}
+          oncontinue={continuation ? () => void continueSession(session) : undefined} continueChat={continuation?.chat === true} continueNewVM={newVMOffered}
           onterminal={() => void openPlainTerminal(session)}
           onside={!phone ? () => void openSideTerminal(session) : undefined}
           showSide={!!sideSession}
@@ -892,7 +918,7 @@
             {#if session.structured}
               {@const reattachable = reconnectable(session)}
               <div class="session-presentation" data-session-presentation="chat" hidden={presentation !== 'chat'} inert={presentation !== 'chat'}>
-              <ChatPane {session} locked={machine?.locked?SESSION_LOCKED:''} project={projects?.find(p => p.id === session.projectId)} planLimits={machine?.capabilities?.agentAccounts===true} planHost={machine?.host??''} usageNote={usageUpdateNote(machine?.capabilities, machine?.host??'')} liveControls={machine?.capabilities?.acpLiveControls??false} reattach={reattach[session.id]} onreattach={reattachable || reattach[session.id] ? () => void reattachSession(session, { auto: false }) : undefined} ontrustreattach={reattachable || reattach[session.id] ? () => void reattachSession(session, { auto: false, trust: true }) : undefined} continuation={continuing[session.id]} oncontinue={continuation?.chat?()=>void continueSession(session):undefined} continueOff={actionBusy||accountActive>=SESSIONS_PER_ACCOUNT||!(machine?.ready||machine?.kept)||machine?.serverEnabled===false} onnewchat={opener=>openAgentStart(session.agentId,opener)} onterminal={()=>sessionScreen?.showTerminal?.()} terminal={sessionScreen?.getTerminalWay?.()} newChatOff={actionBusy||!machines.length||accountActive>=SESSIONS_PER_ACCOUNT} onstate={(state, progress) => { insightChat = { id: session.id, state, progress } }} onbusy={busy => { chatBusy = { id: session.id, busy } }} uploadsSupported={machine?.capabilities?.uploads??false} uploadsOff={machine?.capabilities?.uploadsOff??false} acpImages={structuredAgent(machine?.capabilities, session.tool)?.images??false} acpModel={structuredAgent(machine?.capabilities, session.tool)?.model??false} agentModes={structuredAgent(machine?.capabilities, session.tool)?.modes??[]} />
+              <ChatPane {session} locked={machine?.locked?SESSION_LOCKED:''} project={projects?.find(p => p.id === session.projectId)} planLimits={machine?.capabilities?.agentAccounts===true} planHost={machine?.host??''} usageNote={usageUpdateNote(machine?.capabilities, machine?.host??'')} liveControls={machine?.capabilities?.acpLiveControls??false} reattach={reattach[session.id]} onreattach={reattachable || reattach[session.id] ? () => void reattachSession(session, { auto: false }) : undefined} ontrustreattach={reattachable || reattach[session.id] ? () => void reattachSession(session, { auto: false, trust: true }) : undefined} continuation={continuing[session.id]} oncontinue={continuation?.chat?()=>void continueSession(session):undefined} continueNote={newVMOffered?newVMNote(session):''} continueLabel={newVMOffered?'Continue in a new reet microVM':''} continueOff={actionBusy||accountActive>=SESSIONS_PER_ACCOUNT||!(newVMOffered||machine?.ready||machine?.kept)||machine?.serverEnabled===false} onnewchat={opener=>openAgentStart(session.agentId,opener)} onterminal={()=>sessionScreen?.showTerminal?.()} terminal={sessionScreen?.getTerminalWay?.()} newChatOff={actionBusy||!machines.length||accountActive>=SESSIONS_PER_ACCOUNT} onstate={(state, progress) => { insightChat = { id: session.id, state, progress } }} onbusy={busy => { chatBusy = { id: session.id, busy } }} uploadsSupported={machine?.capabilities?.uploads??false} uploadsOff={machine?.capabilities?.uploadsOff??false} acpImages={structuredAgent(machine?.capabilities, session.tool)?.images??false} acpModel={structuredAgent(machine?.capabilities, session.tool)?.model??false} agentModes={structuredAgent(machine?.capabilities, session.tool)?.modes??[]} />
               </div>
               {#if terminalMounted[session.id]}
                 <div class="session-presentation" data-session-presentation="terminal" hidden={presentation !== 'terminal'} inert={presentation !== 'terminal'}>

@@ -18,7 +18,7 @@ const colour = asURL(compile('./projectColour.ts'))
 const projectsModule = asURL(compile('./projects.ts').replace("from './agentLaunch'", `from '${agentLaunch}'`))
 const api = asURL(compile('./terminal/api.ts'))
 const source = compile('./sessions.ts').replace("from './home'", `from '${home}'`).replace("from './agentLaunch'", `from '${agentLaunch}'`).replace("from './catalogue'", `from '${catalogue}'`).replace("from './models'", `from '${models}'`).replace("from './projectColour'", `from '${colour}'`).replace("from './projects'", `from '${projectsModule}'`).replaceAll("from './terminal/api'", `from '${api}'`)
-const { sessionColourOf, searchSessions, filterSessions, filtersOn, agentChoicesOf, sessionGroups, offlineSentence, rowMeta, sortSessions, stateBucket, worktreeTargetOf, continueLaunch, canContinue, continueChatLaunch, canContinueChat, continuationFor, canReattachChat, MAX_TABS, openTab, closeTab, startedAgo, headerMeta, decisionsLine, changedList, switchModeState, switchWhy, terminalWay, chatWay } = await import(asURL(source))
+const { sessionColourOf, searchSessions, filterSessions, filtersOn, agentChoicesOf, sessionGroups, offlineSentence, rowMeta, sortSessions, stateBucket, worktreeTargetOf, continueLaunch, canContinue, continueChatLaunch, canContinueChat, continuationFor, newVMContinuation, canReattachChat, MAX_TABS, openTab, closeTab, startedAgo, headerMeta, decisionsLine, changedList, switchModeState, switchWhy, terminalWay, chatWay } = await import(asURL(source))
 
 const NOW = 1_800_000_000_000
 const MIN = 60_000
@@ -421,4 +421,29 @@ test('modelLabel names the adapter default and leaves other values alone', () =>
   assert.equal(modelLabel('sonnet'), 'sonnet')
   assert.equal(modelLabel(''), '')
   assert.equal(modelLabel(undefined), '')
+})
+
+test('a session that ran in a destroyed reet microVM carries on in a new one, fresh, on the branch it pushed', () => {
+  const host = { agentId: 'h1', host: 'studio', ready: true, capabilities: { vmMake: true, vmEnd: true, vmHost: { signIns: [] } } }
+  const vm = { agentId: 'v1', host: 'studio · reet microVM, destroyed', parentId: 'h1', gone: true, origin: 'acme/site' }
+  const chat = { tool: 'claude', structured: true, acpSessionId: 'ses_1', state: 'ended', model: 'sonnet', effort: 'high', dir: '/home/ubuntu/wt', projectId: 'p-gone', worktreeBranch: 'reet/site-1' }
+  const got = newVMContinuation(chat, vm, host)
+  assert.deepEqual(got, { chat: true, vm: { host: 'h1', hostName: 'studio', repo: 'acme/site' }, launch: { tool: 'claude', structured: true, model: 'sonnet', effort: 'high', base: 'reet/site-1' } })
+  // Nothing of the old VM's disk is asked for: no history to load, no folder, no project.
+  for (const key of ['resumeAcp', 'resume', 'dir', 'projectId', 'trust', 'prompt']) assert.equal(key in got.launch, false, key)
+  // A terminal session starts fresh as well, on the same branch.
+  const terminal = newVMContinuation({ tool: 'codex', state: 'exited', model: 'gpt-5', dir: '/home/ubuntu/site' }, vm, host)
+  assert.deepEqual(terminal, { chat: false, vm: got.vm, launch: { tool: 'codex', model: 'gpt-5' } })
+  // A session that is not closed, a VM that is not destroyed, no repository, and a host that cannot make a VM: nothing offered.
+  assert.equal(newVMContinuation({ ...chat, state: 'running' }, vm, host), null)
+  assert.equal(newVMContinuation(chat, { ...vm, gone: false }, host), null)
+  assert.equal(newVMContinuation(chat, { ...vm, origin: undefined }, host), null)
+  assert.equal(newVMContinuation(chat, { ...vm, parentId: 'other' }, host), null)
+  assert.equal(newVMContinuation(chat, vm, { ...host, ready: false }), null)
+  assert.equal(newVMContinuation(chat, vm, { ...host, capabilities: { vmMake: true } }), null)
+  assert.equal(newVMContinuation(chat, undefined, host), null)
+  assert.equal(newVMContinuation({ ...chat, tool: undefined }, vm, host), null)
+  // A locked host, or one with VMs off, refuses a new VM: the button is not offered for it.
+  assert.equal(newVMContinuation(chat, vm, { ...host, locked: true }), null)
+  assert.equal(newVMContinuation(chat, vm, { ...host, capabilities: { vmMake: true, vmEnd: true } }), null)
 })

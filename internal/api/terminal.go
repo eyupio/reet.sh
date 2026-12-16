@@ -261,6 +261,10 @@ func (s *server) terminalMachines(w http.ResponseWriter, r *http.Request) {
 		if gone {
 			// A destroyed VM's record is kept while it has sessions to read.
 			item["gone"] = true
+			if a.Origin != "" {
+				// What a new VM is made from, for a session that ran here and is carried on.
+				item["origin"] = a.Origin
+			}
 		}
 		if a.KeptAt != 0 && !gone {
 			// Shut down with its disk: a session asked for there starts it again.

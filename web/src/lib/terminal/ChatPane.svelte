@@ -49,7 +49,7 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
  import { admitImages, createEchoes, createExpiry, createPictureHold, createQueueDrain, echoOf, imagesRefusal, MAX_CHAT_BYTES, messageProblem, previewsFor, QUEUE_NOTES, removePicture, revokePictures, shownAttachments, uploadPictures, type Picture } from './chatAttachments'
  import { loadModels, pollPlans } from './chatLoaders'
 
- let { session, project, planLimits = false, planHost = '', usageNote = '', liveControls = false, uploadsSupported = false, uploadsOff = false, acpImages = false, acpModel = false, agentModes = [], onbusy, onstate, onnewchat, onterminal, terminal, newChatOff = false, locked = '', oncontinue, continueOff = false, reattach, onreattach, ontrustreattach, continuation }: { session: TerminalSession; project?: { name: string; dir: string; baseBranch?: string }; /** The session's machine reads agent sign-ins, so what is left of this agent's plan can be asked for. */ planLimits?: boolean; /** That machine's name, for the plan's details. */ planHost?: string; /** Said in the status line, while the agent has reported nothing, when this machine's reet cannot report usage. */ usageNote?: string; liveControls?: boolean; uploadsSupported?: boolean; uploadsOff?: boolean; acpImages?: boolean
+ let { session, project, planLimits = false, planHost = '', usageNote = '', liveControls = false, uploadsSupported = false, uploadsOff = false, acpImages = false, acpModel = false, agentModes = [], onbusy, onstate, onnewchat, onterminal, terminal, newChatOff = false, locked = '', oncontinue, continueOff = false, continueNote = '', continueLabel = '', reattach, onreattach, ontrustreattach, continuation }: { session: TerminalSession; project?: { name: string; dir: string; baseBranch?: string }; /** The session's machine reads agent sign-ins, so what is left of this agent's plan can be asked for. */ planLimits?: boolean; /** That machine's name, for the plan's details. */ planHost?: string; /** Said in the status line, while the agent has reported nothing, when this machine's reet cannot report usage. */ usageNote?: string; liveControls?: boolean; uploadsSupported?: boolean; uploadsOff?: boolean; acpImages?: boolean
   /** Whether this agent descriptor permits a confirmed live model switch. */
   acpModel?: boolean
   /** The modes the machine lets this chat be switched between (empty when the agent offers none). */
@@ -65,6 +65,8 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
   /** Loads this exact conversation through the workspace's existing continuation operation. */
   oncontinue?: () => void
   continueOff?: boolean
+  /** Said under the Continue button, and its label, where continuing starts fresh in a new reet microVM. */
+  continueNote?: string; continueLabel?: string
   /** The machine's owner locked it: why the message box, Queue, attachments, skills and answers are off. Stop and the rest stay. */
   locked?: string
   /** An in-place reconnect of this lost chat: in flight, or why the last attempt failed (with the server's refusal code
@@ -791,18 +793,19 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
    <div class="ended-actions">
     {#if retry}<button type="button" class="btn primary" onclick={retry}>Try again</button>{/if}
     {#if trustReconnect}<button type="button" class="btn primary" disabled={continuation?.phase === 'pending'} onclick={trustReconnect}>Trust this folder and reconnect</button>{/if}
-    {#if trusted}<button type="button" class="btn" class:primary={!trustReconnect} disabled={continueOff || continuation?.phase === 'pending'} aria-busy={continuation?.phase === 'pending' ? 'true' : undefined} onclick={trusted}>Continue with history</button>{/if}
+    {#if trusted}<button type="button" class="btn" class:primary={!trustReconnect} disabled={continueOff || continuation?.phase === 'pending'} aria-busy={continuation?.phase === 'pending' ? 'true' : undefined} onclick={trusted}>{continueLabel || 'Continue with history'}</button>{/if}
     {#if onnewchat}<button type="button" class="btn" class:primary={!retry && !trusted && !trustReconnect} disabled={newChatOff} onclick={event => onnewchat(event.currentTarget)}>Start a new chat</button>{/if}
    </div>
   </div>
  {:else if ended}
   {@const offer = onreattach ? onreattach : oncontinue}
   <div class="ended-note" class:lost={session.state === 'lost'} role="status">
-   <p>{endedReason(session.state, toolName, !!oncontinue, !!onreattach)}</p>
+   <p>{endedReason(session.state, toolName, !!oncontinue && !continueLabel, !!onreattach)}</p>
+   {#if !onreattach && continueNote && oncontinue}<p class="ended-status">{continueNote}</p>{/if}
    {#if !onreattach && continuation?.phase === 'pending'}<p class="ended-status">Starting a new session…</p>{/if}
    {#if !onreattach && continuation?.phase === 'failed'}<p class="notice bad ended-status" role="alert"><Sentence text={continuation.reason ?? ""} /></p>{/if}
    <div class="ended-actions">
-    {#if offer}<button type="button" class="btn primary" disabled={!onreattach && (continueOff || continuation?.phase === 'pending')} aria-busy={!onreattach && continuation?.phase === 'pending' ? 'true' : undefined} onclick={offer}>{onreattach ? 'Reconnect' : 'Continue with history'}</button>{/if}
+    {#if offer}<button type="button" class="btn primary" disabled={!onreattach && (continueOff || continuation?.phase === 'pending')} aria-busy={!onreattach && continuation?.phase === 'pending' ? 'true' : undefined} onclick={offer}>{onreattach ? 'Reconnect' : continueLabel || 'Continue with history'}</button>{/if}
     {#if onnewchat}<button type="button" class="btn" class:primary={!offer} disabled={newChatOff} onclick={event => onnewchat(event.currentTarget)}>Start a new chat</button>{/if}
    </div>
   </div>

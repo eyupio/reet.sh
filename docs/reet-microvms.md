@@ -96,6 +96,18 @@ a reet from before this starts none from the web, and the page says why.
 A VM you shut down yourself with `reet agent vm stop NAME`, or that stopped when its machine restarted, is not said
 to be kept and has no **Start it again**: start it on the machine.
 
+## A destroyed VM's chat carries on in a new one
+
+When a VM is destroyed, its sessions stay readable but their disk is gone: the agent's own history, the clone and
+any unpushed work went with it. For a closed session whose VM was destroyed, the session page offers **Continue in
+a new reet microVM**, if its machine can make VMs now.
+reet makes a new VM on that machine, clones the repository the old one was made for, and starts a new session of
+the same agent, model and thinking there, on a worktree from the branch the old session pushed (none: the
+repository's default branch). The agent starts fresh and the old transcript stays where it is. If that branch was
+never pushed, or has been deleted on GitHub, the machine says so after the new VM is made; the VM is kept for the
+next **Continue**, and reet removes it if unused. VMs destroyed before this release name no repository and offer
+nothing.
+
 ## VM only
 
 `reet agent vm only on`, run on a machine with VMs on, makes it start agents in its VMs and nowhere else. The

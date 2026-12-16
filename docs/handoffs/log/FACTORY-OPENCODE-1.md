@@ -14,6 +14,10 @@ for every stage, with the models `ollama-cloud/deepseek-v4.1-flash:1214`.
   retried once on the agent's default (`outcome_effort.go`), so the cost of a wrong guess is one refused start.
   The review table shows an unset effort as the person's default for the agent where they have one.
 
+The Factory review's summary list gains a "Runs on" row: the project's machine, and, where that machine can host microVMs,
+"Factory stages do not run in a microVM yet." (`vmChoice` in `vmHost.ts`). It says nothing about VMs on a machine that
+cannot host them. Seen passing in `gaffer-outcome.e2e.mjs`; not looked at on screen in light, dark or at 390 px.
+
 Not done: the microVM choice for Factory outcomes (part 3 of `docs/superpowers/specs/2026-12-13-micro-vm-sessions-design.md`).
 Nothing in `internal/gaffer` knows about VMs yet, so Factory stages always run on the machine itself.
 

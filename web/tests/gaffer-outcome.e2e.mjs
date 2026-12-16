@@ -306,6 +306,7 @@ try {
       // No outcome, session, permission grant or follow-up exists until Approve.
       expect(f.box.writes).toEqual([`POST /api/v2/gaffer/providers/${pid}/plan`])
       await expect(approve).toHaveText('Review 3 pipelines');await approve.click()
+      await expect(outcome.getByText('workshop itself',{exact:true})).toBeVisible()
       await outcome.getByRole('button',{name:/^Approve and start/}).click()
       // The browser hands the approved plan to the controller once, and from then on only reads its progress.
       // The plan's skills line is a status too while it reads, so name the progress line.

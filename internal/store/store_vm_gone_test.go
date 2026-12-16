@@ -330,3 +330,32 @@ func TestAMachineDoesNotReplaceAGoneVM(t *testing.T) {
 		t.Errorf("the gone record was given a secret: %v %v", ok, err)
 	}
 }
+
+// A destroyed VM whose record is kept for its sessions is nothing to start a session on.
+func TestADestroyedVMIsNotListedToStartOn(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	_, vm := vmUnder(t, s, uid)
+	sessionOn(t, s, uid, vm)
+	listed := func() bool {
+		all, err := s.SyncAgentsToStartOnFor(uid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range all {
+			if a.ID == vm.ID {
+				return true
+			}
+		}
+		return false
+	}
+	if !listed() {
+		t.Fatal("a VM that exists is not listed")
+	}
+	if err := s.MarkVMGone(uid, vm.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, kept := recordOf(t, s, uid, vm.ID); !kept || listed() {
+		t.Fatalf("kept %v, listed %v", kept, listed())
+	}
+}

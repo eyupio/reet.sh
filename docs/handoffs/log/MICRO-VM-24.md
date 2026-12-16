@@ -26,3 +26,20 @@ Not checked. The whole `internal/api` package and the rest of the suite are left
 
 Left. The projects bar, desks, the Sessions screen and the start flows still read a project in a VM or a kept VM
 as "machine not ready". Activity has no sentence for a VM kept or started again.
+
+Review. One fresh reviewer read the branch: nothing critical, one important finding, fixed. The three tests'
+"until it is destroyed" halves destroyed a VM with no session, whose record is deleted outright, so none of them
+pinned the `gone_at=0` filter. `TestADestroyedVMIsNotListedToStartOn` in `internal/store` destroys a VM that has a
+session, whose record is kept, and was seen to fail with the filter taken out.
+
+Minor findings left as they are.
+
+- Gaffer matches a machine by id or name in one pass, so a machine named as another record's id, or two names that
+  differ only by a non-ASCII letter's case, can pick the wrong one. Both need the owner to have named them so.
+- Gaffer's tool description and its not-found sentence point at `reet_list_machines`, which lists no VMs.
+- A destroyed VM reads differently in each flow: the backlog's start names it as destroyed, Gaffer says no machine
+  has that name, and a run says the machine is not enrolled.
+- A kept VM asked for by Gaffer probably answers that the machine is reconnecting.
+- A queued backlog item or a pending run does not hold a temporary project's VM against the sweep, as it does not
+  hold a machine's temporary project.
+- The fleet model list leaves VMs out.

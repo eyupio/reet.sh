@@ -22,7 +22,7 @@ func enrolTestVM(t *testing.T, st *store.Store, uid int64, parent string) store.
 	return vm
 }
 
-// Gaffer finds a VM by its id or name as it finds a machine, until the VM is destroyed.
+// Gaffer finds a VM by its id as it finds a machine, until the VM is destroyed.
 func TestGafferFindsAVMUntilItIsDestroyed(t *testing.T) {
 	t.Parallel()
 	s, srv, owner, user := factoryMCPServer(t)

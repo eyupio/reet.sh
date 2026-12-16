@@ -238,3 +238,42 @@ func TestTheMachineListNamesVMsApart(t *testing.T) {
 		t.Fatalf("after the destroy: %s", body)
 	}
 }
+
+// A destroyed VM's entry names the repository it was made for, so a session that ran there can carry on in a new VM.
+// A VM that exists names none.
+func TestADestroyedVMsEntryNamesItsRepository(t *testing.T) {
+	srv, st, host, _, _ := privateFixture(t, AuthAccounts, "")
+	uid, _ := st.DefaultOwner()
+	cookie := terminalLogin(t, st, uid)
+	vm := vmOf(t, st, uid, host)
+	if _, err := st.CreateFolderProjectFor(uid, store.FolderProject{Host: vm.ID, Dir: "/home/ubuntu/reet/repos/acme/site", IsRepo: true, Origin: "acme/site", Cloned: true, Temporary: true}); err != nil {
+		t.Fatal(err)
+	}
+	origin := func() any {
+		t.Helper()
+		var out struct {
+			VMs []map[string]any `json:"vms"`
+		}
+		code, body := asBrowser(srv, cookie, "GET", "/api/v2/terminal/machines", "")
+		if err := json.Unmarshal([]byte(body), &out); code != 200 || err != nil || len(out.VMs) != 1 {
+			t.Fatalf("%d %v: %s", code, err, body)
+		}
+		return out.VMs[0]["origin"]
+	}
+	if got := origin(); got != nil {
+		t.Fatalf("a VM that exists names %v", got)
+	}
+	c, err := st.BeginRemoteConnectionFor(uid, vm.ID, terminalbroker.ID(), terminalproto.Capabilities{ProtocolVersion: 1, OS: "linux", OSUser: "test", TerminalEnabled: true, TerminalControl: true, HealthEnabled: true, Readiness: terminalproto.Ready})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.ReserveTerminalCreateFor(uid, vm.ID, terminalbroker.ID(), c.Generation, terminalproto.Create{Title: "Shell", Cols: 80, Rows: 24}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.MarkVMGone(uid, vm.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := origin(); got != "acme/site" {
+		t.Fatalf("a destroyed VM names %v", got)
+	}
+}

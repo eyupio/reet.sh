@@ -190,6 +190,28 @@ export function continuationFor(
   return terminal && canContinue(s, machine, projects) ? { launch: terminal, chat: false } : null
 }
 
+/** How a closed session whose reet microVM was destroyed carries on: in a new microVM made on the same machine, with the
+ *  repository cloned there and a fresh agent on the branch the session's work was pushed to. The agent's own history went with
+ *  the old disk, so a chat starts empty (this page keeps the transcript); nothing of the old folder or project is asked for.
+ *  Null when the session is not closed, its machine is not a destroyed microVM that names its repository, or its host cannot
+ *  make a microVM now. `launch` still needs the new clone's folder and project. */
+export function newVMContinuation(
+  s: Pick<TerminalSession, 'state' | 'tool' | 'structured' | 'acpSessionId' | 'model' | 'effort' | 'provider' | 'worktreeBranch'>,
+  vm: (Pick<TerminalMachine, 'parentId' | 'gone'> & { origin?: string }) | undefined,
+  host: Pick<TerminalMachine, 'agentId' | 'host' | 'ready' | 'capabilities'> | undefined,
+): { launch: LaunchRequest; chat: boolean; vm: { host: string; hostName: string; repo: string } } | null {
+  if (!s.tool || !terminalClosed(s.state) || !vm?.gone || !vm.origin || !vm.parentId) return null
+  if (!host || host.agentId !== vm.parentId || !host.ready || !host.capabilities?.vmMake || !host.capabilities?.vmEnd) return null
+  const chat = isChatTool(s.tool) && (s.structured === true || !!s.acpSessionId)
+  const launch: LaunchRequest = { tool: s.tool }
+  if (chat) launch.structured = true
+  if (s.model) launch.model = s.model
+  if (s.effort && (chat || s.effort === 'low' || s.effort === 'medium' || s.effort === 'high' || effortChoices(s.tool, true).includes(s.effort))) launch.effort = s.effort
+  if (s.provider) launch.provider = s.provider
+  if (s.worktreeBranch) launch.base = s.worktreeBranch
+  return { launch, chat, vm: { host: host.agentId, hostName: host.host, repo: vm.origin } }
+}
+
 // The session screen (/sessions?agent=…&session=…). Its tabs are the sessions opened in this browser tab since it loaded
 // (R20): held in memory only, never stored, at most eight in the order they were opened. Closing a tab closes the view,
 // never the session.

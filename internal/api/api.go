@@ -39,11 +39,13 @@ import (
 
 type server struct {
 	importMu sync.Mutex
-	st       *store.Store
-	f        meta.Fetcher
-	token    string
-	version  string
-	commit   string
+	// vmWakes holds a lock for each kept VM being started again, by its agent id.
+	vmWakes sync.Map
+	st      *store.Store
+	f       meta.Fetcher
+	token   string
+	version string
+	commit  string
 	// mcpAPI is the API handler reet's own tools are run against, for Gaffer.
 	mcpAPI         http.Handler
 	debug          bool

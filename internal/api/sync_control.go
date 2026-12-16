@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/agentupdate"
@@ -295,6 +296,10 @@ func (s *server) startVMAgain(w http.ResponseWriter, r *http.Request, id string)
 // agent to connect and only then calls it kept no longer, so the session can go on. It answers "" at once for anything that is not a kept VM, "" when
 // the VM is back, and otherwise the sentence that says why the session cannot start yet.
 func (s *server) wakeKeptVM(ctx context.Context, uid int64, id string) string {
+	// One wake of a VM at a time: the second asker finds it back, and the host is asked once.
+	lock, _ := s.vmWakes.LoadOrStore(id, new(sync.Mutex))
+	lock.(*sync.Mutex).Lock()
+	defer lock.(*sync.Mutex).Unlock()
 	vm, host, ok := s.vmHostOf(uid, id)
 	if !ok || vm.KeptAt == 0 {
 		return ""

@@ -1436,3 +1436,21 @@ func TestARunWakesAMachineThatIsNotConnected(t *testing.T) {
 		t.Fatal(m)
 	}
 }
+
+// A wake that is slow cannot hold a member past its own wait: the wake's context ends at the member's deadline.
+func TestAWakeCannotHoldAMemberPastItsWait(t *testing.T) {
+	f := newFixture(t)
+	vm := f.vm(t)
+	f.broker.setReady(vm.ID, false)
+	o := f.orchestrator(t, func(c *Config) {
+		c.Wake = func(ctx context.Context, uid int64, agent string) string {
+			<-ctx.Done()
+			return "It did not come back in time."
+		}
+	})
+	r := f.run(t, f.project(t, false, [2]string{vm.ID, "/a/0"}))
+	o.Start(f.uid, r.ID)
+	if m := settle(t, o, f.st, f.uid, r.ID).Members[0]; m.Code != CodeMachineUnavailable {
+		t.Fatal(m)
+	}
+}

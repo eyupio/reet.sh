@@ -39,7 +39,8 @@ import (
 
 type server struct {
 	importMu sync.Mutex
-	// vmWakes holds a lock for each kept VM being started again, by its agent id.
+	// vmWakes holds a one-place channel for each kept VM being started again, by its agent id: its lock, which a
+	// waiter can leave when its own context ends.
 	vmWakes sync.Map
 	st      *store.Store
 	f       meta.Fetcher

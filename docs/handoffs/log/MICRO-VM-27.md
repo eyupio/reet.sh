@@ -31,3 +31,13 @@ Not checked. Nothing ran on a real VM. The whole Go suite is left to CI. A retry
 Left. Factory Try again, Send back and restoring an archived pipeline do not start a new VM; the projects bar,
 desks and start flows still read a kept VM project as "machine not ready"; Activity has no sentence for `vm-keep` or
 `vm-start`, and the wake's event says "a session was started on it" for a run too.
+
+Review. One fresh reviewer (not the usual one: its model was at its limit) found no critical issue and six important
+ones. Fixed: the wake's context ends at the member's own wait (`TestAWakeCannotHoldAMemberPastItsWait`, seen to
+hang first), the check made in a slot never wakes and a paused controller never wakes, the lock is a channel a
+waiter can leave when its own context ends, the connect wait also ends at shutdown, and a wake that fails is
+logged with its sentence. Not fixed: `startKeptVM` still uses the controller's own context, so the host's answer
+can take up to 3m15s past a member's wait (the member gives up on time, the VM still starts); waiters on a VM
+that never connects each ask again; a wake is tried once per check, so a host that reconnects a moment later is
+not asked again until the next Start or Retry; the failure sentence is not shown on the member; a machine that is
+not a VM costs one lookup per check; `vmWakes` is not pruned. No test covers the in-slot check or a paused wake.

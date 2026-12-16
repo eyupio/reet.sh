@@ -492,9 +492,15 @@ func (o *Orchestrator) precheck(uid int64, agent string, deadline time.Time) str
 		case o.cfg.Enabled != nil && !o.cfg.Enabled():
 			code = CodeTerminalsDisabled
 		case !o.cfg.Broker.Ready(uid, agent):
-			if o.cfg.Wake != nil && !woke {
+			// Not from the check made in a slot (no deadline): that one must stay a quick read. Not while paused.
+			if o.cfg.Wake != nil && !woke && !deadline.IsZero() && !o.paused() {
 				woke = true
-				_ = o.cfg.Wake(o.ctx, uid, agent)
+				// The wake ends with the member's wait, however slow the machine is.
+				ctx, cancel := context.WithDeadline(o.ctx, deadline)
+				if why := o.cfg.Wake(ctx, uid, agent); why != "" {
+					o.cfg.Logf("project run: machine %s was not woken: %s", agent, why)
+				}
+				cancel()
 				continue
 			}
 			code = CodeMachineUnavailable

@@ -157,7 +157,7 @@ func vmHostReport(config string) func() *terminalproto.VMHost {
 		return &terminalproto.VMHost{
 			Missing: found[:min(len(found), terminalproto.MaxVMHostMissing)], TemplateAt: made,
 			MaxVMs: limits.MaxVMs, CPUs: limits.CPUs, MemoryMiB: limits.MemoryMiB, DiskGiB: limits.DiskGiB,
-			SignIns: names,
+			SignIns: names, Only: c.VMs.Only,
 		}
 	}
 }

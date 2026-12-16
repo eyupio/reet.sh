@@ -22,6 +22,14 @@ const (
 // SupportsVMHost reports whether features includes vm-host-v1.
 func SupportsVMHost(features string) bool { return ParseFeatures(features).Has(VMHostFeature) }
 
+// VMOnlyFeature lets a machine's VMHost report say it is set to VM only: it starts agents in its VMs and refuses
+// one on itself. A controller from before it refuses a field it does not know, so the word travels only where
+// this was agreed; the machine refuses all the same.
+const VMOnlyFeature = "vm-only-v1"
+
+// SupportsVMOnly reports whether features includes vm-only-v1.
+func SupportsVMOnly(features string) bool { return ParseFeatures(features).Has(VMOnlyFeature) }
+
 // VMHost is a machine's own account of whether it can host VMs. It names the
 // sign-ins its VMs are handed and never holds one.
 type VMHost struct {
@@ -37,6 +45,9 @@ type VMHost struct {
 	DiskGiB   int `json:"diskGiB"`
 	// SignIns names what each VM is handed when it starts, sorted.
 	SignIns []string `json:"signIns,omitempty"`
+	// Only says the machine starts no agent on itself (reet agent vm only on). Sent only where vm-only-v1 was
+	// agreed.
+	Only bool `json:"only,omitempty"`
 }
 
 var vmHostSignInRE = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)

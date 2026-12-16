@@ -1841,6 +1841,9 @@ func TestAgentVMOnlyIsSetOnTheMachine(t *testing.T) {
 	if hostAgents(config)() == nil {
 		t.Fatal("agents on the host are still allowed")
 	}
+	if report := vmHostReport(config)(); report == nil || !report.Only {
+		t.Fatalf("the report does not say VM only: %+v", report)
+	}
 	if out := vmOK(t, config, "status"); !strings.Contains(out, "VM only: on\n") {
 		t.Fatalf("status: %q", out)
 	}

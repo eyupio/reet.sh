@@ -150,6 +150,8 @@ type AgentConfig struct {
 	vmEnd bool
 	// vmAgain is vm-again-v1 negotiated.
 	vmAgain bool
+	// vmOnly is vm-only-v1 negotiated.
+	vmOnly bool
 	// reconcilePartial is reconcile-partial-v1 negotiated.
 	reconcilePartial bool
 	locked           bool
@@ -744,6 +746,12 @@ func vmHost(cfg AgentConfig) *terminalproto.VMHost {
 	if !cfg.vmHost || cfg.vmHostNow == nil || !cfg.vmHostNow.Valid() {
 		return nil
 	}
+	if cfg.vmHostNow.Only && !cfg.vmOnly {
+		// A controller from before vm-only-v1 refuses the word; the machine refuses an agent all the same.
+		report := *cfg.vmHostNow
+		report.Only = false
+		return &report
+	}
 	return cfg.vmHostNow
 }
 
@@ -1294,6 +1302,7 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.vmMake = terminalproto.SupportsVMMake(advertised)
 	cfg.vmEnd = terminalproto.SupportsVMEnd(advertised)
 	cfg.vmAgain = terminalproto.SupportsVMAgain(advertised)
+	cfg.vmOnly = terminalproto.SupportsVMOnly(advertised)
 	cfg.reconcilePartial = terminalproto.ParseFeatures(advertised).Has(terminalproto.ReconcilePartialFeature)
 }
 
@@ -1535,6 +1544,9 @@ func terminalFeatures(cfg AgentConfig) string {
 	}
 	if cfg.vmAgain {
 		features = append(features, terminalproto.VMAgainFeature)
+	}
+	if cfg.vmOnly {
+		features = append(features, terminalproto.VMOnlyFeature)
 	}
 	if cfg.mirrorFirst {
 		features = append(features, terminalproto.SoftwareMirrorFirstFeature)

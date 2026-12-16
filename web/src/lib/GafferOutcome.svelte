@@ -5,7 +5,7 @@
   // the work carries on if it is closed. Nothing starts on the model's say-so: a proposed session is text until Approve.
   import { onMount, tick, untrack } from 'svelte'
   import { ApiError, addGafferPipelines, checkGafferOutcome, checkWorkOrder, sendGafferPipelineBack, tellGafferPipelineAgent, type WorkOrderSteer, getGafferCrewOptions, getMCPAccess, createGafferOutcome, diffGafferTemplate, getGafferCrew, getGafferTemplate, launchGafferTemplate, type Template, type TemplateDiff, type TemplateLaunchInput, type GafferOutcomeInput, type GafferPlanSkills, saveGafferCrew, type GafferCrew, getGafferOutcome, getGafferSettings, getProfile, getYoloSetting, listGafferPathways, listGafferPathwaySkills, listModelFavourites, planGafferOutcome, type GafferOutcomePlan, type Pathway, type PathwaySkill, type GafferPlanPhase, stopGafferOutcome, type GafferOutcome, type GafferProvider, type YoloSetting } from './api'
-  import { chatToolName, launchUpload, listFolderProjects, machineAccounts, machineModels, structuredAgent, terminalMachines, type FolderProject, type TerminalMachine } from './terminal/api'
+  import { chatToolName, launchUpload, listFolderProjects, machineAccounts, machineModels, structuredAgent, terminalFleet, terminalMachines, type FolderProject, type TerminalMachine } from './terminal/api'
   import { imageFiles } from './terminal/upload'
   import ImageAttachment from './ImageAttachment.svelte'
   import { visiblePoll } from './visiblePoll'
@@ -46,7 +46,7 @@
   import RepoField from './home/RepoField.svelte'
   import { cloneForStart } from './cloneForStart'
   import { cloneFolder, repoProject, parseGitHubRepo } from './githubRepo'
-  import { vmChoice } from './vmHost'
+  import { sessionMachines, vmChoice } from './vmHost'
 
   let { page = false, room, userId = 0, projectId: wantedProject = '', initialObjective = '', template: initialTemplate, addTo, timeZone = '', dateFormat = 'locale', onclose, onstarted }: { page?: boolean; room: number; userId?: number; timeZone?: string; dateFormat?: string;
     /** The outcome the dialog was opened on to paste a work order for: one without continues: adds to it, and one that
@@ -261,25 +261,58 @@
   // The person's answer for this outcome's first worktrees, or null to use the project's setting, then the account's.
   let latestOverride = $state<boolean | null>(null)
   let accountLatest = $state(false)
-  const machine = $derived(project ? machines.find(item => item.agentId === project.host) ?? null : github ? cloners.find(item => item.agentId === ghHost) ?? null : null)
+  // A microVM this page made for the outcome: no list of machines names it, so it is kept here once the fleet has been read.
+  let vmMachine = $state<TerminalMachine | null>(null)
+  const machine = $derived(project ? machines.find(item => item.agentId === project.host) ?? (vmMachine?.agentId === project.host ? vmMachine : null) : github ? cloners.find(item => item.agentId === ghHost) ?? null : null)
   const ghKnown = $derived(github && machine && ghParsed ? repoProject(projects, { host: machine.agentId, repo: `${ghParsed.owner}/${ghParsed.repo}` }) : undefined)
+  // Where the outcome runs: on the machine, unless the person asks for a fresh reet microVM and the machine offers one.
+  // Every pipeline of the outcome shares that one VM. Only the way that plans with Gaffer asks for it: a work order
+  // names its project and is read without cloning anything.
+  let onMachine = $state(true)
+  let vmUnread: { repo: string; like: string; ready: { project: FolderProject; withoutSkills?: boolean } } | undefined
+  const projectRepo = $derived(project?.origin || project?.remote || '')
+  const runs = $derived(route === 'gaffer' && !pastedOrder && !addTo && !template && step === 'objective' ? vmChoice(machine ?? undefined, github || !!projectRepo) : undefined)
+  const inVM = $derived(!!runs?.offer && !onMachine)
   const tools = $derived(machine ? CHAT_AGENTS.filter(id => structuredAgent(machine.capabilities, id)) : [])
   const cap = $derived(Math.max(1, Math.min(MAX_OUTCOME_SESSIONS, room)))
   const githubBlocker = $derived(!github ? '' : !cloners.length ? 'No machine here can clone from GitHub yet. It needs a current reet, git and the GitHub CLI.' : !machine ? 'Choose the machine to clone it on.' : !ghParsed ? 'Choose a repository, or type owner/name.' : '')
   const blocker = $derived(loading ? '' : !provider ? 'Choose a default Gaffer provider in Gaffer settings first.' : (objective.trim() && githubBlocker) || objectiveBlocker({ objective: tpl?.content.objective ?? objective, project: !!project || github, machineReady: !!machine?.ready, agent: !!tool && tools.includes(tool), room }))
   /** The project the outcome works in: the one chosen, or the repository From GitHub made into one. False when it could not be. */
   async function ensureProject(): Promise<boolean> {
-    if (!github) return !!project
-    if (!machine || !ghParsed) return false
+    if (!github && !inVM) return !!project
+    if (!machine || (github ? !ghParsed : !project)) return false
+    // Read before anything is awaited: the machine becomes the microVM, and what these say changes with it.
+    const vm = inVM, host = machine.agentId, name = machine.host, wasYolo = yolo, wantedTool = tool
+    const like = github ? '' : project?.id ?? '', repo = github ? ghRepo : projectRepo
     cloning = true; planError = ''
-    cloneLine = `Getting ${ghParsed.owner}/${ghParsed.repo} ready on ${machine.host}…`
-    const ready = await cloneForStart(machine.agentId, machine.host, ghRepo, projects, life.signal, { onwaiting: line => { if (!life.signal.aborted) cloneLine = line.replace('the agent starts', 'Gaffer plans') } })
+    cloneLine = vm ? `Starting a reet microVM on ${name}…` : `Getting ${ghParsed!.owner}/${ghParsed!.repo} ready on ${name}…`
+    const unread = vm && vmUnread?.repo === repo && vmUnread.like === like ? vmUnread.ready : undefined
+    vmUnread = undefined
+    const ready = unread ?? await cloneForStart(host, name, repo, projects, life.signal, { vm, like, onwaiting: line => { if (!life.signal.aborted) cloneLine = line.replace('the agent starts', 'Gaffer plans') } })
     cloning = false; cloneLine = ''
     if (life.signal.aborted) return false
     if ('signedout' in ready) { planError = 'You were signed out. Sign in again, then try again.'; return false }
     if ('sentence' in ready) { planError = ready.sentence; return false }
+    if (vm) {
+      // The project's machine is the new microVM, which no list of machines names: the fleet does.
+      cloning = true
+      const made = await terminalFleet(life.signal).then(fleet => sessionMachines([], fleet.vms, [{ agentId: ready.project.host }])[0], () => undefined)
+      cloning = false
+      if (life.signal.aborted) return false
+      if (!made) { vmUnread = { repo, like, ready }; planError = 'The microVM is ready, but its details could not be read. Try again to read them: reet uses the microVM it made.'; return false }
+      vmMachine = made
+    }
     if (!projects.some(item => item.id === ready.project.id)) projects = [...projects, ready.project]
     projectId = ready.project.id
+    if (!vm) return true
+    await tick()
+    // An outcome that is not the one asked for stops and says so: one without the chosen agent, one without the skills
+    // its host's library gives it, or one whose YOLO confirmation named the machine, not its microVM.
+    if (wasYolo) yolo = false
+    const why = [tool !== wantedTool ? `The microVM is ready, but it has no ${chatToolName(wantedTool)}. Plan again to use ${tool ? chatToolName(tool) : 'another agent'} there, or choose another agent.` : '',
+      ready.withoutSkills ? 'Its skills had not arrived. Plan again to carry on without them.' : '',
+      wasYolo ? `YOLO was confirmed for ${name}, not for its microVM. Choose YOLO again before you approve.` : ''].filter(Boolean).join(' ')
+    if (why) { planError = why; return false }
     return true
   }
   const crewTools = $derived(CREW_TIERS.map(item => crew[item.tier].tool))
@@ -1257,7 +1290,7 @@
         <div><dt>Folder trust</dt><dd>{trust && needsTrust ? 'Trusted for this run' : 'No extra trust'}</dd></div>
         <div><dt>Merging</dt><dd>{merging || (!template && autoMerge && hasMerge ? 'Automatic when green' : 'No automatic merge')}</dd></div>
         <div><dt>Reporting</dt><dd>{autoReport ? 'Automatic' : 'Manual'}</dd></div>
-        {#if machine}<div><dt>Runs on</dt><dd>{machine.host} itself{vmChoice(machine, true)?.offer ? '. Factory stages do not run in a microVM yet.' : ''}</dd></div>{/if}
+        {#if machine}<div><dt>Runs on</dt><dd>{vmMachine?.agentId === machine.agentId ? `${machine.host}. Every pipeline shares it.` : `${machine.host} itself${vmChoice(machine, true)?.offer ? '. Factory stages run in a microVM only if you choose one before Gaffer plans.' : ''}`}</dd></div>{/if}
         {#if !template}<div><dt>Limits</dt><dd>{maxReviews} reviews · {hours} hours</dd></div>{/if}
       </dl>
       {#if template && tpl}
@@ -1347,6 +1380,7 @@
           {@render savedCrewBlock()}
           {@render crewDetails()}
           {#if route !== 'agent'}{@render repo()}{/if}
+          {@render runsChoice()}
           {#if cloneLine}<p class="hint" role="status">{cloneLine}</p>{/if}
           {#if !projects.length && !github}<p class="hint">No projects yet. Choose <strong>A repository from GitHub…</strong> above, or <a href="/">add a project on Home</a>, so sessions have a folder to work in.</p>{/if}
           {#if project && !project.isRepo}<p class="hint">This folder is not a git repository, so several sessions would share the same files. One session is safest.</p>{/if}
@@ -1835,13 +1869,25 @@
           <textarea id={`${formId}-objective`} bind:value={objective} rows="4" maxlength="65536" {placeholder} disabled={planning || reading} onpaste={pasted} oninput={() => { orderProblems = [] }} bind:this={objectiveBox}></textarea>
           {#if orderProblems.length}<ul class="warning order-problems" aria-label="Problems in the work order" tabindex="-1" bind:this={problemList}>{#each orderProblems as problem, at (at)}<li>{problem.line ? `Line ${problem.line}: ` : ''}{problem.text}</li>{/each}</ul>{/if}
 {/snippet}
+{#snippet runsChoice()}
+          {#if runs?.offer}
+            <fieldset class="approvals"><legend>Runs</legend>
+              <div class="choice" role="radiogroup" aria-label="Where it runs">
+                <label class:on={onMachine}><input type="radio" name={`${formId}-runs`} checked={onMachine} disabled={planning || cloning} onchange={() => { onMachine = true }}/>On the machine</label>
+                <label class:on={!onMachine}><input type="radio" name={`${formId}-runs`} checked={!onMachine} disabled={planning || cloning} onchange={() => { onMachine = false }}/>In a reet microVM</label>
+              </div>
+              <p class="hint">{onMachine ? `Runs on ${machine?.host} itself.` : `${runs.line} Every pipeline of this outcome shares it, and only the agents in its template are there.`}</p>
+              {#if !onMachine}<p class="hint">{github && ghParsed ? `reet clones ${ghParsed.owner}/${ghParsed.repo} in it before Gaffer plans.` : `It clones ${projectRepo} from GitHub. Work in ${project?.dir} that isn’t on GitHub is not in it.`} Once the outcome is done reet destroys the microVM, unless its clone holds work that isn’t on GitHub.</p>{/if}
+            </fieldset>
+          {/if}
+{/snippet}
 {#snippet repo()}
           {#if github}
             <div class="repo-field">
               <label for={`${formId}-gh-repo`}>Repository</label>
               <RepoField id={`${formId}-gh-repo`} machine={machine ?? undefined} bind:value={ghRepo} problem={ghProblem} disabled={planning || cloning} onleave={() => (ghLeft = true)} onsignedout={() => (planError = 'You were signed out. Sign in again, then try again.')} />
-              {#if ghKnown}<p class="hint">Works in your project {ghKnown.name}, {ghKnown.dir}.</p>
-              {:else if ghParsed && machine}<p class="hint">reet clones it to {cloneFolder(ghParsed)} on {machine.host} before Gaffer plans. Once the outcome is done reet removes the clone, unless that would lose work.</p>{/if}
+              {#if ghKnown && !inVM}<p class="hint">Works in your project {ghKnown.name}, {ghKnown.dir}.</p>
+              {:else if ghParsed && machine && !inVM}<p class="hint">reet clones it to {cloneFolder(ghParsed)} on {machine.host} before Gaffer plans. Once the outcome is done reet removes the clone, unless that would lose work.</p>{/if}
             </div>
           {/if}
 {/snippet}

@@ -92,6 +92,14 @@ a reet from before this starts none from the web, and the page says why.
 A VM you shut down yourself with `reet agent vm stop NAME`, or that stopped when its machine restarted, is not said
 to be kept and has no **Start it again**: start it on the machine.
 
+## Factory outcomes
+
+**New Factory outcome** offers **Runs: On the machine / In a reet microVM** once the project (or a repository from
+GitHub) is on a machine that can host VMs, and it is on the machine unless you choose otherwise. Choosing a microVM
+makes one when Gaffer is asked for a plan and the whole outcome runs in it, every pipeline sharing it. It is
+destroyed by the rule above once the outcome has finished, and kept if its clone holds work that is not on GitHub.
+Outcomes started from a work order or over MCP run on the machine.
+
 ## Limits
 
 A machine runs 2 VMs at once by default, each with 2 CPUs, 4 GiB of memory and a disk that can grow to 20 GiB.

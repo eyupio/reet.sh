@@ -27,6 +27,12 @@ Adding to an existing outcome keeps its own decision and approval settings.
 1. Write the outcome and choose the **Project**, or **A repository from GitHub…** to have a connected machine clone
    one as a [temporary project](projects.md#temporary-projects). Choose the **Agent**, and a **Model** and **Effort**
    if you like, and how many pipelines Gaffer may propose under **Sessions** (up to five).
+   Where the machine can run [reet microVMs](reet-microvms.md), a **Runs** choice says where the outcome runs. It is
+   **On the machine** unless you choose **In a reet microVM**. A microVM is made when you ask Gaffer for a plan, clones
+   the repository from GitHub (a saved project's own, or the one you named) and is shared by every pipeline of the
+   outcome. Only the agents in the microVM's template are there, so a stage whose agent is not is flagged in **Launch
+   readiness**. YOLO confirmed for the machine is not carried over: choose it again. Work-order outcomes do not offer
+   the choice yet.
 2. Choose **Ask Gaffer for a plan**. Gaffer's default provider is sent what you typed and the project's name, nothing
    else, and proposes the pipelines. **Write the plan myself** skips this.
 3. Review the plan. Edit any title or brief, add or remove a pipeline, and tick the stages each runs through.

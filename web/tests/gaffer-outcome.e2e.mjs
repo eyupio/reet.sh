@@ -679,6 +679,41 @@ try {
       await expect(outcome.getByText('in its own worktree',{exact:false})).toBeVisible()
     } finally { await w.context.close() }
   }
+  // The same repository in a reet microVM: the machine makes one and the outcome plans, and will run, in its clone.
+  for(const [width,theme] of [[1440,'light'],[390,'dark']]){
+    const f=fixture()
+    const limits={maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20}
+    const cloner={...machines[0],capabilities:{...machines[0].capabilities,repoClone:true,repoList:true,worktree:true,vmMake:true,vmEnd:true,vmHost:{...limits,signIns:['GH_TOKEN']}}}
+    const vm={...machines[0],agentId:'v1',host:'vm-a41f.workshop',parentId:'a1',capabilities:{...machines[0].capabilities,repoClone:true,worktree:true}}
+    const cloned={...folder('p-site','site','v1','vm-a41f.workshop'),dir:'/home/ubuntu/reet/repos/acme/site',baseBranch:'main',origin:'acme/site',cloned:true}
+    const list=[...projects],starts=[]
+    let made=false
+    f.routes['/api/v2/folder-projects']=()=>({projects:list,savedWaiting:0})
+    f.routes['/api/v2/terminal/machines']=()=>({machines:[cloner,machines[1]],vms:made?[vm]:[]})
+    f.routes['/api/v2/folder-projects/github-repos']=()=>({repos:[{name:'acme/site',private:true,pushedAt:Math.floor(now/1000)-3600}],more:false})
+    f.routes['/api/v2/folder-projects/from-github']=request=>{starts.push(request.postDataJSON());return {status:202,json:{cloneId:'c2'.repeat(16),dir:'~/reet/repos/acme/site'}}}
+    f.routes[`/api/v2/folder-projects/clones/${'c2'.repeat(16)}`]=()=>{made=true;if(!list.some(p=>p.id==='p-site'))list.push(cloned);return {state:'done',project:cloned}}
+    const w=await openWorkspace(browser,{width,height:1000,theme,touch:width<1000,terminalMachines:[cloner,machines[1]],routes:f.routes})
+    try {
+      const {outcome}=await openOutcome(w)
+      await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill(objective)
+      await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'A repository from GitHub…'})
+      const field=outcome.getByRole('combobox',{name:'Repository',exact:true})
+      await field.click()
+      await field.pressSequentially('site')
+      await outcome.getByRole('listbox',{name:"workshop's repositories"}).getByRole('option',{name:/acme\/site/}).click()
+      // Offered, not ticked: a plain clone stays the default.
+      const box=outcome.getByRole('checkbox',{name:/Run it in a reet microVM/})
+      await expect(box).not.toBeChecked()
+      await box.check()
+      await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click()
+      await expect.poll(()=>f.box.plans.length,{timeout:15000}).toBe(1)
+      expect(starts).toHaveLength(1)
+      expect(starts[0]).toMatchObject({host:'a1',repo:'acme/site',temporary:true,vm:true})
+      expect(f.box.plans[0].project).toBe('site')
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
   // A repository already cloned there is used as it is: nothing is cloned again.
   {
     const f=fixture()

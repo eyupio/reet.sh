@@ -22,11 +22,11 @@ Rulings.
 - Launch readiness does not count VM places, and an outcome started over MCP follows no default: both are left.
 
 Checked. `vmHost.test.mjs` (`inVMFor`; written with the helper, not seen to fail first); `npm run check`;
-`npm run build`.
+`npm run build`; `tests/gaffer-outcome.e2e.mjs` with a new case (the box is offered and unticked, ticking it sends
+`vm: true`, and the plan is made in the VM's project), at 1440 px light and 390 px dark.
 
-Not checked. No browser suite covers the form, so the checkbox, the progress line and the machine switch after the
-clone were not seen in a browser at 390 px or desktop, light or dark. Nothing ran on a real VM; the whole Go suite
-is unchanged and left to CI.
+Not checked. The progress line while the VM is made and the machine switch after it were not looked at by eye.
+Nothing ran on a real VM; the whole Go suite is unchanged and left to CI.
 
 Left. Try again, Send back and restoring an archived pipeline in a destroyed VM do not make a new VM (Gaffer's
 machine list shows only machines, so a stage on a VM is carried on by the person starting an outcome again);

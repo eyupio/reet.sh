@@ -295,6 +295,14 @@ func (s *server) startVMAgain(w http.ResponseWriter, r *http.Request, id string)
 // agent to connect and only then calls it kept no longer, so the session can go on. It answers "" at once for anything that is not a kept VM, "" when
 // the VM is back, and otherwise the sentence that says why the session cannot start yet.
 func (s *server) wakeKeptVM(ctx context.Context, uid int64, id string) string {
+	// One wake of a VM at a time: the second asker finds it back, and the host is asked once.
+	lock, _ := s.vmWakes.LoadOrStore(id, make(chan struct{}, 1))
+	select {
+	case lock.(chan struct{}) <- struct{}{}:
+		defer func() { <-lock.(chan struct{}) }()
+	case <-ctx.Done():
+		return "The VM was still being started when this gave up. Try again in a moment."
+	}
 	vm, host, ok := s.vmHostOf(uid, id)
 	if !ok || vm.KeptAt == 0 {
 		return ""
@@ -307,7 +315,7 @@ func (s *server) wakeKeptVM(ctx context.Context, uid int64, id string) string {
 	// that runs, and Machines still offers to start it.
 	deadline := time.Now().Add(vmConnectWait)
 	for !s.terminals.Ready(uid, id) {
-		if !time.Now().Before(deadline) || ctx.Err() != nil {
+		if !time.Now().Before(deadline) || ctx.Err() != nil || s.baseContext().Err() != nil {
 			return name + " was started again on " + host.Host + " and has not connected yet. Try again in a moment."
 		}
 		select {

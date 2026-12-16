@@ -1392,3 +1392,65 @@ func TestARunStartsInAVMUntilItIsDestroyed(t *testing.T) {
 		t.Fatal(m)
 	}
 }
+
+// A member whose machine is not connected asks for it to be woken once, and starts when it is back; a machine that
+// cannot be woken is unavailable, as before, and one that is connected is not asked at all.
+func TestARunWakesAMachineThatIsNotConnected(t *testing.T) {
+	f := newFixture(t)
+	vm := f.vm(t)
+	f.broker.setReady(vm.ID, false)
+	var woken []string
+	var mu sync.Mutex
+	o := f.orchestrator(t, func(c *Config) {
+		c.Wake = func(ctx context.Context, uid int64, agent string) string {
+			mu.Lock()
+			woken = append(woken, agent)
+			mu.Unlock()
+			f.broker.setReady(agent, true)
+			return ""
+		}
+	})
+	r := f.run(t, f.project(t, false, [2]string{vm.ID, "/a/0"}))
+	o.Start(f.uid, r.ID)
+	if m := settle(t, o, f.st, f.uid, r.ID).Members[0]; m.State != store.RunMemberStarted {
+		t.Fatal(m)
+	}
+	if len(woken) != 1 || woken[0] != vm.ID {
+		t.Fatalf("woken %v", woken)
+	}
+	// Connected already: nobody is asked.
+	r = f.run(t, f.named(t, "second", false, [2]string{vm.ID, "/b/0"}))
+	o.Start(f.uid, r.ID)
+	settle(t, o, f.st, f.uid, r.ID)
+	if len(woken) != 1 {
+		t.Fatalf("woken again %v", woken)
+	}
+	// One that cannot be woken stays unavailable.
+	f.broker.setReady(vm.ID, false)
+	o2 := f.orchestrator(t, func(c *Config) {
+		c.Wake = func(context.Context, int64, string) string { return "It cannot start." }
+	})
+	r = f.run(t, f.named(t, "third", false, [2]string{vm.ID, "/c/0"}))
+	o2.Start(f.uid, r.ID)
+	if m := settle(t, o2, f.st, f.uid, r.ID).Members[0]; m.Code != CodeMachineUnavailable {
+		t.Fatal(m)
+	}
+}
+
+// A wake that is slow cannot hold a member past its own wait: the wake's context ends at the member's deadline.
+func TestAWakeCannotHoldAMemberPastItsWait(t *testing.T) {
+	f := newFixture(t)
+	vm := f.vm(t)
+	f.broker.setReady(vm.ID, false)
+	o := f.orchestrator(t, func(c *Config) {
+		c.Wake = func(ctx context.Context, uid int64, agent string) string {
+			<-ctx.Done()
+			return "It did not come back in time."
+		}
+	})
+	r := f.run(t, f.project(t, false, [2]string{vm.ID, "/a/0"}))
+	o.Start(f.uid, r.ID)
+	if m := settle(t, o, f.st, f.uid, r.ID).Members[0]; m.Code != CodeMachineUnavailable {
+		t.Fatal(m)
+	}
+}

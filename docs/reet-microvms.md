@@ -87,8 +87,9 @@ size and the reason, and has two buttons:
 - **Destroy…** deletes the disk and the work on it. Only you do that: reet never destroys a kept VM.
 
 Starting a session on a kept VM starts it again too: **Continue** on a session that ran there, a backlog item for
-its project, or a session Gaffer starts. reet boots the VM, waits for it, then starts the session; if the machine
-cannot start it, the page says why and nothing is started.
+its project, a session Gaffer starts, or a run of projects with one in the VM. reet boots the VM, waits for it, then
+starts the session; if the machine cannot start it, the page says why and nothing is started (a run's member says
+the machine is unavailable).
 
 `reet agent vm start NAME`, run on the machine, starts one again too. A machine that is locked, has VMs off or runs
 a reet from before this starts none from the web, and the page says why.

@@ -6,9 +6,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalbroker"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
@@ -143,5 +146,61 @@ func TestAKeptVMThatHasNotConnectedYetIsStillKept(t *testing.T) {
 	}
 	if f.vmRecord(t, vm.ID).KeptAt != 0 || len(f.vmMakesSent()) != 2 {
 		t.Fatalf("asked %+v", f.vmMakesSent())
+	}
+}
+
+// A run whose project is in a kept VM starts the VM again before it sends the member, and starts it once however
+// many members ask.
+func TestARunInAKeptVMStartsItAgain(t *testing.T) {
+	f, vm, p := keptVM(t, vmAgainCaps())
+	f.answering(func(body terminalproto.Body) terminalproto.Body {
+		if _, ok := body.(terminalproto.VMMake); ok {
+			f.connect(t, vm.ID, cloneRemoveCaps())
+		}
+		return terminalproto.VMMakeResult{}
+	})
+	second, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: vm.ID, Dir: p.Dir + "-two", IsRepo: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]any{"requestId": terminalbroker.ID(), "projectIds": []string{p.ID, second.ID}, "tool": "claude", "model": "", "effort": "", "prompt": "Say hello", "worktree": false})
+	if code, out := f.ask(t, "POST", "/api/v2/folder-projects/runs", string(body)); code != 201 {
+		t.Fatal(code, out)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for f.vmRecord(t, vm.ID).KeptAt != 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("the run did not start the VM: asked %+v", f.sentRequests())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if sent := f.vmMakesSent(); len(sent) != 1 || sent[0] != (terminalproto.VMMake{Name: "vm-1", Again: true}) {
+		t.Fatalf("the host was asked %+v", sent)
+	}
+}
+
+// Two asks to wake one kept VM at once start it once: the second finds it back.
+func TestTwoWakesOfOneKeptVMStartItOnce(t *testing.T) {
+	f, vm, _ := keptVM(t, vmAgainCaps())
+	f.answering(func(body terminalproto.Body) terminalproto.Body {
+		if _, ok := body.(terminalproto.VMMake); ok {
+			time.Sleep(50 * time.Millisecond)
+			f.connect(t, vm.ID, cloneRemoveCaps())
+		}
+		return terminalproto.VMMakeResult{}
+	})
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if sentence := f.srv.s.wakeKeptVM(t.Context(), f.uid, vm.ID); sentence != "" {
+				t.Error(sentence)
+			}
+		}()
+	}
+	wg.Wait()
+	if sent := f.vmMakesSent(); len(sent) != 1 {
+		t.Fatalf("the host was asked %+v", sent)
 	}
 }

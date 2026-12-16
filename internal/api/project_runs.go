@@ -39,6 +39,7 @@ func (s *server) newProjectRuns() *projectrun.Orchestrator {
 		Broker:   s.terminals,
 		Enabled:  s.terminalEnabled,
 		Paused:   s.st.Fenced,
+		Wake:     s.wakeKeptVM,
 		Launched: s.auditTerminalLaunch,
 		Logf: func(format string, args ...any) {
 			log.Printf("projects: "+format, args...)

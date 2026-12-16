@@ -18,6 +18,7 @@ const vmFeatures = allFeatures + "," + terminalproto.VMMakeFeature
 // heldVM is a machine's VM making for one test: each call records the name,
 // says it started, and waits for open (or its context) before answering.
 type heldVM struct {
+	again   []bool
 	mu      sync.Mutex
 	names   []string
 	ended   []error // each call's context as it returned
@@ -35,9 +36,10 @@ func holdVM(t *testing.T, result terminalproto.VMMakeResult) *heldVM {
 	return h
 }
 
-func (h *heldVM) make(ctx context.Context, name string) terminalproto.VMMakeResult {
+func (h *heldVM) make(ctx context.Context, name string, again bool) terminalproto.VMMakeResult {
 	h.mu.Lock()
 	h.names = append(h.names, name)
+	h.again = append(h.again, again)
 	h.mu.Unlock()
 	h.started <- struct{}{}
 	select {

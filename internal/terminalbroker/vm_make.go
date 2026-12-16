@@ -22,13 +22,16 @@ var ErrVMMakeUnsupported = errors.New("machine does not make VMs for its control
 // machine's answer is returned as it came, a refusal as its Reason, for the
 // caller to word: without one the VM runs and is enrolled, and with one the
 // machine has removed whatever it made. A machine that does not answer in
-// time is ErrMachineTimeout, and may have made the VM all the same.
+// time is ErrMachineTimeout, and may have made the VM all the same. With
+// req.Again the machine starts the VM of that name it kept, and makes none.
 func (b *Broker) MakeVM(ctx context.Context, uid int64, agent string, req terminalproto.VMMake) (terminalproto.VMMakeResult, error) {
 	p, caps, err := b.machinePeer(uid, agent, req)
 	if err != nil {
 		return terminalproto.VMMakeResult{}, err
 	}
-	if !caps.VMMake {
+	// Starting one again is its own offer: a machine from before it would
+	// refuse a field it does not know.
+	if !caps.VMMake || req.Again && !caps.VMAgain {
 		return terminalproto.VMMakeResult{}, ErrVMMakeUnsupported
 	}
 	body, err := p.ask(ctx, req, VMMakeCallTimeout)

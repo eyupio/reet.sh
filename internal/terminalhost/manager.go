@@ -54,8 +54,10 @@ type ManagerOptions struct {
 	// MakeVM makes a VM on this machine, starts it and enrols it under the
 	// machine, and answers only when that is done or has failed; what it
 	// made and could not finish, it removes. It reads the machine's own
-	// settings and lock each time. nil where the machine makes none.
-	MakeVM func(ctx context.Context, name string) terminalproto.VMMakeResult
+	// settings and lock each time. With again it boots the VM of that name
+	// the machine kept, and makes or removes none. nil where the machine
+	// makes none.
+	MakeVM func(ctx context.Context, name string, again bool) terminalproto.VMMakeResult
 	// EndVM ends a VM on this machine: shut down with its disk kept, or
 	// destroyed. Nil where the machine's agent has no VMs.
 	EndVM func(ctx context.Context, name string, keep bool) terminalproto.VMEndResult

@@ -291,9 +291,64 @@ func vmEnd(config string) func(context.Context, string, bool) terminalproto.VMEn
 			if err := h.Stop(name, vmStopGrace); err != nil {
 				return failed("%v", err)
 			}
+			// What its disk takes now that nothing writes to it, for the
+			// person who is to decide about it.
+			kept, _ := h.List()
+			for _, vm := range kept {
+				if vm.Name == name {
+					return terminalproto.VMEndResult{DiskBytes: vm.DiskBytes}
+				}
+			}
 		}
 		return terminalproto.VMEndResult{}
 	}
+}
+
+// vmAgain boots a VM this machine kept, because the controller asked, and
+// hands it its sign-ins again: they were in its memory only. It makes no VM
+// and removes none. One that does not take its sign-ins is shut down again,
+// so that it is still what its controller calls it: kept.
+func vmAgain(ctx context.Context, config, version string, c agentConfig, h *vmhost.Host, name string) terminalproto.VMMakeResult {
+	failed := func(format string, a ...any) terminalproto.VMMakeResult {
+		return terminalproto.VMMakeResult{Reason: terminalproto.VMMakeFailed, Detail: vmPlain(format, a...)}
+	}
+	// A kept disk starts on the base it was made from, so no template is needed.
+	if missing := vmCheck(h, c, false); len(missing) > 0 {
+		return failed("This machine cannot host VMs now. %s", strings.Join(missing, " "))
+	}
+	vms, err := h.List()
+	if err != nil {
+		return failed("%v", err)
+	}
+	kept := false
+	for _, vm := range vms {
+		if vm.Name != name {
+			continue
+		}
+		if vm.Running {
+			return terminalproto.VMMakeResult{}
+		}
+		kept = true
+	}
+	if !kept {
+		return failed("This machine has no VM called %s.", name)
+	}
+	h.Refuse = vmRefuseLocked(config)
+	if _, err := h.Start(name); err != nil {
+		return failed("%v", err)
+	}
+	_, values := c.VMs.signIns()
+	limited, cancel := context.WithTimeout(ctx, vmSignInWait)
+	defer cancel()
+	// An enrolled VM asks for no enrolment, and spends no code.
+	var as atomic.Pointer[string]
+	if _, err := vmServe(limited, h, name, values, vmEnrolment(limited, c, name, version, &as)); err != nil {
+		if err := h.Stop(name, vmStopGrace); err != nil {
+			return failed("%s started and did not take its sign-ins. It could not be shut down again: %v", name, err)
+		}
+		return failed("%s started and did not take its sign-ins, so it was shut down again.", name)
+	}
+	return terminalproto.VMMakeResult{}
 }
 
 // vmMake is a VM made because the controller asked: what reet agent vm start
@@ -301,12 +356,13 @@ func vmEnd(config string) func(context.Context, string, bool) terminalproto.VMEn
 // machine and holds its sign-ins. A VM that got less than that is destroyed:
 // its controller cannot use it and nobody else would remove it. Settings and
 // the lock are read at each call. It never touches a VM the machine already
-// has. ctx is the request's: when the controller stops listening, it ends.
-func vmMake(config, version string) func(context.Context, string) terminalproto.VMMakeResult {
+// has, unless asked to start that one again (vmAgain). ctx is the request's:
+// when the controller stops listening, it ends.
+func vmMake(config, version string) func(context.Context, string, bool) terminalproto.VMMakeResult {
 	failed := func(format string, a ...any) terminalproto.VMMakeResult {
 		return terminalproto.VMMakeResult{Reason: terminalproto.VMMakeFailed, Detail: vmPlain(format, a...)}
 	}
-	return func(ctx context.Context, name string) terminalproto.VMMakeResult {
+	return func(ctx context.Context, name string, again bool) terminalproto.VMMakeResult {
 		c, err := loadAgentConfig(config)
 		if err != nil || c.VMs == nil || !c.VMs.On {
 			return terminalproto.VMMakeResult{Reason: terminalproto.VMMakeDenied}
@@ -314,6 +370,9 @@ func vmMake(config, version string) func(context.Context, string) terminalproto.
 		h, err := vmHostFor(c)
 		if err != nil {
 			return failed("%v", err)
+		}
+		if again {
+			return vmAgain(ctx, config, version, c, h, name)
 		}
 		if missing := vmCheck(h, c, true); len(missing) > 0 {
 			return failed("This machine cannot host VMs yet. %s", strings.Join(missing, " "))

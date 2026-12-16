@@ -119,7 +119,8 @@ try {
     const {context, page, errors, unmocked} = await open()
     await expect(page.getByRole('button', {name:'Save defaults'})).toHaveCount(0)
     await page.getByLabel('Cline effort').selectOption('high')
-    await expect(page.getByRole('status')).toContainText('Cline starts on high effort.')
+    // Named by its words: the boot shell's own empty status line is still there while the shell fades.
+    await expect(page.getByRole('status').filter({hasText:'Cline starts'})).toContainText('Cline starts on high effort.')
     expect(effortCalls).toEqual([{tool:'cline', effort:'high'}])
     await page.getByRole('button', {name:/^Cline model:/}).click()
     const list = page.getByRole('listbox', {name:'Cline model'})

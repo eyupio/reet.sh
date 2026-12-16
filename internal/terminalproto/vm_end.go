@@ -24,7 +24,12 @@ func (e VMEnd) valid() bool { return vmNameRE.MatchString(e.Name) }
 type VMEndResult struct {
 	Reason VMMakeReason `json:"reason,omitempty"`
 	Detail string       `json:"detail,omitempty"`
+	// DiskBytes is what the kept VM's disk takes on the machine. It is sent
+	// only where vm-again-v1 was agreed, and only with no Reason.
+	DiskBytes int64 `json:"diskBytes,omitempty"`
 }
 
-func (VMEndResult) kind() string  { return "vm_end_result" }
-func (r VMEndResult) valid() bool { return validVMAnswer(r.Reason, r.Detail) }
+func (VMEndResult) kind() string { return "vm_end_result" }
+func (r VMEndResult) valid() bool {
+	return validVMAnswer(r.Reason, r.Detail) && r.DiskBytes >= 0 && r.DiskBytes <= MaxCounter && (r.Reason == "" || r.DiskBytes == 0)
+}

@@ -115,3 +115,26 @@ func TestALateVMMakeAnswerIsDroppedAndTheConnectionKept(t *testing.T) {
 		t.Fatal("the connection after a late answer:", err)
 	}
 }
+
+// Starting a kept VM again is asked only of a machine that offered it: one
+// from before vm-again-v1 would refuse a field it does not know.
+func TestMakeVMAgainNeedsItsCapability(t *testing.T) {
+	req := terminalproto.VMMake{Name: "vm-a41f", Again: true}
+	old := browseFixture(t, vmMakeCapabilities())
+	if _, err := old.b.MakeVM(t.Context(), old.uid, old.agent, req); !errors.Is(err, ErrVMMakeUnsupported) {
+		t.Fatalf("err = %v, want unsupported", err)
+	}
+	if len(old.sentRequests()) != 0 {
+		t.Fatal("a machine was asked for what it did not offer")
+	}
+	caps := vmMakeCapabilities()
+	caps.VMAgain = true
+	f := browseFixture(t, caps)
+	f.answering(func(terminalproto.Body) terminalproto.Body { return terminalproto.VMMakeResult{} })
+	if got, err := f.b.MakeVM(t.Context(), f.uid, f.agent, req); err != nil || got != (terminalproto.VMMakeResult{}) {
+		t.Fatal(got, err)
+	}
+	if sent := f.sentRequests(); len(sent) != 1 || !reflect.DeepEqual(sent[0], req) {
+		t.Fatalf("request not forwarded exactly: %+v", sent)
+	}
+}

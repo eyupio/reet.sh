@@ -62,6 +62,21 @@ test('a host lists its own VMs by their own names, and counts them in words', ()
   assert.equal(vmCount(3), '3 VMs')
 })
 
+test('a kept VM says so, with its size and its reason', () => {
+  const vms = [
+    { id: 'k', host: 'vm-a41f.studio', parentId: 'studio-id', keptAt: 1765800000, keptBecause: 'It has 2 commits that were not pushed.', keptBytes: 1288490189 },
+    { id: 'n', host: 'vm-b000.studio', parentId: 'studio-id', keptAt: 1765800000 },
+    { id: 'r', host: 'vm-c000.studio', parentId: 'studio-id', keptBecause: 'left from before', keptBytes: 5 },
+  ]
+  assert.deepEqual(vmsOf(vms, 'studio-id'), [
+    { id: 'k', name: 'vm-a41f', kept: { because: 'It has 2 commits that were not pushed.', bytes: 1288490189 } },
+    // The host was not heard, so no size is known.
+    { id: 'n', name: 'vm-b000', kept: { because: '', bytes: 0 } },
+    // Only a VM that says when it was kept is a kept one.
+    { id: 'r', name: 'vm-c000' },
+  ])
+})
+
 test('a session\'s machines are the machines and the VMs sessions run on, each VM named for its host', () => {
   const studio = { agentId: 'm1', host: 'studio', ready: true }
   const on = ids => ids.map(agentId => ({ agentId }))

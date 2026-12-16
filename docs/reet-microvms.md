@@ -97,6 +97,15 @@ a reet from before this starts none from the web, and the page says why.
 A VM you shut down yourself with `reet agent vm stop NAME`, or that stopped when its machine restarted, is not said
 to be kept and has no **Start it again**: start it on the machine.
 
+## A Factory outcome in a microVM
+
+**New Factory outcome**, with **A repository from GitHub…** and a machine that can host VMs, offers **Run it in a reet
+microVM** (ticked for you on a machine set to VM only). The machine makes one VM, clones the repository there, and the
+outcome runs in it: Gaffer's pipelines each work in a worktree of that one clone, and every stage's session is in the
+VM. One VM serves the whole outcome, not one for each pipeline. When the outcome is finished, reet ends the VM by the
+rules above: destroyed if its clone holds nothing that is not on GitHub, kept if it does. A saved folder cannot be
+run in a VM, because a VM needs a repository on GitHub to clone.
+
 ## A destroyed VM's chat carries on in a new one
 
 When a VM is destroyed, its sessions stay readable but their disk is gone: the agent's own history, the clone and

@@ -5,7 +5,8 @@
   // the work carries on if it is closed. Nothing starts on the model's say-so: a proposed session is text until Approve.
   import { onMount, tick, untrack } from 'svelte'
   import { ApiError, addGafferPipelines, checkGafferOutcome, checkWorkOrder, sendGafferPipelineBack, tellGafferPipelineAgent, type WorkOrderSteer, getGafferCrewOptions, getMCPAccess, createGafferOutcome, diffGafferTemplate, getGafferCrew, getGafferTemplate, launchGafferTemplate, type Template, type TemplateDiff, type TemplateLaunchInput, type GafferOutcomeInput, type GafferPlanSkills, saveGafferCrew, type GafferCrew, getGafferOutcome, getGafferSettings, getProfile, getYoloSetting, listGafferPathways, listGafferPathwaySkills, listModelFavourites, planGafferOutcome, type GafferOutcomePlan, type Pathway, type PathwaySkill, type GafferPlanPhase, stopGafferOutcome, type GafferOutcome, type GafferProvider, type YoloSetting } from './api'
-  import { chatToolName, launchUpload, listFolderProjects, machineAccounts, machineModels, structuredAgent, terminalMachines, type FolderProject, type TerminalMachine } from './terminal/api'
+  import { chatToolName, launchUpload, listFolderProjects, machineAccounts, machineModels, structuredAgent, terminalFleet, terminalMachines, type FolderProject, type TerminalMachine } from './terminal/api'
+  import { inVMFor, sessionMachines, vmChoice } from './vmHost'
   import { imageFiles } from './terminal/upload'
   import ImageAttachment from './ImageAttachment.svelte'
   import { visiblePoll } from './visiblePoll'
@@ -251,8 +252,8 @@
   // becomes a project (cloned there, or the one already there) before Gaffer plans, so the rest is an ordinary outcome.
   const GITHUB = '\u0000github'
   const github = $derived(projectId === GITHUB)
-  let ghHost = $state(''), ghRepo = $state(''), ghLeft = $state(false), cloning = $state(false), cloneLine = $state('')
-  const cloners = $derived(machines.filter(item => item.ready && item.capabilities?.repoClone))
+  let ghHost = $state(''), ghRepo = $state(''), ghLeft = $state(false), cloning = $state(false), cloneLine = $state(''), ghVM = $state(false)
+  const cloners = $derived(machines.filter(item => item.ready && item.capabilities?.repoClone && !item.parentId))
   const ghParsed = $derived(parseGitHubRepo(ghRepo))
   const ghProblem = $derived(github && ghLeft && ghRepo.trim() !== '' && !ghParsed ? 'Write the repository as owner/name, or paste its github.com link.' : '')
   $effect(() => { if (github && !cloners.some(item => item.agentId === ghHost)) ghHost = cloners.length === 1 ? cloners[0].agentId : '' })
@@ -261,6 +262,10 @@
   let latestOverride = $state<boolean | null>(null)
   let accountLatest = $state(false)
   const machine = $derived(project ? machines.find(item => item.agentId === project.host) ?? null : github ? cloners.find(item => item.agentId === ghHost) ?? null : null)
+  // Run the whole outcome in a new reet microVM: the machine makes one and clones the repository there, and the outcome's
+  // pipelines work in worktrees of that clone. A VM-only machine has no other choice.
+  const vmOffer = $derived(github ? vmChoice(machine ?? undefined, true) : undefined)
+  const inVM = $derived(github && inVMFor(machine ?? undefined, true, ghVM))
   const ghKnown = $derived(github && machine && ghParsed ? repoProject(projects, { host: machine.agentId, repo: `${ghParsed.owner}/${ghParsed.repo}` }) : undefined)
   const tools = $derived(machine ? CHAT_AGENTS.filter(id => structuredAgent(machine.capabilities, id)) : [])
   const cap = $derived(Math.max(1, Math.min(MAX_OUTCOME_SESSIONS, room)))
@@ -271,13 +276,18 @@
     if (!github) return !!project
     if (!machine || !ghParsed) return false
     cloning = true; planError = ''
-    cloneLine = `Getting ${ghParsed.owner}/${ghParsed.repo} ready on ${machine.host}…`
-    const ready = await cloneForStart(machine.agentId, machine.host, ghRepo, projects, life.signal, { onwaiting: line => { if (!life.signal.aborted) cloneLine = line.replace('the agent starts', 'Gaffer plans') } })
+    cloneLine = inVM ? `Starting a reet microVM on ${machine.host}…` : `Getting ${ghParsed.owner}/${ghParsed.repo} ready on ${machine.host}…`
+    const ready = await cloneForStart(machine.agentId, machine.host, ghRepo, projects, life.signal, { vm: inVM, onwaiting: line => { if (!life.signal.aborted) cloneLine = line.replace('the agent starts', 'Gaffer plans') } })
     cloning = false; cloneLine = ''
     if (life.signal.aborted) return false
     if ('signedout' in ready) { planError = 'You were signed out. Sign in again, then try again.'; return false }
     if ('sentence' in ready) { planError = ready.sentence; return false }
     if (!projects.some(item => item.id === ready.project.id)) projects = [...projects, ready.project]
+    // The outcome's machine is the new microVM: the fleet names it, so its agents and readiness are known here.
+    if (inVM) {
+      try { const fleet = await terminalFleet(life.signal); machines = sessionMachines(fleet.machines, fleet.vms, [{ agentId: ready.project.host }]) } catch { /* Its details come with the next read. */ }
+      if (life.signal.aborted) return false
+    }
     projectId = ready.project.id
     return true
   }
@@ -1855,7 +1865,8 @@
             {#if github}<label>Machine<select aria-label="Machine" bind:value={ghHost} disabled={planning || cloning || !cloners.length}>
               {#if !ghHost}<option value="" disabled>{cloners.length ? 'Choose a machine…' : 'None can clone'}</option>{/if}
               {#each cloners as item (item.agentId)}<option value={item.agentId}>{item.host}</option>{/each}
-            </select></label>{/if}{/if}
+            </select></label>
+            {#if vmOffer?.offer}<label class="trust"><input type="checkbox" checked={inVM} disabled={planning || cloning || vmOffer.only === true} onchange={event => (ghVM = event.currentTarget.checked)}/><span><strong>Run it in a reet microVM.</strong> {vmOffer.line} Its pipelines work in worktrees of one clone there.</span></label>{/if}{/if}{/if}
             {#if part !== 'project'}<label>Agent<select aria-label="Agent" bind:value={tool} disabled={planning || !tools.length} onchange={() => { model = ''; effort = ''; source = ''; explicitSource = false }}>
               {#if !tools.length}<option value="">{project ? 'None available' : 'Choose a project first'}</option>{/if}
               {#each tools as id (id)}<option value={id}>{chatToolName(id)}</option>{/each}

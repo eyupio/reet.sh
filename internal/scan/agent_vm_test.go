@@ -1819,3 +1819,54 @@ func TestNoKeptVMIsStartedWhileLockedOrWithVMsOff(t *testing.T) {
 		t.Fatalf("the VM: %+v, handed %v", vms, *handed)
 	}
 }
+
+// VM only is the owner's switch, set on the machine: agents run in VMs there and nowhere else.
+func TestAgentVMOnlyIsSetOnTheMachine(t *testing.T) {
+	config, _ := vmMachine(t)
+	// With VMs off it would leave the machine with nowhere to run an agent.
+	if _, err := vm(t, config, "only", "on"); err == nil || !strings.Contains(err.Error(), "reet agent vm on") {
+		t.Fatalf("only on with VMs off: %v", err)
+	}
+	vmOK(t, config, "on")
+	if hostAgents(config)() != nil {
+		t.Fatal("agents on the host were refused before VM only was set")
+	}
+	want := "studio now starts agents in VMs only. Agents already running on it keep running; shells and desks still open there.\n"
+	if out := vmOK(t, config, "only", "on"); out != want {
+		t.Fatalf("only on: %q", out)
+	}
+	if c := loaded(t, config); c.VMs == nil || !c.VMs.Only || !c.VMs.On {
+		t.Fatalf("only was not saved: %+v", c.VMs)
+	}
+	if hostAgents(config)() == nil {
+		t.Fatal("agents on the host are still allowed")
+	}
+	if out := vmOK(t, config, "status"); !strings.Contains(out, "VM only: on\n") {
+		t.Fatalf("status: %q", out)
+	}
+	// Turning VMs off leaves the switch as it is, and says what that means.
+	if out := vmOK(t, config, "off"); !strings.Contains(out, "VM only is still on, so studio starts no agent at all") {
+		t.Fatalf("off with VM only: %q", out)
+	}
+	if hostAgents(config)() == nil {
+		t.Fatal("turning VMs off let agents back on the host")
+	}
+	if out := vmOK(t, config, "only", "off"); out != "studio starts agents on itself again.\n" {
+		t.Fatalf("only off: %q", out)
+	}
+	if hostAgents(config)() != nil {
+		t.Fatal("agents on the host are still refused")
+	}
+	for _, args := range [][]string{{"only"}, {"only", "maybe"}, {"only", "on", "extra"}} {
+		if _, err := vm(t, config, args...); err == nil {
+			t.Fatalf("accepted %q", args)
+		}
+	}
+}
+
+// A machine whose settings cannot be read starts no agent on itself: the switch may be on.
+func TestAnUnreadableConfigRefusesAgentsOnTheHost(t *testing.T) {
+	if hostAgents(filepath.Join(t.TempDir(), "missing.json"))() == nil {
+		t.Fatal("an unreadable config allowed agents on the host")
+	}
+}

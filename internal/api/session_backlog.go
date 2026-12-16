@@ -136,7 +136,7 @@ func (s *server) sessionBacklogSave(w http.ResponseWriter, r *http.Request) {
 		bad("Use an absolute folder path without control characters.")
 		return
 	}
-	machines, err := s.st.SyncAgentsFor(s.uid(r))
+	machines, err := s.st.SyncAgentsToStartOnFor(s.uid(r))
 	if err != nil {
 		backlogError(w, err)
 		return

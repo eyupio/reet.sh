@@ -175,7 +175,7 @@ type Store interface {
 	MarkRunMemberSent(uid int64, runID string, position, attempt int) error
 	ClearRunMemberSent(uid int64, runID string, position, attempt int) error
 	RetryRunMember(uid int64, runID string, position int) (store.RunMember, error)
-	SyncAgentsFor(uid int64) ([]store.SyncAgent, error)
+	SyncAgentsToStartOnFor(uid int64) ([]store.SyncAgent, error)
 	RemoteCapabilitiesFor(uid int64, agent string) (store.RemoteAgentCapabilities, error)
 	TerminalOperationFor(uid int64, agent, kind, requestID string) (store.TerminalOperation, error)
 }
@@ -477,7 +477,7 @@ func (o *Orchestrator) member(uid int64, run store.Run, host string, position in
 // terminals are off, or when the machine is not connected. Until the deadline
 // it waits for terminals and the machine instead of refusing.
 func (o *Orchestrator) precheck(uid int64, agent string, deadline time.Time) string {
-	agents, err := o.cfg.Store.SyncAgentsFor(uid)
+	agents, err := o.cfg.Store.SyncAgentsToStartOnFor(uid)
 	if err != nil || !slices.ContainsFunc(agents, func(a store.SyncAgent) bool { return a.ID == agent }) {
 		return CodeUnknownMachine
 	}

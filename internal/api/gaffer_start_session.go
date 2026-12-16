@@ -81,7 +81,7 @@ func (s *server) gafferStartAgentSession(ctx context.Context, uid int64, args ma
 	if !s.terminalEnabled() || s.terminals == nil {
 		return nil, errors.New("Agent sessions are switched off on this controller. Nothing was started.")
 	}
-	agents, err := s.st.SyncAgentsFor(uid)
+	agents, err := s.st.SyncAgentsToStartOnFor(uid)
 	if err != nil {
 		return nil, errors.New("Your machines could not be read. Nothing was started.")
 	}

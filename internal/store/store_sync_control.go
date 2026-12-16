@@ -244,6 +244,12 @@ func (s *Store) SyncAgentsWithVMsFor(uid int64) ([]SyncAgent, error) {
 	return s.syncAgents(uid, "")
 }
 
+// SyncAgentsToStartOnFor lists the account's machines and the VMs that still
+// exist: everything a session can be started on.
+func (s *Store) SyncAgentsToStartOnFor(uid int64) ([]SyncAgent, error) {
+	return s.syncAgents(uid, ` AND gone_at=0`)
+}
+
 func (s *Store) syncAgents(uid int64, and string) ([]SyncAgent, error) {
 	rows, err := s.db.Query(`SELECT `+agentCols+` FROM sync_agents WHERE user_id=?`+and+` ORDER BY host`, uid)
 	if err != nil {

@@ -88,7 +88,7 @@ var vmCheck = func(h *vmhost.Host, c agentConfig, needTemplate bool) []string {
 	if !needTemplate {
 		e.Stat = func(string) (os.FileInfo, error) { return nil, nil }
 	}
-	missing := vmhost.Check(e)
+	missing := vmhost.CheckWithin(e, 20*time.Second)
 	if c.Token != "" {
 		missing = append([]string{vmPersonalToken}, missing...)
 	}

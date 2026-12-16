@@ -538,6 +538,10 @@ func (h *chatHost) openChat(requestID, sessionID string, in terminalproto.Create
 		h.sup.mu.Unlock()
 		return terminalproto.SessionChanged{}, terminalhost.ErrYoloRefused
 	}
+	if h.sup.opts.HostAgents != nil && h.sup.opts.HostAgents() != nil {
+		h.sup.mu.Unlock()
+		return terminalproto.SessionChanged{}, terminalhost.ErrVMOnly
+	}
 	cs := &chatSession{id: sessionID, title: in.Title, tool: in.Tool, acpID: in.ResumeACP, state: terminalproto.Creating, yolo: in.Yolo, trust: in.Trust}
 	h.sup.sessions[sessionID] = cs
 	h.sup.requests[requestID] = sessionID
@@ -1713,6 +1717,8 @@ func chatResult(err error) terminalproto.Result {
 		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: acpagent.ErrClaudeLogin.Error()}
 	case errors.Is(err, acpagent.ErrClineLogin):
 		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: acpagent.ErrClineLogin.Error()}
+	case errors.Is(err, terminalhost.ErrVMOnly):
+		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: terminalhost.ErrVMOnly.Error()}
 	case errors.Is(err, acpagent.ErrNoStoredConversation):
 		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: "This chat has no stored conversation on the machine yet, so it could not be reconnected. Start a new chat."}
 	case errors.Is(err, acpagent.ErrAntigravityLogin):

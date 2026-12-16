@@ -746,6 +746,11 @@ func result(err error) terminalproto.Result {
 	if errors.Is(err, terminalhost.ErrFolderGone) {
 		return terminalproto.Result{Code: terminalproto.LaunchFailed, Detail: terminalproto.FolderGone}
 	}
+	// The machine's own sentence travels as a chat's refusals do, which every controller that can start an agent
+	// reads and shows as it is.
+	if errors.Is(err, terminalhost.ErrVMOnly) {
+		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: terminalhost.ErrVMOnly.Error()}
+	}
 	return terminalproto.Result{Code: code(err)}
 }
 

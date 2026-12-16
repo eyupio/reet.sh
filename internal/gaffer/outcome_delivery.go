@@ -247,7 +247,8 @@ func (s *Service) readDeliveryHead(ctx context.Context, o store.GafferOutcome, i
 	var got terminalproto.InspectResult
 	for {
 		var err error
-		got, err = inspector.OutcomeWorkState(ctx, o.OwnerID, o.AgentID, item.WorkDir, github)
+		agentID, _, _ := o.MachineFor(item)
+		got, err = inspector.OutcomeWorkState(ctx, o.OwnerID, agentID, item.WorkDir, github)
 		if err != nil {
 			return deliveryHead{state: commitUnreachable, note: "The machine could not be asked for the commit this work is at. Try again when it is online."}
 		}

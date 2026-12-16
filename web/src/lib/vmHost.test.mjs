@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import ts from 'typescript'
 
 const source = ts.transpileModule(readFileSync(new URL('./vmHost.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
-const { vmHostOff, vmHostLine, vmHostMissing, vmHostDetail, vmsOf, vmCount, sessionMachines, vmChoice, inVMFor } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
+const { vmHostOff, vmHostLine, vmHostMissing, vmHostDetail, vmsOf, vmCount, sessionMachines, vmChoice } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
 
 const limits = { maxVMs: 2, cpus: 2, memoryMiB: 4096, diskGiB: 20 }
 const ago = at => `at ${at}`
@@ -103,18 +103,6 @@ test('no VMs, or a controller that names none, is the machines alone', () => {
 
 const able = { vmMake: true, vmEnd: true, vmHost: { ...limits, signIns: ['GH_TOKEN'] } }
 const fresh = 'A fresh reet microVM from this machine\'s template. Nothing else on studio is visible to it.'
-
-test('a repository from GitHub starts in a microVM when it was asked for, or the machine is VM only', () => {
-  const only = { ...able, vmHost: { ...able.vmHost, only: true } }
-  assert.equal(inVMFor({ host: 'studio', capabilities: able }, true, false), false)
-  assert.equal(inVMFor({ host: 'studio', capabilities: able }, true, true), true)
-  assert.equal(inVMFor({ host: 'studio', capabilities: only }, true, false), true)
-  // Not for a saved folder, a machine that cannot make one, or one that says nothing about VMs.
-  assert.equal(inVMFor({ host: 'studio', capabilities: able }, false, true), false)
-  assert.equal(inVMFor({ host: 'studio', capabilities: { ...able, vmMake: false } }, true, true), false)
-  assert.equal(inVMFor({ host: 'studio' }, true, true), false)
-  assert.equal(inVMFor(undefined, true, true), false)
-})
 
 test('a machine that says nothing about VMs gets no choice and no line at a start', () => {
   assert.equal(vmChoice(undefined, true), undefined)

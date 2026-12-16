@@ -63,12 +63,6 @@ export function sessionMachines<M extends { agentId: string; host: string; gone?
   return [...machines, ...(vms ?? []).filter(vm => used.has(vm.agentId)).map(vm => ({ ...vm, host: `${vm.host.slice(vm.host.indexOf('.') + 1)} · reet microVM${vm.gone ? ', destroyed' : ''}` }))]
 }
 
-/** Whether a repository from GitHub starts in a new VM on `machine`: asked for, or the machine is VM only, and it can. */
-export function inVMFor(machine: Parameters<typeof vmChoice>[0], github: boolean, asked: boolean): boolean {
-  const choice = vmChoice(machine, github)
-  return !!choice?.offer && (asked || choice.only === true)
-}
-
 /**
  * What Start an agent says about running a session in a VM on `machine`: whether to offer the choice, and the line
  * under it (or in its place). Nothing for a machine that says nothing about VMs. `github` is whether what is being

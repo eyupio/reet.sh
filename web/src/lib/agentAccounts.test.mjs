@@ -163,6 +163,9 @@ test('the start hint speaks only when no sign-in was found', () => {
   assert.equal(a.startHint(signedIn(), 'Claude Code', 'studio'), '')
   assert.equal(a.startHint({ tool: 'claude', state: 'unreadable', limitsState: 'not_asked' }, 'Claude Code', 'studio'), '')
   assert.equal(a.startHint(undefined, 'Cline', 'studio'), '')
+  const none = { tool: 'opencode', state: 'none', limitsState: 'not_asked' }
+  assert.match(a.startHint(none, 'OpenCode', 'studio', 'opencode-go/deepseek-v4.1-flash'), /No OpenCode sign-in/)
+  assert.equal(a.startHint(none, 'OpenCode', 'studio', 'ollama-cloud/deepseek-v4.1-flash:1214'), '')
 })
 
 test('the age of a read is short and plain', () => {

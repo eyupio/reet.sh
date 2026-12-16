@@ -97,15 +97,6 @@ a reet from before this starts none from the web, and the page says why.
 A VM you shut down yourself with `reet agent vm stop NAME`, or that stopped when its machine restarted, is not said
 to be kept and has no **Start it again**: start it on the machine.
 
-## A Factory outcome in a microVM
-
-**New Factory outcome**, with **A repository from GitHub…** and a machine that can host VMs, offers **Run it in a reet
-microVM** (ticked for you on a machine set to VM only). The machine makes one VM, clones the repository there, and the
-outcome runs in it: Gaffer's pipelines each work in a worktree of that one clone, and every stage's session is in the
-VM. One VM serves the whole outcome, not one for each pipeline. When the outcome is finished, reet ends the VM by the
-rules above: destroyed if its clone holds nothing that is not on GitHub, kept if it does. A saved folder cannot be
-run in a VM, because a VM needs a repository on GitHub to clone.
-
 ## A destroyed VM's chat carries on in a new one
 
 When a VM is destroyed, its sessions stay readable but their disk is gone: the agent's own history, the clone and
@@ -134,6 +125,16 @@ machine then starts no agent until VMs are on again. `reet agent vm status` show
 
 VM only keeps agents contained. It is not a wall against the controller, which is trusted with the machine and can
 still open a shell there; `reet agent lock` is what stops the controller.
+
+## Factory outcomes
+
+**New Factory outcome** offers **Runs: On the machine / In a reet microVM** once the project (or a repository from
+GitHub) is on a machine that can host VMs, and it is on the machine unless you choose otherwise. Choosing a microVM
+gives each pipeline a VM of its own, made when its first stage starts and kept for its later stages, so pipelines do not
+share a disk or an installed tool. A plan with more pipelines than the machine has free places is refused at approval,
+and so is one with a merge stage when the machine hands its VMs no `GH_TOKEN`. A pipeline's VM is kept while the
+pipeline is at work, then destroyed by the rule above, and kept if its clone holds work that is not on GitHub.
+Outcomes started from a work order or over MCP run on the machine.
 
 ## Limits
 

@@ -111,8 +111,8 @@ func TestADefaultEffortTheAgentCannotTakeIsNotApplied(t *testing.T) {
 		want         string
 	}{
 		"listed by the chat":           {"opencode", "medium", effortCaps(true, levels("low", "medium")...), "medium"},
-		"options not described":        {"opencode", "medium", effortCaps(true), ""},
-		"described, no thinking level": {"opencode", "medium", described, ""},
+		"options not described":        {"opencode", "medium", effortCaps(true), "medium"}, // OpenCode lists its levels only after a model is chosen; a refusal is retried on the default
+		"described, no thinking level": {"opencode", "medium", described, "medium"},
 		"not listed by the chat":       {"opencode", "medium", effortCaps(true, levels("low", "high")...), ""},
 		"not a start level":            {"opencode", "xhigh", effortCaps(true), ""},
 		"no start options":             {"opencode", "medium", effortCaps(false, levels("low", "medium")...), ""},

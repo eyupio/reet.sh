@@ -5,8 +5,7 @@
   // the work carries on if it is closed. Nothing starts on the model's say-so: a proposed session is text until Approve.
   import { onMount, tick, untrack } from 'svelte'
   import { ApiError, addGafferPipelines, checkGafferOutcome, checkWorkOrder, sendGafferPipelineBack, tellGafferPipelineAgent, type WorkOrderSteer, getGafferCrewOptions, getMCPAccess, createGafferOutcome, diffGafferTemplate, getGafferCrew, getGafferTemplate, launchGafferTemplate, type Template, type TemplateDiff, type TemplateLaunchInput, type GafferOutcomeInput, type GafferPlanSkills, saveGafferCrew, type GafferCrew, getGafferOutcome, getGafferSettings, getProfile, getYoloSetting, listGafferPathways, listGafferPathwaySkills, listModelFavourites, planGafferOutcome, type GafferOutcomePlan, type Pathway, type PathwaySkill, type GafferPlanPhase, stopGafferOutcome, type GafferOutcome, type GafferProvider, type YoloSetting } from './api'
-  import { chatToolName, launchUpload, listFolderProjects, machineAccounts, machineModels, structuredAgent, terminalFleet, type FolderProject, type TerminalMachine } from './terminal/api'
-  import { inVMFor, sessionMachines, vmChoice } from './vmHost'
+  import { chatToolName, launchUpload, listFolderProjects, machineAccounts, machineModels, structuredAgent, terminalMachines, type FolderProject, type TerminalMachine } from './terminal/api'
   import { imageFiles } from './terminal/upload'
   import ImageAttachment from './ImageAttachment.svelte'
   import { visiblePoll } from './visiblePoll'
@@ -47,6 +46,7 @@
   import RepoField from './home/RepoField.svelte'
   import { cloneForStart } from './cloneForStart'
   import { cloneFolder, repoProject, parseGitHubRepo } from './githubRepo'
+  import { vmChoice } from './vmHost'
 
   let { page = false, room, userId = 0, projectId: wantedProject = '', initialObjective = '', template: initialTemplate, addTo, timeZone = '', dateFormat = 'locale', onclose, onstarted }: { page?: boolean; room: number; userId?: number; timeZone?: string; dateFormat?: string;
     /** The outcome the dialog was opened on to paste a work order for: one without continues: adds to it, and one that
@@ -204,7 +204,7 @@
   let crewSourceExplicit = $state<Record<string, boolean>>({ heavy: false, standard: false, light: false })
   // What each agent offers on the project's machine, read once per agent. A failed read leaves favourites, suggestions and Other.
   let offerFailed = $state<Record<string, boolean>>({})
-  let offered = $state<Record<string, MachineModels | null>>({}), favourites = $state<ModelFavourite[]>([])
+  let offered = $state<Record<string, MachineModels | null>>({}), favourites = $state<ModelFavourite[]>([]), agentEfforts = $state<Record<string, string>>({})
   // YOLO: the account setting, and whether the person confirmed it for this outcome. It is never remembered.
   let yoloSetting = $state<YoloSetting | null>(null), yolo = $state(false), yoloOpen = $state(false)
   // The crew: which agent and model does the thinking, the building and the shipping stages of every pipeline.
@@ -252,8 +252,8 @@
   // becomes a project (cloned there, or the one already there) before Gaffer plans, so the rest is an ordinary outcome.
   const GITHUB = '\u0000github'
   const github = $derived(projectId === GITHUB)
-  let ghHost = $state(''), ghRepo = $state(''), ghLeft = $state(false), cloning = $state(false), cloneLine = $state(''), ghVM = $state(false)
-  const cloners = $derived(machines.filter(item => item.ready && item.capabilities?.repoClone && !item.parentId))
+  let ghHost = $state(''), ghRepo = $state(''), ghLeft = $state(false), cloning = $state(false), cloneLine = $state('')
+  const cloners = $derived(machines.filter(item => item.ready && item.capabilities?.repoClone))
   const ghParsed = $derived(parseGitHubRepo(ghRepo))
   const ghProblem = $derived(github && ghLeft && ghRepo.trim() !== '' && !ghParsed ? 'Write the repository as owner/name, or paste its github.com link.' : '')
   $effect(() => { if (github && !cloners.some(item => item.agentId === ghHost)) ghHost = cloners.length === 1 ? cloners[0].agentId : '' })
@@ -262,11 +262,14 @@
   let latestOverride = $state<boolean | null>(null)
   let accountLatest = $state(false)
   const machine = $derived(project ? machines.find(item => item.agentId === project.host) ?? null : github ? cloners.find(item => item.agentId === ghHost) ?? null : null)
-  // Run the whole outcome in a new reet microVM: the machine makes one and clones the repository there, and the outcome's
-  // pipelines work in worktrees of that clone. A VM-only machine has no other choice.
-  const vmOffer = $derived(github ? vmChoice(machine ?? undefined, true) : undefined)
-  const inVM = $derived(github && inVMFor(machine ?? undefined, true, ghVM))
   const ghKnown = $derived(github && machine && ghParsed ? repoProject(projects, { host: machine.agentId, repo: `${ghParsed.owner}/${ghParsed.repo}` }) : undefined)
+  // Where the outcome runs: on the machine, unless the person asks for a reet microVM for each pipeline and the machine
+  // offers them. The controller makes each one when its pipeline's first stage starts. Only the way that plans with
+  // Gaffer asks: a work order names its project and a template its own launch.
+  let onMachine = $state(true)
+  const projectRepo = $derived(project?.origin || project?.remote || '')
+  const runs = $derived(route === 'gaffer' && !pastedOrder && !addTo && !template ? vmChoice(machine ?? undefined, github || !!projectRepo) : undefined)
+  const inVM = $derived(!!runs?.offer && (!onMachine || !!runs.only))
   const tools = $derived(machine ? CHAT_AGENTS.filter(id => structuredAgent(machine.capabilities, id)) : [])
   const cap = $derived(Math.max(1, Math.min(MAX_OUTCOME_SESSIONS, room)))
   const githubBlocker = $derived(!github ? '' : !cloners.length ? 'No machine here can clone from GitHub yet. It needs a current reet, git and the GitHub CLI.' : !machine ? 'Choose the machine to clone it on.' : !ghParsed ? 'Choose a repository, or type owner/name.' : '')
@@ -276,19 +279,14 @@
     if (!github) return !!project
     if (!machine || !ghParsed) return false
     cloning = true; planError = ''
-    cloneLine = inVM ? `Starting a reet microVM on ${machine.host}…` : `Getting ${ghParsed.owner}/${ghParsed.repo} ready on ${machine.host}…`
-    const ready = await cloneForStart(machine.agentId, machine.host, ghRepo, projects, life.signal, { vm: inVM, onwaiting: line => { if (!life.signal.aborted) cloneLine = line.replace('the agent starts', 'Gaffer plans') } })
-    if (life.signal.aborted) return false
-    if ('signedout' in ready) { cloning = false; cloneLine = ''; planError = 'You were signed out. Sign in again, then try again.'; return false }
-    if ('sentence' in ready) { cloning = false; cloneLine = ''; planError = ready.sentence; return false }
-    if (!projects.some(item => item.id === ready.project.id)) projects = [...projects, ready.project]
-    // The outcome's machine is the new microVM: the fleet names it, so its agents and readiness are known here.
-    if (inVM) {
-      try { machines = await readFleet(projects) } catch { /* Its details come with the next read. */ }
-      if (life.signal.aborted) return false
-    }
-    projectId = ready.project.id
+    cloneLine = `Getting ${ghParsed.owner}/${ghParsed.repo} ready on ${machine.host}…`
+    const ready = await cloneForStart(machine.agentId, machine.host, ghRepo, projects, life.signal, { onwaiting: line => { if (!life.signal.aborted) cloneLine = line.replace('the agent starts', 'Gaffer plans') } })
     cloning = false; cloneLine = ''
+    if (life.signal.aborted) return false
+    if ('signedout' in ready) { planError = 'You were signed out. Sign in again, then try again.'; return false }
+    if ('sentence' in ready) { planError = ready.sentence; return false }
+    if (!projects.some(item => item.id === ready.project.id)) projects = [...projects, ready.project]
+    projectId = ready.project.id
     return true
   }
   const crewTools = $derived(CREW_TIERS.map(item => crew[item.tier].tool))
@@ -449,9 +447,7 @@
   // The machine list is read again when the plan opens: the person may have taken a while, and a machine that went away
   // or lost an agent in the meantime must stop Approve now, not after the controller has refused each stage. While a
   // stage cannot start it is read every ten seconds, so a machine that comes back clears the block; no reads otherwise.
-  // The machines, and the microVMs a project of the account is on: an outcome in a microVM names one as its machine.
-  const readFleet = async (folders: readonly FolderProject[]) => { const fleet = await terminalFleet(life.signal); return sessionMachines(fleet.machines, fleet.vms, folders.map(item => ({ agentId: item.host }))) }
-  const readMachines = () => void readFleet(projects).then(found => { if (!life.signal.aborted) machines = found }).catch(() => { /* the list read before stands */ })
+  const readMachines = () => void terminalMachines(life.signal).then(found => { if (!life.signal.aborted) machines = found }).catch(() => { /* the list read before stands */ })
   $effect(() => { if (step === 'plan') readMachines() })
   $effect(() => {
     if (step !== 'plan' || !launch.blocked) return
@@ -593,6 +589,7 @@
     const without = [...new Set(runTools.filter(id => id && !CATALOGUE.find(agent => agent.id === id)?.yolo))].map(chatToolName)
     return [
       { label: 'Your account allows YOLO', ok: account, detail: account ? (yoloSetting?.changedBy ? `set by ${yoloSetting.changedBy}` : 'set by an owner') : yoloSetting ? 'An owner or admin can allow YOLO for this account in Settings.' : 'Reading the account setting…' },
+      { label: 'Runs on the machine', ok: !inVM, detail: `YOLO is confirmed for ${host}, not for the microVMs of its pipelines.` },
       { label: `${host} accepts YOLO sessions`, ok: !!machine?.capabilities?.yolo, detail: machine?.capabilities?.yolo ? 'reported by the machine' : `${host} doesn’t accept YOLO sessions.` },
       { label: pathway ? 'Every agent this pathway uses has a YOLO option' : 'Every agent this start can use has a YOLO option', ok: !without.length, detail: without.length ? `${without.join(' and ')} has no option reet can use for that.` : runTools.filter(Boolean).length ? [...new Set(runTools.filter(Boolean))].map(chatToolName).join(', ') : 'No agent chosen' },
     ]
@@ -611,11 +608,10 @@
     autoMerge = $gafferAutoMerge
     void getYoloSetting().then(found => { yoloSetting = found }).catch(() => { yoloSetting = { allowed: false } })
     void getProfile().then(answer => { if (!life.signal.aborted) { savedSource = answer.profile.defaultClineSource ?? ''; accountLatest = answer.profile.pullLatestByDefault === true } }).catch(() => { /* Cline’s own choice */ })
-    void listModelFavourites(life.signal).then(found => { favourites = found.favourites }).catch(() => { /* a helper only */ })
+    void listModelFavourites(life.signal).then(found => { favourites = found.favourites; agentEfforts = found.efforts ?? {} }).catch(() => { /* a helper only */ })
     // A plan that came back before the list is followed once the list is here, unless the person has chosen since.
     void listGafferPathways(life.signal).then(found => { pathways = found; if (!pathwayTouched && !pathwayId) pathwayId = suggested?.id ?? '' }).catch(() => { /* no pathways to offer */ })
-    void Promise.all([getGafferSettings(life.signal), listFolderProjects(life.signal)]).then(async ([settings, folders]) => {
-      const found = await readFleet(folders)
+    void Promise.all([getGafferSettings(life.signal), listFolderProjects(life.signal), terminalMachines(life.signal)]).then(([settings, folders, found]) => {
       provider = settings.available ? settings.providers.find(item => item.isDefault && item.enabled) ?? null : null
       projects = folders; machines = found
       if (folders.some(item => item.id === wantedProject)) projectId = wantedProject
@@ -989,7 +985,7 @@
   /** The plan as the create route and the plan step's skills check both read it. */
   function planBody(imagePaths: string[] = []): Omit<GafferOutcomeInput, 'requestId'> {
     return {
-      objective: objective.trim(), ...(pathway ? { pathway: pathway.id } : {}), projectId: project?.id ?? '', tool, model: model.trim(), ...(effort ? { effort } : {}), provider: sourceShown ? chosenSource : '', trust: trust && needsTrust, yolo: yolo && !yoloWhy, autoReport, automation, balanceBelow: balancePercent(balanceBelow), autoMerge: autoMerge && hasMerge, maxReviews, hours, confirmed: true, ...(imagePaths.length ? { images: imagePaths } : {}),
+      objective: objective.trim(), ...(pathway ? { pathway: pathway.id } : {}), projectId: project?.id ?? '', tool, model: model.trim(), ...(effort ? { effort } : {}), provider: sourceShown ? chosenSource : '', trust: trust && needsTrust, yolo: yolo && !yoloWhy, autoReport, automation, balanceBelow: balancePercent(balanceBelow), autoMerge: autoMerge && hasMerge, ...(inVM ? { eachInVm: true } : {}), maxReviews, hours, confirmed: true, ...(imagePaths.length ? { images: imagePaths } : {}),
       sessions: sessions.map((item, at) => {
         const overrides = pathway ? pathwayStageOverridesPayload(item.pathwayOverrides, pathway, machine?.capabilities?.acpProvider === true, machine?.capabilities ? efforts : null) : undefined
         return { title: item.title.trim(), prompt: cleanPrompt(item.prompt), ...(cleanCriteria(item.criteria).length ? { criteria: cleanCriteria(item.criteria) } : {}), ...(pathway ? (overrides ? { stageOverrides: overrides } : {}) : { stages: sentStages[at] }) }
@@ -1269,6 +1265,7 @@
         <div><dt>Folder trust</dt><dd>{trust && needsTrust ? 'Trusted for this run' : 'No extra trust'}</dd></div>
         <div><dt>Merging</dt><dd>{merging || (!template && autoMerge && hasMerge ? 'Automatic when green' : 'No automatic merge')}</dd></div>
         <div><dt>Reporting</dt><dd>{autoReport ? 'Automatic' : 'Manual'}</dd></div>
+        {#if machine}<div><dt>Runs on</dt><dd>{inVM ? `Each pipeline runs in a reet microVM of its own on ${machine.host}, made when its first stage starts.` : `${machine.host} itself${vmChoice(machine, true)?.offer ? '. Pipelines run in a microVM only if you choose that before Gaffer plans.' : ''}`}</dd></div>{/if}
         {#if !template}<div><dt>Limits</dt><dd>{maxReviews} reviews · {hours} hours</dd></div>{/if}
       </dl>
       {#if template && tpl}
@@ -1358,6 +1355,7 @@
           {@render savedCrewBlock()}
           {@render crewDetails()}
           {#if route !== 'agent'}{@render repo()}{/if}
+          {@render runsChoice()}
           {#if cloneLine}<p class="hint" role="status">{cloneLine}</p>{/if}
           {#if !projects.length && !github}<p class="hint">No projects yet. Choose <strong>A repository from GitHub…</strong> above, or <a href="/">add a project on Home</a>, so sessions have a folder to work in.</p>{/if}
           {#if project && !project.isRepo}<p class="hint">This folder is not a git repository, so several sessions would share the same files. One session is safest.</p>{/if}
@@ -1746,7 +1744,7 @@
           <span class="stage"><span class="number">{at+1}</span><span><strong>{label}</strong><small>{entry.tier ? tierLabel(entry.tier) + ' · ' : ''}{ready.sourceFact.label}</small></span></span>
           <span><span class="sr-only">Agent </span>{run?.origin === 'unknown-crew' ? 'Unknown' : member.tool ? chatToolName(member.tool) : 'Choose agent'}</span>
           <span><span class="sr-only">Model </span>{member.model || 'Default'}</span>
-          <span><span class="sr-only">Effort </span>{member.effort || (efforts(member.tool).length > 1 ? 'Default' : 'Not offered')}</span>
+          <span><span class="sr-only">Effort </span>{member.effort || (efforts(member.tool).includes(agentEfforts[member.tool] ?? '-') ? `${agentEfforts[member.tool]} (your default)` : efforts(member.tool).length > 1 ? 'Default' : 'Not offered')}</span>
           {#if !readonly}<span class="edit">{open ? 'Done' : 'Edit'}</span>{/if}
         </button>
         {#if ready.issue}<p class="issue" class:warning={ready.level === 'blocked'}>{ready.locked ? 'Waiting' : ready.level === 'blocked' ? 'Cannot start' : 'Check'} · {ready.issue}</p>{/if}
@@ -1846,13 +1844,24 @@
           <textarea id={`${formId}-objective`} bind:value={objective} rows="4" maxlength="65536" {placeholder} disabled={planning || reading} onpaste={pasted} oninput={() => { orderProblems = [] }} bind:this={objectiveBox}></textarea>
           {#if orderProblems.length}<ul class="warning order-problems" aria-label="Problems in the work order" tabindex="-1" bind:this={problemList}>{#each orderProblems as problem, at (at)}<li>{problem.line ? `Line ${problem.line}: ` : ''}{problem.text}</li>{/each}</ul>{/if}
 {/snippet}
+{#snippet runsChoice()}
+          {#if runs?.offer}
+            <fieldset class="approvals"><legend>Runs</legend>
+              <div class="choice" role="radiogroup" aria-label="Where it runs">
+                {#if !runs.only}<label class:on={onMachine}><input type="radio" name={`${formId}-runs`} checked={onMachine} disabled={planning || cloning} onchange={() => { onMachine = true }}/>On the machine</label>{/if}
+                <label class:on={inVM}><input type="radio" name={`${formId}-runs`} checked={inVM} disabled={planning || cloning} onchange={() => { onMachine = false }}/>In a reet microVM</label>
+              </div>
+              <p class="hint">{!inVM ? `Runs on ${machine?.host} itself.` : `${runs.line} Each pipeline gets one of its own when its first stage starts, and only the agents in its template are there.`}</p>
+              {#if inVM}<p class="hint">Each microVM clones {github && ghParsed ? `${ghParsed.owner}/${ghParsed.repo}` : projectRepo} from GitHub, so work in {project?.dir ?? 'the project’s folder'} that isn’t on GitHub is not in it. reet destroys a microVM some time after its pipeline is done, unless its clone holds work that isn’t on GitHub.</p>{/if}
+            </fieldset>
+          {/if}
+{/snippet}
 {#snippet repo()}
           {#if github}
             <div class="repo-field">
               <label for={`${formId}-gh-repo`}>Repository</label>
               <RepoField id={`${formId}-gh-repo`} machine={machine ?? undefined} bind:value={ghRepo} problem={ghProblem} disabled={planning || cloning} onleave={() => (ghLeft = true)} onsignedout={() => (planError = 'You were signed out. Sign in again, then try again.')} />
-              {#if inVM && ghParsed && machine}<p class="hint">reet makes a microVM on {machine.host} and clones it there before Gaffer plans. Once the outcome is done reet ends the microVM, unless that would lose work.</p>
-              {:else if ghKnown}<p class="hint">Works in your project {ghKnown.name}, {ghKnown.dir}.</p>
+              {#if ghKnown}<p class="hint">Works in your project {ghKnown.name}, {ghKnown.dir}.</p>
               {:else if ghParsed && machine}<p class="hint">reet clones it to {cloneFolder(ghParsed)} on {machine.host} before Gaffer plans. Once the outcome is done reet removes the clone, unless that would lose work.</p>{/if}
             </div>
           {/if}
@@ -1869,8 +1878,7 @@
             {#if github}<label>Machine<select aria-label="Machine" bind:value={ghHost} disabled={planning || cloning || !cloners.length}>
               {#if !ghHost}<option value="" disabled>{cloners.length ? 'Choose a machine…' : 'None can clone'}</option>{/if}
               {#each cloners as item (item.agentId)}<option value={item.agentId}>{item.host}</option>{/each}
-            </select></label>
-            {#if vmOffer?.offer}<label class="trust"><input type="checkbox" checked={inVM} disabled={planning || cloning || vmOffer.only === true} onchange={event => (ghVM = event.currentTarget.checked)}/><span><strong>Run it in a reet microVM.</strong> {vmOffer.line} Its pipelines work in worktrees of one clone there.</span></label>{/if}{/if}{/if}
+            </select></label>{/if}{/if}
             {#if part !== 'project'}<label>Agent<select aria-label="Agent" bind:value={tool} disabled={planning || !tools.length} onchange={() => { model = ''; effort = ''; source = ''; explicitSource = false }}>
               {#if !tools.length}<option value="">{project ? 'None available' : 'Choose a project first'}</option>{/if}
               {#each tools as id (id)}<option value={id}>{chatToolName(id)}</option>{/each}

@@ -203,7 +203,7 @@
   let crewSourceExplicit = $state<Record<string, boolean>>({ heavy: false, standard: false, light: false })
   // What each agent offers on the project's machine, read once per agent. A failed read leaves favourites, suggestions and Other.
   let offerFailed = $state<Record<string, boolean>>({})
-  let offered = $state<Record<string, MachineModels | null>>({}), favourites = $state<ModelFavourite[]>([])
+  let offered = $state<Record<string, MachineModels | null>>({}), favourites = $state<ModelFavourite[]>([]), agentEfforts = $state<Record<string, string>>({})
   // YOLO: the account setting, and whether the person confirmed it for this outcome. It is never remembered.
   let yoloSetting = $state<YoloSetting | null>(null), yolo = $state(false), yoloOpen = $state(false)
   // The crew: which agent and model does the thinking, the building and the shipping stages of every pipeline.
@@ -599,7 +599,7 @@
     autoMerge = $gafferAutoMerge
     void getYoloSetting().then(found => { yoloSetting = found }).catch(() => { yoloSetting = { allowed: false } })
     void getProfile().then(answer => { if (!life.signal.aborted) { savedSource = answer.profile.defaultClineSource ?? ''; accountLatest = answer.profile.pullLatestByDefault === true } }).catch(() => { /* Cline’s own choice */ })
-    void listModelFavourites(life.signal).then(found => { favourites = found.favourites }).catch(() => { /* a helper only */ })
+    void listModelFavourites(life.signal).then(found => { favourites = found.favourites; agentEfforts = found.efforts ?? {} }).catch(() => { /* a helper only */ })
     // A plan that came back before the list is followed once the list is here, unless the person has chosen since.
     void listGafferPathways(life.signal).then(found => { pathways = found; if (!pathwayTouched && !pathwayId) pathwayId = suggested?.id ?? '' }).catch(() => { /* no pathways to offer */ })
     void Promise.all([getGafferSettings(life.signal), listFolderProjects(life.signal), terminalMachines(life.signal)]).then(([settings, folders, found]) => {
@@ -1733,7 +1733,7 @@
           <span class="stage"><span class="number">{at+1}</span><span><strong>{label}</strong><small>{entry.tier ? tierLabel(entry.tier) + ' · ' : ''}{ready.sourceFact.label}</small></span></span>
           <span><span class="sr-only">Agent </span>{run?.origin === 'unknown-crew' ? 'Unknown' : member.tool ? chatToolName(member.tool) : 'Choose agent'}</span>
           <span><span class="sr-only">Model </span>{member.model || 'Default'}</span>
-          <span><span class="sr-only">Effort </span>{member.effort || (efforts(member.tool).length > 1 ? 'Default' : 'Not offered')}</span>
+          <span><span class="sr-only">Effort </span>{member.effort || (efforts(member.tool).includes(agentEfforts[member.tool] ?? '-') ? `${agentEfforts[member.tool]} (your default)` : efforts(member.tool).length > 1 ? 'Default' : 'Not offered')}</span>
           {#if !readonly}<span class="edit">{open ? 'Done' : 'Edit'}</span>{/if}
         </button>
         {#if ready.issue}<p class="issue" class:warning={ready.level === 'blocked'}>{ready.locked ? 'Waiting' : ready.level === 'blocked' ? 'Cannot start' : 'Check'} · {ready.issue}</p>{/if}

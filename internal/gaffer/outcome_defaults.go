@@ -103,7 +103,8 @@ func (d launchDefaults) offersEffort(tool, effort string) bool {
 		return false
 	}
 	said, _ := reportedEffort(d.caps, tool, effort)
-	return said == effortListed
+	// OpenCode lists its levels only once a model is chosen; a refusal at start is retried on the default (outcome_effort.go).
+	return said == effortListed || said == effortUnsaid && tool == "opencode" && d.caps.ACP && d.caps.ACPStartOptions && slices.Contains([]string{"low", "medium", "high"}, effort)
 }
 
 // spares is a stage's backups with their defaults filled in, as copies: a

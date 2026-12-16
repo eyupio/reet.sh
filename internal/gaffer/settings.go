@@ -179,6 +179,8 @@ type Service struct {
 	goalRecoveryErr error
 	worker          WorkerMessenger
 	starter         SessionStarter
+	vms             PipelineVMs
+	vmMake          sync.Mutex
 	auditor         atomic.Pointer[AuditFunc]
 	toolHost        atomic.Pointer[ToolHost]
 	outcomeWake     chan struct{}

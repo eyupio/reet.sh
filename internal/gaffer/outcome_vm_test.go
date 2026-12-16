@@ -1,7 +1,12 @@
 package gaffer
 
 import (
+	"context"
+	"strconv"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/store"
 )
@@ -36,5 +41,133 @@ func TestAStageOfAPipelineWithAVMStartsOnTheVM(t *testing.T) {
 		if launch.AgentID != wantAgent || launch.ProjectID != wantProject || launch.Dir != wantDir {
 			t.Fatalf("%s launched on %s %s %s, want %s %s %s", launch.Title, launch.AgentID, launch.ProjectID, launch.Dir, wantAgent, wantProject, wantDir)
 		}
+	}
+}
+
+// vmsFake makes a VM for a pipeline and counts how often it was asked.
+type vmsFake struct {
+	mu     sync.Mutex
+	made   int
+	free   int
+	known  bool
+	resume []string
+}
+
+func (f *vmsFake) Make(_ context.Context, _ int64, host, _, resume string, recorded func(string)) (store.GafferPipelineVM, error) {
+	f.mu.Lock()
+	f.made++
+	f.resume = append(f.resume, resume)
+	n := f.made
+	f.mu.Unlock()
+	name := resume
+	if name == "" {
+		name = "vm-" + strconv.Itoa(n)
+	}
+	recorded(name)
+	return store.GafferPipelineVM{Host: host, Name: name, AgentID: "agent-" + name, ProjectID: "project-" + name, Dir: "/work/" + name}, nil
+}
+
+func (f *vmsFake) Free(int64, string) (int, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.free, f.known
+}
+
+func eachInVM(t *testing.T, r *outcomeRig, vms *vmsFake) store.GafferOutcome {
+	t.Helper()
+	r.s.SetPipelineVMs(vms)
+	r.s.StartGoalSupervisor()
+	planned, err := r.s.DryRunOutcome(r.p.UserID, r.in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planned.EachInVM = true
+	created, err := r.st.CreateGafferOutcomeFor(r.p.UserID, planned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.s.wakeOutcomes()
+	return created
+}
+
+func TestAPipelineMakesItsOwnVMOnceAndKeepsItForItsStages(t *testing.T) {
+	r := outcomeFixture(t)
+	vms := &vmsFake{known: true, free: 5}
+	created := eachInVM(t, r, vms)
+	o := r.settle(t, created.ID)
+	if vms.made != 2 {
+		t.Fatalf("made %d VMs for 2 pipelines", vms.made)
+	}
+	for i, item := range o.Sessions {
+		if item.VM == nil || item.VM.State != "ready" || item.VM.Name == "" {
+			t.Fatalf("pipeline %d: %+v", i, item.VM)
+		}
+	}
+	if o.Sessions[0].VM.Name == o.Sessions[1].VM.Name {
+		t.Fatal("two pipelines share a VM")
+	}
+	for _, launch := range r.starter.asked() {
+		onOwn := false
+		for _, item := range o.Sessions {
+			onOwn = onOwn || launch.AgentID == item.VM.AgentID && launch.Dir == item.VM.Dir
+		}
+		if !onOwn {
+			t.Fatalf("launched on %s %s, not on a pipeline's VM", launch.AgentID, launch.Dir)
+		}
+	}
+}
+
+func TestAPipelineWaitsForAPlaceWhenNoneIsFree(t *testing.T) {
+	r := outcomeFixture(t)
+	vms := &vmsFake{known: true, free: 0}
+	created := eachInVM(t, r, vms)
+	time.Sleep(300 * time.Millisecond)
+	o := mustOutcome(t, r, created.ID)
+	if vms.made != 0 || o.Sessions[0].State == "failed" || !strings.Contains(o.Sessions[0].Note, "Waiting for a microVM place") {
+		t.Fatalf("made %d: %+v", vms.made, o.Sessions[0])
+	}
+	vms.mu.Lock()
+	vms.free = 2
+	vms.mu.Unlock()
+	if after := r.settle(t, created.ID); after.State != "settled" || vms.made != 2 {
+		t.Fatalf("made %d: %+v", vms.made, after)
+	}
+}
+
+func TestARestartWhilePreparingMakesNoSecondVM(t *testing.T) {
+	r := outcomeFixture(t)
+	vms := &vmsFake{known: true, free: 0}
+	r.s.SetPipelineVMs(vms)
+	r.s.StartGoalSupervisor()
+	planned, err := r.s.DryRunOutcome(r.p.UserID, r.in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planned.EachInVM = true
+	planned.Sessions[0].VM = &store.GafferPipelineVM{Host: r.project.Host, Name: "vm-before", State: "preparing"}
+	created, err := r.st.CreateGafferOutcomeFor(r.p.UserID, planned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The second pipeline waits for a place and keeps the first one the only one to run.
+	r.s.wakeOutcomes()
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		vms.mu.Lock()
+		made, resume := vms.made, append([]string(nil), vms.resume...)
+		vms.mu.Unlock()
+		if made == 1 {
+			if resume[0] != "vm-before" {
+				t.Fatalf("resumed %q, want the recorded VM", resume[0])
+			}
+			if got := mustOutcome(t, r, created.ID).Sessions[0].VM.Name; got != "vm-before" {
+				t.Fatalf("pipeline holds %q", got)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the recorded VM was never taken up")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

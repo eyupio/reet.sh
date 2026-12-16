@@ -1787,6 +1787,13 @@ func (s *Service) endFinishedSession(ctx context.Context, o store.GafferOutcome,
 // the controller is stopping and the session must be picked up again later.
 func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, item store.GafferOutcomeSession) bool {
 	uid := o.OwnerID
+	// A pipeline that works in a microVM of its own gets it before its first session starts.
+	if o.EachInVM && item.SessionID == "" && item.UnsureRequest == "" {
+		var ready, keep bool
+		if o, item, ready, keep = s.prepareVM(ctx, o, item); !ready {
+			return keep
+		}
+	}
 	// The machine, project and folder this pipeline works on: its microVM's once it has one.
 	agentID, projectID, dir := o.MachineFor(item)
 	wrote := false

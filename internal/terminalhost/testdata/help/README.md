@@ -13,7 +13,7 @@ passes `--auto-approve false --tui` before other options and the positional prom
 Single-word prompts are refused because command dispatch may treat them as subcommands.
 The help also includes `--acp`; that mode was measured separately, without a
 model turn except two refused tool calls, in
-[docs/research/cline-acp-probe.md](../../docs/research/cline-acp-probe.md).
+[docs/research/cline-acp-probe.md](../../../../docs/research/cline-acp-probe.md).
 
 Claude Code 2.1.319 help establishes `-c, --continue` (continue the most recent conversation in
 the current directory), `-r, --resume [value]` (a session id or name), `--dangerously-skip-permissions`

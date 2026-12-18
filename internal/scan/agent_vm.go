@@ -1042,7 +1042,7 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 	f.IntVar(&given.MemoryMiB, "memory-mib", 0, "with limits: memory for each VM, in MiB (512–65536)")
 	f.IntVar(&given.DiskGiB, "disk-gib", 0, "with limits: the most a new VM's disk can grow to, in GiB (5–500)")
 	var to repeated
-	f.Var(&to, "to", "with signin set: a host a key may be swapped for its real value at, as host[:port][/path]; may repeat")
+	f.Var(&to, "to", "with signin set: a host a key may be swapped for its real value at, as host[:port][/path][?header=NAME&query=NAME]; may repeat")
 	plain := f.Bool("plain", false, "with signin set: hand the value as it is, with no stand-in")
 	projectCap := f.Int("project-cap", 0, "with allow: the most hosts a project may add (0 is the default, 20)")
 	var agents repeated

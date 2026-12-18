@@ -496,7 +496,7 @@ func TestAgentVMSignInsAreSetAndRemoved(t *testing.T) {
 		t.Fatalf("status before any is named: %q", out)
 	}
 	typed(t, "ghp_hidden-value\n")
-	if out := vmOK(t, config, "signin", "set", "GH_TOKEN"); out != "Each VM started from now on is handed GH_TOKEN.\n" {
+	if out := vmOK(t, config, "signin", "set", "GH_TOKEN"); out != "Each VM started from now on is handed GH_TOKEN.\nGH_TOKEN goes to github.com, api.github.com, uploads.github.com.\n" {
 		t.Fatalf("set: %q", out)
 	}
 	typed(t, "sk-hidden-value")

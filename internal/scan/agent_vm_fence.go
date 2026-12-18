@@ -19,11 +19,18 @@ import (
 // caRollWithin is how long before the newest authority expires that a new one is made.
 const caRollWithin = 30 * 24 * time.Hour
 
+// defaultPlain are the names handed as they are unless the owner routes them.
+var defaultPlain = map[string]bool{"ANTHROPIC_CUSTOM_HEADERS": true}
+
+func (s *vmSettings) isPlain(name string) bool {
+	return s.Plain[name] || defaultPlain[name] && len(s.Routes[name]) == 0
+}
+
 // unrouted is the names of the sign-ins that are neither plain nor routed anywhere.
 func (s *vmSettings) unrouted() []string {
 	var names []string
 	for name := range s.SignIns {
-		if !s.Plain[name] && len(s.Routes[name]) == 0 && len(vmegress.DefaultRoutes[name]) == 0 {
+		if !s.isPlain(name) && len(s.Routes[name]) == 0 && len(vmegress.DefaultRoutes[name]) == 0 {
 			names = append(names, name)
 		}
 	}
@@ -69,16 +76,16 @@ func (s *vmSettings) egressConfig(controller string, relays []string, now time.T
 	handed := map[string]string{}
 	var keys []vmegress.Key
 	for _, name := range names {
-		real := s.SignIns[name]
-		if s.Plain[name] {
-			handed[name] = real
+		value := s.SignIns[name]
+		if s.isPlain(name) {
+			handed[name] = value
 			continue
 		}
-		fake, err := vmegress.Fake(real)
+		fake, err := vmegress.Fake(value)
 		if err != nil {
 			return vmegress.Config{}, nil, fmt.Errorf("%s cannot be swapped for a stand-in: %v", name, err)
 		}
-		k := vmegress.Key{Name: name, Real: real, Fake: fake}
+		k := vmegress.Key{Name: name, Real: value, Fake: fake}
 		for _, r := range s.routesOf(name) {
 			rt, err := vmegress.ParseRoute(r)
 			if err != nil {

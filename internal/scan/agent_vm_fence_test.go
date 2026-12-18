@@ -157,16 +157,22 @@ func TestTheAuthorityRollsThirtyDaysBeforeExpiry(t *testing.T) {
 	if _, _, err := s.egressConfig("c:443", nil, now); err != nil || len(s.CAs) != 1 {
 		t.Fatalf("first: %d %v", len(s.CAs), err)
 	}
-	s.egressConfig("c:443", nil, now.Add(100*24*time.Hour))
+	if _, _, err := s.egressConfig("c:443", nil, now.Add(100*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 	if len(s.CAs) != 1 {
 		t.Fatalf("rolled early: %d", len(s.CAs))
 	}
 	at := now.Add(340 * 24 * time.Hour)
-	s.egressConfig("c:443", nil, at)
+	if _, _, err := s.egressConfig("c:443", nil, at); err != nil {
+		t.Fatal(err)
+	}
 	if len(s.CAs) != 2 {
 		t.Fatalf("not rolled: %d", len(s.CAs))
 	}
-	s.egressConfig("c:443", nil, now.Add(366*24*time.Hour))
+	if _, _, err := s.egressConfig("c:443", nil, now.Add(366*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 	if len(s.CAs) != 1 {
 		t.Fatalf("expired kept: %d", len(s.CAs))
 	}
@@ -180,11 +186,54 @@ func TestStatusSaysFencedUnfencedOrAllHosts(t *testing.T) {
 	}
 	vmOK(t, config, "fence", "on")
 	out := vmOK(t, config, "status")
-	if !strings.Contains(out, "VMs fenced.\n") || !strings.Contains(out, "Authority SHA-256: ") || !strings.Contains(out, time.Now().AddDate(1, 0, 0).Format("2006-01-02")) {
+	if !strings.Contains(out, "VMs fenced.\n") || !strings.Contains(out, "Authority SHA-256: ") || !strings.Contains(out, vmSettingsOf(t, config).CAs[0].Expires().Format("2006-01-02")) {
 		t.Fatalf("fenced: %q", out)
 	}
 	vmOK(t, config, "allow", "add", "*")
 	if out := vmOK(t, config, "status"); !strings.Contains(out, "VMs fenced, all hosts allowed.\n") {
 		t.Fatalf("all: %q", out)
+	}
+}
+
+func TestCustomHeadersArePlainByDefault(t *testing.T) {
+	config, _ := vmMachine(t)
+	typed(t, "X-Thing: one-two-three-four\n")
+	vmOK(t, config, "signin", "set", "ANTHROPIC_CUSTOM_HEADERS")
+	vmOK(t, config, "fence", "on")
+	s := vmSettingsOf(t, config)
+	cfg, handed, err := s.egressConfig("c:443", nil, time.Now())
+	if err != nil || handed["ANTHROPIC_CUSTOM_HEADERS"] != "X-Thing: one-two-three-four" || len(cfg.Rules.Keys) != 0 {
+		t.Fatalf("handed %v keys %v err %v", handed, cfg.Rules.Keys, err)
+	}
+	s.Routes = map[string][]string{"ANTHROPIC_CUSTOM_HEADERS": {"example.org"}}
+	cfg, handed, err = s.egressConfig("c:443", nil, time.Now())
+	if err != nil || len(cfg.Rules.Keys) != 1 || handed["ANTHROPIC_CUSTOM_HEADERS"] == "X-Thing: one-two-three-four" {
+		t.Fatalf("a route did not make it a key: %v %v", handed, err)
+	}
+}
+
+func TestAFencedMachineRefusesAKeyWithNoRoute(t *testing.T) {
+	config, _ := vmMachine(t)
+	vmOK(t, config, "fence", "on")
+	typed(t, "some-long-value-0123456789abcdef\n")
+	_, err := vm(t, config, "signin", "set", "OTHER_KEY")
+	if err == nil || !strings.Contains(err.Error(), "OTHER_KEY has no route. Give it one with reet agent vm signin set OTHER_KEY --to HOST, or --plain.") {
+		t.Fatalf("err %v", err)
+	}
+	if vmSecretIn.(*strings.Reader).Len() == 0 {
+		t.Fatal("a value was asked for")
+	}
+	vmOK(t, config, "signin", "set", "OTHER_KEY", "--to", "example.org")
+}
+
+func TestSigninSetSaysWhereAKeyGoes(t *testing.T) {
+	config, _ := vmMachine(t)
+	typed(t, "ghp_abcdefghijklmnopqrstuvwxyz\n")
+	if out := vmOK(t, config, "signin", "set", "GH_TOKEN"); !strings.Contains(out, "GH_TOKEN goes to github.com, api.github.com, uploads.github.com.\n") {
+		t.Fatalf("default: %q", out)
+	}
+	typed(t, "ghp_abcdefghijklmnopqrstuvwxyz\n")
+	if out := vmOK(t, config, "signin", "set", "GH_TOKEN", "--to", "a.example", "--to", "b.example/x"); !strings.Contains(out, "GH_TOKEN goes to a.example, b.example/x.\n") {
+		t.Fatalf("given: %q", out)
 	}
 }

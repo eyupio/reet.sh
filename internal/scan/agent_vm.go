@@ -928,6 +928,13 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 				return err
 			}
 		}
+		if verb == "set" && !*plain && len(to) == 0 {
+			// A fenced machine never has a key with no route.
+			if c, err := loadAgentConfig(path); err == nil && c.VMs != nil && c.VMs.Fence &&
+				!c.VMs.isPlain(name) && len(c.VMs.routesOf(name)) == 0 {
+				return fmt.Errorf("%s has no route. Give it one with reet agent vm signin set %s --to HOST, or --plain.", name, name)
+			}
+		}
 		value := ""
 		if verb == "set" {
 			if value, err = vmSecret(name, out); err != nil {
@@ -1110,10 +1117,13 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 	case "limits":
 		fmt.Fprintln(out, vmLimitsLine(c.VMs.limits()))
 	case "fence":
-		fmt.Fprintf(out, "VMs started from now on are %s. VMs that are running keep their network until they stop.\n", map[string]string{"on": "fenced", "off": "unfenced"}[verb])
+		fmt.Fprintf(out, "%s\n", map[string]string{"on": "VMs will start fenced. Running VMs stay unfenced until they stop.", "off": "VMs will start unfenced. Running VMs keep the fence until they stop."}[verb])
 	case "signin":
 		if verb == "set" {
 			fmt.Fprintf(out, "Each VM started from now on is handed %s.\n", name)
+			if routes := c.VMs.routesOf(name); len(routes) > 0 && !c.VMs.isPlain(name) {
+				fmt.Fprintf(out, "%s goes to %s.\n", name, strings.Join(routes, ", "))
+			}
 		} else {
 			fmt.Fprintf(out, "%s is no longer handed to VMs. VMs that are running keep it until they stop.\n", name)
 		}

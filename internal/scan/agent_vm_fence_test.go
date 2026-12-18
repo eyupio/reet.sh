@@ -55,6 +55,24 @@ func TestFenceOnFillsTheBaseListAndDefaultRoutes(t *testing.T) {
 	}
 }
 
+func TestASubscriptionTokenIsRoutedToItsProviderByDefault(t *testing.T) {
+	config, _ := vmMachine(t)
+	typed(t, "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz0123456789\n")
+	vmOK(t, config, "signin", "set", "CLAUDE_CODE_OAUTH_TOKEN")
+	vmOK(t, config, "fence", "on")
+	s := vmSettingsOf(t, config)
+	if !s.Fence {
+		t.Fatal("fence on refused a subscription token with a default route")
+	}
+	cfg, _, err := s.egressConfig("reet.example:443", nil, nil, time.Now())
+	if err != nil || len(cfg.Rules.Keys) != 1 || cfg.Rules.Keys[0].Routes[0].Host != "api.anthropic.com" {
+		t.Fatalf("keys %+v, %v", cfg.Rules.Keys, err)
+	}
+	if fake := cfg.Rules.Keys[0].Fake; !strings.HasPrefix(fake, "sk-ant-oat01-") || strings.Contains(fake, "abcdefghij") {
+		t.Fatalf("fake %q keeps more than the vendor tag", fake)
+	}
+}
+
 func TestFenceOnStopsAndNamesAKeyWithNoRoute(t *testing.T) {
 	config, _ := vmMachine(t)
 	typed(t, "some-long-value-0123456789abcdef\n")

@@ -170,7 +170,7 @@ is running.
 | Hand a sign-in as it is, with no stand-in | `reet agent vm signin set NAME --plain` |
 | Start one kept VM unfenced, once | `reet agent vm start NAME --unfenced-once` |
 
-`ANTHROPIC_API_KEY` goes to `api.anthropic.com` and `GH_TOKEN` to `github.com`, `api.github.com` and
+`ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` go to `api.anthropic.com`, and `GH_TOKEN` to `github.com`, `api.github.com` and
 `uploads.github.com`. `ANTHROPIC_CUSTOM_HEADERS` is handed plain. Any other sign-in needs a route or `--plain` before
 `fence on` will go ahead. A newly fenced machine allows the hosts Claude Code, GitHub, the usual package registries
 and Ubuntu's apt archive need. `sudo` keeps the proxy settings, and apt uses the proxy, so `sudo apt-get install`

@@ -10,3 +10,4 @@
   and apt uses the proxy, so `sudo apt-get install` works, and the base list now covers Ubuntu's archive and cargo's
   index. A kept VM is handed the same stand-in keys each time it starts, so a login it saved still works after a
   restart.
+  A Claude subscription token (`CLAUDE_CODE_OAUTH_TOKEN`) is routed to `api.anthropic.com` by default, like an API key.

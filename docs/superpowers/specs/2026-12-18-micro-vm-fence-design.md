@@ -47,7 +47,9 @@ owner allowed.
   host it is routed to. Routes are host and port, plus an optional method and path prefix. **(my call)**
 - Rules per key finer than the machine: every VM on a machine gets the same key routes.
 - Asking for a new key from inside a VM. Keys still come only from the machine's owner.
-- Subscription logins (OAuth access and renewal tokens) for agents. API keys and tokens only, as today.
+- Subscription logins that renew themselves (OAuth access and renewal token pairs). A long-lived
+  `CLAUDE_CODE_OAUTH_TOKEN` is a token like any other and is routed by default; the first KVM run found a machine whose
+  only Claude sign-in was one. **(decided)**
 - Fencing sessions that do not run in a VM.
 - Controllers reachable only on the host's loopback. The rule in the micro VM design stands, even though the host now
   relays the controller connection and could reach one. **(my call)**
@@ -324,7 +326,7 @@ On the machine, beside the sign-in commands (`reet agent vm …`):
   **(my call)** After `?`, `header=NAME` and `query=NAME` (joined by `&`) name more places the key is swapped
   (section 4).
 - **Known keys** get default routes when `--to` is left out, and `set` prints them. **(my call)**
-  - `ANTHROPIC_API_KEY`: `api.anthropic.com`.
+  - `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`: `api.anthropic.com`.
   - `GH_TOKEN`: `github.com`, `api.github.com`, `uploads.github.com`.
   - Any other name needs `--to`.
 - **The base list a new fenced machine starts with** is the agent provider's API and the GitHub hosts above, plus

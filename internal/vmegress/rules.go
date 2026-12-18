@@ -50,8 +50,9 @@ var BaseList = []string{
 }
 
 var DefaultRoutes = map[string][]string{
-	"ANTHROPIC_API_KEY": {"api.anthropic.com"},
-	"GH_TOKEN":          {"github.com", "api.github.com", "uploads.github.com"},
+	"ANTHROPIC_API_KEY":       {"api.anthropic.com"},
+	"CLAUDE_CODE_OAUTH_TOKEN": {"api.anthropic.com"}, // a long-lived subscription token, sent as Authorization: Bearer
+	"GH_TOKEN":                {"github.com", "api.github.com", "uploads.github.com"},
 }
 
 // ParseHost normalises a host: lower case, no trailing dot, IDN as ASCII.

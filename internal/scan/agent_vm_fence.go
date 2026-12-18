@@ -65,9 +65,10 @@ func (s *vmSettings) newestCA() (vmegress.CA, bool) {
 }
 
 // egressConfig is what the egress process is given and what the guest is handed: fakes, plain values and
-// REET_EGRESS_CA. It mints new fakes on each call, and changes s.CAs (drops authorities already expired,
-// adds one when the newest has under 30 days left), so the caller saves the settings. No error quotes a value.
-func (s *vmSettings) egressConfig(controller string, relays []string, now time.Time) (vmegress.Config, map[string]string, error) {
+// REET_EGRESS_CA. It hands the fake kept for a name again (vmegress.Keep) and mints one for a name with none, and
+// changes s.CAs (drops authorities already expired, adds one when the newest has under 30 days left), so the caller
+// saves the settings. No error quotes a value.
+func (s *vmSettings) egressConfig(controller string, relays []string, kept map[string]string, now time.Time) (vmegress.Config, map[string]string, error) {
 	if names := s.unrouted(); len(names) > 0 {
 		return vmegress.Config{}, nil, fmt.Errorf("%s has no route. Give it one with reet agent vm signin set %s --to HOST, or --plain.", names[0], names[0])
 	}
@@ -88,7 +89,7 @@ func (s *vmSettings) egressConfig(controller string, relays []string, now time.T
 			handed[name] = value
 			continue
 		}
-		fake, err := vmegress.Fake(value)
+		fake, err := vmegress.Keep(value, kept[name])
 		if err != nil {
 			return vmegress.Config{}, nil, fmt.Errorf("%s cannot be swapped for a stand-in: %v", name, err)
 		}
@@ -138,12 +139,13 @@ func vmStart(ctx context.Context, config, version string, c agentConfig, h *vmho
 		return nil, err
 	}
 	var cfg vmegress.Config
+	kept := h.Fakes(name)
 	if err := editAgentConfig(config, func(s *agentConfig) error {
 		if s.VMs == nil {
 			s.VMs = &vmSettings{}
 		}
 		var err error
-		cfg, values, err = s.VMs.egressConfig(controller, relays, time.Now())
+		cfg, values, err = s.VMs.egressConfig(controller, relays, kept, time.Now())
 		return err
 	}); err != nil {
 		return nil, err

@@ -1111,3 +1111,33 @@ func TestAQEMUWhoseProxyDiedIsStoppedBeforeTheLimitIsCounted(t *testing.T) {
 		t.Fatal("QEMU is still running without its proxy")
 	}
 }
+
+// A kept VM's saved logins hold the fakes it was handed, so they are handed again at the next start, even after an
+// unfenced one. Only fakes are kept, never a real value.
+func TestAKeptVMKeepsItsFakesAcrossStarts(t *testing.T) {
+	h, _ := standIns(t)
+	if got := h.Fakes("a"); len(got) != 0 {
+		t.Fatalf("a VM never started has fakes %v", got)
+	}
+	if _, err := h.StartWith("a", fenced()); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"GH_TOKEN": "ghp_fakefakefakefake"}
+	if got := h.Fakes("a"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("fenced: Fakes = %v, want %v", got, want)
+	}
+	if b, _ := os.ReadFile(filepath.Join(h.Dir, "a", "vm.json")); strings.Contains(string(b), "ghp_realrealrealreal") {
+		t.Fatal("the record holds the real key")
+	}
+	for _, o := range []StartOptions{{}, fenced()} {
+		if err := h.Stop("a", 0); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.StartWith("a", o); err != nil {
+			t.Fatal(err)
+		}
+		if got := h.Fakes("a"); !reflect.DeepEqual(got, want) {
+			t.Fatalf("fenced %v: Fakes = %v, want %v", o.Fence != nil, got, want)
+		}
+	}
+}

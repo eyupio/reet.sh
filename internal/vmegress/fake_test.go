@@ -116,3 +116,26 @@ func TestAFakeKeepsOnlyTheVendorsTag(t *testing.T) {
 		}
 	}
 }
+
+func TestAKeptFakeStandsInForANewRealValue(t *testing.T) {
+	kept, err := Fake("ghp_" + randomOf(alnum, 36))
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer := "ghp_" + randomOf(alnum, 36)
+	if got, err := Keep(newer, kept); err != nil || got != kept {
+		t.Fatalf("Keep = %q, %v; want the kept %q", got, err, kept)
+	}
+	if got, err := Keep(newer, ""); err != nil || got == "" || got == newer {
+		t.Fatalf("with nothing kept: %q, %v", got, err)
+	}
+	// A kept fake that has become the real value, or copies eight bytes of it, is not used again.
+	for _, real := range []string{kept, "ghp_" + kept[4:12] + randomOf(alnum, 28)} {
+		if got, err := Keep(real, kept); err != nil || got == kept {
+			t.Fatalf("Keep(%.12s) = %q, %v; want a new fake", real, got, err)
+		}
+	}
+	if _, err := Keep("ghp_abc", kept); err == nil {
+		t.Fatal("a value too short to fake was taken")
+	}
+}

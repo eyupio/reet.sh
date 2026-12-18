@@ -209,9 +209,14 @@ In the VM's proxy process, in this order for each stream:
   with a key are swapped at the handshake and then spliced.
 
 **Fake keys.**
-- Minted by the host agent per VM, at each start, from `crypto/rand`, and handed to the VM and its proxy process.
-  Kept in memory only. Because the proxy process lives as long as the VM, a running session's fake keys stay good
-  across agent restarts. A kept VM started again gets new ones. **(my call)**
+- Minted by the host agent per VM from `crypto/rand`, and handed to the VM and its proxy process. Because the proxy
+  process lives as long as the VM, a running session's fake keys stay good across agent restarts.
+- A kept VM keeps its fakes across restarts, so a login it saved (`gh auth login`, a git credential store) still
+  works. Each fenced start records the fakes it handed, by key name, in the VM's own record (`vm.json`, 0600, beside
+  its disk); fakes are not secret, and no real value is ever written there. The next start hands the recorded fake
+  for the same name, and makes a new one only for a name it has none for. If the real key has changed, the same
+  fake stands in for the new one, unless it now equals or copies 8 bytes of it. An unfenced start in between keeps
+  the record's fakes. **(decided)**
 - Shape: one rule for every key, with no table of known formats. The fake keeps the real value's vendor tag: within
   its prefix up to and including its last `-` or `_` in the first 16 characters, the words from the start that look
   like a tag, each with its separator (`sk-ant-usr-`, `sk-ant-api03-`, `gho_`, `github_pat_`). A tag word is 1 to 10

@@ -172,8 +172,13 @@ is running.
 
 `ANTHROPIC_API_KEY` goes to `api.anthropic.com` and `GH_TOKEN` to `github.com`, `api.github.com` and
 `uploads.github.com`. `ANTHROPIC_CUSTOM_HEADERS` is handed plain. Any other sign-in needs a route or `--plain` before
-`fence on` will go ahead. A newly fenced machine allows the hosts Claude Code, GitHub and the usual package registries
-need.
+`fence on` will go ahead. A newly fenced machine allows the hosts Claude Code, GitHub, the usual package registries
+and Ubuntu's apt archive need. `sudo` keeps the proxy settings, and apt uses the proxy, so `sudo apt-get install`
+works in a fenced VM.
+
+A kept VM is handed the same stand-in keys each time it starts, so a login it saved (`gh auth login`, a git credential
+store) still works after a restart, and after you change the real key. The stand-ins are kept in the VM's
+`~/.reet/vms/NAME/vm.json`; the real keys never are.
 
 A fenced VM reaches its controller unread, at the host and port the machine was enrolled with, even on your LAN, a
 tailnet or this machine; it needs the controller on `https`. Its private connection's relays are passed through the

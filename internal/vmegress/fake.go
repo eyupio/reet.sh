@@ -82,3 +82,14 @@ func fakePrefix(real string) string {
 	}
 	return real[:n]
 }
+
+// Keep is kept, the fake made for this key's name before, so that a kept VM's saved logins go on working. The real
+// value may have changed since; kept stands in for the new one unless it gives something of it away. Otherwise, or
+// with nothing kept, it is a new Fake. The error is Fake's, so a value that cannot be faked is refused either way.
+func Keep(real, kept string) (string, error) {
+	fresh, err := Fake(real)
+	if err != nil || kept == "" || kept == real || copiesAWindow(real, kept[len(fakePrefix(kept)):]) {
+		return fresh, err
+	}
+	return kept, nil
+}

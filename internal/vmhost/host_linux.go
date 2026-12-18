@@ -42,6 +42,14 @@ type record struct {
 	Fenceable   bool   `json:"fenceable,omitempty"`
 	EgressPid   int    `json:"egressPid,omitempty"`
 	EgressStart uint64 `json:"egressStart,omitempty"`
+	// Fakes are the stand-ins a fenced start handed, by name, so the next one hands the same. Never a real value.
+	Fakes map[string]string `json:"fakes,omitempty"`
+}
+
+// Fakes are the stand-ins name's last fenced start handed, by key name, or none.
+func (h *Host) Fakes(name string) map[string]string {
+	r, _ := h.read(name)
+	return r.Fakes
 }
 
 func (h *Host) read(name string) (record, error) {
@@ -370,7 +378,13 @@ func (h *Host) boot(name, dir, disk, base string, limits Limits, o StartOptions,
 		}
 		r.EgressPid = helper.Process.Pid
 		r.EgressStart, _ = processStart(r.EgressPid)
+		r.Fakes = map[string]string{}
+		for _, k := range o.Fence.Rules.Keys {
+			r.Fakes[k.Name] = k.Fake
+		}
 	} else {
+		// An unfenced start hands real values, and keeps the fakes for the next fenced one.
+		r.Fakes = h.Fakes(name)
 		// passt and QEMU get one end each of a connected pair, so there is no
 		// socket file for another user of the host to connect to.
 		pair, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)

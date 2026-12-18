@@ -45,7 +45,7 @@ func TestFenceOnFillsTheBaseListAndDefaultRoutes(t *testing.T) {
 	if !s.Fence || !slices.Equal(s.Allow, vmegress.BaseList) || len(s.CAs) != 1 {
 		t.Fatalf("fence %v allow %v cas %d", s.Fence, s.Allow, len(s.CAs))
 	}
-	cfg, _, err := s.egressConfig("reet.example:443", nil, time.Now())
+	cfg, _, err := s.egressConfig("reet.example:443", nil, nil, time.Now())
 	if err != nil || len(cfg.Rules.Keys) != 1 || cfg.Rules.Keys[0].Routes[0].Host != "api.anthropic.com" {
 		t.Fatalf("keys %+v, %v", cfg.Rules.Keys, err)
 	}
@@ -134,7 +134,7 @@ func TestEgressConfigHandsOnlyFakesAndPlainValues(t *testing.T) {
 		Plain:   map[string]bool{"ANTHROPIC_CUSTOM_HEADERS": true},
 		Allow:   []string{"pypi.org", "10.1.2.3"},
 	}
-	cfg, handed, err := s.egressConfig("ctl:443", []string{"relay:443"}, time.Now())
+	cfg, handed, err := s.egressConfig("ctl:443", []string{"relay:443"}, nil, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,41 +157,63 @@ func TestEgressConfigHandsOnlyFakesAndPlainValues(t *testing.T) {
 	for i := range 10 {
 		many = append(many, fmt.Sprintf("relay-%d:443", i))
 	}
-	if cfg, _, err := s.egressConfig("ctl:443", many, time.Now()); err != nil || len(cfg.Rules.Splice) != 11 || !slices.Equal(s.Relays, many[:vmegress.MaxRelays]) {
+	if cfg, _, err := s.egressConfig("ctl:443", many, nil, time.Now()); err != nil || len(cfg.Rules.Splice) != 11 || !slices.Equal(s.Relays, many[:vmegress.MaxRelays]) {
 		t.Fatalf("relays kept %v, handed %v, %v", s.Relays, cfg.Rules.Splice, err)
 	}
 	s.SignIns["OTHER"] = "abcdefghijklmnopqrstuvwxyz0123456789"
-	if _, _, err := s.egressConfig("ctl:443", nil, time.Now()); err == nil || !strings.Contains(err.Error(), "OTHER") {
+	if _, _, err := s.egressConfig("ctl:443", nil, nil, time.Now()); err == nil || !strings.Contains(err.Error(), "OTHER") {
 		t.Fatalf("no route: %v", err)
 	}
 	s.Routes = map[string][]string{"OTHER": {"example.org"}}
 	s.SignIns["OTHER"] = "qzxv"
-	_, _, err = s.egressConfig("ctl:443", nil, time.Now())
+	_, _, err = s.egressConfig("ctl:443", nil, nil, time.Now())
 	if err == nil || !strings.Contains(err.Error(), "OTHER") || strings.Contains(err.Error(), "qzxv") {
 		t.Fatalf("short value: %v", err)
+	}
+}
+
+// A kept VM is handed the fakes it had, so logins it saved still work: for a changed real value too, which the
+// same fake then stands in for. A name with none kept gets a new one.
+func TestEgressConfigHandsTheFakesAVMKept(t *testing.T) {
+	real, newer := "ghp_"+strings.Repeat("R", 36), "ghp_"+strings.Repeat("N", 36)
+	kept := "ghp_" + strings.Repeat("k", 36)
+	s := &vmSettings{SignIns: map[string]string{"GH_TOKEN": real, "ANTHROPIC_API_KEY": "sk-ant-api03-" + strings.Repeat("A", 40)}}
+	cfg, handed, err := s.egressConfig("c:443", nil, map[string]string{"GH_TOKEN": kept, "GONE": "x"}, time.Now())
+	if err != nil || handed["GH_TOKEN"] != kept || handed["ANTHROPIC_API_KEY"] == "" || handed["GONE"] != "" {
+		t.Fatalf("handed %v, %v", handed, err)
+	}
+	s.SignIns["GH_TOKEN"] = newer
+	cfg, handed, err = s.egressConfig("c:443", nil, map[string]string{"GH_TOKEN": kept}, time.Now())
+	if err != nil || handed["GH_TOKEN"] != kept {
+		t.Fatalf("a changed key: handed %v, %v", handed, err)
+	}
+	for _, k := range cfg.Rules.Keys {
+		if k.Name == "GH_TOKEN" && (k.Real != newer || k.Fake != kept) {
+			t.Fatalf("the kept fake stands in for %q", k.Real)
+		}
 	}
 }
 
 func TestTheAuthorityRollsThirtyDaysBeforeExpiry(t *testing.T) {
 	now := time.Now()
 	s := &vmSettings{}
-	if _, _, err := s.egressConfig("c:443", nil, now); err != nil || len(s.CAs) != 1 {
+	if _, _, err := s.egressConfig("c:443", nil, nil, now); err != nil || len(s.CAs) != 1 {
 		t.Fatalf("first: %d %v", len(s.CAs), err)
 	}
-	if _, _, err := s.egressConfig("c:443", nil, now.Add(100*24*time.Hour)); err != nil {
+	if _, _, err := s.egressConfig("c:443", nil, nil, now.Add(100*24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if len(s.CAs) != 1 {
 		t.Fatalf("rolled early: %d", len(s.CAs))
 	}
 	at := now.Add(340 * 24 * time.Hour)
-	if _, _, err := s.egressConfig("c:443", nil, at); err != nil {
+	if _, _, err := s.egressConfig("c:443", nil, nil, at); err != nil {
 		t.Fatal(err)
 	}
 	if len(s.CAs) != 2 {
 		t.Fatalf("not rolled: %d", len(s.CAs))
 	}
-	if _, _, err := s.egressConfig("c:443", nil, now.Add(366*24*time.Hour)); err != nil {
+	if _, _, err := s.egressConfig("c:443", nil, nil, now.Add(366*24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if len(s.CAs) != 1 {
@@ -222,12 +244,12 @@ func TestCustomHeadersArePlainByDefault(t *testing.T) {
 	vmOK(t, config, "signin", "set", "ANTHROPIC_CUSTOM_HEADERS")
 	vmOK(t, config, "fence", "on")
 	s := vmSettingsOf(t, config)
-	cfg, handed, err := s.egressConfig("c:443", nil, time.Now())
+	cfg, handed, err := s.egressConfig("c:443", nil, nil, time.Now())
 	if err != nil || handed["ANTHROPIC_CUSTOM_HEADERS"] != "X-Thing: one-two-three-four" || len(cfg.Rules.Keys) != 0 {
 		t.Fatalf("handed %v keys %v err %v", handed, cfg.Rules.Keys, err)
 	}
 	s.Routes = map[string][]string{"ANTHROPIC_CUSTOM_HEADERS": {"example.org"}}
-	cfg, handed, err = s.egressConfig("c:443", nil, time.Now())
+	cfg, handed, err = s.egressConfig("c:443", nil, nil, time.Now())
 	if err != nil || len(cfg.Rules.Keys) != 1 || handed["ANTHROPIC_CUSTOM_HEADERS"] == "X-Thing: one-two-three-four" {
 		t.Fatalf("a route did not make it a key: %v %v", handed, err)
 	}

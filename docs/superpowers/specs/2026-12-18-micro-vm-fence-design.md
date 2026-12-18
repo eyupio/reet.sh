@@ -107,8 +107,8 @@ fence the guest cannot touch holds, which is why A puts the proxy on the host.
 - A second virtio-serial port, `reet.1`, is added beside `reet.0`. Its host end is a chardev socket with a path in
   the VM's own directory (0700), like `chan.sock`. QEMU owns it as a server (`server=on,wait=off`) and binds it before
   it drops to `nobody`; the VM's proxy process runs as the agent's user, dials it, serves a fresh connection each time
-  and dials again every 200 ms. This replaces the spike's `reconnect=1`, which has QEMU dial a listener. A socketpair
-  end is not used: the channel must be able to come back when either side restarts (section 2). **(my call, from the
+  and dials again every 200 ms. The spike had QEMU dial the proxy's listener instead; that was changed when built. A
+  socketpair end is not used: the channel must be able to come back when either side restarts (section 2). **(my call, from the
   spike; direction reversed when built)**
 - The guest has no NIC, so its stub resolver has no upstream. DNS carries nothing out and every name is resolved by
   the host. No file is emptied. A tool that resolves names itself fails. **(my call)** The template's fenced

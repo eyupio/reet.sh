@@ -82,7 +82,7 @@ once with a NIC (git 2.43.0, gh 2.45.0, Node 18.19.1 and npm 9.2.0, pip 24.0, Go
 
 **The prototype** (not committed; in a scratch folder on that machine, about 670 lines of Go, 150 of Python and 130 of shell):
 
-- `host`: listens on a unix socket that QEMU's `reet.1` chardev connects to (`reconnect=1`; the built feature turns this round, with QEMU the server on the socket and the egress process dialling it) and serves HTTP/2 without
+- `host`: listens on a unix socket that QEMU's `reet.1` chardev connects to (the spike used the chardev option `reconnect=1`; the built feature turns this round, with QEMU the server on the socket and the egress process dialling it) and serves HTTP/2 without
   TLS on it (`http2.Server.ServeConn`). `CONNECT` and plain requests follow section 4 of the design: the controller
   path, the allow-list, a host-side lookup that refuses loopback, private, link-local and the host's own addresses, and
   IP literals refused. A host with a key routed to it gets a TLS server with a leaf certificate from a throwaway
@@ -241,12 +241,13 @@ reet was not in the guest and nothing was enrolled.
 **Found while running it.** These are not in the design.
 
 - **A restarted bridge cannot reuse the channel.** The host's HTTP/2 server keeps its state when the guest process
-  ends, so a new bridge's first bytes are a protocol error there and the host closes the socket. With QEMU's chardev
-  `reconnect=1` and a bridge that retries until a `PING` is answered, the channel came back after the second try, 2
-  seconds after the bridge started. (Built as the egress process dialling QEMU's server socket every 200 ms, not
-  QEMU's `reconnect=1`.) Without those the restarted bridge's first request got `502`. The design's line
-  "if the channel breaks, the guest bridge reconnects" needs both halves. `reconnect` is an option of a chardev with a
-  path; a socketpair end, which section 1 allows, was not tried.
+  ends, so a new bridge's first bytes are a protocol error there and the host closes the socket. In the spike, with
+  QEMU's chardev `reconnect=1` and a bridge that retries until a `PING` is answered, the channel came back after the
+  second try, 2 seconds after the bridge started; without a retrying bridge the restarted bridge's first request got
+  `502`. The design's line "if the channel breaks, the guest bridge reconnects" needs both halves: a host that serves
+  each new connection afresh, and a bridge that waits for a `PING`. The built feature gets the first half the other way
+  round, with QEMU as the server on the socket and the egress process dialling it every 200 ms, not `reconnect=1`. A
+  socketpair end, which section 1 allowed, was not tried.
 - **A refused `CONNECT`'s message is not shown by the tools** (question 4). The line in section 7 reaches the person only
   through the proxy's own record, not the agent's output. Plain `http://` and hosts with a key get the body through.
 - **HTTP/2 gives the host no absolute URL.** The server sees `:authority` and a path, so a plain request has to be
@@ -327,15 +328,13 @@ person would run.
    ```
 
    The VM's directory holds its disk, console log and `egress.log`. Expected: no match anywhere.
-7. **Not run yet: needs a KVM machine.** The channel comes back after the host's egress process is restarted.
+7. **Not run yet: needs a KVM machine.** The guest's bridge comes back after a restart. In the guest:
 
    ```sh
-   kill "$(pgrep -f 'agent vm egress.*NAME')"   # then start the egress process again as the agent would
-   # in the VM, once the host redials:
-   curl -sS -x http://127.0.0.1:3128 https://api.anthropic.com/ -o /dev/null -w '%{http_code}\n'
+   sudo systemctl restart reet-bridge.service
    ```
 
-   Expected: the guest's bridge keeps working once the host redials, with no restart of the bridge.
+   Then in a session, `claude -p "say hello"` and `git push`. Expected: both work again within a few seconds.
 8. **Not run yet: needs a KVM machine.** The second port is there at the first boot step. On a fenced start, in the
    guest:
 

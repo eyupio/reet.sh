@@ -29,7 +29,7 @@ test that would have failed from March 2027.
 Tasks 10 to 12 (starting a VM fenced, the guest side). The host starts a fenced VM with no NIC and a second serial port,
 `reet.1`. QEMU owns `egress.sock` as a server and binds it before dropping to `nobody`; the per-VM egress process runs
 as the agent's user, dials it, serves a fresh connection each time and dials again every 200 ms. This turns round the
-spec's and the spike's `reconnect=1`, and the spec and spike now say so. The guest has no NIC, so its resolver has no
+spec's and the spike's design, which had QEMU dial the proxy; the spec and spike now say so. The guest has no NIC, so its resolver has no
 upstream and nothing is emptied. The spec's wording on the resolver was changed to match.
 
 Task 13. `reet agent vm setup` has a fifth step, Fence VMs: yes by default on a machine with no VMs, no where VMs exist,

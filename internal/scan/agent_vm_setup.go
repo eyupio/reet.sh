@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/eyupio/reet.sh/internal/clientconfig"
@@ -311,6 +312,10 @@ func vmSetupFence(config string, c agentConfig, h *vmhost.Host, ask func(label, 
 				routes = append(routes, r)
 			}
 			if len(routes) == 0 {
+				continue
+			}
+			if len(routes) > 1 && slices.Contains(routes, "plain") {
+				fmt.Fprintln(out, "  ✕ Give hosts, or plain on its own, not both.")
 				continue
 			}
 			err = editAgentConfig(config, func(c *agentConfig) error {

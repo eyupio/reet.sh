@@ -427,3 +427,26 @@ func TestSetupAsksForTheHostsOfASignInWithNoRoute(t *testing.T) {
 		t.Fatalf("fence=%v routes=%v\n%s", c.VMs.Fence, c.VMs.Routes, out)
 	}
 }
+
+func TestSetupRefusesPlainBesideHostsAndAcceptsItAlone(t *testing.T) {
+	config, _ := vmMachine(t)
+	preparing(t)
+	atATerminal(t)
+	if err := editAgentConfig(config, func(c *agentConfig) error {
+		c.VMs = &vmSettings{SignIns: map[string]string{"NPM_TOKEN": "x"}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := vmSetupRun(t, config, "yes\nno\nno\nno\nyes\nfoo.com,plain\nplain,foo.com\nplain\n")
+	if err != nil {
+		t.Fatalf("set-up: %v\n%s", err, out)
+	}
+	if n := strings.Count(out, "not both."); n != 2 {
+		t.Fatalf("refused %d times, want 2:\n%s", n, out)
+	}
+	c := loaded(t, config)
+	if !c.VMs.Plain["NPM_TOKEN"] || len(c.VMs.Routes["NPM_TOKEN"]) != 0 || !c.VMs.Fence {
+		t.Fatalf("plain=%v routes=%v fence=%v", c.VMs.Plain, c.VMs.Routes, c.VMs.Fence)
+	}
+}

@@ -1,10 +1,13 @@
 package vmhost
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"time"
+
+	"github.com/eyupio/reet.sh/internal/vmegress"
 )
 
 // Host makes and runs the VMs of one machine agent's user.
@@ -14,6 +17,8 @@ type Host struct {
 	Limits Limits
 	// The programs to run. Tests point them at stand-ins.
 	QEMU, QEMUImg, Passt string
+	// Reet is this program, run again as a fenced VM's proxy.
+	Reet string
 	// RunAs is the user QEMU changes to before the guest runs. It is set
 	// where the agent is root, so that no guest runs under a root QEMU.
 	RunAs string
@@ -41,6 +46,7 @@ func New(home string, limits Limits) *Host {
 			*program = path
 		}
 	}
+	h.Reet, _ = os.Executable()
 	if os.Geteuid() == 0 {
 		// shortcut: every root agent's VM shares the user nobody, give each VM a user of its own before VMs hold sign-ins.
 		h.RunAs = "nobody"
@@ -55,9 +61,22 @@ func (h *Host) Template() string { return filepath.Join(h.Dir, "template.qcow2")
 type VM struct {
 	Name    string
 	Running bool
+	Fenced  bool
 	// PID is QEMU's while the VM runs, and 0 otherwise.
 	PID       int
 	StartedAt time.Time
 	// DiskBytes is what the VM's own disk takes on the host so far.
 	DiskBytes int64
 }
+
+// StartOptions says how a VM is started.
+type StartOptions struct {
+	// Fence, when set, boots the VM with no network device and hands this to
+	// its proxy. It holds real keys.
+	Fence *vmegress.Config
+	// Fenceable is whether the template a new VM's disk is made from can run
+	// fenced. It is recorded with the disk; a kept disk keeps its own.
+	Fenceable bool
+}
+
+var ErrNotFenceable = errors.New("This VM was made before its machine was fenced, and cannot run fenced.")

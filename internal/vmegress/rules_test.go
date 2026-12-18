@@ -119,7 +119,7 @@ func TestAProjectMayNotAllowAnAddress(t *testing.T) {
 }
 
 func TestAKeyRouteMayNotBeTooBroad(t *testing.T) {
-	for _, s := range []string{"*", "*.com", "*.com/x"} {
+	for _, s := range []string{"*", "*.com", "*.com/x", "*.com.", " *", "*.COM."} {
 		if _, err := ParseRoute(s); err == nil || !strings.Contains(err.Error(), "too broad for a key's route") {
 			t.Errorf("%s: got %v, want too broad", s, err)
 		}

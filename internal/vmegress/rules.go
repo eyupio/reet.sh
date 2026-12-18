@@ -93,12 +93,14 @@ func ParseRoute(s string) (Route, error) {
 		}
 		host, r.Port = h, n
 	}
-	if name, wild := strings.CutPrefix(host, "*."); host == "*" || wild && strings.Count(name, ".") < 1 {
-		return Route{}, fmt.Errorf("%q is too broad for a key's route", host)
-	}
 	var err error
-	r.Host, err = ParseHost(host, false)
-	return r, err
+	if r.Host, err = ParseHost(host, false); err != nil {
+		return Route{}, err
+	}
+	if name, wild := strings.CutPrefix(r.Host, "*."); r.Host == "*" || wild && strings.Count(name, ".") < 1 {
+		return Route{}, fmt.Errorf("%q is too broad for a key's route", r.Host)
+	}
+	return r, nil
 }
 
 func hostMatches(pattern, host string) bool {

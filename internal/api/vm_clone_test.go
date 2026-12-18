@@ -588,3 +588,30 @@ func TestAVMCloneLikeAProjectKeepsSettingsSavedUnderOlderRules(t *testing.T) {
 		})
 	}
 }
+
+// A clone that ended but whose project is no longer there is an error, not a ready VM with no name.
+func TestAPipelineVMWhoseProjectWentIsNotReady(t *testing.T) {
+	old := vmLookEvery
+	vmLookEvery = 300 * time.Millisecond
+	t.Cleanup(func() { vmLookEvery = old })
+	var f *browseAPI
+	f = vmCloneFixture(t, vmCloneHost{clone: func() terminalproto.Body {
+		go func() {
+			for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+				list, _ := f.st.ListFolderProjectsFor(f.uid)
+				for _, p := range list {
+					if p.Temporary {
+						_ = f.st.DeleteFolderProjectFor(f.uid, p.ID, 0)
+						return
+					}
+				}
+			}
+		}()
+		return cloned("acme", "site")
+	}})
+	like := f.savedLike(t, "acme/site")
+	vm, err := pipelineVMs{f.srv.s}.Make(t.Context(), f.uid, f.agent, like.ID, "", func(string) {})
+	if err == nil {
+		t.Fatalf("a VM with nothing of its project was made ready: %+v", vm)
+	}
+}

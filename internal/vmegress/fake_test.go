@@ -147,3 +147,26 @@ func TestAFakeOfAValueWithASpaceSaysSo(t *testing.T) {
 		t.Fatalf("Fake of a value with a space: %v", err)
 	}
 }
+
+func TestAFakeKeepsASeparatorNoAlphabetHoldsWhereItIs(t *testing.T) {
+	// A subscription token seen on a live machine has a # among base64url characters.
+	real := "sk-ant-oat01-" + randomOf(base64url, 35) + "#" + randomOf(base64url, 43)
+	got, err := Fake(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(real) || got[48] != '#' || !strings.HasPrefix(got, prefixOf(real)) {
+		t.Fatalf("fake %q does not keep the length, the # at 48 and the prefix of the real value", got)
+	}
+	for i, r := range got[len(prefixOf(real)):] {
+		if r != '#' && !strings.ContainsRune(base64url, r) {
+			t.Fatalf("%q at %d is outside the alphabet", r, i)
+		}
+	}
+	if got == real || copiesAWindow(real, got[len(prefixOf(real)):]) {
+		t.Fatal("the fake copies the real value")
+	}
+	if _, err := Fake("sk-ant-oat01-" + "#" + randomOf(base64url, 8) + "#"); err == nil {
+		t.Error("a value whose made-up part is too short was taken")
+	}
+}

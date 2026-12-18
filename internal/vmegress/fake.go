@@ -27,7 +27,7 @@ func Fake(real string) (string, error) {
 	prefix := fakePrefix(real)
 	rest := real[len(prefix):]
 
-	alphabet := ""
+	alphabet, kept := "", false
 	for _, a := range []string{hexLower, alnum, base64url, base64std} {
 		if !strings.ContainsFunc(rest, func(r rune) bool { return !strings.ContainsRune(a, r) }) {
 			alphabet = a
@@ -38,10 +38,27 @@ func Fake(real string) (string, error) {
 		// Most often a token copied across a wrapped line.
 		return "", errors.New("the value holds a space or line break, which a key never has")
 	}
+	made := len(rest)
+	if alphabet == "" {
+		// A printable character no key alphabet holds, such as a #, is a separator: it stays where it is.
+		others := strings.Map(func(r rune) rune {
+			if separator(r) {
+				made--
+				return -1
+			}
+			return r
+		}, rest)
+		for _, a := range []string{hexLower, alnum, base64url} {
+			if !strings.ContainsFunc(others, func(r rune) bool { return !strings.ContainsRune(a, r) }) {
+				alphabet, kept = a, true
+				break
+			}
+		}
+	}
 	if alphabet == "" {
 		return "", errors.New("the value uses characters no key alphabet holds")
 	}
-	if float64(len(rest))*math.Log2(float64(len(alphabet))) < minBits {
+	if float64(made)*math.Log2(float64(len(alphabet))) < minBits {
 		return "", errors.New("the value is too short to stand in for safely")
 	}
 
@@ -49,6 +66,10 @@ func Fake(real string) (string, error) {
 	b := make([]byte, len(rest))
 	for {
 		for i := range b {
+			if kept && separator(rune(rest[i])) {
+				b[i] = rest[i]
+				continue
+			}
 			c, err := rand.Int(rand.Reader, n)
 			if err != nil {
 				return "", err
@@ -60,6 +81,9 @@ func Fake(real string) (string, error) {
 		}
 	}
 }
+
+// separator is a printable ASCII character outside base64url, which a fake keeps in its place.
+func separator(r rune) bool { return r > ' ' && r <= '~' && !strings.ContainsRune(base64url, r) }
 
 func copiesAWindow(real, fake string) bool {
 	for i := 0; i+window <= len(fake); i++ {

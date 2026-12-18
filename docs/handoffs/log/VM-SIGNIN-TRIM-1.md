@@ -13,6 +13,12 @@ What changed.
   which a key never has", rather than the alphabet sentence. `agent_vm_fence.go` adds "reet agent vm signin set NAME
   sets it again." to every stand-in refusal. Neither ever quotes the value.
 
-Tests. `TestASignInIsKeptWithoutTheSpacesAroundIt`, `TestAFakeOfAValueWithASpaceSaysSo`; both failed before.
+- `Fake`: a printable ASCII character outside base64url (such as `#`) is a separator. When no key alphabet holds the
+  whole value, the fake keeps each separator in its place and makes up the rest from the smallest alphabet holding
+  what is left; the 64-bit floor counts only the made-up characters. The live machine's subscription token was 92
+  characters with a `#` at 48, and it signed Claude Code in on the host, so it is a real format, not a bad paste.
+  Ruling: a separator's position is not secret.
+
+Tests. `TestAFakeKeepsASeparatorNoAlphabetHoldsWhereItIs`, `TestASignInIsKeptWithoutTheSpacesAroundIt`, `TestAFakeOfAValueWithASpaceSaysSo`; both failed before.
 
 Not checked. A value already stored with a space must be set again; nothing rewrites stored values.

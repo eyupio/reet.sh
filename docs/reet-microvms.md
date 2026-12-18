@@ -106,6 +106,11 @@ a reet from before this starts none from the web, and the page says why.
 A VM you shut down yourself with `reet agent vm stop NAME`, or that stopped when its machine restarted, is not said
 to be kept and has no **Start it again**: start it on the machine.
 
+A restart of the reet agent, as an update does, leaves its VMs running where systemd can give each VM's programs a
+scope of their own: an agent run as root, or as a user with their own service manager. Elsewhere, as for an agent
+started by hand with no service manager, a VM stops with the agent's service. A VM started by a reet from before this
+stops at the restart that updates it, once.
+
 ## A destroyed VM's chat carries on in a new one
 
 When a VM is destroyed, its sessions stay readable but their disk is gone: the agent's own history, the clone and

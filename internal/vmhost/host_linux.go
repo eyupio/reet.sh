@@ -332,6 +332,31 @@ func (h *Host) StartWith(name string, o StartOptions) (VM, error) {
 	return vm, err
 }
 
+// systemdScope is the command that starts a program in a transient scope of its own: systemd-run, which runs
+// the program in its own place, so its PID is the program's. It is nothing where systemd-run cannot make one,
+// as for an agent with no service manager to ask, and a VM's programs then share the agent's control group.
+// shortcut: a non-root agent in a system unit has no user manager and gets no scope, use the system manager
+// with polkit if such agents appear.
+var systemdScope = sync.OnceValue(func() []string {
+	if _, err := os.Stat("/run/systemd/system"); err != nil {
+		return nil
+	}
+	run, err := exec.LookPath("systemd-run")
+	if err != nil {
+		return nil
+	}
+	prefix := []string{run, "--scope", "--quiet", "--collect"}
+	if os.Geteuid() != 0 {
+		prefix = append(prefix, "--user")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if exec.CommandContext(ctx, prefix[0], append(prefix[1:len(prefix):len(prefix)], "true")...).Run() != nil {
+		return nil
+	}
+	return prefix
+})
+
 // said is what a program printed, or failing that how it ended.
 func said(out []byte, err error) string {
 	if text := strings.TrimSpace(string(out)); text != "" {
@@ -356,6 +381,15 @@ func (h *Host) boot(name, dir, disk, base string, limits Limits, o StartOptions,
 		}
 		defer out.Close()
 		cmd := exec.Command(program, args...)
+		if h.scope != nil {
+			if prefix := h.scope(); len(prefix) > 0 {
+				// A program that is not there is said here, not in a log after the scope has started.
+				if _, err := exec.LookPath(program); err != nil {
+					return nil, nil, err
+				}
+				cmd = exec.Command(prefix[0], append(append(prefix[1:len(prefix):len(prefix)], program), args...)...)
+			}
+		}
 		cmd.Stdout, cmd.Stderr = out, out
 		cmd.ExtraFiles = []*os.File{end} // file 3 in the program
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}

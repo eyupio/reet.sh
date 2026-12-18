@@ -1141,3 +1141,39 @@ func TestAKeptVMKeepsItsFakesAcrossStarts(t *testing.T) {
 		}
 	}
 }
+
+func TestEveryProgramOfAVMRunsInAScopeOfItsOwn(t *testing.T) {
+	h, bin := standIns(t)
+	wrapper := filepath.Join(bin, "scope")
+	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\necho \"$@\" >> "+wrapper+".args\nshift\nexec \"$@\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.scope = func() []string { return []string{wrapper, "--scope"} }
+	if _, err := h.Start("a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.StartWith("b", fenced()); err != nil {
+		t.Fatal(err)
+	}
+	ran := args(t, bin, "scope")
+	for _, program := range []string{h.Passt, h.QEMU, h.Reet} {
+		if !strings.Contains(ran, "--scope "+program+" ") {
+			t.Errorf("%s was not started in a scope:\n%s", program, ran)
+		}
+	}
+	// The scope's program becomes the VM's own, so the PIDs recorded are still the VM's.
+	pid := func(program string) int {
+		b, _ := os.ReadFile(filepath.Join(bin, program+".pid"))
+		n, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+		return n
+	}
+	if r, _ := h.read("b"); r.QEMUPid != pid("qemu") || r.EgressPid != pid("reet") {
+		t.Errorf("record = %+v, want QEMU %d and proxy %d", r, pid("qemu"), pid("reet"))
+	}
+	if b, _ := os.ReadFile(filepath.Join(bin, "reet.config")); len(b) == 0 {
+		t.Error("the proxy started in a scope did not get its config")
+	}
+	if vms, _ := h.List(); len(vms) != 2 || !vms[0].Running || !vms[1].Running {
+		t.Fatalf("List = %+v, want both running", vms)
+	}
+}

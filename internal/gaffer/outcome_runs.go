@@ -704,9 +704,6 @@ func (s *Service) planOutcome(uid int64, in OutcomeInput) (o store.GafferOutcome
 		}
 	}
 	if in.EachInVM {
-		if in.Yolo {
-			return o, false, invalid("yolo", "YOLO is confirmed for the machine, not for the microVMs of its pipelines. Choose ordinary approvals, or run on the machine.")
-		}
 		if err = s.vmRoom(uid, project, sessions); err != nil {
 			return o, false, err
 		}

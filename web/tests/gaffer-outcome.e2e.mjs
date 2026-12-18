@@ -743,12 +743,17 @@ try {
       await expect(outcome.getByText('Each microVM clones acme/billing from GitHub',{exact:false})).toBeVisible()
       await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click()
       await expect.poll(()=>f.box.plans.length,{timeout:15000}).toBe(1)
-      // YOLO is confirmed for the machine, so it is not offered with microVMs.
-      await expect(outcome.getByRole('radio',{name:'YOLO',exact:true})).toBeDisabled()
+      // YOLO keeps its gates in a microVM, which follows the machine's YOLO setting.
+      const approvals=outcome.getByRole('radiogroup',{name:'Approvals',exact:true})
+      await approvals.getByRole('radio',{name:'YOLO',exact:true}).click()
+      const confirm=w.page.getByRole('alertdialog',{name:'Turn on YOLO for this launch?',exact:true})
+      await expect(confirm).toContainText('workshop accepts YOLO sessions');await expect(confirm).toContainText('microVMs follow its YOLO setting')
+      await confirm.getByRole('button',{name:'Turn on YOLO',exact:true}).click()
+      await expect(approvals.getByRole('radio',{name:'YOLO',exact:true})).toBeChecked()
       await outcome.getByRole('button',{name:/^Review [0-9]+ pipeline/}).click()
       await outcome.getByRole('button',{name:/^Approve and start/}).click()
       await expect.poll(()=>f.box.approved.length,{timeout:15000}).toBe(1)
-      expect(f.box.approved[0]).toMatchObject({projectId:'p-billing',eachInVm:true})
+      expect(f.box.approved[0]).toMatchObject({projectId:'p-billing',eachInVm:true,yolo:true})
       expect(starts).toEqual([])
       expect(w.errors).toEqual([])
     } finally { await w.context.close() }
@@ -774,6 +779,42 @@ try {
       await expect.poll(()=>f.box.approved.length,{timeout:15000}).toBe(1)
       expect(f.box.approved[0]).toMatchObject({eachInVm:true})
       expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+  // A machine that cannot host VMs says why in place of the choice, and a VM plan the host cannot run is held before approval.
+  {
+    const f=fixture()
+    const able={...machines[0].capabilities,repoClone:true,worktree:true}
+    const noTemplate={...machines[0],capabilities:{...able,vmMake:true,vmEnd:true,vmHost:{maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20,missing:['There is no template yet.']}}}
+    const saved={...folder('p-billing','billing','a1','workshop'),origin:'acme/billing'}
+    f.routes['/api/v2/folder-projects']=()=>({projects:[saved],savedWaiting:0})
+    const w=await openWorkspace(browser,{width:1440,height:1000,theme:'light',terminalMachines:[noTemplate],routes:f.routes})
+    try {
+      const {outcome}=await openOutcome(w)
+      await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill(objective)
+      await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'billing · workshop'})
+      await expect(outcome.getByRole('radiogroup',{name:'Where it runs',exact:true})).toHaveCount(0)
+      await expect(outcome.getByText('workshop cannot run reet microVMs yet. There is no template yet.',{exact:true})).toBeVisible()
+    } finally { await w.context.close() }
+  }
+  {
+    const f=fixture()
+    const able={...machines[0].capabilities,repoClone:true,worktree:true}
+    const noToken={...machines[0],capabilities:{...able,vmMake:true,vmEnd:true,vmHost:{maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20,signIns:[]}}}
+    const saved={...folder('p-billing','billing','a1','workshop'),origin:'acme/billing'}
+    f.routes['/api/v2/folder-projects']=()=>({projects:[saved],savedWaiting:0})
+    const w=await openWorkspace(browser,{width:1440,height:1000,theme:'light',terminalMachines:[noToken],routes:f.routes})
+    try {
+      const {outcome}=await openOutcome(w)
+      await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill(objective)
+      await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'billing · workshop'})
+      await outcome.getByRole('radiogroup',{name:'Where it runs',exact:true}).getByRole('radio',{name:'In a reet microVM',exact:true}).check()
+      await outcome.getByRole('button',{name:'Write the plan myself',exact:true}).click()
+      await outcome.getByRole('textbox',{name:'Pipeline 1 title',exact:true}).fill('Whole export')
+      await outcome.getByRole('textbox',{name:'Pipeline 1 prompt',exact:true}).fill('Build the export and raise a pull request. Do not merge.')
+      await expect(outcome.locator('.status')).toContainText('A microVM merges with a GitHub sign-in')
+      await expect(outcome.locator('section.readiness')).toContainText('A microVM merges with a GitHub sign-in')
+      await expect(outcome.getByRole('button',{name:/^Review [0-9]+ pipeline/})).toBeDisabled()
     } finally { await w.context.close() }
   }
   // A repository already cloned there is used as it is: nothing is cloned again.

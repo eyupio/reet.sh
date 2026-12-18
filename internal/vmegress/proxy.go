@@ -224,7 +224,8 @@ func (p *Proxy) plain(w http.ResponseWriter, r *http.Request, tr http.RoundTripp
 }
 
 // forward swaps a request's fake keys and sends it to host:port, whatever the request names, and puts the fakes
-// back in the response's headers. Over https the request must name that host, as a browser's would.
+// back in the response's headers and trailers. Over https the request must name that host, as a browser's would.
+// Over plain http no key is routed, whatever the port, so a fake there is refused and never swapped.
 func (p *Proxy) forward(scheme, host string, port int, s *stream, tr http.RoundTripper, refused func(string)) http.HandlerFunc {
 	hostport := net.JoinHostPort(host, strconv.Itoa(port))
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -234,7 +235,14 @@ func (p *Proxy) forward(scheme, host string, port int, s *stream, tr http.RoundT
 				return
 			}
 		}
-		swapped, line := Swap(r, hostport, p.Rules.Keys)
+		keys := p.Rules.Keys
+		if scheme == "http" {
+			keys = slices.Clone(keys)
+			for i := range keys {
+				keys[i].Routes = nil
+			}
+		}
+		swapped, line := Swap(r, hostport, keys)
 		if line != "" {
 			refused(line)
 			text(w, http.StatusForbidden, line)
@@ -246,8 +254,12 @@ func (p *Proxy) forward(scheme, host string, port int, s *stream, tr http.RoundT
 			Transport: tr,
 			ModifyResponse: func(resp *http.Response) error {
 				Unswap(resp.Header, swapped)
+				if resp.StatusCode != http.StatusSwitchingProtocols { // an upgrade's body must stay a ReadWriteCloser
+					resp.Body = &unswapTrailer{ReadCloser: resp.Body, resp: resp, swapped: swapped}
+				}
 				return nil
 			},
+			ErrorLog: quiet.ErrorLog,
 			// Never the transport's error: it can quote the request, real key and all.
 			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 				line := "reet: " + host + " did not answer."
@@ -259,6 +271,21 @@ func (p *Proxy) forward(scheme, host string, port int, s *stream, tr http.RoundT
 			},
 		}).ServeHTTP(w, r)
 	}
+}
+
+// unswapTrailer puts the fakes back in a response's trailers, which are filled in once its body is read.
+type unswapTrailer struct {
+	io.ReadCloser
+	resp    *http.Response
+	swapped []Key
+}
+
+func (u *unswapTrailer) Read(b []byte) (int, error) {
+	n, err := u.ReadCloser.Read(b)
+	if err == io.EOF {
+		Unswap(u.resp.Trailer, u.swapped)
+	}
+	return n, err
 }
 
 // serveStream hands serve one end of a pipe whose other end carries the stream's bytes, and returns when either is

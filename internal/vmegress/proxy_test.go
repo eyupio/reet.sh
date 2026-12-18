@@ -260,7 +260,9 @@ func TestARequestToAHostWithAKeyIsOpenedAndSwapped(t *testing.T) {
 				seen = append(seen, r.Host+" "+r.URL.Path+" "+r.Header.Get("Authorization"))
 				mu.Unlock()
 				w.Header().Set("X-Echo", r.Header.Get("Authorization"))
+				w.Header().Set("Trailer", "X-Echo-Trailer")
 				io.WriteString(w, "ok")
+				w.Header().Set("X-Echo-Trailer", r.Header.Get("Authorization"))
 			}))
 			defer srv.Close()
 			log := &logBuf{}
@@ -307,6 +309,9 @@ func TestARequestToAHostWithAKeyIsOpenedAndSwapped(t *testing.T) {
 			}
 			if got := r.Header.Get("X-Echo"); got != "Bearer "+k.Fake {
 				t.Errorf("response header %q, want the fake put back", got)
+			}
+			if got := r.Trailer.Get("X-Echo-Trailer"); got != "Bearer "+k.Fake {
+				t.Errorf("response trailer %q, want the fake put back", got)
 			}
 			mu.Lock()
 			if len(seen) != 1 || seen[0] != "api.github.com /user Bearer "+k.Real {
@@ -399,6 +404,32 @@ func TestAPlainRequestIsRebuiltFromItsAuthority(t *testing.T) {
 	lines := log.lines(t, 2)
 	checkLine(t, lines[0], "archive.example", 80, "splice", nil, "")
 	checkLine(t, lines[1], "elsewhere.example", 80, "refuse", nil, line)
+}
+
+func TestAPlainRequestNeverCarriesARealKey(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1) }))
+	defer srv.Close()
+	k := Key{Name: "GH_TOKEN", Real: "gho_REALREALREALREALREALREALREAL1234", Fake: "gho_FAKEFAKEFAKEFAKEFAKEFAKEFAKE5678",
+		Routes: []Route{{Host: "api.github.com"}, {Host: "api.github.com", Port: 80}}}
+	d := &dialTo{addr: srv.Listener.Addr().String()}
+	p := &Proxy{Rules: Rules{Allow: []string{"api.github.com"}, Keys: []Key{k}}, Dial: d.Dial}
+	cc := guest(t, p)
+	for _, target := range []string{"http://api.github.com:443/user", "http://api.github.com/user"} {
+		req, _ := http.NewRequest("GET", target, nil)
+		req.Header.Set("Authorization", "Bearer "+k.Fake)
+		resp, err := cc.RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		if line := "reet: the key GH_TOKEN is not routed to api.github.com."; resp.StatusCode != 403 || string(body) != line+"\n" {
+			t.Errorf("%s: %d %q", target, resp.StatusCode, body)
+		}
+	}
+	if len(d.asks) != 0 || hits.Load() != 0 {
+		t.Errorf("dialled %v, upstream got %d requests", d.asks, hits.Load())
+	}
 }
 
 func TestAWebSocketUpgradeOnAKeyedHostIsSwappedAtTheHandshake(t *testing.T) {

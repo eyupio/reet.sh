@@ -14,3 +14,6 @@ newest is; it fails with the cap removed.
 
 Not checked. Minting cost under a guest that names a new host each time (one P-256 key and signature each, bounded by
 the 256 in-flight places).
+
+Also. `scripts/vm-fence-checks.sh` asks for the real `CLAUDE_CODE_OAUTH_TOKEN` too (hidden, like the others) and
+searches for it in check 6: a machine that hands VMs only that token had no leak search for it.

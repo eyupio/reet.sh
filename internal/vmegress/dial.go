@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/netguard"
 )
@@ -15,7 +16,7 @@ import (
 // reach: the host and its network, unless the machine lists that exact address.
 type Dialer struct {
 	Resolve func(ctx context.Context, host string) ([]netip.Addr, error)
-	Own     func() []netip.Addr
+	Own     func() ([]netip.Addr, error)
 	Listed  []netip.Addr
 }
 
@@ -38,13 +39,19 @@ func (d Dialer) Dial(ctx context.Context, host string, port int) (net.Conn, stri
 	}
 	own := d.Own
 	if own == nil {
-		own = ownAddrs
+		own = interfaceAddrs
+	}
+	// When the host's addresses cannot be read, only a listed address passes.
+	ownAddrs, ownErr := own()
+	listed := make([]netip.Addr, len(d.Listed))
+	for i, a := range d.Listed {
+		listed[i] = a.Unmap()
 	}
 	var ok []netip.Addr
 	first := ""
 	for _, a := range addrs {
 		a = a.Unmap()
-		if slices.Contains(d.Listed, a) || (netguard.Public(net.IP(a.AsSlice())) && !slices.Contains(own(), a)) {
+		if slices.Contains(listed, a) || (ownErr == nil && netguard.Public(net.IP(a.AsSlice())) && !slices.Contains(ownAddrs, a)) {
 			ok = append(ok, a)
 		} else if first == "" {
 			first = a.String()
@@ -53,7 +60,7 @@ func (d Dialer) Dial(ctx context.Context, host string, port int) (net.Conn, stri
 	if len(ok) == 0 {
 		return nil, fmt.Sprintf("reet: %s resolves to %s, an address of the host or its network.", host, first)
 	}
-	var nd net.Dialer
+	nd := net.Dialer{Timeout: 10 * time.Second}
 	for _, a := range ok {
 		if c, err := nd.DialContext(ctx, "tcp", net.JoinHostPort(a.String(), strconv.Itoa(port))); err == nil {
 			return c, ""
@@ -62,13 +69,16 @@ func (d Dialer) Dial(ctx context.Context, host string, port int) (net.Conn, stri
 	return nil, fmt.Sprintf("reet: %s did not answer.", host)
 }
 
-func ownAddrs() []netip.Addr {
+func interfaceAddrs() ([]netip.Addr, error) {
+	ifaddrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil, err
+	}
 	var out []netip.Addr
-	ifaddrs, _ := net.InterfaceAddrs()
 	for _, ia := range ifaddrs {
 		if p, err := netip.ParsePrefix(ia.String()); err == nil {
 			out = append(out, p.Addr().Unmap())
 		}
 	}
-	return out
+	return out, nil
 }

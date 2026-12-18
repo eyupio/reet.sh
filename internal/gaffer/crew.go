@@ -55,7 +55,7 @@ func crewTier(in store.GafferCrewTier) (store.GafferCrewTier, error) {
 		}
 		return out, nil
 	}
-	if !terminalproto.ReviewedChatTool(out.Tool) || out.Model != "" && !terminalproto.ValidModel(out.Model) || out.Effort != "" && !terminalproto.ValidModel(out.Effort) {
+	if !validAgentChoice(out.Tool, out.Model, out.Effort) {
 		return out, bad
 	}
 	if out.Provider != "" && (!terminalproto.ToolTakesProvider(out.Tool) || !terminalproto.ValidProvider(out.Provider)) {
@@ -114,7 +114,7 @@ func stageBackup(in *store.GafferStageAgent, tool, model, effort, provider strin
 		return nil, nil
 	}
 	out := store.GafferStageAgent{Tool: in.Tool, Model: strings.TrimSpace(in.Model), Effort: strings.TrimSpace(in.Effort), Provider: strings.TrimSpace(in.Provider)}
-	if !terminalproto.ReviewedChatTool(out.Tool) || out.Model != "" && !terminalproto.ValidModel(out.Model) || out.Effort != "" && !terminalproto.ValidModel(out.Effort) {
+	if !validAgentChoice(out.Tool, out.Model, out.Effort) {
 		return nil, invalid("sessions", "Choose a backup agent that can run a Gaffer chat, with a model and effort it accepts.")
 	}
 	if out.Provider != "" && (!terminalproto.ToolTakesProvider(out.Tool) || !terminalproto.ValidProvider(out.Provider)) {

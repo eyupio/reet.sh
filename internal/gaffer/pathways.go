@@ -121,7 +121,7 @@ func cleanPathway(p store.GafferPathway) (store.GafferPathway, error) {
 		if st.Agent != nil {
 			a := *st.Agent
 			a.Model, a.Effort, a.Provider = strings.TrimSpace(a.Model), strings.TrimSpace(a.Effort), strings.TrimSpace(a.Provider)
-			if !terminalproto.ReviewedChatTool(a.Tool) || a.Model != "" && !terminalproto.ValidModel(a.Model) || a.Effort != "" && !terminalproto.ValidModel(a.Effort) {
+			if !validAgentChoice(a.Tool, a.Model, a.Effort) {
 				return p, invalid("stages", "Choose an agent, model and effort reet offers for each stage.")
 			}
 			if a.Provider != "" && (!terminalproto.ToolTakesProvider(a.Tool) || !terminalproto.ValidProvider(a.Provider)) {

@@ -1,13 +1,20 @@
 package scan
 
 import (
+	"context"
 	"encoding/base64"
+	"encoding/json"
+	"net"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 	"github.com/eyupio/reet.sh/internal/vmegress"
+	"github.com/eyupio/reet.sh/internal/vmhost"
 )
 
 func vmSettingsOf(t *testing.T, config string) *vmSettings {
@@ -235,5 +242,175 @@ func TestSigninSetSaysWhereAKeyGoes(t *testing.T) {
 	typed(t, "ghp_abcdefghijklmnopqrstuvwxyz\n")
 	if out := vmOK(t, config, "signin", "set", "GH_TOKEN", "--to", "a.example", "--to", "b.example/x"); !strings.Contains(out, "GH_TOKEN goes to a.example, b.example/x.\n") {
 		t.Fatalf("given: %q", out)
+	}
+}
+
+const fenceKey = "sk-ant-api03-RealRealRealRealRealReal123"
+
+// fencedMachine is vmMachine with VMs on, ANTHROPIC_API_KEY set to fenceKey, and a stand-in for the VM's proxy
+// that takes its configuration and waits. served is what each start handed its guest.
+func fencedMachine(t *testing.T) (config string, h *vmhost.Host, served *[]map[string]string) {
+	t.Helper()
+	onLinux(t)
+	config, h = vmMachine(t)
+	h.Reet = filepath.Join(t.TempDir(), "reet")
+	if err := os.WriteFile(h.Reet, []byte("#!/bin/sh\ncat <&3 >/dev/null\nsleep 60 & child=$!\ntrap 'kill $child; exit 0' TERM\nwait\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	vmOK(t, config, "on")
+	typed(t, fenceKey+"\n")
+	vmOK(t, config, "signin", "set", "ANTHROPIC_API_KEY")
+	served = &[]map[string]string{}
+	vmServe = func(_ context.Context, _ *vmhost.Host, _ string, values map[string]string, _ func() (vmhost.Enrolment, error)) (vmhost.Served, error) {
+		*served = append(*served, values)
+		return vmhost.Served{Enrolled: true}, nil
+	}
+	return config, h, served
+}
+
+// keptFromBefore is a fenced machine with a VM, a, made and kept before the fence.
+func keptFromBefore(t *testing.T) (config string, h *vmhost.Host, served *[]map[string]string) {
+	t.Helper()
+	config, h, served = fencedMachine(t)
+	vmOK(t, config, "start", "a")
+	if err := h.Stop("a", 0); err != nil {
+		t.Fatal(err)
+	}
+	vmOK(t, config, "fence", "on")
+	*served = nil
+	return config, h, served
+}
+
+const notFenceableA = "a was made before this machine was fenced, so it cannot start fenced. To push its work, start it once unfenced: reet agent vm start a --unfenced-once"
+
+func TestAFencedStartHandsFakesAndTheAuthority(t *testing.T) {
+	config, h, served := fencedMachine(t)
+	if err := editAgentConfig(config, func(c *agentConfig) error { c.VMs.TemplateFenceable = true; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	vmOK(t, config, "fence", "on")
+	vmOK(t, config, "start", "a")
+	if r := makeVM(t, t.Context(), config, "b"); r != (terminalproto.VMMakeResult{}) {
+		t.Fatalf("the controller's start: %+v", r)
+	}
+	if vms, _ := h.List(); len(vms) != 2 || !vms[0].Fenced || !vms[0].Running || !vms[1].Fenced || !vms[1].Running {
+		t.Fatalf("the VMs: %+v", vms)
+	}
+	if len(*served) != 2 {
+		t.Fatalf("served %d times", len(*served))
+	}
+	for _, values := range *served {
+		if fake := values["ANTHROPIC_API_KEY"]; fake == fenceKey || !strings.HasPrefix(fake, "sk-ant-api03-") || values["REET_EGRESS_CA"] == "" {
+			t.Fatalf("handed %v", values)
+		}
+		for _, v := range values {
+			if strings.Contains(v, fenceKey) {
+				t.Fatal("a real value was handed to the guest")
+			}
+		}
+	}
+}
+
+func TestAKeptVMFromBeforeTheFenceIsRefusedWithTheOneOffOffer(t *testing.T) {
+	config, h, served := keptFromBefore(t)
+	if _, err := vm(t, config, "start", "a"); err == nil || err.Error() != notFenceableA {
+		t.Fatalf("err %v", err)
+	}
+	if vms, _ := h.List(); len(vms) != 1 || vms[0].Running || len(*served) != 0 {
+		t.Fatalf("the VM: %+v, served %v", vms, *served)
+	}
+}
+
+func TestUnfencedOnceStartsWithTheRealValuesAndSaysSo(t *testing.T) {
+	config, h, served := keptFromBefore(t)
+	if out := vmOK(t, config, "start", "a", "--unfenced-once"); !strings.Contains(out, "Started a unfenced, this once.\n") {
+		t.Fatalf("out %q", out)
+	}
+	if len(*served) != 1 || (*served)[0]["ANTHROPIC_API_KEY"] != fenceKey {
+		t.Fatalf("served %v", *served)
+	}
+	if vms, _ := h.List(); len(vms) != 1 || !vms[0].Running || vms[0].Fenced || !vmSettingsOf(t, config).Fence {
+		t.Fatalf("the VM: %+v", vms)
+	}
+	if _, err := vm(t, config, "stop", "a", "--unfenced-once"); err == nil {
+		t.Fatal("--unfenced-once was taken by stop")
+	}
+}
+
+func TestTheControllersStartOfAnOldKeptVMIsRefusedWithAReason(t *testing.T) {
+	config, h, served := keptFromBefore(t)
+	if r := againVM(t, config, "a"); r != vmFailed(vmPlain("%s", notFenceableA)) {
+		t.Fatalf("the answer: %+v", r)
+	}
+	if vms, _ := h.List(); len(vms) != 1 || vms[0].Running || len(*served) != 0 {
+		t.Fatalf("the VM: %+v, served %v", vms, *served)
+	}
+	long := strings.Repeat("x", 31)
+	if got := vmPlain("%s", vmNotFenceable(long)); len(got) > terminalproto.MaxVMMakeDetail {
+		t.Fatalf("not trimmed: %d", len(got))
+	}
+}
+
+func TestTheEgressCommandSaysNothingOfItsConfiguration(t *testing.T) {
+	old := vmEgressConfig
+	t.Cleanup(func() { vmEgressConfig = old })
+	vmEgressConfig = func() *os.File {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.WriteString(`{"Rules": "` + fenceKey)
+		w.Close()
+		return r
+	}
+	socket := filepath.Join(t.TempDir(), "egress.sock")
+	err := runVMEgress(t.Context(), []string{"--socket", socket})
+	if err == nil || strings.Contains(err.Error(), fenceKey) || strings.Contains(err.Error(), "Rules") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestTheEgressCommandServesQEMUsSocketUntilStopped(t *testing.T) {
+	old := vmEgressConfig
+	t.Cleanup(func() { vmEgressConfig = old })
+	config, err := json.Marshal(vmegress.Config{Rules: vmegress.Rules{Allow: []string{"pypi.org"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vmEgressConfig = func() *os.File {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Write(config)
+		w.Close()
+		return r
+	}
+	dir := t.TempDir()
+	socket := filepath.Join(dir, "egress.sock")
+	qemu, err := net.Listen("unix", socket) // QEMU owns the socket; the proxy dials it
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer qemu.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- runVMEgress(ctx, []string{"--socket", socket}) }()
+	c, err := qemu.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("it did not stop")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "egress.log")); err != nil {
+		t.Fatal("no log beside the socket:", err)
 	}
 }

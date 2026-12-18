@@ -7,13 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/netip"
+	"net/url"
 	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/vmegress"
+	"github.com/eyupio/reet.sh/internal/vmhost"
 )
 
 // caRollWithin is how long before the newest authority expires that a new one is made.
@@ -107,6 +110,60 @@ func (s *vmSettings) egressConfig(controller string, relays []string, now time.T
 		}
 	}
 	return cfg, handed, nil
+}
+
+// vmStart starts name, fenced where the machine is unless unfenced is set, and gives what its guest is to be handed:
+// the real sign-ins unfenced, the stand-ins, plain values and REET_EGRESS_CA fenced. A fenced start saves the
+// settings first, as their authority may have rolled.
+func vmStart(config string, c agentConfig, h *vmhost.Host, name string, unfenced bool) (map[string]string, error) {
+	_, values := c.VMs.signIns()
+	o := vmhost.StartOptions{Fenceable: c.VMs != nil && c.VMs.TemplateFenceable}
+	if unfenced || c.VMs == nil || !c.VMs.Fence {
+		_, err := h.StartWith(name, o)
+		return values, err
+	}
+	controller, err := vmSpliced(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	var cfg vmegress.Config
+	if err := editAgentConfig(config, func(s *agentConfig) error {
+		if s.VMs == nil {
+			s.VMs = &vmSettings{}
+		}
+		var err error
+		// shortcut: the relays are not in the enrolment (the private connection's address is fetched at each
+		// connect), so only the controller is spliced; add them once the agent keeps that address.
+		cfg, values, err = s.VMs.egressConfig(controller, nil, time.Now())
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	o.Fence = &cfg
+	_, err = h.StartWith(name, o)
+	return values, err
+}
+
+// vmSpliced is the controller's host:port from the enrolment, which a fenced VM's proxy splices unread. It never
+// comes from the guest.
+func vmSpliced(server string) (string, error) {
+	u, err := url.Parse(server)
+	if err != nil || u.Hostname() == "" {
+		return "", errors.New("This machine's controller address cannot be read, so a fenced VM cannot reach it.")
+	}
+	port := u.Port()
+	if port == "" {
+		port = "443"
+		if u.Scheme == "http" {
+			port = "80"
+		}
+	}
+	return net.JoinHostPort(u.Hostname(), port), nil
+}
+
+// vmNotFenceable is why a kept VM from before the fence is not started fenced, with the one-off way to push its work.
+func vmNotFenceable(name string) string {
+	return fmt.Sprintf("%s was made before this machine was fenced, so it cannot start fenced. To push its work, start it once unfenced: reet agent vm start %s --unfenced-once", name, name)
 }
 
 // vmFenceOn fences the machine's VMs. A key with no route stops it, and the names are printed.

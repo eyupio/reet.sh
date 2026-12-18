@@ -28,7 +28,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/vmhost"
 )
 
-const agentVMUsage = "reet agent vm setup|status|on|off|only on|only off|limits|prepare|signin set NAME [--to ROUTE]... [--plain]|signin remove NAME|fence on|fence off|allow add HOST|allow remove HOST|allow list|allow --project-cap N|start NAME|stop NAME|destroy NAME --confirm [--config PATH]; limits [--vms N] [--cpus N] [--memory-mib N] [--disk-gib N]; prepare [--agent claude] [--setup FILE] [--image FILE]; setup [--offer]"
+const agentVMUsage = "reet agent vm setup|status|on|off|only on|only off|limits|prepare|signin set NAME [--to ROUTE]... [--plain]|signin remove NAME|fence on|fence off|allow add HOST|allow remove HOST|allow list|allow --project-cap N|start NAME [--unfenced-once]|stop NAME|destroy NAME --confirm [--config PATH]; limits [--vms N] [--cpus N] [--memory-mib N] [--disk-gib N]; prepare [--agent claude] [--setup FILE] [--image FILE]; setup [--offer]"
 
 // vmStopGrace is how long a guest gets to shut itself down before its VM is
 // ended as a power cut would end it.
@@ -357,10 +357,13 @@ func vmAgain(ctx context.Context, config, version string, c agentConfig, h *vmho
 		return failed("This machine has no VM called %s.", name)
 	}
 	h.Refuse = vmRefuseLocked(config)
-	if _, err := h.Start(name); err != nil {
+	values, err := vmStart(config, c, h, name, false)
+	if errors.Is(err, vmhost.ErrNotFenceable) {
+		return failed("%s", vmNotFenceable(name))
+	}
+	if err != nil {
 		return failed("%v", err)
 	}
-	_, values := c.VMs.signIns()
 	limited, cancel := context.WithTimeout(ctx, vmSignInWait)
 	defer cancel()
 	// An enrolled VM asks for no enrolment, and spends no code.
@@ -421,13 +424,13 @@ func vmMake(config, version string) func(context.Context, string, bool) terminal
 			marked = true
 			return nil
 		}
-		if _, err := h.Start(name); err != nil {
+		values, err := vmStart(config, c, h, name, false)
+		if err != nil {
 			if marked {
 				os.Remove(mark)
 			}
 			return failed("%v", err)
 		}
-		_, values := c.VMs.signIns()
 		limited, cancel := context.WithTimeout(ctx, vmSignInWait)
 		var as atomic.Pointer[string]
 		served, err := vmServe(limited, h, name, values, vmEnrolment(limited, c, name, version, &as))
@@ -817,8 +820,17 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 		fmt.Fprintln(out, "Virtual machines on this machine, each a copy of its template that reet starts and stops. Off until reet agent vm on.\nsetup asks about each step in turn: turning VMs on, making the template with Claude Code, and the sign-ins each VM is handed. The other commands are those steps one at a time.\nstart also enrols a new VM under this machine, with terminal access on, so it is listed under this machine in reet; a VM started again is enrolled already.\nstop keeps the VM's disk, so start boots it again as it was; destroy deletes the disk.\nprepare makes the template every VM starts as: a stock image with reet, tmux, git and gh, Claude Code with --agent claude, and whatever a --setup script installs.\nsignin set NAME asks for a value (an API key, a token; it is not shown, and may be piped in) that each VM is handed as NAME when it starts, in memory only; signin remove NAME stops that.")
 		return nil
 	}
-	if args[0] == "take-signins" {
+	switch args[0] {
+	case "take-signins":
 		return runVMTakeSignIns(args[1:], out)
+	case "egress", "bridge":
+		// Run by vmhost beside QEMU, and by a fenced guest's unit: neither is in the usage.
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if args[0] == "egress" {
+			return runVMEgress(ctx, args[1:])
+		}
+		return runVMBridge(ctx, args[1:])
 	}
 	mode, verb, name, rest := args[0], "", "", args[1:]
 	switch mode {
@@ -863,6 +875,7 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 	f.SetOutput(out)
 	config := f.String("config", agentConfigPath(), "private machine enrolment file")
 	confirm := f.Bool("confirm", false, "with destroy: delete the VM's disk")
+	unfencedOnce := f.Bool("unfenced-once", false, "with start: start a VM unfenced this once, with the real sign-ins")
 	var given vmhost.Limits
 	f.IntVar(&given.MaxVMs, "vms", 0, "with limits: VMs running at once (1–16)")
 	f.IntVar(&given.CPUs, "cpus", 0, "with limits: CPUs for each VM (1–32)")
@@ -891,7 +904,7 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 		capGiven && (mode != "allow" || verb != "") || mode == "allow" && verb == "" && !capGiven {
 		return usage
 	}
-	if f.NArg() != 0 || (set["confirm"] && mode != "destroy") || (limitGiven && mode != "limits") || (prepareGiven && mode != "prepare") {
+	if f.NArg() != 0 || (set["confirm"] && mode != "destroy") || (set["unfenced-once"] && mode != "start") || (limitGiven && mode != "limits") || (prepareGiven && mode != "prepare") {
 		return usage
 	}
 	for _, agent := range agents {
@@ -1200,11 +1213,19 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 				made = made && vm.Name != name
 			}
 		}
-		if _, err := h.Start(name); err != nil {
+		values, err := vmStart(path, c, h, name, *unfencedOnce)
+		if errors.Is(err, vmhost.ErrNotFenceable) && !made {
+			return errors.New(vmNotFenceable(name))
+		}
+		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "Started %s.\n", name)
-		names, values := c.VMs.signIns()
+		if *unfencedOnce {
+			fmt.Fprintf(out, "Started %s unfenced, this once.\n", name)
+		} else {
+			fmt.Fprintf(out, "Started %s.\n", name)
+		}
+		names, _ := c.VMs.signIns()
 		// The VM runs either way: a guest that does not answer, and an owner
 		// who stops waiting, leave it as it is.
 		stopped, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGHUP, syscall.SIGTERM)

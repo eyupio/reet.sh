@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -530,5 +531,26 @@ func TestTheEgressCommandSaysWhenItsProxyStopped(t *testing.T) {
 	err := runVMEgress(t.Context(), []string{"--socket", filepath.Join(t.TempDir(), "egress.sock")})
 	if err == nil || err.Error() != "the VM's proxy could not read its configuration" {
 		t.Fatalf("a configuration it cannot use: %v", err)
+	}
+}
+
+func TestTheVMReportStopsAFencedVMWhoseProxyDied(t *testing.T) {
+	config, h, _ := fencedMachine(t)
+	if err := editAgentConfig(config, func(c *agentConfig) error { c.VMs.TemplateFenceable = true; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	vmOK(t, config, "fence", "on")
+	vmOK(t, config, "start", "a")
+	var r struct{ QEMUPid, EgressPid int }
+	b, _ := os.ReadFile(filepath.Join(h.Dir, "a", "vm.json"))
+	if err := json.Unmarshal(b, &r); err != nil || r.QEMUPid == 0 || r.EgressPid == 0 {
+		t.Fatalf("record %s: %v", b, err)
+	}
+	syscall.Kill(r.EgressPid, syscall.SIGKILL)
+	reported(t, vmHostReport(config))
+	for end := time.Now().Add(10 * time.Second); syscall.Kill(r.QEMUPid, 0) == nil; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("QEMU still runs without its proxy after a report")
+		}
 	}
 }

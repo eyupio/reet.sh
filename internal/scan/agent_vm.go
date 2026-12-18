@@ -166,6 +166,7 @@ func vmHostReport(config string) func() *terminalproto.VMHost {
 			checking = true
 			check := vmCheck
 			go func() {
+				h.List() // which stops a fenced VM's QEMU whose proxy has gone, and the other way round
 				found := check(h, c, true)
 				mu.Lock()
 				missing, checked, template, checking = found, time.Now(), made, false

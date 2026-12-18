@@ -80,7 +80,7 @@ func sameProcess(pid int, start uint64) bool {
 }
 
 // List gives the machine's VMs by name. A directory that holds no readable
-// record is not a VM and is left out.
+// record is not a VM and is left out. A fenced VM half gone is stopped.
 func (h *Host) List() ([]VM, error) {
 	entries, err := os.ReadDir(h.Dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -97,7 +97,11 @@ func (h *Host) List() ([]VM, error) {
 			continue
 		}
 		vm := VM{Name: r.Name, Fenced: r.Fenced}
-		// A fenced VM whose proxy has gone has no way out, and is stopped.
+		// A fenced VM's QEMU and proxy run together: whichever has gone, the other is stopped. QEMU has no way out
+		// without its proxy, and the proxy holds the real keys.
+		if r.Fenced && sameProcess(r.QEMUPid, r.QEMUStart) != sameProcess(r.EgressPid, r.EgressStart) {
+			h.stop(r, 0)
+		}
 		if sameProcess(r.QEMUPid, r.QEMUStart) && (!r.Fenced || sameProcess(r.EgressPid, r.EgressStart)) {
 			vm.Running, vm.PID, vm.StartedAt = true, r.QEMUPid, r.StartedAt
 		}

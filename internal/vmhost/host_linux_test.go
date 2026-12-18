@@ -935,7 +935,8 @@ func TestStoppingAFencedVMEndsItsEgressProcess(t *testing.T) {
 	}
 }
 
-func TestAFencedVMWhoseEgressDiedIsNotRunning(t *testing.T) {
+// A fenced VM's QEMU and proxy run together: whichever has gone, the other is stopped when the VMs are next listed.
+func TestAFencedVMWhoseEgressDiedIsStopped(t *testing.T) {
 	h, _ := standIns(t)
 	if _, err := h.StartWith("a", fenced()); err != nil {
 		t.Fatal(err)
@@ -948,11 +949,34 @@ func TestAFencedVMWhoseEgressDiedIsNotRunning(t *testing.T) {
 	if vms, _ := h.List(); len(vms) != 1 || vms[0].Running || vms[0].PID != 0 {
 		t.Fatalf("List = %+v, want a VM that is not running", vms)
 	}
-	if err := h.Stop("a", 0); err != nil {
-		t.Fatal(err)
-	}
 	if !gone(r.QEMUPid, r.QEMUStart) {
-		t.Fatal("QEMU is still running")
+		t.Fatal("QEMU is still running without its proxy")
+	}
+}
+
+func TestAFencedVMWhoseQEMUExitedHasItsProxyStopped(t *testing.T) {
+	for _, how := range []string{"List", "StopAll"} {
+		t.Run(how, func(t *testing.T) {
+			h, _ := standIns(t)
+			if _, err := h.StartWith("a", fenced()); err != nil {
+				t.Fatal(err)
+			}
+			r, _ := h.read("a")
+			syscall.Kill(r.QEMUPid, syscall.SIGKILL) // a guest that powered itself off
+			if !gone(r.QEMUPid, r.QEMUStart) {
+				t.Fatal("the stand-in did not die")
+			}
+			if how == "List" {
+				if vms, _ := h.List(); len(vms) != 1 || vms[0].Running {
+					t.Fatalf("List = %+v, want a VM that is not running", vms)
+				}
+			} else if _, err := h.StopAll(0); err != nil {
+				t.Fatal(err)
+			}
+			if !gone(r.EgressPid, r.EgressStart) {
+				t.Fatal("the proxy, which holds the real keys, outlived QEMU")
+			}
+		})
 	}
 }
 
@@ -1056,7 +1080,7 @@ func TestStartingAgainEndsAQEMULeftWithoutItsProxy(t *testing.T) {
 	}
 }
 
-func TestAQEMUWhoseProxyDiedStillCountsAgainstTheLimit(t *testing.T) {
+func TestAQEMUWhoseProxyDiedIsStoppedBeforeTheLimitIsCounted(t *testing.T) {
 	h, _ := standIns(t)
 	h.Limits.MaxVMs = 1
 	if _, err := h.StartWith("a", fenced()); err != nil {
@@ -1067,7 +1091,10 @@ func TestAQEMUWhoseProxyDiedStillCountsAgainstTheLimit(t *testing.T) {
 	if !gone(r.EgressPid, r.EgressStart) {
 		t.Fatal("the stand-in did not die")
 	}
-	if _, err := h.Start("b"); err == nil || err.Error() != "This machine runs at most 1 VMs at once and 1 are running." {
+	if _, err := h.Start("b"); err != nil {
 		t.Fatalf("Start = %v", err)
+	}
+	if !gone(r.QEMUPid, r.QEMUStart) {
+		t.Fatal("QEMU is still running without its proxy")
 	}
 }

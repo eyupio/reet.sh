@@ -109,6 +109,34 @@ func TestTheEgressProcessDialsUntilTheSocketIsThere(t *testing.T) {
 	}
 }
 
+// QEMU keeps its socket listening while the VM runs, so once it has been reached, a socket gone or refusing means QEMU
+// has gone, and the proxy, which holds the real keys, ends with it.
+func TestTheEgressProcessEndsOnceQEMUHasGone(t *testing.T) {
+	for name, unlink := range map[string]bool{"socket removed": true, "socket left behind": false} {
+		t.Run(name, func(t *testing.T) {
+			socket := filepath.Join(t.TempDir(), "egress.sock")
+			l, err := net.Listen("unix", socket)
+			if err != nil {
+				t.Fatal(err)
+			}
+			l.(*net.UnixListener).SetUnlinkOnClose(unlink)
+			done := make(chan error, 1)
+			go func() { done <- RunHost(t.Context(), socket, strings.NewReader(`{}`), io.Discard) }()
+			cc := guestOn(t, l)
+			l.Close()
+			cc.Close()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the egress process outlived QEMU")
+			}
+		})
+	}
+}
+
 func TestAnUnreadableConfigIsReportedWithoutQuotingIt(t *testing.T) {
 	secret := "gho_NEVERQUOTEDNEVERQUOTEDNEVERQUOTED99"
 	err := RunHost(context.Background(), filepath.Join(t.TempDir(), "s"), strings.NewReader(`{"Rules": `+secret), io.Discard)

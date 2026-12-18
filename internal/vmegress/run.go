@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/netip"
 	"os"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -25,7 +27,7 @@ type Config struct {
 var ErrConfig = errors.New("the egress configuration could not be read")
 
 // RunHost reads the config, closes it, and dials the unix socket QEMU listens on, serving each connection with a
-// Proxy. When a connection ends or a dial fails it dials again, until ctx ends.
+// Proxy. When a connection ends or a dial fails it dials again, until ctx ends, or until QEMU, once reached, has gone.
 func RunHost(ctx context.Context, socket string, config io.Reader, log io.Writer) error {
 	return runHost(ctx, socket, config, log, nil)
 }
@@ -53,10 +55,15 @@ func runHost(ctx context.Context, socket string, config io.Reader, log io.Writer
 	if tune != nil {
 		tune(p)
 	}
+	reached := false
 	for {
-		if c, err := (&net.Dialer{}).DialContext(ctx, "unix", socket); err == nil {
+		c, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		if err == nil {
+			reached = true
 			p.ServeConn(ctx, c) // returns once QEMU's end, or the guest's bridge, has gone
 			c.Close()
+		} else if reached && (errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED)) {
+			return nil // QEMU listens for as long as it runs, so it has gone: the keys go with it
 		}
 		select {
 		case <-ctx.Done():

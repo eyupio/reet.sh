@@ -27,3 +27,5 @@ func (h *Host) GiveSignIns(context.Context, string, map[string]string) error {
 func (h *Host) Serve(context.Context, string, map[string]string, func() (Enrolment, error)) (Served, error) {
 	return Served{}, errNotLinux
 }
+
+func systemdScope() []string { return nil }

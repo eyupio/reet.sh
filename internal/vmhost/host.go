@@ -28,6 +28,9 @@ type Host struct {
 	// itself, and its error refuses the start. A lock taken while the start
 	// waited its turn is seen there and nowhere earlier.
 	Refuse func() error
+	// scope, when set, gives the command that runs a program in a systemd scope of its own, or nothing. A VM's
+	// programs then live outside the agent's control group, so a restart of the agent's unit does not end them.
+	scope func() []string
 	// settle is how long a started QEMU is watched for an early exit.
 	settle time.Duration
 	// readFile reads the machine's resolver lists; unset, they are read
@@ -38,7 +41,7 @@ type Host struct {
 // New is the host for the agent whose home folder is home.
 func New(home string, limits Limits) *Host {
 	h := &Host{Dir: filepath.Join(home, ".reet", "vms"), Limits: limits, Accel: "kvm", settle: 3 * time.Second,
-		QEMU: "qemu-system-x86_64", QEMUImg: "qemu-img", Passt: "passt"}
+		QEMU: "qemu-system-x86_64", QEMUImg: "qemu-img", Passt: "passt", scope: systemdScope}
 	for _, program := range []*string{&h.QEMU, &h.QEMUImg, &h.Passt} {
 		// A program that is not installed keeps its bare name, and starting
 		// a VM then fails with that name in the error; Check says it first.

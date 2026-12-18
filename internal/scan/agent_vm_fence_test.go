@@ -249,8 +249,13 @@ func TestCustomHeadersArePlainByDefault(t *testing.T) {
 		t.Fatalf("handed %v keys %v err %v", handed, cfg.Rules.Keys, err)
 	}
 	s.Routes = map[string][]string{"ANTHROPIC_CUSTOM_HEADERS": {"example.org"}}
+	// A header line has a space and a colon after its tag, which no key alphabet holds, so it is refused routed.
+	if _, _, err = s.egressConfig("c:443", nil, nil, time.Now()); err == nil || strings.Contains(err.Error(), "one-two") {
+		t.Fatalf("a header line was taken as a key: %v", err)
+	}
+	s.SignIns["ANTHROPIC_CUSTOM_HEADERS"] = "hdr-0123456789abcdefghijk"
 	cfg, handed, err = s.egressConfig("c:443", nil, nil, time.Now())
-	if err != nil || len(cfg.Rules.Keys) != 1 || handed["ANTHROPIC_CUSTOM_HEADERS"] == "X-Thing: one-two-three-four" {
+	if err != nil || len(cfg.Rules.Keys) != 1 || handed["ANTHROPIC_CUSTOM_HEADERS"] == "hdr-0123456789abcdefghijk" {
 		t.Fatalf("a route did not make it a key: %v %v", handed, err)
 	}
 }

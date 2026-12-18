@@ -14,10 +14,7 @@ func randomOf(alphabet string, n int) string {
 	return string(b)
 }
 
-func prefixOf(s string) string {
-	head := s[:min(16, len(s))]
-	return s[:strings.LastIndexAny(head, "-_")+1]
-}
+func prefixOf(s string) string { return fakePrefix(s) }
 
 func TestAFakeKeepsThePrefixLengthAndAlphabet(t *testing.T) {
 	cases := map[string]struct{ real, alphabet string }{
@@ -88,5 +85,57 @@ func TestAValueTooShortForSixtyFourBitsIsRefused(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "abc") {
 		t.Fatalf("the error leaks the value: %v", err)
+	}
+}
+
+// The kept prefix is the vendor's tag: words of letters, each maybe ending in digits, and their separators. A word
+// that looks random ends it, so none of the key's random part is ever kept.
+func TestAFakeKeepsOnlyTheVendorsTag(t *testing.T) {
+	tail := randomOf(alnum, 60)
+	for real, want := range map[string]string{
+		"sk-ant-api03-" + tail:       "sk-ant-api03-",
+		"sk-ant-usr-" + tail:         "sk-ant-usr-",
+		"ghp_" + tail:                "ghp_",
+		"github_pat_11" + tail:       "github_pat_",
+		"sk-ant-api03-Ab-" + tail:    "sk-ant-api03-",
+		"x7Kq9_" + tail:              "",
+		"AbCdEfGhIjKl_" + tail:       "",
+		"xoxb-1234567890-" + tail:    "xoxb-",
+		"-abc_" + tail:               "",
+		"AKIA" + randomOf(alnum, 16): "",
+	} {
+		got, err := Fake(real)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(got, want) || len(got) != len(real) {
+			t.Errorf("%.16s: fake %.16s, want the prefix %q", real, got, want)
+		}
+		if fakePrefix(real) != want {
+			t.Errorf("%.16s: kept %q, want %q", real, fakePrefix(real), want)
+		}
+	}
+}
+
+func TestAKeptFakeStandsInForANewRealValue(t *testing.T) {
+	kept, err := Fake("ghp_" + randomOf(alnum, 36))
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer := "ghp_" + randomOf(alnum, 36)
+	if got, err := Keep(newer, kept); err != nil || got != kept {
+		t.Fatalf("Keep = %q, %v; want the kept %q", got, err, kept)
+	}
+	if got, err := Keep(newer, ""); err != nil || got == "" || got == newer {
+		t.Fatalf("with nothing kept: %q, %v", got, err)
+	}
+	// A kept fake that has become the real value, or copies eight bytes of it, is not used again.
+	for _, real := range []string{kept, "ghp_" + kept[4:12] + randomOf(alnum, 28)} {
+		if got, err := Keep(real, kept); err != nil || got == kept {
+			t.Fatalf("Keep(%.12s) = %q, %v; want a new fake", real, got, err)
+		}
+	}
+	if _, err := Keep("ghp_abc", kept); err == nil {
+		t.Fatal("a value too short to fake was taken")
 	}
 }

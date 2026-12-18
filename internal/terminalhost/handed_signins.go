@@ -58,10 +58,12 @@ func handedSignIn(name string) string {
 // HandedEnv is what a session started on a VM is given on top of env: each
 // sign-in the VM was handed that env does not already set, sorted by name.
 // A session's own variables (its PATH, a key its service was given) are never
-// replaced. With GH_TOKEN among them it also names gh as git's credential
-// helper for github.com, as environment, so that a push from the session
-// works and nothing is written in the guest; settings env already gives git
-// that way are left alone. On an ordinary machine it is nothing.
+// replaced, and no name starting REET_, which are reet's own, is handed on. In
+// a fenced VM it then adds vmhost.FenceEnv, by the same rule. With GH_TOKEN
+// among them it also names gh as git's credential helper for github.com, as
+// environment, so that a push from the session works and nothing is written
+// in the guest; settings env already gives git that way are left alone. On an
+// ordinary machine it is nothing.
 func HandedEnv(env []string) []string {
 	has := map[string]bool{}
 	for _, entry := range env {
@@ -71,11 +73,18 @@ func HandedEnv(env []string) []string {
 	handed := handedSignIns()
 	var out []string
 	for name, value := range handed {
-		if !has[name] {
+		if !has[name] && !strings.HasPrefix(name, "REET_") {
 			out = append(out, name+"="+value)
 		}
 	}
 	sort.Strings(out)
+	if vmhost.InFencedGuest() {
+		for _, entry := range vmhost.FenceEnv {
+			if name, _, _ := strings.Cut(entry, "="); !has[name] {
+				out = append(out, entry)
+			}
+		}
+	}
 	if helper := ghCredentialArgs(); len(helper) == 2 && !has["GH_TOKEN"] && !has["GIT_CONFIG_COUNT"] && handed["GH_TOKEN"] != "" {
 		key, value, _ := strings.Cut(helper[1], "=")
 		out = append(out, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0="+key, "GIT_CONFIG_VALUE_0="+value)

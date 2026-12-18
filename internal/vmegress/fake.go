@@ -7,6 +7,7 @@ import (
 	"errors"
 	"math"
 	"math/big"
+	"regexp"
 	"strings"
 )
 
@@ -22,8 +23,7 @@ const (
 // Fake returns a stand-in for a real key: same prefix, same length, characters
 // from the smallest alphabet that holds the real one. The error never quotes the value.
 func Fake(real string) (string, error) {
-	head := real[:min(16, len(real))]
-	prefix := real[:strings.LastIndexAny(head, "-_")+1]
+	prefix := fakePrefix(real)
 	rest := real[len(prefix):]
 
 	alphabet := ""
@@ -63,4 +63,33 @@ func copiesAWindow(real, fake string) bool {
 		}
 	}
 	return false
+}
+
+// tagWord is one word of a vendor's tag (sk, ant, api03, ghp, github, pat): letters of one case, maybe then digits.
+// A word of mixed case, or with digits among its letters, reads as the key's random part.
+var tagWord = regexp.MustCompile(`^(?:[a-z]{1,10}|[A-Z]{1,10})[0-9]{0,2}$`)
+
+// fakePrefix is the vendor's tag the fake keeps: within the value's prefix up to and including its last - or _ in
+// the first 16 characters, the words that look like a tag, each with its separator, up to the first that does not.
+func fakePrefix(real string) string {
+	head := real[:max(0, strings.LastIndexAny(real[:min(16, len(real))], "-_"))]
+	n := 0
+	for _, w := range strings.FieldsFunc(head, func(r rune) bool { return r == '-' || r == '_' }) {
+		if !tagWord.MatchString(w) || !strings.HasPrefix(real[n:], w) {
+			break
+		}
+		n += len(w) + 1
+	}
+	return real[:n]
+}
+
+// Keep is kept, the fake made for this key's name before, so that a kept VM's saved logins go on working. The real
+// value may have changed since; kept stands in for the new one unless it gives something of it away. Otherwise, or
+// with nothing kept, it is a new Fake. The error is Fake's, so a value that cannot be faked is refused either way.
+func Keep(real, kept string) (string, error) {
+	fresh, err := Fake(real)
+	if err != nil || kept == "" || kept == real || copiesAWindow(real, kept[len(fakePrefix(kept)):]) {
+		return fresh, err
+	}
+	return kept, nil
 }

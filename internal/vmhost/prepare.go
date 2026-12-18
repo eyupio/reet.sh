@@ -124,6 +124,23 @@ WantedBy=multi-user.target
 UNIT
 systemctl enable reet-signins.service
 
+# A fenced VM has no network device: its programs go out by this bridge to
+# the proxy on its host. Only a fenced VM has the port it needs: elsewhere
+# the bridge waits for it a while, then stops without failing.
+step="making a fenced VM go out by its host's proxy"
+cat > /etc/systemd/system/reet-bridge.service <<'UNIT'
+[Unit]
+Description=Carry this VM's connections to its host's proxy
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/reet agent vm bridge
+Restart=on-failure
+RestartSec=1
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl enable reet-bridge.service
+
 # Each VM made from this disk gets an identity of its own at its first start.
 step="finishing"
 : > /etc/machine-id

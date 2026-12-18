@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -36,6 +38,56 @@ const (
 	hostLine  = 512 << 10
 )
 
+// FencePort is a fenced guest's end of its channel to the VM's proxy: only a
+// fenced guest has it. PortNames is where the kernel names a guest's ports,
+// before udev links them under /dev. Tests point both elsewhere.
+var (
+	FencePort = "/dev/virtio-ports/reet.1"
+	PortNames = "/sys/class/virtio-ports"
+)
+
+// InFencedGuest reports whether this machine is a fenced VM's guest. The
+// kernel is asked too: udev may not have made the port's link yet.
+func InFencedGuest() bool {
+	if _, err := os.Lstat(FencePort); err == nil {
+		return true
+	}
+	names, _ := filepath.Glob(filepath.Join(PortNames, "*", "name"))
+	for _, name := range names {
+		if b, err := os.ReadFile(name); err == nil && strings.TrimSpace(string(b)) == filepath.Base(FencePort) {
+			return true
+		}
+	}
+	return false
+}
+
+// UseFenceEnv gives this process, in a fenced guest, each FenceEnv name it
+// lacks. reet's services start with a clean environment, so a long-running
+// reet calls it first, before anything reads the proxy environment.
+func UseFenceEnv() {
+	if !InFencedGuest() {
+		return
+	}
+	for _, entry := range FenceEnv {
+		if name, value, _ := strings.Cut(entry, "="); os.Getenv(name) == "" {
+			os.Setenv(name, value)
+		}
+	}
+}
+
+// FenceEnv is what everything in a fenced guest is given: it has no network
+// device, and goes out by its bridge, trusting the proxy's authority, which
+// is in the system's store. No value holds a space: systemd's list is split on them.
+var FenceEnv = []string{
+	"HTTPS_PROXY=http://127.0.0.1:3128", "HTTP_PROXY=http://127.0.0.1:3128", "ALL_PROXY=http://127.0.0.1:3128",
+	"https_proxy=http://127.0.0.1:3128", "http_proxy=http://127.0.0.1:3128", "all_proxy=http://127.0.0.1:3128",
+	"NO_PROXY=localhost,127.0.0.1,::1", "no_proxy=localhost,127.0.0.1,::1",
+	"NODE_USE_ENV_PROXY=1",
+	"NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt", "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt",
+	"REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt", "PIP_CERT=/etc/ssl/certs/ca-certificates.crt",
+	"CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt", "GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt",
+}
+
 var signInNameRE = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
 
 // ValidSignIn refuses a name that is no environment variable's and a value
@@ -57,8 +109,12 @@ func ValidSignIn(name, value string) error {
 }
 
 func validSignIns(values map[string]string) error {
-	if len(values) > MaxSignIns {
-		return fmt.Errorf("a machine hands its VMs at most %d sign-ins, not %d", MaxSignIns, len(values))
+	n := len(values)
+	if _, ok := values["REET_EGRESS_CA"]; ok {
+		n-- // reet's own value, not a sign-in
+	}
+	if n > MaxSignIns {
+		return fmt.Errorf("a machine hands its VMs at most %d sign-ins, not %d", MaxSignIns, n)
 	}
 	for name, value := range values {
 		if err := ValidSignIn(name, value); err != nil {

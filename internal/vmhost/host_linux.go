@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/filelock"
+	"github.com/eyupio/reet.sh/internal/vmegress"
 )
 
 // record is a VM's vm.json: what the host needs to find it again after the
@@ -35,6 +36,20 @@ type record struct {
 	PasstPid   int       `json:"passtPid"`
 	PasstStart uint64    `json:"passtStart"`
 	StartedAt  time.Time `json:"startedAt"`
+	// Fenced is whether this run has no network device and a proxy, the
+	// egress process. Fenceable is the disk's mark, made with it.
+	Fenced      bool   `json:"fenced,omitempty"`
+	Fenceable   bool   `json:"fenceable,omitempty"`
+	EgressPid   int    `json:"egressPid,omitempty"`
+	EgressStart uint64 `json:"egressStart,omitempty"`
+	// Fakes are the stand-ins a fenced start handed, by name, so the next one hands the same. Never a real value.
+	Fakes map[string]string `json:"fakes,omitempty"`
+}
+
+// Fakes are the stand-ins name's last fenced start handed, by key name, or none.
+func (h *Host) Fakes(name string) map[string]string {
+	r, _ := h.read(name)
+	return r.Fakes
 }
 
 func (h *Host) read(name string) (record, error) {
@@ -73,7 +88,7 @@ func sameProcess(pid int, start uint64) bool {
 }
 
 // List gives the machine's VMs by name. A directory that holds no readable
-// record is not a VM and is left out.
+// record is not a VM and is left out. A fenced VM half gone is stopped.
 func (h *Host) List() ([]VM, error) {
 	entries, err := os.ReadDir(h.Dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -89,8 +104,13 @@ func (h *Host) List() ([]VM, error) {
 		if !e.IsDir() || err != nil || r.Name != e.Name() || ValidName(r.Name) != nil {
 			continue
 		}
-		vm := VM{Name: r.Name}
-		if sameProcess(r.QEMUPid, r.QEMUStart) {
+		vm := VM{Name: r.Name, Fenced: r.Fenced}
+		// A fenced VM's QEMU and proxy run together: whichever has gone, the other is stopped. QEMU has no way out
+		// without its proxy, and the proxy holds the real keys.
+		if r.Fenced && sameProcess(r.QEMUPid, r.QEMUStart) != sameProcess(r.EgressPid, r.EgressStart) {
+			h.stop(r, 0)
+		}
+		if sameProcess(r.QEMUPid, r.QEMUStart) && (!r.Fenced || sameProcess(r.EgressPid, r.EgressStart)) {
 			vm.Running, vm.PID, vm.StartedAt = true, r.QEMUPid, r.StartedAt
 		}
 		if info, err := os.Stat(filepath.Join(h.Dir, r.Name, "disk.qcow2")); err == nil {
@@ -217,9 +237,15 @@ func (h *Host) lock() (func(), error) {
 // Start makes a VM as an overlay on the template and boots it, or boots the
 // kept disk of a VM that is stopped. It never falls back to anything else: a
 // start that cannot use KVM fails with QEMU's own error.
-func (h *Host) Start(name string) (VM, error) {
+func (h *Host) Start(name string) (VM, error) { return h.StartWith(name, StartOptions{}) }
+
+// StartWith is Start, fenced where o says so.
+func (h *Host) StartWith(name string, o StartOptions) (VM, error) {
 	if err := ValidName(name); err != nil {
 		return VM{}, err
+	}
+	if o.Fence != nil && h.Reet == "" {
+		return VM{}, errors.New("this program's own path is not known, so a fenced VM's proxy cannot start")
 	}
 	limits := h.Limits.WithDefaults()
 	if err := limits.Valid(); err != nil {
@@ -247,7 +273,8 @@ func (h *Host) Start(name string) (VM, error) {
 		if vm.Running && vm.Name == name {
 			return VM{}, fmt.Errorf("%s is already running", name)
 		}
-		if vm.Running {
+		// A QEMU whose proxy has gone is not running, but holds its share of the machine until it is stopped.
+		if r, err := h.read(vm.Name); err == nil && vm.Name != name && sameProcess(r.QEMUPid, r.QEMUStart) {
 			running++
 		}
 	}
@@ -259,6 +286,9 @@ func (h *Host) Start(name string) (VM, error) {
 	base, made := h.base(), false
 	switch info, err := os.Lstat(dir); {
 	case errors.Is(err, os.ErrNotExist):
+		if o.Fence != nil && !o.Fenceable {
+			return VM{}, ErrTemplateNotFenceable
+		}
 		// qemu-img would make the smaller disk without a word, and the guest
 		// would find its filesystem cut short.
 		if needs := virtualGiB(base); needs > limits.DiskGiB {
@@ -286,9 +316,16 @@ func (h *Host) Start(name string) (VM, error) {
 		// A kept disk stands on the base it was made from, whatever the
 		// template has become since.
 		earlier, _ := h.read(name)
-		base = earlier.Base
+		base, o.Fenceable = earlier.Base, earlier.Fenceable
+		if o.Fence != nil && !o.Fenceable {
+			return VM{}, ErrNotFenceable
+		}
+		// A QEMU left without its proxy is not running, and must not share the disk with the next.
+		if err := h.stop(earlier, 0); err != nil {
+			return VM{}, err
+		}
 	}
-	vm, err := h.boot(name, dir, disk, base, limits)
+	vm, err := h.boot(name, dir, disk, base, limits, o)
 	if err != nil && made {
 		os.RemoveAll(dir)
 	}
@@ -304,22 +341,14 @@ func said(out []byte, err error) string {
 }
 
 // boot starts passt and QEMU for a disk that exists, each in a session of
-// its own so that neither ends with the agent, and records them. base is the
-// file the disk is an overlay on, and extra is more arguments for QEMU.
-func (h *Host) boot(name, dir, disk, base string, limits Limits, extra ...string) (VM, error) {
+// its own so that neither ends with the agent, and records them. A fenced
+// VM gets its proxy in passt's place. base is the file the disk is an
+// overlay on, and extra is more arguments for QEMU.
+func (h *Host) boot(name, dir, disk, base string, limits Limits, o StartOptions, extra ...string) (VM, error) {
 	in := func(file string) string { return filepath.Join(dir, file) }
-	for _, socket := range []string{"chan.sock", "qmp.sock"} {
+	for _, socket := range []string{"chan.sock", "qmp.sock", "egress.sock"} {
 		os.Remove(in(socket)) // left by an earlier run of this VM
 	}
-	// passt and QEMU get one end each of a connected pair, so there is no
-	// socket file for another user of the host to connect to.
-	pair, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
-	if err != nil {
-		return VM{}, err
-	}
-	ends := [2]*os.File{os.NewFile(uintptr(pair[0]), "passt"), os.NewFile(uintptr(pair[1]), "qemu")}
-	defer ends[0].Close()
-	defer ends[1].Close()
 	start := func(log string, end *os.File, program string, args ...string) (*exec.Cmd, chan struct{}, error) {
 		out, err := os.OpenFile(in(log), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 		if err != nil {
@@ -337,19 +366,50 @@ func (h *Host) boot(name, dir, disk, base string, limits Limits, extra ...string
 		go func() { cmd.Wait(); close(exited) }()
 		return cmd, exited, nil
 	}
-	// --no-map-gw: the guest must not reach the host through the gateway's address.
-	passtArgs := []string{"-f", "-F", "3", "--no-map-gw"}
-	read := h.readFile
-	if read == nil {
-		read = os.ReadFile
-	}
-	dns, _ := guestDNS(read)
-	for _, addr := range dns {
-		passtArgs = append(passtArgs, "-D", addr)
-	}
-	passt, passtExited, err := start("passt.log", ends[0], h.Passt, passtArgs...)
-	if err != nil {
-		return VM{}, fmt.Errorf("passt did not start: %w", err)
+	r := record{Name: name, Base: base, Fenced: o.Fence != nil, Fenceable: o.Fenceable}
+	var helper *exec.Cmd
+	var passtExited, egressExited chan struct{}
+	var ends [2]*os.File // a fenced QEMU gets no file 3
+	var err error
+	if o.Fence != nil {
+		helper, egressExited, err = h.startEgress(in("egress.sock"), o.Fence, start)
+		if err != nil {
+			return VM{}, err
+		}
+		r.EgressPid = helper.Process.Pid
+		r.EgressStart, _ = processStart(r.EgressPid)
+		r.Fakes = map[string]string{}
+		for _, k := range o.Fence.Rules.Keys {
+			r.Fakes[k.Name] = k.Fake
+		}
+	} else {
+		// An unfenced start hands real values, and keeps the fakes for the next fenced one.
+		r.Fakes = h.Fakes(name)
+		// passt and QEMU get one end each of a connected pair, so there is no
+		// socket file for another user of the host to connect to.
+		pair, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
+		if err != nil {
+			return VM{}, err
+		}
+		ends = [2]*os.File{os.NewFile(uintptr(pair[0]), "passt"), os.NewFile(uintptr(pair[1]), "qemu")}
+		defer ends[0].Close()
+		defer ends[1].Close()
+		// --no-map-gw: the guest must not reach the host through the gateway's address.
+		passtArgs := []string{"-f", "-F", "3", "--no-map-gw"}
+		read := h.readFile
+		if read == nil {
+			read = os.ReadFile
+		}
+		dns, _ := guestDNS(read)
+		for _, addr := range dns {
+			passtArgs = append(passtArgs, "-D", addr)
+		}
+		helper, passtExited, err = start("passt.log", ends[0], h.Passt, passtArgs...)
+		if err != nil {
+			return VM{}, fmt.Errorf("passt did not start: %w", err)
+		}
+		r.PasstPid = helper.Process.Pid
+		r.PasstStart, _ = processStart(r.PasstPid)
 	}
 	cpu := "host"
 	if h.Accel != "kvm" {
@@ -359,10 +419,20 @@ func (h *Host) boot(name, dir, disk, base string, limits Limits, extra ...string
 		"-m", strconv.Itoa(limits.MemoryMiB), "-display", "none", "-no-reboot",
 		"-serial", "file:" + in("console.log"),
 		"-drive", "file=" + disk + ",if=none,id=d0,format=qcow2", "-device", "virtio-blk-pci,drive=d0",
-		"-netdev", "socket,id=n0,fd=3", "-device", "virtio-net-pci,netdev=n0",
 		"-device", "virtio-serial-pci", "-chardev", "socket,id=c0,path=" + in("chan.sock") + ",server=on,wait=off",
 		"-device", "virtserialport,chardev=c0,name=reet.0",
 		"-qmp", "unix:" + in("qmp.sock") + ",server=on,wait=off"}
+	if o.Fence != nil {
+		// -nodefaults keeps QEMU from adding a NIC of its own. What it also
+		// drops (a display, a monitor, a parallel port, a CD drive) no VM uses.
+		args = append(args, "-nodefaults",
+			// QEMU makes the socket before it changes user, in the VM's private directory, so only this user's proxy
+			// reaches it.
+			"-chardev", "socket,id=egress,path="+in("egress.sock")+",server=on,wait=off",
+			"-device", "virtserialport,chardev=egress,name=reet.1")
+	} else {
+		args = append(args, "-netdev", "socket,id=n0,fd=3", "-device", "virtio-net-pci,netdev=n0")
+	}
 	if h.RunAs != "" {
 		// QEMU changes user once it has opened what it needs: a flaw in the
 		// hypervisor must not be root on the host.
@@ -371,13 +441,11 @@ func (h *Host) boot(name, dir, disk, base string, limits Limits, extra ...string
 	args = append(args, extra...)
 	qemu, qemuExited, err := start("qemu.log", ends[1], h.QEMU, args...)
 	if err != nil {
-		passt.Process.Signal(syscall.SIGTERM)
+		helper.Process.Signal(syscall.SIGTERM)
 		return VM{}, fmt.Errorf("QEMU did not start: %w", err)
 	}
-	r := record{Name: name, Base: base, QEMUPid: qemu.Process.Pid, PasstPid: passt.Process.Pid,
-		StartedAt: time.Now().UTC().Truncate(time.Second)}
+	r.QEMUPid, r.StartedAt = qemu.Process.Pid, time.Now().UTC().Truncate(time.Second)
 	r.QEMUStart, _ = processStart(r.QEMUPid)
-	r.PasstStart, _ = processStart(r.PasstPid)
 	// Recorded before the wait below. Both programs outlive this command, so
 	// one cut short while it waits (Ctrl-C, a closed terminal) must leave a
 	// VM that stop, destroy and the limit still know about.
@@ -407,9 +475,54 @@ func (h *Host) boot(name, dir, disk, base string, limits Limits, extra ...string
 		case <-time.After(200 * time.Millisecond):
 			return failed("passt", "passt.log") // a guest with no network is not a start
 		}
+	case <-egressExited:
+		return failed("the VM's proxy", "egress.out")
 	case <-time.After(h.settle):
 	}
-	return VM{Name: name, Running: true, PID: r.QEMUPid, StartedAt: r.StartedAt}, nil
+	return VM{Name: name, Running: true, Fenced: r.Fenced, PID: r.QEMUPid, StartedAt: r.StartedAt}, nil
+}
+
+// startEgress starts a fenced VM's proxy as this user and hands it fence on
+// a pipe. The proxy dials QEMU's end of socket, and dials again whenever
+// that connection ends. A proxy that does not take its config is ended.
+func (h *Host) startEgress(socket string, fence *vmegress.Config,
+	start func(string, *os.File, string, ...string) (*exec.Cmd, chan struct{}, error)) (*exec.Cmd, chan struct{}, error) {
+	failed := func(why string) error {
+		return fmt.Errorf("the VM's proxy did not start: %s", why) // never with the config: it holds real keys
+	}
+	config, err := json.Marshal(fence)
+	if err != nil {
+		return nil, nil, failed("its configuration could not be written")
+	}
+	read, write, err := os.Pipe()
+	if err != nil {
+		return nil, nil, failed(err.Error())
+	}
+	cmd, exited, err := start("egress.out", read, h.Reet, "agent", "vm", "egress", "--socket", socket)
+	read.Close()
+	if err != nil {
+		write.Close()
+		return nil, nil, failed(err.Error())
+	}
+	// Written aside: a proxy that never reads would hold the start, and the machine's lock, for good.
+	written := make(chan error, 1)
+	go func() {
+		_, err := write.Write(config)
+		write.Close()
+		written <- err
+	}()
+	select {
+	case err = <-written:
+	case <-time.After(5 * time.Second):
+		err = errors.New("it did not read its configuration within 5 seconds")
+	}
+	if err != nil {
+		cmd.Process.Kill() // which ends the write above too
+		<-exited
+		out, _ := os.ReadFile(filepath.Join(filepath.Dir(socket), "egress.out"))
+		return nil, nil, failed(said(out, err))
+	}
+	return cmd, exited, nil
 }
 
 // place is the directory of the VM called name, once it is sure that name
@@ -543,8 +656,12 @@ func (h *Host) stop(r record, grace time.Duration) error {
 		powerDown(filepath.Join(h.Dir, r.Name, "qmp.sock")) == nil {
 		wait(r.QEMUPid, r.QEMUStart, grace)
 	}
-	// QEMU first: passt going first would cut a guest that is still writing.
-	return errors.Join(end(r.QEMUPid, r.QEMUStart), end(r.PasstPid, r.PasstStart))
+	// QEMU first: passt or the proxy going first would cut a guest that is still writing.
+	err := errors.Join(end(r.QEMUPid, r.QEMUStart), end(r.PasstPid, r.PasstStart), end(r.EgressPid, r.EgressStart))
+	if r.Fenced && r.Name != "" {
+		os.Remove(filepath.Join(h.Dir, r.Name, "egress.sock")) // left by a proxy that was killed
+	}
+	return err
 }
 
 // Stop shuts a VM down and keeps its disk. The guest gets grace to shut

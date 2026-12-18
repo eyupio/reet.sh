@@ -51,14 +51,57 @@ func TestGitsBasicLoginIsSwappedThroughBase64(t *testing.T) {
 	}
 }
 
-func TestAFakeInAQueryValueIsSwapped(t *testing.T) {
+func TestAFakeInAQueryValueIsSwappedOnlyWhereItsRouteNamesIt(t *testing.T) {
 	k := swapKeys()
 	r := newReq("https://api.github.com/user?a=1&token=" + k[0].Fake)
+	if swapped, refusal := Swap(r, "api.github.com", k); refusal != "reet: the key GH_TOKEN may only be sent to api.github.com where a sign-in goes." || swapped != nil {
+		t.Fatalf("unnamed: refusal %q", refusal)
+	}
+	k[0].Routes[0].Query = []string{"token"}
 	if _, refusal := Swap(r, "api.github.com", k); refusal != "" {
 		t.Fatal(refusal)
 	}
 	if got := r.URL.Query().Get("token"); got != k[0].Real || r.URL.Query().Get("a") != "1" {
 		t.Fatalf("query %q", r.URL.RawQuery)
+	}
+}
+
+func TestAFakeInXAPIKeyIsSwapped(t *testing.T) {
+	k := swapKeys()
+	r := newReq("https://api.github.com/user")
+	r.Header.Set("x-api-key", k[0].Fake)
+	if _, refusal := Swap(r, "api.github.com", k); refusal != "" || r.Header.Get("X-Api-Key") != k[0].Real {
+		t.Fatalf("refusal %q header %q", refusal, r.Header.Get("X-Api-Key"))
+	}
+}
+
+func TestARouteCanNameAHeaderForItsKey(t *testing.T) {
+	k := swapKeys()
+	r := newReq("https://api.github.com/user")
+	r.Header.Set("X-Token", k[0].Fake)
+	if _, refusal := Swap(r, "api.github.com", k); refusal == "" {
+		t.Fatal("a header the route does not name was swapped")
+	}
+	k[0].Routes[0].Headers = []string{"X-Token"}
+	if _, refusal := Swap(r, "api.github.com", k); refusal != "" || r.Header.Get("X-Token") != k[0].Real {
+		t.Fatalf("refusal %q header %q", refusal, r.Header.Get("X-Token"))
+	}
+}
+
+// A release asset's name, label and type are kept by GitHub and shown back, so a real value there would reach the guest.
+func TestAFakeWhereAnUpstreamWouldKeepItIsRefused(t *testing.T) {
+	k := swapKeys()
+	k[0].Routes = []Route{{Host: "uploads.github.com"}}
+	r := httptest.NewRequest("POST", "https://uploads.github.com/repos/o/r/releases/1/assets?name="+k[0].Fake+".txt&label="+k[0].Fake, nil)
+	r.Header.Set("Authorization", "Bearer "+k[0].Fake)
+	r.Header.Set("Content-Type", "text/"+k[0].Fake)
+	before := r.URL.RawQuery
+	swapped, refusal := Swap(r, "uploads.github.com", k)
+	if refusal != "reet: the key GH_TOKEN may only be sent to uploads.github.com where a sign-in goes." || swapped != nil {
+		t.Fatalf("refusal %q", refusal)
+	}
+	if r.URL.RawQuery != before || r.Header.Get("Authorization") != "Bearer "+k[0].Fake || r.Header.Get("Content-Type") != "text/"+k[0].Fake {
+		t.Fatal("the request was changed")
 	}
 }
 
@@ -85,14 +128,26 @@ func TestAFakeInAQueryNameIsRefused(t *testing.T) {
 	}
 }
 
-func TestConnectionAndUpgradeHeadersAreLeftAlone(t *testing.T) {
+func TestAFakeOutsideTheSignInHeadersIsRefused(t *testing.T) {
 	k := swapKeys()
-	r := newReq("https://api.anthropic.com/")
-	r.Header.Set("Connection", k[0].Fake)
-	r.Header.Set("Upgrade", k[0].Fake)
-	swapped, refusal := Swap(r, "api.anthropic.com", k)
-	if refusal != "" || swapped != nil || r.Header.Get("Connection") != k[0].Fake {
-		t.Fatalf("refusal %q", refusal)
+	for name, set := range map[string]func(*http.Request){
+		"Connection": func(r *http.Request) { r.Header.Set("Connection", k[0].Fake) },
+		"Upgrade":    func(r *http.Request) { r.Header.Set("Upgrade", k[0].Fake) },
+		"Cookie":     func(r *http.Request) { r.Header.Set("Cookie", "a="+k[0].Fake) },
+		"base64": func(r *http.Request) {
+			r.Header.Set("X-Other", base64.StdEncoding.EncodeToString([]byte("u:"+k[0].Fake)))
+		},
+		"path":       func(r *http.Request) { r.URL.Path = "/user/" + k[0].Fake },
+		"query name": func(r *http.Request) { r.URL.RawQuery = k[0].Fake + "=1" },
+		"bad escape": func(r *http.Request) { r.URL.RawQuery = "t=%zz" + k[0].Fake },
+	} {
+		r := newReq("https://api.github.com/user")
+		r.Header.Set("Authorization", "Bearer "+k[0].Fake)
+		set(r)
+		if swapped, refusal := Swap(r, "api.github.com", k); refusal != "reet: the key GH_TOKEN may only be sent to api.github.com where a sign-in goes." ||
+			swapped != nil || r.Header.Get("Authorization") != "Bearer "+k[0].Fake {
+			t.Errorf("%s: refusal %q", name, refusal)
+		}
 	}
 }
 

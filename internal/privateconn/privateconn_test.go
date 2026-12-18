@@ -10,16 +10,21 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
 	"github.com/eyupio/reet.sh/internal/sealed"
+	"github.com/eyupio/reet.sh/internal/vmhost"
 	"go.uber.org/goleak"
 	"tailscale.com/derp/derpserver"
 	"tailscale.com/envknob"
+	"tailscale.com/feature"
 	"tailscale.com/net/netcheck"
 	"tailscale.com/syncs"
 	"tailscale.com/tailcfg"
@@ -418,5 +423,50 @@ func TestUnavailableRelayHonoursRequestDeadline(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), address) {
 		t.Fatal("dial error exposed the capability")
+	}
+}
+
+// A fenced guest has no network device: its relay is reached through its bridge. Every other machine goes direct,
+// as before, whatever proxy its environment names.
+func TestTheRelayUsesTheProxyOnlyInAFencedGuest(t *testing.T) {
+	saved, savedPort, savedNames := feature.HookProxyFromEnvironment, vmhost.FencePort, vmhost.PortNames
+	t.Cleanup(func() { // the hook is the whole process's
+		feature.HookProxyFromEnvironment, vmhost.FencePort, vmhost.PortNames, relayProxy = saved, savedPort, savedNames, sync.Once{}
+	})
+	vmhost.PortNames = filepath.Join(t.TempDir(), "ports")
+	for _, entry := range vmhost.FenceEnv {
+		name, _, _ := strings.Cut(entry, "=")
+		t.Setenv(name, "") // restored afterwards
+		os.Unsetenv(name)
+	}
+	address := string(testIdentity(t).key.Public.Addr())
+	vmhost.FencePort = filepath.Join(t.TempDir(), "reet.1")
+	client, err := NewClient(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.Close()
+	if feature.HookProxyFromEnvironment.IsSet() || os.Getenv("HTTPS_PROXY") != "" {
+		t.Fatal("an ordinary machine's relay was sent through a proxy")
+	}
+	if err := os.WriteFile(vmhost.FencePort, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // a second client sets nothing again, which would panic
+		client, err := NewClient(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		client.Close()
+	}
+	if !feature.HookProxyFromEnvironment.IsSet() || os.Getenv("HTTPS_PROXY") != "http://127.0.0.1:3128" {
+		t.Fatalf("a fenced guest's relay goes direct: hook %v, HTTPS_PROXY %q", feature.HookProxyFromEnvironment.IsSet(), os.Getenv("HTTPS_PROXY"))
+	}
+	proxy := feature.HookProxyFromEnvironment.Get()
+	if u, err := proxy(httptest.NewRequest("GET", "https://relay.example/derp", nil)); err != nil || u == nil || u.Host != "127.0.0.1:3128" {
+		t.Fatalf("the relay goes by %v, %v", u, err)
+	}
+	if u, err := proxy(httptest.NewRequest("GET", "https://127.0.0.1:8443/derp", nil)); err != nil || u != nil {
+		t.Fatalf("a relay on this machine goes by %v, %v", u, err)
 	}
 }

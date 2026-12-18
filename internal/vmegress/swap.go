@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -18,15 +19,14 @@ func isBase64Byte(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("+/=_-", c) >= 0
 }
 
-// replaceFake swaps each key's fake for its real value in s, plain and inside
-// base64 tokens, and reports which keys were found.
-func replaceFake(s string, keys []Key, found map[int]bool) string {
-	for i, k := range keys {
-		if k.Fake != "" && strings.Contains(s, k.Fake) {
-			found[i] = true
-			s = strings.ReplaceAll(s, k.Fake, k.Real)
-		}
+// swapIn puts k's real value in place of its fake in s, plain and inside base64 tokens, and reports whether the fake
+// was there.
+func swapIn(s string, k Key) (string, bool) {
+	if k.Fake == "" {
+		return s, false
 	}
+	found := strings.Contains(s, k.Fake)
+	s = strings.ReplaceAll(s, k.Fake, k.Real)
 	var b strings.Builder
 	for i := 0; i < len(s); {
 		j := i
@@ -34,38 +34,32 @@ func replaceFake(s string, keys []Key, found map[int]bool) string {
 			j++
 		}
 		tok := s[i:j]
-		if j-i < 16 {
-			b.WriteString(tok)
-		} else {
-			b.WriteString(replaceInBase64(tok, keys, found))
+		if j-i >= 16 {
+			var hit bool
+			tok, hit = swapInBase64(tok, k)
+			found = found || hit
 		}
+		b.WriteString(tok)
 		if j < len(s) {
 			b.WriteByte(s[j])
 		}
 		i = j + 1
 	}
-	return b.String()
+	return b.String(), found
 }
 
-func replaceInBase64(tok string, keys []Key, found map[int]bool) string {
+func swapInBase64(tok string, k Key) (string, bool) {
 	for _, enc := range base64Encodings {
 		raw, err := enc.DecodeString(tok)
 		if err != nil {
 			continue
 		}
-		dec, changed := string(raw), false
-		for i, k := range keys {
-			if k.Fake != "" && strings.Contains(dec, k.Fake) {
-				found[i], changed = true, true
-				dec = strings.ReplaceAll(dec, k.Fake, k.Real)
-			}
+		if !strings.Contains(string(raw), k.Fake) {
+			return tok, false
 		}
-		if changed {
-			return enc.EncodeToString([]byte(dec))
-		}
-		return tok
+		return enc.EncodeToString([]byte(strings.ReplaceAll(string(raw), k.Fake, k.Real))), true
 	}
-	return tok
+	return tok, false
 }
 
 // cleanPath reports whether u's path needs no resolving: an upstream may resolve
@@ -85,7 +79,12 @@ func cleanPath(u *url.URL) bool {
 	return u.Path == "" || c == u.Path
 }
 
-func routed(k Key, host string, port int, u *url.URL) bool {
+// credentialHeaders are where any key's fake is swapped on its route.
+var credentialHeaders = []string{"Authorization", "X-Api-Key"}
+
+// spots are the headers and query parameters where k's fake may be swapped on a request to host:port for u, and ok
+// is whether k is routed there at all.
+func spots(k Key, host string, port int, u *url.URL) (headers, query []string, ok bool) {
 	p := ""
 	if u != nil {
 		p = u.Path
@@ -96,15 +95,22 @@ func routed(k Key, host string, port int, u *url.URL) bool {
 			rp = 443
 		}
 		if rp == port && hostMatches(rt.Host, host) && strings.HasPrefix(p, rt.Path) && (rt.Path == "" || cleanPath(u)) {
-			return true
+			ok = true
+			headers, query = append(headers, rt.Headers...), append(query, rt.Query...)
 		}
 	}
-	return false
+	return append(headers, credentialHeaders...), query, ok
 }
 
-// Swap puts the real value in place of each fake in the headers and query of
-// req, but only where a route of that key allows host. A non-empty refusal means
-// the request must not be sent; it is then left unchanged.
+type queryPair struct {
+	raw, name, value string
+	clean, swapped   bool
+}
+
+// Swap puts the real value in place of each fake where a sign-in goes: Authorization and X-Api-Key, and the headers
+// and query parameters its route names, and only where a route of that key allows host. A fake anywhere else in
+// the headers, the query or the path refuses the request: an upstream could keep a real value there and show it
+// back. A non-empty refusal means the request must not be sent; it is then left unchanged.
 func Swap(req *http.Request, host string, keys []Key) (swapped []Key, refusal string) {
 	port, bad := 443, false
 	if h, p, err := net.SplitHostPort(host); err == nil {
@@ -123,52 +129,69 @@ func Swap(req *http.Request, host string, keys []Key) (swapped []Key, refusal st
 			return r
 		}, host)
 	}
-	found := map[int]bool{}
-	headers := map[string][]string{}
-	for name, vals := range req.Header {
-		if c := http.CanonicalHeaderKey(name); c == "Connection" || c == "Upgrade" {
-			continue
-		}
-		out := make([]string, len(vals))
-		for i, v := range vals {
-			out[i] = replaceFake(v, keys, found)
-		}
-		headers[name] = out
-	}
-	var query []string
-	nameHit := map[int]bool{}
-	if req.URL != nil && req.URL.RawQuery != "" {
-		for _, pair := range strings.Split(req.URL.RawQuery, "&") {
-			n, v, hasV := strings.Cut(pair, "=")
-			un, _ := url.QueryUnescape(n)
-			uv, _ := url.QueryUnescape(v)
-			replaceFake(un, keys, nameHit)
-			if nv := replaceFake(uv, keys, found); nv != uv {
-				pair = n + "=" + url.QueryEscape(nv)
-			} else if hasV {
-				pair = n + "=" + v
+	header := req.Header.Clone()
+	var query []queryPair
+	path := ""
+	if req.URL != nil {
+		path = req.URL.Path + " " + req.URL.EscapedPath()
+		if req.URL.RawQuery != "" {
+			for _, raw := range strings.Split(req.URL.RawQuery, "&") {
+				n, v, _ := strings.Cut(raw, "=")
+				un, err1 := url.QueryUnescape(n)
+				uv, err2 := url.QueryUnescape(v)
+				query = append(query, queryPair{raw: raw, name: un, value: uv, clean: err1 == nil && err2 == nil})
 			}
-			query = append(query, pair)
 		}
 	}
-	for i := range nameHit {
-		found[i] = true
-	}
-	for i, k := range keys {
-		if found[i] && (bad || nameHit[i] || !routed(k, host, port, req.URL)) {
-			return nil, "reet: the key " + k.Name + " is not routed to " + host + "."
+	for _, k := range keys {
+		hs, qs, ok := spots(k, host, port, req.URL)
+		line := "reet: the key " + k.Name + " may only be sent to " + host + " where a sign-in goes."
+		if bad || !ok {
+			line = "reet: the key " + k.Name + " is not routed to " + host + "."
 		}
-	}
-	for name, vals := range headers {
-		req.Header[name] = vals
-	}
-	if query != nil {
-		req.URL.RawQuery = strings.Join(query, "&")
-	}
-	for i, k := range keys {
-		if found[i] {
+		hit := false
+		for name, vals := range header {
+			for i, v := range vals {
+				nv, found := swapIn(v, k)
+				if !found {
+					continue
+				}
+				if bad || !ok || !slices.Contains(hs, http.CanonicalHeaderKey(name)) {
+					return nil, line
+				}
+				vals[i], hit = nv, true
+			}
+		}
+		for i, q := range query {
+			_, inRaw := swapIn(q.raw, k)
+			_, inName := swapIn(q.name, k)
+			nv, inValue := swapIn(q.value, k)
+			if !inRaw && !inName && !inValue {
+				continue
+			}
+			if bad || !ok || inName || !q.clean || !slices.Contains(qs, q.name) {
+				return nil, line
+			}
+			query[i].value, query[i].swapped, hit = nv, true, true
+		}
+		if _, found := swapIn(path, k); found {
+			return nil, line
+		}
+		if hit {
 			swapped = append(swapped, k)
 		}
+	}
+	req.Header = header
+	if query != nil {
+		pairs := make([]string, len(query))
+		for i, q := range query {
+			pairs[i] = q.raw
+			if q.swapped {
+				n, _, _ := strings.Cut(q.raw, "=")
+				pairs[i] = n + "=" + url.QueryEscape(q.value)
+			}
+		}
+		req.URL.RawQuery = strings.Join(pairs, "&")
 	}
 	return swapped, ""
 }

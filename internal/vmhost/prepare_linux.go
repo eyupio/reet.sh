@@ -120,7 +120,7 @@ func (h *Host) Prepare(ctx context.Context, o PrepareOptions) error {
 		os.RemoveAll(dir)
 		return err
 	}
-	_, err = h.boot(buildVM, dir, disk, "", limits,
+	_, err = h.boot(buildVM, dir, disk, "", limits, StartOptions{},
 		"-drive", "file="+seed+",if=none,id=s0,format=raw,readonly=on", "-device", "virtio-blk-pci,drive=s0")
 	unlock()
 	if err != nil {

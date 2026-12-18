@@ -1,17 +1,23 @@
 package scan
 
 import (
+	"bytes"
 	"context"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,10 +29,11 @@ import (
 
 	"github.com/eyupio/reet.sh/internal/clientconfig"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
+	"github.com/eyupio/reet.sh/internal/vmegress"
 	"github.com/eyupio/reet.sh/internal/vmhost"
 )
 
-const agentVMUsage = "reet agent vm setup|status|on|off|only on|only off|limits|prepare|signin set NAME|signin remove NAME|start NAME|stop NAME|destroy NAME --confirm [--config PATH]; limits [--vms N] [--cpus N] [--memory-mib N] [--disk-gib N]; prepare [--agent claude] [--setup FILE] [--image FILE]; setup [--offer]"
+const agentVMUsage = "reet agent vm setup|status|on|off|only on|only off|limits|prepare|signin set NAME [--to ROUTE]... [--plain]|signin remove NAME|fence on|fence off|allow add HOST|allow remove HOST|allow list|allow --project-cap N|start NAME [--unfenced-once]|stop NAME|destroy NAME --confirm [--config PATH]; limits [--vms N] [--cpus N] [--memory-mib N] [--disk-gib N]; prepare [--agent claude] [--setup FILE] [--image FILE]; setup [--offer]"
 
 // vmStopGrace is how long a guest gets to shut itself down before its VM is
 // ended as a power cut would end it.
@@ -49,6 +56,18 @@ type vmSettings struct {
 	// TemplateAgent is the agent reet put in the template when it last made
 	// one: "claude", or "none". Empty for a template made before reet kept this.
 	TemplateAgent string `json:"templateAgent,omitempty"`
+	// Fence puts each VM behind the machine's proxy: no network device of its own, fake keys, and
+	// only the hosts in Allow.
+	Fence      bool                `json:"fence,omitempty"`
+	Allow      []string            `json:"allow,omitempty"`
+	ProjectCap int                 `json:"projectCap,omitempty"` // 0 means 20
+	Routes     map[string][]string `json:"routes,omitempty"`
+	Plain      map[string]bool     `json:"plain,omitempty"`
+	CAs        []vmegress.CA       `json:"cas,omitempty"`
+	// TemplateFenceable is whether the template can run fenced.
+	TemplateFenceable bool `json:"templateFenceable,omitempty"`
+	// Relays are the controller's relays spliced at the last fenced start, for status to show.
+	Relays []string `json:"relays,omitempty"`
 }
 
 func (s *vmSettings) signIns() (names []string, values map[string]string) {
@@ -149,6 +168,7 @@ func vmHostReport(config string) func() *terminalproto.VMHost {
 			checking = true
 			check := vmCheck
 			go func() {
+				h.List() // which stops a fenced VM's QEMU whose proxy has gone, and the other way round
 				found := check(h, c, true)
 				mu.Lock()
 				missing, checked, template, checking = found, time.Now(), made, false
@@ -345,10 +365,13 @@ func vmAgain(ctx context.Context, config, version string, c agentConfig, h *vmho
 		return failed("This machine has no VM called %s.", name)
 	}
 	h.Refuse = vmRefuseLocked(config)
-	if _, err := h.Start(name); err != nil {
+	values, err := vmStart(ctx, config, version, c, h, name, false)
+	if errors.Is(err, vmhost.ErrNotFenceable) {
+		return failed("%s", vmNotFenceable(name))
+	}
+	if err != nil {
 		return failed("%v", err)
 	}
-	_, values := c.VMs.signIns()
 	limited, cancel := context.WithTimeout(ctx, vmSignInWait)
 	defer cancel()
 	// An enrolled VM asks for no enrolment, and spends no code.
@@ -409,13 +432,13 @@ func vmMake(config, version string) func(context.Context, string, bool) terminal
 			marked = true
 			return nil
 		}
-		if _, err := h.Start(name); err != nil {
+		values, err := vmStart(ctx, config, version, c, h, name, false)
+		if err != nil {
 			if marked {
 				os.Remove(mark)
 			}
 			return failed("%v", err)
 		}
-		_, values := c.VMs.signIns()
 		limited, cancel := context.WithTimeout(ctx, vmSignInWait)
 		var as atomic.Pointer[string]
 		served, err := vmServe(limited, h, name, values, vmEnrolment(limited, c, name, version, &as))
@@ -495,7 +518,7 @@ var vmGuestRun = func(ctx context.Context, u *user.User, env []string, args ...s
 // so the VM has an agent of its own with terminal access on, following its
 // host's consent to file changes and its YOLO setting. It tells the host how
 // that went. It reports whether the channel can still be used.
-func vmGuestEnrol(channel io.ReadWriter, u *user.User, wait time.Duration, out io.Writer) bool {
+func vmGuestEnrol(channel io.ReadWriter, u *user.User, fenced bool, wait time.Duration, out io.Writer) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	e, err := vmhost.TakeEnrolment(ctx, channel)
 	cancel()
@@ -507,6 +530,9 @@ func vmGuestEnrol(channel io.ReadWriter, u *user.User, wait time.Duration, out i
 	// Its services keep the environment they are installed with: the user's own shell and a UTF-8 locale are in it.
 	env := []string{"HOME=" + u.HomeDir, "USER=" + u.Username, "LOGNAME=" + u.Username, "SHELL=" + loginShell(u.Username), "LANG=C.UTF-8", "PATH=/usr/local/bin:/usr/bin:/bin",
 		"XDG_RUNTIME_DIR=/run/user/" + u.Uid, "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/" + u.Uid + "/bus"}
+	if fenced { // it reaches its controller by the bridge alone
+		env = append(env, vmhost.FenceEnv...)
+	}
 	type step struct {
 		what string
 		env  []string
@@ -567,6 +593,181 @@ func loginShell(name string) string {
 	return "/bin/sh"
 }
 
+// vmWaitFor tries until try succeeds, for at most wait or until ctx ends, and
+// says whether it did: a port's device appears a moment into the boot.
+func vmWaitFor(ctx context.Context, wait time.Duration, try func() error) bool {
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	for try() != nil {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+	return true
+}
+
+// vmGuestRoot is where a guest's system files are, and vmGuestCommand runs
+// one of its commands as root; tests replace both.
+var (
+	vmGuestRoot    = "/"
+	vmGuestCommand = func(name string, args ...string) error {
+		if err := exec.Command(name, args...).Run(); err != nil {
+			return fmt.Errorf("%s: %w", strings.Join(append([]string{name}, args...), " "), err)
+		}
+		return nil
+	}
+)
+
+// vmBadAuthority is why a fenced guest stops when what it was handed as its
+// proxy's authority is not one. It never quotes the value.
+const vmBadAuthority = "The authority this VM was handed for its proxy is not a certificate."
+
+// fenceGuest points a fenced guest's services and sessions at its bridge, by
+// systemd's default environment, keeps it across sudo, which starts root's
+// environment afresh, and gives it to apt, which reads none of it. It names
+// the guest in /etc/hosts: with no network it has no DNS, and sudo looks its own name up.
+func fenceGuest() error {
+	conf := "[Manager]\nDefaultEnvironment=" + strings.Join(vmhost.FenceEnv, " ") + "\n"
+	for _, p := range vmFenceDropIns {
+		if err := writeGuestFile(p, conf, 0o644); err != nil {
+			return err
+		}
+	}
+	names := make([]string, len(vmhost.FenceEnv))
+	for i, entry := range vmhost.FenceEnv {
+		names[i], _, _ = strings.Cut(entry, "=")
+	}
+	if err := writeGuestFile(vmFenceSudoers, "Defaults env_keep += \""+strings.Join(names, " ")+"\"\n", 0o440); err != nil {
+		return err
+	}
+	apt := "Acquire::http::Proxy \"http://127.0.0.1:3128/\";\nAcquire::https::Proxy \"http://127.0.0.1:3128/\";\n"
+	if err := writeGuestFile(vmFenceApt, apt, 0o644); err != nil {
+		return err
+	}
+	name, err := os.Hostname()
+	if err != nil {
+		return err
+	}
+	hosts := filepath.Join(vmGuestRoot, "etc", "hosts")
+	b, err := os.ReadFile(hosts)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	named := false
+	for _, line := range strings.Split(string(b), "\n") {
+		line, _, _ = strings.Cut(line, "#")
+		if f := strings.Fields(line); len(f) > 1 && slices.Contains(f[1:], name) {
+			named = true
+		}
+	}
+	if !named {
+		if len(b) > 0 && b[len(b)-1] != '\n' {
+			b = append(b, '\n')
+		}
+		if err := os.WriteFile(hosts, append(b, "127.0.1.1 "+name+"\n"...), 0o644); err != nil {
+			return err
+		}
+	}
+	return vmGuestCommand("systemctl", "daemon-reexec")
+}
+
+// writeGuestFile writes p under vmGuestRoot whole, by a name with a dot first: sudo reads every file in
+// sudoers.d but those, and one cut short would stop sudo altogether.
+func writeGuestFile(p, content string, mode os.FileMode) error {
+	p = filepath.Join(vmGuestRoot, p)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	tmp := filepath.Join(filepath.Dir(p), "."+filepath.Base(p)+".new")
+	if err := os.WriteFile(tmp, []byte(content), mode); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp, mode); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// vmFenceDropIns, vmFenceSudoers, vmFenceApt and vmFenceCA are what fenceGuest and installAuthority write under vmGuestRoot.
+var (
+	vmFenceDropIns = []string{"etc/systemd/system.conf.d/reet-fence.conf", "etc/systemd/user.conf.d/reet-fence.conf"}
+	vmFenceSudoers = "etc/sudoers.d/reet-fence"
+	vmFenceApt     = "etc/apt/apt.conf.d/90reet-fence"
+	vmFenceCA      = "usr/local/share/ca-certificates/reet-vm-proxy.crt"
+)
+
+// unfenceGuest takes away what an earlier fenced start left, which would send
+// every service to a bridge that is not there. /etc/hosts is left: its line does no harm.
+func unfenceGuest() error {
+	remove := func(paths ...string) (bool, error) {
+		removed := false
+		for _, p := range paths {
+			switch err := os.Remove(filepath.Join(vmGuestRoot, p)); {
+			case err == nil:
+				removed = true
+			case !os.IsNotExist(err):
+				return removed, err
+			}
+		}
+		return removed, nil
+	}
+	if _, err := remove(vmFenceSudoers, vmFenceApt); err != nil {
+		return err
+	}
+	if removed, err := remove(vmFenceDropIns...); err != nil {
+		return err
+	} else if removed {
+		if err := vmGuestCommand("systemctl", "daemon-reexec"); err != nil {
+			return err
+		}
+	}
+	if removed, err := remove(vmFenceCA); err != nil || !removed {
+		return err
+	}
+	return vmGuestCommand("update-ca-certificates")
+}
+
+// installAuthority adds the proxy's authority, handed as base64 of its PEM, to
+// the system's store, which FenceEnv names to every program.
+func installAuthority(value string) error {
+	b, err := base64.StdEncoding.DecodeString(value)
+	if err != nil || !certificates(b) {
+		return errors.New(vmBadAuthority)
+	}
+	crt := filepath.Join(vmGuestRoot, vmFenceCA)
+	if err := os.MkdirAll(filepath.Dir(crt), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(crt, b, 0o644); err != nil {
+		return err
+	}
+	if err := os.Chmod(crt, 0o644); err != nil {
+		return err
+	}
+	return vmGuestCommand("update-ca-certificates")
+}
+
+// certificates reports whether b is one or more PEM certificates and nothing else.
+func certificates(b []byte) bool {
+	for n := 0; ; n++ {
+		block, rest := pem.Decode(b)
+		if block == nil {
+			return n > 0 && len(bytes.TrimSpace(b)) == 0
+		}
+		if _, err := x509.ParseCertificate(block.Bytes); block.Type != "CERTIFICATE" || err != nil {
+			return false
+		}
+		b = rest
+	}
+}
+
 // runVMTakeSignIns is the guest's half of a start, run as root by a unit the
 // template has, not by a person and not on an enrolled machine. A guest with
 // no enrolment of its own asks its host for one first and enrols. Then it
@@ -596,20 +797,11 @@ func runVMTakeSignIns(args []string, out io.Writer) error {
 	}
 	uid, _ := strconv.Atoi(u.Uid)
 	gid, _ := strconv.Atoi(u.Gid)
-	open := func() (io.ReadWriteCloser, error) {
-		opening, cancel := context.WithTimeout(context.Background(), *wait)
-		defer cancel()
-		for { // the port's device appears a moment into the boot
-			channel, err := vmOpenPort(*port)
-			if err == nil {
-				return channel, nil
-			}
-			select {
-			case <-opening.Done():
-				return nil, fmt.Errorf("this guest has no channel from its host at %s", *port)
-			case <-time.After(500 * time.Millisecond):
-			}
+	open := func() (channel io.ReadWriteCloser, err error) {
+		if !vmWaitFor(context.Background(), *wait, func() error { channel, err = vmOpenPort(*port); return err }) {
+			return nil, fmt.Errorf("this guest has no channel from its host at %s", *port)
 		}
+		return channel, nil
 	}
 	channel, err := open()
 	if err != nil {
@@ -620,11 +812,22 @@ func runVMTakeSignIns(args []string, out io.Writer) error {
 			channel.Close()
 		}
 	}()
+	// Decided once the channel is open, so the kernel has named every port; still before enrolment is asked for.
+	// A kept VM may be started fenced at one start and unfenced at the next.
+	fenced := vmhost.InFencedGuest()
+	if fenced {
+		err = fenceGuest()
+	} else {
+		err = unfenceGuest()
+	}
+	if err != nil {
+		return err
+	}
 	if *enrolment == "" {
 		*enrolment = filepath.Join(u.HomeDir, ".config", "reet", "agent.json")
 	}
 	if _, err := os.Lstat(*enrolment); os.IsNotExist(err) {
-		if !vmGuestEnrol(channel, u, *wait, out) {
+		if !vmGuestEnrol(channel, u, fenced, *wait, out) {
 			// Giving up on an answer closes the channel: the sign-ins are asked for on a new one.
 			channel.Close()
 			if channel, err = open(); err != nil {
@@ -643,6 +846,13 @@ func runVMTakeSignIns(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if ca, ok := values["REET_EGRESS_CA"]; ok && fenced {
+		if err := installAuthority(ca); err != nil {
+			return err
+		}
+	}
+	// reet's own values are for this step, never for a session.
+	maps.DeleteFunc(values, func(name, _ string) bool { return strings.HasPrefix(name, "REET_") })
 	b, err := json.Marshal(values)
 	if err != nil {
 		return err
@@ -805,8 +1015,17 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 		fmt.Fprintln(out, "Virtual machines on this machine, each a copy of its template that reet starts and stops. Off until reet agent vm on.\nsetup asks about each step in turn: turning VMs on, making the template with Claude Code, and the sign-ins each VM is handed. The other commands are those steps one at a time.\nstart also enrols a new VM under this machine, with terminal access on, so it is listed under this machine in reet; a VM started again is enrolled already.\nstop keeps the VM's disk, so start boots it again as it was; destroy deletes the disk.\nprepare makes the template every VM starts as: a stock image with reet, tmux, git and gh, Claude Code with --agent claude, and whatever a --setup script installs.\nsignin set NAME asks for a value (an API key, a token; it is not shown, and may be piped in) that each VM is handed as NAME when it starts, in memory only; signin remove NAME stops that.")
 		return nil
 	}
-	if args[0] == "take-signins" {
+	switch args[0] {
+	case "take-signins":
 		return runVMTakeSignIns(args[1:], out)
+	case "egress", "bridge":
+		// Run by vmhost beside QEMU, and by a fenced guest's unit: neither is in the usage.
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if args[0] == "egress" {
+			return runVMEgress(ctx, args[1:])
+		}
+		return runVMBridge(ctx, args[1:])
 	}
 	mode, verb, name, rest := args[0], "", "", args[1:]
 	switch mode {
@@ -821,6 +1040,18 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 			return usage
 		}
 		verb, name, rest = rest[0], rest[1], rest[2:]
+	case "fence":
+		if len(rest) == 0 || (rest[0] != "on" && rest[0] != "off") {
+			return usage
+		}
+		verb, rest = rest[0], rest[1:]
+	case "allow":
+		switch {
+		case len(rest) > 0 && rest[0] == "list":
+			verb, rest = "list", rest[1:]
+		case len(rest) > 1 && (rest[0] == "add" || rest[0] == "remove") && !strings.HasPrefix(rest[1], "-"):
+			verb, name, rest = rest[0], rest[1], rest[2:]
+		}
 	case "start", "stop", "destroy":
 		if len(rest) == 0 || strings.HasPrefix(rest[0], "-") {
 			return usage
@@ -828,7 +1059,7 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 		name, rest = rest[0], rest[1:]
 	default:
 		// A near miss gets its correction, not the whole usage.
-		for _, known := range []string{"status", "on", "off", "only", "limits", "prepare", "setup", "signin", "start", "stop", "destroy"} {
+		for _, known := range []string{"status", "on", "off", "only", "limits", "prepare", "setup", "signin", "fence", "allow", "start", "stop", "destroy"} {
 			if mode != "" && (strings.HasPrefix(known, mode) || strings.HasPrefix(mode, known)) {
 				return fmt.Errorf("reet agent vm has no %q. Did you mean %s? reet agent vm help lists every command.", mode, known)
 			}
@@ -839,11 +1070,16 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 	f.SetOutput(out)
 	config := f.String("config", agentConfigPath(), "private machine enrolment file")
 	confirm := f.Bool("confirm", false, "with destroy: delete the VM's disk")
+	unfencedOnce := f.Bool("unfenced-once", false, "with start: start a VM unfenced this once, with the real sign-ins")
 	var given vmhost.Limits
 	f.IntVar(&given.MaxVMs, "vms", 0, "with limits: VMs running at once (1–16)")
 	f.IntVar(&given.CPUs, "cpus", 0, "with limits: CPUs for each VM (1–32)")
 	f.IntVar(&given.MemoryMiB, "memory-mib", 0, "with limits: memory for each VM, in MiB (512–65536)")
 	f.IntVar(&given.DiskGiB, "disk-gib", 0, "with limits: the most a new VM's disk can grow to, in GiB (5–500)")
+	var to repeated
+	f.Var(&to, "to", "with signin set: a host a key may be swapped for its real value at, as host[:port][/path][?header=NAME&query=NAME]; may repeat")
+	plain := f.Bool("plain", false, "with signin set: hand the value as it is, with no stand-in")
+	projectCap := f.Int("project-cap", 0, "with allow: the most hosts a project may add (0 is the default, 20)")
 	var agents repeated
 	f.Var(&agents, "agent", "with prepare: an agent to install; claude is the only name")
 	setup := f.String("setup", "", "with prepare: a script run in the template as its user, to install anything else")
@@ -858,7 +1094,12 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 	f.Visit(func(v *flag.Flag) { set[v.Name] = true })
 	limitGiven := set["vms"] || set["cpus"] || set["memory-mib"] || set["disk-gib"]
 	prepareGiven := set["agent"] || set["setup"] || set["image"]
-	if f.NArg() != 0 || (set["confirm"] && mode != "destroy") || (limitGiven && mode != "limits") || (prepareGiven && mode != "prepare") {
+	capGiven := set["project-cap"]
+	if (set["to"] || set["plain"]) && !(mode == "signin" && verb == "set") || (set["to"] && set["plain"]) ||
+		capGiven && (mode != "allow" || verb != "") || mode == "allow" && verb == "" && !capGiven {
+		return usage
+	}
+	if f.NArg() != 0 || (set["confirm"] && mode != "destroy") || (set["unfenced-once"] && mode != "start") || (limitGiven && mode != "limits") || (prepareGiven && mode != "prepare") {
 		return usage
 	}
 	for _, agent := range agents {
@@ -887,6 +1128,21 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 		if err := vmhost.ValidSignIn(name, "x"); err != nil {
 			return err
 		}
+		if verb == "set" && strings.HasPrefix(name, "REET_") {
+			return fmt.Errorf("Names starting REET_ are reserved for reet's own values. Choose another name for %s.", name)
+		}
+		for _, r := range to {
+			if _, err := vmegress.ParseRoute(r); err != nil {
+				return err
+			}
+		}
+		if verb == "set" && !*plain && len(to) == 0 {
+			// A fenced machine never has a key with no route.
+			if c, err := loadAgentConfig(path); err == nil && c.VMs != nil && c.VMs.Fence &&
+				!c.VMs.isPlain(name) && len(c.VMs.routesOf(name)) == 0 {
+				return fmt.Errorf("%s has no route. Give it one with reet agent vm signin set %s --to HOST, or --plain.", name, name)
+			}
+		}
 		value := ""
 		if verb == "set" {
 			if value, err = vmSecret(name, out); err != nil {
@@ -906,6 +1162,8 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 				return fmt.Errorf("No sign-in named %s is handed to VMs.", name)
 			case verb == "remove":
 				delete(s.VMs.SignIns, name)
+				delete(s.VMs.Routes, name)
+				delete(s.VMs.Plain, name)
 			case !had && len(s.VMs.SignIns) >= vmhost.MaxSignIns:
 				return fmt.Errorf("This machine already hands its VMs %d sign-ins, the most it may. Remove one first.", vmhost.MaxSignIns)
 			default:
@@ -913,9 +1171,47 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 					s.VMs.SignIns = map[string]string{}
 				}
 				s.VMs.SignIns[name] = value
+				if len(to) > 0 {
+					if s.VMs.Routes == nil {
+						s.VMs.Routes = map[string][]string{}
+					}
+					s.VMs.Routes[name] = slices.Clone(to)
+					delete(s.VMs.Plain, name)
+				}
+				if *plain {
+					if s.VMs.Plain == nil {
+						s.VMs.Plain = map[string]bool{}
+					}
+					s.VMs.Plain[name] = true
+					delete(s.VMs.Routes, name)
+				}
 			}
 			return nil
 		}); err != nil {
+			return err
+		}
+	case "fence":
+		if verb == "on" {
+			if err := vmFenceOn(path, out); err != nil {
+				return err
+			}
+		} else if err := vmFenceOff(path); err != nil {
+			return err
+		}
+	case "allow":
+		if verb == "list" {
+			c, err := loadAgentConfig(path)
+			if err != nil {
+				return err
+			}
+			if c.VMs != nil {
+				for _, a := range c.VMs.Allow {
+					fmt.Fprintln(out, a)
+				}
+			}
+			return nil
+		}
+		if err := vmAllow(path, verb, name, *projectCap, capGiven); err != nil {
 			return err
 		}
 	case "on", "off":
@@ -981,6 +1277,9 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 		missing := vmCheck(h, c, true)
 		printVMCheck(out, missing)
 		fmt.Fprintln(out, vmLimitsLine(c.VMs.limits()))
+		if on {
+			vmFenceStatus(out, c.VMs)
+		}
 		if info, err := os.Stat(h.Template()); err == nil {
 			fmt.Fprintf(out, "Template: made %s\n", info.ModTime().Local().Format("2006-01-02 15:04"))
 		}
@@ -1025,9 +1324,25 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 		}
 	case "limits":
 		fmt.Fprintln(out, vmLimitsLine(c.VMs.limits()))
+	case "fence":
+		fmt.Fprintf(out, "%s\n", map[string]string{"on": "VMs will start fenced. Running VMs stay unfenced until they stop.", "off": "VMs will start unfenced. Running VMs keep the fence until they stop."}[verb])
+		// A template that cannot run fenced would refuse every new VM, so a new one is made, as prepare makes it.
+		if _, err := os.Stat(h.Template()); verb == "on" && err == nil && !c.VMs.TemplateFenceable {
+			fmt.Fprintln(out, "This machine's template was made before VMs could be fenced, so reet is making a new one. A --setup script is not run again: run reet agent vm prepare --setup FILE afterwards if it had one.")
+			again := []string{"prepare", "--config", path}
+			if c.VMs.TemplateAgent == "claude" {
+				again = append(again, "--agent", "claude")
+			}
+			if err := agentVM(again, out, version, false); err != nil {
+				return err
+			}
+		}
 	case "signin":
 		if verb == "set" {
 			fmt.Fprintf(out, "Each VM started from now on is handed %s.\n", name)
+			if routes := c.VMs.routesOf(name); len(routes) > 0 && !c.VMs.isPlain(name) {
+				fmt.Fprintf(out, "%s goes to %s.\n", name, strings.Join(routes, ", "))
+			}
 		} else {
 			fmt.Fprintf(out, "%s is no longer handed to VMs. VMs that are running keep it until they stop.\n", name)
 		}
@@ -1074,7 +1389,7 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 			if s.VMs == nil {
 				s.VMs = &vmSettings{}
 			}
-			s.VMs.TemplateAgent = "none"
+			s.VMs.TemplateAgent, s.VMs.TemplateFenceable = "none", true // it has the bridge
 			if len(agents) > 0 {
 				s.VMs.TemplateAgent = "claude"
 			}
@@ -1104,11 +1419,19 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 				made = made && vm.Name != name
 			}
 		}
-		if _, err := h.Start(name); err != nil {
+		values, err := vmStart(context.Background(), path, version, c, h, name, *unfencedOnce)
+		if errors.Is(err, vmhost.ErrNotFenceable) && !made {
+			return errors.New(vmNotFenceable(name))
+		}
+		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "Started %s.\n", name)
-		names, values := c.VMs.signIns()
+		if *unfencedOnce {
+			fmt.Fprintf(out, "Started %s unfenced, this once.\n", name)
+		} else {
+			fmt.Fprintf(out, "Started %s.\n", name)
+		}
+		names, _ := c.VMs.signIns()
 		// The VM runs either way: a guest that does not answer, and an owner
 		// who stops waiting, leave it as it is.
 		stopped, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGHUP, syscall.SIGTERM)

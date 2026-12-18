@@ -1137,6 +1137,11 @@ func reportHealth(ctx context.Context, cfg AgentConfig, generation int64, sequen
 	}
 }
 
+// PrivateAddress asks the controller for this machine's private connection address with its own enrolment: the
+// ServerURL, AgentID, Secret, Token, Version and HTTPClient of cfg. The address holds a preshared key, so never log
+// or quote it; no error here does.
+func PrivateAddress(ctx context.Context, cfg AgentConfig) (string, error) { return bootstrap(ctx, cfg) }
+
 func bootstrap(ctx context.Context, cfg AgentConfig) (string, error) {
 	if cfg.HTTPClient == nil {
 		return "", errors.New("private bootstrap requires an HTTP client")

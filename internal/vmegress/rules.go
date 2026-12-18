@@ -4,9 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"strconv"
 	"strings"
 
+	"golang.org/x/net/http/httpguts"
 	"golang.org/x/net/idna"
 )
 
@@ -15,6 +17,9 @@ type Route struct {
 	Host string // may be "*.name"
 	Port int    // 0 means 443
 	Path string
+	// The fake is swapped in Authorization and X-Api-Key, and in these headers and query parameters too.
+	Headers []string
+	Query   []string
 }
 
 type Key struct {
@@ -40,12 +45,14 @@ var BaseList = []string{
 	"api.anthropic.com", "github.com", "api.github.com", "uploads.github.com", "codeload.github.com",
 	"objects.githubusercontent.com", "raw.githubusercontent.com",
 	"registry.npmjs.org", "pypi.org", "files.pythonhosted.org",
-	"proxy.golang.org", "sum.golang.org", "crates.io",
+	"proxy.golang.org", "sum.golang.org", "crates.io", "index.crates.io", "static.crates.io",
+	"archive.ubuntu.com", "*.archive.ubuntu.com", "security.ubuntu.com",
 }
 
 var DefaultRoutes = map[string][]string{
-	"ANTHROPIC_API_KEY": {"api.anthropic.com"},
-	"GH_TOKEN":          {"github.com", "api.github.com", "uploads.github.com"},
+	"ANTHROPIC_API_KEY":       {"api.anthropic.com"},
+	"CLAUDE_CODE_OAUTH_TOKEN": {"api.anthropic.com"}, // a long-lived subscription token, sent as Authorization: Bearer
+	"GH_TOKEN":                {"github.com", "api.github.com", "uploads.github.com"},
 }
 
 // ParseHost normalises a host: lower case, no trailing dot, IDN as ASCII.
@@ -78,10 +85,26 @@ func ParseHost(s string, project bool) (string, error) {
 	return ascii, nil
 }
 
-// ParseRoute reads "host[:port][/path]".
+// ParseRoute reads "host[:port][/path][?header=NAME&query=NAME]", where each header or query names one more place
+// the key's fake may be swapped.
 func ParseRoute(s string) (Route, error) {
+	s, more, _ := strings.Cut(s, "?")
 	hostport, path, _ := strings.Cut(s, "/")
 	r := Route{Port: 443}
+	for _, m := range strings.Split(more, "&") {
+		if more == "" {
+			break
+		}
+		kind, name, _ := strings.Cut(m, "=")
+		switch {
+		case kind == "header" && httpguts.ValidHeaderFieldName(name):
+			r.Headers = append(r.Headers, http.CanonicalHeaderKey(name))
+		case kind == "query" && name != "" && !strings.ContainsAny(name, "=&#%+ "):
+			r.Query = append(r.Query, name)
+		default:
+			return Route{}, fmt.Errorf("%q: after ? a route takes only header=NAME and query=NAME, joined by &", m)
+		}
+	}
 	if path != "" {
 		r.Path = "/" + path
 	}

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/eyupio/reet.sh/internal/filelock"
+	"github.com/eyupio/reet.sh/internal/vmegress"
 	"net"
 	"os"
 	"os/exec"
@@ -49,6 +50,10 @@ func standIns(t *testing.T) (*Host, string) {
 			"if [ -n \"$STANDIN_CONSOLE\" ]; then\nfor a; do case \"$a\" in\nfile:*) printf '%s\\n' \"$STANDIN_CONSOLE\" > \"${a#file:}\" ;;\n"+
 			// The first-boot disc is gone once a template is made: keep a copy for the test.
 			"file=*seed.iso,*) f=${a#file=}; cp \"${f%%,*}\" \"$(dirname \"$0\")/seed.iso\" ;;\nesac; done\nsleep 0.6\nexit 0\nfi\n"+wait),
+		// The VM's proxy: it keeps what it reads on file 3 beside the scripts. STANDIN_EGRESS_FAILS makes it exit at
+		// once, and STANDIN_EGRESS_DEAF makes it never read file 3.
+		Reet: script("reet", "[ -n \"$STANDIN_EGRESS_DEAF\" ] || cat <&3 > \"$(dirname \"$0\")/reet.config\"\n"+
+			"[ -z \"$STANDIN_EGRESS_FAILS\" ] || { echo 'no such command' >&2; exit 1; }\n"+wait),
 		Accel:  "kvm",
 		settle: 300 * time.Millisecond,
 		// Only a loopback stub, with one name server behind it.
@@ -67,7 +72,7 @@ func standIns(t *testing.T) (*Host, string) {
 				for _, p := range []struct {
 					pid   int
 					start uint64
-				}{{r.QEMUPid, r.QEMUStart}, {r.PasstPid, r.PasstStart}} {
+				}{{r.QEMUPid, r.QEMUStart}, {r.PasstPid, r.PasstStart}, {r.EgressPid, r.EgressStart}} {
 					if sameProcess(p.pid, p.start) {
 						syscall.Kill(p.pid, syscall.SIGKILL)
 					}
@@ -846,5 +851,293 @@ func TestSignInsAreGivenOverTheVMsOwnSocket(t *testing.T) {
 	}
 	if err := h.GiveSignIns(context.Background(), "a", values); err == nil || err.Error() != "a is not running." {
 		t.Fatalf("a stopped VM: %v", err)
+	}
+}
+
+// fenced is a fenced start whose config holds a real key, so a test can look for it.
+func fenced() StartOptions {
+	return StartOptions{Fenceable: true, Fence: &vmegress.Config{
+		Rules: vmegress.Rules{Keys: []vmegress.Key{{Name: "GH_TOKEN", Real: "ghp_realrealrealreal", Fake: "ghp_fakefakefakefake"}}}}}
+}
+
+func TestAFencedVMHasNoNetworkDevice(t *testing.T) {
+	h, bin := standIns(t)
+	if _, err := h.StartWith("a", fenced()); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(h.Dir, "a")
+	qemu := args(t, bin, "qemu")
+	for _, want := range []string{"-nodefaults", "-serial file:" + filepath.Join(dir, "console.log"),
+		"-device virtio-blk-pci,drive=d0", "-device virtio-serial-pci", "name=reet.0",
+		"-chardev socket,id=egress,path=" + filepath.Join(dir, "egress.sock") + ",server=on,wait=off",
+		"-device virtserialport,chardev=egress,name=reet.1"} {
+		if !strings.Contains(qemu, want) {
+			t.Errorf("QEMU's arguments lack %q:\n%s", want, qemu)
+		}
+	}
+	for _, arg := range strings.Fields(qemu) {
+		if arg == "-netdev" || arg == "-nic" || arg == "-net" || strings.Contains(arg, "virtio-net") {
+			t.Errorf("a fenced VM was given a network device (%s):\n%s", arg, qemu)
+		}
+	}
+	if got := args(t, bin, "passt"); got != "" {
+		t.Errorf("passt was started for a fenced VM: %q", got)
+	}
+	if vms, _ := h.List(); len(vms) != 1 || !vms[0].Running || !vms[0].Fenced {
+		t.Fatalf("List = %+v, want a running fenced VM", vms)
+	}
+}
+
+func TestTheEgressProcessStartsBeforeQEMUAndGetsItsConfigOnAPipe(t *testing.T) {
+	h, bin := standIns(t)
+	o := fenced()
+	if _, err := h.StartWith("a", o); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(h.Dir, "a")
+	if got, want := strings.TrimSpace(args(t, bin, "reet")), "agent vm egress --socket "+filepath.Join(dir, "egress.sock"); got != want {
+		t.Errorf("the proxy ran with %q, want %q", got, want)
+	}
+	if r, _ := h.read("a"); r.EgressStart == 0 || r.EgressStart > r.QEMUStart {
+		t.Errorf("record = %+v: the proxy must start before QEMU", r)
+	}
+	var got vmegress.Config
+	b, _ := os.ReadFile(filepath.Join(bin, "reet.config"))
+	if err := json.Unmarshal(b, &got); err != nil || !reflect.DeepEqual(got, *o.Fence) {
+		t.Fatalf("the proxy read %q (%v), want its config", b, err)
+	}
+	files, _ := os.ReadDir(dir)
+	for _, f := range files {
+		if b, err := os.ReadFile(filepath.Join(dir, f.Name())); err == nil && strings.Contains(string(b), "ghp_realrealrealreal") {
+			t.Errorf("%s holds the real key", f.Name())
+		}
+	}
+}
+
+func TestStoppingAFencedVMEndsItsEgressProcess(t *testing.T) {
+	h, _ := standIns(t)
+	if _, err := h.StartWith("a", fenced()); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := h.read("a")
+	if !r.Fenced || !sameProcess(r.EgressPid, r.EgressStart) {
+		t.Fatalf("record = %+v, want a fenced VM with its proxy running", r)
+	}
+	os.WriteFile(filepath.Join(h.Dir, "a", "egress.sock"), nil, 0o600) // QEMU leaves its socket behind
+	if err := h.Stop("a", 0); err != nil {
+		t.Fatal(err)
+	}
+	if !gone(r.EgressPid, r.EgressStart) || !gone(r.QEMUPid, r.QEMUStart) {
+		t.Fatal("the VM's proxy or QEMU is still running")
+	}
+	if _, err := os.Lstat(filepath.Join(h.Dir, "a", "egress.sock")); !os.IsNotExist(err) {
+		t.Fatalf("the proxy's socket is still there: %v", err)
+	}
+}
+
+// A fenced VM's QEMU and proxy run together: whichever has gone, the other is stopped when the VMs are next listed.
+func TestAFencedVMWhoseEgressDiedIsStopped(t *testing.T) {
+	h, _ := standIns(t)
+	if _, err := h.StartWith("a", fenced()); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := h.read("a")
+	syscall.Kill(r.EgressPid, syscall.SIGKILL)
+	if !gone(r.EgressPid, r.EgressStart) {
+		t.Fatal("the stand-in did not die")
+	}
+	if vms, _ := h.List(); len(vms) != 1 || vms[0].Running || vms[0].PID != 0 {
+		t.Fatalf("List = %+v, want a VM that is not running", vms)
+	}
+	if !gone(r.QEMUPid, r.QEMUStart) {
+		t.Fatal("QEMU is still running without its proxy")
+	}
+}
+
+func TestAFencedVMWhoseQEMUExitedHasItsProxyStopped(t *testing.T) {
+	for _, how := range []string{"List", "StopAll"} {
+		t.Run(how, func(t *testing.T) {
+			h, _ := standIns(t)
+			if _, err := h.StartWith("a", fenced()); err != nil {
+				t.Fatal(err)
+			}
+			r, _ := h.read("a")
+			syscall.Kill(r.QEMUPid, syscall.SIGKILL) // a guest that powered itself off
+			if !gone(r.QEMUPid, r.QEMUStart) {
+				t.Fatal("the stand-in did not die")
+			}
+			if how == "List" {
+				if vms, _ := h.List(); len(vms) != 1 || vms[0].Running {
+					t.Fatalf("List = %+v, want a VM that is not running", vms)
+				}
+			} else if _, err := h.StopAll(0); err != nil {
+				t.Fatal(err)
+			}
+			if !gone(r.EgressPid, r.EgressStart) {
+				t.Fatal("the proxy, which holds the real keys, outlived QEMU")
+			}
+		})
+	}
+}
+
+func TestAKeptDiskMadeUnfencedIsRefusedFenced(t *testing.T) {
+	h, bin := standIns(t)
+	if _, err := h.StartWith("a", StartOptions{Fenceable: false}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Stop("a", 0); err != nil {
+		t.Fatal(err)
+	}
+	before := args(t, bin, "qemu")
+	o := fenced()
+	o.Fenceable = true // only the disk's own mark counts
+	if _, err := h.StartWith("a", o); !errors.Is(err, ErrNotFenceable) ||
+		err.Error() != "This VM was made from a template from before VMs could be fenced, and cannot run fenced." {
+		t.Fatalf("StartWith = %v, want ErrNotFenceable", err)
+	}
+	if args(t, bin, "qemu") != before || args(t, bin, "reet") != "" {
+		t.Fatal("something was started for a refused VM")
+	}
+	if r, _ := h.read("a"); r.Fenceable {
+		t.Fatal("the disk's mark changed")
+	}
+}
+
+func TestANewVMFromATemplateThatCannotRunFencedIsRefused(t *testing.T) {
+	h, bin := standIns(t)
+	o := fenced()
+	o.Fenceable = false
+	if _, err := h.StartWith("a", o); !errors.Is(err, ErrTemplateNotFenceable) ||
+		err.Error() != "This machine's template was made before VMs could be fenced. Make a new one with reet agent vm prepare." {
+		t.Fatalf("StartWith = %v, want ErrTemplateNotFenceable", err)
+	}
+	if args(t, bin, "qemu-img") != "" || args(t, bin, "reet") != "" {
+		t.Fatal("something was made for a refused VM")
+	}
+}
+
+func TestAKeptFenceableDiskStaysFenceableUnfenced(t *testing.T) {
+	h, _ := standIns(t)
+	if _, err := h.StartWith("a", fenced()); err != nil {
+		t.Fatal(err)
+	}
+	h.Stop("a", 0)
+	if _, err := h.Start("a"); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := h.read("a"); !r.Fenceable || r.Fenced {
+		t.Fatalf("record = %+v, want a fenceable disk running unfenced", r)
+	}
+}
+
+func TestAProxyThatDoesNotStartLeavesNothingRunning(t *testing.T) {
+	for _, env := range []string{"STANDIN_EGRESS_FAILS", "STANDIN_EGRESS_DEAF"} {
+		t.Run(env, func(t *testing.T) {
+			h, bin := standIns(t)
+			t.Setenv(env, "1")
+			o := fenced()
+			// More than a pipe holds, so a proxy that never reads it would block the write.
+			o.Fence.Rules.Allow = []string{strings.Repeat("a", 128<<10)}
+			_, err := h.StartWith("a", o)
+			if err == nil || !strings.HasPrefix(err.Error(), "the VM's proxy did not start") || strings.Contains(err.Error(), "ghp_") {
+				t.Fatalf("StartWith = %v", err)
+			}
+			if pid, err := os.ReadFile(filepath.Join(bin, "qemu.pid")); err == nil {
+				if n, _ := strconv.Atoi(strings.TrimSpace(string(pid))); !gone(n, mustStart(n)) {
+					t.Fatal("QEMU is still running without its proxy")
+				}
+			}
+			pid, _ := os.ReadFile(filepath.Join(bin, "reet.pid"))
+			if n, _ := strconv.Atoi(strings.TrimSpace(string(pid))); n == 0 || !gone(n, mustStart(n)) {
+				t.Fatalf("the proxy (%d) is still running", n)
+			}
+			if _, err := os.Lstat(filepath.Join(h.Dir, "a")); !os.IsNotExist(err) {
+				t.Fatalf("the half-made VM is still there: %v", err)
+			}
+		})
+	}
+}
+
+// mustStart is pid's start time, or 0 once it has gone.
+func mustStart(pid int) uint64 {
+	start, _ := processStart(pid)
+	return start
+}
+
+func TestAFencedStartNeedsTheReetProgram(t *testing.T) {
+	h, bin := standIns(t)
+	h.Reet = ""
+	if _, err := h.StartWith("a", fenced()); err == nil {
+		t.Fatal("a fenced VM was started with no program for its proxy")
+	}
+	if args(t, bin, "qemu-img") != "" {
+		t.Fatal("a disk was made for a start that could not happen")
+	}
+}
+
+func TestStartingAgainEndsAQEMULeftWithoutItsProxy(t *testing.T) {
+	h, _ := standIns(t)
+	if _, err := h.StartWith("a", fenced()); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := h.read("a")
+	syscall.Kill(r.EgressPid, syscall.SIGKILL)
+	if !gone(r.EgressPid, r.EgressStart) {
+		t.Fatal("the stand-in did not die")
+	}
+	if _, err := h.StartWith("a", fenced()); err != nil {
+		t.Fatal(err)
+	}
+	if !gone(r.QEMUPid, r.QEMUStart) {
+		t.Fatal("the earlier QEMU still runs on the same disk")
+	}
+}
+
+func TestAQEMUWhoseProxyDiedIsStoppedBeforeTheLimitIsCounted(t *testing.T) {
+	h, _ := standIns(t)
+	h.Limits.MaxVMs = 1
+	if _, err := h.StartWith("a", fenced()); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := h.read("a")
+	syscall.Kill(r.EgressPid, syscall.SIGKILL)
+	if !gone(r.EgressPid, r.EgressStart) {
+		t.Fatal("the stand-in did not die")
+	}
+	if _, err := h.Start("b"); err != nil {
+		t.Fatalf("Start = %v", err)
+	}
+	if !gone(r.QEMUPid, r.QEMUStart) {
+		t.Fatal("QEMU is still running without its proxy")
+	}
+}
+
+// A kept VM's saved logins hold the fakes it was handed, so they are handed again at the next start, even after an
+// unfenced one. Only fakes are kept, never a real value.
+func TestAKeptVMKeepsItsFakesAcrossStarts(t *testing.T) {
+	h, _ := standIns(t)
+	if got := h.Fakes("a"); len(got) != 0 {
+		t.Fatalf("a VM never started has fakes %v", got)
+	}
+	if _, err := h.StartWith("a", fenced()); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"GH_TOKEN": "ghp_fakefakefakefake"}
+	if got := h.Fakes("a"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("fenced: Fakes = %v, want %v", got, want)
+	}
+	if b, _ := os.ReadFile(filepath.Join(h.Dir, "a", "vm.json")); strings.Contains(string(b), "ghp_realrealrealreal") {
+		t.Fatal("the record holds the real key")
+	}
+	for _, o := range []StartOptions{{}, fenced()} {
+		if err := h.Stop("a", 0); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.StartWith("a", o); err != nil {
+			t.Fatal(err)
+		}
+		if got := h.Fakes("a"); !reflect.DeepEqual(got, want) {
+			t.Fatalf("fenced %v: Fakes = %v, want %v", o.Fence != nil, got, want)
+		}
 	}
 }

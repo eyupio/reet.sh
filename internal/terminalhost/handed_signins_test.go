@@ -36,7 +36,7 @@ func handedAt(t *testing.T, path string) {
 // This suite may itself be run in a VM, by a session working on reet: it
 // must read no real sign-in, which a failing test would print.
 func TestTheSuiteReadsNoRealSignIn(t *testing.T) {
-	if handedSignInsFile == vmhost.SignInsFile || vmGuestPort == vmhost.GuestPort {
+	if handedSignInsFile == vmhost.SignInsFile || vmGuestPort == vmhost.GuestPort || vmhost.FencePort == "/dev/virtio-ports/reet.1" || vmhost.PortNames == "/sys/class/virtio-ports" {
 		t.Fatal("the tests read this machine's own sign-ins file or channel device")
 	}
 }
@@ -155,6 +155,57 @@ func TestHandedEnvIsNothingWithoutAFile(t *testing.T) {
 	handedAt(t, filepath.Join(t.TempDir(), "none"))
 	if got := HandedEnv([]string{"PATH=/bin"}); len(got) != 0 {
 		t.Fatalf("got %q", got)
+	}
+}
+
+// fenced makes this machine a fenced VM's guest for the test.
+func fenced(t *testing.T) {
+	t.Helper()
+	port := filepath.Join(t.TempDir(), "reet.1")
+	if err := os.WriteFile(port, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := vmhost.FencePort
+	vmhost.FencePort = port
+	t.Cleanup(func() { vmhost.FencePort = old })
+}
+
+func TestHandedEnvInAFencedGuestAddsTheProxyEnvironment(t *testing.T) {
+	ghOnPath(t)
+	handed(t, `{"A_KEY":"a"}`, 0o600)
+	if got := HandedEnv(nil); !slices.Equal(got, []string{"A_KEY=a"}) {
+		t.Fatalf("unfenced: %q", got)
+	}
+	fenced(t)
+	got := HandedEnv([]string{"NO_PROXY=own"})
+	want := []string{"A_KEY=a"}
+	for _, entry := range vmhost.FenceEnv {
+		if !strings.HasPrefix(entry, "NO_PROXY=") { // the session's own is kept
+			want = append(want, entry)
+		}
+	}
+	if !slices.Equal(got, want) || !slices.Contains(got, "HTTPS_PROXY=http://127.0.0.1:3128") {
+		t.Fatalf("got  %q\nwant %q", got, want)
+	}
+	// With nothing handed at all, a fenced session still goes out by the bridge.
+	handedAt(t, filepath.Join(t.TempDir(), "none"))
+	if got := HandedEnv(nil); !slices.Equal(got, vmhost.FenceEnv) {
+		t.Fatalf("nothing handed: %q", got)
+	}
+}
+
+// REET_ names are reet's own, such as the proxy's authority: a session is never handed one.
+func TestHandedEnvNeverHandsAReetName(t *testing.T) {
+	ghOnPath(t)
+	handed(t, `{"A_KEY":"a","REET_EGRESS_CA":"c","REET_OTHER":"o"}`, 0o600)
+	if got := HandedEnv(nil); !slices.Equal(got, []string{"A_KEY=a"}) {
+		t.Fatalf("unfenced: %q", got)
+	}
+	fenced(t)
+	for _, entry := range HandedEnv(nil) {
+		if strings.HasPrefix(entry, "REET_") {
+			t.Fatalf("fenced: handed %q", entry)
+		}
 	}
 }
 

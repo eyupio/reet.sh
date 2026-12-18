@@ -82,7 +82,7 @@ once with a NIC (git 2.43.0, gh 2.45.0, Node 18.19.1 and npm 9.2.0, pip 24.0, Go
 
 **The prototype** (not committed; in a scratch folder on that machine, about 670 lines of Go, 150 of Python and 130 of shell):
 
-- `host`: listens on a unix socket that QEMU's `reet.1` chardev connects to (`reconnect=1`) and serves HTTP/2 without
+- `host`: listens on a unix socket that QEMU's `reet.1` chardev connects to (the spike used the chardev option `reconnect=1`; the built feature turns this round, with QEMU the server on the socket and the egress process dialling it) and serves HTTP/2 without
   TLS on it (`http2.Server.ServeConn`). `CONNECT` and plain requests follow section 4 of the design: the controller
   path, the allow-list, a host-side lookup that refuses loopback, private, link-local and the host's own addresses, and
   IP literals refused. A host with a key routed to it gets a TLS server with a leaf certificate from a throwaway
@@ -90,7 +90,7 @@ once with a NIC (git 2.43.0, gh 2.45.0, Node 18.19.1 and npm 9.2.0, pip 24.0, Go
   real host. Any other host is spliced unread. Responses have the real value put back to the fake in their headers.
 - `guest`: a proxy on `127.0.0.1:3128` that opens one HTTP/2 stream per connection over `/dev/virtio-ports/reet.1`.
 - QEMU ran with `-nodefaults` and no `-netdev`, `-nic` or `-net` (the argument list of every run was kept and
-  searched). The guest had a second virtio-serial port beside `reet.0`, no resolver (`/etc/resolv.conf` empty) and the
+  searched). The guest had a second virtio-serial port beside `reet.0`, no resolver (`/etc/resolv.conf` empty; the built feature empties no file, since with no NIC the stub resolver has no upstream) and the
   environment of design section 3 (`HTTPS_PROXY` and the rest, `NODE_USE_ENV_PROXY=1`, the CA variables at the system
   bundle, the authority added to the system store).
 - The proxy read the real `ANTHROPIC_API_KEY`, the real `GH_TOKEN` (from `gh auth token`) and the workspace header from
@@ -241,11 +241,13 @@ reet was not in the guest and nothing was enrolled.
 **Found while running it.** These are not in the design.
 
 - **A restarted bridge cannot reuse the channel.** The host's HTTP/2 server keeps its state when the guest process
-  ends, so a new bridge's first bytes are a protocol error there and the host closes the socket. With QEMU's chardev
-  `reconnect=1` and a bridge that retries until a `PING` is answered, the channel came back after the second try, 2
-  seconds after the bridge started. Without those the restarted bridge's first request got `502`. The design's line
-  "if the channel breaks, the guest bridge reconnects" needs both halves. `reconnect` is an option of a chardev with a
-  path; a socketpair end, which section 1 allows, was not tried.
+  ends, so a new bridge's first bytes are a protocol error there and the host closes the socket. In the spike, with
+  QEMU's chardev `reconnect=1` and a bridge that retries until a `PING` is answered, the channel came back after the
+  second try, 2 seconds after the bridge started; without a retrying bridge the restarted bridge's first request got
+  `502`. The design's line "if the channel breaks, the guest bridge reconnects" needs both halves: a host that serves
+  each new connection afresh, and a bridge that waits for a `PING`. The built feature gets the first half the other way
+  round, with QEMU as the server on the socket and the egress process dialling it every 200 ms, not `reconnect=1`. A
+  socketpair end, which section 1 allowed, was not tried.
 - **A refused `CONNECT`'s message is not shown by the tools** (question 4). The line in section 7 reaches the person only
   through the proxy's own record, not the agent's output. Plain `http://` and hosts with a key get the body through.
 - **HTTP/2 gives the host no absolute URL.** The server sees `:authority` and a path, so a plain request has to be
@@ -264,3 +266,105 @@ reet was not in the guest and nothing was enrolled.
 - Running QEMU as an ordinary user. It ran as `root` here.
 - Memory or CPU use of the proxy, or many VMs at once.
 - A guest started without `-nodefaults`, to see which devices QEMU would add.
+
+## On the built feature
+
+None of these has been run. The machine the feature was built on has no KVM. Each is **not run yet: needs a KVM
+machine**, to be run as an ordinary user in the `kvm` group, and the result written here. The commands are the ones a
+person would run. `scripts/vm-fence-checks.sh NAME [OLD]` runs them, asks for the steps only a person can see,
+and writes the results to `docs/research/micro-vm-fence-results.md`.
+
+1. **Not run yet: needs a KVM machine.** A fenced VM starts, enrols, and a terminal opens in it.
+
+   ```sh
+   reet agent vm prepare --agent claude
+   reet agent vm fence on
+   reet agent vm start NAME
+   reet agent vm status
+   ```
+
+   Expected: the guest enrols, its relay connects through the proxy, and Sessions opens a terminal in it. `status`
+   lists NAME as running and the relays from the controller.
+2. **Not run yet: needs a KVM machine.** Claude Code and GitHub work with stand-in keys. In the VM:
+
+   ```sh
+   claude -p "say hello"
+   git clone https://github.com/OWNER/REPO && cd REPO && git push
+   gh pr create --fill
+   ```
+
+   Expected: each succeeds.
+3. **Not run yet: needs a KVM machine.** A restart of the host agent leaves the session working.
+
+   ```sh
+   systemctl --user restart reet-agent.service
+   ```
+
+   Expected: the session in the VM carries on, and `reet agent vm status` shows it running.
+4. **Not run yet: needs a KVM machine.** The egress process and QEMU end together.
+
+   ```sh
+   kill "$(pgrep -f 'agent vm egress.*NAME')"
+   reet agent vm status
+   ```
+
+   Expected: NAME shows as not running and its QEMU is gone: `status` stops it, and so does the agent's report
+   within a minute. Then start NAME again and power the guest off from inside it (`sudo poweroff`). Expected: its
+   egress process is gone within a second, with nothing run on the host.
+5. **Not run yet: needs a KVM machine.** A kept VM made from a template prepared by a reet from before fencing is
+   refused, then starts once unfenced. OLD is such a VM, kept, on a machine not yet fenced.
+
+   ```sh
+   reet agent vm fence on
+   reet agent vm start OLD
+   reet agent vm start OLD --unfenced-once
+   ```
+
+   Expected: `fence on` says the template predates fencing and makes a new one. The first start is refused with the
+   reason and the `--unfenced-once` hint, and the second starts it.
+6. **Not run yet: needs a KVM machine.** The real values are in none of the places a guest could leak them.
+
+   ```sh
+   # VMDIR is the VMs directory: ~/.reet/vms in the home of the user the agent runs as
+   for v in "$REAL_GH_TOKEN" "$REAL_ANTHROPIC_API_KEY"; do
+     sudo grep -rF -- "$v" "$VMDIR/NAME"
+     journalctl --user -u reet-agent.service | grep -F -- "$v"
+   done
+   ```
+
+   The VM's directory holds its disk, console log and `egress.log`. Expected: no match anywhere.
+7. **Not run yet: needs a KVM machine.** The guest's bridge comes back after a restart. In the guest:
+
+   ```sh
+   sudo systemctl restart reet-bridge.service
+   ```
+
+   Then in a session, `claude -p "say hello"` and `git push`. Expected: both work again within a few seconds.
+8. **Not run yet: needs a KVM machine.** The second port is there at the first boot step. On a fenced start, in the
+   guest:
+
+   ```sh
+   cat /sys/class/virtio-ports/*/name
+   ```
+
+   Expected: `reet.1` is listed by the time take-signins runs, and the guest enrols fenced.
+9. **Not run yet: needs a KVM machine.** A fenced boot hands over its sign-ins promptly.
+
+   ```sh
+   time reet agent vm start NAME
+   ```
+
+   Expected: the sign-ins are handed over in about as long as an unfenced start takes. If it is close to 120 seconds,
+   `reet-signins.service` waiting for `network-online.target`, which a guest with no network device never reaches, is
+   the cause: drop that ordering when the VM is fenced.
+10. **Not run yet: needs a KVM machine.** sudo and apt reach the archive through the proxy. In a fenced VM:
+
+    ```sh
+    sudo apt-get update
+    sudo apt-get install -y jq
+    jq --version
+    ```
+
+    Expected: each succeeds, and the VM's `egress.log` has `archive.ubuntu.com` (or the template's mirror under
+    `*.archive.ubuntu.com`) and `security.ubuntu.com` with the verdict `splice`, not `refuse`. If the template's mirror
+    is another host, it is refused and named there, and `reet agent vm allow add HOST` lets it through.

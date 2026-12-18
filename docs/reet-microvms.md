@@ -34,6 +34,9 @@ It asks about each step in turn and does nothing you did not say yes to:
    the set-up builds it with reet, tmux, git, gh and Claude Code in it.
 4. **Sign-ins handed to each VM.** An Anthropic API key, so Claude Code is signed in inside a VM, and a GitHub
    token, to clone private repositories and push. Each value is typed hidden.
+5. **Fence VMs.** Yes by default on a machine with no VMs yet, no on one that has VMs, since those were made
+   unfenced and cannot start fenced. A sign-in with no route is asked for the hosts it may be sent to first. See
+   [Fenced VMs](#fenced-vms).
 
 A step that is done already says so and asks nothing, so the set-up is safe to run again.
 
@@ -141,6 +144,61 @@ share a disk or an installed tool. A plan with more pipelines than the machine h
 and so is one with a merge stage when the machine hands its VMs no `GH_TOKEN`. A pipeline's VM is kept while the
 pipeline is at work, then destroyed by the rule above, and kept if its clone holds work that is not on GitHub.
 Outcomes started from a work order or over MCP run on the machine.
+
+## Fenced VMs
+
+A fenced VM has no network device. It holds only stand-in keys, and reaches only the hosts the machine allows,
+through a proxy on the machine. The real keys stay on the machine. A request to a host that has a key routed to it is
+opened on the machine, the stand-in is swapped for the real value where a sign-in goes (the `Authorization` and
+`X-Api-Key` headers), and the request goes on. A stand-in anywhere else in the request is refused. A key that a service
+takes in another header or a query parameter names it in its route: `--to 'api.example.com?header=X-Token'` or
+`--to 'api.example.com?query=key'`. Traffic to any other
+allowed host is passed through unread. Anything else is refused with `reet: <host> is not allowed for this VM. It is
+waiting for you in reet.` Until the controller side lands, a refused host is only in the VM's `egress.log`:
+`~/.reet/vms/NAME/egress.log` in the home of the user the agent runs as. `reet agent vm status` shows whether each VM
+is running.
+
+| Step | Command |
+| --- | --- |
+| Fence the machine's VMs | `reet agent vm fence on` |
+| Stop fencing them | `reet agent vm fence off` |
+| Allow a host | `reet agent vm allow add HOST` |
+| Stop allowing one | `reet agent vm allow remove HOST` |
+| See the allowed hosts | `reet agent vm allow list` |
+| Change how many hosts a project may add | `reet agent vm allow --project-cap N` |
+| Send a sign-in only to some hosts | `reet agent vm signin set NAME --to HOST` (repeat `--to`) |
+| Hand a sign-in as it is, with no stand-in | `reet agent vm signin set NAME --plain` |
+| Start one kept VM unfenced, once | `reet agent vm start NAME --unfenced-once` |
+
+`ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` go to `api.anthropic.com`, and `GH_TOKEN` to `github.com`, `api.github.com` and
+`uploads.github.com`. `ANTHROPIC_CUSTOM_HEADERS` is handed plain. Any other sign-in needs a route or `--plain` before
+`fence on` will go ahead. A newly fenced machine allows the hosts Claude Code, GitHub, the usual package registries
+and Ubuntu's apt archive need. `sudo` keeps the proxy settings, and apt uses the proxy, so `sudo apt-get install`
+works in a fenced VM.
+
+A kept VM is handed the same stand-in keys each time it starts, so a login it saved (`gh auth login`, a git credential
+store) still works after a restart, and after you change the real key. The stand-ins are kept in the VM's
+`~/.reet/vms/NAME/vm.json`; the real keys never are.
+
+A fenced VM reaches its controller unread, at the host and port the machine was enrolled with, even on your LAN, a
+tailnet or this machine; it needs the controller on `https`. Its private connection's relays are passed through the
+same way: at most 8, and one on your network only on the controller's own host. `reet agent vm status` lists the
+relays of the last fenced start, and a VM's `egress.log` names any it left out.
+
+A template made before VMs could be fenced cannot make a fenced VM, so `fence on` makes a new one first, with the same
+agent (run `reet agent vm prepare --setup FILE` afterwards if the old one had a script of yours). A kept VM made from
+such a template cannot start fenced. Its work can still be pushed by starting it once with `--unfenced-once`, which
+has the open network and real keys it had before.
+
+### What this does not defend against
+
+- **Use of a key where it is routed.** An agent with a fake `GH_TOKEN` routed to GitHub can still do anything that
+  token can do on GitHub. Keep the token's own scopes small.
+- **Data carried out through an allowed host.** A gist, an issue, a package publish. The allow-list limits where, not
+  what.
+- **A real value echoed in a response body** by an upstream service, from a sign-in header it was sent in.
+- **A compromised host or machine agent.** It holds the real keys.
+- **Spliced hosts.** Traffic to hosts with no key is not read.
 
 ## Limits
 

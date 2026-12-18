@@ -145,3 +145,22 @@ func TestARouteMayNameMoreHeadersAndQueryParameters(t *testing.T) {
 		}
 	}
 }
+
+// The base list is there so the usual installs work: apt from Ubuntu's archive and its country mirrors, and cargo,
+// whose index and downloads are on their own hosts.
+func TestTheBaseListLetsAptAndCargoWork(t *testing.T) {
+	r := Rules{Allow: BaseList}
+	for _, h := range []string{"archive.ubuntu.com", "gb.archive.ubuntu.com", "security.ubuntu.com", "index.crates.io", "static.crates.io"} {
+		if v, line := r.Decide(h, 443); v != Splice {
+			t.Errorf("%s: got %v %q, want Splice", h, v, line)
+		}
+	}
+	if v, _ := r.Decide("ubuntu.com", 443); v != Refuse {
+		t.Errorf("ubuntu.com: got %v, want Refuse", v)
+	}
+	for _, h := range BaseList {
+		if p, err := ParseHost(h, true); err != nil || p != h {
+			t.Errorf("%s does not parse as a project's host: %q, %v", h, p, err)
+		}
+	}
+}

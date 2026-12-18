@@ -156,6 +156,11 @@ fence the guest cannot touch holds, which is why A puts the proxy on the host.
   lower-case forms, `NO_PROXY=localhost,127.0.0.1,::1`, `NODE_USE_ENV_PROXY=1`, and `NODE_EXTRA_CA_CERTS`,
   `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `PIP_CERT`, `CURL_CA_BUNDLE` and `GIT_SSL_CAINFO`, all pointing at the
   system bundle. The template's user environment (systemd user manager) gets the same, so services see them too.
+- sudo starts root's environment afresh, so the guest's `/etc/sudoers.d/reet-fence` (0440) keeps every one of those
+  names across it, and apt, which reads none of them, is pointed at the bridge by
+  `/etc/apt/apt.conf.d/90reet-fence`. Without them `sudo apt-get install` failed inside the guest as a name it could
+  not look up, never reaching the proxy, so it was never refused or shown in reet. An unfenced start of the same VM
+  removes both. **(decided)**
 - `HandedEnv` hands each fake key in place of the real one, under the same name. Everything else about handing stays:
   values in `/run`, read on each call, never on the VM's disk.
 
@@ -298,8 +303,10 @@ On the machine, beside the sign-in commands (`reet agent vm …`):
   - Any other name needs `--to`.
 - **The base list a new fenced machine starts with** is the agent provider's API and the GitHub hosts above, plus
   `codeload.github.com`, `objects.githubusercontent.com`, `raw.githubusercontent.com`, `registry.npmjs.org`,
-  `pypi.org`, `files.pythonhosted.org`, `proxy.golang.org`, `sum.golang.org` and `crates.io`. `allow list` shows it
-  and `remove` takes any of it out. **(my call)**
+  `pypi.org`, `files.pythonhosted.org`, `proxy.golang.org`, `sum.golang.org`, `crates.io`, `index.crates.io` and
+  `static.crates.io` (cargo's index and downloads), and `archive.ubuntu.com`, `*.archive.ubuntu.com` and
+  `security.ubuntu.com` (apt). `allow list` shows it and `remove` takes any of it out. A machine fenced before these
+  were added keeps its own list. **(my call)**
 - **Project hosts** are kept on the controller per repository, sent with each VM start, and pushed to running VMs
   when they change. A VM started from a terminal has none, only the machine's list.
   The machine accepts up to its cap and refuses the rest. They never carry a key and are never read. While the

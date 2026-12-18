@@ -625,18 +625,26 @@ var (
 const vmBadAuthority = "The authority this VM was handed for its proxy is not a certificate."
 
 // fenceGuest points a fenced guest's services and sessions at its bridge, by
-// systemd's default environment, and names the guest in /etc/hosts: with no
-// network it has no DNS, and sudo looks its own name up.
+// systemd's default environment, keeps it across sudo, which starts root's
+// environment afresh, and gives it to apt, which reads none of it. It names
+// the guest in /etc/hosts: with no network it has no DNS, and sudo looks its own name up.
 func fenceGuest() error {
 	conf := "[Manager]\nDefaultEnvironment=" + strings.Join(vmhost.FenceEnv, " ") + "\n"
 	for _, p := range vmFenceDropIns {
-		p = filepath.Join(vmGuestRoot, p)
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		if err := writeGuestFile(p, conf, 0o644); err != nil {
 			return err
 		}
-		if err := os.WriteFile(p, []byte(conf), 0o644); err != nil {
-			return err
-		}
+	}
+	names := make([]string, len(vmhost.FenceEnv))
+	for i, entry := range vmhost.FenceEnv {
+		names[i], _, _ = strings.Cut(entry, "=")
+	}
+	if err := writeGuestFile(vmFenceSudoers, "Defaults env_keep += \""+strings.Join(names, " ")+"\"\n", 0o440); err != nil {
+		return err
+	}
+	apt := "Acquire::http::Proxy \"http://127.0.0.1:3128/\";\nAcquire::https::Proxy \"http://127.0.0.1:3128/\";\n"
+	if err := writeGuestFile(vmFenceApt, apt, 0o644); err != nil {
+		return err
 	}
 	name, err := os.Hostname()
 	if err != nil {
@@ -665,9 +673,33 @@ func fenceGuest() error {
 	return vmGuestCommand("systemctl", "daemon-reexec")
 }
 
-// vmFenceDropIns and vmFenceCA are what fenceGuest and installAuthority write under vmGuestRoot.
+// writeGuestFile writes p under vmGuestRoot whole, by a name with a dot first: sudo reads every file in
+// sudoers.d but those, and one cut short would stop sudo altogether.
+func writeGuestFile(p, content string, mode os.FileMode) error {
+	p = filepath.Join(vmGuestRoot, p)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	tmp := filepath.Join(filepath.Dir(p), "."+filepath.Base(p)+".new")
+	if err := os.WriteFile(tmp, []byte(content), mode); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp, mode); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// vmFenceDropIns, vmFenceSudoers, vmFenceApt and vmFenceCA are what fenceGuest and installAuthority write under vmGuestRoot.
 var (
 	vmFenceDropIns = []string{"etc/systemd/system.conf.d/reet-fence.conf", "etc/systemd/user.conf.d/reet-fence.conf"}
+	vmFenceSudoers = "etc/sudoers.d/reet-fence"
+	vmFenceApt     = "etc/apt/apt.conf.d/90reet-fence"
 	vmFenceCA      = "usr/local/share/ca-certificates/reet-vm-proxy.crt"
 )
 
@@ -685,6 +717,9 @@ func unfenceGuest() error {
 			}
 		}
 		return removed, nil
+	}
+	if _, err := remove(vmFenceSudoers, vmFenceApt); err != nil {
+		return err
 	}
 	if removed, err := remove(vmFenceDropIns...); err != nil {
 		return err

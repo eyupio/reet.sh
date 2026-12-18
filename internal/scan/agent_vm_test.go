@@ -1975,6 +1975,26 @@ func TestTakeSigninsInAFencedGuestWritesTheProxyEnvironmentBeforeEnrolling(t *te
 	if string(hosts) != "127.0.0.1 localhost\n127.0.1.1 "+hostname+"\n" {
 		t.Fatalf("/etc/hosts holds %q", hosts)
 	}
+	// sudo starts root's environment afresh and apt reads none of it, so both are told of the bridge.
+	var names []string
+	for _, entry := range vmhost.FenceEnv {
+		name, _, _ := strings.Cut(entry, "=")
+		names = append(names, name)
+	}
+	for p, want := range map[string]string{
+		"etc/sudoers.d/reet-fence":        "Defaults env_keep += \"" + strings.Join(names, " ") + "\"\n",
+		"etc/apt/apt.conf.d/90reet-fence": "Acquire::http::Proxy \"http://127.0.0.1:3128/\";\nAcquire::https::Proxy \"http://127.0.0.1:3128/\";\n",
+	} {
+		if b, err := os.ReadFile(filepath.Join(root, p)); err != nil || string(b) != want {
+			t.Fatalf("%s holds %q (%v)", p, b, err)
+		}
+	}
+	if fi, err := os.Stat(filepath.Join(root, "etc/sudoers.d/reet-fence")); err != nil || fi.Mode().Perm() != 0o440 {
+		t.Fatalf("the sudoers file: %v", err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(root, "etc/sudoers.d/*")); len(left) != 1 {
+		t.Fatalf("etc/sudoers.d holds %q", left)
+	}
 	for _, f := range dropIns {
 		if b, _ := os.ReadFile(f); string(b) != want {
 			t.Fatalf("%s holds %q", f, b)
@@ -2087,10 +2107,10 @@ func TestTheBridgeStopsCleanlyWithNoPort(t *testing.T) {
 	}
 }
 
-// guestFiles is the authority and the drop-ins under root, by whether each is there.
+// guestFiles is the authority, the drop-ins and the sudo and apt settings under root, by whether each is there.
 func guestFiles(root string) []bool {
 	var there []bool
-	for _, p := range append([]string{vmFenceCA}, vmFenceDropIns...) {
+	for _, p := range append(append([]string{vmFenceCA}, vmFenceDropIns...), "etc/sudoers.d/reet-fence", "etc/apt/apt.conf.d/90reet-fence") {
 		_, err := os.Stat(filepath.Join(root, p))
 		there = append(there, err == nil)
 	}
@@ -2137,7 +2157,7 @@ func TestAFencedGuestWhosePortIsNotLinkedYetIsStillFenced(t *testing.T) {
 	if err := RunAgent([]string{"vm", "take-signins", "--port", port, "--to", filepath.Join(dir, "signins.json"), "--for", me.Username, "--enrolment", filepath.Join(dir, "agent.json")}, &out, "test"); err != nil {
 		t.Fatal(err)
 	}
-	if there := guestFiles(root); !reflect.DeepEqual(there, []bool{true, true, true}) || !reflect.DeepEqual(*commands, []string{"systemctl daemon-reexec", "update-ca-certificates"}) {
+	if there := guestFiles(root); !reflect.DeepEqual(there, []bool{true, true, true, true, true}) || !reflect.DeepEqual(*commands, []string{"systemctl daemon-reexec", "update-ca-certificates"}) {
 		t.Fatalf("authority and drop-ins there: %v; ran %q; said %q", there, *commands, out.String())
 	}
 }
@@ -2168,7 +2188,7 @@ func TestAnUnfencedStartTakesAwayWhatAFencedOneLeft(t *testing.T) {
 		t.Fatal(err)
 	}
 	take(map[string]string{"REET_EGRESS_CA": base64.StdEncoding.EncodeToString(ca.CertPEM)})
-	if there := guestFiles(root); !reflect.DeepEqual(there, []bool{true, true, true}) {
+	if there := guestFiles(root); !reflect.DeepEqual(there, []bool{true, true, true, true, true}) {
 		t.Fatalf("fenced: authority and drop-ins there: %v", there)
 	}
 	if err := os.Remove(vmhost.FencePort); err != nil {
@@ -2176,7 +2196,7 @@ func TestAnUnfencedStartTakesAwayWhatAFencedOneLeft(t *testing.T) {
 	}
 	*commands = nil
 	take(map[string]string{"A_KEY": "hidden"})
-	if there := guestFiles(root); !reflect.DeepEqual(there, []bool{false, false, false}) || !reflect.DeepEqual(*commands, []string{"systemctl daemon-reexec", "update-ca-certificates"}) {
+	if there := guestFiles(root); !reflect.DeepEqual(there, []bool{false, false, false, false, false}) || !reflect.DeepEqual(*commands, []string{"systemctl daemon-reexec", "update-ca-certificates"}) {
 		t.Fatalf("unfenced: authority and drop-ins there: %v; ran %q", there, *commands)
 	}
 	if hosts, _ := os.ReadFile(filepath.Join(root, "etc", "hosts")); !strings.Contains(string(hosts), "127.0.1.1 "+hostname+"\n") {

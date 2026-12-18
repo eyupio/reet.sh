@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/pem"
@@ -12,11 +13,14 @@ import (
 	"net/url"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/agenthealth"
 	"github.com/eyupio/reet.sh/internal/vmegress"
 	"github.com/eyupio/reet.sh/internal/vmhost"
+	"github.com/tailscale/tailcat"
 )
 
 // caRollWithin is how long before the newest authority expires that a new one is made.
@@ -115,7 +119,7 @@ func (s *vmSettings) egressConfig(controller string, relays []string, now time.T
 // vmStart starts name, fenced where the machine is unless unfenced is set, and gives what its guest is to be handed:
 // the real sign-ins unfenced, the stand-ins, plain values and REET_EGRESS_CA fenced. A fenced start saves the
 // settings first, as their authority may have rolled.
-func vmStart(config string, c agentConfig, h *vmhost.Host, name string, unfenced bool) (map[string]string, error) {
+func vmStart(ctx context.Context, config, version string, c agentConfig, h *vmhost.Host, name string, unfenced bool) (map[string]string, error) {
 	_, values := c.VMs.signIns()
 	o := vmhost.StartOptions{Fenceable: c.VMs != nil && c.VMs.TemplateFenceable}
 	if unfenced || c.VMs == nil || !c.VMs.Fence {
@@ -126,15 +130,17 @@ func vmStart(config string, c agentConfig, h *vmhost.Host, name string, unfenced
 	if err != nil {
 		return nil, err
 	}
+	relays, err := vmRelays(ctx, c, version)
+	if err != nil {
+		return nil, err
+	}
 	var cfg vmegress.Config
 	if err := editAgentConfig(config, func(s *agentConfig) error {
 		if s.VMs == nil {
 			s.VMs = &vmSettings{}
 		}
 		var err error
-		// shortcut: the relays are not in the enrolment (the private connection's address is fetched at each
-		// connect), so only the controller is spliced; add them once the agent keeps that address.
-		cfg, values, err = s.VMs.egressConfig(controller, nil, time.Now())
+		cfg, values, err = s.VMs.egressConfig(controller, relays, time.Now())
 		return err
 	}); err != nil {
 		return nil, err
@@ -159,6 +165,34 @@ func vmSpliced(server string) (string, error) {
 		}
 	}
 	return net.JoinHostPort(u.Hostname(), port), nil
+}
+
+// vmRelays are the host:port of each relay the machine's private connection uses, asked of the controller with the
+// machine's own enrolment, never of the guest. The address they come in holds a key, so no error says anything of it.
+func vmRelays(ctx context.Context, c agentConfig, version string) ([]string, error) {
+	address, err := agenthealth.PrivateAddress(ctx, agenthealth.AgentConfig{
+		ServerURL: c.Server, Token: c.Token, AgentID: c.ID, Secret: c.Secret, Version: version, HTTPClient: httpClient})
+	var info tailcat.ConnInfo
+	if err == nil {
+		info, err = tailcat.ParseAddr(tailcat.Addr(address))
+	}
+	var relays []string
+	for _, r := range info.Region {
+		for _, n := range r.Nodes {
+			if n.HostName == "" {
+				continue
+			}
+			port := n.DERPPort
+			if port == 0 {
+				port = 443
+			}
+			relays = append(relays, net.JoinHostPort(n.HostName, strconv.Itoa(port)))
+		}
+	}
+	if err != nil || len(relays) == 0 {
+		return nil, errors.New("reet could not ask the controller where this VM's private connection goes, so it did not start fenced.")
+	}
+	return relays, nil
 }
 
 // vmNotFenceable is why a kept VM from before the fence is not started fenced, with the one-off way to push its work.

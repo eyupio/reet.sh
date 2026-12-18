@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -19,6 +20,9 @@ type Config struct {
 	CAs    []CA
 	Listed []string
 }
+
+// ErrConfig is RunHost's error for a configuration it cannot read or use.
+var ErrConfig = errors.New("the egress configuration could not be read")
 
 // RunHost reads the config, closes it, and dials the unix socket QEMU listens on, serving each connection with a
 // Proxy. When a connection ends or a dial fails it dials again, until ctx ends.
@@ -35,13 +39,13 @@ func runHost(ctx context.Context, socket string, config io.Reader, log io.Writer
 	var cfg Config
 	// The input holds real keys, so neither error says anything of it.
 	if err != nil || json.Unmarshal(raw, &cfg) != nil {
-		return errors.New("the egress configuration could not be read")
+		return ErrConfig
 	}
 	listed := make([]netip.Addr, 0, len(cfg.Listed))
 	for _, s := range cfg.Listed {
 		a, err := netip.ParseAddr(s)
 		if err != nil {
-			return errors.New("the listed address " + s + " is not an address")
+			return fmt.Errorf("%w: the listed address %s is not an address", ErrConfig, s)
 		}
 		listed = append(listed, a)
 	}

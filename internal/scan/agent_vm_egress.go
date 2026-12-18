@@ -30,8 +30,11 @@ func runVMEgress(ctx context.Context, args []string) error {
 		return errors.New("the VM's proxy could not open its log")
 	}
 	defer log.Close()
-	if vmegress.RunHost(ctx, *socket, vmEgressConfig(), log) != nil {
+	switch err := vmegress.RunHost(ctx, *socket, vmEgressConfig(), log); {
+	case errors.Is(err, vmegress.ErrConfig):
 		return errors.New("the VM's proxy could not read its configuration")
+	case err != nil:
+		return errors.New("the VM's proxy stopped")
 	}
 	return nil
 }

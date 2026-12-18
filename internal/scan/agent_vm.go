@@ -357,7 +357,7 @@ func vmAgain(ctx context.Context, config, version string, c agentConfig, h *vmho
 		return failed("This machine has no VM called %s.", name)
 	}
 	h.Refuse = vmRefuseLocked(config)
-	values, err := vmStart(config, c, h, name, false)
+	values, err := vmStart(ctx, config, version, c, h, name, false)
 	if errors.Is(err, vmhost.ErrNotFenceable) {
 		return failed("%s", vmNotFenceable(name))
 	}
@@ -424,7 +424,7 @@ func vmMake(config, version string) func(context.Context, string, bool) terminal
 			marked = true
 			return nil
 		}
-		values, err := vmStart(config, c, h, name, false)
+		values, err := vmStart(ctx, config, version, c, h, name, false)
 		if err != nil {
 			if marked {
 				os.Remove(mark)
@@ -1213,7 +1213,7 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 				made = made && vm.Name != name
 			}
 		}
-		values, err := vmStart(path, c, h, name, *unfencedOnce)
+		values, err := vmStart(context.Background(), path, version, c, h, name, *unfencedOnce)
 		if errors.Is(err, vmhost.ErrNotFenceable) && !made {
 			return errors.New(vmNotFenceable(name))
 		}

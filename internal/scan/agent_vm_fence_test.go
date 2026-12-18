@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +17,9 @@ import (
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 	"github.com/eyupio/reet.sh/internal/vmegress"
 	"github.com/eyupio/reet.sh/internal/vmhost"
+	"github.com/tailscale/tailcat"
+	"tailscale.com/tailcfg"
+	"tailscale.com/types/key"
 )
 
 func vmSettingsOf(t *testing.T, config string) *vmSettings {
@@ -247,16 +252,64 @@ func TestSigninSetSaysWhereAKeyGoes(t *testing.T) {
 
 const fenceKey = "sk-ant-api03-RealRealRealRealRealReal123"
 
-// fencedMachine is vmMachine with VMs on, ANTHROPIC_API_KEY set to fenceKey, and a stand-in for the VM's proxy
-// that takes its configuration and waits. served is what each start handed its guest.
+// privateAddress is a private connection address with a key in it, on two relays.
+func privateAddress() string {
+	ci := tailcat.ConnInfo{ServerPublic: tailcat.NodePublic{NodePublic: key.NewNode().Public()}, PresharedKey: tailcat.NewPresharedKey(),
+		Region: []*tailcfg.DERPRegion{{RegionID: 1, Nodes: []*tailcfg.DERPNode{
+			{Name: "1a", RegionID: 1, HostName: "relay-a.example"},
+			{Name: "1b", RegionID: 1, HostName: "relay-b.example", DERPPort: 8443},
+		}}}}
+	return string(ci.Addr())
+}
+
+// privateController stands for the machine's controller answering where its private connection goes, with status
+// and address. It says what it was asked.
+func privateController(t *testing.T, config string, status int, address string) *[]string {
+	t.Helper()
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.Path+" "+r.Header.Get("X-Reet-Agent")+" "+r.Header.Get("X-Reet-Agent-Key"))
+		w.WriteHeader(status)
+		json.NewEncoder(w).Encode(map[string]any{"protocolVersion": terminalproto.Version, "address": address})
+	}))
+	t.Cleanup(srv.Close)
+	if err := editAgentConfig(config, func(c *agentConfig) error { c.Server = srv.URL; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	return &asked
+}
+
+// egressGiven is the configuration the stand-in proxy of VM name was given.
+func egressGiven(t *testing.T, h *vmhost.Host, name string) vmegress.Config {
+	t.Helper()
+	var cfg vmegress.Config
+	var err error
+	// The stand-in may still be writing it: the start waits for its pipe to take the configuration, not for it to
+	// be read.
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		var b []byte
+		if b, err = os.ReadFile(filepath.Join(h.Dir, name, "given.json")); err == nil {
+			if err = json.Unmarshal(b, &cfg); err == nil {
+				return cfg
+			}
+		}
+	}
+	t.Fatal(err)
+	return cfg
+}
+
+// fencedMachine is vmMachine with VMs on, ANTHROPIC_API_KEY set to fenceKey, a controller that says where the
+// private connection goes, and a stand-in for the VM's proxy that keeps its configuration beside its socket and
+// waits. served is what each start handed its guest.
 func fencedMachine(t *testing.T) (config string, h *vmhost.Host, served *[]map[string]string) {
 	t.Helper()
 	onLinux(t)
 	config, h = vmMachine(t)
 	h.Reet = filepath.Join(t.TempDir(), "reet")
-	if err := os.WriteFile(h.Reet, []byte("#!/bin/sh\ncat <&3 >/dev/null\nsleep 60 & child=$!\ntrap 'kill $child; exit 0' TERM\nwait\n"), 0o700); err != nil {
+	if err := os.WriteFile(h.Reet, []byte("#!/bin/sh\ncat <&3 >\"$(dirname \"$5\")/given.json\"\nsleep 60 & child=$!\ntrap 'kill $child; exit 0' TERM\nwait\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	privateController(t, config, 200, privateAddress())
 	vmOK(t, config, "on")
 	typed(t, fenceKey+"\n")
 	vmOK(t, config, "signin", "set", "ANTHROPIC_API_KEY")
@@ -412,5 +465,70 @@ func TestTheEgressCommandServesQEMUsSocketUntilStopped(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "egress.log")); err != nil {
 		t.Fatal("no log beside the socket:", err)
+	}
+}
+
+func TestAFencedStartSplicesTheControllerAndItsRelays(t *testing.T) {
+	config, h, _ := fencedMachine(t)
+	address := privateAddress()
+	asked := privateController(t, config, 200, address)
+	if err := editAgentConfig(config, func(c *agentConfig) error { c.VMs.TemplateFenceable = true; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	vmOK(t, config, "fence", "on")
+	out := vmOK(t, config, "start", "a")
+	server := strings.TrimPrefix(loaded(t, config).Server, "http://")
+	if got := egressGiven(t, h, "a").Rules.Splice; !slices.Equal(got, []string{server, "relay-a.example:443", "relay-b.example:8443"}) {
+		t.Fatalf("spliced %v", got)
+	}
+	if len(*asked) != 1 || (*asked)[0] != "/api/v2/sync/private "+testMachineID+" "+testMachineSecret {
+		t.Fatalf("the controller was asked %v", *asked)
+	}
+	if strings.Contains(out, address) {
+		t.Fatal("the address was printed")
+	}
+}
+
+func TestAFencedStartIsRefusedWhenThePrivateConnectionCannotBeFound(t *testing.T) {
+	const why = "reet could not ask the controller where this VM's private connection goes, so it did not start fenced."
+	for _, answer := range []struct {
+		status  int
+		address string
+	}{{500, ""}, {200, "tc-not-an-address"}, {401, ""}} {
+		config, h, served := fencedMachine(t)
+		address := privateAddress() + answer.address
+		privateController(t, config, answer.status, address)
+		if err := editAgentConfig(config, func(c *agentConfig) error { c.VMs.TemplateFenceable = true; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		vmOK(t, config, "fence", "on")
+		out, err := vm(t, config, "start", "a")
+		if err == nil || err.Error() != why || strings.Contains(out, address) {
+			t.Fatalf("%d: out %q err %v", answer.status, out, err)
+		}
+		if r := makeVM(t, t.Context(), config, "b"); r != vmFailed(why) {
+			t.Fatalf("%d: the controller's start: %+v", answer.status, r)
+		}
+		if vms, _ := h.List(); len(vms) != 0 || len(*served) != 0 {
+			t.Fatalf("%d: the VMs %+v, served %v", answer.status, vms, *served)
+		}
+	}
+}
+
+func TestTheEgressCommandSaysWhenItsProxyStopped(t *testing.T) {
+	old := vmEgressConfig
+	t.Cleanup(func() { vmEgressConfig = old })
+	vmEgressConfig = func() *os.File {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.WriteString(`{"Listed": ["not-an-address"]}`)
+		w.Close()
+		return r
+	}
+	err := runVMEgress(t.Context(), []string{"--socket", filepath.Join(t.TempDir(), "egress.sock")})
+	if err == nil || err.Error() != "the VM's proxy could not read its configuration" {
+		t.Fatalf("a configuration it cannot use: %v", err)
 	}
 }

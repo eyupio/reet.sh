@@ -154,8 +154,9 @@ opened on the machine, the stand-in is swapped for the real value where a sign-i
 takes in another header or a query parameter names it in its route: `--to 'api.example.com?header=X-Token'` or
 `--to 'api.example.com?query=key'`. Traffic to any other
 allowed host is passed through unread. Anything else is refused with `reet: <host> is not allowed for this VM. It is
-waiting for you in reet.` Until the controller side lands, a refused host is in the VM's `egress.log` and in
-`reet agent vm status NAME`.
+waiting for you in reet.` Until the controller side lands, a refused host is only in the VM's `egress.log`:
+`~/.reet/vms/NAME/egress.log` in the home of the user the agent runs as. `reet agent vm status` shows whether each VM
+is running.
 
 | Step | Command |
 | --- | --- |

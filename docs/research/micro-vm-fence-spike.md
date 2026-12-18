@@ -279,10 +279,11 @@ person would run.
    reet agent vm prepare --agent claude
    reet agent vm fence on
    reet agent vm start NAME
-   reet agent vm status NAME
+   reet agent vm status
    ```
 
-   Expected: the guest enrols, its relay connects through the proxy, and Sessions opens a terminal in it.
+   Expected: the guest enrols, its relay connects through the proxy, and Sessions opens a terminal in it. `status`
+   lists NAME as running and the relays from the controller.
 2. **Not run yet: needs a KVM machine.** Claude Code and GitHub work with stand-in keys. In the VM:
 
    ```sh
@@ -298,29 +299,32 @@ person would run.
    systemctl --user restart reet-agent.service
    ```
 
-   Expected: the session in the VM carries on, and `reet agent vm status NAME` shows it running.
-4. **Not run yet: needs a KVM machine.** Killing the egress process stops the VM at the next report.
+   Expected: the session in the VM carries on, and `reet agent vm status` shows it running.
+4. **Not run yet: needs a KVM machine.** The egress process and QEMU end together.
 
    ```sh
    kill "$(pgrep -f 'agent vm egress.*NAME')"
-   reet agent vm status NAME
+   reet agent vm status
    ```
 
-   Expected: the VM shows as not running, and the agent stops QEMU on its next report.
-5. **Not run yet: needs a KVM machine.** A kept VM from before the fence is refused, then starts once unfenced.
+   Expected: NAME shows as not running and its QEMU is gone: `status` stops it, and so does the agent's report
+   within a minute. Then start NAME again and power the guest off from inside it (`sudo poweroff`). Expected: its
+   egress process is gone within a second, with nothing run on the host.
+5. **Not run yet: needs a KVM machine.** A kept VM made from a template prepared by a reet from before fencing is
+   refused, then starts once unfenced. OLD is such a VM, kept, on a machine not yet fenced.
 
    ```sh
-   reet agent vm fence off && reet agent vm start OLD && reet agent vm stop OLD
    reet agent vm fence on
    reet agent vm start OLD
    reet agent vm start OLD --unfenced-once
    ```
 
-   Expected: the third start is refused with the reason and the `--unfenced-once` hint, and the fourth starts it.
+   Expected: `fence on` says the template predates fencing and makes a new one. The first start is refused with the
+   reason and the `--unfenced-once` hint, and the second starts it.
 6. **Not run yet: needs a KVM machine.** The real values are in none of the places a guest could leak them.
 
    ```sh
-   # VMDIR is the VMs directory shown by reet agent vm status
+   # VMDIR is the VMs directory: ~/.reet/vms in the home of the user the agent runs as
    for v in "$REAL_GH_TOKEN" "$REAL_ANTHROPIC_API_KEY"; do
      sudo grep -rF -- "$v" "$VMDIR/NAME"
      journalctl --user -u reet-agent.service | grep -F -- "$v"
@@ -343,3 +347,12 @@ person would run.
    ```
 
    Expected: `reet.1` is listed by the time take-signins runs, and the guest enrols fenced.
+9. **Not run yet: needs a KVM machine.** A fenced boot hands over its sign-ins promptly.
+
+   ```sh
+   time reet agent vm start NAME
+   ```
+
+   Expected: the sign-ins are handed over in about as long as an unfenced start takes. If it is close to 120 seconds,
+   `reet-signins.service` waiting for `network-online.target`, which a guest with no network device never reaches, is
+   the cause: drop that ordering when the VM is fenced.

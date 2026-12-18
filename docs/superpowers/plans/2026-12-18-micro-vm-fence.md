@@ -26,7 +26,7 @@ existing template.
 - The Machines card states, the Fenced and Unfenced marks on sessions, and the web pages' Start it unfenced once.
 
 It gets its own plan once this one has landed, built on the interfaces below. Until then a refused host is recorded in
-the VM's `egress.log` and shown by `reet agent vm status NAME`.
+the VM's `egress.log` (`~/.reet/vms/NAME/egress.log` in the agent's home). There is no `reet agent vm status NAME`.
 
 ## Global Constraints
 

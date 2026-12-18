@@ -2209,3 +2209,12 @@ func TestAnUnfencedStartTakesAwayWhatAFencedOneLeft(t *testing.T) {
 		t.Fatalf("ran %q", *commands)
 	}
 }
+
+func TestASignInIsKeptWithoutTheSpacesAroundIt(t *testing.T) {
+	config, _ := vmMachine(t)
+	typed(t, "  sk-ant-oat01-hidden-value \t\r\n")
+	vmOK(t, config, "signin", "set", "CLAUDE_CODE_OAUTH_TOKEN")
+	if got := loaded(t, config).VMs.SignIns["CLAUDE_CODE_OAUTH_TOKEN"]; got != "sk-ant-oat01-hidden-value" {
+		t.Fatalf("stored %q, want the value without the spaces and line ending around it", got)
+	}
+}

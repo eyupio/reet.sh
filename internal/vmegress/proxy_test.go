@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -520,6 +521,23 @@ func TestLeafCertificatesAreCachedPerHost(t *testing.T) {
 	now = now.Add(23*time.Hour + 30*time.Minute)
 	if later, _ := p.leaf("api.github.com"); later == a {
 		t.Error("a leaf within an hour of expiry was kept")
+	}
+}
+
+func TestTheLeafCacheHoldsAFixedNumberOfHosts(t *testing.T) {
+	ca, _ := NewCA(time.Now())
+	p := &Proxy{CAs: []CA{ca}}
+	// A wildcard route lets a guest name hosts without end; each must not cost the host memory for good.
+	for i := range maxLeaves + 10 {
+		if _, err := p.leaf(fmt.Sprintf("h%d.example.com", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(p.leaves) > maxLeaves {
+		t.Fatalf("%d leaves kept, want at most %d", len(p.leaves), maxLeaves)
+	}
+	if again, _ := p.leaf(fmt.Sprintf("h%d.example.com", maxLeaves+9)); again != p.leaves[fmt.Sprintf("h%d.example.com", maxLeaves+9)] {
+		t.Error("the newest host's leaf was not kept")
 	}
 }
 

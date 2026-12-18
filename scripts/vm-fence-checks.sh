@@ -28,6 +28,7 @@ echo "reet $(reet --version 2>&1 | head -1)"
 # The leak search needs the real values; they are read without echo and only ever passed to grep.
 read -r -s -p "Real GH_TOKEN handed to VMs (Enter to skip): " real_gh; echo
 read -r -s -p "Real ANTHROPIC_API_KEY handed to VMs (Enter to skip): " real_ak; echo
+read -r -s -p "Real CLAUDE_CODE_OAUTH_TOKEN handed to VMs (Enter to skip): " real_ot; echo
 
 if [ -n "$old" ]; then
   reet agent vm fence on
@@ -90,12 +91,12 @@ if pgrep -f "agent vm egress --socket .*/$name/" >/dev/null; then r=FAIL; else r
 note "4b proxy gone after the guest powered off: $r"
 
 leaks=""
-for v in "$real_gh" "$real_ak"; do
+for v in "$real_gh" "$real_ak" "$real_ot"; do
   [ -n "$v" ] || continue
   leaks+=$(sudo grep -rlF -- "$v" "$vmdir/$name" 2>/dev/null)
   journalctl "${scope[@]}" -u reet-agent.service | grep -qF -- "$v" && leaks+=" reet-agent journal"
 done
-if [ -z "$real_gh$real_ak" ]; then note "6 leak search: not run (no real values given)"
+if [ -z "$real_gh$real_ak$real_ot" ]; then note "6 leak search: not run (no real values given)"
 elif [ -z "$leaks" ]; then note "6 real values in no VM file or agent log: PASS (disk read raw; compressed clusters not searched)"
 else note "6 real values found in: $leaks: FAIL"; fi
 

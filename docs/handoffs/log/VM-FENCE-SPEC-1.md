@@ -1,0 +1,26 @@
+## VM-FENCE-SPEC-1: a design for fenced microVMs, with no real keys inside and no way out but the host (18 December 2026)
+
+Why. A reet microVM keeps an agent away from its host's files but not from the internet or from the real keys it is
+handed, so a misled agent can copy `ANTHROPIC_API_KEY` or `GH_TOKEN` anywhere. The person asked for a design that
+closes both, after studying how one open source harness runtime keeps secrets out of its sandboxes.
+
+What changed. Only a design document:
+`docs/superpowers/specs/2026-12-18-micro-vm-fence-design.md`. No code, no behaviour change, so no changelog fragment.
+
+- A fenced VM has no network device. Its only way out is a second virtio-serial port carrying HTTP/2 to a proxy
+  process per VM on the host.
+- The proxy swaps fake keys for real ones only on the hosts each key is routed to. It enforces the allow-list, and it
+  refuses private addresses and the host's own.
+- Keys and their routes are set on the machine only. Projects (GitHub repositories) may add hosts that carry no key,
+  up to a cap.
+- A refused host goes to Home's Waiting for you.
+- New set-ups are fenced. Existing machines are asked.
+- Old kept VMs are refused, and offered a marked one-off unfenced start.
+
+The person's choices are marked (decided); the author's are marked (my call).
+
+Checked. A reviewer read the spec as its builder. Their four questions are answered in it: proxy lifetime across
+agent restarts, what "project" means, kept VMs made before the fence, and spike timing.
+
+Not checked. Nothing was run on a KVM machine. The spike in the spec's section 10 comes before any plan. Its first
+question, whether the guest's private connection (Tailcat) can go through the channel, is the largest unknown.

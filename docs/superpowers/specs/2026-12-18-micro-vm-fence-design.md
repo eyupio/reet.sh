@@ -190,6 +190,18 @@ In the VM's proxy process, in this order for each stream:
    (section 5), swaps fake keys (below), and sends the request on over TLS verified against the host's system roots.
    If no key is routed to it, the stream is spliced byte for byte and never read.
 
+**Limits.** The guest is hostile, so what it can make the proxy hold is bounded. None limits how long a stream lives,
+because the agent's own streams and git pushes are long. **(decided)**
+- One VM has at most 256 tunnels and requests in flight at once (each `CONNECT`, plain request, and request inside an
+  opened connection). One more is refused with 429, `reet: this VM has too many connections open at once.`, and
+  logged in `egress.log` like any refusal.
+- The channel and each opened HTTP/2 connection take at most 100 streams at once.
+- A request's headers may be 64 KiB. An opened connection waits 10 seconds for a request's headers over HTTP/1.1 and
+  closes after 5 minutes with nothing in flight. The channel itself has no idle limit: closing it would only make
+  the guest's bridge open it again.
+- Upstream, a TLS handshake may take 10 seconds, response headers may be 1 MiB (the guest may control the upstream)
+  and must start within 10 minutes (a model's answer that is not streamed can take minutes to start).
+
 **Swapping.**
 - Fake keys are found by exact match against the VM's set, never by prefix.
 - Swapped only where a sign-in goes: the `Authorization` header (a Basic login's base64 is decoded, swapped and

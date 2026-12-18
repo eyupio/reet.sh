@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/http2"
@@ -33,6 +34,9 @@ type Proxy struct {
 	mu     sync.Mutex
 	leaves map[string]*tls.Certificate
 	logMu  sync.Mutex
+
+	inFlight    atomic.Int64
+	inFlightCap int64 // maxInFlight unless a test lowers it
 }
 
 type logLine struct {
@@ -44,8 +48,45 @@ type logLine struct {
 	Refusal string   `json:"refusal"`
 }
 
-// quiet keeps a guest's broken connections out of the egress process's output.
-var quiet = &http.Server{ErrorLog: log.New(io.Discard, "", 0)}
+// Bounds on what a hostile guest can make the proxy hold. None limits how long a stream lives: the agent's own
+// streams and git pushes are long.
+const (
+	maxStreams             = 100              // streams at once on one HTTP/2 connection, the channel's or an opened one's
+	maxInFlight            = 256              // tunnels and requests at once for one VM, so its keys' rate limits are not all spent
+	maxHeaderBytes         = 64 << 10         // a request's headers; real ones are a few KiB
+	readHeaderTimeout      = 10 * time.Second // an opened HTTP/1.1 connection's next request's headers
+	idleTimeout            = 5 * time.Minute  // an opened connection with nothing in flight
+	maxResponseHeaderBytes = 1 << 20          // an upstream's headers, as the guest may control the upstream
+	responseHeaderTimeout  = 10 * time.Minute // a model's answer that is not streamed can take minutes to start
+	tlsHandshakeTimeout    = 10 * time.Second // an upstream that never finishes its handshake
+)
+
+const tooMany = "reet: this VM has too many connections open at once."
+
+// quiet keeps a guest's broken connections out of the egress process's output. It is the channel's base config.
+// The channel has no idle timeout: closing it only makes the guest's bridge open it again.
+var quiet = &http.Server{ErrorLog: log.New(io.Discard, "", 0), MaxHeaderBytes: maxHeaderBytes}
+
+// opened serves an opened connection's requests over HTTP/1.1, and is the base config of its HTTP/2 server.
+func opened(h http.Handler) *http.Server {
+	return &http.Server{Handler: h, ErrorLog: quiet.ErrorLog, ReadHeaderTimeout: readHeaderTimeout,
+		IdleTimeout: idleTimeout, MaxHeaderBytes: maxHeaderBytes}
+}
+
+// take is one of the VM's maxInFlight places for a tunnel or request, or false when none is free. release gives it back.
+func (p *Proxy) take() bool {
+	limit := p.inFlightCap
+	if limit == 0 {
+		limit = maxInFlight
+	}
+	if p.inFlight.Add(1) > limit {
+		p.inFlight.Add(-1)
+		return false
+	}
+	return true
+}
+
+func (p *Proxy) release() { p.inFlight.Add(-1) }
 
 var verdictNames = [...]string{Refuse: "refuse", Splice: "splice", Open: "open"}
 
@@ -119,11 +160,14 @@ func (p *Proxy) ServeConn(ctx context.Context, c net.Conn) {
 			}
 			return c, nil
 		},
-		TLSClientConfig:   upstream,
-		ForceAttemptHTTP2: true,
+		TLSClientConfig:        upstream,
+		ForceAttemptHTTP2:      true,
+		TLSHandshakeTimeout:    tlsHandshakeTimeout,
+		ResponseHeaderTimeout:  responseHeaderTimeout,
+		MaxResponseHeaderBytes: maxResponseHeaderBytes,
 	}
 	defer tr.CloseIdleConnections()
-	(&http2.Server{}).ServeConn(c, &http2.ServeConnOpts{Context: ctx, BaseConfig: quiet, Handler: http.HandlerFunc(
+	(&http2.Server{MaxConcurrentStreams: maxStreams}).ServeConn(c, &http2.ServeConnOpts{Context: ctx, BaseConfig: quiet, Handler: http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodConnect {
 				p.connect(w, r, tr)
@@ -170,6 +214,12 @@ func text(w http.ResponseWriter, code int, line string) {
 func (p *Proxy) connect(w http.ResponseWriter, r *http.Request, tr http.RoundTripper) {
 	host, port, s := p.decide(r.Host, 0)
 	defer p.end(s)
+	if !p.take() {
+		s.line.Verdict, s.line.Refusal = "refuse", tooMany
+		text(w, http.StatusTooManyRequests, tooMany)
+		return
+	}
+	defer p.release()
 	switch s.line.Verdict {
 	case "refuse":
 		text(w, http.StatusForbidden, s.line.Refusal)
@@ -206,12 +256,14 @@ func (p *Proxy) connect(w http.ResponseWriter, r *http.Request, tr http.RoundTri
 				tc.Close()
 				return
 			}
+			srv := opened(h)
 			if tc.ConnectionState().NegotiatedProtocol == "h2" {
-				(&http2.Server{}).ServeConn(tc, &http2.ServeConnOpts{Context: r.Context(), BaseConfig: quiet, Handler: h})
+				(&http2.Server{MaxConcurrentStreams: maxStreams, IdleTimeout: idleTimeout}).ServeConn(tc,
+					&http2.ServeConnOpts{Context: r.Context(), BaseConfig: srv, Handler: h})
 				return
 			}
 			// The server closes tc when the guest is done with it, which ends the stream.
-			(&http.Server{Handler: h, ErrorLog: quiet.ErrorLog}).Serve(&oneConn{c: tc})
+			srv.Serve(&oneConn{c: tc})
 		})
 	}
 }
@@ -219,6 +271,12 @@ func (p *Proxy) connect(w http.ResponseWriter, r *http.Request, tr http.RoundTri
 func (p *Proxy) plain(w http.ResponseWriter, r *http.Request, tr http.RoundTripper) {
 	host, port, s := p.decide(r.Host, 80)
 	defer p.end(s)
+	if !p.take() {
+		s.line.Verdict, s.line.Refusal = "refuse", tooMany
+		text(w, http.StatusTooManyRequests, tooMany)
+		return
+	}
+	defer p.release()
 	if s.line.Verdict == "refuse" {
 		text(w, http.StatusForbidden, s.line.Refusal)
 		return
@@ -239,6 +297,13 @@ func (p *Proxy) forward(scheme, host string, port int, s *stream, tr http.RoundT
 				text(w, http.StatusMisdirectedRequest, "reet: this connection is for "+host+".")
 				return
 			}
+			// An opened connection's requests each take a place: its tunnel's own counts only once.
+			if !p.take() {
+				refused(tooMany)
+				text(w, http.StatusTooManyRequests, tooMany)
+				return
+			}
+			defer p.release()
 		}
 		keys := p.Rules.Keys
 		if scheme == "http" {

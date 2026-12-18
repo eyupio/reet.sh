@@ -586,3 +586,94 @@ func TestAnInformationalResponseCarriesNoRealValue(t *testing.T) {
 		t.Fatalf("then %d %q", final.StatusCode, body)
 	}
 }
+
+// A hostile guest's requests are bounded in size and number, so it cannot run the proxy out of memory or hold
+// thousands of requests open against a host with a key.
+func TestAGuestsRequestsAreBounded(t *testing.T) {
+	t.Run("the channel's streams", func(t *testing.T) {
+		cc := guest(t, &Proxy{Dial: (&dialTo{addr: echoServer(t)}).Dial})
+		if err := cc.Ping(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if got := cc.State().MaxConcurrentStreams; got != maxStreams {
+			t.Fatalf("the channel allows %d streams at once", got)
+		}
+	})
+	t.Run("request headers", func(t *testing.T) {
+		var hits atomic.Int32
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+		defer srv.Close()
+		p, k, roots := keyed(t, srv, &logBuf{})
+		_, tun := connect(t, guest(t, p), "api.github.com:443")
+		tc := tls.Client(tun, &tls.Config{RootCAs: roots, ServerName: "api.github.com", NextProtos: []string{"http/1.1"}})
+		defer tc.Close()
+		req, _ := http.NewRequest("GET", "https://api.github.com/user", nil)
+		req.Header.Set("Authorization", "Bearer "+k.Fake)
+		req.Header.Set("X-Big", strings.Repeat("a", 100<<10))
+		if err := req.Write(tc); err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(tc), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusRequestHeaderFieldsTooLarge || hits.Load() != 0 {
+			t.Fatalf("status %d, upstream hit %d times", resp.StatusCode, hits.Load())
+		}
+	})
+	t.Run("response headers", func(t *testing.T) {
+		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-Big", strings.Repeat("a", 2<<20))
+		}))
+		srv.Config.MaxHeaderBytes = 4 << 20
+		srv.StartTLS()
+		defer srv.Close()
+		p, k, roots := keyed(t, srv, &logBuf{})
+		_, tun := connect(t, guest(t, p), "api.github.com:443")
+		tc := tls.Client(tun, &tls.Config{RootCAs: roots, ServerName: "api.github.com", NextProtos: []string{"http/1.1"}})
+		defer tc.Close()
+		req, _ := http.NewRequest("GET", "https://api.github.com/user", nil)
+		req.Header.Set("Authorization", "Bearer "+k.Fake)
+		if err := req.Write(tc); err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(tc), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if body, _ := io.ReadAll(resp.Body); resp.StatusCode != 502 || string(body) != "reet: api.github.com did not answer.\n" {
+			t.Fatalf("status %d body %q", resp.StatusCode, body)
+		}
+	})
+	t.Run("streams at once", func(t *testing.T) {
+		log := &logBuf{}
+		p := &Proxy{Rules: Rules{Allow: []string{"example.org"}}, Dial: (&dialTo{addr: echoServer(t)}).Dial, Log: log, inFlightCap: 1}
+		cc := guest(t, p)
+		resp, held := connect(t, cc, "example.org:443")
+		if resp.StatusCode != 200 {
+			t.Fatalf("the first: %d", resp.StatusCode)
+		}
+		line := "reet: this VM has too many connections open at once."
+		resp, tun := connect(t, cc, "example.org:443")
+		if resp.StatusCode != http.StatusTooManyRequests {
+			tun.Close()
+			t.Fatalf("one too many: %d", resp.StatusCode)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		tun.Close()
+		if string(body) != line+"\n" {
+			t.Fatalf("one too many: %d %q", resp.StatusCode, body)
+		}
+		checkLine(t, log.lines(t, 1)[0], "example.org", 443, "refuse", nil, line)
+		held.Close()
+		for end := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			resp, tun = connect(t, cc, "example.org:443")
+			tun.Close()
+			if resp.StatusCode == 200 {
+				break
+			} else if time.Now().After(end) {
+				t.Fatalf("once the first ended: %d", resp.StatusCode)
+			}
+		}
+	})
+}

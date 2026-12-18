@@ -52,6 +52,7 @@ type logLine struct {
 // streams and git pushes are long.
 const (
 	maxStreams             = 100              // streams at once on an opened HTTP/2 connection
+	maxLeaves              = 1024             // hosts whose certificates are kept at once for one VM
 	maxInFlight            = 256              // tunnels and requests at once for one VM, so its keys' rate limits are not all spent
 	channelStreams         = maxInFlight + 16 // above maxInFlight: the bridge waits for a stream, so the one past the cap must reach take
 	maxHeaderBytes         = 64 << 10         // a request's headers; real ones are a few KiB
@@ -442,6 +443,13 @@ func (p *Proxy) leaf(host string) (*tls.Certificate, error) {
 	}
 	if p.leaves == nil {
 		p.leaves = map[string]*tls.Certificate{}
+	}
+	if _, ok := p.leaves[host]; !ok && len(p.leaves) >= maxLeaves {
+		// A wildcard route lets a guest name hosts without end: one goes, whichever, so the cache stays bounded.
+		for h := range p.leaves {
+			delete(p.leaves, h)
+			break
+		}
 	}
 	p.leaves[host] = c
 	return c, nil

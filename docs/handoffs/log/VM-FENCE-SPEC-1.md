@@ -24,3 +24,8 @@ agent restarts, what "project" means, kept VMs made before the fence, and spike 
 
 Not checked. Nothing was run on a KVM machine. The spike in the spec's section 10 comes before any plan. Its first
 question, whether the guest's private connection (Tailcat) can go through the channel, is the largest unknown.
+
+Spike question 1 (same day). The guest's private connection reaches its relay through a plain HTTP CONNECT proxy, once
+reet links Tailscale's proxy support (`tailscale.com/feature/useproxy`), which it does not today. It was shown with a
+throwaway test, since removed, and is recorded in `docs/research/micro-vm-fence-spike.md`. Section 6 of the spec now
+says how. Questions 2 to 5 need a machine with KVM and have not been run.

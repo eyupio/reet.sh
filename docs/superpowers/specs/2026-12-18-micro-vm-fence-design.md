@@ -205,9 +205,13 @@ In the VM's proxy process, in this order for each stream:
 
 - **Controller.** The guest's reet reaches its controller over the channel through the controller path (section 4,
   step 2): HTTPS to the controller's public address, unread.
-- **Private connection.** The guest's private connection (`internal/privateconn`, Tailcat) must dial through the
-  bridge. The spike (section 10) settles how: a custom dialer if Tailcat takes one, else its relay over HTTPS through
-  the proxy environment. Direct UDP paths are given up in a fenced VM; it always uses the relay. **(my call)**
+- **Private connection.** The guest's private connection (`internal/privateconn`, Tailcat) reaches its relay through
+  the bridge with a `CONNECT` to the relay's host on 443. Spike question 1 showed this works once reet links
+  Tailscale's proxy support, which it does not today (`docs/research/micro-vm-fence-spike.md`). The guest's reet sets
+  `HTTPS_PROXY` to its own bridge for its own process. The host's proxy splices the relay's hosts unread, like the
+  controller. It takes them from the controller's address in the machine's enrolment, never from the guest. Direct
+  UDP is given up in a fenced VM; it always uses the relay. **(my call)** Whether proxy support is linked for every
+  reet or switched on only in a fenced guest is left to the builder; the research note gives the trade-off.
 - **reet's own updates.** A fenced guest does not update itself. Its reet is the template's, which is the host's own
   build (micro VM design), and follows the host when the template is prepared again. **(my call)**
 

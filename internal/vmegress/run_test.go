@@ -137,6 +137,35 @@ func TestTheEgressProcessEndsOnceQEMUHasGone(t *testing.T) {
 	}
 }
 
+// A controller on this host is reached through the proxy's own dialler; a relay on the host's network is not, and the
+// log says so.
+func TestTheEgressProcessReachesAControllerOnThisHost(t *testing.T) {
+	echo := echoServer(t)
+	log := &logBuf{}
+	l, stop := startHost(t, Config{Controller: echo, Rules: Rules{Splice: []string{echo, "10.255.255.1:443"}}}, log, nil)
+	cc := guestOn(t, l)
+	resp, tun := connect(t, cc, echo)
+	if resp.StatusCode != 200 {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("status %d %q", resp.StatusCode, b)
+	}
+	io.WriteString(tun, "hello")
+	got := make([]byte, 5)
+	if _, err := io.ReadFull(tun, got); err != nil || string(got) != "hello" {
+		t.Fatalf("%q %v", got, err)
+	}
+	tun.Close()
+	if resp, _ := connect(t, cc, "10.255.255.1:443"); resp.StatusCode != 403 {
+		t.Fatalf("a relay on the host's network: status %d", resp.StatusCode)
+	}
+	cc.Close()
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	lines := log.lines(t, 3)
+	checkLine(t, lines[0], "10.255.255.1", 443, "refuse", nil, "reet: the relay 10.255.255.1 is not used: it resolves to 10.255.255.1, an address of the host or its network.")
+}
+
 func TestAnUnreadableConfigIsReportedWithoutQuotingIt(t *testing.T) {
 	secret := "gho_NEVERQUOTEDNEVERQUOTEDNEVERQUOTED99"
 	err := RunHost(context.Background(), filepath.Join(t.TempDir(), "s"), strings.NewReader(`{"Rules": `+secret), io.Discard)

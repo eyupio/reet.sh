@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/netguard"
@@ -18,10 +19,31 @@ type Dialer struct {
 	Resolve func(ctx context.Context, host string) ([]netip.Addr, error)
 	Own     func() ([]netip.Addr, error)
 	Listed  []netip.Addr
+	// Private are "host:port" entries from the machine's enrolment, never the guest: the controller, and relays on
+	// its host. Whatever they resolve to may be dialled, on that port only.
+	Private []string
 }
+
+// MaxRelays is how many of the controller's relays a fenced VM uses.
+const MaxRelays = 8
 
 // Dial returns a connection, or a nil one and the line to show the guest.
 func (d Dialer) Dial(ctx context.Context, host string, port int) (net.Conn, string) {
+	ok, line, _ := d.addrs(ctx, host, port)
+	if len(ok) == 0 {
+		return nil, line
+	}
+	nd := net.Dialer{Timeout: 10 * time.Second}
+	for _, a := range ok {
+		if c, err := nd.DialContext(ctx, "tcp", net.JoinHostPort(a.String(), strconv.Itoa(port))); err == nil {
+			return c, ""
+		}
+	}
+	return nil, fmt.Sprintf("reet: %s did not answer.", host)
+}
+
+// addrs are host's addresses d may dial on port, or none and the line saying why. found is whether host resolved.
+func (d Dialer) addrs(ctx context.Context, host string, port int) (ok []netip.Addr, line string, found bool) {
 	var addrs []netip.Addr
 	if a, err := netip.ParseAddr(host); err == nil {
 		addrs = []netip.Addr{a}
@@ -34,9 +56,10 @@ func (d Dialer) Dial(ctx context.Context, host string, port int) (net.Conn, stri
 		}
 		// The resolver's error is not passed on: it may quote the lookup.
 		if addrs, err = resolve(ctx, host); err != nil || len(addrs) == 0 {
-			return nil, fmt.Sprintf("reet: %s could not be found.", host)
+			return nil, fmt.Sprintf("reet: %s could not be found.", host), false
 		}
 	}
+	private := slices.Contains(d.Private, net.JoinHostPort(host, strconv.Itoa(port)))
 	own := d.Own
 	if own == nil {
 		own = interfaceAddrs
@@ -47,26 +70,52 @@ func (d Dialer) Dial(ctx context.Context, host string, port int) (net.Conn, stri
 	for i, a := range d.Listed {
 		listed[i] = a.Unmap()
 	}
-	var ok []netip.Addr
 	first := ""
 	for _, a := range addrs {
 		a = a.Unmap()
-		if slices.Contains(listed, a) || (ownErr == nil && netguard.Public(net.IP(a.AsSlice())) && !slices.Contains(ownAddrs, a)) {
+		if private || slices.Contains(listed, a) || (ownErr == nil && netguard.Public(net.IP(a.AsSlice())) && !slices.Contains(ownAddrs, a)) {
 			ok = append(ok, a)
 		} else if first == "" {
 			first = a.String()
 		}
 	}
 	if len(ok) == 0 {
-		return nil, fmt.Sprintf("reet: %s resolves to %s, an address of the host or its network.", host, first)
+		return nil, fmt.Sprintf("reet: %s resolves to %s, an address of the host or its network.", host, first), true
 	}
-	nd := net.Dialer{Timeout: 10 * time.Second}
-	for _, a := range ok {
-		if c, err := nd.DialContext(ctx, "tcp", net.JoinHostPort(a.String(), strconv.Itoa(port))); err == nil {
-			return c, ""
+	return ok, "", true
+}
+
+// Spliced is what of splice a fenced VM's proxy splices: the controller, and at most MaxRelays relays. A relay that
+// resolves to an address of the host or its network is used only on the controller's own host. private is the
+// entries d may dial whatever they resolve to: the controller and the relays on its host. drop is told each relay
+// left out, with the line saying why. A relay that does not resolve now is kept: it is checked again when dialled.
+func (d Dialer) Spliced(ctx context.Context, controller string, splice []string, drop func(host string, port int, line string)) (kept, private []string) {
+	ctlHost, ctlPort, _ := parseAuthority(controller, 0)
+	ctl := net.JoinHostPort(ctlHost, strconv.Itoa(ctlPort))
+	relays := 0
+	for _, s := range splice {
+		h, port, ok := parseAuthority(s, 0)
+		e := net.JoinHostPort(h, strconv.Itoa(port))
+		switch {
+		case !ok:
+			drop(s, 0, "reet: the relay "+s+" is not used: it is not a host and port.")
+		case e == ctl && ctlHost != "":
+			kept, private = append(kept, e), append(private, e)
+		case relays == MaxRelays:
+			drop(h, port, "reet: the relay "+h+" is not used: a fenced VM uses at most "+strconv.Itoa(MaxRelays)+" relays.")
+		case h == ctlHost:
+			relays++
+			kept, private = append(kept, e), append(private, e)
+		default:
+			if _, line, found := d.addrs(ctx, h, port); found && line != "" {
+				drop(h, port, "reet: the relay "+h+" is not used: it "+strings.TrimPrefix(line, "reet: "+h+" "))
+				continue
+			}
+			relays++
+			kept = append(kept, e)
 		}
 	}
-	return nil, fmt.Sprintf("reet: %s did not answer.", host)
+	return kept, private
 }
 
 func interfaceAddrs() ([]netip.Addr, error) {

@@ -105,9 +105,12 @@ func (s *vmSettings) egressConfig(controller string, relays []string, now time.T
 	}
 	handed["REET_EGRESS_CA"] = base64.StdEncoding.EncodeToString(vmegress.Anchors(s.CAs, now))
 	cfg := vmegress.Config{
-		Rules: vmegress.Rules{Allow: s.Allow, Splice: append([]string{controller}, relays...), Keys: keys},
-		CAs:   s.CAs,
+		Rules:      vmegress.Rules{Allow: s.Allow, Splice: append([]string{controller}, relays...), Keys: keys},
+		CAs:        s.CAs,
+		Controller: controller,
 	}
+	// The proxy uses at most this many, and its log names any it leaves out.
+	s.Relays = slices.Clone(relays[:min(len(relays), vmegress.MaxRelays)])
 	for _, a := range s.Allow {
 		if _, err := netip.ParseAddr(a); err == nil {
 			cfg.Listed = append(cfg.Listed, a)
@@ -157,12 +160,13 @@ func vmSpliced(server string) (string, error) {
 	if err != nil || u.Hostname() == "" {
 		return "", errors.New("This machine's controller address cannot be read, so a fenced VM cannot reach it.")
 	}
+	// Spliced unread, the controller's traffic is only as private as its own TLS.
+	if u.Scheme != "https" {
+		return "", errors.New("A fenced VM needs its controller on https.")
+	}
 	port := u.Port()
 	if port == "" {
 		port = "443"
-		if u.Scheme == "http" {
-			port = "80"
-		}
 	}
 	return net.JoinHostPort(u.Hostname(), port), nil
 }
@@ -292,4 +296,7 @@ func vmFenceStatus(out io.Writer, s *vmSettings) {
 		hex[i] = fmt.Sprintf("%02X", x)
 	}
 	fmt.Fprintf(out, "Authority SHA-256: %s, expires %s\n", strings.Join(hex, ":"), ca.Expires().Format("2006-01-02"))
+	if len(s.Relays) > 0 {
+		fmt.Fprintf(out, "Relays from the controller, spliced unread: %s\n", strings.Join(s.Relays, ", "))
+	}
 }

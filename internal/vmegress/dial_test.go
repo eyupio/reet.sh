@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -143,5 +144,63 @@ func TestOnlyPermittedAddressesOfANameAreDialled(t *testing.T) {
 	case <-accepted:
 		t.Fatal("dialled the loopback address")
 	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+// The controller's own host and port come from the machine's enrolment, never the guest, and may be on the LAN, a
+// tailnet or this host. Nothing else of that address or name is reachable.
+func TestTheControllersOwnHostAndPortMayBePrivate(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	port := l.Addr().(*net.TCPAddr).Port
+	d := Dialer{Resolve: resolvesTo("127.0.0.1"), Private: []string{net.JoinHostPort("ctl.test", strconv.Itoa(port))}}
+	c, refusal := d.Dial(context.Background(), "ctl.test", port)
+	if c == nil {
+		t.Fatalf("the controller was refused: %q", refusal)
+	}
+	c.Close()
+	for host, p := range map[string]int{"ctl.test": port + 1, "other.test": port} {
+		if c, refusal := d.Dial(context.Background(), host, p); c != nil || !strings.Contains(refusal, "an address of the host or its network") {
+			t.Errorf("%s:%d: got %v, %q", host, p, c, refusal)
+		}
+	}
+}
+
+func TestRelaysAreCappedAndPrivateOnesLeftOut(t *testing.T) {
+	d := Dialer{Resolve: func(_ context.Context, host string) ([]netip.Addr, error) {
+		if host == "lan.test" || host == "ctl.test" {
+			return []netip.Addr{netip.MustParseAddr("10.0.0.5")}, nil
+		}
+		if host == "gone.test" {
+			return nil, errors.New("no such host")
+		}
+		return []netip.Addr{netip.MustParseAddr("192.0.2.7")}, nil
+	}, Own: func() ([]netip.Addr, error) { return nil, nil }}
+	splice := []string{"ctl.test:443", "lan.test:443", "CTL.test:8443", "gone.test:443"}
+	for i := range 9 {
+		splice = append(splice, "r"+strconv.Itoa(i)+".test:443")
+	}
+	dropped := map[string]string{}
+	kept, private := d.Spliced(context.Background(), "ctl.test:443", splice, func(host string, _ int, line string) { dropped[host] = line })
+	want := []string{"ctl.test:443", "ctl.test:8443", "gone.test:443", "r0.test:443", "r1.test:443", "r2.test:443",
+		"r3.test:443", "r4.test:443", "r5.test:443"}
+	if strings.Join(kept, ",") != strings.Join(want, ",") || strings.Join(private, ",") != "ctl.test:443,ctl.test:8443" {
+		t.Fatalf("kept %v private %v", kept, private)
+	}
+	if len(dropped) != 4 || dropped["lan.test"] != "reet: the relay lan.test is not used: it resolves to 10.0.0.5, an address of the host or its network." ||
+		dropped["r8.test"] != "reet: the relay r8.test is not used: a fenced VM uses at most 8 relays." || dropped["r6.test"] == "" || dropped["r7.test"] == "" {
+		t.Fatalf("dropped %v", dropped)
 	}
 }

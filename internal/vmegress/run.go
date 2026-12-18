@@ -21,6 +21,8 @@ type Config struct {
 	Rules  Rules
 	CAs    []CA
 	Listed []string
+	// Controller is the controller's "host:port" from the machine's enrolment. Rules.Splice holds it and its relays.
+	Controller string
 }
 
 // ErrConfig is RunHost's error for a configuration it cannot read or use.
@@ -51,7 +53,12 @@ func runHost(ctx context.Context, socket string, config io.Reader, log io.Writer
 		}
 		listed = append(listed, a)
 	}
-	p := &Proxy{Rules: cfg.Rules, CAs: cfg.CAs, Dial: Dialer{Listed: listed}.Dial, Log: log}
+	p := &Proxy{Rules: cfg.Rules, CAs: cfg.CAs, Log: log}
+	d := Dialer{Listed: listed}
+	p.Rules.Splice, d.Private = d.Spliced(ctx, cfg.Controller, cfg.Rules.Splice, func(host string, port int, line string) {
+		p.log(p.newStream(host, port, Refuse, line).line)
+	})
+	p.Dial = d.Dial
 	if tune != nil {
 		tune(p)
 	}

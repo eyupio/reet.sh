@@ -167,11 +167,15 @@ In the VM's proxy process, in this order for each stream:
    lists that address. **(my call)**
 2. **The controller.** The controller's own host and port, taken from the machine's enrolment and never from the
    guest, are spliced without reading and without the allow-list. The guest's private connection uses the same path
-   (section 6).
+   (section 6). That host and port may be on the LAN, a tailnet or this host: whatever it resolves to is dialled, for
+   that host and port only, never another port of it or another name for the address. A controller on plain
+   `http://` is not spliced, and a fenced start is refused with `A fenced VM needs its controller on https.` (the
+   one-off unfenced start is still offered). **(decided)**
 3. **Allowed?** The host must match the VM's allow-list: the machine's base list, plus the hosts the session's project
    added, plus every host a key is routed to. No match: refuse (section 7).
 4. **Resolve and dial** on the host. A name that resolves to a loopback, link-local, private or unique-local address,
-   or to any of the host's own addresses, is refused unless the machine lists that exact address. This keeps the
+   or to any of the host's own addresses, is refused unless the machine lists that exact address or it is the
+   controller's own host and port (step 2). This keeps the
    micro VM design's anti-goal (no reaching the host) now that the host dials for the guest. **(my call)**
 5. **Read it or not?** If a key is routed to this host, the proxy opens TLS with a certificate from its own authority
    (section 5), swaps fake keys (below), and sends the request on over TLS verified against the host's system roots.
@@ -230,7 +234,10 @@ In the VM's proxy process, in this order for each stream:
   the bridge with a `CONNECT` to the relay's host on 443. Spike question 1 showed this works once reet links
   Tailscale's proxy support, which it does not today (`docs/research/micro-vm-fence-spike.md`). The guest's reet sets
   `HTTPS_PROXY` to its own bridge for its own process. The host's proxy splices the relay's hosts unread, like the
-  controller. It takes them from the controller's address in the machine's enrolment, never from the guest. Direct
+  controller. It takes them from the controller's address in the machine's enrolment, never from the guest. At most 8
+  are used. A relay that resolves to an address of the host or its network is used only on the controller's own host
+  (step 2's rule); any other such relay, and any past the eighth, is left out with a line in the VM's `egress.log`
+  naming it. `reet agent vm status` lists the relays of the last fenced start. **(decided)** Direct
   UDP is given up in a fenced VM; it always uses the relay. **(my call)** Whether proxy support is linked for every
   reet or switched on only in a fenced guest is left to the builder; the research note gives the trade-off.
 - **reet's own updates.** A fenced guest does not update itself. Its reet is the template's, which is the host's own

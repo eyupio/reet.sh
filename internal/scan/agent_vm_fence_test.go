@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -149,8 +150,15 @@ func TestEgressConfigHandsOnlyFakesAndPlainValues(t *testing.T) {
 	if err != nil || !strings.Contains(string(pemBytes), "BEGIN CERTIFICATE") {
 		t.Fatalf("ca %v", err)
 	}
-	if !slices.Equal(cfg.Rules.Splice, []string{"ctl:443", "relay:443"}) || !slices.Equal(cfg.Listed, []string{"10.1.2.3"}) || len(cfg.Rules.Keys) != 1 {
+	if !slices.Equal(cfg.Rules.Splice, []string{"ctl:443", "relay:443"}) || cfg.Controller != "ctl:443" || !slices.Equal(cfg.Listed, []string{"10.1.2.3"}) || len(cfg.Rules.Keys) != 1 {
 		t.Fatalf("cfg %+v", cfg)
+	}
+	var many []string
+	for i := range 10 {
+		many = append(many, fmt.Sprintf("relay-%d:443", i))
+	}
+	if cfg, _, err := s.egressConfig("ctl:443", many, time.Now()); err != nil || len(cfg.Rules.Splice) != 11 || !slices.Equal(s.Relays, many[:vmegress.MaxRelays]) {
+		t.Fatalf("relays kept %v, handed %v, %v", s.Relays, cfg.Rules.Splice, err)
 	}
 	s.SignIns["OTHER"] = "abcdefghijklmnopqrstuvwxyz0123456789"
 	if _, _, err := s.egressConfig("ctl:443", nil, time.Now()); err == nil || !strings.Contains(err.Error(), "OTHER") {
@@ -268,12 +276,15 @@ func privateAddress() string {
 func privateController(t *testing.T, config string, status int, address string) *[]string {
 	t.Helper()
 	var asked []string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		asked = append(asked, r.URL.Path+" "+r.Header.Get("X-Reet-Agent")+" "+r.Header.Get("X-Reet-Agent-Key"))
 		w.WriteHeader(status)
 		json.NewEncoder(w).Encode(map[string]any{"protocolVersion": terminalproto.Version, "address": address})
 	}))
 	t.Cleanup(srv.Close)
+	old := httpClient
+	t.Cleanup(func() { httpClient = old })
+	httpClient = srv.Client() // a fenced VM's controller is on https
 	if err := editAgentConfig(config, func(c *agentConfig) error { c.Server = srv.URL; return nil }); err != nil {
 		t.Fatal(err)
 	}
@@ -478,9 +489,12 @@ func TestAFencedStartSplicesTheControllerAndItsRelays(t *testing.T) {
 	}
 	vmOK(t, config, "fence", "on")
 	out := vmOK(t, config, "start", "a")
-	server := strings.TrimPrefix(loaded(t, config).Server, "http://")
-	if got := egressGiven(t, h, "a").Rules.Splice; !slices.Equal(got, []string{server, "relay-a.example:443", "relay-b.example:8443"}) {
-		t.Fatalf("spliced %v", got)
+	server := strings.TrimPrefix(loaded(t, config).Server, "https://")
+	if got := egressGiven(t, h, "a"); !slices.Equal(got.Rules.Splice, []string{server, "relay-a.example:443", "relay-b.example:8443"}) || got.Controller != server {
+		t.Fatalf("spliced %v, controller %q", got.Rules.Splice, got.Controller)
+	}
+	if status := vmOK(t, config, "status"); !strings.Contains(status, "Relays from the controller, spliced unread: relay-a.example:443, relay-b.example:8443\n") {
+		t.Fatalf("status %q", status)
 	}
 	if len(*asked) != 1 || (*asked)[0] != "/api/v2/sync/private "+testMachineID+" "+testMachineSecret {
 		t.Fatalf("the controller was asked %v", *asked)
@@ -594,5 +608,29 @@ func TestANewVMFromATemplateThatCannotRunFencedNamesPrepare(t *testing.T) {
 	}
 	if vms, _ := h.List(); len(vms) != 0 || len(*served) != 0 {
 		t.Fatalf("the VMs %+v, served %v", vms, *served)
+	}
+}
+
+func TestAFencedStartNeedsItsControllerOnHTTPS(t *testing.T) {
+	config, h, served := fencedMachine(t)
+	if err := editAgentConfig(config, func(c *agentConfig) error {
+		c.Server, c.VMs.TemplateFenceable = "http://reet.example:8080", true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	vmOK(t, config, "fence", "on")
+	const want = "A fenced VM needs its controller on https."
+	if _, err := vm(t, config, "start", "a"); err == nil || err.Error() != want {
+		t.Fatalf("err %v", err)
+	}
+	if r := makeVM(t, t.Context(), config, "b"); r != vmFailed(want) {
+		t.Fatalf("the controller's start: %+v", r)
+	}
+	if vms, _ := h.List(); len(vms) != 0 || len(*served) != 0 {
+		t.Fatalf("the VMs %+v, served %v", vms, *served)
+	}
+	if out := vmOK(t, config, "start", "a", "--unfenced-once"); !strings.Contains(out, "Started a unfenced, this once.") {
+		t.Fatalf("the one-off open start: %q", out)
 	}
 }

@@ -174,6 +174,11 @@ waiting for you in reet.` Until the controller side lands, a refused host is in 
 `fence on` will go ahead. A newly fenced machine allows the hosts Claude Code, GitHub and the usual package registries
 need.
 
+A fenced VM reaches its controller unread, at the host and port the machine was enrolled with, even on your LAN, a
+tailnet or this machine; it needs the controller on `https`. Its private connection's relays are passed through the
+same way: at most 8, and one on your network only on the controller's own host. `reet agent vm status` lists the
+relays of the last fenced start, and a VM's `egress.log` names any it left out.
+
 A template made before VMs could be fenced cannot make a fenced VM, so `fence on` makes a new one first, with the same
 agent (run `reet agent vm prepare --setup FILE` afterwards if the old one had a script of yours). A kept VM made from
 such a template cannot start fenced. Its work can still be pushed by starting it once with `--unfenced-once`, which

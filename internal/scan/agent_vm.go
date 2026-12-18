@@ -66,6 +66,8 @@ type vmSettings struct {
 	CAs        []vmegress.CA       `json:"cas,omitempty"`
 	// TemplateFenceable is whether the template can run fenced.
 	TemplateFenceable bool `json:"templateFenceable,omitempty"`
+	// Relays are the controller's relays spliced at the last fenced start, for status to show.
+	Relays []string `json:"relays,omitempty"`
 }
 
 func (s *vmSettings) signIns() (names []string, values map[string]string) {

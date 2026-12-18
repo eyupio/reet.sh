@@ -43,3 +43,22 @@ marked "(my call, from the spike)".
 - Tools do not show a refused `CONNECT`'s message, so reet's own pages carry it.
 - Ignore applies to every repository on the account, since some hosts (Claude Code's download and telemetry hosts)
   are noise everywhere.
+
+Plan and first code (same day). `docs/superpowers/plans/2026-12-18-micro-vm-fence.md` plans the machine side in 13
+tasks. The first three are in a new package, `internal/vmegress`, that nothing calls yet, so no behaviour changes and
+there is no changelog fragment:
+
+- `Fake` makes a fake key in the real key's shape: same prefix, alphabet and length, at least 64 random bits, and
+  never 8 bytes of the real value after the prefix.
+- `Rules.Decide` says whether a host may be reached and whether its TLS is opened, with host spelling (case,
+  trailing dot, port, IDN) normalised once. `BaseList` and `DefaultRoutes` hold the spec's defaults.
+- `Swap` puts real keys in a request's headers, query values and base64 (git's Basic login) only on the hosts and
+  paths each key is routed to, and refuses the whole request otherwise. `Unswap` puts fakes back in response headers.
+
+Checked. Each task had its own review. Review of `Swap` found a path route could be escaped with `..` or `%2e%2e`,
+and that a host that did not parse fell through to matching. Both now refuse, with tests.
+The pull request's automated review found that `Decide` refused a host a key is routed to unless `Allow` also
+listed it, and that a project could allow an IP address. Both now follow the spec (sections 4 and 8), with tests.
+
+Not checked. Request bodies are not swapped yet. Tasks 4 to 13 follow on a new pull request, and the KVM checks in
+Task 13 need a machine with KVM.

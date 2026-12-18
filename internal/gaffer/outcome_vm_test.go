@@ -206,11 +206,13 @@ func TestAPlanThatCannotRunEachPipelineInAVMIsRefused(t *testing.T) {
 	if _, err := r.s.DryRunOutcome(r.p.UserID, in); err != nil {
 		t.Fatal(err)
 	}
+	in.Yolo = true
+	if _, err := r.s.DryRunOutcome(r.p.UserID, in); err != nil {
+		t.Fatalf("YOLO in a microVM: %v", err)
+	}
+	in.Yolo = false
 	in.ProjectID = r.project.ID
 	refused("repository on GitHub")
-	in.Yolo = true
-	refused("not for the microVMs")
-	in.Yolo = false
 	r.s.SetPipelineVMs(nil)
 	in.ProjectID = github.ID
 	refused("cannot make microVMs")

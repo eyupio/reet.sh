@@ -5,7 +5,7 @@
   // the work carries on if it is closed. Nothing starts on the model's say-so: a proposed session is text until Approve.
   import { onMount, tick, untrack } from 'svelte'
   import { ApiError, addGafferPipelines, checkGafferOutcome, checkWorkOrder, sendGafferPipelineBack, tellGafferPipelineAgent, type WorkOrderSteer, getGafferCrewOptions, getMCPAccess, createGafferOutcome, diffGafferTemplate, getGafferCrew, getGafferTemplate, launchGafferTemplate, type Template, type TemplateDiff, type TemplateLaunchInput, type GafferOutcomeInput, type GafferPlanSkills, saveGafferCrew, type GafferCrew, getGafferOutcome, getGafferSettings, getProfile, getYoloSetting, listGafferPathways, listGafferPathwaySkills, listModelFavourites, planGafferOutcome, type GafferOutcomePlan, type Pathway, type PathwaySkill, type GafferPlanPhase, stopGafferOutcome, type GafferOutcome, type GafferProvider, type YoloSetting } from './api'
-  import { chatToolName, launchUpload, listFolderProjects, machineAccounts, machineModels, structuredAgent, terminalMachines, type FolderProject, type TerminalMachine } from './terminal/api'
+  import { chatToolName, launchUpload, listFolderProjects, machineAccounts, machineModels, structuredAgent, terminalFleet, type FolderProject, type TerminalMachine } from './terminal/api'
   import { imageFiles } from './terminal/upload'
   import ImageAttachment from './ImageAttachment.svelte'
   import { visiblePoll } from './visiblePoll'
@@ -46,7 +46,7 @@
   import RepoField from './home/RepoField.svelte'
   import { cloneForStart } from './cloneForStart'
   import { cloneFolder, repoProject, parseGitHubRepo } from './githubRepo'
-  import { vmChoice } from './vmHost'
+  import { vmChoice, vmHostOff } from './vmHost'
 
   let { page = false, room, userId = 0, projectId: wantedProject = '', initialObjective = '', template: initialTemplate, addTo, timeZone = '', dateFormat = 'locale', onclose, onstarted }: { page?: boolean; room: number; userId?: number; timeZone?: string; dateFormat?: string;
     /** The outcome the dialog was opened on to paste a work order for: one without continues: adds to it, and one that
@@ -84,7 +84,7 @@
   }
   function leaveTemplate() { template = null; tpl = null; tplDiff = null; tplError = ''; sessions = []; skipOk = false; startError = ''; step = 'objective' }
   let loading = $state(true), loadError = $state('')
-  let provider = $state<GafferProvider | null>(null), projects = $state<FolderProject[]>([]), machines = $state<TerminalMachine[]>([])
+  let provider = $state<GafferProvider | null>(null), projects = $state<FolderProject[]>([]), machines = $state<TerminalMachine[]>([]), vms = $state<TerminalMachine[]>([])
   let objective = $state(untrack(() => initialObjective)), projectId = $state(''), tool = $state(''), wanted = $state(3)
   // A pasted work order: the controller reads it (check) and the plan review opens filled in. `order` is the one read,
   // with the text pasted (Back puts it back), the check's notes and its crew suggestion while that is still applied.
@@ -269,7 +269,22 @@
   let onMachine = $state(true)
   const projectRepo = $derived(project?.origin || project?.remote || '')
   const runs = $derived(route === 'gaffer' && !pastedOrder && !addTo && !template ? vmChoice(machine ?? undefined, github || !!projectRepo) : undefined)
+  const vmOff = $derived(machine ? vmHostOff(machine.capabilities) : undefined)
   const inVM = $derived(!!runs?.offer && (!onMachine || !!runs.only))
+  const hasMerge = $derived(pathway ? pathway.stages.some(stage => stage.kind === 'merge') : sessions.some(item => item.stages?.includes('merge')))
+  // The host's live VMs, as the machine list leaves them out: only these count against the free microVM places.
+  const hostVMs = $derived(machine ? vms.filter(vm => vm.parentId === machine!.agentId && !vm.gone) : [])
+  const vmFree = $derived(inVM && machine?.capabilities?.vmHost ? Math.max(0, machine.capabilities.vmHost.maxVMs - hostVMs.length) : null)
+  const vmBlocker = $derived.by(() => {
+    if (!inVM || !machine) return ''
+    if (sessions.length && vmFree !== null && vmFree < sessions.length) {
+      return `The machine has ${vmFree} free microVM ${vmFree === 1 ? 'place' : 'places'} and this plan has ${sessions.length} ${sessions.length === 1 ? 'pipeline' : 'pipelines'}. Remove some pipelines, or free a place on Machines.`
+    }
+    if (hasMerge && machine.capabilities?.vmHost && !(machine.capabilities.vmHost.signIns ?? []).includes('GH_TOKEN')) {
+      return 'A microVM merges with a GitHub sign-in, and the machine hands none to its VMs. Set one with reet agent vm signin set GH_TOKEN there, or remove the merge stage.'
+    }
+    return ''
+  })
   const tools = $derived(machine ? CHAT_AGENTS.filter(id => structuredAgent(machine.capabilities, id)) : [])
   const cap = $derived(Math.max(1, Math.min(MAX_OUTCOME_SESSIONS, room)))
   const githubBlocker = $derived(!github ? '' : !cloners.length ? 'No machine here can clone from GitHub yet. It needs a current reet, git and the GitHub CLI.' : !machine ? 'Choose the machine to clone it on.' : !ghParsed ? 'Choose a repository, or type owner/name.' : '')
@@ -447,7 +462,7 @@
   // The machine list is read again when the plan opens: the person may have taken a while, and a machine that went away
   // or lost an agent in the meantime must stop Approve now, not after the controller has refused each stage. While a
   // stage cannot start it is read every ten seconds, so a machine that comes back clears the block; no reads otherwise.
-  const readMachines = () => void terminalMachines(life.signal).then(found => { if (!life.signal.aborted) machines = found }).catch(() => { /* the list read before stands */ })
+  const readMachines = () => void terminalFleet(life.signal).then(found => { if (!life.signal.aborted) { machines = found.machines; vms = found.vms } }).catch(() => { /* the list read before stands */ })
   $effect(() => { if (step === 'plan') readMachines() })
   $effect(() => {
     if (step !== 'plan' || !launch.blocked) return
@@ -549,7 +564,7 @@
     return [{ stage, crew: tierLabel(tier), readiness: tierReady[tier] }]
   }))))
   const unknownCrew = $derived(crewRead === 'failed' && (pathwayRunsByPipeline.length ? pathwayRunsByPipeline.some(runs => runs.some(run => run.origin === 'unknown-crew')) : pathwayRuns.some(run => run.origin === 'unknown-crew')) ? 'Your saved Factory crew could not be read, so reet cannot tell which agent this pathway’s stages run on. Nothing can start until the crew can be read.' : '')
-  const approveBlocker = $derived(batchAgent ? 'Apply or cancel the proposed assignments before review.' : crewRead === 'reading' ? 'Reading your saved Factory crew…' : ((template || (order && !adding)) && blocker) || (steering.length && !sessions.length ? (ticked.length ? '' : 'Tick at least one action to apply it, or go back.') : pathway ? planBlocker(sessions.map(item => ({ ...item, stages: undefined })), room) : planBlocker(sessions, room) || partsBlocker(sessions)) || unknownCrew || launch.blocker || (template && gaps.length && !skipOk ? 'Tick “Start without these skills” to go on, or choose another version.' : '') || (!adding && runTools.includes('antigravity') && !trust ? `Google Antigravity starts only in a folder you trust. Tick the folder trust box below, or ${pathway ? 'change the stage in the pathway' : 'choose another agent'}.` : ''))
+  const approveBlocker = $derived(batchAgent ? 'Apply or cancel the proposed assignments before review.' : crewRead === 'reading' ? 'Reading your saved Factory crew…' : ((template || (order && !adding)) && blocker) || (steering.length && !sessions.length ? (ticked.length ? '' : 'Tick at least one action to apply it, or go back.') : pathway ? planBlocker(sessions.map(item => ({ ...item, stages: undefined })), room) : planBlocker(sessions, room) || partsBlocker(sessions)) || unknownCrew || launch.blocker || vmBlocker || (template && gaps.length && !skipOk ? 'Tick “Start without these skills” to go on, or choose another version.' : '') || (!adding && runTools.includes('antigravity') && !trust ? `Google Antigravity starts only in a folder you trust. Tick the folder trust box below, or ${pathway ? 'change the stage in the pathway' : 'choose another agent'}.` : ''))
   // A machine that is only locked is waiting, not failing: the hold is said quietly.
   const waitOnly = $derived(!!approveBlocker && approveBlocker === launch.blocker && launch.waiting === launch.blocked)
   // Why the short sheet gives way to the full review: something there needs the person's choice, or what the sheet would
@@ -589,8 +604,7 @@
     const without = [...new Set(runTools.filter(id => id && !CATALOGUE.find(agent => agent.id === id)?.yolo))].map(chatToolName)
     return [
       { label: 'Your account allows YOLO', ok: account, detail: account ? (yoloSetting?.changedBy ? `set by ${yoloSetting.changedBy}` : 'set by an owner') : yoloSetting ? 'An owner or admin can allow YOLO for this account in Settings.' : 'Reading the account setting…' },
-      { label: 'Runs on the machine', ok: !inVM, detail: `YOLO is confirmed for ${host}, not for the microVMs of its pipelines.` },
-      { label: `${host} accepts YOLO sessions`, ok: !!machine?.capabilities?.yolo, detail: machine?.capabilities?.yolo ? 'reported by the machine' : `${host} doesn’t accept YOLO sessions.` },
+      { label: `${host} accepts YOLO sessions`, ok: !!machine?.capabilities?.yolo, detail: machine?.capabilities?.yolo ? (inVM ? 'reported by the machine; its microVMs follow its YOLO setting' : 'reported by the machine') : `${host} doesn’t accept YOLO sessions.` },
       { label: pathway ? 'Every agent this pathway uses has a YOLO option' : 'Every agent this start can use has a YOLO option', ok: !without.length, detail: without.length ? `${without.join(' and ')} has no option reet can use for that.` : runTools.filter(Boolean).length ? [...new Set(runTools.filter(Boolean))].map(chatToolName).join(', ') : 'No agent chosen' },
     ]
   })
@@ -611,9 +625,9 @@
     void listModelFavourites(life.signal).then(found => { favourites = found.favourites; agentEfforts = found.efforts ?? {} }).catch(() => { /* a helper only */ })
     // A plan that came back before the list is followed once the list is here, unless the person has chosen since.
     void listGafferPathways(life.signal).then(found => { pathways = found; if (!pathwayTouched && !pathwayId) pathwayId = suggested?.id ?? '' }).catch(() => { /* no pathways to offer */ })
-    void Promise.all([getGafferSettings(life.signal), listFolderProjects(life.signal), terminalMachines(life.signal)]).then(([settings, folders, found]) => {
+    void Promise.all([getGafferSettings(life.signal), listFolderProjects(life.signal), terminalFleet(life.signal)]).then(([settings, folders, fleet]) => {
       provider = settings.available ? settings.providers.find(item => item.isDefault && item.enabled) ?? null : null
-      projects = folders; machines = found
+      projects = folders; machines = fleet.machines; vms = fleet.vms
       if (folders.some(item => item.id === wantedProject)) projectId = wantedProject
       else if (waited && folders.some(item => item.id === waited)) projectId = waited
       else if (folders.length === 1) projectId = folders[0].id
@@ -937,7 +951,6 @@
   const addSession = () => { sessions = [...sessions, { key: key(), title: '', prompt: '', stages: [...DEFAULT_STAGES] }] }
   const setTier = (item: PlanSession, kind: string, tier: string) => { const next = withTier(item, kind, tier); item.tiers = next.tiers; item.whys = next.whys }
   const toggleStage = (item: PlanSession, kind: string) => { const now = item.stages ?? []; item.stages = now.includes(kind) ? now.filter(k => k !== kind) : orderStages([...now, kind]) }
-  const hasMerge = $derived(pathway ? pathway.stages.some(stage => stage.kind === 'merge') : sessions.some(item => item.stages?.includes('merge')))
   const removeSession = (id: string) => { sessions = sessions.filter(item => item.key !== id) }
   // The controller owns the start from here. This only reads its record until every session has an answer.
   let watching: ReturnType<typeof setInterval> | undefined, polling = false
@@ -1226,7 +1239,7 @@
 </script>
 
 <svelte:window onkeydown={escape} onbeforeunload={warnOnLeave}/>
-<WorkspaceDialog {page} wide={step === 'plan'} title={adding || addTo ? 'Add to an outcome' : 'New Factory outcome'} onclose={closeWizard}>
+<WorkspaceDialog {page} wide title={adding || addTo ? 'Add to an outcome' : 'New Factory outcome'} onclose={closeWizard}>
   <div class="outcome">
     <ol class="steps" aria-label="Steps">
       {#each [['objective', template ? 'Template' : addTo || (step === 'objective' ? bring : !!order) ? 'Work order' : 'Outcome'],['plan','Pipeline'],[adding || addTo || step === 'results' ? 'results' : 'confirm',step === 'results' ? applied && !record ? 'Done' : 'Started' : adding || addTo ? 'Apply' : 'Confirm']] as [id,name],index (id)}<li aria-current={phase===id?'step':undefined} class:done={['objective','plan','confirm','results'].indexOf(phase)>index}><span class="n">{index+1}</span>{name}</li>{/each}
@@ -1243,49 +1256,55 @@
       </p>
     {/if}
     {#if confirming && step === 'plan'}
-      <h3 tabindex="-1" bind:this={reviewHeading} class="review-heading">Confirm launch</h3>
-      <p class="objective">{tpl?.content.objective || objective.trim()}</p>
-      <p>{project?.name} · {machine?.host || project?.machine}</p>
-      {#if order && managers.length && !template}
-        <label>Who controls the outcome?
-          <select disabled={busy} bind:value={managerId} onchange={() => { startError = ''; revision = ''; managerIssue = '' }}>
-            <option value={0}>{automation ? 'Gaffer' : 'You'}</option>
-            {#each managers as connection (connection.id)}<option value={connection.id}>{connection.name} · MCP #{connection.id}</option>{/each}
-          </select>
-        </label>
-        {#if manager}
-          <p>{manager.name} can direct stages and send work back. You can take control in Factory.</p>
-          {#if managerConflict}<p class="warning">Go back to use Ask me for approvals and decisions, turn off automatic reports and merges, and remove extra trust and attachments before handing over.</p>
-          {:else if managerIssue || startError}<p role="alert" class="warning">{managerIssue || startError}</p>
-          {:else}<p role="status">{revision ? 'Contract checked. Nothing has started.' : 'Checking the contract and connection…'}</p>{/if}
+      <div class="work-grid">
+      <div class="work-main">
+        <h3 tabindex="-1" bind:this={reviewHeading} class="review-heading">Confirm launch</h3>
+        <p class="objective">{tpl?.content.objective || objective.trim()}</p>
+        <p>{project?.name} · {machine?.host || project?.machine}</p>
+        {#if order && managers.length && !template}
+          <label>Who controls the outcome?
+            <select disabled={busy} bind:value={managerId} onchange={() => { startError = ''; revision = ''; managerIssue = '' }}>
+              <option value={0}>{automation ? 'Gaffer' : 'You'}</option>
+              {#each managers as connection (connection.id)}<option value={connection.id}>{connection.name} · MCP #{connection.id}</option>{/each}
+            </select>
+          </label>
+          {#if manager}
+            <p>{manager.name} can direct stages and send work back. You can take control in Factory.</p>
+            {#if managerConflict}<p class="warning">Go back to use Ask me for approvals and decisions, turn off automatic reports and merges, and remove extra trust and attachments before handing over.</p>
+            {:else if managerIssue || startError}<p role="alert" class="warning">{managerIssue || startError}</p>
+            {:else}<p role="status">{revision ? 'Contract checked. Nothing has started.' : 'Checking the contract and connection…'}</p>{/if}
+          {/if}
         {/if}
-      {/if}
-      <dl class="permissions">
-        <div><dt>Approvals</dt><dd>{yolo && !yoloWhy ? 'YOLO · Agents can run commands and edit files without asking.' : 'Ask me'}</dd></div>
-        <div><dt>Folder trust</dt><dd>{trust && needsTrust ? 'Trusted for this run' : 'No extra trust'}</dd></div>
-        <div><dt>Merging</dt><dd>{merging || (!template && autoMerge && hasMerge ? 'Automatic when green' : 'No automatic merge')}</dd></div>
-        <div><dt>Reporting</dt><dd>{autoReport ? 'Automatic' : 'Manual'}</dd></div>
-        {#if machine}<div><dt>Runs on</dt><dd>{inVM ? `Each pipeline runs in a reet microVM of its own on ${machine.host}, made when its first stage starts.` : `${machine.host} itself${vmChoice(machine, true)?.offer ? '. Pipelines run in a microVM only if you choose that before Gaffer plans.' : ''}`}</dd></div>{/if}
-        {#if !template}<div><dt>Limits</dt><dd>{maxReviews} reviews · {hours} hours</dd></div>{/if}
-      </dl>
-      {#if template && tpl}
-        <TemplatePlan content={tpl.content} {gaps} diff={tplDiff} lines idPrefix={`${formId}-confirm-`}/>
-      {:else}
-        {#each sessions as item, index (item.key)}
-          <section class="check-pipeline">
-            <h4>{item.title}</h4>
-            {@render assignments(item, index, true)}
-            <details><summary>Brief and acceptance criteria</summary><p>{item.prompt}</p>
-              <ul>{#each cleanCriteria(item.criteria) as criterion, at (at)}<li>{criterion}</li>{/each}</ul>
-            </details>
-          </section>
-        {/each}
-      {/if}
-      {@render readinessPanel()}
-      {#if approveBlocker}<p role="alert" class="warning">{approveBlocker}</p>{/if}
-      <div class="actions review-actions">
+        <dl class="permissions">
+          <div><dt>Approvals</dt><dd>{yolo && !yoloWhy ? 'YOLO · Agents can run commands and edit files without asking.' : 'Ask me'}</dd></div>
+          <div><dt>Folder trust</dt><dd>{trust && needsTrust ? 'Trusted for this run' : 'No extra trust'}</dd></div>
+          <div><dt>Merging</dt><dd>{merging || (!template && autoMerge && hasMerge ? 'Automatic when green' : 'No automatic merge')}</dd></div>
+          <div><dt>Reporting</dt><dd>{autoReport ? 'Automatic' : 'Manual'}</dd></div>
+          {#if machine}<div><dt>Runs on</dt><dd>{inVM ? `Each pipeline runs in a reet microVM of its own on ${machine.host}, made when its first stage starts.` : `${machine.host} itself${vmChoice(machine, true)?.offer ? '. Pipelines run in a microVM only if you choose that before Gaffer plans.' : ''}`}</dd></div>{/if}
+          {#if !template}<div><dt>Limits</dt><dd>{maxReviews} reviews · {hours} hours</dd></div>{/if}
+        </dl>
+        {#if template && tpl}
+          <TemplatePlan content={tpl.content} {gaps} diff={tplDiff} lines idPrefix={`${formId}-confirm-`}/>
+        {:else}
+          {#each sessions as item, index (item.key)}
+            <section class="check-pipeline">
+              <h4>{item.title}</h4>
+              {@render assignments(item, index, true)}
+              <details><summary>Brief and acceptance criteria</summary><p>{item.prompt}</p>
+                <ul>{#each cleanCriteria(item.criteria) as criterion, at (at)}<li>{criterion}</li>{/each}</ul>
+              </details>
+            </section>
+          {/each}
+        {/if}
+      </div>
+      <aside class="work-side" aria-label="Launch readiness">
+        {@render readinessPanel()}
+        {#if approveBlocker}<p role="alert" class="warning">{approveBlocker}</p>{/if}
+      </aside>
+      <div class="work-foot actions">
         <button type="button" class="btn primary" disabled={busy || !!approveBlocker || managerBlocked || (!template && !limitsOk)} onclick={launchReviewed}>{template ? busy ? 'Starting…' : 'Start template' : manager && !busy ? 'Approve and hand over to ' + manager.name : startLabel}</button>
         <button type="button" class="btn quiet" disabled={busy} onclick={editAgain}>Back to pipeline</button>
+      </div>
       </div>
     {/if}
     <div class="draft" bind:this={draft} hidden={confirming && step === 'plan'}>
@@ -1310,7 +1329,7 @@
             <p class="order-line" role="status"><strong>{objective.trim() && !pastedOrder ? 'This is not a work order. It starts with a --- line, then reet: work-order/1.' : workOrderKind(objective, addTo)}</strong></p>
             {#if orderBlocker}<p class="warning" role="status">{orderBlocker}{#if !provider}{' '}<a href="/account/gaffer">Open Gaffer settings</a>{/if}</p>{/if}
             {#if planError}<p class="warning" role="alert">{planError}</p>{/if}
-            <div class="actions"><button class="btn primary" type="submit" disabled={reading || !pastedOrder || !!orderBlocker}>{reading ? 'Reading the work order…' : 'Read the work order'}</button></div>
+            <div class="actions foot-actions"><button class="btn primary" type="submit" disabled={reading || !pastedOrder || !!orderBlocker}>{reading ? 'Reading the work order…' : 'Read the work order'}</button></div>
           {:else}{#if route === 'controller'}
             <ol class="bring">
               <li><h3>Choose the project it is for</h3>{@render where('project')}{@render repo()}</li>
@@ -1377,8 +1396,8 @@
           </div>
           {@render planProgress()}
           {#if planError}<p class="warning" role="alert">{planError}</p>{/if}
-          {#if bring}<div class="actions"><button class="btn primary" type="submit" disabled={reading || cloning || !pastedOrder || !!orderBlocker}>{cloning ? 'Cloning…' : reading ? 'Reading the work order…' : 'Read the work order'}</button></div>
-          {:else}<div class="actions"><button class="btn primary" type="submit" disabled={planning || cloning || !!blocker}>{cloning ? 'Cloning…' : planning ? 'Gaffer is planning…' : 'Ask Gaffer for a plan'}</button><button class="btn quiet" type="button" disabled={planning || cloning || !!blocker} onclick={() => void writeOwn()}>Write the plan myself</button></div>{/if}
+          {#if bring}<div class="actions foot-actions"><button class="btn primary" type="submit" disabled={reading || cloning || !pastedOrder || !!orderBlocker}>{cloning ? 'Cloning…' : reading ? 'Reading the work order…' : 'Read the work order'}</button></div>
+          {:else}<div class="actions foot-actions"><button class="btn primary" type="submit" disabled={planning || cloning || !!blocker}>{cloning ? 'Cloning…' : planning ? 'Gaffer is planning…' : 'Ask Gaffer for a plan'}</button><button class="btn quiet" type="button" disabled={planning || cloning || !!blocker} onclick={() => void writeOwn()}>Write the plan myself</button></div>{/if}
           {:else if cloneLine}<p class="hint" role="status">{cloneLine}</p>{/if}
           {/if}
         </form>
@@ -1388,29 +1407,37 @@
         {#if tplError}<p class="warning" role="alert">{tplError}</p><div class="actions"><button class="btn" type="button" onclick={() => template && void readTemplate(template.id, template.version)}>Try again</button><button class="btn quiet" type="button" onclick={leaveTemplate}>Back</button></div>
         {:else}<p role="status">Reading the template…</p>{/if}
       {:else}
-        <p><strong>{tpl.content.name}</strong>, version {tpl.version}{tpl.versions.length > 1 ? ` of ${tpl.latest}` : ''}. The plan is as you saved it. Choose where it runs, then start.</p>
-        <p class="objective"><span class="eyebrow">Outcome</span>{tpl.content.objective}</p>
-        {#if tpl.versions.length > 1}<label>Template version<select aria-label="Template version" value={tpl.version} disabled={busy} onchange={event => void readTemplate(tpl!.id, Number(event.currentTarget.value))}>
-          {#each [...tpl.versions].reverse() as n (n)}<option value={n}>Version {n}{n === tpl.latest ? ' (latest)' : ''}{n === tpl.lastUsedVersion ? ' (last used)' : ''}</option>{/each}
-        </select></label>{/if}
-        {#if tplError}<p class="warning" role="alert">{tplError}</p>{/if}
-        {#if tplDiff}{@const said = changesWords(tplDiff, tpl.lastUsedVersion)}<TemplateChanges diff={tplDiff} title={said.title} note={said.note} oncompare={() => { pickingId = tpl!.id; picking = true }}/>{/if}
-        <TemplatePlan content={tpl.content} {gaps} diff={tplDiff} lines idPrefix={`${formId}-`}/>
-        {#if gaps.length}<label class="trust consent"><input type="checkbox" bind:checked={skipOk} disabled={busy} aria-describedby={gaps.map(gap => `${formId}-gap-${gap.key}`).join(' ')}/><span><strong>Start without these skills.</strong> {gaps.length === 1 ? 'The skill' : `The ${gaps.length} skills`} marked in the plan above {gaps.length === 1 ? 'is' : 'are'} left out of {gaps.length === 1 ? 'its stage' : 'their stages'}. Nothing else changes.</span></label>{/if}
-        {#if gaps.some(gap => gap.status === 'changed')}<p class="hint">To keep a changed skill, open the template and choose Use the current version of these skills.</p>{/if}
-        {@render where()}
-        {@render savedCrewBlock()}
-        {@render crewDetails()}
-        {@render readinessPanel()}
-        {@render launchChoices()}
-        {#if merging}<p class="merging" id={`${formId}-merging`}>{merging}</p>{/if}
-        <p class="status" class:warning={!!approveBlocker && !waitOnly} class:hint={!approveBlocker || waitOnly} id={`${formId}-blocker`} role="status"><Sentence text={approveBlocker || (blockerSeen ? 'Nothing is holding the plan now.' : '')} /></p>
-        {#if startError}<p class="warning" role="alert">{startError}</p>{/if}
-        <div class="actions"><button class="btn primary" type="button" disabled={busy || tplReading || !!approveBlocker} aria-describedby={[merging ? `${formId}-merging` : '', approveBlocker ? `${formId}-blocker` : ''].filter(Boolean).join(' ') || undefined} onclick={review}>{reviewLabel}</button><button class="btn quiet" type="button" disabled={busy} onclick={leaveTemplate}>Back</button></div>
+        <div class="work-grid">
+        <div class="work-main">
+          <p><strong>{tpl.content.name}</strong>, version {tpl.version}{tpl.versions.length > 1 ? ` of ${tpl.latest}` : ''}. The plan is as you saved it. Choose where it runs, then start.</p>
+          <p class="objective"><span class="eyebrow">Outcome</span>{tpl.content.objective}</p>
+          {#if tpl.versions.length > 1}<label>Template version<select aria-label="Template version" value={tpl.version} disabled={busy} onchange={event => void readTemplate(tpl!.id, Number(event.currentTarget.value))}>
+            {#each [...tpl.versions].reverse() as n (n)}<option value={n}>Version {n}{n === tpl.latest ? ' (latest)' : ''}{n === tpl.lastUsedVersion ? ' (last used)' : ''}</option>{/each}
+          </select></label>{/if}
+          {#if tplError}<p class="warning" role="alert">{tplError}</p>{/if}
+          {#if tplDiff}{@const said = changesWords(tplDiff, tpl.lastUsedVersion)}<TemplateChanges diff={tplDiff} title={said.title} note={said.note} oncompare={() => { pickingId = tpl!.id; picking = true }}/>{/if}
+          <TemplatePlan content={tpl.content} {gaps} diff={tplDiff} lines idPrefix={`${formId}-`}/>
+          {#if gaps.length}<label class="trust consent"><input type="checkbox" bind:checked={skipOk} disabled={busy} aria-describedby={gaps.map(gap => `${formId}-gap-${gap.key}`).join(' ')}/><span><strong>Start without these skills.</strong> {gaps.length === 1 ? 'The skill' : `The ${gaps.length} skills`} marked in the plan above {gaps.length === 1 ? 'is' : 'are'} left out of {gaps.length === 1 ? 'its stage' : 'their stages'}. Nothing else changes.</span></label>{/if}
+          {#if gaps.some(gap => gap.status === 'changed')}<p class="hint">To keep a changed skill, open the template and choose Use the current version of these skills.</p>{/if}
+        </div>
+        <aside class="work-side" aria-label="Launch choices">
+          {@render where()}
+          {@render savedCrewBlock()}
+          {@render crewDetails()}
+          {@render readinessPanel()}
+          {@render launchChoices()}
+          {#if merging}<p class="merging" id={`${formId}-merging`}>{merging}</p>{/if}
+          <p class="status" class:warning={!!approveBlocker && !waitOnly} class:hint={!approveBlocker || waitOnly} id={`${formId}-blocker`} role="status"><Sentence text={approveBlocker || (blockerSeen ? 'Nothing is holding the plan now.' : '')} /></p>
+          {#if startError}<p class="warning" role="alert">{startError}</p>{/if}
+        </aside>
+        <div class="work-foot actions"><button class="btn primary" type="button" disabled={busy || tplReading || !!approveBlocker} aria-describedby={[merging ? `${formId}-merging` : '', approveBlocker ? `${formId}-blocker` : ''].filter(Boolean).join(' ') || undefined} onclick={review}>{reviewLabel}</button><button class="btn quiet" type="button" disabled={busy} onclick={leaveTemplate}>Back</button></div>
+        </div>
       {/if}
     {:else if step === 'plan' && view === 'sheet' && order}
       {@render sheet()}
     {:else if step === 'plan'}
+      <div class="work-grid">
+      <div class="work-main">
       {#if asideWhy}<p class="aside warning" role="status" tabindex="-1" bind:this={asideLine}><span class="mark" aria-hidden="true">!</span> {asideWhy}</p>{/if}
       {#if order && orderLine}<p class="order-summary" role="status" tabindex="-1" bind:this={summaryLine}><span class="mark" aria-hidden="true">✓</span> {orderLine.replace(/^✓ /, '')}</p>{/if}
       {#if adding}<h3 class="adding-head">Add to “{adding.objective}”</h3>
@@ -1533,11 +1560,6 @@
         </li>{/each}
       </ol>{/if}
       {#if sessions.length < cap}<button class="btn quiet add" type="button" onclick={addSession}>Add a pipeline</button>{/if}
-      {#if !adding}{@render launchChoices()}{/if}
-      {#if canCheckPlanSkills}<PlanSkills checked={planSkills} checking={planSkillsReading}/>{/if}
-      <p class="status" class:warning={!!approveBlocker && !waitOnly} class:hint={!approveBlocker || waitOnly} id={`${formId}-blocker`} role="status"><Sentence text={approveBlocker || (blockerSeen ? 'Nothing is holding the plan now.' : '')} /></p>
-      {#if !approveBlocker && !limitsOk}<p class="warning" role="status">Choose a whole number of reviews from 1 to 48 and hours from 1 to 168.</p>{/if}
-      {#if closed || startError}<p class="warning" role="alert" tabindex="-1" bind:this={errorLine}>{closed || startError}</p>{/if}
       {/if}
       {#if !order}<section class="reply" aria-label="Reply to Gaffer">
         <label for={`${formId}-reply`}>Reply to Gaffer</label>
@@ -1548,10 +1570,21 @@
         {@render planProgress()}
         {#if planError}<p class="warning" role="alert">{planError}</p>{/if}
       </section>{/if}
-      <div class="actions">
+      </div>
+      <aside class="work-side" aria-label="Launch choices">
+        {#if !declined}
+        {#if !adding}{@render launchChoices()}{/if}
+        {#if canCheckPlanSkills}<PlanSkills checked={planSkills} checking={planSkillsReading}/>{/if}
+        <p class="status" class:warning={!!approveBlocker && !waitOnly} class:hint={!approveBlocker || waitOnly} id={`${formId}-blocker`} role="status"><Sentence text={approveBlocker || (blockerSeen ? 'Nothing is holding the plan now.' : '')} /></p>
+        {#if !approveBlocker && !limitsOk}<p class="warning" role="status">Choose a whole number of reviews from 1 to 48 and hours from 1 to 168.</p>{/if}
+        {#if closed || startError}<p class="warning" role="alert" tabindex="-1" bind:this={errorLine}>{closed || startError}</p>{/if}
+        {/if}
+      </aside>
+      <div class="work-foot actions">
         {#if adding}<button class="btn primary" type="button" disabled={busy || !!approveBlocker || !!closed} aria-describedby={approveBlocker ? `${formId}-blocker` : undefined} onclick={() => void addToOutcome()}>{addLabel}</button><button class="btn quiet" type="button" disabled={busy} onclick={returnToSource}>Back</button>
         {:else if declined}<button class="btn" type="button" onclick={back}>Back to the outcome</button>
         {:else}<button class="btn primary" type="button" disabled={busy || planning || !!approveBlocker || !limitsOk} aria-describedby={approveBlocker ? `${formId}-blocker` : undefined} onclick={review}>{reviewLabel}</button>{#if !order}<button class="btn quiet" type="button" disabled={busy || planning} onclick={() => declining = true}>Decline proposal</button>{/if}<button class="btn quiet" type="button" disabled={busy || planning} onclick={returnToSource}>Back</button>{/if}
+      </div>
       </div>
     {:else if applied || record}
       {#if applied}{@const missed = applied.filter(row => !row.ok).length}
@@ -1845,15 +1878,21 @@
           {#if orderProblems.length}<ul class="warning order-problems" aria-label="Problems in the work order" tabindex="-1" bind:this={problemList}>{#each orderProblems as problem, at (at)}<li>{problem.line ? `Line ${problem.line}: ` : ''}{problem.text}</li>{/each}</ul>{/if}
 {/snippet}
 {#snippet runsChoice()}
-          {#if runs?.offer}
+          {#if runs}
             <fieldset class="approvals"><legend>Runs</legend>
+              {#if runs.offer}
               <div class="choice" role="radiogroup" aria-label="Where it runs">
                 {#if !runs.only}<label class:on={onMachine}><input type="radio" name={`${formId}-runs`} checked={onMachine} disabled={planning || cloning} onchange={() => { onMachine = true }}/>On the machine</label>{/if}
                 <label class:on={inVM}><input type="radio" name={`${formId}-runs`} checked={inVM} disabled={planning || cloning} onchange={() => { onMachine = false }}/>In a reet microVM</label>
               </div>
               <p class="hint">{!inVM ? `Runs on ${machine?.host} itself.` : `${runs.line} Each pipeline gets one of its own when its first stage starts, and only the agents in its template are there.`}</p>
               {#if inVM}<p class="hint">Each microVM clones {github && ghParsed ? `${ghParsed.owner}/${ghParsed.repo}` : projectRepo} from GitHub, so work in {project?.dir ?? 'the project’s folder'} that isn’t on GitHub is not in it. reet destroys a microVM some time after its pipeline is done, unless its clone holds work that isn’t on GitHub.</p>{/if}
+              {:else}
+              <p class="hint">{runs.line}</p>
+              {/if}
             </fieldset>
+          {:else if vmOff && route === 'gaffer' && !pastedOrder && !addTo && !template && machine}
+            <p class="hint">{vmOff === 'off' ? `VMs are off on ${machine.host}, so pipelines run on the machine itself. Turn them on there with reet agent vm on to run them in a reet microVM.` : `${machine.host} cannot host reet microVMs because it is not a Linux machine.`}</p>
           {/if}
 {/snippet}
 {#snippet repo()}
@@ -1925,13 +1964,14 @@
 {/snippet}
 <!-- What each stage would run on, before the person starts. A blocker here holds the start, for a template as for a plan, and opens the crew editor. -->
 {#snippet readinessPanel()}
-      {#if !(pathway && crewRead === 'reading') && launch.ready + launch.look + launch.blocked + launch.reading}<section class="readiness" aria-label="Launch readiness">
-        <p class="launch" class:look={(launch.look > 0 && !launch.blocked) || (launch.blocked > 0 && launch.waiting === launch.blocked)} class:stop={launch.blocked > launch.waiting}><strong>Launch readiness{machine ? ` on ${machine.host}` : ''}.</strong> <span aria-hidden="true">{launch.blocked > launch.waiting ? '✕' : launch.waiting ? '!' : launch.look ? '!' : launch.reading ? '…' : '✓'}</span> {launch.text}</p>
+      {#if vmBlocker || (!(pathway && crewRead === 'reading') && launch.ready + launch.look + launch.blocked + launch.reading)}<section class="readiness" aria-label="Launch readiness">
+        {#if vmBlocker}<p class="launch stop"><strong>MicroVM.</strong> <span aria-hidden="true">✕</span> <Sentence text={vmBlocker} /></p>{/if}
+        {#if !(pathway && crewRead === 'reading') && launch.ready + launch.look + launch.blocked + launch.reading}<p class="launch" class:look={(launch.look > 0 && !launch.blocked) || (launch.blocked > 0 && launch.waiting === launch.blocked)} class:stop={launch.blocked > launch.waiting}><strong>Launch readiness{machine ? ` on ${machine.host}` : ''}.</strong> <span aria-hidden="true">{launch.blocked > launch.waiting ? '✕' : launch.waiting ? '!' : launch.look ? '!' : launch.reading ? '…' : '✓'}</span> {launch.text}</p>
         {#if launch.causes.length}<ul>{#each launch.causes as cause (cause.text)}<li class={cause.waiting ? 'waiting' : cause.level}>
           <span class="mark" aria-hidden="true">{cause.waiting ? '!' : cause.level === 'blocked' ? '✕' : cause.level === 'look' ? '!' : '·'}</span>
           <span class="text"><strong>{cause.waiting ? 'Waiting to be unlocked' : cause.level === 'blocked' ? 'Cannot start' : cause.level === 'look' ? 'Look at' : 'Note'}</strong> · {cause.machine ? 'Every stage' : pathway ? `Used by ${inWords(cause.stages)}` : `${inWords(cause.crews)} ${cause.crews.length === 1 ? 'crew' : 'crews'}, used by ${inWords(cause.stages)}`}. <Sentence text={cause.text} /></span>
           {#if cause.level !== 'note' && !cause.machine && !pathway && !adding && cause.crews.some(c => CREW_TIERS.some(t => t.label === c))}<button class="btn" type="button" onclick={() => void chooseWho(cause.crews)}>Choose who does what<span class="sr-only"> for the {inWords(cause.crews)} {cause.crews.length === 1 ? 'crew' : 'crews'}</span></button>{/if}
-        </li>{/each}</ul>{/if}
+        </li>{/each}</ul>{/if}{/if}
       </section>{/if}
 {/snippet}
 <!-- The person's own choice of approvals, folded into the full review and shown plainly on the short confirm sheet. -->
@@ -2027,7 +2067,11 @@
   .check-pipeline summary{cursor:pointer;align-content:center;min-height:44px}
   .check-pipeline .row:disabled{opacity:1;cursor:default;background:none}
   .outcome{display:grid;gap:14px;min-width:0;font-size:14px;line-height:1.5}p{margin:0;overflow-wrap:anywhere}.hint{color:var(--muted)}.warning{color:var(--bad)}
+  .work-grid{display:grid;gap:14px;min-width:0;align-items:start}.work-main,.work-side{display:grid;gap:14px;min-width:0}
+  .work-foot{position:sticky;bottom:-20px;background:var(--card);border-top:1px solid var(--line);padding:10px 0;z-index:2}
+  @media(min-width:900px){.work-grid{grid-template-columns:minmax(0,1fr) minmax(280px,340px)}.work-side{position:sticky;top:8px;max-height:calc(100dvh - 170px);overflow-y:auto;overscroll-behavior:contain;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}.work-foot{grid-column:1/-1}}
   form{display:grid;gap:12px;min-width:0}label{font-weight:600;display:grid;gap:6px;min-width:0}
+  form>.foot-actions{position:sticky;bottom:-20px;background:var(--card);border-top:1px solid var(--line);padding:10px 0;z-index:2}
   textarea,input,select{font:inherit;font-weight:400;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-width:0;width:100%;max-width:100%;min-height:44px;box-sizing:border-box}textarea{resize:vertical}
   .pathway-choice{display:contents}
   .repo-field{display:grid;gap:6px;min-width:0}

@@ -1,0 +1,92 @@
+package vmegress
+
+import "testing"
+
+func TestHostSpellingsMatchTheirPlainForm(t *testing.T) {
+	r := Rules{Allow: []string{"api.github.com", "bücher.example"}}
+	for _, h := range []string{"API.GitHub.COM.", "api.github.com:443", "xn--bcher-kva.example"} {
+		if v, line := r.Decide(h, 443); v != Splice {
+			t.Errorf("%s: got %v %q, want Splice", h, v, line)
+		}
+	}
+	if v, _ := r.Decide("BÜCHER.example", 443); v != Splice {
+		t.Error("an IDN host should match its ASCII form")
+	}
+}
+
+func TestAProjectMayNotAddABroadWildcard(t *testing.T) {
+	for _, s := range []string{"*.com", "*"} {
+		if _, err := ParseHost(s, true); err == nil {
+			t.Errorf("%s should be refused for a project", s)
+		}
+	}
+	if got, err := ParseHost("*.Example.com", true); err != nil || got != "*.example.com" {
+		t.Errorf("got %q, %v", got, err)
+	}
+	if got, err := ParseHost("*", false); err != nil || got != "*" {
+		t.Errorf("got %q, %v", got, err)
+	}
+}
+
+func TestAHostWithAKeyRoutedIsOpenedAndOthersSpliced(t *testing.T) {
+	r := Rules{
+		Allow: []string{"api.github.com", "pypi.org"},
+		Keys:  []Key{{Name: "GH_TOKEN", Routes: []Route{{Host: "api.github.com"}}}},
+	}
+	if v, _ := r.Decide("api.github.com", 443); v != Open {
+		t.Errorf("got %v, want Open", v)
+	}
+	if v, _ := r.Decide("pypi.org", 443); v != Splice {
+		t.Errorf("got %v, want Splice", v)
+	}
+}
+
+func TestAnUnlistedHostIsRefusedWithTheSpecsLine(t *testing.T) {
+	r := Rules{Allow: []string{"pypi.org"}}
+	v, line := r.Decide("pypi.example.org", 443)
+	if v != Refuse || line != "reet: pypi.example.org is not allowed for this VM. It is waiting for you in reet." {
+		t.Errorf("got %v %q", v, line)
+	}
+}
+
+func TestTheControllerIsSplicedWithoutTheAllowList(t *testing.T) {
+	r := Rules{Splice: []string{"reet.example:443"}}
+	if v, _ := r.Decide("reet.example", 443); v != Splice {
+		t.Errorf("443: got %v", v)
+	}
+	if v, _ := r.Decide("reet.example", 8443); v != Refuse {
+		t.Errorf("8443: got %v", v)
+	}
+}
+
+func TestAnIPLiteralIsRefusedUnlessListed(t *testing.T) {
+	if v, _ := (Rules{Allow: []string{"pypi.org"}}).Decide("203.0.113.5", 443); v != Refuse {
+		t.Error("an unlisted IP should be refused")
+	}
+	if v, _ := (Rules{Allow: []string{"203.0.113.5"}}).Decide("203.0.113.5", 443); v != Splice {
+		t.Error("a listed IP should be spliced")
+	}
+}
+
+func TestAWildcardMatchesSubdomainsOnly(t *testing.T) {
+	r := Rules{Allow: []string{"*.example.com"}}
+	if v, _ := r.Decide("a.b.example.com", 443); v != Splice {
+		t.Error("subdomain should match")
+	}
+	if v, _ := r.Decide("example.com", 443); v != Refuse {
+		t.Error("apex should not match")
+	}
+	if v, _ := (Rules{Allow: []string{"*"}}).Decide("anything.test", 443); v != Splice {
+		t.Error("* allows everything")
+	}
+}
+
+func TestRoutesParsePortAndPath(t *testing.T) {
+	got, err := ParseRoute("api.github.com/repos/")
+	if want := (Route{"api.github.com", 443, "/repos/"}); err != nil || got.Host != want.Host || got.Port != want.Port || got.Path != want.Path {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	if got, err := ParseRoute("Example.com:8443"); err != nil || got.Port != 8443 || got.Host != "example.com" {
+		t.Errorf("got %+v, %v", got, err)
+	}
+}

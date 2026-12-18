@@ -1,6 +1,6 @@
 # A fence for reet microVMs: no real keys inside, no way out but the host
 
-Date: 2026-12-18. Status: draft for the person's approval. Checked by a reviewer reading it as its builder; the four
+Date: 2026-12-18. Status: approved by the person on 18 December 2026. Checked by a reviewer reading it as its builder; the four
 questions that raised are answered in it (sections 1, 2, 7 and 10).
 
 Lines marked **(decided)** are the person's choices, made on 18 December 2026. Lines marked **(my call)** are the

@@ -333,6 +333,10 @@ func oauthScope(scope string) string {
 }
 
 func (s *server) oauthToken(w http.ResponseWriter, r *http.Request) {
+	if !s.oauthLimiter.Take("oauth-token:" + s.clientKey(r)) {
+		oauthError(w, 429, "temporarily_unavailable", "try again later")
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") || r.ParseForm() != nil {
 		oauthError(w, 400, "invalid_request", "send a form-encoded token request")
@@ -403,6 +407,10 @@ func (s *server) oauthToken(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) oauthRevoke(w http.ResponseWriter, r *http.Request) {
+	if !s.oauthLimiter.Take("oauth-revoke:" + s.clientKey(r)) {
+		oauthError(w, 429, "temporarily_unavailable", "try again later")
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	if r.ParseForm() != nil {
 		oauthError(w, 400, "invalid_request", "send a form-encoded revocation request")

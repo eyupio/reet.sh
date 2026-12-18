@@ -404,7 +404,15 @@ func (r *reconciler) ownCopies(home string, active []store.DesiredSkill) {
 				if why, ok := r.removalResults["~/"+own.Dir+"\x00"+key]; ok && why != "" {
 					detail = why
 				}
-				r.add("~/"+own.Dir, a.Name, "failed", "", detail, "")
+				digest, reason := "", ""
+				if t, err := resolveOwnCopy(home, "~/"+own.Dir, name); err == nil {
+					c := readCopyDigest(t.real)
+					digest = c.all
+					if !c.is(a.Digest) {
+						reason = "differs"
+					}
+				}
+				r.entries = append(r.entries, store.SkillReportEntry{Folder: "~/" + own.Dir, Name: a.Name, State: "failed", Digest: digest, Detail: detail, Reason: reason})
 				break
 			}
 		}

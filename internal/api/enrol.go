@@ -151,7 +151,8 @@ var machineRoutes = []string{
 	"POST /api/v2/sync/skills/core-add/claim",
 	"POST /api/v2/sync/skills/core-add/validate",
 	"POST /api/v2/sync/skills/core-add/result",
-	"POST /api/v2/sync/skills/report", // what its skills folders hold
+	"POST /api/v2/sync/skills/report",         // what its skills folders hold
+	"POST /api/v2/sync/skills/own-copy-files", // the files of a copy to compare
 	"POST /api/v2/sync/content-observations/prepare",
 	"POST /api/v2/sync/content-observations",
 	"GET /api/v2/sync/skill-import", // reet agent skill

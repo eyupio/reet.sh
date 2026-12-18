@@ -7,11 +7,12 @@
   import UpdateReview from '../UpdateReview.svelte'
   import ConfirmDialog from '../ConfirmDialog.svelte'
   import FleetSoftware from '../FleetSoftware.svelte'
-  import { controlSyncAgent, forgetMachine, getSyncState, loadSyncSkills, removeMachineCopy, retryMachineSkills, UnauthorizedError, updateSyncAgent, type ReleaseInfo, type SyncAgent, type SyncMachine, type SyncSkills } from '../api'
+  import OwnCopyCompare from './OwnCopyCompare.svelte'
+  import { controlSyncAgent, dismissMachineCopy, forgetMachine, getSyncState, loadSyncSkills, removeMachineCopy, retryMachineSkills, undoDismissMachineCopy, UnauthorizedError, updateSyncAgent, type ReleaseInfo, type SyncAgent, type SyncMachine, type SyncSkills } from '../api'
   import { describeError } from '../contentReview'
   import { formatWhen } from '../time'
   import { REMOVE_MACHINE_BODY } from '../machines'
-  import { activityText, ago, agoInText, andList, groupActivity, ledeText, machineLine, pageSentence, reachText } from './syncPage'
+  import { activityText, ago, agoInText, andList, differingOwnCopy, groupActivity, ledeText, machineLine, pageSentence, reachText } from './syncPage'
 
   // Sync: one sentence for every machine, a row per machine and what the machines did lately. Each machine follows the
   // library unless it is paused; the switch is the only choice a machine has. A machine that failed a skill offers Retry,
@@ -38,6 +39,8 @@
   // A copy in an agent's own folder that the person is about to remove. The machine compares it with the library's
   // copy first, so a copy that differs is kept.
   let removingCopy = $state<{ m: SyncMachine; f: SyncMachine['failed'][number] } | null>(null)
+  let removingAnyway = $state<{ m: SyncMachine; f: SyncMachine['failed'][number] } | null>(null)
+  let comparingCopy = $state<{ m: SyncMachine; f: SyncMachine['failed'][number] } | null>(null)
 
   const sections: SectionItem[] = [
     { label: 'Inventory & connection', href: '/machines', current: false },
@@ -105,10 +108,24 @@
     return `Trying ${andList(names)} again on ${m.host}.`
   })
 
-  const removeCopy = (m: SyncMachine, f: SyncMachine['failed'][number]) => act(m, `remove-copy:${f.name}`, async () => {
+  const removeCopy = (m: SyncMachine, f: SyncMachine['failed'][number], force = false) => act(m, `remove-copy:${f.name}${force ? ':force' : ''}`, async () => {
     if (!f.folder) return ''
-    await removeMachineCopy(m.agentId, f.folder, f.name)
-    return `Asked ${m.host} to remove ${f.folder}/${f.name}. The copy goes only if it matches your library's.`
+    await removeMachineCopy(m.agentId, f.folder, f.name, force)
+    return force
+      ? `Asked ${m.host} to remove ${f.folder}/${f.name} even though it differs.`
+      : `Asked ${m.host} to remove ${f.folder}/${f.name}. The copy goes only if it matches your library's.`
+  })
+
+  const dismissCopy = (m: SyncMachine, f: SyncMachine['failed'][number]) => act(m, `dismiss-copy:${f.name}`, async () => {
+    if (!f.folder) return ''
+    await dismissMachineCopy(m.agentId, f.folder, f.name, f.digest ?? '')
+    return `Dismissed the copy of ${f.name} in ${f.folder} on ${m.host} until its files change.`
+  })
+
+  const undoDismiss = (m: SyncMachine, f: SyncMachine['failed'][number]) => act(m, `undo-dismiss:${f.name}`, async () => {
+    if (!f.folder) return ''
+    await undoDismissMachineCopy(m.agentId, f.folder, f.name)
+    return `Showing the copy of ${f.name} in ${f.folder} on ${m.host} again.`
   })
 
   const remove = (m: SyncMachine) => act(m, 'remove', async () => {
@@ -190,13 +207,34 @@
                       <li>
                         <span><strong>{f.name}</strong>{f.detail ? `: ${f.detail}` : ''}</span>
                         {#if canWrite && f.folder}
+                          {#if differingOwnCopy(f)}
+                            <button type="button" class="btn quiet" aria-label={`Compare the copy of ${f.name} in ${f.folder} on ${m.host}`} onclick={() => (comparingCopy = { m, f })}>Compare…</button>
+                          {/if}
                           <button type="button" class="btn quiet" disabled={!!busy[`remove-copy:${f.name}:${m.agentId}`]} aria-label={`Remove the copy of ${f.name} in ${f.folder} on ${m.host}`} onclick={() => (removingCopy = { m, f })}>Remove copy…</button>
+                          {#if differingOwnCopy(f)}
+                            <button type="button" class="btn quiet danger" disabled={!!busy[`remove-copy:${f.name}:force:${m.agentId}`]} aria-label={`Remove the differing copy of ${f.name} in ${f.folder} on ${m.host} anyway`} onclick={() => (removingAnyway = { m, f })}>Remove anyway…</button>
+                          {/if}
+                          {#if f.digest}
+                            <button type="button" class="btn quiet" disabled={!!busy[`dismiss-copy:${f.name}:${m.agentId}`]} aria-label={`Dismiss the copy of ${f.name} in ${f.folder} on ${m.host} until it changes`} onclick={() => void dismissCopy(m, f)}>Dismiss</button>
+                          {/if}
                         {/if}
                       </li>
                     {/each}
                   </ul>
                 {:else if m.state === 'blocked'}
                   <p class="why">{#if m.blocked === 'other-enrolment'}Another reet connector on {m.host} already keeps this home folder's skills in step with a library, so this one leaves them alone. Stop one of the two there, then remove its machine here.{:else if locked.has(m.agentId)}<Sentence text={LOCKED_SENTENCE} />{:else}reet isn't allowed to change skills here. Run <code>reet agent allow-apply on</code> on {m.host}.{/if}</p>
+                {/if}
+                {#if m.dismissed?.length}
+                  <ul class="why dismissed" aria-label={`Dismissed copies on ${m.host}`}>
+                    {#each m.dismissed as d (d.name)}
+                      <li>
+                        <span><strong>{d.name}</strong> dismissed in {d.folder} until its files change.</span>
+                        {#if canWrite && d.folder}
+                          <button type="button" class="btn quiet" disabled={!!busy[`undo-dismiss:${d.name}:${m.agentId}`]} aria-label={`Show the dismissed copy of ${d.name} on ${m.host} again`} onclick={() => void undoDismiss(m, d)}>Undo</button>
+                        {/if}
+                      </li>
+                    {/each}
+                  </ul>
                 {/if}
                 {#if ['ok', 'installing', 'updating', 'failed'].includes(m.state)}
                   {@const reach = reachText(m.reach ?? [])}
@@ -261,6 +299,26 @@
     danger
     onconfirm={() => { const r = removingCopy; removingCopy = null; if (r) void removeCopy(r.m, r.f) }}
     oncancel={() => (removingCopy = null)}
+  />
+{/if}
+
+{#if removingAnyway}
+  <ConfirmDialog
+    title={`Remove the differing copy of ${removingAnyway.f.name}?`}
+    body={`This deletes ${removingAnyway.f.folder}/${removingAnyway.f.name} on ${removingAnyway.m.host} even though it differs from your library's skill. Local work in that copy will be lost.`}
+    confirmLabel="Remove anyway"
+    danger
+    onconfirm={() => { const r = removingAnyway; removingAnyway = null; if (r) void removeCopy(r.m, r.f, true) }}
+    oncancel={() => (removingAnyway = null)}
+  />
+{/if}
+
+{#if comparingCopy}
+  <OwnCopyCompare
+    m={comparingCopy.m}
+    f={comparingCopy.f}
+    onclose={() => (comparingCopy = null)}
+    onused={(text) => { message = text; void read() }}
   />
 {/if}
 

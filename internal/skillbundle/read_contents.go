@@ -8,9 +8,19 @@ import "sort"
 func ReadContents(dir, expectedDigest string) (Manifest, []ContentFile, error) {
 	return readContents(dir, expectedDigest, nil)
 }
+
+// ReadContentsWithin is ReadContents with tighter observation limits.
+func ReadContentsWithin(dir, expectedDigest string, limits Limits) (Manifest, []ContentFile, error) {
+	return readContentsLimits(dir, expectedDigest, limits, nil)
+}
+
 func readContents(dir, expectedDigest string, afterRead func(string)) (Manifest, []ContentFile, error) {
+	return readContentsLimits(dir, expectedDigest, Limits{}, afterRead)
+}
+
+func readContentsLimits(dir, expectedDigest string, limits Limits, afterRead func(string)) (Manifest, []ContentFile, error) {
 	files := []ContentFile{}
-	m, err := scanInto(dir, Limits{}, afterRead, &files)
+	m, err := scanInto(dir, limits, afterRead, &files)
 	if err != nil {
 		return m, nil, err
 	}

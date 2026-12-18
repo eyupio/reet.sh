@@ -750,7 +750,8 @@ export type SkillPolicy = 'legacy' | 'scan-only' | 'backup-only' | 'follow-core'
 export type SyncMachineState = Exclude<SkillPolicy, 'legacy'> | 'ok' | 'installing' | 'removing' | 'updating' | 'failed' | 'offline' | 'blocked' | 'paused' | 'needs-update' | 'needs-newer-controller'
 /** Whether one agent reads the skills a machine holds; note says why when it is not plainly reached. */
 export type SkillReach = { tool: string; label: string; state: 'reached' | 'partly' | 'not'; note: string }
-export type SyncMachine = { agentId: string; host: string; paused: boolean; online: boolean; protocol: number; skillPolicy?: SkillPolicy; state: SyncMachineState; failed: { name: string; detail: string; folder?: string }[]; waiting: string[]; lastSeen: number; /** false when it is enrolled but has no card on Machines */ listed?: boolean; /** which agents read this machine's skills; empty when it holds none */ reach?: SkillReach[]; /** why a blocked machine leaves skills alone */ blocked?: 'allow-apply' | 'locked' | 'other-enrolment' | '' }
+export type SyncFailure = { name: string; detail: string; folder?: string; digest?: string; reason?: string }
+export type SyncMachine = { agentId: string; host: string; paused: boolean; online: boolean; protocol: number; skillPolicy?: SkillPolicy; state: SyncMachineState; failed: SyncFailure[]; /** own-folder failures dismissed until their copy digest changes */ dismissed?: SyncFailure[]; waiting: string[]; lastSeen: number; /** false when it is enrolled but has no card on Machines */ listed?: boolean; /** which agents read this machine's skills; empty when it holds none */ reach?: SkillReach[]; /** why a blocked machine leaves skills alone */ blocked?: 'allow-apply' | 'locked' | 'other-enrolment' | '' }
 export type SkillActivity = { at: number; host: string; name: string; action: string; detail: string }
 export type SyncSkills = { machines: SyncMachine[]; activity: SkillActivity[]; work: SkillWork; active: number }
 export async function loadSyncSkills(signal?: AbortSignal): Promise<SyncSkills> {
@@ -762,9 +763,32 @@ export async function retryMachineSkills(agentId: string, names: string[]): Prom
   return r.names ?? []
 }
 /** Remove copy: ask a machine to remove one skill's copy from one agent's own skills folder. The machine refuses a
- *  copy that differs from the library's. */
-export async function removeMachineCopy(agentId: string, folder: string, name: string): Promise<void> {
-  await req('/api/v2/sync/skills/remove-copy', { method: 'POST', body: json({ agentId, folder, name }) })
+ *  copy that differs from the library's unless force is set. */
+export async function removeMachineCopy(agentId: string, folder: string, name: string, force = false): Promise<void> {
+  await req('/api/v2/sync/skills/remove-copy', { method: 'POST', body: json(force ? { agentId, folder, name, force: true } : { agentId, folder, name }) })
+}
+/** Compare copy: ask a machine for the files of one own-folder copy. */
+export async function compareMachineCopy(agentId: string, folder: string, name: string): Promise<void> {
+  await req('/api/v2/sync/skills/compare-copy', { method: 'POST', body: json({ agentId, folder, name }) })
+}
+export type OwnCopyChange = { path: string; kind: 'added' | 'removed' | 'modified'; binary?: boolean; diff?: string }
+export type OwnCopyComparison = { state: 'waiting' | 'compared' | 'error'; error?: string; folder: string; name: string; copyDigest?: string; libraryRevision?: string; libraryDigest?: string; changes: OwnCopyChange[] }
+/** The last comparison of one own-folder copy with the library's skill. */
+export async function machineCopyComparison(agentId: string, folder: string, name: string, signal?: AbortSignal): Promise<OwnCopyComparison> {
+  const q = new URLSearchParams({ agentId, folder, name })
+  return (await req(`/api/v2/sync/skills/compare-copy?${q}`, { signal }, true)).json()
+}
+/** Use the compared copy as the library skill, after confirmation. */
+export async function useMachineCopyAsLibrary(agentId: string, folder: string, name: string, digest: string, revision: string): Promise<{ updated?: boolean }> {
+  return (await req('/api/v2/sync/skills/use-copy', { method: 'POST', body: json({ agentId, folder, name, digest, revision }) })).json()
+}
+/** Dismiss one own-folder copy until its copy digest changes. */
+export async function dismissMachineCopy(agentId: string, folder: string, name: string, digest: string): Promise<void> {
+  await req('/api/v2/sync/skills/dismiss-copy', { method: 'POST', body: json({ agentId, folder, name, digest }) })
+}
+/** Show a dismissed own-folder copy again. */
+export async function undoDismissMachineCopy(agentId: string, folder: string, name: string): Promise<void> {
+  await req('/api/v2/sync/skills/undo-dismiss-copy', { method: 'POST', body: json({ agentId, folder, name }) })
 }
 /** The skills New on a machine, for Home's Waiting for you and the bell, without the whole Skills page. A background
  *  read: it does not drive the progress bar. */

@@ -162,6 +162,7 @@ var refusedForAVM = []string{
 	"POST /api/v2/sync/skill-import/transfer",
 	"POST /api/v2/sync/skill-import/failure",
 	"POST /api/import",
+	"POST /api/v2/sync/skills/own-copy-files",
 	"POST /api/v2/sync/vm-enrolments",
 }
 

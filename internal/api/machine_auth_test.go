@@ -39,6 +39,7 @@ var machineRequests = []struct {
 	{"POST", "/api/v2/sync/agents/update/stage", `{"id":"no-such-job","stage":"downloading"}`, 409},
 	{"POST", "/api/v2/sync/private", `{}`, 503}, // no private listener in a test
 	{"POST", "/api/v2/sync/skills/report", `{}`, 200},
+	{"POST", "/api/v2/sync/skills/own-copy-files", `{}`, 400},
 	{"POST", "/api/v2/sync/content-observations/prepare", `{}`, 200},
 	{"POST", "/api/v2/sync/content-observations", `{}`, 400},
 	{"GET", "/api/v2/sync/skill-import", ``, 200},

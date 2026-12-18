@@ -138,3 +138,19 @@ export function activityText(g: ActivityGroup): { lead: string; name: string; re
   }
   return line(`${g.action.charAt(0).toUpperCase()}${g.action.slice(1)} `, ` on ${where}.`)
 }
+
+
+/** How one changed file in an own-copy comparison is labelled. */
+export function copyKindLabel(kind: string): string {
+  return kind === 'added' ? 'Added' : kind === 'removed' ? 'Removed' : 'Changed'
+}
+
+/** The text Compare shows for one file change. Binary files are never decoded as text. */
+export function copyDiffText(change: { binary?: boolean; diff?: string }): string {
+  return change.binary ? 'binary file differs' : (change.diff ?? '')
+}
+
+/** Whether a failed entry offers Compare and Remove anyway: an own-folder copy whose digest differs. */
+export function differingOwnCopy(f: { folder?: string; reason?: string }): boolean {
+  return !!f.folder && f.reason === 'differs'
+}

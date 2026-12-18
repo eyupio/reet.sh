@@ -17,6 +17,10 @@ type SyncFailure struct {
 	// Folder is where the failed copy is, when the failure is a copy in an
 	// agent's own skills folder that the person may remove.
 	Folder string `json:"folder,omitempty"`
+	// Digest is the copy's digest, when the machine reported one.
+	Digest string `json:"digest,omitempty"`
+	// Reason is "differs" when the copy differs from the library's skill.
+	Reason string `json:"reason,omitempty"`
 }
 
 // SyncMachine is one machine's row on the Sync page. State is, first that
@@ -36,6 +40,7 @@ type SyncMachine struct {
 	SkillPolicy SkillPolicy   `json:"skillPolicy"`
 	State       string        `json:"state"`
 	Failed      []SyncFailure `json:"failed"`
+	Dismissed   []SyncFailure `json:"dismissed"`
 	Waiting     []string      `json:"waiting"`
 	LastSeen    int64         `json:"lastSeen"`
 	// Listed is false for a machine that is enrolled but has no inventory
@@ -104,7 +109,7 @@ func (s *Store) SyncMachinesFor(uid int64, now time.Time) ([]SyncMachine, error)
 	why := map[string]string{}
 	notes := map[string][]string{}
 	for rows.Next() {
-		m := SyncMachine{Failed: []SyncFailure{}, Waiting: []string{}, Reach: []SkillReach{}}
+		m := SyncMachine{Failed: []SyncFailure{}, Dismissed: []SyncFailure{}, Waiting: []string{}, Reach: []SkillReach{}}
 		var b, n string
 		if err = rows.Scan(&m.AgentID, &m.Host, &m.Paused, &m.Protocol, &m.SkillPolicy, &m.LastSeen, &b, &n, &m.Listed); err != nil {
 			break
@@ -123,14 +128,14 @@ func (s *Store) SyncMachinesFor(uid int64, now time.Time) ([]SyncMachine, error)
 		return nil, err
 	}
 	reported := map[string]map[string][]reportedRow{}
-	rows, err = tx.Query(`SELECT m.agent_id,m.folder,m.name,`+reportedState+`,m.digest,m.detail FROM machine_skills m WHERE m.user_id=? ORDER BY m.folder`, retryCutoff(now), uid)
+	rows, err = tx.Query(`SELECT m.agent_id,m.folder,m.name,`+reportedState+`,m.digest,m.detail,COALESCE(m.reason,'') FROM machine_skills m WHERE m.user_id=? ORDER BY m.folder`, retryCutoff(now), uid)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var id, name string
 		var r reportedRow
-		if err = rows.Scan(&id, &r.folder, &name, &r.state, &r.digest, &r.detail); err != nil {
+		if err = rows.Scan(&id, &r.folder, &name, &r.state, &r.digest, &r.detail, &r.reason); err != nil {
 			break
 		}
 		name = strings.ToLower(name)
@@ -160,6 +165,28 @@ func (s *Store) SyncMachinesFor(uid int64, now time.Time) ([]SyncMachine, error)
 			written[id] = map[string]bool{}
 		}
 		written[id][folder] = true
+	}
+	if err == nil {
+		err = rows.Err()
+	}
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	dismissed := map[string]map[string]string{}
+	rows, err = tx.Query(`SELECT agent_id,folder,name,digest FROM own_copy_dismissals WHERE user_id=?`, uid)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var id, folder, name, digest string
+		if err = rows.Scan(&id, &folder, &name, &digest); err != nil {
+			break
+		}
+		if dismissed[id] == nil {
+			dismissed[id] = map[string]string{}
+		}
+		dismissed[id][folder+"\x00"+strings.ToLower(name)] = digest
 	}
 	if err == nil {
 		err = rows.Err()
@@ -211,14 +238,20 @@ func (s *Store) SyncMachinesFor(uid int64, now time.Time) ([]SyncMachine, error)
 			switch machineSkillState(rows, want, install, !install) {
 			case "failed":
 				for _, r := range rows {
-					if r.state == "failed" {
-						folder := r.folder
-						if !ownfolders.Has(folder) {
-							folder = ""
-						}
-						m.Failed = append(m.Failed, SyncFailure{Name: name, Detail: r.detail, Folder: folder})
-						break
+					if r.state != "failed" {
+						continue
 					}
+					folder := r.folder
+					if !ownfolders.Has(folder) {
+						folder = ""
+					}
+					f := SyncFailure{Name: name, Detail: r.detail, Folder: folder, Digest: r.digest, Reason: r.reason}
+					if folder != "" && r.digest != "" && dismissed[m.AgentID][r.folder+"\x00"+strings.ToLower(name)] == r.digest {
+						m.Dismissed = append(m.Dismissed, f)
+						continue
+					}
+					m.Failed = append(m.Failed, f)
+					break
 				}
 			case "pending":
 				m.Waiting = append(m.Waiting, name)
@@ -233,6 +266,7 @@ func (s *Store) SyncMachinesFor(uid int64, now time.Time) ([]SyncMachine, error)
 			look(r.Name, reported[m.AgentID][strings.ToLower(r.Name)], DesiredSkill{}, false)
 		}
 		slices.SortFunc(m.Failed, func(a, b SyncFailure) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
+		slices.SortFunc(m.Dismissed, func(a, b SyncFailure) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
 		slices.SortFunc(m.Waiting, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
 		switch {
 		case blocked[m.AgentID]:

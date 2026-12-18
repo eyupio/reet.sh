@@ -71,10 +71,12 @@ func (e reconcileEnv) call(t *testing.T, path, body string, protocol bool, extra
 }
 
 type skillPollReply struct {
-	Agent        store.SyncAgent
-	Job          *store.SyncJob
-	Desired      *store.DesiredState
-	RemoveCopies []store.OwnCopyRemoval
+	Agent             store.SyncAgent
+	Job               *store.SyncJob
+	Desired           *store.DesiredState
+	RemoveCopies      []store.OwnCopyRemoval
+	ForceRemoveCopies []store.OwnCopyRemoval
+	ReadCopies        []store.OwnCopyReadRequest
 }
 
 func (e reconcileEnv) poll(t *testing.T, version string, protocol bool) (skillPollReply, string) {

@@ -194,6 +194,8 @@ func agentRequestWith(ctx context.Context, client *http.Client, c agentConfig, p
 		// A controller holds back a Remove copy request until the machine can
 		// act on it, so an older connector does not consume one it ignores.
 		req.Header.Set("X-Reet-Remove-Copies", "1")
+		// Compare, Remove anyway and dismissals need the newer poll fields.
+		req.Header.Set("X-Reet-Own-Copy-Actions", "1")
 	}
 	if path == "/api/v2/sync/poll" && supportsCoreAdd() {
 		req.Header.Set("X-Reet-Core-Add", "1")
@@ -782,6 +784,10 @@ func agentCycle(ctx context.Context, c agentConfig, config string, out io.Writer
 		// RemoveCopies are copies in agents' own folders someone asked to
 		// remove. Each is compared with the library's copy first.
 		RemoveCopies []store.OwnCopyRemoval
+		// ForceRemoveCopies are copies the person chose to remove anyway.
+		ForceRemoveCopies []store.OwnCopyRemoval
+		// ReadCopies are copies the person asked to compare with the library.
+		ReadCopies []store.OwnCopyReadRequest
 	}
 	if err := agentRequestContext(ctx, c, "/api/v2/sync/poll", map[string]string{"skillsVersion": skillsVersion}, &reply, version); err != nil {
 		return err
@@ -795,7 +801,7 @@ func agentCycle(ctx context.Context, c agentConfig, config string, out io.Writer
 	// and a desired state kept from before is left unused, not deleted.
 	var skillErr error
 	if reply.Agent.SkillsProtocol == store.CurrentSkillsProtocol {
-		skillErr = reconcileAgentSkills(ctx, c, config, reply.Desired, cached, reply.Retry, reply.RemoveCopies, version, time.Now(), out)
+		skillErr = reconcileAgentSkills(ctx, c, config, reply.Desired, cached, reply.Retry, reply.RemoveCopies, reply.ForceRemoveCopies, reply.ReadCopies, version, time.Now(), out)
 	}
 	if supportsCoreAdd() {
 		skillErr = errors.Join(skillErr, processCoreAdd(ctx, c, config, version, reply.CoreAdd))

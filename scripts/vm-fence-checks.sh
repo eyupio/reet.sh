@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs the "On the built feature" checks in docs/research/micro-vm-fence-spike.md on a KVM machine, as an ordinary
-# user in the kvm group, and writes the results to docs/research/micro-vm-fence-results.md. It never prints or writes a
+# Runs the "On the built feature" checks in docs/research/micro-vm-fence-spike.md on a KVM machine, as the user the
+# reet agent runs as (root is fine: QEMU then drops to nobody), and writes the results to docs/research/micro-vm-fence-results.md. It never prints or writes a
 # real key: the leak search reports only the names of files that match.
 #
 #   scripts/vm-fence-checks.sh NAME [OLD]
@@ -19,8 +19,7 @@ note() { results+=("- $1"); printf '%s\n' "$1"; }
 ask() { local a; read -r -p "$1 [y/n] " a; [ "$a" = y ]; }
 running() { reet agent vm status 2>&1 | grep -F -- "$name" | grep -qi running; }
 
-id -nG | grep -qw kvm || { echo "Run this as a user in the kvm group."; exit 1; }
-[ -w /dev/kvm ] || { echo "/dev/kvm is not writable by this user."; exit 1; }
+[ -w /dev/kvm ] || { echo "/dev/kvm is not writable by this user: run as the agent's user, in the kvm group unless root."; exit 1; }
 command -v reet >/dev/null || { echo "reet is not on PATH."; exit 1; }
 echo "reet $(reet --version 2>&1 | head -1)"
 

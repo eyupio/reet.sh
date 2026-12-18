@@ -39,8 +39,13 @@ else
   reet agent vm fence on
 fi
 
+# Every later check means nothing unless the machine is fenced: stop here if fence on did not take.
+if ! reet agent vm status 2>&1 | grep -q '^VMs fenced'; then
+  echo "The machine is not fenced (see fence on's message above). Nothing was started; fix that and run this again."
+  exit 1
+fi
 t0=$(date +%s)
-if reet agent vm start "$name"; then r=PASS; else r=FAIL; fi
+if reet agent vm start "$name" 2>&1 | tee /dev/stderr | grep -qx "Started $name."; then r=PASS; else r=FAIL; fi
 secs=$(( $(date +%s) - t0 ))
 note "1a fenced start of $name: $r"
 note "9 start took ${secs}s (near 120s means the network-online wait)"

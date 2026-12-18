@@ -39,3 +39,17 @@ The spike record has an "On the built feature" section.
 
 Not checked. The eight checks in that section, which need a KVM machine; none has been run. The machine this was built on
 has none. Also still to come is part 2, the controller side (per-repository hosts, refused-host reports, Waiting for you).
+
+Final review fixes. The final whole-branch review found that the proxy swapped a fake wherever it appeared, so a guest
+could put its fake `GH_TOKEN` in a release asset's name or label on `uploads.github.com` and read the real token back.
+The owner decided swaps happen only where a sign-in goes: `Authorization` (Basic included) and `X-Api-Key`, plus a
+header or query parameter the key's route names (`host?header=NAME&query=NAME`). A fake anywhere else, the path
+included, refuses the request; spec section 4, `SECURITY.md` and `docs/reet-microvms.md` say so. The egress process now
+ends once QEMU has gone (its socket refuses or is gone), and listing VMs, which `status`, `StopAll`, `reet agent lock`
+and the agent's report all do, stops whichever of QEMU or its proxy is left. `fence on` makes a new template when the
+current one cannot run fenced, and a new VM from such a template is refused with a sentence naming `prepare`. The
+controller's own host and port may resolve to a private, tailnet or host address (that host and port only), and a
+plain `http://` controller refuses a fenced start. The owner decided relays are capped and shown: at most 8, one on the
+host's network only on the controller's host, the rest named in `egress.log`, and `status` lists them.
+`REET_EGRESS_CA` no longer counts towards the 16 sign-ins. The docs and spike checks name `reet agent vm status`,
+which takes no name, and the spike has a ninth check, for a slow fenced first boot. Not checked: the nine KVM checks.

@@ -17,7 +17,8 @@ What changed.
 - `GafferOutcome.svelte`: the Runs field now says why a microVM is not offered (VMs off, machine not Linux, no
   GitHub repository, or the machine's own missing reasons) instead of hiding the field. Launch readiness and Approve
   now check the host's live microVM places and whether a merge stage needs a `GH_TOKEN` the host does not hand its
-  VMs, matching `vmRoom`.
+  VMs, matching `vmRoom`. The fleet is polled while either kind of blocker holds the plan, so fixing it on Machines
+  clears the block without reopening the wizard.
 - `GafferOutcome.svelte` and `internal/gaffer/outcome_runs.go`: YOLO keeps its existing gates in a microVM; the
   extra "Runs on the machine" gate and the refusal of `yolo` with `eachInVm` are gone. The VM's agent inherits its
   host's YOLO setting, as the design says.

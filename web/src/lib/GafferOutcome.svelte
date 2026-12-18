@@ -465,7 +465,7 @@
   const readMachines = () => void terminalFleet(life.signal).then(found => { if (!life.signal.aborted) { machines = found.machines; vms = found.vms } }).catch(() => { /* the list read before stands */ })
   $effect(() => { if (step === 'plan') readMachines() })
   $effect(() => {
-    if (step !== 'plan' || !launch.blocked) return
+    if (step !== 'plan' || (!launch.blocked && !vmBlocker)) return
     return visiblePoll(readMachines, 10_000)
   })
   let accounts = $state<Record<string, MachineAccounts | null>>({})

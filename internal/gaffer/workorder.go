@@ -657,7 +657,7 @@ func workOrderMember(who string, bad func(string)) (WorkOrderMember, bool) {
 		bad("crew has an empty part in “" + who + "”. Write <agent>, <agent>/<model> or <agent>/<model>/<effort>, with no empty part between slashes.")
 		return member, false
 	}
-	if !terminalproto.ReviewedChatTool(member.Tool) || member.Model != "" && !terminalproto.ValidModel(member.Model) || member.Effort != "" && !terminalproto.ValidModel(member.Effort) {
+	if !validAgentChoice(member.Tool, member.Model, member.Effort) {
 		bad("crew cannot use “" + who + "”. Write an agent reet can run as <agent>/<model>/<effort>, with model and effort optional.")
 		return member, false
 	}

@@ -25,7 +25,7 @@ type StageWorker struct {
 // checkedStageWorker validates a worker the person chose for a stage.
 func checkedStageWorker(in StageWorker) (StageWorker, error) {
 	out := StageWorker{Tool: in.Tool, Model: strings.TrimSpace(in.Model), Effort: strings.TrimSpace(in.Effort), Provider: strings.TrimSpace(in.Provider)}
-	if out.Tool == "" || !terminalproto.ReviewedChatTool(out.Tool) || out.Model != "" && !terminalproto.ValidModel(out.Model) || out.Effort != "" && !terminalproto.ValidModel(out.Effort) {
+	if out.Tool == "" || !validAgentChoice(out.Tool, out.Model, out.Effort) {
 		return out, invalid("stage", "Choose an agent that can run a Gaffer chat, with a model and effort it accepts.")
 	}
 	if out.Provider != "" && (!terminalproto.ToolTakesProvider(out.Tool) || !terminalproto.ValidProvider(out.Provider)) {

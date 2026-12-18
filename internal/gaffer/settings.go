@@ -24,6 +24,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/elicore/provider"
 	"github.com/eyupio/reet.sh/internal/sealed"
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 var (
@@ -45,6 +46,15 @@ func (e *ProbeError) Error() string { return e.Message }
 
 func (e *Invalid) Error() string          { return e.Message }
 func invalid(field, message string) error { return &Invalid{field, message} }
+
+// validAgentChoice reports whether a person's pick of agent is one reet can run: a reviewed chat tool, with a
+// model and effort that are each either left out or well formed. An empty tool is not valid here; callers that
+// allow "no agent" test for it first.
+func validAgentChoice(tool, model, effort string) bool {
+	return terminalproto.ReviewedChatTool(tool) &&
+		(model == "" || terminalproto.ValidModel(model)) &&
+		(effort == "" || terminalproto.ValidModel(effort))
+}
 
 type Principal struct {
 	UserID      int64

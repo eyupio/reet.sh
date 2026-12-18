@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -593,6 +594,16 @@ func TestTheEgressCommandSaysWhenItsProxyStopped(t *testing.T) {
 	}
 }
 
+// processAlive reports whether pid runs and is not a zombie waiting to be reaped, as vmhost judges it.
+func processAlive(pid int) bool {
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return false
+	}
+	fields := strings.Fields(string(b[bytes.LastIndexByte(b, ')')+1:]))
+	return len(fields) > 0 && fields[0] != "Z"
+}
+
 func TestTheVMReportStopsAFencedVMWhoseProxyDied(t *testing.T) {
 	config, h, _ := fencedMachine(t)
 	if err := editAgentConfig(config, func(c *agentConfig) error { c.VMs.TemplateFenceable = true; return nil }); err != nil {
@@ -606,6 +617,12 @@ func TestTheVMReportStopsAFencedVMWhoseProxyDied(t *testing.T) {
 		t.Fatalf("record %s: %v", b, err)
 	}
 	syscall.Kill(r.EgressPid, syscall.SIGKILL)
+	// A killed process can look alive for a moment on a busy machine; the report must see it gone, as a real one would.
+	for end := time.Now().Add(10 * time.Second); processAlive(r.EgressPid); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the killed proxy never went away")
+		}
+	}
 	reported(t, vmHostReport(config))
 	for end := time.Now().Add(10 * time.Second); syscall.Kill(r.QEMUPid, 0) == nil; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {

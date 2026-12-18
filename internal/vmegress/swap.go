@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 )
@@ -67,13 +68,34 @@ func replaceInBase64(tok string, keys []Key, found map[int]bool) string {
 	return tok
 }
 
-func routed(k Key, host string, port int, path string) bool {
-	for _, rt := range k.Routes {
-		p := rt.Port
-		if p == 0 {
-			p = 443
+// cleanPath reports whether u's path needs no resolving: an upstream may resolve
+// dot segments and encoded slashes differently from a prefix test.
+func cleanPath(u *url.URL) bool {
+	for _, seg := range strings.Split(u.EscapedPath(), "/") {
+		l := strings.ToLower(seg)
+		if l == "." || l == ".." || l == "%2e" || l == ".%2e" || l == "%2e." || l == "%2e%2e" ||
+			strings.Contains(l, "%2f") || strings.Contains(l, "%5c") {
+			return false
 		}
-		if p == port && hostMatches(rt.Host, host) && strings.HasPrefix(path, rt.Path) {
+	}
+	c := path.Clean(u.Path)
+	if strings.HasSuffix(u.Path, "/") && c != "/" {
+		c += "/"
+	}
+	return u.Path == "" || c == u.Path
+}
+
+func routed(k Key, host string, port int, u *url.URL) bool {
+	p := ""
+	if u != nil {
+		p = u.Path
+	}
+	for _, rt := range k.Routes {
+		rp := rt.Port
+		if rp == 0 {
+			rp = 443
+		}
+		if rp == port && hostMatches(rt.Host, host) && strings.HasPrefix(p, rt.Path) && (rt.Path == "" || cleanPath(u)) {
 			return true
 		}
 	}
@@ -84,15 +106,22 @@ func routed(k Key, host string, port int, path string) bool {
 // req, but only where a route of that key allows host. A non-empty refusal means
 // the request must not be sent; it is then left unchanged.
 func Swap(req *http.Request, host string, keys []Key) (swapped []Key, refusal string) {
-	port := 443
+	port, bad := 443, false
 	if h, p, err := net.SplitHostPort(host); err == nil {
 		host = h
-		if n, err := strconv.Atoi(p); err == nil {
-			port = n
-		}
+		n, err := strconv.Atoi(p)
+		port, bad = n, err != nil || n < 1 || n > 65535
 	}
 	if h, err := ParseHost(host, false); err == nil {
 		host = h
+	} else {
+		bad = true
+		host = strings.Map(func(r rune) rune {
+			if r < 0x20 || r > 0x7e {
+				return -1
+			}
+			return r
+		}, host)
 	}
 	found := map[int]bool{}
 	headers := map[string][]string{}
@@ -125,12 +154,8 @@ func Swap(req *http.Request, host string, keys []Key) (swapped []Key, refusal st
 	for i := range nameHit {
 		found[i] = true
 	}
-	path := ""
-	if req.URL != nil {
-		path = req.URL.Path
-	}
 	for i, k := range keys {
-		if found[i] && (nameHit[i] || !routed(k, host, port, path)) {
+		if found[i] && (bad || nameHit[i] || !routed(k, host, port, req.URL)) {
 			return nil, "reet: the key " + k.Name + " is not routed to " + host + "."
 		}
 	}

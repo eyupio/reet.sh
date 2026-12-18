@@ -31,6 +31,8 @@ func TestAFakeInAHeaderIsSwappedOnItsRoute(t *testing.T) {
 
 func TestGitsBasicLoginIsSwappedThroughBase64(t *testing.T) {
 	k := swapKeys()
+	// "??>>" encodes with "_" and "-" in the URL alphabet, so keeping the encoding is visible.
+	k[0].Fake, k[0].Real = "gho_??>>??>>??>>??>>FAKE", "gho_>>??>>??>>??>>??REAL"
 	for name, enc := range map[string]*base64.Encoding{"std": base64.StdEncoding, "url": base64.RawURLEncoding} {
 		t.Run(name, func(t *testing.T) {
 			r := newReq("https://github.com/x.git")
@@ -39,6 +41,9 @@ func TestGitsBasicLoginIsSwappedThroughBase64(t *testing.T) {
 				t.Fatal(refusal)
 			}
 			want := "Basic " + enc.EncodeToString([]byte("x-access-token:"+k[0].Real))
+			if name == "url" && !strings.ContainsAny(want, "-_") || strings.HasSuffix(want, "=") && name == "url" {
+				t.Fatalf("test payload does not exercise the URL alphabet: %q", want)
+			}
 			if got := r.Header.Get("Authorization"); got != want {
 				t.Fatalf("got %q want %q", got, want)
 			}
@@ -112,5 +117,39 @@ func TestTheRealValueInAResponseHeaderIsPutBackToTheFake(t *testing.T) {
 	Unswap(h, k)
 	if h.Get("Set-Cookie") != "a="+k[0].Fake || h.Get("X-Plain") != "hello" {
 		t.Fatalf("%v", h)
+	}
+}
+
+func TestDotSegmentsCannotEscapeAPathRoute(t *testing.T) {
+	k := swapKeys()
+	k[0].Routes = []Route{{Host: "api.github.com", Path: "/repos/"}}
+	for _, p := range []string{"/repos/../user", "/repos/%2e%2e/user", "/repos/%2E%2E/user", "/repos/./a", "/repos%2fx", "/repos/a%2Fb", "/repos/a%5Cb", "/repos//../user", "/repos//x"} {
+		r := newReq("https://api.github.com" + p)
+		r.Header.Set("Authorization", k[0].Fake)
+		if swapped, refusal := Swap(r, "api.github.com", k); refusal == "" || swapped != nil || r.Header.Get("Authorization") != k[0].Fake {
+			t.Errorf("%s: refusal %q header %q", p, refusal, r.Header.Get("Authorization"))
+		}
+	}
+	r := newReq("https://api.github.com/repos/a/b")
+	r.Header.Set("Authorization", k[0].Fake)
+	if _, refusal := Swap(r, "api.github.com", k); refusal != "" || r.Header.Get("Authorization") != k[0].Real {
+		t.Fatalf("refusal %q", refusal)
+	}
+}
+
+func TestAnUnparseableHostOrPortIsRefused(t *testing.T) {
+	k := swapKeys()
+	k[0].Routes = []Route{{Host: "*.github.com"}}
+	for host, want := range map[string]string{
+		"evil.com/.github.com":     "reet: the key GH_TOKEN is not routed to evil.com/.github.com.",
+		"api.github.com:abc":       "reet: the key GH_TOKEN is not routed to api.github.com.",
+		"api.github.com:99999":     "reet: the key GH_TOKEN is not routed to api.github.com.",
+		"evil.com\x00/.github.com": "reet: the key GH_TOKEN is not routed to evil.com/.github.com.",
+	} {
+		r := newReq("https://api.github.com/user")
+		r.Header.Set("Authorization", k[0].Fake)
+		if swapped, refusal := Swap(r, host, k); refusal != want || swapped != nil || r.Header.Get("Authorization") != k[0].Fake {
+			t.Errorf("%q: refusal %q", host, refusal)
+		}
 	}
 }

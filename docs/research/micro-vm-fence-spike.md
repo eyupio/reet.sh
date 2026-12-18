@@ -356,3 +356,14 @@ person would run.
    Expected: the sign-ins are handed over in about as long as an unfenced start takes. If it is close to 120 seconds,
    `reet-signins.service` waiting for `network-online.target`, which a guest with no network device never reaches, is
    the cause: drop that ordering when the VM is fenced.
+10. **Not run yet: needs a KVM machine.** sudo and apt reach the archive through the proxy. In a fenced VM:
+
+    ```sh
+    sudo apt-get update
+    sudo apt-get install -y jq
+    jq --version
+    ```
+
+    Expected: each succeeds, and the VM's `egress.log` has `archive.ubuntu.com` (or the template's mirror under
+    `*.archive.ubuntu.com`) and `security.ubuntu.com` with the verdict `splice`, not `refuse`. If the template's mirror
+    is another host, it is refused and named there, and `reet agent vm allow add HOST` lets it through.

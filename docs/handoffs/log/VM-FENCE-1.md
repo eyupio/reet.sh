@@ -53,3 +53,54 @@ plain `http://` controller refuses a fenced start. The owner decided relays are 
 host's network only on the controller's host, the rest named in `egress.log`, and `status` lists them.
 `REET_EGRESS_CA` no longer counts towards the 16 sign-ins. The docs and spike checks name `reet agent vm status`,
 which takes no name, and the spike has a ninth check, for a slow fenced first boot. Not checked: the nine KVM checks.
+
+Second fix wave. A re-review and a comparison with another sandbox proxy's design found these, and the owner ruled on
+each.
+- The controller's private-address exemption let through any address its name resolved to. It now refuses unspecified
+  (`0.0.0.0`, `::`), link-local (`169.254.0.0/16`, the metadata service, and `fe80::/10`) and multicast addresses even
+  for the controller and the relays on its host, and takes loopback only when the controller was enrolled as a loopback
+  address or `localhost`. Spec section 4, step 2.
+- `sudo` dropped the proxy settings and apt never read them, so `sudo apt-get install` failed inside the guest without
+  reaching the proxy. A fenced guest now has `/etc/sudoers.d/reet-fence` (0440, keeping every proxy and certificate
+  variable) and `/etc/apt/apt.conf.d/90reet-fence` (apt's proxy); an unfenced start removes both. The base list gains
+  `archive.ubuntu.com`, `*.archive.ubuntu.com` and `security.ubuntu.com`, and `index.crates.io` and `static.crates.io`
+  so cargo works. A machine fenced earlier keeps its own list.
+- A fake key keeps only the vendor's tag: words of 1 to 10 letters of one case, maybe ending in up to two digits
+  (`sk-ant-api03-`, `ghp_`, `github_pat_`), up to the first word that looks random.
+- A kept VM keeps its fake keys across restarts, so a saved `gh auth login` or git credential still works. Each fenced
+  start records name and fake in the VM's `vm.json` (never a real value) and the next start hands the same fake, also
+  when the real key has changed. An unfenced start keeps them for the next fenced one.
+- The proxy bounds what a guest can make it hold: 256 tunnels and requests in flight per VM (one more is refused with
+  429 and logged), 100 streams per HTTP/2 connection, 64 KiB of request headers, a 10-second header wait and a 5-minute
+  idle close on opened connections, and upstream a 10-second TLS handshake, 1 MiB of response headers and 10 minutes
+  for them to start. Nothing caps a stream's whole life. The channel itself has no idle close, which would only make
+  the guest's bridge reconnect.
+- A 1xx response (such as 103 Early Hints) carried a real key back to the guest, as ReverseProxy writes those headers
+  without ModifyResponse. They are now put back to the fake too.
+
+Checked: `go vet ./...`, and the vmegress, vmhost, scan, privateconn and terminalhost tests, and vmegress under
+`-race`. Not checked: the ten KVM checks in the spike record; the tenth, `sudo apt-get install -y jq` in a fenced VM, is
+new.
+
+Left for later.
+- Keys with dots (JWT-shaped tokens) cannot be faked, so such a key needs `--plain`.
+- A spliced tunnel has no half close: a client that half closes after its request (`nc -N`, HTTP/1.0) loses the answer.
+- Refusals are plain text, which `gh` and git do not show; JSON or git's own error form would reach the agent.
+- `egress.log` is one line per stream, written when it ends, and a guest can flood it: per-request lines for keyed
+  hosts and repeat refusals counted per host.
+- The agent in the VM cannot read why it was refused; a guest command served over `reet.0` could list them.
+- A real value that comes back escaped or re-encoded in a response header (a query value in `Location`) is not put
+  back to the fake.
+- A random word that reads as a tag word just before a separator in a key's first 16 characters is still kept in its
+  fake (`sk-ant-api03-ab-…`).
+- A guest can hold an opened connection at its TLS handshake with no time limit; the 256 places bound how many.
+- Ideas from the comparison:
+  - Hand the guest the authority restated with name constraints for the routed hosts only.
+  - Watch keyed requests for real values, in plain, base64 and escaped forms, as a guard against a leaked key.
+  - Apply allow-list and key changes to running VMs, and close connections an old rule allowed.
+  - Record an upstream's 401 and 403 on keyed requests, and have `status` say which key was refused where.
+  - Peek at a spliced tunnel's TLS ClientHello and record a server name that differs from the CONNECT host.
+  - Serve plain HTTP inside a CONNECT to a keyed host, upgrading to TLS upstream.
+  - A host-side name lookup for tools that resolve names before using the proxy, rate-limited and logged.
+  - Let the owner pin a certificate for a keyed host on a private authority.
+  - Count model tokens per VM on keyed agent hosts.

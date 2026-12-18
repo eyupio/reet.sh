@@ -26,6 +26,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalhost"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
+	"github.com/eyupio/reet.sh/internal/vmhost"
 )
 
 type agentConfig struct {
@@ -250,6 +251,10 @@ func runAgentInput(args []string, in io.Reader, out io.Writer, version string) e
 		return errors.New("usage: reet agent enroll|set-server|follow-moves|start|stop|restart|status|run|restore|allow-apply|lock|unlock|disk-housekeeping|vm|terminal|service|skill [--config PATH]; run backgrounds by default; --foreground for debugging")
 	}
 	action := args[0]
+	if action == "run" {
+		// A fenced guest's agent has no way out but its bridge, and net/http reads the proxy once.
+		vmhost.UseFenceEnv()
+	}
 	if action == "disk-housekeeping" {
 		return runAgentDiskHousekeeping(args[1:], out)
 	}

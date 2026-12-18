@@ -266,12 +266,13 @@ func TestPrepareUserDataSaysWhatTheGuestDoes(t *testing.T) {
 	}
 }
 
-// A fenced VM's programs go out by its bridge; an unfenced VM has no port for it, and the bridge does not start.
+// A fenced VM's programs go out by its bridge. In an unfenced VM the bridge finds no port and stops cleanly, which
+// is no failure to restart for.
 func TestPrepareUserDataEnablesTheBridge(t *testing.T) {
 	full := string(prepareUserData(nil, 0))
 	unit := strings.Join([]string{"cat > /etc/systemd/system/reet-bridge.service <<'UNIT'", "[Unit]",
-		"Description=Carry this VM's connections to its host's proxy", "ConditionPathExists=/dev/virtio-ports/reet.1",
-		"[Service]", "Type=simple", "ExecStart=/usr/local/bin/reet agent vm bridge", "Restart=always", "RestartSec=1",
+		"Description=Carry this VM's connections to its host's proxy",
+		"[Service]", "Type=simple", "ExecStart=/usr/local/bin/reet agent vm bridge", "Restart=on-failure", "RestartSec=1",
 		"[Install]", "WantedBy=multi-user.target", "UNIT", "systemctl enable reet-bridge.service"}, "\n      ")
 	at := strings.Index(full, unit)
 	if at < strings.Index(full, "systemctl enable reet-signins.service") || at > strings.Index(full, ": > /etc/machine-id") {

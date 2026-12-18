@@ -39,13 +39,21 @@ func runVMEgress(ctx context.Context, args []string) error {
 	return nil
 }
 
-// vmBridgePort is the guest's end of its channel to the VM's proxy. Tests point it elsewhere.
-var vmBridgePort = "/dev/virtio-ports/reet.1"
+// vmBridgePort is the guest's end of its channel to the VM's proxy, and vmBridgeWait how long the bridge waits for
+// it to appear. Tests change both.
+var (
+	vmBridgePort = "/dev/virtio-ports/reet.1"
+	vmBridgeWait = time.Minute
+)
 
 // runVMBridge is reet agent vm bridge, the HTTP proxy a fenced guest's programs use, carried to the host's proxy.
 func runVMBridge(ctx context.Context, args []string) error {
 	if len(args) != 0 {
 		return errors.New("usage: reet agent vm bridge")
+	}
+	// A VM started unfenced from a fenceable template has no port: the bridge has nothing to do, and is done.
+	if !vmWaitFor(ctx, vmBridgeWait, func() error { _, err := os.Lstat(vmBridgePort); return err }) {
+		return nil
 	}
 	return vmegress.Bridge(ctx, "127.0.0.1:3128", func() (net.Conn, error) {
 		f, err := os.OpenFile(vmBridgePort, os.O_RDWR, 0)

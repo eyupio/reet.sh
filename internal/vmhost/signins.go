@@ -47,6 +47,20 @@ func InFencedGuest() bool {
 	return err == nil
 }
 
+// UseFenceEnv gives this process, in a fenced guest, each FenceEnv name it
+// lacks. reet's services start with a clean environment, so a long-running
+// reet calls it first, before anything reads the proxy environment.
+func UseFenceEnv() {
+	if !InFencedGuest() {
+		return
+	}
+	for _, entry := range FenceEnv {
+		if name, value, _ := strings.Cut(entry, "="); os.Getenv(name) == "" {
+			os.Setenv(name, value)
+		}
+	}
+}
+
 // FenceEnv is what everything in a fenced guest is given: it has no network
 // device, and goes out by its bridge, trusting the proxy's authority, which
 // is in the system's store. No value holds a space: systemd's list is split on them.

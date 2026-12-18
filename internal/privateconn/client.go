@@ -6,7 +6,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -51,12 +50,7 @@ func NewClient(address string) (*Client, error) {
 	}
 	if vmhost.InFencedGuest() {
 		relayProxy.Do(func() {
-			// A service is started with a clean environment, so this process names its bridge itself.
-			for _, entry := range vmhost.FenceEnv {
-				if name, value, _ := strings.Cut(entry, "="); os.Getenv(name) == "" {
-					os.Setenv(name, value)
-				}
-			}
+			vmhost.UseFenceEnv() // the agent has already; another caller may not have
 			// Read here, after the above, not when net/http first read it. tshttpproxy would add a
 			// Windows-only module to go.mod; like it, this never proxies a loopback address.
 			proxy := httpproxy.FromEnvironment().ProxyFunc()

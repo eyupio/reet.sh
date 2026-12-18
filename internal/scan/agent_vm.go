@@ -590,6 +590,21 @@ func loginShell(name string) string {
 	return "/bin/sh"
 }
 
+// vmWaitFor tries until try succeeds, for at most wait or until ctx ends, and
+// says whether it did: a port's device appears a moment into the boot.
+func vmWaitFor(ctx context.Context, wait time.Duration, try func() error) bool {
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	for try() != nil {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+	return true
+}
+
 // vmGuestRoot is where a guest's system files are, and vmGuestCommand runs
 // one of its commands as root; tests replace both.
 var (
@@ -716,20 +731,11 @@ func runVMTakeSignIns(args []string, out io.Writer) error {
 			return err
 		}
 	}
-	open := func() (io.ReadWriteCloser, error) {
-		opening, cancel := context.WithTimeout(context.Background(), *wait)
-		defer cancel()
-		for { // the port's device appears a moment into the boot
-			channel, err := vmOpenPort(*port)
-			if err == nil {
-				return channel, nil
-			}
-			select {
-			case <-opening.Done():
-				return nil, fmt.Errorf("this guest has no channel from its host at %s", *port)
-			case <-time.After(500 * time.Millisecond):
-			}
+	open := func() (channel io.ReadWriteCloser, err error) {
+		if !vmWaitFor(context.Background(), *wait, func() error { channel, err = vmOpenPort(*port); return err }) {
+			return nil, fmt.Errorf("this guest has no channel from its host at %s", *port)
 		}
+		return channel, nil
 	}
 	channel, err := open()
 	if err != nil {

@@ -2051,3 +2051,38 @@ func TestAFencedGuestDoesNotUpdateItself(t *testing.T) {
 		t.Fatalf("updating: %v, %d requests, said %q", err, asked.Load(), reported)
 	}
 }
+
+// The agent's service starts with a clean environment, and net/http reads the proxy once: a fenced guest's agent
+// names its bridge before anything else is done.
+func TestAFencedGuestsAgentNamesItsBridgeFirst(t *testing.T) {
+	for _, entry := range vmhost.FenceEnv {
+		name, _, _ := strings.Cut(entry, "=")
+		t.Setenv(name, "") // restored afterwards
+		os.Unsetenv(name)
+	}
+	run := []string{"run", "--config", filepath.Join(t.TempDir(), "none.json")}
+	if err := RunAgent(run, io.Discard, "test"); err == nil || os.Getenv("HTTPS_PROXY") != "" {
+		t.Fatalf("unfenced: %v, HTTPS_PROXY %q", err, os.Getenv("HTTPS_PROXY"))
+	}
+	fencedGuest(t)
+	// It fails at once, on a machine with no enrolment: the environment was set before that.
+	if err := RunAgent(run, io.Discard, "test"); err == nil {
+		t.Fatal("ran with no enrolment")
+	}
+	for _, entry := range vmhost.FenceEnv {
+		if name, value, _ := strings.Cut(entry, "="); os.Getenv(name) != value {
+			t.Fatalf("%s is %q", name, os.Getenv(name))
+		}
+	}
+}
+
+// A VM started unfenced from a fenceable template has no port for its bridge, which then stops without failing.
+func TestTheBridgeStopsCleanlyWithNoPort(t *testing.T) {
+	oldPort, oldWait := vmBridgePort, vmBridgeWait
+	t.Cleanup(func() { vmBridgePort, vmBridgeWait = oldPort, oldWait })
+	vmBridgePort, vmBridgeWait = filepath.Join(t.TempDir(), "reet.1"), 50*time.Millisecond
+	started := time.Now()
+	if err := RunAgent([]string{"vm", "bridge"}, io.Discard, "test"); err != nil || time.Since(started) > 5*time.Second {
+		t.Fatalf("the bridge: %v after %v", err, time.Since(started))
+	}
+}

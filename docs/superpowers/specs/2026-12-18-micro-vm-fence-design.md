@@ -212,8 +212,13 @@ In the VM's proxy process, in this order for each stream:
 - Minted by the host agent per VM, at each start, from `crypto/rand`, and handed to the VM and its proxy process.
   Kept in memory only. Because the proxy process lives as long as the VM, a running session's fake keys stay good
   across agent restarts. A kept VM started again gets new ones. **(my call)**
-- Shape: one rule for every key, with no table of known formats. The fake keeps the real value's prefix up to and
-  including its last `-` or `_` within the first 16 characters (`sk-ant-usr-`, `gho_`, `github_pat_`). The rest is
+- Shape: one rule for every key, with no table of known formats. The fake keeps the real value's vendor tag: within
+  its prefix up to and including its last `-` or `_` in the first 16 characters, the words from the start that look
+  like a tag, each with its separator (`sk-ant-usr-`, `sk-ant-api03-`, `gho_`, `github_pat_`). A tag word is 1 to 10
+  letters of one case, maybe followed by up to two digits; the first word that is not (mixed case, digits among
+  letters, or digits alone) ends the tag. Random characters that happen to read as a tag word just before a
+  separator in the first 16 characters (`sk-ant-api03-ab-…`) are still kept; that is the limit of a rule with no
+  table. The rest is
   random in the real value's alphabet, at the real value's length. At least 64 random bits, and never 8 or more bytes
   of the real value after the prefix. The spike's real Anthropic key began `sk-ant-usr-`, not the `sk-ant-api03-` a
   table would have assumed, and Claude Code did not check the shape. **(my call, from the spike)**

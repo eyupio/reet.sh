@@ -223,7 +223,7 @@ var skillReportsSent = struct {
 // names skills someone asked to have tried again: their waits end, so this
 // pass tries them, and its report is sent even if it says what the last did,
 // so the controller hears how the retry went.
-func reconcileAgentSkills(ctx context.Context, c agentConfig, config string, fresh, cached *store.DesiredState, retry []string, removals []store.OwnCopyRemoval, version string, now time.Time, out io.Writer) error {
+func reconcileAgentSkills(ctx context.Context, c agentConfig, config string, fresh, cached *store.DesiredState, retry []string, removals, forceRemovals []store.OwnCopyRemoval, readCopies []store.OwnCopyReadRequest, version string, now time.Time, out io.Writer) error {
 	var errs []error
 	d := cached
 	if fresh != nil {
@@ -272,6 +272,7 @@ func reconcileAgentSkills(ctx context.Context, c agentConfig, config string, fre
 		// Removals follow the same local gates as a reconcile: a copy is taken
 		// out only where this machine would make a change on its own.
 		outcomes := processOwnCopyRemovals(c.Home, removals, d, out)
+		outcomes = append(outcomes, processOwnCopyRemovals(c.Home, forceRemovals, d, out)...)
 		if len(outcomes) > 0 {
 			// The report after a removal says what happened, even if it reads
 			// as the last one did.
@@ -283,8 +284,11 @@ func reconcileAgentSkills(ctx context.Context, c agentConfig, config string, fre
 		// agent stopped before the report still reports it.
 		removalResults := map[string]string{}
 		for _, o := range outcomes {
+			key := "~/" + strings.TrimPrefix(o.Folder, "~/") + "\x00" + skillKey(o.Name)
 			if o.Detail != "" {
-				removalResults["~/"+strings.TrimPrefix(o.Folder, "~/")+"\x00"+skillKey(o.Name)] = o.Detail
+				removalResults[key] = o.Detail
+			} else {
+				delete(removalResults, key)
 			}
 		}
 		opts := reconcileOptions{unmanaged: c.Projects, removalResults: removalResults,
@@ -306,6 +310,7 @@ func reconcileAgentSkills(ctx context.Context, c agentConfig, config string, fre
 				errs = append(errs, err)
 			}
 		}
+		errs = append(errs, processOwnCopyReads(ctx, c, c.Home, readCopies, version, out)...)
 	} else {
 		rep = skillInventory(c.Home, *d, c.Projects)
 	}

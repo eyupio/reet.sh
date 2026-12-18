@@ -9,7 +9,7 @@ const dataUrl = code => `data:text/javascript;base64,${Buffer.from(code).toStrin
 const install = dataUrl(compile('../install.ts'))
 const skills = dataUrl(compile('../skills/skillsPage.ts').replace(/(['"])\.\.\/install\1/, JSON.stringify(install)))
 const page = await import(dataUrl(compile('./syncPage.ts').replace(/(['"])\.\.\/skills\/skillsPage\1/, JSON.stringify(skills))))
-const { ago, groupActivity, activityText, machineLine, pageSentence, ledeText, reachText } = page
+const { ago, groupActivity, activityText, machineLine, pageSentence, ledeText, reachText, copyKindLabel, copyDiffText, differingOwnCopy } = page
 
 const now = Date.UTC(2026, 10, 19, 12, 0, 0)
 const min = 60_000, hour = 60 * min, day = 24 * hour
@@ -94,4 +94,25 @@ test('a machine says which agents its skills reach', () => {
   assert.deepEqual(reachText(reach), { reaches: 'Reaches Claude Code and Codex.', notes: ['Antigravity: Needs AGY 1.5.16 or newer; this machine has 1.5.0.'] })
   assert.deepEqual(reachText([]), { reaches: '', notes: [] })
   assert.deepEqual(reachText([{ tool: 'opencode', label: 'OpenCode', state: 'partly', note: 'Only in a terminal.' }]), { reaches: '', notes: ['OpenCode: Only in a terminal.'] })
+})
+
+
+test('a differing own-folder copy offers compare and never renders files as HTML', () => {
+  assert.equal(differingOwnCopy({ folder: '~/.codex/skills', reason: 'differs' }), true)
+  assert.equal(differingOwnCopy({ folder: '~/.codex/skills' }), false)
+  assert.equal(differingOwnCopy({ reason: 'differs' }), false)
+  assert.equal(copyKindLabel('added'), 'Added')
+  assert.equal(copyKindLabel('removed'), 'Removed')
+  assert.equal(copyKindLabel('modified'), 'Changed')
+  assert.equal(copyDiffText({ binary: true, diff: '<script>alert(1)</script>' }), 'binary file differs')
+  assert.equal(copyDiffText({ diff: '+<script>alert(1)</script>' }), '+<script>alert(1)</script>')
+  const compare = readFileSync(new URL('./OwnCopyCompare.svelte', import.meta.url), 'utf8')
+  const syncPage = readFileSync(new URL('./SyncPage.svelte', import.meta.url), 'utf8')
+  assert.doesNotMatch(compare, /@html|innerHTML/)
+  assert.doesNotMatch(syncPage, /@html|innerHTML/)
+  assert.match(compare, /<pre>\{copyDiffText\(c\)\}<\/pre>/)
+  assert.match(compare, /removeMachineCopy\(m\.agentId, f\.folder, f\.name, true\)/)
+  assert.match(compare, /The files in it will be lost\./)
+  assert.match(syncPage, /#each m\.failed as f \(`\$\{f\.name\}:\$\{f\.folder/)
+  assert.match(syncPage, /#each m\.dismissed as d \(`\$\{d\.name\}:\$\{d\.folder/)
 })

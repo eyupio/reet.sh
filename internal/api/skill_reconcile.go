@@ -82,6 +82,12 @@ func (s *server) registerSkillReconcile(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/v2/sync/skills/policy", s.requireWriter(s.changeMachineSkillPolicy))
 	mux.HandleFunc("POST /api/v2/sync/skills/retry", s.requireWriter(s.retrySyncSkills))
 	mux.HandleFunc("POST /api/v2/sync/skills/remove-copy", s.requireWriter(s.removeOwnCopy))
+	mux.HandleFunc("POST /api/v2/sync/skills/compare-copy", s.requireWriter(s.compareOwnCopy))
+	mux.HandleFunc("GET /api/v2/sync/skills/compare-copy", s.requireWriter(s.ownCopyComparison))
+	mux.HandleFunc("POST /api/v2/sync/skills/use-copy", s.requireWriter(s.useOwnCopyAsLibrary))
+	mux.HandleFunc("POST /api/v2/sync/skills/dismiss-copy", s.requireWriter(s.dismissOwnCopy))
+	mux.HandleFunc("POST /api/v2/sync/skills/undo-dismiss-copy", s.requireWriter(s.undoDismissOwnCopy))
+	mux.HandleFunc("POST /api/v2/sync/skills/own-copy-files", s.uploadOwnCopyFiles)
 }
 
 // removeOwnCopy asks a machine to remove one library skill's copy from one
@@ -92,6 +98,7 @@ func (s *server) removeOwnCopy(w http.ResponseWriter, r *http.Request) {
 		AgentID string `json:"agentId"`
 		Folder  string `json:"folder"`
 		Name    string `json:"name"`
+		Force   bool   `json:"force"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -104,7 +111,12 @@ func (s *server) removeOwnCopy(w http.ResponseWriter, r *http.Request) {
 		writeErrCode(w, 400, errInvalidArgument, "name", "That is not a plain skill name.", "")
 		return
 	}
-	err := s.st.RequestOwnCopyRemovalFor(s.uid(r), in.AgentID, in.Folder, in.Name, time.Now())
+	var err error
+	if in.Force {
+		err = s.st.RequestOwnCopyForceRemovalFor(s.uid(r), in.AgentID, in.Folder, in.Name, time.Now())
+	} else {
+		err = s.st.RequestOwnCopyRemovalFor(s.uid(r), in.AgentID, in.Folder, in.Name, time.Now())
+	}
 	var refused store.ErrOwnCopyRemovalRefused
 	switch {
 	case errors.Is(err, store.ErrNoSuchMachine):
@@ -117,8 +129,8 @@ func (s *server) removeOwnCopy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	s.eventRequest(r, "sync-skills-remove-copy", "", map[string]string{"agent": in.AgentID, "folder": in.Folder, "name": in.Name})
-	writeJSON(w, 202, map[string]string{"folder": in.Folder, "name": in.Name})
+	s.eventRequest(r, "sync-skills-remove-copy", "", map[string]any{"agent": in.AgentID, "folder": in.Folder, "name": in.Name, "force": in.Force})
+	writeJSON(w, 202, map[string]any{"folder": in.Folder, "name": in.Name, "force": in.Force})
 }
 
 // syncActivityShown is how many activity lines the Sync page shows.
@@ -291,6 +303,20 @@ func (s *server) pollSkillsAgent(w http.ResponseWriter, r *http.Request, a store
 				log.Printf("own copy removals of %s: %v", a.ID, err)
 			} else if len(removals) > 0 {
 				reply["removeCopies"] = removals
+			}
+		}
+		if r.Header.Get("X-Reet-Own-Copy-Actions") == "1" {
+			force, err := s.st.TakeOwnCopyForceRemovalsFor(uid, a.ID)
+			if err != nil {
+				log.Printf("own copy force removals of %s: %v", a.ID, err)
+			} else if len(force) > 0 {
+				reply["forceRemoveCopies"] = force
+			}
+			reads, err := s.st.TakeOwnCopyReadsFor(uid, a.ID)
+			if err != nil {
+				log.Printf("own copy reads of %s: %v", a.ID, err)
+			} else if len(reads) > 0 {
+				reply["readCopies"] = reads
 			}
 		}
 	}

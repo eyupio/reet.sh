@@ -20,7 +20,7 @@ const (
 	skillActivityKept = 500
 )
 
-type SkillReportEntry struct{ Folder, Name, State, Digest, Detail, Backup string }
+type SkillReportEntry struct{ Folder, Name, State, Digest, Detail, Backup, Reason string }
 
 // SkillReport is what a machine did on its last reconcile. State is one of
 // installed, removed, failed, unknown or edited; Blocked is "",
@@ -162,7 +162,7 @@ func cleanReportText(v string, max int) string {
 	return v
 }
 
-type reportedRow struct{ folder, state, digest, detail string }
+type reportedRow struct{ folder, state, digest, detail, reason string }
 
 // SkillReportedFor reports whether the machine has sent a skills report: a
 // new machine's first pass has come in.
@@ -189,7 +189,7 @@ func (s *Store) RecordSkillReportFor(uid int64, agentID string, rep SkillReport,
 		prev := map[string]reportedRow{}
 		prevAt := map[string]int64{} // when each row was first seen in its present state
 		prevChanged := map[string]int64{}
-		rows, err := tx.Query(`SELECT folder,name,state,digest,detail,at,COALESCE(NULLIF(changed_at,0),at) FROM machine_skills WHERE user_id=? AND agent_id=?`, uid, agentID)
+		rows, err := tx.Query(`SELECT folder,name,state,digest,detail,COALESCE(reason,''),at,COALESCE(NULLIF(changed_at,0),at) FROM machine_skills WHERE user_id=? AND agent_id=?`, uid, agentID)
 		if err != nil {
 			return err
 		}
@@ -197,7 +197,7 @@ func (s *Store) RecordSkillReportFor(uid int64, agentID string, rep SkillReport,
 			var folder, name string
 			var r reportedRow
 			var seen, changed int64
-			if err = rows.Scan(&folder, &name, &r.state, &r.digest, &r.detail, &seen, &changed); err != nil {
+			if err = rows.Scan(&folder, &name, &r.state, &r.digest, &r.detail, &r.reason, &seen, &changed); err != nil {
 				break
 			}
 			name = strings.ToLower(name)
@@ -258,7 +258,7 @@ func (s *Store) RecordSkillReportFor(uid int64, agentID string, rep SkillReport,
 			if name == "" {
 				continue
 			}
-			cur := reportedRow{folder: folder, state: e.State, digest: cleanReportText(e.Digest, 128), detail: cleanReportText(e.Detail, 500)}
+			cur := reportedRow{folder: folder, state: e.State, digest: cleanReportText(e.Digest, 128), detail: cleanReportText(e.Detail, 500), reason: cleanReportText(e.Reason, 64)}
 			key := name
 			lname := strings.ToLower(name)
 			// at is the first sighting: a row reported again in the same state
@@ -273,8 +273,8 @@ func (s *Store) RecordSkillReportFor(uid int64, agentID string, rep SkillReport,
 			if old, had := prev[folder+"\x00"+lname]; had && old.state == cur.state && old.digest == cur.digest {
 				changed = prevChanged[folder+"\x00"+lname]
 			}
-			if _, err = tx.Exec(`INSERT INTO machine_skills(user_id,agent_id,folder,name,state,digest,detail,backup,at,changed_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,agent_id,folder,name) DO UPDATE SET state=excluded.state,digest=excluded.digest,detail=excluded.detail,backup=excluded.backup,at=excluded.at,changed_at=excluded.changed_at`,
-				uid, agentID, folder, key, cur.state, cur.digest, cur.detail, cleanReportText(e.Backup, 512), seen, changed); err != nil {
+			if _, err = tx.Exec(`INSERT INTO machine_skills(user_id,agent_id,folder,name,state,digest,detail,reason,backup,at,changed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,agent_id,folder,name) DO UPDATE SET state=excluded.state,digest=excluded.digest,detail=excluded.detail,reason=excluded.reason,backup=excluded.backup,at=excluded.at,changed_at=excluded.changed_at`,
+				uid, agentID, folder, key, cur.state, cur.digest, cur.detail, cur.reason, cleanReportText(e.Backup, 512), seen, changed); err != nil {
 				return err
 			}
 			if cur.state != "removed" {

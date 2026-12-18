@@ -59,6 +59,9 @@ func ParseHost(s string, project bool) (string, error) {
 		return s, nil
 	}
 	if ip := net.ParseIP(strings.Trim(s, "[]")); ip != nil {
+		if project {
+			return "", fmt.Errorf("%s is an address; only the machine may allow an address", s)
+		}
 		return ip.String(), nil
 	}
 	name, wild := strings.CutPrefix(s, "*.")
@@ -126,24 +129,19 @@ func (r Rules) Decide(host string, port int) (Verdict, string) {
 			}
 		}
 	}
-	allowed := false
-	for _, a := range r.Allow {
-		if hostMatches(a, h) {
-			allowed = true
-			break
-		}
-	}
-	if !allowed {
-		return Refuse, refusal(h)
-	}
 	for _, k := range r.Keys {
 		for _, rt := range k.Routes {
 			if p := rt.Port; (p == 0 && port == 443 || p == port) && hostMatches(rt.Host, h) {
-				return Open, ""
+				return Open, "" // a routed host is allowed whether or not Allow lists it
 			}
 		}
 	}
-	return Splice, ""
+	for _, a := range r.Allow {
+		if hostMatches(a, h) {
+			return Splice, ""
+		}
+	}
+	return Refuse, refusal(h)
 }
 
 func refusal(host string) string {

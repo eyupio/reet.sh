@@ -90,3 +90,27 @@ func TestRoutesParsePortAndPath(t *testing.T) {
 		t.Errorf("got %+v, %v", got, err)
 	}
 }
+
+func TestAHostAKeyIsRoutedToIsAllowed(t *testing.T) {
+	r := Rules{Keys: []Key{{Routes: []Route{{Host: "service.example"}}}}}
+	if v, line := r.Decide("service.example", 443); v != Open {
+		t.Errorf("got %v %q, want Open", v, line)
+	}
+	if v, _ := r.Decide("service.example:443", 0); v != Open {
+		t.Errorf("host:port: got %v, want Open", v)
+	}
+	if v, _ := r.Decide("service.example", 8443); v != Refuse {
+		t.Errorf("port 8443: got %v, want Refuse", v)
+	}
+}
+
+func TestAProjectMayNotAllowAnAddress(t *testing.T) {
+	for _, s := range []string{"127.0.0.1", "[::1]", "::1", "10.0.0.1"} {
+		if _, err := ParseHost(s, true); err == nil {
+			t.Errorf("%s should be refused for a project", s)
+		}
+		if _, err := ParseHost(s, false); err != nil {
+			t.Errorf("%s should be allowed for the machine: %v", s, err)
+		}
+	}
+}

@@ -17,6 +17,8 @@ vmdir="$HOME/.reet/vms"
 results=()
 note() { results+=("- $1"); printf '%s\n' "$1"; }
 ask() { local a; read -r -p "$1 [y/n] " a; [ "$a" = y ]; }
+# The agent is a user unit for an ordinary user and may be a system unit for root.
+if systemctl --user cat reet-agent.service >/dev/null 2>&1; then scope=(--user); else scope=(); fi
 running() { reet agent vm status 2>&1 | grep -F -- "$name" | grep -qi running; }
 
 [ -w /dev/kvm ] || { echo "/dev/kvm is not writable by this user: run as the agent's user, in the kvm group unless root."; exit 1; }
@@ -63,10 +65,15 @@ while IFS= read -r line && [ "$line" != END ]; do
   case $line in GUEST*) note "${line#GUEST }" ;; esac
 done
 
-systemctl --user restart reet-agent.service; sleep 15
-if running; then r=PASS; else r=FAIL; fi
-note "3a VM still running after the agent restarted: $r"
-ask "3b Is the session in $name still working?" && note "3b session survives: PASS" || note "3b session survives: FAIL"
+note "3 agent unit: ${scope[*]:-system}, KillMode=$(systemctl "${scope[@]}" show -p KillMode --value reet-agent.service)"
+if ask "3 Restart the live reet agent now (its sessions and anything it started may be interrupted)?"; then
+  systemctl "${scope[@]}" restart reet-agent.service; sleep 15
+  if running; then r=PASS; else r=FAIL; fi
+  note "3a VM still running after the agent restarted: $r"
+  ask "3b Is the session in $name still working?" && note "3b session survives: PASS" || note "3b session survives: FAIL"
+else
+  note "3 agent restart: not run (declined)"
+fi
 
 pkill -f "agent vm egress --socket .*/$name/" || true; sleep 2
 reet agent vm status >/dev/null 2>&1; sleep 2
@@ -81,7 +88,7 @@ leaks=""
 for v in "$real_gh" "$real_ak"; do
   [ -n "$v" ] || continue
   leaks+=$(sudo grep -rlF -- "$v" "$vmdir/$name" 2>/dev/null)
-  journalctl --user -u reet-agent.service | grep -qF -- "$v" && leaks+=" reet-agent journal"
+  journalctl "${scope[@]}" -u reet-agent.service | grep -qF -- "$v" && leaks+=" reet-agent journal"
 done
 if [ -z "$real_gh$real_ak" ]; then note "6 leak search: not run (no real values given)"
 elif [ -z "$leaks" ]; then note "6 real values in no VM file or agent log: PASS (disk read raw; compressed clusters not searched)"

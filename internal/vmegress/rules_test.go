@@ -1,6 +1,9 @@
 package vmegress
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestHostSpellingsMatchTheirPlainForm(t *testing.T) {
 	r := Rules{Allow: []string{"api.github.com", "bücher.example"}}
@@ -112,5 +115,16 @@ func TestAProjectMayNotAllowAnAddress(t *testing.T) {
 		if _, err := ParseHost(s, false); err != nil {
 			t.Errorf("%s should be allowed for the machine: %v", s, err)
 		}
+	}
+}
+
+func TestAKeyRouteMayNotBeTooBroad(t *testing.T) {
+	for _, s := range []string{"*", "*.com", "*.com/x"} {
+		if _, err := ParseRoute(s); err == nil || !strings.Contains(err.Error(), "too broad for a key's route") {
+			t.Errorf("%s: got %v, want too broad", s, err)
+		}
+	}
+	if _, err := ParseRoute("*.github.com"); err != nil {
+		t.Errorf("*.github.com: %v", err)
 	}
 }

@@ -165,13 +165,13 @@ func TestTheControllersOwnHostAndPortMayBePrivate(t *testing.T) {
 		}
 	}()
 	port := l.Addr().(*net.TCPAddr).Port
-	d := Dialer{Resolve: resolvesTo("127.0.0.1"), Private: []string{net.JoinHostPort("ctl.test", strconv.Itoa(port))}}
-	c, refusal := d.Dial(context.Background(), "ctl.test", port)
+	d := Dialer{Resolve: resolvesTo("127.0.0.1"), Private: []string{net.JoinHostPort("localhost", strconv.Itoa(port))}}
+	c, refusal := d.Dial(context.Background(), "localhost", port)
 	if c == nil {
 		t.Fatalf("the controller was refused: %q", refusal)
 	}
 	c.Close()
-	for host, p := range map[string]int{"ctl.test": port + 1, "other.test": port} {
+	for host, p := range map[string]int{"localhost": port + 1, "other.test": port} {
 		if c, refusal := d.Dial(context.Background(), host, p); c != nil || !strings.Contains(refusal, "an address of the host or its network") {
 			t.Errorf("%s:%d: got %v, %q", host, p, c, refusal)
 		}
@@ -202,5 +202,40 @@ func TestRelaysAreCappedAndPrivateOnesLeftOut(t *testing.T) {
 	if len(dropped) != 4 || dropped["lan.test"] != "reet: the relay lan.test is not used: it resolves to 10.0.0.5, an address of the host or its network." ||
 		dropped["r8.test"] != "reet: the relay r8.test is not used: a fenced VM uses at most 8 relays." || dropped["r6.test"] == "" || dropped["r7.test"] == "" {
 		t.Fatalf("dropped %v", dropped)
+	}
+}
+
+// Whoever answers for the controller's name could point it anywhere, so the exemption covers only addresses a
+// controller can have: the LAN, a tailnet, the host's own LAN address, and loopback when it was enrolled as loopback.
+func TestTheControllersExemptionStillRefusesAddressesNoControllerHas(t *testing.T) {
+	own := func() ([]netip.Addr, error) { return []netip.Addr{netip.MustParseAddr("192.168.1.2")}, nil }
+	for _, tc := range []struct {
+		host, addr string
+		ok         bool
+	}{
+		{"ctl.test", "10.0.0.5", true},
+		{"ctl.test", "100.64.1.1", true},
+		{"ctl.test", "fd7a:115c:a1e0::1", true},
+		{"ctl.test", "192.168.1.2", true},
+		{"ctl.test", "127.0.0.1", false},
+		{"ctl.test", "::1", false},
+		{"ctl.test", "0.0.0.0", false},
+		{"ctl.test", "::", false},
+		{"ctl.test", "169.254.169.254", false},
+		{"ctl.test", "fe80::1", false},
+		{"ctl.test", "224.0.0.1", false},
+		{"ctl.test", "ff02::1", false},
+		{"localhost", "127.0.0.1", true},
+		{"LOCALHOST", "::1", true},
+		{"127.0.0.1", "127.0.0.1", true},
+		{"::1", "::1", true},
+		{"localhost", "0.0.0.0", false},
+		{"localhost", "169.254.169.254", false},
+	} {
+		d := Dialer{Resolve: resolvesTo(tc.addr), Own: own, Private: []string{net.JoinHostPort(tc.host, "443")}}
+		ok, line, _ := d.addrs(context.Background(), tc.host, 443)
+		if (len(ok) == 1) != tc.ok {
+			t.Errorf("%s at %s: allowed %v, want %v (%q)", tc.host, tc.addr, ok, tc.ok, line)
+		}
 	}
 }

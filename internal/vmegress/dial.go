@@ -20,7 +20,7 @@ type Dialer struct {
 	Own     func() ([]netip.Addr, error)
 	Listed  []netip.Addr
 	// Private are "host:port" entries from the machine's enrolment, never the guest: the controller, and relays on
-	// its host. Whatever they resolve to may be dialled, on that port only.
+	// its host. A private, tailnet or host address they resolve to may be dialled, on that port only (controllerAddr).
 	Private []string
 }
 
@@ -60,6 +60,10 @@ func (d Dialer) addrs(ctx context.Context, host string, port int) (ok []netip.Ad
 		}
 	}
 	private := slices.Contains(d.Private, net.JoinHostPort(host, strconv.Itoa(port)))
+	loopback := strings.EqualFold(host, "localhost")
+	if a, err := netip.ParseAddr(host); err == nil {
+		loopback = a.Unmap().IsLoopback()
+	}
 	own := d.Own
 	if own == nil {
 		own = interfaceAddrs
@@ -73,7 +77,7 @@ func (d Dialer) addrs(ctx context.Context, host string, port int) (ok []netip.Ad
 	first := ""
 	for _, a := range addrs {
 		a = a.Unmap()
-		if private || slices.Contains(listed, a) || (ownErr == nil && netguard.Public(net.IP(a.AsSlice())) && !slices.Contains(ownAddrs, a)) {
+		if (private && controllerAddr(a, loopback)) || slices.Contains(listed, a) || (ownErr == nil && netguard.Public(net.IP(a.AsSlice())) && !slices.Contains(ownAddrs, a)) {
 			ok = append(ok, a)
 		} else if first == "" {
 			first = a.String()
@@ -83,6 +87,14 @@ func (d Dialer) addrs(ctx context.Context, host string, port int) (ok []netip.Ad
 		return nil, fmt.Sprintf("reet: %s resolves to %s, an address of the host or its network.", host, first), true
 	}
 	return ok, "", true
+}
+
+// controllerAddr is whether a is an address a controller can have. Its name's DNS answers could say anything, so
+// unspecified (which connects to the host), link-local (the metadata service) and multicast are refused, and loopback
+// is taken only from a controller enrolled as loopback.
+func controllerAddr(a netip.Addr, loopback bool) bool {
+	return !a.IsUnspecified() && !a.IsLinkLocalUnicast() && !a.IsLinkLocalMulticast() && !a.IsMulticast() &&
+		(!a.IsLoopback() || loopback)
 }
 
 // Spliced is what of splice a fenced VM's proxy splices: the controller, and at most MaxRelays relays. A relay that

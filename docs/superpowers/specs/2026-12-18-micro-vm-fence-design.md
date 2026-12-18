@@ -167,8 +167,12 @@ In the VM's proxy process, in this order for each stream:
    lists that address. **(my call)**
 2. **The controller.** The controller's own host and port, taken from the machine's enrolment and never from the
    guest, are spliced without reading and without the allow-list. The guest's private connection uses the same path
-   (section 6). That host and port may be on the LAN, a tailnet or this host: whatever it resolves to is dialled, for
-   that host and port only, never another port of it or another name for the address. A controller on plain
+   (section 6). That host and port may be on the LAN, a tailnet or this host's own LAN address, and it is dialled
+   there, for that host and port only, never another port of it or another name for the address. Whoever answers for
+   the controller's name could point it anywhere, so an unspecified address (`0.0.0.0`, `::`), a link-local one
+   (`169.254.0.0/16`, which holds the metadata service, and `fe80::/10`) and a multicast one are refused even here.
+   Loopback is dialled only when the enrolled controller host is itself a loopback address or `localhost`. Relays on
+   the controller's host follow the same rule. A controller on plain
    `http://` is not spliced, and a fenced start is refused with `A fenced VM needs its controller on https.` (the
    one-off unfenced start is still offered). **(decided)**
 3. **Allowed?** The host must match the VM's allow-list: the machine's base list, plus the hosts the session's project

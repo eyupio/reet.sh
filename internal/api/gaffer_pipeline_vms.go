@@ -69,7 +69,10 @@ func (p pipelineVMs) Make(ctx context.Context, uid int64, host, projectID, resum
 			}
 			switch j.state {
 			case cloneDone:
-				vm, _ := p.resumable(uid, host, j.vmName)
+				vm, found := p.resumable(uid, host, j.vmName)
+				if !found {
+					return store.GafferPipelineVM{}, errors.New("The microVM was made, but its project is gone.")
+				}
 				return vm, nil
 			case cloneFailed:
 				return store.GafferPipelineVM{}, errors.New(j.sentence)

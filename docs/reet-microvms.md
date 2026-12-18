@@ -149,7 +149,10 @@ Outcomes started from a work order or over MCP run on the machine.
 
 A fenced VM has no network device. It holds only stand-in keys, and reaches only the hosts the machine allows,
 through a proxy on the machine. The real keys stay on the machine. A request to a host that has a key routed to it is
-opened on the machine, the stand-in is swapped for the real value, and the request goes on. Traffic to any other
+opened on the machine, the stand-in is swapped for the real value where a sign-in goes (the `Authorization` and
+`X-Api-Key` headers), and the request goes on. A stand-in anywhere else in the request is refused. A key that a service
+takes in another header or a query parameter names it in its route: `--to 'api.example.com?header=X-Token'` or
+`--to 'api.example.com?query=key'`. Traffic to any other
 allowed host is passed through unread. Anything else is refused with `reet: <host> is not allowed for this VM. It is
 waiting for you in reet.` Until the controller side lands, a refused host is in the VM's `egress.log` and in
 `reet agent vm status NAME`.
@@ -180,7 +183,7 @@ A VM made before the machine was fenced cannot start fenced. Its work can still 
   token can do on GitHub. Keep the token's own scopes small.
 - **Data carried out through an allowed host.** A gist, an issue, a package publish. The allow-list limits where, not
   what.
-- **A real value echoed in a response body** by an upstream service.
+- **A real value echoed in a response body** by an upstream service, from a sign-in header it was sent in.
 - **A compromised host or machine agent.** It holds the real keys.
 - **Spliced hosts.** Traffic to hosts with no key is not read.
 

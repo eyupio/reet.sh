@@ -63,7 +63,7 @@ This is what reet.sh trusts, what it can do to your machines, and what each swit
   - The open network includes the owner's local network.
   - A VM can read its account's private skills, as any machine can, and holds the controller's private address, as any machine does.
   - Whatever is in the template is in every VM.
-  - **A fenced VM** (`reet agent vm fence on`) has no network device, holds stand-in keys and reaches only allowed hosts through a proxy on the machine. It does not defend against:
+  - **A fenced VM** (`reet agent vm fence on`) has no network device, holds stand-in keys and reaches only allowed hosts through a proxy on the machine. The proxy swaps a stand-in for its real key only where a sign-in goes: the `Authorization` and `X-Api-Key` headers, and a header or query parameter the key's route names. A stand-in anywhere else in a request (another header, a query value, the path) refuses it, so the guest cannot have an upstream keep the real key where it can read it back. It does not defend against:
     - Use of a key where it is routed. An agent with a fake `GH_TOKEN` routed to GitHub can still do anything that token can do on GitHub. Keep the token's own scopes small.
     - Data carried out through an allowed host: a gist, an issue, a package publish. The allow-list limits where, not what.
     - A real value echoed in a response body by an upstream service.

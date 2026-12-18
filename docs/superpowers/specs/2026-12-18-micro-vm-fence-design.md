@@ -179,12 +179,17 @@ In the VM's proxy process, in this order for each stream:
 
 **Swapping.**
 - Fake keys are found by exact match against the VM's set, never by prefix.
-- Searched: every request header value except `Connection` and `Upgrade`, every query value, and every base64 token in
-  a header value, decoded and re-encoded in its own alphabet and padding. That covers git's Basic login, which `gh`'s
-  credential helper builds from `GH_TOKEN`.
+- Swapped only where a sign-in goes: the `Authorization` header (a Basic login's base64 is decoded, swapped and
+  re-encoded in its own alphabet and padding, which covers git's login that `gh`'s credential helper builds from
+  `GH_TOKEN`) and `X-Api-Key`, plus any header or query parameter the key's route names
+  (`api.example.com/v1/?header=X-Token&query=key`). No other header, no other query value and never the path.
+  **(decided)** A swap anywhere a fake appears let a guest put a real `GH_TOKEN` in a release
+  asset's name, label or type on `uploads.github.com`, which GitHub keeps and shows back.
+- A fake anywhere else in a request's headers, query or path, plain or in a base64 token, refuses the request with 403
+  (`reet: the key <NAME> may only be sent to <host> where a sign-in goes.`), and it is never sent. So does a fake in a
+  query parameter's name, or in a value that does not parse cleanly.
 - Bodies are not searched. **(my call)**
 - A fake key in a request to a host its key is not routed to: the request is refused with 403 and never sent.
-- A fake key in a query parameter's name, or in a value that does not parse cleanly: refused.
 - Response headers are searched for the real values of keys swapped into that request and put back to the fake. Bodies
   are not; this is a stated limit. **(my call)**
 - HTTP/1.1 and HTTP/2 are spoken on both legs where the guest and upstream offer them. WebSocket upgrades on a host
@@ -274,7 +279,8 @@ On the machine, beside the sign-in commands (`reet agent vm …`):
   at least two labels after the `*`, and never `*` alone. The machine may set `*` alone, which means unfenced for that
   rule, and `status` says so. **(my call)**
 - **Key routes:** a host may carry `:port` and a path prefix (`api.github.com/repos/`). Port 443 when left out.
-  **(my call)**
+  **(my call)** After `?`, `header=NAME` and `query=NAME` (joined by `&`) name more places the key is swapped
+  (section 4).
 - **Known keys** get default routes when `--to` is left out, and `set` prints them. **(my call)**
   - `ANTHROPIC_API_KEY`: `api.anthropic.com`.
   - `GH_TOKEN`: `github.com`, `api.github.com`, `uploads.github.com`.
@@ -323,7 +329,8 @@ becomes the plan's first checks, on the built feature:
 
 - **The proxy:** unit tests over `net.Pipe`, with no VM.
   - Allow, refuse, splice and open, per section 4.
-  - Swap in headers, query values and base64.
+  - Swap in `Authorization`, `X-Api-Key`, a route's named headers and query values, and base64; a fake anywhere else
+    refused.
   - Refusal of a fake key sent to the wrong host.
   - Response headers put back to the fake.
   - The private-address refusal.

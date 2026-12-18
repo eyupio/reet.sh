@@ -368,6 +368,35 @@ func TestAnOpenedConnectionServesOnlyItsHost(t *testing.T) {
 	checkLine(t, lines[1], "api.github.com", 443, "open", nil, "")
 }
 
+func TestNoRealValueReachesAnUpstreamThatWouldKeepIt(t *testing.T) {
+	var seen atomic.Value
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen.Store(r.URL.RawQuery + " " + r.Header.Get("Content-Type") + " " + r.Header.Get("Authorization"))
+	}))
+	defer srv.Close()
+	p, k, roots := keyed(t, srv, &logBuf{})
+	_, tun := connect(t, guest(t, p), "api.github.com:443")
+	tc := tls.Client(tun, &tls.Config{RootCAs: roots, ServerName: "api.github.com"})
+	defer tc.Close()
+	req, _ := http.NewRequest("POST", "https://api.github.com/repos/o/r/releases/1/assets?name="+k.Fake+".txt&label="+k.Fake, nil)
+	req.Header.Set("Authorization", "Bearer "+k.Fake)
+	req.Header.Set("Content-Type", "text/"+k.Fake)
+	if err := req.Write(tc); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(tc), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != 403 || string(body) != "reet: the key GH_TOKEN may only be sent to api.github.com where a sign-in goes.\n" {
+		t.Fatalf("%d %q", resp.StatusCode, body)
+	}
+	if got, _ := seen.Load().(string); got != "" {
+		t.Fatalf("upstream got %q", got)
+	}
+}
+
 func TestAPlainRequestIsRebuiltFromItsAuthority(t *testing.T) {
 	var seen atomic.Value
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

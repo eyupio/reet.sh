@@ -146,8 +146,8 @@ func TestNoRealValueReachesTheLogOrAnError(t *testing.T) {
 	roots := x509.NewCertPool()
 	roots.AppendCertsFromPEM(Anchors([]CA{ca}, time.Now()))
 	cfg := Config{CAs: []CA{ca}, Rules: Rules{Keys: []Key{
-		{Name: "GH_TOKEN", Real: realGH, Fake: fakeGH, Routes: []Route{{Host: "api.github.com", Path: "/repos/"}}},
-		{Name: "ANTHROPIC_API_KEY", Real: realAnt, Fake: fakeAnt, Routes: []Route{{Host: "api.anthropic.com"}}},
+		{Name: "GH_TOKEN", Real: realGH, Fake: fakeGH, Routes: []Route{{Host: "api.github.com", Path: "/repos/", Query: []string{"t"}}}},
+		{Name: "ANTHROPIC_API_KEY", Real: realAnt, Fake: fakeAnt, Routes: []Route{{Host: "api.anthropic.com", Query: []string{"k"}}}},
 	}}}
 	log := &logBuf{}
 	l, stop := startHost(t, cfg, log, func(p *Proxy) {

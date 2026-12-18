@@ -86,7 +86,7 @@ func TestAWildcardMatchesSubdomainsOnly(t *testing.T) {
 
 func TestRoutesParsePortAndPath(t *testing.T) {
 	got, err := ParseRoute("api.github.com/repos/")
-	if want := (Route{"api.github.com", 443, "/repos/"}); err != nil || got.Host != want.Host || got.Port != want.Port || got.Path != want.Path {
+	if want := (Route{Host: "api.github.com", Port: 443, Path: "/repos/"}); err != nil || got.Host != want.Host || got.Port != want.Port || got.Path != want.Path {
 		t.Errorf("got %+v, %v", got, err)
 	}
 	if got, err := ParseRoute("Example.com:8443"); err != nil || got.Port != 8443 || got.Host != "example.com" {
@@ -126,5 +126,22 @@ func TestAKeyRouteMayNotBeTooBroad(t *testing.T) {
 	}
 	if _, err := ParseRoute("*.github.com"); err != nil {
 		t.Errorf("*.github.com: %v", err)
+	}
+}
+
+func TestARouteMayNameMoreHeadersAndQueryParameters(t *testing.T) {
+	got, err := ParseRoute("api.example.com/v1/?header=x-token&query=key&header=X-Other")
+	if err != nil || got.Host != "api.example.com" || got.Path != "/v1/" ||
+		strings.Join(got.Headers, ",") != "X-Token,X-Other" || strings.Join(got.Query, ",") != "key" {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	if got, err := ParseRoute("api.example.com?query=k"); err != nil || got.Path != "" || strings.Join(got.Query, ",") != "k" {
+		t.Fatalf("no path: got %+v, %v", got, err)
+	}
+	for _, s := range []string{"a.example?header=a b", "a.example?header=", "a.example?query=", "a.example?cookie=x",
+		"a.example?header", "a.example?query=a&b", "a.example?query=a=b"} {
+		if _, err := ParseRoute(s); err == nil {
+			t.Errorf("%q was taken", s)
+		}
 	}
 }

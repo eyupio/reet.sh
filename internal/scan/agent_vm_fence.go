@@ -1,0 +1,197 @@
+package scan
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"net/netip"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/eyupio/reet.sh/internal/vmegress"
+)
+
+// caRollWithin is how long before the newest authority expires that a new one is made.
+const caRollWithin = 30 * 24 * time.Hour
+
+// unrouted is the names of the sign-ins that are neither plain nor routed anywhere.
+func (s *vmSettings) unrouted() []string {
+	var names []string
+	for name := range s.SignIns {
+		if !s.Plain[name] && len(s.Routes[name]) == 0 && len(vmegress.DefaultRoutes[name]) == 0 {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+func (s *vmSettings) routesOf(name string) []string {
+	if r := s.Routes[name]; len(r) > 0 {
+		return r
+	}
+	return vmegress.DefaultRoutes[name]
+}
+
+// newestCA is the authority that expires last.
+func (s *vmSettings) newestCA() (vmegress.CA, bool) {
+	var best vmegress.CA
+	found := false
+	for _, c := range s.CAs {
+		if !found || c.Expires().After(best.Expires()) {
+			best, found = c, true
+		}
+	}
+	return best, found
+}
+
+// egressConfig is what the egress process is given and what the guest is handed: fakes, plain values and
+// REET_EGRESS_CA. It mints new fakes on each call, and changes s.CAs (drops authorities already expired,
+// adds one when the newest has under 30 days left), so the caller saves the settings. No error quotes a value.
+func (s *vmSettings) egressConfig(controller string, relays []string, now time.Time) (vmegress.Config, map[string]string, error) {
+	if names := s.unrouted(); len(names) > 0 {
+		return vmegress.Config{}, nil, fmt.Errorf("%s has no route. Give it one with reet agent vm signin set %s --to HOST, or --plain.", names[0], names[0])
+	}
+	s.CAs = slices.DeleteFunc(s.CAs, func(c vmegress.CA) bool { return !c.Expires().After(now) })
+	if newest, ok := s.newestCA(); !ok || newest.Expires().Sub(now) < caRollWithin {
+		ca, err := vmegress.NewCA(now)
+		if err != nil {
+			return vmegress.Config{}, nil, err
+		}
+		s.CAs = append(s.CAs, ca)
+	}
+	names, _ := s.signIns()
+	handed := map[string]string{}
+	var keys []vmegress.Key
+	for _, name := range names {
+		real := s.SignIns[name]
+		if s.Plain[name] {
+			handed[name] = real
+			continue
+		}
+		fake, err := vmegress.Fake(real)
+		if err != nil {
+			return vmegress.Config{}, nil, fmt.Errorf("%s cannot be swapped for a stand-in: %v", name, err)
+		}
+		k := vmegress.Key{Name: name, Real: real, Fake: fake}
+		for _, r := range s.routesOf(name) {
+			rt, err := vmegress.ParseRoute(r)
+			if err != nil {
+				return vmegress.Config{}, nil, fmt.Errorf("%s has a route that does not read: %v", name, err)
+			}
+			k.Routes = append(k.Routes, rt)
+		}
+		keys = append(keys, k)
+		handed[name] = fake
+	}
+	handed["REET_EGRESS_CA"] = base64.StdEncoding.EncodeToString(vmegress.Anchors(s.CAs, now))
+	cfg := vmegress.Config{
+		Rules: vmegress.Rules{Allow: s.Allow, Splice: append([]string{controller}, relays...), Keys: keys},
+		CAs:   s.CAs,
+	}
+	for _, a := range s.Allow {
+		if _, err := netip.ParseAddr(a); err == nil {
+			cfg.Listed = append(cfg.Listed, a)
+		}
+	}
+	return cfg, handed, nil
+}
+
+// vmFenceOn fences the machine's VMs. A key with no route stops it, and the names are printed.
+func vmFenceOn(config string, out io.Writer) error {
+	return editAgentConfig(config, func(c *agentConfig) error {
+		if c.VMs == nil {
+			c.VMs = &vmSettings{}
+		}
+		s := c.VMs
+		names := s.unrouted()
+		for _, n := range names {
+			fmt.Fprintf(out, "%s has no route. Give it one with reet agent vm signin set %s --to HOST, or --plain.\n", n, n)
+		}
+		if len(names) > 0 {
+			return errors.New("VMs stay unfenced until every sign-in has a route.")
+		}
+		if len(s.Allow) == 0 {
+			s.Allow = slices.Clone(vmegress.BaseList)
+		}
+		if len(s.CAs) == 0 {
+			ca, err := vmegress.NewCA(time.Now())
+			if err != nil {
+				return err
+			}
+			s.CAs = []vmegress.CA{ca}
+		}
+		s.Fence = true
+		return nil
+	})
+}
+
+// vmFenceOff keeps the allowed hosts, routes and authorities, for when the fence is turned on again.
+func vmFenceOff(config string) error {
+	return editAgentConfig(config, func(c *agentConfig) error {
+		if c.VMs == nil {
+			c.VMs = &vmSettings{}
+		}
+		c.VMs.Fence = false
+		return nil
+	})
+}
+
+// vmAllow adds or removes one host, or sets the project cap.
+func vmAllow(config, verb, host string, projectCap int, capGiven bool) error {
+	if capGiven && projectCap < 0 {
+		return errors.New("--project-cap needs a number of zero or more. Zero means the default, 20.")
+	}
+	return editAgentConfig(config, func(c *agentConfig) error {
+		if c.VMs == nil {
+			c.VMs = &vmSettings{}
+		}
+		s := c.VMs
+		if capGiven {
+			s.ProjectCap = projectCap
+			return nil
+		}
+		h, err := vmegress.ParseHost(host, false)
+		if err != nil {
+			return err
+		}
+		if verb == "remove" {
+			if !slices.Contains(s.Allow, h) {
+				return fmt.Errorf("%s is not on the allowed list.", h)
+			}
+			s.Allow = slices.DeleteFunc(s.Allow, func(a string) bool { return a == h })
+		} else if !slices.Contains(s.Allow, h) {
+			s.Allow = append(s.Allow, h)
+		}
+		return nil
+	})
+}
+
+// vmFenceStatus prints whether VMs are fenced, and the newest authority's fingerprint and expiry.
+func vmFenceStatus(out io.Writer, s *vmSettings) {
+	if s == nil || !s.Fence {
+		fmt.Fprintln(out, "VMs unfenced. Fence them with reet agent vm fence on.")
+		return
+	}
+	if slices.Contains(s.Allow, "*") {
+		fmt.Fprintln(out, "VMs fenced, all hosts allowed.")
+	} else {
+		fmt.Fprintln(out, "VMs fenced.")
+	}
+	ca, ok := s.newestCA()
+	b, _ := pem.Decode(ca.CertPEM)
+	if !ok || b == nil {
+		return
+	}
+	sum := sha256.Sum256(b.Bytes)
+	hex := make([]string, len(sum))
+	for i, x := range sum {
+		hex[i] = fmt.Sprintf("%02X", x)
+	}
+	fmt.Fprintf(out, "Authority SHA-256: %s, expires %s\n", strings.Join(hex, ":"), ca.Expires().Format("2006-01-02"))
+}

@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,10 +24,11 @@ import (
 
 	"github.com/eyupio/reet.sh/internal/clientconfig"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
+	"github.com/eyupio/reet.sh/internal/vmegress"
 	"github.com/eyupio/reet.sh/internal/vmhost"
 )
 
-const agentVMUsage = "reet agent vm setup|status|on|off|only on|only off|limits|prepare|signin set NAME|signin remove NAME|start NAME|stop NAME|destroy NAME --confirm [--config PATH]; limits [--vms N] [--cpus N] [--memory-mib N] [--disk-gib N]; prepare [--agent claude] [--setup FILE] [--image FILE]; setup [--offer]"
+const agentVMUsage = "reet agent vm setup|status|on|off|only on|only off|limits|prepare|signin set NAME [--to ROUTE]... [--plain]|signin remove NAME|fence on|fence off|allow add HOST|allow remove HOST|allow list|allow --project-cap N|start NAME|stop NAME|destroy NAME --confirm [--config PATH]; limits [--vms N] [--cpus N] [--memory-mib N] [--disk-gib N]; prepare [--agent claude] [--setup FILE] [--image FILE]; setup [--offer]"
 
 // vmStopGrace is how long a guest gets to shut itself down before its VM is
 // ended as a power cut would end it.
@@ -49,6 +51,16 @@ type vmSettings struct {
 	// TemplateAgent is the agent reet put in the template when it last made
 	// one: "claude", or "none". Empty for a template made before reet kept this.
 	TemplateAgent string `json:"templateAgent,omitempty"`
+	// Fence puts each VM behind the machine's proxy: no network device of its own, fake keys, and
+	// only the hosts in Allow.
+	Fence      bool                `json:"fence,omitempty"`
+	Allow      []string            `json:"allow,omitempty"`
+	ProjectCap int                 `json:"projectCap,omitempty"` // 0 means 20
+	Routes     map[string][]string `json:"routes,omitempty"`
+	Plain      map[string]bool     `json:"plain,omitempty"`
+	CAs        []vmegress.CA       `json:"cas,omitempty"`
+	// TemplateFenceable is whether the template can run fenced.
+	TemplateFenceable bool `json:"templateFenceable,omitempty"`
 }
 
 func (s *vmSettings) signIns() (names []string, values map[string]string) {
@@ -821,6 +833,18 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 			return usage
 		}
 		verb, name, rest = rest[0], rest[1], rest[2:]
+	case "fence":
+		if len(rest) == 0 || (rest[0] != "on" && rest[0] != "off") {
+			return usage
+		}
+		verb, rest = rest[0], rest[1:]
+	case "allow":
+		switch {
+		case len(rest) > 0 && rest[0] == "list":
+			verb, rest = "list", rest[1:]
+		case len(rest) > 1 && (rest[0] == "add" || rest[0] == "remove") && !strings.HasPrefix(rest[1], "-"):
+			verb, name, rest = rest[0], rest[1], rest[2:]
+		}
 	case "start", "stop", "destroy":
 		if len(rest) == 0 || strings.HasPrefix(rest[0], "-") {
 			return usage
@@ -828,7 +852,7 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 		name, rest = rest[0], rest[1:]
 	default:
 		// A near miss gets its correction, not the whole usage.
-		for _, known := range []string{"status", "on", "off", "only", "limits", "prepare", "setup", "signin", "start", "stop", "destroy"} {
+		for _, known := range []string{"status", "on", "off", "only", "limits", "prepare", "setup", "signin", "fence", "allow", "start", "stop", "destroy"} {
 			if mode != "" && (strings.HasPrefix(known, mode) || strings.HasPrefix(mode, known)) {
 				return fmt.Errorf("reet agent vm has no %q. Did you mean %s? reet agent vm help lists every command.", mode, known)
 			}
@@ -844,6 +868,10 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 	f.IntVar(&given.CPUs, "cpus", 0, "with limits: CPUs for each VM (1–32)")
 	f.IntVar(&given.MemoryMiB, "memory-mib", 0, "with limits: memory for each VM, in MiB (512–65536)")
 	f.IntVar(&given.DiskGiB, "disk-gib", 0, "with limits: the most a new VM's disk can grow to, in GiB (5–500)")
+	var to repeated
+	f.Var(&to, "to", "with signin set: a host a key may be swapped for its real value at, as host[:port][/path]; may repeat")
+	plain := f.Bool("plain", false, "with signin set: hand the value as it is, with no stand-in")
+	projectCap := f.Int("project-cap", 0, "with allow: the most hosts a project may add (0 is the default, 20)")
 	var agents repeated
 	f.Var(&agents, "agent", "with prepare: an agent to install; claude is the only name")
 	setup := f.String("setup", "", "with prepare: a script run in the template as its user, to install anything else")
@@ -858,6 +886,11 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 	f.Visit(func(v *flag.Flag) { set[v.Name] = true })
 	limitGiven := set["vms"] || set["cpus"] || set["memory-mib"] || set["disk-gib"]
 	prepareGiven := set["agent"] || set["setup"] || set["image"]
+	capGiven := set["project-cap"]
+	if (set["to"] || set["plain"]) && !(mode == "signin" && verb == "set") || (set["to"] && set["plain"]) ||
+		capGiven && (mode != "allow" || verb != "") || mode == "allow" && verb == "" && !capGiven {
+		return usage
+	}
 	if f.NArg() != 0 || (set["confirm"] && mode != "destroy") || (limitGiven && mode != "limits") || (prepareGiven && mode != "prepare") {
 		return usage
 	}
@@ -887,6 +920,14 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 		if err := vmhost.ValidSignIn(name, "x"); err != nil {
 			return err
 		}
+		if verb == "set" && strings.HasPrefix(name, "REET_") {
+			return fmt.Errorf("Names starting REET_ are reserved for reet's own values. Choose another name for %s.", name)
+		}
+		for _, r := range to {
+			if _, err := vmegress.ParseRoute(r); err != nil {
+				return err
+			}
+		}
 		value := ""
 		if verb == "set" {
 			if value, err = vmSecret(name, out); err != nil {
@@ -906,6 +947,8 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 				return fmt.Errorf("No sign-in named %s is handed to VMs.", name)
 			case verb == "remove":
 				delete(s.VMs.SignIns, name)
+				delete(s.VMs.Routes, name)
+				delete(s.VMs.Plain, name)
 			case !had && len(s.VMs.SignIns) >= vmhost.MaxSignIns:
 				return fmt.Errorf("This machine already hands its VMs %d sign-ins, the most it may. Remove one first.", vmhost.MaxSignIns)
 			default:
@@ -913,9 +956,47 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 					s.VMs.SignIns = map[string]string{}
 				}
 				s.VMs.SignIns[name] = value
+				if len(to) > 0 {
+					if s.VMs.Routes == nil {
+						s.VMs.Routes = map[string][]string{}
+					}
+					s.VMs.Routes[name] = slices.Clone(to)
+					delete(s.VMs.Plain, name)
+				}
+				if *plain {
+					if s.VMs.Plain == nil {
+						s.VMs.Plain = map[string]bool{}
+					}
+					s.VMs.Plain[name] = true
+					delete(s.VMs.Routes, name)
+				}
 			}
 			return nil
 		}); err != nil {
+			return err
+		}
+	case "fence":
+		if verb == "on" {
+			if err := vmFenceOn(path, out); err != nil {
+				return err
+			}
+		} else if err := vmFenceOff(path); err != nil {
+			return err
+		}
+	case "allow":
+		if verb == "list" {
+			c, err := loadAgentConfig(path)
+			if err != nil {
+				return err
+			}
+			if c.VMs != nil {
+				for _, a := range c.VMs.Allow {
+					fmt.Fprintln(out, a)
+				}
+			}
+			return nil
+		}
+		if err := vmAllow(path, verb, name, *projectCap, capGiven); err != nil {
 			return err
 		}
 	case "on", "off":
@@ -981,6 +1062,9 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 		missing := vmCheck(h, c, true)
 		printVMCheck(out, missing)
 		fmt.Fprintln(out, vmLimitsLine(c.VMs.limits()))
+		if on {
+			vmFenceStatus(out, c.VMs)
+		}
 		if info, err := os.Stat(h.Template()); err == nil {
 			fmt.Fprintf(out, "Template: made %s\n", info.ModTime().Local().Format("2006-01-02 15:04"))
 		}
@@ -1025,6 +1109,8 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 		}
 	case "limits":
 		fmt.Fprintln(out, vmLimitsLine(c.VMs.limits()))
+	case "fence":
+		fmt.Fprintf(out, "VMs started from now on are %s. VMs that are running keep their network until they stop.\n", map[string]string{"on": "fenced", "off": "unfenced"}[verb])
 	case "signin":
 		if verb == "set" {
 			fmt.Fprintf(out, "Each VM started from now on is handed %s.\n", name)

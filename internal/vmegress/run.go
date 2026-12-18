@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"sync"
+	"time"
 )
 
 // Config is what the agent hands the egress process over a pipe. It holds real keys: never log it or quote it.
@@ -19,7 +20,8 @@ type Config struct {
 	Listed []string
 }
 
-// RunHost reads the config, closes it, and serves each connection on the unix socket with a Proxy until ctx ends.
+// RunHost reads the config, closes it, and dials the unix socket QEMU listens on, serving each connection with a
+// Proxy. When a connection ends or a dial fails it dials again, until ctx ends.
 func RunHost(ctx context.Context, socket string, config io.Reader, log io.Writer) error {
 	return runHost(ctx, socket, config, log, nil)
 }
@@ -47,31 +49,16 @@ func runHost(ctx context.Context, socket string, config io.Reader, log io.Writer
 	if tune != nil {
 		tune(p)
 	}
-	os.Remove(socket)
-	l, err := net.Listen("unix", socket)
-	if err != nil {
-		return err
-	}
-	defer os.Remove(socket)
-	stop := context.AfterFunc(ctx, func() { l.Close() })
-	defer stop()
-	if err := os.Chmod(socket, 0o600); err != nil {
-		l.Close()
-		return err
-	}
-	var wg sync.WaitGroup
-	defer wg.Wait()
 	for {
-		c, err := l.Accept()
-		if err != nil {
-			l.Close()
-			if ctx.Err() != nil {
-				return nil
-			}
-			return err
+		if c, err := (&net.Dialer{}).DialContext(ctx, "unix", socket); err == nil {
+			p.ServeConn(ctx, c) // returns once QEMU's end, or the guest's bridge, has gone
+			c.Close()
 		}
-		wg.Add(1)
-		go func() { defer wg.Done(); p.ServeConn(ctx, c) }()
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(200 * time.Millisecond):
+		}
 	}
 }
 

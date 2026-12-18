@@ -12,7 +12,6 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"reflect"
 	"strconv"
@@ -33,7 +32,7 @@ func standIns(t *testing.T) (*Host, string) {
 	bin := t.TempDir()
 	script := func(name, body string) string {
 		path := filepath.Join(bin, name)
-		text := "#!/bin/sh\necho \"$@\" >> " + path + ".args\necho $$ > " + path + ".pid\necho " + name + " >> " + filepath.Join(bin, "order") + "\n" + body
+		text := "#!/bin/sh\necho \"$@\" >> " + path + ".args\necho $$ > " + path + ".pid\n" + body
 		if err := os.WriteFile(path, []byte(text), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -51,9 +50,10 @@ func standIns(t *testing.T) (*Host, string) {
 			"if [ -n \"$STANDIN_CONSOLE\" ]; then\nfor a; do case \"$a\" in\nfile:*) printf '%s\\n' \"$STANDIN_CONSOLE\" > \"${a#file:}\" ;;\n"+
 			// The first-boot disc is gone once a template is made: keep a copy for the test.
 			"file=*seed.iso,*) f=${a#file=}; cp \"${f%%,*}\" \"$(dirname \"$0\")/seed.iso\" ;;\nesac; done\nsleep 0.6\nexit 0\nfi\n"+wait),
-		// The VM's proxy: it keeps what it reads on file 3 beside the scripts, and makes its socket a moment later.
-		Reet: script("reet", "cat <&3 > \"$(dirname \"$0\")/reet.config\"\n[ -z \"$STANDIN_EGRESS_FAILS\" ] || { echo 'no such command' >&2; exit 1; }\n"+
-			"[ -n \"$STANDIN_EGRESS_SILENT\" ] || { for a; do sock=$a; done; sleep 0.2; : > \"$sock\"; echo socket >> \"$(dirname \"$0\")/order\"; }\n"+wait),
+		// The VM's proxy: it keeps what it reads on file 3 beside the scripts. STANDIN_EGRESS_FAILS makes it exit at
+		// once, and STANDIN_EGRESS_DEAF makes it never read file 3.
+		Reet: script("reet", "[ -n \"$STANDIN_EGRESS_DEAF\" ] || cat <&3 > \"$(dirname \"$0\")/reet.config\"\n"+
+			"[ -z \"$STANDIN_EGRESS_FAILS\" ] || { echo 'no such command' >&2; exit 1; }\n"+wait),
 		Accel:  "kvm",
 		settle: 300 * time.Millisecond,
 		// Only a loopback stub, with one name server behind it.
@@ -869,7 +869,7 @@ func TestAFencedVMHasNoNetworkDevice(t *testing.T) {
 	qemu := args(t, bin, "qemu")
 	for _, want := range []string{"-nodefaults", "-serial file:" + filepath.Join(dir, "console.log"),
 		"-device virtio-blk-pci,drive=d0", "-device virtio-serial-pci", "name=reet.0",
-		"-chardev socket,id=egress,path=" + filepath.Join(dir, "egress.sock") + ",reconnect=1",
+		"-chardev socket,id=egress,path=" + filepath.Join(dir, "egress.sock") + ",server=on,wait=off",
 		"-device virtserialport,chardev=egress,name=reet.1"} {
 		if !strings.Contains(qemu, want) {
 			t.Errorf("QEMU's arguments lack %q:\n%s", want, qemu)
@@ -898,8 +898,8 @@ func TestTheEgressProcessStartsBeforeQEMUAndGetsItsConfigOnAPipe(t *testing.T) {
 	if got, want := strings.TrimSpace(args(t, bin, "reet")), "agent vm egress --socket "+filepath.Join(dir, "egress.sock"); got != want {
 		t.Errorf("the proxy ran with %q, want %q", got, want)
 	}
-	if order, _ := os.ReadFile(filepath.Join(bin, "order")); string(order) != "qemu-img\nreet\nsocket\nqemu\n" {
-		t.Errorf("started in the order %q; QEMU must wait for the proxy's socket", order)
+	if r, _ := h.read("a"); r.EgressStart == 0 || r.EgressStart > r.QEMUStart {
+		t.Errorf("record = %+v: the proxy must start before QEMU", r)
 	}
 	var got vmegress.Config
 	b, _ := os.ReadFile(filepath.Join(bin, "reet.config"))
@@ -914,28 +914,6 @@ func TestTheEgressProcessStartsBeforeQEMUAndGetsItsConfigOnAPipe(t *testing.T) {
 	}
 }
 
-func TestAFencedVMsProxySocketIsHandedToTheUserQEMURunsAs(t *testing.T) {
-	if os.Geteuid() != 0 {
-		t.Skip("only root can hand a file to another user")
-	}
-	h, _ := standIns(t)
-	h.RunAs = "nobody"
-	if _, err := h.StartWith("a", fenced()); err != nil {
-		t.Fatal(err)
-	}
-	nobody, err := user.Lookup("nobody")
-	if err != nil {
-		t.Skip(err)
-	}
-	info, err := os.Stat(filepath.Join(h.Dir, "a", "egress.sock"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if uid := info.Sys().(*syscall.Stat_t).Uid; strconv.Itoa(int(uid)) != nobody.Uid {
-		t.Fatalf("the proxy's socket belongs to %d, want nobody (%s)", uid, nobody.Uid)
-	}
-}
-
 func TestStoppingAFencedVMEndsItsEgressProcess(t *testing.T) {
 	h, _ := standIns(t)
 	if _, err := h.StartWith("a", fenced()); err != nil {
@@ -945,6 +923,7 @@ func TestStoppingAFencedVMEndsItsEgressProcess(t *testing.T) {
 	if !r.Fenced || !sameProcess(r.EgressPid, r.EgressStart) {
 		t.Fatalf("record = %+v, want a fenced VM with its proxy running", r)
 	}
+	os.WriteFile(filepath.Join(h.Dir, "a", "egress.sock"), nil, 0o600) // QEMU leaves its socket behind
 	if err := h.Stop("a", 0); err != nil {
 		t.Fatal(err)
 	}
@@ -1014,17 +993,22 @@ func TestAKeptFenceableDiskStaysFenceableUnfenced(t *testing.T) {
 	}
 }
 
-func TestAProxyThatDoesNotStartStartsNothingElse(t *testing.T) {
-	for _, env := range []string{"STANDIN_EGRESS_FAILS", "STANDIN_EGRESS_SILENT"} {
+func TestAProxyThatDoesNotStartLeavesNothingRunning(t *testing.T) {
+	for _, env := range []string{"STANDIN_EGRESS_FAILS", "STANDIN_EGRESS_DEAF"} {
 		t.Run(env, func(t *testing.T) {
 			h, bin := standIns(t)
 			t.Setenv(env, "1")
-			_, err := h.StartWith("a", fenced())
+			o := fenced()
+			// More than a pipe holds, so a proxy that never reads it would block the write.
+			o.Fence.Rules.Allow = []string{strings.Repeat("a", 128<<10)}
+			_, err := h.StartWith("a", o)
 			if err == nil || !strings.HasPrefix(err.Error(), "the VM's proxy did not start") || strings.Contains(err.Error(), "ghp_") {
 				t.Fatalf("StartWith = %v", err)
 			}
-			if args(t, bin, "qemu") != "" {
-				t.Fatal("QEMU was started without its proxy")
+			if pid, err := os.ReadFile(filepath.Join(bin, "qemu.pid")); err == nil {
+				if n, _ := strconv.Atoi(strings.TrimSpace(string(pid))); !gone(n, mustStart(n)) {
+					t.Fatal("QEMU is still running without its proxy")
+				}
 			}
 			pid, _ := os.ReadFile(filepath.Join(bin, "reet.pid"))
 			if n, _ := strconv.Atoi(strings.TrimSpace(string(pid))); n == 0 || !gone(n, mustStart(n)) {
@@ -1069,5 +1053,21 @@ func TestStartingAgainEndsAQEMULeftWithoutItsProxy(t *testing.T) {
 	}
 	if !gone(r.QEMUPid, r.QEMUStart) {
 		t.Fatal("the earlier QEMU still runs on the same disk")
+	}
+}
+
+func TestAQEMUWhoseProxyDiedStillCountsAgainstTheLimit(t *testing.T) {
+	h, _ := standIns(t)
+	h.Limits.MaxVMs = 1
+	if _, err := h.StartWith("a", fenced()); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := h.read("a")
+	syscall.Kill(r.EgressPid, syscall.SIGKILL)
+	if !gone(r.EgressPid, r.EgressStart) {
+		t.Fatal("the stand-in did not die")
+	}
+	if _, err := h.Start("b"); err == nil || err.Error() != "This machine runs at most 1 VMs at once and 1 are running." {
+		t.Fatalf("Start = %v", err)
 	}
 }

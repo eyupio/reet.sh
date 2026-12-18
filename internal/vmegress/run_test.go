@@ -20,10 +20,16 @@ import (
 	"golang.org/x/net/http2"
 )
 
-// startHost runs RunHost on a socket in a temporary directory, with tune applied to its proxy.
-func startHost(t *testing.T, cfg Config, log io.Writer, tune func(*Proxy)) (socket string, stop func() error) {
+// startHost listens on a socket in a temporary directory, as QEMU does, and runs RunHost against it with tune applied
+// to its proxy.
+func startHost(t *testing.T, cfg Config, log io.Writer, tune func(*Proxy)) (l net.Listener, stop func() error) {
 	t.Helper()
-	socket = filepath.Join(t.TempDir(), "egress.sock")
+	socket := filepath.Join(t.TempDir(), "egress.sock")
+	l, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
 	raw, err := json.Marshal(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -31,14 +37,6 @@ func startHost(t *testing.T, cfg Config, log io.Writer, tune func(*Proxy)) (sock
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- runHost(ctx, socket, bytes.NewReader(raw), log, tune) }()
-	for end := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if c, err := net.Dial("unix", socket); err == nil {
-			c.Close()
-			break
-		} else if time.Now().After(end) {
-			t.Fatal(err)
-		}
-	}
 	var once bool
 	stop = func() error {
 		if !once {
@@ -48,14 +46,16 @@ func startHost(t *testing.T, cfg Config, log io.Writer, tune func(*Proxy)) (sock
 		return <-done
 	}
 	t.Cleanup(func() { cancel() })
-	return socket, stop
+	return l, stop
 }
 
-func guestOn(t *testing.T, socket string) *http2.ClientConn {
+// guestOn waits for the egress process to dial the listener, and is the guest's end of that connection.
+func guestOn(t *testing.T, l net.Listener) *http2.ClientConn {
 	t.Helper()
-	c, err := net.Dial("unix", socket)
+	l.(*net.UnixListener).SetDeadline(time.Now().Add(5 * time.Second))
+	c, err := l.Accept()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("the egress process did not dial: %v", err)
 	}
 	cc, err := (&http2.Transport{AllowHTTP: true}).NewClientConn(c)
 	if err != nil {
@@ -65,15 +65,12 @@ func guestOn(t *testing.T, socket string) *http2.ClientConn {
 	return cc
 }
 
-func TestTheEgressProcessServesEachConnectionAfresh(t *testing.T) {
+func TestTheEgressProcessDialsAgainAndServesEachConnectionAfresh(t *testing.T) {
 	echo := echoServer(t)
-	socket, stop := startHost(t, Config{Rules: Rules{Allow: []string{"echo.test"}}}, io.Discard,
+	l, stop := startHost(t, Config{Rules: Rules{Allow: []string{"echo.test"}}}, io.Discard,
 		func(p *Proxy) { p.Dial = (&dialTo{addr: echo}).Dial })
-	if fi, err := os.Stat(socket); err != nil || fi.Mode().Perm() != 0o600 {
-		t.Fatalf("socket %v %v, want mode 0600", fi, err)
-	}
 	for i := 0; i < 2; i++ {
-		cc := guestOn(t, socket)
+		cc := guestOn(t, l) // the second is a dial made after QEMU's end closed the first
 		resp, tun := connect(t, cc, "echo.test:80")
 		if resp.StatusCode != 200 {
 			t.Fatalf("connection %d: status %d", i, resp.StatusCode)
@@ -89,26 +86,23 @@ func TestTheEgressProcessServesEachConnectionAfresh(t *testing.T) {
 	if err := stop(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(socket); !os.IsNotExist(err) {
-		t.Errorf("the socket file is left behind: %v", err)
+	if _, err := os.Stat(l.Addr().String()); err != nil {
+		t.Errorf("the egress process removed QEMU's socket: %v", err)
 	}
 }
 
-func TestTheEgressProcessReplacesAStaleSocketFile(t *testing.T) {
-	dir := t.TempDir()
-	socket := filepath.Join(dir, "egress.sock")
-	os.WriteFile(socket, []byte("old"), 0o600)
+func TestTheEgressProcessDialsUntilTheSocketIsThere(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "egress.sock")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- RunHost(ctx, socket, strings.NewReader(`{}`), io.Discard) }()
-	for end := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if c, err := net.Dial("unix", socket); err == nil {
-			c.Close()
-			break
-		} else if time.Now().After(end) {
-			t.Fatal(err)
-		}
+	time.Sleep(300 * time.Millisecond) // QEMU has not made its socket yet
+	l, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer l.Close()
+	guestOn(t, l)
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)
@@ -156,11 +150,11 @@ func TestNoRealValueReachesTheLogOrAnError(t *testing.T) {
 		{Name: "ANTHROPIC_API_KEY", Real: realAnt, Fake: fakeAnt, Routes: []Route{{Host: "api.anthropic.com"}}},
 	}}}
 	log := &logBuf{}
-	socket, stop := startHost(t, cfg, log, func(p *Proxy) {
+	l, stop := startHost(t, cfg, log, func(p *Proxy) {
 		p.Dial = (&dialTo{addr: srv.Listener.Addr().String()}).Dial
 		p.Upstream = &tls.Config{RootCAs: up, ServerName: "example.com"}
 	})
-	cc := guestOn(t, socket)
+	cc := guestOn(t, l)
 	var received strings.Builder
 	var errs []error
 	send := func(host, key, target string) {

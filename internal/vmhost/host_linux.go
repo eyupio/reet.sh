@@ -12,7 +12,6 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -262,7 +261,8 @@ func (h *Host) StartWith(name string, o StartOptions) (VM, error) {
 		if vm.Running && vm.Name == name {
 			return VM{}, fmt.Errorf("%s is already running", name)
 		}
-		if vm.Running {
+		// A QEMU whose proxy has gone is not running, but holds its share of the machine until it is stopped.
+		if r, err := h.read(vm.Name); err == nil && vm.Name != name && sameProcess(r.QEMUPid, r.QEMUStart) {
 			running++
 		}
 	}
@@ -408,7 +408,9 @@ func (h *Host) boot(name, dir, disk, base string, limits Limits, o StartOptions,
 		// -nodefaults keeps QEMU from adding a NIC of its own. What it also
 		// drops (a display, a monitor, a parallel port, a CD drive) no VM uses.
 		args = append(args, "-nodefaults",
-			"-chardev", "socket,id=egress,path="+in("egress.sock")+",reconnect=1",
+			// QEMU makes the socket before it changes user, in the VM's private directory, so only this user's proxy
+			// reaches it.
+			"-chardev", "socket,id=egress,path="+in("egress.sock")+",server=on,wait=off",
 			"-device", "virtserialport,chardev=egress,name=reet.1")
 	} else {
 		args = append(args, "-netdev", "socket,id=n0,fd=3", "-device", "virtio-net-pci,netdev=n0")
@@ -462,9 +464,9 @@ func (h *Host) boot(name, dir, disk, base string, limits Limits, o StartOptions,
 	return VM{Name: name, Running: true, Fenced: r.Fenced, PID: r.QEMUPid, StartedAt: r.StartedAt}, nil
 }
 
-// startEgress starts a fenced VM's proxy as this user, hands it fence on a
-// pipe, and returns once it listens on socket, which it gives the user QEMU
-// runs as. A proxy that does not get that far is ended.
+// startEgress starts a fenced VM's proxy as this user and hands it fence on
+// a pipe. The proxy dials QEMU's end of socket, and dials again whenever
+// that connection ends. A proxy that does not take its config is ended.
 func (h *Host) startEgress(socket string, fence *vmegress.Config,
 	start func(string, *os.File, string, ...string) (*exec.Cmd, chan struct{}, error)) (*exec.Cmd, chan struct{}, error) {
 	failed := func(why string) error {
@@ -478,62 +480,31 @@ func (h *Host) startEgress(socket string, fence *vmegress.Config,
 	if err != nil {
 		return nil, nil, failed(err.Error())
 	}
-	defer write.Close()
 	cmd, exited, err := start("egress.out", read, h.Reet, "agent", "vm", "egress", "--socket", socket)
 	read.Close()
 	if err != nil {
+		write.Close()
 		return nil, nil, failed(err.Error())
 	}
-	_, err = write.Write(config)
-	write.Close()
-	if err == nil {
-		err = h.awaitSocket(socket, exited)
-	}
-	if err == nil && h.RunAs != "" {
-		err = handTo(socket, h.RunAs)
+	// Written aside: a proxy that never reads would hold the start, and the machine's lock, for good.
+	written := make(chan error, 1)
+	go func() {
+		_, err := write.Write(config)
+		write.Close()
+		written <- err
+	}()
+	select {
+	case err = <-written:
+	case <-time.After(5 * time.Second):
+		err = errors.New("it did not read its configuration within 5 seconds")
 	}
 	if err != nil {
-		cmd.Process.Kill()
+		cmd.Process.Kill() // which ends the write above too
 		<-exited
 		out, _ := os.ReadFile(filepath.Join(filepath.Dir(socket), "egress.out"))
 		return nil, nil, failed(said(out, err))
 	}
 	return cmd, exited, nil
-}
-
-// awaitSocket waits for the proxy to listen, for 5 seconds at most.
-func (h *Host) awaitSocket(socket string, exited chan struct{}) error {
-	for end := time.Now().Add(5 * time.Second); ; {
-		if _, err := os.Lstat(socket); err == nil {
-			return nil
-		}
-		if time.Now().After(end) {
-			return errors.New("it made no socket within 5 seconds")
-		}
-		select {
-		case <-exited:
-			return errors.New("it exited at once and said nothing")
-		case <-time.After(50 * time.Millisecond):
-		}
-	}
-}
-
-// handTo gives the file at path to the user called name, so that QEMU,
-// once it has changed to that user, can still connect to it.
-func handTo(path, name string) error {
-	u, err := user.Lookup(name)
-	if err != nil {
-		return err
-	}
-	uid, err := strconv.Atoi(u.Uid)
-	if err != nil {
-		return err
-	}
-	gid, err := strconv.Atoi(u.Gid)
-	if err != nil {
-		return err
-	}
-	return os.Chown(path, uid, gid)
 }
 
 // place is the directory of the VM called name, once it is sure that name

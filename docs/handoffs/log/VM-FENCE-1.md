@@ -71,9 +71,9 @@ each.
   start records name and fake in the VM's `vm.json` (never a real value) and the next start hands the same fake, also
   when the real key has changed. An unfenced start keeps them for the next fenced one.
 - The proxy bounds what a guest can make it hold: 256 tunnels and requests in flight per VM (one more is refused with
-  429 and logged), 100 streams per HTTP/2 connection, 64 KiB of request headers, a 10-second header wait and a 5-minute
-  idle close on opened connections, and upstream a 10-second TLS handshake, 1 MiB of response headers and 10 minutes
-  for them to start. Nothing caps a stream's whole life. The channel itself has no idle close, which would only make
+  429 and logged), 100 streams per opened HTTP/2 connection (272 on the channel, so the 257th reaches that refusal),
+  64 KiB of request headers, a 10-second header wait and a 5-minute idle close on opened connections, and upstream a
+  10-second TLS handshake, 1 MiB of response headers and 10 minutes for them to start. Nothing caps a stream's whole life. The channel itself has no idle close, which would only make
   the guest's bridge reconnect.
 - A 1xx response (such as 103 Early Hints) carried a real key back to the guest, as ReverseProxy writes those headers
   without ModifyResponse. They are now put back to the fake too.

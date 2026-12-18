@@ -51,8 +51,9 @@ type logLine struct {
 // Bounds on what a hostile guest can make the proxy hold. None limits how long a stream lives: the agent's own
 // streams and git pushes are long.
 const (
-	maxStreams             = 100              // streams at once on one HTTP/2 connection, the channel's or an opened one's
+	maxStreams             = 100              // streams at once on an opened HTTP/2 connection
 	maxInFlight            = 256              // tunnels and requests at once for one VM, so its keys' rate limits are not all spent
+	channelStreams         = maxInFlight + 16 // above maxInFlight: the bridge waits for a stream, so the one past the cap must reach take
 	maxHeaderBytes         = 64 << 10         // a request's headers; real ones are a few KiB
 	readHeaderTimeout      = 10 * time.Second // an opened HTTP/1.1 connection's next request's headers
 	idleTimeout            = 5 * time.Minute  // an opened connection with nothing in flight
@@ -167,7 +168,7 @@ func (p *Proxy) ServeConn(ctx context.Context, c net.Conn) {
 		MaxResponseHeaderBytes: maxResponseHeaderBytes,
 	}
 	defer tr.CloseIdleConnections()
-	(&http2.Server{MaxConcurrentStreams: maxStreams}).ServeConn(c, &http2.ServeConnOpts{Context: ctx, BaseConfig: quiet, Handler: http.HandlerFunc(
+	(&http2.Server{MaxConcurrentStreams: channelStreams}).ServeConn(c, &http2.ServeConnOpts{Context: ctx, BaseConfig: quiet, Handler: http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodConnect {
 				p.connect(w, r, tr)

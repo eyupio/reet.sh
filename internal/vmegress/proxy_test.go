@@ -590,14 +590,39 @@ func TestAnInformationalResponseCarriesNoRealValue(t *testing.T) {
 // A hostile guest's requests are bounded in size and number, so it cannot run the proxy out of memory or hold
 // thousands of requests open against a host with a key.
 func TestAGuestsRequestsAreBounded(t *testing.T) {
+	// The bridge waits for a free stream on the channel, so the channel must let through more than the VM's cap:
+	// the one past the cap is then refused and logged, not left waiting.
 	t.Run("the channel's streams", func(t *testing.T) {
-		cc := guest(t, &Proxy{Dial: (&dialTo{addr: echoServer(t)}).Dial})
-		if err := cc.Ping(context.Background()); err != nil {
-			t.Fatal(err)
+		log := &logBuf{}
+		p := &Proxy{Rules: Rules{Allow: []string{"example.org"}}, Dial: (&dialTo{addr: echoServer(t)}).Dial, Log: log}
+		cc := guest(t, p)
+		for i := range maxInFlight {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			pr, pw := io.Pipe()
+			t.Cleanup(func() { pw.Close() })
+			req := (&http.Request{Method: http.MethodConnect, Host: "example.org:443", URL: &url.URL{Host: "example.org:443"},
+				Header: http.Header{}, Body: pr}).WithContext(ctx)
+			resp, err := cc.RoundTrip(req)
+			cancel()
+			if err != nil || resp.StatusCode != 200 {
+				t.Fatalf("tunnel %d: %v %v", i+1, resp, err)
+			}
+			t.Cleanup(func() { resp.Body.Close() })
 		}
-		if got := cc.State().MaxConcurrentStreams; got != maxStreams {
-			t.Fatalf("the channel allows %d streams at once", got)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		req := (&http.Request{Method: http.MethodConnect, Host: "example.org:443", URL: &url.URL{Host: "example.org:443"},
+			Header: http.Header{}, Body: http.NoBody}).WithContext(ctx)
+		resp, err := cc.RoundTrip(req)
+		if err != nil {
+			t.Fatalf("tunnel %d was left waiting: %v", maxInFlight+1, err)
 		}
+		body, _ := io.ReadAll(resp.Body)
+		line := "reet: this VM has too many connections open at once."
+		if resp.StatusCode != http.StatusTooManyRequests || string(body) != line+"\n" {
+			t.Fatalf("tunnel %d: %d %q", maxInFlight+1, resp.StatusCode, body)
+		}
+		checkLine(t, log.lines(t, 1)[0], "example.org", 443, "refuse", nil, line)
 	})
 	t.Run("request headers", func(t *testing.T) {
 		var hits atomic.Int32

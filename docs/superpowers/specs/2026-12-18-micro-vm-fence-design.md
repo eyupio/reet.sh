@@ -195,7 +195,9 @@ because the agent's own streams and git pushes are long. **(decided)**
 - One VM has at most 256 tunnels and requests in flight at once (each `CONNECT`, plain request, and request inside an
   opened connection). One more is refused with 429, `reet: this VM has too many connections open at once.`, and
   logged in `egress.log` like any refusal.
-- The channel and each opened HTTP/2 connection take at most 100 streams at once.
+- Each opened HTTP/2 connection takes at most 100 streams at once. The channel takes 16 more than the VM's 256, because
+  the guest's bridge waits for a free stream: with less, the connection past the limit would wait silently instead of
+  being refused and logged.
 - A request's headers may be 64 KiB. An opened connection waits 10 seconds for a request's headers over HTTP/1.1 and
   closes after 5 minutes with nothing in flight. The channel itself has no idle limit: closing it would only make
   the guest's bridge open it again.

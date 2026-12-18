@@ -279,7 +279,7 @@ func (h *Host) StartWith(name string, o StartOptions) (VM, error) {
 	switch info, err := os.Lstat(dir); {
 	case errors.Is(err, os.ErrNotExist):
 		if o.Fence != nil && !o.Fenceable {
-			return VM{}, ErrNotFenceable
+			return VM{}, ErrTemplateNotFenceable
 		}
 		// qemu-img would make the smaller disk without a word, and the guest
 		// would find its filesystem cut short.

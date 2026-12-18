@@ -195,9 +195,9 @@ func vmRelays(ctx context.Context, c agentConfig, version string) ([]string, err
 	return relays, nil
 }
 
-// vmNotFenceable is why a kept VM from before the fence is not started fenced, with the one-off way to push its work.
+// vmNotFenceable is why a kept VM from an old template is not started fenced, with the one-off way to push its work.
 func vmNotFenceable(name string) string {
-	return fmt.Sprintf("%s was made before this machine was fenced, so it cannot start fenced. To push its work, start it once unfenced: reet agent vm start %s --unfenced-once", name, name)
+	return fmt.Sprintf("%s was made from a template from before VMs could be fenced, so it cannot start fenced. To push its work, start it once unfenced: reet agent vm start %s --unfenced-once", name, name)
 }
 
 // vmFenceOn fences the machine's VMs. A key with no route stops it, and the names are printed.

@@ -79,4 +79,9 @@ type StartOptions struct {
 	Fenceable bool
 }
 
-var ErrNotFenceable = errors.New("This VM was made before its machine was fenced, and cannot run fenced.")
+var (
+	// ErrNotFenceable refuses a kept VM whose disk was made from a template that cannot run fenced.
+	ErrNotFenceable = errors.New("This VM was made from a template from before VMs could be fenced, and cannot run fenced.")
+	// ErrTemplateNotFenceable refuses a new VM fenced while the template cannot run fenced.
+	ErrTemplateNotFenceable = errors.New("This machine's template was made before VMs could be fenced. Make a new one with reet agent vm prepare.")
+)

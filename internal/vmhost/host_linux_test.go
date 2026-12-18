@@ -992,7 +992,7 @@ func TestAKeptDiskMadeUnfencedIsRefusedFenced(t *testing.T) {
 	o := fenced()
 	o.Fenceable = true // only the disk's own mark counts
 	if _, err := h.StartWith("a", o); !errors.Is(err, ErrNotFenceable) ||
-		err.Error() != "This VM was made before its machine was fenced, and cannot run fenced." {
+		err.Error() != "This VM was made from a template from before VMs could be fenced, and cannot run fenced." {
 		t.Fatalf("StartWith = %v, want ErrNotFenceable", err)
 	}
 	if args(t, bin, "qemu") != before || args(t, bin, "reet") != "" {
@@ -1000,6 +1000,19 @@ func TestAKeptDiskMadeUnfencedIsRefusedFenced(t *testing.T) {
 	}
 	if r, _ := h.read("a"); r.Fenceable {
 		t.Fatal("the disk's mark changed")
+	}
+}
+
+func TestANewVMFromATemplateThatCannotRunFencedIsRefused(t *testing.T) {
+	h, bin := standIns(t)
+	o := fenced()
+	o.Fenceable = false
+	if _, err := h.StartWith("a", o); !errors.Is(err, ErrTemplateNotFenceable) ||
+		err.Error() != "This machine's template was made before VMs could be fenced. Make a new one with reet agent vm prepare." {
+		t.Fatalf("StartWith = %v, want ErrTemplateNotFenceable", err)
+	}
+	if args(t, bin, "qemu-img") != "" || args(t, bin, "reet") != "" {
+		t.Fatal("something was made for a refused VM")
 	}
 }
 

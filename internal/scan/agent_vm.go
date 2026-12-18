@@ -1289,6 +1289,17 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 		fmt.Fprintln(out, vmLimitsLine(c.VMs.limits()))
 	case "fence":
 		fmt.Fprintf(out, "%s\n", map[string]string{"on": "VMs will start fenced. Running VMs stay unfenced until they stop.", "off": "VMs will start unfenced. Running VMs keep the fence until they stop."}[verb])
+		// A template that cannot run fenced would refuse every new VM, so a new one is made, as prepare makes it.
+		if _, err := os.Stat(h.Template()); verb == "on" && err == nil && !c.VMs.TemplateFenceable {
+			fmt.Fprintln(out, "This machine's template was made before VMs could be fenced, so reet is making a new one. A --setup script is not run again: run reet agent vm prepare --setup FILE afterwards if it had one.")
+			again := []string{"prepare", "--config", path}
+			if c.VMs.TemplateAgent == "claude" {
+				again = append(again, "--agent", "claude")
+			}
+			if err := agentVM(again, out, version, false); err != nil {
+				return err
+			}
+		}
 	case "signin":
 		if verb == "set" {
 			fmt.Fprintf(out, "Each VM started from now on is handed %s.\n", name)

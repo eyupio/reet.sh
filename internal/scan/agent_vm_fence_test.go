@@ -335,7 +335,7 @@ func keptFromBefore(t *testing.T) (config string, h *vmhost.Host, served *[]map[
 	return config, h, served
 }
 
-const notFenceableA = "a was made before this machine was fenced, so it cannot start fenced. To push its work, start it once unfenced: reet agent vm start a --unfenced-once"
+const notFenceableA = "a was made from a template from before VMs could be fenced, so it cannot start fenced. To push its work, start it once unfenced: reet agent vm start a --unfenced-once"
 
 func TestAFencedStartHandsFakesAndTheAuthority(t *testing.T) {
 	config, h, served := fencedMachine(t)
@@ -552,5 +552,47 @@ func TestTheVMReportStopsAFencedVMWhoseProxyDied(t *testing.T) {
 		if time.Now().After(end) {
 			t.Fatal("QEMU still runs without its proxy after a report")
 		}
+	}
+}
+
+func TestFenceOnMakesANewTemplateWhenTheCurrentOneCannotRunFenced(t *testing.T) {
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	_, asked := preparing(t)
+	if err := os.MkdirAll(h.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.Template(), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := editAgentConfig(config, func(c *agentConfig) error { c.VMs.TemplateAgent = "claude"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	out := vmOK(t, config, "fence", "on")
+	if !strings.Contains(out, "This machine's template was made before VMs could be fenced, so reet is making a new one.") ||
+		!strings.Contains(out, "The template is ready.") || len(*asked) != 1 || len((*asked)[0].Setup) != 1 {
+		t.Fatalf("out %q, prepared %+v", out, *asked)
+	}
+	if s := vmSettingsOf(t, config); !s.Fence || !s.TemplateFenceable || s.TemplateAgent != "claude" {
+		t.Fatalf("settings %+v", s)
+	}
+	vmOK(t, config, "fence", "on") // a template that can run fenced is kept
+	if len(*asked) != 1 {
+		t.Fatalf("prepared again: %d", len(*asked))
+	}
+}
+
+func TestANewVMFromATemplateThatCannotRunFencedNamesPrepare(t *testing.T) {
+	config, h, served := fencedMachine(t)
+	vmOK(t, config, "fence", "on")
+	const want = "This machine's template was made before VMs could be fenced. Make a new one with reet agent vm prepare."
+	if _, err := vm(t, config, "start", "a"); err == nil || err.Error() != want {
+		t.Fatalf("err %v", err)
+	}
+	if r := makeVM(t, t.Context(), config, "b"); r != vmFailed(want) {
+		t.Fatalf("the controller's start: %+v", r)
+	}
+	if vms, _ := h.List(); len(vms) != 0 || len(*served) != 0 {
+		t.Fatalf("the VMs %+v, served %v", vms, *served)
 	}
 }

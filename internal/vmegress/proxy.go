@@ -104,6 +104,11 @@ func (p *Proxy) log(l logLine) {
 func (p *Proxy) ServeConn(ctx context.Context, c net.Conn) {
 	stop := context.AfterFunc(ctx, func() { c.Close() })
 	defer stop()
+	// Each transport adjusts the config it is given, so connections must not share one.
+	var upstream *tls.Config
+	if p.Upstream != nil {
+		upstream = p.Upstream.Clone()
+	}
 	tr := &http.Transport{
 		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
 			h, ps, _ := net.SplitHostPort(addr)
@@ -114,7 +119,7 @@ func (p *Proxy) ServeConn(ctx context.Context, c net.Conn) {
 			}
 			return c, nil
 		},
-		TLSClientConfig:   p.Upstream,
+		TLSClientConfig:   upstream,
 		ForceAttemptHTTP2: true,
 	}
 	defer tr.CloseIdleConnections()

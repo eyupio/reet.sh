@@ -235,9 +235,26 @@ func (s *Store) SyncMachinesFor(uid int64, now time.Time) ([]SyncMachine, error)
 		}
 		installing, removing := false, false
 		look := func(name string, rows []reportedRow, want DesiredSkill, install bool) {
-			switch machineSkillState(rows, want, install, !install) {
+			kept := make([]reportedRow, 0, len(rows))
+			for _, r := range rows {
+				folder := r.folder
+				if !ownfolders.Has(folder) {
+					folder = ""
+				}
+				if r.state == "failed" && folder != "" && r.digest != "" && dismissed[m.AgentID][r.folder+"\x00"+strings.ToLower(name)] == r.digest {
+					m.Dismissed = append(m.Dismissed, SyncFailure{Name: name, Detail: r.detail, Folder: folder, Digest: r.digest, Reason: r.reason})
+					continue
+				}
+				kept = append(kept, r)
+			}
+			// A skill whose only rows are dismissed copies stays hidden until the
+			// remaining rows show work still to do, such as a stale managed copy.
+			if len(kept) == 0 && len(rows) > 0 {
+				return
+			}
+			switch machineSkillState(kept, want, install, !install) {
 			case "failed":
-				for _, r := range rows {
+				for _, r := range kept {
 					if r.state != "failed" {
 						continue
 					}
@@ -245,12 +262,7 @@ func (s *Store) SyncMachinesFor(uid int64, now time.Time) ([]SyncMachine, error)
 					if !ownfolders.Has(folder) {
 						folder = ""
 					}
-					f := SyncFailure{Name: name, Detail: r.detail, Folder: folder, Digest: r.digest, Reason: r.reason}
-					if folder != "" && r.digest != "" && dismissed[m.AgentID][r.folder+"\x00"+strings.ToLower(name)] == r.digest {
-						m.Dismissed = append(m.Dismissed, f)
-						continue
-					}
-					m.Failed = append(m.Failed, f)
+					m.Failed = append(m.Failed, SyncFailure{Name: name, Detail: r.detail, Folder: folder, Digest: r.digest, Reason: r.reason})
 					break
 				}
 			case "pending":

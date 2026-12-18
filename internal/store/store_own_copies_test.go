@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/skillbundle"
 )
@@ -55,6 +56,40 @@ func TestOwnCopyDismissalHidesUntilTheCopyDigestChanges(t *testing.T) {
 	}
 	if m = syncMachineOf(t, s, uid, "elitebook", reportT0); len(m.Failed) != 1 || len(m.Dismissed) != 0 {
 		t.Fatalf("undone: %+v", m)
+	}
+}
+
+// A dismissed copy does not hide a stale managed copy once the library changes.
+func TestOwnCopyDismissalStillReportsStaleManagedCopy(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	savedWrittenSkill(t, s, uid, "alpha", false)
+	agent := reportAgent(t, s, uid, "elitebook")
+	var itemID string
+	if err := s.db.QueryRow(`SELECT id FROM library_items WHERE user_id=? AND lower(name)='alpha'`, uid).Scan(&itemID); err != nil {
+		t.Fatal(err)
+	}
+	oldDigest := itemDigest(t, s, uid, itemID)
+	d1 := strings.Repeat("a", 64)
+	reportOf(t, s, uid, agent, reportT0,
+		installedAt("alpha", oldDigest),
+		SkillReportEntry{Folder: "~/.codex/skills", Name: "alpha", State: "failed", Digest: d1, Detail: "Codex has its own copy", Reason: "differs"})
+	if err := s.DismissOwnCopyFor(uid, agent, "~/.codex/skills", "alpha", d1, reportT0); err != nil {
+		t.Fatal(err)
+	}
+	m := syncMachineOf(t, s, uid, "elitebook", reportT0)
+	if m.State != "ok" || len(m.Failed) != 0 || len(m.Dismissed) != 1 || len(m.Waiting) != 0 {
+		t.Fatalf("before the library changed: %+v", m)
+	}
+	if _, err := s.SaveHostedSkill(uid, canonicalHostedFixture("alpha", "Written again")); err != nil {
+		t.Fatal(err)
+	}
+	if itemDigest(t, s, uid, itemID) == oldDigest {
+		t.Fatal("saving the skill did not change its revision")
+	}
+	m = syncMachineOf(t, s, uid, "elitebook", reportT0.Add(time.Second))
+	if m.State != "installing" || len(m.Failed) != 0 || len(m.Dismissed) != 1 || !reflect.DeepEqual(m.Waiting, []string{"alpha"}) {
+		t.Fatalf("after the library changed: %+v", m)
 	}
 }
 

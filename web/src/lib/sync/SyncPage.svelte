@@ -108,7 +108,7 @@
     return `Trying ${andList(names)} again on ${m.host}.`
   })
 
-  const removeCopy = (m: SyncMachine, f: SyncMachine['failed'][number], force = false) => act(m, `remove-copy:${f.name}${force ? ':force' : ''}`, async () => {
+  const removeCopy = (m: SyncMachine, f: SyncMachine['failed'][number], force = false) => act(m, `remove-copy:${f.name}:${f.folder ?? ''}${force ? ':force' : ''}`, async () => {
     if (!f.folder) return ''
     await removeMachineCopy(m.agentId, f.folder, f.name, force)
     return force
@@ -116,13 +116,13 @@
       : `Asked ${m.host} to remove ${f.folder}/${f.name}. The copy goes only if it matches your library's.`
   })
 
-  const dismissCopy = (m: SyncMachine, f: SyncMachine['failed'][number]) => act(m, `dismiss-copy:${f.name}`, async () => {
+  const dismissCopy = (m: SyncMachine, f: SyncMachine['failed'][number]) => act(m, `dismiss-copy:${f.name}:${f.folder ?? ''}`, async () => {
     if (!f.folder) return ''
     await dismissMachineCopy(m.agentId, f.folder, f.name, f.digest ?? '')
     return `Dismissed the copy of ${f.name} in ${f.folder} on ${m.host} until its files change.`
   })
 
-  const undoDismiss = (m: SyncMachine, f: SyncMachine['failed'][number]) => act(m, `undo-dismiss:${f.name}`, async () => {
+  const undoDismiss = (m: SyncMachine, f: SyncMachine['failed'][number]) => act(m, `undo-dismiss:${f.name}:${f.folder ?? ''}`, async () => {
     if (!f.folder) return ''
     await undoDismissMachineCopy(m.agentId, f.folder, f.name)
     return `Showing the copy of ${f.name} in ${f.folder} on ${m.host} again.`
@@ -203,19 +203,19 @@
                 <p class="health" data-tone={line.tone}><span class="dot" aria-hidden="true"></span>{line.text}</p>
                 {#if m.state === 'failed'}
                   <ul class="why">
-                    {#each m.failed as f (f.name)}
+                    {#each m.failed as f (`${f.name}:${f.folder ?? ''}`)}
                       <li>
                         <span><strong>{f.name}</strong>{f.detail ? `: ${f.detail}` : ''}</span>
                         {#if canWrite && f.folder}
                           {#if differingOwnCopy(f)}
                             <button type="button" class="btn quiet" aria-label={`Compare the copy of ${f.name} in ${f.folder} on ${m.host}`} onclick={() => (comparingCopy = { m, f })}>Compare…</button>
                           {/if}
-                          <button type="button" class="btn quiet" disabled={!!busy[`remove-copy:${f.name}:${m.agentId}`]} aria-label={`Remove the copy of ${f.name} in ${f.folder} on ${m.host}`} onclick={() => (removingCopy = { m, f })}>Remove copy…</button>
+                          <button type="button" class="btn quiet" disabled={!!busy[`remove-copy:${f.name}:${f.folder}:${m.agentId}`]} aria-label={`Remove the copy of ${f.name} in ${f.folder} on ${m.host}`} onclick={() => (removingCopy = { m, f })}>Remove copy…</button>
                           {#if differingOwnCopy(f)}
-                            <button type="button" class="btn quiet danger" disabled={!!busy[`remove-copy:${f.name}:force:${m.agentId}`]} aria-label={`Remove the differing copy of ${f.name} in ${f.folder} on ${m.host} anyway`} onclick={() => (removingAnyway = { m, f })}>Remove anyway…</button>
+                            <button type="button" class="btn quiet danger" disabled={!!busy[`remove-copy:${f.name}:${f.folder}:force:${m.agentId}`]} aria-label={`Remove the differing copy of ${f.name} in ${f.folder} on ${m.host} anyway`} onclick={() => (removingAnyway = { m, f })}>Remove anyway…</button>
                           {/if}
                           {#if f.digest}
-                            <button type="button" class="btn quiet" disabled={!!busy[`dismiss-copy:${f.name}:${m.agentId}`]} aria-label={`Dismiss the copy of ${f.name} in ${f.folder} on ${m.host} until it changes`} onclick={() => void dismissCopy(m, f)}>Dismiss</button>
+                            <button type="button" class="btn quiet" disabled={!!busy[`dismiss-copy:${f.name}:${f.folder}:${m.agentId}`]} aria-label={`Dismiss the copy of ${f.name} in ${f.folder} on ${m.host} until it changes`} onclick={() => void dismissCopy(m, f)}>Dismiss</button>
                           {/if}
                         {/if}
                       </li>
@@ -226,11 +226,11 @@
                 {/if}
                 {#if m.dismissed?.length}
                   <ul class="why dismissed" aria-label={`Dismissed copies on ${m.host}`}>
-                    {#each m.dismissed as d (d.name)}
+                    {#each m.dismissed as d (`${d.name}:${d.folder}`)}
                       <li>
                         <span><strong>{d.name}</strong> dismissed in {d.folder} until its files change.</span>
                         {#if canWrite && d.folder}
-                          <button type="button" class="btn quiet" disabled={!!busy[`undo-dismiss:${d.name}:${m.agentId}`]} aria-label={`Show the dismissed copy of ${d.name} on ${m.host} again`} onclick={() => void undoDismiss(m, d)}>Undo</button>
+                          <button type="button" class="btn quiet" disabled={!!busy[`undo-dismiss:${d.name}:${d.folder}:${m.agentId}`]} aria-label={`Show the dismissed copy of ${d.name} on ${m.host} again`} onclick={() => void undoDismiss(m, d)}>Undo</button>
                         {/if}
                       </li>
                     {/each}

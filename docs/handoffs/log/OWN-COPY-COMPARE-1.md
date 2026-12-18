@@ -21,7 +21,8 @@ Checked.
 
 - `go test ./internal/scan ./internal/api ./internal/store` and the web sync tests plus `svelte-check`.
 - New tests cover the 2 MB cap, links/traversal, force removal, read upload, text/binary diffs, dismissal and digest
-  change, and Use as library making the desired skill match the copy.
+  change (including a stale managed copy still showing after dismissal), and Use as library making the desired skill match
+  the copy. Copies of one skill in two own folders are keyed apart in the page.
 
 Not checked.
 

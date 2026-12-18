@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -33,18 +34,18 @@ func TestVMSetupWalksAFreshMachine(t *testing.T) {
 	_, asked := preparing(t)
 	atATerminal(t)
 	typed(t, "a-hidden-value\n")
-	out, err := vmSetupRun(t, config, "yes\n\nyes\nno\n")
+	out, err := vmSetupRun(t, config, "yes\n\nyes\nno\nno\n")
 	if err != nil {
 		t.Fatalf("set-up: %v\n%s", err, out)
 	}
 	for _, want := range []string{
 		"reet · run agent sessions in VMs on studio\n",
-		"\n1 of 4  This machine\n  ✓ ",
-		"\n2 of 4  Turn VMs on\n",
+		"\n1 of 5  This machine\n  ✓ ",
+		"\n2 of 5  Turn VMs on\n",
 		"  ✓ VMs are on\n",
-		"\n3 of 4  The template\n",
+		"\n3 of 5  The template\n",
 		"The template is ready.",
-		"\n4 of 4  Sign-ins handed to each VM\n",
+		"\n4 of 5  Sign-ins handed to each VM\n",
 		"Each VM started from now on is handed ANTHROPIC_API_KEY.\n",
 	} {
 		if !strings.Contains(out, want) {
@@ -78,7 +79,7 @@ func TestVMSetupStopsOnAMachineThatCannot(t *testing.T) {
 			t.Fatalf("set-up did not say %q:\n%s", want, out)
 		}
 	}
-	if c := loaded(t, config); (c.VMs != nil && c.VMs.On) || strings.Contains(out, "2 of 4") {
+	if c := loaded(t, config); (c.VMs != nil && c.VMs.On) || strings.Contains(out, "2 of 5") {
 		t.Fatalf("VMs were turned on where they cannot run:\n%s", out)
 	}
 }
@@ -112,8 +113,8 @@ func TestVMSetupSkipsWhatIsDone(t *testing.T) {
 		typed(t, "a-hidden-value")
 		vmOK(t, config, "signin", "set", name)
 	}
-	// Nothing is asked, so nothing typed is read.
-	out, err := vmSetupRun(t, config, "")
+	// Only the fence is still to ask about.
+	out, err := vmSetupRun(t, config, "no\n")
 	if err != nil {
 		t.Fatalf("set-up with everything done: %v\n%s", err, out)
 	}
@@ -140,14 +141,14 @@ func TestVMSetupOffersToRebuildATemplateWithNoAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Enter keeps the template: building again is never the default.
-	out, err := vmSetupRun(t, config, "\nno\n")
+	out, err := vmSetupRun(t, config, "\nno\nno\n")
 	if err != nil || !strings.Contains(out, "reet installed no agent in it.\n") || len(*asked) != 1 {
 		t.Fatalf("kept: %v, built %d times\n%s", err, len(*asked), out)
 	}
 	if strings.Contains(out, "Anthropic API key") {
 		t.Fatalf("a key for Claude Code was asked for a template without it:\n%s", out)
 	}
-	if out, err = vmSetupRun(t, config, "yes\nno\nno\n"); err != nil || len(*asked) != 2 || loaded(t, config).VMs.TemplateAgent != "claude" {
+	if out, err = vmSetupRun(t, config, "yes\nno\nno\nno\n"); err != nil || len(*asked) != 2 || loaded(t, config).VMs.TemplateAgent != "claude" {
 		t.Fatalf("rebuilt: %v, built %d times\n%s", err, len(*asked), out)
 	}
 }
@@ -243,7 +244,7 @@ func TestVMSetupCarriesOnWhenASignInIsNotKept(t *testing.T) {
 	preparing(t)
 	atATerminal(t)
 	typed(t, "\n")
-	out, err := vmSetupRun(t, config, "yes\n\nyes\nno\n")
+	out, err := vmSetupRun(t, config, "yes\n\nyes\nno\nno\n")
 	if err != nil {
 		t.Fatalf("set-up: %v\n%s", err, out)
 	}
@@ -284,7 +285,7 @@ func TestVMSetupAsksToHandAKeyNotForTheKey(t *testing.T) {
 	config, _ := vmMachine(t)
 	preparing(t)
 	atATerminal(t)
-	out, err := vmSetupRun(t, config, "yes\nyes\nno\nno\n")
+	out, err := vmSetupRun(t, config, "yes\nyes\nno\nno\nno\n")
 	if err != nil || !strings.Contains(out, "Hand each VM an Anthropic API key, so Claude Code is signed in inside it? (yes/no)") ||
 		!strings.Contains(out, "Hand each VM a GitHub token, to clone private repositories and push? (yes/no)") {
 		t.Fatalf("questions: %v\n%s", err, out)
@@ -300,7 +301,7 @@ func TestVMSetupEnrolsAPersonalTokenMachineAgain(t *testing.T) {
 	typed(t, "a-hidden-value\n")
 	t.Setenv("REET_ENROL_CODE", c.code(t))
 	before := loaded(t, config)
-	out, err := vmSetupRun(t, config, "yes\nyes\n\nyes\nno\n")
+	out, err := vmSetupRun(t, config, "yes\nyes\n\nyes\nno\nno\n")
 	if err != nil {
 		t.Fatalf("set-up: %v\n%s", err, out)
 	}
@@ -359,10 +360,70 @@ func TestVMSetupRestartsTheAgentUnderItsServicePrefix(t *testing.T) {
 	atATerminal(t)
 	typed(t, "a-hidden-value\n")
 	t.Setenv("REET_ENROL_CODE", c.code(t))
-	if out, err := vmSetupRun(t, config, "yes\nyes\n\nyes\nno\n", "--service-prefix", "studio"); err != nil {
+	if out, err := vmSetupRun(t, config, "yes\nyes\n\nyes\nno\nno\n", "--service-prefix", "studio"); err != nil {
 		t.Fatalf("set-up: %v\n%s", err, out)
 	}
 	if len(prefixes) != 1 || prefixes[0] != "studio" {
 		t.Fatalf("the agent was restarted under %q", prefixes)
+	}
+}
+
+func TestSetupOffersToFenceANewMachine(t *testing.T) {
+	config, _ := vmMachine(t)
+	preparing(t)
+	atATerminal(t)
+	typed(t, "a-hidden-value\n")
+	// Enter answers the fence question, as it does the build and the API key.
+	out, err := vmSetupRun(t, config, "yes\n\nyes\nno\n\n")
+	if err != nil {
+		t.Fatalf("set-up: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "\n5 of 5  Fence VMs\n") || !strings.Contains(out, "Fence VMs on this machine? (yes/no) [yes]") {
+		t.Fatalf("the fence was not offered with yes as the default:\n%s", out)
+	}
+	c := loaded(t, config)
+	if !c.VMs.Fence || len(c.VMs.CAs) != 1 || len(c.VMs.Allow) == 0 {
+		t.Fatalf("Enter did not fence: %+v", c.VMs)
+	}
+}
+
+func TestSetupAsksAMachineWithVMsAndDefaultsToNo(t *testing.T) {
+	config, h := vmMachine(t)
+	preparing(t)
+	atATerminal(t)
+	if err := os.MkdirAll(filepath.Join(h.Dir, "old"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(h.Dir, "old", "vm.json"), []byte(`{"name":"old"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	typed(t, "a-hidden-value\n")
+	out, err := vmSetupRun(t, config, "yes\n\nyes\nno\n\n")
+	if err != nil {
+		t.Fatalf("set-up: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "Fence VMs on this machine? (yes/no) [no]") || loaded(t, config).VMs.Fence {
+		t.Fatalf("a machine with VMs was fenced by Enter:\n%s", out)
+	}
+}
+
+func TestSetupAsksForTheHostsOfASignInWithNoRoute(t *testing.T) {
+	config, _ := vmMachine(t)
+	preparing(t)
+	atATerminal(t)
+	if err := editAgentConfig(config, func(c *agentConfig) error {
+		c.VMs = &vmSettings{SignIns: map[string]string{"NPM_TOKEN": "x"}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// On, no template, no Anthropic key, no GitHub token; fence, a bad host, then a good one.
+	out, err := vmSetupRun(t, config, "yes\nno\nno\nno\nyes\nnot a host/\nregistry.npmjs.org\n")
+	if err != nil {
+		t.Fatalf("set-up: %v\n%s", err, out)
+	}
+	c := loaded(t, config)
+	if !c.VMs.Fence || strings.Join(c.VMs.Routes["NPM_TOKEN"], ",") != "registry.npmjs.org" {
+		t.Fatalf("fence=%v routes=%v\n%s", c.VMs.Fence, c.VMs.Routes, out)
 	}
 }

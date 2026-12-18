@@ -105,17 +105,19 @@ fence the guest cannot touch holds, which is why A puts the proxy on the host.
   `-nodefaults` so no default NIC appears. **(my call)** A test reads the QEMU argument list and fails on any
   `-netdev`, `-nic` or `-net`.
 - A second virtio-serial port, `reet.1`, is added beside `reet.0`. Its host end is a chardev socket with a path in
-  the VM's own directory (0700), like `chan.sock`, with `reconnect=1`, and the VM's proxy process listens on it. A
-  socketpair end is not used: the channel must be able to come back when either side restarts (section 2).
-  **(my call, from the spike)**
-- The guest has no resolver: the template's `/etc/resolv.conf` names none when fenced. Every name is resolved by the
-  host. A tool that resolves names itself fails, and DNS carries nothing out. **(my call)** The template's fenced
+  the VM's own directory (0700), like `chan.sock`. QEMU owns it as a server (`server=on,wait=off`) and binds it before
+  it drops to `nobody`; the VM's proxy process runs as the agent's user, dials it, serves a fresh connection each time
+  and dials again every 200 ms. This replaces the spike's `reconnect=1`, which has QEMU dial a listener. A socketpair
+  end is not used: the channel must be able to come back when either side restarts (section 2). **(my call, from the
+  spike; direction reversed when built)**
+- The guest has no NIC, so its stub resolver has no upstream. DNS carries nothing out and every name is resolved by
+  the host. No file is emptied. A tool that resolves names itself fails. **(my call)** The template's fenced
   first boot puts the guest's own hostname in `/etc/hosts`, or `sudo` warns that it cannot resolve it. **(my call,
   from the spike)**
 - A machine's fence setting is read at each VM start. A kept VM started again takes the machine's setting at that
   moment, so fencing a machine fences its kept VMs on their next start. **(my call)**
 - **Templates and disks made before the fence.** A template records whether it can run fenced (its guest reet has the
-  bridge, the certificate step and the empty resolver). `fence on` prepares a new template when the current one
+  bridge and the certificate step). `fence on` prepares a new template when the current one
   cannot. A kept VM's disk carries the mark of the template it was made from. **(my call)**
 - **A kept VM that cannot run fenced** is refused on a fenced machine, with the reason, and offered **Start it
   unfenced once** so its work can be pushed. That start has the open network and real keys of today. The session and
@@ -140,7 +142,8 @@ fence the guest cannot touch holds, which is why A puts the proxy on the host.
 - The channel is the VM's identity. The host knows which VM is on each socket, so no certificate or token is needed
   between guest and host.
 - If the channel breaks, open tunnels end and the guest bridge reconnects. The host serves each new connection
-  with a fresh HTTP/2 server, and the bridge retries until a `PING` is answered before it takes requests. In the
+  with a fresh HTTP/2 server (the egress process dials the socket QEMU owns, and dials again every 200 ms after a
+  break), and the bridge retries until a `PING` is answered before it takes requests. In the
   spike, without both, a restarted bridge's first bytes were a protocol error to the old server and its first request
   got `502`; with both, the channel came back in about 2 seconds. **(my call, from the spike)** The host never reads
   a stream it cannot place.

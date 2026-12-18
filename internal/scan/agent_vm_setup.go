@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/eyupio/reet.sh/internal/clientconfig"
+	"github.com/eyupio/reet.sh/internal/vmegress"
+	"github.com/eyupio/reet.sh/internal/vmhost"
 )
 
 // vmInteractive is whether answers can be typed, and vmOS this system; tests
@@ -108,7 +110,7 @@ func OfferVMHostSetup(config, version string, in io.Reader, out io.Writer) {
 	}
 }
 
-// vmSetup walks the four steps. consented is a yes already given to turning
+// vmSetup walks the five steps. consented is a yes already given to turning
 // VMs on. Each step that is done already says so and asks nothing.
 func vmSetup(config, version, prefix string, consented bool, in io.Reader, out io.Writer) error {
 	c, err := loadAgentConfig(config)
@@ -131,7 +133,7 @@ func vmSetup(config, version, prefix string, consented bool, in io.Reader, out i
 		return yes, nil
 	}
 	run := func(args ...string) error { return agentVM(append(args, "--config", config), out, version, false) }
-	step := func(n int, title string) { fmt.Fprintf(out, "\n%d of 4  %s\n", n, title) }
+	step := func(n int, title string) { fmt.Fprintf(out, "\n%d of 5  %s\n", n, title) }
 	fmt.Fprintf(out, "reet · run agent sessions in VMs on %s\n", c.Host)
 
 	if c.Token != "" {
@@ -251,6 +253,16 @@ func vmSetup(config, version, prefix string, consented bool, in io.Reader, out i
 		}
 	}
 
+	step(5, "Fence VMs")
+	if c, err = loadAgentConfig(config); err != nil {
+		return err
+	}
+	if c.VMs.Fence {
+		fmt.Fprintln(out, "  ✓ VMs are fenced")
+	} else if err := vmSetupFence(config, c, h, ask, run, in, out); err != nil {
+		return err
+	}
+
 	if c, err = loadAgentConfig(config); err != nil {
 		return err
 	}
@@ -261,4 +273,67 @@ func vmSetup(config, version, prefix string, consented bool, in io.Reader, out i
 	}
 	vmNext(out, c, left)
 	return nil
+}
+
+// vmSetupFence asks whether to fence VMs: yes on a machine with none yet, no where VMs exist, since they
+// were made unfenced and a fenced machine refuses to start them. Each sign-in without a route is asked
+// for its hosts first, because fencing stops at one.
+func vmSetupFence(config string, c agentConfig, h *vmhost.Host, ask func(label, def string) (bool, error), run func(...string) error, in io.Reader, out io.Writer) error {
+	def := "yes"
+	if vms, _ := h.List(); len(vms) > 0 {
+		def = "no"
+		fmt.Fprintln(out, "  This machine has VMs already. They were made unfenced and cannot start fenced; new ones can.")
+	}
+	fmt.Fprintln(out, "  A fenced VM has no network of its own, holds only stand-in keys, and reaches only the hosts you allow.")
+	yes, err := ask("Fence VMs on this machine?", def)
+	if err != nil || !yes {
+		if err == nil {
+			fmt.Fprintln(out, "  VMs stay unfenced. reet agent vm fence on turns it on later.")
+		}
+		return err
+	}
+	for _, name := range c.VMs.unrouted() {
+		for {
+			answer, err := clientconfig.Ask(in, out, "  Hosts "+name+" may be sent to, separated by commas, or plain to hand it as it is", "")
+			if err != nil {
+				return fmt.Errorf("%w. What was answered is kept; run %s to carry on", err, vmSetupCommand(config))
+			}
+			var routes []string
+			for _, r := range strings.Split(answer, ",") {
+				if r = strings.TrimSpace(r); r == "" {
+					continue
+				}
+				if _, err := vmegress.ParseRoute(r); err != nil && r != "plain" {
+					routes = nil
+					fmt.Fprintf(out, "  ✕ %v\n", err)
+					break
+				}
+				routes = append(routes, r)
+			}
+			if len(routes) == 0 {
+				continue
+			}
+			err = editAgentConfig(config, func(c *agentConfig) error {
+				if routes[0] == "plain" {
+					if c.VMs.Plain == nil {
+						c.VMs.Plain = map[string]bool{}
+					}
+					c.VMs.Plain[name] = true
+					delete(c.VMs.Routes, name)
+					return nil
+				}
+				if c.VMs.Routes == nil {
+					c.VMs.Routes = map[string][]string{}
+				}
+				c.VMs.Routes[name] = routes
+				delete(c.VMs.Plain, name)
+				return nil
+			})
+			if err != nil {
+				return err
+			}
+			break
+		}
+	}
+	return run("fence", "on")
 }

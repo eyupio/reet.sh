@@ -29,3 +29,17 @@ Spike question 1 (same day). The guest's private connection reaches its relay th
 reet links Tailscale's proxy support (`tailscale.com/feature/useproxy`), which it does not today. It was shown with a
 throwaway test, since removed, and is recorded in `docs/research/micro-vm-fence-spike.md`. Section 6 of the spec now
 says how. Questions 2 to 5 need a machine with KVM and have not been run.
+
+Spike results taken back into the spec (same day). These come from questions 2 to 5 (VM-FENCE-SPIKE-1). Each change is
+marked "(my call, from the spike)".
+
+- The channel's chardev has a path and `reconnect=1`. A bridge waits for a `PING` before it takes requests, and the
+  host serves each connection afresh.
+- A plain request's URL is rebuilt from `:authority`.
+- The template's first boot puts the guest's hostname in `/etc/hosts`.
+- Fake keys follow one shape rule taken from the real value, with no table: the real Anthropic key began `sk-ant-usr-`.
+- `signin set --plain` hands values that are not secrets, such as `ANTHROPIC_CUSTOM_HEADERS` with its workspace id,
+  unswapped.
+- Tools do not show a refused `CONNECT`'s message, so reet's own pages carry it.
+- Ignore applies to every repository on the account, since some hosts (Claude Code's download and telemetry hosts)
+  are noise everywhere.

@@ -1,6 +1,7 @@
 # A fence for reet microVMs: no real keys inside, no way out but the host
 
-Date: 2026-12-18. Status: approved by the person on 18 December 2026. Checked by a reviewer reading it as its builder; the four
+Date: 2026-12-18. Status: approved by the person on 18 December 2026; revised the same day from the spike's results
+(`docs/research/micro-vm-fence-spike.md`), each revision marked **(my call, from the spike)**. Checked by a reviewer reading it as its builder; the four
 questions that raised are answered in it (sections 1, 2, 7 and 10).
 
 Lines marked **(decided)** are the person's choices, made on 18 December 2026. Lines marked **(my call)** are the
@@ -103,11 +104,14 @@ fence the guest cannot touch holds, which is why A puts the proxy on the host.
 - `boot` starts no `passt` and gives QEMU no network device when the machine is fenced. QEMU is started with
   `-nodefaults` so no default NIC appears. **(my call)** A test reads the QEMU argument list and fails on any
   `-netdev`, `-nic` or `-net`.
-- A second virtio-serial port, `reet.1`, is added beside `reet.0`. Its host end is a chardev socket in the VM's own
-  directory (0700), like `chan.sock`, or a socketpair end as `passt` gets today. Only the machine agent holds it.
-  **(my call)**
+- A second virtio-serial port, `reet.1`, is added beside `reet.0`. Its host end is a chardev socket with a path in
+  the VM's own directory (0700), like `chan.sock`, with `reconnect=1`, and the VM's proxy process listens on it. A
+  socketpair end is not used: the channel must be able to come back when either side restarts (section 2).
+  **(my call, from the spike)**
 - The guest has no resolver: the template's `/etc/resolv.conf` names none when fenced. Every name is resolved by the
-  host. A tool that resolves names itself fails, and DNS carries nothing out. **(my call)**
+  host. A tool that resolves names itself fails, and DNS carries nothing out. **(my call)** The template's fenced
+  first boot puts the guest's own hostname in `/etc/hosts`, or `sudo` warns that it cannot resolve it. **(my call,
+  from the spike)**
 - A machine's fence setting is read at each VM start. A kept VM started again takes the machine's setting at that
   moment, so fencing a machine fences its kept VMs on their next start. **(my call)**
 - **Templates and disks made before the fence.** A template records whether it can run fenced (its guest reet has the
@@ -131,10 +135,15 @@ fence the guest cannot touch holds, which is why A puts the proxy on the host.
 - Two kinds of stream:
   - `CONNECT host:port`: a tunnel. The host decides per the policy (section 4) whether to splice it, open it, or
     refuse it.
-  - A plain HTTP request in absolute form (`http://…`): forwarded under the same policy.
+  - A plain HTTP request (`http://…`): forwarded under the same policy. HTTP/2 carries no absolute URL, so the host
+    rebuilds it from `:authority` and the path before the policy sees it. **(my call, from the spike)**
 - The channel is the VM's identity. The host knows which VM is on each socket, so no certificate or token is needed
   between guest and host.
-- If the channel breaks, the guest bridge reconnects; open tunnels end. The host never reads a stream it cannot place.
+- If the channel breaks, open tunnels end and the guest bridge reconnects. The host serves each new connection
+  with a fresh HTTP/2 server, and the bridge retries until a `PING` is answered before it takes requests. In the
+  spike, without both, a restarted bridge's first bytes were a protocol error to the old server and its first request
+  got `502`; with both, the channel came back in about 2 seconds. **(my call, from the spike)** The host never reads
+  a stream it cannot place.
 
 ### 3. The guest bridge
 
@@ -182,11 +191,15 @@ In the VM's proxy process, in this order for each stream:
 - Minted by the host agent per VM, at each start, from `crypto/rand`, and handed to the VM and its proxy process.
   Kept in memory only. Because the proxy process lives as long as the VM, a running session's fake keys stay good
   across agent restarts. A kept VM started again gets new ones. **(my call)**
-- Shape: a known prefix keeps its format. `ANTHROPIC_API_KEY` becomes `sk-ant-api03-` plus 95 base64url characters;
-  `GH_TOKEN` keeps whichever of `ghp_`, `gho_`, `ghs_` or `github_pat_` the real one has, then random characters of
-  the same set and length. Any other key keeps its prefix up to the first `-` or `_` and the rest is random in the
-  real value's alphabet and length. At least 64 random bits, and never 8 or more bytes of the real value after the
-  prefix. **(my call)**
+- Shape: one rule for every key, with no table of known formats. The fake keeps the real value's prefix up to and
+  including its last `-` or `_` within the first 16 characters (`sk-ant-usr-`, `gho_`, `github_pat_`). The rest is
+  random in the real value's alphabet, at the real value's length. At least 64 random bits, and never 8 or more bytes
+  of the real value after the prefix. The spike's real Anthropic key began `sk-ant-usr-`, not the `sk-ant-api03-` a
+  table would have assumed, and Claude Code did not check the shape. **(my call, from the spike)**
+- **A value that is not a secret** is handed as it is, unswapped: `reet agent vm signin set NAME --plain`.
+  `ANTHROPIC_CUSTOM_HEADERS`, which carries the `anthropic-workspace-id` header a workspace-scoped key needs, is plain
+  by default. The spike showed the key alone is refused (`400`) until that header is sent; with it in the guest's
+  environment, Claude Code answered. The proxy adds no headers of its own. **(my call, from the spike)**
 - The real values never leave the machine's private enrolment file, the agent's memory and the proxy process's
   memory.
 
@@ -220,6 +233,10 @@ In the VM's proxy process, in this order for each stream:
 - A refused `CONNECT` or request gets an immediate 403 with a one-line plain-text body. For example:
   `reet: pypi.example.org is not allowed for this VM. It is waiting for you in reet.`
   A refused key route says the key's name and the host, never the key.
+- **Tools do not show that line for a refused `CONNECT`.** In the spike, curl, git, npm, pip and go each printed only
+  their own `403` (`CONNECT tunnel failed, response 403`, `Forbidden`). Plain `http://` and hosts with a key show the
+  body. So the person learns of a refusal from reet (Waiting for you, and the session's Details), not from the
+  agent's output. **(my call, from the spike)**
 - **A project here is the session's GitHub repository** (`owner/name`). Every VM session clones one, so hosts added
   for it follow the work to every fresh VM and every machine. **(my call)**
 - The host agent reports each refused host to the controller once per VM and host, with the session, repository,
@@ -230,8 +247,13 @@ In the VM's proxy process, in this order for each stream:
     running fenced VM of that repository on every machine. Each VM's proxy applies it at once, with no restart. A
     host beyond the machine's cap is refused by the machine, and the card says so and names the command that raises
     the cap.
-  - **Ignore** hides that host for that project until a session asks again after 7 days. **(my call)**
+  - **Ignore** hides that host for every repository on the account, until it is taken off the account's ignored
+    list (Account settings). Some hosts are noise everywhere: in the spike Claude Code asked for `downloads.claude.ai`
+    and a telemetry host on every run, was refused and carried on with no delay. Asking about them once per
+    repository would fill Waiting for you. **(my call, from the spike)**
 - The request that was refused is not held or replayed. The agent retries, as it would after any network error.
+  A refused agent API host is the exception that hurts: in the spike, Claude Code with its API host refused retried
+  silently until its 120-second timeout. The base list includes the agent's API host for that reason.
 
 ### 8. Rules and who sets them
 
@@ -241,6 +263,7 @@ On the machine, beside the sign-in commands (`reet agent vm …`):
 | --- | --- |
 | `reet agent vm fence on` / `off` / `status` | Fence this machine's VMs from their next start |
 | `reet agent vm signin set NAME --to HOST[,HOST…]` | A key and the hosts it may be used on (value asked for, hidden) |
+| `reet agent vm signin set NAME --plain` | A value that is not a secret, handed unswapped (section 4) |
 | `reet agent vm allow add HOST` / `remove HOST` / `list` | The machine's base allow-list (hosts with no key) |
 | `reet agent vm allow --project-cap N` | How many hosts a project may add (default 20) **(my call)** |
 
@@ -277,17 +300,21 @@ On the machine, beside the sign-in commands (`reet agent vm …`):
 
 ### 10. Spike before the plan
 
-Each of these is checked on a real KVM machine before the plan is written, in `docs/research/micro-vm-fence-spike.md`,
-and the findings come back to the person the way the micro VM spike's did. The plan for sections 6 and 4's key handing
-waits for findings 1 and 2. The spike is the first piece of work after approval. **(my call)**
+Run on 18 December 2026 and recorded in `docs/research/micro-vm-fence-spike.md`. Question 1 was answered without a
+VM, and questions 2 to 5 in a KVM guest with no NIC, using a throwaway prototype of sections 2 to 4:
 
-1. The guest's private connection through the bridge. This settles section 6, and it is the largest unknown.
-2. Claude Code signed in with a fake API key through the proxy, including the extra header the micro VM spike found
-   the service needs beside the key.
-3. `git clone`, `git push` and `gh pr create` with a fake `GH_TOKEN` (git's Basic login swapped through base64).
-4. `npm install`, `pip install` and `go mod download` through the proxy with no key routed (spliced, unread).
-5. A guest started with no NIC still boots, installs and enrols in the template's first-boot time, and nothing in the
-   guest can reach any host when the bridge is stopped.
+- Claude Code answered with a fake key.
+- `git` and `gh` cloned, pushed and opened a pull request with a fake token.
+- `npm`, `pip` and `go` installed, spliced unread.
+- With the bridge stopped, nothing left the guest.
+- No real value was found on the guest's disk, its console or the proxy's log.
+
+What it found is folded into sections 1, 2, 4 and 7, marked **(my call, from the spike)**. What it did not show
+becomes the plan's first checks, on the built feature:
+
+1. A guest with reet in it enrolling and reaching its controller and relay through the host's proxy.
+2. QEMU and the proxy run as the ordinary user. The spike ran as `root`.
+3. A kept VM started again, a machine agent restart, and the proxy dying while QEMU runs (the Lifetimes tests below).
 
 ## Testing
 

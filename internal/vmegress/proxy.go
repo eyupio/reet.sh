@@ -1,0 +1,334 @@
+package vmegress
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/net/http2"
+)
+
+// Proxy is the host end of one fenced VM's channel. The guest is untrusted: each stream is refused, spliced unread,
+// or opened with a leaf from CAs so fake keys can be swapped for real ones.
+type Proxy struct {
+	Rules    Rules
+	CAs      []CA
+	Dial     func(ctx context.Context, host string, port int) (net.Conn, string)
+	Upstream *tls.Config
+	Log      io.Writer
+	Now      func() time.Time
+
+	mu     sync.Mutex
+	leaves map[string]*tls.Certificate
+	logMu  sync.Mutex
+}
+
+type logLine struct {
+	At      string   `json:"at"`
+	Host    string   `json:"host"`
+	Port    int      `json:"port"`
+	Verdict string   `json:"verdict"`
+	Keys    []string `json:"keys"`
+	Refusal string   `json:"refusal"`
+}
+
+// quiet keeps a guest's broken connections out of the egress process's output.
+var quiet = &http.Server{ErrorLog: log.New(io.Discard, "", 0)}
+
+var verdictNames = [...]string{Refuse: "refuse", Splice: "splice", Open: "open"}
+
+// stream is one guest stream's log line; an opened CONNECT's inner requests add the names they swap to it.
+type stream struct {
+	mu   sync.Mutex
+	line logLine
+}
+
+func (s *stream) addKeys(keys []Key) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, k := range keys {
+		if !slices.Contains(s.line.Keys, k.Name) {
+			s.line.Keys = append(s.line.Keys, k.Name)
+		}
+	}
+}
+
+// dialError carries the dialler's line, which names only the host, to the guest.
+type dialError string
+
+func (e dialError) Error() string { return string(e) }
+
+func (p *Proxy) now() time.Time {
+	if p.Now != nil {
+		return p.Now()
+	}
+	return time.Now()
+}
+
+func (p *Proxy) newStream(host string, port int, v Verdict, refusal string) *stream {
+	return &stream{line: logLine{At: p.now().UTC().Format(time.RFC3339), Host: host, Port: port,
+		Verdict: verdictNames[v], Keys: []string{}, Refusal: refusal}}
+}
+
+func (p *Proxy) end(s *stream) {
+	s.mu.Lock()
+	l := s.line
+	l.Keys = slices.Clone(l.Keys)
+	s.mu.Unlock()
+	p.log(l)
+}
+
+func (p *Proxy) log(l logLine) {
+	if p.Log == nil {
+		return
+	}
+	b, _ := json.Marshal(l)
+	p.logMu.Lock()
+	defer p.logMu.Unlock()
+	p.Log.Write(append(b, '\n'))
+}
+
+// ServeConn serves one channel connection with a fresh HTTP/2 server until it or ctx ends.
+func (p *Proxy) ServeConn(ctx context.Context, c net.Conn) {
+	stop := context.AfterFunc(ctx, func() { c.Close() })
+	defer stop()
+	tr := &http.Transport{
+		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+			h, ps, _ := net.SplitHostPort(addr)
+			port, _ := strconv.Atoi(ps)
+			c, line := p.Dial(ctx, h, port)
+			if c == nil {
+				return nil, dialError(line)
+			}
+			return c, nil
+		},
+		TLSClientConfig:   p.Upstream,
+		ForceAttemptHTTP2: true,
+	}
+	defer tr.CloseIdleConnections()
+	(&http2.Server{}).ServeConn(c, &http2.ServeConnOpts{Context: ctx, BaseConfig: quiet, Handler: http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodConnect {
+				p.connect(w, r, tr)
+			} else {
+				p.plain(w, r, tr)
+			}
+		})})
+}
+
+// parseAuthority normalises host[:port]; defPort 0 means the port is required.
+func parseAuthority(a string, defPort int) (string, int, bool) {
+	h, ps, err := net.SplitHostPort(a)
+	if err != nil {
+		if defPort == 0 {
+			return "", 0, false
+		}
+		h, ps = a, strconv.Itoa(defPort)
+	}
+	port, err := strconv.Atoi(ps)
+	if err != nil || port < 1 || port > 65535 {
+		return "", 0, false
+	}
+	if h, err = ParseHost(h, false); err != nil || strings.HasPrefix(h, "*") {
+		return "", 0, false
+	}
+	return h, port, true
+}
+
+func (p *Proxy) decide(authority string, defPort int) (string, int, *stream) {
+	host, port, ok := parseAuthority(authority, defPort)
+	if !ok {
+		return authority, port, p.newStream(authority, port, Refuse, refusal(authority))
+	}
+	v, line := p.Rules.Decide(host, port)
+	return host, port, p.newStream(host, port, v, line)
+}
+
+func text(w http.ResponseWriter, code int, line string) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(code)
+	io.WriteString(w, line+"\n")
+}
+
+func (p *Proxy) connect(w http.ResponseWriter, r *http.Request, tr http.RoundTripper) {
+	host, port, s := p.decide(r.Host, 0)
+	defer p.end(s)
+	switch s.line.Verdict {
+	case "refuse":
+		text(w, http.StatusForbidden, s.line.Refusal)
+	case "splice":
+		// Dialled before the 200, so a refused address reaches the guest as its line rather than a dropped tunnel.
+		up, line := p.Dial(r.Context(), host, port)
+		if up == nil {
+			s.line.Refusal = line
+			text(w, http.StatusBadGateway, line)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		http.NewResponseController(w).Flush()
+		serveStream(w, r, func(c net.Conn) {
+			go func() { io.Copy(up, c); up.Close() }()
+			io.Copy(c, up)
+			c.Close()
+		})
+	case "open":
+		leaf, err := p.leaf(host)
+		if err != nil {
+			text(w, http.StatusBadGateway, "reet: "+host+" could not be opened.")
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		http.NewResponseController(w).Flush()
+		cfg := &tls.Config{Certificates: []tls.Certificate{*leaf}, NextProtos: []string{"h2", "http/1.1"}}
+		h := p.forward("https", host, port, s, tr, func(line string) {
+			p.log(p.newStream(host, port, Refuse, line).line)
+		})
+		serveStream(w, r, func(c net.Conn) {
+			tc := tls.Server(c, cfg)
+			if tc.HandshakeContext(r.Context()) != nil {
+				tc.Close()
+				return
+			}
+			if tc.ConnectionState().NegotiatedProtocol == "h2" {
+				(&http2.Server{}).ServeConn(tc, &http2.ServeConnOpts{Context: r.Context(), BaseConfig: quiet, Handler: h})
+				return
+			}
+			// The server closes tc when the guest is done with it, which ends the stream.
+			(&http.Server{Handler: h, ErrorLog: quiet.ErrorLog}).Serve(&oneConn{c: tc})
+		})
+	}
+}
+
+func (p *Proxy) plain(w http.ResponseWriter, r *http.Request, tr http.RoundTripper) {
+	host, port, s := p.decide(r.Host, 80)
+	defer p.end(s)
+	if s.line.Verdict == "refuse" {
+		text(w, http.StatusForbidden, s.line.Refusal)
+		return
+	}
+	p.forward("http", host, port, s, tr, func(line string) {
+		s.line.Verdict, s.line.Refusal = "refuse", line
+	})(w, r)
+}
+
+// forward swaps a request's fake keys and sends it to host:port, whatever the request names, and puts the fakes
+// back in the response's headers. Over https the request must name that host, as a browser's would.
+func (p *Proxy) forward(scheme, host string, port int, s *stream, tr http.RoundTripper, refused func(string)) http.HandlerFunc {
+	hostport := net.JoinHostPort(host, strconv.Itoa(port))
+	return func(w http.ResponseWriter, r *http.Request) {
+		if scheme == "https" {
+			if h, pt, ok := parseAuthority(r.Host, 443); !ok || h != host || pt != port {
+				text(w, http.StatusMisdirectedRequest, "reet: this connection is for "+host+".")
+				return
+			}
+		}
+		swapped, line := Swap(r, hostport, p.Rules.Keys)
+		if line != "" {
+			refused(line)
+			text(w, http.StatusForbidden, line)
+			return
+		}
+		s.addKeys(swapped)
+		(&httputil.ReverseProxy{
+			Rewrite:   func(pr *httputil.ProxyRequest) { pr.Out.URL.Scheme, pr.Out.URL.Host = scheme, hostport },
+			Transport: tr,
+			ModifyResponse: func(resp *http.Response) error {
+				Unswap(resp.Header, swapped)
+				return nil
+			},
+			// Never the transport's error: it can quote the request, real key and all.
+			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+				line := "reet: " + host + " did not answer."
+				var d dialError
+				if errors.As(err, &d) {
+					line = string(d)
+				}
+				text(w, http.StatusBadGateway, line)
+			},
+		}).ServeHTTP(w, r)
+	}
+}
+
+// serveStream hands serve one end of a pipe whose other end carries the stream's bytes, and returns when either is
+// done. A pipe rather than the stream itself, because net/http's server interrupts reads with a deadline.
+// shortcut: the guest ending its side ends both (no half close); TLS clients do not half close.
+func serveStream(w http.ResponseWriter, r *http.Request, serve func(net.Conn)) {
+	c, s := net.Pipe()
+	stop := context.AfterFunc(r.Context(), func() { c.Close() })
+	defer stop()
+	go func() { io.Copy(s, r.Body); s.Close() }()
+	go serve(c)
+	f := http.NewResponseController(w)
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := s.Read(buf)
+		if n > 0 {
+			if _, werr := w.Write(buf[:n]); werr != nil || f.Flush() != nil {
+				break
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	c.Close()
+	s.Close()
+}
+
+// oneConn is a listener that yields one connection, so net/http can serve HTTP/1.1 on it.
+type oneConn struct{ c net.Conn }
+
+func (l *oneConn) Accept() (net.Conn, error) {
+	c := l.c
+	if c == nil {
+		return nil, net.ErrClosed
+	}
+	l.c = nil
+	return c, nil
+}
+
+func (l *oneConn) Close() error   { return nil }
+func (l *oneConn) Addr() net.Addr { return &net.UnixAddr{Name: "reet.1", Net: "unix"} }
+
+// leaf returns host's certificate, signed by the newest authority in date and reused until an hour before it ends.
+func (p *Proxy) leaf(host string) (*tls.Certificate, error) {
+	now := p.now()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if c := p.leaves[host]; c != nil && c.Leaf.NotAfter.Sub(now) > time.Hour {
+		return c, nil
+	}
+	var ca *CA
+	for i := range p.CAs {
+		if e := p.CAs[i].Expires(); e.After(now) && (ca == nil || e.After(ca.Expires())) {
+			ca = &p.CAs[i]
+		}
+	}
+	if ca == nil {
+		return nil, errors.New("no certificate authority is in date")
+	}
+	c, err := ca.Leaf(host, now)
+	if err != nil {
+		return nil, err
+	}
+	if c.Leaf, err = x509.ParseCertificate(c.Certificate[0]); err != nil {
+		return nil, err
+	}
+	if p.leaves == nil {
+		p.leaves = map[string]*tls.Certificate{}
+	}
+	p.leaves[host] = c
+	return c, nil
+}

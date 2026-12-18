@@ -408,7 +408,7 @@ func (r *reconciler) ownCopies(home string, active []store.DesiredSkill) {
 				if t, err := resolveOwnCopy(home, "~/"+own.Dir, name); err == nil {
 					c := readCopyDigest(t.real)
 					digest = c.all
-					if !c.is(a.Digest) {
+					if a.Digest != "" && !c.is(a.Digest) {
 						reason = "differs"
 					}
 				}

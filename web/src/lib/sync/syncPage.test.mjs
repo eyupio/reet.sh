@@ -111,4 +111,6 @@ test('a differing own-folder copy offers compare and never renders files as HTML
   assert.doesNotMatch(compare, /@html|innerHTML/)
   assert.doesNotMatch(syncPage, /@html|innerHTML/)
   assert.match(compare, /<pre>\{copyDiffText\(c\)\}<\/pre>/)
+  assert.match(compare, /removeMachineCopy\(m\.agentId, f\.folder, f\.name, true\)/)
+  assert.match(compare, /The files in it will be lost\./)
 })

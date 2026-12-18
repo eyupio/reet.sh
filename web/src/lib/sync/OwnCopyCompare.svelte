@@ -1,11 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { compareMachineCopy, machineCopyComparison, useMachineCopyAsLibrary, type OwnCopyComparison, type SyncFailure, type SyncMachine } from '../api'
+  import { compareMachineCopy, machineCopyComparison, removeMachineCopy, useMachineCopyAsLibrary, type OwnCopyComparison, type SyncFailure, type SyncMachine } from '../api'
   import { describeError } from '../contentReview'
   import { shell } from '../dialogShell'
   import { copyDiffText, copyKindLabel } from './syncPage'
 
-  let { m, f, onclose, onused }: { m: SyncMachine; f: SyncFailure; onclose: () => void; onused: (message: string) => void } = $props()
+  let { m, f, onclose, onused, onremoved }: { m: SyncMachine; f: SyncFailure; onclose: () => void; onused: (message: string) => void; onremoved: (message: string) => void } = $props()
   const titleId = $props.id()
   let dialog = $state<HTMLDialogElement>()
   let comparison = $state<OwnCopyComparison>()
@@ -13,6 +13,8 @@
   let message = $state('')
   let using = $state(false)
   let confirming = $state(false)
+  let removing = $state(false)
+  let confirmingRemove = $state(false)
   let destroyed = false
 
   async function load(signal?: AbortSignal) {
@@ -65,6 +67,21 @@
     }
   }
 
+  async function removeAnyway() {
+    if (!f.folder || removing) return
+    removing = true
+    loadError = ''
+    try {
+      await removeMachineCopy(m.agentId, f.folder, f.name, true)
+      confirmingRemove = false
+      onremoved(`Asked ${m.host} to remove ${f.folder}/${f.name} even though it differs.`)
+    } catch (e) {
+      loadError = describeError(e)
+    } finally {
+      removing = false
+    }
+  }
+
   function close() {
     dialog?.close()
     onclose()
@@ -98,7 +115,7 @@
       {/if}
       {#if confirming}
         <div class="confirm">
-          <p>Make this copy the library's skill? The library skill gets these files, and other machines will get them too.</p>
+          <p>Replace your library's skill with this copy? The old library version is replaced, and other machines will receive the copy's files.</p>
           <div class="row">
             <button type="button" class="btn primary" disabled={using} onclick={() => void useCopy()}>{using ? 'Saving…' : 'Confirm use as library'}</button>
             <button type="button" class="btn quiet" disabled={using} onclick={() => (confirming = false)}>Cancel</button>
@@ -113,6 +130,21 @@
     {/if}
     {#if !comparison || comparison.state === 'waiting' || comparison.state === 'error'}
       <div class="row"><button type="button" class="btn quiet" onclick={close}>Close</button></div>
+    {/if}
+    {#if f.folder}
+      {#if confirmingRemove}
+        <div class="confirm">
+          <p>Delete the copy at {f.folder}/{f.name} on {m.host}? The files in it will be lost.</p>
+          <div class="row">
+            <button type="button" class="btn primary danger" disabled={removing} onclick={() => void removeAnyway()}>{removing ? 'Removing…' : 'Confirm remove'}</button>
+            <button type="button" class="btn quiet" disabled={removing} onclick={() => (confirmingRemove = false)}>Cancel</button>
+          </div>
+        </div>
+      {:else}
+        <div class="row">
+          <button type="button" class="btn quiet danger" disabled={!!message} onclick={() => (confirmingRemove = true)}>Remove anyway…</button>
+        </div>
+      {/if}
     {/if}
   </div>
 </dialog>
@@ -129,7 +161,7 @@
   .changes li { border-top: 1px solid var(--line); padding-top: 10px; min-width: 0; }
   .file { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 0.875rem; }
   .file span { color: var(--muted); }
-  pre { margin: 6px 0 0; padding: 10px; max-height: 320px; overflow: auto; white-space: pre; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; font: 0.8125rem/1.5 var(--mono); color: var(--ink); }
+  pre { margin: 6px 0 0; padding: 10px; max-height: 320px; overflow: auto; white-space: pre; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; font: 0.875rem/1.5 var(--mono); color: var(--ink); }
   .row { display: flex; flex-wrap: wrap; gap: 8px; }
   .row .btn { min-height: 44px; }
   .confirm { border-top: 1px solid var(--line); padding-top: 10px; display: grid; gap: 8px; }

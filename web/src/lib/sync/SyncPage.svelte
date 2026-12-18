@@ -319,6 +319,7 @@
     f={comparingCopy.f}
     onclose={() => (comparingCopy = null)}
     onused={(text) => { message = text; void read() }}
+    onremoved={(text) => { comparingCopy = null; message = text; void read() }}
   />
 {/if}
 

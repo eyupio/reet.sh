@@ -159,9 +159,9 @@ func readOwnCopy(home, folder, name string) ([]skillbundle.ContentFile, string, 
 	if err != nil {
 		return nil, "", ownCopyReadError(m)
 	}
-	_, files, err := skillbundle.ReadContentsWithin(t.real, m.Digest, limits)
+	read, files, err := skillbundle.ReadContentsWithin(t.real, m.Digest, limits)
 	if err != nil {
-		return nil, "", ownCopyReadError(m)
+		return nil, "", ownCopyReadError(read)
 	}
 	return files, m.Digest, nil
 }

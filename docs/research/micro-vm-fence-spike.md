@@ -271,7 +271,8 @@ reet was not in the guest and nothing was enrolled.
 
 None of these has been run. The machine the feature was built on has no KVM. Each is **not run yet: needs a KVM
 machine**, to be run as an ordinary user in the `kvm` group, and the result written here. The commands are the ones a
-person would run.
+person would run. `scripts/vm-fence-checks.sh NAME [OLD]` runs them, asks for the steps only a person can see,
+and writes the results to `docs/research/micro-vm-fence-results.md`.
 
 1. **Not run yet: needs a KVM machine.** A fenced VM starts, enrols, and a terminal opens in it.
 

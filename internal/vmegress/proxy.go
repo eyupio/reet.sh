@@ -274,9 +274,25 @@ func (p *Proxy) forward(scheme, host string, port int, s *stream, tr http.RoundT
 				}
 				text(w, http.StatusBadGateway, line)
 			},
-		}).ServeHTTP(w, r)
+		}).ServeHTTP(&unswap1xx{ResponseWriter: w, swapped: swapped}, r)
 	}
 }
+
+// unswap1xx puts the fakes back in an informational response's headers, which ReverseProxy writes as they come,
+// never through ModifyResponse.
+type unswap1xx struct {
+	http.ResponseWriter
+	swapped []Key
+}
+
+func (u *unswap1xx) WriteHeader(code int) {
+	if code < 200 {
+		Unswap(u.Header(), u.swapped)
+	}
+	u.ResponseWriter.WriteHeader(code)
+}
+
+func (u *unswap1xx) Unwrap() http.ResponseWriter { return u.ResponseWriter }
 
 // unswapTrailer puts the fakes back in a response's trailers, which are filled in once its body is read.
 type unswapTrailer struct {

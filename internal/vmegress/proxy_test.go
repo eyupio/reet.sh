@@ -551,3 +551,38 @@ func TestCancellingTheContextEndsTheConnection(t *testing.T) {
 		t.Fatal("ServeConn still running after its context ended")
 	}
 }
+
+// An informational response is passed to the guest before the final one, and must not carry a real value either.
+func TestAnInformationalResponseCarriesNoRealValue(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Link", "</a>; rel=preload; x="+r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusEarlyHints)
+		w.Header().Del("Link")
+		io.WriteString(w, "ok")
+	}))
+	defer srv.Close()
+	p, k, roots := keyed(t, srv, &logBuf{})
+	_, tun := connect(t, guest(t, p), "api.github.com:443")
+	tc := tls.Client(tun, &tls.Config{RootCAs: roots, ServerName: "api.github.com", NextProtos: []string{"http/1.1"}})
+	defer tc.Close()
+	req, _ := http.NewRequest("GET", "https://api.github.com/user", nil)
+	req.Header.Set("Authorization", "Bearer "+k.Fake)
+	if err := req.Write(tc); err != nil {
+		t.Fatal(err)
+	}
+	br := bufio.NewReader(tc)
+	hints, err := http.ReadResponse(br, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hints.StatusCode != http.StatusEarlyHints || hints.Header.Get("Link") != "</a>; rel=preload; x=Bearer "+k.Fake {
+		t.Fatalf("the 103 was %d with Link %q", hints.StatusCode, hints.Header.Get("Link"))
+	}
+	final, err := http.ReadResponse(br, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body, _ := io.ReadAll(final.Body); final.StatusCode != 200 || string(body) != "ok" {
+		t.Fatalf("then %d %q", final.StatusCode, body)
+	}
+}

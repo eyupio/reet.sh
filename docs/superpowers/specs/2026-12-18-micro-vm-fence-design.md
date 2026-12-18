@@ -203,8 +203,10 @@ In the VM's proxy process, in this order for each stream:
   query parameter's name, or in a value that does not parse cleanly.
 - Bodies are not searched. **(my call)**
 - A fake key in a request to a host its key is not routed to: the request is refused with 403 and never sent.
-- Response headers are searched for the real values of keys swapped into that request and put back to the fake. Bodies
-  are not; this is a stated limit. **(my call)**
+- Response headers, informational (1xx) responses' headers and trailers are searched for the real values of keys
+  swapped into that request and put back to the fake. Only the plain form is searched: a real value that comes back
+  escaped or re-encoded (a query value in `Location`, a re-encoded Basic token) is a stated limit for now. Bodies are
+  not searched; this is a stated limit. **(my call)**
 - HTTP/1.1 and HTTP/2 are spoken on both legs where the guest and upstream offer them. WebSocket upgrades on a host
   with a key are swapped at the handshake and then spliced.
 

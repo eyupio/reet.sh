@@ -5,12 +5,17 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/vmhost"
 	"github.com/tailscale/tailcat"
+	"golang.org/x/net/http/httpproxy"
+	"tailscale.com/feature"
 )
 
 // Origin is synthetic: the transport never resolves or dials this hostname.
@@ -35,9 +40,30 @@ type Client struct {
 func (*Client) String() string   { return "[private connection client]" }
 func (*Client) GoString() string { return "[private connection client]" }
 
+// relayProxy sends the relay's connections through the bridge, once, and only
+// in a fenced guest, which has no other way out. Set for every machine, a
+// proxy in an agent's or controller's environment would carry its relay too.
+var relayProxy sync.Once
+
 func NewClient(address string) (*Client, error) {
 	if len(address) > maxIdentity || !strings.HasPrefix(address, "tc") {
 		return nil, ErrAddress
+	}
+	if vmhost.InFencedGuest() {
+		relayProxy.Do(func() {
+			// A service is started with a clean environment, so this process names its bridge itself.
+			for _, entry := range vmhost.FenceEnv {
+				if name, value, _ := strings.Cut(entry, "="); os.Getenv(name) == "" {
+					os.Setenv(name, value)
+				}
+			}
+			// Read here, after the above, not when net/http first read it. tshttpproxy would add a
+			// Windows-only module to go.mod; like it, this never proxies a loopback address.
+			proxy := httpproxy.FromEnvironment().ProxyFunc()
+			if !feature.HookProxyFromEnvironment.IsSet() {
+				feature.HookProxyFromEnvironment.Set(func(r *http.Request) (*url.URL, error) { return proxy(r.URL) })
+			}
+		})
 	}
 	info, err := tailcat.ParseAddr(tailcat.Addr(address))
 	if err != nil || info.PresharedKey.IsZero() {

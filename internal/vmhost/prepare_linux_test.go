@@ -266,6 +266,19 @@ func TestPrepareUserDataSaysWhatTheGuestDoes(t *testing.T) {
 	}
 }
 
+// A fenced VM's programs go out by its bridge; an unfenced VM has no port for it, and the bridge does not start.
+func TestPrepareUserDataEnablesTheBridge(t *testing.T) {
+	full := string(prepareUserData(nil, 0))
+	unit := strings.Join([]string{"cat > /etc/systemd/system/reet-bridge.service <<'UNIT'", "[Unit]",
+		"Description=Carry this VM's connections to its host's proxy", "ConditionPathExists=/dev/virtio-ports/reet.1",
+		"[Service]", "Type=simple", "ExecStart=/usr/local/bin/reet agent vm bridge", "Restart=always", "RestartSec=1",
+		"[Install]", "WantedBy=multi-user.target", "UNIT", "systemctl enable reet-bridge.service"}, "\n      ")
+	at := strings.Index(full, unit)
+	if at < strings.Index(full, "systemctl enable reet-signins.service") || at > strings.Index(full, ": > /etc/machine-id") {
+		t.Fatalf("the bridge's unit is missing or out of place in:\n%s", full)
+	}
+}
+
 // The refusal is known before anything is fetched or booted, so it comes then.
 func TestPrepareOverAHandPlacedTemplateInUseIsRefusedBeforeItStarts(t *testing.T) {
 	h, bin := standIns(t)

@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/eyupio/reet.sh/internal/vmhost"
 )
 
 // SessionEnvCommand is the hidden `reet session-env -- program args...`: how
@@ -42,11 +44,12 @@ func handedArgv(argv []string) []string {
 	return append([]string{binary, SessionEnvCommand, "--"}, argv...)
 }
 
-// LeaveGuestPathsForTest points the sign-ins file and the channel's device
+// LeaveGuestPathsForTest points the sign-ins file and the channel's devices
 // at paths that do not exist. It is for tests' TestMain, here and in the
 // packages that start sessions: run in a VM by a session working on reet,
 // they would otherwise read the VM's real sign-ins and start their sessions
 // through the test binary.
 func LeaveGuestPathsForTest() {
 	handedSignInsFile, vmGuestPort = "/nonexistent/reet-test/signins.json", "/nonexistent/reet-test/port"
+	vmhost.FencePort = "/nonexistent/reet-test/fence"
 }

@@ -3,6 +3,7 @@ package scan
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/eyupio/reet.sh/internal/filelock"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
+	"github.com/eyupio/reet.sh/internal/vmegress"
 	"github.com/eyupio/reet.sh/internal/vmhost"
 )
 
@@ -1694,11 +1696,15 @@ func TestAgentVMPrepareRemembersItsAgent(t *testing.T) {
 	if out := vmOK(t, config, "status"); strings.Contains(out, noAgent) {
 		t.Fatalf("a template nothing is known of was called one with no agent: %q", out)
 	}
+	if loaded(t, config).VMs.TemplateFenceable {
+		t.Fatal("a template nothing is known of was called fenceable")
+	}
 	if out := vmOK(t, config, "prepare"); !strings.Contains(out, noAgent) || !strings.HasSuffix(out, vmReady) {
 		t.Fatalf("prepare with no agent: %q", out)
 	}
-	if c := loaded(t, config); c.VMs.TemplateAgent != "none" {
-		t.Fatalf("stored %q", c.VMs.TemplateAgent)
+	// A template reet made has the bridge a fenced VM needs; one put there by hand may not.
+	if c := loaded(t, config); c.VMs.TemplateAgent != "none" || !c.VMs.TemplateFenceable {
+		t.Fatalf("stored %+v", c.VMs)
 	}
 	for _, mode := range []string{"status", "on"} {
 		if out := vmOK(t, config, mode); !strings.Contains(out, noAgent) {
@@ -1881,5 +1887,167 @@ func TestAgentVMOnlyIsSetOnTheMachine(t *testing.T) {
 func TestAnUnreadableConfigRefusesAgentsOnTheHost(t *testing.T) {
 	if hostAgents(filepath.Join(t.TempDir(), "missing.json"))() == nil {
 		t.Fatal("an unreadable config allowed agents on the host")
+	}
+}
+
+// fencedGuest makes this a fenced VM's guest whose files are under a root of
+// its own, and gives that root and what was run there as root.
+func fencedGuest(t *testing.T) (root string, commands *[]string) {
+	t.Helper()
+	root = t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "etc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "etc", "hosts"), []byte("127.0.0.1 localhost\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	port := filepath.Join(t.TempDir(), "reet.1")
+	if err := os.WriteFile(port, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oldPort, oldRoot, oldCommand := vmhost.FencePort, vmGuestRoot, vmGuestCommand
+	t.Cleanup(func() { vmhost.FencePort, vmGuestRoot, vmGuestCommand = oldPort, oldRoot, oldCommand })
+	vmhost.FencePort, vmGuestRoot = port, root
+	var ran []string
+	vmGuestCommand = func(name string, args ...string) error {
+		ran = append(ran, strings.Join(append([]string{name}, args...), " "))
+		return nil
+	}
+	return root, &ran
+}
+
+func TestTakeSigninsInAFencedGuestWritesTheProxyEnvironmentBeforeEnrolling(t *testing.T) {
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostname, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, commands := fencedGuest(t)
+	dropIns := []string{filepath.Join(root, "etc/systemd/system.conf.d/reet-fence.conf"), filepath.Join(root, "etc/systemd/user.conf.d/reet-fence.conf")}
+	want := "[Manager]\nDefaultEnvironment=" + strings.Join(vmhost.FenceEnv, " ") + "\n"
+	var atAsk []string
+	port, served := enrollingHost(t, map[string]string{"A_KEY": "hidden"}, func() (vmhost.Enrolment, error) {
+		for _, f := range dropIns {
+			b, _ := os.ReadFile(f)
+			atAsk = append(atAsk, string(b))
+		}
+		return vmhost.Enrolment{Server: "https://reet.example", Code: aChildCode}, nil
+	})
+	ran := guestRuns(t, "")
+	reexecFirst := false
+	inner := vmGuestRun
+	vmGuestRun = func(ctx context.Context, u *user.User, env []string, args ...string) ([]byte, error) {
+		reexecFirst = reexecFirst || reflect.DeepEqual(*commands, []string{"systemctl daemon-reexec"})
+		return inner(ctx, u, env, args...)
+	}
+	dir := t.TempDir()
+	take := []string{"vm", "take-signins", "--port", port, "--to", filepath.Join(dir, "signins.json"), "--for", me.Username, "--enrolment", filepath.Join(dir, "agent.json")}
+	var out bytes.Buffer
+	if err := RunAgent(take, &out, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if s := served(); !s.Enrolled || out.String() != "REET-VM: enrolled\nREET-VM: sign-ins A_KEY\n" {
+		t.Fatalf("the guest said %q, and its host heard %+v", out.String(), s)
+	}
+	if !reflect.DeepEqual(atAsk, []string{want, want}) || !reexecFirst {
+		t.Fatalf("when enrolment was asked for, the drop-ins held %q, and systemd was re-run: %v", atAsk, reexecFirst)
+	}
+	// Enrolling is the guest's first reach for its controller, which it has only by the bridge.
+	if !strings.Contains((*ran)[0], " HTTPS_PROXY=http://127.0.0.1:3128 ") {
+		t.Fatalf("enrolled with %s", strings.ReplaceAll((*ran)[0], aChildCode, "(the code)"))
+	}
+	if !reflect.DeepEqual(*commands, []string{"systemctl daemon-reexec"}) {
+		t.Fatalf("ran %q", *commands)
+	}
+	// At the next start nothing is added twice.
+	if err := os.WriteFile(filepath.Join(dir, "agent.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	port, _ = enrollingHost(t, map[string]string{"A_KEY": "hidden"}, nil)
+	take[3] = port
+	if err := RunAgent(take, &bytes.Buffer{}, "test"); err != nil {
+		t.Fatal(err)
+	}
+	hosts, _ := os.ReadFile(filepath.Join(root, "etc", "hosts"))
+	if string(hosts) != "127.0.0.1 localhost\n127.0.1.1 "+hostname+"\n" {
+		t.Fatalf("/etc/hosts holds %q", hosts)
+	}
+	for _, f := range dropIns {
+		if b, _ := os.ReadFile(f); string(b) != want {
+			t.Fatalf("%s holds %q", f, b)
+		}
+	}
+}
+
+func TestTheHandedAuthorityIsInstalledAndNotHandedOn(t *testing.T) {
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, commands := fencedGuest(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "agent.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	to := filepath.Join(dir, "signins.json")
+	take := func(give map[string]string) (string, error) {
+		var out bytes.Buffer
+		err := RunAgent([]string{"vm", "take-signins", "--port", guestPort(t, give), "--to", to, "--for", me.Username, "--enrolment", filepath.Join(dir, "agent.json")}, &out, "test")
+		return out.String(), err
+	}
+	ca, err := vmegress.NewCA(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := take(map[string]string{"A_KEY": "hidden", "REET_EGRESS_CA": base64.StdEncoding.EncodeToString(ca.CertPEM)})
+	if err != nil || out != "REET-VM: sign-ins A_KEY\n" {
+		t.Fatalf("take-signins: %q %v", out, err)
+	}
+	crt := filepath.Join(root, "usr/local/share/ca-certificates/reet-vm-proxy.crt")
+	if b, err := os.ReadFile(crt); err != nil || !bytes.Equal(b, ca.CertPEM) {
+		t.Fatalf("the authority was not installed: %v", err)
+	}
+	if info, _ := os.Stat(crt); info.Mode().Perm() != 0o644 {
+		t.Fatalf("the authority's mode is %v", info.Mode().Perm())
+	}
+	if !reflect.DeepEqual(*commands, []string{"systemctl daemon-reexec", "update-ca-certificates"}) {
+		t.Fatalf("ran %q", *commands)
+	}
+	b, _ := os.ReadFile(to)
+	var got map[string]string
+	if json.Unmarshal(b, &got) != nil || !reflect.DeepEqual(got, map[string]string{"A_KEY": "hidden"}) {
+		t.Fatalf("the sign-ins file holds %d values", len(got))
+	}
+	for _, bad := range []string{"not-base64!", base64.StdEncoding.EncodeToString([]byte("not a certificate"))} {
+		out, err := take(map[string]string{"A_KEY": "hidden", "REET_EGRESS_CA": bad})
+		if err == nil || err.Error() != "The authority this VM was handed for its proxy is not a certificate." || out != "" {
+			t.Fatalf("a bad authority: %q %v", out, err)
+		}
+	}
+}
+
+type roundTrips func(*http.Request) (*http.Response, error)
+
+func (f roundTrips) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A fenced guest's reet is its template's, which follows the host's.
+func TestAFencedGuestDoesNotUpdateItself(t *testing.T) {
+	fencedGuest(t)
+	var asked atomic.Int32
+	old := longHTTPClient
+	longHTTPClient = &http.Client{Transport: roundTrips(func(*http.Request) (*http.Response, error) {
+		asked.Add(1)
+		return nil, errors.New("no network here")
+	})}
+	t.Cleanup(func() { longHTTPClient = old })
+	var reported []string
+	_, _, err := updateAgentBinary(context.Background(), filepath.Join(t.TempDir(), "agent.json"), "job", "latest", "v1.0.0", func(stage, detail string) {
+		reported = append(reported, detail)
+	})
+	if err == nil || err.Error() != "A fenced VM's reet follows its template and is not updated in place." || asked.Load() != 0 || len(reported) != 0 {
+		t.Fatalf("updating: %v, %d requests, said %q", err, asked.Load(), reported)
 	}
 }

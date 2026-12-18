@@ -1,12 +1,17 @@
 package scan
 
 import (
+	"bytes"
 	"context"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -522,6 +527,9 @@ func vmGuestEnrol(channel io.ReadWriter, u *user.User, wait time.Duration, out i
 	// Its services keep the environment they are installed with: the user's own shell and a UTF-8 locale are in it.
 	env := []string{"HOME=" + u.HomeDir, "USER=" + u.Username, "LOGNAME=" + u.Username, "SHELL=" + loginShell(u.Username), "LANG=C.UTF-8", "PATH=/usr/local/bin:/usr/bin:/bin",
 		"XDG_RUNTIME_DIR=/run/user/" + u.Uid, "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/" + u.Uid + "/bus"}
+	if vmhost.InFencedGuest() { // it reaches its controller by the bridge alone
+		env = append(env, vmhost.FenceEnv...)
+	}
 	type step struct {
 		what string
 		env  []string
@@ -582,6 +590,97 @@ func loginShell(name string) string {
 	return "/bin/sh"
 }
 
+// vmGuestRoot is where a guest's system files are, and vmGuestCommand runs
+// one of its commands as root; tests replace both.
+var (
+	vmGuestRoot    = "/"
+	vmGuestCommand = func(name string, args ...string) error {
+		if err := exec.Command(name, args...).Run(); err != nil {
+			return fmt.Errorf("%s: %w", strings.Join(append([]string{name}, args...), " "), err)
+		}
+		return nil
+	}
+)
+
+// vmBadAuthority is why a fenced guest stops when what it was handed as its
+// proxy's authority is not one. It never quotes the value.
+const vmBadAuthority = "The authority this VM was handed for its proxy is not a certificate."
+
+// fenceGuest points a fenced guest's services and sessions at its bridge, by
+// systemd's default environment, and names the guest in /etc/hosts: with no
+// network it has no DNS, and sudo looks its own name up.
+func fenceGuest() error {
+	conf := "[Manager]\nDefaultEnvironment=" + strings.Join(vmhost.FenceEnv, " ") + "\n"
+	for _, dir := range []string{"etc/systemd/system.conf.d", "etc/systemd/user.conf.d"} {
+		dir = filepath.Join(vmGuestRoot, dir)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dir, "reet-fence.conf"), []byte(conf), 0o644); err != nil {
+			return err
+		}
+	}
+	name, err := os.Hostname()
+	if err != nil {
+		return err
+	}
+	hosts := filepath.Join(vmGuestRoot, "etc", "hosts")
+	b, err := os.ReadFile(hosts)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	named := false
+	for _, line := range strings.Split(string(b), "\n") {
+		line, _, _ = strings.Cut(line, "#")
+		if f := strings.Fields(line); len(f) > 1 && slices.Contains(f[1:], name) {
+			named = true
+		}
+	}
+	if !named {
+		if len(b) > 0 && b[len(b)-1] != '\n' {
+			b = append(b, '\n')
+		}
+		if err := os.WriteFile(hosts, append(b, "127.0.1.1 "+name+"\n"...), 0o644); err != nil {
+			return err
+		}
+	}
+	return vmGuestCommand("systemctl", "daemon-reexec")
+}
+
+// installAuthority adds the proxy's authority, handed as base64 of its PEM, to
+// the system's store, which FenceEnv names to every program.
+func installAuthority(value string) error {
+	b, err := base64.StdEncoding.DecodeString(value)
+	if err != nil || !certificates(b) {
+		return errors.New(vmBadAuthority)
+	}
+	crt := filepath.Join(vmGuestRoot, "usr/local/share/ca-certificates/reet-vm-proxy.crt")
+	if err := os.MkdirAll(filepath.Dir(crt), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(crt, b, 0o644); err != nil {
+		return err
+	}
+	if err := os.Chmod(crt, 0o644); err != nil {
+		return err
+	}
+	return vmGuestCommand("update-ca-certificates")
+}
+
+// certificates reports whether b is one or more PEM certificates and nothing else.
+func certificates(b []byte) bool {
+	for n := 0; ; n++ {
+		block, rest := pem.Decode(b)
+		if block == nil {
+			return n > 0 && len(bytes.TrimSpace(b)) == 0
+		}
+		if _, err := x509.ParseCertificate(block.Bytes); block.Type != "CERTIFICATE" || err != nil {
+			return false
+		}
+		b = rest
+	}
+}
+
 // runVMTakeSignIns is the guest's half of a start, run as root by a unit the
 // template has, not by a person and not on an enrolled machine. A guest with
 // no enrolment of its own asks its host for one first and enrols. Then it
@@ -611,6 +710,12 @@ func runVMTakeSignIns(args []string, out io.Writer) error {
 	}
 	uid, _ := strconv.Atoi(u.Uid)
 	gid, _ := strconv.Atoi(u.Gid)
+	fenced := vmhost.InFencedGuest()
+	if fenced {
+		if err := fenceGuest(); err != nil {
+			return err
+		}
+	}
 	open := func() (io.ReadWriteCloser, error) {
 		opening, cancel := context.WithTimeout(context.Background(), *wait)
 		defer cancel()
@@ -658,6 +763,13 @@ func runVMTakeSignIns(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if ca, ok := values["REET_EGRESS_CA"]; ok && fenced {
+		if err := installAuthority(ca); err != nil {
+			return err
+		}
+	}
+	// reet's own values are for this step, never for a session.
+	maps.DeleteFunc(values, func(name, _ string) bool { return strings.HasPrefix(name, "REET_") })
 	b, err := json.Marshal(values)
 	if err != nil {
 		return err
@@ -1183,7 +1295,7 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 			if s.VMs == nil {
 				s.VMs = &vmSettings{}
 			}
-			s.VMs.TemplateAgent = "none"
+			s.VMs.TemplateAgent, s.VMs.TemplateFenceable = "none", true // it has the bridge
 			if len(agents) > 0 {
 				s.VMs.TemplateAgent = "claude"
 			}

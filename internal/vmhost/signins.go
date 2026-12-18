@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -35,6 +36,29 @@ const (
 	guestLine = 256
 	hostLine  = 512 << 10
 )
+
+// FencePort is a fenced guest's end of its channel to the VM's proxy: only a
+// fenced guest has it. Tests point it elsewhere.
+var FencePort = "/dev/virtio-ports/reet.1"
+
+// InFencedGuest reports whether this machine is a fenced VM's guest.
+func InFencedGuest() bool {
+	_, err := os.Lstat(FencePort)
+	return err == nil
+}
+
+// FenceEnv is what everything in a fenced guest is given: it has no network
+// device, and goes out by its bridge, trusting the proxy's authority, which
+// is in the system's store. No value holds a space: systemd's list is split on them.
+var FenceEnv = []string{
+	"HTTPS_PROXY=http://127.0.0.1:3128", "HTTP_PROXY=http://127.0.0.1:3128", "ALL_PROXY=http://127.0.0.1:3128",
+	"https_proxy=http://127.0.0.1:3128", "http_proxy=http://127.0.0.1:3128", "all_proxy=http://127.0.0.1:3128",
+	"NO_PROXY=localhost,127.0.0.1,::1", "no_proxy=localhost,127.0.0.1,::1",
+	"NODE_USE_ENV_PROXY=1",
+	"NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt", "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt",
+	"REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt", "PIP_CERT=/etc/ssl/certs/ca-certificates.crt",
+	"CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt", "GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt",
+}
 
 var signInNameRE = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
 

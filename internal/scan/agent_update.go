@@ -16,6 +16,7 @@ import (
 
 	"github.com/eyupio/reet.sh/internal/lifecycle"
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/vmhost"
 )
 
 // updateAgentBinary downloads and verifies a controller-requested release,
@@ -23,6 +24,9 @@ import (
 // running process should re-exec into it. The controller never supplies binary
 // bytes; the agent resolves and verifies the published release itself.
 func updateAgentBinary(ctx context.Context, config, jobID, requested, current string, report func(stage, detail string)) (string, string, error) {
+	if vmhost.InFencedGuest() { // it could reach no release, and its template's reet is the host's own
+		return "", "", errors.New("A fenced VM's reet follows its template and is not updated in place.")
+	}
 	requested = strings.TrimSpace(requested)
 	if requested == "" {
 		requested = "latest"

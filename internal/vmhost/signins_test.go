@@ -318,3 +318,19 @@ func TestTheHostHearsTheGuestWhileItAnswersASecondQuestion(t *testing.T) {
 		t.Fatalf("GiveSignIns: %v", err)
 	}
 }
+
+// The authority a fenced VM is handed is reet's own value, so a machine with every sign-in it may have still starts
+// fenced.
+func TestTheAuthorityDoesNotCountAsASignIn(t *testing.T) {
+	values := map[string]string{"REET_EGRESS_CA": "cert"}
+	for i := range MaxSignIns {
+		values[fmt.Sprintf("KEY_%d", i)] = "value"
+	}
+	if err := validSignIns(values); err != nil {
+		t.Fatalf("%d sign-ins and the authority: %v", MaxSignIns, err)
+	}
+	values["ONE_MORE"] = "value"
+	if err := validSignIns(values); err == nil {
+		t.Fatal("one sign-in too many was taken")
+	}
+}

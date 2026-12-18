@@ -109,8 +109,12 @@ func ValidSignIn(name, value string) error {
 }
 
 func validSignIns(values map[string]string) error {
-	if len(values) > MaxSignIns {
-		return fmt.Errorf("a machine hands its VMs at most %d sign-ins, not %d", MaxSignIns, len(values))
+	n := len(values)
+	if _, ok := values["REET_EGRESS_CA"]; ok {
+		n-- // reet's own value, not a sign-in
+	}
+	if n > MaxSignIns {
+		return fmt.Errorf("a machine hands its VMs at most %d sign-ins, not %d", MaxSignIns, n)
 	}
 	for name, value := range values {
 		if err := ValidSignIn(name, value); err != nil {

@@ -51,5 +51,5 @@ func handedArgv(argv []string) []string {
 // through the test binary.
 func LeaveGuestPathsForTest() {
 	handedSignInsFile, vmGuestPort = "/nonexistent/reet-test/signins.json", "/nonexistent/reet-test/port"
-	vmhost.FencePort = "/nonexistent/reet-test/fence"
+	vmhost.FencePort, vmhost.PortNames = "/nonexistent/reet-test/fence", "/nonexistent/reet-test/ports"
 }

@@ -515,7 +515,7 @@ var vmGuestRun = func(ctx context.Context, u *user.User, env []string, args ...s
 // so the VM has an agent of its own with terminal access on, following its
 // host's consent to file changes and its YOLO setting. It tells the host how
 // that went. It reports whether the channel can still be used.
-func vmGuestEnrol(channel io.ReadWriter, u *user.User, wait time.Duration, out io.Writer) bool {
+func vmGuestEnrol(channel io.ReadWriter, u *user.User, fenced bool, wait time.Duration, out io.Writer) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	e, err := vmhost.TakeEnrolment(ctx, channel)
 	cancel()
@@ -527,7 +527,7 @@ func vmGuestEnrol(channel io.ReadWriter, u *user.User, wait time.Duration, out i
 	// Its services keep the environment they are installed with: the user's own shell and a UTF-8 locale are in it.
 	env := []string{"HOME=" + u.HomeDir, "USER=" + u.Username, "LOGNAME=" + u.Username, "SHELL=" + loginShell(u.Username), "LANG=C.UTF-8", "PATH=/usr/local/bin:/usr/bin:/bin",
 		"XDG_RUNTIME_DIR=/run/user/" + u.Uid, "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/" + u.Uid + "/bus"}
-	if vmhost.InFencedGuest() { // it reaches its controller by the bridge alone
+	if fenced { // it reaches its controller by the bridge alone
 		env = append(env, vmhost.FenceEnv...)
 	}
 	type step struct {
@@ -626,12 +626,12 @@ const vmBadAuthority = "The authority this VM was handed for its proxy is not a 
 // network it has no DNS, and sudo looks its own name up.
 func fenceGuest() error {
 	conf := "[Manager]\nDefaultEnvironment=" + strings.Join(vmhost.FenceEnv, " ") + "\n"
-	for _, dir := range []string{"etc/systemd/system.conf.d", "etc/systemd/user.conf.d"} {
-		dir = filepath.Join(vmGuestRoot, dir)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+	for _, p := range vmFenceDropIns {
+		p = filepath.Join(vmGuestRoot, p)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(dir, "reet-fence.conf"), []byte(conf), 0o644); err != nil {
+		if err := os.WriteFile(p, []byte(conf), 0o644); err != nil {
 			return err
 		}
 	}
@@ -662,6 +662,40 @@ func fenceGuest() error {
 	return vmGuestCommand("systemctl", "daemon-reexec")
 }
 
+// vmFenceDropIns and vmFenceCA are what fenceGuest and installAuthority write under vmGuestRoot.
+var (
+	vmFenceDropIns = []string{"etc/systemd/system.conf.d/reet-fence.conf", "etc/systemd/user.conf.d/reet-fence.conf"}
+	vmFenceCA      = "usr/local/share/ca-certificates/reet-vm-proxy.crt"
+)
+
+// unfenceGuest takes away what an earlier fenced start left, which would send
+// every service to a bridge that is not there. /etc/hosts is left: its line does no harm.
+func unfenceGuest() error {
+	remove := func(paths ...string) (bool, error) {
+		removed := false
+		for _, p := range paths {
+			switch err := os.Remove(filepath.Join(vmGuestRoot, p)); {
+			case err == nil:
+				removed = true
+			case !os.IsNotExist(err):
+				return removed, err
+			}
+		}
+		return removed, nil
+	}
+	if removed, err := remove(vmFenceDropIns...); err != nil {
+		return err
+	} else if removed {
+		if err := vmGuestCommand("systemctl", "daemon-reexec"); err != nil {
+			return err
+		}
+	}
+	if removed, err := remove(vmFenceCA); err != nil || !removed {
+		return err
+	}
+	return vmGuestCommand("update-ca-certificates")
+}
+
 // installAuthority adds the proxy's authority, handed as base64 of its PEM, to
 // the system's store, which FenceEnv names to every program.
 func installAuthority(value string) error {
@@ -669,7 +703,7 @@ func installAuthority(value string) error {
 	if err != nil || !certificates(b) {
 		return errors.New(vmBadAuthority)
 	}
-	crt := filepath.Join(vmGuestRoot, "usr/local/share/ca-certificates/reet-vm-proxy.crt")
+	crt := filepath.Join(vmGuestRoot, vmFenceCA)
 	if err := os.MkdirAll(filepath.Dir(crt), 0o755); err != nil {
 		return err
 	}
@@ -725,12 +759,6 @@ func runVMTakeSignIns(args []string, out io.Writer) error {
 	}
 	uid, _ := strconv.Atoi(u.Uid)
 	gid, _ := strconv.Atoi(u.Gid)
-	fenced := vmhost.InFencedGuest()
-	if fenced {
-		if err := fenceGuest(); err != nil {
-			return err
-		}
-	}
 	open := func() (channel io.ReadWriteCloser, err error) {
 		if !vmWaitFor(context.Background(), *wait, func() error { channel, err = vmOpenPort(*port); return err }) {
 			return nil, fmt.Errorf("this guest has no channel from its host at %s", *port)
@@ -746,11 +774,22 @@ func runVMTakeSignIns(args []string, out io.Writer) error {
 			channel.Close()
 		}
 	}()
+	// Decided once the channel is open, so the kernel has named every port; still before enrolment is asked for.
+	// A kept VM may be started fenced at one start and unfenced at the next.
+	fenced := vmhost.InFencedGuest()
+	if fenced {
+		err = fenceGuest()
+	} else {
+		err = unfenceGuest()
+	}
+	if err != nil {
+		return err
+	}
 	if *enrolment == "" {
 		*enrolment = filepath.Join(u.HomeDir, ".config", "reet", "agent.json")
 	}
 	if _, err := os.Lstat(*enrolment); os.IsNotExist(err) {
-		if !vmGuestEnrol(channel, u, *wait, out) {
+		if !vmGuestEnrol(channel, u, fenced, *wait, out) {
 			// Giving up on an answer closes the channel: the sign-ins are asked for on a new one.
 			channel.Close()
 			if channel, err = open(); err != nil {

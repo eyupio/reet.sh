@@ -2086,3 +2086,106 @@ func TestTheBridgeStopsCleanlyWithNoPort(t *testing.T) {
 		t.Fatalf("the bridge: %v after %v", err, time.Since(started))
 	}
 }
+
+// guestFiles is the authority and the drop-ins under root, by whether each is there.
+func guestFiles(root string) []bool {
+	var there []bool
+	for _, p := range append([]string{vmFenceCA}, vmFenceDropIns...) {
+		_, err := os.Stat(filepath.Join(root, p))
+		there = append(there, err == nil)
+	}
+	return there
+}
+
+// udev links the fence's port a moment into the boot, maybe after take-signins has started: the kernel's name for
+// it is enough, and it is read once the guest's channel is open.
+func TestAFencedGuestWhosePortIsNotLinkedYetIsStillFenced(t *testing.T) {
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, commands := fencedGuest(t)
+	if err := os.Remove(vmhost.FencePort); err != nil {
+		t.Fatal(err)
+	}
+	oldNames := vmhost.PortNames
+	t.Cleanup(func() { vmhost.PortNames = oldNames })
+	vmhost.PortNames = t.TempDir()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "agent.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ca, err := vmegress.NewCA(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := guestPort(t, map[string]string{"A_KEY": "hidden", "REET_EGRESS_CA": base64.StdEncoding.EncodeToString(ca.CertPEM)})
+	opened := vmOpenPort
+	vmOpenPort = func(path string) (io.ReadWriteCloser, error) {
+		channel, err := opened(path)
+		if err == nil { // the kernel names the fence's port only now
+			if err := os.MkdirAll(filepath.Join(vmhost.PortNames, "vport0p2"), 0o755); err != nil {
+				t.Error(err)
+			}
+			if err := os.WriteFile(filepath.Join(vmhost.PortNames, "vport0p2", "name"), []byte("reet.1\n"), 0o644); err != nil {
+				t.Error(err)
+			}
+		}
+		return channel, err
+	}
+	var out bytes.Buffer
+	if err := RunAgent([]string{"vm", "take-signins", "--port", port, "--to", filepath.Join(dir, "signins.json"), "--for", me.Username, "--enrolment", filepath.Join(dir, "agent.json")}, &out, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if there := guestFiles(root); !reflect.DeepEqual(there, []bool{true, true, true}) || !reflect.DeepEqual(*commands, []string{"systemctl daemon-reexec", "update-ca-certificates"}) {
+		t.Fatalf("authority and drop-ins there: %v; ran %q; said %q", there, *commands, out.String())
+	}
+}
+
+// A kept VM can be started fenced, then unfenced: nothing may still send its services to a bridge that is not there.
+func TestAnUnfencedStartTakesAwayWhatAFencedOneLeft(t *testing.T) {
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostname, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, commands := fencedGuest(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "agent.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	take := func(give map[string]string) {
+		t.Helper()
+		if err := RunAgent([]string{"vm", "take-signins", "--port", guestPort(t, give), "--to", filepath.Join(dir, "signins.json"), "--for", me.Username, "--enrolment", filepath.Join(dir, "agent.json")}, &bytes.Buffer{}, "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ca, err := vmegress.NewCA(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	take(map[string]string{"REET_EGRESS_CA": base64.StdEncoding.EncodeToString(ca.CertPEM)})
+	if there := guestFiles(root); !reflect.DeepEqual(there, []bool{true, true, true}) {
+		t.Fatalf("fenced: authority and drop-ins there: %v", there)
+	}
+	if err := os.Remove(vmhost.FencePort); err != nil {
+		t.Fatal(err)
+	}
+	*commands = nil
+	take(map[string]string{"A_KEY": "hidden"})
+	if there := guestFiles(root); !reflect.DeepEqual(there, []bool{false, false, false}) || !reflect.DeepEqual(*commands, []string{"systemctl daemon-reexec", "update-ca-certificates"}) {
+		t.Fatalf("unfenced: authority and drop-ins there: %v; ran %q", there, *commands)
+	}
+	if hosts, _ := os.ReadFile(filepath.Join(root, "etc", "hosts")); !strings.Contains(string(hosts), "127.0.1.1 "+hostname+"\n") {
+		t.Fatalf("/etc/hosts lost its line: %q", hosts)
+	}
+	// With nothing left to take away, nothing is run.
+	*commands = nil
+	take(map[string]string{"A_KEY": "hidden"})
+	if len(*commands) != 0 {
+		t.Fatalf("ran %q", *commands)
+	}
+}

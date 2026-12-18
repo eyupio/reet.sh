@@ -429,10 +429,11 @@ func TestUnavailableRelayHonoursRequestDeadline(t *testing.T) {
 // A fenced guest has no network device: its relay is reached through its bridge. Every other machine goes direct,
 // as before, whatever proxy its environment names.
 func TestTheRelayUsesTheProxyOnlyInAFencedGuest(t *testing.T) {
-	saved, savedPort := feature.HookProxyFromEnvironment, vmhost.FencePort
+	saved, savedPort, savedNames := feature.HookProxyFromEnvironment, vmhost.FencePort, vmhost.PortNames
 	t.Cleanup(func() { // the hook is the whole process's
-		feature.HookProxyFromEnvironment, vmhost.FencePort, relayProxy = saved, savedPort, sync.Once{}
+		feature.HookProxyFromEnvironment, vmhost.FencePort, vmhost.PortNames, relayProxy = saved, savedPort, savedNames, sync.Once{}
 	})
+	vmhost.PortNames = filepath.Join(t.TempDir(), "ports")
 	for _, entry := range vmhost.FenceEnv {
 		name, _, _ := strings.Cut(entry, "=")
 		t.Setenv(name, "") // restored afterwards

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -38,13 +39,26 @@ const (
 )
 
 // FencePort is a fenced guest's end of its channel to the VM's proxy: only a
-// fenced guest has it. Tests point it elsewhere.
-var FencePort = "/dev/virtio-ports/reet.1"
+// fenced guest has it. PortNames is where the kernel names a guest's ports,
+// before udev links them under /dev. Tests point both elsewhere.
+var (
+	FencePort = "/dev/virtio-ports/reet.1"
+	PortNames = "/sys/class/virtio-ports"
+)
 
-// InFencedGuest reports whether this machine is a fenced VM's guest.
+// InFencedGuest reports whether this machine is a fenced VM's guest. The
+// kernel is asked too: udev may not have made the port's link yet.
 func InFencedGuest() bool {
-	_, err := os.Lstat(FencePort)
-	return err == nil
+	if _, err := os.Lstat(FencePort); err == nil {
+		return true
+	}
+	names, _ := filepath.Glob(filepath.Join(PortNames, "*", "name"))
+	for _, name := range names {
+		if b, err := os.ReadFile(name); err == nil && strings.TrimSpace(string(b)) == filepath.Base(FencePort) {
+			return true
+		}
+	}
+	return false
 }
 
 // UseFenceEnv gives this process, in a fenced guest, each FenceEnv name it

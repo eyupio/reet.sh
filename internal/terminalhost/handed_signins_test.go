@@ -36,7 +36,7 @@ func handedAt(t *testing.T, path string) {
 // This suite may itself be run in a VM, by a session working on reet: it
 // must read no real sign-in, which a failing test would print.
 func TestTheSuiteReadsNoRealSignIn(t *testing.T) {
-	if handedSignInsFile == vmhost.SignInsFile || vmGuestPort == vmhost.GuestPort || vmhost.FencePort == "/dev/virtio-ports/reet.1" {
+	if handedSignInsFile == vmhost.SignInsFile || vmGuestPort == vmhost.GuestPort || vmhost.FencePort == "/dev/virtio-ports/reet.1" || vmhost.PortNames == "/sys/class/virtio-ports" {
 		t.Fatal("the tests read this machine's own sign-ins file or channel device")
 	}
 }

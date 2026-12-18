@@ -139,3 +139,11 @@ func TestAKeptFakeStandsInForANewRealValue(t *testing.T) {
 		t.Fatal("a value too short to fake was taken")
 	}
 }
+
+func TestAFakeOfAValueWithASpaceSaysSo(t *testing.T) {
+	real := "sk-ant-oat01-" + randomOf(base64url, 50) + " " + randomOf(base64url, 40)
+	_, err := Fake(real)
+	if err == nil || !strings.Contains(err.Error(), "a space or line break") || strings.Contains(err.Error(), real[13:30]) {
+		t.Fatalf("Fake of a value with a space: %v", err)
+	}
+}

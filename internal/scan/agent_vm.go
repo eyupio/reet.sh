@@ -479,13 +479,14 @@ func vmSecret(name string, out io.Writer) (string, error) {
 		if err == nil && len(value) >= 4095 {
 			return "", fmt.Errorf("A value this long cannot be typed or pasted at the prompt: a terminal cuts it short. Pipe it in instead, as in: cat FILE | reet agent vm signin set %s", name)
 		}
-		return value, err
+		// A paste often brings a space with it, which no key has at either end.
+		return strings.TrimSpace(value), err
 	}
 	b, err := io.ReadAll(io.LimitReader(vmSecretIn, 8192+3)) // one byte past the longest value and its line ending
 	if err != nil {
 		return "", errors.New("could not read the value")
 	}
-	return strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r"), nil
+	return strings.TrimSpace(string(b)), nil
 }
 
 // vmOpenPort opens a guest's end of its channel; tests replace it.

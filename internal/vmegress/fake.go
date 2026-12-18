@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 const (
@@ -32,6 +33,10 @@ func Fake(real string) (string, error) {
 			alphabet = a
 			break
 		}
+	}
+	if alphabet == "" && strings.ContainsFunc(rest, unicode.IsSpace) {
+		// Most often a token copied across a wrapped line.
+		return "", errors.New("the value holds a space or line break, which a key never has")
 	}
 	if alphabet == "" {
 		return "", errors.New("the value uses characters no key alphabet holds")

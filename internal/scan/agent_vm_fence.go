@@ -91,7 +91,7 @@ func (s *vmSettings) egressConfig(controller string, relays []string, kept map[s
 		}
 		fake, err := vmegress.Keep(value, kept[name])
 		if err != nil {
-			return vmegress.Config{}, nil, fmt.Errorf("%s cannot be swapped for a stand-in: %v", name, err)
+			return vmegress.Config{}, nil, fmt.Errorf("%s cannot be swapped for a stand-in: %v. reet agent vm signin set %s sets it again.", name, err, name)
 		}
 		k := vmegress.Key{Name: name, Real: value, Fake: fake}
 		for _, r := range s.routesOf(name) {

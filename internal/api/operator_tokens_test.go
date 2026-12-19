@@ -1,9 +1,7 @@
 package api
 
 import (
-	"bytes"
 	"encoding/json"
-	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -40,7 +38,7 @@ type operatorEnv struct {
 	adminSes []string
 	memSes   []string
 	personal string // the owner's personal API token
-	logs     *bytes.Buffer
+	logs     *logCapture
 }
 
 func newOperatorEnv(t *testing.T) *operatorEnv {
@@ -49,7 +47,7 @@ func newOperatorEnv(t *testing.T) *operatorEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &operatorEnv{t: t, st: st, logs: &bytes.Buffer{}}
+	e := &operatorEnv{t: t, st: st}
 	hash, _ := auth.HashPassword("owner password 123")
 	if e.owner, _, err = st.CreateFirstOwner("owner@example.com", "Owner", "owner", hash); err != nil {
 		t.Fatal(err)
@@ -78,13 +76,10 @@ func newOperatorEnv(t *testing.T) *operatorEnv {
 	svc := backup.New(st, backup.Config{Dir: filepath.Join(t.TempDir(), "backups"), Sealer: sealer, Usable: true, KeySource: "test", Key: importKey})
 	e.ts = httptest.NewServer(New(st, meta.Fetcher{}, "", WithAuthMode(AuthAccounts), WithOIDC(provider), WithBackups(svc)))
 	t.Cleanup(func() { e.ts.Close(); st.Close() })
-	log.SetOutput(e.logs)
-	t.Cleanup(func() { log.SetOutput(testLogOutput) })
+	// Locked, as other tests' servers can still be logging while this one reads it.
+	e.logs = captureLog(t)
 	return e
 }
-
-// testLogOutput is where the log went before a test captured it.
-var testLogOutput = log.Writer()
 
 func (e *operatorEnv) token() string {
 	raw, err := auth.NewToken()

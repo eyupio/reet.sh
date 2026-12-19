@@ -132,8 +132,10 @@ func (s *server) askProjectWork(uid int64, item store.WorkItem, action, machine 
 		return "Update reet on " + machine + " to merge or discard a reet microVM's work from here, and check terminal access is on there."
 	case errors.Is(err, terminalbroker.ErrMachineTimeout), errors.Is(err, terminalbroker.ErrMachineAnswer), errors.Is(err, context.DeadlineExceeded):
 		return unknown
-	case err != nil:
+	case errors.Is(err, terminalbroker.ErrOffline):
 		return offline
+	case err != nil:
+		return "reet could not ask " + machine + " about this work, so nothing was changed."
 	case result.Reason == terminalproto.VMMakeBusy:
 		return machine + " is busy with other work from a reet microVM. Try again in a moment."
 	case result.Reason == terminalproto.VMMakeFailed:

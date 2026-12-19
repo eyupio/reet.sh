@@ -141,3 +141,39 @@ func TestProjectWorkThatCannotBeAskedIsKept(t *testing.T) {
 		t.Fatal("the work was not kept")
 	}
 }
+
+func TestAnotherAccountsWorkIsNotFound(t *testing.T) {
+	f, item := workWaiting(t, terminalproto.ProjectWorkResult{})
+	other, err := f.st.CreateUser("work-other@example.test", "Other", "owner", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie := terminalLogin(t, f.st, other.ID)
+	for _, action := range []string{"merge", "keep", "discard"} {
+		code, out := f.post(t, cookie, "/api/v2/project-work/"+url.PathEscape(item.ID)+"/"+action, "")
+		if code != http.StatusNotFound || out["code"] != "project_work_not_found" {
+			t.Fatal(action, code, out)
+		}
+	}
+	if sent := f.sentRequests(); len(sent) != 0 {
+		t.Fatalf("the machine was asked %+v", sent)
+	}
+	if left := f.work(t); len(left) != 1 {
+		t.Fatalf("waiting: %+v", left)
+	}
+}
+
+// Only a machine that is not connected is called not connected.
+func TestAnUnexpectedErrorIsNotCalledNotConnected(t *testing.T) {
+	f, item := workWaiting(t, terminalproto.ProjectWorkResult{})
+	both := store.WorkItem{ProjectID: item.ProjectID, Host: item.Host, Dir: item.Dir, VM: "vm-2", Branch: "reet/vm-vm-2", Patch: item.Dir + ".reet-vm-vm-2.patch"}
+	if err := f.st.PutProjectWorkFor(f.uid, both); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := f.actOn(t, f.agent+"/vm-2", "merge"); code != http.StatusConflict || out["error"] != "reet could not ask studio about this work, so nothing was changed." {
+		t.Fatal(code, out)
+	}
+	if sent := f.sentRequests(); len(sent) != 0 {
+		t.Fatalf("the machine was asked %+v", sent)
+	}
+}

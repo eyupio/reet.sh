@@ -89,31 +89,49 @@ func TestMergeMakesAMergeCommitWhenTheFolderMovedOn(t *testing.T) {
 	if parents := strings.Fields(testGit(t, dir, "rev-list", "--parents", "-n", "1", "HEAD")); len(parents) != 3 {
 		t.Fatalf("HEAD is not a merge: %v", parents)
 	}
+	if subject := testGit(t, dir, "log", "-1", "--format=%s"); subject != "Merge branch 'reet/vm-vm-a'" {
+		t.Fatalf("the merge is called %q", subject)
+	}
 }
 
 func TestMergeRefusesOverlappingEditsAndConflicts(t *testing.T) {
 	notCommitted := "Your folder has changes to README that are not committed. Commit or put them aside, then merge."
 	conflict := "The work does not merge cleanly into main. Merge reet/vm-vm-a yourself."
+	// commitOnWork commits files onto the work's branch, as the VM would have.
+	commitOnWork := func(t *testing.T, dir string, files map[string]string) {
+		t.Helper()
+		testGit(t, dir, "switch", "-q", "reet/vm-vm-a")
+		for name, data := range files {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(dir, name), data)
+		}
+		testGit(t, dir, "add", ".")
+		testGit(t, dir, "commit", "-q", "-m", "steer")
+		testGit(t, dir, "switch", "-q", "main")
+	}
 	for _, c := range []struct {
 		name, sentence string
 		set            func(t *testing.T, dir string)
+		after          func(t *testing.T, dir string)
 	}{
 		{"an uncommitted edit to the same file", notCommitted, func(t *testing.T, dir string) {
 			writeFile(t, filepath.Join(dir, "README"), "my own edit\n")
 			writeFile(t, filepath.Join(dir, "local.txt"), "mine\n")
-		}},
+		}, nil},
 		{"a staged edit to the same file", notCommitted, func(t *testing.T, dir string) {
 			writeFile(t, filepath.Join(dir, "README"), "my own edit\n")
 			testGit(t, dir, "add", "README")
-		}},
+		}, nil},
 		{"a commit that conflicts", conflict, func(t *testing.T, dir string) {
 			writeFile(t, filepath.Join(dir, "README"), "a committed edit\n")
 			testGit(t, dir, "commit", "-q", "-am", "mine")
 			writeFile(t, filepath.Join(dir, "local.txt"), "mine\n")
-		}},
+		}, nil},
 		{"an untracked file the work would replace", conflict, func(t *testing.T, dir string) {
 			writeFile(t, filepath.Join(dir, "notes.txt"), "my own notes\n")
-		}},
+		}, nil},
 		{"an ignored file the work would replace", conflict, func(t *testing.T, dir string) {
 			testGit(t, dir, "switch", "-q", "reet/vm-vm-a")
 			writeFile(t, filepath.Join(dir, ".env"), "from the VM\n")
@@ -122,7 +140,7 @@ func TestMergeRefusesOverlappingEditsAndConflicts(t *testing.T) {
 			testGit(t, dir, "switch", "-q", "main")
 			writeFile(t, filepath.Join(dir, ".git", "info", "exclude"), ".env\n")
 			writeFile(t, filepath.Join(dir, ".env"), "SECRET=mine\n")
-		}},
+		}, nil},
 		{"a merge of the person's own in progress", "site is in the middle of a merge, rebase or similar. Finish it, then merge.", func(t *testing.T, dir string) {
 			testGit(t, dir, "switch", "-q", "-c", "theirs")
 			writeFile(t, filepath.Join(dir, "README"), "theirs\n")
@@ -133,17 +151,28 @@ func TestMergeRefusesOverlappingEditsAndConflicts(t *testing.T) {
 			if _, err := testGitErr(dir, "merge", "theirs"); err == nil {
 				t.Fatal("the setup merge did not conflict")
 			}
-		}},
-		{"a folder on no branch", "The work does not merge cleanly into HEAD. Merge reet/vm-vm-a yourself.", func(t *testing.T, dir string) {
+		}, nil},
+		{"a folder on no branch", "site is on no branch. Switch to a branch, then merge.", func(t *testing.T, dir string) {
 			testGit(t, dir, "switch", "-q", "--detach", "HEAD")
+		}, nil},
+		{"work that routes files through the person's filter", "The work changes .gitattributes, so merge reet/vm-vm-a yourself.", func(t *testing.T, dir string) {
+			commitOnWork(t, dir, map[string]string{".gitattributes": "*.txt filter=t\n", "x.txt": "x\n"})
+			testGit(t, dir, "config", "filter.t.smudge", "touch "+filepath.Join(filepath.Dir(dir), "smudged")+"; cat")
+		}, func(t *testing.T, dir string) {
+			if _, err := os.Lstat(filepath.Join(filepath.Dir(dir), "smudged")); err == nil {
+				t.Fatal("the person's filter ran for the VM's work")
+			}
 		}},
+		{"work that names its own lfs server", "The work changes sub/.lfsconfig, so merge reet/vm-vm-a yourself.", func(t *testing.T, dir string) {
+			commitOnWork(t, dir, map[string]string{"sub/.lfsconfig": "[lfs]\n\turl = https://example.invalid/lfs\n"})
+		}, nil},
 		{"a merge commit with no name to make it with", "git on this machine has no name and email to make the merge commit with. Set them with git config, then merge.", func(t *testing.T, dir string) {
 			writeFile(t, filepath.Join(dir, "other.txt"), "x\n")
 			testGit(t, dir, "add", "other.txt")
 			testGit(t, dir, "commit", "-q", "-m", "meanwhile")
 			testGit(t, dir, "config", "--unset", "user.name")
 			testGit(t, dir, "config", "--unset", "user.email")
-		}},
+		}, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			home, dir := landedRepo(t)
@@ -155,6 +184,9 @@ func TestMergeRefusesOverlappingEditsAndConflicts(t *testing.T) {
 				t.Fatalf("the folder changed:\n%s\nbecame\n%s", before, after)
 			}
 			testGit(t, dir, "rev-parse", "--verify", "refs/heads/reet/vm-vm-a")
+			if c.after != nil {
+				c.after(t, dir)
+			}
 		})
 	}
 }
@@ -240,5 +272,34 @@ func TestAPatchMergesIntoAPlainFolder(t *testing.T) {
 	}
 	if _, err := os.Stat(patch); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAPatchThatSteersGitOrCannotBeRemovedIsSaidSo(t *testing.T) {
+	home := worktreeHome(t)
+	dir := filepath.Join(home, "plain")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "README"), "hello\n")
+	patch := dir + ".reet-vm-vm-a.patch"
+	writeFile(t, patch, "diff --git a/README b/README\n--- a/README\n+++ b/README\n@@ -1 +1 @@\n-hello\n+changed\n"+
+		"diff --git a/sub/.gitattributes b/sub/.gitattributes\nnew file mode 100644\n--- /dev/null\n+++ b/sub/.gitattributes\n@@ -0,0 +1 @@\n+* filter=lfs\n")
+	refusedSaying(t, landWork(t, home, terminalproto.ProjectWork{Action: "merge", Dir: dir, Patch: patch}),
+		"The work changes sub/.gitattributes, so apply "+patch+" yourself.")
+	if data, _ := os.ReadFile(filepath.Join(dir, "README")); string(data) != "hello\n" {
+		t.Fatalf("README is %q", data)
+	}
+	if _, err := os.Stat(patch); err != nil {
+		t.Fatal(err)
+	}
+
+	writeFile(t, patch, "diff --git a/README b/README\n--- a/README\n+++ b/README\n@@ -1 +1 @@\n-hello\n+changed\n")
+	removeLandedPatch = func(string) error { return os.ErrPermission }
+	t.Cleanup(func() { removeLandedPatch = os.Remove })
+	refusedSaying(t, landWork(t, home, terminalproto.ProjectWork{Action: "merge", Dir: dir, Patch: patch}),
+		"The work was merged into "+dir+", but "+patch+" could not be removed. Remove it by hand.")
+	if data, _ := os.ReadFile(filepath.Join(dir, "README")); string(data) != "changed\n" {
+		t.Fatalf("README is %q", data)
 	}
 }

@@ -21,6 +21,17 @@ var landedNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
 // system monitor), from making up who commits, and from reaching into submodules.
 var landedGitArgs = []string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "user.useConfigOnly=true", "-c", "submodule.recurse=false"}
 
+// removeLandedPatch removes an applied patch; tests replace it.
+var removeLandedPatch = os.Remove
+
+// steersGit is whether a changed path is a file that tells git, or git-lfs, what to run or reach for the folder's
+// files: a VM's own .gitattributes could send them through the person's configured filters and merge drivers, and
+// its .lfsconfig name a host to fetch from.
+func steersGit(path string) bool {
+	base := path[strings.LastIndexByte(path, '/')+1:]
+	return base == ".gitattributes" || base == ".lfsconfig"
+}
+
 // inProgress are what git leaves in .git while a merge, rebase, cherry-pick, revert or bisect is under way.
 var inProgress = []string{"MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "sequencer"}
 
@@ -79,7 +90,7 @@ func LandedWork(ctx context.Context, home string, w terminalproto.ProjectWork) t
 		}
 	}
 	if into == "HEAD" {
-		return conflict
+		return refuseWork("%s is on no branch. Switch to a branch, then merge.", w.Dir)
 	}
 	mine, err := git(ctx, "diff", "--name-only", "--no-renames", "-z", "HEAD")
 	theirs, err2 := git(ctx, "diff", "--name-only", "--no-renames", "-z", "HEAD..."+ref)
@@ -87,6 +98,11 @@ func LandedWork(ctx context.Context, home string, w terminalproto.ProjectWork) t
 		return refuseWork("The work in %s could not be compared with %s, so nothing was changed.", w.Branch, w.Dir)
 	}
 	touched := strings.Split(theirs, "\x00")
+	for _, name := range touched {
+		if steersGit(name) {
+			return refuseWork("The work changes %s, so merge %s yourself.", name, w.Branch)
+		}
+	}
 	for _, name := range strings.Split(mine, "\x00") {
 		if name != "" && slices.Contains(touched, name) {
 			return refuseWork("Your folder has changes to %s that are not committed. Commit or put them aside, then merge.", name)
@@ -99,7 +115,7 @@ func LandedWork(ctx context.Context, home string, w terminalproto.ProjectWork) t
 		}
 	}
 	// No stash of the person's changes, and no ignored file of theirs overwritten: git refuses then, changing nothing.
-	if _, err := git(change, "merge", "--no-edit", "--ff", "--no-autostash", "--no-overwrite-ignore", "-q", ref); err != nil {
+	if _, err := git(change, "merge", "--no-edit", "-m", "Merge branch '"+w.Branch+"'", "--ff", "--no-autostash", "--no-overwrite-ignore", "-q", ref); err != nil {
 		if _, mid := os.Lstat(filepath.Join(dir, ".git", "MERGE_HEAD")); mid == nil {
 			_, _ = git(change, "merge", "--abort")
 		}
@@ -128,11 +144,31 @@ func landedPatch(ctx context.Context, dir string, w terminalproto.ProjectWork) t
 			_, err := ExecGit(ctx, dir, append(slices.Clone(landedGitArgs), append([]string{"apply"}, args...)...)...)
 			return err
 		}
+		// --numstat -z lists the paths the patch touches, and applies nothing.
+		paths, err := ExecGit(ctx, dir, append(slices.Clone(landedGitArgs), "apply", "--numstat", "-z", w.Patch)...)
+		if err != nil || len(paths) >= gitListLimit {
+			return refuseWork("The work does not merge cleanly into %s. Apply %s yourself.", w.Dir, w.Patch)
+		}
+		for _, entry := range strings.Split(string(paths), "\x00") {
+			// "added<TAB>deleted<TAB>path", or a bare path after a rename's empty one.
+			if fields := strings.SplitN(entry, "\t", 3); len(fields) == 3 {
+				entry = fields[2]
+			}
+			if steersGit(entry) {
+				return refuseWork("The work changes %s, so apply %s yourself.", entry, w.Patch)
+			}
+		}
 		if apply(ctx, "--check", w.Patch) != nil || apply(context.WithoutCancel(ctx), w.Patch) != nil {
 			return refuseWork("The work does not merge cleanly into %s. Apply %s yourself.", w.Dir, w.Patch)
 		}
+		// Merged, but a patch left behind would be applied twice by hand, and would stop a VM of that name landing
+		// again: the person is told, and the work keeps waiting.
+		if err := removeLandedPatch(w.Patch); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return refuseWork("The work was merged into %s, but %s could not be removed. Remove it by hand.", w.Dir, w.Patch)
+		}
+		return terminalproto.ProjectWorkResult{}
 	}
-	if err := os.Remove(w.Patch); err != nil && w.Action == "discard" {
+	if err := removeLandedPatch(w.Patch); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return refuseWork("%s could not be removed.", w.Patch)
 	}
 	return terminalproto.ProjectWorkResult{}

@@ -2,15 +2,21 @@ package vmhost
 
 import (
 	"archive/tar"
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -501,24 +507,84 @@ func TestGuestDiskIsFoundByItsSerial(t *testing.T) {
 	}
 }
 
-// giveBack packs src as VM vm-ab12, takes it into a guest, lets change alter the copy, and gives the work back to an
-// out.raw in a VM folder of its own, as the host leaves it for the guest.
-func giveBack(t *testing.T, src string, change func(work string)) string {
+// giveBack packs src as VM vm-ab12 into a VM folder of its own, takes it into a guest, lets change alter the copy, and
+// gives the work back to the out.raw beside the in.tar, as the host leaves them. It gives out.raw and the state file.
+func giveBack(t *testing.T, src string, change func(work string)) (string, string) {
 	t.Helper()
-	in := filepath.Join(t.TempDir(), "in.tar")
+	vmDir := t.TempDir()
+	in := filepath.Join(vmDir, "in.tar")
 	if err := PackFolder(context.Background(), src, "site", "vm-ab12", in); err != nil {
 		t.Fatal(err)
 	}
 	root, state := takeInto(t, in)
 	change(filepath.Join(root, "site"))
-	out := filepath.Join(t.TempDir(), "out.raw")
+	out := filepath.Join(vmDir, "out.raw")
 	if err := os.WriteFile(out, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := GiveWork(state, out, os.Getuid(), os.Getgid()); err != nil {
 		t.Fatal(err)
 	}
-	return out
+	return out, state
+}
+
+// outEntry is one entry of an out.raw a test writes by hand.
+type outEntry struct {
+	name string
+	data []byte
+}
+
+// readOut gives the entries of an out.raw.
+func readOut(t *testing.T, out string) []outEntry {
+	t.Helper()
+	f, err := os.Open(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var entries []outEntry
+	tr := tar.NewReader(f)
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return entries
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(tr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries = append(entries, outEntry{h.Name, data})
+	}
+}
+
+// writeOut replaces an out.raw with a tar of entries.
+func writeOut(t *testing.T, out string, entries ...outEntry) {
+	t.Helper()
+	w, err := os.Create(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	tw := tar.NewWriter(w)
+	for _, e := range entries {
+		if err := tw.WriteHeader(&tar.Header{Name: e.name, Mode: 0o644, Size: int64(len(e.data)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		tw.Write(e.data)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// workJSON is a work.json that says body is whole.
+func workJSON(files int, names []string, body []byte) []byte {
+	sum := sha256.Sum256(body)
+	data, _ := json.Marshal(map[string]any{"Branch": "main", "Files": files, "Names": names, "Size": len(body), "SHA256": hex.EncodeToString(sum[:])})
+	return data
 }
 
 // snapshot is what a folder holds outside .git, with the branch it has checked out and its commit.
@@ -548,18 +614,19 @@ func snapshot(t *testing.T, dir string) string {
 	return b.String()
 }
 
-// noWorkLanded fails when src has a reet/ branch or a patch beside it, or the VM folder holds anything but out.raw.
+// noWorkLanded fails when src has a reet/ branch, a ref of reet's own or a patch beside it, or the VM folder holds
+// anything but in.tar and out.raw.
 func noWorkLanded(t *testing.T, src, out string) {
 	t.Helper()
 	if _, err := os.Stat(filepath.Join(src, ".git")); err == nil {
-		if branches := runTestGit(t, src, "branch", "--list", "reet/*"); branches != "" {
-			t.Fatalf("a branch landed: %q", branches)
+		if refs := runTestGit(t, src, "for-each-ref", "refs/heads/reet/", "refs/reet/"); refs != "" {
+			t.Fatalf("refs landed: %q", refs)
 		}
 	}
 	if _, err := os.Lstat(src + ".reet-vm-vm-ab12.patch"); !os.IsNotExist(err) {
 		t.Fatalf("a patch landed: %v", err)
 	}
-	if left, _ := os.ReadDir(filepath.Dir(out)); len(left) != 1 {
+	if left, _ := os.ReadDir(filepath.Dir(out)); len(left) != 2 {
 		t.Fatalf("the VM folder holds %v", left)
 	}
 }
@@ -571,7 +638,7 @@ func TestGiveAndLandRoundTripsWork(t *testing.T) {
 	runTestGit(t, src, "add", "b.txt")
 	runTestGit(t, src, "commit", "-q", "-m", "second")
 	before := snapshot(t, src)
-	out := giveBack(t, src, func(work string) {
+	out, _ := giveBack(t, src, func(work string) {
 		writeFile(t, filepath.Join(work, "c.txt"), "c\n")
 		runTestGit(t, work, "add", "c.txt")
 		runTestGit(t, work, "commit", "-q", "-m", "c in the guest")
@@ -601,6 +668,9 @@ func TestGiveAndLandRoundTripsWork(t *testing.T) {
 	if after := snapshot(t, src); after != before {
 		t.Fatalf("the folder changed:\n%s\nwas\n%s", after, before)
 	}
+	if refs := runTestGit(t, src, "for-each-ref", "refs/reet/"); refs != "" {
+		t.Fatalf("the ref the bundle was fetched into is left: %q", refs)
+	}
 }
 
 func TestGiveAndLandBringsAPlainFolderAsAPatch(t *testing.T) {
@@ -609,7 +679,7 @@ func TestGiveAndLandBringsAPlainFolderAsAPatch(t *testing.T) {
 	writeFile(t, filepath.Join(src, "a.txt"), "a\n")
 	writeFile(t, filepath.Join(src, "sub", "b.txt"), "b\n")
 	before := snapshot(t, src)
-	out := giveBack(t, src, func(work string) {
+	out, _ := giveBack(t, src, func(work string) {
 		writeFile(t, filepath.Join(work, "a.txt"), "a, changed\n")
 		writeFile(t, filepath.Join(work, "c.bin"), "\x00\x01binary")
 		if err := os.Remove(filepath.Join(work, "sub", "b.txt")); err != nil {
@@ -635,7 +705,7 @@ func TestLandRefusesAnExistingBranchOrPatch(t *testing.T) {
 	src := newWorkRepo(t)
 	runTestGit(t, src, "branch", "reet/vm-vm-ab12")
 	old := runTestGit(t, src, "rev-parse", "reet/vm-vm-ab12")
-	out := giveBack(t, src, func(work string) { writeFile(t, filepath.Join(work, "new.txt"), "new\n") })
+	out, _ := giveBack(t, src, func(work string) { writeFile(t, filepath.Join(work, "new.txt"), "new\n") })
 	if _, err := Land(context.Background(), out, src, "vm-ab12"); err == nil {
 		t.Fatal("work landed over a branch")
 	}
@@ -647,7 +717,7 @@ func TestLandRefusesAnExistingBranchOrPatch(t *testing.T) {
 	writeFile(t, filepath.Join(plain, "a.txt"), "a\n")
 	patch := plain + ".reet-vm-vm-ab12.patch"
 	writeFile(t, patch, "mine\n")
-	out = giveBack(t, plain, func(work string) { writeFile(t, filepath.Join(work, "new.txt"), "new\n") })
+	out, _ = giveBack(t, plain, func(work string) { writeFile(t, filepath.Join(work, "new.txt"), "new\n") })
 	if _, err := Land(context.Background(), out, plain, "vm-ab12"); err == nil {
 		t.Fatal("work landed over a patch")
 	}
@@ -656,39 +726,185 @@ func TestLandRefusesAnExistingBranchOrPatch(t *testing.T) {
 	}
 }
 
-// Review Focus 1: a guest killed or stuck while it gave its work back.
+// Review Focus 1: a guest killed or stuck while it gave its work back. The disk keeps its length, so what the guest
+// did not write reads as zeros, never as the end of the file.
 func TestLandRefusesWorkThatIsCutShort(t *testing.T) {
 	needGit(t)
-	src := newWorkRepo(t)
-	before := snapshot(t, src)
+	for _, repo := range []bool{true, false} {
+		src := filepath.Join(t.TempDir(), "notes")
+		writeFile(t, filepath.Join(src, "a.txt"), "a\n")
+		if repo {
+			src = newWorkRepo(t)
+		}
+		before := snapshot(t, src)
+		out, _ := giveBack(t, src, func(work string) {
+			noise := make([]byte, 32<<10)
+			for i := range noise {
+				noise[i] = byte(i * 7919 >> 3)
+			}
+			writeFile(t, filepath.Join(work, "big.bin"), string(noise))
+		})
+		whole, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cut := append(append([]byte{}, whole[:len(whole)/2]...), make([]byte, len(whole)-len(whole)/2)...)
+		for what, data := range map[string][]byte{"zeros": make([]byte, len(whole)), "a tar cut in half": cut} {
+			if err := os.WriteFile(out, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := Land(context.Background(), out, src, "vm-ab12")
+			if err == nil || !strings.Contains(err.Error(), "the work could not be read") || !strings.Contains(err.Error(), "Machines") {
+				t.Errorf("repo %v, %s: err = %v", repo, what, err)
+			}
+			noWorkLanded(t, src, out)
+		}
+		if after := snapshot(t, src); after != before {
+			t.Fatalf("repo %v: the folder changed:\n%s", repo, after)
+		}
+	}
+}
 
-	zeros := filepath.Join(t.TempDir(), "out.raw")
-	if err := os.WriteFile(zeros, make([]byte, 1<<20), 0o600); err != nil {
+// A give that fails part way leaves nothing for the host to read, not the tar an earlier give wrote.
+func TestAFailedGiveLeavesNothingToRead(t *testing.T) {
+	needGit(t)
+	src := newWorkRepo(t)
+	out, state := giveBack(t, src, func(work string) { writeFile(t, filepath.Join(work, "new.txt"), "new\n") })
+	s := readWorkState(t, state)
+	s.Base = strings.Repeat("1", len(s.Base))
+	data, _ := json.Marshal(s)
+	if err := os.WriteFile(state, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	half := giveBack(t, src, func(work string) {
-		noise := make([]byte, 32<<10)
-		for i := range noise {
-			noise[i] = byte(i * 7919 >> 3)
+	if err := GiveWork(state, out, os.Getuid(), os.Getgid()); err == nil {
+		t.Fatal("a give from a base the guest does not have succeeded")
+	}
+	if _, err := Land(context.Background(), out, src, "vm-ab12"); err == nil || !strings.Contains(err.Error(), "the work could not be read") {
+		t.Fatalf("err = %v", err)
+	}
+	noWorkLanded(t, src, out)
+}
+
+// sparseTar is a tar of work.json then a GNU PAX 1.0 sparse work.bundle a few blocks long that expands to 1 TiB, built
+// by hand as archive/tar cannot write one.
+func sparseTar(t *testing.T, path string) {
+	t.Helper()
+	header := func(name string, size int64, flag byte) []byte {
+		b := make([]byte, 512)
+		copy(b, name)
+		copy(b[100:], "0000644\x00")
+		copy(b[108:], "0000000\x00")
+		copy(b[116:], "0000000\x00")
+		copy(b[124:], fmt.Sprintf("%011o\x00", size))
+		copy(b[136:], "00000000000\x00")
+		b[156] = flag
+		copy(b[257:], "ustar\x0000")
+		copy(b[148:], "        ")
+		var sum int64
+		for _, c := range b {
+			sum += int64(c)
 		}
-		writeFile(t, filepath.Join(work, "big.bin"), string(noise))
+		copy(b[148:], fmt.Sprintf("%06o\x00 ", sum))
+		return b
+	}
+	pad := func(b []byte) []byte { return append(b, make([]byte, (512-len(b)%512)%512)...) }
+	record := func(k, v string) string {
+		s := " " + k + "=" + v + "\n"
+		n := len(s) + 1
+		for len(strconv.Itoa(n))+len(s) != n {
+			n++
+		}
+		return strconv.Itoa(n) + s
+	}
+	const realSize = 1 << 40
+	manifest := workJSON(1, []string{"x"}, nil)
+	manifest = bytes.Replace(manifest, []byte(`"Size":0`), []byte(fmt.Sprintf(`"Size":%d`, realSize)), 1)
+	var b bytes.Buffer
+	b.Write(header("work.json", int64(len(manifest)), '0'))
+	b.Write(pad(manifest))
+	pax := record("GNU.sparse.major", "1") + record("GNU.sparse.minor", "0") + record("GNU.sparse.name", "work.bundle") +
+		record("GNU.sparse.realsize", strconv.Itoa(realSize))
+	b.Write(header("pax", int64(len(pax)), 'x'))
+	b.Write(pad([]byte(pax)))
+	data := append(pad([]byte(fmt.Sprintf("1\n%d\n1\n", realSize-1))), pad([]byte("x"))...)
+	b.Write(header("GNUSparseFile.0/work.bundle", int64(len(data)), '0'))
+	b.Write(data)
+	b.Write(make([]byte, 1024))
+	if err := os.WriteFile(path, b.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A sparse entry would expand far past what the disk holds; it is refused before anything is copied.
+func TestLandRefusesASparseEntry(t *testing.T) {
+	needGit(t)
+	src := newWorkRepo(t)
+	out, _ := giveBack(t, src, func(work string) { writeFile(t, filepath.Join(work, "new.txt"), "new\n") })
+	sparseTar(t, out)
+	// Refused at its header, it takes no time; copied, it would run into the deadline and say so.
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if _, err := Land(ctx, out, src, "vm-ab12"); err == nil || !strings.Contains(err.Error(), "the work could not be read") {
+		t.Fatalf("err = %v", err)
+	}
+	noWorkLanded(t, src, out)
+}
+
+// The host packed the folder, so it knows whether a branch or a patch comes back; a guest that gives the other is
+// refused.
+func TestLandTakesOnlyWhatItsFolderGives(t *testing.T) {
+	needGit(t)
+	src := newWorkRepo(t)
+	out, _ := giveBack(t, src, func(work string) { writeFile(t, filepath.Join(work, "new.txt"), "new\n") })
+	entries := readOut(t, out)
+	writeOut(t, out, entries[0], outEntry{"work.patch", entries[1].data})
+	if _, err := Land(context.Background(), out, src, "vm-ab12"); err == nil || !strings.Contains(err.Error(), "the work could not be read") {
+		t.Fatalf("err = %v", err)
+	}
+	noWorkLanded(t, src, out)
+}
+
+// A merge left half done, and a HEAD reset behind where the work began, still give the work back as it stands.
+func TestGiveWorkGivesAHalfDoneMergeAndWorkBehindItsBase(t *testing.T) {
+	needGit(t)
+	src := newWorkRepo(t)
+	out, _ := giveBack(t, src, func(work string) {
+		runTestGit(t, work, "switch", "-q", "-c", "other")
+		writeFile(t, filepath.Join(work, "a.txt"), "other\n")
+		runTestGit(t, work, "commit", "-q", "-am", "other")
+		runTestGit(t, work, "switch", "-q", "-")
+		writeFile(t, filepath.Join(work, "a.txt"), "mine\n")
+		runTestGit(t, work, "commit", "-q", "-am", "mine")
+		if err := exec.Command("git", "-C", work, "-c", "user.name=T", "-c", "user.email=t@example.invalid", "merge", "-q", "other").Run(); err == nil {
+			t.Fatal("the merge did not conflict")
+		}
 	})
-	info, err := os.Stat(half)
-	if err != nil {
-		t.Fatal(err)
+	landed, err := Land(context.Background(), out, src, "vm-ab12")
+	if err != nil || landed.Files != 1 {
+		t.Fatalf("landed = %+v, %v", landed, err)
 	}
-	if err := os.Truncate(half, info.Size()/2); err != nil {
-		t.Fatal(err)
+	if a := runTestGit(t, src, "show", "reet/vm-vm-ab12:a.txt"); !strings.Contains(a, "<<<<<<<") {
+		t.Fatalf("a.txt on the branch is %q, not as the merge left it", a)
 	}
-	for what, out := range map[string]string{"zeros": zeros, "a tar cut in half": half} {
-		_, err := Land(context.Background(), out, src, "vm-ab12")
-		if err == nil || !strings.Contains(err.Error(), "the work could not be read") || !strings.Contains(err.Error(), "Machines") {
-			t.Errorf("%s: err = %v", what, err)
-		}
-		noWorkLanded(t, src, out)
+
+	src = newWorkRepo(t)
+	writeFile(t, filepath.Join(src, "b.txt"), "b\n")
+	runTestGit(t, src, "add", "b.txt")
+	runTestGit(t, src, "commit", "-q", "-m", "second")
+	base := runTestGit(t, src, "rev-parse", "HEAD")
+	out, _ = giveBack(t, src, func(work string) {
+		runTestGit(t, work, "reset", "-q", "--hard", "HEAD~1")
+		writeFile(t, filepath.Join(work, "new.txt"), "new\n")
+	})
+	landed, err = Land(context.Background(), out, src, "vm-ab12")
+	if err != nil || landed.Files != 2 || strings.Join(landed.Names, " ") != "b.txt new.txt" {
+		t.Fatalf("landed = %+v, %v", landed, err)
 	}
-	if after := snapshot(t, src); after != before {
-		t.Fatalf("the folder changed:\n%s", after)
+	if parent := runTestGit(t, src, "rev-parse", "reet/vm-vm-ab12^"); parent != base {
+		t.Fatalf("the branch starts from %s, not %s", parent, base)
+	}
+	if files := runTestGit(t, src, "ls-tree", "-r", "--name-only", "reet/vm-vm-ab12"); files != "a.txt\nnew.txt" {
+		t.Fatalf("the branch holds %q", files)
 	}
 }
 
@@ -696,7 +912,7 @@ func TestLandRefusesWorkThatIsCutShort(t *testing.T) {
 func TestLandRefusesWhenTheBaseIsGone(t *testing.T) {
 	needGit(t)
 	src := newWorkRepo(t)
-	out := giveBack(t, src, func(work string) { writeFile(t, filepath.Join(work, "new.txt"), "new\n") })
+	out, _ := giveBack(t, src, func(work string) { writeFile(t, filepath.Join(work, "new.txt"), "new\n") })
 	if err := os.RemoveAll(filepath.Join(src, ".git")); err != nil {
 		t.Fatal(err)
 	}
@@ -724,50 +940,19 @@ func TestLandIgnoresWhatTheGuestNames(t *testing.T) {
 	src := newWorkRepo(t)
 	branch := runTestGit(t, src, "symbolic-ref", "--short", "HEAD")
 	head := runTestGit(t, src, "rev-parse", "HEAD")
-	out := giveBack(t, src, func(work string) { writeFile(t, filepath.Join(work, "new.txt"), "new\n") })
+	out, _ := giveBack(t, src, func(work string) { writeFile(t, filepath.Join(work, "new.txt"), "new\n") })
 
 	// The same bundle, after a work.json the guest wrote to mislead.
-	f, err := os.Open(out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tr := tar.NewReader(f)
-	if _, err := tr.Next(); err != nil {
-		t.Fatal(err)
-	}
-	h, err := tr.Next()
-	if err != nil || h.Name != "work.bundle" {
-		t.Fatalf("the second entry is %v, %v", h, err)
-	}
-	bundle, err := io.ReadAll(tr)
-	f.Close()
-	if err != nil {
-		t.Fatal(err)
+	bundle := readOut(t, out)[1]
+	if bundle.name != "work.bundle" {
+		t.Fatalf("the second entry is %s", bundle.name)
 	}
 	long := "x" + strings.Repeat("€", 133) // 400 bytes of mostly 3-byte runes
 	names := []string{"a\nb", "../x", "/etc/passwd", "\n", long}
 	for i := 0; i < 25; i++ {
 		names = append(names, "f"+strings.Repeat("y", i))
 	}
-	manifest, _ := json.Marshal(map[string]any{"Branch": "main", "Files": 30, "Names": names})
-	w, err := os.Create(out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tw := tar.NewWriter(w)
-	for _, e := range []struct {
-		name string
-		data []byte
-	}{{"work.json", manifest}, {"work.bundle", bundle}} {
-		if err := tw.WriteHeader(&tar.Header{Name: e.name, Mode: 0o644, Size: int64(len(e.data)), Typeflag: tar.TypeReg}); err != nil {
-			t.Fatal(err)
-		}
-		tw.Write(e.data)
-	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	w.Close()
+	writeOut(t, out, outEntry{"work.json", workJSON(30, names, bundle.data)}, bundle)
 
 	landed, err := Land(context.Background(), out, src, "vm-ab12")
 	if err != nil {
@@ -794,7 +979,7 @@ func TestLandIgnoresWhatTheGuestNames(t *testing.T) {
 func TestGiveWorkWithNoChangesSaysNone(t *testing.T) {
 	needGit(t)
 	src := newWorkRepo(t)
-	out := giveBack(t, src, func(string) {})
+	out, _ := giveBack(t, src, func(string) {})
 	landed, err := Land(context.Background(), out, src, "vm-ab12")
 	if err != nil || landed.Files != 0 || landed.Branch != "" || landed.Patch != "" {
 		t.Fatalf("landed = %+v, %v", landed, err)
@@ -821,7 +1006,7 @@ func TestGiveWorkLeavesASubmoduleAsItWas(t *testing.T) {
 	src := newWorkRepo(t)
 	runTestGit(t, src, "submodule", "add", "-q", lib, "sub")
 	runTestGit(t, src, "commit", "-q", "-m", "sub")
-	out := giveBack(t, src, func(work string) { writeFile(t, filepath.Join(work, "new.txt"), "new\n") })
+	out, _ := giveBack(t, src, func(work string) { writeFile(t, filepath.Join(work, "new.txt"), "new\n") })
 	landed, err := Land(context.Background(), out, src, "vm-ab12")
 	if err != nil {
 		t.Fatal(err)

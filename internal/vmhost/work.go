@@ -4,6 +4,8 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -316,13 +318,9 @@ func TakeWork(src, root, state string, uid, gid int) (err error) {
 	}
 	defer f.Close()
 	tr := tar.NewReader(f)
-	h, err := tr.Next()
-	if err != nil || h.Name != workManifestName || h.Typeflag != tar.TypeReg || h.Size > 64<<10 {
-		return errors.New("what this VM was given does not start with what it holds")
-	}
-	var m WorkManifest
-	if err := json.NewDecoder(tr).Decode(&m); err != nil || !workNameOK(m.Name) || !nameRE.MatchString(m.VM) {
-		return errors.New("what this VM was given does not say what it holds")
+	m, err := readWorkManifest(tr)
+	if err != nil {
+		return err
 	}
 	final := filepath.Join(root, m.Name)
 	if _, err := os.Lstat(final); err == nil {
@@ -397,6 +395,19 @@ func TakeWork(src, root, state string, uid, gid int) (err error) {
 	return os.Rename(next, state)
 }
 
+// readWorkManifest reads the manifest that opens a tar PackFolder wrote.
+func readWorkManifest(tr *tar.Reader) (WorkManifest, error) {
+	h, err := tr.Next()
+	if err != nil || h.Name != workManifestName || h.Typeflag != tar.TypeReg || h.Size > 64<<10 {
+		return WorkManifest{}, errors.New("what this VM was given does not start with what it holds")
+	}
+	var m WorkManifest
+	if err := json.NewDecoder(tr).Decode(&m); err != nil || !workNameOK(m.Name) || !nameRE.MatchString(m.VM) {
+		return WorkManifest{}, errors.New("what this VM was given does not say what it holds")
+	}
+	return m, nil
+}
+
 // unpackWork writes every entry under work/ into r. The root refuses whatever would leave it, a link written
 // earlier included; an absolute path, "..", another type of entry, or more than MaxCopyBytes is refused here.
 func unpackWork(tr *tar.Reader, r *os.Root) error {
@@ -464,22 +475,37 @@ func mkdirOwned(dir string, uid, gid int) error {
 }
 
 // givenWork is the first entry of what a guest gives back, work.json: how many files changed and the first of their
-// names. A work.bundle or a work.patch follows it when Files is not 0.
+// names, then the size and SHA-256 of the work.bundle or work.patch that follows it when Files is not 0. The size and
+// sum tell the host whether the body is whole, as the disk it is read from never ends where the guest stopped writing.
 type givenWork struct {
-	Files int
-	Names []string
+	Files  int
+	Names  []string
+	Size   int64
+	SHA256 string
 }
 
-// GiveWork reads the state file, and in the work's folder, as uid and gid: makes branch reet/vm-<VM> at HEAD, switches
-// to it, adds and commits everything ("Work left uncommitted in reet microVM <VM>"), and writes to dst a tar of
-// work.json {Files, Names} then work.bundle (git bundle create <Base>..reet/vm-<VM>), or for Plain, work.patch
-// (git diff --cached --binary <Base>). No changes: work.json with Files 0 and nothing else. No state file: nothing.
+// GiveWork reads the state file, and in the work's folder, as uid and gid: adds everything, commits what is
+// uncommitted ("Work left uncommitted in reet microVM <VM>") onto HEAD, points branch reet/vm-<VM> at the result,
+// and writes to dst a tar of work.json then work.bundle (git bundle create <Base>..reet/vm-<VM>), or for Plain,
+// work.patch (git diff --binary <Base> reet/vm-<VM>). No changes: work.json with Files 0 and nothing else. No state
+// file: nothing. Before anything else it zeroes dst's first block, so a give that fails leaves nothing to read.
 func GiveWork(state, dst string, uid, gid int) error {
 	data, err := os.ReadFile(state)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil // a VM given no folder
 	}
 	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(dst, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if _, err := f.WriteAt(make([]byte, 512), 0); err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
 		return err
 	}
 	var s workState
@@ -493,29 +519,51 @@ func GiveWork(state, dst string, uid, gid int) error {
 	}
 	env := []string{"GIT_CEILING_DIRECTORIES=" + filepath.Dir(s.Dir), "GIT_CONFIG_GLOBAL=/dev/null", "XDG_CONFIG_HOME=/dev/null"}
 	ctx := context.Background()
-	git := func(w io.Writer, args ...string) ([]byte, error) { return gitAs(ctx, attr, w, s.Dir, env, args...) }
-	branch := "reet/vm-" + s.VM
-	if _, err := git(nil, "switch", "-q", "-C", branch); err != nil {
-		return err
+	git := func(w io.Writer, args ...string) (string, error) {
+		out, err := gitAs(ctx, attr, w, s.Dir, env, args...)
+		return strings.TrimSpace(string(out)), err
 	}
+	commit := func(tree, parent, msg string) (string, error) {
+		return git(nil, "-c", "user.name=reet", "-c", "user.email=reet@localhost.invalid", "-c", "commit.gpgsign=false",
+			"commit-tree", tree, "-p", parent, "-m", msg)
+	}
+	// Plumbing rather than commit and switch, so a merge or a rebase left half done still gives its work back as it
+	// stands, conflict markers and all.
 	if _, err := git(nil, "add", "-A"); err != nil {
 		return err
 	}
-	if staged, err := git(nil, "diff", "--cached", "--name-only", "-z"); err != nil {
-		return err
-	} else if len(staged) > 0 {
-		if _, err := git(nil, "-c", "user.name=reet", "-c", "user.email=reet@localhost.invalid", "-c", "commit.gpgsign=false",
-			"commit", "-q", "--no-verify", "-m", "Work left uncommitted in reet microVM "+s.VM); err != nil {
-			return err
-		}
-	}
-	changed, err := git(nil, "diff", "--name-only", "--no-renames", "-z", s.Base, "HEAD")
+	tree, err := git(nil, "write-tree")
 	if err != nil {
 		return err
 	}
-	names := strings.Split(strings.TrimSuffix(string(changed), "\x00"), "\x00")
-	if len(changed) == 0 {
-		names = nil
+	tip, err := git(nil, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return err
+	}
+	if headTree, err := git(nil, "rev-parse", "--verify", "HEAD^{tree}"); err != nil {
+		return err
+	} else if headTree != tree {
+		if tip, err = commit(tree, tip, "Work left uncommitted in reet microVM "+s.VM); err != nil {
+			return err
+		}
+	}
+	// Work that no longer descends from Base, as after a reset behind it, goes as one commit on Base of how it stands.
+	if _, err := git(nil, "merge-base", "--is-ancestor", s.Base, tip); err != nil {
+		if tip, err = commit(tree, s.Base, "Work in reet microVM "+s.VM+", as it stands"); err != nil {
+			return err
+		}
+	}
+	branch := "refs/heads/reet/vm-" + s.VM
+	if _, err := git(nil, "update-ref", branch, tip); err != nil {
+		return err
+	}
+	changed, err := git(nil, "diff", "--name-only", "--no-renames", "-z", s.Base, tip)
+	if err != nil {
+		return err
+	}
+	var names []string
+	if changed = strings.Trim(changed, "\x00"); changed != "" {
+		names = strings.Split(changed, "\x00")
 	}
 	work := givenWork{Files: len(names), Names: names[:min(len(names), terminalproto.MaxVMWorkNames)]}
 
@@ -529,20 +577,26 @@ func GiveWork(state, dst string, uid, gid int) error {
 		defer body.Close()
 		if s.Plain {
 			bodyName = "work.patch"
-			_, err = git(body, "diff", "--cached", "--binary", s.Base)
+			_, err = git(body, "diff", "--binary", s.Base, tip)
 		} else {
 			_, err = git(body, "bundle", "create", "-q", "-", s.Base+".."+branch)
 		}
 		if err != nil {
 			return err
 		}
+		sum := sha256.New()
+		if _, err := body.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		if work.Size, err = io.Copy(sum, body); err != nil {
+			return err
+		}
+		work.SHA256 = hex.EncodeToString(sum.Sum(nil))
+		if _, err := body.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
 	}
 
-	f, err := os.OpenFile(dst, os.O_WRONLY, 0)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
 	tw := tar.NewWriter(f)
 	manifest, _ := json.Marshal(work)
 	if err := tw.WriteHeader(&tar.Header{Name: "work.json", Mode: 0o644, Size: int64(len(manifest)), Typeflag: tar.TypeReg}); err != nil {
@@ -552,17 +606,10 @@ func GiveWork(state, dst string, uid, gid int) error {
 		return err
 	}
 	if body != nil {
-		info, err := body.Stat()
-		if err != nil {
+		if err := tw.WriteHeader(&tar.Header{Name: bodyName, Mode: 0o644, Size: work.Size, Typeflag: tar.TypeReg}); err != nil {
 			return err
 		}
-		if err := tw.WriteHeader(&tar.Header{Name: bodyName, Mode: 0o644, Size: info.Size(), Typeflag: tar.TypeReg}); err != nil {
-			return err
-		}
-		if _, err := body.Seek(0, io.SeekStart); err != nil {
-			return err
-		}
-		if _, err := io.CopyN(tw, body, info.Size()); err != nil {
+		if _, err := io.CopyN(tw, body, work.Size); err != nil {
 			return err
 		}
 	}
@@ -583,24 +630,34 @@ type Landed struct {
 }
 
 // Land reads out (the VM's out.raw) and lands it beside dir: git fetch of the bundle into refs/heads/reet/vm-<vm>
-// after git bundle verify, refusing an existing branch; or <dir>.reet-vm-<vm>.patch opened O_EXCL. It never
-// touches the checked-out branch or the working tree. Names from the guest are cleaned, cut to 300 bytes on a rune
-// boundary, and capped at 20 (P6). Errors are sentences for the person.
+// after git bundle verify, refusing an existing branch; or <dir>.reet-vm-<vm>.patch opened O_EXCL. Which of the two
+// it takes is the host's own word, the manifest it packed into the in.tar beside out. It never touches the
+// checked-out branch or the working tree. Names from the guest are cleaned, cut to 300 bytes on a rune boundary, and
+// capped at 20 (P6). Errors are sentences for the person.
 func Land(ctx context.Context, out, dir, vm string) (Landed, error) {
 	if !nameRE.MatchString(vm) {
-		return Landed{}, errors.New("the VM's name cannot be used for its work")
+		return Landed{}, errors.New("The VM's name cannot be used for its work.")
 	}
 	dir = filepath.Clean(dir)
 	unread := fmt.Errorf("Nothing came back from reet microVM %s to %s, as the work could not be read. Start the VM again on Machines to give its work back.", vm, dir)
+	packed, err := packedManifest(filepath.Join(filepath.Dir(out), "in.tar"))
+	if err != nil || packed.VM != vm {
+		return Landed{}, fmt.Errorf("reet microVM %s has no record of the folder it was given, so its work was not brought back to %s.", vm, dir)
+	}
 	f, err := os.Open(out)
 	if err != nil {
 		return Landed{}, unread
 	}
 	defer f.Close()
-	// out.raw is MaxCopyBytes long: nothing the guest wrote is read past it.
-	tr := tar.NewReader(io.LimitReader(f, MaxCopyBytes))
+	info, err := f.Stat()
+	if err != nil {
+		return Landed{}, unread
+	}
+	// Nothing past out.raw's end, nor past the cap, is read, whatever a header claims.
+	limit := min(MaxCopyBytes, info.Size())
+	tr := tar.NewReader(io.LimitReader(f, limit))
 	h, err := tr.Next()
-	if err != nil || h.Name != "work.json" || h.Typeflag != tar.TypeReg || h.Size > 64<<10 {
+	if err != nil || !plainEntry(h, "work.json", 64<<10) {
 		return Landed{}, unread
 	}
 	var work givenWork
@@ -612,35 +669,46 @@ func Land(ctx context.Context, out, dir, vm string) (Landed, error) {
 	}
 	landed := Landed{Files: int(min(int64(work.Files), terminalproto.MaxCounter)), Names: cleanWorkNames(work.Names)}
 
+	want := "work.patch"
+	if packed.Repo {
+		want = "work.bundle"
+	}
 	h, err = tr.Next()
-	if err != nil || h.Typeflag != tar.TypeReg || h.Name != "work.bundle" && h.Name != "work.patch" {
+	if err != nil || !plainEntry(h, want, limit) || h.Size != work.Size {
 		return Landed{}, unread
 	}
-	// The whole entry is read before anything lands, so work cut short lands nothing.
+	// The whole entry is read and its sum checked before anything lands, so work cut short lands nothing.
 	tmp, err := os.CreateTemp(filepath.Dir(out), "work-")
 	if err != nil {
 		return Landed{}, err
 	}
 	defer os.Remove(tmp.Name())
 	defer tmp.Close()
-	if _, err := io.CopyN(tmp, tr, h.Size); err != nil {
+	sum := sha256.New()
+	if _, err := io.CopyN(io.MultiWriter(tmp, sum), ctxReader{ctx, tr}, h.Size); err != nil {
+		if ctx.Err() != nil {
+			return Landed{}, ctx.Err()
+		}
+		return Landed{}, unread
+	}
+	if hex.EncodeToString(sum.Sum(nil)) != work.SHA256 {
 		return Landed{}, unread
 	}
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-		return Landed{}, fmt.Errorf("%s is no longer there, so the work in reet microVM %s was not brought back", dir, vm)
+		return Landed{}, fmt.Errorf("%s is no longer there, so the work in reet microVM %s was not brought back.", dir, vm)
 	}
 
-	if h.Name == "work.patch" {
+	if !packed.Repo {
 		landed.Patch = dir + ".reet-vm-" + vm + ".patch"
 		p, err := os.OpenFile(landed.Patch, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 		if errors.Is(err, fs.ErrExist) {
-			return Landed{}, fmt.Errorf("%s already exists, so the work in reet microVM %s was not brought back. Move it away, then try again", landed.Patch, vm)
+			return Landed{}, fmt.Errorf("%s already exists, so the work in reet microVM %s was not brought back. Move it away, then try again.", landed.Patch, vm)
 		}
 		if err != nil {
 			return Landed{}, err
 		}
 		if _, err = tmp.Seek(0, io.SeekStart); err == nil {
-			_, err = io.Copy(p, tmp)
+			_, err = io.Copy(p, ctxReader{ctx, tmp})
 		}
 		if cerr := p.Close(); err == nil {
 			err = cerr
@@ -658,7 +726,7 @@ func Land(ctx context.Context, out, dir, vm string) (Landed, error) {
 	}
 	// The ceiling stops git taking a repository above the folder for the folder's own.
 	env := []string{"GIT_CEILING_DIRECTORIES=" + filepath.Dir(dir)}
-	notRepo := fmt.Errorf("%s is no longer a git repository, so the work in reet microVM %s was not brought back", dir, vm)
+	notRepo := fmt.Errorf("%s is no longer a git repository, so the work in reet microVM %s was not brought back.", dir, vm)
 	if info, err := os.Lstat(filepath.Join(dir, ".git")); err != nil || !info.IsDir() {
 		return Landed{}, notRepo
 	}
@@ -667,21 +735,63 @@ func Land(ctx context.Context, out, dir, vm string) (Landed, error) {
 	}
 	landed.Branch = "reet/vm-" + vm
 	ref := "refs/heads/" + landed.Branch
+	exists := fmt.Errorf("%s already has a branch %s, so the work in reet microVM %s was not brought back. Rename or delete that branch, then try again.", dir, landed.Branch, vm)
 	if _, err := workGit(ctx, dir, env, "rev-parse", "--verify", "-q", ref); err == nil {
-		return Landed{}, fmt.Errorf("%s already has a branch %s, so the work in reet microVM %s was not brought back. Rename or delete that branch, then try again", dir, landed.Branch, vm)
+		return Landed{}, exists
 	}
 	if _, err := workGit(ctx, dir, env, "bundle", "list-heads", bundle); err != nil {
 		return Landed{}, unread
 	}
 	if _, err := workGit(ctx, dir, env, "bundle", "verify", "-q", bundle); err != nil {
-		return Landed{}, fmt.Errorf("%s no longer has the commit the work in reet microVM %s started from, so it was not brought back", dir, vm)
+		return Landed{}, fmt.Errorf("%s no longer has the commit the work in reet microVM %s started from, so it was not brought back.", dir, vm)
 	}
-	// No + on the refspec: an existing branch is never moved. Objects are checked, and nothing else is fetched.
+	// The bundle is fetched into a ref of reet's own, checking its objects and fetching nothing else; the branch is
+	// then made only if it still does not exist, so one made meanwhile is never moved.
+	failed := fmt.Errorf("The work in reet microVM %s could not be brought back to %s.", vm, dir)
+	scratch := "refs/reet/landing/vm-" + vm
+	defer workGit(context.WithoutCancel(ctx), dir, env, "update-ref", "-d", scratch)
 	if _, err := workGit(ctx, dir, env, "-c", "transfer.fsckObjects=true", "-c", "maintenance.auto=false", "-c", "gc.auto=0",
-		"fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", bundle, ref+":"+ref); err != nil {
-		return Landed{}, fmt.Errorf("the work in reet microVM %s could not be brought back to %s: %w", vm, dir, err)
+		"fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", bundle, "+"+ref+":"+scratch); err != nil {
+		return Landed{}, failed
+	}
+	tip, err := workGit(ctx, dir, env, "rev-parse", "--verify", scratch+"^{commit}")
+	if err != nil {
+		return Landed{}, failed
+	}
+	if _, err := workGit(ctx, dir, env, "update-ref", ref, strings.TrimSpace(string(tip)), ""); err != nil {
+		return Landed{}, exists
 	}
 	return landed, nil
+}
+
+// plainEntry is whether h is a plain file called name of at most max bytes. A sparse entry is refused: the reader
+// reports it as a plain file whose size is what it expands to, not what the disk holds. What GiveWork writes never
+// needs a PAX record.
+func plainEntry(h *tar.Header, name string, max int64) bool {
+	return h.Name == name && h.Typeflag == tar.TypeReg && len(h.PAXRecords) == 0 && h.Size >= 0 && h.Size <= max
+}
+
+// ctxReader stops a long copy once its context is done.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
+}
+
+// packedManifest is the manifest that opens a tar PackFolder wrote.
+func packedManifest(tarPath string) (WorkManifest, error) {
+	f, err := os.Open(tarPath)
+	if err != nil {
+		return WorkManifest{}, err
+	}
+	defer f.Close()
+	return readWorkManifest(tar.NewReader(f))
 }
 
 // cleanWorkNames makes the guest's file names fit to show: no control characters, valid UTF-8, no way out of the

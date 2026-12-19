@@ -313,3 +313,76 @@ func TestACopiedProjectStartsWithoutAWorktree(t *testing.T) {
 		t.Fatalf("a copied project started in a worktree: %+v", c)
 	}
 }
+
+// A VM that holds a copy is ended by bringing its work back, so Destroy on Machines refuses it while that work has
+// not landed, and asks the host nothing.
+func TestDestroyRefusesACopiedVMWhoseWorkHasNotLanded(t *testing.T) {
+	f, vm, like, _ := copiedVM(t, func(terminalproto.VMEnd) terminalproto.VMEndResult { return terminalproto.VMEndResult{} })
+	code, out := f.destroy(t, vm.ID)
+	if code != http.StatusConflict || out["error"] != "End its session first: reet brings the work back to "+like.Dir+", then removes the VM." {
+		t.Fatal(code, out)
+	}
+	if sent := f.vmEndsSent(); len(sent) != 0 {
+		t.Fatalf("the host was asked %+v", sent)
+	}
+	if got := f.vmRecord(t, vm.ID); got.GoneAt != 0 {
+		t.Fatalf("the VM's record: %+v", got)
+	}
+}
+
+// Destroy works as before for a copy whose work already landed (its host could not remove it), and for one whose
+// project is gone, as there is nowhere to bring that work.
+func TestDestroyEndsACopiedVMWithNowhereLeftToBringItsWork(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		change func(f *browseAPI, like store.FolderProject) error
+	}{
+		{"its work landed", func(f *browseAPI, like store.FolderProject) error {
+			return f.st.PutProjectWorkFor(f.uid, store.WorkItem{ProjectID: like.ID, Host: f.agent, Dir: like.Dir, VM: "vm-1", Branch: "reet/vm-vm-1", Files: 1})
+		}},
+		{"its project is gone", func(f *browseAPI, like store.FolderProject) error {
+			return f.st.DeleteFolderProjectFor(f.uid, like.ID, 0)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, vm, like, _ := copiedVM(t, func(terminalproto.VMEnd) terminalproto.VMEndResult { return terminalproto.VMEndResult{} })
+			if err := c.change(f, like); err != nil {
+				t.Fatal(err)
+			}
+			if code, out := f.destroy(t, vm.ID); code != http.StatusOK {
+				t.Fatal(code, out)
+			}
+			if sent := f.vmEndsSent(); len(sent) != 1 || sent[0] != (terminalproto.VMEnd{Name: "vm-1"}) {
+				t.Fatalf("the host was asked %+v", sent)
+			}
+		})
+	}
+}
+
+// Remove from reet on a copy would leave its VM with no project, so no sweep would ever bring its work back. Once the
+// VM is gone, the copy is removed as any project is.
+func TestRemovingACopiedProjectWaitsForItsVM(t *testing.T) {
+	f, vm, like, p := copiedVM(t, func(terminalproto.VMEnd) terminalproto.VMEndResult { return terminalproto.VMEndResult{} })
+	code, out := f.remove(t, f.cookie, p.ID, "", "")
+	if code != http.StatusConflict || out["code"] != "copy_vm_running" ||
+		out["error"] != p.Name+" still has its reet microVM. End its session first, so reet brings the work back to "+like.Dir+"." {
+		t.Fatal(code, out)
+	}
+	if _, err := f.st.FolderProjectFor(f.uid, p.ID); err != nil {
+		t.Fatal("the copy was removed:", err)
+	}
+	// Its VM's record going takes the copy with it, so a copy left on a VM that is gone is made by hand.
+	if err := f.st.MarkVMGone(f.uid, vm.ID); err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: vm.ID, Dir: p.Dir, IsRepo: true, CopiedFrom: like.ID, Temporary: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, out := f.remove(t, f.cookie, p.ID, "", ""); code != http.StatusOK {
+		t.Fatal(code, out)
+	}
+	if _, err := f.st.FolderProjectFor(f.uid, p.ID); err == nil {
+		t.Fatal("the copy is still there")
+	}
+}

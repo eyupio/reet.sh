@@ -496,6 +496,30 @@ func (s *server) bringWork(uid int64, p store.FolderProject, vm, host store.Sync
 	return false
 }
 
+// copyFolderOf is the folder that the copy in p's VM (named name, on host) still has to bring its work back to: ""
+// for a project that is not a copy, for a copy whose work has already landed (its item names a branch or a patch),
+// and for one whose project is gone or on another machine, as there is nowhere to bring that work.
+func (s *server) copyFolderOf(uid int64, p store.FolderProject, host, name string) (string, error) {
+	if p.CopiedFrom == "" {
+		return "", nil
+	}
+	like, err := s.st.FolderProjectFor(uid, p.CopiedFrom)
+	if errors.Is(err, store.ErrFolderProjectNotFound) || err == nil && like.Host != host {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	item, err := s.st.ProjectWorkItemFor(uid, host+"/"+name)
+	if err == nil && (item.Branch != "" || item.Patch != "") {
+		return "", nil
+	}
+	if err != nil && !errors.Is(err, store.ErrProjectWorkNotFound) {
+		return "", err
+	}
+	return like.Dir, nil
+}
+
 // auditBring records a copied VM that its host destroyed once its work came back, with where the work is.
 func (s *server) auditBring(uid int64, p store.FolderProject, vm, host store.SyncAgent, name string, item store.WorkItem) {
 	names, _ := s.machineNames(uid)

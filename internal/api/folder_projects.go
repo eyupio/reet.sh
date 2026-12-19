@@ -724,6 +724,19 @@ func (s *server) folderProjectDelete(w http.ResponseWriter, r *http.Request) {
 		folderRefusal(err, "").write(w)
 		return
 	}
+	// A copy's work is brought back by the sweep, which finds its VM through this project: removed, it never would be.
+	if vm, host, onVM := s.vmHostOf(uid, p.Host); onVM {
+		name, _, _ := strings.Cut(vm.Host, ".")
+		folder, err := s.copyFolderOf(uid, p, host.ID, name)
+		if err != nil {
+			folderRefusal(err, "").write(w)
+			return
+		}
+		if folder != "" {
+			writeErrCode(w, http.StatusConflict, "copy_vm_running", "", p.Name+" still has its reet microVM. End its session first, so reet brings the work back to "+folder+".", "")
+			return
+		}
+	}
 	machine := machineLabel(names, p.Host)
 	detail := folderAuditDetail(p, names)
 	message := "Project removed. Its sessions and any worktrees stay on " + machine + "."

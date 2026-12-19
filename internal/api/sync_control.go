@@ -217,6 +217,26 @@ func (s *server) destroyVM(w http.ResponseWriter, r *http.Request, id string) {
 	}
 	// A VM is named NAME.HOST, and its host knows it as NAME.
 	name, _, _ := strings.Cut(vm.Host, ".")
+	// A VM that holds a copy of a project's folder is ended by bringing its work back, never by destroying it.
+	projects, err := s.st.ListFolderProjectsFor(uid)
+	if err != nil {
+		writeErr(w, 500, "reet could not read its projects just now, so nothing was destroyed. Try again.")
+		return
+	}
+	for _, p := range projects {
+		if p.Host != id {
+			continue
+		}
+		folder, err := s.copyFolderOf(uid, p, host.ID, name)
+		if err != nil {
+			writeErr(w, 500, "reet could not read its projects just now, so nothing was destroyed. Try again.")
+			return
+		}
+		if folder != "" {
+			writeErr(w, 409, "End its session first: reet brings the work back to "+folder+", then removes the VM.")
+			return
+		}
+	}
 	if sentence := s.removeVM(uid, id, name, host); sentence != "" {
 		writeErr(w, 409, sentence)
 		return

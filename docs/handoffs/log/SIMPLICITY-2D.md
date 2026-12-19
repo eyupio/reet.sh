@@ -35,3 +35,6 @@ Left as they are, with the reason:
 
 Checked: web build, Svelte checks, 156 unit test files, and the workbench, first-session and work-order browser suites.
 No real agents, providers, machines or VMs; no microVM code was touched in stage 2.
+
+Also carried here from the review of RETURN-2C: Home's Review it in Factory link now uses `deliveryHref`, so it opens the
+delivery review (`review=1`) rather than only selecting the pipeline.

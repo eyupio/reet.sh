@@ -9,6 +9,7 @@
   import { GROUP_CHOICES, shortAge, stateWord, type GroupBy, type Group, type HomeSession, type SessionOwner } from '../home'
   import { HELD_SENTENCE, STOPPED_LINE, heldWork, resultLine, sessionStatus, statusLabel, stoppedWaiting } from '../sessionStatus'
   import SessionActions from '../sessions/SessionActions.svelte'
+  import { deliveryHref } from '../gafferOutcome'
   import { FACTORY_SESSION_END_DEFAULT, factoryBadge, sessionAgent, type FactoryMember, type FactorySessionEndMode } from '../gafferOutcome'
   import SessionHoverCard from '../terminal/SessionHoverCard.svelte'
   import Glance from './Glance.svelte'
@@ -147,7 +148,7 @@
                   <p>{word.source}{lastKnown(s) ? ' · last known' : ''} · Changed {shortAge(Math.max(0, now - s.updatedAt))} ago</p>
                   {#if resultLine(status, !!factory.get(s.id), stoppedWaiting(s))}<p class="result">{resultLine(status, !!factory.get(s.id), stoppedWaiting(s))}</p>{/if}
                   <a href={sessionHref(s)}>Open session →</a>
-                  {#if factory.get(s.id)?.key}<a href={`/factory?pipeline=${encodeURIComponent(`${factory.get(s.id)!.outcomeId}.${factory.get(s.id)!.key}`)}`}>Review it in Factory →</a>{/if}
+                  {#if factory.get(s.id)?.key}<a href={deliveryHref(factory.get(s.id)!.outcomeId, factory.get(s.id)!.key)}>Review it in Factory →</a>{/if}
                 </div>
                 {#if card && card.item.id === s.id}
                   <Glance anchor={card.anchor} onkeep={keep} onclose={() => (card = null)}>

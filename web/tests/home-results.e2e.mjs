@@ -49,7 +49,7 @@ try{
     await details('Speed up the runner pool','It stopped before it finished.')
     await details('Tidy the README','The session has ended. It stays in your session history.')
     const factory=await details('Export API · code','Part of a Factory delivery. Factory reviews the result before it is accepted, and merging is a separate approval.')
-    await expect(factory.getByRole('link',{name:'Review it in Factory →'})).toHaveAttribute('href',`/factory?pipeline=${oid}.a`)
+    await expect(factory.getByRole('link',{name:'Review it in Factory →'})).toHaveAttribute('href',`/factory?pipeline=${oid}.a&review=1`)
     // Nothing here calls a stopped agent a success.
     await expect(flight).not.toContainText(/verified|succeeded/i)
     // Only four rows, and the way to older history is still offered: rows leave this list after a day.

@@ -63,7 +63,8 @@ characterisation.
    `TestStartMatrixDelivery`. *Slice:* 3A-3. *Resolved in EFFECTIVE-PLAN-3A:* the check returns each stage's agent, model, effort and backups, and Confirm launch shows them.
 6. **New Factory outcome's create does not check the machine can run the agent.** It saves an outcome for an agent the machine does not
    offer and leaves the refusal to the first launch. The MCP start refuses before saving. The dialog only offers the machine's agents,
-   so this needs a client that is out of date or not the browser. *Evidence:* `TestStartMatrixUnavailableAgent`. *Slice:* 3B.
+   so this needs a client that is out of date or not the browser. *Evidence:* `TestStartMatrixUnavailableAgent`. *Slice:* 3B. *Resolved in FACTORY-AGENT-3B:* the check and the create
+   answer `422 agent_unavailable` for the outcome's agent or a stage's, when the machine's report says it cannot run that chat.
 7. **The MCP check passes work orders a start refuses.** It answers `ok: true` for a work order with `## Tell:` or `## Send back:`
    sections, and every MCP start or add refuses those (`mcpSteerRefusal`). `would_start` appears only with `agent` and `project_id`, and
    never for a `continues` order. *Evidence:* `mcpCheckWorkOrder`. *Slice:* 3A-2. *Resolved in MCP-START-DOC-3A:* the check now answers `would_start: false` with the start's own refusal.

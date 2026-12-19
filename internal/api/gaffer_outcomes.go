@@ -155,6 +155,12 @@ func (s *server) outcomePlan(w http.ResponseWriter, r *http.Request, replay bool
 			return in, false
 		}
 	}
+	// The dialog offers only the agents the machine can run; a client that names another is refused before anything
+	// is saved, as an MCP start is, rather than at the first launch.
+	if tool := s.outcomeAgentMissing(s.uid(r), in.OutcomeInput); tool != "" {
+		writeErrCode(w, http.StatusUnprocessableEntity, "agent_unavailable", "tool", "This project’s machine cannot run a "+tool+" chat right now: it is not installed there, is out of date, or its chat is switched off for this account. Nothing was started.", "")
+		return in, false
+	}
 	if err := s.usePathway(s.uid(r), in.Pathway, in.Sessions); err != nil {
 		gafferDeliveryError(w, err)
 		return in, false

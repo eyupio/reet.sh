@@ -12,7 +12,6 @@ import (
 
 	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/store"
-	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 // The Factory over MCP. Two tools read the outcomes and their pipelines; the
@@ -1429,7 +1428,7 @@ func (s *server) mcpStartInput(uid int64, access mcpAccess, args map[string]any)
 		if cerr != nil || !caps.Capabilities.ACP {
 			return in, "", false, false, errors.New("This project’s machine has not reported that it can run agent chats: it is offline, has never connected, or is too old. Nothing was started.")
 		}
-		if _, ok := caps.Capabilities.ChatAgent(str("agent")); !ok && terminalproto.ReviewedChatTool(str("agent")) {
+		if chatAgentMissing(caps.Capabilities, str("agent")) {
 			return in, "", false, false, errors.New("That agent cannot run a Gaffer chat on this project's machine right now: it is not installed there, is out of date, or its chat is switched off for this account. Nothing was started.")
 		}
 	}

@@ -553,14 +553,30 @@ func TestStartMatrixUnavailableAgent(t *testing.T) {
 	m := newStartMatrix(t)
 	body := m.matrixHTTPBody(strings.Repeat("e", 32))
 	body["tool"] = "claude"
-	if status, _, out := m.do(t, m.cookie, "POST", "/api/v2/gaffer/outcomes", body); status != 201 {
-		t.Fatalf("recorded: New Factory outcome's create saves the outcome, now %d %s", status, out)
+	// New Factory outcome's check and create refuse it before saving, as the MCP start does.
+	for _, path := range []string{"/api/v2/gaffer/outcomes/check", "/api/v2/gaffer/outcomes"} {
+		if status, _, out := m.do(t, m.cookie, "POST", path, body); status != 422 || !strings.Contains(out, "agent_unavailable") || !strings.Contains(out, "Nothing was started") {
+			t.Fatalf("%s for an agent the machine cannot run: %d %s", path, status, out)
+		}
+	}
+	// An outcome whose pipelines each work in a microVM starts from the VM's own image, not this machine, so this
+	// machine's report does not refuse it here.
+	body["eachInVm"] = true
+	if _, _, out := m.do(t, m.cookie, "POST", "/api/v2/gaffer/outcomes/check", body); strings.Contains(out, "agent_unavailable") {
+		t.Fatalf("a microVM outcome was judged on the machine's agents: %s", out)
+	}
+	delete(body, "eachInVm")
+	// So is a stage that names one, while the outcome's own agent is fine.
+	body["tool"] = "opencode"
+	body["sessions"].([]any)[0].(map[string]any)["stages"].([]any)[1].(map[string]any)["tool"] = "codex"
+	if status, _, out := m.do(t, m.cookie, "POST", "/api/v2/gaffer/outcomes", body); status != 422 || !strings.Contains(out, "a codex chat") {
+		t.Fatalf("a stage on an agent the machine cannot run: %d %s", status, out)
 	}
 	args := map[string]any{"work_order": matrixOrder, "project_id": m.project.ID, "agent": "claude", "confirm": true, "request_id": strings.Repeat("f", 32)}
 	if _, err := m.srv.s.executeMCPFactory(context.Background(), m.write, "reet_start_outcome", args); err == nil || !strings.Contains(err.Error(), "Nothing was started") {
 		t.Fatalf("the MCP start: %v", err)
 	}
-	if rows, _ := m.st.GafferOutcomesFor(m.uid); len(rows) != 1 {
+	if rows, _ := m.st.GafferOutcomesFor(m.uid); len(rows) != 0 {
 		t.Fatalf("outcomes: %d", len(rows))
 	}
 }

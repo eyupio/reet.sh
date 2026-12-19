@@ -87,12 +87,13 @@ characterisation.
     `vmRoom` for an each-in-a-VM outcome before saving. *Evidence:* code reading. *Slice:* 3B (never fall back to the host).
 11. **A machine without session MCP drops it silently.** The broker removes a Factory stage's session MCP when the machine does not
     offer it (`CreateSessionReserved`). The stage starts without reet's tools and says nothing. *Evidence:* code reading. *Slice:* 3A-3
-    (show it) or 3B.
+    (show it) or 3B. *Defined in checkpoint B:* this is the behaviour `sessionMCPFor` documents. The two
+    skill-lookup tools need a machine that negotiated session MCP, MCP access on and an HTTPS origin; the stage's skills still reach the
+    worker in its prompt, and its approvals and isolation are unchanged. See [checkpoint-b.md](checkpoint-b.md).
 
 ## Not covered
 
 - No real agent, machine, provider or VM was used. Launches stop at the recording peer, which answers every create with Running.
 - Browser-only resolution is described from the web client's code, not run. That covers starred defaults in Start an agent, the crew
   suggestion and remembered limits in New Factory outcome. Templates, pathways and Desk panes were not replayed.
-- The failure cases for checkpoint B were not run: unavailable worker, denied crew, missing VM, untrusted folder, changed project,
-  expired permission and lost response. The only exceptions are the unavailable agent above and lost-response retries on each route.
+- The failure cases are run in [checkpoint-b.md](checkpoint-b.md), after 3B.

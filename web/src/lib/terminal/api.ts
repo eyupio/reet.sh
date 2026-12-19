@@ -453,6 +453,8 @@ export type FolderProject = {
   /** Reet cloned this repository on the machine itself (From GitHub), so where a session starts needs no confirmation
    *  (`needsConfirm`). Absent when false. */
   cloned?: boolean
+  /** The folder a copied project's code was copied in from, as the project's name for it; absent for any other. */
+  copiedFrom?: string
   /** The GitHub repository the project was added from, as `owner/name`; absent for a folder added from a machine. */
   origin?: string
   /** reet cloned it for one start (A repository from GitHub… in Start an agent or a Factory outcome) and removes it, with
@@ -573,11 +575,11 @@ export const CLONE_REMOVE_CODES = ['clone_changed', 'clone_kept', 'clone_unconfi
 /** Starts cloning a GitHub repository (`owner/name` or its github.com link) on a machine that reports `repoClone`, to be
  *  saved as a project when it is done (202). Read the clone with `cloneStatus`; asking again while it runs answers the
  *  same id. `name` "" names the project after the repository. */
-export async function addFromGitHub(host: string, repo: string, name: string, signal?: AbortSignal, { temporary = false, vm = false, like = '' }: { temporary?: boolean; vm?: boolean; like?: string } = {}): Promise<{ cloneId: string; dir: string }> {
+export async function addFromGitHub(host: string, repo: string, name: string, signal?: AbortSignal, { temporary = false, vm = false, like = '', from }: { temporary?: boolean; vm?: boolean; like?: string; from?: 'github' | 'folder' } = {}): Promise<{ cloneId: string; dir: string }> {
   // `vm`: the machine makes a new VM and the clone lands there; the project's machine is then the VM. `like`: the saved
   // project the VM's clone stands in for. The controller takes the machine and the repository from that project, and
   // gives the VM's project its base branch and settings.
-  const body = { host, repo, name, ...(temporary ? { temporary } : {}), ...(vm ? { vm } : {}), ...(like ? { like } : {}) }
+  const body = { host, repo, name, ...(temporary ? { temporary } : {}), ...(vm ? { vm } : {}), ...(like ? { like } : {}), ...(from ? { from } : {}) }
   return (await terminalRequest('/api/v2/folder-projects/from-github', { method: 'POST', signal: within(signal), body: JSON.stringify(body) })).json()
 }
 /** Keeps a temporary project: it becomes an ordinary project, which reet never removes. */

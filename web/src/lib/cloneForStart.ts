@@ -16,7 +16,7 @@ export type CloneForStart = { project: FolderProject; withoutSkills?: boolean } 
  * not come in time. `like` is the saved project the VM's clone stands in for, whose base branch and settings it takes.
  */
 export async function cloneForStart(host: string, machine: string, typed: string, projects: readonly FolderProject[], signal: AbortSignal,
-  { onwaiting, vm = false, like = '' }: { onwaiting?: (line: string) => void; vm?: boolean; like?: string } = {}): Promise<CloneForStart> {
+  { onwaiting, vm = false, like = '', from }: { onwaiting?: (line: string) => void; vm?: boolean; like?: string; from?: 'github' | 'folder' } = {}): Promise<CloneForStart> {
   const parsed = parseGitHubRepo(typed)
   if (!parsed) return { sentence: 'Write the repository as owner/name, or paste its github.com link.', field: 'repo' }
   const repo = `${parsed.owner}/${parsed.repo}`
@@ -25,7 +25,7 @@ export async function cloneForStart(host: string, machine: string, typed: string
   let started: { cloneId: string }
   try {
     // Cloned for this start: reet removes it, with its clone, once nothing uses it and nothing would be lost.
-    started = await addFromGitHub(host, repo, '', signal, vm ? { temporary: true, vm, ...(like ? { like } : {}) } : { temporary: true })
+    started = await addFromGitHub(host, repo, '', signal, vm ? { temporary: true, vm, ...(like ? { like } : {}), ...(from ? { from } : {}) } : { temporary: true })
   } catch (e) {
     if (e instanceof TerminalError && e.status === 401) return { signedout: e }
     const field = e instanceof TerminalError && (e.field === 'repo' || e.field === 'host') ? e.field : undefined

@@ -80,7 +80,7 @@ try {
    await expect(dialog.getByText('Starting a reet microVM on studio…', {exact:true})).toBeVisible()
    await expect(dialog.getByText('Cloning acme/site in the microVM…', {exact:true})).toBeVisible({timeout:10000})
    await expect.poll(() => seen.creates.length, {timeout:15000}).toBe(1)
-   expect(seen.clones).toEqual([{host:A, repo:'acme/site', name:'', temporary:true, vm:true}])
+   expect(seen.clones).toEqual([{host:A, repo:'acme/site', name:'', temporary:true, vm:true, from:'github'}])
    expect(seen.creates[0].agentId).toBe(VM)
    expect(seen.creates[0].launch ?? seen.creates[0]).toMatchObject({tool:'claude', dir:project.dir, projectId:'fp-vm', prompt:'tidy the readme'})
    await expect(dialog).toHaveCount(0)
@@ -127,13 +127,13 @@ try {
    expect(seen.clones[0].vm).toBeUndefined()
   } finally { await context.close() }
  }
- // A machine that says nothing about VMs shows nothing about them.
+ // A machine that says nothing about VMs offers none, and says so.
  {
   const {context, dialog} = await open({width:1440, theme:'light', extra:{}, answers:[]})
   try {
    await expect(dialog.getByRole('combobox', {name:'Repository', exact:true})).toBeVisible()
    await expect(dialog.getByRole('radio', {name:'In a reet microVM', exact:true})).toHaveCount(0)
-   await expect(dialog.getByText(/VM/)).toHaveCount(0)
+   await expect(dialog.getByText('studio cannot run a reet microVM from here. Turn VMs on there with reet agent vm on, and update its reet if it is older than this one.', {exact:true})).toBeVisible()
   } finally { await context.close() }
  }
  // A VM whose skills had not come: the start stops and says so, and the next Start uses the VM that was made.
@@ -221,7 +221,7 @@ try {
    await expect.poll(() => seen.creates.length, {timeout:15000}).toBe(1)
    expect(seen.creates[0].agentId).toBe(A)
    expect(seen.clones).toEqual([])
-   await expect(dialog.getByText(/VM/)).toHaveCount(0)
+   await expect(dialog.getByRole('radio', {name:'In a reet microVM', exact:true})).toHaveCount(0)
   } finally { await context.close() }
  }
  // A saved project with a repository on GitHub is offered the microVM too, and it is the choice already made. The VM's
@@ -237,7 +237,7 @@ try {
    await pick(dialog, 'fp-site')
    await expect(runs(dialog).getByRole('radio', {name:'In a reet microVM', exact:true})).toBeChecked()
    await expect(runs(dialog).getByText(FRESH, {exact:true})).toBeVisible()
-   await expect(runs(dialog).getByText(SAVED_LINE, {exact:true})).toBeVisible()
+   await expect(dialog.getByText(SAVED_LINE, {exact:true})).toBeVisible()
    await expect(dialog.getByText('Starts in /home/u/site.', {exact:true})).toHaveCount(0)
    // Nothing says the agent starts in the folder on the machine, and the Project field is described by nothing that is gone.
    await expect(dialog.getByText(/^Starts Claude Code in a clone of acme\/site on studio, in a new reet microVM\./)).toBeVisible()
@@ -250,7 +250,7 @@ try {
    await dialog.getByRole('button', {name:'Start', exact:true}).click()
    await expect(dialog.getByText('Starting a reet microVM on studio…', {exact:true})).toBeVisible()
    await expect.poll(() => seen.creates.length, {timeout:15000}).toBe(1)
-   expect(seen.clones).toEqual([{host:A, repo:'acme/site', name:'', temporary:true, vm:true, like:'fp-site'}])
+   expect(seen.clones).toEqual([{host:A, repo:'acme/site', name:'', temporary:true, vm:true, like:'fp-site', from:'github'}])
    expect(seen.creates[0].agentId).toBe(VM)
    expect(seen.creates[0].launch ?? seen.creates[0]).toMatchObject({tool:'claude', dir:project.dir, projectId:'fp-vm', prompt:'tidy the readme'})
    await expect(dialog).toHaveCount(0)
@@ -264,7 +264,7 @@ try {
    await pick(dialog, 'fp-site')
    // What belongs to the folder on the machine is left out while the start is in a microVM, and is back on the machine.
    const others = dialog.getByRole('group', {name:/Also in this session/}), latest = dialog.getByRole('group', {name:'Code for this worktree', exact:true})
-   await expect(runs(dialog).getByText(SAVED_LINE, {exact:true})).toBeVisible()
+   await expect(dialog.getByText(SAVED_LINE, {exact:true})).toBeVisible()
    await expect(others).toHaveCount(0)
    await expect(latest).toHaveCount(0)
    await runs(dialog).getByRole('radio', {name:'On the machine', exact:true}).check()
@@ -287,7 +287,7 @@ try {
   try {
    await pick(dialog, 'fp-notes')
    await expect(runs(dialog)).toHaveCount(0)
-   await expect(dialog.getByText('A reet microVM needs a repository on GitHub. Choose From GitHub to start in one.', {exact:true})).toBeVisible()
+   await expect(dialog.getByText('Update reet on studio to copy folders into VMs.', {exact:true})).toBeVisible()
    await expect(dialog.getByText('Starts in /home/u/notes.', {exact:true})).toBeVisible()
   } finally { await context.close() }
  }
@@ -317,6 +317,46 @@ try {
    expect(seen.clones.length).toBe(1)
    expect(seen.creates[0].agentId).toBe(VM)
    expect(seen.creates[0].launch ?? seen.creates[0]).toMatchObject({tool:'claude', projectId:'fp-vm'})
+  } finally { await context.close() }
+ }
+ // A machine with no VM report says why, in place of the choice.
+ {
+  const {context, dialog} = await open({width:1440, theme:'light', extra:{vmEnd:true}, answers:[]})
+  try { await expect(dialog.getByText('VMs are off on studio. Turn them on there with reet agent vm on to start in a reet microVM.', {exact:true})).toBeVisible() } finally { await context.close() }
+ }
+ // Changing the machine or the project puts the choice back on the VM.
+ {
+  const other = {agentId:'m-other',host:'attic',ready:true,serverEnabled:true,capabilities:{...caps,...able}}
+  const {context, dialog} = await open({width:1440, theme:'light', extra:able, answers:[], ...saved, routes:{...saved.routes, '/api/v2/terminal/machines': {machines:[{agentId:A,host:'studio',ready:true,serverEnabled:true,capabilities:{...caps,...able}}, other], vms:[]}}})
+  try {
+   const vmRadio = runs(dialog).getByRole('radio', {name:'In a reet microVM', exact:true})
+   await runs(dialog).getByRole('radio', {name:'On the machine', exact:true}).check()
+   await dialog.getByRole('combobox', {name:'Machine', exact:true}).selectOption('m-other')
+   await expect(vmRadio).toBeChecked()
+   await runs(dialog).getByRole('radio', {name:'On the machine', exact:true}).check()
+   await pick(dialog, 'fp-site')
+   await expect(vmRadio).toBeChecked()
+  } finally { await context.close() }
+ }
+ // A saved project with a remote starts from GitHub by default, and copying its folder waits for the machine to say it can.
+ {
+  const {context, dialog} = await open({width:1440, theme:'light', extra:able, answers:[], ...saved})
+  try {
+   await pick(dialog, 'fp-site')
+   const code = dialog.getByRole('radiogroup', {name:'Code', exact:true})
+   await expect(code.getByRole('radio', {name:'Latest from GitHub', exact:true})).toBeChecked()
+   await expect(code.getByRole('radio', {name:'Copy my folder', exact:true})).toBeDisabled()
+   await expect(code.getByText('Update reet on studio to copy folders into VMs.', {exact:true})).toBeVisible()
+   await expect(dialog.getByText(/It clones acme\/site from GitHub/)).toBeVisible()
+  } finally { await context.close() }
+ }
+ // A start passes its source on.
+ {
+  const {context, dialog, seen} = await open({width:1440, theme:'light', extra:able, answers:[{state:'done',project}]})
+  try {
+   await startOn(dialog)
+   await expect.poll(() => seen.clones.length, {timeout:15000}).toBe(1)
+   expect(seen.clones[0].from).toBe('github')
   } finally { await context.close() }
  }
  console.log('vm-start: ok')

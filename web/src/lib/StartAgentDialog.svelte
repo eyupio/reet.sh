@@ -39,7 +39,8 @@
  import { startsFromLatest } from './launchBar'
  import RepoField from './home/RepoField.svelte'
  import { cloneForStart } from './cloneForStart'
- import { sessionMachines, vmChoice } from './vmHost'
+ import { sessionMachines, vmChoice, type RunsSource } from './vmHost'
+ import RunsChoice from './RunsChoice.svelte'
  import { cloneFolder, parseGitHubRepo, repoProject } from './githubRepo'
  import { yoloCanStart, type YoloGate } from './launchBar'
 
@@ -161,7 +162,10 @@
  // The repository on GitHub of a saved project, which a VM clones for itself: where reet cloned it from, or what its
  // machine reported of the folder.
  const projectRepo = $derived(pickedProject?.origin || pickedProject?.remote || '')
- const runs = $derived(vms ? vmChoice(machine, { repo: githubVisible ? 'github' : projectRepo, folder: false }) : undefined)
+ const runs = $derived(vms ? vmChoice(machine, { repo: githubVisible ? 'github' : projectRepo, folder: !!pickedProject && !githubVisible, project: pickedProject?.name }) : undefined)
+ // Where the VM's code comes from; it goes back to the choice's own pick when the machine or project changes.
+ let from = $state<RunsSource>('github')
+ $effect(() => { void agentId; void projectSel; untrack(() => { if (!locked) { onMachine = false; from = runs?.from ?? 'github' } }) })
  const inVM = $derived(!!runs?.offer && (!onMachine || !!runs.only))
  // A saved project started in a VM is cloned afresh there, so nothing about its folder on the machine applies.
  const savedInVM = $derived(inVM && !githubVisible)
@@ -674,7 +678,7 @@
    message = vm ? `Starting a reet microVM on ${name}…` : `Getting ${ghParsed!.owner}/${ghParsed!.repo} ready on ${name}…`
    const unread = vm && vmUnread?.host === host && vmUnread.repo === repo && vmUnread.like === like ? vmUnread.ready : undefined
    vmUnread = undefined
-   const ready = unread ?? await cloneForStart(host, name, repo, allProjects, life.signal, { vm, like, onwaiting: line => { if (!life.signal.aborted) message = line } })
+   const ready = unread ?? await cloneForStart(host, name, repo, allProjects, life.signal, { vm, like, from, onwaiting: line => { if (!life.signal.aborted) message = line } })
    cloning = false
    if (life.signal.aborted) return
    if ('signedout' in ready) { if (onsignedout) onsignedout(ready.signedout); else { failed = true; message = 'You were signed out. Sign in again, then start.' } return }
@@ -946,21 +950,12 @@
      {#if vmMachine && machine === vmMachine}<option value={vmMachine.agentId}>{vmMachine.host}</option>{/if}
     </select>
     {#if blocked}<p class="reason" class:hint={blocked === 'Choose a machine.'} id={`${id}-blocked`}><Sentence text={blocked} /></p>
-    {:else if runs && !runs.offer}<p class="hint">{runs.line}</p>{/if}
+    {/if}
     {#if onaddmachine}<button type="button" class="linklike" onclick={addMachine}>Not listed? Add a machine</button>{/if}
    </div>
 
-   {#if runs?.offer}
-    <div class="field approvals" role="radiogroup" aria-labelledby={`${id}-runs-label`} aria-describedby={`${id}-runs-why${savedInVM ? ` ${id}-runs-clone` : ''}`}>
-     <span class="legend" id={`${id}-runs-label`}>Runs</span>
-     <div class="approval-choices">
-      <label class:on={inVM}><input type="radio" name={`${id}-runs`} value="vm" checked={inVM} disabled={locked} onchange={() => { onMachine = false; edited() }} />In a reet microVM</label>
-      {#if !runs.only}<label class:on={onMachine}><input type="radio" name={`${id}-runs`} value="machine" checked={onMachine} disabled={locked} onchange={() => { onMachine = true; edited() }} />On the machine</label>{/if}
-     </div>
-     <p class="hint" id={`${id}-runs-why`}>{onMachine && !runs.only ? `Runs on ${machine?.host} itself.` : runs.line}</p>
-     {#if savedInVM && pickedProject}<p class="hint" id={`${id}-runs-clone`}>It clones {projectRepo} from GitHub and the agent starts there{pickedProject.baseBranch ? `, on a branch from ${pickedProject.baseBranch}` : ''}. Work in {pickedProject.dir} that isn't on GitHub is not in it. Once its sessions are done reet destroys the microVM, unless its clone holds work that isn't on GitHub.</p>{/if}
-    </div>
-   {/if}
+   <RunsChoice {id} choice={runs} host={machine?.host ?? ''} {onMachine} {from} disabled={locked} onchange={next => { onMachine = next.onMachine; from = next.from; edited() }} />
+   {#if savedInVM && pickedProject && from === 'github'}<p class="hint">It clones {projectRepo} from GitHub and the agent starts there{pickedProject.baseBranch ? `, on a branch from ${pickedProject.baseBranch}` : ''}. Work in {pickedProject.dir} that isn't on GitHub is not in it. Once its sessions are done reet destroys the microVM, unless its clone holds work that isn't on GitHub.</p>{/if}
 
    {#if githubVisible}
     {@const known = machine && ghParsed ? repoProject(allProjects, { host: machine.agentId, repo: `${ghParsed.owner}/${ghParsed.repo}` }) : undefined}

@@ -88,11 +88,16 @@ func PackFolder(ctx context.Context, dir, name, vm, tarPath string) (err error) 
 	if !workNameOK(name) || !nameRE.MatchString(vm) {
 		return errors.New("the folder or VM name cannot be used in a reet microVM")
 	}
+	if dir, err = filepath.Abs(dir); err != nil {
+		return err
+	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
+	// The ceiling stops git taking a repository above the folder for the folder's own.
+	env := []string{"GIT_CEILING_DIRECTORIES=" + filepath.Dir(dir)}
 	m := WorkManifest{Name: name, VM: vm}
 	var entries []packEntry
 	switch gitInfo, err := root.Lstat(".git"); {
@@ -102,13 +107,18 @@ func PackFolder(ctx context.Context, dir, name, vm, tarPath string) (err error) 
 		}
 	case err != nil:
 		return err
+	case gitInfo.Mode().Type() == fs.ModeSymlink:
+		return fmt.Errorf("%s has a .git that is a link, and cannot be copied into a reet microVM. Copy the repository it points to instead", name)
 	case !gitInfo.IsDir():
 		return fmt.Errorf("%s is a git worktree or submodule (its .git is a file), and cannot be copied into a reet microVM. Copy the repository it belongs to instead", name)
 	default:
-		if entries, err = listedEntries(ctx, root, dir); err != nil {
+		if _, err := workGit(ctx, dir, env, "rev-parse", "--git-dir"); err != nil {
+			return fmt.Errorf("%s has a .git folder that git cannot read as a repository, and cannot be copied into a reet microVM. Repair it, or remove it to copy the folder as it is", name)
+		}
+		if entries, err = listedEntries(ctx, root, dir, env); err != nil {
 			return err
 		}
-		if _, err := workGit(ctx, dir, nil, "rev-parse", "--verify", "-q", "HEAD^{commit}"); err == nil {
+		if _, err := workGit(ctx, dir, env, "rev-parse", "--verify", "-q", "HEAD^{commit}"); err == nil {
 			m.Repo = true
 			gitEntries, err := walkEntries(root, ".git")
 			if err != nil {
@@ -158,12 +168,20 @@ func PackFolder(ctx context.Context, dir, name, vm, tarPath string) (err error) 
 	return tw.Close()
 }
 
-// walkEntries lists start and everything under it, without following links.
+// walkEntries lists start and everything under it, without following links. A .git below start is left out, so a
+// nested repository arrives as ordinary files: in the guest, git would otherwise record it as a gitlink and lose
+// what changed inside it, or refuse it outright when it has no commit.
 func walkEntries(root *os.Root, start string) ([]packEntry, error) {
 	var entries []packEntry
 	err := fs.WalkDir(root.FS(), start, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || p == "." {
 			return err
+		}
+		if d.Name() == ".git" && p != start {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
 		}
 		info, err := d.Info()
 		if err != nil {
@@ -177,16 +195,19 @@ func walkEntries(root *os.Root, start string) ([]packEntry, error) {
 	return entries, err
 }
 
-// listedEntries is what git lists that still exists as a file or a link: a deleted file, a submodule and a nested
-// repository are left out.
-func listedEntries(ctx context.Context, root *os.Root, dir string) ([]packEntry, error) {
-	out, err := workGit(ctx, dir, nil, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+// listedEntries is what git lists that still exists: files and links, with a deleted file left out. git lists an
+// untracked nested repository as one "dir/", which is walked like a plain folder. A registered submodule stays a
+// gitlink: its folder arrives empty, as git leaves a submodule that was never checked out, so git sees it unchanged
+// in the guest, and edits inside it are not carried.
+func listedEntries(ctx context.Context, root *os.Root, dir string, env []string) ([]packEntry, error) {
+	out, err := workGit(ctx, dir, env, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
 	if err != nil {
 		return nil, err
 	}
 	var entries []packEntry
 	seen := map[string]bool{}
 	for _, p := range strings.Split(string(out), "\x00") {
+		p, nested := strings.CutSuffix(p, "/")
 		if p == "" || seen[p] || !filepath.IsLocal(p) {
 			continue
 		}
@@ -198,7 +219,14 @@ func listedEntries(ctx context.Context, root *os.Root, dir string) ([]packEntry,
 		if err != nil {
 			return nil, err
 		}
-		if t := info.Mode().Type(); t == 0 || t == fs.ModeSymlink {
+		switch t := info.Mode().Type(); {
+		case t == fs.ModeDir && nested:
+			walked, err := walkEntries(root, p)
+			if err != nil {
+				return nil, err
+			}
+			entries = append(entries, walked...)
+		case t == 0 || t == fs.ModeDir || t == fs.ModeSymlink:
 			entries = append(entries, packEntry{p, info})
 		}
 	}

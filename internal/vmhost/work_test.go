@@ -22,7 +22,7 @@ func needGit(t *testing.T) {
 
 func runTestGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false"}, args...)...)
+	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "-c", "protocol.file.allow=always"}, args...)...)
 	cmd.Env = append(gitEnvironment(os.Environ()), "GIT_CONFIG_GLOBAL=/dev/null")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -379,5 +379,102 @@ func TestTakeWorkRefusesMoreThanTheCap(t *testing.T) {
 	}
 	if left, _ := os.ReadDir(root); len(left) != 0 {
 		t.Fatalf("left %v in the root", left)
+	}
+}
+
+func TestPackRefusesABrokenOrLinkedGit(t *testing.T) {
+	needGit(t)
+	parent := newWorkRepo(t)
+	broken := filepath.Join(parent, "inner")
+	writeFile(t, filepath.Join(broken, "a.txt"), "a\n")
+	if err := os.Mkdir(filepath.Join(broken, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "in.tar")
+	if err := PackFolder(context.Background(), broken, "inner", "vm-ab12", out); err == nil || !strings.Contains(err.Error(), "cannot read as a repository") {
+		t.Fatalf("an empty .git under a repository packed: %v", err)
+	}
+	linked := filepath.Join(t.TempDir(), "site")
+	writeFile(t, filepath.Join(linked, "a.txt"), "a\n")
+	if err := os.Symlink(filepath.Join(parent, ".git"), filepath.Join(linked, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if err := PackFolder(context.Background(), linked, "site", "vm-ab12", out); err == nil || !strings.Contains(err.Error(), "is a link") {
+		t.Fatalf("a .git that is a link packed: %v", err)
+	}
+	if _, err := os.Lstat(out); !os.IsNotExist(err) {
+		t.Fatalf("a tar was written: %v", err)
+	}
+}
+
+// noGitBelow fails when the tar holds a .git anywhere but at the top.
+func noGitBelow(t *testing.T, entries map[string]*tar.Header) {
+	t.Helper()
+	for name := range entries {
+		if strings.Contains(strings.TrimPrefix(name, "work/.git/"), ".git/") || strings.HasSuffix(name, "/.git") {
+			t.Fatalf("the tar holds a nested .git: %s", name)
+		}
+	}
+}
+
+func TestAPlainFolderBringsNestedRepositoriesAsFiles(t *testing.T) {
+	needGit(t)
+	dir := filepath.Join(t.TempDir(), "notes")
+	writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
+	writeFile(t, filepath.Join(dir, "empty", "x.txt"), "x\n")
+	runTestGit(t, filepath.Join(dir, "empty"), "init", "-q")
+	writeFile(t, filepath.Join(dir, "full", "y.txt"), "y\n")
+	runTestGit(t, filepath.Join(dir, "full"), "init", "-q")
+	runTestGit(t, filepath.Join(dir, "full"), "add", "-A")
+	runTestGit(t, filepath.Join(dir, "full"), "commit", "-q", "-m", "y")
+	in := filepath.Join(t.TempDir(), "in.tar")
+	if err := PackFolder(context.Background(), dir, "notes", "vm-ab12", in); err != nil {
+		t.Fatal(err)
+	}
+	_, entries := tarEntries(t, in)
+	noGitBelow(t, entries)
+	root, _ := takeInto(t, in)
+	if files := runTestGit(t, filepath.Join(root, "notes"), "ls-files"); files != "a.txt\nempty/x.txt\nfull/y.txt" {
+		t.Fatalf("committed %q", files)
+	}
+}
+
+func TestARepositoryBringsAnUntrackedNestedCloneAsFilesAndKeepsItsSubmodule(t *testing.T) {
+	needGit(t)
+	lib := newWorkRepo(t)
+	dir := newWorkRepo(t)
+	runTestGit(t, dir, "submodule", "add", "-q", lib, "sub")
+	runTestGit(t, dir, "commit", "-q", "-m", "sub")
+	writeFile(t, filepath.Join(dir, "clone", "n.txt"), "n\n")
+	runTestGit(t, filepath.Join(dir, "clone"), "init", "-q")
+	runTestGit(t, filepath.Join(dir, "clone"), "add", "-A")
+	runTestGit(t, filepath.Join(dir, "clone"), "commit", "-q", "-m", "n")
+	writeFile(t, filepath.Join(dir, "bare", "m.txt"), "m\n")
+	runTestGit(t, filepath.Join(dir, "bare"), "init", "-q")
+	in := filepath.Join(t.TempDir(), "in.tar")
+	if err := PackFolder(context.Background(), dir, "site", "vm-ab12", in); err != nil {
+		t.Fatal(err)
+	}
+	m, entries := tarEntries(t, in)
+	if !m.Repo {
+		t.Fatal("not packed as a repository")
+	}
+	noGitBelow(t, entries)
+	for _, want := range []string{"work/clone/n.txt", "work/bare/m.txt", "work/sub/"} {
+		if entries[want] == nil {
+			t.Errorf("the tar has no %s", want)
+		}
+	}
+	for name := range entries {
+		if strings.HasPrefix(name, "work/sub/") && name != "work/sub/" {
+			t.Errorf("the submodule's contents were packed: %s", name)
+		}
+	}
+	root, _ := takeInto(t, in)
+	work := filepath.Join(root, "site")
+	// What give-work does: everything is added, and the submodule is not deleted.
+	runTestGit(t, work, "add", "-A")
+	if staged := runTestGit(t, work, "diff", "--cached", "--name-status"); staged != "A\tbare/m.txt\nA\tclone/n.txt" {
+		t.Fatalf("staged %q", staged)
 	}
 }

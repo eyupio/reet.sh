@@ -217,3 +217,38 @@ func TestAPlanThatCannotRunEachPipelineInAVMIsRefused(t *testing.T) {
 	in.ProjectID = github.ID
 	refused("cannot make microVMs")
 }
+
+// A pipeline that works in a microVM never starts on the machine itself. Its
+// record here has a launch that was recorded and never sent, and no VM: the
+// path that does not make one. It fails with the reason and nothing starts.
+func TestAPipelineWithoutItsVMNeverStartsOnTheMachine(t *testing.T) {
+	r := outcomeFixture(t)
+	vms := &vmsFake{known: true, free: 5}
+	r.s.SetPipelineVMs(vms)
+	r.s.StartGoalSupervisor()
+	planned, err := r.s.DryRunOutcome(r.p.UserID, r.in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planned.EachInVM = true
+	for i := range planned.Sessions {
+		planned.Sessions[i].UnsureRequest = strings.Repeat(string(rune('a'+i)), 32)
+	}
+	created, err := r.st.CreateGafferOutcomeFor(r.p.UserID, planned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.s.wakeOutcomes()
+	o := r.settle(t, created.ID)
+	if asked := r.starter.asked(); len(asked) != 0 {
+		t.Fatalf("started without a VM: %+v", asked)
+	}
+	if vms.made != 0 {
+		t.Fatalf("made %d VMs", vms.made)
+	}
+	for _, item := range o.Sessions {
+		if item.State != "failed" || !strings.Contains(item.Note, "was not started on the machine itself") {
+			t.Fatalf("pipeline %s: %s %q", item.Key, item.State, item.Note)
+		}
+	}
+}

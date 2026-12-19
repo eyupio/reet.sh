@@ -1812,6 +1812,11 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		}
 		return err == nil
 	}
+	// A pipeline that works in a microVM of its own never starts on the machine itself, whatever else its record says:
+	// without a VM that is ready, it is not started at all.
+	if o.EachInVM && (item.VM == nil || item.VM.State != "ready") {
+		return fail("failed", "Not started: this pipeline works in a microVM of its own and has none ready, so it was not started on the machine itself. Try again to make its VM.")
+	}
 	launch := OutcomeLaunch{AgentID: agentID, RequestID: item.RequestID, Title: item.Title, Tool: o.Tool, Model: o.Model, Provider: o.Provider, Trust: o.Trust, Yolo: o.Yolo, PullLatest: o.PullLatest, Dir: dir, ProjectID: projectID, Prompt: item.Prompt, Images: append([]string(nil), o.Images...)}
 	goal := OutcomeGoal(o.Objective, item.Title)
 	staged := len(item.Stages) > 0 && item.Stage < len(item.Stages)

@@ -14,7 +14,11 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"unicode"
+	"unicode/utf8"
+
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 // MaxCopyBytes caps what a folder copied into a VM may hold: 2 GB.
@@ -79,15 +83,23 @@ func gitEnvironment(environ []string) []string {
 
 // workGit runs git in dir with no hooks and no file system monitor, and gives its output.
 func workGit(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
+	return gitAs(ctx, nil, nil, dir, env, args...)
+}
+
+// gitAs is workGit with attr on git's process (another user), and its output written to w where w is given.
+func gitAs(ctx context.Context, attr *syscall.SysProcAttr, w io.Writer, dir string, env []string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C", dir}, args...)...)
 	cmd.Env = append(gitEnvironment(os.Environ()), env...)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
+	cmd.SysProcAttr = attr
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if w != nil {
+		cmd.Stdout = w
+	}
+	if err := cmd.Run(); err != nil {
 		return nil, fmt.Errorf("git %s: %w: %s", args[0], err, bytes.TrimSpace(stderr.Bytes()))
 	}
-	return out, nil
+	return stdout.Bytes(), nil
 }
 
 type packEntry struct {
@@ -449,4 +461,253 @@ func mkdirOwned(dir string, uid, gid int) error {
 		return err
 	}
 	return os.Lchown(dir, uid, gid)
+}
+
+// givenWork is the first entry of what a guest gives back, work.json: how many files changed and the first of their
+// names. A work.bundle or a work.patch follows it when Files is not 0.
+type givenWork struct {
+	Files int
+	Names []string
+}
+
+// GiveWork reads the state file, and in the work's folder, as uid and gid: makes branch reet/vm-<VM> at HEAD, switches
+// to it, adds and commits everything ("Work left uncommitted in reet microVM <VM>"), and writes to dst a tar of
+// work.json {Files, Names} then work.bundle (git bundle create <Base>..reet/vm-<VM>), or for Plain, work.patch
+// (git diff --cached --binary <Base>). No changes: work.json with Files 0 and nothing else. No state file: nothing.
+func GiveWork(state, dst string, uid, gid int) error {
+	data, err := os.ReadFile(state)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil // a VM given no folder
+	}
+	if err != nil {
+		return err
+	}
+	var s workState
+	if err := json.Unmarshal(data, &s); err != nil || !nameRE.MatchString(s.VM) || !filepath.IsAbs(s.Dir) {
+		return errors.New("this VM's record of the folder it was given cannot be read")
+	}
+	// git runs as the folder's owner, so nothing the agent wrote in .git runs as root, and reads no one's own config.
+	var attr *syscall.SysProcAttr
+	if uid != os.Getuid() || gid != os.Getgid() {
+		attr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
+	}
+	env := []string{"GIT_CEILING_DIRECTORIES=" + filepath.Dir(s.Dir), "GIT_CONFIG_GLOBAL=/dev/null", "XDG_CONFIG_HOME=/dev/null"}
+	ctx := context.Background()
+	git := func(w io.Writer, args ...string) ([]byte, error) { return gitAs(ctx, attr, w, s.Dir, env, args...) }
+	branch := "reet/vm-" + s.VM
+	if _, err := git(nil, "switch", "-q", "-C", branch); err != nil {
+		return err
+	}
+	if _, err := git(nil, "add", "-A"); err != nil {
+		return err
+	}
+	if staged, err := git(nil, "diff", "--cached", "--name-only", "-z"); err != nil {
+		return err
+	} else if len(staged) > 0 {
+		if _, err := git(nil, "-c", "user.name=reet", "-c", "user.email=reet@localhost.invalid", "-c", "commit.gpgsign=false",
+			"commit", "-q", "--no-verify", "-m", "Work left uncommitted in reet microVM "+s.VM); err != nil {
+			return err
+		}
+	}
+	changed, err := git(nil, "diff", "--name-only", "--no-renames", "-z", s.Base, "HEAD")
+	if err != nil {
+		return err
+	}
+	names := strings.Split(strings.TrimSuffix(string(changed), "\x00"), "\x00")
+	if len(changed) == 0 {
+		names = nil
+	}
+	work := givenWork{Files: len(names), Names: names[:min(len(names), terminalproto.MaxVMWorkNames)]}
+
+	var body *os.File
+	bodyName := "work.bundle"
+	if work.Files > 0 {
+		if body, err = os.CreateTemp("", "reet-work-"); err != nil {
+			return err
+		}
+		defer os.Remove(body.Name())
+		defer body.Close()
+		if s.Plain {
+			bodyName = "work.patch"
+			_, err = git(body, "diff", "--cached", "--binary", s.Base)
+		} else {
+			_, err = git(body, "bundle", "create", "-q", "-", s.Base+".."+branch)
+		}
+		if err != nil {
+			return err
+		}
+	}
+
+	f, err := os.OpenFile(dst, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	tw := tar.NewWriter(f)
+	manifest, _ := json.Marshal(work)
+	if err := tw.WriteHeader(&tar.Header{Name: "work.json", Mode: 0o644, Size: int64(len(manifest)), Typeflag: tar.TypeReg}); err != nil {
+		return err
+	}
+	if _, err := tw.Write(manifest); err != nil {
+		return err
+	}
+	if body != nil {
+		info, err := body.Stat()
+		if err != nil {
+			return err
+		}
+		if err := tw.WriteHeader(&tar.Header{Name: bodyName, Mode: 0o644, Size: info.Size(), Typeflag: tar.TypeReg}); err != nil {
+			return err
+		}
+		if _, err := body.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		if _, err := io.CopyN(tw, body, info.Size()); err != nil {
+			return err
+		}
+	}
+	if err := tw.Close(); err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil { // the VM powers off as soon as this returns
+		return err
+	}
+	return f.Close()
+}
+
+// Landed is what Land brought back beside a folder: the branch or the patch it made, and what changed.
+type Landed struct {
+	Branch, Patch string
+	Files         int
+	Names         []string
+}
+
+// Land reads out (the VM's out.raw) and lands it beside dir: git fetch of the bundle into refs/heads/reet/vm-<vm>
+// after git bundle verify, refusing an existing branch; or <dir>.reet-vm-<vm>.patch opened O_EXCL. It never
+// touches the checked-out branch or the working tree. Names from the guest are cleaned, cut to 300 bytes on a rune
+// boundary, and capped at 20 (P6). Errors are sentences for the person.
+func Land(ctx context.Context, out, dir, vm string) (Landed, error) {
+	if !nameRE.MatchString(vm) {
+		return Landed{}, errors.New("the VM's name cannot be used for its work")
+	}
+	dir = filepath.Clean(dir)
+	unread := fmt.Errorf("Nothing came back from reet microVM %s to %s, as the work could not be read. Start the VM again on Machines to give its work back.", vm, dir)
+	f, err := os.Open(out)
+	if err != nil {
+		return Landed{}, unread
+	}
+	defer f.Close()
+	// out.raw is MaxCopyBytes long: nothing the guest wrote is read past it.
+	tr := tar.NewReader(io.LimitReader(f, MaxCopyBytes))
+	h, err := tr.Next()
+	if err != nil || h.Name != "work.json" || h.Typeflag != tar.TypeReg || h.Size > 64<<10 {
+		return Landed{}, unread
+	}
+	var work givenWork
+	if err := json.NewDecoder(io.LimitReader(tr, 64<<10)).Decode(&work); err != nil {
+		return Landed{}, unread
+	}
+	if work.Files <= 0 {
+		return Landed{}, nil
+	}
+	landed := Landed{Files: int(min(int64(work.Files), terminalproto.MaxCounter)), Names: cleanWorkNames(work.Names)}
+
+	h, err = tr.Next()
+	if err != nil || h.Typeflag != tar.TypeReg || h.Name != "work.bundle" && h.Name != "work.patch" {
+		return Landed{}, unread
+	}
+	// The whole entry is read before anything lands, so work cut short lands nothing.
+	tmp, err := os.CreateTemp(filepath.Dir(out), "work-")
+	if err != nil {
+		return Landed{}, err
+	}
+	defer os.Remove(tmp.Name())
+	defer tmp.Close()
+	if _, err := io.CopyN(tmp, tr, h.Size); err != nil {
+		return Landed{}, unread
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return Landed{}, fmt.Errorf("%s is no longer there, so the work in reet microVM %s was not brought back", dir, vm)
+	}
+
+	if h.Name == "work.patch" {
+		landed.Patch = dir + ".reet-vm-" + vm + ".patch"
+		p, err := os.OpenFile(landed.Patch, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if errors.Is(err, fs.ErrExist) {
+			return Landed{}, fmt.Errorf("%s already exists, so the work in reet microVM %s was not brought back. Move it away, then try again", landed.Patch, vm)
+		}
+		if err != nil {
+			return Landed{}, err
+		}
+		if _, err = tmp.Seek(0, io.SeekStart); err == nil {
+			_, err = io.Copy(p, tmp)
+		}
+		if cerr := p.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			os.Remove(landed.Patch)
+			return Landed{}, err
+		}
+		return landed, nil
+	}
+
+	bundle, err := filepath.Abs(tmp.Name())
+	if err != nil {
+		return Landed{}, err
+	}
+	// The ceiling stops git taking a repository above the folder for the folder's own.
+	env := []string{"GIT_CEILING_DIRECTORIES=" + filepath.Dir(dir)}
+	notRepo := fmt.Errorf("%s is no longer a git repository, so the work in reet microVM %s was not brought back", dir, vm)
+	if info, err := os.Lstat(filepath.Join(dir, ".git")); err != nil || !info.IsDir() {
+		return Landed{}, notRepo
+	}
+	if _, err := workGit(ctx, dir, env, "rev-parse", "--git-dir"); err != nil {
+		return Landed{}, notRepo
+	}
+	landed.Branch = "reet/vm-" + vm
+	ref := "refs/heads/" + landed.Branch
+	if _, err := workGit(ctx, dir, env, "rev-parse", "--verify", "-q", ref); err == nil {
+		return Landed{}, fmt.Errorf("%s already has a branch %s, so the work in reet microVM %s was not brought back. Rename or delete that branch, then try again", dir, landed.Branch, vm)
+	}
+	if _, err := workGit(ctx, dir, env, "bundle", "list-heads", bundle); err != nil {
+		return Landed{}, unread
+	}
+	if _, err := workGit(ctx, dir, env, "bundle", "verify", "-q", bundle); err != nil {
+		return Landed{}, fmt.Errorf("%s no longer has the commit the work in reet microVM %s started from, so it was not brought back", dir, vm)
+	}
+	// No + on the refspec: an existing branch is never moved. Objects are checked, and nothing else is fetched.
+	if _, err := workGit(ctx, dir, env, "-c", "transfer.fsckObjects=true", "-c", "maintenance.auto=false", "-c", "gc.auto=0",
+		"fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", bundle, ref+":"+ref); err != nil {
+		return Landed{}, fmt.Errorf("the work in reet microVM %s could not be brought back to %s: %w", vm, dir, err)
+	}
+	return landed, nil
+}
+
+// cleanWorkNames makes the guest's file names fit to show: no control characters, valid UTF-8, no way out of the
+// folder, at most MaxVMWorkName bytes cut on a rune boundary, and at most MaxVMWorkNames of them.
+func cleanWorkNames(names []string) []string {
+	var out []string
+	for _, name := range names {
+		if len(out) == terminalproto.MaxVMWorkNames {
+			break
+		}
+		name = strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
+				return -1
+			}
+			return r
+		}, strings.ToValidUTF8(name, ""))
+		name = path.Clean("/" + name)[1:]
+		if len(name) > terminalproto.MaxVMWorkName {
+			name = name[:terminalproto.MaxVMWorkName]
+			for !utf8.ValidString(name) {
+				name = name[:len(name)-1]
+			}
+		}
+		if name != "" {
+			out = append(out, name)
+		}
+	}
+	return out
 }

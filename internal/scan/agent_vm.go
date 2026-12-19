@@ -1081,10 +1081,11 @@ func runAgentVM(args []string, out io.Writer, version string) error {
 	return agentVM(args, out, version, true)
 }
 
-// runVMTakeWork is the guest's unpacking of the folder its host copied in, run as root by reet-work.service at the
-// VM's first start: into the guest's repos folder, owned by the VM's user. A later start finds it done.
-func runVMTakeWork(args []string, out io.Writer) error {
-	f := flag.NewFlagSet("agent vm take-work", flag.ContinueOnError)
+// runVMWork is the guest's side of a folder its host copied in, run as root by reet-work.service: take-work, at the
+// VM's first start, unpacks it into the guest's repos folder, owned by the VM's user (a later start finds it done);
+// give-work, as the VM stops, writes the work done on it to the disk its host reads once the VM has gone.
+func runVMWork(command string, args []string, out io.Writer) error {
+	f := flag.NewFlagSet("agent vm "+command, flag.ContinueOnError)
 	f.SetOutput(out)
 	owner := f.String("for", "ubuntu", "the user the folder is for, and the VM's agent runs as")
 	if err := f.Parse(args); err != nil {
@@ -1094,7 +1095,7 @@ func runVMTakeWork(args []string, out io.Writer) error {
 		return err
 	}
 	if f.NArg() != 0 {
-		return errors.New("usage: reet agent vm take-work [--for USER]")
+		return fmt.Errorf("usage: reet agent vm %s [--for USER]", command)
 	}
 	u, err := user.Lookup(*owner)
 	if err != nil {
@@ -1102,11 +1103,19 @@ func runVMTakeWork(args []string, out io.Writer) error {
 	}
 	uid, _ := strconv.Atoi(u.Uid)
 	gid, _ := strconv.Atoi(u.Gid)
+	const state = "/var/lib/reet/work.json"
+	if command == "give-work" {
+		disk, ok := vmhost.GuestDisk("reet-out")
+		if !ok {
+			return nil // a VM given no folder
+		}
+		return vmhost.GiveWork(state, disk, uid, gid)
+	}
 	disk, ok := vmhost.GuestDisk("reet-in")
 	if !ok {
 		return nil // a VM given no folder
 	}
-	return vmhost.TakeWork(disk, terminalproto.VMGuestRepos, "/var/lib/reet/work.json", uid, gid)
+	return vmhost.TakeWork(disk, terminalproto.VMGuestRepos, state, uid, gid)
 }
 
 // agentVM is runAgentVM; the set-up, which says what is next itself, runs
@@ -1124,8 +1133,8 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 	switch args[0] {
 	case "take-signins":
 		return runVMTakeSignIns(args[1:], out)
-	case "take-work":
-		return runVMTakeWork(args[1:], out)
+	case "take-work", "give-work":
+		return runVMWork(args[0], args[1:], out)
 	case "egress", "bridge":
 		// Run by vmhost beside QEMU, and by a fenced guest's unit: neither is in the usage.
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

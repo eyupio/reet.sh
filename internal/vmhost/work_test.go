@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func needGit(t *testing.T) {
@@ -497,5 +498,338 @@ func TestGuestDiskIsFoundByItsSerial(t *testing.T) {
 		if got, ok := GuestDisk(serial); got != want || ok != (want != "") {
 			t.Errorf("GuestDisk(%q) = %q, %v; want %q", serial, got, ok, want)
 		}
+	}
+}
+
+// giveBack packs src as VM vm-ab12, takes it into a guest, lets change alter the copy, and gives the work back to an
+// out.raw in a VM folder of its own, as the host leaves it for the guest.
+func giveBack(t *testing.T, src string, change func(work string)) string {
+	t.Helper()
+	in := filepath.Join(t.TempDir(), "in.tar")
+	if err := PackFolder(context.Background(), src, "site", "vm-ab12", in); err != nil {
+		t.Fatal(err)
+	}
+	root, state := takeInto(t, in)
+	change(filepath.Join(root, "site"))
+	out := filepath.Join(t.TempDir(), "out.raw")
+	if err := os.WriteFile(out, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := GiveWork(state, out, os.Getuid(), os.Getgid()); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// snapshot is what a folder holds outside .git, with the branch it has checked out and its commit.
+func snapshot(t *testing.T, dir string) string {
+	t.Helper()
+	var b strings.Builder
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+		b.WriteString(runTestGit(t, dir, "symbolic-ref", "HEAD") + " " + runTestGit(t, dir, "rev-parse", "HEAD") + "\n")
+	}
+	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.Name() == ".git" {
+			if err == nil && d.IsDir() {
+				return filepath.SkipDir
+			}
+			return err
+		}
+		if d.Type().IsRegular() {
+			data, err := os.ReadFile(p)
+			b.WriteString(p + "=" + string(data) + "\n")
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
+// noWorkLanded fails when src has a reet/ branch or a patch beside it, or the VM folder holds anything but out.raw.
+func noWorkLanded(t *testing.T, src, out string) {
+	t.Helper()
+	if _, err := os.Stat(filepath.Join(src, ".git")); err == nil {
+		if branches := runTestGit(t, src, "branch", "--list", "reet/*"); branches != "" {
+			t.Fatalf("a branch landed: %q", branches)
+		}
+	}
+	if _, err := os.Lstat(src + ".reet-vm-vm-ab12.patch"); !os.IsNotExist(err) {
+		t.Fatalf("a patch landed: %v", err)
+	}
+	if left, _ := os.ReadDir(filepath.Dir(out)); len(left) != 1 {
+		t.Fatalf("the VM folder holds %v", left)
+	}
+}
+
+func TestGiveAndLandRoundTripsWork(t *testing.T) {
+	needGit(t)
+	src := newWorkRepo(t)
+	writeFile(t, filepath.Join(src, "b.txt"), "b\n")
+	runTestGit(t, src, "add", "b.txt")
+	runTestGit(t, src, "commit", "-q", "-m", "second")
+	before := snapshot(t, src)
+	out := giveBack(t, src, func(work string) {
+		writeFile(t, filepath.Join(work, "c.txt"), "c\n")
+		runTestGit(t, work, "add", "c.txt")
+		runTestGit(t, work, "commit", "-q", "-m", "c in the guest")
+		writeFile(t, filepath.Join(work, "new.txt"), "new\n")
+		if err := os.Remove(filepath.Join(work, "b.txt")); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(work, "a.txt"), "a, changed in the guest\n")
+	})
+	landed, err := Land(context.Background(), out, src, "vm-ab12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if landed.Branch != "reet/vm-vm-ab12" || landed.Patch != "" || landed.Files != 4 ||
+		strings.Join(landed.Names, " ") != "a.txt b.txt c.txt new.txt" {
+		t.Fatalf("landed = %+v", landed)
+	}
+	if files := runTestGit(t, src, "ls-tree", "-r", "--name-only", "reet/vm-vm-ab12"); files != "a.txt\nc.txt\nnew.txt" {
+		t.Fatalf("the branch holds %q", files)
+	}
+	if a := runTestGit(t, src, "show", "reet/vm-vm-ab12:a.txt"); a != "a, changed in the guest" {
+		t.Fatalf("a.txt on the branch is %q", a)
+	}
+	if msg := runTestGit(t, src, "log", "-1", "--format=%s", "reet/vm-vm-ab12"); msg != "Work left uncommitted in reet microVM vm-ab12" {
+		t.Fatalf("the last commit is %q", msg)
+	}
+	if after := snapshot(t, src); after != before {
+		t.Fatalf("the folder changed:\n%s\nwas\n%s", after, before)
+	}
+}
+
+func TestGiveAndLandBringsAPlainFolderAsAPatch(t *testing.T) {
+	needGit(t)
+	src := filepath.Join(t.TempDir(), "notes")
+	writeFile(t, filepath.Join(src, "a.txt"), "a\n")
+	writeFile(t, filepath.Join(src, "sub", "b.txt"), "b\n")
+	before := snapshot(t, src)
+	out := giveBack(t, src, func(work string) {
+		writeFile(t, filepath.Join(work, "a.txt"), "a, changed\n")
+		writeFile(t, filepath.Join(work, "c.bin"), "\x00\x01binary")
+		if err := os.Remove(filepath.Join(work, "sub", "b.txt")); err != nil {
+			t.Fatal(err)
+		}
+	})
+	landed, err := Land(context.Background(), out, src, "vm-ab12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	patch := src + ".reet-vm-vm-ab12.patch"
+	if landed.Patch != patch || landed.Branch != "" || landed.Files != 3 {
+		t.Fatalf("landed = %+v", landed)
+	}
+	runTestGit(t, src, "apply", "--check", patch)
+	if after := snapshot(t, src); after != before {
+		t.Fatalf("the folder changed:\n%s", after)
+	}
+}
+
+func TestLandRefusesAnExistingBranchOrPatch(t *testing.T) {
+	needGit(t)
+	src := newWorkRepo(t)
+	runTestGit(t, src, "branch", "reet/vm-vm-ab12")
+	old := runTestGit(t, src, "rev-parse", "reet/vm-vm-ab12")
+	out := giveBack(t, src, func(work string) { writeFile(t, filepath.Join(work, "new.txt"), "new\n") })
+	if _, err := Land(context.Background(), out, src, "vm-ab12"); err == nil {
+		t.Fatal("work landed over a branch")
+	}
+	if now := runTestGit(t, src, "rev-parse", "reet/vm-vm-ab12"); now != old {
+		t.Fatalf("the branch moved to %s", now)
+	}
+
+	plain := filepath.Join(t.TempDir(), "notes")
+	writeFile(t, filepath.Join(plain, "a.txt"), "a\n")
+	patch := plain + ".reet-vm-vm-ab12.patch"
+	writeFile(t, patch, "mine\n")
+	out = giveBack(t, plain, func(work string) { writeFile(t, filepath.Join(work, "new.txt"), "new\n") })
+	if _, err := Land(context.Background(), out, plain, "vm-ab12"); err == nil {
+		t.Fatal("work landed over a patch")
+	}
+	if got, _ := os.ReadFile(patch); string(got) != "mine\n" {
+		t.Fatalf("the patch is now %q", got)
+	}
+}
+
+// Review Focus 1: a guest killed or stuck while it gave its work back.
+func TestLandRefusesWorkThatIsCutShort(t *testing.T) {
+	needGit(t)
+	src := newWorkRepo(t)
+	before := snapshot(t, src)
+
+	zeros := filepath.Join(t.TempDir(), "out.raw")
+	if err := os.WriteFile(zeros, make([]byte, 1<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	half := giveBack(t, src, func(work string) {
+		noise := make([]byte, 32<<10)
+		for i := range noise {
+			noise[i] = byte(i * 7919 >> 3)
+		}
+		writeFile(t, filepath.Join(work, "big.bin"), string(noise))
+	})
+	info, err := os.Stat(half)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(half, info.Size()/2); err != nil {
+		t.Fatal(err)
+	}
+	for what, out := range map[string]string{"zeros": zeros, "a tar cut in half": half} {
+		_, err := Land(context.Background(), out, src, "vm-ab12")
+		if err == nil || !strings.Contains(err.Error(), "the work could not be read") || !strings.Contains(err.Error(), "Machines") {
+			t.Errorf("%s: err = %v", what, err)
+		}
+		noWorkLanded(t, src, out)
+	}
+	if after := snapshot(t, src); after != before {
+		t.Fatalf("the folder changed:\n%s", after)
+	}
+}
+
+// Review Focus 2: the folder moved on while the VM worked.
+func TestLandRefusesWhenTheBaseIsGone(t *testing.T) {
+	needGit(t)
+	src := newWorkRepo(t)
+	out := giveBack(t, src, func(work string) { writeFile(t, filepath.Join(work, "new.txt"), "new\n") })
+	if err := os.RemoveAll(filepath.Join(src, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Land(context.Background(), out, src, "vm-ab12"); err == nil || !strings.Contains(err.Error(), src) {
+		t.Fatalf("a folder that is no longer a repository: err = %v", err)
+	}
+	noWorkLanded(t, src, out)
+
+	runTestGit(t, src, "init", "-q")
+	runTestGit(t, src, "add", "-A")
+	runTestGit(t, src, "commit", "-q", "-m", "again")
+	before := snapshot(t, src)
+	if _, err := Land(context.Background(), out, src, "vm-ab12"); err == nil || !strings.Contains(err.Error(), src) {
+		t.Fatalf("a repository without the base: err = %v", err)
+	}
+	noWorkLanded(t, src, out)
+	if after := snapshot(t, src); after != before {
+		t.Fatalf("the folder changed:\n%s", after)
+	}
+}
+
+// Review Focus 3: a hostile guest names another branch, paths outside the folder and control characters.
+func TestLandIgnoresWhatTheGuestNames(t *testing.T) {
+	needGit(t)
+	src := newWorkRepo(t)
+	branch := runTestGit(t, src, "symbolic-ref", "--short", "HEAD")
+	head := runTestGit(t, src, "rev-parse", "HEAD")
+	out := giveBack(t, src, func(work string) { writeFile(t, filepath.Join(work, "new.txt"), "new\n") })
+
+	// The same bundle, after a work.json the guest wrote to mislead.
+	f, err := os.Open(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := tar.NewReader(f)
+	if _, err := tr.Next(); err != nil {
+		t.Fatal(err)
+	}
+	h, err := tr.Next()
+	if err != nil || h.Name != "work.bundle" {
+		t.Fatalf("the second entry is %v, %v", h, err)
+	}
+	bundle, err := io.ReadAll(tr)
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := "x" + strings.Repeat("€", 133) // 400 bytes of mostly 3-byte runes
+	names := []string{"a\nb", "../x", "/etc/passwd", "\n", long}
+	for i := 0; i < 25; i++ {
+		names = append(names, "f"+strings.Repeat("y", i))
+	}
+	manifest, _ := json.Marshal(map[string]any{"Branch": "main", "Files": 30, "Names": names})
+	w, err := os.Create(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tw := tar.NewWriter(w)
+	for _, e := range []struct {
+		name string
+		data []byte
+	}{{"work.json", manifest}, {"work.bundle", bundle}} {
+		if err := tw.WriteHeader(&tar.Header{Name: e.name, Mode: 0o644, Size: int64(len(e.data)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		tw.Write(e.data)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+
+	landed, err := Land(context.Background(), out, src, "vm-ab12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if landed.Branch != "reet/vm-vm-ab12" || landed.Files != 30 || len(landed.Names) != 20 {
+		t.Fatalf("landed = %+v", landed)
+	}
+	if got := strings.Join(landed.Names[:3], "|"); got != "ab|x|etc/passwd" {
+		t.Fatalf("the first names came back as %q", got)
+	}
+	cut := landed.Names[3]
+	if !strings.HasPrefix(long, cut) || len(cut) > 300 || len(cut) < 298 || !utf8.ValidString(cut) {
+		t.Fatalf("the long name came back as %d bytes: %q", len(cut), cut)
+	}
+	if now := runTestGit(t, src, "rev-parse", branch); now != head {
+		t.Fatalf("%s moved to %s", branch, now)
+	}
+	if files := runTestGit(t, src, "ls-tree", "-r", "--name-only", "reet/vm-vm-ab12"); files != "a.txt\nnew.txt" {
+		t.Fatalf("the branch holds %q", files)
+	}
+}
+
+func TestGiveWorkWithNoChangesSaysNone(t *testing.T) {
+	needGit(t)
+	src := newWorkRepo(t)
+	out := giveBack(t, src, func(string) {})
+	landed, err := Land(context.Background(), out, src, "vm-ab12")
+	if err != nil || landed.Files != 0 || landed.Branch != "" || landed.Patch != "" {
+		t.Fatalf("landed = %+v, %v", landed, err)
+	}
+	noWorkLanded(t, src, out)
+
+	// A VM given no folder has no state file, and gives nothing.
+	empty := filepath.Join(t.TempDir(), "out.raw")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := GiveWork(filepath.Join(t.TempDir(), "work.json"), empty, os.Getuid(), os.Getgid()); err != nil {
+		t.Fatal(err)
+	}
+	if info, _ := os.Stat(empty); info.Size() != 0 {
+		t.Fatalf("%d bytes were given", info.Size())
+	}
+}
+
+// A registered submodule arrives as an empty folder; giving the work back neither deletes it nor carries its contents.
+func TestGiveWorkLeavesASubmoduleAsItWas(t *testing.T) {
+	needGit(t)
+	lib := newWorkRepo(t)
+	src := newWorkRepo(t)
+	runTestGit(t, src, "submodule", "add", "-q", lib, "sub")
+	runTestGit(t, src, "commit", "-q", "-m", "sub")
+	out := giveBack(t, src, func(work string) { writeFile(t, filepath.Join(work, "new.txt"), "new\n") })
+	landed, err := Land(context.Background(), out, src, "vm-ab12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if landed.Files != 1 || strings.Join(landed.Names, " ") != "new.txt" {
+		t.Fatalf("landed = %+v", landed)
+	}
+	if changed := runTestGit(t, src, "diff", "--name-status", "HEAD", "reet/vm-vm-ab12"); changed != "A\tnew.txt" {
+		t.Fatalf("the branch changed %q", changed)
 	}
 }

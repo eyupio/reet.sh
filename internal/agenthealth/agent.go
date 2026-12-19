@@ -152,6 +152,10 @@ type AgentConfig struct {
 	vmAgain bool
 	// vmOnly is vm-only-v1 negotiated.
 	vmOnly bool
+	// vmCopy is vm-copy-v1 negotiated.
+	vmCopy bool
+	// projectWork is project-work-v1 negotiated. Nothing reports it until the machine can merge work.
+	projectWork bool
 	// reconcilePartial is reconcile-partial-v1 negotiated.
 	reconcilePartial bool
 	locked           bool
@@ -746,10 +750,11 @@ func vmHost(cfg AgentConfig) *terminalproto.VMHost {
 	if !cfg.vmHost || cfg.vmHostNow == nil || !cfg.vmHostNow.Valid() {
 		return nil
 	}
-	if cfg.vmHostNow.Only && !cfg.vmOnly {
-		// A controller from before vm-only-v1 refuses the word; the machine refuses an agent all the same.
+	if (cfg.vmHostNow.Only && !cfg.vmOnly) || (cfg.vmHostNow.Copy && !cfg.vmCopy) {
+		// A controller from before vm-only-v1 or vm-copy-v1 refuses the word; the machine refuses all the same.
 		report := *cfg.vmHostNow
-		report.Only = false
+		report.Only = report.Only && cfg.vmOnly
+		report.Copy = report.Copy && cfg.vmCopy
 		return &report
 	}
 	return cfg.vmHostNow
@@ -1308,6 +1313,8 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.vmEnd = terminalproto.SupportsVMEnd(advertised)
 	cfg.vmAgain = terminalproto.SupportsVMAgain(advertised)
 	cfg.vmOnly = terminalproto.SupportsVMOnly(advertised)
+	cfg.vmCopy = terminalproto.SupportsVMCopy(advertised)
+	cfg.projectWork = terminalproto.SupportsProjectWork(advertised)
 	cfg.reconcilePartial = terminalproto.ParseFeatures(advertised).Has(terminalproto.ReconcilePartialFeature)
 }
 
@@ -1552,6 +1559,12 @@ func terminalFeatures(cfg AgentConfig) string {
 	}
 	if cfg.vmOnly {
 		features = append(features, terminalproto.VMOnlyFeature)
+	}
+	if cfg.vmCopy {
+		features = append(features, terminalproto.VMCopyFeature)
+	}
+	if cfg.projectWork {
+		features = append(features, terminalproto.ProjectWorkFeature)
 	}
 	if cfg.mirrorFirst {
 		features = append(features, terminalproto.SoftwareMirrorFirstFeature)

@@ -264,6 +264,8 @@ func (c *agentConn) dispatch(callCtx context.Context, msg terminalproto.Message)
 		return r.handleRepoCloneStatus(op)
 	case *terminalproto.RepoCloneRemove:
 		return r.handleRepoCloneRemove(op)
+	case *terminalproto.ProjectWork:
+		return r.handleProjectWork(op)
 	case *terminalproto.VMMake:
 		return r.handleVMMake(op)
 	case *terminalproto.VMEnd:
@@ -536,11 +538,15 @@ func bodyFeatureError(body terminalproto.Body, features terminalproto.FeatureSet
 			return terminalproto.ErrInvalid
 		}
 	case *terminalproto.VMMake:
-		if !has(terminalproto.VMMakeFeature) || b.Again && !has(terminalproto.VMAgainFeature) {
+		if !has(terminalproto.VMMakeFeature) || b.Again && !has(terminalproto.VMAgainFeature) || b.Copy != nil && !has(terminalproto.VMCopyFeature) {
 			return terminalproto.ErrInvalid
 		}
 	case *terminalproto.VMEnd:
-		if !has(terminalproto.VMEndFeature) {
+		if !has(terminalproto.VMEndFeature) || b.Bring != nil && !has(terminalproto.VMCopyFeature) {
+			return terminalproto.ErrInvalid
+		}
+	case *terminalproto.ProjectWork:
+		if !has(terminalproto.ProjectWorkFeature) {
 			return terminalproto.ErrInvalid
 		}
 	case *terminalproto.RepoList:

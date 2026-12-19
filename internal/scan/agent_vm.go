@@ -327,11 +327,12 @@ func vmPlain(format string, a ...any) string {
 // vmEnd ends a VM for the machine's controller: shut down with its disk
 // kept, or destroyed. It does not need VMs to be on, which only stops new
 // ones. A VM the machine does not have is done already.
-func vmEnd(config string) func(context.Context, string, bool) terminalproto.VMEndResult {
+func vmEnd(config string) func(context.Context, terminalproto.VMEnd) terminalproto.VMEndResult {
 	failed := func(format string, a ...any) terminalproto.VMEndResult {
 		return terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: vmPlain(format, a...)}
 	}
-	return func(_ context.Context, name string, keep bool) terminalproto.VMEndResult {
+	return func(_ context.Context, req terminalproto.VMEnd) terminalproto.VMEndResult {
+		name, keep := req.Name, req.Keep
 		c, err := loadAgentConfig(config)
 		if err != nil {
 			return terminalproto.VMEndResult{Reason: terminalproto.VMMakeDenied}
@@ -436,11 +437,12 @@ func vmAgain(ctx context.Context, config, version string, c agentConfig, h *vmho
 // the lock are read at each call. It never touches a VM the machine already
 // has, unless asked to start that one again (vmAgain). ctx is the request's:
 // when the controller stops listening, it ends.
-func vmMake(config, version string) func(context.Context, string, bool) terminalproto.VMMakeResult {
+func vmMake(config, version string) func(context.Context, terminalproto.VMMake) terminalproto.VMMakeResult {
 	failed := func(format string, a ...any) terminalproto.VMMakeResult {
 		return terminalproto.VMMakeResult{Reason: terminalproto.VMMakeFailed, Detail: vmPlain(format, a...)}
 	}
-	return func(ctx context.Context, name string, again bool) terminalproto.VMMakeResult {
+	return func(ctx context.Context, req terminalproto.VMMake) terminalproto.VMMakeResult {
+		name, again := req.Name, req.Again
 		c, err := loadAgentConfig(config)
 		if err != nil || c.VMs == nil || !c.VMs.On {
 			return terminalproto.VMMakeResult{Reason: terminalproto.VMMakeDenied}

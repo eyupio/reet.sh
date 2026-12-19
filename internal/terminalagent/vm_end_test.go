@@ -21,10 +21,10 @@ type endedVMs struct {
 	result terminalproto.VMEndResult
 }
 
-func (e *endedVMs) end(_ context.Context, name string, keep bool) terminalproto.VMEndResult {
+func (e *endedVMs) end(_ context.Context, req terminalproto.VMEnd) terminalproto.VMEndResult {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.asked = append(e.asked, terminalproto.VMEnd{Name: name, Keep: keep})
+	e.asked = append(e.asked, req)
 	return e.result
 }
 
@@ -109,4 +109,38 @@ func TestAVMEndWhileOneIsMadeIsBusy(t *testing.T) {
 	if reply := next(t, got, "vm-request-0000003"); reply.Body != (terminalproto.VMEndResult{}) {
 		t.Fatal(reply.Body)
 	}
+}
+
+// A copy, a bring and project work are taken only with the feature that names them.
+func TestACopyAndABringAreSentOnlyWhereVMCopyWasAgreed(t *testing.T) {
+	e := &endedVMs{}
+	h := holdVM(t, terminalproto.VMMakeResult{})
+	uses := func(o *terminalhost.ManagerOptions) {
+		e.uses(o)
+		h.uses(o)
+		o.ProjectWork = func(context.Context, terminalproto.ProjectWork) terminalproto.ProjectWorkResult {
+			return terminalproto.ProjectWorkResult{}
+		}
+	}
+	bodies := []terminalproto.Body{
+		&terminalproto.VMMake{Name: "vm-a", Copy: &terminalproto.VMCopy{Dir: "/home/a/site", Name: "site"}},
+		&terminalproto.VMEnd{Name: "vm-a", Bring: &terminalproto.VMBring{Dir: "/home/a/site"}},
+		&terminalproto.ProjectWork{Action: "discard", Dir: "/home/a/site", Branch: "reet/vm-a"},
+	}
+	without := vmFeatures + "," + terminalproto.VMEndFeature
+	with := without + "," + terminalproto.VMCopyFeature + "," + terminalproto.ProjectWorkFeature
+	for i, body := range bodies {
+		handle, _, _ := browseConnector(t, without, uses)
+		if err := handle(t.Context(), message("vm-nocopy-00000001", body)); !errors.Is(err, terminalproto.ErrInvalid) {
+			t.Fatalf("%T without its feature: %v", body, err)
+		}
+		handle, got, _ := browseConnector(t, with, uses)
+		if err := handle(t.Context(), message("vm-copy-000000001", body)); err != nil {
+			t.Fatalf("%d: %v", i, err)
+		}
+		if i > 0 {
+			next(t, got, "vm-copy-000000001")
+		}
+	}
+	waitVM(t, h)
 }

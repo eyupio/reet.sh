@@ -1170,7 +1170,7 @@ func TestTheVMReportChecksAgainWhenTheTemplateChanges(t *testing.T) {
 // connection hands the request over.
 func makeVM(t *testing.T, ctx context.Context, config, name string) terminalproto.VMMakeResult {
 	t.Helper()
-	r := vmMake(config, "test")(ctx, name, false)
+	r := vmMake(config, "test")(ctx, terminalproto.VMMake{Name: name})
 	// Whatever it says must be an answer the controller takes: one it refuses ends the machine's connection.
 	if _, err := terminalproto.Encode(terminalproto.Message{Version: terminalproto.Version, RequestID: "vm-request-0000001", Generation: 1, Body: r}); err != nil {
 		t.Fatalf("an answer the controller would refuse: %+v", r)
@@ -1383,7 +1383,7 @@ func TestAnAgentThatStartsRemovesTheVMItWasStillMaking(t *testing.T) {
 	gone := make(chan struct{})
 	go func() {
 		defer close(gone)
-		vmMake(config, "test")(context.Background(), "vm-a", false)
+		vmMake(config, "test")(context.Background(), terminalproto.VMMake{Name: "vm-a"})
 	}()
 	<-gone
 	if vms, _ := h.List(); len(vms) != 2 || !vms[1].Running {
@@ -1495,7 +1495,7 @@ func TestAMarkIsOnlyOnAVMTheRequestMade(t *testing.T) {
 
 func endVM(t *testing.T, config, name string, keep bool) terminalproto.VMEndResult {
 	t.Helper()
-	r := vmEnd(config)(t.Context(), name, keep)
+	r := vmEnd(config)(t.Context(), terminalproto.VMEnd{Name: name, Keep: keep})
 	// As with making one: an answer the controller refuses ends the machine's connection.
 	if _, err := terminalproto.Encode(terminalproto.Message{Version: terminalproto.Version, RequestID: "vm-request-0000001", Generation: 1, Body: r}); err != nil {
 		t.Fatalf("an answer the controller would refuse: %+v", r)
@@ -1564,7 +1564,7 @@ func TestALockTakenWhileADestroyWaitsKeepsTheVM(t *testing.T) {
 		t.Fatal(err)
 	}
 	answer := make(chan terminalproto.VMEndResult, 1)
-	go func() { answer <- vmEnd(config)(context.Background(), "vm-a", false) }()
+	go func() { answer <- vmEnd(config)(context.Background(), terminalproto.VMEnd{Name: "vm-a"}) }()
 	// Long enough for the request to have read the settings and be waiting.
 	time.Sleep(500 * time.Millisecond)
 	if err := editAgentConfig(config, func(c *agentConfig) error { c.Locked = true; return nil }); err != nil {
@@ -1642,7 +1642,7 @@ func TestAVMThatCannotBeEndedSaysWhy(t *testing.T) {
 	if r := endVM(t, config, "vm-a", false); r != want {
 		t.Fatalf("the answer: %+q", r.Detail)
 	}
-	if r := vmEnd(filepath.Join(t.TempDir(), "none.json"))(t.Context(), "vm-a", false); r != (terminalproto.VMEndResult{Reason: terminalproto.VMMakeDenied}) {
+	if r := vmEnd(filepath.Join(t.TempDir(), "none.json"))(t.Context(), terminalproto.VMEnd{Name: "vm-a"}); r != (terminalproto.VMEndResult{Reason: terminalproto.VMMakeDenied}) {
 		t.Fatalf("unreadable settings: %+v", r)
 	}
 }
@@ -1740,7 +1740,7 @@ func TestAgentVMMistypedCommandIsCorrected(t *testing.T) {
 // againVM is a controller asking this machine to start a VM it kept.
 func againVM(t *testing.T, config, name string) terminalproto.VMMakeResult {
 	t.Helper()
-	r := vmMake(config, "test")(t.Context(), name, true)
+	r := vmMake(config, "test")(t.Context(), terminalproto.VMMake{Name: name, Again: true})
 	if _, err := terminalproto.Encode(terminalproto.Message{Version: terminalproto.Version, RequestID: "vm-request-0000001", Generation: 1, Body: r}); err != nil {
 		t.Fatalf("an answer the controller would refuse: %+v", r)
 	}

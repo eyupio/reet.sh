@@ -180,3 +180,40 @@ func TestABringIsAnsweredWithinItsOwnDeadline(t *testing.T) {
 		}
 	}
 }
+
+// A merge runs off the dispatcher in a slot of its own: a second one meanwhile is busy, and a VM being made does not
+// hold it up.
+func TestProjectWorkHasASlotOfItsOwn(t *testing.T) {
+	h := holdVM(t, terminalproto.VMMakeResult{})
+	started, release := make(chan struct{}, 1), make(chan struct{})
+	uses := func(o *terminalhost.ManagerOptions) {
+		h.uses(o)
+		o.ProjectWork = func(context.Context, terminalproto.ProjectWork) terminalproto.ProjectWorkResult {
+			started <- struct{}{}
+			<-release
+			return terminalproto.ProjectWorkResult{}
+		}
+	}
+	handle, got, _ := browseConnector(t, vmFeatures+","+terminalproto.ProjectWorkFeature, uses)
+	if err := handle(t.Context(), message("vm-request-0000001", &terminalproto.VMMake{Name: "vm-a"})); err != nil {
+		t.Fatal(err)
+	}
+	waitVM(t, h)
+	merge := &terminalproto.ProjectWork{Action: "merge", Dir: "/home/a/site", Branch: "reet/vm-a"}
+	if err := handle(t.Context(), message("work-request-00001", merge)); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	if err := handle(t.Context(), message("work-request-00002", merge)); err != nil {
+		t.Fatal(err)
+	}
+	if reply := next(t, got, "work-request-00002"); reply.Body != (terminalproto.ProjectWorkResult{Reason: terminalproto.VMMakeBusy}) {
+		t.Fatal(reply.Body)
+	}
+	close(release)
+	if reply := next(t, got, "work-request-00001"); reply.Body != (terminalproto.ProjectWorkResult{}) {
+		t.Fatal(reply.Body)
+	}
+	h.open()
+	next(t, got, "vm-request-0000001")
+}

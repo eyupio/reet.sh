@@ -582,6 +582,7 @@ func runAgentInput(args []string, in io.Reader, out io.Writer, version string) e
 				Locked:           lockedNow(*config),
 				LockedAt:         lockedSince(*config),
 				VMHost:           vmHostReport(*config),
+				ProjectWork:      projectWorkWired,
 				OnConnection:     state.connected.Store,
 				OnError:          func(message string) { state.note(&state.privateError, message) },
 				ServerURL:        c.Server, Token: c.Token, AgentID: c.ID, Secret: c.Secret,

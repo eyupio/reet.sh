@@ -480,6 +480,7 @@ func (s *server) routes() http.Handler {
 	s.registerSetupFleetRoutes(mux)
 	s.registerProjectRoutes(mux)
 	s.registerFolderProjectRoutes(mux)
+	s.registerProjectWorkRoutes(mux)
 	s.registerDeskRoutes(mux)
 	s.registerSessionBacklogRoutes(mux)
 	s.registerProjectRunRoutes(mux)

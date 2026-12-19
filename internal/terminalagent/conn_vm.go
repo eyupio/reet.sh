@@ -29,6 +29,12 @@ var (
 	// vmBringAnswerAfter is a bring's: under the controller's 4 minutes 15 seconds
 	// (terminalbroker.VMBringCallTimeout). The guest gets two minutes to give its work, which is then landed.
 	vmBringAnswerAfter = 4 * time.Minute
+	// projectWorkSlot is one merge or discard of a VM's work at a time on this machine, whichever connection asked,
+	// apart from the VM slot: a merge does not wait for a VM being made.
+	projectWorkSlot    = make(chan struct{}, 1)
+	projectWorkRunning atomic.Int32
+	// projectWorkAnswerAfter is under the controller's 30 seconds (terminalbroker.ProjectWorkCallTimeout).
+	projectWorkAnswerAfter = 25 * time.Second
 )
 
 func (r *agentReq) handleVMMake(op *terminalproto.VMMake) error {
@@ -77,6 +83,9 @@ func (r *agentReq) handleProjectWork(op *terminalproto.ProjectWork) error {
 		r.reply.Body = terminalproto.ProjectWorkResult{Reason: terminalproto.VMMakeDenied}
 		return r.send(callCtx, r.reply)
 	}
-	r.reply.Body = opts.ProjectWork(callCtx, *op)
-	return r.send(callCtx, r.reply)
+	req, work := *op, opts.ProjectWork
+	// The slot is held until git has finished with the folder, even past the answer: nothing else starts on it then.
+	return r.asideHolding(callCtx, r.reply, projectWorkSlot, &projectWorkRunning, projectWorkAnswerAfter, true,
+		terminalproto.ProjectWorkResult{Reason: terminalproto.VMMakeBusy}, terminalproto.ProjectWorkResult{Reason: terminalproto.VMMakeTimedOut},
+		func(ctx context.Context) terminalproto.Body { return work(ctx, req) })
 }

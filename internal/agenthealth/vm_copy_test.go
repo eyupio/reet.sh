@@ -30,3 +30,42 @@ func TestCopyIsReportedWhereItWasAgreed(t *testing.T) {
 		}
 	}
 }
+
+// Merging a VM's work is offered only to a controller that agreed project-work-v1, by a machine whose terminal control
+// can do it, while terminal access is on.
+func TestProjectWorkIsReportedWhereItWasAgreed(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("terminal control is Linux and macOS only")
+	}
+	for _, tc := range []struct {
+		name       string
+		advertised string
+		edit       func(*AgentConfig)
+		want       bool
+	}{
+		{"agreed and wired", terminalproto.ProjectWorkFeature, func(*AgentConfig) {}, true},
+		{"not agreed", "vm-copy-v1", func(*AgentConfig) {}, false},
+		{"another version", "project-work-v2", func(*AgentConfig) {}, false},
+		{"not wired", terminalproto.ProjectWorkFeature, func(c *AgentConfig) { c.ProjectWork = false }, false},
+		{"no terminal control", terminalproto.ProjectWorkFeature, func(c *AgentConfig) { c.TerminalSession = nil }, false},
+		{"terminal access off", terminalproto.ProjectWorkFeature, func(c *AgentConfig) {
+			c.TerminalEnabled, c.TerminalReadiness = false, terminalproto.DisabledLocally
+		}, false},
+	} {
+		cfg := vmMakeConfig()
+		cfg.ProjectWork = true
+		tc.edit(&cfg)
+		negotiateFeatures(&cfg, tc.advertised)
+		caps := capabilities(cfg)
+		if caps.ProjectWork != tc.want {
+			t.Fatal(tc.name, caps.ProjectWork)
+		}
+		// The dispatcher serves it wherever it was agreed and wired, so a refusal can still be answered.
+		if served := terminalproto.SupportsProjectWork(terminalFeatures(cfg)); served != (tc.advertised == terminalproto.ProjectWorkFeature && cfg.ProjectWork) {
+			t.Fatal(tc.name, terminalFeatures(cfg))
+		}
+		if err := caps.ValidateFor(terminalFeatures(cfg)); err != nil {
+			t.Fatal(tc.name, err)
+		}
+	}
+}

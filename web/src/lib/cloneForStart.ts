@@ -62,6 +62,9 @@ export function vmStageLine(stage: string | undefined, repo: string, machine: st
 }
 
 /** A plain terminal's reet microVM, made: the VM is `agentId`, and `launch` is what createTerminal starts the shell with. */
+/** A start refused because its microVM is gone (the sweep removed it, or it never started): asking again needs a new one. A 403 is not this. */
+export const vmGone = (e: unknown) => e instanceof TerminalError && (e.status === 404 || e.status === 409 && (e.code === 'vm_destroyed' || e.code === 'vm_not_started'))
+
 export type TerminalVM = { agentId: string; project: FolderProject; launch: { dir: string; projectId: string } }
 
 /**

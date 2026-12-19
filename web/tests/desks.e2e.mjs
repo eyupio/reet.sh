@@ -3434,6 +3434,34 @@ try {
     console.log('ok - New shell can start in a reet microVM')
   }
 
+  // ── Split on another machine offers the same choice, and a VM start opens the pane on the VM ──
+  {
+    reset()
+    const other = 'b'.repeat(agent.length), vm = 'vmagent00000000000003'
+    const empty = { id: 'fp-empty3', host: vm, machine: 'vm-c63f.db-prod', dir: '/home/ubuntu', name: 'ubuntu', isRepo: false, baseBranch: '', worktreeDefault: 'inherit', defaultTool: '', defaultModel: '', hasStarterPrompt: false, note: '', position: 0, createdAt: 1, updatedAt: 1, version: 1, origin: '', temporary: true }
+    machines.push({ ...machines[0], agentId: other, host: 'db-prod', capabilities: { ...machines[0].capabilities, vmMake: true, vmEnd: true, vmHost: { maxVMs: 2, cpus: 2, memoryMiB: 4096, diskGiB: 20, signIns: ['GH_TOKEN'] } } })
+    cloneReads = [{ state: 'done', project: empty }]
+    try {
+      await openDesk()
+      await quiet()
+      await page.getByRole('button', { name: 'Split on another machine' }).click()
+      const dialog = page.getByRole('dialog', { name: 'Split on another machine' })
+      await expect(dialog.getByRole('combobox', { name: 'Machine' })).toHaveValue(other)
+      const runs = dialog.getByRole('radiogroup', { name: 'Runs', exact: true })
+      await expect(runs.getByRole('radio', { name: 'On the machine', exact: true })).toBeChecked()
+      await runs.getByRole('radio', { name: 'In a reet microVM', exact: true }).check()
+      folderProjects = [empty]
+      fleetVMs = [{ ...machines[1], agentId: vm, host: 'vm-c63f.db-prod', parentId: other, capabilities: { ...machines[1].capabilities, vmHost: undefined, vmMake: undefined, vmEnd: undefined } }]
+      await dialog.getByRole('button', { name: 'Open pane' }).click()
+      await expect(dialog).toHaveCount(0, { timeout: 15000 })
+      expect(clones).toEqual([{ host: other, repo: '', name: '', temporary: true, vm: true, empty: true }])
+      expect(creates).toHaveLength(1)
+      expect(creates[0]).toMatchObject({ agentId: vm, dir: '/home/ubuntu', projectId: 'fp-empty3' })
+      await expect.poll(() => lastDoc()?.tabs.find(t => t.id === 'tab-deploy')?.root.split).toBeTruthy()
+    } finally { machines.splice(1) }
+    console.log('ok - Split on another machine can start in a reet microVM')
+  }
+
   // ── Templates are listed under their own heading, with Open, Rename and Delete ──
   {
     reset()

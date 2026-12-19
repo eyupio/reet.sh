@@ -458,5 +458,59 @@ try {
    expect(errors).toEqual([])
   } finally { await context.close() }
  }
+ // A microVM the controller says is gone is let go: the next press makes a new one instead of failing again.
+ {
+  const posts = []
+  const sessions = req => {
+   if (req.method() !== 'POST') return {sessions:[]}
+   const body = req.postDataJSON(); posts.push(body)
+   if (posts.length === 1) return {status:409, json:{error:'vm-a41f is gone.', code:'vm_destroyed'}}
+   return {id:'s-new',agentId:body.agentId,title:body.title,state:'running',createdAt:now,updatedAt:now,exitCode:null}
+  }
+  const again = {...empty, id:'fp-empty2', host:'vmagent2'}
+  const {context, dialog, seen} = await open({width:1440, theme:'light', extra:able, terminal:true, vmProject:empty, routes:{'/api/v2/terminal/sessions': sessions}, answers:[{state:'done',project:empty},{state:'done',project:again}]})
+  try {
+   await runs(dialog).getByRole('radio', {name:'In a reet microVM', exact:true}).check()
+   await dialog.getByRole('button', {name:'New terminal', exact:true}).click()
+   await expect(dialog.getByText('vm-a41f is gone.')).toBeVisible({timeout:15000})
+   await dialog.getByRole('button', {name:/^(New terminal|Retry creation)$/}).click()
+   await expect.poll(() => posts.length, {timeout:15000}).toBe(2)
+   expect(seen.clones).toHaveLength(2)
+   expect(posts[1].agentId).toBe('vmagent2')
+  } finally { await context.close() }
+ }
+ // Home keeps a microVM for a retry by project and source: Copy my folder after an unclear GitHub start makes its own.
+ {
+  const posts = []
+  const sessions = req => {
+   if (req.method() !== 'POST') return {sessions:[]}
+   const body = req.postDataJSON(); posts.push(body)
+   if (posts.length === 1) return {status:500, json:{error:'down'}}
+   return {id:'s-new',agentId:body.agentId,title:body.title,state:'running',createdAt:now,updatedAt:now,exitCode:null}
+  }
+  const copied = {...project, id:'fp-copy', host:'vmagent2', dir:'/home/ubuntu/reet/repos/site', origin:'', cloned:false, copiedFrom:'fp-site'}
+  const {page, context, seen} = await open({width:1440, theme:'light', extra:{...able, vmHost:{...able.vmHost, copy:true}}, terminal:true, known:[siteProject], routes:{'/api/v2/terminal/sessions': sessions}, answers:[{state:'done',project},{state:'done',project:copied}]})
+  try {
+   await page.route(url => new URL(url).pathname === '/sessions', route => route.fulfill({status:200, contentType:'text/html', body:'<title>t</title>'}))
+   await page.addInitScript(() => localStorage.setItem('reet.rail.collapsed', '0'))
+   await page.goto(base)
+   const terminalIn = async () => {
+    await page.getByRole('complementary', {name:'Projects'}).getByRole('listitem').filter({hasNotText:'vm-a41f'}).getByRole('button', {name:'New session in site'}).click()
+    await page.getByRole('dialog', {name:'New session in site', exact:true}).getByRole('button', {name:'Terminal session', exact:true}).click()
+    return page.getByRole('dialog', {name:'New terminal session', exact:true})
+   }
+   let dialog = await terminalIn()
+   await expect(runs(dialog).getByRole('radio', {name:'In a reet microVM', exact:true})).toBeChecked()
+   await dialog.getByRole('button', {name:'New terminal', exact:true}).click()
+   await expect.poll(() => posts.length, {timeout:15000}).toBe(1)
+   await expect(page.getByText("We didn't hear back, so the terminal may have started.", {exact:false})).toBeVisible()
+   dialog = await terminalIn()
+   await dialog.getByRole('radiogroup', {name:'Code', exact:true}).getByRole('radio', {name:'Copy my folder', exact:true}).check()
+   await dialog.getByRole('button', {name:'New terminal', exact:true}).click()
+   await expect.poll(() => posts.length, {timeout:15000}).toBe(2)
+   expect(seen.clones.map(c => c.from)).toEqual(['github', 'folder'])
+   expect(posts[1].agentId).toBe('vmagent2')
+  } finally { await context.close() }
+ }
  console.log('vm-start: ok')
 } finally { await browser.close() }

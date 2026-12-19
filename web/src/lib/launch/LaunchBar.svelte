@@ -20,7 +20,7 @@
   import { hostLabel, memberLine, runPending, STARTED_MEANS, type ProjectRun } from '../projects'
   import { keyboardLikelyOpen, PHONE_SCREEN, ViewportTracker, browserViewport } from '../terminal/sizing'
   import { chromeFocus } from '../shell/chrome.svelte'
-  import { cloneForStart } from '../cloneForStart'
+  import { cloneForStart, vmGone } from '../cloneForStart'
   import { vmChoice, type RunsSource } from '../vmHost'
   import SlotPicker, { type SlotOption } from './SlotPicker.svelte'
  import InlinePromptMenu from '../prompts/InlinePromptMenu.svelte'
@@ -910,7 +910,6 @@
   const vmMade = new Map<string, { project: FolderProject; requestId: string; token: string }>()
   // The machine says the microVM or its project is gone (destroyed, cannot wake, project unknown). A 403 is not: it is also sent
   // for refusals the user can fix (YOLO not allowed, remote terminals off), and forgetting would make a second microVM.
-  const vmGone = (e: TerminalError) => e.status === 404 || e.status === 409 && (e.code === 'vm_destroyed' || e.code === 'vm_not_started')
   const redraw = (vmProjectId: string) => { const m = madeFor(vmProjectId); if (m) { m.requestId = crypto.randomUUID(); m.token = crypto.randomUUID().replaceAll('-', '') } }
   const forgetMade = (vmProjectId: string) => { for (const [saved, m] of vmMade) if (m.project.id === vmProjectId) vmMade.delete(saved) }
   const madeFor = (vmProjectId: string) => [...vmMade.values()].find(m => m.project.id === vmProjectId)
@@ -989,7 +988,7 @@
         if (life.signal.aborted) return
         if (e instanceof TerminalError && e.status === 401) { busy = false; onsignedout?.(new UnauthorizedError()); return }
         // A refusal for certain ends that request; a lost reply keeps it, as the session may have started.
-        if (definite(e)) { if (e instanceof TerminalError && vmGone(e)) vmMade.delete(p.id); else redraw(held.project.id) }
+        if (definite(e)) { if (vmGone(e)) vmMade.delete(p.id); else redraw(held.project.id) }
         failures.push(`${p.name}: ${refusalSentence(e)}`)
       }
     }

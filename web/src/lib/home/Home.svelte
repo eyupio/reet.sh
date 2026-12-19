@@ -14,7 +14,7 @@
   import { notStartedText, refusalText, titleFor } from '../agentLaunch'
   import { hasPending } from '../attention'
   import { sessionMachines, vmChoice, type RunsSource } from '../vmHost'
-  import { vmForTerminal, type TerminalVM } from '../cloneForStart'
+  import { vmForTerminal, vmGone, type TerminalVM } from '../cloneForStart'
   import TerminalRuns from '../TerminalRuns.svelte'
   import { announceWaiting, fleetCards, handedProjects, reporting, inFlight, projectRunning, projectWorktrees, sessionOwners, type FleetCard, type GroupBy, type HomeSession } from '../home'
   import { clampRailWidth, RAIL_DEFAULT, readWidth } from '../shell/workspaceLayout'
@@ -608,7 +608,7 @@
     const why = readiness(machine)
     if (why) { notice = { text: why, bad: true }; opener?.focus(); return }
     if (!where && vmChoice(machine, { repo: project?.origin || project?.remote || '', folder: !!project, shell: true, project: project?.name })?.offer) { terminalRuns = { agentId, project, opener: opener ?? null }; return }
-    const key = `${project ? `${agentId}:${project.id}` : agentId}${where?.vm ? ':vm' : ''}`
+    const key = `${project ? `${agentId}:${project.id}` : agentId}${where?.vm ? `:vm:${where.from}` : ''}`
     const request = shellRequests[key] ?? { requestId: crypto.randomUUID(), title: titleFor('', project?.dir ?? '') }
     if (!shellRequests[key]) shellRequests = { ...shellRequests, [key]: request }
     shellStarting = key
@@ -637,8 +637,8 @@
       if (life.signal.aborted) return
       if (e instanceof UnauthorizedError || (e instanceof TerminalError && e.status === 401)) { life.abort(); onsignedout(new UnauthorizedError()); return }
       if (e instanceof TerminalError && [400, 403, 404, 409, 422].includes(e.status)) {
-        // A refusal once the microVM is made keeps it, with a new request: asking again starts there.
-        if (request.made) shellRequests = { ...shellRequests, [key]: { ...request, requestId: crypto.randomUUID() } }
+        // A refusal once the microVM is made keeps it, with a new request: asking again starts there. One that is gone does not.
+        if (request.made && !vmGone(e)) shellRequests = { ...shellRequests, [key]: { ...request, requestId: crypto.randomUUID() } }
         else forgetShell(key)
         notice = { text: refusalText(e.status, e.code, e.message), bad: true }
       } else {

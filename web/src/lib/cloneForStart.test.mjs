@@ -9,12 +9,12 @@ const compile = name => ts.transpileModule(readFileSync(new URL(name, import.met
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 }).outputText
 const asURL = text => `data:text/javascript;base64,${Buffer.from(text).toString('base64')}`
-const api = asURL(`export class TerminalError extends Error {}
+const api = asURL(`export class TerminalError extends Error { constructor(status, message, code) { super(message); this.status = status; this.code = code } }
 export const refusalSentence = e => e.message
 export const addFromGitHub = (...args) => globalThis.api.addFromGitHub(...args)
 export const cloneStatus = (...args) => globalThis.api.cloneStatus(...args)`)
 const githubRepo = asURL(compile('./githubRepo.ts').replace('CLONE_POLL_MS = 2000', 'CLONE_POLL_MS = 2'))
-const { cloneForStart, vmStageLine, vmForTerminal } = await import(asURL(compile('./cloneForStart.ts').replace("'./githubRepo'", JSON.stringify(githubRepo)).replace("'./terminal/api'", JSON.stringify(api))))
+const { cloneForStart, vmStageLine, vmForTerminal, vmGone } = await import(asURL(compile('./cloneForStart.ts').replace("'./githubRepo'", JSON.stringify(githubRepo)).replace("'./terminal/api'", JSON.stringify(api))))
 
 const known = { id: 'p1', host: 'm1', name: 'reet', dir: '/home/dev/reet/repos/acme/reet', origin: 'acme/reet', cloned: true }
 const made = { id: 'p2', host: 'vmagent1', name: 'reet', dir: '/home/ubuntu/reet/repos/acme/reet', origin: 'acme/reet', cloned: true, temporary: true }
@@ -106,4 +106,14 @@ test('a terminal\'s microVM takes its project\'s code as an agent start does, or
   asked = standIn([{ state: 'done', project: empty }])
   assert.deepEqual(await vmForTerminal(machine, undefined, 'github', [], new AbortController().signal), { agentId: 'vmagent1', project: empty, launch: { dir: '/home/ubuntu', projectId: 'p3' } })
   assert.deepEqual(asked, [{ host: 'm1', repo: '', options: { temporary: true, vm: true, empty: true } }])
+})
+
+test('a microVM is gone on a 404 or a 409 that says so, never on a 403', async () => {
+  const { TerminalError } = await import(api)
+  assert.equal(vmGone(new TerminalError(404, 'Not found.')), true)
+  assert.equal(vmGone(new TerminalError(409, 'Gone.', 'vm_destroyed')), true)
+  assert.equal(vmGone(new TerminalError(409, 'Not started.', 'vm_not_started')), true)
+  assert.equal(vmGone(new TerminalError(409, 'Busy.', 'request_in_progress')), false)
+  assert.equal(vmGone(new TerminalError(403, 'Not yours.')), false)
+  assert.equal(vmGone(new Error('lost')), false)
 })

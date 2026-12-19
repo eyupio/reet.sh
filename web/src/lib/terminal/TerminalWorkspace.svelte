@@ -36,7 +36,7 @@
   import PanelResizer from '../shell/PanelResizer.svelte'
   import { HELD_SENTENCE, STOPPED_LINE, heldWork, sessionStatus, statusLabel, stoppedWaiting } from '../sessionStatus'
   import { canReattachChat, closeTab, continuationFor, newVMContinuation, openTab } from '../sessions'
-  import { cloneForStart, vmForTerminal, type TerminalVM } from '../cloneForStart'
+  import { cloneForStart, vmForTerminal, vmGone, type TerminalVM } from '../cloneForStart'
   import TerminalRuns from '../TerminalRuns.svelte'
   import { continuationFailureInPane, offersContinueAfterReattach, quietReattachRefusal, reattachTrust, recoveryInFlight, shouldAutoReattach } from './reattachState'
   import ConfirmDialog from '../ConfirmDialog.svelte'
@@ -508,7 +508,9 @@
       await refresh()
     } catch(e){
       if(disposed)return
-      if(e instanceof TerminalError&&[400,422].includes(e.status)){
+      // A microVM that is gone is not asked for again: retrying makes a fresh one.
+      if(operation.made&&vmGone(e)){forget();if(terminalAgent===agent)error=(e as TerminalError).message}
+      else if(e instanceof TerminalError&&[400,422].includes(e.status)){
         // A refusal once the microVM is made keeps it, with a new request: retrying starts there, not in a second one.
         if(operation.made){creations={...creations,[agent]:{...operation,requestId:crypto.randomUUID(),error:''}};clearOpenTerminalRequestId(agent)}
         else forget()

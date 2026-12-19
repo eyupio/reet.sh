@@ -13,7 +13,7 @@
   import { gafferSessionContext } from '../gafferContext'
   import { continuationFor } from '../sessions'
   import { sessionMachines, type RunsSource } from '../vmHost'
-  import { vmForTerminal, type TerminalVM } from '../cloneForStart'
+  import { vmForTerminal, vmGone, type TerminalVM } from '../cloneForStart'
   import { getDesk, patchDesk, reopenPane, StaleDesk, type Desk, type DeskSummary } from './api'
   import { agentName, dirLabel, isRunning, PANE_CARDS, paneState, reopenable, type PaneActionKind, type PaneFailure } from './paneState'
   import { createAutosave, type Autosave, type Change, type SaveState } from './autosave'
@@ -424,7 +424,7 @@
   }
   // The projects the New shell dialog offers a reet microVM for, read as it opens.
   let addingProjects = $state<FolderProject[] | undefined>()
-  $effect(() => { if (adding) untrack(() => { addingProjects = undefined; void folderProjects().then(list => { addingProjects = list ?? [] }) }) })
+  $effect(() => { if (adding || remoteSplit) untrack(() => { addingProjects = undefined; void folderProjects().then(list => { addingProjects = list ?? [] }) }) })
   // A reet microVM made for a new shell, by what it was made for, until a shell starts in it: trying again uses it, and
   // never makes a second.
   const vmsMade = new Map<string, TerminalVM>()
@@ -439,14 +439,17 @@
     onrefresh()
     return ready
   }
-  async function createShell(agentId: string, dir: string, place: 'tab' | Split, vm?: { project?: FolderProject; from: RunsSource }) {
+  // Once a shell starts in it, or it is gone (the sweep removed it), a held microVM is not used again.
+  const dropVM = (host: string) => { for (const [k, v] of vmsMade) if (v.agentId === host) vmsMade.delete(k) }
+  // `at`: the pane and tab Split on another machine was opened for.
+  async function createShell(agentId: string, dir: string, place: 'tab' | Split, vm?: { project?: FolderProject; from: RunsSource }, at?: { pane: string; tab: string }) {
     // The limits are read before a microVM is made, not after: a refused start would leave one unused.
     const limit = vm ? limited(agentId) : undefined
     if (limit) throw new Error(limitSentence(limit, agentId))
     const made = vm ? await shellVM(agentId, vm) : undefined
     const host = made?.agentId ?? agentId, where = made?.launch.dir ?? dir, projectId = made?.launch.projectId
-    await (place === 'tab' ? createTab(host, where, projectId) : splitPane(place, activePaneId, { host, dir: where, projectId }))
-    for (const [k, v] of vmsMade) if (v.agentId === host) vmsMade.delete(k)
+    await (place === 'tab' ? createTab(host, where, projectId) : splitPane(place, at?.pane ?? activePaneId, { host, dir: where, projectId, tab: at?.tab }))
+    dropVM(host)
   }
   async function createTab(agentId: string, dir: string, projectId?: string) {
     // The tab goes to the desk the dialog was opened on, even if another desk is shown by the time the shell starts.
@@ -462,6 +465,7 @@
       created = await createTerminal(agentId, request, name, 100, 30, AbortSignal.timeout(projectId ? 60000 : 15000), { ...(dir ? { dir } : {}), ...(projectId ? { projectId } : {}), deskPane: pid })
     } catch (e) {
       if (refused(e)) attempts.delete(key)
+      if (vmGone(e)) dropVM(agentId)
       if (e instanceof TerminalError && e.status === 401) { onsignedout(e); throw e }
       throw new Error(startProblem(e, agentId))
     }
@@ -617,6 +621,7 @@
       change({ kind: 'active', tab: t.id, pane: pane.id })
     } catch (e) {
       if (refused(e)) attempts.delete(key)
+      if (vmGone(e)) dropVM(host)
       if (e instanceof TerminalError && e.status === 401) { onsignedout(e); return }
       refuse(startProblem(e, host))
     } finally { splitting = false }
@@ -1266,9 +1271,9 @@
 
 {#if remoteSplit}
   {@const target = remoteSplit}
-  <NewTabDialog machines={remoteMachines} splitChoices={target.choices} {recentFolders}
+  <NewTabDialog machines={remoteMachines} splitChoices={target.choices} {recentFolders} projects={addingProjects}
     title="Split on another machine" aside={target.choices.length === 1 ? `A new shell opens ${target.choices[0] === 'down' ? 'below' : 'to the right of'} this pane. The current shell stays where it is.` : 'A new shell opens next to this pane. The current shell stays where it is.'} submit="Open pane"
-    oncreate={(host, dir, place) => splitPane(place === 'tab' ? target.choices[0] : place, target.pane, { host, dir, tab: target.tab })} onclose={() => void closeRemoteSplit()} />
+    oncreate={(host, dir, place, vm) => createShell(host, dir, place === 'tab' ? target.choices[0] : place, vm, { pane: target.pane, tab: target.tab })} onclose={() => void closeRemoteSplit()} />
 {/if}
 
 {#if agentStart}

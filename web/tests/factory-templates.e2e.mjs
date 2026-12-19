@@ -687,6 +687,23 @@ try{
       expect(page.url()).not.toContain('template=')
     }finally{await w.context.close()}
   }
+  // 11c. A template carries its own launch, so the outcome made from it has no Runs choice, even on a machine that can run microVMs.
+  {
+    const vm=[{...machines[0],capabilities:{...machines[0].capabilities,vmMake:true,vmEnd:true,vmHost:{maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20,signIns:['GH_TOKEN']}}}]
+    const {w,page}=await open(1280,'light',{},{terminalMachines:vm})
+    try{
+      await page.goto(base+'/factory')
+      await page.getByRole('button',{name:'New Factory outcome',exact:true}).first().click()
+      const outcome=outcomeDialog(page)
+      await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'billing · workshop'})
+      await expect(outcome.getByText(/microVM/).first()).toBeVisible()
+      await outcome.getByRole('button',{name:'Start from a template',exact:true}).click()
+      await page.getByRole('dialog',{name:'Templates',exact:true}).getByRole('button',{name:'Use CSV export',exact:true}).click()
+      await expect(outcome.getByText('CSV export',{exact:true}).first()).toBeVisible()
+      await expect(outcome.getByText(/microVM/)).toHaveCount(0)
+      await expect(outcome.getByRole('radiogroup',{name:'Runs',exact:true})).toHaveCount(0)
+    }finally{await w.context.close()}
+  }
   // 12. A phone (390 and 360 wide): the templates, a template's page and the launch fit the width, with 44 px targets and no sideways scroll.
   for(const phone of [390,360]){
     const {w,page}=await open(phone,'light',{gaps:[GAP]})

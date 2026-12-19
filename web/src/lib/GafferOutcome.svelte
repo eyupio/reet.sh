@@ -264,14 +264,16 @@
   let accountLatest = $state(false)
   const machine = $derived(project ? machines.find(item => item.agentId === project.host) ?? null : github ? cloners.find(item => item.agentId === ghHost) ?? null : null)
   const ghKnown = $derived(github && machine && ghParsed ? repoProject(projects, { host: machine.agentId, repo: `${ghParsed.owner}/${ghParsed.repo}` }) : undefined)
-  // Where the outcome runs: in a reet microVM for each pipeline where the machine offers them, unless the person asks for the machine. The controller makes each one when its pipeline's first stage starts. Only the way that plans with
-  // Gaffer asks: a work order names its project and a template its own launch.
+  // Where the outcome runs: in a reet microVM for each pipeline where the machine offers them, unless the person asks
+  // for the machine. The controller makes each one when its pipeline's first stage starts. Only the way that plans
+  // with Gaffer asks: a work order names its project and a template its own launch.
   let onMachine = $state(false)
   // Back to the VM, which is offered first, when the machine or project changes.
   $effect(() => { void machine?.agentId; void project?.id; void github; untrack(() => { onMachine = false }) })
   const projectRepo = $derived(project?.origin || project?.remote || '')
-  const runs = $derived(route === 'gaffer' && !pastedOrder && !addTo && !template ? vmChoice(machine ?? undefined, { repo: github ? 'github' : projectRepo, folder: false, pipelines: true, project: project?.name }) : undefined)
-    const inVM = $derived(!!runs?.offer && (!onMachine || !!runs.only))
+  const runs = $derived(route === 'gaffer' && !pastedOrder && !addTo && !template
+    ? vmChoice(machine ?? undefined, { repo: github ? 'github' : projectRepo, folder: false, pipelines: true, project: project?.name }) : undefined)
+  const inVM = $derived(!!runs?.offer && (!onMachine || !!runs.only))
   const hasMerge = $derived(pathway ? pathway.stages.some(stage => stage.kind === 'merge') : sessions.some(item => item.stages?.includes('merge')))
   // The host's live VMs, as the machine list leaves them out: only these count against the free microVM places.
   const hostVMs = $derived(machine ? vms.filter(vm => vm.parentId === machine!.agentId && !vm.gone) : [])

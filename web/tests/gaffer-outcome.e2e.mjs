@@ -794,7 +794,7 @@ try {
       await expect(outcome.getByRole('radiogroup',{name:'Runs',exact:true})).toHaveCount(0)
     } finally { await w.context.close() }
   }
-  // A pasted work order names its project, so it has no Runs choice (an add-to and a template have none either: the same gate).
+  // A pasted work order names its project, so it has no Runs choice (an add-to is covered in work-order.e2e.mjs and a template in factory-templates.e2e.mjs).
   {
     const f=fixture()
     const able={...machines[0].capabilities,repoClone:true,worktree:true}

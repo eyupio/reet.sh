@@ -231,7 +231,7 @@ try{
       await expect(dialog.locator('.crew-row[aria-label="Heavy crew"]')).not.toContainText('Suggested by the work order')
       await expect(dialog.locator('.crew-row[aria-label="Standard crew"]')).not.toContainText('Suggested by the work order')
       await expect(dialog.locator('.crew-row[aria-label="Light crew"]')).toContainText('Suggested by the work order')
-      await expect(dialog.locator('.stage-tier[data-stage=plan] .ready-line')).toContainText('OpenCode · Agent’s default model · Saved crew')
+      await expect(dialog.locator('.stage-tier[data-stage=plan] .ready-line')).toContainText('OpenCode · Agent’s default model and effort · Saved crew')
       await dialog.getByRole('button',{name:'Review 1 pipeline',exact:true}).click()
       await dialog.getByRole('button',{name:/^Approve and start/}).click()
       await expect.poll(()=>f.box.approved.length).toBe(1)
@@ -324,7 +324,7 @@ try{
       await expect(dialog.getByText('Suggested by the work order',{exact:true})).toHaveCount(0)
       await expect(dialog.getByRole('list',{name:'Notes on the work order',exact:true})).toHaveCount(0)
       await expect(dialog.getByRole('textbox',{name:'Pipeline 1 title',exact:true})).toHaveValue('')
-      await expect(dialog.locator('.stage-tier[data-stage=review] .ready-line')).toContainText('OpenCode · Agent’s default model · Saved crew')
+      await expect(dialog.locator('.stage-tier[data-stage=review] .ready-line')).toContainText('OpenCode · Agent’s default model and effort · Saved crew')
       expect(f.box.checks.length).toBe(1)
       expect(w.errors).toEqual([])
     }finally{await w.context.close()}

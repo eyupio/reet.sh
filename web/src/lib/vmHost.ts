@@ -94,6 +94,7 @@ export function vmChoice(machine: { host: string; capabilities?: Capabilities } 
   // The controller refuses a start in a VM on a machine that cannot both make one and end it.
   if (!caps?.vmMake || !caps?.vmEnd) return no(`${host} needs a newer reet to start a session in a reet microVM.`)
   if (!sources.length) return no(what.pipelines ? "A pipeline's reet microVM clones its project from GitHub, and this project has no GitHub remote." : 'Choose a project, or From GitHub, to start in a reet microVM.')
+  // Every source is off here; the last one added (the folder copy, else the only one) is the one to explain.
   const off = sources.find(s => !s.off) ? '' : sources[sources.length - 1].off
   if (off) return no(off)
   let line = `A fresh reet microVM from this machine's template. Nothing else on ${host} is visible to it.`

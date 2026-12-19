@@ -26,7 +26,7 @@ const source = compile('./launchBar.ts')
   .replace("from './models'", `from '${models}'`)
   .replace("from './projects'", `from '${projectsModule}'`)
   .replace("from './vmHost'", `from '${asURL(compile('./vmHost.ts'))}'`)
-const { microVMProjects, inMicroVM, vmFrom } = await import(asURL(source))
+const { microVMProjects, inMicroVM, vmFrom, vmFor, withoutStarted } = await import(asURL(source))
 const { initialChoice, afterLaunch, baseBranchFor, baseFor, sentence, startable, toCreate, defaultTitle, sendKey, projectSlug, startsFromLatest, lastChoice, withProject, withAgent, withHome, summary, toSelectionRun, startedLine, withSelection, runRefusalText, yoloGates, yoloCanStart, chatEffort, effortsFor } = await import(asURL(source))
 const { refusalText } = await import(agentLaunch)
 const { launchSource, terminalSource, launchEfforts } = await import(launchOptions)
@@ -764,4 +764,16 @@ test('one project with both sources says where its code comes from, and a copy s
   const sent = toCreate(choice(), { ...reet, copiedFrom: 'p-origin' }, 'r'.repeat(16), 'a'.repeat(16), profile).launch
   assert.equal(sent.worktree, undefined)
   assert.equal(toCreate(choice(), reet, 'r'.repeat(16), 'a'.repeat(16), profile).launch.worktree !== undefined, true)
+})
+
+test('after some projects started in VMs the bar keeps only the rest', () => {
+  const c = choice({ projectIds: ['a', 'b', 'c'], approvals: 'yolo' })
+  assert.deepEqual(withoutStarted(c, ['a', 'c']).projectIds, ['b'])
+  assert.equal(withoutStarted(c, ['a', 'c']).approvals, 'yolo')
+  assert.deepEqual(withoutStarted(c, []).projectIds, ['a', 'b', 'c'])
+})
+
+test('a project\'s VM choice is read from its machine and its own remote', () => {
+  assert.equal(vmFor(vmList[0], vmMachines)?.offer, true)
+  assert.equal(vmFor(vmList[0], [])?.offer, undefined)
 })

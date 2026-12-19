@@ -2,8 +2,10 @@
  import type { RunsSource, VMChoice } from './vmHost'
 
  // The one control for where a session runs: In a reet microVM or On the machine, and for a VM where its code comes from.
- let { id, choice, host, onMachine, from, disabled = false, onchange }: {
+ let { id, choice, host, onMachine, from, disabled = false, describedby = '', onchange }: {
   id: string; choice: VMChoice | undefined; host: string; onMachine: boolean; from: RunsSource; disabled?: boolean
+  /** Ids of hints the page shows under the Code choice, said with it. */
+  describedby?: string
   onchange: (next: { onMachine: boolean; from: RunsSource }) => void
  } = $props()
  const inVM = $derived(!!choice?.offer && (!onMachine || !!choice.only))
@@ -20,15 +22,16 @@
   </div>
   <p class="hint" id={`${id}-runs-why`}>{inVM ? choice.line : `Runs on ${host} itself.`}</p>
  </div>
- {#if inVM && choice.sources.length}
-  <div class="field approvals" role="radiogroup" aria-labelledby={`${id}-from-label`}>
+ <!-- One source is no choice: it stays the value and the group is not drawn. -->
+ {#if inVM && choice.sources.length > 1}
+  <div class="field approvals" role="radiogroup" aria-labelledby={`${id}-from-label`} aria-describedby={[...choice.sources.filter(source => source.off).map(source => `${id}-from-off-${source.id}`), describedby].filter(Boolean).join(' ') || undefined}>
    <span class="legend" id={`${id}-from-label`}>Code</span>
    <div class="approval-choices">
     {#each choice.sources as source (source.id)}
      <label class:on={from === source.id} class:off={!!source.off}><input type="radio" name={`${id}-from`} value={source.id} checked={from === source.id} disabled={disabled || !!source.off} onchange={() => onchange({ onMachine, from: source.id })} />{source.label}</label>
     {/each}
    </div>
-   {#each choice.sources.filter(source => source.off) as source (source.id)}<p class="hint">{source.off}</p>{/each}
+   {#each choice.sources.filter(source => source.off) as source (source.id)}<p class="hint" id={`${id}-from-off-${source.id}`}>{source.off}</p>{/each}
   </div>
  {/if}
 {/if}

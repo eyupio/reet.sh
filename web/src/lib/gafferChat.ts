@@ -68,6 +68,18 @@ export function gafferStartedSession(tool: Pick<GafferTurnTool, 'name' | 'state'
   } catch { return null }
 }
 
+/** How many pieces of work Gaffer started in these turns: each started session once, however often a later turn reads it back, and each outcome. A failed or still-starting answer is not one. */
+export function gafferStartedCount(turns: { tools?: Pick<GafferTurnTool, 'name' | 'state' | 'result'>[] }[]): number {
+  const sessions = new Set<string>()
+  let outcomes = 0
+  for (const t of turns) for (const tool of t.tools ?? []) {
+    if (tool.state !== 'ran') continue
+    if (tool.name === 'reet_start_outcome') outcomes++
+    else { const started = gafferStartedSession(tool); if (started) sessions.add(started.agentId + '/' + started.id) }
+  }
+  return outcomes + sessions.size
+}
+
 /** The reasoning efforts a Gaffer provider kind takes, as [value, label]; '' is the default. The server checks the same
  *  lists (internal/gaffer/settings.go): Anthropic has no None and goes up to Max, OpenAI-compatible stops at High. */
 export function gafferEfforts(kind: string, defaultLabel = 'Provider default'): [string, string][] {

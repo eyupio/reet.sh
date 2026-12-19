@@ -1,6 +1,6 @@
 <script lang="ts">
   import ConfirmDialog from '../ConfirmDialog.svelte'
-  import { actOnProjectWork, type ProjectWork } from '../terminal/api'
+  import { actOnProjectWork, listProjectWork, TerminalError, type ProjectWork } from '../terminal/api'
 
   // Work a reet microVM brought back beside a project's folder, in Home's "Waiting for you" list: the same parts as a
   // session item (chip, title, where, one sentence, buttons). A machine's refusal is shown here and the item stays.
@@ -12,14 +12,18 @@
 
   const failed = $derived(!work.branch && !work.patch)
   const kept = $derived(work.branch ? 'Keep branch' : 'Keep patch')
-  const name = $derived(work.branch || work.patch.split('/').pop() || `reet/vm-${work.vm}`)
+  const name = $derived(work.branch || work.patch.split('/').pop())
   const line = $derived(failed ? '' : `${work.projectName} on ${work.machine || work.host} · ${name} · ${work.files} ${work.files === 1 ? 'file' : 'files'} changed`)
   let busy = $state(false), refusal = $state(''), confirming = $state(false)
 
   async function act(action: 'merge' | 'keep' | 'discard') {
     busy = true
     refusal = ''
-    try { onchanged?.(await actOnProjectWork(work.id, action)) } catch (e) { refusal = e instanceof Error ? e.message : 'That did not work.' }
+    try { onchanged?.(await actOnProjectWork(work.id, action)) } catch (e) {
+      // Gone already (merged or discarded from another page): the list is read again and this item leaves it.
+      if (e instanceof TerminalError && e.status === 404) { try { onchanged?.(await listProjectWork()); busy = false; return } catch { /* Say what the machine said. */ } }
+      refusal = e instanceof Error ? e.message : 'That did not work.'
+    }
     busy = false
   }
 </script>

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { gafferEfforts, gafferStartedSession, gafferMessageBytes, gafferMessageId, gafferSendKey, gafferTurnLabel, newerGafferTurn, parseGafferTurn, readGafferReceipt, writeGafferReceipt } from './gafferChat.ts'
+import { gafferEfforts, gafferStartedSession, gafferStartedCount, gafferMessageBytes, gafferMessageId, gafferSendKey, gafferTurnLabel, newerGafferTurn, parseGafferTurn, readGafferReceipt, writeGafferReceipt } from './gafferChat.ts'
 
 test('pending receipt storage separates accounts/scopes and never writes message text', () => {
  const values=new Map();globalThis.sessionStorage={getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)}
@@ -55,4 +55,14 @@ test('a provider kind offers the efforts the server accepts for it', () => {
  assert.deepEqual(gafferEfforts('anthropic').map(([v]) => v), ['', 'low', 'medium', 'high', 'xhigh', 'max'])
  assert.deepEqual(gafferEfforts('openai_compatible').map(([v]) => v), ['', 'none', 'low', 'medium', 'high'])
  assert.equal(gafferEfforts('openai', 'Provider default · high')[0][1], 'Provider default · high')
+})
+
+test('started work is counted once per session, and a failed or starting answer is not counted',()=>{
+ const started=id=>({name:'reet_start_agent_session',state:'ran',result:JSON.stringify({state:'started',session:{id,agent_id:'m1'}})})
+ const starting={name:'reet_start_agent_session',state:'ran',result:JSON.stringify({state:'starting'})}
+ const failed={name:'reet_start_agent_session',state:'failed',result:'No machine'}
+ assert.equal(gafferStartedCount([]),0)
+ assert.equal(gafferStartedCount([{tools:[starting,failed]},{}]),0)
+ assert.equal(gafferStartedCount([{tools:[starting,started('s1')]},{tools:[started('s1'),started('s2')]}]),2)
+ assert.equal(gafferStartedCount([{tools:[started('s1'),{name:'reet_start_outcome',state:'ran'},{name:'reet_start_outcome',state:'failed'}]}]),2)
 })

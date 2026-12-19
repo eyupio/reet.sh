@@ -238,7 +238,7 @@ export function withHome(choice: LaunchChoice, agentId: string, profile: LaunchD
 }
 
 const repoOf = (p: LaunchProject): string => p.origin || p.remote || ''
-const vmFor = (p: LaunchProject, machines: LaunchMachine[]) => vmChoice(machines.find(m => m.agentId === p.host), { repo: repoOf(p), folder: true, project: p.name })
+export const vmFor = (p: LaunchProject, machines: LaunchMachine[]) => vmChoice(machines.find(m => m.agentId === p.host), { repo: repoOf(p), folder: true, project: p.name })
 
 /**
  * The projects that would each start in a reet microVM of their own: the picked ones when every one of them is offered a
@@ -278,6 +278,11 @@ export function summary(parts: SentencePart[]): string {
   else if (!chat && worktree) out.push(worktree)
   if (parts.some(p => p.slot === 'effort')) out.push(`thinking ${text('effort')}`)
   return out.join(' · ')
+}
+
+/** What is left to start after some projects started in their own VMs and the rest did not: the rest, still waiting for the person's say-so. */
+export function withoutStarted(choice: LaunchChoice, started: string[]): LaunchChoice {
+  return { ...choice, projectIds: choice.projectIds.filter(id => !started.includes(id)) }
 }
 
 /** After a launch: the same slots for a second session, the prompt cleared and Approvals back on *Ask me*. */

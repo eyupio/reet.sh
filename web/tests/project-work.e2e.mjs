@@ -27,6 +27,8 @@ function fixture(){
   '/api/v2/settings/yolo':{allowed:false},
  }
  for(const vm of['one','two','bad'])for(const action of['merge','keep','discard'])routes[path(vm,action)]=act(vm)
+ // Already merged from another page: the machine says 404 and the list no longer has it.
+ routes[path('gone','merge')]=request=>{box.posted.push('gone/merge');box.items=box.items.filter(i=>i.id!=='a1/gone');return{status:404,json:{error:'That work is not waiting.'}}}
  return{routes,box}
 }
 async function open(width,theme){
@@ -75,6 +77,13 @@ try{
     await bad.getByRole('button',{name:'Dismiss'}).click()
     await expect(entries(page)).toHaveCount(0)
     expect(w.f.box.posted).toEqual(['one/merge','one/merge','two/discard','bad/keep'])
+    // A 404 on an action reads the list again, so the item leaves without a refusal.
+    w.f.box.items=[item('gone')]
+    await page.reload()
+    await expect(page.getByRole('region',{name:'Waiting for you',exact:true})).toContainText('1 change ready')
+    await entries(page).first().getByRole('button',{name:'Merge'}).click()
+    await expect(entries(page)).toHaveCount(0)
+    await expect(page.getByText('That work is not waiting.')).toHaveCount(0)
    }
   }finally{await w.page.context().close()}
  }

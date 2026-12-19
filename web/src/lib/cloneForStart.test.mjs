@@ -62,3 +62,25 @@ test('a step the browser does not know reads as starting the VM', () => {
   assert.equal(vmStageLine(undefined, 'acme/reet', 'studio'), 'Starting a reet microVM on studio…')
   assert.equal(vmStageLine('later', 'acme/reet', 'studio'), 'Starting a reet microVM on studio…')
 })
+
+test('a copy of a saved project\'s folder needs no repository and says so while it waits', async () => {
+  const asked = standIn([{ state: 'cloning', stage: 'clone' }, { state: 'done', project: made }])
+  const lines = []
+  const end = await cloneForStart('m1', 'studio', '', [known], new AbortController().signal, { vm: true, like: 'fp-saved', from: 'folder', onwaiting: line => lines.push(line) })
+  assert.deepEqual(end, { project: made })
+  assert.deepEqual(asked, [{ host: 'm1', repo: '', options: { temporary: true, vm: true, like: 'fp-saved', from: 'folder' } }])
+  assert.deepEqual([...new Set(lines)], ['Starting a reet microVM on studio…', 'Copying the folder into the microVM…'])
+})
+
+test('a copy of a folder without the project it stands in for is asked for as a repository', async () => {
+  const asked = standIn([])
+  const end = await cloneForStart('m1', 'studio', '', [known], new AbortController().signal, { vm: true, from: 'folder' })
+  assert.deepEqual(end, { sentence: 'Write the repository as owner/name, or paste its github.com link.', field: 'repo' })
+  assert.deepEqual(asked, [])
+})
+
+test('the VM steps read as the copy or the clone they are', () => {
+  assert.equal(vmStageLine('clone', 'acme/reet', 'studio'), 'Cloning acme/reet in the microVM…')
+  assert.equal(vmStageLine('clone', '', 'studio'), 'Copying the folder into the microVM…')
+  assert.equal(vmStageLine('skills', 'acme/reet', 'studio'), 'Fetching skills…')
+})

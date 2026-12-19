@@ -53,7 +53,7 @@ const ORDER: Label[] = ['decision', 'approval', 'delivery', 'merge', 'question',
 const WORDS: Record<Label, [string, string]> = {
   decision: ['decision', 'decisions'], approval: ['approval', 'approvals'], delivery: ['delivery review', 'delivery reviews'], merge: ['merge', 'merges'], question: ['question', 'questions'], waiting: ['waiting', 'waiting'],
   stopped: ['stopped', 'stopped'], failed: ['failed', 'failed'], review: ['to review', 'to review'], gaffer: ['Gaffer goal', 'Gaffer goals'],
-  skills: ['new skill', 'new skills'], work: ['changes ready', 'changes ready'],
+  skills: ['new skill', 'new skills'], work: ['change ready', 'changes ready'],
 }
 
 function labelOf(entry: WaitingEntry): Label {

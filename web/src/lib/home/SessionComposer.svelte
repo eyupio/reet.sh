@@ -94,7 +94,8 @@
   // A source that is off for this project is never the one saved.
   const source = $derived(runs?.sources.find(s => s.id === from && !s.off) ? from : runs?.from ?? 'github')
   // An item saved for a VM stays one while this machine cannot say it offers one (offline, not yet read); only picking On the machine changes it.
-  const saveVM = $derived(inVM || !!draft?.vm && !onMachine)
+  // A VM item moved to another machine is not kept for it: that machine is asked for a VM of its own, or the item runs on it.
+  const saveVM = $derived(inVM || !!draft?.vm && !onMachine && agentId === draft.agentId)
   const freshRuns = () => { onMachine = false; from = 'github' }
   // An offline capability read must not turn an existing Gaffer plan into a terminal plan.
   const canPlanChat = $derived(!!structuredAgent(machine?.capabilities, tool) || !!draft?.chat && draft.agentId === agentId && draft.tool === tool)
@@ -330,6 +331,7 @@
     event.preventDefault(); if (busy || reading) return
     const why = mode === 'project' && !projectId ? 'Choose a project.' : !agentId ? 'Choose a machine.' : idea ? ideaProblem({ idea, title, prompt }) || (prompt.trim() ? validatePrompt(tool, prompt) : null) || validateModel(model) || (dir ? validateDir(dir) : null) : !prompt.trim() ? 'Describe what the agent should do.' : validatePrompt(tool, prompt) || validateModel(model) || (dir ? validateDir(dir) : null)
     if (why) { message = why; return }
+    if (saveVM && (inVM ? source : draft?.vmFrom) === 'folder' && !(mode === 'project' && projectId)) { message = 'Copying a folder needs a project. Choose one, or choose Latest from GitHub.'; return }
     const retainedNativeEffort = !startNow && draft?.chat && rules.chat && draft.agentId === agentId && draft.tool === tool && draft.effort === effort
     if (effort && !efforts.includes(effort) && !retainedNativeEffort) { message = 'Choose an effort offered by this machine, or Agent default.'; return }
     if (blocker) { message = blocker; return }

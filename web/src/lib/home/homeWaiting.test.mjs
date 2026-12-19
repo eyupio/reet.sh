@@ -139,3 +139,9 @@ test('seenable names the sessions a look clears, and no Factory item, goal or sk
   assert.deepEqual(w.seenable(entries).sort(), ['bell', 'failed', 'review'])
   assert.deepEqual(w.seenable([]), [])
 })
+
+test('changes a microVM brought back are counted in the singular for one', () => {
+  const work = id => ({ source: 'work', id: `work:${id}`, since: 0, work: { id } })
+  assert.equal(w.waitingSummary([work('a')], HOUR), '1 change ready · oldest 1 h')
+  assert.equal(w.waitingSummary([work('a'), work('b')], HOUR), '2 changes ready · oldest 1 h')
+})

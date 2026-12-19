@@ -1242,7 +1242,7 @@ try {
   // What the wait is at is on screen, not only in the line a screen reader hears.
   await expect(bar.locator('.launch-now')).toHaveText('Starting a reet microVM on studio…')
   await expect(bar.locator('.launch-sub')).toHaveText('This can take a few minutes. Please keep this page open.')
-  expect(box.starts).toEqual([{host:'a1', repo:'acme/site', name:'', temporary:true, vm:true, like:'fp7'}])
+  expect(box.starts).toEqual([{host:'a1', repo:'acme/site', name:'', temporary:true, vm:true, like:'fp7', from:'github'}])
   // While the VM is made nothing can be started a second time, and nothing has been asked of the machine's folder.
   await expect(start).toBeDisabled()
   expect(box.posts).toEqual([])
@@ -1427,7 +1427,8 @@ try {
   const runs = d.getByRole('radiogroup',{name:'Runs',exact:true})
   await expect(runs.getByRole('radio',{name:'In a reet microVM',exact:true})).toBeChecked()
   await expect(d.getByText(/^A fresh reet microVM from this machine's template/)).toBeVisible()
-  await expect(d.getByRole('radiogroup',{name:'Code',exact:true}).getByRole('radio')).toHaveCount(1)
+  await expect(d.getByRole('radiogroup',{name:'Code',exact:true})).toHaveCount(0)
+  await expect(d.getByRole('radio',{name:'Latest from GitHub'})).toHaveCount(0)
   await expect(d.getByRole('radio',{name:'Copy my folder'})).toHaveCount(0)
   await runs.getByRole('radio',{name:'On the machine',exact:true}).check()
   await expect(d.getByText('Runs on studio itself.',{exact:true})).toBeVisible()

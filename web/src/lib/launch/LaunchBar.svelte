@@ -11,7 +11,7 @@
   import { agentDefaults, defaultLabel, modelOptions, modelStatus, recentModels, starLabel, type MachineModels, type ModelFavourite } from '../models'
   import { MAX_PROMPT_BYTES, cleanModel, holdEffort, modelSuggestions, notStartedText, refusalText, toolName, validateModel } from '../agentLaunch'
   import { baseKey, baseQuestion, type BaseLaunch } from '../baseGate'
-  import { afterLaunch, baseFor, inMicroVM, vmFrom, vmOnly, chatEffort, defaultTitle, effortsFor, initialChoice, runRefusalText, sentence, startable, startedLine, summary, toCreate, toSelectionRun, withAgent, withHome, withProject, withSelection, sendKey, yoloCanStart, yoloGates,
+  import { afterLaunch, withoutStarted, vmFor, baseFor, inMicroVM, vmFrom, vmOnly, chatEffort, defaultTitle, effortsFor, initialChoice, runRefusalText, sentence, startable, startedLine, summary, toCreate, toSelectionRun, withAgent, withHome, withProject, withSelection, sendKey, yoloCanStart, yoloGates,
     type LaunchChoice, type LaunchCreate, type LaunchDefaults, type SelectionRunRequest, type SentencePart } from '../launchBar'
   import { createTerminal, getFolderProject, getSelectionRun, launchProgress, launchUpload, listBranches, machineModels, readiness, refreshMachineModels, refusalSentence, retrySelectionMember, sessionHref, startSelectionRun, TerminalError,
     type BranchesResult, type FolderProject, type TerminalMachine, type TerminalPrompt, type TerminalSession } from '../terminal/api'
@@ -505,7 +505,7 @@
   const words = $derived(parts.filter(p => p.slot !== 'checkout'))
   // Whether Start makes a reet microVM for the one saved project chosen, and starts the session there.
   const vm = $derived(!!choice && !!shownProjects && inMicroVM(choice, shownProjects, machines ?? []))
-  const vmFor = (p: FolderProject | null | undefined) => p ? vmChoice(machines?.find(m => m.agentId === p.host), { repo: p.origin || p.remote || '', folder: true, project: p.name }) : undefined
+  const vmOf = (p: FolderProject | null | undefined) => p ? vmFor(p, machines ?? []) : undefined
   const checkout = $derived(parts.find(p => p.slot === 'checkout')?.text ?? '')
   // The phone's summary line, with the project in bold as the mock-up draws it.
   const summaryParts = $derived.by(() => {
@@ -594,7 +594,7 @@
       const only = !!choice && vmOnly(choice, shownProjects ?? [], machines ?? [])
       return [{ value: 'vm', label: 'a reet microVM' }, { value: 'machine', label: 'the machine itself', disabled: only, reason: only ? 'This machine is set to VM only.' : undefined }]
     }
-    if (slot === 'from') return vmFor(one)?.sources.map(x => ({ value: x.id, label: x.label, disabled: !!x.off, reason: x.off })) ?? []
+    if (slot === 'from') return vmOf(one)?.sources.map(x => ({ value: x.id, label: x.label, disabled: !!x.off, reason: x.off })) ?? []
     if (slot === 'branch') {
       const read = branchFilter?.result ?? branches
       const names = read && read !== 'failed' ? read.branches : []
@@ -674,7 +674,7 @@
       e => { if (branchFilter?.text === text) { branchFilter = { text, result: 'failed' }; branchError = refusalSentence(e) } })
   }
   let branchError = $state('')
-  const pickerStatus = $derived(open?.slot === 'runs' ? (vm ? `${(one ? vmFor(one)?.line : vmChoice(target, { repo: 'github', folder: true })?.line) ?? ''} Once its sessions are done reet destroys it, unless its clone holds work that isn't on GitHub.` : `Runs on ${target?.host ?? 'the machine'} itself.`)
+  const pickerStatus = $derived(open?.slot === 'runs' ? (vm ? `${(one ? vmOf(one)?.line : vmChoice(target, { repo: 'github', folder: true })?.line) ?? ''} Once its sessions are done reet destroys it, unless its clone holds work that isn't on GitHub.` : `Runs on ${target?.host ?? 'the machine'} itself.`)
     : open?.slot !== 'branch' ? '' : (branchFilter ? branchFilter.result === null : branchesRead === 'loading') ? 'Reading branches…'
     : (branchFilter?.result ?? branches) === 'failed' ? branchError || "Couldn't read the branches just now." : !target?.capabilities?.branches ? 'Update reet on that machine to list its branches.' : '')
   // The machine follows its project (R18); with several projects the projects come from the rail and each keeps its own base.
@@ -940,12 +940,12 @@
   /**
    * Start each chosen project in a reet microVM of its own, one after another: the machine makes the VM, gets the project's
    * code there, and the session starts in it with what the sentence said. A project that fails is named with its sentence
-   * and the rest go on; the bar's choice is left as it was unless every project started.
+   * and the rest go on; the bar's choice keeps only the projects that did not start, or is cleared as a launch when all did.
    */
   async function startEachInVM(saved: FolderProject[]): Promise<void> {
     const was = choice!
     const failures: string[] = []
-    let started = 0
+    const startedIds: string[] = []
     busy = true; phase = 'vm'; failed = false; made = undefined
     for (const [i, p] of saved.entries()) {
       const host = hostOf(p.host)
@@ -960,7 +960,7 @@
         // Each project starts from its own default branch, and a copy has no worktree (toCreate sends none for it).
         const req = toCreate({ ...was, projectIds: [ready.project.id], branch: '', worktree: true }, ready.project, crypto.randomUUID(), crypto.randomUUID().replaceAll('-', ''), profile)
         await createTerminal(req.agentId, req.requestId, req.title, 100, 30, AbortSignal.any([life.signal, AbortSignal.timeout(15000)]), req.launch)
-        started++
+        startedIds.push(p.id)
       } catch (e) {
         if (life.signal.aborted) return
         if (e instanceof TerminalError && e.status === 401) { busy = false; onsignedout?.(new UnauthorizedError()); return }
@@ -968,8 +968,10 @@
       }
     }
     busy = false
+    const started = startedIds.length
     if (started) onrun?.()
-    if (failures.length) { failed = true; message = `${started ? `Started ${started} of ${saved.length} sessions. ` : ''}${failures.join(' ')}`; return }
+    // What started is not started again: the next Start is for the rest, and asks again before YOLO.
+    if (failures.length) { choice = withoutStarted(was, startedIds); yoloConfirmed = false; failed = true; message = `${started ? `Started ${started} of ${saved.length} sessions. ` : ''}${failures.join(' ')}`; return }
     choice = afterLaunch(was); yoloConfirmed = false
     message = `Started ${started} ${started === 1 ? 'session' : 'sessions'}.`
   }

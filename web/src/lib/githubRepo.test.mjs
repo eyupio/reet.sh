@@ -200,6 +200,10 @@ test('a clone the controller lost is said with its repository', () => {
   assert.equal(lostCloneLine('eyupio/reet.sh'), 'reet lost track of cloning eyupio/reet.sh. Add it again; if the clone finished, reet picks it up.')
 })
 
+test('a copied folder has no repository to name when its clone is lost', () => {
+  assert.equal(lostCloneLine(''), 'reet lost track of copying the folder into the microVM. Check your sessions, then start again.')
+})
+
 test('a start that got no answer in time is said as that, never as a request that did not arrive', () => {
   assert.equal(startUnheardLine, "reet didn't hear back about starting the clone. Check the project list in a minute.")
   assert.equal(timedOut(new DOMException('The operation timed out.', 'TimeoutError')), true)

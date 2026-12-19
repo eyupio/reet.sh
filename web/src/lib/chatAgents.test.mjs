@@ -11,7 +11,7 @@ const { GATED_CHATS, chatToggles, chatTogglePatch, CHAT_GATE_HELP, isGatedChat, 
 
 test('the gated chats are Claude Code and Codex, labelled for Gaffer', () => {
   assert.deepEqual(GATED_CHATS.map(c => c.id), ['claude', 'codex'])
-  assert.deepEqual(GATED_CHATS.map(c => c.label), ['Claude Code in Gaffer', 'Codex in Gaffer'])
+  assert.deepEqual(GATED_CHATS.map(c => c.label), ['Claude Code chat', 'Codex chat'])
 })
 
 test('a toggle reads the server\'s effective state and is off when the server said nothing', () => {

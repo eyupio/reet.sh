@@ -508,7 +508,7 @@ test('Claude gets a native chat only from a machine that reports the reviewed ad
   }
   const legacy = machine('m-studio', 'studio', { tools: ['claude'], acp: true, acpHistory: true })
   assert.notEqual(initialChoice([claudeProject], profile, { machines: [legacy] }).chat, true)
-  assert.match(startable({ ...start, chat: true }, [claudeProject], [legacy], profile), /does not offer Gaffer/)
+  assert.match(startable({ ...start, chat: true }, [claudeProject], [legacy], profile), /does not offer a chat/)
   // A tool that is not a reviewed chat tool is never sent as one, whatever the choice says.
   assert.equal(toCreate({ ...start, agent: 'pi', chat: true }, claudeProject, 'r'.repeat(16), 'a'.repeat(16)).launch.structured, undefined)
 })
@@ -536,7 +536,7 @@ test('OpenCode on an acp machine launches a native chat by default', () => {
   const start = initialChoice([openProject], profile, { machines: [acp] })
   assert.equal(start.agent, 'opencode')
   assert.equal(start.chat, true)
-  assert.equal(words(sentence(start, [openProject], [acp])), 'Run OpenCode in Gaffer with default on reet at studio')
+  assert.equal(words(sentence(start, [openProject], [acp])), 'Run OpenCode in Chat with default on reet at studio')
   assert.deepEqual(slots(sentence(start, [openProject], [acp])), ['agent', 'chat', 'model', 'project', 'machine'])
   const create = toCreate(start, openProject, 'r'.repeat(16), 'a'.repeat(16))
   assert.equal(create.launch.structured, true)
@@ -575,7 +575,7 @@ test('without acp OpenCode stays a terminal and history is absent', () => {
   const openProject = { ...reet, defaultTool: 'opencode' }
   const start = initialChoice([openProject], profile, { machines: [] })
   assert.equal(start.chat, undefined)
-  assert.equal(words(sentence(start, [openProject], [])).includes('Gaffer'), false)
+  assert.equal(words(sentence(start, [openProject], [])).includes('Chat'), false)
   const moved = withAgent(choice(), 'opencode', openProject, profile, { machines: [] })
   assert.equal('chat' in moved, false)
   const acp = machine('m-studio', 'studio', { tools: ['opencode'], acp: true, acpHistory: true })
@@ -619,7 +619,7 @@ test('Gaffer offers the effort its machine advertises', () => {
   assert.equal(start.chat, true)
   const parts = sentence(start, [picked], [acp])
   assert.ok(slots(parts).includes('effort'))
-  assert.equal(words(parts), 'Run Codex in Gaffer with default on reet at studio · thinking ultra')
+  assert.equal(words(parts), 'Run Codex in Chat with default on reet at studio · thinking ultra')
   assert.equal(summary(parts), 'Codex on reet at studio · thinking ultra')
 })
 
@@ -634,7 +634,7 @@ test('AGY Gaffer needs its own descriptor and folder trust', () => {
  assert.equal(startable(trusted,[picked],[target]),null)
  assert.deepEqual(toCreate(trusted,picked,'r'.repeat(16),'a'.repeat(16)).launch,{tool:'antigravity',structured:true,trust:true,model:'gemini-4-argon',dir:picked.dir,projectId:picked.id,effort:'medium',titleOrigin:'fallback'})
  target.capabilities.acpAgents=[]
- assert.match(startable(trusted,[picked],[target]),/does not offer Gaffer/)
+ assert.match(startable(trusted,[picked],[target]),/does not offer a chat/)
 })
 
 test('a fresh worktree starts from GitHub’s latest only when asked to', () => {

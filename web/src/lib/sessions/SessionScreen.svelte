@@ -243,7 +243,7 @@
   // Work an ended turn left running stops with a switch: how many tasks, from the open chat, else only that there is some, from the list's row.
   const chatHeld = $derived<number | boolean>(!session.structured ? false : insightChat?.connection === 'open' ? (insightChat.status.state === 'idle' ? insightChat.status.background ?? 0 : 0) : heldWork(session))
   const switchState = $derived(switchModeState(session, machineCaps, chatIsBusy))
-  const tuiName = (to: 'terminal' | 'chat') => to === 'chat' ? 'Gaffer' : terminalLabel
+  const tuiName = (to: 'terminal' | 'chat') => to === 'chat' ? 'Chat' : terminalLabel
   const canSwitch = $derived(switchState.enabled && !modeSwitching && !busy)
   const whyNot = $derived(switchWhy(switchState, switching[session.id] ? tuiName(switching[session.id]) : undefined, busy))
   function openSwitch(opener: HTMLElement | null) {
@@ -486,14 +486,14 @@
               <label class="tui-picker">
                 <span class="vh">Session interface</span>
                 <select use:gafferTooltip aria-label="Session interface" value={chatView ? 'chat' : 'terminal'} aria-disabled={modeSwitching || undefined}
-                  title={modeSwitching ? whyNot : 'Choose Gaffer or the agent TUI'}
+                  title={modeSwitching ? whyNot : 'Choose the chat or the agent TUI'}
                   onchange={event => { const pick = event.currentTarget.value, current = chatView ? 'chat' : 'terminal'; event.currentTarget.value = current; if (pick !== current && canSwitch) openSwitch(event.currentTarget) }}>
-                  <option value="chat">Gaffer</option>
+                  <option value="chat">Chat</option>
                   <option value="terminal">{terminalLabel}</option>
                 </select>
               </label>
             {:else}
-              <span class="tui-pill" use:gafferTooltip={chatView} title={whyNot} aria-label={`${chatView ? 'Gaffer' : terminalLabel}. ${whyNot}`}>{chatView ? 'Gaffer' : terminalLabel}</span>
+              <span class="tui-pill" use:gafferTooltip={chatView} title={whyNot} aria-label={`${chatView ? 'Chat' : terminalLabel}. ${whyNot}`}>{chatView ? 'Chat' : terminalLabel}</span>
             {/if}
             <span class="vh" id={`${id}-switch-why`}>{whyNot}</span>
             <button type="button" class="theatre-button" aria-pressed={theatre} aria-label={theatre ? 'Exit theatre view' : 'Theatre view'} title={theatre ? 'Restore the session panels' : 'Hide the panels and focus on this session'} onclick={theatreView}>

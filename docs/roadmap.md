@@ -18,26 +18,32 @@ Design first for one developer with one machine and one agent. The same experien
 
 ## 1A · Restore the identity in the first release
 
-- [ ] Put the promise above first in `docs/index.md`, the README opening and `PRODUCT.md`. Follow it with one example, “Fix the failing retry test, run the suite and show me the changes.” Move the self-hosted and hosted choices immediately below the explanation. Keep install commands, existing URLs and the sign-in path.
-- [ ] Use one vocabulary in the quick start and empty state. **Work with an agent** opens a conversation. **Deliver a change** asks Factory for a plan. **Waiting for you** means a decision is needed. Introduce Gaffer as the assistant when it first helps. Explain crews, tiers, pathways and work orders only where someone edits them.
-- [ ] Lead with the path from one connected machine to a result. Link to advanced fleet setup, reusable skills and isolation afterwards. Check page titles, descriptions, links and the rendered first screen on a phone and desktop.
+- [x] Put the promise above first in `docs/index.md`, the README opening and `PRODUCT.md`. Follow it with one example, “Fix the failing retry test, run the suite and show me the changes.” Move the self-hosted and hosted choices immediately below the explanation. Keep install commands, existing URLs and the sign-in path.
+- [x] Use one vocabulary in the quick start and empty state. **Work with an agent** opens a conversation. **Deliver a change** asks Factory for a plan. **Waiting for you** means a decision is needed. Introduce Gaffer as the assistant when it first helps. Explain crews, tiers, pathways and work orders only where someone edits them.
+- [x] Lead with the path from one connected machine to a result. Link to advanced fleet setup, reusable skills and isolation afterwards. Check page titles, descriptions, links and the rendered first screen on a phone and desktop.
 
 **Ship when** a first-time reader can describe what reet does, identify where work runs and find the first action without reading about deployment options. Ask three unfamiliar users to do this and record the words that confused them. Ship the copy independently and use feedback for 1B.
 
+**Status** — implemented in #1233 (ROADMAP-IDENTITY-1). The three-reader check has not been run.
+
 ## 1B · Give Home one obvious starting point
 
-- [ ] In `web/src/lib/home/StartWorkbench.svelte` and `Home.svelte`, make **Start work** the single primary starting area. Keep **Work with an agent** one click away and follow with **Deliver a change** and a sentence explaining the extra review. Reuse the existing launchers. Keep terminal, save for later and direct shortcuts available. Avoid adding a new wizard.
-- [ ] Keep **Waiting for you** first when action is needed. Show one next action per item. Otherwise prioritise resuming active work, then starting something new. Preserve Desks, deep links, keyboard access and read-only accounts.
-- [ ] When a prerequisite is missing, offer the specific next step. A user with a working agent can start directly even if Factory has no project or Gaffer provider. Preserve terminal-only agents.
+- [x] In `web/src/lib/home/StartWorkbench.svelte` and `Home.svelte`, make **Start work** the single primary starting area. Keep **Work with an agent** one click away and follow with **Deliver a change** and a sentence explaining the extra review. Reuse the existing launchers. Keep terminal, save for later and direct shortcuts available. Avoid adding a new wizard.
+- [x] Keep **Waiting for you** first when action is needed. Show one next action per item. Otherwise prioritise resuming active work, then starting something new. Preserve Desks, deep links, keyboard access and read-only accounts.
+- [x] When a prerequisite is missing, offer the specific next step. A user with a working agent can start directly even if Factory has no project or Gaffer provider. Preserve terminal-only agents.
 
 **Ship when** new, returning, blocked and read-only accounts reach the correct existing action. Extend `web/tests/workbench.e2e.mjs` and `web/tests/first-session.e2e.mjs`. Check keyboard focus, both themes, 390 px and desktop. No launch payload, authority or stored preference changes in stage 1.
 
+**Status** — implemented in #1234 (START-WORK-1B), with the browser suites above. No real-user check has been run.
+
 ## 2 · Complete the first useful task
 
-- [ ] Build on `home/FirstRun.svelte` and `home/firstRun.ts`. Keep the safe folder check. Offer an optional useful follow-up such as “Explain how to run this project's tests. Do not change files.” Let the person supply their own task or skip the guide. Never run a paid prompt automatically.
+- [x] Build on `home/FirstRun.svelte` and `home/firstRun.ts`. Keep the safe folder check. Offer an optional useful follow-up such as “Explain how to run this project's tests. Do not change files.” Let the person supply their own task or skip the guide. Never run a paid prompt automatically.
 - [ ] Carry project and task through direct work, planning, saving for later and pasted work orders. Detect a contract and open the existing review with the original text preserved. Show the destination and approval mode before launch. Keep advanced settings folded.
 - [ ] Give the finished item a summary, evidence or transcript and a route back after refresh. Explain the distinction between an agent stopping and a verified delivery. Keep acceptance and merge separate.
 - [ ] Test whether people can locate ongoing work before reorganising navigation. If they struggle, group backlog, sessions and outcomes under Work, machines and skills under Resources. Preserve routes and direct tools. Present templates and pathways in one chooser with their different effects explained.
+
+**Status** — the first item is implemented (FIRST-TASK-2A). The others are open.
 
 **Foundation checkpoint A** — observe five new users on a ready machine. Target four completing a useful task unaided and finding it again after reload. Target under two minutes to submit the task from Home. Record setup time separately, plus wrong turns and abandoned attempts. Use voluntary observation or local test records. Fix the largest obstacle before widening the interface.
 

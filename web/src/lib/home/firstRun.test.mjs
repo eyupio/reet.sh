@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import ts from 'typescript'
 
 const code = ts.transpileModule(readFileSync(new URL('./firstRun.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
-const { guideShown, guideBack, nameList, replyOf, FIRST_PROMPT } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)
+const { guideShown, guideBack, nameList, replyOf, FIRST_PROMPT, NEXT_TASKS } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)
 
 test('the guide shows for a connected machine with no sessions, and not before sessions are read', () => {
   assert.equal(guideShown('', true, [], []), true)
@@ -74,4 +74,10 @@ test('the suggested prompt asks for a look and says nothing may change', () => {
 
 test('a first reply whose turn left work running is still awaited', () => {
   assert.equal(replyOf({ structured: true, state: 'running', attention: 'working', chatStatus: 'background', completedAt: 0 }), 'asking')
+})
+
+test('the suggested next tasks are read-only and distinct', () => {
+  assert.equal(NEXT_TASKS.length, 3)
+  assert.equal(new Set(NEXT_TASKS.map(task => task.label)).size, 3)
+  for (const task of NEXT_TASKS) assert.match(task.prompt, /Do not change any files\.$/)
 })

@@ -7,9 +7,9 @@
   <img src="brand/logo/horizontal-color-light.svg" alt="reet.sh" width="340">
 </picture>
 
-### Ey up. Your AI fleet, in good order.
+### Give your coding agents work on your machines. See what needs you. Review what they deliver.
 
-A self-hosted control room for your machine fleet, AI agents, skills and reusable setups. Connect your machines, use installed agents, review what gets synced, and return to ongoing work.<br>
+“Fix the failing retry test, run the suite and show me the changes.” Work directly with an agent you already use, or ask Factory to plan the steps for your approval. Return to **Waiting for you** on Home when an agent needs a decision.<br>
 One Go binary. One SQLite file. No telemetry.
 
 [![CI](https://github.com/eyupio/reet.sh/actions/workflows/image.yml/badge.svg)](https://github.com/eyupio/reet.sh/actions/workflows/image.yml)

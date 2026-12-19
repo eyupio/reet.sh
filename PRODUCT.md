@@ -11,7 +11,9 @@ Primary: a solo developer or homelabber who runs AI agents (OpenCode, Claude Cod
 Secondary: small teams sharing one installation (invites, accounts, published lists and skills). Design for the solo user first.
 
 ## Product Purpose
-reet.sh is a self-hosted control room for a machine fleet, AI agents, skills and reusable setups. It provides browser terminals and desks, a central skill library synced to every connected machine, backups, structured agent sessions (Gaffer), and the Factory (goal-to-merge pipelines with approvals). Success: the user sees what is waiting for them, returns to ongoing work, and can bring an empty machine up to speed with one command.
+Give your coding agents work on your machines. See what needs you. Review what they deliver.
+
+Start with one developer, one machine and one task. A session lets the developer work directly with an agent. For a change that needs several steps, Factory coordinates the work and Gaffer, reet’s assistant, can propose a plan for approval. Home should make the next decision and the route back to work obvious. Skills, shared setups and machine management help people repeat that process across a fleet.
 
 ## Positioning
 Self-hosted, no telemetry, you own your fleet: one Go binary and one SQLite file, working with the agents already installed on your machines, with nothing leaving your control.

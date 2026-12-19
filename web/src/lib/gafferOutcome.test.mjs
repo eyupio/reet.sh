@@ -801,3 +801,20 @@ test('a session names the outside agent at work in it: its outcome\'s controller
   const own = o.factoryMembers([{ id: 'o', objective: 'x', sessions: [piece] }]).get('s')
   assert.equal(o.sessionAgent(own, {}), undefined)
 })
+
+test('startsOn shows what a stage starts on and says when the check answers a choice differently', () => {
+  const checked = { stage: 'code', skills: [], agent: 'opencode', model: 'cheap/coder', effort: 'high' }
+  // A blank model and effort show the starred defaults the controller fills in.
+  assert.deepEqual(o.startsOn({ tool: 'opencode', model: '' }, checked), { tool: 'opencode', model: 'cheap/coder', effort: 'high', filled: { tool: false, model: true, effort: true }, changed: '' })
+  // The same choice is no change.
+  assert.equal(o.startsOn({ tool: 'opencode', model: 'cheap/coder', effort: 'high' }, checked).changed, '')
+  // A choice the check answers differently is said, and what starts is shown.
+  const moved = o.startsOn({ tool: 'opencode', model: 'deep/reviewer', effort: 'low' }, checked)
+  assert.equal(moved.model, 'cheap/coder')
+  assert.equal(moved.changed, 'Starts on cheap/coder instead of deep/reviewer, high instead of low.')
+  assert.equal(o.startsOn({ tool: 'opencode', effort: 'low' }, { ...checked, effort: undefined }).changed, 'Starts on its default instead of low.')
+  // No check, or a check from a controller that names no agent, leaves the choice alone.
+  assert.deepEqual(o.startsOn({ tool: 'claude', model: '' }, undefined), { tool: 'claude', model: '', effort: '', filled: { tool: false, model: false, effort: false }, changed: '' })
+  assert.equal(o.startsOn({ tool: 'claude' }, { stage: 'code', skills: [] }).tool, 'claude')
+  assert.equal(o.checkedStage({ pipelines: [{ title: 'A', stages: [checked] }] }, 0, 'code'), checked)
+})

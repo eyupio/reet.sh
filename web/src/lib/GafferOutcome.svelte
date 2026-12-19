@@ -24,7 +24,7 @@
   import WorkspaceDialog from './terminal/WorkspaceDialog.svelte'
   import { readFloorDefaults, writeFloorDefaults } from './gafferFloor'
   import { BUILT_IN_GOAL_PROMPTS } from './gafferPrompts'
-  import { CREW_TIERS, DEFAULT_STAGES, defaultTier, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, planBlocker, previousPlan, replyBlocker, stagePlan, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanStageWorker, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, controllerPrompt, withTask, workOrderKind, workOrderSummary, privateHost, sheetSummary, tierReasons, steerLabel, steerOrder, continuesOf, headerValue, withContinues, stageInSentence, withStageWorker, withStageSkills, pathwayStageKey, withPathwayOverride, pathwayStageOverridesPayload, matchedStageSkills, type CrewOptions, type CrewTier, type WorkOrder } from './gafferOutcome'
+  import { CREW_TIERS, DEFAULT_STAGES, defaultTier, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, planBlocker, previousPlan, replyBlocker, stagePlan, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanStageWorker, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, controllerPrompt, withTask, workOrderKind, workOrderSummary, privateHost, sheetSummary, tierReasons, steerLabel, steerOrder, continuesOf, headerValue, withContinues, stageInSentence, withStageWorker, withStageSkills, pathwayStageKey, withPathwayOverride, pathwayStageOverridesPayload, matchedStageSkills, checkedStage, startsOn, type CrewOptions, type CrewTier, type WorkOrder } from './gafferOutcome'
   import { copyLater } from './clipboard'
   import StageParts from './factory/StageParts.svelte'
   import AssignmentBatch from './factory/AssignmentBatch.svelte'
@@ -1039,6 +1039,8 @@
   const canCheckPlanSkills = $derived(step === 'plan' && !template && !approveBlocker && !closed && !!provider && sessions.length > 0 && (adding ? !!adding.projectId && !!adding.tool : limitsOk && !!project && !!tool))
   const plannedKey = $derived(canCheckPlanSkills ? JSON.stringify(checkBody) : '')
   let planSkills = $state<GafferPlanSkills | null>(null)
+  // The plan planSkills answered: what a stage starts on is shown only from a check of the plan on screen.
+  let planSkillsFor = $state('')
   let planSkillsReading = $state(false)
   let planSkillsFailed = $state(false)
   $effect(() => {
@@ -1049,7 +1051,7 @@
     const timer = setTimeout(async () => {
       try {
         const out = await checkGafferOutcome(sent, abort.signal)
-        if (!abort.signal.aborted && mine === plannedKey) { planSkills = out; planSkillsFailed = false }
+        if (!abort.signal.aborted && mine === plannedKey) { planSkills = out; planSkillsFor = mine; planSkillsFailed = false }
       } catch {
         if (!abort.signal.aborted) { planSkills = null; planSkillsFailed = true }
       } finally {
@@ -1780,14 +1782,16 @@
       {@const label = run ? stageTitle(run.stage) : stageLabel(kind) + (part ? ' · ' + part.title : '')}
       {@const key = 'review:' + item.key + ':' + at}
       {@const open = !!openEditors[key]}
+      {@const shown = startsOn(member, readonly && planSkillsFor === plannedKey ? checkedStage(planSkills, index, run ? (run.stage.kind === 'custom' && run.stage.name ? run.stage.name : run.stage.kind) : kind, part ? part.title.trim() : undefined, at) : undefined)}
       <li class="assignment" class:expanded={open}>
         <button type="button" class="row" aria-expanded={readonly ? undefined : open} disabled={busy || readonly} onclick={() => toggleEditor(key)}>
           <span class="stage"><span class="number">{at+1}</span><span><strong>{label}</strong><small>{entry.tier ? tierLabel(entry.tier) + ' · ' : ''}{ready.sourceFact.label}</small></span></span>
-          <span><span class="sr-only">Agent </span>{run?.origin === 'unknown-crew' ? 'Unknown' : member.tool ? chatToolName(member.tool) : 'Choose agent'}</span>
-          <span><span class="sr-only">Model </span>{member.model || 'Default'}</span>
-          <span><span class="sr-only">Effort </span>{member.effort || (efforts(member.tool).includes(agentEfforts[member.tool] ?? '-') ? `${agentEfforts[member.tool]} (your default)` : efforts(member.tool).length > 1 ? 'Default' : 'Not offered')}</span>
+          <span><span class="sr-only">Agent </span>{run?.origin === 'unknown-crew' ? 'Unknown' : shown.tool ? chatToolName(shown.tool) : 'Choose agent'}</span>
+          <span><span class="sr-only">Model </span>{shown.model ? shown.model + (shown.filled.model ? ' (your default)' : '') : 'Default'}</span>
+          <span><span class="sr-only">Effort </span>{shown.filled.effort ? `${shown.effort} (your default)` : shown.effort || (efforts(shown.tool).includes(agentEfforts[shown.tool] ?? '-') ? `${agentEfforts[shown.tool]} (your default)` : efforts(shown.tool).length > 1 ? 'Default' : 'Not offered')}</span>
           {#if !readonly}<span class="edit">{open ? 'Done' : 'Edit'}</span>{/if}
         </button>
+        {#if shown.changed}<p class="issue">Check · {shown.changed}</p>{/if}
         {#if ready.issue}<p class="issue" class:warning={ready.level === 'blocked'}>{ready.locked ? 'Waiting' : ready.level === 'blocked' ? 'Cannot start' : 'Check'} · {ready.issue}</p>{/if}
         {#if open && !readonly}
           <div class="details">

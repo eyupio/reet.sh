@@ -50,14 +50,14 @@ characterisation.
 3. **MCP starts take fixed limits.** `reet_start_outcome` always saves 12 reviews and 24 hours (`mcpStartInput`). New Factory outcome
    sends the person's own limits, and those live only in browser storage, so the server has nothing to apply. *Evidence:*
    `wantDeliveryMCPDifferences` and `wantDeliveryCrewDifferences`. *Slice:* 3A-3 shows the effective limits; 3B decides where limits
-   come from.
+   come from. *Shown in EFFECTIVE-PLAN-3A:* both checks now answer the limits the start takes; where they come from is still 3B.
 4. **MCP ignores the work order's crew without the connection's switch.** New Factory outcome applies the suggestion. Over MCP the
    review then ran on the starred default instead of `deep/reviewer`. The check's note says so, but no field marks the stage as
    substituted. With the switch on, the crew matched. *Evidence:* `wantDeliveryMCPDifferences`. *Slice:* 3A-3 (flag ignored crew
-   suggestions per stage).
+   suggestions per stage). *Resolved in EFFECTIVE-PLAN-3A:* the MCP check marks such a stage with `requested` and `changed`.
 5. **New Factory outcome's check shows only skills.** `POST /outcomes/check` answers each stage's skills. It resolves the agent, model,
    effort and backup (`DryRunOutcome`) but does not return them. The MCP check returns them. *Evidence:* the last assertion in
-   `TestStartMatrixDelivery`. *Slice:* 3A-3.
+   `TestStartMatrixDelivery`. *Slice:* 3A-3. *Resolved in EFFECTIVE-PLAN-3A:* the check returns each stage's agent, model, effort and backups, and Confirm launch shows them.
 6. **New Factory outcome's create does not check the machine can run the agent.** It saves an outcome for an agent the machine does not
    offer and leaves the refusal to the first launch. The MCP start refuses before saving. The dialog only offers the machine's agents,
    so this needs a client that is out of date or not the browser. *Evidence:* `TestStartMatrixUnavailableAgent`. *Slice:* 3B.

@@ -1328,6 +1328,54 @@ func (s *server) mcpStartGate(access mcpAccess) error {
 
 // mcpStageWho is who a stage runs on, as the outcome read and the dry run both
 // say it, so a client compares one with the other under the same names.
+// withCrewAsked adds to a checked stage what the work order's crew asked for
+// its tier, when that is not what will run because the crew is not applied.
+func withCrewAsked(item map[string]any, stage store.GafferOutcomeStage, crew map[string]gaffer.WorkOrderMember, applied bool) map[string]any {
+	asked, ok := crew[stage.Tier]
+	if applied || !ok {
+		return item
+	}
+	// A backup list in the order replaces the saved one only where the crew is applied, so it counts as asked too.
+	var spares []store.GafferStageAgent
+	if stage.Backup != nil {
+		spares = append(spares, *stage.Backup)
+	}
+	spares = append(spares, stage.More...)
+	sameSpares := len(asked.Backups) == 0 || len(asked.Backups) == len(spares)
+	for i := 0; sameSpares && i < len(asked.Backups); i++ {
+		sameSpares = crewMemberIs(asked.Backups[i], spares[i].Tool, spares[i].Model, spares[i].Effort)
+	}
+	if crewMemberIs(asked, stage.Tool, stage.Model, stage.Effort) && sameSpares {
+		return item
+	}
+	requested := crewMemberWords(asked)
+	if len(asked.Backups) > 0 {
+		backups := []map[string]any{}
+		for _, b := range asked.Backups {
+			backups = append(backups, crewMemberWords(b))
+		}
+		requested["backups"] = backups
+	}
+	item["requested"], item["changed"] = requested, workOrderCrewNote
+	return item
+}
+
+// crewMemberIs reports whether a crew line's member is the agent, model and effort given; a model or effort it leaves out is any.
+func crewMemberIs(m gaffer.WorkOrderMember, tool, model, effort string) bool {
+	return m.Tool == tool && (m.Model == "" || m.Model == model) && (m.Effort == "" || m.Effort == effort)
+}
+
+func crewMemberWords(m gaffer.WorkOrderMember) map[string]any {
+	words := map[string]any{"agent": m.Tool}
+	if m.Model != "" {
+		words["model"] = m.Model
+	}
+	if m.Effort != "" {
+		words["effort"] = m.Effort
+	}
+	return words
+}
+
 func mcpStageWho(stage store.GafferOutcomeStage) map[string]any {
 	item := map[string]any{"kind": stage.Kind, "name": stage.Label(), "agent": stage.Tool}
 	if stage.Model != "" {
@@ -1638,9 +1686,13 @@ func (s *server) mcpCheckWorkOrder(uid int64, access mcpAccess, args map[string]
 		for i := 0; err == nil && i < len(plan) && i < len(planned.Sessions); i++ {
 			stages := []map[string]any{}
 			for _, st := range planned.Sessions[i].Stages {
-				stages = append(stages, mcpStageWho(st))
+				stages = append(stages, withCrewAsked(mcpStageWho(st), st, order.Crew, access.Connection.ChooseCrew))
 			}
 			plan[i]["stages"] = stages
+		}
+		if err == nil {
+			out["limits"] = map[string]any{"max_reviews": planned.MaxReviews, "hours": planned.Hours}
+			out["environment"] = map[string]any{"project": planned.ProjectName, "folder": planned.Dir, "in_vm": planned.EachInVM, "approvals": "ask", "folder_trust": planned.Trust}
 		}
 	}
 	out["ok"], out["plan"] = true, plan

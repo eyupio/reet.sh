@@ -272,7 +272,7 @@ func TestPrepareUserDataEnablesTheBridge(t *testing.T) {
 	full := string(prepareUserData(nil, 0))
 	unit := strings.Join([]string{"cat > /etc/systemd/system/reet-bridge.service <<'UNIT'", "[Unit]",
 		"Description=Carry this VM's connections to its host's proxy",
-		"[Service]", "Type=simple", "ExecStart=/usr/local/bin/reet agent vm bridge", "Restart=on-failure", "RestartSec=1",
+		"[Service]", "Type=simple", "Environment=HOME=/root", "ExecStart=/usr/local/bin/reet agent vm bridge", "Restart=on-failure", "RestartSec=1",
 		"[Install]", "WantedBy=multi-user.target", "UNIT", "systemctl enable reet-bridge.service"}, "\n      ")
 	at := strings.Index(full, unit)
 	if at < strings.Index(full, "systemctl enable reet-signins.service") || at > strings.Index(full, ": > /etc/machine-id") {

@@ -2392,15 +2392,14 @@ func TestTheVMReportKeepsEachAnswer(t *testing.T) {
 	if err := os.WriteFile(h.Template(), []byte("template"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	kept := keptSignal(t)
 	report := vmHostReport(config)
-	reported(t, report)
+	report()
+	<-kept
 	size, at := vmTemplateStamp(h)
 	var k vmKeptCheck
-	for range 400 {
-		if b, err := os.ReadFile(vmCheckFile(h)); err == nil && json.Unmarshal(b, &k) == nil {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
+	if b, err := os.ReadFile(vmCheckFile(h)); err != nil || json.Unmarshal(b, &k) != nil {
+		t.Fatalf("no kept check: %v", err)
 	}
 	if len(k.Missing) != 0 || k.TemplateSize != size || k.TemplateAt != at || k.CheckedAt == 0 {
 		t.Fatalf("kept: %+v", k)
@@ -2409,6 +2408,92 @@ func TestTheVMReportKeepsEachAnswer(t *testing.T) {
 	report()
 	if _, err := os.Stat(vmCheckFile(h)); err == nil {
 		t.Fatal("VMs off kept the check")
+	}
+}
+
+// keptSignal says each time the report has kept an answer in check.json.
+func keptSignal(t *testing.T) <-chan struct{} {
+	t.Helper()
+	kept, old := make(chan struct{}, 8), vmKeepCheck
+	vmKeepCheck = func(h *vmhost.Host, k vmKeptCheck) { old(h, k); kept <- struct{}{} }
+	t.Cleanup(func() { vmKeepCheck = old })
+	return kept
+}
+
+// A machine whose settings cannot be read says nothing, and keeps its check for when they can be read again.
+func TestTheVMReportKeepsItsCheckWhenTheSettingsCannotBeRead(t *testing.T) {
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	keptCheck(t, h, time.Hour, 0, "passt is not installed.")
+	if err := editAgentConfig(config, func(c *agentConfig) error { c.Hostname = "another-machine"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if r := vmHostReport(config)(); r != nil {
+		t.Fatalf("unreadable settings reported %+v", r)
+	}
+	if _, err := os.Stat(vmCheckFile(h)); err != nil {
+		t.Fatalf("unreadable settings removed the kept check: %v", err)
+	}
+}
+
+// While VMs are off the report removes the kept check once, and does not touch the folder at each report after.
+func TestTheVMReportForgetsTheKeptCheckOnce(t *testing.T) {
+	config, h := vmMachine(t)
+	keptCheck(t, h, time.Hour, 0, "passt is not installed.")
+	report := vmHostReport(config)
+	if r := report(); r != nil {
+		t.Fatalf("VMs off reported %+v", r)
+	}
+	if _, err := os.Stat(vmCheckFile(h)); err == nil {
+		t.Fatal("VMs off kept the check")
+	}
+	keptCheck(t, h, time.Hour, 0, "written by no report")
+	report()
+	if _, err := os.Stat(vmCheckFile(h)); err != nil {
+		t.Fatalf("a second report while off touched the folder again: %v", err)
+	}
+}
+
+// A check that answers after VMs were turned off says nothing about the machine, and is not kept.
+func TestTheVMReportDropsAnAnswerThatComesAfterOff(t *testing.T) {
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	asked, release := make(chan struct{}), make(chan struct{})
+	vmCheck = func(*vmhost.Host, agentConfig, bool) []string { close(asked); <-release; return []string{"late"} }
+	report := vmHostReport(config)
+	report()
+	<-asked
+	// vmSetOn, as the command's on would run a check of its own.
+	if err := vmSetOn(config, false); err != nil {
+		t.Fatal(err)
+	}
+	report()
+	if err := vmSetOn(config, true); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	// The next check starts only once the late one has finished; by then a kept late answer would be on disk.
+	again := make(chan bool, 1)
+	vmCheck = func(*vmhost.Host, agentConfig, bool) []string {
+		_, err := os.Stat(vmCheckFile(h))
+		again <- err == nil
+		return nil
+	}
+	kept := keptSignal(t)
+	for {
+		if r := report(); r == nil || (len(r.Missing) == 1 && r.Missing[0] == "late") {
+			t.Fatalf("a report after the late answer: %+v", r)
+		}
+		select {
+		case late := <-again:
+			<-kept
+			if late {
+				t.Fatal("the late answer was kept")
+			}
+			return
+		default:
+			runtime.Gosched()
+		}
 	}
 }
 

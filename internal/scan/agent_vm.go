@@ -148,8 +148,8 @@ func vmTemplateStamp(h *vmhost.Host) (size, at int64) {
 	return 0, 0
 }
 
-// vmKeepCheck saves an answer beside the template; a failure only loses the head start.
-func vmKeepCheck(h *vmhost.Host, k vmKeptCheck) {
+// vmKeepCheck saves an answer beside the template; a failure only loses the head start. Tests replace it.
+var vmKeepCheck = func(h *vmhost.Host, k vmKeptCheck) {
 	b, err := json.Marshal(k)
 	if err != nil || os.MkdirAll(h.Dir, 0o700) != nil {
 		return
@@ -179,18 +179,27 @@ func vmHostReport(config string) func() *terminalproto.VMHost {
 		template int64 // the template's time when the kept answer was asked for
 		checking bool
 		loaded   bool
+		kept     = true // check.json may be there: one from an earlier run, or one written since VMs were last off
+		turn     int    // which spell of VMs being on a check belongs to; one from before off is dropped
 	)
 	forget := func(c agentConfig) {
 		mu.Lock()
-		checked = time.Time{}
-		mu.Unlock()
+		defer mu.Unlock()
+		checked, turn = time.Time{}, turn+1
+		if !kept {
+			return
+		}
 		if h, err := vmHostFor(c); err == nil {
 			os.Remove(vmCheckFile(h))
+			kept = false
 		}
 	}
 	return func() *terminalproto.VMHost {
 		c, err := loadAgentConfig(config)
-		if err != nil || c.VMs == nil || !c.VMs.On {
+		if err != nil {
+			return nil // settings that cannot be read say nothing about VMs, so the kept check stays
+		}
+		if c.VMs == nil || !c.VMs.On {
 			forget(c)
 			return nil
 		}
@@ -215,14 +224,18 @@ func vmHostReport(config string) func() *terminalproto.VMHost {
 		}
 		if !checking && time.Since(checked) > vmCheckEvery {
 			checking = true
-			check := vmCheck
+			check, asked := vmCheck, turn
 			go func() {
 				h.List() // which stops a fenced VM's QEMU whose proxy has gone, and the other way round
 				found := check(h, c, true)
 				mu.Lock()
-				missing, checked, template, checking = found, time.Now(), made, false
-				mu.Unlock()
-				vmKeepCheck(h, vmKeptCheck{Missing: found, TemplateSize: size, TemplateAt: made, CheckedAt: time.Now().UnixMilli()})
+				defer mu.Unlock()
+				checking = false
+				if asked != turn {
+					return
+				}
+				missing, checked, template, kept = found, time.Now(), made, true
+				vmKeepCheck(h, vmKeptCheck{Missing: found, TemplateSize: size, TemplateAt: made, CheckedAt: checked.UnixMilli()})
 			}()
 		}
 		known, found := !checked.IsZero(), missing

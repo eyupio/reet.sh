@@ -121,6 +121,39 @@ const vmPersonalToken = "This machine is enrolled with a personal token, and a V
 // vmCheckEvery is how long the report below keeps one check's answer.
 var vmCheckEvery = time.Minute
 
+// vmKeptFor is how old a check saved in check.json may be and still be shown at once after a restart.
+var vmKeptFor = 24 * time.Hour
+
+// vmKeptCheck is check.json: the last answer, and the template it was asked of.
+type vmKeptCheck struct {
+	Missing      []string
+	TemplateSize int64
+	TemplateAt   int64 // the template's ModTime, Unix seconds
+	CheckedAt    int64 // Unix ms
+}
+
+func vmCheckFile(h *vmhost.Host) string { return filepath.Join(h.Dir, "check.json") }
+
+// vmTemplateStamp is the template's size and ModTime in Unix seconds; zero for both when there is none.
+func vmTemplateStamp(h *vmhost.Host) (size, at int64) {
+	if info, err := os.Stat(h.Template()); err == nil {
+		return info.Size(), info.ModTime().Unix()
+	}
+	return 0, 0
+}
+
+// vmKeepCheck saves an answer beside the template; a failure only loses the head start.
+func vmKeepCheck(h *vmhost.Host, k vmKeptCheck) {
+	b, err := json.Marshal(k)
+	if err != nil || os.MkdirAll(h.Dir, 0o700) != nil {
+		return
+	}
+	p := vmCheckFile(h)
+	if os.WriteFile(p+".new", b, 0o600) == nil && os.Rename(p+".new", p) != nil {
+		os.Remove(p + ".new")
+	}
+}
+
 // vmChecking is the one reason in a report whose check has not answered yet.
 const vmChecking = "It is still checking whether it can run VMs."
 
@@ -139,28 +172,38 @@ func vmHostReport(config string) func() *terminalproto.VMHost {
 		checked  time.Time
 		template int64 // the template's time when the kept answer was asked for
 		checking bool
+		loaded   bool
 	)
-	forget := func() {
+	forget := func(c agentConfig) {
 		mu.Lock()
 		checked = time.Time{}
 		mu.Unlock()
+		if h, err := vmHostFor(c); err == nil {
+			os.Remove(vmCheckFile(h))
+		}
 	}
 	return func() *terminalproto.VMHost {
 		c, err := loadAgentConfig(config)
 		if err != nil || c.VMs == nil || !c.VMs.On {
-			forget()
+			forget(c)
 			return nil
 		}
 		h, err := vmHostFor(c)
 		if err != nil {
-			forget()
+			forget(c)
 			return nil
 		}
-		var made int64
-		if info, err := os.Stat(h.Template()); err == nil {
-			made = info.ModTime().Unix()
-		}
+		size, made := vmTemplateStamp(h)
 		mu.Lock()
+		if !loaded {
+			loaded = true
+			var k vmKeptCheck
+			b, err := os.ReadFile(vmCheckFile(h))
+			if err == nil && json.Unmarshal(b, &k) == nil && k.TemplateSize == size && k.TemplateAt == made &&
+				k.CheckedAt > 0 && time.Since(time.UnixMilli(k.CheckedAt)) < vmKeptFor {
+				missing, checked, template = k.Missing, time.UnixMilli(k.CheckedAt), made
+			}
+		}
 		if made != template {
 			checked = time.Time{}
 		}
@@ -173,6 +216,7 @@ func vmHostReport(config string) func() *terminalproto.VMHost {
 				mu.Lock()
 				missing, checked, template, checking = found, time.Now(), made, false
 				mu.Unlock()
+				vmKeepCheck(h, vmKeptCheck{Missing: found, TemplateSize: size, TemplateAt: made, CheckedAt: time.Now().UnixMilli()})
 			}()
 		}
 		known, found := !checked.IsZero(), missing

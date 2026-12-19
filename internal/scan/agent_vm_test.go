@@ -2218,3 +2218,102 @@ func TestASignInIsKeptWithoutTheSpacesAroundIt(t *testing.T) {
 		t.Fatalf("stored %q, want the value without the spaces and line ending around it", got)
 	}
 }
+
+// keptCheck writes check.json for h as a machine that last checked age ago, with the template's stamp moved by skew bytes.
+func keptCheck(t *testing.T, h *vmhost.Host, age time.Duration, skew int64, missing ...string) {
+	t.Helper()
+	if err := os.MkdirAll(h.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.Template(), []byte("template"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	size, at := vmTemplateStamp(h)
+	b, _ := json.Marshal(vmKeptCheck{Missing: missing, TemplateSize: size + skew, TemplateAt: at, CheckedAt: time.Now().Add(-age).UnixMilli()})
+	if err := os.WriteFile(vmCheckFile(h), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// blockedCheck holds the background check until the test ends, then waits for it to keep its answer so that
+// it does not write into a directory that is being removed.
+func blockedCheck(t *testing.T, h *vmhost.Host) {
+	t.Helper()
+	release := make(chan struct{})
+	vmCheck = func(*vmhost.Host, agentConfig, bool) []string { <-release; return nil }
+	t.Cleanup(func() {
+		close(release)
+		for range 400 {
+			var k vmKeptCheck
+			if b, err := os.ReadFile(vmCheckFile(h)); err == nil && json.Unmarshal(b, &k) == nil && time.Since(time.UnixMilli(k.CheckedAt)) < time.Minute {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	})
+}
+
+func TestTheVMReportSaysTheKeptAnswerAtOnce(t *testing.T) {
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	keptCheck(t, h, time.Hour, 0, "passt is not installed.")
+	blockedCheck(t, h)
+	if r := vmHostReport(config)(); r == nil || len(r.Missing) != 1 || r.Missing[0] != "passt is not installed." {
+		t.Fatalf("the first report: %+v", r)
+	}
+}
+
+func TestTheVMReportIgnoresAKeptAnswerForAnotherTemplate(t *testing.T) {
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	keptCheck(t, h, time.Hour, 1, "passt is not installed.")
+	blockedCheck(t, h)
+	if r := vmHostReport(config)(); r == nil || len(r.Missing) != 1 || r.Missing[0] != vmChecking {
+		t.Fatalf("the first report: %+v", r)
+	}
+}
+
+func TestTheVMReportIgnoresAKeptAnswerADayOld(t *testing.T) {
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	keptCheck(t, h, 25*time.Hour, 0, "passt is not installed.")
+	blockedCheck(t, h)
+	if r := vmHostReport(config)(); r == nil || len(r.Missing) != 1 || r.Missing[0] != vmChecking {
+		t.Fatalf("a day-old answer: %+v", r)
+	}
+	if err := os.WriteFile(vmCheckFile(h), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := vmHostReport(config)(); r == nil || len(r.Missing) != 1 || r.Missing[0] != vmChecking {
+		t.Fatalf("garbage: %+v", r)
+	}
+}
+
+func TestTheVMReportKeepsEachAnswer(t *testing.T) {
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	if err := os.MkdirAll(h.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.Template(), []byte("template"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report := vmHostReport(config)
+	reported(t, report)
+	size, at := vmTemplateStamp(h)
+	var k vmKeptCheck
+	for range 400 {
+		if b, err := os.ReadFile(vmCheckFile(h)); err == nil && json.Unmarshal(b, &k) == nil {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if len(k.Missing) != 0 || k.TemplateSize != size || k.TemplateAt != at || k.CheckedAt == 0 {
+		t.Fatalf("kept: %+v", k)
+	}
+	vmOK(t, config, "off")
+	report()
+	if _, err := os.Stat(vmCheckFile(h)); err == nil {
+		t.Fatal("VMs off kept the check")
+	}
+}

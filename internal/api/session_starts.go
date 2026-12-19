@@ -1,0 +1,365 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"path"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
+)
+
+// The server's own start of an agent session (docs/superpowers/specs/2026-12-19-micro-vm-everywhere-design.md): on a
+// machine, or in a new reet microVM with the code from GitHub or copied from a saved project's folder. MCP, Gaffer and
+// the machine's reet agent session start all reach it. A VM can take minutes to start, so a start answers at once and
+// is asked again by its request id, which answers the same start and never makes a second VM.
+
+// sessionStartInput is one start as it was asked for. Machine is the machine's id or name; at most one of ProjectID,
+// Folder and Repo names the code.
+type sessionStartInput struct {
+	RequestID, Machine, ProjectID, Folder, Repo, Tool, Model, Effort, Prompt string
+	Where                                                                    string // "vm", "machine", "" (the VM when vmChoiceFor offers it)
+	From                                                                     string // "github", "folder", "" (vmChoiceFor's From)
+	By                                                                       string // "mcp", "gaffer", "machine"
+}
+
+// sessionStart is what a start says about itself, as MCP and the command read it.
+type sessionStart struct {
+	State    string         `json:"state"`              // starting|started|failed
+	Stage    string         `json:"stage,omitempty"`    // a VM start's step: vm, connect, clone, skills
+	Where    string         `json:"where"`              // vm|machine
+	Sentence string         `json:"sentence,omitempty"` // why it failed
+	VMWhy    string         `json:"vm_why,omitempty"`   // vmChoiceFor's sentence, when an empty Where ran on the machine
+	Session  map[string]any `json:"session,omitempty"`  // {id, agent_id, title, machine, agent}
+	Href     string         `json:"href,omitempty"`
+}
+
+const (
+	startStarting = "starting"
+	startStarted  = "started"
+	startFailed   = "failed"
+)
+
+// sessionStarts holds every account's starts in memory by uid/request id. A start that has ended is kept for
+// cloneKept, as a clone job is. Each runs in its own goroutine under the server's lifetime context.
+type sessionStarts struct {
+	mu     sync.Mutex
+	starts map[string]*heldStart
+	closed bool
+	active sync.WaitGroup
+}
+
+type heldStart struct {
+	st    sessionStart
+	ended time.Time
+}
+
+// add registers st under key, unless a start is there already: that one is returned, with fresh false. A fresh start
+// must be run or dropped, and its run must call active.Done.
+func (r *sessionStarts) add(key string, st sessionStart) (sessionStart, bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for k, h := range r.starts {
+		if h.st.State != startStarting && time.Since(h.ended) > cloneKept {
+			delete(r.starts, k)
+		}
+	}
+	if h := r.starts[key]; h != nil {
+		return h.st, false, nil
+	}
+	if r.closed {
+		return sessionStart{}, false, errClonesClosed
+	}
+	if r.starts == nil {
+		r.starts = map[string]*heldStart{}
+	}
+	r.starts[key] = &heldStart{st: st}
+	r.active.Add(1)
+	return st, true, nil
+}
+
+func (r *sessionStarts) get(key string) (sessionStart, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if h := r.starts[key]; h != nil {
+		return h.st, true
+	}
+	return sessionStart{}, false
+}
+
+// drop forgets a fresh start that could not be run.
+func (r *sessionStarts) drop(key string) {
+	r.mu.Lock()
+	delete(r.starts, key)
+	r.mu.Unlock()
+	r.active.Done()
+}
+
+func (r *sessionStarts) update(key string, change func(*sessionStart)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if h := r.starts[key]; h != nil {
+		change(&h.st)
+		if h.st.State != startStarting {
+			h.ended = time.Now()
+		}
+	}
+}
+
+// close refuses new starts and waits for the running ones, whose context the server has already cancelled.
+func (r *sessionStarts) close() {
+	r.mu.Lock()
+	r.closed = true
+	r.mu.Unlock()
+	r.active.Wait()
+}
+
+// sessionStartAnswer is the one shape a start is answered in: its link is absolute, from the site's public origin.
+func (s *server) sessionStartAnswer(st sessionStart) sessionStart {
+	if st.Session != nil {
+		st.Session = maps.Clone(st.Session)
+		agent, _ := st.Session["agent_id"].(string)
+		id, _ := st.Session["id"].(string)
+		st.Href = s.publicOrigin() + sessionHref(agent, id)
+	}
+	return st
+}
+
+// sessionPlan is a start that passed every check: the machine, where it runs, a clone to wait for first (into a VM,
+// or of a repository on the machine), and the chat, whose folder is known now unless a clone makes it.
+type sessionPlan struct {
+	agent, host  string
+	where, vmWhy string
+	job          *cloneJob
+	create       terminalproto.Create
+}
+
+// startAgentSession starts in, or answers the start already registered under its request id. A start refused before
+// anything is asked of a machine is an error ending "Nothing was started."; one that fails later says so in its
+// answer's Sentence.
+func (s *server) startAgentSession(uid int64, in sessionStartInput) (sessionStart, error) {
+	if in.RequestID == "" {
+		// An in-app caller (Gaffer) names no start of its own: the server does.
+		in.RequestID = cloneID()
+	}
+	key := strconv.FormatInt(uid, 10) + "/" + in.RequestID
+	if st, ok := s.sessionStarts.get(key); ok {
+		return s.sessionStartAnswer(st), nil
+	}
+	refused := func(sentence string) (sessionStart, error) {
+		return sessionStart{}, errors.New(sentence + " Nothing was started.")
+	}
+	plan, sentence := s.planSessionStart(uid, in)
+	if sentence != "" {
+		return refused(sentence)
+	}
+	st, fresh, err := s.sessionStarts.add(key, sessionStart{State: startStarting, Where: plan.where, VMWhy: plan.vmWhy})
+	if err != nil {
+		return refused("reet is shutting down.")
+	}
+	if !fresh {
+		return s.sessionStartAnswer(st), nil
+	}
+	cloneID := ""
+	if plan.job != nil {
+		id, _, freshClone, err := s.clones.start(*plan.job)
+		if err != nil {
+			s.sessionStarts.drop(key)
+			if errors.Is(err, errCloneLimit) {
+				return refused(sentenceCloneLimit)
+			}
+			return refused("reet is shutting down.")
+		}
+		if freshClone {
+			go s.runClone(id, *plan.job)
+		}
+		cloneID = id
+	}
+	go s.runSessionStart(uid, key, cloneID, plan)
+	return s.sessionStartAnswer(st), nil
+}
+
+// planSessionStart checks everything a start can be refused for before a machine is asked, and words the refusal.
+func (s *server) planSessionStart(uid int64, in sessionStartInput) (sessionPlan, string) {
+	var no sessionPlan
+	if !s.terminalEnabled() || s.terminals == nil {
+		return no, "Agent sessions are switched off on this controller."
+	}
+	agents, err := s.st.SyncAgentsToStartOnFor(uid)
+	if err != nil {
+		return no, "Your machines could not be read."
+	}
+	var machine store.SyncAgent
+	for _, a := range agents {
+		if a.ID == in.Machine || strings.EqualFold(a.Host, in.Machine) {
+			machine = a
+			break
+		}
+	}
+	switch {
+	case machine.ID == "":
+		return no, "No machine of yours is called " + in.Machine + "."
+	case machine.ParentID != "":
+		return no, machine.Host + " is a reet microVM. Start on " + firstOf(s.machineHost(uid, machine.ParentID), "its machine") + " instead."
+	case (in.ProjectID != "") && (in.Folder != "" || in.Repo != "") || in.Folder != "" && in.Repo != "":
+		return no, "Name one of a project, a folder and a repository."
+	case in.Where != "" && in.Where != "vm" && in.Where != "machine":
+		return no, `Where is "vm" or "machine".`
+	case in.From != "" && in.From != "github" && in.From != "folder":
+		return no, `From is "github" or "folder".`
+	case in.Tool == "":
+		return no, "Name the agent to start."
+	case len(in.Prompt) > terminalproto.MaxPromptBytes:
+		// The launch protocol counts bytes; a schema can only count characters.
+		return no, "The prompt is over 8,000 bytes. Shorten it."
+	}
+	notAProject := func(folder string) string {
+		return folder + " is not a project in reet. Add it as a project first, or start on the machine."
+	}
+	// The project whose code it starts with: only the caller's own, and only on that machine.
+	var project store.FolderProject
+	switch {
+	case in.ProjectID != "":
+		p, err := s.st.FolderProjectFor(uid, in.ProjectID)
+		if err != nil {
+			return no, folderRefusal(err, "").sentence
+		}
+		if p.Host != machine.ID {
+			return no, firstOf(p.Name, p.Dir) + " is on " + firstOf(s.machineHost(uid, p.Host), "another machine") + ", not on " + machine.Host + "."
+		}
+		project = p
+	case in.Folder != "":
+		projects, err := s.st.ListFolderProjectsFor(uid)
+		if err != nil {
+			return no, folderRefusal(err, "").sentence
+		}
+		for _, p := range projects {
+			if p.Host == machine.ID && p.Dir == path.Clean(in.Folder) {
+				project = p
+			}
+		}
+		if project.ID == "" && in.Where != "machine" {
+			return no, notAProject(in.Folder)
+		}
+	}
+	if in.From == "folder" && project.ID == "" {
+		return no, notAProject(firstOf(in.Folder, firstOf(in.Repo, "That folder")))
+	}
+	repo := in.Repo
+	if project.ID != "" {
+		repo = firstOf(project.Origin, project.Remote)
+	}
+	owner, name, ok := terminalproto.ParseGitHubRepo(repo)
+	if in.Repo != "" && !ok {
+		return no, sentenceInvalidRepo
+	}
+	if !ok {
+		repo = ""
+	}
+	var caps *terminalproto.Capabilities
+	if reported, err := s.st.RemoteCapabilitiesFor(uid, machine.ID); err == nil {
+		caps = &reported.Capabilities
+	}
+	choice := vmChoiceFor(machine.Host, caps, repo, project.ID != "", false, project.Name)
+	plan := sessionPlan{agent: machine.ID, host: machine.Host, where: in.Where,
+		create: terminalproto.Create{Tool: strings.ToLower(in.Tool), Model: in.Model, Effort: in.Effort, Prompt: in.Prompt}}
+	switch {
+	case in.Where == "vm" && !choice.Offer:
+		return no, choice.Why
+	case in.Where == "" && choice.Offer:
+		plan.where = "vm"
+	case in.Where == "":
+		plan.where, plan.vmWhy = "machine", choice.Why
+	}
+	if plan.where == "vm" && s.terminals.Locked(uid, machine.ID) {
+		return no, machine.Host + " is locked. Unlock it on the machine first."
+	}
+	if !s.terminals.Ready(uid, machine.ID) {
+		return no, machine.Host + " is offline. Try again when it's back."
+	}
+	if plan.where == "vm" {
+		from := firstOf(in.From, choice.From)
+		if off := choice.Off[from]; off != "" {
+			return no, off
+		}
+		if err := s.st.FolderProjectRoomFor(uid, ""); err != nil {
+			return no, folderRefusal(err, machine.Host).sentence
+		}
+		// As the clone route does for a saved project: the VM's project takes its settings, and a copy is of its folder.
+		plan.job = &cloneJob{uid: uid, agent: machine.ID, owner: owner, repo: name, temporary: true, vm: true, host: machine.ID, like: project, copy: from == "folder"}
+		return plan, ""
+	}
+	if in.Repo != "" {
+		if caps == nil || !caps.RepoClone {
+			return no, sentenceRepoCloneOld(machine.Host)
+		}
+		if err := s.st.FolderProjectRoomFor(uid, ""); err != nil {
+			return no, folderRefusal(err, machine.Host).sentence
+		}
+		plan.job = &cloneJob{uid: uid, agent: machine.ID, owner: owner, repo: name, temporary: true, host: machine.ID}
+		return plan, ""
+	}
+	plan.create.Dir, plan.create.ProjectID = firstOf(project.Dir, in.Folder), project.ID
+	return plan, ""
+}
+
+// runSessionStart waits for the start's clone, if it has one, and then starts the chat where the clone put the code.
+func (s *server) runSessionStart(uid int64, key, cloneID string, plan sessionPlan) {
+	defer s.sessionStarts.active.Done()
+	failed := func(sentence string) {
+		s.sessionStarts.update(key, func(st *sessionStart) { st.State, st.Sentence = startFailed, sentence })
+	}
+	ctx := s.baseContext()
+	agent, host, create := plan.agent, plan.host, plan.create
+	if cloneID != "" {
+		job, err := s.awaitClone(ctx, uid, cloneID, func(stage string) {
+			s.sessionStarts.update(key, func(st *sessionStart) { st.Stage = stage })
+		})
+		if err != nil {
+			failed(err.Error())
+			return
+		}
+		// A copied project has no worktree: createReviewedChat leaves its sessions in the copy.
+		agent, create.Dir, create.ProjectID = job.project.Host, job.project.Dir, job.project.ID
+		host = firstOf(s.machineHost(uid, agent), host)
+	}
+	out, err := s.createReviewedChat(ctx, uid, agent, host, create)
+	if err != nil {
+		failed(err.Error())
+		return
+	}
+	session, _ := out["session"].(map[string]any)
+	s.sessionStarts.update(key, func(st *sessionStart) { st.State, st.Stage, st.Session = startStarted, "", session })
+}
+
+// awaitClone follows uid's clone job id until it ends, telling stage each step it reaches. A clone that failed is
+// returned with its sentence as the error; the clone runs on under the server when ctx ends first.
+func (s *server) awaitClone(ctx context.Context, uid int64, id string, stage func(string)) (cloneJob, error) {
+	at := ""
+	for {
+		j, ok := s.clones.lookup(uid, id)
+		if !ok {
+			return cloneJob{}, errors.New(sentenceCloneGone)
+		}
+		if j.stage != at && j.stage != "" {
+			at = j.stage
+			stage(at)
+		}
+		switch j.state {
+		case cloneDone:
+			return j, nil
+		case cloneFailed:
+			return j, errors.New(j.sentence)
+		}
+		select {
+		case <-ctx.Done():
+			return j, ctx.Err()
+		case <-time.After(vmLookEvery):
+		}
+	}
+}

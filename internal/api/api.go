@@ -143,6 +143,8 @@ type server struct {
 	folderWrites   *auth.Limiter
 	// Clones of GitHub repositories that become projects (folder_projects_github.go).
 	clones repoClones
+	// The server's own starts of agent sessions (session_starts.go).
+	sessionStarts sessionStarts
 	// One lock per draft serializes start/recovery of one backlog request.
 	backlogStarts keyedLocks
 	// Session cleanup after a confirmed close (session_isolation.go).
@@ -216,6 +218,7 @@ func (s *Server) Close() error {
 		})
 	}
 	s.s.workers.Wait()
+	s.s.sessionStarts.close()
 	s.s.clones.close()
 	if s.s.gafferProviders != nil {
 		s.s.gafferProviders.Close()

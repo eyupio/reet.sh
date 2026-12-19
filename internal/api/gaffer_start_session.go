@@ -99,7 +99,15 @@ func (s *server) gafferStartAgentSession(ctx context.Context, uid int64, args ma
 	if len(str("prompt")) > terminalproto.MaxPromptBytes {
 		return nil, errors.New("The prompt is over 8,000 bytes. Shorten it, or start the session from Start agent. Nothing was started.")
 	}
-	tool := strings.ToLower(str("agent"))
+	create := terminalproto.Create{Tool: strings.ToLower(str("agent")), Model: str("model"), Effort: str("effort"), Dir: str("folder"), Prompt: str("prompt")}
+	return s.createReviewedChat(ctx, uid, agentID, host, create)
+}
+
+// createReviewedChat starts c on agentID, called host, as a reviewed chat with ordinary approvals: never YOLO, and
+// never past a folder-trust warning. It refuses, starting nothing, when the machine or its agent cannot take the chat,
+// and answers the session and where to find it. Gaffer's tool and the server's own start (session_starts.go) share it.
+func (s *server) createReviewedChat(ctx context.Context, uid int64, agentID, host string, c terminalproto.Create) (map[string]any, error) {
+	tool := c.Tool
 	caps, err := s.st.RemoteCapabilitiesFor(uid, agentID)
 	if err != nil || !caps.Capabilities.TerminalEnabled {
 		return nil, errors.New(host + " does not take agent sessions from the browser. Nothing was started.")
@@ -129,7 +137,8 @@ func (s *server) gafferStartAgentSession(ctx context.Context, uid int64, args ma
 		return nil, errors.New("Nothing was started. Try again.")
 	}
 	requestID := hex.EncodeToString(b[:])
-	create := terminalproto.Create{Cols: 100, Rows: 30, Tool: tool, Model: str("model"), Effort: str("effort"), Dir: str("folder"), Prompt: str("prompt"), Structured: true}
+	create := c
+	create.Cols, create.Rows, create.Structured, create.Yolo, create.Trust = 100, 30, true, false, false
 	create.Title, create.TitleOrigin = terminalproto.ResolveTitle("", "", create.Tool, create.Prompt, create.Dir)
 	s.isolateWorktree(uid, agentID, requestID, &create)
 	session, started, err := s.terminals.CreateSession(ctx, uid, agentID, requestID, create)
@@ -144,5 +153,10 @@ func (s *server) gafferStartAgentSession(ctx context.Context, uid int64, args ma
 		s.auditTerminalLaunch(uid, agentID, create, session)
 	}
 	return map[string]any{"session": map[string]any{"id": session.ID, "agent_id": agentID, "title": session.Title, "machine": host, "agent": tool},
-		"href": "/sessions?agent=" + url.QueryEscape(agentID) + "&session=" + url.QueryEscape(session.ID)}, nil
+		"href": sessionHref(agentID, session.ID)}, nil
+}
+
+// sessionHref is where a session is read, from the site's root.
+func sessionHref(agentID, sessionID string) string {
+	return "/sessions?agent=" + url.QueryEscape(agentID) + "&session=" + url.QueryEscape(sessionID)
 }

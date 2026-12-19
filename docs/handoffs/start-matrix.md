@@ -44,9 +44,12 @@ characterisation.
 1. **Gaffer's tool launches twice on a retry.** `reet_start_agent_session` makes a fresh request ID on every call
    (`gaffer_start_session.go`), so a call whose answer was lost starts a second session. *Evidence:* `TestStartMatrixDirectSession`
    expects 3 creates for two retried starts. *Slice:* 3B, the Gaffer session route.
+   *Resolved in RESOLVE-GAFFER-3B:* the tool keys its request on the Gaffer turn and its arguments, so a repeat in the same turn answers
+   the session it started (`already_started`).
 2. **Gaffer's tool applies no starred default.** With no model or effort named, it sends the agent's own default. Start an agent fills
    in the star in the browser, and a Factory stage gets it on the server (`presetStages`). *Evidence:* `TestStartMatrixDirectSession`.
-   *Slice:* 3B (project and worker defaults first).
+   *Slice:* 3B (project and worker defaults first). *Resolved in RESOLVE-GAFFER-3B:* the tool fills a blank model and effort from the
+   starred default and answers what it filled in (`applied`). Start an agent still leaves a blank as the browser sent it.
 3. **MCP starts take fixed limits.** `reet_start_outcome` always saves 12 reviews and 24 hours (`mcpStartInput`). New Factory outcome
    sends the person's own limits, and those live only in browser storage, so the server has nothing to apply. *Evidence:*
    `wantDeliveryMCPDifferences` and `wantDeliveryCrewDifferences`. *Slice:* 3A-3 shows the effective limits; 3B decides where limits
@@ -69,6 +72,8 @@ characterisation.
 9. **Gaffer's tool and the Factory starter skip the destroyed-VM refusal.** Start an agent refuses a start on a destroyed VM with
    `vm_destroyed` (`goneVM`, `terminal.go`). Gaffer's tool and the Factory starter do not check: they fail later as an offline machine.
    *Evidence:* code reading. *Slice:* 3B.
+   *Partly resolved in RESOLVE-GAFFER-3B:* Gaffer's tool already refused a destroyed VM, as a machine it could not find; it now says the
+   VM was destroyed. The Factory starter is still to do.
 10. **MCP cannot ask for a microVM, and adding pipelines skips the VM check.** `reet_start_outcome` never sets `eachInVm`. No project
     setting requires a VM, so nothing is weakened today, but 3B must define it. `AddPipelines` runs no `vmRoom` check for an
     `eachInVm` outcome: VM capacity and the GitHub token are checked at the first launch, not before. The loop fails a pipeline whose VM

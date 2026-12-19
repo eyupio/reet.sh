@@ -96,3 +96,14 @@ func TestASessionOfADestroyedVMCanBeArchived(t *testing.T) {
 		}
 	}
 }
+
+// Gaffer's tool refuses a destroyed VM with the reason, by id or by name, and sends nothing.
+func TestGafferCannotStartOnADestroyedVM(t *testing.T) {
+	f, vm, _, _ := destroyedVM(t)
+	for _, machine := range []string{vm.ID, vm.Host} {
+		_, err := f.srv.s.gafferStartAgentSession(context.Background(), f.uid, map[string]any{"machine": machine, "agent": "claude", "prompt": "Hello"})
+		if err == nil || !strings.Contains(err.Error(), "was destroyed") || !strings.Contains(err.Error(), "Nothing was started.") {
+			t.Fatalf("starting on %s: %v", machine, err)
+		}
+	}
+}

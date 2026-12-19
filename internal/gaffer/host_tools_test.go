@@ -24,7 +24,9 @@ type fakeToolHost struct {
 	calls []string
 	// text is, per call, whether the result may carry session text to the provider.
 	text []bool
-	fail map[string]string
+	// turns is, per call, the turn it was marked with (ToolCallFrom).
+	turns []string
+	fail  map[string]string
 }
 
 func (f *fakeToolHost) GafferTools(int64) []HostTool {
@@ -37,6 +39,8 @@ func (f *fakeToolHost) CallGafferTool(ctx context.Context, _ int64, name string,
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, name+" "+string(args))
 	f.text = append(f.text, SessionTextAllowed(ctx))
+	turn, _ := ToolCallFrom(ctx)
+	f.turns = append(f.turns, turn)
 	if why := f.fail[name]; why != "" {
 		return "", errors.New(why)
 	}
@@ -189,6 +193,10 @@ func TestAToolSetToAskWaitsForThePersonAndRunsOnce(t *testing.T) {
 	if got := host.made(); len(got) != 1 || got[0] != `reet_stop_outcome {"outcome_id":"abc"}` {
 		t.Fatalf("the saved call was not the one run: %v", got)
 	}
+	// An approved call is marked with the turn that asked for it, so a start keys its request on that turn.
+	if host.turns[0] != c+"/"+turn.ID {
+		t.Fatalf("the approved call was marked %q, want %q", host.turns[0], c+"/"+turn.ID)
+	}
 	if _, err = s.AnswerTool(context.Background(), p.UserID, c, turn.ID, turn.Tools[0].ID, true, false); err == nil || len(host.made()) != 1 {
 		t.Fatalf("a second approval ran it again: %v %v", err, host.made())
 	}
@@ -311,7 +319,7 @@ func TestAToolRequestLeftTooLongIsClosedWithoutAnyoneAnswering(t *testing.T) {
 // allowed session text is not handed it through a tool.
 func TestAToolCallSaysWhetherItsResultMayCarrySessionText(t *testing.T) {
 	s, st, p, v, host, _, _ := hostFixture(t, []HostTool{readTool}, "reet_list_factory", "Read.", "reet_list_factory", "Read again.")
-	ask(t, s, p, v, "a", "What is on the floor?")
+	turn := ask(t, s, p, v, "a", "What is on the floor?")
 	row, err := st.GafferProviderFor(p.UserID, v.Conversation.ProviderID)
 	if err != nil {
 		t.Fatal(err)
@@ -324,6 +332,13 @@ func TestAToolCallSaysWhetherItsResultMayCarrySessionText(t *testing.T) {
 	}
 	if !SessionTextAllowed(context.Background()) {
 		t.Fatal("a call that is not Gaffer's is not restricted here")
+	}
+	// It is also marked with its turn; a call that is not Gaffer's has none.
+	if host.turns[0] != v.Conversation.ID+"/"+turn.ID {
+		t.Fatalf("the call was marked %q, want its turn", host.turns[0])
+	}
+	if _, ok := ToolCallFrom(context.Background()); ok {
+		t.Fatal("a call that is not Gaffer's has a turn")
 	}
 }
 

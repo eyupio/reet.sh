@@ -72,7 +72,7 @@
   let models = $state<Record<string, MachineModels | null | 'reading'>>({})
   let checking = $state(false)
   const installed = $derived(machine ? toolChoices(machine).filter(choice => choice.available) : [])
-  // Only an agent that runs as a chat lets reet see the turn end; the rest are started from Start an agent session.
+  // Only an agent that runs as a chat lets reet see the turn end; the rest are started from Work with an agent.
   const chats = $derived(installed.filter(choice => structuredAgent(machine?.capabilities, choice.id)))
   const terminalOnly = $derived(installed.filter(choice => !chats.includes(choice)).map(choice => choice.name))
   const supported = CATALOGUE.filter(agent => agent.enabled).map(agent => agent.name)
@@ -93,7 +93,7 @@
   const current = $derived(rows.find(row => row.id === picked) ?? rows.find(row => row.usable && !chatNeedsTrust(row.id)) ?? rows.find(row => row.usable) ?? rows[0])
   const other = $derived(rows.find(row => row.usable && row.id !== current?.id))
   const askOther = $derived(rows.find(row => row.usable && row.id !== current?.id && !chatNeedsTrust(row.id)))
-  // With only terminal agents here the guide has nothing to ask, so Start an agent session is the step again.
+  // With only terminal agents here the guide has nothing to ask, so Work with an agent is the step again.
   $effect(() => { showing = shown && !(installed.length && !rows.length && !stuck) })
   const signedOut = $derived(current?.signIn.state === 'missing')
 
@@ -198,7 +198,7 @@
   // The shared sign-in sentence also warns the first message may be refused; the guide already says what it is waiting for.
   const signInText = (text: string) => text.replace(', or its first message may be refused.', '.')
   const stuckHelp = $derived(!!stuck || !installed.length || signedOut || reply === 'ended')
-  const terminalLine = (names: string[]) => `${nameList(names)} ${names.length === 1 ? 'runs' : 'run'} in a terminal here. Start ${names.length === 1 ? 'it' : 'one'} from Start an agent session.`
+  const terminalLine = (names: string[]) => `${nameList(names)} ${names.length === 1 ? 'runs' : 'run'} in a terminal here. Start ${names.length === 1 ? 'it' : 'one'} from Work with an agent.`
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
 </script>
 

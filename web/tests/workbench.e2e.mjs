@@ -25,7 +25,7 @@ async function open({ width = 1440, theme = 'dark', routes = {}, status } = {}) 
   return { ...w, writes }
 }
 
-const workbench = page => page.getByRole('region', { name: 'No sessions running.', exact: true })
+const workbench = page => page.getByRole('region', { name: 'Start work', exact: true })
 const noSideways = page => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
 
 try {
@@ -37,19 +37,24 @@ try {
       const start = workbench(page)
       await expect(start).toBeVisible()
       // Quick-start buttons and a single explanation of where Factory work goes.
+      const guide = page.getByRole('region', { name: 'Your first session' })
+      await expect(guide).toBeVisible()
+      const waiting = page.getByRole('region', { name: 'Waiting for you', exact: true })
+      await expect(waiting).toBeVisible()
+      expect((await waiting.boundingBox()).y).toBeLessThan((await guide.boundingBox()).y)
       await expect(start.getByRole('article')).toHaveCount(0)
       await expect(start.getByRole('img')).toHaveCount(0)
-      await expect(start.getByRole('heading')).toHaveText(['No sessions running.'])
-      // One obvious next step; the other ways to start are quiet links beneath it.
+      await expect(start.getByRole('heading')).toHaveText(['Start work'])
+      // Keep direct work and reviewed delivery together, with secondary actions below.
       const buttons = start.locator('.btn')
-      await expect(buttons).toHaveText(['Start an agent session'])
-      await expect(start.locator('.later')).toHaveText(['New Factory outcome', 'Open terminal', 'Plan a session'])
-      await expect(page.getByRole('button', { name: 'New Factory outcome', exact: true })).toHaveCount(1)
-      await expect(start).toContainText('follow the work on the Factory page')
+      await expect(buttons).toHaveText(['Work with an agent', 'Deliver a change'])
+      await expect(start.locator('.later')).toHaveText(['Open terminal', 'Save for later'])
+      await expect(page.getByRole('button', { name: 'Deliver a change', exact: true })).toHaveCount(1)
+      await expect(start).toContainText('let Factory run it')
       await expect(page.getByRole('button', { name: 'New session', exact: true })).toHaveCount(0)
-      await expect(page.getByRole('button', { name: 'Start an agent session', exact: true })).toHaveCount(1)
+      await expect(page.getByRole('button', { name: 'Work with an agent', exact: true })).toHaveCount(1)
       expect((await buttons.first().boundingBox()).height).toBeGreaterThanOrEqual(44)
-      for (const name of ['New Factory outcome', 'Open terminal', 'Plan a session']) expect((await start.getByRole('button', { name, exact: true }).boundingBox()).height).toBeGreaterThanOrEqual(44)
+      for (const name of ['Deliver a change', 'Open terminal', 'Save for later']) expect((await start.getByRole('button', { name, exact: true }).boundingBox()).height).toBeGreaterThanOrEqual(44)
       // The whole block is short: it is a prompt to start, not a page of its own.
       expect((await start.boundingBox()).height).toBeLessThanOrEqual(width < 500 ? 320 : 200)
       expect(await noSideways(page)).toBe(true)
@@ -58,8 +63,12 @@ try {
       await page.screenshot({ path: `${shots}/home-${width}-${theme}.png`, fullPage: true })
 
       // Factory starts directly from Home. Merely opening or dismissing the composer makes no model or session write.
-      const factory = start.getByRole('button', { name: 'New Factory outcome', exact: true })
-      await factory.click()
+      const factory = start.getByRole('button', { name: 'Deliver a change', exact: true })
+      await expect(factory).toHaveAccessibleDescription('Review a plan, then let Factory run it.')
+      await buttons.first().focus()
+      await page.keyboard.press('Tab')
+      await expect(factory).toBeFocused()
+      await page.keyboard.press('Enter')
       const outcome = page.getByRole('dialog', { name: 'New Factory outcome', exact: true })
       await expect(outcome.getByRole('textbox', { name: 'Outcome', exact: true })).toBeVisible()
       expect(new URL(page.url()).pathname).toBe('/')
@@ -68,13 +77,13 @@ try {
       await expect(outcome).toHaveCount(0)
       await expect(factory).toBeFocused()
 
-      await start.getByRole('button', { name: 'Start an agent session', exact: true }).click()
+      await start.getByRole('button', { name: 'Work with an agent', exact: true }).click()
       await expect(page.getByRole('dialog', { name: 'Start an agent', exact: true })).toBeVisible()
       await page.keyboard.press('Escape')
       await expect(page.getByRole('dialog', { name: 'Start an agent', exact: true })).toHaveCount(0)
 
       // Planning opens the real composer, and closing it returns focus to the now-visible planning tab.
-      await start.getByRole('button', { name: 'Plan a session', exact: true }).click()
+      await start.getByRole('button', { name: 'Save for later', exact: true }).click()
       const plan = page.getByRole('dialog', { name: 'A little planning. Proper progress.', exact: true })
       await expect(plan).toBeVisible()
       await plan.getByRole('button', { name: 'Close session composer', exact: true }).click()
@@ -112,6 +121,22 @@ try {
     } finally { await w.context.close() }
   }
 
+  // Direct work remains available without a Factory provider or project.
+  {
+    const w = await open({ routes: {
+      '/api/v2/folder-projects': { projects: [], savedWaiting: 0 },
+      '/api/v2/gaffer/providers': { providers: [], available: false },
+    } })
+    try {
+      await w.page.goto(base)
+      const start = workbench(w.page)
+      await expect(start).toBeVisible()
+      await expect(start.getByRole('button', { name: 'Deliver a change' })).toBeVisible()
+      await start.getByRole('button', { name: 'Work with an agent' }).click()
+      await expect(w.page.getByRole('dialog', { name: 'Start an agent', exact: true })).toBeVisible()
+      expect(w.writes).toEqual([])
+    } finally { await w.context.close() }
+  }
   // Existing backlog work keeps the board as the initial view rather than being hidden by the empty-session launcher.
   {
     const w = await open({ routes: { '/api/v2/session-backlog': { drafts: [{ id: 'd1', title: 'Saved idea', prompt: '', idea: true, agentId: 'm1', projectId: 'p1', dir: '/work/reet', tool: 'claude', model: '', effort: '', imageCount: 0, starting: false, version: 1, createdAt: now, updatedAt: now }] } } })
@@ -131,9 +156,9 @@ try {
       const start = workbench(w.page)
       await expect(start).toBeVisible()
       await expect(start.getByRole('link', { name: 'Add a machine', exact: true })).toHaveAttribute('href', '/machines#add-machine')
-      await expect(start.getByRole('button', { name: 'Start an agent session', exact: true })).toHaveCount(0)
+      await expect(start.getByRole('button', { name: 'Work with an agent', exact: true })).toHaveCount(0)
       await expect(start.getByRole('button', { name: 'Open terminal', exact: true })).toHaveCount(0)
-      await expect(start.getByRole('button', { name: 'Plan a session', exact: true })).toBeVisible()
+      await expect(start.getByRole('button', { name: 'Save for later', exact: true })).toBeVisible()
       expect(w.writes).toEqual([])
     } finally { await w.context.close() }
   }
@@ -165,5 +190,5 @@ try {
       expect(w.writes[0].body.tool).toBeUndefined()
     } finally { await w.context.close() }
   }
-  console.log('Workbench: ordered, equally styled natural-width launch buttons; direct Factory and planning flows; both themes at phone, tablet and desktop widths; read failures and read-only accounts preserved.')
+  console.log('Workbench: direct session and reviewed delivery choices; direct Factory and planning flows; both themes at phone, tablet and desktop widths; read failures and read-only accounts preserved.')
 } finally { await browser.close() }

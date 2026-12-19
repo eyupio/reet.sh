@@ -72,6 +72,10 @@ A start looks like this. `request_id` is required: 32 lowercase hexadecimal char
   `skills` (each skill's `id`, `name` and `revision`; never its text) and `would_start` says whether a start would go ahead. When it would not, `start_refusal` is the sentence a start would
   give: an agent the machine cannot run, a crew it cannot take, Antigravity without folder trust (an MCP start cannot
   give it), no room for the pipelines, a connection without management access, a fenced controller, remote sessions off. `ok` is still only about whether the order reads.
+  A stage whose tier the work order's crew named, where that crew is not applied, also has `requested` (the agent,
+  model and effort the crew asked for) and `changed` (why it runs on something else). The check also answers `limits`
+  (`max_reviews` and `hours` the start takes) and `environment` (`project`, `folder`, `in_vm`, `approvals` and
+  `folder_trust`).
 - Besides the format, the check refuses a pathway that is not switched on, and a `continues` that is not a running
   outcome of the person's: `No running outcome of yours has that id. Copy a fresh report from the outcome and use its id.`
 

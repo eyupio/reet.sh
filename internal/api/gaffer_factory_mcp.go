@@ -1328,6 +1328,24 @@ func (s *server) mcpStartGate(access mcpAccess) error {
 
 // mcpStageWho is who a stage runs on, as the outcome read and the dry run both
 // say it, so a client compares one with the other under the same names.
+// withCrewAsked adds to a checked stage what the work order's crew asked for
+// its tier, when that is not what will run because the crew is not applied.
+func withCrewAsked(item map[string]any, stage store.GafferOutcomeStage, crew map[string]gaffer.WorkOrderMember, applied bool) map[string]any {
+	asked, ok := crew[stage.Tier]
+	if applied || !ok || (asked.Tool == stage.Tool && (asked.Model == "" || asked.Model == stage.Model) && (asked.Effort == "" || asked.Effort == stage.Effort)) {
+		return item
+	}
+	requested := map[string]any{"agent": asked.Tool}
+	if asked.Model != "" {
+		requested["model"] = asked.Model
+	}
+	if asked.Effort != "" {
+		requested["effort"] = asked.Effort
+	}
+	item["requested"], item["changed"] = requested, workOrderCrewNote
+	return item
+}
+
 func mcpStageWho(stage store.GafferOutcomeStage) map[string]any {
 	item := map[string]any{"kind": stage.Kind, "name": stage.Label(), "agent": stage.Tool}
 	if stage.Model != "" {
@@ -1638,9 +1656,13 @@ func (s *server) mcpCheckWorkOrder(uid int64, access mcpAccess, args map[string]
 		for i := 0; err == nil && i < len(plan) && i < len(planned.Sessions); i++ {
 			stages := []map[string]any{}
 			for _, st := range planned.Sessions[i].Stages {
-				stages = append(stages, mcpStageWho(st))
+				stages = append(stages, withCrewAsked(mcpStageWho(st), st, order.Crew, access.Connection.ChooseCrew))
 			}
 			plan[i]["stages"] = stages
+		}
+		if err == nil {
+			out["limits"] = map[string]any{"max_reviews": planned.MaxReviews, "hours": planned.Hours}
+			out["environment"] = map[string]any{"project": planned.ProjectName, "folder": planned.Dir, "in_vm": planned.EachInVM, "approvals": "ask", "folder_trust": planned.Trust}
 		}
 	}
 	out["ok"], out["plan"] = true, plan

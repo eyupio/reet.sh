@@ -404,7 +404,7 @@ func TestStartMatrixDelivery(t *testing.T) {
 	t.Parallel()
 	viaHTTP, httpCheck := deliveryByHTTP(t)
 	viaMCP, mcpCheck := deliveryByMCP(t, false)
-	viaCrew, _ := deliveryByMCP(t, true)
+	viaCrew, crewCheck := deliveryByMCP(t, true)
 	httpOutcome, httpLaunch := viaHTTP.view()
 	for _, c := range []struct {
 		name string
@@ -416,8 +416,8 @@ func TestStartMatrixDelivery(t *testing.T) {
 		sameDifferences(t, "the first launch New Factory outcome and "+c.name+" resolved", differences(httpLaunch, launch), nil)
 		sameDifferences(t, "the first create New Factory outcome and "+c.name+" sent", differences(viewOf(viaHTTP.create), viewOf(c.run.create)), nil)
 	}
-	// Each check said what its start then did. The MCP check names who runs
-	// each stage; New Factory outcome's check names only each stage's skills.
+	// Each check said what its start then did, stage by stage, with the limits
+	// it would take.
 	var said []string
 	for _, st := range mcpCheck["plan"].([]map[string]any)[0]["stages"].([]map[string]any) {
 		said = append(said, fmt.Sprintf("%s=%s/%s/%s", st["name"], st["agent"], st["model"], st["effort"]))
@@ -426,9 +426,30 @@ func TestStartMatrixDelivery(t *testing.T) {
 	if strings.Join(said, " ") != mcpOutcome.Stages {
 		t.Errorf("the MCP check said %q, and the start saved %q", said, mcpOutcome.Stages)
 	}
-	stages := httpCheck["pipelines"].([]any)[0].(map[string]any)["stages"].([]any)
-	if len(stages) != 3 || len(stages[0].(map[string]any)) != 2 {
-		t.Errorf("New Factory outcome's check now says more than each stage's skills, so record it: %v", stages)
+	said = nil
+	for _, row := range httpCheck["pipelines"].([]any)[0].(map[string]any)["stages"].([]any) {
+		st := row.(map[string]any)
+		said = append(said, fmt.Sprintf("%s=%s/%s/%s", st["stage"], st["agent"], st["model"], st["effort"]))
+	}
+	if strings.Join(said, " ") != httpOutcome.Stages {
+		t.Errorf("New Factory outcome's check said %q, and the start saved %q", said, httpOutcome.Stages)
+	}
+	if limits := mcpCheck["limits"].(map[string]any); limits["max_reviews"] != 12 || limits["hours"] != 24 {
+		t.Errorf("the MCP check's limits: %v", limits)
+	}
+	if limits := httpCheck["limits"].(map[string]any); limits["maxReviews"] != float64(8) || limits["hours"] != float64(12) {
+		t.Errorf("New Factory outcome's check's limits: %v", limits)
+	}
+	// The MCP check marks the stage whose crew suggestion it did not apply,
+	// with what was asked; with the switch on, nothing is marked.
+	review := mcpCheck["plan"].([]map[string]any)[0]["stages"].([]map[string]any)[1]
+	if asked, _ := review["requested"].(map[string]any); asked["agent"] != "opencode" || asked["model"] != "deep/reviewer" || review["changed"] != workOrderCrewNote {
+		t.Errorf("the ignored crew suggestion is not marked: %v", review)
+	}
+	for _, st := range crewCheck["plan"].([]map[string]any)[0]["stages"].([]map[string]any) {
+		if st["requested"] != nil {
+			t.Errorf("an applied crew is marked as changed: %v", st)
+		}
 	}
 }
 

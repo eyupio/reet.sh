@@ -9,7 +9,9 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/store"
@@ -202,10 +204,16 @@ func (s *server) gafferOutcomeCheck(w http.ResponseWriter, r *http.Request) {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	}
+	// Agent, model, effort and backups are what the stage will start on, with
+	// the defaults the person starred filled in: the plan as the start saves it.
 	type stageRow struct {
-		Stage  string     `json:"stage"`
-		Part   string     `json:"part,omitempty"`
-		Skills []skillRow `json:"skills"`
+		Stage   string     `json:"stage"`
+		Part    string     `json:"part,omitempty"`
+		Skills  []skillRow `json:"skills"`
+		Agent   string     `json:"agent"`
+		Model   string     `json:"model,omitempty"`
+		Effort  string     `json:"effort,omitempty"`
+		Backups []string   `json:"backups"`
 	}
 	type pipelineRow struct {
 		Title  string     `json:"title"`
@@ -219,16 +227,29 @@ func (s *server) gafferOutcomeCheck(w http.ResponseWriter, r *http.Request) {
 			for _, sk := range st.SkillGuidance {
 				skills = append(skills, skillRow{ID: sk.ID, Name: sk.Name})
 			}
-			row.Stages = append(row.Stages, stageRow{Stage: st.Label(), Part: st.Part, Skills: skills})
+			backups := []string{}
+			if st.Backup != nil {
+				backups = append(backups, spareWord(*st.Backup))
+			}
+			for _, b := range st.More {
+				backups = append(backups, spareWord(b))
+			}
+			row.Stages = append(row.Stages, stageRow{Stage: st.Label(), Part: st.Part, Skills: skills, Agent: st.Tool, Model: st.Model, Effort: st.Effort, Backups: backups})
 		}
 		out = append(out, row)
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	result := map[string]any{"pipelines": out}
+	result := map[string]any{"pipelines": out, "limits": map[string]int{"maxReviews": planned.MaxReviews, "hours": planned.Hours},
+		"environment": map[string]any{"project": planned.ProjectName, "folder": planned.Dir, "inVm": planned.EachInVM, "yolo": planned.Yolo, "trust": planned.Trust}}
 	if in.Manager != nil {
 		result["reviewRevision"] = in.Manager.Revision
 	}
 	writeJSON(w, 200, result)
+}
+
+// spareWord names a backup as the plan shows it: agent, then model and effort when it has them.
+func spareWord(a store.GafferStageAgent) string {
+	return strings.Join(slices.DeleteFunc([]string{a.Tool, a.Model, a.Effort}, func(s string) bool { return s == "" }), " · ")
 }
 
 // outcomeRevision reads the {"revision"} body that stop, stop following, archive

@@ -877,6 +877,36 @@ try{
   }
   console.log('ok - the imported plan shows stage assignments and keeps approval in reach')
 
+  // Confirm launch shows what each stage starts on, as the plan check answered it: a model left blank shows the
+  // default the person starred, and a choice the controller answers differently is said before the start.
+  for(const [width,theme] of [[390,'light'],[390,'dark'],[1440,'light'],[1440,'dark']]){
+    const {f,w,page,dialog}=await open(width,theme)
+    try{
+      const on=(stage,agent,model,effort,part)=>({stage,...(part?{part}:{}),skills:[],agent,model,effort,backups:[]})
+      await page.route('**/api/v2/gaffer/outcomes/check',route=>route.fulfill({json:{pipelines:[{title:'Export endpoint',stages:[
+        on('plan','claude','sonnet','high'),on('code','claude','opus','high','Streaming writer'),on('code','claude','opus','high','Endpoint and auth'),
+        on('review','codex','gpt-5.3-codex','medium'),on('test','codex','gpt-5.3-codex','medium'),on('pr','codex','gpt-5.3-codex','medium'),on('verify','codex','gpt-5.3-codex','medium')]}],
+        limits:{maxReviews:12,hours:24},environment:{project:'reports-api',folder:'/work/reports',inVm:false,yolo:false,trust:false}}}))
+      await paste(dialog,example)
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await dialog.getByRole('button',{name:'Review 1 pipeline',exact:true}).click()
+      await expect(dialog.getByRole('heading',{name:'Confirm launch'})).toBeFocused()
+      const rows=dialog.locator('.check-pipeline .assignment')
+      await expect(rows).toHaveCount(6)
+      await expect(rows.nth(0).locator('.row')).toContainText('sonnet')
+      await expect(rows.nth(0).locator('.issue')).toHaveText('Check · Starts on sonnet instead of opus.')
+      await expect(rows.nth(3).locator('.row')).toContainText('gpt-5.3-codex (your default)')
+      await expect(rows.nth(3).locator('.row')).toContainText('medium (your default)')
+      await expect(rows.nth(1).locator('.issue')).toHaveCount(0)
+      expect(f.box.approved).toHaveLength(0)
+      await page.evaluate(()=>document.documentElement.scrollWidth).then(sw=>expect(sw).toBeLessThanOrEqual(width))
+      await rows.nth(0).scrollIntoViewIfNeeded()
+      await page.mouse.move(0,0);await page.screenshot({path:`${sheetShots}/confirm-starts-on-${width}-${theme}.png`})
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - confirm launch shows what each stage starts on')
+
   // A contract can be approved for a named MCP connection only after a dry run.
   {
     const {f,w,page,dialog}=await open(768,'light')

@@ -2,10 +2,12 @@ package api
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
@@ -105,5 +107,15 @@ func TestGafferCannotStartOnADestroyedVM(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "was destroyed") || !strings.Contains(err.Error(), "Nothing was started.") {
 			t.Fatalf("starting on %s: %v", machine, err)
 		}
+	}
+}
+
+// A Factory stage on a destroyed VM is refused with the reason, as a start that
+// surely did not happen, not as a machine that did not answer.
+func TestAFactoryStageCannotStartOnADestroyedVM(t *testing.T) {
+	f, vm, _, _ := destroyedVM(t)
+	_, _, err := outcomeStarter{s: f.srv.s}.StartOutcomeSession(context.Background(), f.uid, gaffer.OutcomeLaunch{AgentID: vm.ID, RequestID: terminalbroker.ID(), Title: "Export API · Code", Tool: "claude", Prompt: "Add the export."})
+	if err == nil || !strings.Contains(err.Error(), "was destroyed") || errors.Is(err, gaffer.ErrLaunchUnknown) {
+		t.Fatalf("a stage on a destroyed VM: %v", err)
 	}
 }

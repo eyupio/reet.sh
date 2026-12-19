@@ -76,12 +76,15 @@ characterisation.
    `vm_destroyed` (`goneVM`, `terminal.go`). Gaffer's tool and the Factory starter do not check: they fail later as an offline machine.
    *Evidence:* code reading. *Slice:* 3B.
    *Partly resolved in RESOLVE-GAFFER-3B:* Gaffer's tool already refused a destroyed VM, as a machine it could not find; it now says the
-   VM was destroyed. The Factory starter is still to do.
+   VM was destroyed. The Factory starter is still to do. *Resolved in FACTORY-LAUNCH-3B:* the
+   Factory starter refuses a destroyed VM with the reason, not as a machine that did not answer.
 10. **MCP cannot ask for a microVM, and adding pipelines skips the VM check.** `reet_start_outcome` never sets `eachInVm`. No project
     setting requires a VM, so nothing is weakened today, but 3B must define it. `AddPipelines` runs no `vmRoom` check for an
     `eachInVm` outcome: VM capacity and the GitHub token are checked at the first launch, not before. The loop fails a pipeline whose VM
     cannot be made rather than starting it on the host (`prepareVM`). That relies on ordering in `runOutcomeSession`, not on an
-    explicit guard. *Evidence:* code reading. *Slice:* 3B (never fall back to the host).
+    explicit guard. *Guard added in FACTORY-LAUNCH-3B:* `runOutcomeSession` fails a microVM pipeline with no ready VM before
+    it launches anything. Without it, a pipeline with an unsure launch record and no VM started on the host. The `AddPipelines` check is
+    still to do. *Evidence:* code reading. *Slice:* 3B (never fall back to the host).
 11. **A machine without session MCP drops it silently.** The broker removes a Factory stage's session MCP when the machine does not
     offer it (`CreateSessionReserved`). The stage starts without reet's tools and says nothing. *Evidence:* code reading. *Slice:* 3A-3
     (show it) or 3B.

@@ -1028,20 +1028,23 @@ func (o outcomeStarter) StartOutcomeSession(ctx context.Context, uid int64, in g
 			}
 		}
 	}
-	// A later pipeline stage works in the folder its first stage was given and
-	// names no project: it is not a new project launch.
-	if in.ProjectID != "" && !s.terminalCreateRecorded(uid, in.AgentID, in.RequestID) {
-		if err := s.st.TerminalProjectCheckFor(uid, in.AgentID, in.ProjectID, in.Dir); err != nil {
-			return refusal(err)
+	// The machine, the project and the worktree resolve as on every session route. A later pipeline stage works in
+	// the folder its first stage was given and names no project: it is not a new project launch. The stage's model and
+	// effort were settled when the outcome was planned, so no default is filled in here.
+	plan := s.resolveSessionStart(sessionStart{uid: uid, agentID: in.AgentID, requestID: in.RequestID, create: create})
+	if b := plan.Blocking; b != nil {
+		if b.Err != nil {
+			return refusal(b.Err)
 		}
+		return "", "", errors.New(b.Message + " No session was started.")
 	}
+	create = plan.Create
 	// A stage in a VM that was shut down with its work starts the VM again first; nothing is sent until it is back.
 	if !s.terminalCreateRecorded(uid, in.AgentID, in.RequestID) {
 		if asleep := s.wakeKeptVM(ctx, uid, in.AgentID); asleep != "" {
 			return "", "", errors.New(asleep + " No session was started.")
 		}
 	}
-	s.isolateWorktree(uid, in.AgentID, in.RequestID, &create)
 	// The stage's worker is given reet's two skill tools where its machine
 	// takes them. The connection is bound to the session as it is reserved,
 	// before the machine is asked, so it works from the agent's first turn and

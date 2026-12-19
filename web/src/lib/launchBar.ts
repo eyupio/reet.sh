@@ -243,7 +243,7 @@ export function microVMRepo(choice: LaunchChoice, projects: LaunchProject[], mac
   const picked = chosen(choice, projects)
   if (picked.length !== 1) return ''
   const repo = picked[0].origin || picked[0].remote || ''
-  return repo && vmChoice(machines.find(m => m.agentId === picked[0].host), true)?.offer ? repo : ''
+  return repo && vmChoice(machines.find(m => m.agentId === picked[0].host), { repo, folder: false })?.offer ? repo : ''
 }
 
 /** Whether this launch starts in a reet microVM: one is offered and the person did not choose the machine itself. */

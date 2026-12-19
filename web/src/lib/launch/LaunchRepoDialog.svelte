@@ -35,7 +35,7 @@
   const machine = $derived(machines.find(m => m.agentId === host))
   const parsed = $derived(parseGitHubRepo(repo))
   let onMachine = $state(false)
-  const runs = $derived(vmChoice(machine, true))
+  const runs = $derived(vmChoice(machine, { repo: 'github', folder: false }))
   const inVM = $derived(!!runs?.offer && (!onMachine || !!runs.only))
   const known = $derived(parsed && machine && !inVM ? repoProject(projects, { host: machine.agentId, repo: `${parsed.owner}/${parsed.repo}` }) : undefined)
   const repoProblem = $derived(repoRefused || (left && repo.trim() !== '' && !parsed ? 'Write the repository as owner/name, or paste its github.com link.' : ''))

@@ -670,7 +670,7 @@
       e => { if (branchFilter?.text === text) { branchFilter = { text, result: 'failed' }; branchError = refusalSentence(e) } })
   }
   let branchError = $state('')
-  const pickerStatus = $derived(open?.slot === 'runs' ? (vm ? `${vmChoice(target, true)?.line ?? ''} Once its sessions are done reet destroys it, unless its clone holds work that isn't on GitHub.` : `Runs on ${target?.host ?? 'the machine'} itself.`)
+  const pickerStatus = $derived(open?.slot === 'runs' ? (vm ? `${vmChoice(target, { repo: 'github', folder: false })?.line ?? ''} Once its sessions are done reet destroys it, unless its clone holds work that isn't on GitHub.` : `Runs on ${target?.host ?? 'the machine'} itself.`)
     : open?.slot !== 'branch' ? '' : (branchFilter ? branchFilter.result === null : branchesRead === 'loading') ? 'Reading branches…'
     : (branchFilter?.result ?? branches) === 'failed' ? branchError || "Couldn't read the branches just now." : !target?.capabilities?.branches ? 'Update reet on that machine to list its branches.' : '')
   // The machine follows its project (R18); with several projects the projects come from the rail and each keeps its own base.

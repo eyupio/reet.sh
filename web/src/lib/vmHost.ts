@@ -63,23 +63,41 @@ export function sessionMachines<M extends { agentId: string; host: string; gone?
   return [...machines, ...(vms ?? []).filter(vm => used.has(vm.agentId)).map(vm => ({ ...vm, host: `${vm.host.slice(vm.host.indexOf('.') + 1)} · reet microVM${vm.gone ? ', destroyed' : ''}` }))]
 }
 
+export type RunsSource = 'github' | 'folder'
+export type VMChoice = { offer: boolean; only?: true; why: string; line: string; sources: { id: RunsSource; label: string; off?: string }[]; from: RunsSource }
+
 /**
- * What Start an agent says about running a session in a VM on `machine`: whether to offer the choice, and the line
- * under it (or in its place). Nothing for a machine that says nothing about VMs. `github` is whether what is being
- * started is a repository on GitHub, the only thing a VM can be given: it clones it for itself.
+ * The one rule for starting in a reet microVM, for every start surface: whether to offer it, why not (`why`, empty
+ * exactly when offered), the line under the choice, and where the code may come from. Nothing without a machine.
+ * `what.repo` is the project's GitHub remote, `what.folder` whether its folder may be copied in, `what.pipelines` a
+ * Factory start (which clones), `what.project` the name used in the no-remote sentence.
  */
-export function vmChoice(machine: { host: string; capabilities?: Capabilities } | undefined, github: boolean): { offer: boolean; line: string; only?: true } | undefined {
-  const report = machine?.capabilities?.vmHost
-  if (!machine || !report) return undefined
-  // The machine's owner set it to start agents in VMs only: the machine itself is not a choice.
-  const only = report.only ? { only: true as const } : {}
-  const why = vmHostMissing(report)[0]
-  if (why) return { offer: false, ...only, line: `${machine.host} cannot run reet microVMs yet. ${why.replace(/\.$/, '')}.` }
+export function vmChoice(machine: { host: string; capabilities?: Capabilities } | undefined, what: { repo: string; folder: boolean; pipelines?: boolean; project?: string }): VMChoice | undefined {
+  if (!machine) return undefined
+  const caps = machine.capabilities
+  const report = caps?.vmHost
+  const host = machine.host
+  const only = report?.only ? { only: true as const } : {}
+  const sources: VMChoice['sources'] = []
+  if (what.repo || what.folder) sources.push({ id: 'github', label: 'Latest from GitHub', ...(what.repo ? {} : { off: `${what.project ?? 'This project'} has no GitHub remote.` }) })
+  if (what.folder) sources.push({ id: 'folder', label: 'Copy my folder', ...(caps?.vmHost?.copy ? {} : { off: caps?.projectWork ? `Run reet agent vm prepare on ${host} again to copy folders into VMs.` : `Update reet on ${host} to copy folders into VMs.` }) })
+  const from = sources.find(s => !s.off)?.id ?? 'github'
+  const no = (why: string): VMChoice => ({ offer: false, ...only, why, line: why, sources, from })
+  if (!report) {
+    const off = vmHostOff(caps)
+    return no(off === 'off' ? `VMs are off on ${host}. Turn them on there with reet agent vm on to start in a reet microVM.`
+      : off === 'not-linux' ? `${host} cannot run reet microVMs because it is not a Linux machine.`
+      : `${host} cannot run a reet microVM from here. Turn VMs on there with reet agent vm on, and update its reet if it is older than this one.`)
+  }
+  const missing = vmHostMissing(report)[0]
+  if (missing) return no(`${host} cannot run reet microVMs yet. ${missing.replace(/\.$/, '')}.`)
   // The controller refuses a start in a VM on a machine that cannot both make one and end it.
-  if (!machine.capabilities?.vmMake || !machine.capabilities?.vmEnd) return { offer: false, ...only, line: `${machine.host} needs a newer reet to start a session in a reet microVM.` }
-  if (!github) return { offer: false, ...only, line: report.only ? `${machine.host} is set to VM only, and a reet microVM needs a repository on GitHub. Choose From GitHub to start there.` : 'A reet microVM needs a repository on GitHub. Choose From GitHub to start in one.' }
-  let line = `A fresh reet microVM from this machine's template. Nothing else on ${machine.host} is visible to it.`
+  if (!caps?.vmMake || !caps?.vmEnd) return no(`${host} needs a newer reet to start a session in a reet microVM.`)
+  if (!sources.length) return no(what.pipelines ? "A pipeline's reet microVM clones its project from GitHub, and this project has no GitHub remote." : 'Choose a project, or From GitHub, to start in a reet microVM.')
+  const off = sources.find(s => !s.off) ? '' : sources[sources.length - 1].off
+  if (off) return no(off)
+  let line = `A fresh reet microVM from this machine's template. Nothing else on ${host} is visible to it.`
   if (!(report.signIns ?? []).includes('GH_TOKEN')) line += ' Its microVMs are handed no GitHub sign-in, so only a public repository can be cloned and nothing can be pushed.'
-  if (report.only) line += ` ${machine.host} is set to VM only, so agents start there in a reet microVM and not on the machine itself.`
-  return { offer: true, ...only, line }
+  if (report.only) line += ` ${host} is set to VM only, so agents start there in a reet microVM and not on the machine itself.`
+  return { offer: true, ...only, why: '', line, sources, from }
 }

@@ -69,6 +69,13 @@ func (f *launchAPI) sent() []terminalproto.Create {
 func launchAPIFixture(t *testing.T, caps terminalproto.Capabilities) *launchAPI {
 	t.Helper()
 	srv, st, agent, _, _ := privateFixture(t, AuthAccounts, "")
+	return launchAPIPeer(t, srv, st, agent, caps)
+}
+
+// launchAPIPeer connects the recording peer of launchAPIFixture to a server
+// made elsewhere, such as one with Gaffer's providers.
+func launchAPIPeer(t *testing.T, srv *Server, st *store.Store, agent store.SyncAgent, caps terminalproto.Capabilities) *launchAPI {
+	t.Helper()
 	uid, _ := st.DefaultOwner()
 	f := &launchAPI{srv: srv, st: st, uid: uid, agent: agent, cookie: terminalLogin(t, st, uid)}
 	record, err := st.BeginRemoteConnectionFor(uid, agent.ID, terminalbroker.ID(), caps)

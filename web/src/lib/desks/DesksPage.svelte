@@ -4,7 +4,7 @@
   import ConfirmDialog from '../ConfirmDialog.svelte'
   import { shell } from '../dialogShell'
   import type { ProjectColour } from '../projectColour'
-  import { endTerminal, machineHealth, terminalClosed, terminalMachines, terminalSessions, TerminalError, type HealthResponse, type TerminalMachine, type TerminalSession } from '../terminal/api'
+  import { endTerminal, machineHealth, terminalClosed, terminalFleet, terminalSessions, TerminalError, type HealthResponse, type TerminalMachine, type TerminalSession } from '../terminal/api'
   import { createDesk, deleteDesk, listDesks, patchDesk, StaleDesk, type Desk, type DeskSummary } from './api'
   import DeskList from './DeskList.svelte'
   import DeskScreen from './DeskScreen.svelte'
@@ -36,7 +36,7 @@
   // svelte-ignore state_referenced_locally
   let deciding = $state(route.kind === 'list')
   let desks = $state<DeskSummary[]>([]), listed = $state(false), listFailed = $state(false)
-  let sessions = $state<TerminalSession[]>([]), machines = $state<TerminalMachine[]>([]), ready = $state(false)
+  let sessions = $state<TerminalSession[]>([]), machines = $state<TerminalMachine[]>([]), vms = $state<TerminalMachine[]>([]), ready = $state(false)
   let health = $state<HealthResponse>(), healthNow = $state(0), healthUnavailable = $state(false)
   // Agents report about every 30s. Read the controller's latest sample, without inventing new readings.
   const HEALTH_POLL_MS = 10_000
@@ -93,9 +93,9 @@
     }
   }
   async function loadLive() {
-    const [s, m] = await Promise.allSettled([terminalSessions(bounded()), terminalMachines(bounded())])
+    const [s, m] = await Promise.allSettled([terminalSessions(bounded()), terminalFleet(bounded())])
     if (s.status === 'fulfilled') sessions = s.value; else if (signedOut(s.reason)) return
-    if (m.status === 'fulfilled') machines = m.value; else if (signedOut(m.reason)) return
+    if (m.status === 'fulfilled') { machines = m.value.machines; vms = m.value.vms } else if (signedOut(m.reason)) return
     if (s.status === 'fulfilled' && m.status === 'fulfilled') ready = true
   }
   const refreshLive = () => { void loadLive() }
@@ -249,7 +249,7 @@
 
 {#if notice}<p class="page-notice" class:bad={notice.bad} role={notice.bad ? 'alert' : 'status'}>{notice.text}</p>{/if}
 {#if route.kind === 'desk'}
-  <DeskScreen bind:this={screen} id={route.id} {desks} {sessions} {machines} {ready} {health} {healthNow} {healthUnavailable} {removeOnClose}
+  <DeskScreen bind:this={screen} id={route.id} {desks} {sessions} {machines} {vms} {ready} {health} {healthNow} {healthUnavailable} {removeOnClose}
     onopen={open} onlist={showList} onnew={() => void newDesk()} ondesk={(a, d) => void desk(a, d)} onfromtemplate={t => void fromTemplate(t)} onrefresh={refreshLive} onsignedout={e => signedOut(e) || onsignedout(e)} />
 {:else if deciding || !listed && !listFailed}
   <div class="loading" role="status">Reading your desks…</div>

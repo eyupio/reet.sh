@@ -12,6 +12,7 @@
   import { signalAttentionChanged } from '../attentionSignal'
   import { gafferSessionContext } from '../gafferContext'
   import { continuationFor } from '../sessions'
+  import { sessionMachines } from '../vmHost'
   import { getDesk, patchDesk, reopenPane, StaleDesk, type Desk, type DeskSummary } from './api'
   import { agentName, dirLabel, isRunning, PANE_CARDS, paneState, reopenable, type PaneActionKind, type PaneFailure } from './paneState'
   import { createAutosave, type Autosave, type Change, type SaveState } from './autosave'
@@ -43,12 +44,14 @@
   // desk starts nothing: a shell starts only from New tab, a split or a press on a pane's card (Reopen, Start, Reopen
   // all). The desk's keys are Alt+Shift chords, caught
   // before the terminal sees them.
-  let { id, desks, sessions, machines, ready, health, healthNow = 0, healthUnavailable = false, removeOnClose = false, onopen, onlist, onnew, ondesk, onfromtemplate, onrefresh, onsignedout }: {
+  let { id, desks, sessions, machines, vms = [], ready, health, healthNow = 0, healthUnavailable = false, removeOnClose = false, onopen, onlist, onnew, ondesk, onfromtemplate, onrefresh, onsignedout }: {
     id: string
     /** Every desk, for the switcher; read again every 15 seconds, so a newer version of this desk is read in. */
     desks: DeskSummary[]
     sessions: TerminalSession[]
     machines: TerminalMachine[]
+    /** The VMs of those machines: only for naming the machine of a session that runs on one, never to start on. */
+    vms?: TerminalMachine[]
     health?: HealthResponse
     healthNow?: number
     healthUnavailable?: boolean
@@ -226,7 +229,7 @@
   let pageVisible = $state(false)
   const sessionById = $derived(new Map([...fresh, ...sessions].map(s => [s.id, s])))
   $effect(() => { const listed = new Set(sessions.map(s => s.id)); if (untrack(() => fresh).some(s => listed.has(s.id))) fresh = untrack(() => fresh).filter(s => !listed.has(s.id)) })
-  const machineById = $derived(new Map(machines.map(m => [m.agentId, m])))
+  const machineById = $derived(new Map(sessionMachines(machines, vms, sessions).map(m => [m.agentId, m])))
   const live = (p: Pane) => { const s = p.session ? sessionById.get(p.session) : undefined; return !!s && !terminalClosed(s.state) }
   const panesOf = (t: Tab) => leaves(t.root).map(pid => t.panes[pid]).filter((p): p is Pane => !!p)
   const waiting = $derived(new Set(tabs.filter(t => panesOf(t).some(p => { const s = p.session ? sessionById.get(p.session) : undefined; return !!s && sessionStatus(s) === 'waiting' })).map(t => t.id)))
@@ -1242,7 +1245,7 @@
 {/if}
 
 {#if agentStart}
-  <StartAgentDialog {machines} snapshot={undefined} projects={agentStart.projects} initialAgent={startAgent} projectId={agentStart.projectId} opener={agentStart.opener} vms={false}
+  <StartAgentDialog {machines} snapshot={undefined} projects={agentStart.projects} initialAgent={startAgent} projectId={agentStart.projectId} opener={agentStart.opener} vms={true}
     onstarted={agentStarted} onsignedout={onsignedout} onclose={() => { const o = agentStart?.opener; agentStart = null; o?.focus() }} />
 {/if}
 

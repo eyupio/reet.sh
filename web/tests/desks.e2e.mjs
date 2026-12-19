@@ -50,6 +50,7 @@ let seenPosts, holdSeen
 let reopens, reopenFail, staleReopens, reopenDelay, reopenNow, reopenMost, conflicted
 // Session renames, the account's folder projects, creates answered with a refusal (in order), desks whose writes fail and
 // whether a desk read fails.
+let fleetVMs = [], cloneReads = [], clones = []
 let renames, folderProjects, createFail, patchFail, deskReadFail
 // Set, a create is answered as the controller answers a refusal the machine made after the session was reserved: the closed row, 200.
 let createClosed
@@ -83,7 +84,7 @@ function reset({ empty = false } = {}) {
   gafferBySession = new Map(); gafferReply = ''
   machines.splice(1)
   for (const k of ['launch', 'tools', 'agentsV2', 'paneLog', 'acp', 'acpAgents']) delete machines[0].capabilities[k]
-  logs = new Map(); logCalls = []
+  logs = new Map(); logCalls = []; fleetVMs = []; cloneReads = []; clones = []
 }
 let posts = []
 // A read of the desk list waits on this until the test lets its answer go: it carries the desks as they were when it left.
@@ -124,13 +125,15 @@ const api = async route => {
   else if (path === '/api/v2/notifications/count') data = { unread: 0 }
   else if (path === '/api/version') data = { version: 'fixture', commit: 'fixture' }
   else if (path === '/api/v2/machines/health') data = { serverNow: Date.now(), machines: resourceMachines, history: [] }
-  else if (path === '/api/v2/terminal/machines') data = { machines }
+  else if (path === '/api/v2/terminal/machines') data = { machines, vms: fleetVMs }
   else if (path === '/api/v2/terminal/status') data = { available: true, configured: true, reason: '' }
   else if (path === '/api/v2/folder-projects') {
     projectReads++
     if (projectsFail) return route.fulfill({ status: 500, json: { error: "reet couldn't do that just now. Try again." } })
     data = { projects: folderProjects, savedWaiting: 0 }
   }
+  else if (path === '/api/v2/folder-projects/from-github' && method === 'POST') { clones.push(request.postDataJSON()); return route.fulfill({ status: 202, json: { cloneId: 'c1'.repeat(16), dir: '~/reet/repos/acme/site' } }) }
+  else if (path === '/api/v2/folder-projects/clones/' + 'c1'.repeat(16)) data = cloneReads.shift() ?? { state: 'cloning', stage: 'clone' }
   else if (path.startsWith('/api/v2/folder-projects/') && method === 'GET') {
     const found = folderProjects.find(p => p.id === decodeURIComponent(path.split('/').at(-1)))
     if (!found) return route.fulfill({ status: 404, json: { error: 'not found', code: 'project_not_found' } })
@@ -3355,10 +3358,13 @@ try {
     console.log('ok - Start an agent from a desk fills the new pane')
   }
 
-  // ── A desk shows sessions on its machines, so Start an agent from a desk offers no VM ──
+  // ── A VM session started from a desk is on the desk, named for its host ──
   {
     reset()
+    const vm = 'vmagent00000000000001'
+    const vmProject = { id: 'fp-vm', host: vm, machine: 'vm-a41f.studio', dir: '/home/ubuntu/reet/repos/acme/site', name: 'site', isRepo: true, baseBranch: 'main', worktreeDefault: 'inherit', defaultTool: '', defaultModel: '', hasStarterPrompt: false, note: '', position: 1, createdAt: 1, updatedAt: 1, version: 1, origin: 'acme/site', cloned: true, temporary: true }
     Object.assign(machines[0].capabilities, { launch: true, tools: ['claude'], agentsV2: true, repoClone: true, vmMake: true, vmEnd: true, vmHost: { maxVMs: 2, cpus: 2, memoryMiB: 4096, diskGiB: 20, signIns: ['GH_TOKEN'] } })
+    cloneReads = [{ state: 'done', project: vmProject }]
     try {
       await openDesk()
       await quiet()
@@ -3366,13 +3372,24 @@ try {
       await page.getByRole('menuitem', { name: 'Start an agent…' }).click()
       const dialog = page.getByRole('dialog', { name: 'Start an agent', exact: true })
       await dialog.getByLabel('Project').selectOption({ label: 'A repository from GitHub…' })
-      await expect(dialog.getByLabel('Repository', { exact: true })).toBeVisible()
-      await expect(dialog.getByRole('radiogroup', { name: 'Runs', exact: true })).toHaveCount(0)
-      await expect(dialog.getByText(/VM/)).toHaveCount(0)
+      await expect(dialog.getByRole('radiogroup', { name: 'Runs', exact: true }).getByRole('radio', { name: 'In a reet microVM', exact: true })).toBeChecked()
+      await dialog.getByLabel('Repository', { exact: true }).fill('acme/site')
+      // The controller lists the VM once its agent has connected.
+      folderProjects = [vmProject]
+      fleetVMs = [{ ...machines[0], agentId: vm, host: 'vm-a41f.studio', parentId: agent, capabilities: { ...machines[0].capabilities, vmHost: undefined, vmMake: undefined, vmEnd: undefined } }]
+      await dialog.getByRole('button', { name: 'Start', exact: true }).click()
+      await expect(dialog).toHaveCount(0, { timeout: 15000 })
+      expect(clones).toMatchObject([{ host: agent, repo: 'acme/site', vm: true }])
+      expect(creates).toHaveLength(1)
+      expect(creates[0].agentId).toBe(vm)
+      await expect(page.locator('.desk-pane')).toHaveAttribute('aria-label', /on studio · reet microVM$/)
+      // New tab does not list the VM.
+      await page.getByRole('button', { name: 'New tab' }).click()
+      await page.getByRole('menuitem', { name: 'New shell…' }).click()
+      await expect(page.getByRole('dialog').getByText('reet microVM')).toHaveCount(0)
       await page.keyboard.press('Escape')
-      await expect(dialog).toHaveCount(0)
     } finally { for (const k of ['repoClone', 'vmMake', 'vmEnd', 'vmHost']) delete machines[0].capabilities[k] }
-    console.log('ok - Start an agent from a desk offers no VM')
+    console.log('ok - a VM session started from a desk is on the desk, named for its host')
   }
 
   // ── Templates are listed under their own heading, with Open, Rename and Delete ──
@@ -4072,7 +4089,7 @@ try {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   }
   expect(errors).toEqual([])
-  console.log('Desks passed: top bar, empty list, last desk, tab rename, drag reorder, tab colour, close and take off, stale save, newer schema, new tab, switch saves, menu move, touch targets, no desk read on other pages, splits, the pane limit, separators by pointer and keys, presets, zoom, the shared toolbar, focus keys, chords out of text fields, a failing pane, theatre, the live folder, swap and move, the phone, pane states, no reopen on open, Reopen, Reopen in home, a stale reopen, Reopen all, the limit in the browser, Choose a folder, the pane id on create, forgetting a pane’s history, History by pane, Continue, the start-up command, Duplicate, templates, the limits in Reopen all, the account limit, a double press, a rename before Reopen, Type in all panes (asks once, typing, paste, a block one pane would run line by line, Compose, Run stays put, zoom, tab change, a drop, a takeover, another window, reload), a start-up command with hidden characters, a template by address, Continue (project, one request id, the limit), pane_live in Reopen all, busy while the desk cannot be read, a machine that cannot open a terminal, a failure cleared, a project read that failed, which limit, a failed session rename, renames, Add to a desk, the desk chip in Sessions, Add a running session, Start an agent, templates listed, an ended pane forgotten, a session cleared from its pane, delete and its shells, another browser’s change, a refused save, the controller’s refusals, a server-adjusted save, the save on pagehide, one start per press and the limits, a short tab’s width, the reopen count, nothing carried over, Try again, a retried save after leaving, one instruction elsewhere, Zoom focuses, the query answers, a held paste, the source pane.')
+  console.log('Desks passed: top bar, empty list, last desk, tab rename, drag reorder, tab colour, close and take off, stale save, newer schema, new tab, switch saves, menu move, touch targets, no desk read on other pages, splits, the pane limit, separators by pointer and keys, presets, zoom, the shared toolbar, focus keys, chords out of text fields, a failing pane, theatre, the live folder, swap and move, the phone, pane states, no reopen on open, Reopen, Reopen in home, a stale reopen, Reopen all, the limit in the browser, Choose a folder, the pane id on create, forgetting a pane’s history, History by pane, Continue, the start-up command, Duplicate, templates, the limits in Reopen all, the account limit, a double press, a rename before Reopen, Type in all panes (asks once, typing, paste, a block one pane would run line by line, Compose, Run stays put, zoom, tab change, a drop, a takeover, another window, reload), a start-up command with hidden characters, a template by address, Continue (project, one request id, the limit), pane_live in Reopen all, busy while the desk cannot be read, a machine that cannot open a terminal, a failure cleared, a project read that failed, which limit, a failed session rename, renames, Add to a desk, the desk chip in Sessions, Add a running session, Start an agent (offering the VM, naming its sessions), templates listed, an ended pane forgotten, a session cleared from its pane, delete and its shells, another browser’s change, a refused save, the controller’s refusals, a server-adjusted save, the save on pagehide, one start per press and the limits, a short tab’s width, the reopen count, nothing carried over, Try again, a retried save after leaving, one instruction elsewhere, Zoom focuses, the query answers, a held paste, the source pane.')
 } catch (error) {
   console.error('Browser errors:', errors)
   if (shots) { await mkdir(shots, { recursive: true }); await page.screenshot({ path: `${shots}/desks-failure.png`, fullPage: true }) }

@@ -31,6 +31,30 @@ func TestCopyIsReportedWhereItWasAgreed(t *testing.T) {
 	}
 }
 
+// Copy and VM only are agreed apart: a controller that agreed one keeps it while the other is taken out.
+func TestCopyAndVMOnlyAreAgreedApart(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("terminal control is Linux and macOS only")
+	}
+	for advertised, want := range map[string][2]bool{
+		terminalproto.VMCopyFeature: {true, false},
+		terminalproto.VMOnlyFeature: {false, true},
+	} {
+		cfg := vmMakeConfig()
+		negotiateFeatures(&cfg, "vm-host-v1,"+advertised)
+		report := *cfg.vmHostNow
+		report.Copy, report.Only = true, true
+		cfg.vmHostNow = &report
+		caps := capabilities(cfg)
+		if caps.VMHost == nil || caps.VMHost.Copy != want[0] || caps.VMHost.Only != want[1] {
+			t.Fatalf("%q: %+v, want copy and only %v", advertised, caps.VMHost, want)
+		}
+		if err := caps.ValidateFor(terminalFeatures(cfg)); err != nil {
+			t.Fatal(advertised, err)
+		}
+	}
+}
+
 // Merging a VM's work is offered only to a controller that agreed project-work-v1, by a machine whose terminal control
 // can do it, while terminal access is on.
 func TestProjectWorkIsReportedWhereItWasAgreed(t *testing.T) {

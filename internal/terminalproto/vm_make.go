@@ -3,8 +3,6 @@ package terminalproto
 import (
 	"path"
 	"regexp"
-	"strings"
-	"unicode"
 )
 
 // VMMakeFeature lets the controller ask a machine that hosts VMs to make
@@ -72,8 +70,8 @@ func (c VMCopy) valid() bool { return validDir(c.Dir) && c.Name != "" && plainTe
 
 // VMWorkName is the folder's name in the guest: the last part of dir when that is a plain name, else "work".
 func VMWorkName(dir string) string {
-	name := path.Base(path.Clean(dir))
-	if !validDir(dir) || name == "" || name == "/" || name[0] == '.' || len(name) > 100 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+	name := path.Base(dir) // validDir has already refused control characters
+	if !validDir(dir) || name == "/" || name[0] == '.' || len(name) > 100 {
 		return "work"
 	}
 	return name

@@ -38,7 +38,7 @@ func TestVMMessagesRefuseWhatTheyCannotMean(t *testing.T) {
 }
 
 func TestVMWorkNameIsAPlainFolderName(t *testing.T) {
-	for dir, want := range map[string]string{"/home/a/site": "site", "/home/a/.hidden": "work", "/": "work", "/home/a/a\nb": "work", "/home/a/" + strings.Repeat("x", 101): "work"} {
+	for dir, want := range map[string]string{"/home/a/site": "site", "/home/a/site/": "site", "/home/a/..": "work", "//": "work", "/home/a/.hidden": "work", "/": "work", "/home/a/a\nb": "work", "/home/a/" + strings.Repeat("x", 101): "work"} {
 		if got := VMWorkName(dir); got != want {
 			t.Fatalf("%q: %q, want %q", dir, got, want)
 		}

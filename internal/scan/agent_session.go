@@ -50,6 +50,7 @@ func runAgentSession(args []string, out io.Writer, version string) error {
 		}
 		return err
 	}
+	*project = strings.TrimSpace(*project)
 	named := 0
 	for _, v := range []string{*project, *folder, *repo} {
 		if v != "" {
@@ -89,9 +90,12 @@ func runAgentSession(args []string, out io.Writer, version string) error {
 	deadline := time.Now().Add(sessionPollFor)
 	for first := true; ; first = false {
 		var st sessionAnswer
+		body["again"] = !first
 		err := agentRequest(c, "/api/v2/sync/sessions", body, &st, version)
 		var refused controllerError
 		switch {
+		case errors.As(err, &refused) && refused.Status >= 500 && !first:
+			// The controller may be restarting: ask again until the deadline.
 		case errors.As(err, &refused) && refused.Message != "":
 			return errors.New(refused.Message)
 		case errors.As(err, &refused):
@@ -108,6 +112,9 @@ func runAgentSession(args []string, out io.Writer, version string) error {
 			}
 			switch st.State {
 			case "failed":
+				if st.Sentence == "" {
+					return errors.New("The session could not be started.")
+				}
 				return errors.New(st.Sentence)
 			case "started":
 				if st.VMWhy != "" {

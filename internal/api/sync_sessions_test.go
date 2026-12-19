@@ -83,7 +83,7 @@ func TestAMachineStartsASessionInItsOwnVM(t *testing.T) {
 	f.savedLike(t, "acme/site")
 	studio := f.codeEnrolled(t, "studio", f.agent)
 	// The project's name is matched whatever its case.
-	got := f.machineStartAndWait(t, studio, map[string]any{"requestId": strings.Repeat("7", 32), "project": "SITE", "agent": "opencode", "prompt": "Tidy the README"})
+	got := f.machineStartAndWait(t, studio, map[string]any{"requestId": strings.Repeat("7", 32), "project": " SITE ", "agent": "opencode", "prompt": "Tidy the README"})
 	if got["state"] != "started" || got["where"] != "vm" || got["from"] != "github" || got["request_id"] != strings.Repeat("7", 32) {
 		t.Fatalf("the start: %v", got)
 	}
@@ -155,5 +155,45 @@ func TestAMachineThatCannotRunVMsStartsOnItselfAndSaysWhy(t *testing.T) {
 	}
 	if makes := f.vmMakesSent(); len(makes) != 0 {
 		t.Fatalf("studio was asked for %+v", makes)
+	}
+}
+
+func TestAnAskAgainForAStartReetNoLongerHoldsStartsNothing(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{caps: vmReady})
+	f.savedLike(t, "acme/site")
+	studio := f.codeEnrolled(t, "studio", f.agent)
+	body := map[string]any{"requestId": strings.Repeat("c", 32), "project": "site", "agent": "opencode", "prompt": "Hi", "again": true}
+	if code, got := f.machineStart(t, studio, body); code != http.StatusUnprocessableEntity ||
+		got["error"] != "reet restarted while the session was starting. Look for it under Sessions, or run the command again." {
+		t.Fatalf("an ask again: %d %v", code, got)
+	}
+	if sent := f.sentRequests(); len(sent) != 0 {
+		t.Fatalf("the machines were asked %+v", sent)
+	}
+	// A start it holds is read, whatever the project's name now is.
+	body["again"] = false
+	if code, got := f.machineStart(t, studio, body); code != 200 || got["state"] != "starting" {
+		t.Fatalf("the first post: %d %v", code, got)
+	}
+	body["again"], body["project"] = true, "renamed"
+	if code, got := f.machineStart(t, studio, body); code != 200 || got["request_id"] != strings.Repeat("c", 32) {
+		t.Fatalf("an ask again: %d %v", code, got)
+	}
+}
+
+func TestAPersonalTokenCannotStartSessionsThisWay(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{caps: vmReady})
+	f.savedLike(t, "acme/site")
+	r := httptest.NewRequest("POST", syncSessionsPath, strings.NewReader(`{"requestId":"`+strings.Repeat("d", 32)+`","project":"site","agent":"opencode"}`))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("X-Reet-Token", "fixture-owner")
+	w := httptest.NewRecorder()
+	f.srv.ServeHTTP(w, r)
+	want := "Only an enrolled machine can start a session this way, with its own id and secret."
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), want) {
+		t.Fatalf("a personal token: %d %s", w.Code, w.Body.String())
+	}
+	if sent := f.sentRequests(); len(sent) != 0 {
+		t.Fatalf("the machines were asked %+v", sent)
 	}
 }

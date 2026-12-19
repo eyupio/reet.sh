@@ -17,19 +17,25 @@ func (s *server) machineSessionStart(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		RequestID, Project, Folder, Repo, Agent, Prompt, From string
-		OnMachine                                             bool
+		OnMachine, Again                                      bool // Again: the command asking after its first post
 	}
 	if !decode(w, r, &in) {
 		return
 	}
 	uid := s.uid(r)
 	refuse := func(sentence string) { writeErr(w, http.StatusUnprocessableEntity, sentence) }
+	if in.Again && !s.startKnown(uid, in.RequestID) {
+		// Starts are held in memory: one a restart lost is never planned afresh, or a second VM would be made.
+		refuse("reet restarted while the session was starting. Look for it under Sessions, or run the command again.")
+		return
+	}
+	in.Project = strings.TrimSpace(in.Project)
 	start := sessionStartInput{RequestID: in.RequestID, Machine: machine.ID, Folder: in.Folder, Repo: in.Repo,
-		Tool: in.Agent, Prompt: in.Prompt, From: in.From, By: "machine"}
+		Tool: in.Agent, Prompt: in.Prompt, From: in.From, By: "machine", ReadOnly: in.Again}
 	if in.OnMachine {
 		start.Where = "machine"
 	}
-	if in.Project != "" {
+	if in.Project != "" && !in.Again {
 		projects, err := s.st.ListFolderProjectsFor(uid)
 		if err != nil {
 			refuse(folderRefusal(err, "").sentence + " Nothing was started.")

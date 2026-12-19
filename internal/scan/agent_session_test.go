@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -29,9 +30,10 @@ func sessionController(t *testing.T, config string, answers ...string) *[]map[st
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		posted = append(posted, body)
 		answer := answers[min(len(posted), len(answers))-1]
-		if strings.HasPrefix(answer, "422 ") {
-			w.WriteHeader(422)
-			answer = answer[4:]
+		if code, rest, ok := strings.Cut(answer, " "); ok && len(code) == 3 && code[0] != '{' {
+			status, _ := strconv.Atoi(code)
+			w.WriteHeader(status)
+			answer = rest
 		}
 		io.WriteString(w, answer)
 	}))
@@ -59,7 +61,7 @@ func TestTheCommandPollsUntilTheSessionHasStarted(t *testing.T) {
 		`{"state":"starting","stage":"clone","where":"vm","from":"github"}`,
 		`{"state":"starting","stage":"skills","where":"vm","from":"github"}`,
 		startedInAVM)
-	out, err := sessionStart(t, config, "--project", "site", "--agent", "claude", "--prompt", "Tidy the README")
+	out, err := sessionStart(t, config, "--project", " site ", "--agent", "claude", "--prompt", "Tidy the README")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,8 +73,9 @@ func TestTheCommandPollsUntilTheSessionHasStarted(t *testing.T) {
 	if len(*posted) != 5 || !regexp.MustCompile(`^[a-f0-9]{32}$`).MatchString(id) {
 		t.Fatalf("posted %v", *posted)
 	}
-	for _, body := range *posted {
-		want := map[string]any{"requestId": id, "project": "site", "folder": "", "repo": "", "agent": "claude", "prompt": "Tidy the README", "onMachine": false, "from": ""}
+	for i, body := range *posted {
+		// Every post after the first only reads the start: a controller that lost it never starts it again.
+		want := map[string]any{"again": i > 0, "requestId": id, "project": "site", "folder": "", "repo": "", "agent": "claude", "prompt": "Tidy the README", "onMachine": false, "from": ""}
 		if !jsonEqual(body, want) {
 			t.Fatalf("posted %v", body)
 		}
@@ -143,5 +146,26 @@ func TestTheCommandReturnsTheControllersSentence(t *testing.T) {
 	sessionController(t, config, `{"state":"starting","stage":"vm","where":"vm"}`, `{"state":"failed","where":"vm","sentence":"studio could not start a VM."}`)
 	if out, err := sessionStart(t, config, "--project", "site", "--agent", "claude"); err == nil || err.Error() != "studio could not start a VM." || out != "Starting a reet microVM on studio…\n" {
 		t.Fatalf("said %q, failed with %v", out, err)
+	}
+}
+
+func TestTheCommandKeepsAskingThroughAControllerThatIsRestarting(t *testing.T) {
+	config := enrolledMachine(t, "https://example.invalid")
+	posted := sessionController(t, config, `{"state":"starting","stage":"vm","where":"vm"}`, `502 {"error":"bad gateway"}`, `503 {}`, startedInAVM)
+	if out, err := sessionStart(t, config, "--project", "site", "--agent", "claude"); err != nil || !strings.HasSuffix(out, "Started Tidy the README in a reet microVM on studio: https://reet.example/sessions?agent=a&session=s\n") || len(*posted) != 4 {
+		t.Fatalf("said %q, %v, after %d posts", out, err, len(*posted))
+	}
+	// The first post's 5xx is still the controller's answer.
+	sessionController(t, config, `503 {"error":"reet is busy."}`)
+	if _, err := sessionStart(t, config, "--project", "site", "--agent", "claude"); err == nil || err.Error() != "reet is busy." {
+		t.Fatalf("refused with %v", err)
+	}
+}
+
+func TestAFailedStartWithNoSentenceStillSaysSo(t *testing.T) {
+	config := enrolledMachine(t, "https://example.invalid")
+	sessionController(t, config, `{"state":"failed","where":"vm"}`)
+	if _, err := sessionStart(t, config, "--project", "site", "--agent", "claude"); err == nil || err.Error() != "The session could not be started." {
+		t.Fatalf("failed with %v", err)
 	}
 }

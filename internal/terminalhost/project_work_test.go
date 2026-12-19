@@ -163,6 +163,9 @@ func TestMergeRefusesOverlappingEditsAndConflicts(t *testing.T) {
 				t.Fatal("the person's filter ran for the VM's work")
 			}
 		}},
+		{"work that spells .gitattributes as a case-insensitive file system reads it", "The work changes .GitAttributes, so merge reet/vm-vm-a yourself.", func(t *testing.T, dir string) {
+			commitOnWork(t, dir, map[string]string{".GitAttributes": "*.txt filter=t\n", "x.txt": "x\n"})
+		}, nil},
 		{"work that names its own lfs server", "The work changes sub/.lfsconfig, so merge reet/vm-vm-a yourself.", func(t *testing.T, dir string) {
 			commitOnWork(t, dir, map[string]string{"sub/.lfsconfig": "[lfs]\n\turl = https://example.invalid/lfs\n"})
 		}, nil},
@@ -294,6 +297,17 @@ func TestAPatchThatSteersGitOrCannotBeRemovedIsSaidSo(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	writeFile(t, patch, "diff --git a/README b/README\n--- a/README\n+++ b/README\n@@ -1 +1 @@\n-hello\n+changed\n"+
+		"diff --git a/sub/.LFSConfig b/sub/.LFSConfig\nnew file mode 100644\n--- /dev/null\n+++ b/sub/.LFSConfig\n@@ -0,0 +1 @@\n+[lfs]\n")
+	refusedSaying(t, landWork(t, home, terminalproto.ProjectWork{Action: "merge", Dir: dir, Patch: patch}),
+		"The work changes sub/.LFSConfig, so apply "+patch+" yourself.")
+	if data, _ := os.ReadFile(filepath.Join(dir, "README")); string(data) != "hello\n" {
+		t.Fatalf("README is %q", data)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "sub")); !os.IsNotExist(err) {
+		t.Fatal("part of a refused patch was applied")
+	}
+
 	writeFile(t, patch, "diff --git a/README b/README\n--- a/README\n+++ b/README\n@@ -1 +1 @@\n-hello\n+changed\n")
 	removeLandedPatch = func(string) error { return os.ErrPermission }
 	t.Cleanup(func() { removeLandedPatch = os.Remove })
@@ -301,5 +315,18 @@ func TestAPatchThatSteersGitOrCannotBeRemovedIsSaidSo(t *testing.T) {
 		"The work was merged into "+dir+", but "+patch+" could not be removed. Remove it by hand.")
 	if data, _ := os.ReadFile(filepath.Join(dir, "README")); string(data) != "changed\n" {
 		t.Fatalf("README is %q", data)
+	}
+}
+
+// The names are read as every file system git runs on reads them.
+func TestSteersGitReadsTheNameAsTheFileSystemDoes(t *testing.T) {
+	for path, want := range map[string]bool{
+		".gitattributes": true, "a/b/.GITATTRIBUTES": true, ".LfsConfig": true, ".gitattributes. ": true,
+		".git\u200cattributes": true, "sub/.lfs\ufeffconfig": true,
+		"gitattributes": false, ".gitattributes.bak": false, "a.gitattributes/x": false, ".lfsconfig/x": false,
+	} {
+		if steersGit(path) != want {
+			t.Errorf("%q: %v", path, !want)
+		}
 	}
 }

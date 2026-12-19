@@ -26,10 +26,17 @@ var removeLandedPatch = os.Remove
 
 // steersGit is whether a changed path is a file that tells git, or git-lfs, what to run or reach for the folder's
 // files: a VM's own .gitattributes could send them through the person's configured filters and merge drivers, and
-// its .lfsconfig name a host to fetch from.
+// its .lfsconfig name a host to fetch from. The name is read as a case-insensitive file system (macOS) reads it,
+// with the code points HFS+ ignores and the trailing dots and spaces NTFS drops taken away.
 func steersGit(path string) bool {
-	base := path[strings.LastIndexByte(path, '/')+1:]
-	return base == ".gitattributes" || base == ".lfsconfig"
+	base := strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, path[strings.LastIndexByte(path, '/')+1:])
+	base = strings.TrimRight(base, ". ")
+	return strings.EqualFold(base, ".gitattributes") || strings.EqualFold(base, ".lfsconfig")
 }
 
 // inProgress are what git leaves in .git while a merge, rebase, cherry-pick, revert or bisect is under way.

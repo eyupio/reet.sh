@@ -541,8 +541,10 @@ func insertFolderProject(tx *sql.Tx, uid int64, p FolderProject, note string) (F
 	if p.LegacyProjectID != "" {
 		legacy = p.LegacyProjectID
 	}
-	// Only a clone or a copy reet made can be temporary; why one was kept is the clean-up's to say.
-	p.Temporary, p.KeptBecause = p.Temporary && (p.Cloned || p.CopiedFrom != ""), ""
+	// Only a clone or a copy reet made, or an empty VM's home folder, can be temporary; why one was kept is the
+	// clean-up's to say.
+	emptyVM := p.Dir == terminalproto.VMGuestHome && p.Origin == "" && !p.IsRepo
+	p.Temporary, p.KeptBecause = p.Temporary && (p.Cloned || p.CopiedFrom != "" || emptyVM), ""
 	_, err = tx.Exec(`INSERT INTO folder_projects(id,user_id,host,dir,name,name_key,is_repo,base_branch,worktree_default,pull_latest,default_tool,default_model,default_effort,default_yolo,starter_prompt,colour,origin,cloned,copied_from,temporary,position,legacy_project_id,note,created_at,updated_at,version)
 		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`,
 		p.ID, uid, p.Host, p.Dir, p.Name, nameKey(p.Name), p.IsRepo, p.BaseBranch, p.WorktreeDefault, p.PullLatest, p.DefaultTool, p.DefaultModel, p.DefaultEffort, p.DefaultYolo, p.StarterPrompt, p.Colour, p.Origin, p.Cloned, p.CopiedFrom, p.Temporary, p.Position, legacy, note, t, t)

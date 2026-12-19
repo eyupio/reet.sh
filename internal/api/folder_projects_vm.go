@@ -133,11 +133,13 @@ func (s *server) vmForClone(id string, job *cloneJob) (vm, host store.SyncAgent,
 		case <-time.After(min(vmLookEvery, vmConnectWait)):
 		}
 	}
-	if caps, err := s.st.RemoteCapabilitiesFor(uid, vm.ID); !job.copy && (err != nil || !caps.Capabilities.RepoClone) {
+	if caps, err := s.st.RemoteCapabilitiesFor(uid, vm.ID); !job.copy && !job.empty && (err != nil || !caps.Capabilities.RepoClone) {
 		return failed("repo_clone_unsupported", name+" cannot clone: its template has no git or no GitHub CLI. Run reet agent vm prepare on "+host.Host+" again.")
 	}
 	job.agent = vm.ID
-	s.clones.stage(id, stageClone)
+	if !job.empty {
+		s.clones.stage(id, stageClone)
+	}
 	return vm, host, "", ""
 }
 

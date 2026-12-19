@@ -21,8 +21,8 @@ type vmChoiceAnswer struct {
 // vmChoiceFor is the Go twin of the web's vmChoice (web/src/lib/vmHost.ts), so MCP and the command word a refusal
 // as the web does; testdata/vm_choice.json keeps the two the same. caps is what host last reported (nil for none),
 // repo the project's GitHub remote, folder whether its folder may be copied in, pipelines a Factory start (which
-// clones), and project the name the no-remote sentence uses.
-func vmChoiceFor(host string, caps *terminalproto.Capabilities, repo string, folder, pipelines bool, project string) vmChoiceAnswer {
+// clones), shell a plain terminal (which may start in an empty VM), and project the name the no-remote sentence uses.
+func vmChoiceFor(host string, caps *terminalproto.Capabilities, repo string, folder, pipelines, shell bool, project string) vmChoiceAnswer {
 	if caps == nil {
 		caps = &terminalproto.Capabilities{}
 	}
@@ -59,9 +59,9 @@ func vmChoiceFor(host string, caps *terminalproto.Capabilities, repo string, fol
 		return no(host + " needs a newer reet to start a session in a reet microVM.")
 	case len(a.Sources) == 0 && pipelines:
 		return no("A pipeline's reet microVM clones its project from GitHub, and this project has no GitHub remote.")
-	case len(a.Sources) == 0:
+	case len(a.Sources) == 0 && !shell:
 		return no("Choose a project, or From GitHub, to start in a reet microVM.")
-	case len(a.Off) == len(a.Sources):
+	case len(a.Sources) > 0 && len(a.Off) == len(a.Sources):
 		return no(a.Off[a.Sources[len(a.Sources)-1]])
 	}
 	a.Offer = true

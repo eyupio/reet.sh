@@ -3386,14 +3386,52 @@ try {
       expect(creates[0].agentId).toBe(vm)
       await expect(page.locator('.desk-pane')).toHaveAttribute('aria-label', /on studio · reet microVM$/)
       unlisted = false
-      // New tab does not list the VM.
+      // New tab does not list the VM as a machine.
       await page.getByRole('button', { name: 'New tab' }).click()
       await page.getByRole('menuitem', { name: 'New shell…' }).click()
       await expect(page.getByRole('dialog', { name: 'New shell' })).toBeVisible()
-      await expect(page.getByRole('dialog').getByText('reet microVM')).toHaveCount(0)
+      await expect(page.getByRole('dialog', { name: 'New shell' }).getByLabel('Machine').locator('option')).toHaveText(['studio'])
       await page.keyboard.press('Escape')
     } finally { for (const k of ['repoClone', 'vmMake', 'vmEnd', 'vmHost']) delete machines[0].capabilities[k] }
     console.log('ok - a VM session started from a desk is on the desk, named for its host')
+  }
+
+  // ── New shell can start in a reet microVM: empty for the home folder, with a project's code for its folder ──
+  {
+    reset()
+    const vm = 'vmagent00000000000002'
+    const site = { id: 'fp-site', host: agent, machine: 'studio', dir: '/home/dev/site', name: 'site', isRepo: true, baseBranch: 'main', worktreeDefault: 'inherit', defaultTool: '', defaultModel: '', hasStarterPrompt: false, note: '', position: 0, createdAt: 1, updatedAt: 1, version: 1, origin: 'acme/site' }
+    const empty = { ...site, id: 'fp-empty', host: vm, machine: 'vm-b52e.studio', dir: '/home/ubuntu', name: 'ubuntu', isRepo: false, origin: '', temporary: true }
+    Object.assign(machines[0].capabilities, { vmMake: true, vmEnd: true, vmHost: { maxVMs: 2, cpus: 2, memoryMiB: 4096, diskGiB: 20, signIns: ['GH_TOKEN'] } })
+    folderProjects = [site]
+    cloneReads = [{ state: 'cloning', stage: 'vm' }, { state: 'done', project: empty }]
+    try {
+      await openDesk()
+      await quiet()
+      await page.getByRole('button', { name: 'New tab' }).click()
+      await page.getByRole('menuitem', { name: 'New shell…' }).click()
+      const dialog = page.getByRole('dialog', { name: 'New shell' })
+      const runs = dialog.getByRole('radiogroup', { name: 'Runs', exact: true })
+      // The focused pane's folder is no project: nothing is offered for it.
+      await expect(dialog.getByRole('textbox', { name: 'Folder' })).toHaveValue('/home/dev/PROD_reet')
+      await expect(runs).toHaveCount(0)
+      await dialog.getByRole('textbox', { name: 'Folder' }).fill('/home/dev/site')
+      await expect(runs.getByRole('radio', { name: 'In a reet microVM', exact: true })).toBeChecked()
+      await dialog.getByRole('textbox', { name: 'Folder' }).fill('')
+      await expect(runs.getByRole('radio', { name: 'On the machine', exact: true })).toBeChecked()
+      await runs.getByRole('radio', { name: 'In a reet microVM', exact: true }).check()
+      folderProjects = [site, empty]
+      fleetVMs = [{ ...machines[0], agentId: vm, host: 'vm-b52e.studio', parentId: agent, capabilities: { ...machines[0].capabilities, vmHost: undefined, vmMake: undefined, vmEnd: undefined } }]
+      await dialog.getByRole('button', { name: 'Open tab' }).click()
+      await expect(dialog).toHaveCount(0, { timeout: 15000 })
+      expect(clones).toEqual([{ host: agent, repo: '', name: '', temporary: true, vm: true, empty: true }])
+      expect(creates).toHaveLength(1)
+      expect(creates[0]).toMatchObject({ agentId: vm, dir: '/home/ubuntu', projectId: 'fp-empty' })
+      expect(creates[0].tool).toBeUndefined()
+      await quiet()
+      expect(Object.values(lastDoc().tabs.at(-1).panes)[0]).toMatchObject({ host: vm, kind: 'shell', dir: '/home/ubuntu' })
+    } finally { for (const k of ['vmMake', 'vmEnd', 'vmHost']) delete machines[0].capabilities[k] }
+    console.log('ok - New shell can start in a reet microVM')
   }
 
   // ── Templates are listed under their own heading, with Open, Rename and Delete ──

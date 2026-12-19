@@ -3,14 +3,18 @@
   import { shell } from '../dialogShell'
   import FolderBrowser from '../home/FolderBrowser.svelte'
   import { validateFolderInput } from '../folderBrowser'
-  import type { TerminalMachine } from '../terminal/api'
+  import type { FolderProject, TerminalMachine } from '../terminal/api'
+  import TerminalRuns from '../TerminalRuns.svelte'
+  import type { RunsSource } from '../vmHost'
   import type { Split } from './tree'
 
   // New tab: a plain shell on a machine, in a folder (typed, or found with the machine's folder browser). It starts on the
   // focused pane's machine and folder. Opening it is the press that starts the shell; nothing starts before. A pane's
   // Choose a folder and Choose a machine use the same fields under their own title (`fixed` keeps the pane's machine).
-  let { machines, agentId: startAgent = '', dir: startDir = '', title = 'New shell', aside = 'A plain shell, in the folder you choose. Desks are saved to your account, and opening one never starts a shell.', submit: submitLabel = 'Open tab', busyLabel = 'Opening…', fixed = false, browsing = false, beside: canBeside = false, splitChoices, recentFolders, oncreate, onclose }: {
+  let { machines, agentId: startAgent = '', dir: startDir = '', title = 'New shell', aside = 'A plain shell, in the folder you choose. Desks are saved to your account, and opening one never starts a shell.', submit: submitLabel = 'Open tab', busyLabel = 'Opening…', fixed = false, browsing = false, beside: canBeside = false, splitChoices, recentFolders, projects, oncreate, onclose }: {
     machines: TerminalMachine[]
+    /** The account's projects: given, the shell may start in a reet microVM (In a reet microVM / On the machine). */
+    projects?: FolderProject[]
     splitChoices?: Split[]
     recentFolders?: ReadonlyMap<string, string>
     agentId?: string
@@ -25,8 +29,9 @@
     browsing?: boolean
     /** Offer to open the shell as a pane beside the focused one, on this tab, instead of in a tab of its own. */
     beside?: boolean
-    /** Starts the shell and adds the tab, or the pane when `beside`; a refusal is thrown and shown here. */
-    oncreate: (agentId: string, dir: string, place: 'tab' | Split) => Promise<void>
+    /** Starts the shell and adds the tab, or the pane when `beside`; a refusal is thrown and shown here. `vm`: in a new
+     *  reet microVM, with that project's code or none. */
+    oncreate: (agentId: string, dir: string, place: 'tab' | Split, vm?: { project?: FolderProject; from: RunsSource }) => Promise<void>
     onclose: () => void
   } = $props()
 
@@ -45,6 +50,8 @@
   const machine = $derived(usable.find(m => m.agentId === agentId))
   const recentFolder = $derived(recentFolders?.get(agentId))
   const canBrowse = $derived(!!machine?.ready && !!machine.capabilities?.browse && !machine.capabilities.browseOff)
+  const project = $derived(projects?.find(p => p.host === agentId && !!dir.trim() && p.dir === dir.trim()))
+  let vm = $state(false), from = $state<RunsSource>('github')
 
   onMount(() => {
     dialog?.showModal()
@@ -64,7 +71,7 @@
     folderBad = false
     busy = true; error = ''
     try {
-      await oncreate(machine.agentId, folder, canBeside || splitChoices ? where : 'tab')
+      await oncreate(machine.agentId, folder, canBeside || splitChoices ? where : 'tab', vm ? { project, from } : undefined)
       dialog?.close()
       onclose()
     } catch (e) {
@@ -92,6 +99,7 @@
         <div class="folder"><input bind:this={folderInput} aria-label="Folder" bind:value={dir} aria-invalid={folderBad} aria-describedby={folderBad ? folderErrorId : undefined} placeholder="~/project" autocomplete="off" spellcheck="false" /><button type="button" class="btn" disabled={!canBrowse} title={canBrowse ? '' : 'This machine cannot list its folders just now.'} onclick={() => (browse = !browse)}>Browse</button></div>
         {#if folderBad}<p id={folderErrorId} class="bad" role="alert">{error}</p>{/if}
       </label>
+      {#if projects}<TerminalRuns id={`${titleId}-runs`} {machine} {project} folder={dir} disabled={busy} bind:vm bind:from />{/if}
       {#if recentFolder && recentFolder !== dir}
         <button class="btn quiet recent-folder" type="button" title={recentFolder} onclick={() => { dir = recentFolder; error = ''; folderBad = false; folderInput?.focus() }}>Use last folder: {recentFolder}</button>
       {/if}

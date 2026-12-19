@@ -303,7 +303,7 @@ func (s *server) planSessionStart(uid int64, in sessionStartInput) (sessionPlan,
 	if reported, err := s.st.RemoteCapabilitiesFor(uid, machine.ID); err == nil {
 		caps = &reported.Capabilities
 	}
-	choice := vmChoiceFor(machine.Host, caps, repo, project.ID != "", false, project.Name)
+	choice := vmChoiceFor(machine.Host, caps, repo, project.ID != "", false, false, project.Name)
 	plan := sessionPlan{agent: machine.ID, host: machine.Host, where: in.Where,
 		create: terminalproto.Create{Tool: strings.ToLower(in.Tool), Model: in.Model, Effort: in.Effort, Prompt: in.Prompt}}
 	switch {

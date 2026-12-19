@@ -14,7 +14,7 @@ export const refusalSentence = e => e.message
 export const addFromGitHub = (...args) => globalThis.api.addFromGitHub(...args)
 export const cloneStatus = (...args) => globalThis.api.cloneStatus(...args)`)
 const githubRepo = asURL(compile('./githubRepo.ts').replace('CLONE_POLL_MS = 2000', 'CLONE_POLL_MS = 2'))
-const { cloneForStart, vmStageLine } = await import(asURL(compile('./cloneForStart.ts').replace("'./githubRepo'", JSON.stringify(githubRepo)).replace("'./terminal/api'", JSON.stringify(api))))
+const { cloneForStart, vmStageLine, vmForTerminal } = await import(asURL(compile('./cloneForStart.ts').replace("'./githubRepo'", JSON.stringify(githubRepo)).replace("'./terminal/api'", JSON.stringify(api))))
 
 const known = { id: 'p1', host: 'm1', name: 'reet', dir: '/home/dev/reet/repos/acme/reet', origin: 'acme/reet', cloned: true }
 const made = { id: 'p2', host: 'vmagent1', name: 'reet', dir: '/home/ubuntu/reet/repos/acme/reet', origin: 'acme/reet', cloned: true, temporary: true }
@@ -83,4 +83,27 @@ test('the VM steps read as the copy or the clone they are', () => {
   assert.equal(vmStageLine('clone', 'acme/reet', 'studio'), 'Cloning acme/reet in the microVM…')
   assert.equal(vmStageLine('clone', '', 'studio'), 'Copying the folder into the microVM…')
   assert.equal(vmStageLine('skills', 'acme/reet', 'studio'), 'Fetching skills…')
+})
+
+test('an empty VM for a terminal asks for no repository, whatever is typed, and a terminal off a VM cannot be empty', async () => {
+  const empty = { id: 'p3', host: 'vmagent1', name: 'ubuntu', dir: '/home/ubuntu', temporary: true }
+  const asked = standIn([{ state: 'cloning', stage: 'connect' }, { state: 'done', project: empty }])
+  const lines = []
+  assert.deepEqual(await cloneForStart('m1', 'studio', 'not a repo', [known], new AbortController().signal, { vm: true, empty: true, onwaiting: line => lines.push(line) }), { project: empty })
+  assert.deepEqual(asked, [{ host: 'm1', repo: '', options: { temporary: true, vm: true, empty: true } }])
+  assert.deepEqual([...new Set(lines)], ['Starting a reet microVM on studio…'])
+  assert.deepEqual(await cloneForStart('m1', 'studio', '', [known], new AbortController().signal, { empty: true }), { sentence: 'Write the repository as owner/name, or paste its github.com link.', field: 'repo' })
+  assert.equal(asked.length, 1)
+})
+
+test('a terminal\'s microVM takes its project\'s code as an agent start does, or is empty without one', async () => {
+  const machine = { agentId: 'm1', host: 'studio' }
+  const saved = { id: 'fp-saved', host: 'm1', name: 'site', dir: '/home/dev/site', remote: 'acme/site' }
+  let asked = standIn([{ state: 'done', project: made }])
+  assert.deepEqual(await vmForTerminal(machine, saved, 'folder', [], new AbortController().signal), { agentId: 'vmagent1', project: made, launch: { dir: made.dir, projectId: 'p2' } })
+  assert.deepEqual(asked, [{ host: 'm1', repo: 'acme/site', options: { temporary: true, vm: true, like: 'fp-saved', from: 'folder' } }])
+  const empty = { id: 'p3', host: 'vmagent1', name: 'ubuntu', dir: '/home/ubuntu', temporary: true }
+  asked = standIn([{ state: 'done', project: empty }])
+  assert.deepEqual(await vmForTerminal(machine, undefined, 'github', [], new AbortController().signal), { agentId: 'vmagent1', project: empty, launch: { dir: '/home/ubuntu', projectId: 'p3' } })
+  assert.deepEqual(asked, [{ host: 'm1', repo: '', options: { temporary: true, vm: true, empty: true } }])
 })

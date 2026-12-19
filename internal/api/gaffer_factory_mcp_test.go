@@ -586,7 +586,7 @@ func TestAnMCPOutcomeAskedForVMsOnAMachineThatCannotIsRefused(t *testing.T) {
 	if _, err := s.st.BeginRemoteConnectionFor(user.ID, mustProject(t, s, user.ID, project).Host, strings.Repeat("2", 32), terminalproto.Capabilities{ProtocolVersion: 1, OS: "linux", OSUser: "test", TerminalEnabled: true, TerminalControl: true, Readiness: terminalproto.Ready, ACP: true}); err != nil {
 		t.Fatal(err)
 	}
-	want := vmChoiceFor("studio", &terminalproto.Capabilities{OS: "linux"}, "acme/site", false, true, "site").Why
+	want := vmChoiceFor("studio", &terminalproto.Capabilities{OS: "linux"}, "acme/site", false, true, false, "site").Why
 	if _, err := s.executeMCPFactory(context.Background(), write, "reet_start_outcome", vmStartArgs(project, 1, true)); err == nil || err.Error() != want+" Nothing was started." {
 		t.Fatalf("refused with %v, not %q", err, want)
 	}

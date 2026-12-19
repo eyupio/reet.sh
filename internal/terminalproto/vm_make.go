@@ -53,8 +53,10 @@ func SupportsVMCopy(features string) bool { return ParseFeatures(features).Has(V
 const (
 	MaxVMWorkName  = 300
 	MaxVMWorkNames = 20
+	// VMGuestHome is the guest's home folder, where a terminal in an empty VM starts.
+	VMGuestHome = "/home/ubuntu"
 	// VMGuestRepos is the folder in the guest that holds a copied project, as <VMGuestRepos>/<name>.
-	VMGuestRepos = "/home/ubuntu/reet/repos"
+	VMGuestRepos = VMGuestHome + "/reet/repos"
 )
 
 // VMCopy names the folder to copy into the VM. The controller sends only a saved project's Dir.

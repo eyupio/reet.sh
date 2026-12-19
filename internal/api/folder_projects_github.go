@@ -65,6 +65,9 @@ type cloneJob struct {
 	// copy: the VM gets a copy of like's folder from its host in place of a
 	// clone from GitHub, and its work comes back beside that folder.
 	copy bool
+	// empty: the VM gets no code at all, for a plain terminal in its home
+	// folder, and nothing comes back from it.
+	empty bool
 	// withoutSkills: the VM follows the library and had reported no skills
 	// when the wait for them ran out.
 	withoutSkills bool
@@ -245,8 +248,14 @@ func (s *server) folderProjectFromGitHub(w http.ResponseWriter, r *http.Request)
 		// From: where the VM's code comes from, "github" (the default) or
 		// "folder", a copy of like's folder made by its machine.
 		From string `json:"from"`
+		// Empty: a new VM with no code in it, for a plain terminal.
+		Empty bool `json:"empty"`
 	}
 	if !folderProjectBody(w, r, &in) {
+		return
+	}
+	if in.Empty && (!in.VM || in.Like != "" || in.Repo != "" || in.From != "") {
+		writeErrCode(w, http.StatusUnprocessableEntity, "empty_needs_vm", "", "Only a reet microVM can start empty, with no project or repository.", "")
 		return
 	}
 	copied := in.From == "folder"
@@ -279,7 +288,7 @@ func (s *server) folderProjectFromGitHub(w http.ResponseWriter, r *http.Request)
 	}
 	// A copy needs no repository: the folder is the project's own.
 	owner, repo, ok := terminalproto.ParseGitHubRepo(in.Repo)
-	if !ok && !copied {
+	if !ok && !copied && !in.Empty {
 		writeErrCode(w, http.StatusUnprocessableEntity, "invalid_repo", "repo", sentenceInvalidRepo, "")
 		return
 	}
@@ -325,7 +334,7 @@ func (s *server) folderProjectFromGitHub(w http.ResponseWriter, r *http.Request)
 		writeErrCode(w, http.StatusConflict, "vm_copy_unsupported", "", sentenceNoCopy(machine, caps.Capabilities.ProjectWork), "")
 		return
 	}
-	job := cloneJob{uid: uid, agent: in.Host, owner: owner, repo: repo, name: name, temporary: in.Temporary || in.VM, vm: in.VM, host: in.Host, like: like, copy: copied}
+	job := cloneJob{uid: uid, agent: in.Host, owner: owner, repo: repo, name: name, temporary: in.Temporary || in.VM, vm: in.VM, host: in.Host, like: like, copy: copied, empty: in.Empty}
 	id, dir, fresh, err := s.clones.start(job)
 	if errors.Is(err, errCloneLimit) {
 		writeErrCode(w, http.StatusTooManyRequests, "clone_limit", "", sentenceCloneLimit, "")
@@ -337,6 +346,9 @@ func (s *server) folderProjectFromGitHub(w http.ResponseWriter, r *http.Request)
 	}
 	if copied {
 		dir = terminalproto.VMGuestRepos + "/" + terminalproto.VMWorkName(like.Dir)
+	}
+	if in.Empty {
+		dir = terminalproto.VMGuestHome
 	}
 	if fresh {
 		// The job holds no part of the request: it reads only its own copy of
@@ -383,9 +395,12 @@ func (s *server) runClone(id string, job cloneJob) {
 			s.clones.finish(id, store.FolderProject{}, code, s.vmLeft(job.uid, vm.ID, name, host, sentence))
 		}
 	}
-	// A copy is in the VM once it runs, where its host put it.
+	// A copy is in the VM once it runs, where its host put it; an empty VM has only its home folder.
 	result := terminalproto.RepoCloneResult{Dir: terminalproto.VMGuestRepos + "/" + terminalproto.VMWorkName(job.like.Dir), DefaultBranch: job.like.BaseBranch}
-	if !job.copy {
+	if job.empty {
+		result = terminalproto.RepoCloneResult{Dir: terminalproto.VMGuestHome}
+	}
+	if !job.copy && !job.empty {
 		ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.RepoCloneCallTimeout)
 		defer cancel()
 		var err error
@@ -404,7 +419,8 @@ func (s *server) runClone(id string, job cloneJob) {
 		failed(refusal.code, refusal.sentence)
 		return
 	}
-	if job.vm && s.vmAwaitSkills(id, job.uid, vm) {
+	// A plain terminal starts no agent, so it does not wait for the VM's skills.
+	if job.vm && !job.empty && s.vmAwaitSkills(id, job.uid, vm) {
 		s.clones.noSkills(id)
 	}
 	s.clones.finish(id, saved, "", "")
@@ -422,6 +438,9 @@ func (s *server) saveCloned(job cloneJob, result terminalproto.RepoCloneResult) 
 	if job.copy {
 		// A copy came from no repository: it is the folder of the project it was copied from.
 		p.Origin, p.CopiedFrom = "", job.like.ID
+	}
+	if job.empty {
+		p.Origin, p.IsRepo = "", false
 	}
 	var like *store.FolderProject
 	if job.like.ID != "" {

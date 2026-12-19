@@ -15,7 +15,7 @@ const project = {id:'fp-vm',host:VM,machine:'vm-a41f.studio',dir:'/home/ubuntu/r
 const FRESH = "A fresh reet microVM from this machine's template. Nothing else on studio is visible to it."
 
 // One dialog, opened on a machine with `extra` capabilities. `answers` are the clone's status reads, in order.
-async function open({width, theme, extra, answers, routes = {}, known = [], vmExtra = {}, vmProject = project}) {
+async function open({width, theme, extra, answers, routes = {}, known = [], vmExtra = {}, vmProject = project, terminal = false}) {
  const seen = {clones:[], creates:[], vms:[]}
  const reads = [...answers]
  const opened = await openWorkspace(browser, {width, height:900, theme, touch:width<=800, sessionFocus:false, terminalStatus:active, terminalMachines:[], routes:{
@@ -23,7 +23,7 @@ async function open({width, theme, extra, answers, routes = {}, known = [], vmEx
   '/api/v2/terminal/sessions': req => {
    if (req.method() !== 'POST') return {sessions:seen.creates.length ? [seen.session] : []}
    const body = req.postDataJSON(); seen.creates.push(body)
-   seen.session = {id:'s-new',agentId:body.agentId,title:body.title||'site',state:'running',createdAt:now,updatedAt:now,exitCode:null,tool:'claude'}
+   seen.session = {id:'s-new',agentId:body.agentId,title:body.title||'site',state:'running',createdAt:now,updatedAt:now,exitCode:null,...(body.tool || body.launch?.tool ? {tool:'claude'} : {})}
    return seen.session
   },
   '/api/v2/folder-projects': () => ({projects:[...known, ...(seen.vms.length ? [vmProject] : [])],savedWaiting:0}),
@@ -39,6 +39,7 @@ async function open({width, theme, extra, answers, routes = {}, known = [], vmEx
   '/api/v2/terminal/commands': {commands:[]},
   '/api/v2/settings/yolo': {allowed:true, changedBy:'Sam'},
   '/api/v2/terminal/worktrees/status': {path:'',branch:'',changed:0,unpushed:0,paths:[],unreferenced:0,hidden:0,nested:false,incomplete:false},
+  '/api/v2/machines/health': {serverNow:Date.now(),machines:[{agentId:A,host:'studio',state:'connected',capabilities:{...caps,...extra},connection:{connected:true,reportFresh:true,missedProbes:0,reconnects:0,path:'direct'}}]},
   ...routes,
  }})
  await opened.page.route('**/api/v2/terminal/sessions/*/attachments', route => route.fulfill({json:{ticket:'vm-start-ticket-0001'}}))
@@ -50,7 +51,8 @@ async function open({width, theme, extra, answers, routes = {}, known = [], vmEx
  const toggle = page.locator('.workspace-actions [aria-controls="terminal-sessions"]')
  await expect(async () => { if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click(); await expect(entry).toBeVisible({timeout:1000}) }).toPass()
  await entry.click()
- await page.getByRole('dialog', {name:'New session', exact:true}).getByRole('button', {name:'Agent session', exact:true}).click()
+ await page.getByRole('dialog', {name:'New session', exact:true}).getByRole('button', {name:terminal ? 'Terminal session' : 'Agent session', exact:true}).click()
+ if (terminal) return {...opened, dialog:page.getByRole('dialog', {name:'New terminal session', exact:true}), seen}
  const dialog = page.getByRole('dialog', {name:'Start an agent', exact:true})
  await dialog.getByRole('combobox', {name:'Project', exact:true}).selectOption({label:'A repository from GitHub…'})
  return {...opened, dialog, seen}
@@ -386,6 +388,74 @@ try {
    await startOn(dialog)
    await expect.poll(() => seen.clones.length, {timeout:15000}).toBe(1)
    expect(seen.clones[0].from).toBe('github')
+  } finally { await context.close() }
+ }
+ // A plain terminal from the New terminal form: a home-folder shell starts on the machine unless the VM is chosen, and
+ // then in an empty reet microVM; a project's folder starts in a reet microVM by default, with that project's code.
+ const empty = {...project, id:'fp-empty', dir:'/home/ubuntu', name:'ubuntu', isRepo:false, baseBranch:'', origin:'', cloned:false}
+ const siteProject = {...project, id:'fp-site', host:A, machine:'studio', dir:'/home/dev/site', cloned:false, temporary:false}
+ const folder = dialog => dialog.getByRole('textbox', {name:'Folder', exact:true})
+ for (const [width, theme] of [[1440,'light'],[390,'dark']]) {
+  const {page, context, dialog, seen, errors} = await open({width, theme, extra:able, terminal:true, known:[siteProject], vmProject:empty, answers:[{state:'cloning',stage:'vm'},{state:'done',project:empty}]})
+  try {
+   await expect(runs(dialog).getByRole('radio', {name:'On the machine', exact:true})).toBeChecked()
+   await expect(runs(dialog).getByRole('radio', {name:'In a reet microVM', exact:true})).not.toBeChecked()
+   await expect(runs(dialog).getByText('Runs on studio itself.', {exact:true})).toBeVisible()
+   // A project's folder: the VM first, its code from GitHub, and the copy waits for the machine.
+   await folder(dialog).fill(siteProject.dir)
+   await expect(runs(dialog).getByRole('radio', {name:'In a reet microVM', exact:true})).toBeChecked()
+   await expect(dialog.getByRole('radiogroup', {name:'Code', exact:true}).getByRole('radio', {name:'Latest from GitHub', exact:true})).toBeChecked()
+   await expect(dialog.getByText('Update reet on studio to copy folders into VMs.', {exact:true})).toBeVisible()
+   // A folder that is no project offers no VM; the home folder offers it again, not chosen.
+   await folder(dialog).fill('/home/dev/elsewhere')
+   await expect(runs(dialog)).toHaveCount(0)
+   await folder(dialog).fill('')
+   await expect(runs(dialog).getByRole('radio', {name:'On the machine', exact:true})).toBeChecked()
+   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no sideways scroll').toBe(true)
+   await runs(dialog).getByRole('radio', {name:'In a reet microVM', exact:true}).check()
+   await expect(runs(dialog).getByText(FRESH, {exact:true})).toBeVisible()
+   if (shots) await page.screenshot({path:`${shots}/vm-terminal-${width}-${theme}.png`})
+   await dialog.getByRole('button', {name:'New terminal', exact:true}).click()
+   await expect.poll(() => seen.creates.length, {timeout:15000}).toBe(1)
+   expect(seen.clones).toEqual([{host:A, repo:'', name:'', temporary:true, vm:true, empty:true}])
+   expect(seen.creates[0].agentId).toBe(VM)
+   expect(seen.creates[0].launch ?? seen.creates[0]).toMatchObject({dir:'/home/ubuntu', projectId:'fp-empty'})
+   expect((seen.creates[0].launch ?? seen.creates[0]).tool).toBeUndefined()
+   await expect(dialog).toHaveCount(0)
+   expect(errors).toEqual([])
+  } finally { await context.close() }
+ }
+ {
+  const {context, dialog, seen, errors} = await open({width:1440, theme:'light', extra:able, terminal:true, known:[siteProject], answers:[{state:'done',project}]})
+  try {
+   await folder(dialog).fill(siteProject.dir)
+   await dialog.getByRole('button', {name:'New terminal', exact:true}).click()
+   await expect.poll(() => seen.creates.length, {timeout:15000}).toBe(1)
+   expect(seen.clones).toEqual([{host:A, repo:'acme/site', name:'', temporary:true, vm:true, like:'fp-site', from:'github'}])
+   expect(seen.creates[0].agentId).toBe(VM)
+   expect(seen.creates[0].launch ?? seen.creates[0]).toMatchObject({dir:project.dir, projectId:'fp-vm'})
+   expect(errors).toEqual([])
+  } finally { await context.close() }
+ }
+ // Home's New terminal asks where the terminal runs on a machine that offers a VM, with the same defaults.
+ {
+  const {page, context, seen, errors} = await open({width:1440, theme:'light', extra:able, terminal:true, known:[siteProject], vmProject:empty, answers:[{state:'done',project:empty}]})
+  try {
+   await page.route(url => new URL(url).pathname === '/sessions', route => route.fulfill({status:200, contentType:'text/html', body:'<title>t</title>'}))
+   await page.addInitScript(() => localStorage.setItem('reet.home.sections.1', JSON.stringify({waiting:true, working:true, machines:true})))
+   await page.goto(base)
+   await page.getByRole('region', {name:'Your machines', exact:true}).getByRole('button', {name:'New on studio'}).click()
+   await page.getByRole('menu', {name:'studio'}).getByRole('menuitem', {name:'New terminal'}).click()
+   const dialog = page.getByRole('dialog', {name:'New terminal session', exact:true})
+   await expect(runs(dialog).getByRole('radio', {name:'On the machine', exact:true})).toBeChecked()
+   await runs(dialog).getByRole('radio', {name:'In a reet microVM', exact:true}).check()
+   await dialog.getByRole('button', {name:'New terminal', exact:true}).click()
+   await expect.poll(() => seen.creates.length, {timeout:15000}).toBe(1)
+   expect(seen.clones).toEqual([{host:A, repo:'', name:'', temporary:true, vm:true, empty:true}])
+   expect(seen.creates[0].agentId).toBe(VM)
+   expect(seen.creates[0].launch ?? seen.creates[0]).toMatchObject({dir:'/home/ubuntu', projectId:'fp-empty'})
+   await expect(page).toHaveURL(/\/sessions\?/)
+   expect(errors).toEqual([])
   } finally { await context.close() }
  }
  console.log('vm-start: ok')

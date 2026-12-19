@@ -70,9 +70,10 @@ export type VMChoice = { offer: boolean; only?: true; why: string; line: string;
  * The one rule for starting in a reet microVM, for every start surface: whether to offer it, why not (`why`, empty
  * exactly when offered), the line under the choice, and where the code may come from. Nothing without a machine.
  * `what.repo` is the project's GitHub remote, `what.folder` whether its folder may be copied in, `what.pipelines` a
- * Factory start (which clones), `what.project` the name used in the no-remote sentence.
+ * Factory start (which clones), `what.project` the name used in the no-remote sentence. `what.shell` a plain terminal,
+ * which may start in an empty VM with no code at all, and from which nothing comes back.
  */
-export function vmChoice(machine: { host: string; capabilities?: Capabilities } | undefined, what: { repo: string; folder: boolean; pipelines?: boolean; project?: string }): VMChoice | undefined {
+export function vmChoice(machine: { host: string; capabilities?: Capabilities } | undefined, what: { repo: string; folder: boolean; pipelines?: boolean; shell?: boolean; project?: string }): VMChoice | undefined {
   if (!machine) return undefined
   const caps = machine.capabilities
   const report = caps?.vmHost
@@ -93,9 +94,9 @@ export function vmChoice(machine: { host: string; capabilities?: Capabilities } 
   if (missing) return no(`${host} cannot run reet microVMs yet. ${missing.replace(/\.$/, '')}.`)
   // The controller refuses a start in a VM on a machine that cannot both make one and end it.
   if (!caps?.vmMake || !caps?.vmEnd) return no(`${host} needs a newer reet to start a session in a reet microVM.`)
-  if (!sources.length) return no(what.pipelines ? "A pipeline's reet microVM clones its project from GitHub, and this project has no GitHub remote." : 'Choose a project, or From GitHub, to start in a reet microVM.')
+  if (!sources.length && !what.shell) return no(what.pipelines ? "A pipeline's reet microVM clones its project from GitHub, and this project has no GitHub remote." : 'Choose a project, or From GitHub, to start in a reet microVM.')
   // Every source is off here; the last one added (the folder copy, else the only one) is the one to explain.
-  const off = sources.find(s => !s.off) ? '' : sources[sources.length - 1].off
+  const off = !sources.length || sources.find(s => !s.off) ? '' : sources[sources.length - 1].off
   if (off) return no(off)
   let line = `A fresh reet microVM from this machine's template. Nothing else on ${host} is visible to it.`
   if (!(report.signIns ?? []).includes('GH_TOKEN')) line += ' Its microVMs are handed no GitHub sign-in, so only a public repository can be cloned and nothing can be pushed.'

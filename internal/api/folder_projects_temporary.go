@@ -307,6 +307,22 @@ func (s *server) sweepTemporaryProject(uid int64, p store.FolderProject, now tim
 	if err != nil {
 		return
 	}
+	// An empty VM holds no code to look at or bring back: it is destroyed once nothing uses it, as a clone's VM is once
+	// its clone could be deleted. The VM must be answering, as a clone's must, or it is not idle.
+	if onVM && p.Origin == "" && p.Dir == terminalproto.VMGuestHome {
+		if !s.terminals.Ready(uid, p.Host) {
+			vmUsed(vm.ID)
+			return
+		}
+		if !claimTemporary(uid, p.ID) {
+			return
+		}
+		defer releaseTemporary(uid, p.ID)
+		if current, err := s.st.FolderProjectFor(uid, p.ID); err == nil && current.Temporary && current.Version == p.Version {
+			s.destroyDoneVM(uid, p, vm, vmHost, names, keep)
+		}
+		return
+	}
 	machine := machineLabel(names, p.Host)
 	dir, origin, ok := cloneFolder(p)
 	if !ok {
@@ -366,26 +382,12 @@ func (s *server) sweepTemporaryProject(uid int64, p store.FolderProject, now tim
 		keep(because)
 		return
 	}
-	detail := folderAuditDetail(p, names)
-	detail["origin"], detail["cloned"], detail["temporary"] = p.Origin, p.Cloned, true
 	if onVM {
-		// What uses it, and the fence, are looked at once more: the look at the clone took a while, and a VM is
-		// not put back.
-		if s.st.Fenced() || s.temporaryInUse(uid, p) || s.vmInUse(uid, p) {
-			return
-		}
-		// A VM is named NAME.HOST, and its host knows it as NAME. Its projects go with its record.
-		name, _, _ := strings.Cut(vm.Host, ".")
-		if sentence := s.removeVM(uid, vm.ID, name, vmHost); sentence != "" {
-			// The host's sentence was written for the person who pressed Destroy. Here nobody did, and a host
-			// that did not answer may have destroyed it all the same: say what was tried and what they can do.
-			keep("reet could not destroy " + name + " by itself: " + sentence + " If " + name + " is still listed on Machines, you can destroy it there.")
-			return
-		}
-		detail["agent"], detail["vm"], detail["host"] = vm.ID, name, vmHost.Host
-		s.event(uid, "system", "vm-destroy", "", detail)
+		s.destroyDoneVM(uid, p, vm, vmHost, names, keep)
 		return
 	}
+	detail := folderAuditDetail(p, names)
+	detail["origin"], detail["cloned"], detail["temporary"] = p.Origin, p.Cloned, true
 	removed, refusal := s.removeProjectClone(uid, p, machine, state.Fingerprint)
 	if refusal != nil {
 		if refusal.code == "clone_unconfirmed" {
@@ -405,6 +407,27 @@ func (s *server) sweepTemporaryProject(uid int64, p store.FolderProject, now tim
 		return
 	}
 	s.event(uid, "system", "project-remove", "", detail)
+}
+
+// destroyDoneVM destroys the VM vm, on host, whose temporary project p nothing uses any more, and records it; a VM it
+// could not destroy keeps p, which says why. It is the caller's to hold p's mark.
+func (s *server) destroyDoneVM(uid int64, p store.FolderProject, vm, host store.SyncAgent, names map[string]string, keep func(string)) {
+	// What uses it, and the fence, are looked at once more: the look before took a while, and a VM is not put back.
+	if s.st.Fenced() || s.temporaryInUse(uid, p) || s.vmInUse(uid, p) {
+		return
+	}
+	// A VM is named NAME.HOST, and its host knows it as NAME. Its projects go with its record.
+	name, _, _ := strings.Cut(vm.Host, ".")
+	if sentence := s.removeVM(uid, vm.ID, name, host); sentence != "" {
+		// The host's sentence was written for the person who pressed Destroy. Here nobody did, and a host
+		// that did not answer may have destroyed it all the same: say what was tried and what they can do.
+		keep("reet could not destroy " + name + " by itself: " + sentence + " If " + name + " is still listed on Machines, you can destroy it there.")
+		return
+	}
+	detail := folderAuditDetail(p, names)
+	detail["origin"], detail["cloned"], detail["temporary"] = p.Origin, p.Cloned, true
+	detail["agent"], detail["vm"], detail["host"] = vm.ID, name, host.Host
+	s.event(uid, "system", "vm-destroy", "", detail)
 }
 
 // bringWork ends the copied VM vm, on host, by having host bring its work back beside the folder of the project p was

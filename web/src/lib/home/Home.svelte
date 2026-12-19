@@ -13,7 +13,9 @@
     refusalSentence, type FolderProject, type MachineHealth, type ProjectGroup, type ProjectWork, listProjectWork, type TerminalMachine, type TerminalSession } from '../terminal/api'
   import { notStartedText, refusalText, titleFor } from '../agentLaunch'
   import { hasPending } from '../attention'
-  import { sessionMachines } from '../vmHost'
+  import { sessionMachines, vmChoice, type RunsSource } from '../vmHost'
+  import { vmForTerminal, type TerminalVM } from '../cloneForStart'
+  import TerminalRuns from '../TerminalRuns.svelte'
   import { announceWaiting, fleetCards, handedProjects, reporting, inFlight, projectRunning, projectWorktrees, sessionOwners, type FleetCard, type GroupBy, type HomeSession } from '../home'
   import { clampRailWidth, RAIL_DEFAULT, readWidth } from '../shell/workspaceLayout'
   import type { LaunchDefaults } from '../launchBar'
@@ -590,22 +592,41 @@
   // A terminal session is a shell on the machine: no agent, no prompt, no project. It goes straight to the new session.
   // A request whose reply was lost is kept per machine and sent again with the same request id, exactly as the launch
   // bar's Start does, so choosing New terminal twice can never make a second shell.
-  type ShellRequest = { requestId: string; title: string }
+  // `made`: the reet microVM a terminal in one was given, so asking again starts there and never makes a second.
+  type ShellRequest = { requestId: string; title: string; made?: TerminalVM }
   let shellRequests = $state<Record<string, ShellRequest>>({})
   let shellStarting = ''
   function forgetShell(key: string) { const next = { ...shellRequests }; delete next[key]; shellRequests = next }
+  // Where the terminal runs is asked first wherever its machine offers a reet microVM (TerminalRuns chooses the default);
+  // a machine that offers none starts the shell at once, as before.
+  let terminalRuns = $state<{ agentId: string; project?: FolderProject; opener: HTMLElement | null } | null>(null)
+  let runsVM = $state(false), runsFrom = $state<RunsSource>('github')
   // With a project the shell opens in its folder and belongs to it; its request is kept apart from the machine's own.
-  async function startTerminalOn(agentId: string, opener?: HTMLElement | null, project?: FolderProject) {
+  async function startTerminalOn(agentId: string, opener?: HTMLElement | null, project?: FolderProject, where?: { vm: boolean; from: RunsSource }) {
     if (shellStarting) return
-    const why = readiness(terminals?.find(m => m.agentId === agentId))
+    const machine = terminals?.find(m => m.agentId === agentId)
+    const why = readiness(machine)
     if (why) { notice = { text: why, bad: true }; opener?.focus(); return }
-    const key = project ? `${agentId}:${project.id}` : agentId
+    if (!where && vmChoice(machine, { repo: project?.origin || project?.remote || '', folder: !!project, shell: true, project: project?.name })?.offer) { terminalRuns = { agentId, project, opener: opener ?? null }; return }
+    const key = `${project ? `${agentId}:${project.id}` : agentId}${where?.vm ? ':vm' : ''}`
     const request = shellRequests[key] ?? { requestId: crypto.randomUUID(), title: titleFor('', project?.dir ?? '') }
     if (!shellRequests[key]) shellRequests = { ...shellRequests, [key]: request }
     shellStarting = key
     notice = null
     try {
-      const session = await createTerminal(agentId, request.requestId, request.title, 100, 30, bounded(), project ? { dir: project.dir, projectId: project.id } : undefined)
+      if (where?.vm && !request.made && machine) {
+        notice = { text: `Starting a reet microVM on ${machine.host}…`, bad: false }
+        const ready = await vmForTerminal(machine, project, where.from, projects ?? [], AbortSignal.any([life.signal, AbortSignal.timeout(300000)]), line => { if (!life.signal.aborted) notice = { text: line, bad: false } })
+        if (life.signal.aborted) return
+        if ('signedout' in ready) { life.abort(); onsignedout(new UnauthorizedError()); return }
+        if ('sentence' in ready) { forgetShell(key); notice = { text: ready.sentence || 'The new microVM took too long. A microVM may still have been made; reet removes an unused one after about half an hour.', bad: true }; return }
+        if (projects && !projects.some(p => p.id === ready.project.id)) projects = [...projects, ready.project]
+        request.made = ready
+        shellRequests = { ...shellRequests, [key]: request }
+      }
+      const launch = request.made?.launch ?? (project ? { dir: project.dir, projectId: project.id } : undefined)
+      const signal = request.made ? AbortSignal.any([life.signal, AbortSignal.timeout(60000)]) : bounded()
+      const session = await createTerminal(request.made?.agentId ?? agentId, request.requestId, request.title, 100, 30, signal, launch)
       if (life.signal.aborted) return
       const notStarted = notStartedText(session.state)
       if (notStarted) { forgetShell(key); notice = { text: notStarted, bad: true }; return }
@@ -616,7 +637,9 @@
       if (life.signal.aborted) return
       if (e instanceof UnauthorizedError || (e instanceof TerminalError && e.status === 401)) { life.abort(); onsignedout(new UnauthorizedError()); return }
       if (e instanceof TerminalError && [400, 403, 404, 409, 422].includes(e.status)) {
-        forgetShell(key)
+        // A refusal once the microVM is made keeps it, with a new request: asking again starts there.
+        if (request.made) shellRequests = { ...shellRequests, [key]: { ...request, requestId: crypto.randomUUID() } }
+        else forgetShell(key)
         notice = { text: refusalText(e.status, e.code, e.message), bad: true }
       } else {
         notice = { text: "We didn't hear back, so the terminal may have started. Choosing New terminal again asks about the same request.", bad: true }
@@ -805,6 +828,15 @@
           <div class="pick-machines">{#each terminals ?? [] as item (item.agentId)}{@const why = readiness(item)}<button type="button" class="pick-machine" disabled={!!why} onclick={() => { const opener = terminalPick?.opener; terminalPick = null; void startTerminalOn(item.agentId, opener) }}><strong>{item.host}</strong><span>{#if why}<Sentence text={why} />{:else}Ready{/if}</span></button>{/each}</div>
         </WorkspaceDialog>
       {/if}
+      {#if terminalRuns}
+        {@const r = terminalRuns}
+        {@const machine = terminals?.find(m => m.agentId === r.agentId)}
+        <WorkspaceDialog title="New terminal session" onclose={() => { const opener = r.opener; terminalRuns = null; opener?.focus() }}>
+          <p class="pick-copy">A terminal on {machine?.host ?? 'the machine'}, {r.project ? `in ${r.project.name}` : 'in its home folder'}.</p>
+          <TerminalRuns id="home-terminal" {machine} project={r.project} bind:vm={runsVM} bind:from={runsFrom} />
+          <div class="pick-actions"><button type="button" class="btn primary" onclick={() => { const { agentId, opener, project } = r; terminalRuns = null; void startTerminalOn(agentId, opener, project, { vm: runsVM, from: runsFrom }) }}>New terminal</button></div>
+        </WorkspaceDialog>
+      {/if}
       {#if agentStart && terminals}
         <StartAgentDialog machines={terminals} snapshot={sync?.machines ?? []} projects={projects ?? []}
           initialAgent={agentStart.project?.host ?? agentStart.agentId ?? ''} projectId={agentStart.project?.id ?? ''}
@@ -895,6 +927,7 @@
   .column { min-width: 0; display: flex; flex-direction: column; gap: 12px; padding: 16px 24px 0; min-height: calc(100dvh - var(--top) - var(--bottom-chrome, 0px)); }
   .home:not(.writer) .column { padding-bottom: 36px; }
   .pick-copy { margin: 0 0 12px; color: var(--muted); }
+  .pick-actions { display: flex; justify-content: flex-end; }
   .pick-machines { display: grid; gap: 8px; }
   .pick-machine { display: grid; gap: 4px; min-height: 44px; text-align: left; padding: 12px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); font: inherit; cursor: pointer; }
   .pick-machine:hover:not(:disabled), .pick-machine:focus-visible { border-color: var(--accent); }

@@ -1399,7 +1399,7 @@ func (s *server) mcpStartInput(uid int64, access mcpAccess, args map[string]any)
 		// Each pipeline in a reet microVM: by default where the machine can and the plan fits, and always
 		// when asked. vmChoiceFor words every refusal first; vmRoom then judges the room.
 		machine := firstOf(s.machineHost(uid, project.Host), project.Host)
-		choice := vmChoiceFor(machine, &caps.Capabilities, firstOf(project.Origin, project.Remote), false, true, project.Name)
+		choice := vmChoiceFor(machine, &caps.Capabilities, firstOf(project.Origin, project.Remote), false, true, false, project.Name)
 		asked, given := args["each_in_vm"].(bool)
 		switch {
 		case given && !asked && choice.Only:

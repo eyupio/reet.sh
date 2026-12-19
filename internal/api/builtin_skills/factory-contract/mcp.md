@@ -74,7 +74,8 @@ A start looks like this. `request_id` is required: 32 lowercase hexadecimal char
   give it), no room for the pipelines, a connection without management access, a fenced controller, remote sessions off. `ok` is still only about whether the order reads.
   A stage whose tier the work order's crew named, where that crew is not applied, also has `requested` (the agent,
   model, effort and any backups the crew asked for) and `changed` (why it runs on something else). The check also answers `limits`
-  (`max_reviews` and `hours` the start takes) and `environment` (`project`, `folder`, `in_vm`, `approvals` and
+  (`max_reviews` and `hours` the start takes, and `from`, which says where they come from) and `environment` (`project`,
+  `folder`, `in_vm`, `approvals` and
   `folder_trust`).
 - Besides the format, the check refuses a pathway that is not switched on, and a `continues` that is not a running
   outcome of the person's: `No running outcome of yours has that id. Copy a fresh report from the outcome and use its id.`
@@ -105,5 +106,5 @@ Each refusal below starts nothing.
 - Acceptance criteria in the order are kept on their pipelines.
 - Pass `confirm: true` only when the person asked you to start exactly this work. Every start needs a `request_id`; keep
   it to retry (see [Starting](#starting)).
-- An outcome started over MCP has ordinary approvals, never YOLO, no folder trust and the person's usual limits, and
-  every pipeline stops at Ready to merge. You cannot change that, and no work order can ask for it.
+- An outcome started over MCP has ordinary approvals, never YOLO, no folder trust and the person's usual limits (those
+  they last started an outcome with in reet, else 12 reviews and 24 hours), and every pipeline stops at Ready to merge. You cannot change that, and no work order can ask for it.

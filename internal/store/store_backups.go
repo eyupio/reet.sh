@@ -300,6 +300,9 @@ func (s *Store) migrateBackups() error {
 		{"chat_agents", "chat_agents TEXT NOT NULL DEFAULT '{}'"},
 		// Off for every account until it is turned on.
 		{"plan_limits", "plan_limits INTEGER NOT NULL DEFAULT 0"},
+		// The limits the person last started a Factory outcome with; zero until they have.
+		{"factory_max_reviews", "factory_max_reviews INTEGER NOT NULL DEFAULT 0"},
+		{"factory_hours", "factory_hours INTEGER NOT NULL DEFAULT 0"},
 	} {
 		ok, err := hasColumn(s.db, "user_profiles", column.name)
 		if err != nil {
@@ -653,6 +656,25 @@ func (s *Store) SaveProfileFor(userID int64, p Profile) error {
 			default_tool=excluded.default_tool, default_model=excluded.default_model, default_effort=excluded.default_effort, default_cline_source=excluded.default_cline_source, chat_agents=excluded.chat_agents, updated_at=excluded.updated_at`,
 		userID, p.Theme, p.Timezone, p.DateFormat, p.ShelfView, p.CardsExpanded, p.TerminalRemoveOnClose, p.GafferAnimations, p.GafferCompact, p.GafferStanding, p.GafferAutoMerge, p.FactoryRemoveMode, p.FactorySessionEndMode, p.HostedPrefix, p.DefaultBaseBranch, p.WorktreesByDefault, p.PullLatestByDefault,
 		p.DefaultTool, p.DefaultModel, p.DefaultEffort, p.DefaultClineSource, encodeChatAgents(p.ChatAgents), now())
+	return err
+}
+
+// FactoryLimitsFor is the review budget and hours the person last started a
+// Factory outcome with in the browser, or zeros if they never have.
+func (s *Store) FactoryLimitsFor(userID int64) (maxReviews, hours int, err error) {
+	err = s.db.QueryRow(`SELECT factory_max_reviews,factory_hours FROM user_profiles WHERE user_id=?`, userID).Scan(&maxReviews, &hours)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, 0, nil
+	}
+	return maxReviews, hours, err
+}
+
+// SetFactoryLimitsFor keeps the limits the person just started an outcome with.
+func (s *Store) SetFactoryLimitsFor(userID int64, maxReviews, hours int) error {
+	if _, err := s.ProfileFor(userID); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`UPDATE user_profiles SET factory_max_reviews=?, factory_hours=? WHERE user_id=?`, maxReviews, hours, userID)
 	return err
 }
 

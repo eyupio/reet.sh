@@ -14,6 +14,8 @@
   import { insertSkillPrompt } from '../skillPrompt'
   import { chatTrustText, machineModels, machineSkills, refreshMachineModels, structuredAgent, TerminalError, type FolderProject, type TerminalMachine } from '../terminal/api'
   import { cleanDraftOptions, draftOptionRules, ideaProblem, type StartPlace } from '../draftOptions'
+  import { vmChoice, type RunsSource } from '../vmHost'
+  import RunsChoice from '../RunsChoice.svelte'
   import SlotPicker, { type SlotOption } from '../launch/SlotPicker.svelte'
   import type { DraftImage, SessionDraft } from '../sessionBoard'
   import type { LaunchDefaults } from '../launchBar'
@@ -85,6 +87,13 @@
     })
   })
   const project = $derived(mode === 'project' ? projects.find(p => p.id === projectId) : undefined)
+  // Where the item will run: in a fresh reet microVM unless the person says otherwise, wherever the machine offers one.
+  let onMachine = $state(false), from = $state<RunsSource>('github')
+  const runs = $derived(vmChoice(machine, { repo: project?.origin || project?.remote || '', folder: !!project, project: project?.name }))
+  const inVM = $derived(!!runs?.offer && (!onMachine || !!runs.only))
+  // A source that is off for this project is never the one saved.
+  const source = $derived(runs?.sources.find(s => s.id === from && !s.off) ? from : runs?.from ?? 'github')
+  const freshRuns = () => { onMachine = false; from = 'github' }
   // An offline capability read must not turn an existing Gaffer plan into a terminal plan.
   const canPlanChat = $derived(!!structuredAgent(machine?.capabilities, tool) || !!draft?.chat && draft.agentId === agentId && draft.tool === tool)
   const rules = $derived(draftOptionRules({ tool, isRepo: !!project?.isRepo, canChat: canPlanChat, chat }))
@@ -112,7 +121,7 @@
     if (!modelTargetKey || !modelStatusInfo.canRefresh || !machine?.ready || !machine.capabilities?.models || machine.capabilities.modelsOff) return undefined
     return { label: 'Refresh', onclick: () => void refreshModels(), disabled: modelLoading }
   })
-  const initial = () => JSON.stringify({ title, prompt, projectId, agentId, dir, tool, model, effort, mode, images, idea, yolo, worktree, base, chat, trust })
+  const initial = () => JSON.stringify({ onMachine, from, title, prompt, projectId, agentId, dir, tool, model, effort, mode, images, idea, yolo, worktree, base, chat, trust })
   let original = '', confirmClose = $state(false)
 
   // What defaults() last set, so a late favourites list can tell whether the person has chosen since.
@@ -130,12 +139,12 @@
   function chooseProject() {
     const p = projects.find(p => p.id === projectId)
     if (!p) return
-    agentId = p.host; dir = p.dir; browse = false; defaults(p)
+    agentId = p.host; dir = p.dir; browse = false; defaults(p); freshRuns()
     worktree = p.worktreeDefault === 'yes' ? true : p.worktreeDefault === 'no' ? false : profile.worktreesByDefault !== false
     base = ''; trust = false
   }
   function changeMode(next: 'project' | 'folder') {
-    mode = next; browse = false
+    mode = next; browse = false; freshRuns()
     if (next === 'project') { if (projectId) chooseProject() }
     else { projectId = ''; agentId ||= machines[0]?.agentId ?? '' }
   }
@@ -159,6 +168,7 @@
       const entry = CATALOGUE.find(agent => agent.id === tool)
       if (draft.chat ? entry?.chatEffort === false : !entry?.effort) effort = ''
       mode = projectId ? 'project' : 'folder'; titleTouched = true
+      onMachine = !draft.vm; from = draft.vmFrom === 'folder' ? 'folder' : 'github'
     } else {
       projectId = initialProject || ''
       mode = projects.length ? 'project' : 'folder'
@@ -325,7 +335,7 @@
     // The composer has no control for the source, so a saved Cline chat keeps its own; only a new item, or one whose machine, agent or chat choice changed, takes the account default.
     const provider = draft && draft.agentId === agentId && draft.tool === tool && draft.chat === true && rules.chat ? draft.provider ?? '' : launchSource(tool, rules.chat, machine?.capabilities, profile.defaultClineSource ?? '')
     try {
-      const saved = await saveDraft({ title: title.trim() || defaultTitle(prompt), prompt, idea, projectId: mode === 'project' ? projectId : '', agentId, dir, tool, model: model.trim(), effort, provider, ...cleanDraftOptions({ tool, isRepo: !!project?.isRepo, canChat: canPlanChat, chat, worktree, base, trust, yolo }), images, version: draft?.version ?? 0 }, draft?.id, AbortSignal.timeout(20_000))
+      const saved = await saveDraft({ title: title.trim() || defaultTitle(prompt), prompt, idea, projectId: mode === 'project' ? projectId : '', agentId, dir, tool, model: model.trim(), effort, provider, ...cleanDraftOptions({ tool, isRepo: !!project?.isRepo, canChat: canPlanChat, chat, worktree, base, trust, yolo }), vm: inVM, vmFrom: inVM ? source : undefined, images, version: draft?.version ?? 0 }, draft?.id, AbortSignal.timeout(20_000))
       onsaved(saved)
     } catch (e) { onerror(e); message = e instanceof TerminalError ? e.message : "Couldn't save this session. Your draft is still here." }
     finally { busy = false }
@@ -360,7 +370,7 @@
           {#if !projects.length}<p class="hint">Add a project from Home, or choose Machine & folder.</p>{/if}
           {#if projectId}<p class="location">{machine?.host ?? agentId} <span> / </span><code>{dir}</code></p>{/if}
         {:else}
-          <label class="field"><span>Machine</span><select aria-label="Machine" bind:value={agentId} required onchange={() => { dir = ''; browse = false }}><option value="" disabled>Choose a machine</option>{#each machines as m}<option value={m.agentId}>{m.host}{m.ready ? '' : ' · offline'}</option>{/each}</select></label>
+          <label class="field"><span>Machine</span><select aria-label="Machine" bind:value={agentId} required onchange={() => { dir = ''; browse = false; freshRuns() }}><option value="" disabled>Choose a machine</option>{#each machines as m}<option value={m.agentId}>{m.host}{m.ready ? '' : ' · offline'}</option>{/each}</select></label>
           <label class="field"><span>Folder <small>Leave empty for the machine’s home folder</small></span><div class="folder"><input aria-label="Folder" bind:value={dir} placeholder="/home/you/project" /><button type="button" class="btn" disabled={!machine?.ready || !machine.capabilities?.browse || machine.capabilities.browseOff} onclick={() => browse = !browse}>Browse</button></div></label>
           {#if browse && machine}<FolderBrowser agentId={machine.agentId} host={machine.host} session={id} start={dir} chosen={dir} serial={job => job()} onuse={picked => { dir = picked.path; browse = false }} />{/if}
         {/if}
@@ -371,6 +381,7 @@
         <p class="hint effort-hint">{effortHelp(tool, machine?.capabilities, rules.chat)}</p>
         <div class="section-title">How should it run?</div>
         <div class="options">
+          <RunsChoice {id} choice={runs} host={machine?.host ?? ''} {onMachine} from={source} onchange={next => { onMachine = next.onMachine; from = next.from }} />
           <div class="field"><span>Approvals</span><div class="mode" role="group" aria-label="Approvals"><button type="button" class:on={!yolo} aria-pressed={!yolo} onclick={() => yolo = false}>Ask me</button><button type="button" class:on={yolo} aria-pressed={yolo} onclick={() => yolo = true}>YOLO</button></div></div>
           {#if rules.showChat}<div class="field"><span>Opens in</span><div class="mode" role="group" aria-label="Opens in"><button use:gafferTooltip type="button" class:on={chat} aria-pressed={chat} onclick={() => chat = true}>Gaffer</button><button type="button" class:on={!chat} aria-pressed={!chat} onclick={() => chat = false}>{toolName(tool)} TUI</button></div></div>{/if}
           {#if rules.showWorktree}<label class="check"><input type="checkbox" bind:checked={worktree} /> Start in a fresh worktree</label>

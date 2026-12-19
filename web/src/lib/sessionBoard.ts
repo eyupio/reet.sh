@@ -7,6 +7,8 @@ export type SessionDraft = {
   id: string; title: string; prompt: string; agentId: string; projectId: string; dir: string
   tool: string; model: string; effort: string; provider?: string; images?: DraftImage[]; imageCount: number
   idea?: boolean; yolo?: boolean; worktree?: boolean; base?: string; chat?: boolean; trust?: boolean
+  /** Starts in a new reet microVM, its code from `vmFrom`. */
+  vm?: boolean; vmFrom?: 'github' | 'folder'
   starting: boolean; preparedPrompt?: string; sessionId?: string; version: number; createdAt: number; updatedAt: number
 }
 export type BoardItem = {

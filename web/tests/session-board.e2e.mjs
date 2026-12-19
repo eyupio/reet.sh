@@ -572,5 +572,33 @@ try {
   await expect(native.page.getByRole('dialog').getByRole('button', { name: 'Gaffer', exact: true })).toHaveAttribute('aria-pressed', 'true')
   expect(native.errors).toEqual([])
   await native.context.close()
+  // A backlog item for a VM saves where it runs, and Start makes the VM, sends the images to it and starts in its project.
+  {
+    const vmCaps = { ...caps, vmMake: true, vmEnd: true, vmHost: { maxVMs: 2, cpus: 2, memoryMiB: 4096, diskGiB: 20, signIns: ['GH_TOKEN'] } }
+    const vmMachines = [{ agentId: 'm1', host: 'Studio', ready: true, serverEnabled: true, capabilities: vmCaps }]
+    const clones = [], uploads = []
+    const vmProject = { ...project('vp1', 'Reet', '/home/ubuntu/reet/repos/reet', 'vm1'), origin: 'acme/reet', cloned: true, temporary: true }
+    const more = {
+      '/api/v2/folder-projects': { projects: [{ ...projects[0], remote: 'acme/reet' }, ...projects.slice(1)], savedWaiting: 0 },
+      '/api/v2/folder-projects/from-github': request => { clones.push(request.postDataJSON()); return { status: 202, json: { cloneId: 'c'.repeat(32), dir: '~/reet/repos/acme/reet' } } },
+      [`/api/v2/folder-projects/clones/${'c'.repeat(32)}`]: () => ({ state: 'done', project: vmProject }),
+      '/api/v2/machines/vm1/uploads': () => { uploads.push('vm1'); return { headers: { 'X-Reet-Upload-Path': encodeURIComponent('/tmp/reference.png'), 'X-Reet-Upload-Reference': encodeURIComponent('@/tmp/reference.png') } } },
+    }
+    const { page, context, box, errors } = await workspace(1440, 'light', false, '/', more, { machines: vmMachines, drafts: [draft('draft-vm', 'Run it in a microVM', 'Try it somewhere safe.', { vm: true, vmFrom: 'github', imageCount: 1, images: [referenceImages[0]] })] })
+    await openComposer(page)
+    const composer = page.getByRole('dialog')
+    await composer.getByLabel('Project', { exact: true }).selectOption('p1')
+    await expect(composer.getByRole('radio', { name: 'In a reet microVM' })).toBeChecked()
+    await composer.getByRole('textbox', { name: /^Prompt/ }).fill('Save this for a VM')
+    await composer.getByRole('button', { name: 'Add to backlog' }).click()
+    expect(box.saves.at(-1)).toMatchObject({ vm: true, vmFrom: 'github', projectId: 'p1' })
+    await page.locator('.session-card').filter({ hasText: 'Run it in a microVM' }).getByRole('button', { name: 'Start', exact: true }).click()
+    await expect.poll(() => box.starts.length).toBe(1)
+    expect(clones).toEqual([expect.objectContaining({ vm: true, like: 'p1', from: 'github', repo: 'acme/reet' })])
+    expect(uploads).toEqual(['vm1'])
+    expect(box.starts[0]).toMatchObject({ id: 'draft-vm', vmProjectId: 'vp1' })
+    expect(errors).toEqual([])
+    await context.close()
+  }
   console.log('Session board: launch links and project handoffs, stage views, combined filters, offline capture, edit, delete, start, light/dark and responsive checks passed.')
 } finally { await browser.close() }

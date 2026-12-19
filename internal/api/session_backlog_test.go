@@ -282,3 +282,73 @@ func TestBacklogRefusesAnEffortTheAgentHasNoMappingFor(t *testing.T) {
 		}
 	}
 }
+
+func TestABacklogItemKeepsWhereItRuns(t *testing.T) {
+	f := launchAPIFixture(t, launchCaps("claude"))
+	in := map[string]any{"title": "In a VM", "prompt": "Fix it", "agentId": f.agent.ID, "dir": "/home/tester/site", "tool": "claude", "vm": true, "vmFrom": "folder", "version": 0}
+	code, out, raw := f.do(t, f.cookie, "POST", "/api/v2/session-backlog", in)
+	if code != 201 {
+		t.Fatalf("save %d %s", code, raw)
+	}
+	code, out, raw = f.do(t, f.cookie, "GET", "/api/v2/session-backlog/"+out["id"].(string), nil)
+	if code != 200 || out["vm"] != true || out["vmFrom"] != "folder" {
+		t.Fatalf("read %d %s", code, raw)
+	}
+	in["vm"], in["vmFrom"] = false, "folder"
+	if code, _, raw = f.do(t, f.cookie, "POST", "/api/v2/session-backlog", in); code != 422 {
+		t.Fatalf("a source with no VM: %d %s", code, raw)
+	}
+}
+
+// vmBacklogItem saves a backlog item on f's machine and a temporary project on one of that machine's VMs.
+func vmBacklogItem(t *testing.T, f *launchAPI, parent store.SyncAgent) (store.SessionDraft, store.FolderProject) {
+	t.Helper()
+	vm := vmOf(t, f.st, f.uid, parent)
+	f.connect(t, vm, launchCaps("claude"))
+	d, err := f.st.SaveSessionDraftFor(f.uid, store.SessionDraft{Title: "In a VM", Prompt: "Fix it", AgentID: f.agent.ID, Tool: "claude", VM: true, VMFrom: "github"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: vm.ID, Dir: "/home/ubuntu/reet/repos/site", Name: "site", Origin: "acme/site", Temporary: true, Cloned: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d, p
+}
+
+func TestABacklogStartInAVMUsesTheVMProject(t *testing.T) {
+	f := launchAPIFixture(t, launchCaps("claude"))
+	d, p := vmBacklogItem(t, f, f.agent)
+	code, _, raw := f.do(t, f.cookie, "POST", "/api/v2/session-backlog/"+d.ID+"/start", map[string]any{"version": d.Version, "prompt": d.Prompt, "vmProjectId": p.ID})
+	if code != 200 {
+		t.Fatalf("start %d %s", code, raw)
+	}
+	if sent := f.sent(); len(sent) != 1 || sent[0].Dir != p.Dir {
+		t.Fatalf("the VM agent was sent %+v", sent)
+	}
+	if ops, err := f.st.TerminalSessionsFor(f.uid); err != nil || len(ops) != 1 || ops[0].AgentID != p.Host || ops[0].ProjectID == nil || *ops[0].ProjectID != p.ID {
+		t.Fatalf("the session is not on the VM: %+v %v", ops, err)
+	}
+}
+
+func TestABacklogStartRefusesAnotherMachinesVM(t *testing.T) {
+	f := launchAPIFixture(t, launchCaps("claude"))
+	other, _, err := f.st.EnrollSyncAgentVia(f.uid, "desktop", "test", "", store.EnrolledByCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, p := vmBacklogItem(t, f, other)
+	code, out, raw := f.do(t, f.cookie, "POST", "/api/v2/session-backlog/"+d.ID+"/start", map[string]any{"version": d.Version, "prompt": d.Prompt, "vmProjectId": p.ID})
+	if code != 422 || out["code"] != "vm_project_mismatch" || len(f.sent()) != 0 {
+		t.Fatalf("%d %s %+v", code, raw, f.sent())
+	}
+}
+
+func TestABacklogStartInAVMNeedsItsVMProject(t *testing.T) {
+	f := launchAPIFixture(t, launchCaps("claude"))
+	d, _ := vmBacklogItem(t, f, f.agent)
+	code, out, raw := f.do(t, f.cookie, "POST", "/api/v2/session-backlog/"+d.ID+"/start", map[string]any{"version": d.Version, "prompt": d.Prompt})
+	if code != 422 || out["code"] != "vm_project_required" || len(f.sent()) != 0 {
+		t.Fatalf("%d %s %+v", code, raw, f.sent())
+	}
+}

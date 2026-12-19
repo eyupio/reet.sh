@@ -71,6 +71,14 @@ func launchAPIFixture(t *testing.T, caps terminalproto.Capabilities) *launchAPI 
 	srv, st, agent, _, _ := privateFixture(t, AuthAccounts, "")
 	uid, _ := st.DefaultOwner()
 	f := &launchAPI{srv: srv, st: st, uid: uid, agent: agent, cookie: terminalLogin(t, st, uid)}
+	f.peer = f.connect(t, agent, caps)
+	return f
+}
+
+// connect joins an in-memory peer for agent (a machine or one of its VMs) to the broker; its creates are recorded in f.
+func (f *launchAPI) connect(t *testing.T, agent store.SyncAgent, caps terminalproto.Capabilities) *terminalbroker.Peer {
+	t.Helper()
+	srv, st, uid := f.srv, f.st, f.uid
 	record, err := st.BeginRemoteConnectionFor(uid, agent.ID, terminalbroker.ID(), caps)
 	if err != nil {
 		t.Fatal(err)
@@ -205,8 +213,7 @@ func launchAPIFixture(t *testing.T, caps terminalproto.Capabilities) *launchAPI 
 	if err = p.Synchronize(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	f.peer = p
-	return f
+	return p
 }
 
 func (f *launchAPI) do(t *testing.T, cookie, method, path string, body any) (int, map[string]any, string) {

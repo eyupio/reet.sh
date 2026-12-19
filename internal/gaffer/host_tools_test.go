@@ -546,7 +546,13 @@ func TestAChangeAfterReadingOthersTextAsksEvenOnAllow(t *testing.T) {
 // readsHost is a host that says which calls only read a start it already has.
 type readsHost struct {
 	*fakeToolHost
-	reads bool
+	reads   bool
+	skipped *[]bool // AskSkipped of each call's context
+}
+
+func (h readsHost) CallGafferTool(ctx context.Context, uid int64, name string, args json.RawMessage) (string, error) {
+	*h.skipped = append(*h.skipped, AskSkipped(ctx))
+	return h.fakeToolHost.CallGafferTool(ctx, uid, name, args)
 }
 
 func (h readsHost) ReadsStart(int64, string, json.RawMessage) bool { return h.reads }
@@ -558,12 +564,16 @@ func TestAnAskToolRunsWithoutAskingWhenTheHostSaysItOnlyReads(t *testing.T) {
 	asking.Mode = "ask"
 	s, _, p, v, host, _, _ := hostFixture(t, []HostTool{asking},
 		`reet_stop_outcome {"outcome_id":"abc"}`, "Read it.", `reet_stop_outcome {"outcome_id":"def"}`, "Asked.")
-	s.SetToolHost(readsHost{host, true})
+	var skipped []bool
+	s.SetToolHost(readsHost{host, true, &skipped})
 	turn := ask(t, s, p, v, "a", "Look.")
 	if len(turn.Tools) != 1 || turn.Tools[0].State != "ran" || len(host.made()) != 1 {
 		t.Fatalf("a read start was asked about: %+v %v", turn.Tools, host.made())
 	}
-	s.SetToolHost(readsHost{host, false})
+	if len(skipped) != 1 || !skipped[0] {
+		t.Fatalf("the call was not marked as a read: %v", skipped)
+	}
+	s.SetToolHost(readsHost{host, false, &skipped})
 	turn = ask(t, s, p, v, "b", "Stop def.")
 	if len(turn.Tools) != 1 || turn.Tools[0].State != "pending" || len(host.made()) != 1 {
 		t.Fatalf("a new start was not asked about: %+v %v", turn.Tools, host.made())

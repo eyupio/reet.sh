@@ -27,6 +27,7 @@ type sessionStartInput struct {
 	Where                                                                    string // "vm", "machine", "" (the VM when vmChoiceFor offers it)
 	From                                                                     string // "github", "folder", "" (vmChoiceFor's From)
 	By                                                                       string // "mcp", "gaffer", "machine"
+	ReadOnly                                                                 bool   // asked without consent because the start was held: read it, never start
 }
 
 // sessionStart is what a start says about itself, as MCP and the command read it.
@@ -166,6 +167,9 @@ func (s *server) startAgentSession(uid int64, in sessionStartInput) (sessionStar
 	key := strconv.FormatInt(uid, 10) + "/" + in.RequestID
 	if st, ok := s.sessionStarts.get(key); ok {
 		return s.sessionStartAnswer(st), nil
+	}
+	if in.ReadOnly {
+		return refused("reet no longer holds that start. Ask again with a new request_id to start one.")
 	}
 	plan, sentence := s.planSessionStart(uid, in)
 	if sentence != "" {

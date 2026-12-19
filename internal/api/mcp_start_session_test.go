@@ -119,11 +119,30 @@ func TestAnAskAgainWithAKnownRequestIDReadsTheStartWithoutConfirm(t *testing.T) 
 	if err != nil || out["state"] != "starting" || out["request_id"] != strings.Repeat("a", 32) {
 		t.Fatalf("asking again: %v %v", out, err)
 	}
-	// Another account's id is not this one's.
+	// A known id read with other fields reads the held start and asks nothing of the machines.
+	sent, creates := len(f.sentRequests()), len(f.createsSent())
+	args["machine"], args["agent"], args["prompt"] = "elsewhere", "claude", "Something else"
+	out, err = f.mcpStart(t, access, args)
+	if err != nil || out["request_id"] != strings.Repeat("a", 32) || out["where"] != "vm" || len(f.sentRequests()) != sent || len(f.createsSent()) != creates {
+		t.Fatalf("a read with other fields: %v %v", out, err)
+	}
+	// Another account's id is not this one's: end to end it is refused for want of confirm, and nothing is sent.
 	other := access
 	other.User.ID++
-	if f.srv.s.startKnown(other.User.ID, strings.Repeat("a", 32)) || !f.srv.s.startKnown(access.User.ID, strings.Repeat("a", 32)) {
-		t.Fatal("starts are not kept by account")
+	other.User.Role = "member"
+	if _, err = f.mcpStart(t, other, args); err == nil || !strings.Contains(err.Error(), "confirm=true") || len(f.sentRequests()) != sent {
+		t.Fatalf("another account: %v", err)
+	}
+}
+
+// A call let through as a read never starts, even when the start it read has gone by the time it is made.
+func TestAReadOnlyAskForAStartThatIsGoneStartsNothing(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{caps: vmReady})
+	like := f.savedLike(t, "acme/site")
+	_, err := f.srv.s.startAgentSession(f.uid, sessionStartInput{RequestID: strings.Repeat("a", 32), Machine: f.agent, ProjectID: like.ID, Tool: "opencode", Prompt: "Hi", By: "mcp", ReadOnly: true})
+	refusedWith(t, err, "reet no longer holds that start. Ask again with a new request_id to start one.")
+	if sent := f.sentRequests(); len(sent) != 0 || f.srv.s.startKnown(f.uid, strings.Repeat("a", 32)) {
+		t.Fatalf("something started: %+v", sent)
 	}
 }
 
@@ -159,8 +178,8 @@ func TestAViewerCannotStartASessionByConnectionOrGaffer(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ := json.Marshal(args)
-	if _, err := (gafferToolHost{f.srv.s}).CallGafferTool(t.Context(), f.uid, startAgentSessionTool, raw); err == nil {
-		t.Fatal("a viewer started a session through Gaffer")
+	if _, err := (gafferToolHost{f.srv.s}).CallGafferTool(t.Context(), f.uid, startAgentSessionTool, raw); err == nil || !strings.Contains(err.Error(), "cannot use reet's tools") {
+		t.Fatalf("a viewer through Gaffer: %v", err)
 	}
 	if sent := f.sentRequests(); len(sent) != 0 || f.srv.s.startKnown(f.uid, strings.Repeat("a", 32)) {
 		t.Fatalf("something started: %+v", sent)

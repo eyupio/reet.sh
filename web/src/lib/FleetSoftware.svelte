@@ -600,7 +600,6 @@
   .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
   .confirm-actions .btn { min-height: 38px; padding: 8px 14px; }
   .confirm-actions .primary { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
-  .confirm-actions .primary.danger { border-color: var(--bad); background: var(--bad); color: var(--bg); }
   .confirm-actions .primary:disabled { opacity: 0.55; cursor: not-allowed; }
   .typed-confirm { display: grid; gap: 6px; color: var(--muted); font-size: 0.875rem; }
   .typed-confirm input { height: 38px; padding: 0 10px; border: 1px solid var(--line-deep); border-radius: 8px; background: var(--bg); color: var(--ink); font: 14px var(--mono, monospace); }

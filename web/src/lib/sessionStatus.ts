@@ -71,6 +71,18 @@ export function stopsWaitingIn(heldSince: number, now: number): string {
   return minutes < 1 ? 'stops waiting soon' : `stops waiting in ${minutes} min`
 }
 
+/** What a session that is no longer working means for its result, said where its details are, or '' while it is still
+ *  under way. An agent stopping is never a checked result: only Factory reviews what it delivers, and merging is a
+ *  separate approval there. */
+export function resultLine(status: SessionStatus, inFactory: boolean, stopped = false): string {
+  if (status === 'working' || status === 'waiting' || status === 'starting' || status === 'ending' || status === 'quiet') return ''
+  if (inFactory) return 'Part of a Factory delivery. Factory reviews the result before it is accepted, and merging is a separate approval.'
+  if (stopped) return 'reet stopped waiting for work this turn started, which may still be running. Open the session to check.'
+  if (status === 'finished') return 'The agent says it has finished. reet has not checked the result: read the reply and review any changes before you rely on them.'
+  if (status === 'failed') return 'It stopped before it finished. Open the session to see what happened.'
+  return 'The session has ended. It stays in your session history.'
+}
+
 /** The line a stopped wait carries where a sentence fits. */
 export const STOPPED_LINE = 'Work it started may still be running.'
 

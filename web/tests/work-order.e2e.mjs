@@ -231,7 +231,7 @@ try{
       await expect(dialog.locator('.crew-row[aria-label="Heavy crew"]')).not.toContainText('Suggested by the work order')
       await expect(dialog.locator('.crew-row[aria-label="Standard crew"]')).not.toContainText('Suggested by the work order')
       await expect(dialog.locator('.crew-row[aria-label="Light crew"]')).toContainText('Suggested by the work order')
-      await expect(dialog.locator('.stage-tier[data-stage=plan] .ready-line')).toContainText('OpenCode · Agent’s default model · Saved crew')
+      await expect(dialog.locator('.stage-tier[data-stage=plan] .ready-line')).toContainText('OpenCode · Agent’s default model and effort · Saved crew')
       await dialog.getByRole('button',{name:'Review 1 pipeline',exact:true}).click()
       await dialog.getByRole('button',{name:/^Approve and start/}).click()
       await expect.poll(()=>f.box.approved.length).toBe(1)
@@ -324,7 +324,7 @@ try{
       await expect(dialog.getByText('Suggested by the work order',{exact:true})).toHaveCount(0)
       await expect(dialog.getByRole('list',{name:'Notes on the work order',exact:true})).toHaveCount(0)
       await expect(dialog.getByRole('textbox',{name:'Pipeline 1 title',exact:true})).toHaveValue('')
-      await expect(dialog.locator('.stage-tier[data-stage=review] .ready-line')).toContainText('OpenCode · Agent’s default model · Saved crew')
+      await expect(dialog.locator('.stage-tier[data-stage=review] .ready-line')).toContainText('OpenCode · Agent’s default model and effort · Saved crew')
       expect(f.box.checks.length).toBe(1)
       expect(w.errors).toEqual([])
     }finally{await w.context.close()}
@@ -739,6 +739,27 @@ try{
     }finally{await w.context.close()}
   }
   console.log('ok - the task is added to the prompt as it is typed, and copied with it')
+  // An outcome described for Gaffer becomes the outside agent's task when the way changes, and comes back, never typed twice.
+  {
+    const {w,dialog}=await open(1440,'light')
+    try{
+      await dialog.getByRole('textbox',{name:'Outcome',exact:true}).fill('Add a CSV export to the reports page.')
+      await bringWay(dialog)
+      await expect(dialog.getByRole('textbox',{name:'Your task',exact:true})).toHaveValue('Add a CSV export to the reports page.')
+      await expect(dialog.getByRole('textbox',{name:'Paste the work order your agent writes',exact:true})).toHaveValue('')
+      await expect(dialog.getByText(/This does not look like a work order/)).toHaveCount(0)
+      await dialog.getByRole('radio',{name:'Describe it to Gaffer',exact:true}).check()
+      await expect(dialog.getByRole('textbox',{name:'Outcome',exact:true})).toHaveValue('Add a CSV export to the reports page.')
+      // Edited and moved again, the outside agent gets the edit, and the work order box stays empty.
+      await dialog.getByRole('textbox',{name:'Outcome',exact:true}).fill('Add a PDF export to the reports page.')
+      await bringWay(dialog)
+      await expect(dialog.getByRole('textbox',{name:'Your task',exact:true})).toHaveValue('Add a PDF export to the reports page.')
+      await expect(dialog.getByRole('textbox',{name:'Paste the work order your agent writes',exact:true})).toHaveValue('')
+      await expect(dialog.getByText(/This does not look like a work order/)).toHaveCount(0)
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - the outcome carries to the outside agent task and back, again after an edit')
   // The copy starts inside the click, before the crew list has come back, so a browser that copies only during the
   // click takes it; the text it is given holds the crew block once the list arrives.
   {

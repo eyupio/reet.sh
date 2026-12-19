@@ -57,8 +57,9 @@
   const windowKey = $derived(JSON.stringify({filters, sort, scopeIds, view}))
   $effect(() => { void windowKey; visible = {backlog: PAGE_SIZE, active: PAGE_SIZE, finished: PAGE_SIZE} })
   // `start` opens an idea to be refined and started, rather than just edited.
-  let composer = $state<{ draft: SessionDraft | null; opener: HTMLElement; start?: boolean } | null>(null)
-  export function planSession(opener: HTMLElement) { composer = { draft: null, opener } }
+  let composer = $state<{ draft: SessionDraft | null; opener: HTMLElement; start?: boolean; carried?: { prompt: string; projectId: string } } | null>(null)
+  /** Plan a new item; `carried` is a prompt and project brought from another way of starting. */
+  export function planSession(opener: HTMLElement, carried?: { prompt: string; projectId: string }) { composer = { draft: null, opener, carried } }
   $effect(() => { onbacklog?.(drafts?.filter(draft => !draft.sessionId).length) })
   let removing = $state<SessionDraft | null>(null), deleteBusy = $state(false)
   let working = $state(''), phase = $state(''), loadingId = $state('')
@@ -431,7 +432,7 @@
 </section>
 {#if baseAsk}<BaseConfirm sentence={baseAsk.say} host={baseAsk.host} oncancel={cancelBase} onstart={confirmBase} />{/if}
 {#if yoloAsk}<YoloDialog gates={yoloGateList} tool={yoloAsk.tool} structured={yoloAsk.chat === true} machine={machineNames.get(yoloAsk.agentId) || 'the machine'} oncancel={cancelYolo} onstart={confirmYolo} />{/if}
-{#if composer}<SessionComposer draft={composer.draft} startNow={composer.start === true} {startCheck} {projects} {machines} {profile} {initialProject} onsaved={saved} onclose={closeComposer} onerror={error} {onsignedout}/>{/if}
+{#if composer}<SessionComposer draft={composer.draft} startNow={composer.start === true} {startCheck} {projects} {machines} {profile} initialProject={composer.carried?.projectId || initialProject} initialPrompt={composer.carried?.prompt ?? ''} onsaved={saved} onclose={closeComposer} onerror={error} {onsignedout}/>{/if}
 {#if removing}<ConfirmDialog title="Delete this backlog item?" body={`“${removing.title}” and its saved images will be removed.`} confirmLabel="Delete item" cancelLabel="Keep item" danger onconfirm={() => void remove()} oncancel={() => { if (!deleteBusy) removing = null }} />{/if}
 {#if imagePreview}
   {@const previewDraft = imagePreview.draft}

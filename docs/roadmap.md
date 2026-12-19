@@ -39,11 +39,11 @@ Design first for one developer with one machine and one agent. The same experien
 ## 2 · Complete the first useful task
 
 - [x] Build on `home/FirstRun.svelte` and `home/firstRun.ts`. Keep the safe folder check. Offer an optional useful follow-up such as “Explain how to run this project's tests. Do not change files.” Let the person supply their own task or skip the guide. Never run a paid prompt automatically.
-- [ ] Carry project and task through direct work, planning, saving for later and pasted work orders. Detect a contract and open the existing review with the original text preserved. Show the destination and approval mode before launch. Keep advanced settings folded.
-- [ ] Give the finished item a summary, evidence or transcript and a route back after refresh. Explain the distinction between an agent stopping and a verified delivery. Keep acceptance and merge separate.
+- [x] Carry project and task through direct work, planning, saving for later and pasted work orders. Detect a contract and open the existing review with the original text preserved. Show the destination and approval mode before launch. Keep advanced settings folded.
+- [x] Give the finished item a summary, evidence or transcript and a route back after refresh. Explain the distinction between an agent stopping and a verified delivery. Keep acceptance and merge separate.
 - [ ] Test whether people can locate ongoing work before reorganising navigation. If they struggle, group backlog, sessions and outcomes under Work, machines and skills under Resources. Preserve routes and direct tools. Present templates and pathways in one chooser with their different effects explained.
 
-**Status** — the first item is implemented (FIRST-TASK-2A). The others are open.
+**Status** — the first three items are implemented (FIRST-TASK-2A, CARRY-TASK-2B, RETURN-2C). Pasted work orders are detected in Start an agent and Factory, not yet in the launch bar or backlog. The others are open.
 
 **Foundation checkpoint A** — observe five new users on a ready machine. Target four completing a useful task unaided and finding it again after reload. Target under two minutes to submit the task from Home. Record setup time separately, plus wrong turns and abandoned attempts. Use voluntary observation or local test records. Fix the largest obstacle before widening the interface.
 

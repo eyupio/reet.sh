@@ -134,7 +134,7 @@
   let launchOpen = $state(false)
   // The standard Start an agent dialog, opened from the rail's + or a machine's New session.
   let agentStart = $state<{ opener: HTMLElement | null; project?: FolderProject; agentId?: string; prompt?: string } | null>(null)
-  let factoryStart = $state<{ opener: HTMLElement } | null>(null)
+  let factoryStart = $state<{ opener: HTMLElement | null; objective?: string; projectId?: string } | null>(null)
   let board = $state<SessionBoard>(), planningButton = $state<HTMLButtonElement>()
   let backlogCount = $state<number | undefined>()
   let now = $state(Date.now())
@@ -433,11 +433,16 @@
     projectStart = { opener }
     chooseProjectStart('terminal')
   }
-  async function planFromWorkbench() {
+  async function planFromWorkbench(carried?: { prompt: string; projectId: string }) {
     chooseHomeView('board')
     await tick()
     // The board tab remains mounted after the launcher goes, so closing the composer has a visible focus destination.
-    if (planningButton) board?.planSession(planningButton)
+    if (planningButton) board?.planSession(planningButton, carried)
+  }
+  // Start an agent's Save for later and Deliver it as a reviewed change: the words and project go on, nothing is started.
+  function handOn(to: 'later' | 'factory', prompt: string, projectId: string) {
+    if (to === 'factory') { factoryStart = { opener: agentStart?.opener ?? null, objective: prompt, projectId }; return }
+    void planFromWorkbench({ prompt, projectId })
   }
   async function closeFactoryStart() {
     const opener = factoryStart?.opener
@@ -782,7 +787,7 @@
         scopeIds={scopedIds} scopeKind={scope?.kind} scopeName={scopeName} onclearscope={() => (scope = null)}
         onchanged={() => load(true)} onstart={(opener) => startNewSession(opener)} onsignedout={() => { life.abort(); onsignedout(new UnauthorizedError()) }} />
       </div>
-      {#if factoryStart && accounts}<GafferOutcome room={floorRoom((followups?.goals ?? []).map(row => row.goal))} {userId} {timeZone} {dateFormat} onstarted={() => load(true)} onclose={() => void closeFactoryStart()} />{/if}
+      {#if factoryStart && accounts}<GafferOutcome projectId={factoryStart.projectId ?? ''} initialObjective={factoryStart.objective ?? ''} room={floorRoom((followups?.goals ?? []).map(row => row.goal))} {userId} {timeZone} {dateFormat} onstarted={() => load(true)} onclose={() => void closeFactoryStart()} />{/if}
       <ListSection name="Your machines" region={false} count={`${connected.length} of ${cards.length} connected`} summary={connected.map(card => card.name).join(', ')} open={!!opened.machines} ontoggle={() => toggleSection('machines')}>
         <FleetStrip {cards} sessions={sessions !== undefined} addHref={canAdd ? machinesAt(accounts ? 'add-machine' : 'connect-machine') : null} loaded={health !== undefined}
           onnew={newSessionOn} onproject={newProjectOn} onterminal={(card, opener) => void startTerminalOn(card.agentId, opener)} />
@@ -800,7 +805,7 @@
       {/if}
       {#if agentStart && terminals}
         <StartAgentDialog machines={terminals} snapshot={sync?.machines ?? []} projects={projects ?? []}
-          initialAgent={agentStart.project?.host ?? agentStart.agentId ?? ''} projectId={agentStart.project?.id ?? ''} initialPrompt={agentStart.prompt ?? ''}
+          initialAgent={agentStart.project?.host ?? agentStart.agentId ?? ''} projectId={agentStart.project?.id ?? ''} initialPrompt={agentStart.prompt ?? ''} delivery={!!accounts} onhandoff={handOn}
           opener={agentStart.opener} onstarted={started} onleavefailed={leaveFailed}
           onaddmachine={() => location.assign(machinesAt(accounts ? 'add-machine' : 'connect-machine'))}
           onsignedout={() => { life.abort(); onsignedout(new UnauthorizedError()) }}

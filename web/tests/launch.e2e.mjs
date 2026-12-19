@@ -1641,8 +1641,8 @@ try {
   const projects = [{...fprojects()[0], defaultTool:'opencode'}]
   const {context,page,errors,box} = await launch({projects, routes:{'/api/v2/terminal/machines':()=>({machines:acp})}})
   await page.goto(base); await openQuick(page)
-  await expect.poll(() => sentenceText(page)).toContain('Run OpenCode in Gaffer with default')
-  await expect(slot(page,'TUI')).toHaveAccessibleName('TUI: Gaffer')
+  await expect.poll(() => sentenceText(page)).toContain('Run OpenCode in Chat with default')
+  await expect(slot(page,'TUI')).toHaveAccessibleName('TUI: Chat')
   await slot(page,'TUI').focus()
   await expect(page.getByRole('tooltip')).toContainText("Reet's native AI agent control interface.")
   // The explanation must never be the thing a click lands on: the slot, its list and its options stay clickable.
@@ -1652,7 +1652,7 @@ try {
   // Opening the list moves focus to the selected option, which opens its explanation below it. That one was opened by focus,
   // not hover, so it must not catch a click on the option it covers.
   await expect(page.getByRole('tooltip')).toHaveCSS('pointer-events','none')
-  const nativeOption = page.getByRole('option', { name: 'Gaffer', exact: true })
+  const nativeOption = page.getByRole('option', { name: 'Chat', exact: true })
   await nativeOption.focus()
   await expect(page.getByRole('tooltip')).toContainText('manage tool calls and approvals')
   await nativeOption.click()
@@ -1663,7 +1663,7 @@ try {
   await expect(slot(page,'Model')).toHaveAccessibleName('Model: anthropic/claude-sonnet-4-5')
   await pick(page,'TUI','OpenCode TUI')
   await expect.poll(() => sentenceText(page)).toContain('in OpenCode TUI with anthropic/claude-sonnet-4-5')
-  await pick(page,'TUI','Gaffer')
+  await pick(page,'TUI','Chat')
   await page.getByRole('checkbox', { name: /I trust this folder/ }).check()
   await prompt(page).fill('fix the failing build')
   await startButton(page).click()

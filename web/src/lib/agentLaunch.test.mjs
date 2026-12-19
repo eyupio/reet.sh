@@ -133,7 +133,7 @@ test('launch sentence follows the spec', () => {
   assert.equal(launchSentence('codex', '/work/app', 'studio', false), 'Starts Codex in /work/app on studio. ' + nothing)
   assert.equal(launchSentence('codex', '/work/app', 'studio', true), 'Starts Codex in /work/app on studio. ' + nothing + ' ' + kept)
   // A Cline chat names the billing source it starts on, and says nothing when Cline's own is chosen.
-  assert.match(launchSentence('cline', '/work/app', 'studio', false, true, 'cline-pass'), /^Starts Cline in Gaffer using ClinePass in \/work\/app on studio\./)
+  assert.match(launchSentence('cline', '/work/app', 'studio', false, true, 'cline-pass'), /^Starts Cline in a chat using ClinePass in \/work\/app on studio\./)
   assert.equal(launchSentence('cline', '/work/app', 'studio', false, true), launchSentence('cline', '/work/app', 'studio', false, true, ''))
 })
 
@@ -319,7 +319,7 @@ test('a 200 for a session the machine did not start is said plainly; a started o
 
 test('Gaffer sentence says it asks before it acts', () => {
   const sentence = launchSentence('opencode', '/home/me/site', 'laptop', false, true)
-  assert.match(sentence, /OpenCode in Gaffer/)
+  assert.match(sentence, /OpenCode in a chat/)
   assert.match(sentence, /asks before it edits a file or runs a command/)
   assert.match(launchSentence('opencode', '', 'laptop', true, true), /first message/)
 })

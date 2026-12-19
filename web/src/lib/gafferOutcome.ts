@@ -80,7 +80,7 @@ export function objectiveBlocker(input: { objective: string; project: boolean; m
   if (bytes(input.objective.trim()) > MAX_OBJECTIVE_BYTES) return `Keep the outcome within ${MAX_OBJECTIVE_BYTES.toLocaleString('en-GB')} bytes.`
   if (!input.project) return 'Choose the project the sessions work in.'
   if (!input.machineReady) return 'That project’s machine is not connected.'
-  if (!input.agent) return 'That machine has no agent that can run a Gaffer chat.'
+  if (!input.agent) return 'That machine has no agent that can run as a chat.'
   if (input.room < 1) return 'Gaffer is already following ten sessions. Pause or stop one first.'
   return ''
 }

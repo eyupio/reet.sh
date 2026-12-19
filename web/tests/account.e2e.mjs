@@ -209,10 +209,10 @@ try {
   // A model needs its agent: the page refuses before the server, and nothing is PATCHed.
   if (run('gated chat switches')) {
     const {context, page, errors} = await open()
-    const group = page.getByRole('group', {name:'Gaffer chats still being verified'})
+    const group = page.getByRole('group', {name:'Chats still being verified'})
     await expect(group).toBeVisible()
     await expect(group.getByText(/Not yet checked with a signed-in account/)).toBeVisible()
-    const claude = group.getByRole('checkbox', {name:'Claude Code in Gaffer'}), codex = group.getByRole('checkbox', {name:'Codex in Gaffer'})
+    const claude = group.getByRole('checkbox', {name:'Claude Code chat'}), codex = group.getByRole('checkbox', {name:'Codex chat'})
     await expect(claude).not.toBeChecked()
     await expect(codex).not.toBeChecked()
     await claude.check()
@@ -230,8 +230,8 @@ try {
 
   if (run('a refused gated chat switch puts the box back')) {
     const {context, page, errors} = await open()
-    const group = page.getByRole('group', {name:'Gaffer chats still being verified'})
-    const claude = group.getByRole('checkbox', {name:'Claude Code in Gaffer'})
+    const group = page.getByRole('group', {name:'Chats still being verified'})
+    const claude = group.getByRole('checkbox', {name:'Claude Code chat'})
     await expect(claude).not.toBeChecked()
     profileFailure = true
     // A refused save restores unchecked before Playwright may finish the click;
@@ -263,7 +263,7 @@ try {
     await expect(note).not.toContainText('Off until you turn it on')
     await expect(note.getByRole('link', {name:'See all usage'})).toHaveAttribute('href', '/usage')
     // The chats' own switches are untouched by it.
-    await expect(page.getByRole('group', {name:'Gaffer chats still being verified'}).getByRole('checkbox', {name:'Claude Code in Gaffer'})).not.toBeChecked()
+    await expect(page.getByRole('group', {name:'Chats still being verified'}).getByRole('checkbox', {name:'Claude Code chat'})).not.toBeChecked()
     expect(patches.filter(body => 'planLimits' in body)).toEqual([])
     expect(errors).toEqual([])
     await context.close()
@@ -278,9 +278,9 @@ try {
 
   if (run('gated chat switches are read-only for a viewer')) {
     const {context, page, errors} = await open({user:viewer})
-    const group = page.getByRole('group', {name:'Gaffer chats still being verified'})
-    await expect(group.getByRole('checkbox', {name:'Claude Code in Gaffer'})).toBeDisabled()
-    await expect(group.getByRole('checkbox', {name:'Codex in Gaffer'})).toBeDisabled()
+    const group = page.getByRole('group', {name:'Chats still being verified'})
+    await expect(group.getByRole('checkbox', {name:'Claude Code chat'})).toBeDisabled()
+    await expect(group.getByRole('checkbox', {name:'Codex chat'})).toBeDisabled()
     expect(patches).toEqual([])
     expect(errors).toEqual([])
     await context.close()

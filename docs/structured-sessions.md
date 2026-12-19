@@ -1,6 +1,6 @@
 # Agents in Gaffer
 
-**Gaffer** is reet's native agent control interface. **Eli AI Chat** is the underlying technology intended for reuse from Zoomies; **OpenCode TUI** is the agent's original terminal interface. The reet CLI TUI is separate. A bounded Eli provider compatibility probe is documented in [the reuse review](research/eli-reuse.md); the coordinator is not enabled and live worker chat still uses ACP. Existing ACP, session ownership, permissions, streaming and lifecycle paths stay in place.
+**Gaffer** is reet's native agent control interface. The start dialogs, the session screen and session lists label it **Chat**. **Eli AI Chat** is the underlying technology intended for reuse from Zoomies; **OpenCode TUI** is the agent's original terminal interface. The reet CLI TUI is separate. A bounded Eli provider compatibility probe is documented in [the reuse review](research/eli-reuse.md); the coordinator is not enabled and live worker chat still uses ACP. Existing ACP, session ownership, permissions, streaming and lifecycle paths stay in place.
 
 A structured session is an agent in **Gaffer**, a conversation over the Agent Client Protocol (ACP). It is not a
 terminal: the agent streams messages and tool calls, and reet displays its approval requests.
@@ -35,7 +35,7 @@ authentication.
 ### Cline in Gaffer
 
 Cline CLI 3.0.74 and newer runs its ACP server with `cline --acp`. A machine that
-reports Cline as available offers **Gaffer** in both start dialogs, and the chat
+reports Cline as available offers **Chat** in both start dialogs, and the chat
 lists its models, modes and approvals:
 
 - Every launch passes `--auto-approve false`, and the session must report
@@ -72,7 +72,7 @@ AGY 1.5.0 and newer uses the native `agy acp` server. Updated controllers and
 connectors negotiate `antigravity-acp-v1` before advertising it; a connector
 that only supports AGY terminals continues to offer the terminal UI.
 
-- Choose **Google Antigravity (AGY)** and **Gaffer**. Start only in a folder you
+- Choose **Google Antigravity (AGY)** and **Chat**. Start only in a folder you
   trust: AGY workspace hooks and customizations may run.
 - The adapter verifies the executable's version and ACP identity, then requires
   Default mode. AGY's configured permission rules apply, including its rules
@@ -200,7 +200,7 @@ chat's id opens in `codex resume`; a turn with tool calls, an approval, usage or
 ### Gaffer chats still being verified: Claude Code and Codex
 
 Claude Code and Codex chats are built end to end but not yet checked with a signed-in account, so each account turns them on
-for itself. In **Settings > Agents**, the group *Gaffer chats still being verified* has a box for each. The choice is stored
+for itself. In **Settings > Agents**, the group *Chats still being verified* has a box for each. The choice is stored
 with the account in reet's database, takes effect at once, and is read by every signed-in account but changed only by a
 writer. Until an account turns a chat on, its machines' descriptors show that agent as unverified, whatever is installed
 there, and a request to start one is refused as not advertised. No environment variable decides this.
@@ -297,7 +297,7 @@ prompt; an unsupported choice refuses startup rather than silently falling back.
 interface keeps its existing effort mappings. Backlog save, edit, reload and Start retain both selected values.
 
 
-In **Start an agent**, choose OpenCode on a machine that advertises `acp`. The **Session** choice is **Gaffer** by
+In **Start an agent**, choose OpenCode on a machine that advertises `acp`. The **Session** choice is **Chat** by
 default; choose **OpenCode TUI** for the terminal UI. The **Model** control chooses the model for the chat; leave it at
 **Agent default** to use the model configured in OpenCode. Effort stays at Agent default unless this connector advertises a choice and you select one. A chosen model also turns on OpenCode's prompt cache key for its provider, so the repeated part of a chat is billed at the cached rate; the other agents cache by their own default, and reet removes no environment variable that would disable theirs. The opening prompt becomes the
 first message. The dialog states that the folder's `.opencode` plugins run when it starts, and that a chat can be
@@ -632,7 +632,7 @@ When the shared terminal view is not available, the header's **Terminal** button
 
 - **Only reet-started sessions return to Gaffer.** Going to Gaffer needs the agent's session id, which reet
   records only for a session that started (or has been) in Gaffer. A session started in the agent's TUI keeps the
-  **Gaffer** button disabled: "This session started in the agent's TUI, so Gaffer cannot pick up its
+  **Chat** button disabled: "This session started in the agent's TUI, so a chat cannot pick up its
   conversation." Going the other way needs the same id: a Gaffer session whose id was never recorded keeps
   the TUI button disabled, and the controller refuses it too: "This session has no saved conversation yet, so it
   cannot move to the agent's TUI." The TUI opens on that id with the agent's own resume flag (`claude --resume`,
@@ -648,7 +648,7 @@ When the shared terminal view is not available, the header's **Terminal** button
 - **`session-mode-v1` machines only** (and, for any agent but OpenCode, `session-mode-agents-v1`, which a connector that
   can open that agent's terminal on a saved conversation negotiates). A connector that did not negotiate it, has no chat history for the agent, or
   cannot launch the agent in a terminal (it is not among its launch tools) is not asked: "Update reet on this
-  machine to switch between Gaffer and the agent's TUI." Only a running session can switch. Asking for the mode
+  machine to switch between the chat and the agent's TUI." Only a running session can switch. Asking for the mode
   the session is already in changes nothing.
 - **YOLO stays YOLO, and is checked again.** A YOLO session moving to the OpenCode TUI starts it with `--auto`, so the
   switch is refused if the account no longer allows YOLO ("An owner or admin can allow YOLO for this account in

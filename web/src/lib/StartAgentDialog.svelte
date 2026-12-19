@@ -1027,7 +1027,7 @@
    </div>
 
    {#if chosenTool === 'opencode' && machine && !chatCapable}
-    <p class="hint">This machine does not currently offer Gaffer for OpenCode. This starts the OpenCode TUI instead.</p>
+    <p class="hint">This machine does not currently offer a chat for OpenCode. This starts the OpenCode TUI instead.</p>
    {/if}
 
    {#if signInHint}<p class="hint sign-in-hint" data-sign-in-hint>{signInHint}</p>{/if}
@@ -1041,26 +1041,26 @@
     <div class="field chat-choice">
      <label for={`${id}-session`}>Session</label>
      <select use:gafferTooltip={structured} id={`${id}-session`} value={structured ? 'reet' : 'terminal'} onchange={(event) => { structured = (event.currentTarget as HTMLSelectElement).value === 'reet'; sessionTouched = true; edited() }}>
-      <option value="reet">Gaffer</option>
+      <option value="reet">Chat</option>
       <option value="terminal">{toolName(chosenTool)} TUI</option>
      </select>
      {#if structured}
       {#if chosenTool === 'claude'}
-       <p class="hint">In Gaffer, Claude Code asks before it edits a file or runs a command. Only your own Claude settings apply; this folder's repository settings and hooks are ignored. Its transcript is kept with the session.</p>
+       <p class="hint">In a chat, Claude Code asks before it edits a file or runs a command. Only your own Claude settings apply; this folder's repository settings and hooks are ignored. Its transcript is kept with the session.</p>
       {:else if chosenTool === 'codex'}
        {#if !structuredAgent(machine?.capabilities, 'codex')?.modes?.length}
-       <p class="hint">In Gaffer, Codex asks you according to its approvals mode, and in the mode where it decides for itself it may not ask at all. Its transcript is kept with the session.</p>
+       <p class="hint">In a chat, Codex asks you according to its approvals mode, and in the mode where it decides for itself it may not ask at all. Its transcript is kept with the session.</p>
        {:else if codexModesPredate2x(structuredAgent(machine?.capabilities, 'codex')?.modes)}
-       <p class="hint">In Gaffer, Codex starts in the mode where it runs commands inside its sandbox and asks before one leaves it. You can switch it to let Codex decide for itself, in which case you may not be asked. Its transcript is kept with the session.</p>
+       <p class="hint">In a chat, Codex starts in the mode where it runs commands inside its sandbox and asks before one leaves it. You can switch it to let Codex decide for itself, in which case you may not be asked. Its transcript is kept with the session.</p>
        {:else}
-       <p class="hint">In Gaffer, Codex starts read only and asks before it changes a file. You can switch it to change files in the folder without asking, or to let Codex decide for itself, in which case you may not be asked. Its transcript is kept with the session.</p>
+       <p class="hint">In a chat, Codex starts read only and asks before it changes a file. You can switch it to change files in the folder without asking, or to let Codex decide for itself, in which case you may not be asked. Its transcript is kept with the session.</p>
        {/if}
       {:else if chosenTool === 'cline'}
-       <p class="hint">In Gaffer, Cline asks before it reads a file, edits one or runs a command. Its own settings and hooks apply, and its transcript is kept with the session, which can be restored after reet restarts on the machine.</p>
+       <p class="hint">In a chat, Cline asks before it reads a file, edits one or runs a command. Its own settings and hooks apply, and its transcript is kept with the session, which can be restored after reet restarts on the machine.</p>
       {:else if chosenTool === 'antigravity'}
-       <p class="hint">In Gaffer, Google Antigravity (AGY) starts in Default mode with its configured permission rules. Approval requests appear here. Start only in a folder you trust: AGY workspace hooks and customizations may run. Its transcript is kept with the session.</p>
+       <p class="hint">In a chat, Google Antigravity (AGY) starts in Default mode with its configured permission rules. Approval requests appear here. Start only in a folder you trust: AGY workspace hooks and customizations may run. Its transcript is kept with the session.</p>
       {:else}
-       <p class="hint">In Gaffer, OpenCode asks before it edits a file or runs a command. Any plugins in this folder's <code>.opencode</code> run when it starts, so use a folder you trust. Its transcript is kept with the session, which can be restored after reet restarts on the machine.</p>
+       <p class="hint">In a chat, OpenCode asks before it edits a file or runs a command. Any plugins in this folder's <code>.opencode</code> run when it starts, so use a folder you trust. Its transcript is kept with the session, which can be restored after reet restarts on the machine.</p>
       {/if}
      {:else}
       <p class="hint">Starts the {toolName(chosenTool)} TUI in a terminal session; the agent's own prompts apply.</p>

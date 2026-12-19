@@ -44,8 +44,8 @@
   const needsFullAccess = $derived(sandboxOff && to === 'terminal')
   const blocked = $derived((!!trust && !trusted) || (needsFullAccess && !fullAccess))
   const titleId = $props.id()
-  const target = $derived(to === 'chat' ? 'Gaffer' : agentTui)
-  const from = $derived(to === 'chat' ? agentTui : 'Gaffer')
+  const target = $derived(to === 'chat' ? 'the chat' : agentTui)
+  const from = $derived(to === 'chat' ? agentTui : 'the chat')
 
   onMount(() => {
     dialog?.showModal()
@@ -68,17 +68,17 @@
       <li>One process is stopped and another started: anything the agent was doing in {to === 'chat' ? `the ${from}` : from} is stopped with it.</li>
       {#if to === 'chat'}
         <li>Terminal scrollback is not kept. Gaffer rebuilds the conversation from the agent's history.</li>
-        {#if model}<li>Gaffer opens on {modelLabel(model)}, the model this chat last used in Gaffer. A model chosen in the {agentTui} is not kept.</li>{/if}
+        {#if model}<li>The chat opens on {modelLabel(model)}, the model it last used. A model chosen in the {agentTui} is not kept.</li>{/if}
       {:else}
         <li>Terminal scrollback is not kept: the {agentTui} starts on a fresh screen with the conversation loaded.</li>
-        <li>You can switch back to Gaffer from this session's header.</li>
+        <li>You can switch back to the chat from this session's header.</li>
       {/if}
       {#if factory}<li>The Factory is following this session. Switching stops that until you resume the pipeline.</li>{/if}
       <li>It can take a few minutes. The session's header says when it is done.</li>
     </ul>
     {#if trust}
       <div class="trust" role="group" aria-labelledby={`${titleId}-trust`}>
-        <p class="warn" id={`${titleId}-trust`}><span class="mark" aria-hidden="true">!</span>This folder has agent plugins. They run when Gaffer opens the session.</p>
+        <p class="warn" id={`${titleId}-trust`}><span class="mark" aria-hidden="true">!</span>This folder has agent plugins. They run when the chat opens the session.</p>
         <p class="detail">{trust.detail}</p>
         <label><input type="checkbox" bind:this={trustBox} bind:checked={trusted} />I trust this folder. Plugins in it may run.</label>
       </div>

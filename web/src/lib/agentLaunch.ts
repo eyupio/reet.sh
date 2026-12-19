@@ -105,7 +105,7 @@ export function launchSentence(tool: string, dir: string, machine: string, hasPr
   const onSource = source ? ` using ${sourceLabel(source)}` : ''
   if (structured) {
     const permissions = tool === 'antigravity' ? 'AGY’s configured permission rules apply and approval requests appear here.' : `${nameOf(tool)} asks before it edits a file or runs a command.`
-    const start = `Starts ${nameOf(tool)} in Gaffer${onSource} in ${dir ? dir : 'the home folder'} on ${machine}. Nothing runs until you press Start; ${permissions}`
+    const start = `Starts ${nameOf(tool)} in a chat${onSource} in ${dir ? dir : 'the home folder'} on ${machine}. Nothing runs until you press Start; ${permissions}`
     return hasPrompt ? `${start} The opening prompt is the first message. Its transcript is kept with the session.` : start
   }
   const start = `Starts ${nameOf(tool)}${onSource} in ${dir ? dir : 'the home folder'} on ${machine}. Nothing runs until you press Start.`
@@ -301,9 +301,9 @@ export function refusalText(status: number, code?: string, message?: string): st
   if (status === 422 && c === 'tool_not_installed') return "That agent isn't installed on that machine."
   if (status === 422 && c === 'folder_unavailable') return "That folder isn't available on that machine."
   if (status === 422 && c === 'prompt_unsupported') return 'Write the opening prompt as at least two words.'
-  if (c === 'no_chat_for_tool') return message || 'That agent has no Gaffer chat. Start it in its TUI.'
+  if (c === 'no_chat_for_tool') return message || 'That agent cannot run as a chat here. Start it in its TUI.'
   if (c === 'acp_version') return message || 'Gaffer needs a newer agent on that machine.'
-  if (c === 'acp_unavailable') return message || 'Gaffer is not available on that machine.'
+  if (c === 'acp_unavailable') return message || 'A chat is not available on that machine.'
   if (c === 'acp_trust_required') return message || 'This folder has agent plugins. Start Gaffer only in a folder you trust.'
   if (c === 'acp_resume_not_found') return message || "That reet session's history is no longer available."
   if (c === 'shell_dir_unsupported') return message || 'Update reet on that machine to open a terminal in that folder.'

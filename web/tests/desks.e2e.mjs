@@ -43,6 +43,7 @@ let histories = new Map()
 let historyReads = 0
 // The fixture's state: reset() before each part.
 let profileTheme = 'light'
+let fleetVMs = [], cloneReads = [], clones = [], unlisted = false
 let desks, sessions, patches, patched, ends, creates, staleNext, hidden, sockets, failing, ticketDelay, attachingNow, attachingMost
 // Sessions marked seen from a desk, and a read that holds the seen answer so the test can catch the word before it clears.
 let seenPosts, holdSeen
@@ -50,7 +51,6 @@ let seenPosts, holdSeen
 let reopens, reopenFail, staleReopens, reopenDelay, reopenNow, reopenMost, conflicted
 // Session renames, the account's folder projects, creates answered with a refusal (in order), desks whose writes fail and
 // whether a desk read fails.
-let fleetVMs = [], cloneReads = [], clones = []
 let renames, folderProjects, createFail, patchFail, deskReadFail
 // Set, a create is answered as the controller answers a refusal the machine made after the session was reserved: the closed row, 200.
 let createClosed
@@ -84,7 +84,7 @@ function reset({ empty = false } = {}) {
   gafferBySession = new Map(); gafferReply = ''
   machines.splice(1)
   for (const k of ['launch', 'tools', 'agentsV2', 'paneLog', 'acp', 'acpAgents']) delete machines[0].capabilities[k]
-  logs = new Map(); logCalls = []; fleetVMs = []; cloneReads = []; clones = []
+  logs = new Map(); logCalls = []; fleetVMs = []; cloneReads = []; clones = []; unlisted = false
 }
 let posts = []
 // A read of the desk list waits on this until the test lets its answer go: it carries the desks as they were when it left.
@@ -156,7 +156,7 @@ const api = async route => {
     data = sessions.find(x => x.id === id) ?? {}
   }
   else if (path === '/api/v2/terminal/sessions') {
-    if (method === 'GET') data = { sessions }
+    if (method === 'GET') data = { sessions: unlisted ? sessions.filter(x => !x.id.startsWith('sess-new-')) : sessions }
     else {
       const body = request.postDataJSON()
       creates.push(body)
@@ -3365,6 +3365,8 @@ try {
     const vmProject = { id: 'fp-vm', host: vm, machine: 'vm-a41f.studio', dir: '/home/ubuntu/reet/repos/acme/site', name: 'site', isRepo: true, baseBranch: 'main', worktreeDefault: 'inherit', defaultTool: '', defaultModel: '', hasStarterPrompt: false, note: '', position: 1, createdAt: 1, updatedAt: 1, version: 1, origin: 'acme/site', cloned: true, temporary: true }
     Object.assign(machines[0].capabilities, { launch: true, tools: ['claude'], agentsV2: true, repoClone: true, vmMake: true, vmEnd: true, vmHost: { maxVMs: 2, cpus: 2, memoryMiB: 4096, diskGiB: 20, signIns: ['GH_TOKEN'] } })
     cloneReads = [{ state: 'done', project: vmProject }]
+    // The sessions read does not list the new session yet: its pane is named from the desk's own record of it.
+    unlisted = true
     try {
       await openDesk()
       await quiet()
@@ -3383,9 +3385,11 @@ try {
       expect(creates).toHaveLength(1)
       expect(creates[0].agentId).toBe(vm)
       await expect(page.locator('.desk-pane')).toHaveAttribute('aria-label', /on studio · reet microVM$/)
+      unlisted = false
       // New tab does not list the VM.
       await page.getByRole('button', { name: 'New tab' }).click()
       await page.getByRole('menuitem', { name: 'New shell…' }).click()
+      await expect(page.getByRole('dialog', { name: 'New shell' })).toBeVisible()
       await expect(page.getByRole('dialog').getByText('reet microVM')).toHaveCount(0)
       await page.keyboard.press('Escape')
     } finally { for (const k of ['repoClone', 'vmMake', 'vmEnd', 'vmHost']) delete machines[0].capabilities[k] }

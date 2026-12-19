@@ -229,7 +229,7 @@
   let pageVisible = $state(false)
   const sessionById = $derived(new Map([...fresh, ...sessions].map(s => [s.id, s])))
   $effect(() => { const listed = new Set(sessions.map(s => s.id)); if (untrack(() => fresh).some(s => listed.has(s.id))) fresh = untrack(() => fresh).filter(s => !listed.has(s.id)) })
-  const machineById = $derived(new Map(sessionMachines(machines, vms, sessions).map(m => [m.agentId, m])))
+  const machineById = $derived(new Map(sessionMachines(machines, vms, [...sessionById.values()]).map(m => [m.agentId, m])))
   const live = (p: Pane) => { const s = p.session ? sessionById.get(p.session) : undefined; return !!s && !terminalClosed(s.state) }
   const panesOf = (t: Tab) => leaves(t.root).map(pid => t.panes[pid]).filter((p): p is Pane => !!p)
   const waiting = $derived(new Set(tabs.filter(t => panesOf(t).some(p => { const s = p.session ? sessionById.get(p.session) : undefined; return !!s && sessionStatus(s) === 'waiting' })).map(t => t.id)))

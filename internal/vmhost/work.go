@@ -56,6 +56,23 @@ type WorkManifest struct {
 }
 
 // ErrTooLarge says a folder holds more than MaxCopyBytes.
+// ErrNoRoom is a copy refused because the disk that would hold it has Free bytes, and it and the work that may come
+// back need Need.
+type ErrNoRoom struct{ Need, Free int64 }
+
+func (e ErrNoRoom) Error() string {
+	return fmt.Sprintf("the copy needs %d bytes free, and %d are free", e.Need, e.Free)
+}
+
+// FreeBytes is how much room a folder's disk has for an unprivileged user; a var so a test can stand for a full disk.
+var FreeBytes = func(dir string) (int64, error) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(dir, &st); err != nil {
+		return 0, err
+	}
+	return int64(st.Bavail) * int64(st.Bsize), nil
+}
+
 type ErrTooLarge struct{ Bytes int64 }
 
 func (e ErrTooLarge) Error() string {
@@ -112,8 +129,8 @@ type packEntry struct {
 // PackFolder writes dir into tarPath: the manifest, then the files under "work/". A repository gives what
 // `git ls-files -z --cached --others --exclude-standard` lists that still exists, plus .git whole. A plain folder
 // gives everything, and a repository with no commit gives what git lists, without its .git. Links are stored as links
-// (Lstat, never followed). It refuses a .git that is a file, and anything over MaxCopyBytes, before writing
-// (ErrTooLarge carries the size).
+// (Lstat, never followed). It refuses a .git that is a file, anything over MaxCopyBytes (ErrTooLarge carries the
+// size), and a copy whose disk has no room for it and for an out.raw filled to the cap (ErrNoRoom), before writing.
 func PackFolder(ctx context.Context, dir, name, vm, tarPath string) (err error) {
 	if !workNameOK(name) || !nameRE.MatchString(vm) {
 		return errors.New("the folder or VM name cannot be used in a reet microVM")
@@ -165,6 +182,13 @@ func PackFolder(ctx context.Context, dir, name, vm, tarPath string) (err error) 
 	}
 	if total > MaxCopyBytes {
 		return ErrTooLarge{Bytes: total}
+	}
+	// The tar, with a header and padding of at most 1 KiB an entry, and out.raw, which the guest may fill to the cap.
+	need := total + int64(len(entries)+2)<<10 + MaxCopyBytes
+	if free, err := FreeBytes(filepath.Dir(tarPath)); err != nil {
+		return err
+	} else if free < need {
+		return ErrNoRoom{Need: need, Free: free}
 	}
 
 	f, err := os.OpenFile(tarPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)

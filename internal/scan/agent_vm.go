@@ -570,6 +570,13 @@ func vmMake(config, version string) func(context.Context, terminalproto.VMMake) 
 			if large := (vmhost.ErrTooLarge{}); errors.As(err, &large) {
 				return failed("%s", vmTooLarge(*req.Copy, large.Bytes))
 			}
+			if room := (vmhost.ErrNoRoom{}); errors.As(err, &room) {
+				return failed("%s needs %s GB free on this machine to be copied into a reet microVM, and %s GB is free. Free some room, then start again.",
+					req.Copy.Name, vmGB(room.Need, true), vmGB(room.Free, false))
+			}
+			if req.Copy != nil && ctx.Err() != nil {
+				return failed("%s", vmTooSlow(*req.Copy))
+			}
 			return failed("%v", err)
 		}
 		limited, cancel := context.WithTimeout(ctx, vmSignInWait)
@@ -585,6 +592,9 @@ func vmMake(config, version string) func(context.Context, terminalproto.VMMake) 
 		case served.Enrolled && err == nil:
 			os.Remove(mark)
 			return terminalproto.VMMakeResult{}
+		case req.Copy != nil && ctx.Err() != nil:
+			// The window closed: packing, booting and unpacking the copy took it, whatever the guest got to.
+			why = vmTooSlow(*req.Copy)
 		case served.Enrolled:
 			why = name + " enrolled and did not take its sign-ins."
 		case as.Load() != nil:
@@ -606,12 +616,29 @@ func vmMake(config, version string) func(context.Context, terminalproto.VMMake) 
 // vmTooLarge is why a folder over the cap was not copied, offering GitHub only where the project has a remote. The
 // size is rounded up, so a folder just over the cap never reads as 2.0 GB.
 func vmTooLarge(c terminalproto.VMCopy, bytes int64) string {
-	tenths := (bytes*10 + 1<<30 - 1) / (1 << 30)
-	said := fmt.Sprintf("%s holds %d.%d GB, and a folder copied into a reet microVM may hold 2 GB at most.", c.Name, tenths/10, tenths%10)
+	return fmt.Sprintf("%s holds %s GB, and a folder copied into a reet microVM may hold 2 GB at most.", c.Name, vmGB(bytes, true)) + vmTrim(c)
+}
+
+// vmTooSlow is why a copy that took the whole window for making a VM was not made.
+func vmTooSlow(c terminalproto.VMCopy) string {
+	return "Copying " + c.Name + " into a reet microVM took too long." + vmTrim(c)
+}
+
+// vmTrim is what makes a copy smaller, offering GitHub only where the project has a remote.
+func vmTrim(c terminalproto.VMCopy) string {
 	if c.NoRemote {
-		return said + " Add what makes it large to .gitignore."
+		return " Add what makes it large to .gitignore."
 	}
-	return said + " Start from GitHub instead, or add what makes it large to .gitignore."
+	return " Start from GitHub instead, or add what makes it large to .gitignore."
+}
+
+// vmGB is bytes in GB with one decimal place, rounded up or down.
+func vmGB(bytes int64, up bool) string {
+	tenths := bytes * 10 / (1 << 30)
+	if up {
+		tenths = (bytes*10 + 1<<30 - 1) / (1 << 30)
+	}
+	return fmt.Sprintf("%d.%d", tenths/10, tenths%10)
 }
 
 // vmSecret reads a value without showing it: typed at a prompt that does not
@@ -940,8 +967,10 @@ func runVMTakeSignIns(args []string, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("there is no user %s in this guest", *owner)
 	}
-	uid, _ := strconv.Atoi(u.Uid)
-	gid, _ := strconv.Atoi(u.Gid)
+	uid, gid, err := vmGuestIDs(u)
+	if err != nil {
+		return err
+	}
 	open := func() (channel io.ReadWriteCloser, err error) {
 		if !vmWaitFor(context.Background(), *wait, func() error { channel, err = vmOpenPort(*port); return err }) {
 			return nil, fmt.Errorf("this guest has no channel from its host at %s", *port)
@@ -1168,8 +1197,10 @@ func runVMWork(command string, args []string, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("there is no user %s in this guest", *owner)
 	}
-	uid, _ := strconv.Atoi(u.Uid)
-	gid, _ := strconv.Atoi(u.Gid)
+	uid, gid, err := vmGuestIDs(u)
+	if err != nil {
+		return err
+	}
 	const state = "/var/lib/reet/work.json"
 	if command == "give-work" {
 		disk, ok := vmhost.GuestDisk("reet-out")
@@ -1183,6 +1214,18 @@ func runVMWork(command string, args []string, out io.Writer) error {
 		return nil // a VM given no folder
 	}
 	return vmhost.TakeWork(disk, terminalproto.VMGuestRepos, state, uid, gid)
+}
+
+// vmGuestIDs is a guest user's uid and gid; ids that are not numbers are refused, never read as root's 0.
+func vmGuestIDs(u *user.User) (uid, gid int, err error) {
+	uid, err = strconv.Atoi(u.Uid)
+	if err == nil {
+		gid, err = strconv.Atoi(u.Gid)
+	}
+	if err != nil {
+		return 0, 0, fmt.Errorf("the user %s in this guest has no numeric uid and gid", u.Username)
+	}
+	return uid, gid, nil
 }
 
 // agentVM is runAgentVM; the set-up, which says what is next itself, runs

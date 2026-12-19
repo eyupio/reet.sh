@@ -2503,11 +2503,20 @@ func TestAVMMadeWithACopyRefusesHomeAndFoldersOutsideIt(t *testing.T) {
 	vmOK(t, config, "on")
 	home := loaded(t, config).Home
 	outside, missing := t.TempDir(), filepath.Join(home, "missing")
+	out, in := filepath.Join(home, "out"), filepath.Join(home, "in")
+	if err := os.Symlink(outside, out); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(home, in); err != nil {
+		t.Fatal(err)
+	}
 	for dir, want := range map[string]string{
 		"":      "No folder was named to copy into a reet microVM.",
 		home:    "This machine's home folder cannot be copied into a reet microVM.",
 		outside: outside + " is not a folder in this machine's home, so it cannot be copied into a reet microVM.",
 		missing: missing + " is not a folder in this machine's home, so it cannot be copied into a reet microVM.",
+		out:     out + " is not a folder in this machine's home, so it cannot be copied into a reet microVM.",
+		in:      "This machine's home folder cannot be copied into a reet microVM.",
 	} {
 		r := vmMake(config, "test")(t.Context(), terminalproto.VMMake{Name: "vm-a", Copy: &terminalproto.VMCopy{Dir: dir, Name: "site"}})
 		if r != vmFailed(want) {
@@ -2552,6 +2561,76 @@ func TestAVMMadeWithACopyOver2GBSaysSo(t *testing.T) {
 		if _, err := os.Lstat(vmMaking(h, "vm-a")); !os.IsNotExist(err) {
 			t.Fatalf("a refused copy left its mark: %v", err)
 		}
+	}
+}
+
+// copyFolder is a small folder in the machine's home to copy into a VM.
+func copyFolder(t *testing.T, config string) string {
+	t.Helper()
+	folder := filepath.Join(loaded(t, config).Home, "site")
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "a.txt"), []byte("a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return folder
+}
+
+// A copy that takes the whole window for making a VM says so in the project's name, not that the VM did not enrol.
+func TestAVMMadeWithACopyThatTookTooLongSaysSo(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	folder := copyFolder(t, config)
+	for _, c := range []struct {
+		copy terminalproto.VMCopy
+		want string
+	}{
+		{terminalproto.VMCopy{Dir: folder, Name: "site"}, "Copying site into a reet microVM took too long. Start from GitHub instead, or add what makes it large to .gitignore."},
+		{terminalproto.VMCopy{Dir: folder, Name: "site", NoRemote: true}, "Copying site into a reet microVM took too long. Add what makes it large to .gitignore."},
+	} {
+		ctx, cancel := context.WithCancel(t.Context())
+		vmServe = func(context.Context, *vmhost.Host, string, map[string]string, func() (vmhost.Enrolment, error)) (vmhost.Served, error) {
+			cancel() // the window closes while the guest is still unpacking
+			return vmhost.Served{}, nil
+		}
+		if r := vmMake(config, "test")(ctx, terminalproto.VMMake{Name: "vm-a", Copy: &c.copy}); r != vmFailed(c.want) {
+			t.Fatalf("a copy that took too long: %+v", r)
+		}
+		if _, err := os.Lstat(filepath.Join(h.Dir, "vm-a")); !os.IsNotExist(err) {
+			t.Fatalf("a copy that took too long left its VM: %v", err)
+		}
+	}
+}
+
+// A copy with no room on the disk for it and for the work that comes back is refused before anything is written.
+func TestAVMMadeWithACopyWithNoRoomSaysSo(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	folder := copyFolder(t, config)
+	old := vmhost.FreeBytes
+	vmhost.FreeBytes = func(string) (int64, error) { return 1 << 30, nil }
+	t.Cleanup(func() { vmhost.FreeBytes = old })
+	r := vmMake(config, "test")(t.Context(), terminalproto.VMMake{Name: "vm-a", Copy: &terminalproto.VMCopy{Dir: folder, Name: "site"}})
+	if want := "site needs 2.1 GB free on this machine to be copied into a reet microVM, and 1.0 GB is free. Free some room, then start again."; r != vmFailed(want) {
+		t.Fatalf("a copy with no room: %+v", r)
+	}
+	if _, err := os.Lstat(filepath.Join(h.Dir, "vm-a")); !os.IsNotExist(err) {
+		t.Fatalf("a copy with no room left a VM directory: %v", err)
+	}
+}
+
+// A guest user whose ids are not numbers is refused, never taken as root.
+func TestAGuestUserWithoutNumericIDsIsRefused(t *testing.T) {
+	for _, u := range []user.User{{Username: "ubuntu", Uid: "x", Gid: "1000"}, {Username: "ubuntu", Uid: "1000", Gid: ""}} {
+		if _, _, err := vmGuestIDs(&u); err == nil {
+			t.Fatalf("%+v was taken", u)
+		}
+	}
+	if uid, gid, err := vmGuestIDs(&user.User{Username: "ubuntu", Uid: "1000", Gid: "1001"}); err != nil || uid != 1000 || gid != 1001 {
+		t.Fatalf("1000:1001 gave %d:%d %v", uid, gid, err)
 	}
 }
 

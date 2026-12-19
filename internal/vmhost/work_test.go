@@ -494,6 +494,27 @@ func TestARepositoryBringsAnUntrackedNestedCloneAsFilesAndKeepsItsSubmodule(t *t
 	}
 }
 
+// A folder whose copy, and the work that may come back, would not fit on the disk is refused before the tar is written.
+func TestPackRefusesWhenTheDiskHasNoRoom(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
+	old := FreeBytes
+	t.Cleanup(func() { FreeBytes = old })
+	FreeBytes = func(string) (int64, error) { return MaxCopyBytes, nil }
+	out := filepath.Join(t.TempDir(), "in.tar")
+	var room ErrNoRoom
+	if err := PackFolder(context.Background(), dir, "site", "vm-ab12", out); !errors.As(err, &room) || room.Free != MaxCopyBytes || room.Need <= MaxCopyBytes {
+		t.Fatalf("packed with no room: %v %+v", err, room)
+	}
+	if _, err := os.Lstat(out); !os.IsNotExist(err) {
+		t.Fatalf("a tar was written: %v", err)
+	}
+	FreeBytes = func(string) (int64, error) { return MaxCopyBytes + 1<<20, nil }
+	if err := PackFolder(context.Background(), dir, "site", "vm-ab12", out); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A file swapped for a FIFO after it was listed is refused, not opened and waited on for ever.
 func TestPackRefusesAFileThatBecameAFIFO(t *testing.T) {
 	dir := t.TempDir()

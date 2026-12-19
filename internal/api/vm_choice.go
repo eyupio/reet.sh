@@ -31,7 +31,7 @@ func vmChoiceFor(host string, caps *terminalproto.Capabilities, repo string, fol
 	if repo != "" || folder {
 		a.Sources = append(a.Sources, "github")
 		if repo == "" {
-			a.Off["github"] = firstOf(project, "This project") + " has no GitHub remote."
+			a.Off["github"] = project + " has no GitHub remote." // as the web words it for a name given, even ""
 		}
 	}
 	if folder {

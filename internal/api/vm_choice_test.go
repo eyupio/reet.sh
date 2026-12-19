@@ -52,3 +52,11 @@ func TestVMChoiceForMatchesTheWeb(t *testing.T) {
 		t.Fatalf("no capabilities: %+v", got)
 	}
 }
+
+// The web words a project named "" as it is given, and so does its Go twin.
+func TestVMChoiceForAProjectNamedNothing(t *testing.T) {
+	caps := &terminalproto.Capabilities{VMMake: true, VMEnd: true, VMHost: &terminalproto.VMHost{Copy: true}}
+	if got := vmChoiceFor("studio", caps, "", true, false, "").Off["github"]; got != " has no GitHub remote." {
+		t.Fatalf("%q", got)
+	}
+}

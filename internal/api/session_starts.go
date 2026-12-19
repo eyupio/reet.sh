@@ -45,6 +45,11 @@ type sessionStart struct {
 
 var startRequestID = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
+// maxStartsRunning is how many starts one account may have starting at once, on machines and in VMs alike.
+const maxStartsRunning = 32
+
+var errStartLimit = errors.New("too many starts running")
+
 const (
 	startStarting = "starting"
 	startStarted  = "started"
@@ -66,7 +71,8 @@ type heldStart struct {
 }
 
 // add registers st under key, unless a start is there already: that one is returned, with fresh false. A fresh start
-// must be run or dropped, and its run must call active.Done.
+// must be run or dropped, and its run must call active.Done. It is errStartLimit when key's account already has
+// maxStartsRunning starts starting.
 func (r *sessionStarts) add(key string, st sessionStart) (sessionStart, bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -80,6 +86,16 @@ func (r *sessionStarts) add(key string, st sessionStart) (sessionStart, bool, er
 	}
 	if r.closed {
 		return sessionStart{}, false, errClonesClosed
+	}
+	account, _, _ := strings.Cut(key, "/")
+	running := 0
+	for k, h := range r.starts {
+		if h.st.State == startStarting && strings.HasPrefix(k, account+"/") {
+			running++
+		}
+	}
+	if running >= maxStartsRunning {
+		return sessionStart{}, false, errStartLimit
 	}
 	if r.starts == nil {
 		r.starts = map[string]*heldStart{}
@@ -178,13 +194,16 @@ func (s *server) startAgentSession(uid int64, in sessionStartInput) (sessionStar
 		return refused(sentence)
 	}
 	st, fresh, err := s.sessionStarts.add(key, sessionStart{RequestID: in.RequestID, State: startStarting, Where: plan.where, From: plan.from, VMWhy: plan.vmWhy})
+	if errors.Is(err, errStartLimit) {
+		return refused(strconv.Itoa(maxStartsRunning) + " sessions of yours are starting already. Ask again once one has started.")
+	}
 	if err != nil {
 		return refused("reet is shutting down.")
 	}
 	if !fresh {
 		return s.sessionStartAnswer(st), nil
 	}
-	cloneID := ""
+	jobID := ""
 	if plan.job != nil {
 		id, _, freshClone, err := s.clones.start(*plan.job)
 		if err != nil {
@@ -197,9 +216,9 @@ func (s *server) startAgentSession(uid int64, in sessionStartInput) (sessionStar
 		if freshClone {
 			go s.runClone(id, *plan.job)
 		}
-		cloneID = id
+		jobID = id
 	}
-	go s.runSessionStart(uid, key, cloneID, plan)
+	go s.runSessionStart(uid, key, jobID, plan)
 	return s.sessionStartAnswer(st), nil
 }
 
@@ -352,6 +371,13 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, plan sessionPla
 		host = firstOf(s.machineHost(uid, agent), host)
 	}
 	out, err := s.createReviewedChat(ctx, uid, agent, host, create)
+	if err != nil && plan.where == "vm" {
+		// The VM is there, so "nothing was started" would not be true. It is the VM's temporary project, which the
+		// clean-up removes with the VM (bringing back a copy's work first) once nothing has used it for a while.
+		why := strings.TrimSpace(strings.NewReplacer("Nothing was started.", "", "No session was started.", "").Replace(err.Error()))
+		failed("reet made the reet microVM " + host + ", but the session could not start in it. " + why + " reet removes the VM by itself once nothing has used it for a while.")
+		return
+	}
 	if err != nil {
 		failed(err.Error())
 		return

@@ -1,10 +1,12 @@
 package api
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
@@ -22,7 +24,13 @@ func serverStarts(t *testing.T, h vmCloneHost) *browseAPI {
 			more(caps)
 		}
 	}
-	h.guest = chatting
+	guest := h.guest
+	h.guest = func(caps *terminalproto.Capabilities) {
+		chatting(caps)
+		if guest != nil {
+			guest(caps)
+		}
+	}
 	return vmCloneFixture(t, h)
 }
 
@@ -282,4 +290,114 @@ func TestTheOnlyRefusalOnAFallbackKeepsWhyTheVMIsNotOffered(t *testing.T) {
 	like := f.savedLike(t, "acme/site")
 	_, err := f.srv.s.startAgentSession(f.uid, sessionStartInput{RequestID: strings.Repeat("9", 32), Machine: f.agent, ProjectID: like.ID, Tool: "opencode", Prompt: "Hi", By: "mcp"})
 	refusedWith(t, err, "studio runs agents only in reet microVMs, so a session cannot start on the machine itself. studio cannot run reet microVMs yet. qemu is not installed.")
+}
+
+// Every refusal planSessionStart makes once the machine is known, each before any machine is asked.
+func TestAServerStartRefusesBeforeAskingAMachine(t *testing.T) {
+	for _, c := range []struct {
+		name, sentence string
+		caps           func(*terminalproto.Capabilities)
+		in             sessionStartInput
+		before         func(t *testing.T, f *browseAPI)
+	}{
+		{name: "a bad where", sentence: `Where is "vm" or "machine".`, caps: vmReady, in: sessionStartInput{Where: "cloud"}},
+		{name: "a bad from", sentence: `From is "github" or "folder".`, caps: vmReady, in: sessionStartInput{From: "gitlab"}},
+		{name: "a source that is off", sentence: "Update reet on studio to copy folders into VMs.", caps: vmReady, in: sessionStartInput{Where: "vm", From: "folder"}},
+		{name: "a locked machine", sentence: "studio is locked. Unlock it on the machine first.", caps: vmReady, in: sessionStartInput{Where: "vm"}, before: func(t *testing.T, f *browseAPI) {
+			rec, err := f.st.RemoteCapabilitiesRawFor(f.uid, f.agent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			caps := rec.Capabilities
+			caps.TerminalEnabled, caps.Readiness, caps.Locked = false, terminalproto.DisabledLocally, true
+			if err := f.st.UpdateRemoteCapabilitiesFor(f.uid, f.agent, rec.InstanceID, rec.Generation, caps); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "an offline machine", sentence: "studio is offline. Try again when it's back.", caps: vmReady, before: func(t *testing.T, f *browseAPI) { f.peers[f.agent].Close() }},
+		{name: "no room for the VM's project", sentence: "You have 100 projects, the most reet keeps. Remove one first.", caps: vmReady, before: func(t *testing.T, f *browseAPI) {
+			for i := 1; i < store.MaxFolderProjects; i++ {
+				if _, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: f.agent, Dir: "/d/" + strconv.Itoa(i)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := serverStarts(t, vmCloneHost{caps: c.caps})
+			in := c.in
+			in.RequestID, in.Machine, in.ProjectID, in.Tool, in.Prompt, in.By = strings.Repeat("a", 32), f.agent, f.savedLike(t, "acme/site").ID, "opencode", "Hi", "mcp"
+			if c.before != nil {
+				c.before(t, f)
+			}
+			_, err := f.srv.s.startAgentSession(f.uid, in)
+			refusedWith(t, err, c.sentence)
+			if sent := f.sentRequests(); len(sent) != 0 {
+				t.Fatalf("the machines were asked %+v", sent)
+			}
+			if f.srv.s.startKnown(f.uid, in.RequestID) {
+				t.Fatal("a refused start was kept")
+			}
+		})
+	}
+}
+
+// A start past the account's clone limit is refused and forgotten, so the same request id may be asked again.
+func TestAStartPastTheCloneLimitIsForgotten(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{caps: func(caps *terminalproto.Capabilities) { caps.RepoClone = true }})
+	f.answering(func(terminalproto.Body) terminalproto.Body { return nil })
+	for i, repo := range []string{"a", "b", "c", "d", "e"} {
+		got, err := f.srv.s.startAgentSession(f.uid, sessionStartInput{RequestID: strings.Repeat(strconv.Itoa(i), 32), Machine: f.agent, Repo: "acme/" + repo, Where: "machine", Tool: "opencode", Prompt: "Hi", By: "mcp"})
+		if err != nil || got.State != "starting" {
+			t.Fatal(got, err)
+		}
+	}
+	f.waitHeld(t, 5)
+	in := sessionStartInput{RequestID: strings.Repeat("f", 32), Machine: f.agent, Repo: "acme/f", Where: "machine", Tool: "opencode", Prompt: "Hi", By: "mcp"}
+	_, err := f.srv.s.startAgentSession(f.uid, in)
+	refusedWith(t, err, sentenceCloneLimit)
+	if f.srv.s.startKnown(f.uid, in.RequestID) {
+		t.Fatal("the refused start was kept")
+	}
+}
+
+// An account may have 32 starts starting at once, whether on the machine or in a VM.
+func TestAnAccountHasAtMost32StartsStarting(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{})
+	for i := range maxStartsRunning {
+		key := strconv.FormatInt(f.uid, 10) + "/" + strconv.Itoa(i)
+		if _, fresh, err := f.srv.s.sessionStarts.add(key, sessionStart{State: startStarting}); !fresh || err != nil {
+			t.Fatal(fresh, err)
+		}
+		t.Cleanup(func() { f.srv.s.sessionStarts.drop(key) })
+	}
+	// Another account's starts are its own.
+	if _, fresh, err := f.srv.s.sessionStarts.add(strconv.FormatInt(f.uid+1, 10)+"/x", sessionStart{State: startStarting}); !fresh || err != nil {
+		t.Fatal(fresh, err)
+	}
+	t.Cleanup(func() { f.srv.s.sessionStarts.drop(strconv.FormatInt(f.uid+1, 10) + "/x") })
+	like := f.savedLike(t, "acme/site")
+	_, err := f.srv.s.startAgentSession(f.uid, sessionStartInput{RequestID: strings.Repeat("b", 32), Machine: f.agent, ProjectID: like.ID, Where: "machine", Tool: "opencode", Prompt: "Hi", By: "mcp"})
+	refusedWith(t, err, "32 sessions of yours are starting already. Ask again once one has started.")
+	if creates := f.createsSent(); len(creates) != 0 {
+		t.Fatalf("started %+v", creates)
+	}
+}
+
+// A chat that fails in a VM that was made does not say nothing was started: it names the VM and what becomes of it.
+func TestAChatThatFailsInANewVMSaysTheVMWasMade(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{caps: vmReady, guest: func(caps *terminalproto.Capabilities) {
+		caps.ACPAgents = &[]terminalproto.ACPAgent{{Tool: "opencode", Adapter: "opencode", State: "missing", MinimumVersion: "1"}}
+	}})
+	like := f.savedLike(t, "acme/site")
+	got := f.startAndWait(t, sessionStartInput{RequestID: strings.Repeat("c", 32), Machine: f.agent, ProjectID: like.ID, Tool: "opencode", Prompt: "Hi", By: "mcp"})
+	vms, _ := f.st.VMsOf(f.uid, f.agent)
+	if len(vms) != 1 {
+		t.Fatalf("the VMs: %+v", vms)
+	}
+	want := "reet made the reet microVM " + vms[0].Host + ", but the session could not start in it. " + vms[0].Host +
+		" cannot start a opencode chat. It can start: none. reet removes the VM by itself once nothing has used it for a while."
+	if got.State != "failed" || got.Sentence != want || got.Session != nil {
+		t.Fatalf("the start: %+v\nwant %q", got, want)
+	}
 }

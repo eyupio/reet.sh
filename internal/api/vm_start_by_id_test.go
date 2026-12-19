@@ -26,7 +26,7 @@ func enrolTestVM(t *testing.T, st *store.Store, uid int64, parent string) store.
 func TestGafferFindsAVMUntilItIsDestroyed(t *testing.T) {
 	t.Parallel()
 	s, srv, owner, user := factoryMCPServer(t)
-	if code, body := gafferClient(t, owner, srv, "PUT", "/api/v2/gaffer/tools", `{"modes":{"`+gafferStartSessionTool+`":"ask"}}`); code != 200 {
+	if code, body := gafferClient(t, owner, srv, "PUT", "/api/v2/gaffer/tools", `{"modes":{"`+startAgentSessionTool+`":"ask"}}`); code != 200 {
 		t.Fatalf("choose the tool: %d %s", code, body)
 	}
 	if err := s.st.CreateEnrolCode(user.ID, "host-code", time.Now().Add(time.Minute).UnixMilli(), 20); err != nil {
@@ -40,13 +40,13 @@ func TestGafferFindsAVMUntilItIsDestroyed(t *testing.T) {
 	args := json.RawMessage(`{"machine":"` + vm.ID + `","agent":"opencode","prompt":"Hi","request_id":"` + strings.Repeat("e", 32) + `"}`)
 	host := gafferToolHost{s}
 	// A VM is found, and refused with the machine to start on instead: a session in a VM is started from its machine.
-	if _, err := host.CallGafferTool(context.Background(), user.ID, gafferStartSessionTool, args); err == nil || !strings.Contains(err.Error(), "is a reet microVM. Start on workbench instead.") {
+	if _, err := host.CallGafferTool(context.Background(), user.ID, startAgentSessionTool, args); err == nil || !strings.Contains(err.Error(), "is a reet microVM. Start on workbench instead.") {
 		t.Fatalf("a VM: %v", err)
 	}
 	if err := s.st.MarkVMGone(user.ID, vm.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := host.CallGafferTool(context.Background(), user.ID, gafferStartSessionTool, args); err == nil || !strings.Contains(err.Error(), "No machine of yours") {
+	if _, err := host.CallGafferTool(context.Background(), user.ID, startAgentSessionTool, args); err == nil || !strings.Contains(err.Error(), "No machine of yours") {
 		t.Fatalf("a destroyed VM: %v", err)
 	}
 }

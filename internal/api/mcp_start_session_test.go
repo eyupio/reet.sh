@@ -11,7 +11,7 @@ import (
 
 func (f *browseAPI) mcpStart(t *testing.T, access mcpAccess, args map[string]any) (map[string]any, error) {
 	t.Helper()
-	return f.srv.s.executeMCP(t.Context(), nil, access, "http://localhost", gafferStartSessionTool, args)
+	return f.srv.s.executeMCP(t.Context(), nil, access, "http://localhost", startAgentSessionTool, args)
 }
 
 func (f *browseAPI) mcpAccess(t *testing.T, scope string) mcpAccess {
@@ -72,7 +72,7 @@ func TestGafferStartWithoutARequestIDGetsOne(t *testing.T) {
 func TestGafferHasOneStartSessionTool(t *testing.T) {
 	n := 0
 	for _, tool := range gafferToolDefinitions() {
-		if tool.Name != gafferStartSessionTool {
+		if tool.Name != startAgentSessionTool {
 			continue
 		}
 		n++
@@ -95,8 +95,74 @@ func TestGafferHasOneStartSessionTool(t *testing.T) {
 	}
 	// MCP clients still must name one.
 	for _, tool := range mcpToolDefinitions {
-		if tool.Name == gafferStartSessionTool && !strings.Contains(mustJSON(tool.InputSchema), `"required":["machine","agent","request_id"`) {
+		if tool.Name == startAgentSessionTool && !strings.Contains(mustJSON(tool.InputSchema), `"required":["machine","agent","request_id"`) {
 			t.Fatalf("MCP's required: %s", mustJSON(tool.InputSchema))
 		}
+	}
+}
+
+func TestAnAskAgainWithAKnownRequestIDReadsTheStartWithoutConfirm(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{caps: vmReady, refuse: func(string) terminalproto.Body { return nil }})
+	like := f.savedLike(t, "acme/site")
+	access := f.mcpAccess(t, "write")
+	args := map[string]any{"machine": f.agent, "agent": "opencode", "project_id": like.ID, "prompt": "Hi", "request_id": strings.Repeat("a", 32)}
+	// An id nobody has used still needs confirm.
+	if _, err := f.mcpStart(t, access, args); err == nil || !strings.Contains(err.Error(), "confirm=true") {
+		t.Fatalf("an unknown id: %v", err)
+	}
+	args["confirm"] = true
+	if _, err := f.mcpStart(t, access, args); err != nil {
+		t.Fatal(err)
+	}
+	delete(args, "confirm")
+	out, err := f.mcpStart(t, access, args)
+	if err != nil || out["state"] != "starting" || out["request_id"] != strings.Repeat("a", 32) {
+		t.Fatalf("asking again: %v %v", out, err)
+	}
+	// Another account's id is not this one's.
+	other := access
+	other.User.ID++
+	if f.srv.s.startKnown(other.User.ID, strings.Repeat("a", 32)) || !f.srv.s.startKnown(access.User.ID, strings.Repeat("a", 32)) {
+		t.Fatal("starts are not kept by account")
+	}
+}
+
+func TestGafferInAskModeReadsAKnownStartWithoutAskingAndAsksForANewOne(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{caps: vmReady, refuse: func(string) terminalproto.Body { return nil }})
+	like := f.savedLike(t, "acme/site")
+	host := gafferToolHost{f.srv.s}
+	rid := strings.Repeat("a", 32)
+	call := json.RawMessage(`{"machine":"` + f.agent + `","agent":"opencode","project_id":"` + like.ID + `","request_id":"` + rid + `"}`)
+	if host.ReadsStart(f.uid, startAgentSessionTool, call) {
+		t.Fatal("an unknown id was taken for a read")
+	}
+	user, _, _ := f.st.UserByID(f.uid)
+	if _, err := f.srv.s.executeMCP(t.Context(), nil, mcpAccess{User: user, Connection: store.MCPConnection{Name: "Gaffer", Scope: "write", Kind: "gaffer"}}, "http://localhost", startAgentSessionTool, map[string]any{"machine": f.agent, "agent": "opencode", "project_id": like.ID, "request_id": rid}); err != nil {
+		t.Fatal(err)
+	}
+	if !host.ReadsStart(f.uid, startAgentSessionTool, call) || host.ReadsStart(f.uid, "reet_stop_outcome", call) || host.ReadsStart(f.uid+1, startAgentSessionTool, call) {
+		t.Fatal("only this tool, for the account that started it, reads a known start")
+	}
+}
+
+func TestAViewerCannotStartASessionByConnectionOrGaffer(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{caps: vmReady})
+	like := f.savedLike(t, "acme/site")
+	if err := f.st.UpdateUserRole(f.uid, "viewer"); err != nil {
+		t.Fatal(err)
+	}
+	args := map[string]any{"machine": f.agent, "agent": "opencode", "project_id": like.ID, "request_id": strings.Repeat("a", 32), "confirm": true}
+	if _, err := f.mcpStart(t, f.mcpAccess(t, "write"), args); err == nil || !strings.Contains(err.Error(), "writer account") {
+		t.Fatalf("a viewer's write connection: %v", err)
+	}
+	if err := f.st.SetGafferToolModesFor(f.uid, map[string]string{startAgentSessionTool: "allow"}); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(args)
+	if _, err := (gafferToolHost{f.srv.s}).CallGafferTool(t.Context(), f.uid, startAgentSessionTool, raw); err == nil {
+		t.Fatal("a viewer started a session through Gaffer")
+	}
+	if sent := f.sentRequests(); len(sent) != 0 || f.srv.s.startKnown(f.uid, strings.Repeat("a", 32)) {
+		t.Fatalf("something started: %+v", sent)
 	}
 }

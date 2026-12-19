@@ -133,7 +133,7 @@
   const lastTurn = $derived(current?.turns.at(-1))
   const chatPhase = $derived<GafferPhase>(!lastTurn ? 'idle' : lastTurn.tools?.some(t => t.state === 'pending') ? 'approval' : lastTurn.state === 'running' ? (lastTurn.answer ? 'responding' : 'planning') : lastTurn.state === 'failed' ? 'error' : 'idle')
   // Work Gaffer started for the person. The portrait hands a ticket over only for a start seen arriving, not for one read back.
-  const startedCount = $derived(current?.turns.reduce((n, t) => n + (t.tools ?? []).filter(tool => tool.state === 'ran' && (tool.name === 'reet_start_agent_session' || tool.name === 'reet_start_outcome')).length, 0) ?? -1)
+  const startedCount = $derived(current?.turns.reduce((n, t) => n + (t.tools ?? []).filter(tool => tool.state === 'ran' && (tool.name === 'reet_start_agent_session' ? gafferStartedSession(tool) : tool.name === 'reet_start_outcome')).length, 0) ?? -1)
   let handover = $state(0), poke = $state(0), seenStarts = { conversation: '', count: -1 }
   $effect(() => {
     const id = current?.conversation.id ?? '', count = startedCount

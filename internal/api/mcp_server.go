@@ -582,7 +582,7 @@ func (s *server) executeMCP(ctx context.Context, api http.Handler, access mcpAcc
 	if mcpFactoryTool(name) {
 		return s.executeMCPFactory(ctx, access, name, args)
 	}
-	if name == gafferStartSessionTool {
+	if name == startAgentSessionTool {
 		return s.executeMCPStartSession(access, args)
 	}
 	if name == "reet_list_machines" {

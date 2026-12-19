@@ -13,11 +13,12 @@ func (s *server) executeMCPStartSession(access mcpAccess, args map[string]any) (
 	if access.User.Role == "viewer" || !access.inApp() && !access.canWrite() {
 		return nil, errors.New("Starting a session needs a writer account and a connection with management access. Nothing was started.")
 	}
-	if !access.inApp() && args["confirm"] != true {
-		return nil, errors.New("Pass confirm=true only when the user has asked for exactly this session. Nothing was started.")
-	}
 	str := func(key string) string { v, _ := args[key].(string); return strings.TrimSpace(v) }
 	rid := str("request_id")
+	// Asking again with a request id the account already has reads that start and starts nothing, so it needs no confirm.
+	if !access.inApp() && args["confirm"] != true && !s.startKnown(access.User.ID, rid) {
+		return nil, errors.New("Pass confirm=true only when the user has asked for exactly this session. Nothing was started.")
+	}
 	if rid == "" && !access.inApp() {
 		return nil, errors.New("Pass request_id: 32 lowercase hexadecimal characters you choose for this start and keep if you ask again. Nothing was started.")
 	}

@@ -96,6 +96,12 @@ func (r *sessionStarts) get(key string) (sessionStart, bool) {
 	return sessionStart{}, false
 }
 
+// startKnown reports whether uid already has a start under request id: asking again then reads it and starts nothing.
+func (s *server) startKnown(uid int64, requestID string) bool {
+	_, ok := s.sessionStarts.get(strconv.FormatInt(uid, 10) + "/" + requestID)
+	return ok
+}
+
 // drop forgets a fresh start that could not be run.
 func (r *sessionStarts) drop(key string) {
 	r.mu.Lock()
@@ -284,7 +290,7 @@ func (s *server) planSessionStart(uid int64, in sessionStartInput) (sessionPlan,
 		plan.where, plan.vmWhy = "machine", choice.Why
 	}
 	if plan.where == "machine" && choice.Only {
-		return no, machine.Host + " runs agents only in reet microVMs, so a session cannot start on the machine itself."
+		return no, strings.TrimSpace(machine.Host + " runs agents only in reet microVMs, so a session cannot start on the machine itself. " + choice.Why)
 	}
 	if plan.where == "vm" && s.terminals.Locked(uid, machine.ID) {
 		return no, machine.Host + " is locked. Unlock it on the machine first."

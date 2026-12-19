@@ -17,14 +17,14 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const gafferStartSessionTool = "reet_start_agent_session"
+const startAgentSessionTool = "reet_start_agent_session"
 
 // gafferToolDefinitions is every tool Gaffer could be given: reet's MCP tools. A start's request_id is optional for
 // Gaffer, which the server gives one (executeMCP); the answer carries it.
 func gafferToolDefinitions() []*mcp.Tool {
 	out := slices.Clone(mcpToolDefinitions)
 	for i, tool := range out {
-		if tool.Name != gafferStartSessionTool {
+		if tool.Name != startAgentSessionTool {
 			continue
 		}
 		schema, ok := tool.InputSchema.(map[string]any)
@@ -42,7 +42,7 @@ func gafferToolDefinitions() []*mcp.Tool {
 }
 
 func gafferToolSchema(name string) (*jsonschema.Resolved, bool) {
-	if name == gafferStartSessionTool {
+	if name == startAgentSessionTool {
 		return gafferStartSchema, true
 	}
 	schema, ok := mcpInputSchemas[name]
@@ -51,7 +51,7 @@ func gafferToolSchema(name string) (*jsonschema.Resolved, bool) {
 
 var gafferStartSchema = func() *jsonschema.Resolved {
 	for _, tool := range gafferToolDefinitions() {
-		if tool.Name == gafferStartSessionTool {
+		if tool.Name == startAgentSessionTool {
 			raw, _ := json.Marshal(tool.InputSchema)
 			var schema jsonschema.Schema
 			if err := json.Unmarshal(raw, &schema); err != nil {
@@ -69,7 +69,7 @@ var gafferStartSchema = func() *jsonschema.Resolved {
 
 // createReviewedChat starts c on agentID, called host, as a reviewed chat with ordinary approvals: never YOLO, and
 // never past a folder-trust warning. It refuses, starting nothing, when the machine or its agent cannot take the chat,
-// and answers the session and where to find it. Gaffer's tool and the server's own start (session_starts.go) share it.
+// and answers the session and where to find it. The server's own start (session_starts.go) is its caller.
 func (s *server) createReviewedChat(ctx context.Context, uid int64, agentID, host string, c terminalproto.Create) (map[string]any, error) {
 	tool := c.Tool
 	caps, err := s.st.RemoteCapabilitiesFor(uid, agentID)

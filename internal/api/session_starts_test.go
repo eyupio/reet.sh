@@ -259,3 +259,27 @@ func TestAStartOnAMachineThatRunsAgentsOnlyInVMsIsRefusedAtOnce(t *testing.T) {
 		t.Fatalf("the machines were asked %+v", sent)
 	}
 }
+
+func TestAnAgentTheMachineCannotChatWithFailsTheStartLater(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{caps: func(caps *terminalproto.Capabilities) {
+		caps.ACPAgents = &[]terminalproto.ACPAgent{{Tool: "opencode", Adapter: "opencode", State: "available", MinimumVersion: "1"}, {Tool: "claude", Adapter: "claude-agent-acp", State: "missing"}}
+	}})
+	like := f.savedLike(t, "acme/site")
+	got := f.startAndWait(t, sessionStartInput{RequestID: strings.Repeat("8", 32), Machine: f.agent, ProjectID: like.ID, Tool: "claude", Prompt: "Hi", By: "mcp"})
+	if got.State != "failed" || !strings.Contains(got.Sentence, "cannot start a claude chat. It can start: opencode") || got.Session != nil {
+		t.Fatalf("the start: %+v", got)
+	}
+	if creates := f.createsSent(); len(creates) != 0 {
+		t.Fatalf("a failed start created %+v", creates)
+	}
+}
+
+func TestTheOnlyRefusalOnAFallbackKeepsWhyTheVMIsNotOffered(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{caps: func(caps *terminalproto.Capabilities) {
+		vmReady(caps)
+		caps.VMHost.Only, caps.VMHost.Missing = true, []string{"qemu is not installed."}
+	}})
+	like := f.savedLike(t, "acme/site")
+	_, err := f.srv.s.startAgentSession(f.uid, sessionStartInput{RequestID: strings.Repeat("9", 32), Machine: f.agent, ProjectID: like.ID, Tool: "opencode", Prompt: "Hi", By: "mcp"})
+	refusedWith(t, err, "studio runs agents only in reet microVMs, so a session cannot start on the machine itself. studio cannot run reet microVMs yet. qemu is not installed.")
+}

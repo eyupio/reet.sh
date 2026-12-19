@@ -28,7 +28,7 @@ func gafferToolGroup(name string, readOnly bool) string {
 		return "Factory: merge"
 	case name == "reet_start_outcome" || name == "reet_add_pipelines":
 		return "Factory: start agents"
-	case name == gafferStartSessionTool:
+	case name == startAgentSessionTool:
 		return "Sessions: start agents"
 	case mcpFactoryWrites[name]:
 		return "Factory: control"
@@ -133,6 +133,15 @@ func (h gafferToolHost) GafferTools(uid int64) []gaffer.HostTool {
 		out = append(out, gaffer.HostTool{Name: view.Name, Title: view.Title, Description: view.Description, Parameters: schemas[view.Name], ReadOnly: view.ReadOnly, Mode: view.Mode, SessionText: gafferToolReturnsSessionText(view.Name), OthersText: gafferToolReturnsOthersText(view.Name)})
 	}
 	return out
+}
+
+// ReadsStart is the Ask gate's question (gaffer.askSkipper): a call that names a start this account already has only
+// reads it, so it needs no approval.
+func (h gafferToolHost) ReadsStart(uid int64, name string, raw json.RawMessage) bool {
+	var args struct {
+		RequestID string `json:"request_id"`
+	}
+	return name == startAgentSessionTool && json.Unmarshal(raw, &args) == nil && args.RequestID != "" && h.s.startKnown(uid, args.RequestID)
 }
 
 func (h gafferToolHost) CallGafferTool(ctx context.Context, uid int64, name string, raw json.RawMessage) (string, error) {

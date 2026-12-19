@@ -17,10 +17,10 @@ func TestGafferStartsAnAgentSessionOnlyWhereTheMachineCanTakeIt(t *testing.T) {
 	s, srv, owner, user := factoryMCPServer(t)
 	host := gafferToolHost{s}
 	ctx := context.Background()
-	if _, err := host.CallGafferTool(ctx, user.ID, gafferStartSessionTool, json.RawMessage(`{"machine":"m","agent":"claude","prompt":"Hi"}`)); err == nil || !strings.Contains(err.Error(), "switched off") {
+	if _, err := host.CallGafferTool(ctx, user.ID, startAgentSessionTool, json.RawMessage(`{"machine":"m","agent":"claude","prompt":"Hi"}`)); err == nil || !strings.Contains(err.Error(), "switched off") {
 		t.Fatalf("an off tool ran: %v", err)
 	}
-	if code, body := gafferClient(t, owner, srv, "PUT", "/api/v2/gaffer/tools", `{"modes":{"`+gafferStartSessionTool+`":"ask","reet_list_machines":"allow"}}`); code != 200 || !strings.Contains(body, `"group":"Sessions: start agents"`) {
+	if code, body := gafferClient(t, owner, srv, "PUT", "/api/v2/gaffer/tools", `{"modes":{"`+startAgentSessionTool+`":"ask","reet_list_machines":"allow"}}`); code != 200 || !strings.Contains(body, `"group":"Sessions: start agents"`) {
 		t.Fatalf("choose the tool: %d %s", code, body)
 	}
 	agent, _, err := s.st.EnrollSyncAgent(user.ID, "workbench", "test")
@@ -41,7 +41,7 @@ func TestGafferStartsAnAgentSessionOnlyWhereTheMachineCanTakeIt(t *testing.T) {
 		`{"machine":"workbench","agent":"opencode","prompt":"Hi","yolo":true}`:                                "schema",
 		`{"machine":"workbench","agent":"opencode","prompt":"Hi","request_id":"nope"}`:                        "schema",
 	} {
-		out, err := host.CallGafferTool(ctx, user.ID, gafferStartSessionTool, json.RawMessage(args))
+		out, err := host.CallGafferTool(ctx, user.ID, startAgentSessionTool, json.RawMessage(args))
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("%s: %s %v", args, out, err)
 		}
@@ -56,7 +56,7 @@ func TestGafferStartsAReviewedAgentSession(t *testing.T) {
 	caps := chatCaps()
 	caps.AgentsV2, caps.ACPLiveControls, caps.ACPStartOptions = true, true, true // a chat carries its effort
 	f := launchAPIFixture(t, caps)
-	if err := f.st.SetGafferToolModesFor(f.uid, map[string]string{gafferStartSessionTool: "allow"}); err != nil {
+	if err := f.st.SetGafferToolModesFor(f.uid, map[string]string{startAgentSessionTool: "allow"}); err != nil {
 		t.Fatal(err)
 	}
 	call := `{"machine":"` + f.agent.ID + `","agent":"opencode","prompt":"Tidy the README","effort":"high","request_id":"` + strings.Repeat("d", 32) + `"}`
@@ -67,7 +67,7 @@ func TestGafferStartsAReviewedAgentSession(t *testing.T) {
 	}
 	// A start answers at once; asked again with its request id, it reads the same start.
 	for deadline := time.Now().Add(5 * time.Second); got.State != "started"; time.Sleep(5 * time.Millisecond) {
-		out, err := gafferToolHost{f.srv.s}.CallGafferTool(context.Background(), f.uid, gafferStartSessionTool, json.RawMessage(call))
+		out, err := gafferToolHost{f.srv.s}.CallGafferTool(context.Background(), f.uid, startAgentSessionTool, json.RawMessage(call))
 		if err != nil || json.Unmarshal([]byte(out), &got) != nil || got.State == "failed" || time.Now().After(deadline) {
 			t.Fatalf("answer: %s %v", out, err)
 		}

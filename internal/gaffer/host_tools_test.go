@@ -542,3 +542,30 @@ func TestAChangeAfterReadingOthersTextAsksEvenOnAllow(t *testing.T) {
 		t.Fatalf("a change ran after a skill was read: %v", got)
 	}
 }
+
+// readsHost is a host that says which calls only read a start it already has.
+type readsHost struct {
+	*fakeToolHost
+	reads bool
+}
+
+func (h readsHost) ReadsStart(int64, string, json.RawMessage) bool { return h.reads }
+
+// A tool set to Ask me runs without asking when the host says the call only reads a start that already exists, and
+// still asks when it does not.
+func TestAnAskToolRunsWithoutAskingWhenTheHostSaysItOnlyReads(t *testing.T) {
+	asking := writeTool
+	asking.Mode = "ask"
+	s, _, p, v, host, _, _ := hostFixture(t, []HostTool{asking},
+		`reet_stop_outcome {"outcome_id":"abc"}`, "Read it.", `reet_stop_outcome {"outcome_id":"def"}`, "Asked.")
+	s.SetToolHost(readsHost{host, true})
+	turn := ask(t, s, p, v, "a", "Look.")
+	if len(turn.Tools) != 1 || turn.Tools[0].State != "ran" || len(host.made()) != 1 {
+		t.Fatalf("a read start was asked about: %+v %v", turn.Tools, host.made())
+	}
+	s.SetToolHost(readsHost{host, false})
+	turn = ask(t, s, p, v, "b", "Stop def.")
+	if len(turn.Tools) != 1 || turn.Tools[0].State != "pending" || len(host.made()) != 1 {
+		t.Fatalf("a new start was not asked about: %+v %v", turn.Tools, host.made())
+	}
+}

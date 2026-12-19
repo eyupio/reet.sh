@@ -37,10 +37,17 @@ func templateServer(t *testing.T) (*store.Store, *httptest.Server, *http.Client)
 // on its review stage that is not in the account's library.
 func doneOutcome(t *testing.T, st *store.Store, uid int64) store.GafferOutcome {
 	t.Helper()
+	return doneOutcomeWithReviewSkills(t, st, uid, []skillbuddy.Skill{{ID: "library:gone", Name: "Gone", Source: "personal", Revision: "r1"}})
+}
+
+// Seed the source directly. Starting it through the API wakes the controller,
+// which can advance the revision while the fixture is being settled.
+func doneOutcomeWithReviewSkills(t *testing.T, st *store.Store, uid int64, skills []skillbuddy.Skill) store.GafferOutcome {
+	t.Helper()
 	o, err := st.CreateGafferOutcomeFor(uid, store.GafferOutcome{ID: strings.Repeat("e", 32), Objective: "Ship CSV export.", AgentID: "machine-1", ProjectID: "project-1", Dir: "/work/billing", Tool: "opencode", MaxReviews: 8, Hours: 24,
 		Sessions: []store.GafferOutcomeSession{{Key: "a", Title: "Export API", Prompt: "Add the export.", RequestID: strings.Repeat("c", 32),
 			Criteria: []store.GafferCriterion{{ID: strings.Repeat("d", 32), Text: "It downloads as CSV.", Revision: 1}}, CriteriaRevision: 1,
-			Stages: []store.GafferOutcomeStage{{Kind: "code", Tool: "opencode", Tier: "standard"}, {Kind: "review", Tool: "opencode", Tier: "heavy", SkillGuidance: []skillbuddy.Skill{{ID: "library:gone", Name: "Gone", Source: "personal", Revision: "r1"}}}}}}})
+			Stages: []store.GafferOutcomeStage{{Kind: "code", Tool: "opencode", Tier: "standard"}, {Kind: "review", Tool: "opencode", Tier: "heavy", SkillGuidance: skills}}}}})
 	if err != nil {
 		t.Fatal(err)
 	}

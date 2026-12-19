@@ -49,6 +49,14 @@ the first time. **Projects** narrows the list: the rail on a wide screen, a
 **Projects** button on a tablet or phone.
 
 Under those, the **Continue working** and **Planning board** views are as they were.
+
+In **Continue working**, a session's details (the arrow beside it) say what was asked
+and what the session's state means for its result. A finished agent says it has finished;
+reet has not checked the result, so read the reply and review any changes before you rely
+on them. A failed or ended session is said plainly, and a session that is part of a Factory
+delivery says that Factory reviews the result before it is accepted, that merging is a
+separate approval, and links to **Review it in Factory**. Finished sessions leave this list
+after a day; **All session history** is always at its foot.
 The planning board organises session work into **Backlog**, **Active**, and **Finished**. Use
 Board to see all three columns, or choose a stage to focus on that stage alone.
 View, sort order, and compact cards are remembered in this browser per account.

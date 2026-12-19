@@ -119,8 +119,11 @@ func TestAnEndWithABringWaitsForTheBringDeadline(t *testing.T) {
 	// The machine answers after a plain end's deadline and well before a bring's.
 	answered := make(chan error, 1)
 	answerLate := func() {
-		for len(f.heldReplies()) == 0 {
-			time.Sleep(10 * time.Millisecond)
+		for deadline := time.Now().Add(5 * time.Second); len(f.heldReplies()) == 0; time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				answered <- errors.New("the machine was never asked")
+				return
+			}
 		}
 		time.Sleep(400 * time.Millisecond)
 		held := f.heldReplies()[0]

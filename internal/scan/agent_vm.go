@@ -308,6 +308,9 @@ func vmEnrolment(ctx context.Context, c agentConfig, name, version string, as *a
 // file beside its directory, under a name no VM can have.
 func vmMaking(h *vmhost.Host, name string) string { return filepath.Join(h.Dir, name+".making") }
 
+// vmBringing marks a VM whose work is being brought back.
+func vmBringing(h *vmhost.Host, name string) string { return filepath.Join(h.Dir, name+".bringing") }
+
 // vmSweepUnfinished destroys the VMs a request was still making when the
 // agent last stopped. Restarted, updated or killed mid-make, it answered
 // nobody, QEMU outlived it, and nobody else would remove them. It runs when
@@ -316,6 +319,11 @@ func vmSweepUnfinished(c agentConfig) {
 	h, err := vmHostFor(c)
 	if err != nil {
 		return
+	}
+	// No bring is under way while the agent starts: a mark is one a stopped agent left.
+	bringing, _ := filepath.Glob(filepath.Join(h.Dir, "*.bringing"))
+	for _, mark := range bringing {
+		os.Remove(mark)
 	}
 	marks, _ := filepath.Glob(filepath.Join(h.Dir, "*.making"))
 	for _, mark := range marks {
@@ -411,12 +419,16 @@ func vmBring(ctx context.Context, config string, c agentConfig, h *vmhost.Host, 
 	failed := func(format string, a ...any) terminalproto.VMEndResult {
 		return terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: vmPlain(format, a...)}
 	}
-	// The kept sentence always ends the detail: what comes before it is cut to make room.
-	const kept = " The VM is kept: start it again on Machines."
+	// The kept sentence always ends the detail: what comes before it is cut to make room. One that already says the VM
+	// can be started again on Machines, as Land's can, is not told so twice.
 	keptAfter := func(format string, a ...any) terminalproto.VMEndResult {
-		said := []rune(vmPlain(format, a...))
-		said = said[:min(len(said), terminalproto.MaxVMMakeDetail-len(kept))]
-		return terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: string(said) + kept}
+		said, kept := vmPlain(format, a...), " The VM is kept: start it again on Machines."
+		if strings.Contains(said, "again on Machines") {
+			kept = " The VM is kept."
+		}
+		cut := []rune(said)
+		cut = cut[:min(len(cut), terminalproto.MaxVMMakeDetail-len(kept))]
+		return terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: string(cut) + kept}
 	}
 	// A lock keeps what is on the machine, as it refuses a destroy.
 	if c.Locked {
@@ -425,9 +437,7 @@ func vmBring(ctx context.Context, config string, c agentConfig, h *vmhost.Host, 
 	if _, err := os.Lstat(filepath.Join(h.Dir, name)); errors.Is(err, os.ErrNotExist) {
 		return failed("This machine has no VM called %s, so no work came back from it.", name)
 	}
-	if err := h.Stop(name, vmBringGrace); err != nil {
-		return keptAfter("%v", err)
-	}
+	// The folder first: a bring that cannot land leaves the VM as it was.
 	folder, err := terminalhost.ResolveDir(c.Home, dir)
 	if home, _ := filepath.EvalSymlinks(c.Home); err == nil && folder == home {
 		err = errors.New("home") // a patch beside home would land outside it
@@ -435,16 +445,24 @@ func vmBring(ctx context.Context, config string, c agentConfig, h *vmhost.Host, 
 	if err != nil {
 		return keptAfter("%s is not a project folder in this machine's home, so the work of reet microVM %s was not brought back.", dir, name)
 	}
+	// Marked while it is under way, so the machine's own command does not start the VM again meanwhile.
+	mark := vmBringing(h, name)
+	if err := os.WriteFile(mark, nil, 0o600); err != nil {
+		return keptAfter("%v", err)
+	}
+	defer os.Remove(mark)
+	if err := h.Stop(name, vmBringGrace); err != nil {
+		return keptAfter("%v", err)
+	}
 	landed, err := vmLand(ctx, filepath.Join(h.Dir, name, "out.raw"), folder, name)
 	if err != nil {
 		return keptAfter("%v", err)
 	}
-	at := landed.Branch
-	if at == "" {
-		at = landed.Patch
-	}
 	if err := h.DestroyUnless(name, vmRefuseLocked(config)); err != nil {
-		return failed("The work of reet microVM %s came back as %s, and the VM could not be removed: %v", name, at, err)
+		if at := landed.Branch + landed.Patch; at != "" {
+			return failed("The work of reet microVM %s came back as %s, and the VM could not be removed: %v", name, at, err)
+		}
+		return failed("reet microVM %s had no work to bring back, and the VM could not be removed: %v", name, err)
 	}
 	os.Remove(vmMaking(h, name))
 	return terminalproto.VMEndResult{Work: &terminalproto.VMWork{Branch: landed.Branch, Patch: landed.Patch, Files: landed.Files, Names: landed.Names}}
@@ -1639,8 +1657,13 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 			return errors.New("This machine cannot host VMs yet. " + strings.Join(missing, " "))
 		}
 		// Asked when the start has its turn, not now: a lock taken while it
-		// waited behind another start or a destroy still refuses it.
-		h.Refuse = refuseLocked
+		// waited behind another start or a destroy, or a bring, still refuses it.
+		h.Refuse = func() error {
+			if _, err := os.Lstat(vmBringing(h, name)); err == nil {
+				return fmt.Errorf("%s is bringing its work back to its folder. Start it once that has finished.", name)
+			}
+			return refuseLocked()
+		}
 		made := true // a VM started again is enrolled already, or was told why not
 		if vms, err := h.List(); err == nil {
 			for _, vm := range vms {

@@ -1741,6 +1741,101 @@ func TestABringThatCannotLandKeepsTheVM(t *testing.T) {
 	}
 }
 
+// Land's own sentence that the VM can be started again is not said twice.
+func TestABringSaysStartAgainOnce(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	vmOK(t, config, "start", "vm-a")
+	folder := filepath.Join(loaded(t, config).Home, "site")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sentence := "Nothing came back from reet microVM vm-a to " + folder + ", as the work could not be read. Start the VM again on Machines to give its work back."
+	bringing(t, h, vmhost.Landed{}, errors.New(sentence))
+	if r := bringVM(t, config, "vm-a", folder); r.Detail != sentence+" The VM is kept." {
+		t.Fatalf("the answer: %q", r.Detail)
+	}
+}
+
+// A VM that had no work to bring back and could not be removed says so, with no empty place for the work.
+func TestABringWithNoWorkThatCannotRemoveTheVMSaysSo(t *testing.T) {
+	onLinux(t)
+	config, _ := vmMachine(t)
+	vmOK(t, config, "on")
+	vmOK(t, config, "start", "vm-a")
+	folder := filepath.Join(loaded(t, config).Home, "site")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := vmLand
+	t.Cleanup(func() { vmLand = old })
+	vmLand = func(context.Context, string, string, string) (vmhost.Landed, error) {
+		// A lock taken while the work was landed refuses the destroy.
+		if err := editAgentConfig(config, func(c *agentConfig) error { c.Locked = true; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		return vmhost.Landed{}, nil
+	}
+	want := "reet microVM vm-a had no work to bring back, and the VM could not be removed: This machine is locked. Run reet agent unlock first."
+	if r := bringVM(t, config, "vm-a", folder); r.Detail != want {
+		t.Fatalf("the answer: %q", r.Detail)
+	}
+}
+
+// The folder is checked before the VM is stopped: a bring to a folder that cannot take the work leaves the VM running.
+func TestABringToAFolderThatCannotTakeTheWorkLeavesTheVMRunning(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	vmOK(t, config, "start", "vm-a")
+	asked := bringing(t, h, vmhost.Landed{}, nil)
+	gone := filepath.Join(loaded(t, config).Home, "gone")
+	if r := bringVM(t, config, "vm-a", gone); !strings.HasPrefix(r.Detail, gone+" is not a project folder") {
+		t.Fatalf("the answer: %q", r.Detail)
+	}
+	if vms, _ := h.List(); len(vms) != 1 || !vms[0].Running || len(*asked) != 0 {
+		t.Fatalf("the VM after a refused bring: %+v, Land asked %q", vms, *asked)
+	}
+}
+
+// While a bring is under way the VM cannot be started from the machine's own command; a mark left by an agent that
+// was stopped part way is cleared when it next starts.
+func TestAStartIsRefusedWhileABringIsUnderWay(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	vmOK(t, config, "start", "vm-a")
+	folder := filepath.Join(loaded(t, config).Home, "site")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := vmLand
+	t.Cleanup(func() { vmLand = old })
+	var during error
+	vmLand = func(context.Context, string, string, string) (vmhost.Landed, error) {
+		_, during = vm(t, config, "start", "vm-a")
+		return vmhost.Landed{}, errors.New("not landed")
+	}
+	bringVM(t, config, "vm-a", folder)
+	if want := "vm-a is bringing its work back to its folder. Start it once that has finished."; during == nil || during.Error() != want {
+		t.Fatalf("a start during the bring: %v", during)
+	}
+	if vms, _ := h.List(); len(vms) != 1 || vms[0].Running {
+		t.Fatalf("the kept VM: %+v", vms)
+	}
+	if _, err := vm(t, config, "start", "vm-a"); err != nil {
+		t.Fatalf("a start after the bring: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(h.Dir, "vm-a.bringing"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	vmSweepUnfinished(loaded(t, config))
+	if _, err := os.Lstat(filepath.Join(h.Dir, "vm-a.bringing")); !os.IsNotExist(err) {
+		t.Fatalf("a starting agent kept a bring's mark: %v", err)
+	}
+}
+
 const vmReady = "Ready. In reet, choose Start an agent, then Runs: In a reet microVM.\n"
 
 // With terminal access off the machine starts no session at all, so no command

@@ -430,11 +430,12 @@ func (s *server) bringWork(uid int64, p store.FolderProject, vm, host store.Sync
 			item.Failure = "The project " + name + " was copied from is on another machine now."
 		}
 		s.keepVM(uid, vm, host, name, item.Failure)
-		_ = s.st.PutProjectWorkFor(uid, item)
+		s.putWorkFailure(uid, item)
 		note(item.Failure)
 		return false
 	}
 	item.Dir = like.Dir
+	// This holds temporaryMu for up to VMBringCallTimeout (4m15s); that is fine, as only the sweep takes it and a sweep that finds it held skips its turn.
 	ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.VMBringCallTimeout)
 	result, err := s.terminals.EndVM(ctx, uid, host.ID, terminalproto.VMEnd{Name: name, Bring: &terminalproto.VMBring{Dir: like.Dir}})
 	cancel()
@@ -462,38 +463,48 @@ func (s *server) bringWork(uid int64, p store.FolderProject, vm, host store.Sync
 		// Most likely an earlier bring that ran out of time landed the work and destroyed the VM.
 		item.Failure = "reet lost track of " + name + "'s answer, so it cannot say whether its work came back. Look for the branch reet/vm-" +
 			name + " in " + like.Dir + ", or for " + like.Dir + ".reet-vm-" + name + ".patch beside it."
-		_ = s.st.PutProjectWorkFor(uid, item)
+		s.putWorkFailure(uid, item)
 		s.vmGone(uid, vm.ID)
 		return true
 	}
-	if at, landed := strings.CutPrefix(result.Detail, "The work of reet microVM "+name+" came back as "); landed {
-		if at, _, landed = strings.Cut(at, ", and the VM could not be removed"); landed {
-			// The work is safe beside the folder, so the VM is removed now with nothing in it lost.
-			if at == "reet/vm-"+name {
-				item.Branch = at
-			} else {
-				item.Patch = at
-			}
-			if at != "" {
-				_ = s.st.PutProjectWorkFor(uid, item)
-			}
-			if sentence := s.removeVM(uid, vm.ID, name, host); sentence != "" {
-				// Its host stopped it before landing the work, so it is down with its disk.
-				because := "reet brought " + name + "'s work back but could not destroy " + name + " by itself: " + sentence + " You can destroy it on Machines."
-				_ = s.st.MarkVMKept(uid, vm.ID, because, 0, time.Now().UnixMilli())
-				note(because)
-				return false
-			}
-			s.auditBring(uid, p, vm, host, name, item)
-			return true
+	// Only the two places the host lands work count; any other sentence is a failure, and the VM is kept.
+	landedAs := func(at string) bool {
+		return strings.HasPrefix(result.Detail, "The work of reet microVM "+name+" came back as "+at+", and the VM could not be removed")
+	}
+	if branch, patch := "reet/vm-"+name, like.Dir+".reet-vm-"+name+".patch"; landedAs(branch) || landedAs(patch) {
+		// The work is safe beside the folder, so the VM is removed now with nothing in it lost.
+		if landedAs(branch) {
+			item.Branch = branch
+		} else {
+			item.Patch = patch
 		}
+		_ = s.st.PutProjectWorkFor(uid, item)
+		if sentence := s.removeVM(uid, vm.ID, name, host); sentence != "" {
+			// Its host stopped it before landing the work, so it is down with its disk.
+			because := "reet brought " + name + "'s work back but could not destroy " + name + " by itself: " + sentence + " You can destroy it on Machines."
+			_ = s.st.MarkVMKept(uid, vm.ID, because, 0, time.Now().UnixMilli())
+			note(because)
+			return false
+		}
+		s.auditBring(uid, p, vm, host, name, item)
+		return true
 	}
 	// The host kept the VM, shut down with its disk, and said why.
 	_ = s.st.MarkVMKept(uid, vm.ID, result.Detail, 0, time.Now().UnixMilli())
 	item.Failure = result.Detail
-	_ = s.st.PutProjectWorkFor(uid, item)
+	s.putWorkFailure(uid, item)
 	note(result.Detail)
 	return false
+}
+
+// putWorkFailure stores item, which says why no work came back, unless the item already stored for its VM says where
+// its work landed: a bring whose VM's record could not then be marked gone or removed is asked again, and that later
+// answer does not hide the work.
+func (s *server) putWorkFailure(uid int64, item store.WorkItem) {
+	prior, err := s.st.ProjectWorkItemFor(uid, item.Host+"/"+item.VM)
+	if err == nil && prior.Branch == "" && prior.Patch == "" || errors.Is(err, store.ErrProjectWorkNotFound) {
+		_ = s.st.PutProjectWorkFor(uid, item)
+	}
 }
 
 // copyFolderOf is the folder that the copy in p's VM (named name, on host) still has to bring its work back to: ""

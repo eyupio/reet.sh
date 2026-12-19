@@ -67,6 +67,13 @@ func TestACopyIsRefusedForATemplateThatCannot(t *testing.T) {
 			}
 		})
 	}
+	t.Run("code from somewhere unknown", func(t *testing.T) {
+		f := vmCloneFixture(t, vmCloneHost{caps: copying})
+		code, out := f.postLike(t, map[string]any{"like": f.savedLike(t, "acme/site").ID, "vm": true, "from": "gitlab"})
+		if code != http.StatusUnprocessableEntity || out["code"] != "from_unknown" || out["error"] != "Choose where a reet microVM gets its code: github or folder." || len(f.sentRequests()) != 0 {
+			t.Fatal(code, out)
+		}
+	})
 	t.Run("a copy of no saved project", func(t *testing.T) {
 		f := vmCloneFixture(t, vmCloneHost{caps: copying})
 		code, out := f.postLike(t, map[string]any{"host": f.agent, "vm": true, "from": "folder"})
@@ -223,6 +230,8 @@ func TestABringThatCannotBeAskedOrTimesOutIsAskedAgainLater(t *testing.T) {
 		says string
 	}{
 		{"VMs off", func(caps *terminalproto.Capabilities) { caps.VMHost = nil }, terminalproto.VMEndResult{}, 0,
+			"studio cannot bring vm-1's work back now: VMs or terminal access are off there. reet asks again once they are on."},
+		{"denied", copying, terminalproto.VMEndResult{Reason: terminalproto.VMMakeDenied}, 1,
 			"studio cannot bring vm-1's work back now: VMs or terminal access are off there. reet asks again once they are on."},
 		{"timed out", copying, terminalproto.VMEndResult{Reason: terminalproto.VMMakeTimedOut}, 1,
 			"reet could not hear whether vm-1's work came back. It asks studio again later."},
@@ -384,5 +393,86 @@ func TestRemovingACopiedProjectWaitsForItsVM(t *testing.T) {
 	}
 	if _, err := f.st.FolderProjectFor(f.uid, p.ID); err == nil {
 		t.Fatal("the copy is still there")
+	}
+}
+
+// Ruling 1 with a branch: the work is recorded as the branch it landed as.
+func TestABringThatLandedAsABranchButLeftTheVMRecordsTheBranch(t *testing.T) {
+	f, _, _, _ := copiedVM(t, func(op terminalproto.VMEnd) terminalproto.VMEndResult {
+		if op.Bring != nil {
+			return terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: "The work of reet microVM vm-1 came back as reet/vm-vm-1, and the VM could not be removed: it is busy"}
+		}
+		return terminalproto.VMEndResult{}
+	})
+	f.idleTwice(t)
+	if items := f.work(t); len(items) != 1 || items[0].Branch != "reet/vm-vm-1" || items[0].Patch != "" || items[0].Failure != "" {
+		t.Fatalf("the work waiting: %+v", items)
+	}
+	if got := f.enrolled(t); len(got) != 1 {
+		t.Fatalf("still enrolled: %v", got)
+	}
+}
+
+// Ruling 1 when the plain destroy fails too: the work is recorded, and the VM is called kept with why. As its work
+// has landed, Destroy on Machines may end it.
+func TestABringThatLandedButCannotDestroyTheVMKeepsItAndSaysSo(t *testing.T) {
+	f, vm, like, p := copiedVM(t, func(op terminalproto.VMEnd) terminalproto.VMEndResult {
+		if op.Bring != nil {
+			return terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: "The work of reet microVM vm-1 came back as " + op.Bring.Dir + ".reet-vm-vm-1.patch, and the VM could not be removed: it is busy"}
+		}
+		return terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: "Its disk is in use."}
+	})
+	f.idleTwice(t)
+	const because = "reet brought vm-1's work back but could not destroy vm-1 by itself: studio could not destroy vm-1. Its disk is in use. You can destroy it on Machines."
+	if got := f.vmRecord(t, vm.ID); got.KeptAt == 0 || got.KeptBecause != because || got.GoneAt != 0 {
+		t.Fatalf("the VM's record: %+v", got)
+	}
+	if got, err := f.st.FolderProjectFor(f.uid, p.ID); err != nil || got.KeptBecause != because {
+		t.Fatalf("the project says %q, %v", got.KeptBecause, err)
+	}
+	if items := f.work(t); len(items) != 1 || items[0].Patch != like.Dir+".reet-vm-vm-1.patch" || items[0].Failure != "" {
+		t.Fatalf("the work waiting: %+v", items)
+	}
+	f.answering(func(terminalproto.Body) terminalproto.Body { return terminalproto.VMEndResult{} })
+	if code, out := f.destroy(t, vm.ID); code != http.StatusOK {
+		t.Fatal(code, out)
+	}
+}
+
+// Ruling 1 counts only the branch reet/vm-NAME or the patch beside the folder: a sentence naming anywhere else is a
+// failure, and the VM is kept with nothing recorded as landed.
+func TestABringThatSaysItLandedSomewhereElseKeepsTheVM(t *testing.T) {
+	const why = "The work of reet microVM vm-1 came back as /tmp/elsewhere.patch, and the VM could not be removed: it is busy"
+	f, vm, _, _ := copiedVM(t, func(terminalproto.VMEnd) terminalproto.VMEndResult {
+		return terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: why}
+	})
+	f.idleTwice(t)
+	if sent := f.vmEndsSent(); len(sent) != 1 {
+		t.Fatalf("the host was asked %+v", sent)
+	}
+	if got := f.vmRecord(t, vm.ID); got.KeptAt == 0 || got.KeptBecause != why {
+		t.Fatalf("the VM's record: %+v", got)
+	}
+	if items := f.work(t); len(items) != 1 || items[0].Failure != why || items[0].Patch != "" || items[0].Branch != "" {
+		t.Fatalf("the work waiting: %+v", items)
+	}
+}
+
+// Ruling 3 never hides work already recorded: when the VM's record could not be marked gone after its work landed,
+// the next bring finds no VM, and the item still says where the work is.
+func TestALostTrackBringKeepsTheWorkAlreadyRecorded(t *testing.T) {
+	f, _, like, _ := copiedVM(t, func(terminalproto.VMEnd) terminalproto.VMEndResult {
+		return terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: "This machine has no VM called vm-1, so no work came back from it."}
+	})
+	landed := store.WorkItem{ProjectID: like.ID, Host: f.agent, Dir: like.Dir, VM: "vm-1", Branch: "reet/vm-vm-1", Files: 3, Names: []string{"a", "b", "c"}}
+	if err := f.st.PutProjectWorkFor(f.uid, landed); err != nil {
+		t.Fatal(err)
+	}
+	f.idleTwice(t)
+	if items := f.work(t); len(items) != 1 || items[0].Branch != "reet/vm-vm-1" || items[0].Files != 3 || items[0].Failure != "" {
+		t.Fatalf("the work waiting: %+v", items)
+	}
+	if got := f.enrolled(t); len(got) != 1 {
+		t.Fatalf("still enrolled: %v", got)
 	}
 }

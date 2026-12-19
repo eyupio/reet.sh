@@ -250,7 +250,11 @@ func (s *server) folderProjectFromGitHub(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	copied := in.From == "folder"
-	if in.From != "" && in.From != "github" && !copied || copied && (!in.VM || in.Like == "") {
+	if in.From != "" && in.From != "github" && !copied {
+		writeErrCode(w, http.StatusUnprocessableEntity, "from_unknown", "from", "Choose where a reet microVM gets its code: github or folder.", "")
+		return
+	}
+	if copied && (!in.VM || in.Like == "") {
 		writeErrCode(w, http.StatusUnprocessableEntity, "copy_needs_project", "like", "Only a saved project's folder can be copied, and only into a reet microVM.", "")
 		return
 	}

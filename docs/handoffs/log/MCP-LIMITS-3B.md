@@ -8,7 +8,8 @@ A route of stage 3B in [the roadmap](../../roadmap.md). It resolves where an MCP
   columns are. They are written by `SetFactoryLimitsFor` and read by `FactoryLimitsFor`.
 - `reet_start_outcome` used to save a fixed 12 reviews and 24 hours. They now take those kept limits
   (`factoryLimits`), or 12 and 24 when there are none or they are out of bounds. A client still cannot name limits.
-  Pipelines added to an outcome keep that outcome's limits, as before.
+  Pipelines added to an outcome keep that outcome's limits, as before, and leave the kept limits alone: an add chooses no limits
+  (review fix).
 - `reet_check_work_order` answers `limits.from`: "your last New Factory outcome" or "reet's default". `factory-contract/mcp.md` and the
   tool description say where the limits come from.
 

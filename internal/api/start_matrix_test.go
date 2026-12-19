@@ -659,6 +659,7 @@ func TestStartMatrixMCPTakesThePersonsLastLimits(t *testing.T) {
 	if got, want := limits(), (map[string]any{"max_reviews": 8, "hours": 12, "from": "your last New Factory outcome"}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("after New Factory outcome: %v, want %v", got, want)
 	}
+	first := mustNewestOutcome(t, m)
 	args := map[string]any{"work_order": matrixOrder, "project_id": m.project.ID, "agent": "opencode", "confirm": true, "request_id": strings.Repeat("b", 32)}
 	if out, err := m.srv.s.executeMCPFactory(ctx, m.write, "reet_start_outcome", args); err != nil || out["applied"] != true {
 		t.Fatalf("MCP start: %v %v", out, err)
@@ -666,6 +667,24 @@ func TestStartMatrixMCPTakesThePersonsLastLimits(t *testing.T) {
 	o, err := m.st.GafferOutcomeFor(m.uid, mustNewestOutcome(t, m))
 	if err != nil || o.MaxReviews != 8 || o.Hours != 12 {
 		t.Fatalf("the MCP outcome saved %d reviews and %d hours, want 8 and 12: %v", o.MaxReviews, o.Hours, err)
+	}
+	// Pipelines added to an older outcome choose no limits, so they leave the
+	// person's last choice as it is.
+	if err := m.st.SetFactoryLimitsFor(m.uid, 5, 6); err != nil {
+		t.Fatal(err)
+	}
+	older, err := m.st.GafferOutcomeFor(m.uid, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, _, body := m.do(t, m.cookie, "POST", "/api/v2/gaffer/outcomes/"+first+"/sessions", map[string]any{"revision": older.Revision, "confirmed": true,
+		"sessions": []any{map[string]any{"title": "Export button", "prompt": "Add the button.", "criteria": []string{"It has a button"},
+			"stages": []any{map[string]any{"kind": "code", "tool": "", "model": "", "tier": "standard"}}}}})
+	if status != 200 {
+		t.Fatalf("HTTP add: %d %s", status, body)
+	}
+	if got, want := limits(), (map[string]any{"max_reviews": 5, "hours": 6, "from": "your last New Factory outcome"}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("after adding to an older outcome: %v, want %v", got, want)
 	}
 }
 

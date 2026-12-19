@@ -186,6 +186,11 @@ microVM is ready, but it has no Codex. Choose another agent to start there."), o
 named in the bar and waits for **Start**. The wait shows each step under the stepper's headline. With **the machine
 itself** the sentence and the start are the ones above. Choosing another project goes back to **a reet microVM**.
 
+A project can also go into a microVM by **Copy my folder**, a second slot **from** in the bar (the dialog's **Code**
+group): the project's folder on the machine is copied in, and the work comes back as a branch or a patch, shown as
+**Changes ready** under Waiting for you. A project with no GitHub remote offers that alone. See
+[Sessions in reet microVMs](reet-microvms.md#a-projects-code-in-the-vm).
+
 - **What it opens on.** The last launch, read from the sessions list (never from browser storage),
   with the prompt empty and Approvals on the project's own default: **Ask me**, or **YOLO** when the
   project was saved that way. Choosing **YOLO** in the bar opens the confirmation dialog; confirming

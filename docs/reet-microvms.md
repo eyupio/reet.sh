@@ -1,8 +1,8 @@
 # Sessions in reet microVMs
 
 An agent session can run in a **reet microVM**: a virtual machine on one of your machines, started for that session
-from the machine's template. The session clones its repository from GitHub inside it. Nothing of the machine's own
-files is shared into the VM. When its sessions are done reet destroys it, unless its clone holds work that is not on
+from the machine's template. The session's code is cloned from GitHub inside it, or copied from the project's folder
+on the machine. Nothing else of the machine's own files is shared into the VM. When its sessions are done reet destroys it, unless its clone holds work that is not on
 GitHub yet: [that VM is kept](#a-vm-that-holds-work-is-kept).
 
 Running VMs is off on every machine until its owner turns it on, on the machine. Nothing in reet's web pages can
@@ -39,6 +39,11 @@ It asks about each step in turn and does nothing you did not say yes to:
    [Fenced VMs](#fenced-vms).
 
 A step that is done already says so and asks nothing, so the set-up is safe to run again.
+
+Copying a folder into a VM needs a template that can take the copy. A template prepared by an earlier reet cannot, so
+run `reet agent vm prepare` again after updating reet. Until then the choice **Copy my folder** says so, with
+`Run reet agent vm prepare on MACHINE again to copy folders into VMs.`, and a machine running a reet from before copies
+says `Update reet on MACHINE to copy folders into VMs.`
 
 A machine enrolled with a personal API token cannot enrol a VM, since a VM needs the machine's own credential. The
 set-up notices that first, says so, and offers to enrol the machine again there and then: you copy a code from
@@ -79,8 +84,109 @@ agent in a VM starts signed out.
   reasons, or **VMs off** with **How to turn on**. A machine that is not on Linux says **No VMs: they need Linux**.
   A machine with terminal access off, or running a reet from before VMs, says nothing. The card also lists the
   machine's VMs, each with **Destroy…**, and a kept one with **Start it again**.
-- **Start an agent** and Home's launch bar. For a repository on GitHub, on a machine that can run VMs, **Runs**
-  offers **In a reet microVM** and **On the machine**. See [Start an agent session](start-agent-session.md).
+- **Start an agent**, Home's launch bar, the planning board and its composer, and the desks. On a machine that can run
+  VMs, **Runs** offers **In a reet microVM** and **On the machine**, with the VM chosen first. A project with a GitHub
+  remote, or a folder on the machine, can go in a VM. See [Start an agent session](start-agent-session.md).
+- **New Factory outcome** and **Add to a Factory outcome**: the choice is for each pipeline's VM, and offers
+  **Latest from GitHub** only. See [Factory outcomes](#factory-outcomes).
+- **Terminals.** The workspace's **New terminal**, Home's **New terminal**, a desk's **New shell** and **Split on
+  another machine** offer the same choice for a shell. See [A terminal in a reet microVM](#a-terminal-in-a-reet-microvm).
+- **Waiting for you.** Work that came back from a copied folder shows as **Changes ready**. See
+  [Work that comes back](#work-that-comes-back).
+- **Claude and the command line.** Gaffer, MCP and `reet agent session start` start agent sessions in a VM too. See
+  [From Claude](#from-claude).
+
+## A project's code in the VM
+
+Where the VM gets a project's code is a second choice, **Code**, shown once **In a reet microVM** is chosen:
+
+- **Latest from GitHub** clones the project's repository inside the VM, as it always has. It needs a GitHub remote.
+- **Copy my folder** copies the project's folder on the machine into the VM. It is for a project with no GitHub
+  remote, or work that is not pushed. It needs a project saved in reet, and a template prepared by this reet.
+
+Both are offered when both are possible, GitHub first. A project with only a folder shows both, with GitHub off and
+`PROJECT has no GitHub remote.` as the reason. A choice that cannot be offered says why, in the same words on every
+page.
+
+A copy is a plain read-only snapshot. The machine packs the folder into a tar and the VM sees it as a read-only disk;
+nothing is mounted writable and nothing crosses the controller. In a folder that is a git repository the copy holds
+what git lists: tracked files, and untracked files that `.gitignore` does not hide, together with the repository's
+`.git`. Ignored files (`node_modules`, build output, `.env`) are left out. A plain folder is copied whole. Links are
+copied as links and never followed. A folder that is a git worktree or a submodule (its `.git` is a file) is refused
+with a sentence, and a repository with no commit is copied as a plain folder. Edits inside a submodule are not carried.
+
+A copy may hold **2 GB** at most, and the machine needs about 2 GB free as well, however small the folder is, for the
+copy and for the VM's work coming back. Over the cap, the choice says what is large:
+`FOLDER holds N GB, and a folder copied into a reet microVM may hold 2 GB at most.` with `Start from GitHub instead, or
+add what makes it large to .gitignore.` when there is a remote, and `Add what makes it large to .gitignore.` when there
+is not. A copy near the cap takes a while to pack and to boot; a start that takes too long says so.
+
+## Work that comes back
+
+When the sessions of a copied VM are done, reet brings the VM's work back to the folder before it destroys the VM.
+The VM's work never goes onto your branches by itself:
+
+- In a repository, it comes back as a branch beside your own, `reet/vm-NAME` (NAME is the VM's name). If your
+  repository already has a branch called `reet`, git cannot hold `reet/vm-NAME` too, so the work lands as
+  `reet-vm-NAME` instead and the item names the branch it made.
+- In a folder that is not a repository, or has no commit, it comes back as a patch file beside the folder,
+  `FOLDER.reet-vm-NAME.patch`.
+
+Either way a **Changes ready** item appears under **Waiting for you** on Home, in the bell, and on the project's
+page, with:
+
+- **Merge**: merges the branch into the branch the folder has checked out. It refuses, with a sentence and the folder
+  exactly as it was, when you have uncommitted changes to the same files or the merge conflicts. Files from the VM
+  such as `.gitattributes` never steer git while merging.
+- **Keep branch** (**Keep patch** for a patch): leaves it there and clears the item.
+- **Discard**: deletes the branch or the patch.
+
+**Destroy…** on Machines and **Remove from reet** on the project do the same bring first for a copied VM, and refuse,
+with the reason and what to fix, when the work cannot come back (`reet could not bring the work back to FOLDER: REASON.
+Fix that, then try again.`). A VM whose work could not be read is kept; start it again on Machines to look at it. This
+rule is the same as for [a VM that holds work](#a-vm-that-holds-work-is-kept).
+
+A merge is undone by git itself when git fails on its own. If reet has to stop git because it took too long, the
+folder may be part-merged, and the sentence says so: look at `git status` there.
+
+## From Claude
+
+Claude can start an agent session in a VM the way the web does, over MCP and from a machine's command line:
+
+- **MCP `reet_start_agent_session`** (management scope, writer account) takes the machine, the agent and a prompt, and
+  optionally `project` or `folder`, `where` (`vm` or `machine`) and `from` (`github` or `folder`). With neither
+  `where` nor `from` it chooses a VM when the machine can run one, with the code from GitHub when the project has a
+  remote. It answers at once with `state: starting`; ask again with the same `request_id` to read it as `started` (with
+  the session's link) or `failed`, with a sentence. The same id never makes a second VM. Gaffer's own tool of the same
+  name is this one.
+- **`reet_start_outcome`** takes `each_in_vm`: omitted, each pipeline gets a VM when the project has a GitHub remote,
+  the machine can run VMs and there is room for all of them. `true` refuses when it cannot, and `false` is refused on a
+  VM-only machine. Added pipelines follow their outcome. Factory outcomes always take the code from GitHub.
+- **`reet agent session start`**, run on a machine:
+
+  ```sh
+  reet agent session start --project NAME|--folder PATH|--repo OWNER/NAME --agent A [--prompt P] [--on-machine] [--from github|folder]
+  ```
+
+  It starts on a VM unless `--on-machine` is given, and says why when it could not. A `--folder` must be a saved
+  project unless `--on-machine`. The command waits for the start and repeats the same request until it has started
+  or failed.
+
+Starting a terminal in a VM is for the web only, not MCP or the command.
+
+## A terminal in a reet microVM
+
+A shell can run in a reet microVM instead of on the machine. **New terminal** on the workspace, **New terminal** on
+Home, a desk's **New shell** and **Split on another machine** all offer **In a reet microVM** and **On the machine**.
+
+- With a project or a folder, the VM holds its code, from **Latest from GitHub** or **Copy my folder** as above, and
+  the VM is chosen first.
+- A shell in the machine's home folder gets an **empty** VM, with **On the machine** chosen first, since a
+  home-folder shell is often for work on the machine itself, such as `reet agent vm prepare`.
+
+What ends the VM is the same as for an agent: when no session or terminal uses it, reet destroys it, or brings a
+copy's work back first and keeps it if that fails. An empty VM holds nothing to bring back and is simply removed when
+nothing uses it.
 
 ## A VM that holds work is kept
 
@@ -131,8 +237,8 @@ there, and agents already running on it keep running. A chat that was open on th
 again after reet or the machine restarts.
 
 Where a session is started, **On the machine** is then not a choice for that machine, and the line under **Runs**
-says it is set to VM only. Its card on **Machines** says so too. A project with no repository on GitHub cannot start
-there at all, since a reet microVM clones from GitHub.
+says it is set to VM only. Its card on **Machines** says so too. A project with no repository on GitHub can start
+there by **Copy my folder**.
 
 `reet agent vm only off` lets agents start on the machine again. Turning VMs off leaves VM only as it is, so the
 machine then starts no agent until VMs are on again. `reet agent vm status` shows the setting.

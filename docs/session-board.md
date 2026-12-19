@@ -57,11 +57,11 @@ same one the project rail, the machine cards, Machines and Sessions use; a
 session to plan instead is added from the Backlog column's **+** or
 **Plan a session**.
 
-When **Continue working** has no sessions to show, Home says **Nothing in
-flight.** and offers three buttons in one row, **New Factory outcome**,
-**Start an agent session** and **Open terminal**, with **Plan a session** under them.
-Each opens its usual dialog on Home; opening one starts no work and makes no model
-request. **Plan a session** opens the planning composer on the board, and closing
+When **Continue working** has no sessions to show, **Start work** offers
+**Work with an agent** for a direct session and, where available, **Deliver a change**
+to review a Factory plan. **Open terminal** opens the terminal dialog.
+Opening a dialog starts no work and makes no model request.
+**Save for later** opens the planning composer on the board, and closing
 it returns keyboard focus to **Planning board**.
 
 An account with nothing in flight or saved in the backlog opens this starting view unless you

@@ -476,7 +476,7 @@ try{
    await expect(section(page,'Waiting for you')).toContainText('Nothing is waiting for you.')
    await page.getByRole('group',{name:'Home view',exact:true}).getByRole('button',{name:'Continue working',exact:true}).click()
    await expect(page.getByRole('region',{name:'Nothing running outside your Desks.',exact:true})).toBeVisible()
-   await expect(page.getByRole('region',{name:'No sessions running.',exact:true})).toHaveCount(0)
+   await expect(page.getByRole('region',{name:'Start work',exact:true})).toHaveCount(0)
    await expect(page.getByRole('region',{name:'On your Desks',exact:true})).toContainText('2 shells running')
    await expect(page.locator('.workspace-heading .counts')).toHaveText('0 waiting for you · 2 shells on Desks')
    await expect(page.getByRole('main')).not.toContainText('Desk idle shell')

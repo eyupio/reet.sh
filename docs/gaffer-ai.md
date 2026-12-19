@@ -238,7 +238,7 @@ report progress. Unsupported channels and providers remain visible limitations.
 ## The Factory
 
 **Factory** is its own page, in the main navigation beside Home. It is where you
-hand Gaffer an outcome and watch it run. Home has **New Factory outcome**,
+hand Gaffer an outcome and watch it run. Home offers **Deliver a change** under **Start work**,
 and what the Factory needs from you is in Home's **Waiting for you** list,
 among your sessions; an empty Gaffer chat
 offers **New Factory outcome** and **View Factory**. Opening the page starts

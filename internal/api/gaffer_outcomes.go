@@ -187,6 +187,8 @@ func (s *server) gafferOutcomeCreate(w http.ResponseWriter, r *http.Request) {
 		gafferOutcomeError(w, err)
 		return
 	}
+	// What a start over MCP, which cannot name limits, takes next (factoryLimits).
+	_ = s.st.SetFactoryLimitsFor(s.uid(r), o.MaxReviews, o.Hours)
 	s.recordAddedSkills(s.uid(r), o, len(in.Sessions))
 	s.eventRequest(r, "gaffer-outcome-approved", "", map[string]any{"outcome": o.ID, "sessions": len(o.Sessions), "machine": o.AgentID, "projectId": o.ProjectID, "tool": o.Tool, "yolo": o.Yolo})
 	w.Header().Set("Cache-Control", "no-store")

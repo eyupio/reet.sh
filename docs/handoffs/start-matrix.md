@@ -53,7 +53,9 @@ characterisation.
 3. **MCP starts take fixed limits.** `reet_start_outcome` always saves 12 reviews and 24 hours (`mcpStartInput`). New Factory outcome
    sends the person's own limits, and those live only in browser storage, so the server has nothing to apply. *Evidence:*
    `wantDeliveryMCPDifferences` and `wantDeliveryCrewDifferences`. *Slice:* 3A-3 shows the effective limits; 3B decides where limits
-   come from. *Shown in EFFECTIVE-PLAN-3A:* both checks now answer the limits the start takes; where they come from is still 3B.
+   come from. *Shown in EFFECTIVE-PLAN-3A:* both checks now answer the limits the start takes; where they come from is still 3B. *Resolved in
+   MCP-LIMITS-3B:* an MCP start takes the limits the person last started an outcome with in New Factory outcome, else 12 and 24; the
+   check's `limits.from` says which.
 4. **MCP ignores the work order's crew without the connection's switch.** New Factory outcome applies the suggestion. Over MCP the
    review then ran on the starred default instead of `deep/reviewer`. The check's note says so, but no field marks the stage as
    substituted. With the switch on, the crew matched. *Evidence:* `wantDeliveryMCPDifferences`. *Slice:* 3A-3 (flag ignored crew

@@ -1406,6 +1406,17 @@ func mcpStageWho(stage store.GafferOutcomeStage) map[string]any {
 	return item
 }
 
+// factoryLimits is the review budget and hours a start that names none takes:
+// the ones the person last started an outcome with in New Factory outcome,
+// else reet's 12 reviews and 24 hours. A caller cannot name others. from says
+// which, in words.
+func (s *server) factoryLimits(uid int64) (maxReviews, hours int, from string) {
+	if r, h, err := s.st.FactoryLimitsFor(uid); err == nil && r >= 1 && r <= 48 && h >= 1 && h <= 168 {
+		return r, h, "your last New Factory outcome"
+	}
+	return 12, 24, "reet's default"
+}
+
 // mcpStartInput is everything a start settles before it saves anything: the
 // pipelines of its work order or arguments, the crew a connection the person
 // allowed to choose one has applied, the pathway, each stage's skills and the
@@ -1461,7 +1472,8 @@ func (s *server) mcpStartInput(uid int64, access mcpAccess, args map[string]any)
 		}
 		controller = access.Connection.ID
 	}
-	in = gaffer.OutcomeInput{ControllerID: controller, Objective: objective, ProjectID: str("project_id"), Tool: str("agent"), Model: str("model"), Effort: str("effort"), Sessions: pipelines, BalanceBelow: balanceBelow, MaxReviews: 12, Hours: 24, Confirmed: true, AutoReport: args["reports_by_itself"] == true}
+	in = gaffer.OutcomeInput{ControllerID: controller, Objective: objective, ProjectID: str("project_id"), Tool: str("agent"), Model: str("model"), Effort: str("effort"), Sessions: pipelines, BalanceBelow: balanceBelow, Confirmed: true, AutoReport: args["reports_by_itself"] == true}
+	in.MaxReviews, in.Hours, _ = s.factoryLimits(uid)
 	return in, pathway, crewIgnored, choseCrew, nil
 }
 
@@ -1690,7 +1702,8 @@ func (s *server) mcpCheckWorkOrder(uid int64, access mcpAccess, args map[string]
 			plan[i]["stages"] = stages
 		}
 		if err == nil {
-			out["limits"] = map[string]any{"max_reviews": planned.MaxReviews, "hours": planned.Hours}
+			_, _, from := s.factoryLimits(uid)
+			out["limits"] = map[string]any{"max_reviews": planned.MaxReviews, "hours": planned.Hours, "from": from}
 			out["environment"] = map[string]any{"project": planned.ProjectName, "folder": planned.Dir, "in_vm": planned.EachInVM, "approvals": "ask", "folder_trust": planned.Trust}
 		}
 	}

@@ -132,6 +132,23 @@ The MCP tool and the command both call the controller's existing start path (the
 session in a VM starts. The command authenticates as the machine's agent and may start sessions only on that machine
 or its VMs.
 
+## Addendum: a terminal in a reet microVM (added 2026-12-19)
+
+The person asked that a plain terminal (a shell, no agent) can start in a reet microVM too, on every New terminal
+entry point in the web. Their decisions:
+
+- **What goes in.** With a project or folder picked, the same sources as an agent start: Latest from GitHub or Copy my
+  folder, GitHub first, with the same off sentences. With neither (a home-folder shell), an empty VM with a shell in
+  the VM's home folder.
+- **Default.** With a project or folder picked, In a reet microVM is preselected whenever `vmChoice` offers it. With
+  neither, On the machine is preselected and the VM is one click away. On a VM-only machine the VM is the only choice
+  for a project shell, as for agents.
+- **When it ends.** As for agents: work from a project or folder comes back as `reet/vm-<vm name>` (or the patch)
+  under Changes ready, then the VM is removed. An empty VM is simply removed; nothing comes back.
+- **Where.** The web only: every place that opens a plain terminal (the New terminal dialog, Home's New terminal, the
+  machine + menu, a project's start, desk panes). MCP and `reet agent session start` keep starting agents only.
+- **Labels.** The same `In a reet microVM` / `On the machine` choice (`RunsChoice`), and the same source choice.
+
 ## What could go wrong, and what the person sees
 
 - A machine whose template predates `reet-work.service`: **Copy my folder** is shown disabled with the prepare

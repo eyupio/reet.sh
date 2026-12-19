@@ -1029,6 +1029,43 @@ Settled by the person after the pre-flight scan; each is applied in the task it 
 - [ ] **Step 4: Run** `go test ./internal/api/ ./internal/scan/ -count=1`. Expected: PASS.
 - [ ] **Step 5: Commit:** `git commit -m "Add reet agent session start, which starts a session in a reet microVM from the machine"`
 
+### Task 21: A terminal in a reet microVM (runs before Task 20)
+
+Spec: the addendum "A terminal in a reet microVM". Read it first; it holds the person's decisions.
+
+**Files (find the rest by searching; every place below must be reached):**
+- Web: `web/src/lib/terminal/TerminalWorkspace.svelte` (the New terminal form and every other plain `createTerminal`
+  there), `web/src/lib/home/Home.svelte` (New terminal), `web/src/lib/desks/DeskScreen.svelte` (desk pane shells),
+  `web/src/lib/launch/LaunchBar.svelte` if it opens a plain shell, `web/src/lib/vmHost.ts` (`vmChoice`),
+  `web/src/lib/RunsChoice.svelte`, `web/src/lib/cloneForStart.ts`.
+- Go: `internal/api/vm_choice.go` (`vmChoiceFor`), `internal/api/testdata/vm_choice.json`, the clone or VM route that
+  `cloneForStart` calls, and the machine side only if an empty VM needs it.
+
+**Interfaces:**
+- Consumes: `vmChoice` / `vmChoiceFor` and their shared fixture; `RunsChoice`; `cloneForStart(host, machine, typed,
+  projects, signal, {vm, like, from, onwaiting})`, which makes the VM and returns the VM project whose host is the VM's
+  machine; `createTerminal(agentId, requestId, title, cols, rows, signal, launch)`, where a launch with no tool is a
+  shell; the bring-back and Changes ready path from Tasks 12 to 15, which must apply unchanged to a VM terminal.
+- Produces: a terminal choice for an empty VM. Add it to `vmChoice` and `vmChoiceFor` together as a new input (for
+  example `shell: true`), so the existing agent rule is unchanged ("Choose a project, or From GitHub, to start in a
+  reet microVM." still holds for agents), with new fixture cases for: shell with no project (offered, nothing to
+  bring back), shell with a project (as for agents), and shell on a machine that cannot run VMs (the same why).
+
+- [ ] **Step 1: Find out how an empty VM can be made.** Check whether the VM route and the machine accept a VM with no
+  repository and no copy. If they do not, add the smallest change that makes one (no code, shell in the VM's home
+  folder), with a test, keeping the hostile-guest rules. An empty VM must be removed when its terminal ends, by the
+  same end path that removes a project VM, and must never produce a Changes ready item.
+- [ ] **Step 2: Add the shell case to `vmChoice` and `vmChoiceFor` and the fixture first (RED, then GREEN).**
+- [ ] **Step 3: Every plain-terminal entry point shows `RunsChoice`** (and the source choice when a project or folder
+  is picked), with the default from the addendum, and starts in the VM through `cloneForStart` then `createTerminal`
+  on the VM's machine in the VM project's folder. Reuse the agent dialogs' code paths; do not write a second VM start.
+  A browser test (extend `web/tests/vm-start.e2e.mjs` or the terminal-start suite) proves: the New terminal dialog
+  offers the VM, preselects it for a project and not for a home-folder shell, and a VM start creates the terminal on
+  the VM's machine; a desk pane does the same.
+- [ ] **Step 4: Run** `cd web && npm test && npm run check`, the touched browser suites, and
+  `go test ./internal/api/ -run 'VMChoice|Clone|VM' -count=1` plus any touched package, and `go vet ./...`.
+- [ ] **Step 5: Commit:** `git commit -m "Start a terminal in a reet microVM from every New terminal"`
+
 ### Task 20: Docs, handoff entry, changelog fragment, and the whole check
 
 **Files:**
@@ -1038,6 +1075,7 @@ Settled by the person after the pre-flight scan; each is applied in the task it 
   - A new section, "Work that comes back": the branch or patch, and Changes ready with Merge, Keep branch and Discard.
   - "Turn it on": run prepare again to copy folders.
   - A new section, "From Claude": the MCP tool, `each_in_vm`, and `reet agent session start`.
+  - A new section, "A terminal in a reet microVM": an empty VM or a project's code, the default, and what ends it.
 - Modify: `README.md`, where it lists `reet agent` commands, to add `reet agent session start`.
 - Create: `docs/handoffs/log/MICROVM-EVERYWHERE-1.md`, starting
   `## MICROVM-EVERYWHERE-1: A reet microVM wherever an agent starts (2026-12-19)`. It covers what was built, the

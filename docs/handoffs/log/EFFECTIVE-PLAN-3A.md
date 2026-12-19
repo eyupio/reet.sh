@@ -21,13 +21,22 @@ New Factory outcome's Confirm launch.
 Blocking an unmet hard requirement was already in place on both routes. The MCP check names it in `start_refusal`. Confirm launch
 marks it "Cannot start" and keeps Approve off. Neither changed here.
 
+Review fixes:
+
+- Confirm launch shows a substitution only from a check of the plan on screen (`planSkillsFor`). After a change, it shows what was
+  chosen until the next check answers.
+- The MCP check also marks a stage whose crew line names other backups than the ones it will run with, and lists them under
+  `requested.backups`.
+
 **Checked:**
 
 - `go test -race` of the start matrix and the work order tests;
 - `go vet`, `npm test` and `svelte-check` in `web/`, and `npm test` in `mcp/`;
 - the `work-order` browser suite against a fresh build, which includes a new block for Confirm launch, at 390 and 1440 in light
   and dark;
-- before and after screenshots of the same Confirm launch.
+- before and after screenshots of the same Confirm launch;
+- for the review fixes, `TestACrewLineWithOtherBackupsIsMarkedWhenNotApplied` and a `work-order` case for a check of an earlier
+  plan. Each fails without its fix.
 
 **Not done:** Start an agent shows no server check, since the matrix found no difference on the direct routes. Where the limits
 should come from (finding 3) is for 3B. No microVM code was touched.

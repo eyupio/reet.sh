@@ -371,3 +371,24 @@ func TestFactoryContractStartExampleIsAStartTheSchemaTakes(t *testing.T) {
 		t.Fatalf("a retry under the same request_id started %d outcomes", len(rows))
 	}
 }
+
+// A crew line whose first choice is the stage's but whose backups are not is
+// still a crew asked for and not applied: the stage says so, with the backups.
+func TestACrewLineWithOtherBackupsIsMarkedWhenNotApplied(t *testing.T) {
+	stage := store.GafferOutcomeStage{Kind: "review", Tier: "heavy", Tool: "opencode", Model: "deep/reviewer", Effort: "high",
+		Backup: &store.GafferStageAgent{Tool: "claude", Model: "sonnet"}}
+	same := map[string]gaffer.WorkOrderMember{"heavy": {Tool: "opencode", Model: "deep/reviewer", Backups: []gaffer.WorkOrderMember{{Tool: "claude", Model: "sonnet"}}}}
+	if item := withCrewAsked(map[string]any{}, stage, same, false); item["requested"] != nil {
+		t.Fatalf("the crew the stage runs on was marked: %v", item)
+	}
+	other := map[string]gaffer.WorkOrderMember{"heavy": {Tool: "opencode", Model: "deep/reviewer", Backups: []gaffer.WorkOrderMember{{Tool: "codex"}}}}
+	item := withCrewAsked(map[string]any{}, stage, other, false)
+	asked, _ := item["requested"].(map[string]any)
+	backups, _ := asked["backups"].([]map[string]any)
+	if item["changed"] != workOrderCrewNote || len(backups) != 1 || backups[0]["agent"] != "codex" {
+		t.Fatalf("other backups were not marked: %v", item)
+	}
+	if item := withCrewAsked(map[string]any{}, stage, other, true); item["requested"] != nil {
+		t.Fatalf("an applied crew was marked: %v", item)
+	}
+}

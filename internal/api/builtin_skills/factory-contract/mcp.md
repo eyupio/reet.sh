@@ -73,7 +73,7 @@ A start looks like this. `request_id` is required: 32 lowercase hexadecimal char
   give: an agent the machine cannot run, a crew it cannot take, Antigravity without folder trust (an MCP start cannot
   give it), no room for the pipelines, a connection without management access, a fenced controller, remote sessions off. `ok` is still only about whether the order reads.
   A stage whose tier the work order's crew named, where that crew is not applied, also has `requested` (the agent,
-  model and effort the crew asked for) and `changed` (why it runs on something else). The check also answers `limits`
+  model, effort and any backups the crew asked for) and `changed` (why it runs on something else). The check also answers `limits`
   (`max_reviews` and `hours` the start takes) and `environment` (`project`, `folder`, `in_vm`, `approvals` and
   `folder_trust`).
 - Besides the format, the check refuses a pathway that is not switched on, and a `continues` that is not a running

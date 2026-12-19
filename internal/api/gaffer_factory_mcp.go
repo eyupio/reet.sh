@@ -1332,18 +1332,48 @@ func (s *server) mcpStartGate(access mcpAccess) error {
 // its tier, when that is not what will run because the crew is not applied.
 func withCrewAsked(item map[string]any, stage store.GafferOutcomeStage, crew map[string]gaffer.WorkOrderMember, applied bool) map[string]any {
 	asked, ok := crew[stage.Tier]
-	if applied || !ok || (asked.Tool == stage.Tool && (asked.Model == "" || asked.Model == stage.Model) && (asked.Effort == "" || asked.Effort == stage.Effort)) {
+	if applied || !ok {
 		return item
 	}
-	requested := map[string]any{"agent": asked.Tool}
-	if asked.Model != "" {
-		requested["model"] = asked.Model
+	// A backup list in the order replaces the saved one only where the crew is applied, so it counts as asked too.
+	var spares []store.GafferStageAgent
+	if stage.Backup != nil {
+		spares = append(spares, *stage.Backup)
 	}
-	if asked.Effort != "" {
-		requested["effort"] = asked.Effort
+	spares = append(spares, stage.More...)
+	sameSpares := len(asked.Backups) == 0 || len(asked.Backups) == len(spares)
+	for i := 0; sameSpares && i < len(asked.Backups); i++ {
+		sameSpares = crewMemberIs(asked.Backups[i], spares[i].Tool, spares[i].Model, spares[i].Effort)
+	}
+	if crewMemberIs(asked, stage.Tool, stage.Model, stage.Effort) && sameSpares {
+		return item
+	}
+	requested := crewMemberWords(asked)
+	if len(asked.Backups) > 0 {
+		backups := []map[string]any{}
+		for _, b := range asked.Backups {
+			backups = append(backups, crewMemberWords(b))
+		}
+		requested["backups"] = backups
 	}
 	item["requested"], item["changed"] = requested, workOrderCrewNote
 	return item
+}
+
+// crewMemberIs reports whether a crew line's member is the agent, model and effort given; a model or effort it leaves out is any.
+func crewMemberIs(m gaffer.WorkOrderMember, tool, model, effort string) bool {
+	return m.Tool == tool && (m.Model == "" || m.Model == model) && (m.Effort == "" || m.Effort == effort)
+}
+
+func crewMemberWords(m gaffer.WorkOrderMember) map[string]any {
+	words := map[string]any{"agent": m.Tool}
+	if m.Model != "" {
+		words["model"] = m.Model
+	}
+	if m.Effort != "" {
+		words["effort"] = m.Effort
+	}
+	return words
 }
 
 func mcpStageWho(stage store.GafferOutcomeStage) map[string]any {

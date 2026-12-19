@@ -1039,6 +1039,8 @@
   const canCheckPlanSkills = $derived(step === 'plan' && !template && !approveBlocker && !closed && !!provider && sessions.length > 0 && (adding ? !!adding.projectId && !!adding.tool : limitsOk && !!project && !!tool))
   const plannedKey = $derived(canCheckPlanSkills ? JSON.stringify(checkBody) : '')
   let planSkills = $state<GafferPlanSkills | null>(null)
+  // The plan planSkills answered: what a stage starts on is shown only from a check of the plan on screen.
+  let planSkillsFor = $state('')
   let planSkillsReading = $state(false)
   let planSkillsFailed = $state(false)
   $effect(() => {
@@ -1049,7 +1051,7 @@
     const timer = setTimeout(async () => {
       try {
         const out = await checkGafferOutcome(sent, abort.signal)
-        if (!abort.signal.aborted && mine === plannedKey) { planSkills = out; planSkillsFailed = false }
+        if (!abort.signal.aborted && mine === plannedKey) { planSkills = out; planSkillsFor = mine; planSkillsFailed = false }
       } catch {
         if (!abort.signal.aborted) { planSkills = null; planSkillsFailed = true }
       } finally {
@@ -1780,7 +1782,7 @@
       {@const label = run ? stageTitle(run.stage) : stageLabel(kind) + (part ? ' · ' + part.title : '')}
       {@const key = 'review:' + item.key + ':' + at}
       {@const open = !!openEditors[key]}
-      {@const shown = startsOn(member, readonly ? checkedStage(planSkills, index, run ? (run.stage.kind === 'custom' && run.stage.name ? run.stage.name : run.stage.kind) : kind, part ? part.title.trim() : undefined, at) : undefined)}
+      {@const shown = startsOn(member, readonly && planSkillsFor === plannedKey ? checkedStage(planSkills, index, run ? (run.stage.kind === 'custom' && run.stage.name ? run.stage.name : run.stage.kind) : kind, part ? part.title.trim() : undefined, at) : undefined)}
       <li class="assignment" class:expanded={open}>
         <button type="button" class="row" aria-expanded={readonly ? undefined : open} disabled={busy || readonly} onclick={() => toggleEditor(key)}>
           <span class="stage"><span class="number">{at+1}</span><span><strong>{label}</strong><small>{entry.tier ? tierLabel(entry.tier) + ' · ' : ''}{ready.sourceFact.label}</small></span></span>

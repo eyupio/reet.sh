@@ -907,6 +907,38 @@ try{
   }
   console.log('ok - confirm launch shows what each stage starts on')
 
+  // A check of an earlier plan says nothing about the plan on screen: changed after a check, until the next answer
+  // comes, the stages show what was chosen and no substitution.
+  {
+    const {w,page,dialog}=await open(1440,'light')
+    try{
+      const on=(stage,agent,model,effort,part)=>({stage,...(part?{part}:{}),skills:[],agent,model,effort,backups:[]})
+      let checks=0
+      await page.route('**/api/v2/gaffer/outcomes/check',route=>{
+        if(++checks>1)return
+        return route.fulfill({json:{pipelines:[{title:'Export endpoint',stages:[on('plan','claude','sonnet','high')]}],limits:{maxReviews:12,hours:24},environment:{project:'reports-api',folder:'/work/reports',inVm:false,yolo:false,trust:false}}})
+      })
+      await paste(dialog,example)
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await dialog.getByRole('button',{name:'Review 1 pipeline',exact:true}).click()
+      await expect(dialog.getByRole('heading',{name:'Confirm launch'})).toBeFocused()
+      const first=dialog.locator('.check-pipeline .assignment').nth(0)
+      await expect(first.locator('.issue')).toHaveText('Check · Starts on sonnet instead of opus.')
+      // Changed back on the sheet, the plan is checked again, and that answer never comes.
+      await dialog.getByRole('button',{name:'Back to pipeline'}).click()
+      await dialog.locator('details.sheet-launch > summary').click()
+      await dialog.locator('details.sheet-launch details.limit-editor > summary').click()
+      await dialog.getByRole('spinbutton',{name:'Review budget'}).fill('9')
+      await expect.poll(()=>checks).toBe(2)
+      await dialog.getByRole('button',{name:'Review 1 pipeline',exact:true}).click()
+      await expect(dialog.getByRole('heading',{name:'Confirm launch'})).toBeFocused()
+      await expect(first.locator('.issue')).toHaveCount(0)
+      await expect(first.locator('.row')).toContainText('opus')
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - confirm launch ignores a check of an earlier plan')
+
   // A contract can be approved for a named MCP connection only after a dry run.
   {
     const {f,w,page,dialog}=await open(768,'light')

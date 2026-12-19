@@ -641,6 +641,8 @@
  }
  // Another agent's work order pasted here would start as an ordinary prompt; Factory reads it and opens its plan instead.
  const workOrder = $derived(delivery && isWorkOrder(prompt))
+ // Offered, the work order line stands in for the prompt's own error (a work order starts with a dash), saying where it goes instead.
+ const offerOrder = $derived(workOrder && !!onhandoff && !attachments.length && !locked)
  // The hand-off is read before onclose: a parent may derive it from the state that onclose clears.
  function addMachine() { if (busy) return; const add = onaddmachine; shutdown(false); onclose(); add?.() }
 
@@ -1119,10 +1121,10 @@
     {/if}
     {#if imageReason}<p class="reason" id={`${id}-image-error`}>{imageReason}</p>{/if}
     <p class="hint count" id={`${id}-prompt-count`} class:over={promptBytes > MAX_PROMPT_BYTES}>{promptBytes.toLocaleString('en-GB')} of {MAX_PROMPT_BYTES.toLocaleString('en-GB')} bytes. Secrets don't belong here.</p>
-    {#if promptError}<p class="reason" id={`${id}-prompt-error`}>{promptError}</p>{/if}
+    {#if promptError && !offerOrder}<p class="reason" id={`${id}-prompt-error`}>{promptError}</p>{/if}
     {#if lackingNamed.length && machine && chosenTool}<p class="hint missing-skills" role="status" data-missing-skills><span aria-hidden="true">!</span> {machine.host} does not have these skills for {toolName(chosenTool)} yet: {lackingNamed.join(', ')}. The agent will not find them.</p>{/if}
     {#if onhandoff && !attachments.length && !locked}
-     {#if workOrder}<p class="hint handoff" role="status"><span aria-hidden="true">!</span> This is a work order from another agent. Factory reads it as pasted and opens its plan for you to review. <button type="button" class="linklike" onclick={() => handoff('factory')}>Review the work order</button></p>
+     {#if offerOrder}<p class="hint handoff" role="status" id={promptError ? `${id}-prompt-error` : undefined}><span aria-hidden="true">!</span> This is a work order from another agent. Factory reads it as pasted and opens its plan for you to review. <button type="button" class="linklike" onclick={() => handoff('factory')}>Review the work order</button></p>
      {:else}<p class="hint handoff">Not ready to start? <button type="button" class="linklike" onclick={() => handoff('later')}>Save for later</button>{#if delivery}{' '}or <button type="button" class="linklike" onclick={() => handoff('factory')}>deliver it as a reviewed change</button>{/if}. Your prompt and project go with it.</p>{/if}
     {/if}
    </div>

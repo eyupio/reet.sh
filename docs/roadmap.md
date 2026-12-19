@@ -43,7 +43,7 @@ Design first for one developer with one machine and one agent. The same experien
 - [x] Give the finished item a summary, evidence or transcript and a route back after refresh. Explain the distinction between an agent stopping and a verified delivery. Keep acceptance and merge separate.
 - [ ] Test whether people can locate ongoing work before reorganising navigation. If they struggle, group backlog, sessions and outcomes under Work, machines and skills under Resources. Preserve routes and direct tools. Present templates and pathways in one chooser with their different effects explained.
 
-**Status** — the first three items are implemented (FIRST-TASK-2A, CARRY-TASK-2B, RETURN-2C). Pasted work orders are detected in Start an agent and Factory, not yet in the launch bar or backlog. The others are open.
+**Status** — the first three items are implemented (FIRST-TASK-2A, CARRY-TASK-2B, RETURN-2C). The fixture review of the whole journey is SIMPLICITY-2D; the fourth item waits for observation of real people, as does checkpoint A. Pasted work orders are detected in Start an agent and Factory, not yet in the launch bar or backlog. The others are open.
 
 **Foundation checkpoint A** — observe five new users on a ready machine. Target four completing a useful task unaided and finding it again after reload. Target under two minutes to submit the task from Home. Record setup time separately, plus wrong turns and abandoned attempts. Use voluntary observation or local test records. Fix the largest obstacle before widening the interface.
 

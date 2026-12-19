@@ -162,6 +162,9 @@ try {
       const order = '---\nreet: work-order/1\ntitle: Retry test\n---\nFix the failing retry test.'
       await fill(order)
       await expect(agent.getByText('This is a work order from another agent.')).toBeVisible()
+      // It is said once, as where it goes, not also as a refused prompt; the field still points at that sentence.
+      await expect(agent.getByText('Start the prompt with a word, not a dash.')).toHaveCount(0)
+      await expect(agent.getByLabel('Opening prompt')).toHaveAccessibleDescription(/This is a work order from another agent/)
       await page.screenshot({ path: `${shots}/handoff-order-${width}-${theme}.png` })
       await agent.getByRole('button', { name: 'Review the work order', exact: true }).click()
       await expect(outcome.getByRole('textbox', { name: 'Outcome', exact: true })).toHaveValue(order)

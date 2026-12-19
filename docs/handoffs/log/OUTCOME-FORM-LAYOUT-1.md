@@ -29,8 +29,18 @@ What changed (`web/src/lib/GafferOutcome.svelte`).
   every dialog in `WorkspaceDialog` broke `phone-dialogs.e2e.mjs` at 320 px (the terminal dialog's 2 px sideways focus
   scroll panned the screen instead), so it is this dialog's frame only.
 
-Tests. Every browser suite against a preview build. Failing on main too, at the same place: `work-order`,
-`desks`, `loading-workspace`, `terminal-focus`; `gaffer-offline-live` needs its Go fixture. `work-order.e2e.mjs` fails at
-"OpenCode · Agent’s default model · Saved crew" (the page says "model and effort") on main too.
+Tests. Every browser suite against a preview build. Failing on main too, at the same place: `desks`,
+`loading-workspace`, `terminal-focus`. `work-order.e2e.mjs` checks Sessions, not Agent, beside Project.
+
+Two unstable suites fixed, and their lines taken out of `docs/handoffs/flaky-tests.md`.
+
+- `home-waiting` (Gaffer button covering a waiting item). The button moves on the scroll event
+  (`floatingLauncher.ts`), and under load that event can arrive after `settled()` has seen two still frames, so the
+  test measured the button where it was before the scroll (clearance 556 px, not 40). `scrolled()` waits for the
+  scroll's own event when the page moved. Old test: 3 of 6 failed run six at once; new: 16 of 16 passed run eight at once.
+- `gaffer-offline-live`, `offline (native)` (chat stayed "General chat"). Straight after a controller restart the
+  session is listed only once its machine has connected again, but the native floating launcher can be pressed at
+  once, so the chat opened with no session in scope. `session()` now waits for the session's heading first (the
+  docker run's phone entry only appears once the session has loaded, which is why only native failed).
 
 Not checked. Safari and Firefox were not run; `overflow:clip` needs Safari 16 or later (older ones keep `hidden`).

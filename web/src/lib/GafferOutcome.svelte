@@ -132,7 +132,11 @@
   let route = $state<'gaffer' | 'agent' | 'controller'>(waited === null ? 'gaffer' : 'agent'), earlier = $state(waited !== null)
   // A work order pasted into the outcome box is read from there too, as it always was.
   const bring = $derived(route === 'agent' || pastedOrder)
-  function setRoute(next: 'gaffer' | 'agent' | 'controller') { route = next; copiedText = ''; if (next !== 'agent') { remember(null); earlier = false } }
+  function setRoute(next: 'gaffer' | 'agent' | 'controller') {
+    // Text described for Gaffer is the task an outside agent is given, and back again, so it is never typed twice.
+    if (next !== 'gaffer' && !pastedOrder && objective.trim() && !task.trim()) { task = objective; objective = '' }
+    else if (next === 'gaffer' && !objective.trim() && task.trim()) objective = task
+    route = next; copiedText = ''; if (next !== 'agent') { remember(null); earlier = false } }
   // Whether any MCP connection may control Factory outcomes, read once the route is chosen; null until read or when it cannot be.
   let canControl = $state<boolean | null>(null), controlAsked = false
   let managers = $state<{ id: number; name: string }[]>([])

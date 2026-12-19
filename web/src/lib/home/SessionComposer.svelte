@@ -26,11 +26,13 @@
   import type { TerminalPrompt } from '../terminal/api'
   import { suggestedAgent, suggestedOptions } from '../terminal/prompts'
 
-  let { draft = null, startNow = false, startCheck, projects, machines, profile, initialProject = '', onsaved, onclose, onerror, onsignedout }: {
+  let { draft = null, startNow = false, startCheck, projects, machines, profile, initialProject = '', initialPrompt = '', onsaved, onclose, onerror, onsignedout }: {
     draft?: SessionDraft | null; projects: FolderProject[]; machines: TerminalMachine[]; profile: LaunchDefaults
     /** Refine an idea to start it: it leaves Idea behind, and saving hands it straight on to be started. */
     startNow?: boolean; startCheck?: (place: StartPlace) => string | null
-    initialProject?: string; onsaved: (draft: SessionDraft) => void; onclose: () => void; onerror: (e: unknown) => void
+    initialProject?: string
+    /** A prompt carried from another way of starting, for a new item: closing without saving asks first, as for typed text. */
+    initialPrompt?: string; onsaved: (draft: SessionDraft) => void; onclose: () => void; onerror: (e: unknown) => void
     /** The sign-in has gone, as a read of the favourite models found out. */
     onsignedout?: (e: unknown) => void
   } = $props()
@@ -172,7 +174,9 @@
         if (untouched) original = initial()
       })
     }
-    original = initial(); dialog.showModal()
+    original = initial()
+    if (!draft && initialPrompt) prompt = initialPrompt
+    dialog.showModal()
     return () => life.abort()
   })
 

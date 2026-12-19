@@ -64,6 +64,16 @@ Opening a dialog starts no work and makes no model request.
 **Save for later** opens the planning composer on the board, and closing
 it returns keyboard focus to **Planning board**.
 
+On Home, **Start an agent** also offers **Save for later** and
+**deliver it as a reviewed change** under the opening prompt. Each takes what
+you typed and the project you chose to the planning composer or to a new
+Factory outcome, so nothing is typed twice and nothing starts. A work order
+another agent wrote, pasted as the opening prompt, is offered to Factory as
+**Review the work order** instead: Factory reads it exactly as pasted and opens
+its plan for review. In a new Factory outcome, text described for Gaffer becomes
+**Your task** when you switch to bringing a plan from your agent or letting it
+run the outcome, and comes back if you switch again.
+
 An account with nothing in flight or saved in the backlog opens this starting view unless you
 have already chosen a Home view in this browser. Existing backlog work, chosen
 projects and explicit view preferences keep their place. Read failures remain

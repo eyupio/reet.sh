@@ -527,6 +527,53 @@ func TestAnMCPOutcomeStaysOnTheMachineWhenTheVMsDoNotFit(t *testing.T) {
 	if err != nil || out["each_in_vm"] != false {
 		t.Fatalf("start: %v %v", out, err)
 	}
+	// The caller is told why, in vmRoom's words.
+	if note, _ := out["note"].(string); !strings.HasPrefix(note, "These pipelines run on the machine, not in reet microVMs: The machine has 1 free microVM places and this plan has 2 pipelines. Remove some pipelines, or free a place on Machines. ") {
+		t.Fatalf("note: %q", note)
+	}
+	if rows, _ := s.st.GafferOutcomesFor(user.ID); len(rows) != 1 || rows[0].EachInVM {
+		t.Fatalf("outcomes: %+v", rows)
+	}
+}
+
+// The same request_id asked again answers whether the outcome it started runs in reet microVMs.
+func TestAnMCPOutcomeAskedAgainSaysWhetherItRunsInVMs(t *testing.T) {
+	t.Parallel()
+	s, _, write, project := vmFactory(t, 2, false)
+	args := vmStartArgs(project, 2, nil)
+	if out, err := s.executeMCPFactory(context.Background(), write, "reet_start_outcome", args); err != nil || out["each_in_vm"] != true {
+		t.Fatalf("start: %v %v", out, err)
+	}
+	out, err := s.executeMCPFactory(context.Background(), write, "reet_start_outcome", args)
+	if err != nil || out["applied"] != false || out["each_in_vm"] != true {
+		t.Fatalf("asked again: %v %v", out, err)
+	}
+}
+
+// On a machine that runs agents only in reet microVMs and has room, each_in_vm left out is true.
+func TestAnMCPOutcomeOnAnOnlyMachineWithRoomRunsInVMs(t *testing.T) {
+	t.Parallel()
+	s, user, write, project := vmFactory(t, 2, true)
+	out, err := s.executeMCPFactory(context.Background(), write, "reet_start_outcome", vmStartArgs(project, 2, nil))
+	if err != nil || out["each_in_vm"] != true {
+		t.Fatalf("start: %v %v", out, err)
+	}
+	if rows, _ := s.st.GafferOutcomesFor(user.ID); len(rows) != 1 || !rows[0].EachInVM {
+		t.Fatalf("outcomes: %+v", rows)
+	}
+}
+
+// each_in_vm false on a machine that can run reet microVMs keeps the pipelines on the machine, and is not refused.
+func TestAnMCPOutcomeAskedToStayOnTheMachineStaysThere(t *testing.T) {
+	t.Parallel()
+	s, user, write, project := vmFactory(t, 2, false)
+	out, err := s.executeMCPFactory(context.Background(), write, "reet_start_outcome", vmStartArgs(project, 2, false))
+	if err != nil || out["each_in_vm"] != false {
+		t.Fatalf("start: %v %v", out, err)
+	}
+	if note, _ := out["note"].(string); strings.Contains(note, "not in reet microVMs") {
+		t.Fatalf("note: %q", note)
+	}
 	if rows, _ := s.st.GafferOutcomesFor(user.ID); len(rows) != 1 || rows[0].EachInVM {
 		t.Fatalf("outcomes: %+v", rows)
 	}

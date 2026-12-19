@@ -56,7 +56,9 @@ type askSkippedKey struct{}
 func AskSkipped(ctx context.Context) bool { return ctx.Value(askSkippedKey{}) == true }
 
 // AskSkippedContext marks ctx as a call whose Ask gate was skipped, as AskSkipped reads it.
-func AskSkippedContext(ctx context.Context) context.Context { return context.WithValue(ctx, askSkippedKey{}, true) }
+func AskSkippedContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, askSkippedKey{}, true)
+}
 
 // forProvider marks a tool call with whether its result may carry session
 // text to the provider that will read it.

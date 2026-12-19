@@ -126,13 +126,15 @@ systemctl enable reet-signins.service
 
 # A fenced VM has no network device: its programs go out by this bridge to
 # the proxy on its host. Only a fenced VM has the port it needs: elsewhere
-# the bridge waits for it a while, then stops without failing.
+# the bridge waits for it a while, then stops without failing. It needs a
+# HOME like the unit above: without one reet exits at once and systemd gives up.
 step="making a fenced VM go out by its host's proxy"
 cat > /etc/systemd/system/reet-bridge.service <<'UNIT'
 [Unit]
 Description=Carry this VM's connections to its host's proxy
 [Service]
 Type=simple
+Environment=HOME=/root
 ExecStart=/usr/local/bin/reet agent vm bridge
 Restart=on-failure
 RestartSec=1

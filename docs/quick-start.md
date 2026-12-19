@@ -6,7 +6,7 @@ label: GET STARTED
 
 # A proper start.
 
-One binary. Your own control room. Let’s get Reet running and connect the machine where your work happens.
+Connect the machine where your coding agent runs, ask it a question and read the reply in reet. You can start with one machine and a folder. A project is optional for a direct session.
 
 !!! abstract "Before you start"
     You need **Linux or macOS**, on **amd64 or arm64**, and a terminal. The binary includes the web UI and local scanner: no Go or Node installation is needed to run Reet.
@@ -60,7 +60,9 @@ Install and authenticate your chosen coding agent on the connected machine. Reet
 
 Add a project with **Add** in the project rail on Home: a folder on a machine, or **From GitHub**, a repository the machine clones for you into `~/reet/repos/owner/name`, chosen from the repositories its GitHub sign-in reaches or typed (that machine needs terminal access on, git and the GitHub CLI signed in with `gh auth login`; see [Projects](projects.md#adding-from-github)).
 
-Choose **Start an agent**, pick a project and a machine, then an agent. Choose **No project — start in a folder** to pick a folder instead. Press **Start** and you arrive in the new session. Your coding tool’s provider access and approval rules still apply.
+**Work with an agent.** Start an agent session on Home. Choose your project or **No project — start in a folder**, select the machine and agent, then press **Start**. Try “Which command runs the tests in this folder? Explain it without changing any files.” Read the reply in the session. Return to **Waiting for you** on Home when an agent needs a decision. Your coding tool’s provider access and approval rules still apply.
+
+**Deliver a change.** When you want a plan and checks, open [Factory](factory.md) and choose **New Factory outcome**. Try “Fix the failing retry test, run the suite and show me the changes.” Gaffer, reet’s assistant, can draft the steps for your approval. Factory needs a project and a configured Gaffer provider.
 
 A started terminal means the program started; it does not prove the tool is signed in or making progress. If the session needs attention, use the reason shown in the UI and check the tool on the machine.
 

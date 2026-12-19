@@ -1,0 +1,1 @@
+- **Getting started**. The homepage and quick start show when to work directly with an agent and when to ask Factory for a plan.

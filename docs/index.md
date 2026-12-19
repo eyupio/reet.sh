@@ -1,13 +1,13 @@
 ---
-title: "reet.sh — self-hosted AI agent control room"
-description: "Run AI coding agents, return to sessions and sync skills across your machines. Free and open source, or hosted for you by reet cloud."
+title: "reet.sh — Run AI coding agents on your machines"
+description: "Give your AI coding agents a task, see what needs your attention and review the changes. Run reet.sh yourself for free or choose reet cloud."
 layout: home
 ---
 
 <section class="hosted-hero wrap" aria-labelledby="hosted-title">
 <div class="hosted-hero-head">
-<h1 class="hosted-h1" id="hosted-title"><span>reet.sh is free to run yourself.</span> <span>Or we can run it for you.</span></h1>
-<p class="hosted-lede">The control room for your AI coding agents, across every machine you have. Same reet.sh either way. The only choice is who looks after it.</p>
+<h1 class="hosted-h1" id="hosted-title"><span>Give your coding agents work.</span> <span>Review what they deliver.</span></h1>
+<p class="hosted-lede">Ask an agent on your machine to fix a failing test, or let Factory plan the change and coordinate the checks. Come back to reet.sh to answer questions and review the result.</p>
 </div>
 <div class="hosted-stage" data-fork data-side="self">
 <article class="hosted-zone hosted-zone-self" aria-labelledby="hosted-self-h">

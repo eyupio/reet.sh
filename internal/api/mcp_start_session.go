@@ -1,0 +1,36 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+)
+
+// executeMCPStartSession is reet_start_agent_session: the controller's own start (session_starts.go), answered at
+// once. A connection needs a writer account, management scope and confirm=true; Gaffer and the browser are the
+// person's own, and the server makes the request id they leave out.
+func (s *server) executeMCPStartSession(access mcpAccess, args map[string]any) (map[string]any, error) {
+	if access.User.Role == "viewer" || !access.inApp() && !access.canWrite() {
+		return nil, errors.New("Starting a session needs a writer account and a connection with management access. Nothing was started.")
+	}
+	if !access.inApp() && args["confirm"] != true {
+		return nil, errors.New("Pass confirm=true only when the user has asked for exactly this session. Nothing was started.")
+	}
+	str := func(key string) string { v, _ := args[key].(string); return strings.TrimSpace(v) }
+	rid := str("request_id")
+	if rid == "" && !access.inApp() {
+		return nil, errors.New("Pass request_id: 32 lowercase hexadecimal characters you choose for this start and keep if you ask again. Nothing was started.")
+	}
+	st, err := s.startAgentSession(access.User.ID, sessionStartInput{
+		RequestID: rid, Machine: str("machine"), ProjectID: str("project_id"), Folder: str("folder"), Repo: str("repo"),
+		Tool: str("agent"), Model: str("model"), Effort: str("effort"), Prompt: str("prompt"), Where: str("where"), From: str("from"),
+		By: map[bool]string{true: "gaffer", false: "mcp"}[access.inApp()],
+	})
+	if err != nil {
+		return nil, err
+	}
+	raw, _ := json.Marshal(st)
+	var out map[string]any
+	_ = json.Unmarshal(raw, &out)
+	return out, nil
+}

@@ -168,12 +168,7 @@ func (h gafferToolHost) CallGafferTool(ctx context.Context, uid int64, name stri
 	if origin == "" {
 		origin = "http://localhost"
 	}
-	var data map[string]any
-	if name == gafferStartSessionTool {
-		data, err = h.s.gafferStartAgentSession(ctx, uid, args)
-	} else {
-		data, err = h.s.executeMCP(ctx, api, access, origin, name, args)
-	}
+	data, err := h.s.executeMCP(ctx, api, access, origin, name, args)
 	if err != nil {
 		return "", err
 	}

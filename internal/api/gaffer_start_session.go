@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -16,92 +17,55 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// A tool only Gaffer is given: start a reviewed agent chat on one of the
-// person's machines, when they ask for one in Gaffer's chat. It is not an MCP
-// tool, so no outside client can start agents with it. Like every Gaffer tool
-// it starts off, and "Ask me" shows the person the exact machine, agent,
-// folder and prompt before anything starts. The session starts as a reviewed
-// chat with ordinary approvals: never YOLO, and never past a folder-trust
-// warning, which the person answers in Start agent themselves.
 const gafferStartSessionTool = "reet_start_agent_session"
 
-var gafferOwnTools = func() []*mcp.Tool {
-	var tools []*mcp.Tool
-	if err := json.Unmarshal([]byte(`[{
-  "name": "`+gafferStartSessionTool+`",
-  "title": "Start an agent session",
-  "description": "Start a reviewed agent chat on one of the user's machines, with the prompt as its first message. Use only when the user asked you to start this session. Find the machine and the agents it can chat with in reet_list_machines (chat_tools). The session asks the user for its own approvals as usual; it never starts in YOLO and never past a folder-trust warning. Answers the session's id, title and link; offer to look after it.",
-  "inputSchema": {"type": "object", "additionalProperties": false, "required": ["machine", "agent", "prompt"], "properties": {
-    "machine": {"type": "string", "minLength": 1, "maxLength": 200, "description": "The machine's id or name, from reet_list_machines."},
-    "agent": {"type": "string", "minLength": 1, "maxLength": 40, "description": "One of the machine's chat_tools, such as claude, codex or opencode."},
-    "folder": {"type": "string", "maxLength": 4096, "description": "The folder on that machine to work in. Omit for the agent's default."},
-    "prompt": {"type": "string", "minLength": 1, "maxLength": 8000, "description": "The first message, in the user's words: at most 8,000 bytes."},
-    "model": {"type": "string", "maxLength": 200, "description": "A model the agent takes. Omit for its default."},
-    "effort": {"type": "string", "maxLength": 40, "description": "A thinking level the agent offers, such as low, medium or high. Omit for its default."}
-  }},
-  "annotations": {"readOnlyHint": false, "destructiveHint": false}
-}]`), &tools); err != nil {
-		panic(err)
-	}
-	return tools
-}()
-
-var gafferOwnSchemas = func() map[string]*jsonschema.Resolved {
-	out := map[string]*jsonschema.Resolved{}
-	for _, tool := range gafferOwnTools {
-		raw, _ := json.Marshal(tool.InputSchema)
-		var schema jsonschema.Schema
-		if err := json.Unmarshal(raw, &schema); err != nil {
-			panic(err)
+// gafferToolDefinitions is every tool Gaffer could be given: reet's MCP tools. A start's request_id is optional for
+// Gaffer, which the server gives one (executeMCP); the answer carries it.
+func gafferToolDefinitions() []*mcp.Tool {
+	out := slices.Clone(mcpToolDefinitions)
+	for i, tool := range out {
+		if tool.Name != gafferStartSessionTool {
+			continue
 		}
-		resolved, err := schema.Resolve(&jsonschema.ResolveOptions{ValidateDefaults: true})
-		if err != nil {
-			panic(err)
+		schema, ok := tool.InputSchema.(map[string]any)
+		if !ok {
+			panic("reet_start_agent_session's schema is not an object")
 		}
-		out[tool.Name] = resolved
+		clone := *tool
+		schema = maps.Clone(schema)
+		required, _ := schema["required"].([]any)
+		schema["required"] = slices.DeleteFunc(slices.Clone(required), func(v any) bool { return v == "request_id" })
+		clone.InputSchema = schema
+		out[i] = &clone
 	}
 	return out
-}()
-
-// gafferToolDefinitions is every tool Gaffer could be given: reet's MCP tools and Gaffer's own.
-func gafferToolDefinitions() []*mcp.Tool {
-	return append(slices.Clone(mcpToolDefinitions), gafferOwnTools...)
 }
 
 func gafferToolSchema(name string) (*jsonschema.Resolved, bool) {
-	if schema, ok := gafferOwnSchemas[name]; ok {
-		return schema, true
+	if name == gafferStartSessionTool {
+		return gafferStartSchema, true
 	}
 	schema, ok := mcpInputSchemas[name]
 	return schema, ok
 }
 
-func (s *server) gafferStartAgentSession(ctx context.Context, uid int64, args map[string]any) (map[string]any, error) {
-	str := func(key string) string { v, _ := args[key].(string); return strings.TrimSpace(v) }
-	if !s.terminalEnabled() || s.terminals == nil {
-		return nil, errors.New("Agent sessions are switched off on this controller. Nothing was started.")
-	}
-	agents, err := s.st.SyncAgentsToStartOnFor(uid)
-	if err != nil {
-		return nil, errors.New("Your machines could not be read. Nothing was started.")
-	}
-	want, agentID, host := str("machine"), "", ""
-	for _, a := range agents {
-		if a.ID == want || strings.EqualFold(a.Host, want) {
-			agentID, host = a.ID, a.Host
-			break
+var gafferStartSchema = func() *jsonschema.Resolved {
+	for _, tool := range gafferToolDefinitions() {
+		if tool.Name == gafferStartSessionTool {
+			raw, _ := json.Marshal(tool.InputSchema)
+			var schema jsonschema.Schema
+			if err := json.Unmarshal(raw, &schema); err != nil {
+				panic(err)
+			}
+			resolved, err := schema.Resolve(&jsonschema.ResolveOptions{ValidateDefaults: true})
+			if err != nil {
+				panic(err)
+			}
+			return resolved
 		}
 	}
-	if agentID == "" {
-		return nil, errors.New("No machine of yours is called " + want + ". Read reet_list_machines for its id. Nothing was started.")
-	}
-	// The launch protocol counts bytes; the schema can only count characters.
-	if len(str("prompt")) > terminalproto.MaxPromptBytes {
-		return nil, errors.New("The prompt is over 8,000 bytes. Shorten it, or start the session from Start agent. Nothing was started.")
-	}
-	create := terminalproto.Create{Tool: strings.ToLower(str("agent")), Model: str("model"), Effort: str("effort"), Dir: str("folder"), Prompt: str("prompt")}
-	return s.createReviewedChat(ctx, uid, agentID, host, create)
-}
+	panic("reet_start_agent_session is not an MCP tool")
+}()
 
 // createReviewedChat starts c on agentID, called host, as a reviewed chat with ordinary approvals: never YOLO, and
 // never past a folder-trust warning. It refuses, starting nothing, when the machine or its agent cannot take the chat,

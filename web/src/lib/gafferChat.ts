@@ -61,9 +61,10 @@ export type GafferStartedSession = { id: string; agentId: string; title: string;
 export function gafferStartedSession(tool: Pick<GafferTurnTool, 'name' | 'state' | 'result'>): GafferStartedSession | null {
   if (tool.name !== 'reet_start_agent_session' || tool.state !== 'ran' || !tool.result) return null
   try {
-    const { session: s, href } = JSON.parse(tool.result)
-    if (typeof s?.id !== 'string' || typeof s.agent_id !== 'string' || typeof href !== 'string' || !href.startsWith('/sessions?')) return null
-    return { id: s.id, agentId: s.agent_id, title: String(s.title || 'Agent session'), machine: String(s.machine ?? ''), tool: String(s.agent ?? ''), href }
+    // A start answers `starting` first; only a started one has its session. The answer's link is absolute, so the in-app link is made here.
+    const { state, session: s } = JSON.parse(tool.result)
+    if (state !== 'started' || typeof s?.id !== 'string' || typeof s.agent_id !== 'string') return null
+    return { id: s.id, agentId: s.agent_id, title: String(s.title || 'Agent session'), machine: String(s.machine ?? ''), tool: String(s.agent ?? ''), href: `/sessions?agent=${encodeURIComponent(s.agent_id)}&session=${encodeURIComponent(s.id)}` }
   } catch { return null }
 }
 

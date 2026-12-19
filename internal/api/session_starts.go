@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,14 +31,17 @@ type sessionStartInput struct {
 
 // sessionStart is what a start says about itself, as MCP and the command read it.
 type sessionStart struct {
-	State    string         `json:"state"`              // starting|started|failed
-	Stage    string         `json:"stage,omitempty"`    // a VM start's step: vm, connect, clone, skills
-	Where    string         `json:"where"`              // vm|machine
-	Sentence string         `json:"sentence,omitempty"` // why it failed
-	VMWhy    string         `json:"vm_why,omitempty"`   // vmChoiceFor's sentence, when an empty Where ran on the machine
-	Session  map[string]any `json:"session,omitempty"`  // {id, agent_id, title, machine, agent}
-	Href     string         `json:"href,omitempty"`
+	RequestID string         `json:"request_id,omitempty"` // to ask again, when the server made it
+	State     string         `json:"state"`                // starting|started|failed
+	Stage     string         `json:"stage,omitempty"`      // a VM start's step: vm, connect, clone, skills
+	Where     string         `json:"where"`                // vm|machine
+	Sentence  string         `json:"sentence,omitempty"`   // why it failed
+	VMWhy     string         `json:"vm_why,omitempty"`     // vmChoiceFor's sentence, when an empty Where ran on the machine
+	Session   map[string]any `json:"session,omitempty"`    // {id, agent_id, title, machine, agent}
+	Href      string         `json:"href,omitempty"`
 }
+
+var startRequestID = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
 const (
 	startStarting = "starting"
@@ -147,18 +151,21 @@ func (s *server) startAgentSession(uid int64, in sessionStartInput) (sessionStar
 		// An in-app caller (Gaffer) names no start of its own: the server does.
 		in.RequestID = cloneID()
 	}
+	refused := func(sentence string) (sessionStart, error) {
+		return sessionStart{}, errors.New(sentence + " Nothing was started.")
+	}
+	if !startRequestID.MatchString(in.RequestID) {
+		return refused("The request id is not 32 lowercase hexadecimal characters.")
+	}
 	key := strconv.FormatInt(uid, 10) + "/" + in.RequestID
 	if st, ok := s.sessionStarts.get(key); ok {
 		return s.sessionStartAnswer(st), nil
-	}
-	refused := func(sentence string) (sessionStart, error) {
-		return sessionStart{}, errors.New(sentence + " Nothing was started.")
 	}
 	plan, sentence := s.planSessionStart(uid, in)
 	if sentence != "" {
 		return refused(sentence)
 	}
-	st, fresh, err := s.sessionStarts.add(key, sessionStart{State: startStarting, Where: plan.where, VMWhy: plan.vmWhy})
+	st, fresh, err := s.sessionStarts.add(key, sessionStart{RequestID: in.RequestID, State: startStarting, Where: plan.where, VMWhy: plan.vmWhy})
 	if err != nil {
 		return refused("reet is shutting down.")
 	}
@@ -275,6 +282,9 @@ func (s *server) planSessionStart(uid int64, in sessionStartInput) (sessionPlan,
 		plan.where = "vm"
 	case in.Where == "":
 		plan.where, plan.vmWhy = "machine", choice.Why
+	}
+	if plan.where == "machine" && choice.Only {
+		return no, machine.Host + " runs agents only in reet microVMs, so a session cannot start on the machine itself."
 	}
 	if plan.where == "vm" && s.terminals.Locked(uid, machine.ID) {
 		return no, machine.Host + " is locked. Unlock it on the machine first."

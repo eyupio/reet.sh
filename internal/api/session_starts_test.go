@@ -226,3 +226,36 @@ func TestAServerStartRefusesWhatItCannotStart(t *testing.T) {
 		t.Fatalf("the machines were asked %+v", sent)
 	}
 }
+
+func TestAStartAnswersWithItsRequestIDAndRefusesABadOne(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{})
+	like := f.savedLike(t, "acme/site")
+	in := sessionStartInput{Machine: f.agent, ProjectID: like.ID, Tool: "opencode", Prompt: "Hi", By: "gaffer"}
+	first, err := f.srv.s.startAgentSession(f.uid, in)
+	if err != nil || !startRequestID.MatchString(first.RequestID) {
+		t.Fatalf("the server's id: %+v %v", first, err)
+	}
+	in.RequestID = first.RequestID
+	got := f.startAndWait(t, in)
+	if got.RequestID != first.RequestID || got.State != "started" {
+		t.Fatalf("asked again with the id: %+v", got)
+	}
+	if creates := f.createsSent(); len(creates) != 1 {
+		t.Fatalf("asking again started %d sessions", len(creates))
+	}
+	for _, bad := range []string{"short", strings.Repeat("A", 32), strings.Repeat("g", 32), strings.Repeat("1", 33)} {
+		in.RequestID = bad
+		_, err := f.srv.s.startAgentSession(f.uid, in)
+		refusedWith(t, err, "The request id is not 32 lowercase hexadecimal characters.")
+	}
+}
+
+func TestAStartOnAMachineThatRunsAgentsOnlyInVMsIsRefusedAtOnce(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{caps: func(caps *terminalproto.Capabilities) { vmReady(caps); caps.VMHost.Only = true }})
+	like := f.savedLike(t, "acme/site")
+	_, err := f.srv.s.startAgentSession(f.uid, sessionStartInput{RequestID: strings.Repeat("7", 32), Machine: f.agent, ProjectID: like.ID, Tool: "opencode", Prompt: "Hi", Where: "machine", By: "mcp"})
+	refusedWith(t, err, "studio runs agents only in reet microVMs, so a session cannot start on the machine itself.")
+	if sent := f.sentRequests(); len(sent) != 0 {
+		t.Fatalf("the machines were asked %+v", sent)
+	}
+}

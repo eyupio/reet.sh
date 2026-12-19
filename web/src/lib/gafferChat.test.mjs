@@ -42,12 +42,13 @@ test('stream updates are bound to the expected conversation and receipt',()=>{
  assert.throws(()=>parseGafferTurn(JSON.stringify({...turn,state:'unknown'}),'c','t'))
 })
 test('a session Gaffer started is read from its tool answer, and nothing else is', () => {
- const result=JSON.stringify({session:{id:'s1',agent_id:'m1',title:'Tidy',machine:'laptop',agent:'opencode'},href:'/sessions?agent=m1&session=s1'})
+ const result=JSON.stringify({state:'started',session:{id:'s1',agent_id:'m1',title:'Tidy',machine:'laptop',agent:'opencode'},href:'https://reet.example/sessions?agent=m1&session=s1'})
  assert.deepEqual(gafferStartedSession({name:'reet_start_agent_session',state:'ran',result}),{id:'s1',agentId:'m1',title:'Tidy',machine:'laptop',tool:'opencode',href:'/sessions?agent=m1&session=s1'})
  assert.equal(gafferStartedSession({name:'reet_start_agent_session',state:'failed',result:'No machine'}),null)
  assert.equal(gafferStartedSession({name:'reet_list_tags',state:'ran',result}),null)
  assert.equal(gafferStartedSession({name:'reet_start_agent_session',state:'ran',result:'{bad'}),null)
- assert.equal(gafferStartedSession({name:'reet_start_agent_session',state:'ran',result:JSON.stringify({session:{id:'s1',agent_id:'m1'},href:'https://elsewhere.example'})}),null)
+ assert.equal(gafferStartedSession({name:'reet_start_agent_session',state:'ran',result:JSON.stringify({state:'starting',where:'vm',request_id:'x'})}),null)
+ assert.equal(gafferStartedSession({name:'reet_start_agent_session',state:'ran',result:JSON.stringify({state:'failed',sentence:'No.'})}),null)
 })
 
 test('a provider kind offers the efforts the server accepts for it', () => {

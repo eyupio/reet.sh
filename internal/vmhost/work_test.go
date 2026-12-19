@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -347,14 +348,15 @@ func TestTakeWorkRefusesWhatWouldLeaveTheFolder(t *testing.T) {
 		return &tar.Header{Name: name, Linkname: target, Typeflag: tar.TypeSymlink}
 	}
 	for what, src := range map[string]string{
-		"an absolute path":           hostileTar(t, plain, reg("/tmp/x")),
-		"a path outside work":        hostileTar(t, plain, reg("other/x")),
-		"dot dot":                    hostileTar(t, plain, reg("work/../../x")),
-		"a file through a link":      hostileTar(t, plain, link("work/out", outside), reg("work/out/x")),
-		"a file over a link":         hostileTar(t, plain, link("work/out", filepath.Join(outside, "x")), reg("work/out")),
-		"a hard link":                hostileTar(t, plain, &tar.Header{Name: "work/h", Linkname: "/etc/passwd", Typeflag: tar.TypeLink}),
-		"a manifest name with a /":   hostileTar(t, WorkManifest{Name: "../site", VM: "vm-ab12"}, reg("work/x")),
-		"a manifest with no VM name": hostileTar(t, WorkManifest{Name: "site", VM: "x/y"}, reg("work/x")),
+		"an absolute path":               hostileTar(t, plain, reg("/tmp/x")),
+		"a path outside work":            hostileTar(t, plain, reg("other/x")),
+		"dot dot":                        hostileTar(t, plain, reg("work/../../x")),
+		"a file through a link":          hostileTar(t, plain, link("work/out", outside), reg("work/out/x")),
+		"a file through a relative link": hostileTar(t, plain, link("work/out", strings.Repeat("../", 40)+strings.TrimPrefix(outside, "/")), reg("work/out/x")),
+		"a file over a link":             hostileTar(t, plain, link("work/out", filepath.Join(outside, "x")), reg("work/out")),
+		"a hard link":                    hostileTar(t, plain, &tar.Header{Name: "work/h", Linkname: "/etc/passwd", Typeflag: tar.TypeLink}),
+		"a manifest name with a /":       hostileTar(t, WorkManifest{Name: "../site", VM: "vm-ab12"}, reg("work/x")),
+		"a manifest with no VM name":     hostileTar(t, WorkManifest{Name: "site", VM: "x/y"}, reg("work/x")),
 	} {
 		root := filepath.Join(t.TempDir(), "repos")
 		state := filepath.Join(t.TempDir(), "work.json")
@@ -453,6 +455,9 @@ func TestARepositoryBringsAnUntrackedNestedCloneAsFilesAndKeepsItsSubmodule(t *t
 	runTestGit(t, dir, "submodule", "add", "-q", lib, "sub")
 	runTestGit(t, dir, "commit", "-q", "-m", "sub")
 	writeFile(t, filepath.Join(dir, "clone", "n.txt"), "n\n")
+	// The clone's own .gitignore holds back what it ignores, as git would in the clone.
+	writeFile(t, filepath.Join(dir, "clone", ".gitignore"), "build/\n")
+	writeFile(t, filepath.Join(dir, "clone", "build", "huge"), "huge\n")
 	runTestGit(t, filepath.Join(dir, "clone"), "init", "-q")
 	runTestGit(t, filepath.Join(dir, "clone"), "add", "-A")
 	runTestGit(t, filepath.Join(dir, "clone"), "commit", "-q", "-m", "n")
@@ -467,10 +472,13 @@ func TestARepositoryBringsAnUntrackedNestedCloneAsFilesAndKeepsItsSubmodule(t *t
 		t.Fatal("not packed as a repository")
 	}
 	noGitBelow(t, entries)
-	for _, want := range []string{"work/clone/n.txt", "work/bare/m.txt", "work/sub/"} {
+	for _, want := range []string{"work/clone/n.txt", "work/clone/.gitignore", "work/bare/m.txt", "work/sub/"} {
 		if entries[want] == nil {
 			t.Errorf("the tar has no %s", want)
 		}
+	}
+	if entries["work/clone/build/huge"] != nil {
+		t.Error("the tar has what the clone's .gitignore ignores")
 	}
 	for name := range entries {
 		if strings.HasPrefix(name, "work/sub/") && name != "work/sub/" {
@@ -481,8 +489,53 @@ func TestARepositoryBringsAnUntrackedNestedCloneAsFilesAndKeepsItsSubmodule(t *t
 	work := filepath.Join(root, "site")
 	// What give-work does: everything is added, and the submodule is not deleted.
 	runTestGit(t, work, "add", "-A")
-	if staged := runTestGit(t, work, "diff", "--cached", "--name-status"); staged != "A\tbare/m.txt\nA\tclone/n.txt" {
+	if staged := runTestGit(t, work, "diff", "--cached", "--name-status"); staged != "A\tbare/m.txt\nA\tclone/.gitignore\nA\tclone/n.txt" {
 		t.Fatalf("staged %q", staged)
+	}
+}
+
+// A file swapped for a FIFO after it was listed is refused, not opened and waited on for ever.
+func TestPackRefusesAFileThatBecameAFIFO(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "a.txt"), "a\n")
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	info, err := root.Lstat("a.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "a.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(dir, "a.txt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- packOne(tar.NewWriter(io.Discard), root, packEntry{"a.txt", info}) }()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "a.txt changed while it was copied") {
+			t.Fatalf("a FIFO packed: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("packing waited on a FIFO")
+	}
+}
+
+// What a take killed part way left behind is cleared by the next take.
+func TestTakeWorkClearsWhatAKilledTakeLeft(t *testing.T) {
+	needGit(t)
+	src := hostileTar(t, WorkManifest{Name: "site", VM: "vm-ab12"}, &tar.Header{Name: "work/a", Mode: 0o644, Size: 3, Typeflag: tar.TypeReg})
+	root := filepath.Join(t.TempDir(), "repos")
+	writeFile(t, filepath.Join(root, ".take-123", "half"), "x")
+	if err := TakeWork(src, root, filepath.Join(t.TempDir(), "work.json"), os.Getuid(), os.Getgid()); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(root, ".take-*")); len(left) != 0 {
+		t.Fatalf("left %v", left)
 	}
 }
 

@@ -145,7 +145,7 @@ func PackFolder(ctx context.Context, dir, name, vm, tarPath string) (err error) 
 		if _, err := workGit(ctx, dir, env, "rev-parse", "--git-dir"); err != nil {
 			return fmt.Errorf("%s has a .git folder that git cannot read as a repository, and cannot be copied into a reet microVM. Repair it, or remove it to copy the folder as it is", name)
 		}
-		if entries, err = listedEntries(ctx, root, dir, env); err != nil {
+		if entries, err = listedEntries(ctx, root, dir, ".", env); err != nil {
 			return err
 		}
 		if _, err := workGit(ctx, dir, env, "rev-parse", "--verify", "-q", "HEAD^{commit}"); err == nil {
@@ -225,12 +225,13 @@ func walkEntries(root *os.Root, start string) ([]packEntry, error) {
 	return entries, err
 }
 
-// listedEntries is what git lists that still exists: files and links, with a deleted file left out. git lists an
-// untracked nested repository as one "dir/", which is walked like a plain folder. A registered submodule stays a
-// gitlink: its folder arrives empty, as git leaves a submodule that was never checked out, so git sees it unchanged
-// in the guest, and edits inside it are not carried.
-func listedEntries(ctx context.Context, root *os.Root, dir string, env []string) ([]packEntry, error) {
-	out, err := workGit(ctx, dir, env, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+// listedEntries is what git lists under rel that still exists: files and links, with a deleted file left out. git
+// lists an untracked nested repository as one "dir/", which is listed by its own git, so its own .gitignore holds back
+// what it ignores; one git cannot read is walked like a plain folder. A registered submodule stays a gitlink: its
+// folder arrives empty, as git leaves a submodule that was never checked out, so git sees it unchanged in the guest,
+// and edits inside it are not carried.
+func listedEntries(ctx context.Context, root *os.Root, dir, rel string, env []string) ([]packEntry, error) {
+	out, err := workGit(ctx, filepath.Join(dir, rel), env, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
 	if err != nil {
 		return nil, err
 	}
@@ -242,6 +243,7 @@ func listedEntries(ctx context.Context, root *os.Root, dir string, env []string)
 			continue
 		}
 		seen[p] = true
+		p = path.Join(rel, p)
 		info, err := root.Lstat(p)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -251,11 +253,19 @@ func listedEntries(ctx context.Context, root *os.Root, dir string, env []string)
 		}
 		switch t := info.Mode().Type(); {
 		case t == fs.ModeDir && nested:
-			walked, err := walkEntries(root, p)
-			if err != nil {
-				return nil, err
+			var inner []packEntry
+			if g, err := root.Lstat(path.Join(p, ".git")); err == nil && g.IsDir() {
+				inner, err = listedEntries(ctx, root, dir, p, env)
+				if err == nil {
+					inner = append([]packEntry{{p, info}}, inner...)
+				}
 			}
-			entries = append(entries, walked...)
+			if inner == nil {
+				if inner, err = walkEntries(root, p); err != nil {
+					return nil, err
+				}
+			}
+			entries = append(entries, inner...)
 		case t == 0 || t == fs.ModeDir || t == fs.ModeSymlink:
 			entries = append(entries, packEntry{p, info})
 		}
@@ -285,11 +295,15 @@ func packOne(tw *tar.Writer, root *os.Root, e packEntry) error {
 	if !e.info.Mode().IsRegular() {
 		return nil
 	}
-	f, err := root.Open(e.rel)
+	// O_NONBLOCK: a FIFO swapped in since it was listed opens at once, and is refused below rather than waited on.
+	f, err := root.OpenFile(e.rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return fmt.Errorf("%s changed while it was copied: it is no longer a file", e.rel)
+	}
 	// Exactly the size counted against the cap: a file that grew is cut there, one that shrank fails.
 	if _, err := io.CopyN(tw, f, h.Size); err != nil {
 		return fmt.Errorf("%s changed while it was copied: %w", e.rel, err)
@@ -328,6 +342,12 @@ func TakeWork(src, root, state string, uid, gid int) (err error) {
 	}
 	if err := mkdirOwned(root, uid, gid); err != nil {
 		return err
+	}
+	// A take killed part way leaves its folder; takes run one at a time, so any found now is stale.
+	if stale, err := filepath.Glob(filepath.Join(root, ".take-*")); err == nil {
+		for _, p := range stale {
+			os.RemoveAll(p)
+		}
 	}
 	tmp, err := os.MkdirTemp(root, ".take-")
 	if err != nil {

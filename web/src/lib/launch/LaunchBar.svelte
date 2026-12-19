@@ -891,7 +891,7 @@
       failed = true
       if (definite(e)) {
         const err = e as TerminalError
-        // A microVM that is gone or offline is not asked for again: the next Start makes a fresh one.
+        // A microVM that is gone is not asked for again: the next Start makes a fresh one.
         if (vmGone(err)) forgetMade(op.launch.projectId ?? '')
         else redraw(op.launch.projectId ?? '')
         operation = null
@@ -908,8 +908,9 @@
   // The microVM made for each saved project (by its id), with the request its session is started by: a Start after a failure
   // reuses both, so it makes no second microVM and asks the machine about the same session. Gone once that session starts.
   const vmMade = new Map<string, { project: FolderProject; requestId: string; token: string }>()
-  // The machine says the microVM or its project is gone (destroyed, cannot wake, machine or project unknown); a 503 is only an outage.
-  const vmGone = (e: TerminalError) => e.status === 404 || e.status === 403 || e.status === 409 && (e.code === 'vm_destroyed' || e.code === 'vm_not_started')
+  // The machine says the microVM or its project is gone (destroyed, cannot wake, project unknown). A 403 is not: it is also sent
+  // for refusals the user can fix (YOLO not allowed, remote terminals off), and forgetting would make a second microVM.
+  const vmGone = (e: TerminalError) => e.status === 404 || e.status === 409 && (e.code === 'vm_destroyed' || e.code === 'vm_not_started')
   const redraw = (vmProjectId: string) => { const m = madeFor(vmProjectId); if (m) { m.requestId = crypto.randomUUID(); m.token = crypto.randomUUID().replaceAll('-', '') } }
   const forgetMade = (vmProjectId: string) => { for (const [saved, m] of vmMade) if (m.project.id === vmProjectId) vmMade.delete(saved) }
   const madeFor = (vmProjectId: string) => [...vmMade.values()].find(m => m.project.id === vmProjectId)

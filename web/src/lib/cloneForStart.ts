@@ -18,8 +18,10 @@ export type CloneForStart = { project: FolderProject; withoutSkills?: boolean } 
 export async function cloneForStart(host: string, machine: string, typed: string, projects: readonly FolderProject[], signal: AbortSignal,
   { onwaiting, vm = false, like = '', from }: { onwaiting?: (line: string) => void; vm?: boolean; like?: string; from?: 'github' | 'folder' } = {}): Promise<CloneForStart> {
   const parsed = parseGitHubRepo(typed)
-  if (!parsed) return { sentence: 'Write the repository as owner/name, or paste its github.com link.', field: 'repo' }
-  const repo = `${parsed.owner}/${parsed.repo}`
+  // A copy of a project's folder needs no repository: the controller takes everything from the project it stands in for.
+  const copy = vm && from === 'folder' && !!like
+  if (!parsed && !copy) return { sentence: 'Write the repository as owner/name, or paste its github.com link.', field: 'repo' }
+  const repo = parsed ? `${parsed.owner}/${parsed.repo}` : ''
   const known = vm ? undefined : repoProject(projects, { host, repo })
   if (known) return { project: known }
   let started: { cloneId: string }
@@ -52,7 +54,7 @@ export async function cloneForStart(host: string, machine: string, typed: string
 
 /** The step of a clone into a new VM, in the waiting line's words. A step this browser does not know is the first. */
 export function vmStageLine(stage: string | undefined, repo: string, machine: string): string {
-  if (stage === 'clone') return `Cloning ${repo} in the microVM…`
+  if (stage === 'clone') return repo ? `Cloning ${repo} in the microVM…` : 'Copying the folder into the microVM…'
   if (stage === 'skills') return 'Fetching skills…'
   return `Starting a reet microVM on ${machine}…`
 }

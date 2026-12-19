@@ -26,7 +26,7 @@ const source = compile('./launchBar.ts')
   .replace("from './models'", `from '${models}'`)
   .replace("from './projects'", `from '${projectsModule}'`)
   .replace("from './vmHost'", `from '${asURL(compile('./vmHost.ts'))}'`)
-const { microVMRepo, inMicroVM } = await import(asURL(source))
+const { microVMProjects, inMicroVM, vmFrom } = await import(asURL(source))
 const { initialChoice, afterLaunch, baseBranchFor, baseFor, sentence, startable, toCreate, defaultTitle, sendKey, projectSlug, startsFromLatest, lastChoice, withProject, withAgent, withHome, summary, toSelectionRun, startedLine, withSelection, runRefusalText, yoloGates, yoloCanStart, chatEffort, effortsFor } = await import(asURL(source))
 const { refusalText } = await import(agentLaunch)
 const { launchSource, terminalSource, launchEfforts } = await import(launchOptions)
@@ -683,16 +683,16 @@ test('a project on GitHub at a machine that runs reet microVMs starts in one, un
   const able = { vmMake: true, vmEnd: true, vmHost: { maxVMs: 2, cpus: 2, memoryMiB: 4096, diskGiB: 20, signIns: ['GH_TOKEN'] } }
   const all = [machine('m-studio', 'studio', able), ...machines.slice(1)]
   const list = [{ ...reet, remote: 'acme/reet' }, { ...site, remote: 'acme/site' }, notes]
-  assert.equal(microVMRepo(choice(), list, all), 'acme/reet')
+  const names = (c, l, m) => microVMProjects(c, l, m).map(p => p.id)
+  assert.deepEqual(names(choice(), list, all), ['p-reet'])
   // A project reet cloned says where it came from.
-  assert.equal(microVMRepo(choice(), [{ ...reet, origin: 'acme/cloned' }], all), 'acme/cloned')
-  // Not offered: no repository on GitHub, a machine that says nothing of VMs or cannot run them yet, several projects, a home folder.
-  assert.equal(microVMRepo(choice(), projects, all), '')
-  assert.equal(microVMRepo(choice(), list, machines), '')
-  assert.equal(microVMRepo(choice(), list, [machine('m-studio', 'studio', { ...able, vmHost: { ...able.vmHost, missing: ['There is no template yet.'] } })]), '')
-  assert.equal(microVMRepo(choice(), list, [machine('m-studio', 'studio', { ...able, vmEnd: false })]), '')
-  assert.equal(microVMRepo(choice({ projectIds: ['p-reet', 'p-site'] }), list, all), '')
-  assert.equal(microVMRepo(choice({ projectIds: [], homeMachine: 'm-studio' }), list, all), '')
+  assert.deepEqual(names(choice(), [{ ...reet, origin: 'acme/cloned' }], all), ['p-reet'])
+  // Not offered: no source for the project, a machine that says nothing of VMs or cannot run them yet, a home folder.
+  assert.deepEqual(names(choice(), projects, all), [])
+  assert.deepEqual(names(choice(), list, machines), [])
+  assert.deepEqual(names(choice(), list, [machine('m-studio', 'studio', { ...able, vmHost: { ...able.vmHost, missing: ['There is no template yet.'] } })]), [])
+  assert.deepEqual(names(choice(), list, [machine('m-studio', 'studio', { ...able, vmEnd: false })]), [])
+  assert.deepEqual(names(choice({ projectIds: [], homeMachine: 'm-studio' }), list, all), [])
   assert.equal(inMicroVM(choice(), list, all), true)
   assert.equal(inMicroVM(choice({ onMachine: true }), list, all), false)
   assert.equal(inMicroVM(choice(), projects, all), false)
@@ -719,4 +719,49 @@ test('a project on GitHub at a machine that runs reet microVMs starts in one, un
   assert.equal(afterLaunch(choice({ onMachine: true })).onMachine, true)
   // Where none is offered the sentence does not mention it.
   assert.equal(slots(sentence(choice(), projects, all)).includes('runs'), false)
+})
+
+const vmAble = { vmMake: true, vmEnd: true, vmHost: { maxVMs: 2, cpus: 2, memoryMiB: 4096, diskGiB: 20, signIns: ['GH_TOKEN'], copy: true } }
+const vmMachines = [machine('m-studio', 'studio', vmAble), machine('m-server', 'server', vmAble), machine('m-desk', 'desk')]
+const vmList = [{ ...reet, remote: 'acme/reet' }, { ...site, remote: 'acme/site' }, notes]
+
+test('microVMProjects offers a VM for each of several projects on VM machines', () => {
+  const two = choice({ projectIds: ['p-reet', 'p-site'] })
+  assert.deepEqual(microVMProjects(two, vmList, vmMachines).map(p => p.id), ['p-reet', 'p-site'])
+  assert.equal(inMicroVM(two, vmList, vmMachines), true)
+  assert.equal(inMicroVM({ ...two, onMachine: true }, vmList, vmMachines), false)
+  // A project on a machine without VMs keeps all of them on their machines.
+  assert.deepEqual(microVMProjects(choice({ projectIds: ['p-reet', 'p-notes'] }), vmList, vmMachines), [])
+  assert.equal(vmFrom(two, vmList[0], vmMachines), 'github')
+})
+
+test('one project without a source keeps all of them on their machines', () => {
+  const bare = [{ ...reet }, { ...site, remote: 'acme/site' }]
+  const noCopy = [machine('m-studio', 'studio', { ...vmAble, vmHost: { ...vmAble.vmHost, copy: false } }), machines[1]]
+  assert.deepEqual(microVMProjects(choice({ projectIds: ['p-reet', 'p-site'] }), bare, noCopy.concat(machine('m-server', 'server', vmAble))), [])
+  // With its folder copyable, the project without a remote has a source.
+  assert.deepEqual(microVMProjects(choice({ projectIds: ['p-reet', 'p-site'] }), bare, vmMachines).map(p => p.id), ['p-reet', 'p-site'])
+  assert.equal(vmFrom(choice(), bare[0], vmMachines), 'folder')
+})
+
+test('the sentence says each project gets a reet microVM', () => {
+  const parts = sentence(choice({ projectIds: ['p-reet', 'p-site'] }), vmList, vmMachines)
+  assert.equal(parts.find(p => p.slot === 'runs').text, 'a reet microVM each')
+  assert.ok(!slots(parts).includes('from'))
+  assert.match(summary(parts), /reet microVM/)
+})
+
+test('one project with both sources says where its code comes from, and a copy sends no worktree', () => {
+  const one = sentence(choice(), vmList, vmMachines)
+  assert.deepEqual(slots(one).slice(4, 8), ['runs', 'from', 'branch', 'checkout'])
+  assert.equal(one.find(p => p.slot === 'from').text, 'Latest from GitHub')
+  const copy = sentence(choice({ from: 'folder' }), vmList, vmMachines)
+  assert.equal(copy.find(p => p.slot === 'from').text, 'Copy my folder')
+  assert.ok(!slots(copy).includes('branch'))
+  assert.equal(vmFrom(choice({ from: 'folder' }), vmList[0], vmMachines), 'folder')
+  // A source that is off falls back to the project's own.
+  assert.equal(vmFrom(choice({ from: 'folder' }), vmList[0], [machine('m-studio', 'studio', { ...vmAble, vmHost: { ...vmAble.vmHost, copy: false } })]), 'github')
+  const sent = toCreate(choice(), { ...reet, copiedFrom: 'p-origin' }, 'r'.repeat(16), 'a'.repeat(16), profile).launch
+  assert.equal(sent.worktree, undefined)
+  assert.equal(toCreate(choice(), reet, 'r'.repeat(16), 'a'.repeat(16), profile).launch.worktree !== undefined, true)
 })

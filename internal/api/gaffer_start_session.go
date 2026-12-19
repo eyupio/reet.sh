@@ -136,6 +136,7 @@ func (s *server) gafferStartAgentSession(ctx context.Context, uid int64, args ma
 	}
 	create := terminalproto.Create{Cols: 100, Rows: 30, Tool: tool, Model: str("model"), Effort: str("effort"), Dir: str("folder"), Prompt: str("prompt"), Structured: true}
 	create.Title, create.TitleOrigin = terminalproto.ResolveTitle("", "", create.Tool, create.Prompt, create.Dir)
+	asked := create
 	plan := s.resolveSessionStart(sessionStart{uid: uid, agentID: agentID, requestID: requestID, create: create, starred: true})
 	if plan.Blocking != nil {
 		why := plan.Blocking.Message
@@ -150,6 +151,21 @@ func (s *server) gafferStartAgentSession(ctx context.Context, uid int64, args ma
 		return nil, errors.New(asleep + " No session was started.")
 	}
 	session, started, err := s.terminals.CreateSession(ctx, uid, agentID, requestID, create)
+	// An effort filled in from the star, which the agent then did not confirm for the model (OpenCode lists its levels
+	// only once a model is chosen), is dropped and the start asked for once more, on a request of its own, as a Factory
+	// stage is. An effort the request named is never dropped.
+	var unconfirmed *terminalbroker.ACPUnavailableError
+	if err != nil && errors.As(err, &unconfirmed) && unconfirmed.EffortNotConfirmed() && str("effort") == "" && create.Effort != "" {
+		requestID += "-no-effort"
+		plan = s.resolveSessionStart(sessionStart{uid: uid, agentID: agentID, requestID: requestID, create: asked, starred: true})
+		if plan.Blocking != nil {
+			return nil, errors.New("The session did not start. Nothing was started.")
+		}
+		plan.Create.Effort = ""
+		plan.Applied = slices.DeleteFunc(plan.Applied, func(a startApplied) bool { return a.Field == "effort" })
+		create = plan.Create
+		session, started, err = s.terminals.CreateSession(ctx, uid, agentID, requestID, create)
+	}
 	if err != nil {
 		var trust *terminalbroker.ACPTrustError
 		if errors.As(err, &trust) {

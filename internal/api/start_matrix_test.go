@@ -564,3 +564,57 @@ func TestStartMatrixUnavailableAgent(t *testing.T) {
 		t.Fatalf("outcomes: %d", len(rows))
 	}
 }
+
+// Gaffer's tool and the starred default on a repeat: a repeat in the same turn
+// answers the session started even when the star changed in between, and an
+// effort taken from the star that the agent does not confirm is dropped and
+// the start asked for once more. An effort the call named is never dropped.
+func TestStartMatrixGafferDefaultsOnRetry(t *testing.T) {
+	t.Parallel()
+	m := newStartMatrix(t)
+	m.starDefault(t)
+	args := map[string]any{"machine": m.agent.ID, "agent": "opencode", "folder": matrixDir, "prompt": matrixPrompt}
+	turn := gaffer.WithToolCall(context.Background(), "conversation-1", "turn-1")
+	first, err := m.srv.s.gafferStartAgentSession(turn, m.uid, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m.st.SetModelFavouriteDefaultEffortFor(m.uid, "opencode", "low"); err != nil {
+		t.Fatal(err)
+	}
+	again, err := m.srv.s.gafferStartAgentSession(turn, m.uid, args)
+	if err != nil || again["already_started"] != true || again["session"].(map[string]any)["id"] != first["session"].(map[string]any)["id"] {
+		t.Fatalf("a repeat after the star changed: %v %v", again, err)
+	}
+	m.mu.Lock()
+	m.reply = func(op terminalproto.Create) terminalproto.Body {
+		if op.Effort != "" {
+			return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: terminalproto.ACPEffortUnconfirmedDetail}
+		}
+		return terminalproto.SessionChanged{State: terminalproto.Running}
+	}
+	m.mu.Unlock()
+	later := gaffer.WithToolCall(context.Background(), "conversation-1", "turn-2")
+	out, err := m.srv.s.gafferStartAgentSession(later, m.uid, args)
+	if err != nil {
+		t.Fatalf("a start whose starred effort was not confirmed: %v", err)
+	}
+	if s := out["session"].(map[string]any); s["model"] != matrixModel || s["effort"] != "" {
+		t.Fatalf("it started on %v %v, want the starred model and no effort", s["model"], s["effort"])
+	}
+	if want := []startApplied{{"model", matrixModel, "your starred default"}}; !reflect.DeepEqual(out["applied"], want) {
+		t.Fatalf("it says it filled in %v, want %v", out["applied"], want)
+	}
+	// The same call again answers that session, not a third.
+	before := len(m.sent())
+	if again, err := m.srv.s.gafferStartAgentSession(later, m.uid, args); err != nil || again["session"].(map[string]any)["id"] != out["session"].(map[string]any)["id"] {
+		t.Fatalf("a repeat of the start without the effort: %v %v", again, err)
+	}
+	if len(m.sent()) != before {
+		t.Fatalf("a repeat sent %d more creates", len(m.sent())-before)
+	}
+	args["effort"] = "high"
+	if _, err := m.srv.s.gafferStartAgentSession(gaffer.WithToolCall(context.Background(), "conversation-1", "turn-3"), m.uid, args); err == nil {
+		t.Fatal("an effort the call named was dropped")
+	}
+}

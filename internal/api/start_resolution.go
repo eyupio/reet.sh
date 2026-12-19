@@ -63,6 +63,17 @@ func (s *server) resolveSessionStart(in sessionStart) startPlan {
 	}
 	if in.starred && c.Tool != "" && s.gafferProviders != nil && (c.Model == "" || c.Effort == "") {
 		model, effort, err := s.gafferProviders.SessionDefaults(in.uid, in.agentID, c.Tool, c.Model, c.Effort)
+		// A repeat of a start already recorded takes the defaults it was recorded with, not today's: the store answers a
+		// repeat with different values as a conflict, and the session that started is the one to answer.
+		if op, oerr := s.st.TerminalOperationFor(in.uid, in.agentID, "create", in.requestID); oerr == nil && op.Create != nil {
+			model, effort, err = c.Model, c.Effort, nil
+			if model == "" {
+				model = op.Create.Model
+			}
+			if effort == "" {
+				effort = op.Create.Effort
+			}
+		}
 		if err == nil {
 			for _, v := range [][3]string{{"model", c.Model, model}, {"effort", c.Effort, effort}} {
 				if v[1] == "" && v[2] != "" {

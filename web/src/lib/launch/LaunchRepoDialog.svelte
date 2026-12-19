@@ -6,6 +6,7 @@
   import { cloneFolder, parseGitHubRepo, repoProject } from '../githubRepo'
   import type { FolderProject, TerminalMachine } from '../terminal/api'
   import { vmChoice } from '../vmHost'
+  import RunsChoice from '../RunsChoice.svelte'
 
   // The launch bar's project slot, "A repository from GitHub…": a machine and a repository. A project that already is that
   // repository on that machine is used as it is; otherwise the machine clones it as a temporary project (removed with its
@@ -81,24 +82,14 @@
         <div class="field">
           <label class="label" for={`${id}-machine`}>Machine</label>
           <div class="select-wrap">
-            <select id={`${id}-machine`} bind:value={host} onchange={() => { repoRefused = ''; message = ''; failed = false }}>
+            <select id={`${id}-machine`} bind:value={host} onchange={() => { repoRefused = ''; message = ''; failed = false; onMachine = false }}>
               {#if host === ''}<option value="" disabled>Choose a machine</option>{/if}
               {#each machines as m (m.agentId)}<option value={m.agentId}>{m.host}</option>{/each}
             </select>
             <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
           </div>
-          {#if runs && !runs.offer}<p class="hint">{runs.line}</p>{/if}
         </div>
-        {#if runs?.offer}
-          <div class="field" role="radiogroup" aria-labelledby={`${id}-runs-label`} aria-describedby={`${id}-runs-why`}>
-            <span class="label" id={`${id}-runs-label`}>Runs</span>
-            <div class="runs">
-              <label class:on={inVM}><input type="radio" name={`${id}-runs`} value="vm" checked={inVM} onchange={() => (onMachine = false)} />In a reet microVM</label>
-              {#if !runs.only}<label class:on={onMachine}><input type="radio" name={`${id}-runs`} value="machine" checked={onMachine} onchange={() => (onMachine = true)} />On the machine</label>{/if}
-            </div>
-            <p class="hint" id={`${id}-runs-why`}>{onMachine && !runs.only ? `Runs on ${machine?.host} itself.` : runs.line}</p>
-          </div>
-        {/if}
+        <RunsChoice {id} choice={runs} host={machine?.host ?? ''} {onMachine} from="github" disabled={working} onchange={next => { onMachine = next.onMachine }} />
         <div class="field">
           <label class="label" for={`${id}-repo`}>Repository</label>
           <RepoField bind:this={repoField} id={`${id}-repo`} {machine} bind:value={repo} problem={repoProblem} disabled={working}
@@ -136,18 +127,13 @@
   select { width: 100%; min-width: 0; height: 42px; padding: 0 34px 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: 14px var(--sans); appearance: none; cursor: pointer; }
   .select-wrap { position: relative; }
   .chev { position: absolute; right: 12px; top: 14px; width: 14px; height: 14px; color: var(--muted); pointer-events: none; }
-  .runs { display: flex; gap: 8px; flex-wrap: wrap; }
-  .runs label { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); font-size: 14px; cursor: pointer; }
-  .runs label.on { border-color: var(--accent); background: var(--tint); }
-  .runs label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .hint { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.5; }
   .where { margin: 0; font-size: 14px; line-height: 1.45; color: var(--ink); overflow-wrap: anywhere; }
   .path { font-family: var(--mono); }
   footer { display: flex; align-items: center; gap: 10px; padding: 16px 24px; border-top: 1px solid var(--line-soft); }
   .status { flex-grow: 1; min-width: 0; margin: 0; font-size: 14px; color: var(--ink); overflow-wrap: anywhere; }
   .status.bad { color: var(--bad); }
   .actions { display: flex; gap: 10px; flex: none; margin-left: auto; }
-  @media (pointer: coarse) { select { height: 44px; } .chev { top: 15px; } .runs label { min-height: 44px; } }
+  @media (pointer: coarse) { select { height: 44px; } .chev { top: 15px; } }
   @media (max-width: 650px), (max-height: 500px) and (pointer: coarse) and (orientation: landscape) {
     dialog { width: 100vw; max-height: 100dvh; }
     .box { max-height: 100dvh; border-radius: 16px 16px 0 0; }

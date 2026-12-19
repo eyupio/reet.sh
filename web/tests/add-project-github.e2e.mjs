@@ -1410,7 +1410,27 @@ try {
   opened = await vmScene({}, {repoClone:true})
   ;({d} = await openRepo(opened.page))
   await expect(d.getByRole('textbox',{name:'Repository',exact:true})).toBeVisible()
-  await expect(d.getByText(/VM/)).toHaveCount(0)
+  await expect(d.getByText('studio cannot run a reet microVM from here. Turn VMs on there with reet agent vm on, and update its reet if it is older than this one.',{exact:true})).toBeVisible()
+  await expect(d.getByRole('radiogroup',{name:'Runs',exact:true})).toHaveCount(0)
+  await opened.context.close()
+ }
+ if (run('the repository dialog always says why')) {
+  // VMs off on a Linux machine: the dialog says so and how to turn them on, in place of the choice.
+  let opened = await vmScene({}, {vmEnd:true, repoClone:true})
+  let {d} = await openRepo(opened.page)
+  await expect(d.getByText('VMs are off on studio. Turn them on there with reet agent vm on to start in a reet microVM.',{exact:true})).toBeVisible()
+  await expect(d.getByRole('radiogroup',{name:'Runs',exact:true})).toHaveCount(0)
+  await opened.context.close()
+  // A machine that can: the microVM is first, with its reason beneath, and the code can only come from GitHub.
+  opened = await vmScene({})
+  ;({d} = await openRepo(opened.page))
+  const runs = d.getByRole('radiogroup',{name:'Runs',exact:true})
+  await expect(runs.getByRole('radio',{name:'In a reet microVM',exact:true})).toBeChecked()
+  await expect(d.getByText(/^A fresh reet microVM from this machine's template/)).toBeVisible()
+  await expect(d.getByRole('radiogroup',{name:'Code',exact:true}).getByRole('radio')).toHaveCount(1)
+  await expect(d.getByRole('radio',{name:'Copy my folder'})).toHaveCount(0)
+  await runs.getByRole('radio',{name:'On the machine',exact:true}).check()
+  await expect(d.getByText('Runs on studio itself.',{exact:true})).toBeVisible()
   await opened.context.close()
  }
  if (run('launch bar repository in a VM without its skills')) {

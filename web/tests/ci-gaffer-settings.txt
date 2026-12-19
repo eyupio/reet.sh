@@ -9,6 +9,7 @@ stage-follow
 gaffer-followed
 gaffer-floor
 gaffer-outcome
+work-order
 gaffer-factory
 gaffer-factory-session
 factory-decision

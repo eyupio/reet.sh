@@ -90,6 +90,29 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
     - The plan: `DesksPage` reads `terminalFleet` and gives `DeskScreen` the VMs, which it uses for lookups only (never
       in New tab), with `vms` on its Start an agent dialog.
 
+## Pre-flight rulings
+
+Settled by the person after the pre-flight scan; each is applied in the task it names.
+
+- **P1.** T3 adds the web `from` parameter on `cloneForStart` and `copiedFrom?: string` in api.ts; T6 and T7 consume
+  them. The Go `CopiedFrom` and the server's handling of `from` stay in T13.
+- **P2.** The desk's dialog gets `vms={true}`; the VM array goes to `DeskScreen` only.
+- **P3.** T7 compares the VM's parent machine to `d.AgentID`, in text and test.
+- **P4.** With the VM chosen, the `Code` group shows whenever a source exists; a project with only its folder shows
+  both, GitHub disabled with `PROJECT has no GitHub remote.`
+- **P5.** `project-work-v1` and `Capabilities.ProjectWork` are advertised in T14 only.
+- **P6.** `Land` truncates each name to 300 bytes (rune-safe) and caps the list at 20.
+- **P7.** `MaxCopyBytes` is a `var`.
+- **P8.** The over-cap sentence has a no-remote variant, kept in Global Constraints; FOLDER is the project's name.
+- **P9.** The T2 fixture gains `from` and `only`, asserted in T2 and T16.
+- **P10.** `sessionStart` gets JSON tags and `Href`, and one answer builder serves T17 and T19.
+- **P11.** Empty `where` is the VM when the machine can, else the machine with `vm_why`; explicit `vm` that cannot is
+  refused; a `--folder` that is not a saved project is refused unless `--on-machine`.
+- **P12.** T18 calls `vmChoiceFor` first and refuses with its sentence; `vmRoom` only after.
+- **P13.** The server makes a request id for in-app (Gaffer) callers when none is given.
+- **P14.** T14 refuses merge or discard on an item with no branch or patch (409); T12's and T17's tests name their
+  assertions; the store type is `WorkItem`.
+
 ## Global Constraints
 
 - British spelling, plain words, and no em dashes in UI copy. Colours come from the tokens in `web/src/app.css`, and
@@ -106,8 +129,10 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
   - Item title: `Changes ready`. Its actions: `Merge`, `Keep branch` (for a patch, `Keep patch`), `Discard`.
 - Copy decided here (verbatim):
   - Older reet: `Update reet on MACHINE to copy folders into VMs.`
-  - Over the cap: `FOLDER holds N GB, and a folder copied into a reet microVM may hold 2 GB at most. Start from GitHub
-    instead, or add what makes it large to .gitignore.` N has one decimal place.
+  - Over the cap, with a GitHub remote: `FOLDER holds N GB, and a folder copied into a reet microVM may hold 2 GB at
+    most. Start from GitHub instead, or add what makes it large to .gitignore.` Without one: `FOLDER holds N GB, and a
+    folder copied into a reet microVM may hold 2 GB at most. Add what makes it large to .gitignore.` FOLDER is the
+    project's name. N has one decimal place.
   - Not a saved project (MCP, command): `FOLDER is not a project in reet. Add it as a project first, or start on the
     machine.`
 - Values:
@@ -202,13 +227,14 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
   ```ts
   export type RunsSource = 'github' | 'folder'
   export type VMChoice = { offer: boolean; only?: true; why: string; line: string; sources: { id: RunsSource; label: string; off?: string }[]; from: RunsSource }
-  export function vmChoice(machine: { host: string; capabilities?: Capabilities } | undefined, what: { repo: string; folder: boolean; pipelines?: boolean }): VMChoice | undefined
+  export function vmChoice(machine: { host: string; capabilities?: Capabilities } | undefined, what: { repo: string; folder: boolean; pipelines?: boolean; project?: string }): VMChoice | undefined
   ```
   - It returns undefined only when there is no machine.
   - `why` is '' exactly when `offer` is true.
-  - `sources` puts GitHub first, and lists only the sources `what` allows.
+  - `sources` puts GitHub first. GitHub is listed when `what.repo` or `what.folder` is set; with no repo it has `off`
+    `PROJECT has no GitHub remote.` (PROJECT is `what.project`). Folder is listed when `what.folder` is set.
   - `from` is the first source without `off`.
-- The fixture is an array of `{ "name", "host", "capabilities", "what", "offer", "why", "sources": [ids], "off": {id: sentence} }`.
+- The fixture is an array of `{ "name", "host", "capabilities", "what", "offer", "only", "from", "why", "sources": [ids], "off": {id: sentence} }`.
   Task 16 reads it from Go.
 
 - [ ] **Step 1: Write the fixture and the failing tests.**
@@ -225,14 +251,16 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
     - No repo with `pipelines: true`: `A pipeline's reet microVM clones its project from GitHub, and this project has
       no GitHub remote.`
     - Offered with repo and folder, `copy: true`: sources `['github','folder']`, from `github`.
-    - Offered with folder only, `copy: true`: sources `['folder']`, from `folder`.
+    - Offered with folder only, `copy: true`: sources `['github','folder']`, GitHub off `site has no GitHub remote.`,
+      from `folder`.
     - `copy` absent with `projectWork: true`: folder off `Run reet agent vm prepare on studio again to copy folders
       into VMs.`
     - `copy` and `projectWork` both absent: folder off `Update reet on studio to copy folders into VMs.`
     - Only that, with no source on: offer false, and `why` is the folder's off sentence.
+    - One case with `only` true (a VM-only machine), asserting `only`.
   - `vmHost.test.mjs`, `test('vmChoice says why for every way it says no', ...)`:
     - Load the JSON with `readFileSync(new URL('../../../internal/api/testdata/vm_choice.json', import.meta.url))`.
-    - For every case, assert `offer`, `why`, the source ids and the `off` sentences.
+    - For every case, assert `offer`, `only`, `from`, `why`, the source ids and the `off` sentences.
     - Assert `why !== ''` whenever `offer` is false.
   - Update the existing `vmChoice` tests to the new signature.
 - [ ] **Step 2: Run** `cd web && node --test src/lib/vmHost.test.mjs`. Expected: FAIL.
@@ -249,17 +277,21 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
 - Create: `web/src/lib/RunsChoice.svelte`
 - Modify: `web/src/lib/StartAgentDialog.svelte` (`onMachine` around 160, `runs` around 164, the hint around 949, the
   Runs radio around 953)
+- Modify: `web/src/lib/cloneForStart.ts`, `web/src/lib/terminal/api.ts` (P1; no import)
 - Test: `web/tests/vm-start.e2e.mjs`
 
 **Interfaces:**
 - Produces: `RunsChoice.svelte`.
   - Props: `{ id: string; choice: VMChoice | undefined; host: string; onMachine: boolean; from: RunsSource; disabled?: boolean; onchange: (next: { onMachine: boolean; from: RunsSource }) => void }`.
   - It renders the radiogroup `Runs`. With `choice.offer`, it shows both options, or only the VM when `only`. Under In
-    a reet microVM it shows the sources as a second radiogroup, labelled `Code`, only when there are two. A source
-    with `off` is shown disabled with its sentence. The hint is `Runs on HOST itself.` or `choice.line`. When
+    a reet microVM it shows the sources as a second radiogroup, labelled `Code`, whenever `choice.sources` is not
+    empty (P4). A source with `off` is shown disabled with its sentence. The hint is `Runs on HOST itself.` or `choice.line`. When
     `!choice.offer`, it shows only `<p class="hint">{choice.why}</p>`.
   - Styling: the dialog's current `.approvals` and `.approval-choices` CSS moves into the component, with tokens only.
 - Consumes: `vmChoice` (Task 2).
+- Produces (P1): `cloneForStart(..., { temporary, vm, like, from? })` posts `from` as given, and `terminal/api.ts` gains
+  `from?: 'github' | 'folder'` on the `addFromGitHub` body (a literal union, since the file keeps its one import) and
+  `copiedFrom?: string` on `FolderProject`. Tasks 6, 7 and 13 consume them.
 
 - [ ] **Step 1: Write the failing browser steps** in `vm-start.e2e.mjs`:
   - `a machine with no VM report says why`: a machine with `vmEnd: true`, os linux and no `vmHost` shows `VMs are off
@@ -267,18 +299,21 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
   - `the choice goes back to the VM when the machine or project changes`:
     - Two machines can run VMs. Choose On the machine, then pick the other machine.
     - Assert `In a reet microVM` is checked. Do the same for a project change.
-  - `a saved project with a remote starts in a VM from GitHub by default`: the `Code` group is absent when there is
-    one source, and the sentence says it clones `acme/site`.
+  - `a saved project with a remote starts in a VM from GitHub by default`: the `Code` group shows `Latest from GitHub`
+    checked and `Copy my folder` disabled with its sentence (the machine reports no `copy`), and the sentence says it
+    clones `acme/site`.
+  - `a start passes its source on`: the from-github post carries `from: 'github'`.
   - Screenshots at 390 px and 1280 px, light and dark, under `REET_UI_SCREENSHOTS`.
 - [ ] **Step 2: Run** the suite as AGENTS.md says (build, preview on a free port, then
   `REET_UI_URL=... node tests/vm-start.e2e.mjs`). Expected: FAIL.
 - [ ] **Step 3: Implement.**
-  - `runs = vms ? vmChoice(machine, { repo: githubVisible ? ghRepo : projectRepo, folder: !!pickedProject && !githubVisible }) : undefined`.
+  - `runs = vms ? vmChoice(machine, { repo: githubVisible ? ghRepo : projectRepo, folder: !!pickedProject && !githubVisible, project: pickedProject?.name }) : undefined`.
   - Add a `from` state. Reset both on change:
     `$effect(() => { void agentId; void projectSel; untrack(() => { if (!locked) { onMachine = false; from = runs?.from ?? 'github' } }) })`.
   - Replace the Runs block and the `runs && !runs.offer` hint with `<RunsChoice>`, so `why` shows even when there is
     no report.
-  - Leave the folder source unwired until Task 13: it is only offered when `copy` is true.
+  - Pass `from` to `cloneForStart`. The folder source is only on when `copy` is true, so nothing starts from a folder
+    until Task 13 makes the server accept it.
 - [ ] **Step 4: Run the suite again, plus `start-agent.e2e.mjs`, and `cd web && npm run check`.** Expected: PASS.
 - [ ] **Step 5: Commit:** `git commit -m "Show where a session runs in one control that always says why, and choose the VM again on change"`
 
@@ -326,7 +361,8 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
 - [ ] **Step 2: Run** `desks.e2e.mjs`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
   - `loadLive` calls `terminalFleet`, setting `machines = fleet.machines` and `vms = fleet.vms`.
-  - Pass `{vms}`. Drop `vms={false}`.
+  - Pass the array to `DeskScreen` as `{vms}`. The dialog's own `vms` prop stays boolean: `vms={true}` replaces
+    `vms={false}` (P2).
 - [ ] **Step 4: Run** `desks.e2e.mjs`, `desks-phone.e2e.mjs` and `npm run check`. Expected: PASS.
 - [ ] **Step 5: Commit:** `git commit -m "Offer reet microVMs from a desk and name its VM sessions"`
 
@@ -360,6 +396,7 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
   - Assert: the bar ends with `Started 2 sessions.`
 - [ ] **Step 3: Run** `node --test src/lib/launchBar.test.mjs` and `launch.e2e.mjs`. Expected: FAIL.
 - [ ] **Step 4: Implement.**
+  - Uses `cloneForStart`'s `from` and `FolderProject.copiedFrom` from Task 3.
   - `startEachInVM(saved: FolderProject[])` handles each project in turn:
     `cloneForStart(p.host, host, p.origin||p.remote, projects, signal, { vm: true, like: p.id, from: vmFrom(...) })`,
     then `createTerminal` with `toCreate(choice, vmProject, ...)`. Send no worktree when `vmProject.copiedFrom`.
@@ -384,16 +421,19 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
 - Produces: `SessionDraft.VM bool` (`json:"vm,omitempty"`) and `VMFrom string` (`json:"vmFrom,omitempty"`, `github`
   or `folder`). `DraftInput` gains `vm` and `vmFrom`.
 - Produces: `POST /api/v2/session-backlog/{id}/start` accepts `vmProjectId`.
-  - When it is set, the project must be a temporary project on a live VM (`vmHostOf`) whose host is `d.AgentID`;
-    otherwise the answer is 422 `vm_project_mismatch`.
+  - When it is set, the project must be a temporary project on a live VM (`vmHostOf`) whose parent machine is
+    `d.AgentID`; otherwise the answer is 422 `vm_project_mismatch` (P3).
   - The launch then uses that project's `Host`, `Dir` and `ID`.
-  - The worktree slug comes from that project, and there is none when it has `CopiedFrom` (ruling 8).
+  - The worktree slug comes from that project, and there is none when it has `CopiedFrom` (ruling 8). That Go field
+    arrives in Task 13, so this test stops at the slug until then: add `TestABacklogStartInACopiedVMHasNoWorktree` in
+    Task 13.
 - Produces: `startDraft(draft, prompt, signal, vmProjectId?)`.
 
 - [ ] **Step 1: Write the failing Go tests:**
   - `TestABacklogItemKeepsWhereItRuns`: a draft saved with `vm: true, vmFrom: "folder"` reads back the same.
   - `TestABacklogStartInAVMUsesTheVMProject`: the create reaches the VM agent with the VM project's dir and id.
-  - `TestABacklogStartRefusesAnotherMachinesVM`: a VM whose parent is another machine gets 422 `vm_project_mismatch`.
+  - `TestABacklogStartRefusesAnotherMachinesVM`: a VM project whose parent machine is not `d.AgentID` (its own Host is
+    the VM's agent) gets 422 `vm_project_mismatch`.
 - [ ] **Step 2: Run** `go test ./internal/api/ -run 'TestABacklog' -count=1`. Expected: FAIL.
 - [ ] **Step 3: Implement the store and handler.**
 - [ ] **Step 4: Write the failing browser step** `a backlog item for a VM starts in a new microVM`.
@@ -426,7 +466,7 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
   ```go
   const VMCopyFeature = "vm-copy-v1"; func SupportsVMCopy(features string) bool
   const ProjectWorkFeature = "project-work-v1"; func SupportsProjectWork(features string) bool
-  type VMCopy struct{ Dir string `json:"dir"` }             // VMMake.Copy *VMCopy `json:"copy,omitempty"`
+  type VMCopy struct{ Dir, Name string; NoRemote bool }     // VMMake.Copy *VMCopy `json:"copy,omitempty"`; Name is the project's name (plainText ≤ 100), NoRemote words the over-cap sentence
   type VMBring struct{ Dir string `json:"dir"` }            // VMEnd.Bring *VMBring `json:"bring,omitempty"`
   type VMWork struct {                                      // VMEndResult.Work *VMWork `json:"work,omitempty"`
       Branch string   `json:"branch,omitempty"` // reet/vm-<name>, or ""
@@ -463,8 +503,8 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
   Expected: FAIL.
 - [ ] **Step 3: Implement.** Register kinds `project_work` and `project_work_result`.
   - The agent advertises `vm-copy-v1` whenever it has `vm-make-v1`.
-  - It advertises `project-work-v1` whenever it has terminal control.
-  - `Capabilities.ProjectWork = cfg.projectWork && control && enabled`.
+  - `project-work-v1` and `Capabilities.ProjectWork` exist here as names and validation only. Nothing advertises them
+    until Task 14 (P5).
 - [ ] **Step 4: Run** `go vet ./... && go test ./internal/terminalproto/ ./internal/agenthealth/ ./internal/terminalagent/ ./internal/terminalhost/ ./internal/scan/ ./internal/api/ -count=1`.
   Expected: PASS.
 - [ ] **Step 5: Commit:** `git commit -m "Add the protocol for copying a folder into a reet microVM and bringing its work back"`
@@ -477,7 +517,7 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
 **Interfaces:**
 - Produces, in package `vmhost`:
   ```go
-  const MaxCopyBytes int64 = 2 << 30
+  var MaxCopyBytes int64 = 2 << 30 // a var so a test can lower it
   type WorkManifest struct{ Name, VM string; Repo bool } // tar entry "reet-work.json", first
   // PackFolder writes dir into tarPath: the manifest, then the files under "work/". A repository gives what
   // `git ls-files -z --cached --others --exclude-standard` lists that still exists, plus .git whole. A plain folder
@@ -501,7 +541,7 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
       `work/gone.txt`.
   - `TestPackStoresLinksAsLinks`: a symlink `l -> /etc/passwd` is stored as a symlink with that linkname, and nothing
     from `/etc` is in the tar.
-  - `TestPackRefusesOver2GB`: with `MaxCopyBytes` swapped (make it a `var` for tests) to 10, a 20-byte file gives
+  - `TestPackRefusesOver2GB`: with `MaxCopyBytes` set to 10 (restored by `t.Cleanup`), a 20-byte file gives
     `ErrTooLarge{Bytes: 20…}` and no tar file.
   - `TestPackRefusesAWorktreeAndCopiesAnEmptyRepositoryAsAFolder` (Review Focus 4): a `.git` file is refused, and
     `git init` with no commit packs with `Repo: false`.
@@ -557,13 +597,14 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
     `ExecStop=/usr/local/bin/reet agent vm give-work` and `TimeoutStopSec=110`.
   - `TestAVMMadeWithACopyRefusesHomeAndFoldersOutsideIt` (`agent_vm_test.go`): `vmMake(...)(ctx, VMMake{Name, Copy:{Dir: home}})`
     and a dir outside home each fail with no VM directory made.
-  - `TestAVMMadeWithACopyOver2GBSaysSo`: `Detail` matches the Global Constraints sentence, with one decimal place.
+  - `TestAVMMadeWithACopyOver2GBSaysSo`: `Detail` matches the Global Constraints sentence, with one decimal place, for
+    `VMCopy{Name: "site"}` (with the GitHub clause) and `VMCopy{Name: "site", NoRemote: true}` (without it).
   - `TestTheReportSaysCopyOnlyForATemplateThatCan`: `TemplateCopies` false gives `Copy` false.
 - [ ] **Step 2: Run** `go test ./internal/vmhost/ ./internal/scan/ -run 'Copied|ReetWork|Copy' -count=1`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
   - `vmMake`: with `m.Copy`, call `terminalhost.ResolveDir(c.Home, m.Copy.Dir)`, refuse when it equals the resolved
     home, and pass `CopyFrom: resolved, CopyName: terminalproto.VMWorkName(m.Copy.Dir)`.
-  - A `vmhost.ErrTooLarge` becomes the over-cap sentence.
+  - A `vmhost.ErrTooLarge` becomes the over-cap sentence, worded from `m.Copy.Name` and `m.Copy.NoRemote`.
   - `take-work` is `vmhost.TakeWork("/dev/disk/by-id/virtio-reet-in", "/home/ubuntu/reet/repos", "/var/lib/reet/work.json", ubuntu's uid, ubuntu's gid)`,
     with `--for USER` as in `take-signins`.
 - [ ] **Step 4: Run** `go test ./internal/vmhost/ ./internal/scan/ -count=1`. Expected: PASS.
@@ -586,7 +627,8 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
   type Landed struct{ Branch, Patch string; Files int; Names []string }
   // Land reads out (the VM's out.raw) and lands it beside dir: git fetch of the bundle into refs/heads/reet/vm-<vm>
   // after git bundle verify, refusing an existing branch; or <dir>.reet-vm-<vm>.patch opened O_EXCL. It never
-  // touches the checked-out branch or the working tree. Errors are sentences for the person.
+  // touches the checked-out branch or the working tree. Names from the guest are cleaned, cut to 300 bytes on a rune
+  // boundary, and capped at 20 (P6). Errors are sentences for the person.
   func Land(ctx context.Context, out, dir, vm string) (Landed, error)
   ```
 
@@ -605,7 +647,8 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
   - `TestLandRefusesWhenTheBaseIsGone` (Review Focus 2): the source is re-initialised. Assert: an error naming the
     folder.
   - `TestLandIgnoresWhatTheGuestNames` (Review Focus 3): a `work.json` with `Branch: "main"` and names holding `\n`
-    and `../x` gives only `reet/vm-<vm>`, cleaned names, and at most 20.
+    and `../x` gives only `reet/vm-<vm>`, cleaned names, at most 20, and a 400-byte name of 3-byte runes cut to at most 300
+    bytes with valid UTF-8.
   - `TestGiveWorkWithNoChangesSaysNone`: Assert: `Landed.Files == 0`, and no branch is made.
 - [ ] **Step 2: Run** `go test ./internal/vmhost/ -run 'GiveAndLand|Land|GiveWork' -count=1`. Expected: FAIL.
 - [ ] **Step 3: Implement.** Read `work.json` with a 64 KiB limit. Copy the bundle to a temp file in the VM directory
@@ -638,7 +681,9 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
   - `TestABringThatCannotLandKeepsTheVM`: Assert: the VM directory remains, and `Detail` ends with the kept sentence.
   - `TestABringIsAnsweredWithinItsOwnDeadline` (terminalagent): the reply comes by `vmBringAnswerAfter`, not
     `vmEndAnswerAfter`.
-  - The broker test for the deadline.
+  - `TestAnEndWithABringWaitsForTheBringDeadline` (broker): with a fake agent that answers after the plain end's
+    deadline but before `VMBringCallTimeout`, `EndVM` with `Bring` returns the answer, and the same delay without
+    `Bring` returns the timeout error.
 - [ ] **Step 2: Run** `go test ./internal/scan/ ./internal/terminalagent/ ./internal/terminalbroker/ -run 'Bring' -count=1`.
   Expected: FAIL.
 - [ ] **Step 3: Implement.**
@@ -656,8 +701,7 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
 - Modify: `internal/api/folder_projects_vm.go` (`vmForClone`), `internal/api/session_isolation.go:49`,
   `internal/api/folder_projects.go` (view), `internal/api/folder_projects_temporary.go` (`sweepTemporaryProject`)
 - Modify: `internal/api/sync_control.go` (factor `vmGone` out of `removeVM` lines 263-271)
-- Modify: `web/src/lib/cloneForStart.ts`, `web/src/lib/terminal/api.ts` (`addFromGitHub` body, and
-  `FolderProject.copiedFrom?: string`), `web/src/lib/StartAgentDialog.svelte`
+- Modify: `web/src/lib/cloneForStart.ts` (skip the repository parse for `folder`), `web/src/lib/StartAgentDialog.svelte`
 - Test: `internal/api/vm_copy_test.go`, `web/tests/vm-start.e2e.mjs`
 
 **Interfaces:**
@@ -667,17 +711,18 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
     host's `VMHost.Copy` is false.
   - `cloneJob` gains `copy bool`.
 - `vmForClone`:
-  - Sends `VMMake{Name, Copy: &VMCopy{Dir: like.Dir}}` when `job.copy`.
+  - Sends `VMMake{Name, Copy: &VMCopy{Dir: like.Dir, Name: like.Name, NoRemote: like.Origin == "" && like.Remote == ""}}`
+    when `job.copy`.
   - Skips the `RepoClone` check after the VM connects.
   - `runClone` skips `CloneRepo` and saves with
     `RepoCloneResult{Dir: VMGuestRepos + "/" + VMWorkName(like.Dir), DefaultBranch: like.BaseBranch}`.
 - `saveCloned` with `job.copy` sets `Origin = ""`, `CopiedFrom = job.like.ID` and `IsRepo = true`.
 - Produces, in `store`:
   ```go
-  type ProjectWork struct{ ID, ProjectID, Host, Dir, VM, Branch, Patch, Failure string; Files int; Names []string; CreatedAt int64 }
-  func (s *Store) PutProjectWorkFor(uid int64, w ProjectWork) error     // id = Host + "/" + VM; replaces
-  func (s *Store) ProjectWorkFor(uid int64) ([]ProjectWork, error)
-  func (s *Store) ProjectWorkItemFor(uid int64, id string) (ProjectWork, error)
+  type WorkItem struct{ ID, ProjectID, Host, Dir, VM, Branch, Patch, Failure string; Files int; Names []string; CreatedAt int64 }
+  func (s *Store) PutProjectWorkFor(uid int64, w WorkItem) error     // id = Host + "/" + VM; replaces
+  func (s *Store) ProjectWorkFor(uid int64) ([]WorkItem, error)
+  func (s *Store) ProjectWorkItemFor(uid int64, id string) (WorkItem, error)
   func (s *Store) DeleteProjectWorkFor(uid int64, id string) error
   ```
   - Table `project_work(user_id REFERENCES users ON DELETE CASCADE, id, project_id, host, dir, vm, branch, patch,
@@ -693,11 +738,13 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
 
 - [ ] **Step 1: Write the failing Go tests** in `vm_copy_test.go`, using `vmCloneFixture`:
   - `TestAProjectFolderIsCopiedIntoANewVM`:
-    - Assert: the host gets `VMMake.Copy.Dir == like.Dir`, and no `RepoClone` is sent.
+    - Assert: the host gets `VMMake.Copy.Dir == like.Dir`, `Copy.Name == like.Name`, and no `RepoClone` is sent.
     - Assert: the saved project has `Dir == "/home/ubuntu/reet/repos/site"`, `CopiedFrom == like.ID` and
       `Temporary`.
   - `TestACopyIsRefusedForATemplateThatCannot`: Assert: 409, with the prepare sentence.
   - `TestACopiedProjectStartsWithoutAWorktree`: `isolateWorktree` returns false.
+  - `TestABacklogStartInACopiedVMHasNoWorktree` (`session_backlog_test.go`): the create has no worktree (Task 7's
+    text, which needs `CopiedFrom`).
   - `TestTheSweepBringsACopiedVMsWorkBack`: idle across two looks. Assert: `VMEnd.Bring.Dir == like.Dir`, one item
     stored with the branch and files, and the VM is marked gone.
   - `TestTheSweepDestroysACopiedVMWithNoChangesAndAddsNothing`.
@@ -707,12 +754,12 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Write the failing browser step** `a project with no remote starts in a VM from its folder`.
   - Set-up: the machine has `vmHost.copy: true`.
-  - Assert: the `Code` group shows `Copy my folder` checked (the only source), the post has `from: 'folder'`, and the
-    create sends no `worktree`.
+  - Assert: the `Code` group shows `Latest from GitHub` disabled with `site has no GitHub remote.` and `Copy my
+    folder` checked, the post has `from: 'folder'`, and the create sends no `worktree`.
 - [ ] **Step 5: Implement the web side.**
-  - `cloneForStart` takes `from` and posts `{temporary, vm, like, from}`. A `folder` start needs no typed repository:
-    skip the parse when `from === 'folder'`.
-  - The dialog passes `from` and, for `copiedFrom`, does not set `launch.worktree`.
+  - `cloneForStart` (which already takes and posts `from`, Task 3): a `folder` start needs no typed repository, so skip
+    the parse when `from === 'folder'`.
+  - The dialog, for `copiedFrom`, does not set `launch.worktree`.
 - [ ] **Step 6: Run the Go tests, `vm-start.e2e.mjs` and `npm run check`.** Expected: PASS.
 - [ ] **Step 7: Commit:** `git commit -m "Start a reet microVM from a project's folder and bring its work back when it is done"`
 
@@ -737,6 +784,10 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
   - Merge of a patch: `git apply --check`, then `git apply`, with the same refusal on failure.
   - Discard: `git branch -D <branch>` (refused when it is checked out), or removing the patch file.
   - git runs with the hooks path set to `/dev/null`.
+- Produces (P5): the agent advertises `project-work-v1` whenever it has terminal control, and
+  `Capabilities.ProjectWork = cfg.projectWork && control && enabled`, with `cfg.projectWork` set where
+  `agent_terminal_control.go` wires `ProjectWork`. Files: `internal/agenthealth/agent.go` (cfg field, features,
+  `negotiateFeatures`, capabilities).
 - Produces: `Broker.ProjectWork(ctx, uid, agent, req) (ProjectWorkResult, error)` (feature `project-work-v1`, a 30 s
   deadline, and a slot of its own).
 - Produces routes:
@@ -744,7 +795,8 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
     files, names, failure, createdAt}]}`.
   - `POST /api/v2/project-work/{id}/merge`, `/keep` and `/discard` (writer accounts). `keep` only deletes the item.
     `merge` and `discard` ask the machine and delete the item on success. A refusal is 409 with the machine's
-    sentence, and the item stays. Each is audited as `project-work-merge|keep|discard`.
+    sentence, and the item stays. An item with no branch and no patch (a failure) gets 409 `nothing_to_merge` from
+    `merge` and `discard` without asking the machine. Each is audited as `project-work-merge|keep|discard`.
 
 - [ ] **Step 1: Write the failing tests:**
   - `TestMergeFastForwardsAndKeepsOtherBranches`.
@@ -752,6 +804,9 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
     and HEAD are unchanged after each refusal.
   - `TestDiscardDeletesTheBranchOrThePatchOnly`.
   - `TestAPatchMergesIntoAPlainFolder`.
+  - `TestProjectWorkIsReportedWhereItWasAgreed` (agenthealth): `Capabilities.ProjectWork` is true only with
+    `project-work-v1` agreed and the wiring set.
+  - `TestMergeAndDiscardRefuseAnItemWithNoBranchOrPatch` (api): both answer 409 and the fake machine is not called.
   - In `project_work_test.go` (api): merge with a fake machine answer deletes the item, a refusal keeps it with 409,
     and `keep` needs no machine.
 - [ ] **Step 2: Run** `go test ./internal/terminalhost/ ./internal/api/ -run 'Merge|Discard|Patch|ProjectWork' -count=1`. Expected: FAIL.
@@ -801,7 +856,7 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
 **Interfaces:**
 - Produces:
   ```go
-  type vmChoiceAnswer struct{ Offer bool; Why string; Sources []string; From string; Off map[string]string }
+  type vmChoiceAnswer struct{ Offer, Only bool; Why string; Sources []string; From string; Off map[string]string }
   func vmChoiceFor(host string, caps *terminalproto.Capabilities, repo string, folder, pipelines bool) vmChoiceAnswer
   func (s *server) awaitClone(ctx context.Context, uid int64, id string, stage func(string)) (cloneJob, error)
   func (s *server) createReviewedChat(ctx context.Context, uid int64, agentID, host string, c terminalproto.Create) (map[string]any, error)
@@ -811,7 +866,16 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
       From  string // "github", "folder", "" (vmChoiceFor's From)
       By    string // "mcp", "gaffer", "machine"
   }
-  type sessionStart struct{ State, Stage, Where, Sentence string; Session map[string]any }
+  type sessionStart struct {
+      State    string         `json:"state"`              // starting|started|failed
+      Stage    string         `json:"stage,omitempty"`
+      Where    string         `json:"where"`              // vm|machine
+      Sentence string         `json:"sentence,omitempty"` // why it failed
+      VMWhy    string         `json:"vm_why,omitempty"`   // vmChoiceFor's sentence, when an empty Where ran on the machine
+      Session  map[string]any `json:"session,omitempty"`  // {id, agent_id, title, machine, agent}
+      Href     string         `json:"href,omitempty"`
+  }
+  func (s *server) sessionStartAnswer(st sessionStart) sessionStart // the one builder: sets Href absolute from publicOrigin()
   func (s *server) startAgentSession(uid int64, in sessionStartInput) (sessionStart, error)
   ```
 - `startAgentSession` registers by `uid/RequestID`. The same id answers the same start, kept as clone jobs are
@@ -823,21 +887,28 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
     - a project on another machine;
     - `Where: "vm"` when `!Offer`, with `Why`;
     - `From: "folder"` without a saved project (the not-a-project sentence);
+    - a `Folder` that is not a saved project's dir, unless `Where` is `machine` (then it starts on the machine in that
+      folder);
     - a prompt over `MaxPromptBytes`.
   - A VM start runs `clones.start(cloneJob{vm, copy, like…})` and then `runClone` in a goroutine under
     `baseContext()`. `awaitClone` follows it, recording `Stage`. The chat is then created on the VM project's host
     and dir, with no worktree for `CopiedFrom`.
+  - An empty `Where` is the VM when `vmChoiceFor` offers it, else the machine with `VMWhy` set to its `Why` (P11).
   - On the machine with a repo, it uses the clone job without `vm`.
   - With a folder that is a saved project's dir, it passes that `ProjectID`.
 
 - [ ] **Step 1: Write the failing tests:**
-  - `TestVMChoiceForMatchesTheWeb`: read `testdata/vm_choice.json`. For every case, assert `Offer`, `Why`, `Sources`
-    and `Off` equal the fixture (Task 2). The two must stay word for word the same.
+  - `TestVMChoiceForMatchesTheWeb`: read `testdata/vm_choice.json`. For every case, assert `Offer`, `Only`, `From`,
+    `Why`, `Sources` and `Off` equal the fixture (Task 2). The two must stay word for word the same.
   - `TestAServerStartDefaultsToTheVM`: Assert: `Where == "vm"`, with `VMMake` sent.
   - `TestAServerStartAskedForAVMOnAMachineThatCannotSaysTheWebsSentence`.
   - `TestTheSameRequestIDAnswersTheSameStart`: asked twice, it gives one `VMMake`, and the second answer is
     `starting`, then `started` with the session.
   - `TestAFolderThatIsNotAProjectCannotBeCopied`.
+  - `TestAnEmptyWhereFallsBackToTheMachineAndSaysWhy`: on a machine that cannot run a VM, `Where == "machine"` and
+    `VMWhy` is `vmChoiceFor`'s sentence.
+  - `TestAFolderThatIsNotAProjectIsRefusedUnlessOnTheMachine`: refused with the not-a-project sentence for `""` and
+    `vm`, and started on the machine in that folder for `machine`.
   - The existing `gaffer_start_session_test.go` still passes through `createReviewedChat`.
 - [ ] **Step 2: Run** `go test ./internal/api/ -run 'VMChoiceFor|ServerStart|SameRequestID|NotAProject|GafferStart|Pipeline' -count=1`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
@@ -854,7 +925,7 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
   `gafferOwnTools`, `gafferOwnSchemas` and `gafferStartAgentSession`, so `gafferToolDefinitions` returns
   `mcpToolDefinitions`), `internal/api/gaffer_tools.go:172` (no special case)
 - Test: `internal/api/mcp_start_session_test.go`, `internal/api/gaffer_start_session_test.go`, `web/src/lib/gafferChat.test.mjs`
-  (the tool's arguments)
+  (`gafferStartedSession` returns the session for `state: 'started'` and null for `state: 'starting'`)
 
 **Interfaces:**
 - Schema (`additionalProperties: false`):
@@ -866,7 +937,10 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
     from its folder;
   - the answer is `starting` at once, and asking again with the same `request_id` reads it;
   - it never starts in YOLO.
-- Answer: `{state, where, stage?, sentence?, session?: {id, agent_id, title, machine, agent}, href?}`.
+- Answer: `sessionStartAnswer(sessionStart)` from Task 16, i.e.
+  `{state, where, stage?, sentence?, vm_why?, session?: {id, agent_id, title, machine, agent}, href?}`.
+- `request_id` (P13): `executeMCP` makes 32 random hex for an `inApp` caller (Gaffer, the browser) that sent none,
+  before validating, and `gafferToolDefinitions` lists `request_id` as optional.
 - Access:
   - writer and management scope for a connection, with `confirm=true` required;
   - Gaffer and the browser are `inApp`: no confirm, and Gaffer's Ask me gate applies;
@@ -876,6 +950,8 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
   - `TestTheMCPStartDefaultsToTheVMAndNeedsConfirm`: Assert: without `confirm`, the call is refused and nothing
     starts. With it, the answer is `state: starting, where: vm`.
   - `TestTheMCPStartRefusesAReadOnlyConnection`.
+  - `TestGafferStartWithoutARequestIDGetsOne`: an `inApp` call with no `request_id` starts, and asking again makes a
+    second start (a different id).
   - `TestGafferHasOneStartSessionTool`: `gafferToolDefinitions()` has exactly one `reet_start_agent_session`, and its
     schema has `where` and `from`.
   - Update `gaffer_start_session_test.go` calls to the new arguments, including `request_id`.
@@ -895,15 +971,17 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
   covers `vmRoom`)
 
 **Interfaces:**
+- Whenever `each_in_vm` is true or absent, call `vmChoiceFor(host, caps, repo, false, true)` first (P12). Present and
+  true with `!Offer`: refuse with its `Why`, and only then let `vmRoom` refuse for room as today.
 - When `each_in_vm` is absent, set
   `VMIfRoom = vmChoiceFor(host, caps, project.Origin||project.Remote, false, true).Offer`. When present, set
-  `EachInVM` to its value, refused by `vmRoom` as today. The answer gains `each_in_vm: bool`.
+  `EachInVM` to its value. The answer gains `each_in_vm: bool`.
 
 - [ ] **Step 1: Write the failing tests:**
   - `TestAnMCPOutcomeRunsInVMsByDefaultWhereTheyFit`: Assert: the stored outcome has `EachInVM`.
   - `TestAnMCPOutcomeStaysOnTheMachineWhenTheVMsDoNotFit`: free places are below the pipeline count. Assert:
     `EachInVM` is false, and the start is not refused.
-  - `TestAnMCPOutcomeAskedForVMsOnAMachineThatCannotIsRefused`.
+  - `TestAnMCPOutcomeAskedForVMsOnAMachineThatCannotIsRefused`: the refusal is `vmChoiceFor`'s `Why`, word for word.
 - [ ] **Step 2: Run** `go test ./internal/api/ ./internal/gaffer/ -run 'MCPOutcome' -count=1`. Expected: FAIL.
 - [ ] **Step 3: Implement**, then export the tools.
 - [ ] **Step 4: Run both packages and `cd mcp && npm test`.** Expected: PASS.
@@ -921,7 +999,10 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
 - Route body: `{requestId, project, folder, repo, agent, prompt, onMachine, from}`.
   - `project` is a name, matched case-insensitively among the projects on this machine.
   - `Machine` is `authenticatedMachine(r).ID`. `Where` is `machine` with `onMachine`, else "".
-  - The answer is `sessionStart` as JSON, with `href` made absolute from `publicOrigin()`.
+  - The answer is `sessionStartAnswer(sessionStart)` as JSON (Task 16's builder, which sets `href`), with `vm_why`
+    when an empty `where` ran on the machine. The command prints `vm_why` before its final line.
+  - `--on-machine` sends `onMachine`, which is the only way a `--folder` that is not a saved project starts (on the
+    machine, in that folder); otherwise it is refused with the not-a-project sentence.
 - Command:
   - Flags as in the Global Constraints. Exactly one of `--project`, `--folder` and `--repo`.
   - `--folder` is made absolute.
@@ -939,6 +1020,9 @@ Each ruling gives what the spec said, what the code shows, and what this plan do
     then `started`): Assert: the output has the stage lines and the final line, and the same `requestId` on every
     post.
   - `TestTheCommandRefusesTwoOfProjectFolderAndRepo`.
+  - `TestAFolderThatIsNotAProjectNeedsOnMachine` (route): refused without `onMachine`, started on the machine with it.
+  - `TestACommandOnAMachineThatCannotRunVMsStartsOnTheMachineAndSaysWhy`: the answer has `where: machine` and `vm_why`,
+    and the command prints it.
 - [ ] **Step 2: Run** `go test ./internal/api/ ./internal/scan/ -run 'MachineStarts|AnotherMachines|VMCredentialCannot|TheCommand' -count=1`.
   Expected: FAIL.
 - [ ] **Step 3: Implement.**

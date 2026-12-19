@@ -20,6 +20,22 @@ import (
 // MaxCopyBytes caps what a folder copied into a VM may hold: 2 GB.
 var MaxCopyBytes int64 = 2 << 30 // a var so a test can lower it
 
+// BlockDevices is where the kernel lists a guest's disks, each with the serial its host gave it, before udev links
+// them under /dev/disk/by-id. Tests point it elsewhere.
+var BlockDevices = "/sys/block"
+
+// GuestDisk is the device of this guest's disk with serial, asked of the kernel, as a unit early in the boot may
+// run before udev has made the disk's link.
+func GuestDisk(serial string) (string, bool) {
+	files, _ := filepath.Glob(filepath.Join(BlockDevices, "*", "serial"))
+	for _, f := range files {
+		if b, err := os.ReadFile(f); err == nil && strings.TrimSpace(string(b)) == serial {
+			return "/dev/" + filepath.Base(filepath.Dir(f)), true
+		}
+	}
+	return "", false
+}
+
 // workManifestName is the tar's first entry; the folder's files follow under workPrefix.
 const (
 	workManifestName = "reet-work.json"

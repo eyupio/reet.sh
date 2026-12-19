@@ -1,6 +1,7 @@
 package vmhost
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -83,6 +84,8 @@ type StartOptions struct {
 	// CopyFrom, on a new VM, is a folder packed into the VM's in.tar under the name CopyName, with an out.raw for its
 	// work beside it. A kept VM has both disks it was made with.
 	CopyFrom, CopyName string
+	// Ctx, when set, ends the packing of CopyFrom, so a pack that outlives its asker frees the start lock.
+	Ctx context.Context
 }
 
 var (

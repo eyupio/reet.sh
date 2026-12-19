@@ -1228,14 +1228,25 @@ func TestACopiedVMBootsWithBothDrives(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(h.Dir, "c")); !os.IsNotExist(err) {
 		t.Fatalf("a VM refused its folder left its directory: %v", err)
 	}
+	MaxCopyBytes = old
+	// A pack whose asker has gone stops, and leaves nothing.
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err = h.StartWith("c", StartOptions{CopyFrom: folder, CopyName: "site", Ctx: ended}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a pack whose asker had gone: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(h.Dir, "c")); !os.IsNotExist(err) {
+		t.Fatalf("a pack whose asker had gone left its directory: %v", err)
+	}
 	// A VM given no folder has neither disk.
+	os.Remove(filepath.Join(bin, "qemu.args"))
 	if _, err := h.Start("b"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(h.Dir, "b", "in.tar")); !os.IsNotExist(err) {
 		t.Fatalf("a VM with no folder has in.tar: %v", err)
 	}
-	if qemu := args(t, bin, "qemu"); strings.Count(qemu, "serial=reet-") != 2 {
+	if qemu := args(t, bin, "qemu"); qemu == "" || strings.Contains(qemu, "serial=reet-") {
 		t.Errorf("a VM with no folder was given a copy's disks:\n%s", qemu)
 	}
 }

@@ -340,7 +340,11 @@ func (h *Host) StartWith(name string, o StartOptions) (VM, error) {
 
 // copyIn packs o.CopyFrom into dir's in.tar, and makes the empty out.raw the guest writes its work to.
 func copyIn(dir, name string, o StartOptions) error {
-	if err := PackFolder(context.Background(), o.CopyFrom, o.CopyName, name, filepath.Join(dir, "in.tar")); err != nil {
+	ctx := o.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := PackFolder(ctx, o.CopyFrom, o.CopyName, name, filepath.Join(dir, "in.tar")); err != nil {
 		return err
 	}
 	out, err := os.OpenFile(filepath.Join(dir, "out.raw"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)

@@ -143,12 +143,12 @@ systemctl enable reet-bridge.service
 
 # A VM given a folder finds it on a read-only disk, and writes its work to a
 # second as it stops, which its host reads once the VM has gone. A VM given
-# none has no such disk, and the unit does not run.
+# none has no such disk, and take-work and give-work do nothing. The disks
+# are found by the serials the kernel lists, as udev may not have linked them.
 step="making a VM take the folder it was given, and give back its work"
 cat > /etc/systemd/system/reet-work.service <<'UNIT'
 [Unit]
 Description=Take the folder this VM was given, and give back its work
-ConditionPathExists=/dev/disk/by-id/virtio-reet-in
 Before=user@1000.service
 [Service]
 Type=oneshot

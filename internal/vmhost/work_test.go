@@ -478,3 +478,24 @@ func TestARepositoryBringsAnUntrackedNestedCloneAsFilesAndKeepsItsSubmodule(t *t
 		t.Fatalf("staged %q", staged)
 	}
 }
+
+// A guest's disks are found by the serials the kernel lists, whatever udev has linked so far.
+func TestGuestDiskIsFoundByItsSerial(t *testing.T) {
+	old := BlockDevices
+	BlockDevices = t.TempDir()
+	t.Cleanup(func() { BlockDevices = old })
+	for name, serial := range map[string]string{"vda": "", "vdb": "reet-in\n", "vdc": "reet-out", "vdd": "reet-input"} {
+		if err := os.MkdirAll(filepath.Join(BlockDevices, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(BlockDevices, name, "serial"), []byte(serial), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.Mkdir(filepath.Join(BlockDevices, "sda"), 0o755) // a disk with no serial file
+	for serial, want := range map[string]string{"reet-in": "/dev/vdb", "reet-out": "/dev/vdc", "reet-work": ""} {
+		if got, ok := GuestDisk(serial); got != want || ok != (want != "") {
+			t.Errorf("GuestDisk(%q) = %q, %v; want %q", serial, got, ok, want)
+		}
+	}
+}

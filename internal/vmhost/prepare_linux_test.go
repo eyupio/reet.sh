@@ -286,7 +286,7 @@ func TestTheTemplateInstallsReetWork(t *testing.T) {
 	full := string(prepareUserData(nil, 0))
 	unit := strings.Join([]string{"cat > /etc/systemd/system/reet-work.service <<'UNIT'", "[Unit]",
 		"Description=Take the folder this VM was given, and give back its work",
-		"ConditionPathExists=/dev/disk/by-id/virtio-reet-in", "Before=user@1000.service",
+		"Before=user@1000.service",
 		"[Service]", "Type=oneshot", "RemainAfterExit=yes", "ExecStart=/usr/local/bin/reet agent vm take-work",
 		"ExecStop=/usr/local/bin/reet agent vm give-work", "TimeoutStopSec=110",
 		"[Install]", "WantedBy=multi-user.target", "UNIT", "systemctl enable reet-work.service"}, "\n      ")

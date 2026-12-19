@@ -462,6 +462,9 @@ func vmMake(config, version string) func(context.Context, terminalproto.VMMake) 
 		}
 		var copied vmhost.StartOptions
 		if req.Copy != nil {
+			if req.Copy.Dir == "" {
+				return failed("No folder was named to copy into a reet microVM.")
+			}
 			dir, err := terminalhost.ResolveDir(c.Home, req.Copy.Dir)
 			if home, _ := filepath.EvalSymlinks(c.Home); err == nil && dir == home {
 				return failed("This machine's home folder cannot be copied into a reet microVM.")
@@ -469,7 +472,7 @@ func vmMake(config, version string) func(context.Context, terminalproto.VMMake) 
 			if err != nil {
 				return failed("%s is not a folder in this machine's home, so it cannot be copied into a reet microVM.", req.Copy.Dir)
 			}
-			copied = vmhost.StartOptions{CopyFrom: dir, CopyName: terminalproto.VMWorkName(req.Copy.Dir)}
+			copied = vmhost.StartOptions{CopyFrom: dir, CopyName: terminalproto.VMWorkName(req.Copy.Dir), Ctx: ctx}
 		}
 		// Asked when the start has its turn, with the machine's VMs held to
 		// it: only a name with nothing under it is started, so nothing the
@@ -533,9 +536,11 @@ func vmMake(config, version string) func(context.Context, terminalproto.VMMake) 
 	}
 }
 
-// vmTooLarge is why a folder over the cap was not copied, offering GitHub only where the project has a remote.
+// vmTooLarge is why a folder over the cap was not copied, offering GitHub only where the project has a remote. The
+// size is rounded up, so a folder just over the cap never reads as 2.0 GB.
 func vmTooLarge(c terminalproto.VMCopy, bytes int64) string {
-	said := fmt.Sprintf("%s holds %.1f GB, and a folder copied into a reet microVM may hold 2 GB at most.", c.Name, float64(bytes)/(1<<30))
+	tenths := (bytes*10 + 1<<30 - 1) / (1 << 30)
+	said := fmt.Sprintf("%s holds %d.%d GB, and a folder copied into a reet microVM may hold 2 GB at most.", c.Name, tenths/10, tenths%10)
 	if c.NoRemote {
 		return said + " Add what makes it large to .gitignore."
 	}
@@ -1097,7 +1102,11 @@ func runVMTakeWork(args []string, out io.Writer) error {
 	}
 	uid, _ := strconv.Atoi(u.Uid)
 	gid, _ := strconv.Atoi(u.Gid)
-	return vmhost.TakeWork("/dev/disk/by-id/virtio-reet-in", terminalproto.VMGuestRepos, "/var/lib/reet/work.json", uid, gid)
+	disk, ok := vmhost.GuestDisk("reet-in")
+	if !ok {
+		return nil // a VM given no folder
+	}
+	return vmhost.TakeWork(disk, terminalproto.VMGuestRepos, "/var/lib/reet/work.json", uid, gid)
 }
 
 // agentVM is runAgentVM; the set-up, which says what is next itself, runs

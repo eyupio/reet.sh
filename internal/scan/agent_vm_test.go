@@ -2325,6 +2325,7 @@ func TestAVMMadeWithACopyRefusesHomeAndFoldersOutsideIt(t *testing.T) {
 	home := loaded(t, config).Home
 	outside, missing := t.TempDir(), filepath.Join(home, "missing")
 	for dir, want := range map[string]string{
+		"":      "No folder was named to copy into a reet microVM.",
 		home:    "This machine's home folder cannot be copied into a reet microVM.",
 		outside: outside + " is not a folder in this machine's home, so it cannot be copied into a reet microVM.",
 		missing: missing + " is not a folder in this machine's home, so it cannot be copied into a reet microVM.",
@@ -2371,6 +2372,15 @@ func TestAVMMadeWithACopyOver2GBSaysSo(t *testing.T) {
 		}
 		if _, err := os.Lstat(vmMaking(h, "vm-a")); !os.IsNotExist(err) {
 			t.Fatalf("a refused copy left its mark: %v", err)
+		}
+	}
+}
+
+// The size is rounded up to a tenth, so a folder just over the cap never reads as within it.
+func TestTheSizeOverTheCapIsRoundedUp(t *testing.T) {
+	for bytes, want := range map[int64]string{2<<30 + 1: "2.1", 2190433321: "2.1", 5 << 29: "2.5", 3 << 30: "3.0"} {
+		if got := vmTooLarge(terminalproto.VMCopy{Name: "site", NoRemote: true}, bytes); !strings.HasPrefix(got, "site holds "+want+" GB,") {
+			t.Errorf("%d bytes: %q", bytes, got)
 		}
 	}
 }

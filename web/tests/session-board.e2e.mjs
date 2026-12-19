@@ -600,5 +600,31 @@ try {
     expect(errors).toEqual([])
     await context.close()
   }
+  // Editing a VM item while its machine offers no VM keeps it a VM item; picking On the machine is what changes it.
+  {
+    const item = draft('draft-vm2', 'Keep me in a VM', 'Typo to fix.', { vm: true, vmFrom: 'folder' })
+    const { page, context, box, errors } = await workspace(1440, 'light', false, '/', {}, { drafts: [item] })
+    await page.getByRole('button', { name: 'Edit Keep me in a VM', exact: true }).click()
+    const composer = page.getByRole('dialog')
+    await composer.getByRole('textbox', { name: /^Prompt/ }).fill('Typo fixed.')
+    await composer.getByRole('button', { name: 'Save changes' }).click()
+    await expect.poll(() => box.updates.length).toBe(1)
+    expect(box.updates[0]).toMatchObject({ vm: true, vmFrom: 'folder' })
+    expect(errors).toEqual([])
+    await context.close()
+  }
+  {
+    const vmCaps = { ...caps, vmMake: true, vmEnd: true, vmHost: { maxVMs: 2, cpus: 2, memoryMiB: 4096, diskGiB: 20, signIns: ['GH_TOKEN'] } }
+    const more = { '/api/v2/folder-projects': { projects: [{ ...projects[0], remote: 'acme/reet' }, ...projects.slice(1)], savedWaiting: 0 } }
+    const { page, context, box, errors } = await workspace(1440, 'light', false, '/', more, { machines: [{ agentId: 'm1', host: 'Studio', ready: true, serverEnabled: true, capabilities: vmCaps }], drafts: [draft('draft-vm3', 'Move me out', 'On the machine now.', { vm: true, vmFrom: 'github' })] })
+    await page.getByRole('button', { name: 'Edit Move me out', exact: true }).click()
+    const composer = page.getByRole('dialog')
+    await composer.getByRole('radio', { name: 'On the machine' }).check()
+    await composer.getByRole('button', { name: 'Save changes' }).click()
+    await expect.poll(() => box.updates.length).toBe(1)
+    expect(box.updates[0].vm).toBe(false)
+    expect(errors).toEqual([])
+    await context.close()
+  }
   console.log('Session board: launch links and project handoffs, stage views, combined filters, offline capture, edit, delete, start, light/dark and responsive checks passed.')
 } finally { await browser.close() }

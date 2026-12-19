@@ -164,6 +164,7 @@ var refusedForAVM = []string{
 	"POST /api/import",
 	"POST /api/v2/sync/skills/own-copy-files",
 	"POST /api/v2/sync/vm-enrolments",
+	"POST /api/v2/sync/sessions",
 }
 
 func TestAVMsCredentialOpensOnlyWhatASessionNeeds(t *testing.T) {

@@ -97,7 +97,7 @@ func TestAServerStartCopiesAFolderWithNoWorktree(t *testing.T) {
 	like := f.savedLike(t, "")
 	// Its folder is the only source it has, so it is copied without being asked.
 	got := f.startAndWait(t, sessionStartInput{RequestID: strings.Repeat("2", 32), Machine: f.agent, Folder: like.Dir, Tool: "opencode", Prompt: "Hi", By: "machine"})
-	if got.State != "started" || got.Where != "vm" {
+	if got.State != "started" || got.Where != "vm" || got.From != "folder" {
 		t.Fatalf("the start: %+v", got)
 	}
 	if makes := f.vmMakesSent(); len(makes) != 1 || makes[0].Copy == nil || makes[0].Copy.Dir != like.Dir {

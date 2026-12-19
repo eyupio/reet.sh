@@ -164,6 +164,7 @@ var machineRoutes = []string{
 	"GET /api/v2/skill-bundles/{bundle}/revisions/{revision}", // a private skill's files to install
 	"POST /api/import",                                        // its inventory scan
 	"POST " + vmEnrolPath,                                     // a code that enrols a VM as its child
+	"POST /api/v2/sync/sessions",                              // reet agent session start
 }
 
 // vmRoutes is what a VM's credential opens of machineRoutes: what a session

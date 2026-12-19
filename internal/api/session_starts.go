@@ -36,6 +36,7 @@ type sessionStart struct {
 	State     string         `json:"state"`                // starting|started|failed
 	Stage     string         `json:"stage,omitempty"`      // a VM start's step: vm, connect, clone, skills
 	Where     string         `json:"where"`                // vm|machine
+	From      string         `json:"from,omitempty"`       // a VM start's code: github|folder
 	Sentence  string         `json:"sentence,omitempty"`   // why it failed
 	VMWhy     string         `json:"vm_why,omitempty"`     // vmChoiceFor's sentence, when an empty Where ran on the machine
 	Session   map[string]any `json:"session,omitempty"`    // {id, agent_id, title, machine, agent}
@@ -146,6 +147,7 @@ func (s *server) sessionStartAnswer(st sessionStart) sessionStart {
 type sessionPlan struct {
 	agent, host  string
 	where, vmWhy string
+	from         string // a VM start's: github or folder
 	job          *cloneJob
 	create       terminalproto.Create
 }
@@ -175,7 +177,7 @@ func (s *server) startAgentSession(uid int64, in sessionStartInput) (sessionStar
 	if sentence != "" {
 		return refused(sentence)
 	}
-	st, fresh, err := s.sessionStarts.add(key, sessionStart{RequestID: in.RequestID, State: startStarting, Where: plan.where, VMWhy: plan.vmWhy})
+	st, fresh, err := s.sessionStarts.add(key, sessionStart{RequestID: in.RequestID, State: startStarting, Where: plan.where, From: plan.from, VMWhy: plan.vmWhy})
 	if err != nil {
 		return refused("reet is shutting down.")
 	}
@@ -312,6 +314,7 @@ func (s *server) planSessionStart(uid int64, in sessionStartInput) (sessionPlan,
 		}
 		// As the clone route does for a saved project: the VM's project takes its settings, and a copy is of its folder.
 		plan.job = &cloneJob{uid: uid, agent: machine.ID, owner: owner, repo: name, temporary: true, vm: true, host: machine.ID, like: project, copy: from == "folder"}
+		plan.from = from
 		return plan, ""
 	}
 	if in.Repo != "" {

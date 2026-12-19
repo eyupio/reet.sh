@@ -51,6 +51,7 @@ async function workspace(width = 1440, theme = 'light', touch = false, entry = '
     }
     routes[`/api/v2/session-backlog/${id}/start`] = request => {
       box.starts.push({ id, ...request.postDataJSON() }); const found = box.drafts.find(d => d.id === id)
+      const refused = box.startAnswer?.(box.starts.length); if (refused) return refused
       const started = session(`started-${id}`, found.title, { tool: found.tool, model: found.model, effort: found.effort })
       found.sessionId = started.id; box.sessions.unshift(started); return started
     }
@@ -623,6 +624,66 @@ try {
     await composer.getByRole('button', { name: 'Save changes' }).click()
     await expect.poll(() => box.updates.length).toBe(1)
     expect(box.updates[0].vm).toBe(false)
+    expect(errors).toEqual([])
+    await context.close()
+  }
+  // A VM already made for an item is found again after a reload, whether its start failed or came back not started, and
+  // is let go only once a session started in it.
+  for (const first of ['refused', 'not started', 'started']) {
+    const vmCaps = { ...caps, vmMake: true, vmEnd: true, vmHost: { maxVMs: 2, cpus: 2, memoryMiB: 4096, diskGiB: 20, signIns: ['GH_TOKEN'] } }
+    const clones = []
+    const vmProject = { ...project('vp1', 'Reet', '/home/ubuntu/reet/repos/reet', 'vm1'), origin: 'acme/reet', cloned: true, temporary: true }
+    const more = {
+      '/api/v2/folder-projects': () => ({ projects: [{ ...projects[0], remote: 'acme/reet' }, ...projects.slice(1), ...(clones.length ? [vmProject] : [])], savedWaiting: 0 }),
+      '/api/v2/folder-projects/from-github': request => { clones.push(request.postDataJSON()); return { status: 202, json: { cloneId: 'c'.repeat(32), dir: '~/reet/repos/acme/reet' } } },
+      [`/api/v2/folder-projects/clones/${'c'.repeat(32)}`]: () => ({ state: 'done', project: vmProject }),
+      '/api/v2/machines/vm1/uploads': () => ({ headers: { 'X-Reet-Upload-Path': encodeURIComponent('/tmp/reference.png'), 'X-Reet-Upload-Reference': encodeURIComponent('@/tmp/reference.png') } }),
+    }
+    const { page, context, box, errors } = await workspace(1440, 'light', false, '/', more, { machines: [{ agentId: 'm1', host: 'Studio', ready: true, serverEnabled: true, capabilities: vmCaps }], drafts: [draft('draft-vm', 'Reuse my VM', 'Try it again.', { vm: true, vmFrom: 'github' })] })
+    box.startAnswer = n => n > 1 ? undefined : first === 'refused' ? { status: 502, json: { error: 'bad gateway' } } : first === 'not started' ? { ...session('started-draft-vm', 'Reuse my VM'), state: 'ended' } : undefined
+    const start = () => page.locator('.session-card').filter({ hasText: 'Reuse my VM' }).getByRole('button', { name: 'Start', exact: true }).click()
+    await start()
+    await expect.poll(() => box.starts.length).toBe(1)
+    expect(clones).toHaveLength(1)
+    // The item is back in the backlog, as when its session is gone.
+    box.drafts.find(d => d.id === 'draft-vm').sessionId = ''; box.sessions = box.sessions.filter(x => x.id !== 'started-draft-vm')
+    await page.reload()
+    await expect(page.locator('.session-card').filter({ hasText: 'Reuse my VM' })).toBeVisible()
+    if (first === 'started') {
+      // Started, so the VM is the session's: a second start of the item would make its own.
+      await start(); await expect.poll(() => box.starts.length).toBe(2)
+      expect(clones).toHaveLength(2)
+    } else {
+      await start(); await expect.poll(() => box.starts.length).toBe(2)
+      expect(clones).toHaveLength(1)
+      expect(box.starts[1]).toMatchObject({ id: 'draft-vm', vmProjectId: 'vp1' })
+    }
+    expect(errors.filter(e => !/502/.test(e))).toEqual([])
+    await context.close()
+  }
+  // A VM item is not saved as one for a folder copy with no project, nor for a machine that offers no VM.
+  {
+    const item = draft('draft-vm4', 'Copy with no project', 'Needs a project.', { vm: true, vmFrom: 'folder', projectId: '' })
+    const { page, context, box, errors } = await workspace(1440, 'light', false, '/', {}, { drafts: [item] })
+    await page.getByRole('button', { name: 'Edit Copy with no project', exact: true }).click()
+    const composer = page.getByRole('dialog')
+    await composer.getByRole('textbox', { name: /^Prompt/ }).fill('Needs a project, still.')
+    await composer.getByRole('button', { name: 'Save changes' }).click()
+    await expect(composer).toContainText('Copying a folder needs a project.')
+    expect(box.updates).toEqual([])
+    expect(errors).toEqual([])
+    await context.close()
+  }
+  {
+    const vmCaps = { ...caps, vmMake: true, vmEnd: true, vmHost: { maxVMs: 2, cpus: 2, memoryMiB: 4096, diskGiB: 20, signIns: ['GH_TOKEN'] } }
+    const two = [{ agentId: 'm1', host: 'Studio', ready: true, serverEnabled: true, capabilities: vmCaps }, { agentId: 'm2', host: 'MacBook Pro', ready: true, serverEnabled: true, capabilities: caps }]
+    const { page, context, box, errors } = await workspace(1440, 'light', false, '/', {}, { machines: two, drafts: [draft('draft-vm5', 'Move to a machine without VMs', 'Run it somewhere else.', { vm: true, vmFrom: 'github' })] })
+    await page.getByRole('button', { name: 'Edit Move to a machine without VMs', exact: true }).click()
+    const composer = page.getByRole('dialog')
+    await composer.getByLabel('Project', { exact: true }).selectOption('p3')
+    await composer.getByRole('button', { name: 'Save changes' }).click()
+    await expect.poll(() => box.updates.length).toBe(1)
+    expect(box.updates[0]).toMatchObject({ agentId: 'm2', vm: false })
     expect(errors).toEqual([])
     await context.close()
   }

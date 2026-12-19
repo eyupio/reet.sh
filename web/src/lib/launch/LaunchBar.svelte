@@ -832,7 +832,8 @@
       keptProjects = [...projects]
       if (picked.length > 1) operation = { kind: 'run', body: toSelectionRun(choice, crypto.randomUUID()) }
       else {
-        const req = toCreate(choice, one, crypto.randomUUID(), crypto.randomUUID().replaceAll('-', ''), profile, machines?.find(m => m.agentId === one!.host)?.capabilities)
+        const held = madeFor(one!.id)
+        const req = toCreate(choice, one, held?.requestId ?? crypto.randomUUID(), held?.token ?? crypto.randomUUID().replaceAll('-', ''), profile, machines?.find(m => m.agentId === one!.host)?.capabilities)
         if (attachments.length) {
           // The image goes to the machine before the session exists; its path joins the opening prompt.
           busy = true; phase = 'upload'; hadImages = true; failed = false
@@ -870,6 +871,7 @@
       const notStarted = notStartedText(session.state)
       if (notStarted) { operation = null; failed = true; message = notStarted; return }
       operation = null
+      for (const [saved, m] of vmMade) if (m.project.id === op.launch.projectId) vmMade.delete(saved)
       clearImages()
       // A later start in one project: the older run's Show run status goes.
       lastRun = null; clearTimeout(lastPoll)
@@ -888,6 +890,8 @@
       failed = true
       if (definite(e)) {
         const err = e as TerminalError
+        const again = madeFor(op.launch.projectId ?? '')
+        if (again) { again.requestId = crypto.randomUUID(); again.token = crypto.randomUUID().replaceAll('-', '') }
         operation = null
         message = refusalText(err.status, err.code, err.message)
         if (err.status === 401) onsignedout?.(new UnauthorizedError())
@@ -899,6 +903,19 @@
       if (!leaving && !life.signal.aborted) void tick().then(() => (operation ? startButton : field)?.focus())
     }
   }
+  // The microVM made for each saved project (by its id), with the request its session is started by: a Start after a failure
+  // reuses both, so it makes no second microVM and asks the machine about the same session. Gone once that session starts.
+  const vmMade = new Map<string, { project: FolderProject; requestId: string; token: string }>()
+  const madeFor = (vmProjectId: string) => [...vmMade.values()].find(m => m.project.id === vmProjectId)
+  async function vmProjectFor(p: FolderProject, was: LaunchChoice, onwaiting: (line: string) => void): Promise<{ made: NonNullable<ReturnType<typeof madeFor>>; withoutSkills?: boolean } | Exclude<Awaited<ReturnType<typeof cloneForStart>>, { project: FolderProject }>> {
+    const held = vmMade.get(p.id)
+    if (held) return { made: held }
+    const ready = await cloneForStart(p.host, hostOf(p.host), p.origin || p.remote || '', projects ?? [], life.signal, { vm: true, like: p.id, from: vmFrom(was, p, machines ?? []), onwaiting })
+    if (!('project' in ready)) return ready
+    const made = { project: ready.project, requestId: crypto.randomUUID(), token: crypto.randomUUID().replaceAll('-', '') }
+    vmMade.set(p.id, made)
+    return { made, ...(ready.withoutSkills ? { withoutSkills: true } : {}) }
+  }
   /**
    * Start in a reet microVM: the machine makes one and clones the saved project's repository there, with that project's
    * settings, and the session starts in that clone with what the sentence said. The bar stays busy from the press until
@@ -908,16 +925,16 @@
     const was = choice!, host = hostOf(saved.host)
     busy = true; vmOn = host; phase = 'vm'; failed = false; made = undefined
     message = `Starting a reet microVM on ${host}…`
-    const ready = await cloneForStart(saved.host, host, saved.origin || saved.remote || '', projects ?? [], life.signal,
-      { vm: true, like: saved.id, from: vmFrom(was, saved, machines ?? []), onwaiting: line => { if (!life.signal.aborted) message = line } })
+    const got = await vmProjectFor(saved, was, line => { if (!life.signal.aborted) message = line })
     if (life.signal.aborted) return
-    if (!('project' in ready)) {
+    if (!('made' in got)) {
       busy = false
-      if ('signedout' in ready) { onsignedout?.(new UnauthorizedError()); return }
-      failed = true; message = ready.sentence
+      if ('signedout' in got) { onsignedout?.(new UnauthorizedError()); return }
+      failed = true; message = got.sentence
       void tick().then(() => field?.focus())
       return
     }
+    const ready = { project: got.made.project, withoutSkills: got.withoutSkills }
     // The microVM is chosen once the page knows its machine, so the bar names it and takes its agents.
     const reading = onprojectadded?.(ready.project)
     if (reading) { message = 'The microVM is ready. Reading its details…'; await reading }
@@ -950,20 +967,22 @@
     for (const [i, p] of saved.entries()) {
       const host = hostOf(p.host)
       vmOn = host; message = `Starting a reet microVM for ${p.name} (${i + 1} of ${saved.length})…`
-      const ready = await cloneForStart(p.host, host, p.origin || p.remote || '', projects ?? [], life.signal,
-        { vm: true, like: p.id, from: vmFrom(was, p, machines ?? []), onwaiting: line => { if (!life.signal.aborted) message = `${p.name} (${i + 1} of ${saved.length}): ${line}` } })
+      const got = await vmProjectFor(p, was, line => { if (!life.signal.aborted) message = `${p.name} (${i + 1} of ${saved.length}): ${line}` })
       if (life.signal.aborted) return
-      if ('signedout' in ready) { busy = false; onsignedout?.(new UnauthorizedError()); return }
-      if (!('project' in ready)) { failures.push(`${p.name}: ${ready.sentence}`); continue }
+      if ('signedout' in got) { busy = false; onsignedout?.(new UnauthorizedError()); return }
+      if (!('made' in got)) { failures.push(`${p.name}: ${got.sentence}`); continue }
+      const held = got.made, ready = { project: held.project }
       try {
         await onprojectadded?.(ready.project)
         // Each project starts from its own default branch, and a copy has no worktree (toCreate sends none for it).
-        const req = toCreate({ ...was, projectIds: [ready.project.id], branch: '', worktree: true }, ready.project, crypto.randomUUID(), crypto.randomUUID().replaceAll('-', ''), profile)
+        const req = toCreate({ ...was, projectIds: [ready.project.id], branch: '', worktree: true }, ready.project, held.requestId, held.token, profile)
         await createTerminal(req.agentId, req.requestId, req.title, 100, 30, AbortSignal.any([life.signal, AbortSignal.timeout(15000)]), req.launch)
-        startedIds.push(p.id)
+        startedIds.push(p.id); vmMade.delete(p.id)
       } catch (e) {
         if (life.signal.aborted) return
         if (e instanceof TerminalError && e.status === 401) { busy = false; onsignedout?.(new UnauthorizedError()); return }
+        // A refusal for certain ends that request; a lost reply keeps it, as the session may have started.
+        if (definite(e)) { held.requestId = crypto.randomUUID(); held.token = crypto.randomUUID().replaceAll('-', '') }
         failures.push(`${p.name}: ${refusalSentence(e)}`)
       }
     }

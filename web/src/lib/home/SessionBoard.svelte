@@ -49,6 +49,7 @@
   const life = new AbortController()
   const signal = () => AbortSignal.any([life.signal, AbortSignal.timeout(30_000)])
   // The project made on a VM for each backlog item that runs in one, for the page's life: a retry starts in the same VM and makes no second.
+  // shortcut: the freeze lives in this browser only, so another device or cleared storage makes a second VM; a server field on the draft would hold across devices.
   // Kept in the browser too, as ids, so a reload finds the VM again while its project is still listed.
   const vmProjects = new Map<string, FolderProject>()
   const vmKey = () => `reet.sessionBoard.vm.${userId}`
@@ -320,8 +321,9 @@
       }
       phase = 'Starting agent…'
       const session = await startDraft(draft, prompt, signal(), vmProject?.id)
-      keepVM(draft.id, '')
       const notStarted = notStartedText(session.state)
+      // Only a session that started is done with its VM; one that did not start is tried again in the same VM.
+      if (!notStarted) keepVM(draft.id, '')
       notice = notStarted || `Started “${draft.title}”. You’ll find it in Active.`
       await Promise.all([load(), onchanged()])
     } catch (e) {

@@ -121,6 +121,58 @@ try {
     } finally { await w.context.close() }
   }
 
+  // Words typed in Start an agent go on, with the project, to Save for later or to Factory; nothing starts and nothing is written.
+  for (const [width, theme] of [[1440, 'light'], [390, 'dark']]) {
+    const w = await open({ width, theme })
+    try {
+      const { page } = w
+      await page.goto(base)
+      const agent = page.getByRole('dialog', { name: 'Start an agent', exact: true })
+      const fill = async text => {
+        await workbench(page).getByRole('button', { name: 'Work with an agent', exact: true }).click()
+        await agent.getByLabel('Project', { exact: true }).selectOption('p1')
+        await agent.getByLabel('Opening prompt').fill(text)
+      }
+      await fill('Fix the failing retry test and run the suite.')
+      await expect(agent.getByText('Not ready to start?')).toContainText('Your prompt and project go with it.')
+      await agent.getByText('Not ready to start?').scrollIntoViewIfNeeded()
+      await page.screenshot({ path: `${shots}/handoff-${width}-${theme}.png` })
+      if (width < 1000) for (const name of ['Save for later', 'deliver it as a reviewed change']) expect((await agent.getByRole('button', { name, exact: true }).boundingBox()).height).toBeGreaterThanOrEqual(44)
+      await agent.getByRole('button', { name: 'Save for later', exact: true }).click()
+      await expect(agent).toHaveCount(0)
+      const plan = page.getByRole('dialog', { name: 'A little planning. Proper progress.', exact: true })
+      await expect(plan.getByRole('textbox', { name: 'Prompt', exact: true })).toHaveValue('Fix the failing retry test and run the suite.')
+      await expect(plan.getByRole('combobox', { name: 'Project', exact: true })).toHaveValue('p1')
+      // Carried words are the person's: closing asks before they are thrown away.
+      await plan.getByRole('button', { name: 'Close session composer', exact: true }).click()
+      await expect(plan.getByText('Discard your unsaved changes?')).toBeVisible()
+      await plan.getByRole('button', { name: 'Discard changes', exact: true }).click()
+      await expect(plan).toHaveCount(0)
+      await page.getByRole('button', { name: 'Continue working', exact: true }).click()
+
+      await fill('Fix the failing retry test and run the suite.')
+      await agent.getByRole('button', { name: 'deliver it as a reviewed change', exact: true }).click()
+      const outcome = page.getByRole('dialog', { name: 'New Factory outcome', exact: true })
+      await expect(outcome.getByRole('textbox', { name: 'Outcome', exact: true })).toHaveValue('Fix the failing retry test and run the suite.')
+      await expect(outcome.getByRole('combobox', { name: 'Project', exact: true })).toHaveValue('p1')
+      await page.keyboard.press('Escape')
+      await expect(outcome).toHaveCount(0)
+
+      // A work order pasted as the prompt is offered to Factory's review, word for word, instead of starting as a prompt.
+      const order = '---\nreet: work-order/1\ntitle: Retry test\n---\nFix the failing retry test.'
+      await fill(order)
+      await expect(agent.getByText('This is a work order from another agent.')).toBeVisible()
+      await page.screenshot({ path: `${shots}/handoff-order-${width}-${theme}.png` })
+      await agent.getByRole('button', { name: 'Review the work order', exact: true }).click()
+      await expect(outcome.getByRole('textbox', { name: 'Outcome', exact: true })).toHaveValue(order)
+      await expect(outcome.getByRole('button', { name: 'Read the work order', exact: true })).toBeVisible()
+      await page.keyboard.press('Escape')
+      expect(w.writes).toEqual([])
+      expect(await noSideways(page)).toBe(true)
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+
   // Direct work remains available without a Factory provider or project.
   {
     const w = await open({ routes: {

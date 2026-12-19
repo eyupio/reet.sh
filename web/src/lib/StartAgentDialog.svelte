@@ -27,6 +27,7 @@
  import { rememberUpload } from './terminal/thumbs'
  import { MAX_PROMPT_BYTES, cleanModel, holdEffort, notStartedText, folderChoices, launchSentence, modelSuggestions, preselect, refusalField, refusalText, rekey, promptTitle, titleOriginFor, titleFor, toolChoices, toolName, validateDir, validateModel, validatePrompt } from './agentLaunch'
  import { projectSlug } from './launchBar'
+ import { isWorkOrder } from './gafferOutcome'
  import { chatNeedsTrust, chatToolName, structuredAgent } from './terminal/api'
  import { codexModesPredate2x } from './launch/yoloWording'
  import SlotPicker, { type SlotOption } from './launch/SlotPicker.svelte'
@@ -47,7 +48,7 @@
  // folder and a prompt; the machine decides the program and its flags. Nothing here is kept in browser storage or the URL, and
  // the prompt lives only in this component: it is cleared when the dialog closes.
  // opener is the element the person pressed to open this, which gets focus back on close.
- let { machines, snapshot, projects = [], initialAgent = '', projectId = '', initialPrompt = '', opener = null, vms = true, onstarted, onleavefailed, onaddmachine, onsignedout, onclose }: {
+ let { machines, snapshot, projects = [], initialAgent = '', projectId = '', initialPrompt = '', opener = null, vms = true, delivery = false, onhandoff, onstarted, onleavefailed, onaddmachine, onsignedout, onclose }: {
   /** The machines from /api/v2/terminal/machines, with their readiness and launch capabilities. */
   machines: TerminalMachine[]
   /** The machines' reported folders (from the sync state), or undefined while they are unknown: the home folder and a typed path still work. */
@@ -63,6 +64,11 @@
   projectId?: string
   /** An opening prompt to start from, such as a task the first-session guide suggests: editable, and sent only by Start. */
   initialPrompt?: string
+  /** Whether this account can hand work to Factory, for Deliver it as a reviewed change and a pasted work order. */
+  delivery?: boolean
+  /** Takes the prompt and project elsewhere instead of starting: to Save for later, or to Factory. The dialog closes
+   *  first. Without it the dialog offers neither. */
+  onhandoff?: (to: 'later' | 'factory', prompt: string, projectId: string) => void
   opener?: HTMLElement | null
   /** Whether a start may be in a VM. A page that shows sessions on its machines only (a desk) says no. */
   vms?: boolean
@@ -627,6 +633,14 @@
  }
  // While a request is in flight the dialog stays: closing would forget a start that may still happen. The 15-second abort ends the wait.
  function close() { if (busy) return; shutdown(true); onclose() }
+ // The person's words and project go on to another way of working; shutdown clears the prompt, so they are read first.
+ function handoff(to: 'later' | 'factory') {
+  if (busy || !onhandoff) return
+  const text = prompt, project = pickedProject?.id ?? '', hand = onhandoff
+  shutdown(false); hand(to, text, project); onclose()
+ }
+ // Another agent's work order pasted here would start as an ordinary prompt; Factory reads it and opens its plan instead.
+ const workOrder = $derived(delivery && isWorkOrder(prompt))
  // The hand-off is read before onclose: a parent may derive it from the state that onclose clears.
  function addMachine() { if (busy) return; const add = onaddmachine; shutdown(false); onclose(); add?.() }
 
@@ -1107,6 +1121,10 @@
     <p class="hint count" id={`${id}-prompt-count`} class:over={promptBytes > MAX_PROMPT_BYTES}>{promptBytes.toLocaleString('en-GB')} of {MAX_PROMPT_BYTES.toLocaleString('en-GB')} bytes. Secrets don't belong here.</p>
     {#if promptError}<p class="reason" id={`${id}-prompt-error`}>{promptError}</p>{/if}
     {#if lackingNamed.length && machine && chosenTool}<p class="hint missing-skills" role="status" data-missing-skills><span aria-hidden="true">!</span> {machine.host} does not have these skills for {toolName(chosenTool)} yet: {lackingNamed.join(', ')}. The agent will not find them.</p>{/if}
+    {#if onhandoff && !attachments.length && !locked}
+     {#if workOrder}<p class="hint handoff" role="status"><span aria-hidden="true">!</span> This is a work order from another agent. Factory reads it as pasted and opens its plan for you to review. <button type="button" class="linklike" onclick={() => handoff('factory')}>Review the work order</button></p>
+     {:else}<p class="hint handoff">Not ready to start? <button type="button" class="linklike" onclick={() => handoff('later')}>Save for later</button>{#if delivery}{' '}or <button type="button" class="linklike" onclick={() => handoff('factory')}>deliver it as a reviewed change</button>{/if}. Your prompt and project go with it.</p>{/if}
+    {/if}
    </div>
 
    <!-- Approvals: Ask me is the default. YOLO opens a confirmation first and is never remembered. -->
@@ -1193,6 +1211,7 @@
  .with-row select { flex: none; width: auto; min-height: 36px; padding: 4px 8px; }
  .with-row:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
  @media (pointer: coarse) { .with-row label, .with-row select { min-height: 44px; } }
+ @media (pointer: coarse) { .handoff .linklike { min-height: 44px; } }
  .approval-choices { display: flex; gap: 8px; flex-wrap: wrap; }
  .approval-choices label { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); font-size: 0.875rem; cursor: pointer; }
  .approval-choices label.on { border-color: var(--accent); background: var(--tint); }

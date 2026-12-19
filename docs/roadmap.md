@@ -54,10 +54,10 @@ Design first for one developer with one machine and one agent. The same experien
 ### 3A · Characterise current behaviour and fix misleading instructions
 
 - [x] Start with fixture tests for one direct session, one two-stage delivery with criteria and one continuation. Replay through applicable routes below. Capture the resolved request and actual worker launch. Compare behaviour, excluding generated IDs and timestamps.
-- [ ] Add the required stable `request_id` to the start example in `internal/api/builtin_skills/factory-contract/mcp.md`. Test the example against the tool schema. Reuse the ID on retry. Distinguish a valid document from an executable request, including paste-only Tell and Send back instructions.
+- [x] Add the required stable `request_id` to the start example in `internal/api/builtin_skills/factory-contract/mcp.md`. Test the example against the tool schema. Reuse the ID on retry. Distinguish a valid document from an executable request, including paste-only Tell and Send back instructions.
 - [ ] Show requested versus effective agent, model, effort, backups, skills, environment and limits. Flag ignored crew suggestions and substitutions before start. Offer a supported alternative or block an unmet hard requirement.
 
-**Status** — the fixture tests are in START-MATRIX-3A, and its findings are in `docs/handoffs/start-matrix.md`. Each finding names the slice meant to resolve it. The other two items are open.
+**Status** — the fixture tests are in START-MATRIX-3A, and its findings are in `docs/handoffs/start-matrix.md`. Each finding names the slice meant to resolve it. The MCP start example and the check's answer for paste-only sections are MCP-START-DOC-3A. The third item is open.
 
 | Surface | Implementation starting point | Regression to prevent |
 | --- | --- | --- |

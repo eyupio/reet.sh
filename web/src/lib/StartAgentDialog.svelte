@@ -166,6 +166,10 @@
  // Where the VM's code comes from; it goes back to the choice's own pick when the machine or project changes.
  let from = $state<RunsSource>('github')
  $effect(() => { void agentId; void projectSel; untrack(() => { if (!locked) { onMachine = false; from = runs?.from ?? 'github' } }) })
+ // A pick that is off, as when the machine reports late that it can copy, or no longer can, moves to the choice's own:
+ // a start never sends a source that is off.
+ const pickOff = $derived(!!runs?.sources.some(s => s.id === from && s.off))
+ $effect(() => { if (pickOff) untrack(() => { if (!locked && runs) from = runs.from }) })
  const inVM = $derived(!!runs?.offer && (!onMachine || !!runs.only))
  // A saved project started in a VM is cloned afresh there, so nothing about its folder on the machine applies.
  const savedInVM = $derived(inVM && !githubVisible)
@@ -393,7 +397,7 @@
  function startYolo() { if (!yoloCanStart(yoloGateList)) return; yoloChosen = true; yoloOpen = false; edited() }
  // While a request is held, the line says what was asked for, not what the current machine list would offer.
  const launchProvider = $derived(launchSource(chosenTool, structured, machine?.capabilities, chosenSource) || terminalSource(chosenTool, structured, machine?.capabilities, chosenSource))
- const sentence = $derived(operation ? launchSentence(operation.launch.tool, operation.launch.dir ?? '', operation.host, !!operation.launch.prompt, !!operation.launch.structured, operation.launch.provider ?? '') : machine && chosenTool ? (savedInVM ? launchSentence(chosenTool, `a clone of ${projectRepo}`, `${machine.host}, in a new reet microVM`, prompt !== '', structured, launchProvider) : launchSentence(chosenTool, dir, machine.host, prompt !== '', structured, launchProvider)) : '')
+ const sentence = $derived(operation ? launchSentence(operation.launch.tool, operation.launch.dir ?? '', operation.host, !!operation.launch.prompt, !!operation.launch.structured, operation.launch.provider ?? '') : machine && chosenTool ? (savedInVM ? launchSentence(chosenTool, from === 'folder' ? `a copy of ${pickedProject?.dir}` : `a clone of ${projectRepo}`, `${machine.host}, in a new reet microVM`, prompt !== '', structured, launchProvider) : launchSentence(chosenTool, dir, machine.host, prompt !== '', structured, launchProvider)) : '')
 
  // The machine's list follows the machine and agent. A read failure is a status line: suggestions, Other and Start stay.
  function failedModels(tool: string, sentence: string, previous: MachineModels | null): MachineModels {
@@ -743,8 +747,9 @@
    if (onProject && withChosen.length) launch.with = withChosen.map(p => ({ projectId: p.id, label: withPicks[p.id]! }))
    // A chosen project that is a repository always starts in a worktree of its own, from its own base branch: the
    // controller isolates such a start whatever the project's worktree setting says, so the dialog asks for it too and
-   // the latest-code choice travels with it. A project that is not a repository, or a chat, keeps its own folder.
-   if (onProject && !structured && chosenProject?.isRepo && machine.capabilities?.worktree) {
+   // the latest-code choice travels with it. A project that is not a repository, or a chat, keeps its own folder, and
+   // so does a copy of a project's folder in a VM: its work is the work that comes back.
+   if (onProject && !structured && chosenProject?.isRepo && !chosenProject.copiedFrom && machine.capabilities?.worktree) {
     launch.worktree = crypto.randomUUID().replaceAll('-', '')
     launch.project = projectSlug(chosenProject.name)
     const base = chosenProject.baseBranch || accountDefaults?.defaultBaseBranch || ''

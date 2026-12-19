@@ -15,7 +15,7 @@ const project = {id:'fp-vm',host:VM,machine:'vm-a41f.studio',dir:'/home/ubuntu/r
 const FRESH = "A fresh reet microVM from this machine's template. Nothing else on studio is visible to it."
 
 // One dialog, opened on a machine with `extra` capabilities. `answers` are the clone's status reads, in order.
-async function open({width, theme, extra, answers, routes = {}, known = [], vmExtra = {}}) {
+async function open({width, theme, extra, answers, routes = {}, known = [], vmExtra = {}, vmProject = project}) {
  const seen = {clones:[], creates:[], vms:[]}
  const reads = [...answers]
  const opened = await openWorkspace(browser, {width, height:900, theme, touch:width<=800, sessionFocus:false, terminalStatus:active, terminalMachines:[], routes:{
@@ -26,7 +26,7 @@ async function open({width, theme, extra, answers, routes = {}, known = [], vmEx
    seen.session = {id:'s-new',agentId:body.agentId,title:body.title||'site',state:'running',createdAt:now,updatedAt:now,exitCode:null,tool:'claude'}
    return seen.session
   },
-  '/api/v2/folder-projects': () => ({projects:[...known, ...(seen.vms.length ? [project] : [])],savedWaiting:0}),
+  '/api/v2/folder-projects': () => ({projects:[...known, ...(seen.vms.length ? [vmProject] : [])],savedWaiting:0}),
   '/api/v2/folder-projects/fp-vm': project,
   '/api/v2/folder-projects/github-repos': {repos:[{name:'acme/site',private:false,pushedAt:0}],more:false},
   '/api/v2/folder-projects/from-github': req => { seen.clones.push(req.postDataJSON()); return {status:202, json:{cloneId:CLONE, dir:'~/reet/repos/acme/site'}} },
@@ -348,6 +348,35 @@ try {
    await expect(code.getByRole('radio', {name:'Copy my folder', exact:true})).toBeDisabled()
    await expect(code.getByText('Update reet on studio to copy folders into VMs.', {exact:true})).toBeVisible()
    await expect(dialog.getByText(/It clones acme\/site from GitHub/)).toBeVisible()
+  } finally { await context.close() }
+ }
+ // A project with no remote starts in a reet microVM from its folder, on a machine that copies: GitHub is there, off
+ // with why, and the copy is chosen. Its sessions work in the copy itself, so the start asks for no worktree.
+ for (const [width, theme] of [[390,'dark'],[1440,'light']]) {
+  const plain = {...site, remote:undefined}
+  const copied = {...project, origin:undefined, cloned:undefined, dir:'/home/ubuntu/reet/repos/site', copiedFrom:'fp-site'}
+  const copies = {vmMake:true, vmEnd:true, vmHost:{...limits, signIns:['GH_TOKEN'], copy:true}}
+  const {page, context, dialog, seen, errors} = await open({width, theme, extra:copies, answers:[{state:'cloning',stage:'vm'},{state:'done',project:copied}], known:[plain], vmProject:copied,
+   routes:{'/api/v2/folder-projects/fp-site': plain, '/api/v2/folder-projects/fp-vm': copied}})
+  try {
+   await pick(dialog, 'fp-site')
+   const code = dialog.getByRole('radiogroup', {name:'Code', exact:true})
+   await expect(runs(dialog).getByRole('radio', {name:'In a reet microVM', exact:true})).toBeChecked()
+   await expect(code.getByRole('radio', {name:'Latest from GitHub', exact:true})).toBeDisabled()
+   await expect(code.getByText('site has no GitHub remote.', {exact:true})).toBeVisible()
+   await expect(code.getByRole('radio', {name:'Copy my folder', exact:true})).toBeChecked()
+   await expect(dialog.getByText(/^Starts Claude Code in a copy of \/home\/u\/site on studio, in a new reet microVM\./)).toBeVisible()
+   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no sideways scroll').toBe(true)
+   if (shots) await page.screenshot({path:`${shots}/vm-start-copy-${width}-${theme}.png`})
+   await dialog.getByRole('textbox', {name:/Opening prompt/}).fill('tidy the readme')
+   await dialog.getByRole('button', {name:'Start', exact:true}).click()
+   await expect.poll(() => seen.creates.length, {timeout:15000}).toBe(1)
+   expect(seen.clones).toEqual([{host:A, repo:'', name:'', temporary:true, vm:true, like:'fp-site', from:'folder'}])
+   expect(seen.creates[0].agentId).toBe(VM)
+   const launch = seen.creates[0].launch ?? seen.creates[0]
+   expect(launch).toMatchObject({tool:'claude', dir:copied.dir, projectId:'fp-vm', prompt:'tidy the readme'})
+   expect(launch.worktree).toBeUndefined()
+   expect(errors).toEqual([])
   } finally { await context.close() }
  }
  // A start passes its source on.

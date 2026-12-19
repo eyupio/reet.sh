@@ -1,0 +1,315 @@
+package api
+
+import (
+	"net/http"
+	"reflect"
+	"testing"
+
+	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalbroker"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
+)
+
+// copying is a host whose template can take a copy of a folder and bring its work back.
+func copying(caps *terminalproto.Capabilities) {
+	caps.VMHost = &terminalproto.VMHost{MaxVMs: 2, CPUs: 2, MemoryMiB: 4096, DiskGiB: 20, Copy: true}
+}
+
+func TestAProjectFolderIsCopiedIntoANewVM(t *testing.T) {
+	f := vmCloneFixture(t, vmCloneHost{caps: copying})
+	like := f.savedLike(t, "")
+	// The machine and the folder are the project's own, whatever is sent, and no repository is needed.
+	code, out := f.postLike(t, map[string]any{"like": like.ID, "vm": true, "from": "folder", "host": "another-machine", "repo": ""})
+	if code != http.StatusAccepted {
+		t.Fatal(code, out)
+	}
+	out = f.waitClone(t, out["cloneId"].(string))
+	if out["state"] != "done" {
+		t.Fatal(out)
+	}
+	want := []terminalproto.Body{terminalproto.VMMake{Name: f.vmAsked(t), Copy: &terminalproto.VMCopy{Dir: like.Dir, Name: "site", NoRemote: true}}}
+	if sent := f.sentRequests(); !reflect.DeepEqual(sent, want) {
+		t.Fatalf("the machines were asked %+v", sent)
+	}
+	shown := out["project"].(map[string]any)
+	if shown["copiedFrom"] != like.ID {
+		t.Fatalf("the project as shown: %v", shown)
+	}
+	p, err := f.st.FolderProjectFor(f.uid, shown["id"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	vms, _ := f.st.VMsOf(f.uid, f.agent)
+	if len(vms) != 1 || p.Host != vms[0].ID || p.Dir != "/home/ubuntu/reet/repos/site" || p.CopiedFrom != like.ID || !p.Temporary || p.Origin != "" || !p.IsRepo || p.BaseBranch != "develop" {
+		t.Fatalf("the VM's project: %+v", p)
+	}
+}
+
+func TestACopyIsRefusedForATemplateThatCannot(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		caps     func(*terminalproto.Capabilities)
+		sentence string
+	}{
+		{"a template made before copies", func(caps *terminalproto.Capabilities) {
+			caps.VMHost, caps.ProjectWork = &terminalproto.VMHost{MaxVMs: 2, CPUs: 2, MemoryMiB: 4096, DiskGiB: 20}, true
+		}, "Run reet agent vm prepare on studio again to copy folders into VMs."},
+		{"an older reet", nil, "Update reet on studio to copy folders into VMs."},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := vmCloneFixture(t, vmCloneHost{caps: c.caps})
+			code, out := f.postLike(t, map[string]any{"like": f.savedLike(t, "acme/site").ID, "vm": true, "from": "folder"})
+			if code != http.StatusConflict || out["code"] != "vm_copy_unsupported" || out["error"] != c.sentence {
+				t.Fatal(code, out)
+			}
+			if sent := f.sentRequests(); len(sent) != 0 {
+				t.Fatalf("the machines were asked %+v", sent)
+			}
+		})
+	}
+	t.Run("a copy of no saved project", func(t *testing.T) {
+		f := vmCloneFixture(t, vmCloneHost{caps: copying})
+		code, out := f.postLike(t, map[string]any{"host": f.agent, "vm": true, "from": "folder"})
+		if code != http.StatusUnprocessableEntity || out["code"] != "copy_needs_project" || len(f.sentRequests()) != 0 {
+			t.Fatal(code, out)
+		}
+	})
+}
+
+// copiedVM is a connected VM, vm-1, on a studio that copies, with the temporary project copied into it from the
+// saved project site. end is what studio answers each time it is asked to end a VM.
+func copiedVM(t *testing.T, end func(terminalproto.VMEnd) terminalproto.VMEndResult) (f *browseAPI, vm store.SyncAgent, like, p store.FolderProject) {
+	t.Helper()
+	caps := vmEndCaps()
+	copying(&caps)
+	f = vmDestroyFixture(t, caps)
+	like = f.savedLike(t, "")
+	vm = f.addVM(t, f.agent, "vm-1")
+	f.connect(t, vm.ID, cloneRemoveCaps())
+	p, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: vm.ID, Dir: "/home/ubuntu/reet/repos/site", IsRepo: true, BaseBranch: "develop", CopiedFrom: like.ID, Temporary: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.answering(func(body terminalproto.Body) terminalproto.Body {
+		if op, ok := body.(terminalproto.VMEnd); ok {
+			return end(op)
+		}
+		return nil
+	})
+	return f, vm, like, p
+}
+
+// idleTwice is two looks five minutes apart with nothing using the VM: the first only starts the wait.
+func (f *browseAPI) idleTwice(t *testing.T) {
+	t.Helper()
+	f.srv.s.sweepTemporaryProjects(later())
+	if sent := f.vmEndsSent(); len(sent) != 0 {
+		t.Fatalf("asked at the first look: %+v", sent)
+	}
+	f.srv.s.sweepTemporaryProjects(later().Add(time5))
+}
+
+func (f *browseAPI) work(t *testing.T) []store.WorkItem {
+	t.Helper()
+	items, err := f.st.ProjectWorkFor(f.uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return items
+}
+
+func bringing(like store.FolderProject) terminalproto.VMEnd {
+	return terminalproto.VMEnd{Name: "vm-1", Bring: &terminalproto.VMBring{Dir: like.Dir}}
+}
+
+func TestTheSweepBringsACopiedVMsWorkBack(t *testing.T) {
+	f, vm, like, p := copiedVM(t, func(terminalproto.VMEnd) terminalproto.VMEndResult {
+		return terminalproto.VMEndResult{Work: &terminalproto.VMWork{Branch: "reet/vm-vm-1", Files: 2, Names: []string{"README.md", "main.go"}}}
+	})
+	f.idleTwice(t)
+	if sent := f.vmEndsSent(); len(sent) != 1 || !reflect.DeepEqual(sent[0], bringing(like)) {
+		t.Fatalf("the host was asked %+v", f.sentRequests())
+	}
+	items := f.work(t)
+	want := store.WorkItem{ID: f.agent + "/vm-1", ProjectID: like.ID, Host: f.agent, Dir: like.Dir, VM: "vm-1", Branch: "reet/vm-vm-1", Files: 2, Names: []string{"README.md", "main.go"}}
+	if len(items) == 1 {
+		want.CreatedAt = items[0].CreatedAt
+	}
+	if len(items) != 1 || !reflect.DeepEqual(items[0], want) {
+		t.Fatalf("the work waiting: %+v", items)
+	}
+	if got := f.enrolled(t); len(got) != 1 || got[0] != "studio" {
+		t.Fatalf("still enrolled: %v (the VM was %s)", got, vm.Host)
+	}
+	if _, err := f.st.FolderProjectFor(f.uid, p.ID); err == nil {
+		t.Fatal("the VM's project is still there")
+	}
+	rows := projectEvents(t, f.st, f.uid, "vm-bring")
+	if len(rows) != 1 || rows[0]["vm"] != "vm-1" || rows[0]["host"] != "studio" || rows[0]["branch"] != "reet/vm-vm-1" || rows[0]["files"] != float64(2) {
+		t.Fatalf("the record of it: %v", rows)
+	}
+}
+
+func TestTheSweepDestroysACopiedVMWithNoChangesAndAddsNothing(t *testing.T) {
+	f, _, like, _ := copiedVM(t, func(terminalproto.VMEnd) terminalproto.VMEndResult {
+		return terminalproto.VMEndResult{Work: &terminalproto.VMWork{}}
+	})
+	f.idleTwice(t)
+	if sent := f.vmEndsSent(); len(sent) != 1 || !reflect.DeepEqual(sent[0], bringing(like)) {
+		t.Fatalf("the host was asked %+v", f.sentRequests())
+	}
+	if items := f.work(t); len(items) != 0 {
+		t.Fatalf("the work waiting: %+v", items)
+	}
+	if got := f.enrolled(t); len(got) != 1 {
+		t.Fatalf("still enrolled: %v", got)
+	}
+}
+
+func TestABringThatFailsKeepsTheVMAndSaysWhy(t *testing.T) {
+	const why = "Nothing came back from reet microVM vm-1 to /home/u/site, as the work could not be read. The VM is kept: start it again on Machines."
+	f, vm, like, _ := copiedVM(t, func(terminalproto.VMEnd) terminalproto.VMEndResult {
+		return terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: why}
+	})
+	f.idleTwice(t)
+	if sent := f.vmEndsSent(); len(sent) != 1 || !reflect.DeepEqual(sent[0], bringing(like)) {
+		t.Fatalf("the host was asked %+v", f.sentRequests())
+	}
+	if got := f.vmRecord(t, vm.ID); got.KeptAt == 0 || got.KeptBecause != why || got.GoneAt != 0 {
+		t.Fatalf("the VM's record: %+v", got)
+	}
+	if items := f.work(t); len(items) != 1 || items[0].Failure != why || items[0].Branch != "" || items[0].ProjectID != like.ID {
+		t.Fatalf("the work waiting: %+v", items)
+	}
+	// Kept, it is left alone until someone starts it again.
+	f.peers[vm.ID].Close()
+	f.srv.s.sweepTemporaryProjects(later().Add(2 * time5))
+	f.srv.s.sweepTemporaryProjects(later().Add(3 * time5))
+	if sent := f.vmEndsSent(); len(sent) != 1 {
+		t.Fatalf("a kept VM was asked again: %+v", sent)
+	}
+}
+
+// Ruling 1: the work landed but the VM stayed. The work is recorded at once, and the VM is then destroyed plainly:
+// nothing in it is lost.
+func TestABringThatLandedButLeftTheVMRecordsTheWorkThenDestroysIt(t *testing.T) {
+	f, _, like, _ := copiedVM(t, func(op terminalproto.VMEnd) terminalproto.VMEndResult {
+		if op.Bring != nil {
+			return terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: "The work of reet microVM vm-1 came back as " + op.Bring.Dir + ".reet-vm-vm-1.patch, and the VM could not be removed: it is busy"}
+		}
+		return terminalproto.VMEndResult{}
+	})
+	f.idleTwice(t)
+	if sent := f.vmEndsSent(); len(sent) != 2 || !reflect.DeepEqual(sent[0], bringing(like)) || !reflect.DeepEqual(sent[1], terminalproto.VMEnd{Name: "vm-1"}) {
+		t.Fatalf("the host was asked %+v", f.sentRequests())
+	}
+	if items := f.work(t); len(items) != 1 || items[0].Patch != like.Dir+".reet-vm-vm-1.patch" || items[0].Failure != "" {
+		t.Fatalf("the work waiting: %+v", items)
+	}
+	if got := f.enrolled(t); len(got) != 1 {
+		t.Fatalf("still enrolled: %v", got)
+	}
+}
+
+// Ruling 2: a host that cannot bring work back now, or that runs out of time, keeps the VM as it is and is asked again
+// later. A copied VM is never destroyed with its work still in it. Ruling 4: a timed-out bring may have landed and
+// destroyed the VM, so it is not recorded as kept either.
+func TestABringThatCannotBeAskedOrTimesOutIsAskedAgainLater(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		caps func(*terminalproto.Capabilities)
+		end  terminalproto.VMEndResult
+		sent int
+		says string
+	}{
+		{"VMs off", func(caps *terminalproto.Capabilities) { caps.VMHost = nil }, terminalproto.VMEndResult{}, 0,
+			"studio cannot bring vm-1's work back now: VMs or terminal access are off there. reet asks again once they are on."},
+		{"timed out", copying, terminalproto.VMEndResult{Reason: terminalproto.VMMakeTimedOut}, 1,
+			"reet could not hear whether vm-1's work came back. It asks studio again later."},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, vm, _, p := copiedVM(t, func(terminalproto.VMEnd) terminalproto.VMEndResult { return c.end })
+			caps := vmEndCaps()
+			c.caps(&caps)
+			f.connect(t, f.agent, caps)
+			f.idleTwice(t)
+			if sent := f.vmEndsSent(); len(sent) != c.sent || len(sent) == 1 && sent[0].Bring == nil {
+				t.Fatalf("the host was asked %+v", f.sentRequests())
+			}
+			if got := f.vmRecord(t, vm.ID); got.KeptAt != 0 || got.GoneAt != 0 || got.ID == "" {
+				t.Fatalf("the VM's record: %+v", got)
+			}
+			got, err := f.st.FolderProjectFor(f.uid, p.ID)
+			if err != nil || got.KeptBecause != c.says {
+				t.Fatalf("the project says %q, %v", got.KeptBecause, err)
+			}
+			if items := f.work(t); len(items) != 0 {
+				t.Fatalf("the work waiting: %+v", items)
+			}
+			f.srv.s.sweepTemporaryProjects(later().Add(2 * time5))
+			if sent := f.vmEndsSent(); len(sent) != 2*c.sent || len(sent) == 2 && sent[1].Bring == nil {
+				t.Fatalf("not asked again with a bring: %+v", sent)
+			}
+		})
+	}
+}
+
+// Ruling 3: a host with no such VM any more (a bring that timed out may have landed and destroyed it). The VM is gone,
+// and the item says where its work would be.
+func TestABringOfAVMTheHostNoLongerHasSaysWhereToLook(t *testing.T) {
+	f, _, like, _ := copiedVM(t, func(terminalproto.VMEnd) terminalproto.VMEndResult {
+		return terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: "This machine has no VM called vm-1, so no work came back from it."}
+	})
+	f.idleTwice(t)
+	want := "reet lost track of vm-1's answer, so it cannot say whether its work came back. Look for the branch reet/vm-vm-1 in " +
+		like.Dir + ", or for " + like.Dir + ".reet-vm-vm-1.patch beside it."
+	if items := f.work(t); len(items) != 1 || items[0].Failure != want {
+		t.Fatalf("the work waiting: %+v", items)
+	}
+	if got := f.enrolled(t); len(got) != 1 {
+		t.Fatalf("still enrolled: %v", got)
+	}
+}
+
+// A copy whose project is gone, or now on another machine, has nowhere to bring its work: the VM is shut down with its
+// disk, and the item says why.
+func TestACopiedVMWhoseProjectIsGoneIsKept(t *testing.T) {
+	for _, c := range []struct {
+		name, why string
+		change    func(f *browseAPI, like store.FolderProject) error
+	}{
+		{"removed", "The project vm-1 was copied from is gone.", func(f *browseAPI, like store.FolderProject) error {
+			return f.st.DeleteFolderProjectFor(f.uid, like.ID, 0)
+		}},
+		{"moved to another machine", "The project vm-1 was copied from is on another machine now.", func(f *browseAPI, like store.FolderProject) error {
+			like.Host = "elsewhere"
+			_, err := f.st.UpdateFolderProjectFor(f.uid, like, 0)
+			return err
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, vm, like, _ := copiedVM(t, func(terminalproto.VMEnd) terminalproto.VMEndResult { return terminalproto.VMEndResult{} })
+			if err := c.change(f, like); err != nil {
+				t.Fatal(err)
+			}
+			f.idleTwice(t)
+			if sent := f.vmEndsSent(); len(sent) != 1 || sent[0] != (terminalproto.VMEnd{Name: "vm-1", Keep: true}) {
+				t.Fatalf("the host was asked %+v", f.sentRequests())
+			}
+			if got := f.vmRecord(t, vm.ID); got.KeptAt == 0 || got.KeptBecause != c.why {
+				t.Fatalf("the VM's record: %+v", got)
+			}
+			if items := f.work(t); len(items) != 1 || items[0].Failure != c.why {
+				t.Fatalf("the work waiting: %+v", items)
+			}
+		})
+	}
+}
+
+func TestACopiedProjectStartsWithoutAWorktree(t *testing.T) {
+	f, vm, _, p := copiedVM(t, func(terminalproto.VMEnd) terminalproto.VMEndResult { return terminalproto.VMEndResult{} })
+	c := terminalproto.Create{Tool: "claude", Dir: p.Dir}
+	if f.srv.s.isolateWorktree(f.uid, vm.ID, terminalbroker.ID(), &c) || c.Worktree != "" {
+		t.Fatalf("a copied project started in a worktree: %+v", c)
+	}
+}

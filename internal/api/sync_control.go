@@ -260,6 +260,12 @@ func (s *server) removeVM(uid int64, id, name string, host store.SyncAgent) stri
 	case result.Reason != "":
 		return unknown
 	}
+	return s.vmGone(uid, id)
+}
+
+// vmGone records that its host destroyed the VM id (empty when no record was found): its record is marked gone and
+// its connection cut. It returns why that could not be recorded, or nothing.
+func (s *server) vmGone(uid int64, id string) string {
 	if id == "" {
 		return ""
 	}

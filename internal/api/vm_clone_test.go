@@ -22,6 +22,7 @@ type vmCloneHost struct {
 	silent bool                                 // the VM enrols and its agent never connects
 	clone  func() terminalproto.Body            // the VM's answer to the clone; nil clones acme/site
 	end    terminalproto.Body                   // studio's answer when asked to end a VM; nil ends it
+	caps   func(*terminalproto.Capabilities)    // changes what studio says it can do
 }
 
 func vmCloneCaps() terminalproto.Capabilities {
@@ -34,7 +35,11 @@ func vmCloneCaps() terminalproto.Capabilities {
 // the VM is enrolled under it and connects as a machine that can clone.
 func vmCloneFixture(t *testing.T, h vmCloneHost) *browseAPI {
 	t.Helper()
-	f := vmDestroyFixture(t, vmCloneCaps())
+	caps := vmCloneCaps()
+	if h.caps != nil {
+		h.caps(&caps)
+	}
+	f := vmDestroyFixture(t, caps)
 	f.answering(func(body terminalproto.Body) terminalproto.Body {
 		switch op := body.(type) {
 		case terminalproto.VMMake:

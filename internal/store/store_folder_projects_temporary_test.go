@@ -80,3 +80,28 @@ func TestFolderProjectKeptBecauseAndKeep(t *testing.T) {
 		t.Fatal("another account kept it", err)
 	}
 }
+
+// A copy of a project's folder in a VM is temporary too, and says which project it was copied from. An edit keeps
+// that; moving it is no longer the copy, and clears it.
+func TestACopiedFolderProjectIsTemporaryAndKeepsWhereItWasCopiedFrom(t *testing.T) {
+	s := newStore(t)
+	uid := projectUser(t, s, "a")
+	made := mustFP(t, s, uid, FolderProject{Host: "vm", Dir: "/home/ubuntu/reet/repos/site", IsRepo: true, CopiedFrom: "fp-site", Temporary: true})
+	if !made.Temporary || made.CopiedFrom != "fp-site" {
+		t.Fatalf("create: %+v", made)
+	}
+	if read, err := s.FolderProjectFor(uid, made.ID); err != nil || read.CopiedFrom != "fp-site" {
+		t.Fatalf("read back: %v %+v", err, read)
+	}
+	edit := made
+	edit.Name, edit.CopiedFrom = "Site", ""
+	updated, err := s.UpdateFolderProjectFor(uid, edit, made.Version)
+	if err != nil || updated.CopiedFrom != "fp-site" || !updated.Temporary {
+		t.Fatalf("an edit changed where it was copied from: %v %+v", err, updated)
+	}
+	moved := updated
+	moved.Dir = "/home/ubuntu/elsewhere"
+	if after, err := s.UpdateFolderProjectFor(uid, moved, updated.Version); err != nil || after.CopiedFrom != "" || after.Temporary {
+		t.Fatalf("moved: %v %+v", err, after)
+	}
+}

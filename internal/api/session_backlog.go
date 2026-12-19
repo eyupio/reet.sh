@@ -288,7 +288,8 @@ func (s *server) sessionBacklogStart(w http.ResponseWriter, r *http.Request) {
 	worktreeProject := curErr == nil && cur.Worktree
 	hasChatProject := !cur.Chat && launchProject != ""
 	if worktreeProject && hasChatProject {
-		if p, err := s.st.FolderProjectFor(s.uid(r), launchProject); err == nil && p.IsRepo {
+		// A copied project has no worktree: its sessions work in the copy, which is what comes back.
+		if p, err := s.st.FolderProjectFor(s.uid(r), launchProject); err == nil && p.IsRepo && p.CopiedFrom == "" {
 			wtProject = terminalproto.Slug(p.Name, "project")
 		}
 	}

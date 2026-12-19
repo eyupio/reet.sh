@@ -352,3 +352,31 @@ func TestABacklogStartInAVMNeedsItsVMProject(t *testing.T) {
 		t.Fatalf("%d %s %+v", code, raw, f.sent())
 	}
 }
+
+// A copied project's sessions start in the copy itself, so its work is the work that comes back (ruling 8).
+func TestABacklogStartInACopiedVMHasNoWorktree(t *testing.T) {
+	f := launchAPIFixture(t, launchCaps("claude"))
+	vm := vmOf(t, f.st, f.uid, f.agent)
+	caps := launchCaps("claude")
+	caps.Worktree = true
+	f.connect(t, vm, caps)
+	like, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: f.agent.ID, Dir: "/home/u/site", Name: "site", IsRepo: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := f.st.SaveSessionDraftFor(f.uid, store.SessionDraft{Title: "In a VM", Prompt: "Fix it", AgentID: f.agent.ID, ProjectID: like.ID, Dir: like.Dir, Tool: "claude", Worktree: true, VM: true, VMFrom: "folder"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: vm.ID, Dir: "/home/ubuntu/reet/repos/site", Name: "site copy", IsRepo: true, CopiedFrom: like.ID, Temporary: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, _, raw := f.do(t, f.cookie, "POST", "/api/v2/session-backlog/"+d.ID+"/start", map[string]any{"version": d.Version, "prompt": d.Prompt, "vmProjectId": p.ID})
+	if code != 200 {
+		t.Fatalf("start %d %s", code, raw)
+	}
+	if sent := f.sent(); len(sent) != 1 || sent[0].Dir != p.Dir || sent[0].Worktree != "" {
+		t.Fatalf("the VM agent was sent %+v", sent)
+	}
+}

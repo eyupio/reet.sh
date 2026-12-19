@@ -23,6 +23,8 @@ import (
 //
 // A temporary project in a VM is the VM's reason to be: when its clone could
 // be deleted, the VM is destroyed on its host in place of that, disk and all.
+// A VM that holds a copy of a project's folder is ended by bringing its work
+// back beside that folder instead (bringWork), and is never simply destroyed.
 
 var (
 	// temporaryCheckEvery is how often temporary projects are looked at.
@@ -285,6 +287,21 @@ func (s *server) sweepTemporaryProject(uid int64, p store.FolderProject, now tim
 		keep("")
 		return
 	}
+	// A copy is not on GitHub, so nothing about it is deleted: its work is brought back once nothing has used it
+	// for two looks. Its host is asked, so a VM that stopped answering is brought back too; one called kept waits
+	// for its owner to start it again.
+	if p.CopiedFrom != "" {
+		if onVM && vm.KeptAt == 0 && s.terminals.Ready(uid, vmHost.ID) &&
+			vmIdleFor(vm.ID, s.newestSessionOn(uid, p.Host), now) >= temporaryCheckEvery && claimTemporary(uid, p.ID) {
+			defer releaseTemporary(uid, p.ID)
+			// What uses it, and the fence, are looked at once more, under the mark.
+			current, err := s.st.FolderProjectFor(uid, p.ID)
+			if err == nil && current.Temporary && current.Version == p.Version && !s.st.Fenced() && !s.temporaryInUse(uid, p) && !s.vmInUse(uid, p) {
+				s.bringWork(uid, p, vm, vmHost)
+			}
+		}
+		return
+	}
 	names, err := s.machineNames(uid)
 	if err != nil {
 		return
@@ -387,6 +404,105 @@ func (s *server) sweepTemporaryProject(uid int64, p store.FolderProject, now tim
 		return
 	}
 	s.event(uid, "system", "project-remove", "", detail)
+}
+
+// bringWork ends the copied VM vm, on host, by having host bring its work back beside the folder of the project p was
+// copied from, and records what came back as work waiting for the person. It reports whether the VM is gone. A VM
+// whose work did not come back is kept with its disk, never destroyed. One whose host cannot be asked now, or did
+// not say what became of it, is left as it is and asked again at a later look: a bring that ran out of time may still
+// have landed the work and destroyed the VM.
+func (s *server) bringWork(uid int64, p store.FolderProject, vm, host store.SyncAgent) (done bool) {
+	name, _, _ := strings.Cut(vm.Host, ".")
+	note := func(because string) {
+		if because != p.KeptBecause {
+			_ = s.st.SetFolderProjectKeptFor(uid, p.ID, because)
+		}
+	}
+	item := store.WorkItem{ProjectID: p.CopiedFrom, Host: host.ID, VM: name}
+	like, err := s.st.FolderProjectFor(uid, p.CopiedFrom)
+	if err != nil && !errors.Is(err, store.ErrFolderProjectNotFound) {
+		return false
+	}
+	if err != nil || like.Host != host.ID {
+		// Nowhere to bring it: it stays in the VM, shut down with its disk.
+		item.Failure = "The project " + name + " was copied from is gone."
+		if err == nil {
+			item.Failure = "The project " + name + " was copied from is on another machine now."
+		}
+		s.keepVM(uid, vm, host, name, item.Failure)
+		_ = s.st.PutProjectWorkFor(uid, item)
+		note(item.Failure)
+		return false
+	}
+	item.Dir = like.Dir
+	ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.VMBringCallTimeout)
+	result, err := s.terminals.EndVM(ctx, uid, host.ID, terminalproto.VMEnd{Name: name, Bring: &terminalproto.VMBring{Dir: like.Dir}})
+	cancel()
+	unheard := errors.Is(err, terminalbroker.ErrMachineTimeout) || errors.Is(err, terminalbroker.ErrMachineAnswer) ||
+		errors.Is(err, context.DeadlineExceeded) || err == nil && result.Reason == terminalproto.VMMakeTimedOut
+	switch {
+	case errors.Is(err, terminalbroker.ErrVMEndUnsupported) || err == nil && result.Reason == terminalproto.VMMakeDenied:
+		note(host.Host + " cannot bring " + name + "'s work back now: VMs or terminal access are off there. reet asks again once they are on.")
+		return false
+	case unheard:
+		note("reet could not hear whether " + name + "'s work came back. It asks " + host.Host + " again later.")
+		return false
+	case err != nil || result.Reason != "" && result.Reason != terminalproto.VMMakeFailed:
+		// Locked, busy or away: asked again later.
+		return false
+	case result.Reason == "":
+		if w := result.Work; w != nil && w.Files > 0 {
+			item.Branch, item.Patch, item.Files, item.Names = w.Branch, w.Patch, w.Files, w.Names
+			_ = s.st.PutProjectWorkFor(uid, item)
+		}
+		s.vmGone(uid, vm.ID)
+		s.auditBring(uid, p, vm, host, name, item)
+		return true
+	case result.Detail == "This machine has no VM called "+name+", so no work came back from it.":
+		// Most likely an earlier bring that ran out of time landed the work and destroyed the VM.
+		item.Failure = "reet lost track of " + name + "'s answer, so it cannot say whether its work came back. Look for the branch reet/vm-" +
+			name + " in " + like.Dir + ", or for " + like.Dir + ".reet-vm-" + name + ".patch beside it."
+		_ = s.st.PutProjectWorkFor(uid, item)
+		s.vmGone(uid, vm.ID)
+		return true
+	}
+	if at, landed := strings.CutPrefix(result.Detail, "The work of reet microVM "+name+" came back as "); landed {
+		if at, _, landed = strings.Cut(at, ", and the VM could not be removed"); landed {
+			// The work is safe beside the folder, so the VM is removed now with nothing in it lost.
+			if at == "reet/vm-"+name {
+				item.Branch = at
+			} else {
+				item.Patch = at
+			}
+			if at != "" {
+				_ = s.st.PutProjectWorkFor(uid, item)
+			}
+			if sentence := s.removeVM(uid, vm.ID, name, host); sentence != "" {
+				// Its host stopped it before landing the work, so it is down with its disk.
+				because := "reet brought " + name + "'s work back but could not destroy " + name + " by itself: " + sentence + " You can destroy it on Machines."
+				_ = s.st.MarkVMKept(uid, vm.ID, because, 0, time.Now().UnixMilli())
+				note(because)
+				return false
+			}
+			s.auditBring(uid, p, vm, host, name, item)
+			return true
+		}
+	}
+	// The host kept the VM, shut down with its disk, and said why.
+	_ = s.st.MarkVMKept(uid, vm.ID, result.Detail, 0, time.Now().UnixMilli())
+	item.Failure = result.Detail
+	_ = s.st.PutProjectWorkFor(uid, item)
+	note(result.Detail)
+	return false
+}
+
+// auditBring records a copied VM that its host destroyed once its work came back, with where the work is.
+func (s *server) auditBring(uid int64, p store.FolderProject, vm, host store.SyncAgent, name string, item store.WorkItem) {
+	names, _ := s.machineNames(uid)
+	detail := folderAuditDetail(p, names)
+	detail["agent"], detail["vm"], detail["host"], detail["copiedFrom"] = vm.ID, name, host.Host, p.CopiedFrom
+	detail["branch"], detail["patch"], detail["files"] = item.Branch, item.Patch, item.Files
+	s.event(uid, "system", "vm-bring", "", detail)
 }
 
 // folderProjectKeep answers POST /api/v2/folder-projects/{id}/keep: the person

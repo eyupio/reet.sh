@@ -1,6 +1,7 @@
 package api
 
 import (
+	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
@@ -85,4 +86,47 @@ func (s *server) resolveSessionStart(in sessionStart) startPlan {
 	}
 	s.isolateWorktree(in.uid, in.agentID, in.requestID, c)
 	return plan
+}
+
+// chatAgentMissing reports whether a machine's report says it cannot run
+// tool's reviewed chat: not installed, out of date, or switched off for the
+// account. A tool that is not a reviewed chat is not judged here.
+func chatAgentMissing(caps terminalproto.Capabilities, tool string) bool {
+	_, ok := caps.ChatAgent(tool)
+	return !ok && terminalproto.ReviewedChatTool(tool)
+}
+
+// outcomeAgentMissing is the first agent an outcome names that its project's
+// machine says it cannot run as a chat: the outcome's own, then any a stage
+// or a stage override names. Only what the machine said is judged. A machine
+// that never reported its chats is left to the first launch, as is an outcome
+// whose pipelines each work in a microVM of their own, which starts from its
+// own image rather than this machine.
+func (s *server) outcomeAgentMissing(uid int64, in gaffer.OutcomeInput) string {
+	if in.EachInVM {
+		return ""
+	}
+	project, err := s.st.FolderProjectFor(uid, in.ProjectID)
+	if err != nil {
+		return ""
+	}
+	caps, err := s.st.RemoteCapabilitiesFor(uid, project.Host)
+	if err != nil || !caps.Capabilities.ACP {
+		return ""
+	}
+	tools := []string{in.Tool}
+	for _, piece := range in.Sessions {
+		for _, stage := range piece.Stages {
+			tools = append(tools, stage.Tool)
+		}
+		for _, override := range piece.StageOverrides {
+			tools = append(tools, override.Tool)
+		}
+	}
+	for _, tool := range tools {
+		if tool != "" && chatAgentMissing(caps.Capabilities, tool) {
+			return tool
+		}
+	}
+	return ""
 }

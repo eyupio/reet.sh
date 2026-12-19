@@ -92,6 +92,8 @@ function onDesk(f,{only=false,fail=false}={}){
 async function open(width,theme='light',change=()=>{},height){
  const f=fixture();change(f)
  const w=await openWorkspace(browser,{width,height:height||(width<500?844:width<1000?1112:900),theme,touch:width<1000,routes:f.routes})
+ // Keep age labels relative to the fixture even when earlier browser cases take over a minute.
+ await w.page.clock.setFixedTime(now)
  await w.page.addInitScript(()=>{window.EventSource=class{addEventListener(){}close(){}}})
  await w.page.goto(`${base}/`)
  return {...w,f}
@@ -475,8 +477,9 @@ try{
   try{
    await expect(section(page,'Waiting for you')).toContainText('Nothing is waiting for you.')
    await page.getByRole('group',{name:'Home view',exact:true}).getByRole('button',{name:'Continue working',exact:true}).click()
-   await expect(page.getByRole('region',{name:'Nothing running outside your Desks.',exact:true})).toBeVisible()
-   await expect(page.getByRole('region',{name:'Start work',exact:true})).toHaveCount(0)
+   const start=section(page,'Start work')
+   await expect(start.getByText('Nothing running outside your Desks.',{exact:true})).toBeVisible()
+   await expect(start).not.toContainText('No sessions running.')
    await expect(page.getByRole('region',{name:'On your Desks',exact:true})).toContainText('2 shells running')
    await expect(page.locator('.workspace-heading .counts')).toHaveText('0 waiting for you · 2 shells on Desks')
    await expect(page.getByRole('main')).not.toContainText('Desk idle shell')

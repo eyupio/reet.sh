@@ -1779,7 +1779,7 @@ try {
   }
   for (const n of [1,2,3]) routes[`/api/v2/folder-projects/clones/${'c'.repeat(31)}${n}`] = () => ({state:'done', project:ends[`${'c'.repeat(31)}${n}`]})
   const {context,page,errors,box} = await launch({projects:[fproject('fp1','Store rewrite','a1','/home/dev/store',{remote:'acme/store'}), fproject('fp3','Site','a1','/home/dev/site',{remote:'acme/site',position:2})], routes,
-   answer: (body, n) => n === 1 ? {status:404, json:{error:'not found', code:'not_found'}} : session(`vm-${body.requestId.slice(0,8)}`, body.agentId, body.title, {createdAt:Date.now(),updatedAt:Date.now()})})
+   answer: (body, n) => n === 1 ? {status:409, json:{error:'That microVM was destroyed.', code:'vm_destroyed'}} : session(`vm-${body.requestId.slice(0,8)}`, body.agentId, body.title, {createdAt:Date.now(),updatedAt:Date.now()})})
   await page.goto(`${base}/?projects=fp1,fp3`); await openQuick(page)
   await expect.poll(() => sentenceText(page)).toContain('on 2 projects at studio in a reet microVM each')
   await prompt(page).fill('Tidy up')

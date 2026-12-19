@@ -194,7 +194,8 @@ func TestStartMatrixDirectSession(t *testing.T) {
 	}
 	viaHTTP, _ := out["id"].(string)
 	args := map[string]any{"machine": m.agent.ID, "agent": "opencode", "folder": matrixDir, "model": matrixModel, "effort": matrixEffort, "prompt": matrixPrompt}
-	answer, err := m.srv.s.gafferStartAgentSession(context.Background(), m.uid, args)
+	turn := gaffer.WithToolCall(context.Background(), "conversation-1", "turn-1")
+	answer, err := m.srv.s.gafferStartAgentSession(turn, m.uid, args)
 	if err != nil {
 		t.Fatalf("Gaffer start: %v", err)
 	}
@@ -211,30 +212,52 @@ func TestStartMatrixDirectSession(t *testing.T) {
 		}
 		sameDifferences(t, fmt.Sprintf("route %d's reserved and sent creates", i), differences(viewOf(reserved), viewOf(sent[i])), nil)
 	}
-	// The same request again: Start an agent's request id answers the session
-	// it started; Gaffer's tool has no request id, so it starts another.
+	// The shared resolution, given what Start an agent was sent, resolves to
+	// the create Start an agent sent: the comparison its handler is moved
+	// onto it with.
+	asked := terminalproto.Create{Tool: "opencode", Structured: true, Dir: matrixDir, ProjectID: m.project.ID, Model: matrixModel, Effort: matrixEffort, Prompt: matrixPrompt}
+	plan := m.srv.s.resolveSessionStart(sessionStart{uid: m.uid, agentID: m.agent.ID, requestID: request, create: asked})
+	if plan.Blocking != nil || len(plan.Applied) != 0 {
+		t.Fatalf("the shared resolution of Start an agent's request: %+v", plan)
+	}
+	sameDifferences(t, "the shared resolution and Start an agent's create", differences(viewOf(plan.Create), viewOf(sent[0])), nil)
+	// The same request again: each route answers the session it started. Gaffer's
+	// tool keys its request on the turn and the arguments.
 	if status, out, body = m.create(t, start); status != 200 || out["id"] != viaHTTP {
 		t.Fatalf("HTTP retry: %d %s", status, body)
 	}
-	if _, err = m.srv.s.gafferStartAgentSession(context.Background(), m.uid, args); err != nil {
-		t.Fatalf("Gaffer retry: %v", err)
+	again, err := m.srv.s.gafferStartAgentSession(turn, m.uid, args)
+	if err != nil || again["session"].(map[string]any)["id"] != viaGaffer || again["already_started"] != true {
+		t.Fatalf("Gaffer retry: %v %v", again, err)
+	}
+	if sent := m.sent(); len(sent) != 2 {
+		t.Fatalf("a retry of both routes sent %d creates in all, want 2", len(sent))
+	}
+	// The same words in a later turn are a new request.
+	if _, err = m.srv.s.gafferStartAgentSession(gaffer.WithToolCall(context.Background(), "conversation-1", "turn-2"), m.uid, args); err != nil {
+		t.Fatalf("Gaffer start in a later turn: %v", err)
 	}
 	m.waitSent(t, 3)
-	if sent := m.sent(); len(sent) != 3 {
-		t.Fatalf("a retry of both routes sent %d creates in all, want the recorded 3 (Gaffer's tool launches twice)", len(sent))
-	}
-	// With a starred default and no model or effort named, neither direct route
-	// applies the star on the server: Start an agent fills it in the browser,
-	// and Gaffer's tool sends the agent's own default. A Factory stage that
-	// names no model gets the star (TestStartMatrixDelivery's code stage).
+	// With a starred default and no model or effort named, Gaffer's tool starts
+	// on the star, as a Factory stage does, and says it filled them in. Start an
+	// agent fills it in the browser, so its server leaves a blank as sent.
 	m.starDefault(t)
 	delete(args, "model")
 	delete(args, "effort")
-	if _, err = m.srv.s.gafferStartAgentSession(context.Background(), m.uid, args); err != nil {
+	answer, err = m.srv.s.gafferStartAgentSession(turn, m.uid, args)
+	if err != nil {
 		t.Fatalf("Gaffer start without a model: %v", err)
 	}
-	if last := m.waitSent(t, 4)[3]; last.Model != "" || last.Effort != "" {
-		t.Fatalf("recorded: Gaffer's tool applies no starred default, now %q %q", last.Model, last.Effort)
+	if last := m.waitSent(t, 4)[3]; last.Model != matrixModel || last.Effort != matrixEffort {
+		t.Fatalf("Gaffer's tool started on %q %q, want the starred default", last.Model, last.Effort)
+	}
+	want := []startApplied{{"model", matrixModel, "your starred default"}, {"effort", matrixEffort, "your starred default"}}
+	if !reflect.DeepEqual(answer["applied"], want) {
+		t.Fatalf("Gaffer's answer says it filled in %v, want %v", answer["applied"], want)
+	}
+	asked.Model, asked.Effort = "", ""
+	if plan = m.srv.s.resolveSessionStart(sessionStart{uid: m.uid, agentID: m.agent.ID, requestID: terminalbroker.ID(), create: asked}); plan.Create.Model != "" || plan.Create.Effort != "" {
+		t.Fatalf("Start an agent's resolution filled in %q %q", plan.Create.Model, plan.Create.Effort)
 	}
 }
 

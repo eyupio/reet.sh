@@ -49,6 +49,21 @@ func SessionTextAllowed(ctx context.Context) bool {
 	return !set || allowed
 }
 
+type toolCallKey struct{}
+
+// WithToolCall marks ctx with the Gaffer turn a tool call belongs to.
+func WithToolCall(ctx context.Context, conversation, turn string) context.Context {
+	return context.WithValue(ctx, toolCallKey{}, conversation+"/"+turn)
+}
+
+// ToolCallFrom is the turn WithToolCall marked ctx with: the same for every
+// call Gaffer makes while answering that turn, so a tool can tell a call it
+// repeats (its answer was lost) from a new request in a later turn.
+func ToolCallFrom(ctx context.Context) (string, bool) {
+	turn, ok := ctx.Value(toolCallKey{}).(string)
+	return turn, ok && turn != ""
+}
+
 // forProvider marks a tool call with whether its result may carry session
 // text to the provider that will read it.
 func (s *Service) forProvider(ctx context.Context, uid int64, provider string) context.Context {
@@ -200,7 +215,7 @@ func (s *Service) runHostTool(ctx context.Context, job *chatJob, c store.GafferC
 	if host == nil {
 		return "", false, errors.New("reet's tools are not available just now. Nothing was run.")
 	}
-	result, callErr := (*host).CallGafferTool(s.forProvider(ctx, job.uid, job.provider), job.uid, tool.Name, json.RawMessage(args))
+	result, callErr := (*host).CallGafferTool(WithToolCall(s.forProvider(ctx, job.uid, job.provider), c.ID, turn.ID), job.uid, tool.Name, json.RawMessage(args))
 	record.State, record.Result = "ran", result
 	if callErr != nil {
 		record.State, record.Result = "failed", callErr.Error()
@@ -271,7 +286,7 @@ func (s *Service) AnswerTool(ctx context.Context, uid int64, conversation, turn,
 	if err = s.store.ResolveGafferTurnToolFor(uid, conversation, turn, tool, "pending", "approved", ""); err != nil {
 		return store.GafferTurn{}, ErrToolClosed
 	}
-	result, callErr := (*host).CallGafferTool(s.forProvider(ctx, uid, asked.ProviderID), uid, pending.Name, json.RawMessage(pending.Args))
+	result, callErr := (*host).CallGafferTool(WithToolCall(s.forProvider(ctx, uid, asked.ProviderID), conversation, turn), uid, pending.Name, json.RawMessage(pending.Args))
 	state := "ran"
 	if callErr != nil {
 		state, result = "failed", callErr.Error()

@@ -50,6 +50,18 @@ func (s *Service) launchDefaultsFor(uid int64, agentID string) (launchDefaults, 
 	return d, nil
 }
 
+// SessionDefaults is the model and effort a chat of tool on agentID starts
+// on when the request names none: the agent's starred default, as a Factory
+// stage gets it. A value the request names is kept.
+func (s *Service) SessionDefaults(uid int64, agentID, tool, model, effort string) (string, string, error) {
+	d, err := s.launchDefaultsFor(uid, agentID)
+	if err != nil {
+		return model, effort, err
+	}
+	model, effort = d.fill(tool, model, effort, "")
+	return model, effort, nil
+}
+
 // presetStages gives every stage of pieces, and the backups it can move to,
 // the model and effort its agent's default favourite carries, where they name
 // none.

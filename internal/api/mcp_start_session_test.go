@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
@@ -142,6 +143,20 @@ func TestAReadOnlyAskForAStartThatIsGoneStartsNothing(t *testing.T) {
 	_, err := f.srv.s.startAgentSession(f.uid, sessionStartInput{RequestID: strings.Repeat("a", 32), Machine: f.agent, ProjectID: like.ID, Tool: "opencode", Prompt: "Hi", By: "mcp", ReadOnly: true})
 	refusedWith(t, err, "reet no longer holds that start. Ask again with a new request_id to start one.")
 	if sent := f.sentRequests(); len(sent) != 0 || f.srv.s.startKnown(f.uid, strings.Repeat("a", 32)) {
+		t.Fatalf("something started: %+v", sent)
+	}
+}
+
+// Gaffer's call let through its Ask gate as a read never starts, even when the start it read has gone since.
+func TestAGafferReadOfAStartThatIsGoneStartsNothing(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{caps: vmReady})
+	like := f.savedLike(t, "acme/site")
+	user, _, _ := f.st.UserByID(f.uid)
+	rid := strings.Repeat("a", 32)
+	_, err := f.srv.s.executeMCP(gaffer.AskSkippedContext(t.Context()), nil, mcpAccess{User: user, Connection: store.MCPConnection{Name: "Gaffer", Scope: "write", Kind: "gaffer"}},
+		"http://localhost", startAgentSessionTool, map[string]any{"machine": f.agent, "agent": "opencode", "project_id": like.ID, "prompt": "Hi", "request_id": rid})
+	refusedWith(t, err, "reet no longer holds that start. Ask again with a new request_id to start one.")
+	if sent := f.sentRequests(); len(sent) != 0 || f.srv.s.startKnown(f.uid, rid) {
 		t.Fatalf("something started: %+v", sent)
 	}
 }

@@ -55,6 +55,9 @@ type askSkippedKey struct{}
 // must then read and never start, whatever has changed since it said so.
 func AskSkipped(ctx context.Context) bool { return ctx.Value(askSkippedKey{}) == true }
 
+// AskSkippedContext marks ctx as a call whose Ask gate was skipped, as AskSkipped reads it.
+func AskSkippedContext(ctx context.Context) context.Context { return context.WithValue(ctx, askSkippedKey{}, true) }
+
 // forProvider marks a tool call with whether its result may carry session
 // text to the provider that will read it.
 func (s *Service) forProvider(ctx context.Context, uid int64, provider string) context.Context {
@@ -202,7 +205,7 @@ func (s *Service) runHostTool(ctx context.Context, job *chatJob, c store.GafferC
 			ReadsStart(uid int64, name string, args json.RawMessage) bool
 		}); ok && skip.ReadsStart(job.uid, tool.Name, json.RawMessage(args)) {
 			tool.Mode, record.Mode = "allow", "allow" // reads a start that is already made: nothing to approve
-			ctx = context.WithValue(ctx, askSkippedKey{}, true)
+			ctx = AskSkippedContext(ctx)
 		}
 	}
 	if tool.Mode == "ask" {

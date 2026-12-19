@@ -356,10 +356,10 @@ try{
       const why='The work order names “reports-api”, which does not match exactly one of your projects. Choose the project it should run in, then read the work order again.'
       await expect(dialog.getByText(why,{exact:true})).toBeVisible()
       await expect(select).toHaveAttribute('aria-describedby',/unmatched/)
-      // The note sits under Project without stretching the Agent field beside it.
+      // The note sits under Project without stretching the Sessions field beside it.
       const agent=dialog.getByRole('combobox',{name:'Agent',exact:true})
       expect(await agent.evaluate(el=>el.selectedOptions[0]?.textContent)).toBe('Choose a project first')
-      const [p,a]=[await select.boundingBox(),await agent.boundingBox()]
+      const [p,a]=[await select.boundingBox(),await dialog.getByRole('combobox',{name:'Sessions',exact:true}).boundingBox()]
       expect(Math.abs(a.height-p.height)).toBeLessThanOrEqual(1)
       if(width>500)expect(Math.abs(a.y-p.y)).toBeLessThanOrEqual(1)
       expect(await holeAfterFields(dialog)).toBeLessThanOrEqual(48)

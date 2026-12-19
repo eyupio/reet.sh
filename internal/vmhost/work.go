@@ -529,9 +529,10 @@ type givenWork struct {
 }
 
 // GiveWork reads the state file, and in the work's folder, as uid and gid: adds everything, commits what is
-// uncommitted ("Work left uncommitted in reet microVM <VM>") onto HEAD, points branch reet/vm-<VM> at the result,
-// and writes to dst a tar of work.json then work.bundle (git bundle create <Base>..reet/vm-<VM>), or for Plain,
-// work.patch (git diff --binary <Base> reet/vm-<VM>). No changes: work.json with Files 0 and nothing else. No state
+// uncommitted ("Work left uncommitted in reet microVM <VM>") onto HEAD, points refs/reet-work/vm-<VM> at the result
+// (outside refs/heads, where a copied branch called reet would block reet/vm-<VM>), and writes to dst a tar of
+// work.json then work.bundle (git bundle create <Base>..refs/reet-work/vm-<VM>), or for Plain, work.patch (git diff
+// --binary <Base> refs/reet-work/vm-<VM>). No changes: work.json with Files 0 and nothing else. No state
 // file: nothing. Before anything else it zeroes dst's first block, so a give that fails leaves nothing to read.
 func GiveWork(state, dst string, uid, gid int) error {
 	data, err := os.ReadFile(state)
@@ -616,7 +617,7 @@ func GiveWork(state, dst string, uid, gid int) error {
 			return err
 		}
 	}
-	branch := "refs/heads/reet/vm-" + s.VM
+	branch := workRef(s.VM)
 	if _, err := git(nil, "update-ref", branch, tip); err != nil {
 		return err
 	}
@@ -738,8 +739,9 @@ type Landed struct {
 	Names         []string
 }
 
-// Land reads out (the VM's out.raw) and lands it beside dir: git fetch of the bundle into refs/heads/reet/vm-<vm>
-// after git bundle verify, refusing an existing branch; or <dir>.reet-vm-<vm>.patch opened O_EXCL. Which of the two
+// Land reads out (the VM's out.raw) and lands it beside dir: git fetch of the bundle into branch reet/vm-<vm> after git
+// bundle verify, refusing an existing branch, or into reet-vm-<vm> where another ref blocks that name (a branch called
+// reet does); or <dir>.reet-vm-<vm>.patch opened O_EXCL. Which of the two
 // it takes is the host's own word, the manifest it packed into the in.tar beside out. It never touches the
 // checked-out branch or the working tree. Names from the guest are cleaned, cut to 300 bytes on a rune boundary, and
 // capped at 20 (P6). Errors are sentences for the person.
@@ -844,9 +846,11 @@ func Land(ctx context.Context, out, dir, vm string) (Landed, error) {
 	}
 	landed.Branch = "reet/vm-" + vm
 	ref := "refs/heads/" + landed.Branch
-	exists := fmt.Errorf("%s already has a branch %s, so the work in reet microVM %s was not brought back. Rename or delete that branch, then try again.", dir, landed.Branch, vm)
+	exists := func() error {
+		return fmt.Errorf("%s already has a branch %s, so the work in reet microVM %s was not brought back. Rename or delete that branch, then try again.", dir, landed.Branch, vm)
+	}
 	if _, err := workGit(ctx, dir, env, "rev-parse", "--verify", "-q", ref); err == nil {
-		return Landed{}, exists
+		return Landed{}, exists()
 	}
 	if _, err := workGit(ctx, dir, env, "bundle", "list-heads", bundle); err != nil {
 		return Landed{}, unread
@@ -860,21 +864,28 @@ func Land(ctx context.Context, out, dir, vm string) (Landed, error) {
 	scratch := "refs/reet/landing/vm-" + vm
 	defer workGit(context.WithoutCancel(ctx), dir, env, "update-ref", "-d", scratch)
 	if _, err := workGit(ctx, dir, env, "-c", "transfer.fsckObjects=true", "-c", "maintenance.auto=false", "-c", "gc.auto=0",
-		"fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", bundle, "+"+ref+":"+scratch); err != nil {
+		"fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", bundle, "+"+workRef(vm)+":"+scratch); err != nil {
 		return Landed{}, failed
 	}
 	tip, err := workGit(ctx, dir, env, "rev-parse", "--verify", scratch+"^{commit}")
 	if err != nil {
 		return Landed{}, failed
 	}
-	if _, err := workGit(ctx, dir, env, "update-ref", ref, strings.TrimSpace(string(tip)), ""); err != nil {
-		if _, err := workGit(ctx, dir, env, "rev-parse", "--verify", "-q", ref); err == nil {
-			return Landed{}, exists
+	for _, branch := range []string{landed.Branch, "reet-vm-" + vm} {
+		landed.Branch, ref = branch, "refs/heads/"+branch
+		if _, err := workGit(ctx, dir, env, "update-ref", ref, strings.TrimSpace(string(tip)), ""); err == nil {
+			return landed, nil
 		}
-		return Landed{}, failed
+		if _, err := workGit(ctx, dir, env, "rev-parse", "--verify", "-q", ref); err == nil {
+			return Landed{}, exists()
+		}
+		// Not there, so another ref blocks the name, as a branch called reet blocks reet/vm-<vm>: the next is tried.
 	}
-	return landed, nil
+	return Landed{}, failed
 }
+
+// workRef is the ref a guest hands its work over under, in the bundle.
+func workRef(vm string) string { return "refs/reet-work/vm-" + vm }
 
 // plainEntry is whether h is a plain file called name of at most max bytes. A sparse entry is refused: the reader
 // reports it as a plain file whose size is what it expands to, not what the disk holds. What GiveWork writes never

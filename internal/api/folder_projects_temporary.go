@@ -468,12 +468,13 @@ func (s *server) bringWork(uid int64, p store.FolderProject, vm, host store.Sync
 	case result.Detail == "This machine has no VM called "+name+", so no work came back from it.":
 		// Most likely an earlier bring that ran out of time landed the work and destroyed the VM.
 		item.Failure = "reet lost track of " + name + "'s answer, so it cannot say whether its work came back. Look for the branch reet/vm-" +
-			name + " in " + like.Dir + ", or for " + like.Dir + ".reet-vm-" + name + ".patch beside it."
+			name + " or reet-vm-" + name + " in " + like.Dir + ", or for " + like.Dir + ".reet-vm-" + name + ".patch beside it."
 		s.putWorkFailure(uid, item)
 		s.vmGone(uid, vm.ID)
 		return true, ""
 	}
-	// Only the branch reet/vm-NAME, or the patch FOLDER.reet-vm-NAME.patch beside the folder, count; any other sentence
+	// Only the branch reet/vm-NAME (or reet-vm-NAME, where a branch called reet blocked it), or the patch
+	// FOLDER.reet-vm-NAME.patch beside the folder, count; any other sentence
 	// is a failure, and the VM is kept. FOLDER is the folder as its host resolved it, symlinks followed, so it need not
 	// be the saved path: any clean absolute folder is taken, and the machine itself refuses to merge or discard a patch
 	// that is not beside its own resolved folder.
@@ -483,7 +484,7 @@ func (s *server) bringWork(uid int64, p store.FolderProject, vm, host store.Sync
 	}
 	folder, patch := strings.CutSuffix(at, ".reet-vm-"+name+".patch")
 	patch = patch && path.IsAbs(folder) && path.Clean(folder) == folder && folder != "/"
-	if landed && (at == "reet/vm-"+name || patch) {
+	if landed && (at == "reet/vm-"+name || at == "reet-vm-"+name || patch) {
 		// The work is safe beside the folder, so the VM is removed now with nothing in it lost.
 		if patch {
 			item.Patch = at

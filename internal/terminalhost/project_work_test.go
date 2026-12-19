@@ -252,10 +252,33 @@ func TestAMergeGitDidNotFinishIsPutBackOrSaidSo(t *testing.T) {
 // Only a branch a VM's work landed on is merged or discarded, whatever the request was let through with.
 func TestLandedWorkTouchesOnlyAVMBranch(t *testing.T) {
 	home, dir := landedRepo(t)
-	testGit(t, dir, "branch", "keep-me")
-	refusedSaying(t, landWork(t, home, terminalproto.ProjectWork{Action: "discard", Dir: dir, Branch: "keep-me"}),
-		"keep-me is not work from a reet microVM, so nothing was changed.")
-	testGit(t, dir, "rev-parse", "--verify", "refs/heads/keep-me")
+	for _, branch := range []string{"keep-me", "reet-vm-", "reet/vm-Bad", "reet-vm-a/b", "reet/x-vm-a"} {
+		testGit(t, dir, "branch", branch)
+		refusedSaying(t, landWork(t, home, terminalproto.ProjectWork{Action: "discard", Dir: dir, Branch: branch}),
+			branch+" is not work from a reet microVM, so nothing was changed.")
+		testGit(t, dir, "rev-parse", "--verify", "refs/heads/"+branch)
+	}
+}
+
+// Work landed as reet-vm-NAME, where a branch called reet blocked reet/vm-NAME, merges and discards as the other does.
+func TestWorkLandedAsReetVMNameMergesAndDiscards(t *testing.T) {
+	home, dir := landedRepo(t)
+	testGit(t, dir, "branch", "-m", "reet/vm-vm-a", "reet-vm-vm-a")
+	testGit(t, dir, "branch", "reet")
+	tip := testGit(t, dir, "rev-parse", "reet-vm-vm-a")
+	if r := landWork(t, home, terminalproto.ProjectWork{Action: "merge", Dir: dir, Branch: "reet-vm-vm-a"}); r != (terminalproto.ProjectWorkResult{}) {
+		t.Fatalf("merge answered %+v", r)
+	}
+	if head := testGit(t, dir, "rev-parse", "HEAD"); head != tip {
+		t.Fatalf("HEAD is %s, want %s", head, tip)
+	}
+	if r := landWork(t, home, terminalproto.ProjectWork{Action: "discard", Dir: dir, Branch: "reet-vm-vm-a"}); r != (terminalproto.ProjectWorkResult{}) {
+		t.Fatalf("discard answered %+v", r)
+	}
+	if _, err := testGitErr(dir, "rev-parse", "--verify", "refs/heads/reet-vm-vm-a"); err == nil {
+		t.Fatal("the work's branch is still there")
+	}
+	testGit(t, dir, "rev-parse", "--verify", "refs/heads/reet")
 }
 
 func TestDiscardDeletesTheBranchOrThePatchOnly(t *testing.T) {

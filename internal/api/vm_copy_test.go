@@ -273,7 +273,7 @@ func TestABringOfAVMTheHostNoLongerHasSaysWhereToLook(t *testing.T) {
 		return terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: "This machine has no VM called vm-1, so no work came back from it."}
 	})
 	f.idleTwice(t)
-	want := "reet lost track of vm-1's answer, so it cannot say whether its work came back. Look for the branch reet/vm-vm-1 in " +
+	want := "reet lost track of vm-1's answer, so it cannot say whether its work came back. Look for the branch reet/vm-vm-1 or reet-vm-vm-1 in " +
 		like.Dir + ", or for " + like.Dir + ".reet-vm-vm-1.patch beside it."
 	if items := f.work(t); len(items) != 1 || items[0].Failure != want {
 		t.Fatalf("the work waiting: %+v", items)
@@ -402,19 +402,22 @@ func TestRemovingACopiedProjectWaitsForItsVM(t *testing.T) {
 }
 
 // Ruling 1 with a branch: the work is recorded as the branch it landed as.
+// Either form a host lands a branch as counts: reet-vm-NAME is where a branch called reet blocked reet/vm-NAME.
 func TestABringThatLandedAsABranchButLeftTheVMRecordsTheBranch(t *testing.T) {
-	f, _, _, _ := copiedVM(t, func(op terminalproto.VMEnd) terminalproto.VMEndResult {
-		if op.Bring != nil {
-			return terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: "The work of reet microVM vm-1 came back as reet/vm-vm-1, and the VM could not be removed: it is busy"}
+	for _, branch := range []string{"reet/vm-vm-1", "reet-vm-vm-1"} {
+		f, _, _, _ := copiedVM(t, func(op terminalproto.VMEnd) terminalproto.VMEndResult {
+			if op.Bring != nil {
+				return terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: "The work of reet microVM vm-1 came back as " + branch + ", and the VM could not be removed: it is busy"}
+			}
+			return terminalproto.VMEndResult{}
+		})
+		f.idleTwice(t)
+		if items := f.work(t); len(items) != 1 || items[0].Branch != branch || items[0].Patch != "" || items[0].Failure != "" {
+			t.Fatalf("%s: the work waiting: %+v", branch, items)
 		}
-		return terminalproto.VMEndResult{}
-	})
-	f.idleTwice(t)
-	if items := f.work(t); len(items) != 1 || items[0].Branch != "reet/vm-vm-1" || items[0].Patch != "" || items[0].Failure != "" {
-		t.Fatalf("the work waiting: %+v", items)
-	}
-	if got := f.enrolled(t); len(got) != 1 {
-		t.Fatalf("still enrolled: %v", got)
+		if got := f.enrolled(t); len(got) != 1 {
+			t.Fatalf("%s: still enrolled: %v", branch, got)
+		}
 	}
 }
 

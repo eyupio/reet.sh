@@ -43,7 +43,7 @@ func steersGit(path string) bool {
 var inProgress = []string{"MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "sequencer"}
 
 // LandedWork merges into its folder, or discards, the work a reet microVM brought back beside it: branch
-// reet/vm-<VM> in the folder, or the patch <folder>.reet-vm-<VM>.patch beside it. It never loses what the person has
+// reet/vm-<VM> (or reet-vm-<VM>) in the folder, or the patch <folder>.reet-vm-<VM>.patch beside it. It never loses what the person has
 // not committed: a merge that would touch it, that conflicts, or that git refuses, leaves the folder exactly as it
 // was, and the answer is a refusal with a sentence for the person. A merged branch stays (a discard deletes it); an
 // applied patch is removed. Work that is gone already is discarded.
@@ -59,7 +59,12 @@ func LandedWork(ctx context.Context, home string, w terminalproto.ProjectWork) t
 	if w.Patch != "" {
 		return landedPatch(ctx, dir, w)
 	}
-	if name, ok := strings.CutPrefix(w.Branch, "reet/vm-"); !ok || !landedNameRE.MatchString(name) {
+	// reet/vm-<VM>, or reet-vm-<VM> where a branch called reet blocked that name.
+	name, ok := strings.CutPrefix(w.Branch, "reet/vm-")
+	if !ok {
+		name, ok = strings.CutPrefix(w.Branch, "reet-vm-")
+	}
+	if !ok || !landedNameRE.MatchString(name) {
 		return refuseWork("%s is not work from a reet microVM, so nothing was changed.", w.Branch)
 	}
 	if info, err := os.Lstat(filepath.Join(dir, ".git")); err != nil || !info.IsDir() {

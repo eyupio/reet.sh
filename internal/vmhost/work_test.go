@@ -774,15 +774,41 @@ func TestGiveAndLandBringsAPlainFolderAsAPatch(t *testing.T) {
 	}
 }
 
+// A host repository with a branch called reet cannot also hold reet/vm-NAME: the guest still gives its work, and the
+// host lands it as reet-vm-NAME instead, saying so.
+func TestAReetBranchLandsTheWorkAsReetVMName(t *testing.T) {
+	needGit(t)
+	src := newWorkRepo(t)
+	runTestGit(t, src, "branch", "reet") // copied into the guest too
+	out, _ := giveBack(t, src, func(work string) { writeFile(t, filepath.Join(work, "new.txt"), "new\n") })
+	landed, err := Land(context.Background(), out, src, "vm-ab12")
+	if err != nil || landed.Branch != "reet-vm-vm-ab12" || landed.Files != 1 {
+		t.Fatalf("landed %+v, %v", landed, err)
+	}
+	if files := runTestGit(t, src, "ls-tree", "-r", "--name-only", "reet-vm-vm-ab12"); files != "a.txt\nnew.txt" {
+		t.Fatalf("the branch holds %q", files)
+	}
+	if refs := runTestGit(t, src, "for-each-ref", "--format=%(refname)", "refs/reet/", "refs/reet-work/", "refs/heads/reet/"); refs != "" {
+		t.Fatalf("refs left: %q", refs)
+	}
+}
+
 // Only a branch that is there is said to be there: a branch that cannot be made for another reason says only that.
 func TestLandSaysABranchIsThereOnlyWhenItIs(t *testing.T) {
 	needGit(t)
 	src := newWorkRepo(t)
 	out, _ := giveBack(t, src, func(work string) { writeFile(t, filepath.Join(work, "new.txt"), "new\n") })
-	runTestGit(t, src, "branch", "reet") // refs/heads/reet is a file, so refs/heads/reet/vm-vm-ab12 cannot be made
+	runTestGit(t, src, "branch", "reet")              // blocks reet/vm-vm-ab12
+	runTestGit(t, src, "branch", "reet-vm-vm-ab12/x") // and blocks reet-vm-vm-ab12
 	_, err := Land(context.Background(), out, src, "vm-ab12")
 	if want := "The work in reet microVM vm-ab12 could not be brought back to " + src + "."; err == nil || err.Error() != want {
 		t.Fatalf("err = %v, want %q", err, want)
+	}
+	runTestGit(t, src, "branch", "-D", "reet-vm-vm-ab12/x")
+	runTestGit(t, src, "branch", "reet-vm-vm-ab12")
+	_, err = Land(context.Background(), out, src, "vm-ab12")
+	if err == nil || !strings.Contains(err.Error(), "already has a branch reet-vm-vm-ab12,") {
+		t.Fatalf("err = %v", err)
 	}
 }
 

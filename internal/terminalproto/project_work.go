@@ -14,8 +14,9 @@ func SupportsProjectWork(features string) bool {
 	return ParseFeatures(features).Has(ProjectWorkFeature)
 }
 
-// workBranchRE is the branch a VM's work lands on: reet/vm-<VM name>.
-var workBranchRE = regexp.MustCompile(`^reet/vm-[a-z0-9][a-z0-9-]{0,30}$`)
+// workBranchRE is the branch a VM's work lands on: reet/vm-<VM name>, or reet-vm-<VM name> where a branch called reet
+// blocks that name.
+var workBranchRE = regexp.MustCompile(`^reet[/-]vm-[a-z0-9][a-z0-9-]{0,30}$`)
 
 func validPatch(p string) bool {
 	return validDir(p) && strings.HasSuffix(p, ".patch") && path.Clean(p) == p

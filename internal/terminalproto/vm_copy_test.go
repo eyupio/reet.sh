@@ -10,7 +10,8 @@ func TestVMMessagesRefuseWhatTheyCannotMean(t *testing.T) {
 	copyOf := &VMCopy{Dir: "/home/a/site", Name: "site"}
 	good := []Body{VMMake{Name: "vm-a", Copy: copyOf}, VMEnd{Name: "vm-a", Bring: &VMBring{Dir: "/home/a/site"}},
 		VMEndResult{Work: &VMWork{Branch: "reet/vm-a", Files: 2, Names: []string{"a.go"}}},
-		ProjectWork{Action: "merge", Dir: "/home/a/site", Branch: "reet/vm-a"}, ProjectWork{Action: "discard", Dir: "/home/a/site", Patch: "/home/a/site.reet-vm-a.patch"}}
+		ProjectWork{Action: "merge", Dir: "/home/a/site", Branch: "reet/vm-a"}, ProjectWork{Action: "discard", Dir: "/home/a/site", Patch: "/home/a/site.reet-vm-a.patch"},
+		VMEndResult{Work: &VMWork{Branch: "reet-vm-a", Files: 1}}, ProjectWork{Action: "merge", Dir: "/home/a/site", Branch: "reet-vm-a"}}
 	for _, b := range good {
 		if _, err := Encode(testMessage(b)); err != nil {
 			t.Fatalf("%+v: %v", b, err)
@@ -25,6 +26,7 @@ func TestVMMessagesRefuseWhatTheyCannotMean(t *testing.T) {
 		VMEnd{Name: "vm-a", Keep: true, Bring: &VMBring{Dir: "/home/a/site"}}, VMEnd{Name: "vm-a", Bring: &VMBring{Dir: "site"}},
 		VMEndResult{Reason: VMMakeDenied, Work: &VMWork{}}, VMEndResult{Work: &VMWork{Names: names}},
 		VMEndResult{Work: &VMWork{Branch: "main"}}, VMEndResult{Work: &VMWork{Names: []string{"a\nb"}}},
+		VMEndResult{Work: &VMWork{Branch: "reet_vm-a"}}, ProjectWork{Action: "merge", Dir: "/home/a/site", Branch: "reet-vm-a/b"},
 		ProjectWork{Action: "merge", Dir: "/home/a/site", Branch: "main"}, ProjectWork{Action: "merge", Dir: "/home/a/site"},
 		ProjectWork{Action: "burn", Dir: "/home/a/site", Branch: "reet/vm-a"},
 		ProjectWork{Action: "merge", Dir: "/home/a/site", Branch: "reet/vm-a", Patch: "/x.patch"},

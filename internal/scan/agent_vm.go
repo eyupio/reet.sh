@@ -28,6 +28,7 @@ import (
 	"unicode"
 
 	"github.com/eyupio/reet.sh/internal/clientconfig"
+	"github.com/eyupio/reet.sh/internal/terminalhost"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 	"github.com/eyupio/reet.sh/internal/vmegress"
 	"github.com/eyupio/reet.sh/internal/vmhost"
@@ -66,6 +67,8 @@ type vmSettings struct {
 	CAs        []vmegress.CA       `json:"cas,omitempty"`
 	// TemplateFenceable is whether the template can run fenced.
 	TemplateFenceable bool `json:"templateFenceable,omitempty"`
+	// TemplateCopies is whether the template has reet-work.service, so a folder can be copied into a VM.
+	TemplateCopies bool `json:"templateCopies,omitempty"`
 	// Relays are the controller's relays spliced at the last fenced start, for status to show.
 	Relays []string `json:"relays,omitempty"`
 }
@@ -229,7 +232,7 @@ func vmHostReport(config string) func() *terminalproto.VMHost {
 		return &terminalproto.VMHost{
 			Missing: found[:min(len(found), terminalproto.MaxVMHostMissing)], TemplateAt: made,
 			MaxVMs: limits.MaxVMs, CPUs: limits.CPUs, MemoryMiB: limits.MemoryMiB, DiskGiB: limits.DiskGiB,
-			SignIns: names, Only: c.VMs.Only,
+			SignIns: names, Only: c.VMs.Only, Copy: c.VMs.TemplateCopies,
 		}
 	}
 }
@@ -410,7 +413,7 @@ func vmAgain(ctx context.Context, config, version string, c agentConfig, h *vmho
 		return failed("This machine has no VM called %s.", name)
 	}
 	h.Refuse = vmRefuseLocked(config)
-	values, err := vmStart(ctx, config, version, c, h, name, false)
+	values, err := vmStart(ctx, config, version, c, h, name, false, vmhost.StartOptions{})
 	if errors.Is(err, vmhost.ErrNotFenceable) {
 		return failed("%s", vmNotFenceable(name))
 	}
@@ -457,6 +460,17 @@ func vmMake(config, version string) func(context.Context, terminalproto.VMMake) 
 		if missing := vmCheck(h, c, true); len(missing) > 0 {
 			return failed("This machine cannot host VMs yet. %s", strings.Join(missing, " "))
 		}
+		var copied vmhost.StartOptions
+		if req.Copy != nil {
+			dir, err := terminalhost.ResolveDir(c.Home, req.Copy.Dir)
+			if home, _ := filepath.EvalSymlinks(c.Home); err == nil && dir == home {
+				return failed("This machine's home folder cannot be copied into a reet microVM.")
+			}
+			if err != nil {
+				return failed("%s is not a folder in this machine's home, so it cannot be copied into a reet microVM.", req.Copy.Dir)
+			}
+			copied = vmhost.StartOptions{CopyFrom: dir, CopyName: terminalproto.VMWorkName(req.Copy.Dir)}
+		}
 		// Asked when the start has its turn, with the machine's VMs held to
 		// it: only a name with nothing under it is started, so nothing the
 		// owner made or kept, listed or not, is booted or removed here.
@@ -478,10 +492,13 @@ func vmMake(config, version string) func(context.Context, terminalproto.VMMake) 
 			marked = true
 			return nil
 		}
-		values, err := vmStart(ctx, config, version, c, h, name, false)
+		values, err := vmStart(ctx, config, version, c, h, name, false, copied)
 		if err != nil {
 			if marked {
 				os.Remove(mark)
+			}
+			if large := (vmhost.ErrTooLarge{}); errors.As(err, &large) {
+				return failed("%s", vmTooLarge(*req.Copy, large.Bytes))
 			}
 			return failed("%v", err)
 		}
@@ -514,6 +531,15 @@ func vmMake(config, version string) func(context.Context, terminalproto.VMMake) 
 		os.Remove(mark)
 		return failed("%s", why)
 	}
+}
+
+// vmTooLarge is why a folder over the cap was not copied, offering GitHub only where the project has a remote.
+func vmTooLarge(c terminalproto.VMCopy, bytes int64) string {
+	said := fmt.Sprintf("%s holds %.1f GB, and a folder copied into a reet microVM may hold 2 GB at most.", c.Name, float64(bytes)/(1<<30))
+	if c.NoRemote {
+		return said + " Add what makes it large to .gitignore."
+	}
+	return said + " Start from GitHub instead, or add what makes it large to .gitignore."
 }
 
 // vmSecret reads a value without showing it: typed at a prompt that does not
@@ -1050,6 +1076,30 @@ func runAgentVM(args []string, out io.Writer, version string) error {
 	return agentVM(args, out, version, true)
 }
 
+// runVMTakeWork is the guest's unpacking of the folder its host copied in, run as root by reet-work.service at the
+// VM's first start: into the guest's repos folder, owned by the VM's user. A later start finds it done.
+func runVMTakeWork(args []string, out io.Writer) error {
+	f := flag.NewFlagSet("agent vm take-work", flag.ContinueOnError)
+	f.SetOutput(out)
+	owner := f.String("for", "ubuntu", "the user the folder is for, and the VM's agent runs as")
+	if err := f.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if f.NArg() != 0 {
+		return errors.New("usage: reet agent vm take-work [--for USER]")
+	}
+	u, err := user.Lookup(*owner)
+	if err != nil {
+		return fmt.Errorf("there is no user %s in this guest", *owner)
+	}
+	uid, _ := strconv.Atoi(u.Uid)
+	gid, _ := strconv.Atoi(u.Gid)
+	return vmhost.TakeWork("/dev/disk/by-id/virtio-reet-in", terminalproto.VMGuestRepos, "/var/lib/reet/work.json", uid, gid)
+}
+
 // agentVM is runAgentVM; the set-up, which says what is next itself, runs
 // its steps with next false.
 func agentVM(args []string, out io.Writer, version string, next bool) error {
@@ -1065,6 +1115,8 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 	switch args[0] {
 	case "take-signins":
 		return runVMTakeSignIns(args[1:], out)
+	case "take-work":
+		return runVMTakeWork(args[1:], out)
 	case "egress", "bridge":
 		// Run by vmhost beside QEMU, and by a fenced guest's unit: neither is in the usage.
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -1436,7 +1488,8 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 			if s.VMs == nil {
 				s.VMs = &vmSettings{}
 			}
-			s.VMs.TemplateAgent, s.VMs.TemplateFenceable = "none", true // it has the bridge
+			// It has the bridge and reet-work.service.
+			s.VMs.TemplateAgent, s.VMs.TemplateFenceable, s.VMs.TemplateCopies = "none", true, true
 			if len(agents) > 0 {
 				s.VMs.TemplateAgent = "claude"
 			}
@@ -1466,7 +1519,7 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 				made = made && vm.Name != name
 			}
 		}
-		values, err := vmStart(context.Background(), path, version, c, h, name, *unfencedOnce)
+		values, err := vmStart(context.Background(), path, version, c, h, name, *unfencedOnce, vmhost.StartOptions{})
 		if errors.Is(err, vmhost.ErrNotFenceable) && !made {
 			return errors.New(vmNotFenceable(name))
 		}

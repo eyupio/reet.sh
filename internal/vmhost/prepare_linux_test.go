@@ -280,6 +280,22 @@ func TestPrepareUserDataEnablesTheBridge(t *testing.T) {
 	}
 }
 
+// A VM given a folder takes it at its start, before ubuntu's service manager, and gives its work back as it stops,
+// within the time its host waits.
+func TestTheTemplateInstallsReetWork(t *testing.T) {
+	full := string(prepareUserData(nil, 0))
+	unit := strings.Join([]string{"cat > /etc/systemd/system/reet-work.service <<'UNIT'", "[Unit]",
+		"Description=Take the folder this VM was given, and give back its work",
+		"ConditionPathExists=/dev/disk/by-id/virtio-reet-in", "Before=user@1000.service",
+		"[Service]", "Type=oneshot", "RemainAfterExit=yes", "ExecStart=/usr/local/bin/reet agent vm take-work",
+		"ExecStop=/usr/local/bin/reet agent vm give-work", "TimeoutStopSec=110",
+		"[Install]", "WantedBy=multi-user.target", "UNIT", "systemctl enable reet-work.service"}, "\n      ")
+	at := strings.Index(full, unit)
+	if at < strings.Index(full, "systemctl enable reet-bridge.service") || at > strings.Index(full, ": > /etc/machine-id") {
+		t.Fatalf("reet-work's unit is missing or out of place in:\n%s", full)
+	}
+}
+
 // The refusal is known before anything is fetched or booted, so it comes then.
 func TestPrepareOverAHandPlacedTemplateInUseIsRefusedBeforeItStarts(t *testing.T) {
 	h, bin := standIns(t)

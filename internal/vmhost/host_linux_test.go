@@ -1177,3 +1177,65 @@ func TestEveryProgramOfAVMRunsInAScopeOfItsOwn(t *testing.T) {
 		t.Fatalf("List = %+v, want both running", vms)
 	}
 }
+
+// A copied folder goes in as a read-only disk and the work comes back on a second, and a kept VM started again keeps
+// both. A folder over the cap makes nothing.
+func TestACopiedVMBootsWithBothDrives(t *testing.T) {
+	h, bin := standIns(t)
+	folder := t.TempDir()
+	if err := os.WriteFile(filepath.Join(folder, "index.html"), []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	vm, err := h.StartWith("a", StartOptions{CopyFrom: folder, CopyName: "site"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, out := filepath.Join(h.Dir, "a", "in.tar"), filepath.Join(h.Dir, "a", "out.raw")
+	drives := []string{
+		"-drive file=" + in + ",if=none,id=din,format=raw,readonly=on -device virtio-blk-pci,drive=din,serial=reet-in",
+		"-drive file=" + out + ",if=none,id=dout,format=raw -device virtio-blk-pci,drive=dout,serial=reet-out",
+	}
+	for _, want := range drives {
+		if qemu := args(t, bin, "qemu"); !strings.Contains(qemu, want) {
+			t.Errorf("QEMU's arguments lack %q:\n%s", want, qemu)
+		}
+	}
+	if info, err := os.Stat(in); err != nil || info.Size() == 0 {
+		t.Fatalf("in.tar: %v", err)
+	}
+	if info, err := os.Stat(out); err != nil || info.Size() != MaxCopyBytes {
+		t.Fatalf("out.raw: %v, want %d bytes", err, MaxCopyBytes)
+	}
+	r, _ := h.read("a")
+	syscall.Kill(vm.PID, syscall.SIGKILL)
+	if !gone(r.QEMUPid, r.QEMUStart) {
+		t.Fatal("the stand-in did not die")
+	}
+	os.Remove(filepath.Join(bin, "qemu.args"))
+	if _, err := h.Start("a"); err != nil {
+		t.Fatal(err)
+	}
+	if qemu := args(t, bin, "qemu"); !strings.Contains(qemu, drives[0]) || !strings.Contains(qemu, drives[1]) {
+		t.Errorf("the kept VM started again without its disks:\n%s", qemu)
+	}
+	old := MaxCopyBytes
+	MaxCopyBytes = 2
+	t.Cleanup(func() { MaxCopyBytes = old })
+	_, err = h.StartWith("c", StartOptions{CopyFrom: folder, CopyName: "site"})
+	if large := (ErrTooLarge{}); !errors.As(err, &large) || large.Bytes != 5 {
+		t.Fatalf("a folder over the cap: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(h.Dir, "c")); !os.IsNotExist(err) {
+		t.Fatalf("a VM refused its folder left its directory: %v", err)
+	}
+	// A VM given no folder has neither disk.
+	if _, err := h.Start("b"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(h.Dir, "b", "in.tar")); !os.IsNotExist(err) {
+		t.Fatalf("a VM with no folder has in.tar: %v", err)
+	}
+	if qemu := args(t, bin, "qemu"); strings.Count(qemu, "serial=reet-") != 2 {
+		t.Errorf("a VM with no folder was given a copy's disks:\n%s", qemu)
+	}
+}

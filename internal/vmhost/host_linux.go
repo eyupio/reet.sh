@@ -299,6 +299,12 @@ func (h *Host) StartWith(name string, o StartOptions) (VM, error) {
 			return VM{}, err
 		}
 		made = true
+		if o.CopyFrom != "" {
+			if err := copyIn(dir, name, o); err != nil {
+				os.RemoveAll(dir)
+				return VM{}, err
+			}
+		}
 		out, err := exec.Command(h.QEMUImg, "create", "-q", "-f", "qcow2", "-b", base, "-F", "qcow2", disk,
 			fmt.Sprintf("%dG", limits.DiskGiB)).CombinedOutput()
 		if err != nil {
@@ -330,6 +336,19 @@ func (h *Host) StartWith(name string, o StartOptions) (VM, error) {
 		os.RemoveAll(dir)
 	}
 	return vm, err
+}
+
+// copyIn packs o.CopyFrom into dir's in.tar, and makes the empty out.raw the guest writes its work to.
+func copyIn(dir, name string, o StartOptions) error {
+	if err := PackFolder(context.Background(), o.CopyFrom, o.CopyName, name, filepath.Join(dir, "in.tar")); err != nil {
+		return err
+	}
+	out, err := os.OpenFile(filepath.Join(dir, "out.raw"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	return out.Truncate(MaxCopyBytes) // sparse: it takes room only as the guest writes
 }
 
 // systemdScope is the command that starts a program in a transient scope of its own: systemd-run, which runs
@@ -456,6 +475,15 @@ func (h *Host) boot(name, dir, disk, base string, limits Limits, o StartOptions,
 		"-device", "virtio-serial-pci", "-chardev", "socket,id=c0,path=" + in("chan.sock") + ",server=on,wait=off",
 		"-device", "virtserialport,chardev=c0,name=reet.0",
 		"-qmp", "unix:" + in("qmp.sock") + ",server=on,wait=off"}
+	// A copied VM's folder and work disks, which the guest finds by their serials. A kept one keeps both.
+	if _, err := os.Stat(in("in.tar")); err == nil {
+		args = append(args, "-drive", "file="+in("in.tar")+",if=none,id=din,format=raw,readonly=on",
+			"-device", "virtio-blk-pci,drive=din,serial=reet-in")
+	}
+	if _, err := os.Stat(in("out.raw")); err == nil {
+		args = append(args, "-drive", "file="+in("out.raw")+",if=none,id=dout,format=raw",
+			"-device", "virtio-blk-pci,drive=dout,serial=reet-out")
+	}
 	if o.Fence != nil {
 		// -nodefaults keeps QEMU from adding a NIC of its own. What it also
 		// drops (a display, a monitor, a parallel port, a CD drive) no VM uses.

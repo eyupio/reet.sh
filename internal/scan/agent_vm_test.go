@@ -1703,7 +1703,7 @@ func TestAgentVMPrepareRemembersItsAgent(t *testing.T) {
 		t.Fatalf("prepare with no agent: %q", out)
 	}
 	// A template reet made has the bridge a fenced VM needs; one put there by hand may not.
-	if c := loaded(t, config); c.VMs.TemplateAgent != "none" || !c.VMs.TemplateFenceable {
+	if c := loaded(t, config); c.VMs.TemplateAgent != "none" || !c.VMs.TemplateFenceable || !c.VMs.TemplateCopies {
 		t.Fatalf("stored %+v", c.VMs)
 	}
 	for _, mode := range []string{"status", "on"} {
@@ -2315,5 +2315,78 @@ func TestTheVMReportKeepsEachAnswer(t *testing.T) {
 	report()
 	if _, err := os.Stat(vmCheckFile(h)); err == nil {
 		t.Fatal("VMs off kept the check")
+	}
+}
+
+// A copy is of a folder in the machine's home, never home itself: anything else is refused before a VM is made.
+func TestAVMMadeWithACopyRefusesHomeAndFoldersOutsideIt(t *testing.T) {
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	home := loaded(t, config).Home
+	outside, missing := t.TempDir(), filepath.Join(home, "missing")
+	for dir, want := range map[string]string{
+		home:    "This machine's home folder cannot be copied into a reet microVM.",
+		outside: outside + " is not a folder in this machine's home, so it cannot be copied into a reet microVM.",
+		missing: missing + " is not a folder in this machine's home, so it cannot be copied into a reet microVM.",
+	} {
+		r := vmMake(config, "test")(t.Context(), terminalproto.VMMake{Name: "vm-a", Copy: &terminalproto.VMCopy{Dir: dir, Name: "site"}})
+		if r != vmFailed(want) {
+			t.Fatalf("a copy of %s: %+v", dir, r)
+		}
+		if _, err := os.Lstat(filepath.Join(h.Dir, "vm-a")); !os.IsNotExist(err) {
+			t.Fatalf("a copy of %s made a VM directory: %v", dir, err)
+		}
+	}
+}
+
+// A folder over the cap is said in the project's own name, offering GitHub only where it has a remote.
+func TestAVMMadeWithACopyOver2GBSaysSo(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	folder := filepath.Join(loaded(t, config).Home, "site")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Sparse, so it holds 2.5 GB as git and the cap count it, and nothing on this disk.
+	if err := os.WriteFile(filepath.Join(folder, "big.bin"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(filepath.Join(folder, "big.bin"), 5<<29); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		copy terminalproto.VMCopy
+		want string
+	}{
+		{terminalproto.VMCopy{Dir: folder, Name: "site"}, "site holds 2.5 GB, and a folder copied into a reet microVM may hold 2 GB at most. Start from GitHub instead, or add what makes it large to .gitignore."},
+		{terminalproto.VMCopy{Dir: folder, Name: "site", NoRemote: true}, "site holds 2.5 GB, and a folder copied into a reet microVM may hold 2 GB at most. Add what makes it large to .gitignore."},
+	} {
+		r := vmMake(config, "test")(t.Context(), terminalproto.VMMake{Name: "vm-a", Copy: &c.copy})
+		if r != vmFailed(c.want) {
+			t.Fatalf("a copy over the cap: %+v", r)
+		}
+		if _, err := os.Lstat(filepath.Join(h.Dir, "vm-a")); !os.IsNotExist(err) {
+			t.Fatalf("a refused copy left a VM directory: %v", err)
+		}
+		if _, err := os.Lstat(vmMaking(h, "vm-a")); !os.IsNotExist(err) {
+			t.Fatalf("a refused copy left its mark: %v", err)
+		}
+	}
+}
+
+// Only a template with reet-work.service can take a folder, so only one prepare made says so.
+func TestTheReportSaysCopyOnlyForATemplateThatCan(t *testing.T) {
+	config, _ := vmMachine(t)
+	vmOK(t, config, "on")
+	report := vmHostReport(config)
+	if r := reported(t, report); r.Copy {
+		t.Fatalf("a template nothing is known of copies: %+v", r)
+	}
+	if err := editAgentConfig(config, func(c *agentConfig) error { c.VMs.TemplateCopies = true; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if r := reported(t, report); !r.Copy {
+		t.Fatalf("a template prepare made does not copy: %+v", r)
 	}
 }

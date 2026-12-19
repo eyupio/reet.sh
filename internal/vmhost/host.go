@@ -80,6 +80,9 @@ type StartOptions struct {
 	// Fenceable is whether the template a new VM's disk is made from can run
 	// fenced. It is recorded with the disk; a kept disk keeps its own.
 	Fenceable bool
+	// CopyFrom, on a new VM, is a folder packed into the VM's in.tar under the name CopyName, with an out.raw for its
+	// work beside it. A kept VM has both disks it was made with.
+	CopyFrom, CopyName string
 }
 
 var (

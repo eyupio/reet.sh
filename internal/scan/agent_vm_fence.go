@@ -122,10 +122,10 @@ func (s *vmSettings) egressConfig(controller string, relays []string, kept map[s
 
 // vmStart starts name, fenced where the machine is unless unfenced is set, and gives what its guest is to be handed:
 // the real sign-ins unfenced, the stand-ins, plain values and REET_EGRESS_CA fenced. A fenced start saves the
-// settings first, as their authority may have rolled.
-func vmStart(ctx context.Context, config, version string, c agentConfig, h *vmhost.Host, name string, unfenced bool) (map[string]string, error) {
+// settings first, as their authority may have rolled. o carries a folder to copy into a new VM.
+func vmStart(ctx context.Context, config, version string, c agentConfig, h *vmhost.Host, name string, unfenced bool, o vmhost.StartOptions) (map[string]string, error) {
 	_, values := c.VMs.signIns()
-	o := vmhost.StartOptions{Fenceable: c.VMs != nil && c.VMs.TemplateFenceable}
+	o.Fenceable = c.VMs != nil && c.VMs.TemplateFenceable
 	if unfenced || c.VMs == nil || !c.VMs.Fence {
 		_, err := h.StartWith(name, o)
 		return values, err

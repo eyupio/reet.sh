@@ -13,8 +13,8 @@ import (
 var VMMakeCallTimeout = 3*time.Minute + 15*time.Second
 
 // ErrVMMakeUnsupported means the machine does not offer to make VMs for its
-// controller (VMs off there, or a reet from before vm-make-v1); nothing was
-// sent.
+// controller (VMs off there, or a reet from before vm-make-v1), or does not
+// copy folders into them (no vm-copy-v1 agreed); nothing was sent.
 var ErrVMMakeUnsupported = errors.New("machine does not make VMs for its controller")
 
 // MakeVM asks the machine to make a VM called req.Name, start it and enrol
@@ -29,9 +29,9 @@ func (b *Broker) MakeVM(ctx context.Context, uid int64, agent string, req termin
 	if err != nil {
 		return terminalproto.VMMakeResult{}, err
 	}
-	// Starting one again is its own offer: a machine from before it would
-	// refuse a field it does not know.
-	if !caps.VMMake || req.Again && !caps.VMAgain {
+	// Starting one again is its own offer, and so is a copy: a machine from
+	// before it would refuse a field it does not know.
+	if !caps.VMMake || req.Again && !caps.VMAgain || req.Copy != nil && (caps.VMHost == nil || !caps.VMHost.Copy) {
 		return terminalproto.VMMakeResult{}, ErrVMMakeUnsupported
 	}
 	body, err := p.ask(ctx, req, VMMakeCallTimeout)

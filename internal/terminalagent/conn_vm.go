@@ -26,6 +26,9 @@ var (
 	// (terminalbroker.VMEndCallTimeout). A shutdown waits a minute for the
 	// guest before the VM is stopped.
 	vmEndAnswerAfter = 2 * time.Minute
+	// vmBringAnswerAfter is a bring's: under the controller's 4 minutes 15 seconds
+	// (terminalbroker.VMBringCallTimeout). The guest gets two minutes to give its work, which is then landed.
+	vmBringAnswerAfter = 4 * time.Minute
 )
 
 func (r *agentReq) handleVMMake(op *terminalproto.VMMake) error {
@@ -50,10 +53,13 @@ func (r *agentReq) handleVMEnd(op *terminalproto.VMEnd) error {
 		r.reply.Body = terminalproto.VMEndResult{Reason: terminalproto.VMMakeDenied}
 		return r.send(callCtx, r.reply)
 	}
-	req, endVM, sized := *op, opts.EndVM, r.features.Has(terminalproto.VMAgainFeature)
+	req, endVM, sized, after := *op, opts.EndVM, r.features.Has(terminalproto.VMAgainFeature), vmEndAnswerAfter
+	if req.Bring != nil {
+		after = vmBringAnswerAfter
+	}
 	// The VM slot, held until the work has ended: a delete cannot be
 	// stopped, and no VM is made beside one.
-	return r.asideHolding(callCtx, r.reply, vmSlot, &vmsRunning, vmEndAnswerAfter, true,
+	return r.asideHolding(callCtx, r.reply, vmSlot, &vmsRunning, after, true,
 		terminalproto.VMEndResult{Reason: terminalproto.VMMakeBusy}, terminalproto.VMEndResult{Reason: terminalproto.VMMakeTimedOut},
 		func(ctx context.Context) terminalproto.Body {
 			result := endVM(ctx, req)

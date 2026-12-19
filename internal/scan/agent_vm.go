@@ -40,6 +40,9 @@ const agentVMUsage = "reet agent vm setup|status|on|off|only on|only off|limits|
 // ended as a power cut would end it.
 const vmStopGrace = 60 * time.Second
 
+// vmBringGrace is how long a copied VM's guest gets to give its work back (reet-work.service stops within 110 s).
+const vmBringGrace = 2 * time.Minute
+
 // vmSettings is what this machine's owner decided about VMs here. Only a
 // command on the machine changes it. A limit of zero means the default.
 type vmSettings struct {
@@ -250,6 +253,8 @@ var (
 		return h.Serve(ctx, name, values, enrol)
 	}
 	vmSecretIn io.Reader = os.Stdin
+	// vmLand brings a copied VM's work back beside its folder.
+	vmLand = vmhost.Land
 	// vmSignInWait is how long a start waits for the guest to take them.
 	vmSignInWait = 2 * time.Minute
 )
@@ -334,7 +339,7 @@ func vmEnd(config string) func(context.Context, terminalproto.VMEnd) terminalpro
 	failed := func(format string, a ...any) terminalproto.VMEndResult {
 		return terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: vmPlain(format, a...)}
 	}
-	return func(_ context.Context, req terminalproto.VMEnd) terminalproto.VMEndResult {
+	return func(ctx context.Context, req terminalproto.VMEnd) terminalproto.VMEndResult {
 		name, keep := req.Name, req.Keep
 		c, err := loadAgentConfig(config)
 		if err != nil {
@@ -343,6 +348,9 @@ func vmEnd(config string) func(context.Context, terminalproto.VMEnd) terminalpro
 		h, err := vmHostFor(c)
 		if err != nil {
 			return failed("%v", err)
+		}
+		if req.Bring != nil {
+			return vmBring(ctx, config, c, h, name, req.Bring.Dir)
 		}
 		if !keep {
 			// A lock keeps what is on the machine. The gate refuses this too;
@@ -381,6 +389,52 @@ func vmEnd(config string) func(context.Context, terminalproto.VMEnd) terminalpro
 		}
 		return terminalproto.VMEndResult{}
 	}
+}
+
+// vmBring ends a copied VM by bringing its work back: the guest gets vmBringGrace to give its work, which is landed
+// beside dir, and only then is the VM destroyed. A VM whose work does not land is kept, shut down with its disk, so
+// it can be started again; its in.tar stays beside out.raw, which Land reads.
+func vmBring(ctx context.Context, config string, c agentConfig, h *vmhost.Host, name, dir string) terminalproto.VMEndResult {
+	failed := func(format string, a ...any) terminalproto.VMEndResult {
+		return terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: vmPlain(format, a...)}
+	}
+	// The kept sentence always ends the detail: what comes before it is cut to make room.
+	const kept = " The VM is kept: start it again on Machines."
+	keptAfter := func(format string, a ...any) terminalproto.VMEndResult {
+		said := []rune(vmPlain(format, a...))
+		said = said[:min(len(said), terminalproto.MaxVMMakeDetail-len(kept))]
+		return terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: string(said) + kept}
+	}
+	// A lock keeps what is on the machine, as it refuses a destroy.
+	if c.Locked {
+		return failed("This machine is locked. Run reet agent unlock first.")
+	}
+	if _, err := os.Lstat(filepath.Join(h.Dir, name)); errors.Is(err, os.ErrNotExist) {
+		return failed("This machine has no VM called %s, so no work came back from it.", name)
+	}
+	if err := h.Stop(name, vmBringGrace); err != nil {
+		return keptAfter("%v", err)
+	}
+	folder, err := terminalhost.ResolveDir(c.Home, dir)
+	if home, _ := filepath.EvalSymlinks(c.Home); err == nil && folder == home {
+		err = errors.New("home") // a patch beside home would land outside it
+	}
+	if err != nil {
+		return keptAfter("%s is not a project folder in this machine's home, so the work of reet microVM %s was not brought back.", dir, name)
+	}
+	landed, err := vmLand(ctx, filepath.Join(h.Dir, name, "out.raw"), folder, name)
+	if err != nil {
+		return keptAfter("%v", err)
+	}
+	at := landed.Branch
+	if at == "" {
+		at = landed.Patch
+	}
+	if err := h.DestroyUnless(name, vmRefuseLocked(config)); err != nil {
+		return failed("The work of reet microVM %s came back as %s, and the VM could not be removed: %v", name, at, err)
+	}
+	os.Remove(vmMaking(h, name))
+	return terminalproto.VMEndResult{Work: &terminalproto.VMWork{Branch: landed.Branch, Patch: landed.Patch, Files: landed.Files, Names: landed.Names}}
 }
 
 // vmAgain boots a VM this machine kept, because the controller asked, and

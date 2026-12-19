@@ -5,8 +5,10 @@ package terminalagent
 import (
 	"context"
 	"errors"
+	"reflect"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/terminalhost"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
@@ -143,4 +145,38 @@ func TestACopyAndABringAreSentOnlyWhereVMCopyWasAgreed(t *testing.T) {
 		}
 	}
 	waitVM(t, h)
+}
+
+// Bringing work back waits two minutes for the guest and then lands it, so its answer has a deadline of its own.
+func TestABringIsAnsweredWithinItsOwnDeadline(t *testing.T) {
+	endAfter, bringAfter := vmEndAnswerAfter, vmBringAnswerAfter
+	vmEndAnswerAfter, vmBringAnswerAfter = 100*time.Millisecond, 10*time.Second
+	t.Cleanup(func() { vmEndAnswerAfter, vmBringAnswerAfter = endAfter, bringAfter })
+	work := terminalproto.VMEndResult{Work: &terminalproto.VMWork{Branch: "reet/vm-vm-a", Files: 1}}
+	uses := func(o *terminalhost.ManagerOptions) {
+		o.EndVM = func(context.Context, terminalproto.VMEnd) terminalproto.VMEndResult {
+			time.Sleep(400 * time.Millisecond) // past a plain end's deadline
+			return work
+		}
+	}
+	handle, got, _ := browseConnector(t, vmEndFeatures+","+terminalproto.VMCopyFeature, uses)
+	if err := handle(t.Context(), message("vm-request-0000001", &terminalproto.VMEnd{Name: "vm-a", Bring: &terminalproto.VMBring{Dir: "/home/a/site"}})); err != nil {
+		t.Fatal(err)
+	}
+	if reply := next(t, got, "vm-request-0000001"); !reflect.DeepEqual(reply.Body, work) {
+		t.Fatal(reply.Body)
+	}
+	// The same wait without a bring is a plain end's, and times out.
+	if err := handle(t.Context(), message("vm-request-0000002", &terminalproto.VMEnd{Name: "vm-a"})); err != nil {
+		t.Fatal(err)
+	}
+	if reply := next(t, got, "vm-request-0000002"); reply.Body != (terminalproto.VMEndResult{Reason: terminalproto.VMMakeTimedOut}) {
+		t.Fatal(reply.Body)
+	}
+	// The end holds the machine's one VM slot until it returns; the next test needs it.
+	for deadline := time.Now().Add(10 * time.Second); len(vmSlot) > 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the VM slot was never freed")
+		}
+	}
 }

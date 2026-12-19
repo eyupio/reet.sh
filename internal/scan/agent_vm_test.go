@@ -1647,6 +1647,100 @@ func TestAVMThatCannotBeEndedSaysWhy(t *testing.T) {
 	}
 }
 
+// bringing replaces Land for a test: it records what it was asked once the VM had stopped, and answers what it is given.
+func bringing(t *testing.T, h *vmhost.Host, landed vmhost.Landed, err error) *[]string {
+	t.Helper()
+	old := vmLand
+	t.Cleanup(func() { vmLand = old })
+	var asked []string
+	vmLand = func(_ context.Context, out, dir, vm string) (vmhost.Landed, error) {
+		if vms, _ := h.List(); len(vms) != 1 || vms[0].Running {
+			t.Errorf("work was landed from a VM that had not stopped: %+v", vms)
+		}
+		asked = append(asked, out, dir, vm)
+		return landed, err
+	}
+	return &asked
+}
+
+func bringVM(t *testing.T, config, name, dir string) terminalproto.VMEndResult {
+	t.Helper()
+	r := vmEnd(config)(t.Context(), terminalproto.VMEnd{Name: name, Bring: &terminalproto.VMBring{Dir: dir}})
+	if _, err := terminalproto.Encode(terminalproto.Message{Version: terminalproto.Version, RequestID: "vm-request-0000001", Generation: 1, Body: r}); err != nil {
+		t.Fatalf("an answer the controller would refuse: %+v", r)
+	}
+	return r
+}
+
+func TestABringLandsTheWorkThenDestroysTheVM(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	vmOK(t, config, "start", "vm-a")
+	folder := filepath.Join(loaded(t, config).Home, "site")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	asked := bringing(t, h, vmhost.Landed{Branch: "reet/vm-vm-a", Files: 2, Names: []string{"a.go", "b.go"}}, nil)
+	want := terminalproto.VMEndResult{Work: &terminalproto.VMWork{Branch: "reet/vm-vm-a", Files: 2, Names: []string{"a.go", "b.go"}}}
+	if r := bringVM(t, config, "vm-a", folder); !reflect.DeepEqual(r, want) {
+		t.Fatalf("the answer: %+v", r)
+	}
+	resolved, _ := filepath.EvalSymlinks(folder)
+	if want := []string{filepath.Join(h.Dir, "vm-a", "out.raw"), resolved, "vm-a"}; !reflect.DeepEqual(*asked, want) {
+		t.Fatalf("Land was asked %q, want %q", *asked, want)
+	}
+	if _, err := os.Stat(filepath.Join(h.Dir, "vm-a")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the VM directory is still there:", err)
+	}
+}
+
+func TestABringThatCannotLandKeepsTheVM(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	vmOK(t, config, "start", "vm-a")
+	home := loaded(t, config).Home
+	folder := filepath.Join(home, "site")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const kept = " The VM is kept: start it again on Machines."
+	sentence := "Nothing came back from reet microVM vm-a to " + folder + ", as the work could not be read."
+	asked := bringing(t, h, vmhost.Landed{}, errors.New(sentence))
+	if r := bringVM(t, config, "vm-a", folder); r != (terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: sentence + kept}) {
+		t.Fatalf("the answer: %+v", r)
+	}
+	// A folder that has gone is said where it was looked for, and nothing is landed; nor is anything landed beside home.
+	for _, dir := range []string{filepath.Join(home, "gone"), home} {
+		want := dir + " is not a project folder in this machine's home, so the work of reet microVM vm-a was not brought back." + kept
+		if r := bringVM(t, config, "vm-a", dir); r != (terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: want}) {
+			t.Fatalf("%s: %+v", dir, r)
+		}
+	}
+	if len(*asked) != 3 {
+		t.Fatalf("Land was asked %d times, want once", len(*asked)/3)
+	}
+	// A long sentence is cut to make room for the kept one.
+	asked = bringing(t, h, vmhost.Landed{}, errors.New(strings.Repeat("x", 400)))
+	if r := bringVM(t, config, "vm-a", folder); len(r.Detail) != terminalproto.MaxVMMakeDetail || !strings.HasSuffix(r.Detail, kept) {
+		t.Fatalf("a long sentence: %q", r.Detail)
+	}
+	// A lock refuses it, as a destroy is refused.
+	if err := editAgentConfig(config, func(c *agentConfig) error { c.Locked = true; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if r := bringVM(t, config, "vm-a", folder); r != (terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: "This machine is locked. Run reet agent unlock first."}) {
+		t.Fatalf("on a locked machine: %+v", r)
+	}
+	if len(*asked) != 3 {
+		t.Fatalf("Land was asked %d times, want once", len(*asked)/3)
+	}
+	if vms, _ := h.List(); len(vms) != 1 || vms[0].Name != "vm-a" || vms[0].Running {
+		t.Fatalf("the kept VM: %+v", vms)
+	}
+}
+
 const vmReady = "Ready. In reet, choose Start an agent, then Runs: In a reet microVM.\n"
 
 // With terminal access off the machine starts no session at all, so no command

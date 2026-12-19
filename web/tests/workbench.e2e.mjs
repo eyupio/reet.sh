@@ -137,6 +137,7 @@ try {
       await expect(agent.getByText('Not ready to start?')).toContainText('Your prompt and project go with it.')
       await agent.getByText('Not ready to start?').scrollIntoViewIfNeeded()
       await page.screenshot({ path: `${shots}/handoff-${width}-${theme}.png` })
+      if (width < 1000) for (const name of ['Save for later', 'deliver it as a reviewed change']) expect((await agent.getByRole('button', { name, exact: true }).boundingBox()).height).toBeGreaterThanOrEqual(44)
       await agent.getByRole('button', { name: 'Save for later', exact: true }).click()
       await expect(agent).toHaveCount(0)
       const plan = page.getByRole('dialog', { name: 'A little planning. Proper progress.', exact: true })

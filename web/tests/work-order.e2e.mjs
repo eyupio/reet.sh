@@ -750,10 +750,16 @@ try{
       await expect(dialog.getByText(/This does not look like a work order/)).toHaveCount(0)
       await dialog.getByRole('radio',{name:'Describe it to Gaffer',exact:true}).check()
       await expect(dialog.getByRole('textbox',{name:'Outcome',exact:true})).toHaveValue('Add a CSV export to the reports page.')
+      // Edited and moved again, the outside agent gets the edit, and the work order box stays empty.
+      await dialog.getByRole('textbox',{name:'Outcome',exact:true}).fill('Add a PDF export to the reports page.')
+      await bringWay(dialog)
+      await expect(dialog.getByRole('textbox',{name:'Your task',exact:true})).toHaveValue('Add a PDF export to the reports page.')
+      await expect(dialog.getByRole('textbox',{name:'Paste the work order your agent writes',exact:true})).toHaveValue('')
+      await expect(dialog.getByText(/This does not look like a work order/)).toHaveCount(0)
       expect(w.errors).toEqual([])
     }finally{await w.context.close()}
   }
-  console.log('ok - the outcome carries to the outside agent task and back')
+  console.log('ok - the outcome carries to the outside agent task and back, again after an edit')
   // The copy starts inside the click, before the crew list has come back, so a browser that copies only during the
   // click takes it; the text it is given holds the crew block once the list arrives.
   {

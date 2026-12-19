@@ -14,7 +14,8 @@ Factory outcome box started as an ordinary prompt.
 - A carried prompt counts as an unsaved change in the composer, so closing it asks before discarding.
 - In `GafferOutcome`, switching from Describe it to Gaffer to an outside agent moves the outcome text into Your task
   (it used to stay in the box now labelled for the pasted work order, which then said it was not a work order), and
-  switching back restores it when the box is empty.
+  switching back restores it when the box is empty and clears the task, so a later edit and switch carry the edit.
+- The hand-off buttons are 44 px tall on a touch screen.
 
 No launch request, permission, approval, VM or stored preference changed.
 

@@ -1211,6 +1211,7 @@
  .with-row select { flex: none; width: auto; min-height: 36px; padding: 4px 8px; }
  .with-row:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
  @media (pointer: coarse) { .with-row label, .with-row select { min-height: 44px; } }
+ @media (pointer: coarse) { .handoff .linklike { min-height: 44px; } }
  .approval-choices { display: flex; gap: 8px; flex-wrap: wrap; }
  .approval-choices label { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); font-size: 0.875rem; cursor: pointer; }
  .approval-choices label.on { border-color: var(--accent); background: var(--tint); }

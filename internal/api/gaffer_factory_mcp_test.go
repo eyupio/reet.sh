@@ -470,3 +470,103 @@ func TestMCPNamesACustomStage(t *testing.T) {
 		t.Fatalf("after send-back: %+v %v", now.Sessions[0], err)
 	}
 }
+
+// vmFactory is factoryMCPPathways with a machine that reports VM support (places VMs, Only whether it runs agents
+// only in VMs) and a project with a GitHub remote.
+func vmFactory(t *testing.T, places int, only bool) (*server, store.User, mcpAccess, string) {
+	t.Helper()
+	s, srv, _, user := factoryMCPServer(t)
+	write := mcpAccess{User: user, Connection: store.MCPConnection{ID: 2, Name: "manager", Scope: "write"}}
+	if _, err := s.gafferProviders.Save(gaffer.Principal{UserID: user.ID, CanUseLocal: true}, gaffer.Input{Name: "Brains", Kind: "openai_compatible", BaseURL: srv.URL, LocalOnly: true, Enabled: true, MakeDefault: true, Model: "fake-model"}); err != nil {
+		t.Fatal(err)
+	}
+	agent, _, err := s.st.EnrollSyncAgent(user.ID, "studio", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	caps := terminalproto.Capabilities{ProtocolVersion: 1, OS: "linux", OSUser: "test", TerminalEnabled: true, TerminalControl: true, Readiness: terminalproto.Ready, ACP: true, VMMake: true, VMEnd: true,
+		VMHost: &terminalproto.VMHost{MaxVMs: places, CPUs: 2, MemoryMiB: 4096, DiskGiB: 20, Only: only, SignIns: []string{"GH_TOKEN"}}}
+	if _, err = s.st.BeginRemoteConnectionFor(user.ID, agent.ID, strings.Repeat("1", 32), caps); err != nil {
+		t.Fatal(err)
+	}
+	project, err := s.st.CreateFolderProjectFor(user.ID, store.FolderProject{Host: agent.ID, Dir: "/work/site", Name: "site", IsRepo: true, Origin: "acme/site"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, user, write, project.ID
+}
+
+func vmStartArgs(project string, pipelines int, each any) map[string]any {
+	var list []any
+	for i := range pipelines {
+		list = append(list, map[string]any{"title": fmt.Sprintf("Logs %d", i), "prompt": "Tidy the logs. Do not merge."})
+	}
+	args := map[string]any{"objective": "Tidy the logs.", "project_id": project, "agent": "opencode", "confirm": true, "pipelines": list, "request_id": startRequest()}
+	if each != nil {
+		args["each_in_vm"] = each
+	}
+	return args
+}
+
+func TestAnMCPOutcomeRunsInVMsByDefaultWhereTheyFit(t *testing.T) {
+	t.Parallel()
+	s, user, write, project := vmFactory(t, 2, false)
+	out, err := s.executeMCPFactory(context.Background(), write, "reet_start_outcome", vmStartArgs(project, 2, nil))
+	if err != nil || out["each_in_vm"] != true {
+		t.Fatalf("start: %v %v", out, err)
+	}
+	if rows, _ := s.st.GafferOutcomesFor(user.ID); len(rows) != 1 || !rows[0].EachInVM {
+		t.Fatalf("outcomes: %+v", rows)
+	}
+}
+
+func TestAnMCPOutcomeStaysOnTheMachineWhenTheVMsDoNotFit(t *testing.T) {
+	t.Parallel()
+	s, user, write, project := vmFactory(t, 1, false)
+	out, err := s.executeMCPFactory(context.Background(), write, "reet_start_outcome", vmStartArgs(project, 2, nil))
+	if err != nil || out["each_in_vm"] != false {
+		t.Fatalf("start: %v %v", out, err)
+	}
+	if rows, _ := s.st.GafferOutcomesFor(user.ID); len(rows) != 1 || rows[0].EachInVM {
+		t.Fatalf("outcomes: %+v", rows)
+	}
+}
+
+func TestAnMCPOutcomeAskedForVMsOnAMachineThatCannotIsRefused(t *testing.T) {
+	t.Parallel()
+	s, user, write, project := vmFactory(t, 2, false)
+	// The project's machine reports no VM support at all.
+	if _, err := s.st.BeginRemoteConnectionFor(user.ID, mustProject(t, s, user.ID, project).Host, strings.Repeat("2", 32), terminalproto.Capabilities{ProtocolVersion: 1, OS: "linux", OSUser: "test", TerminalEnabled: true, TerminalControl: true, Readiness: terminalproto.Ready, ACP: true}); err != nil {
+		t.Fatal(err)
+	}
+	want := vmChoiceFor("studio", &terminalproto.Capabilities{OS: "linux"}, "acme/site", false, true, "site").Why
+	if _, err := s.executeMCPFactory(context.Background(), write, "reet_start_outcome", vmStartArgs(project, 1, true)); err == nil || err.Error() != want+" Nothing was started." {
+		t.Fatalf("refused with %v, not %q", err, want)
+	}
+	if rows, _ := s.st.GafferOutcomesFor(user.ID); len(rows) != 0 {
+		t.Fatalf("an outcome was saved: %+v", rows)
+	}
+}
+
+func TestAnMCPOutcomeOnAMachineThatRunsAgentsOnlyInVMsRefusesTheMachine(t *testing.T) {
+	t.Parallel()
+	s, user, write, project := vmFactory(t, 1, true)
+	if _, err := s.executeMCPFactory(context.Background(), write, "reet_start_outcome", vmStartArgs(project, 1, false)); err == nil || err.Error() != "studio runs agents only in reet microVMs, so these pipelines cannot run on the machine itself. Leave each_in_vm out or pass true. Nothing was started." {
+		t.Fatalf("explicit false: %v", err)
+	}
+	if _, err := s.executeMCPFactory(context.Background(), write, "reet_start_outcome", vmStartArgs(project, 2, nil)); err == nil || !strings.Contains(err.Error(), "studio runs agents only in reet microVMs and has room for 1, and this plan has 2 pipelines.") {
+		t.Fatalf("no room: %v", err)
+	}
+	if rows, _ := s.st.GafferOutcomesFor(user.ID); len(rows) != 0 {
+		t.Fatalf("an outcome was saved: %+v", rows)
+	}
+}
+
+func mustProject(t *testing.T, s *server, uid int64, id string) store.FolderProject {
+	t.Helper()
+	p, err := s.st.FolderProjectFor(uid, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}

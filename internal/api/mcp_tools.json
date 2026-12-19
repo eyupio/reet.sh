@@ -1475,6 +1475,10 @@
           "minimum": 5,
           "maximum": 90
         },
+        "each_in_vm": {
+          "description": "Run each pipeline in a reet microVM of its own. Omit it for the default: a microVM when the project has a GitHub remote, the machine can run them and there is room for every pipeline, else on the machine. true refuses the start, with nothing started, when the machine cannot; false runs them on the machine, which is refused on a machine that runs agents only in microVMs. The answer says each_in_vm.",
+          "type": "boolean"
+        },
         "confirm": {
           "type": "boolean",
           "description": "Must be true, and only when the user asked for exactly this change."
@@ -1637,7 +1641,7 @@
   {
     "name": "reet_add_pipelines",
     "title": "Add pipelines to an outcome",
-    "description": "Requires management scope and a writer account. Add up to five pipelines to an existing outcome; the controller starts them with the outcome’s agent. With pathway, each stage runs on the agent the pathway gives it or on its tier’s saved crew, and on an outcome approved without folder trust a pathway that can run on an agent needing it is refused. An outcome holds at most ten pipelines, each with its own title: a title already in the outcome is refused and nothing is added, so a call sent twice adds once. Added pipelines never merge by themselves. Refused for an outcome that runs on YOLO unless this connection controls it: otherwise pipelines join one on the Factory page only. Give either pipelines or a work_order that continues this outcome (its continues line is this outcome_id). A work order here takes no crew: give its stages tiers instead. This starts real agents. Use only when the user asked for exactly these, with confirm=true. Returns {data: object} as structured content and text.",
+    "description": "Requires management scope and a writer account. Add up to five pipelines to an existing outcome; the controller starts them with the outcome’s agent. With pathway, each stage runs on the agent the pathway gives it or on its tier’s saved crew, and on an outcome approved without folder trust a pathway that can run on an agent needing it is refused. An outcome holds at most ten pipelines, each with its own title: a title already in the outcome is refused and nothing is added, so a call sent twice adds once. Added pipelines never merge by themselves, and run in a reet microVM exactly when their outcome’s do. Refused for an outcome that runs on YOLO unless this connection controls it: otherwise pipelines join one on the Factory page only. Give either pipelines or a work_order that continues this outcome (its continues line is this outcome_id). A work order here takes no crew: give its stages tiers instead. This starts real agents. Use only when the user asked for exactly these, with confirm=true. Returns {data: object} as structured content and text.",
     "inputSchema": {
       "type": "object",
       "properties": {

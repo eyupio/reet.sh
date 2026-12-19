@@ -1149,6 +1149,9 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		note = mcpDeliveryNote + " " + note
 	}
 	out := map[string]any{"outcome": mcpOutcomeRow(o, s.mcpGoals(uid)), "applied": true, "note": note}
+	if name == "reet_start_outcome" {
+		out["each_in_vm"] = o.EachInVM
+	}
 	if changed != nil {
 		out["stage"] = changed
 	}
@@ -1376,6 +1379,7 @@ func (s *server) mcpStartInput(uid int64, access mcpAccess, args map[string]any)
 	// every pipeline would fail at launch is refused before it is saved.
 	// A machine that has not said what it can run is not taken to be able:
 	// the check refuses what it cannot confirm.
+	eachInVM, ifRoom := false, false
 	if project, perr := s.st.FolderProjectFor(uid, str("project_id")); perr == nil {
 		caps, cerr := s.st.RemoteCapabilitiesFor(uid, project.Host)
 		if cerr != nil || !caps.Capabilities.ACP {
@@ -1383,6 +1387,33 @@ func (s *server) mcpStartInput(uid int64, access mcpAccess, args map[string]any)
 		}
 		if _, ok := caps.Capabilities.ChatAgent(str("agent")); !ok && terminalproto.ReviewedChatTool(str("agent")) {
 			return in, "", false, false, errors.New("That agent cannot run a Gaffer chat on this project's machine right now: it is not installed there, is out of date, or its chat is switched off for this account. Nothing was started.")
+		}
+		// Each pipeline in a reet microVM: by default where the machine can and the plan fits, and always
+		// when asked. vmChoiceFor words every refusal first; vmRoom then judges the room.
+		machine := firstOf(s.machineHost(uid, project.Host), project.Host)
+		choice := vmChoiceFor(machine, &caps.Capabilities, firstOf(project.Origin, project.Remote), false, true, project.Name)
+		asked, given := args["each_in_vm"].(bool)
+		switch {
+		case given && !asked && choice.Only:
+			return in, "", false, false, errors.New(machine + " runs agents only in reet microVMs, so these pipelines cannot run on the machine itself. Leave each_in_vm out or pass true. Nothing was started.")
+		case given && !asked:
+		case !choice.Offer && (given || choice.Only):
+			why := choice.Why
+			if choice.Only && !given {
+				why = machine + " runs agents only in reet microVMs. " + why
+			}
+			return in, "", false, false, errors.New(why + " Nothing was started.")
+		case !choice.Offer:
+		case choice.Only && !given:
+			// Nothing else may run here, so a plan that does not fit is refused, not run on the machine.
+			if free, known := (pipelineVMs{s}).Free(uid, project.Host); known && free < len(pipelines) {
+				return in, "", false, false, errors.New(machine + " runs agents only in reet microVMs and has room for " + strconv.Itoa(free) + ", and this plan has " + strconv.Itoa(len(pipelines)) + " pipelines. Remove some pipelines, or free a place on Machines. Nothing was started.")
+			}
+			eachInVM = true
+		case given:
+			eachInVM = true
+		default:
+			ifRoom = true
 		}
 	}
 	// A connection the person allowed to choose the crew has it applied, once
@@ -1414,7 +1445,7 @@ func (s *server) mcpStartInput(uid int64, access mcpAccess, args map[string]any)
 		}
 		controller = access.Connection.ID
 	}
-	in = gaffer.OutcomeInput{ControllerID: controller, Objective: objective, ProjectID: str("project_id"), Tool: str("agent"), Model: str("model"), Effort: str("effort"), Sessions: pipelines, BalanceBelow: balanceBelow, MaxReviews: 12, Hours: 24, Confirmed: true, AutoReport: args["reports_by_itself"] == true}
+	in = gaffer.OutcomeInput{ControllerID: controller, Objective: objective, ProjectID: str("project_id"), Tool: str("agent"), Model: str("model"), Effort: str("effort"), Sessions: pipelines, EachInVM: eachInVM, VMIfRoom: ifRoom, BalanceBelow: balanceBelow, MaxReviews: 12, Hours: 24, Confirmed: true, AutoReport: args["reports_by_itself"] == true}
 	return in, pathway, crewIgnored, choseCrew, nil
 }
 

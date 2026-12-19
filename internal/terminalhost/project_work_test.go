@@ -5,6 +5,7 @@ package terminalhost
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -192,6 +193,69 @@ func TestMergeRefusesOverlappingEditsAndConflicts(t *testing.T) {
 			}
 		})
 	}
+}
+
+// failingMerge puts a git on PATH, for the rest of the test, that runs a merge and then does after and fails, as a git
+// stopped part way would.
+func failingMerge(t *testing.T, after string) {
+	t.Helper()
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	script := "#!/bin/sh\nfor a; do\n\tif [ \"$a\" = merge ]; then\n\t\t'" + real + "' \"$@\"\n\t\t" + after + "\n\t\texit 1\n\tfi\ndone\nexec '" + real + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// A merge git did not finish is put back where nothing of the person's is in the way, and said plainly where it is not.
+func TestAMergeGitDidNotFinishIsPutBackOrSaidSo(t *testing.T) {
+	merge := terminalproto.ProjectWork{Action: "merge", Dir: "", Branch: "reet/vm-vm-a"}
+	partMerged := func(dir string) string {
+		return "git did not finish merging reet/vm-vm-a into main, so " + dir + " may be left part-merged. Run git status in " + dir + "."
+	}
+
+	home, dir := landedRepo(t)
+	merge.Dir = dir
+	before := folderState(t, dir)
+	failingMerge(t, ":")
+	refusedSaying(t, landWork(t, home, merge), "git did not finish merging reet/vm-vm-a into main, so the folder was put back as it was. Merge reet/vm-vm-a yourself.")
+	if after := folderState(t, dir); after != before {
+		t.Fatalf("the folder was not put back:\n%s\nbecame\n%s", before, after)
+	}
+
+	// Something of the person's staged is never reset: the merge is said to be left as it is.
+	home, dir = landedRepo(t)
+	merge.Dir = dir
+	writeFile(t, filepath.Join(dir, "local.txt"), "mine\n")
+	testGit(t, dir, "add", "local.txt")
+	failingMerge(t, ":")
+	refusedSaying(t, landWork(t, home, merge), partMerged(dir))
+	if staged := testGit(t, dir, "diff", "--cached", "--name-only"); !strings.Contains(staged, "local.txt") {
+		t.Fatalf("the person's staged file was reset: %q", staged)
+	}
+
+	// A lock left on the index may be a git still at work: nothing is touched.
+	home, dir = landedRepo(t)
+	merge.Dir = dir
+	tip := testGit(t, dir, "rev-parse", "reet/vm-vm-a")
+	failingMerge(t, "touch '"+filepath.Join(dir, ".git", "index.lock")+"'")
+	refusedSaying(t, landWork(t, home, merge), partMerged(dir))
+	if head := testGit(t, dir, "rev-parse", "HEAD"); head != tip {
+		t.Fatalf("HEAD moved to %s with a lock on the index", head)
+	}
+}
+
+// Only a branch a VM's work landed on is merged or discarded, whatever the request was let through with.
+func TestLandedWorkTouchesOnlyAVMBranch(t *testing.T) {
+	home, dir := landedRepo(t)
+	testGit(t, dir, "branch", "keep-me")
+	refusedSaying(t, landWork(t, home, terminalproto.ProjectWork{Action: "discard", Dir: dir, Branch: "keep-me"}),
+		"keep-me is not work from a reet microVM, so nothing was changed.")
+	testGit(t, dir, "rev-parse", "--verify", "refs/heads/keep-me")
 }
 
 func TestDiscardDeletesTheBranchOrThePatchOnly(t *testing.T) {

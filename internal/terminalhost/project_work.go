@@ -59,6 +59,9 @@ func LandedWork(ctx context.Context, home string, w terminalproto.ProjectWork) t
 	if w.Patch != "" {
 		return landedPatch(ctx, dir, w)
 	}
+	if name, ok := strings.CutPrefix(w.Branch, "reet/vm-"); !ok || !landedNameRE.MatchString(name) {
+		return refuseWork("%s is not work from a reet microVM, so nothing was changed.", w.Branch)
+	}
 	if info, err := os.Lstat(filepath.Join(dir, ".git")); err != nil || !info.IsDir() {
 		return refuseWork("%s is no longer a git repository, so nothing was changed.", w.Dir)
 	}
@@ -121,12 +124,53 @@ func LandedWork(ctx context.Context, home string, w terminalproto.ProjectWork) t
 			return refuseWork("git on this machine has no name and email to make the merge commit with. Set them with git config, then merge.")
 		}
 	}
+	// What a merge git does not finish is held to: HEAD, the names that differ from it, and the untracked names.
+	snapshot := func(ctx context.Context) (string, error) {
+		head, err := git(ctx, "rev-parse", "--verify", "HEAD")
+		if err != nil {
+			return "", err
+		}
+		changed, err := git(ctx, "diff", "--name-only", "--no-renames", "-z", "HEAD")
+		if err != nil {
+			return "", err
+		}
+		untracked, err := git(ctx, "ls-files", "-z", "--others", "--exclude-standard")
+		if err != nil || len(changed) >= gitListLimit || len(untracked) >= gitListLimit {
+			return "", errors.New("the folder's state is too long to hold")
+		}
+		return head + "\x00\x00" + changed + "\x00\x00" + untracked, nil
+	}
+	before, err := snapshot(ctx)
+	staged, err2 := git(ctx, "diff", "--cached", "--name-only", "-z", "HEAD")
+	if err != nil || err2 != nil {
+		return refuseWork("The work in %s could not be compared with %s, so nothing was changed.", w.Branch, w.Dir)
+	}
+	head := strings.TrimSpace(before[:strings.IndexByte(before, 0)])
 	// No stash of the person's changes, and no ignored file of theirs overwritten: git refuses then, changing nothing.
 	if _, err := git(change, "merge", "--no-edit", "-m", "Merge branch '"+w.Branch+"'", "--ff", "--no-autostash", "--no-overwrite-ignore", "-q", ref); err != nil {
 		if _, mid := os.Lstat(filepath.Join(dir, ".git", "MERGE_HEAD")); mid == nil {
 			_, _ = git(change, "merge", "--abort")
+			return conflict
 		}
-		return conflict
+		// No conflict: git refused, changing nothing, or was stopped part way (as by its time limit). A lock left on the
+		// index may be a git still at work, so nothing is touched then. Otherwise a merge that moved HEAD or the index is
+		// undone with reset --merge, which keeps unstaged changes; the work never overlaps the person's (checked above),
+		// and it runs only when nothing of theirs is staged, which it would unstage.
+		partMerged := refuseWork("git did not finish merging %s into %s, so %s may be left part-merged. Run git status in %s.", w.Branch, into, w.Dir, w.Dir)
+		if _, err := os.Lstat(filepath.Join(dir, ".git", "index.lock")); err == nil {
+			return partMerged
+		}
+		if now, err := snapshot(change); err == nil && now == before {
+			return conflict
+		}
+		if staged == "" {
+			if _, err := git(change, "reset", "-q", "--merge", head); err == nil {
+				if now, err := snapshot(change); err == nil && now == before {
+					return refuseWork("git did not finish merging %s into %s, so the folder was put back as it was. Merge %s yourself.", w.Branch, into, w.Branch)
+				}
+			}
+		}
+		return partMerged
 	}
 	return terminalproto.ProjectWorkResult{}
 }

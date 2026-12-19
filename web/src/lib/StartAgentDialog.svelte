@@ -47,7 +47,7 @@
  // folder and a prompt; the machine decides the program and its flags. Nothing here is kept in browser storage or the URL, and
  // the prompt lives only in this component: it is cleared when the dialog closes.
  // opener is the element the person pressed to open this, which gets focus back on close.
- let { machines, snapshot, projects = [], initialAgent = '', projectId = '', opener = null, vms = true, onstarted, onleavefailed, onaddmachine, onsignedout, onclose }: {
+ let { machines, snapshot, projects = [], initialAgent = '', projectId = '', initialPrompt = '', opener = null, vms = true, onstarted, onleavefailed, onaddmachine, onsignedout, onclose }: {
   /** The machines from /api/v2/terminal/machines, with their readiness and launch capabilities. */
   machines: TerminalMachine[]
   /** The machines' reported folders (from the sync state), or undefined while they are unknown: the home folder and a typed path still work. */
@@ -61,6 +61,8 @@
   /** The folder project the folder belongs to: sent with the start while the machine and folder are still that project's,
    *  so the session is listed under it. */
   projectId?: string
+  /** An opening prompt to start from, such as a task the first-session guide suggests: editable, and sent only by Start. */
+  initialPrompt?: string
   opener?: HTMLElement | null
   /** Whether a start may be in a VM. A page that shows sessions on its machines only (a desk) says no. */
   vms?: boolean
@@ -101,7 +103,8 @@
  let ghRepo = $state(''), ghLeft = $state(false), cloning = $state(false)
  const ghParsed = $derived(parseGitHubRepo(ghRepo))
  const ghProblem = $derived(githubVisible && ghLeft && ghRepo.trim() !== '' && !ghParsed ? 'Write the repository as owner/name, or paste its github.com link.' : '')
- let tool = $state(''), modelChoice = $state(''), modelOther = $state(''), effort = $state(''), folderChoice = $state(''), typedDir = $state(''), prompt = $state(''), structured = $state(false), sessionTouched = $state(false)
+ // svelte-ignore state_referenced_locally
+ let tool = $state(''), modelChoice = $state(''), modelOther = $state(''), effort = $state(''), folderChoice = $state(''), typedDir = $state(''), prompt = $state(initialPrompt), structured = $state(false), sessionTouched = $state(false)
  // The machine's live folder browser, opened from the Folder field. It is one browse session per dialog (the machine
  // answers a second request at once otherwise), and nothing about it is kept once the dialog closes.
  let browseOpen = $state(false)

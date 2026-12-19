@@ -774,6 +774,57 @@ func TestGiveAndLandBringsAPlainFolderAsAPatch(t *testing.T) {
 	}
 }
 
+// Only a branch that is there is said to be there: a branch that cannot be made for another reason says only that.
+func TestLandSaysABranchIsThereOnlyWhenItIs(t *testing.T) {
+	needGit(t)
+	src := newWorkRepo(t)
+	out, _ := giveBack(t, src, func(work string) { writeFile(t, filepath.Join(work, "new.txt"), "new\n") })
+	runTestGit(t, src, "branch", "reet") // refs/heads/reet is a file, so refs/heads/reet/vm-vm-ab12 cannot be made
+	_, err := Land(context.Background(), out, src, "vm-ab12")
+	if want := "The work in reet microVM vm-ab12 could not be brought back to " + src + "."; err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
+	}
+}
+
+// A file whose name is only a space is still a changed file.
+func TestGiveWorkKeepsANameThatIsASpace(t *testing.T) {
+	needGit(t)
+	out, _ := giveBack(t, newWorkRepo(t), func(work string) { writeFile(t, filepath.Join(work, " "), "space\n") })
+	var work givenWork
+	if err := json.Unmarshal(readOut(t, out)[0].data, &work); err != nil {
+		t.Fatal(err)
+	}
+	if work.Files != 1 || len(work.Names) != 1 || work.Names[0] != " " {
+		t.Fatalf("work.json = %+v", work)
+	}
+}
+
+// A lock the agent left on the index, or a branch with no commit yet, does not stop the work coming back.
+func TestGiveWorkGivesPastAStaleIndexLockAndAnUnbornHead(t *testing.T) {
+	needGit(t)
+	for what, change := range map[string]func(t *testing.T, work string){
+		"a stale index lock": func(t *testing.T, work string) {
+			writeFile(t, filepath.Join(work, ".git", "index.lock"), "")
+		},
+		"an unborn HEAD": func(t *testing.T, work string) {
+			runTestGit(t, work, "checkout", "-q", "--orphan", "fresh")
+		},
+	} {
+		src := newWorkRepo(t)
+		out, _ := giveBack(t, src, func(work string) {
+			writeFile(t, filepath.Join(work, "new.txt"), "new\n")
+			change(t, work)
+		})
+		landed, err := Land(context.Background(), out, src, "vm-ab12")
+		if err != nil || landed.Files != 1 {
+			t.Fatalf("%s: landed %+v, %v", what, landed, err)
+		}
+		if files := runTestGit(t, src, "ls-tree", "-r", "--name-only", "reet/vm-vm-ab12"); files != "a.txt\nnew.txt" {
+			t.Fatalf("%s: the branch holds %q", what, files)
+		}
+	}
+}
+
 func TestLandRefusesAnExistingBranchOrPatch(t *testing.T) {
 	needGit(t)
 	src := newWorkRepo(t)
@@ -859,8 +910,9 @@ func TestAFailedGiveLeavesNothingToRead(t *testing.T) {
 	noWorkLanded(t, src, out)
 }
 
-// sparseTar is a tar of work.json then a GNU PAX 1.0 sparse work.bundle a few blocks long that expands to 1 TiB, built
-// by hand as archive/tar cannot write one.
+// sparseTar is a tar of work.json then a GNU PAX 1.0 sparse work.patch a few blocks long that expands to 1 MiB, built
+// by hand as archive/tar cannot write one. work.json gives the expanded size and sum, so a Land that took the entry
+// would land it whole: a regression shows as a patch, and copies only 1 MiB.
 func sparseTar(t *testing.T, path string) {
 	t.Helper()
 	header := func(name string, size int64, flag byte) []byte {
@@ -890,18 +942,17 @@ func sparseTar(t *testing.T, path string) {
 		}
 		return strconv.Itoa(n) + s
 	}
-	const realSize = 1 << 40
-	manifest := workJSON(1, []string{"x"}, nil)
-	manifest = bytes.Replace(manifest, []byte(`"Size":0`), []byte(fmt.Sprintf(`"Size":%d`, realSize)), 1)
+	const realSize = 1 << 20
+	manifest := workJSON(1, []string{"x"}, append(make([]byte, realSize-1), 'x'))
 	var b bytes.Buffer
 	b.Write(header("work.json", int64(len(manifest)), '0'))
 	b.Write(pad(manifest))
-	pax := record("GNU.sparse.major", "1") + record("GNU.sparse.minor", "0") + record("GNU.sparse.name", "work.bundle") +
+	pax := record("GNU.sparse.major", "1") + record("GNU.sparse.minor", "0") + record("GNU.sparse.name", "work.patch") +
 		record("GNU.sparse.realsize", strconv.Itoa(realSize))
 	b.Write(header("pax", int64(len(pax)), 'x'))
 	b.Write(pad([]byte(pax)))
 	data := append(pad([]byte(fmt.Sprintf("1\n%d\n1\n", realSize-1))), pad([]byte("x"))...)
-	b.Write(header("GNUSparseFile.0/work.bundle", int64(len(data)), '0'))
+	b.Write(header("GNUSparseFile.0/work.patch", int64(len(data)), '0'))
 	b.Write(data)
 	b.Write(make([]byte, 1024))
 	if err := os.WriteFile(path, b.Bytes(), 0o600); err != nil {
@@ -909,16 +960,14 @@ func sparseTar(t *testing.T, path string) {
 	}
 }
 
-// A sparse entry would expand far past what the disk holds; it is refused before anything is copied.
+// A sparse entry could expand far past what the disk holds; it is refused before anything is copied.
 func TestLandRefusesASparseEntry(t *testing.T) {
 	needGit(t)
-	src := newWorkRepo(t)
+	src := filepath.Join(t.TempDir(), "notes")
+	writeFile(t, filepath.Join(src, "a.txt"), "a\n")
 	out, _ := giveBack(t, src, func(work string) { writeFile(t, filepath.Join(work, "new.txt"), "new\n") })
 	sparseTar(t, out)
-	// Refused at its header, it takes no time; copied, it would run into the deadline and say so.
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	if _, err := Land(ctx, out, src, "vm-ab12"); err == nil || !strings.Contains(err.Error(), "the work could not be read") {
+	if _, err := Land(context.Background(), out, src, "vm-ab12"); err == nil || !strings.Contains(err.Error(), "the work could not be read") {
 		t.Fatalf("err = %v", err)
 	}
 	noWorkLanded(t, src, out)

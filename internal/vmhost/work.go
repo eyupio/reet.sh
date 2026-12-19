@@ -571,6 +571,21 @@ func GiveWork(state, dst string, uid, gid int) error {
 		return git(nil, "-c", "user.name=reet", "-c", "user.email=reet@localhost.invalid", "-c", "commit.gpgsign=false",
 			"commit-tree", tree, "-p", parent, "-m", msg)
 	}
+	// Staged in an index of reet's own, copied from the folder's, so a lock the agent left on the folder's index
+	// never stops the give, and the folder's index is never changed.
+	folderIndex, err := git(nil, "rev-parse", "--git-path", "index")
+	if err != nil {
+		return err
+	}
+	if !filepath.IsAbs(folderIndex) {
+		folderIndex = filepath.Join(s.Dir, folderIndex)
+	}
+	index, err := stagingIndex(folderIndex, uid, gid)
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(filepath.Dir(index))
+	env = append(env, "GIT_INDEX_FILE="+index)
 	// Plumbing rather than commit and switch, so a merge or a rebase left half done still gives its work back as it
 	// stands, conflict markers and all.
 	if _, err := git(nil, "add", "-A"); err != nil {
@@ -580,11 +595,10 @@ func GiveWork(state, dst string, uid, gid int) error {
 	if err != nil {
 		return err
 	}
-	tip, err := git(nil, "rev-parse", "--verify", "HEAD^{commit}")
+	tip, err := git(nil, "rev-parse", "--verify", "-q", "HEAD^{commit}")
 	if err != nil {
-		return err
-	}
-	if headTree, err := git(nil, "rev-parse", "--verify", "HEAD^{tree}"); err != nil {
+		tip = "" // an unborn HEAD, as after git checkout --orphan: the work goes as it stands, below
+	} else if headTree, err := git(nil, "rev-parse", "--verify", "HEAD^{tree}"); err != nil {
 		return err
 	} else if headTree != tree {
 		if tip, err = commit(tree, tip, "Work left uncommitted in reet microVM "+s.VM); err != nil {
@@ -592,7 +606,12 @@ func GiveWork(state, dst string, uid, gid int) error {
 		}
 	}
 	// Work that no longer descends from Base, as after a reset behind it, goes as one commit on Base of how it stands.
-	if _, err := git(nil, "merge-base", "--is-ancestor", s.Base, tip); err != nil {
+	descends := false
+	if tip != "" {
+		_, err := git(nil, "merge-base", "--is-ancestor", s.Base, tip)
+		descends = err == nil
+	}
+	if !descends {
 		if tip, err = commit(tree, s.Base, "Work in reet microVM "+s.VM+", as it stands"); err != nil {
 			return err
 		}
@@ -601,14 +620,12 @@ func GiveWork(state, dst string, uid, gid int) error {
 	if _, err := git(nil, "update-ref", branch, tip); err != nil {
 		return err
 	}
-	changed, err := git(nil, "diff", "--name-only", "--no-renames", "-z", s.Base, tip)
+	// Untrimmed: a name may be only spaces.
+	changed, err := gitAs(ctx, attr, nil, s.Dir, env, "diff", "--name-only", "--no-renames", "-z", s.Base, tip)
 	if err != nil {
 		return err
 	}
-	var names []string
-	if changed = strings.Trim(changed, "\x00"); changed != "" {
-		names = strings.Split(changed, "\x00")
-	}
+	names := strings.FieldsFunc(string(changed), func(r rune) bool { return r == 0 })
 	work := givenWork{Files: len(names), Names: names[:min(len(names), terminalproto.MaxVMWorkNames)]}
 
 	var body *os.File
@@ -664,6 +681,54 @@ func GiveWork(state, dst string, uid, gid int) error {
 		return err
 	}
 	return f.Close()
+}
+
+// stagingIndex is a copy of the folder's index, at src, in a new folder of its own owned by uid and gid, where git
+// running as that user can stage the work. A folder with no index yet gives an index that is not there. The copy is
+// made only of a plain file the user owns, so nothing the user could not read is copied for them.
+func stagingIndex(src string, uid, gid int) (string, error) {
+	dir, err := os.MkdirTemp("", "reet-give-")
+	if err != nil {
+		return "", err
+	}
+	index := filepath.Join(dir, "index")
+	err = func() error {
+		in, err := os.OpenFile(src, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		defer in.Close()
+		info, err := in.Stat()
+		if err != nil {
+			return err
+		}
+		if st, ok := info.Sys().(*syscall.Stat_t); !ok || !info.Mode().IsRegular() || int(st.Uid) != uid {
+			return errors.New("this VM's folder has an index that is not its user's own file")
+		}
+		out, err := os.OpenFile(index, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(out, in)
+		if cerr := out.Chown(uid, gid); err == nil {
+			err = cerr
+		}
+		if cerr := out.Close(); err == nil {
+			err = cerr
+		}
+		return err
+	}()
+	if err == nil {
+		err = os.Chown(dir, uid, gid) // last, so the user has the folder only once the copy is in it
+	}
+	if err != nil {
+		os.RemoveAll(dir)
+		return "", err
+	}
+	return index, nil
 }
 
 // Landed is what Land brought back beside a folder: the branch or the patch it made, and what changed.
@@ -803,7 +868,10 @@ func Land(ctx context.Context, out, dir, vm string) (Landed, error) {
 		return Landed{}, failed
 	}
 	if _, err := workGit(ctx, dir, env, "update-ref", ref, strings.TrimSpace(string(tip)), ""); err != nil {
-		return Landed{}, exists
+		if _, err := workGit(ctx, dir, env, "rev-parse", "--verify", "-q", ref); err == nil {
+			return Landed{}, exists
+		}
+		return Landed{}, failed
 	}
 	return landed, nil
 }

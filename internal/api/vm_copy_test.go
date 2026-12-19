@@ -2,7 +2,10 @@ package api
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
 	"reflect"
+	"sync/atomic"
 	"testing"
 
 	"github.com/eyupio/reet.sh/internal/store"
@@ -323,10 +326,11 @@ func TestACopiedProjectStartsWithoutAWorktree(t *testing.T) {
 	}
 }
 
-// A VM that holds a copy is ended by bringing its work back, so Destroy on Machines refuses it while that work has
-// not landed, and asks the host nothing.
-func TestDestroyRefusesACopiedVMWhoseWorkHasNotLanded(t *testing.T) {
-	f, vm, like, _ := copiedVM(t, func(terminalproto.VMEnd) terminalproto.VMEndResult { return terminalproto.VMEndResult{} })
+// A VM that holds a copy is ended by bringing its work back, so Destroy on Machines refuses it while its session
+// runs, and asks the host nothing.
+func TestDestroyRefusesACopiedVMWhileItsSessionRuns(t *testing.T) {
+	f, vm, like, p := copiedVM(t, func(terminalproto.VMEnd) terminalproto.VMEndResult { return terminalproto.VMEndResult{} })
+	f.openSession(t, vm.ID, p.Dir, terminalproto.Running, "")
 	code, out := f.destroy(t, vm.ID)
 	if code != http.StatusConflict || out["error"] != "End its session first: reet brings the work back to "+like.Dir+", then removes the VM." {
 		t.Fatal(code, out)
@@ -372,6 +376,7 @@ func TestDestroyEndsACopiedVMWithNowhereLeftToBringItsWork(t *testing.T) {
 // VM is gone, the copy is removed as any project is.
 func TestRemovingACopiedProjectWaitsForItsVM(t *testing.T) {
 	f, vm, like, p := copiedVM(t, func(terminalproto.VMEnd) terminalproto.VMEndResult { return terminalproto.VMEndResult{} })
+	f.openSession(t, vm.ID, p.Dir, terminalproto.Running, "")
 	code, out := f.remove(t, f.cookie, p.ID, "", "")
 	if code != http.StatusConflict || out["code"] != "copy_vm_running" ||
 		out["error"] != p.Name+" still has its reet microVM. End its session first, so reet brings the work back to "+like.Dir+"." {
@@ -471,6 +476,144 @@ func TestALostTrackBringKeepsTheWorkAlreadyRecorded(t *testing.T) {
 	f.idleTwice(t)
 	if items := f.work(t); len(items) != 1 || items[0].Branch != "reet/vm-vm-1" || items[0].Files != 3 || items[0].Failure != "" {
 		t.Fatalf("the work waiting: %+v", items)
+	}
+	if got := f.enrolled(t); len(got) != 1 {
+		t.Fatalf("still enrolled: %v", got)
+	}
+}
+
+// A copy whose bring failed is kept with its disk, and nothing would bring it again. Destroy and Remove from reet try
+// the bring once themselves: when the work comes back they go ahead, and otherwise they refuse with the bring's reason.
+// Work that has not come back is never destroyed.
+func TestEndingAKeptCopyByHandBringsItsWorkBackFirst(t *testing.T) {
+	const why = "Nothing came back from reet microVM vm-1 to /home/u/site, as the work could not be read. The VM is kept: start it again on Machines."
+	for _, c := range []struct {
+		name  string
+		end   func(f *browseAPI, vm store.SyncAgent, p store.FolderProject) (int, map[string]any)
+		again bool // the second bring works
+	}{
+		{"Destroy, the bring works", func(f *browseAPI, vm store.SyncAgent, _ store.FolderProject) (int, map[string]any) {
+			return f.destroy(t, vm.ID)
+		}, true},
+		{"Destroy, the bring fails again", func(f *browseAPI, vm store.SyncAgent, _ store.FolderProject) (int, map[string]any) {
+			return f.destroy(t, vm.ID)
+		}, false},
+		{"Remove, the bring works", func(f *browseAPI, _ store.SyncAgent, p store.FolderProject) (int, map[string]any) {
+			return f.remove(t, f.cookie, p.ID, "", "")
+		}, true},
+		{"Remove, the bring fails again", func(f *browseAPI, _ store.SyncAgent, p store.FolderProject) (int, map[string]any) {
+			return f.remove(t, f.cookie, p.ID, "", "")
+		}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var works atomic.Bool
+			f, vm, like, p := copiedVM(t, func(op terminalproto.VMEnd) terminalproto.VMEndResult {
+				if works.Load() {
+					return terminalproto.VMEndResult{Work: &terminalproto.VMWork{Branch: "reet/vm-vm-1", Files: 1, Names: []string{"README.md"}}}
+				}
+				return terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: why}
+			})
+			f.idleTwice(t)
+			if got := f.vmRecord(t, vm.ID); got.KeptAt == 0 {
+				t.Fatalf("the VM's record: %+v", got)
+			}
+			works.Store(c.again)
+			code, out := c.end(f, vm, p)
+			sent := f.vmEndsSent()
+			if len(sent) != 2 || sent[1].Bring == nil {
+				t.Fatalf("the host was asked %+v", sent)
+			}
+			_, projectErr := f.st.FolderProjectFor(f.uid, p.ID)
+			if c.again {
+				if code != http.StatusOK || f.vmRecord(t, vm.ID).ID != "" || projectErr == nil {
+					t.Fatal(code, out, projectErr)
+				}
+				if items := f.work(t); len(items) != 1 || items[0].Branch != "reet/vm-vm-1" {
+					t.Fatalf("the work waiting: %+v", items)
+				}
+				return
+			}
+			want := "reet could not bring the work back to " + like.Dir + ": Nothing came back from reet microVM vm-1 to /home/u/site, as the work could not be read. Fix that, then try again."
+			if code != http.StatusConflict || out["error"] != want || f.vmRecord(t, vm.ID).GoneAt != 0 || projectErr != nil {
+				t.Fatal(code, out, projectErr)
+			}
+			if out["code"] != nil && out["code"] != "copy_not_brought" {
+				t.Fatalf("code %v", out["code"])
+			}
+		})
+	}
+}
+
+// A VM whose project was cloned from GitHub, not copied, is destroyed and removed as before.
+func TestAClonedVMProjectIsDestroyedAndRemovedAsBefore(t *testing.T) {
+	setup := func(t *testing.T) (*browseAPI, store.SyncAgent, store.FolderProject) {
+		f := vmDestroyFixture(t, vmEndCaps())
+		vm := f.addVM(t, f.agent, "vm-1")
+		f.connect(t, vm.ID, cloneRemoveCaps())
+		p, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: vm.ID, Dir: "/home/ubuntu/reet/repos/acme/site", IsRepo: true, BaseBranch: "main", Origin: "acme/site", Cloned: true, Temporary: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.answering(func(body terminalproto.Body) terminalproto.Body {
+			if _, ok := body.(terminalproto.VMEnd); ok {
+				return terminalproto.VMEndResult{}
+			}
+			return nil
+		})
+		return f, vm, p
+	}
+	t.Run("Destroy", func(t *testing.T) {
+		f, vm, _ := setup(t)
+		if code, out := f.destroy(t, vm.ID); code != http.StatusOK {
+			t.Fatal(code, out)
+		}
+		if sent := f.vmEndsSent(); len(sent) != 1 || sent[0] != (terminalproto.VMEnd{Name: "vm-1"}) {
+			t.Fatalf("the host was asked %+v", sent)
+		}
+	})
+	t.Run("Remove", func(t *testing.T) {
+		f, _, p := setup(t)
+		if code, out := f.remove(t, f.cookie, p.ID, "", ""); code != http.StatusOK {
+			t.Fatal(code, out)
+		}
+		if _, err := f.st.FolderProjectFor(f.uid, p.ID); err == nil {
+			t.Fatal("the project is still there")
+		}
+		if sent := f.vmEndsSent(); len(sent) != 0 {
+			t.Fatalf("the host was asked %+v", sent)
+		}
+	})
+}
+
+// Ruling 1 under a symlinked folder: the host lands the patch beside the folder as it resolved it, which is not the
+// saved path, and that patch is recorded.
+func TestABringBesideASymlinkedFolderRecordsThePatch(t *testing.T) {
+	real := filepath.Join(t.TempDir(), "site")
+	link := filepath.Join(t.TempDir(), "site")
+	if err := os.Mkdir(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	f, _, like, _ := copiedVM(t, func(op terminalproto.VMEnd) terminalproto.VMEndResult {
+		if op.Bring == nil {
+			return terminalproto.VMEndResult{}
+		}
+		resolved, err := filepath.EvalSymlinks(op.Bring.Dir)
+		if err != nil {
+			return terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: err.Error()}
+		}
+		return terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: "The work of reet microVM vm-1 came back as " + resolved + ".reet-vm-vm-1.patch, and the VM could not be removed: it is busy"}
+	})
+	like.Dir = link
+	if _, err := f.st.UpdateFolderProjectFor(f.uid, like, 0); err != nil {
+		t.Fatal(err)
+	}
+	f.idleTwice(t)
+	resolved, _ := filepath.EvalSymlinks(link)
+	if items := f.work(t); len(items) != 1 || items[0].Patch != resolved+".reet-vm-vm-1.patch" || items[0].Failure != "" || resolved == link {
+		t.Fatalf("the work waiting: %+v (resolved %s)", items, resolved)
 	}
 	if got := f.enrolled(t); len(got) != 1 {
 		t.Fatalf("still enrolled: %v", got)

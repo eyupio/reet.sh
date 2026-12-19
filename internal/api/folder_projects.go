@@ -732,9 +732,19 @@ func (s *server) folderProjectDelete(w http.ResponseWriter, r *http.Request) {
 			folderRefusal(err, "").write(w)
 			return
 		}
+		running := p.Name + " still has its reet microVM. End its session first, so reet brings the work back to " + folder + "."
 		if folder != "" {
-			writeErrCode(w, http.StatusConflict, "copy_vm_running", "", p.Name+" still has its reet microVM. End its session first, so reet brings the work back to "+folder+".", "")
-			return
+			if sentence := s.bringByHand(uid, p, vm, host, folder, running); sentence != "" {
+				code := map[bool]string{true: "copy_vm_running", false: "copy_not_brought"}[sentence == running]
+				writeErrCode(w, http.StatusConflict, code, "", sentence, "")
+				return
+			}
+			if _, _, still := s.vmHostOf(uid, p.Host); !still {
+				// The VM went once its work had landed, and its project with it.
+				s.event(uid, eventSource(r), "project-remove", "", folderAuditDetail(p, names))
+				writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "Project removed. reet brought its work back to " + folder + " first, and its reet microVM is gone."})
+				return
+			}
 		}
 	}
 	machine := machineLabel(names, p.Host)

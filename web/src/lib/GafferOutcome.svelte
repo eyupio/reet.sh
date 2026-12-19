@@ -1915,18 +1915,25 @@
           {/if}
 {/snippet}
 <!-- `part` is for the work-order way, where the project is the first step and the rest follows the work order. -->
+<!-- A work order sets its own pipelines: the count says so in its place, so nothing below moves. -->
+{#snippet sessionsField()}
+            {#if !template && (step === 'objective' || !order)}<label class="f-sessions">Sessions{#if bring}<select aria-label="Sessions" disabled><option>Set by the work order</option></select>
+            {:else}<select aria-label="Sessions" bind:value={wanted} disabled={planning}>
+              {#each Array.from({ length: cap }, (_, n) => n + 1) as n (n)}<option value={n}>Up to {n}</option>{/each}
+            </select>{/if}</label>{/if}
+{/snippet}
 {#snippet where(part: '' | 'project' | 'rest' = '')}
-          <div class="pair">
-            {#if part !== 'rest'}<div class="field"><label>Project<select aria-label="Project" bind:value={projectId} bind:this={projectSelect} disabled={planning || cloning} aria-describedby={unmatched && step === 'objective' ? `${formId}-unmatched` : undefined}>
+          <div class="where"><div class="pair" class:full={part === ''}>
+            {#if part !== 'rest'}<div class="field f-project"><label>Project<select aria-label="Project" bind:value={projectId} bind:this={projectSelect} disabled={planning || cloning} aria-describedby={unmatched && step === 'objective' ? `${formId}-unmatched` : undefined}>
               <option value="">Choose a project…</option>
               {#each projects as item (item.id)}<option value={item.id}>{item.name}{item.machine ? ` · ${item.machine}` : ''}</option>{/each}
               {#if !template && step === 'objective'}<option value={GITHUB}>A repository from GitHub…</option>{/if}
             </select></label>
             {#if unmatched && step === 'objective'}<p class="warning" id={`${formId}-unmatched`} role="status">The work order names “{unmatched}”, which does not match exactly one of your projects. Choose the project it should run in, then read the work order again.</p>{/if}</div>
-            {#if github}<label>Machine<select aria-label="Machine" bind:value={ghHost} disabled={planning || cloning || !cloners.length}>
+            {#if github}<label class="f-machine">Machine<select aria-label="Machine" bind:value={ghHost} disabled={planning || cloning || !cloners.length}>
               {#if !ghHost}<option value="" disabled>{cloners.length ? 'Choose a machine…' : 'None can clone'}</option>{/if}
               {#each cloners as item (item.agentId)}<option value={item.agentId}>{item.host}</option>{/each}
-            </select></label>{/if}{/if}
+            </select></label>{/if}{#if part === ''}{@render sessionsField()}{/if}{/if}
             {#if part !== 'project'}<label>Agent<select aria-label="Agent" bind:value={tool} disabled={planning || !tools.length} onchange={() => { model = ''; effort = ''; source = ''; explicitSource = false }}>
               {#if !tools.length}<option value="">{project ? 'None available' : 'Choose a project first'}</option>{/if}
               {#each tools as id (id)}<option value={id}>{chatToolName(id)}</option>{/each}
@@ -1935,13 +1942,9 @@
             <label>Effort<select aria-label="Effort" bind:value={effort} disabled={planning || efforts(tool).length < 2}>
               {#each efforts(tool) as level (level)}<option value={level}>{level ? level[0].toUpperCase() + level.slice(1) : efforts(tool).length < 2 ? 'Not offered by this agent' : 'Agent’s default effort'}</option>{/each}
             </select></label>
-            <!-- A work order sets its own pipelines: the count says so in its place, so nothing below moves. -->
-            {#if !template && (step === 'objective' || !order)}<label>Sessions{#if bring}<select aria-label="Sessions" disabled><option>Set by the work order</option></select>
-            {:else}<select aria-label="Sessions" bind:value={wanted} disabled={planning}>
-              {#each Array.from({ length: cap }, (_, n) => n + 1) as n (n)}<option value={n}>Up to {n}</option>{/each}
-            </select>{/if}</label>{/if}
+            {#if part === 'rest'}{@render sessionsField()}{/if}
             {#if sourceShown}<div class="source-field"><ClineSourceSelect label="Source" value={chosenSource} saved={savedSource} offered={sourceOffered} note={startSource.note} disabled={planning} onchange={pickSource} onsaved={next => savedSource = next} /></div>{/if}{/if}
-          </div>
+          </div></div>
           {#if part !== 'project' && launchesInWorktree && machine && project}
             <div class="latest-field">
               <LatestCodeChoice agentId={machine.agentId} host={machine.host} dir={project.dir} base={project.baseBranch}
@@ -2087,7 +2090,7 @@
   textarea,input,select{font:inherit;font-weight:400;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-width:0;width:100%;max-width:100%;min-height:44px;box-sizing:border-box}textarea{resize:vertical}
   .pathway-choice{display:contents}
   .repo-field{display:grid;gap:6px;min-width:0}
-  .pair{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}.pair.two{grid-template-columns:1fr 1fr;padding-top:8px}.source-field{min-width:0}.crew-source{grid-column:1/-1;min-width:0}
+  .pair{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}.pair.two{grid-template-columns:1fr 1fr;padding-top:8px}.source-field{min-width:0}.where{container-type:inline-size;min-width:0}@container (min-width:640px){.pair.full{grid-template-columns:repeat(6,minmax(0,1fr))}.full>*{grid-column:span 2}.full>.f-project{grid-column:span 4}.full:has(>.f-machine)>.f-project{grid-column:span 2}.full:not(:has(>.f-sessions))>.f-project{grid-column:span 6}.full:not(:has(>.f-sessions)):has(>.f-machine)>:is(.f-project,.f-machine){grid-column:span 3}.full>.source-field{grid-column:1/-1}}.crew-source{grid-column:1/-1;min-width:0}
   .eyebrow{display:block;font-size:0.875rem;color:var(--muted);margin-bottom:2px}.objective{white-space:pre-wrap}
   .summary,.access{border-left:2px solid var(--line-strong);padding-left:12px}
   .talk{display:grid;gap:12px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}

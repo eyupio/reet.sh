@@ -17,6 +17,10 @@ What changed (`web/src/lib/GafferOutcome.svelte`).
 - The image attachment sits under the box in one group; in `ImageAttachment.svelte` its hint is beside the button
   when there is room (also in Gaffer's goal form).
 - Who plans with which model, and what is still needed, moved into the sticky foot with the buttons (`.foot`).
+- `where()`: Sessions comes straight after Project (and Machine), via `sessionsField()`, so DOM and tab order match
+  the rows. Where the form is 640 px or wider (a container query, so the narrow template side panel keeps two
+  columns), it is Project | Sessions, then Agent | Model | Effort; with a GitHub repository, Project | Machine |
+  Sessions. The work-order way (`where('rest')`) keeps Sessions after Effort.
 - With no saved crew (or a failed read) "Your Gaffer settings" is a hint line, not a boxed card; a saved crew keeps
   its card.
 - `:global(dialog):has(.outcome){overflow:clip}`. The frame is meant never to scroll, but `overflow:hidden` still lets a

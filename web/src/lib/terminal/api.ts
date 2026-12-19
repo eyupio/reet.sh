@@ -162,6 +162,14 @@ export async function terminalFleet(signal?: AbortSignal): Promise<{ machines: T
   const body = await (await terminalRequest('/api/v2/terminal/machines', { signal })).json()
   return { machines: body.machines, vms: body.vms ?? [] }
 }
+/** Work a reet microVM brought back beside a project's folder, waiting for the person. `createdAt` is unix milliseconds.
+ *  An item with neither branch nor patch is a failure: `failure` says what happened, and only Dismiss applies. */
+export type ProjectWork = { id: string; projectId: string; projectName: string; host: string; machine: string; dir: string; vm: string; branch: string; patch: string; files: number; names: string[]; failure: string; createdAt: number }
+export async function listProjectWork(signal?: AbortSignal): Promise<ProjectWork[]> { return (await (await terminalRequest('/api/v2/project-work', { signal })).json()).items ?? [] }
+/** Merge, keep or discard one item; answers the items still waiting. A refusal from the machine throws a TerminalError with its sentence. The id holds a slash (HOST/VM), so it is escaped. */
+export async function actOnProjectWork(id: string, action: 'merge' | 'keep' | 'discard'): Promise<ProjectWork[]> {
+  return (await (await terminalRequest(`/api/v2/project-work/${encodeURIComponent(id)}/${action}`, { method: 'POST' })).json()).items ?? []
+}
 const modelsQuery = (tool: string): string => new URLSearchParams({ tool }).toString()
 export async function machineModels(agentId: string, tool: string, signal?: AbortSignal): Promise<MachineModels> {
   return (await terminalRequest(`/api/v2/machines/${encodeURIComponent(agentId)}/models?${modelsQuery(tool)}`, { signal })).json()

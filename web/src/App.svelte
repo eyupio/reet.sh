@@ -8,7 +8,7 @@
   import { syncRedirect } from './lib/sync/legacyRoutes'
   import { PAGE_GROUP } from './lib/shell/pageNav'
   import { onAttentionChanged, signalAttentionChanged } from './lib/attentionSignal'
-  import { listFolderProjects, markSessionSeen, sessionHref, terminalMachines, terminalSessions, type FolderProject } from './lib/terminal/api'
+  import { listFolderProjects, markSessionSeen, sessionHref, terminalMachines, terminalSessions, listProjectWork, type FolderProject, type ProjectWork } from './lib/terminal/api'
   import { sessionOwners, titleWithAttention } from './lib/home'
   import { whatWaits } from './lib/home/whatWaits'
     import type { WaitingEntry } from './lib/home/homeWaiting'
@@ -380,7 +380,7 @@
   // The Factory's outcomes and Gaffer's goals as last read: a failed read of either keeps the last count, as a failed
   // sessions read does.
   // The desks too: a session on a desk never waits for the person. Until they are read, no session counts as one.
-  let attentionGeneration = 0, lastOutcomes: GafferOutcome[] = [], lastGoals: GafferGoalOverview[] | undefined, lastDesks: DeskSummary[] | undefined, lastNewSkills: NewSkill[] = []
+  let attentionGeneration = 0, lastOutcomes: GafferOutcome[] = [], lastGoals: GafferGoalOverview[] | undefined, lastDesks: DeskSummary[] | undefined, lastNewSkills: NewSkill[] = [], lastWork: ProjectWork[] = []
   // The Factory reads outcomes and goals every 5 seconds and hands them here, so while its reads are recent the bell's
   // poll does not read them again. A paused Factory (a dialog open) stops handing them over and the poll reads its own;
   // a load after an answer always reads, as the Factory's own read of it may not have landed yet. A Factory read that
@@ -397,9 +397,9 @@
     const fromFactory = poll && isFactory && startedAt - factoryReadAt < 15000
     try {
       // A background read: like the terminal reads, it does not drive the progress bar.
-      const [read, outcomes, goals, desks, fresh] = await Promise.allSettled([terminalSessions(),
+      const [read, outcomes, goals, desks, fresh, work] = await Promise.allSettled([terminalSessions(),
         fromFactory ? Promise.resolve(lastOutcomes) : listGafferOutcomes(undefined, true),
-        fromFactory ? Promise.resolve({ goals: lastGoals }) : listGafferGoals(undefined, true), listDesks(), loadNewSkills()])
+        fromFactory ? Promise.resolve({ goals: lastGoals }) : listGafferGoals(undefined, true), listDesks(), loadNewSkills(), listProjectWork()])
       if (mine !== attentionGeneration) return
       if (read.status === 'rejected') return
       const sessions = read.value
@@ -408,6 +408,7 @@
       if (!fromFactory && outcomes.status === 'fulfilled' && goals.status === 'fulfilled') ownReadAt = Math.max(ownReadAt, startedAt)
       if (desks.status === 'fulfilled') lastDesks = desks.value
       if (fresh.status === 'fulfilled') lastNewSkills = fresh.value
+      if (work.status === 'fulfilled') lastWork = work.value
       let projects: FolderProject[] = []
       const hosts = environments.map(e => ({ agentId: e.id, host: e.host }))
       if (sessions.length > 0) {
@@ -418,7 +419,7 @@
       }
       if (mine !== attentionGeneration) return
       const owners = sessionOwners(sessions, projects), at = Date.now()
-      waitingEntries = whatWaits(sessions, at, owners, hosts, lastOutcomes, lastGoals, lastDesks, lastNewSkills).entries
+      waitingEntries = whatWaits(sessions, at, owners, hosts, lastOutcomes, lastGoals, lastDesks, lastNewSkills, lastWork).entries
       onAnswered = () => loadAttention()
       onMarkSeen = async (...sessionIds: string[]) => {
         try {

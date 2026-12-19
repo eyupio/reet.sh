@@ -10,7 +10,7 @@
   import { FACTORY_SESSION_END_DEFAULT, factoryMembers, factorySessionEndModeOf, offFinishedFactory, type FactoryMember, type FactorySessionEndMode } from '../gafferOutcome'
   import { gafferChatEntry, GAFFER_GOALS_CHANGED } from '../gafferContext'
   import { createTerminal, folderProjectList, listProjectGroups, machineHealth, markSessionSeen, readiness, terminalFleet, folderProjectForLegacy, sessionHref, terminalSessions, TerminalError,
-    refusalSentence, type FolderProject, type MachineHealth, type ProjectGroup, type TerminalMachine, type TerminalSession } from '../terminal/api'
+    refusalSentence, type FolderProject, type MachineHealth, type ProjectGroup, type ProjectWork, listProjectWork, type TerminalMachine, type TerminalSession } from '../terminal/api'
   import { notStartedText, refusalText, titleFor } from '../agentLaunch'
   import { hasPending } from '../attention'
   import { sessionMachines } from '../vmHost'
@@ -34,6 +34,7 @@
   import { readSections, writeSections } from '../factory/sectionMemory'
   import { waitingSummary, workingSummary, type WaitingEntry } from './homeWaiting'
   import { whatWaits } from './whatWaits'
+  import WorkWaitingItem from './WorkWaitingItem.svelte'
   import { offDesks, type DeskRef } from './deskSessions'
   import { listDesks } from '../desks/api'
   import { keepFocusIn } from '../shell/keepFocus'
@@ -152,6 +153,8 @@
   let factoryRecords = $state<Outcome[]>([])
   // The skills New on a machine: one Waiting for you entry opens their review on the Skills page.
   let newSkills = $state<NewSkill[]>([])
+  // What reet microVMs brought back beside a folder: one Waiting for you entry each, merged, kept or discarded there.
+  let projectWork = $state<ProjectWork[]>([])
   // The desks, read with the rest for their names and counts: a session on a desk is left out of Continue working, the
   // board and the head's count of open sessions, and never waits for you there (whatWaits). The listing itself marks a
   // desk session, so a failed read cannot let one back in; it keeps the desks last read, called last known.
@@ -171,7 +174,7 @@
   const machineReporting = $derived(new Map(cards.map(c => [c.agentId, reporting(c)])))
   // What waits for the person, by the one rule every page uses (whatWaits): Factory items, sessions and Gaffer's goals
   // together, oldest first. The bell and the title count all of it; the page shows what is in the chosen project or group.
-  const waits = $derived(whatWaits(sessions ?? [], now, owners, named, factoryRecords, followups?.goals, desks, newSkills))
+  const waits = $derived(whatWaits(sessions ?? [], now, owners, named, factoryRecords, followups?.goals, desks, newSkills, projectWork))
   // Home's session lists leave desk sessions out, and the stages the Factory has finished with: their pipeline is the item
   // that says what became of them. A desk session leaves the lists even while its Factory pipeline is working; the
   // pipeline itself still shows as a Factory item.
@@ -184,7 +187,7 @@
   const byConversation = $derived(new Map((followups?.goals ?? []).map(row => [row.goal.conversationId, row])))
   const pairs = $derived(new Map<string, { record: Outcome; piece: GafferOutcomeSession }>(factoryRecords.flatMap(record => record.sessions.map(piece => [`${record.id}.${piece.key}`, { record, piece }] as const))))
   const sessionProject = $derived(new Map((sessions ?? []).map(s => [s.id, s.projectId ?? ''])))
-  const projectOf = (entry: WaitingEntry) => entry.source === 'factory' ? entry.item.projectId : entry.source === 'skills' ? '' : sessionProject.get(entry.source === 'session' ? entry.card.sessionId : entry.goal.sessionId) ?? ''
+  const projectOf = (entry: WaitingEntry) => entry.source === 'factory' ? entry.item.projectId : entry.source === 'skills' ? '' : entry.source === 'work' ? entry.work.projectId : sessionProject.get(entry.source === 'session' ? entry.card.sessionId : entry.goal.sessionId) ?? ''
   const inScope = (projectId: string) => scopedIds === undefined || scopedIds.includes(projectId)
   // New skills belong to no project: their entry shows whatever the page is narrowed to.
   const waiting = $derived(allWaiting.filter(entry => entry.source === 'skills' || inScope(projectOf(entry))))
@@ -343,7 +346,7 @@
     loading = true
     const signOut = () => { life.abort(); onsignedout(new UnauthorizedError()) }
     try {
-      const [h, y, s, p, g, t, f, o, d, n] = await Promise.allSettled([
+      const [h, y, s, p, g, t, f, o, d, n, w] = await Promise.allSettled([
         healthReadable ? machineHealth(bounded()) : Promise.resolve(undefined),
         loadMachineState(bounded()),
         writer ? terminalSessions(bounded()) : Promise.resolve(undefined),
@@ -358,6 +361,8 @@
         writer ? listDesks(bounded()) : Promise.resolve(undefined),
         // Never a problem line: a failed read keeps the new skills as last read.
         writer ? loadNewSkills(bounded()) : Promise.resolve(undefined),
+        // Never a problem line: an older controller has no such read, and the work last read stays.
+        writer ? listProjectWork(bounded()) : Promise.resolve(undefined),
       ])
       if (stale()) return
       if ([h, y, s, p, g, t, f, o].some(r => r.status === 'rejected' && refused(r.reason, r !== y))) return signOut()
@@ -387,6 +392,7 @@
         // Never a problem line nor a sign-out: without the desks Home shows every session, as it did before desks.
         if (d.status === 'fulfilled' && d.value) { desks = d.value; desksFailed = false } else if (writer) desksFailed = true
         if (n.status === 'fulfilled' && n.value) newSkills = n.value
+        if (w.status === 'fulfilled' && w.value) projectWork = w.value
       }
       now = at
       if (!failed) lastRead = at
@@ -674,6 +680,7 @@
       onchoose={choice => choice.id === 'review' ? location.assign(deliveryHref(pair.record.id, pair.piece.key)) : choices?.choose(choice, pair.record, pair.piece)} detailsHref={pipelineHref(entry.item)} ondetails={() => location.assign(pipelineHref(entry.item))} onanswered={answered}/>
   {/if}
   {:else if entry.source === 'session'}<SessionWaitingItem card={entry.card} layout={narrow ? 'card' : 'row'} onseen={markSeen} onanswered={answered}/>
+  {:else if entry.source === 'work'}<WorkWaitingItem work={entry.work} layout={narrow ? 'card' : 'row'} onchanged={items => (projectWork = items)}/>
   {:else if entry.source === 'skills'}
     <a class="new-skills" href={entry.href}>
       <span class="new-skills-kind">Skills</span>

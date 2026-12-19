@@ -102,6 +102,13 @@
             <span class="ask">Keep or archive them on the Skills page.</span>
             <div class="actions"><a class="btn open" href={entry.href} aria-label={`Review ${entry.text}`} onclick={() => close()}>Review</a></div>
           </li>
+          {:else if entry.source === 'work'}
+          <li class="item" data-status="waiting">
+            <span class="kind">Changes</span>
+            <span class="title">Changes ready</span>
+            <span class="ask">{entry.work.failure || `${entry.work.projectName} on ${entry.work.machine || entry.work.host} · ${entry.work.files} ${entry.work.files === 1 ? 'file' : 'files'} changed`}</span>
+            <div class="actions"><a class="btn open" href="/" aria-label={`Open Changes ready for ${entry.work.projectName}`} onclick={() => close()}>Open</a></div>
+          </li>
           {:else if entry.source === 'gaffer'}
           <li class="item" data-status="waiting">
             <span class="kind">Gaffer</span>

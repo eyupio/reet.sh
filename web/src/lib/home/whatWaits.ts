@@ -1,7 +1,7 @@
 // What waits for the person, by one rule for every page: Home's Waiting for you, the bell, the tab title. It takes what
 // the pages read (sessions, the Factory's outcomes, Gaffer's goals) and gives the entries; each page only draws them.
 import type { GafferGoalOverview, GafferOutcome, NewSkill } from '../api'
-import type { MachineHealth, TerminalSession } from '../terminal/api'
+import type { MachineHealth, ProjectWork, TerminalSession } from '../terminal/api'
 import { approvalOf, foldGafferGoals, needsYou, type NeedCard, type SessionOwner } from '../home'
 import { factoryItems, type FactoryItem } from '../factory/factoryList'
 import { homeWaiting, type GoalNeed, type WaitingEntry } from './homeWaiting'
@@ -16,7 +16,7 @@ const sessionHref = (agentId: string, id: string) => `/sessions?agent=${encodeUR
  *  (`desks`) never waits here, in any state, nor does a Gaffer goal on one: a desk recovers its sessions itself. A
  *  pipeline's session shows as its pipeline's item, on a desk or not.
  *  `newSkills` are the skills New on a machine (the Skills page's newOnMachines): one entry for them all, opening their
- *  review on the Skills page. */
+ *  review on the Skills page. `work` is what reet microVMs brought back, one entry each, `since` its createdAt (ms). */
 export function whatWaits(
   sessions: TerminalSession[],
   now: number,
@@ -26,6 +26,7 @@ export function whatWaits(
   goals: GafferGoalOverview[] | undefined,
   desks?: readonly DeskRef[],
   newSkills: readonly NewSkill[] = [],
+  work: readonly ProjectWork[] = [],
 ): WhatWaits {
   const floor = outcomes.filter(record => !record.archivedAt)
   const byConversation = new Map((goals ?? []).map(row => [row.goal.conversationId, row]))
@@ -59,10 +60,9 @@ export function whatWaits(
     return pending ? { ...entry, approval: approvalOf(pending) } : entry
   })
   const skills = newSkillsEntry(newSkills)
-  if (skills) {
-    entries.push(skills)
-    entries.sort((a, b) => a.since - b.since || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-  }
+  if (skills) entries.push(skills)
+  entries.push(...work.map((item): WaitingEntry => ({ source: 'work', id: `work:${item.id}`, since: item.createdAt, work: item })))
+  entries.sort((a, b) => a.since - b.since || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   return { entries, items, cards }
 }
 

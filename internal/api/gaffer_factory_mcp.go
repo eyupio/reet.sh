@@ -1610,7 +1610,9 @@ func (s *server) mcpCheckWorkOrder(uid int64, access mcpAccess, args map[string]
 		steering = append(steering, map[string]any{"kind": "sendBack", "pipeline": b.Pipeline, "stage": b.Stage, "line": b.Line})
 	}
 	if len(steering) > 0 {
+		// A valid order that no MCP start or add can take: say so as a start would, with or without an agent and project.
 		out["steering"] = steering
+		out["would_start"], out["start_refusal"] = false, mcpSteerRefusal+" Nothing was started."
 		notes = append(notes, mcpSteerRefusal)
 	}
 	if len(notes) > 0 {
@@ -1619,7 +1621,7 @@ func (s *server) mcpCheckWorkOrder(uid int64, access mcpAccess, args map[string]
 	// With an agent and a project, the check does what a start does short of
 	// saving, so each stage says who would run it and a refusal is the start's
 	// own. A work order that continues an outcome is for reet_add_pipelines.
-	if agent != "" && projectID != "" && order.Continues == "" {
+	if agent != "" && projectID != "" && order.Continues == "" && len(steering) == 0 {
 		err := s.mcpStartGate(access)
 		var in gaffer.OutcomeInput
 		if err == nil {

@@ -63,9 +63,9 @@ characterisation.
    so this needs a client that is out of date or not the browser. *Evidence:* `TestStartMatrixUnavailableAgent`. *Slice:* 3B.
 7. **The MCP check passes work orders a start refuses.** It answers `ok: true` for a work order with `## Tell:` or `## Send back:`
    sections, and every MCP start or add refuses those (`mcpSteerRefusal`). `would_start` appears only with `agent` and `project_id`, and
-   never for a `continues` order. *Evidence:* `mcpCheckWorkOrder`. *Slice:* 3A-2.
+   never for a `continues` order. *Evidence:* `mcpCheckWorkOrder`. *Slice:* 3A-2. *Resolved in MCP-START-DOC-3A:* the check now answers `would_start: false` with the start's own refusal.
 8. **`factory-contract/mcp.md` omits `request_id`.** Its `reet_start_outcome` row leaves out `request_id`, which every start requires.
-   *Slice:* 3A-2.
+   *Slice:* 3A-2. *Resolved in MCP-START-DOC-3A.*
 9. **Gaffer's tool and the Factory starter skip the destroyed-VM refusal.** Start an agent refuses a start on a destroyed VM with
    `vm_destroyed` (`goneVM`, `terminal.go`). Gaffer's tool and the Factory starter do not check: they fail later as an offline machine.
    *Evidence:* code reading. *Slice:* 3B.

@@ -147,6 +147,7 @@ systemctl enable reet-bridge.service
 # second as it stops, which its host reads once the VM has gone. A VM given
 # none has no such disk, and take-work and give-work do nothing. The disks
 # are found by the serials the kernel lists, as udev may not have linked them.
+# It needs a HOME like the units above, or take-work and give-work exit at once.
 step="making a VM take the folder it was given, and give back its work"
 cat > /etc/systemd/system/reet-work.service <<'UNIT'
 [Unit]
@@ -155,6 +156,7 @@ Before=user@1000.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+Environment=HOME=/root
 ExecStart=/usr/local/bin/reet agent vm take-work
 ExecStop=/usr/local/bin/reet agent vm give-work
 TimeoutStopSec=110

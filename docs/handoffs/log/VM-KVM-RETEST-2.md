@@ -33,6 +33,21 @@ Checked. `go vet` and `go test ./internal/agenthealth`.
 Reaches. The machine's reet (the agent), not dev.reet.sh or the template: it takes effect on a machine once it runs a
 reet with this change.
 
+### Found 2: status did not say which reet the template holds
+
+Step 2 asks that the template line say it holds this reet. It said "made 2026-12-20 18:02, with Claude Code and no
+--setup script": prepare kept the agent and the setup script but not the reet, and the build's own "installed reet
+dev (1a6d695…)" line is gone once it ends. `dev` alone names no build, so the commit has to be kept too.
+
+Changed. prepare keeps `templateReet`, the line `reet version` gives without "reet " (the host's own binary, which is
+the one copied in). status says "with reet dev (…), Claude Code and …", and when the machine runs another reet, "This
+machine runs reet …: reet agent vm prepare makes a template with it." A template made before this says no reet, as
+before. Tests: `TestAgentVMStatusSaysWhenTheTemplateWasMade` (both lines) and the prepare test (that it is kept); the
+test binary's version is pinned in `TestMain`, since asking it would run the suite again.
+
+Reaches. The machine's reet; the line appears after the next `prepare` with a reet that has it. Not checked live: the
+template here was left as dev 1a6d695 made it, rather than made again with a branch build.
+
 ### Results so far
 
 - A: refused (Found 1). To retest once the machine has reconnected or runs the fix.

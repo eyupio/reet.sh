@@ -442,8 +442,8 @@ func TestAgentVMPrepareHandsOverWhatTheOwnerAsked(t *testing.T) {
 	if strings.Contains(out, "Fetching") || *fetched != 1 {
 		t.Fatalf("an image was fetched though one was given: %q", out)
 	}
-	if c, err := loadAgentConfig(config); err != nil || c.VMs.TemplateSetup {
-		t.Fatalf("a template made without --setup is kept as having one: %+v %v", c.VMs, err)
+	if c, err := loadAgentConfig(config); err != nil || c.VMs.TemplateSetup || c.VMs.TemplateReet != "test (abc123)" {
+		t.Fatalf("a template made without --setup is kept as having one, or its reet is not kept: %+v %v", c.VMs, err)
 	}
 	if o := (*asked)[1]; o.Image != image || len(o.Setup) != 0 {
 		t.Fatalf("with --image: %+v", o)
@@ -476,12 +476,16 @@ func TestAgentVMStatusSaysWhenTheTemplateWasMade(t *testing.T) {
 	}{
 		{vmSettings{TemplateAgent: "claude", TemplateSetup: true}, "Template: made 2026-12-14 09:30, with Claude Code and a --setup script. A folder cannot be copied into its VMs: reet agent vm prepare makes a template that can.\n"},
 		{vmSettings{TemplateAgent: "none", TemplateCopies: true}, "Template: made 2026-12-14 09:30, with no agent reet installed and no --setup script.\n"},
+		// The reet in it, and that it is not this machine's: "dev" alone names no build, so the commit is said too.
+		{vmSettings{TemplateAgent: "claude", TemplateCopies: true, TemplateReet: "test (abc123)"}, "Template: made 2026-12-14 09:30, with reet test (abc123), Claude Code and no --setup script.\n"},
+		{vmSettings{TemplateAgent: "claude", TemplateReet: "test (0ld)"}, "Template: made 2026-12-14 09:30, with reet test (0ld), Claude Code and no --setup script. This machine runs reet test (abc123): reet agent vm prepare makes a template with it. A folder cannot be copied into its VMs: reet agent vm prepare makes a template that can.\n"},
 	} {
 		if err := editAgentConfig(config, func(a *agentConfig) error {
 			if a.VMs == nil {
 				a.VMs = &vmSettings{}
 			}
 			a.VMs.TemplateAgent, a.VMs.TemplateSetup, a.VMs.TemplateCopies = c.vms.TemplateAgent, c.vms.TemplateSetup, c.vms.TemplateCopies
+			a.VMs.TemplateReet = c.vms.TemplateReet
 			return nil
 		}); err != nil {
 			t.Fatal(err)

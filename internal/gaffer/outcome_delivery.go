@@ -98,28 +98,57 @@ func (s *Service) acceptedStillStands(ctx context.Context, o store.GafferOutcome
 }
 
 // mergeGateHolds reports whether GitHub's pull request lets an accepted
-// delivery merge under the project's delivery policy (the defaults the person
-// chose, docs/handoffs/stage-4.md): at the accepted commit, every check on it
-// passed, no review thread open and no reviewer asking for changes. Every
-// failing check, open thread and change request is named, not only the first.
+// delivery merge under the project's delivery policy (deliveryAgainst).
 // Checks still running, with nothing else against the merge, only make it
-// wait (wait), and the acceptance stands. What an older machine does not
-// report is not held against it; a pull request GitHub could not be asked
-// about is, since nothing then says it may merge.
+// wait (wait), and the acceptance stands.
 func mergeGateHolds(head deliveryHead) (holds bool, note string, wait bool) {
-	const tail = " Nothing merges until you accept the delivery again."
+	against, running := deliveryAgainst(head, "the commit you accepted")
+	if len(against) > 0 {
+		said := namesAnd(against)
+		return false, "Delivery review. " + strings.ToUpper(said[:1]) + said[1:] + ". Nothing merges until you accept the delivery again.", false
+	}
+	switch len(running) {
+	case 0:
+		return true, "", false
+	case 1:
+		return false, "Ready to merge. Waiting for the check " + running[0] + " to finish on the commit you accepted.", true
+	}
+	return false, "Ready to merge. Waiting for the checks " + namesAnd(running) + " to finish on the commit you accepted.", true
+}
+
+// acceptGateRefuses is the delivery policy held to a person or an MCP
+// connection accepting at head: what the merge gate would hold against the
+// merge, every piece named. A check still running does not refuse it, since
+// the merge gate waits for it (the person's choice, 20 December 2026).
+func acceptGateRefuses(head deliveryHead) error {
+	against, _ := deliveryAgainst(head, "the commit you reviewed")
+	if len(against) == 0 {
+		return nil
+	}
+	return deliveryConflict("delivery_policy", "This delivery cannot be accepted yet: "+namesAnd(against)+". The project's delivery policy holds it back until that is put right.")
+}
+
+// deliveryAgainst names what the project's delivery policy (the defaults the
+// person chose, docs/handoffs/stage-4.md) holds against a delivery at
+// head.commit, which the words call at: GitHub's pull request could not be
+// asked about, or is at another commit; else every failing check on it, open
+// review thread and change request, not only the first. running names the
+// checks still running. What an older machine does not report is not held
+// against it; a pull request GitHub could not be asked about is, since
+// nothing then says it may merge.
+func deliveryAgainst(head deliveryHead, at string) (against, running []string) {
 	if head.githubUnread {
-		return false, "Delivery review. GitHub could not be asked about this work's pull request just before the merge." + tail, false
+		return []string{"GitHub could not be asked about this work's pull request"}, nil
 	}
 	p := head.pull
 	if p == nil {
-		return true, "", false
+		return nil, nil
 	}
 	if p.HeadOID != "" && p.HeadOID != head.commit {
-		return false, "Delivery review. GitHub's pull request is not at the commit you accepted: push the accepted commit, or review what is there." + tail, false
+		return []string{"GitHub's pull request is not at " + at + ": push that commit, or review what is there"}, nil
 	}
 	live := liveChecks(head)
-	var failing, running, against []string
+	var failing []string
 	for _, name := range slices.Sorted(maps.Keys(live)) {
 		switch checkTone(live[name].State) {
 		case "bad":
@@ -131,9 +160,9 @@ func mergeGateHolds(head deliveryHead) (holds bool, note string, wait bool) {
 	switch len(failing) {
 	case 0:
 	case 1:
-		against = append(against, "the check "+failing[0]+" fails on the commit you accepted")
+		against = append(against, "the check "+failing[0]+" fails on "+at)
 	default:
-		against = append(against, "the checks "+namesAnd(failing)+" fail on the commit you accepted")
+		against = append(against, "the checks "+namesAnd(failing)+" fail on "+at)
 	}
 	if p.Threads != nil && p.Threads.Open == 1 {
 		against = append(against, "the pull request has a review thread open")
@@ -145,17 +174,7 @@ func mergeGateHolds(head deliveryHead) (holds bool, note string, wait bool) {
 	if p.Reviews != nil && p.Reviews.ChangesRequested > 0 || strings.EqualFold(p.Review, "CHANGES_REQUESTED") {
 		against = append(against, "a reviewer asked for changes on the pull request")
 	}
-	if len(against) > 0 {
-		said := namesAnd(against)
-		return false, "Delivery review. " + strings.ToUpper(said[:1]) + said[1:] + "." + tail, false
-	}
-	switch len(running) {
-	case 0:
-		return true, "", false
-	case 1:
-		return false, "Ready to merge. Waiting for the check " + running[0] + " to finish on the commit you accepted.", true
-	}
-	return false, "Ready to merge. Waiting for the checks " + namesAnd(running) + " to finish on the commit you accepted.", true
+	return against, running
 }
 
 // namesAnd is "a", "a and b" or "a, b and c".
@@ -1171,6 +1190,9 @@ func (s *Service) DecideDelivery(ctx context.Context, uid int64, id, key string,
 		}
 	}
 	if in.Decision == "accept" {
+		if err := acceptGateRefuses(head); err != nil {
+			return o, DeliveryReviewView{}, none, false, err
+		}
 		if bare := withoutEvidenceNow(view); len(bare) > 0 {
 			return o, DeliveryReviewView{}, none, false, invalid("decision", "Add evidence for "+criteriaNamed(bare)+" before accepting: a note on what you checked is enough.")
 		}

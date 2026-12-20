@@ -123,3 +123,38 @@ prepare --agent claude`; the machine's own reet stays dev 1a6d695. After each te
 ### Not checked
 
 - B, C, G and the command in A, until the Claude sign-in handed to VMs is set again.
+
+### Continuing in a new session
+
+Start it locally on PROD_Snicket, in `/root/reet`: the retest needs `/dev/kvm`, the live agent, the controller in
+`/root/PROD_reet` and each VM's logs. The prompt:
+
+```
+Continue KVM retest 2 on PROD_Snicket (this machine, KVM, enrolled in dev.reet.sh, which runs from /root/PROD_reet).
+Read docs/handoffs/log/VM-KVM-RETEST-2.md on branch claude/kvm-retest-2-20261220 first: it holds the brief's tests
+A to G, the five fixes and the results so far. AGENTS.md rules apply. Never read, print, store or pass a real key or
+token; never ask for one in chat.
+
+State:
+- PR #1271 (that branch) holds the five fixes. Babysit it: fix real failures; terminal-phone is a known flaky
+  browser suite (docs/handoffs/flaky-tests.md). Merge when every check is green, and do not bypass protection.
+- The VM template was built from the branch (/tmp/retest/reet, "dev-retest"); the machine's reet is dev 1a6d695.
+  After the merge and a dev binary release: reet upgrade --version dev, then reet agent vm prepare --agent claude;
+  reet agent vm status must name the new reet in its Template line.
+- Until a reet with fix 1 runs on the machine, its changes reach the controller only on reconnect. After any template
+  or VM on/off change, wait for ~/.reet/vms/check.json, then: cd /root/PROD_reet && docker compose restart reet
+  (the owner allowed this). Never restart reet-agent.service: it kills the owner's live chats.
+- Read a session's replies read-only from /root/PROD_reet/data/reet.db (terminal_chat_events), only for sessions you
+  started, masking anything key-shaped.
+- Blocked: Anthropic rejects the handed CLAUDE_CODE_OAUTH_TOKEN (401). Ask me to run claude setup-token and
+  reet agent vm signin set CLAUDE_CODE_OAUTH_TOKEN myself, then rerun A (with curl -sI https://github.com) and G
+  (the agent's proxy variable names and the proxy address only), then B (folder copy round trip via the project
+  "reet"), C, and F with those sessions.
+- Leftovers to end in F: VM vm-3fbf (session 0648e0f2) and the on-machine session c44acca9. Delete any reet/vm-*
+  branch the retest makes in /root/reet.
+- Do not touch the stash "lucid-bohr staged vm-fence-checks.sh edit"; it is the owner's.
+
+Fix failures at the root on that branch with a test that fails without the fix, run go vet and go test on what you
+touched, push after every commit, and keep the handoff entry current. Finish with one summary: each test's result,
+each fix with its commit, the branch, and what is still open.
+```

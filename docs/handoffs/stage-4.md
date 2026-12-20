@@ -21,7 +21,7 @@ handoff entry in `log/`, a changelog fragment where a person would notice, merge
 | 4C-2a The policy per project | DELIVERY-POLICY-4C | Merged in #1270 |
 | 4C-2b Override with a reason | OVERRIDE-4C | Merged in #1272 |
 | 4D-1 One limit on send-backs | SEND-BACK-LIMIT-4D | Merged in #1273 |
-| 4D-2 A failed gate tells the worker | | Not started |
+| 4D-2 A failed gate tells the worker | GATE-SENDS-BACK-4D | Merged in #1275 |
 | 4D-3 Evidence outlives the session | | Not started |
 | Checkpoint C supervised trial | | Not run. Needs authorisation for a real machine, agent and repository |
 
@@ -41,7 +41,9 @@ Written at the end of the session that landed 4A-2 to 4C-1b (20 December 2026). 
    replace `deliveryAgainst`. The person chose that it covers only what it named and stops counting when the project stops
    allowing overrides. Gaffer and MCP never override, and nothing overrides a project whose policy cannot be read.
 3. **4D** as planned below. ~~4D-1~~ landed (SEND-BACK-LIMIT-4D): every send-back is counted and logged, and past
-   three only the person can send a pipeline back (a fixed limit, the person's choice). 4D-2 and 4D-3 follow.
+   three only the person can send a pipeline back (a fixed limit, the person's choice). ~~4D-2~~ landed
+   (GATE-SENDS-BACK-4D): a merge gate that finds the worker's to put right sends the pipeline back to its work stage,
+   inside the limit. 4D-3 follows.
 4. **Follow-up, not scheduled:** the project's delivery policy holds only pipelines with acceptance criteria. Holding the
    merge of a pipeline without criteria on its required checks was left out of 4C-2a by the person's choice
    (20 December 2026). The merge stage's own instruction stays stricter than a relaxed policy, also by choice. The

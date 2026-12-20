@@ -88,9 +88,7 @@ func (s *Service) verifyDecides(ctx context.Context, uid int64, id, key string) 
 	decision := store.GafferDeliveryDecision{RequestID: request, Commit: head.commit, CriteriaRevision: item.CriteriaRevision, ByName: gafferName, At: time.Now().UnixMilli(), Statuses: view.statuses(), Failed: failedIDs}
 	record := func(row *store.GafferOutcomeSession) {
 		row.Deliveries = append(row.Deliveries, decision)
-		if extra := len(row.Deliveries) - store.MaxGafferDeliveries; extra > 0 {
-			row.Deliveries = append([]store.GafferDeliveryDecision(nil), row.Deliveries[extra:]...)
-		}
+		trimDeliveries(row)
 		row.ReviewRevision++
 	}
 	// audit logs a decision Gaffer took under the person's own event names, saying who.

@@ -693,7 +693,10 @@ it back yourself.
 If something changed while you were looking (a new commit arrived, someone added evidence or edited the criteria, a
 GitHub check changed state, or the delivery was already decided) the decision is refused, the card says what changed, reads the review again and keeps what you typed, so
 you can decide again on what is now shown. A decision names the criteria revision, the review revision, the commit and
-the statuses you were shown, and an interrupted request that you send again is recorded once. When a delivery was
+the statuses you were shown, and an interrupted request that you send again is recorded once. A pipeline keeps its latest 20
+decisions and up to 40 pieces of evidence. An acceptance is kept past that limit, before any other decision, and the
+evidence of the commit last accepted is never dropped to make room, so the record of what was accepted, and on what,
+stays. When a delivery was
 accepted on a commit that is no longer the current one, the card says so.
 
 After you accept, the pipeline moves on. If, when its merge is about to start, the commit is not the one you accepted,

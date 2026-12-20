@@ -142,9 +142,7 @@ func (s *Service) gateSendsBack(uid int64, o store.GafferOutcome, item store.Gaf
 	}
 	record := func(row *store.GafferOutcomeSession) {
 		row.Deliveries = append(row.Deliveries, decision)
-		if extra := len(row.Deliveries) - store.MaxGafferDeliveries; extra > 0 {
-			row.Deliveries = append([]store.GafferDeliveryDecision(nil), row.Deliveries[extra:]...)
-		}
+		trimDeliveries(row)
 		row.ReviewRevision++
 	}
 	if _, err := s.sendPipelineBack(uid, o.ID, item.Key, stage, sentByGate, func(string) string { return words }, check, record, nil); err != nil {
@@ -1140,14 +1138,34 @@ func (s *Service) AddDeliveryEvidence(ctx context.Context, uid int64, id, key st
 	return view, err
 }
 
+// trimDeliveries keeps a pipeline's decisions to store.MaxGafferDeliveries,
+// dropping the oldest that are not acceptances first: an acceptance outlives
+// the trim, so a request sent again and an audit still find what was accepted
+// (4D-3). Acceptances go, oldest first, only when they alone are over it.
+func trimDeliveries(row *store.GafferOutcomeSession) {
+	for len(row.Deliveries) > store.MaxGafferDeliveries {
+		// The newest entry is the decision just recorded, so it is never the one dropped.
+		at := max(slices.IndexFunc(row.Deliveries[:len(row.Deliveries)-1], func(d store.GafferDeliveryDecision) bool { return d.Decision != "accept" }), 0)
+		row.Deliveries = slices.Delete(slices.Clone(row.Deliveries), at, at+1)
+	}
+}
+
 // addEvidence adds ev to a pipeline's evidence. The oldest evidence of other
 // commits makes room. Evidence of ev's commit is never dropped, since losing
-// one could turn a criterion that needs work into one that passed: false,
-// with row unchanged, when there is no room left.
+// one could turn a criterion that needs work into one that passed, and nor is
+// that of the commit last accepted, so an audit still finds what the
+// acceptance rested on (4D-3): false, with row unchanged, when there is no
+// room left.
 func addEvidence(row *store.GafferOutcomeSession, ev store.GafferEvidence) bool {
+	accepted := ""
+	for i := len(row.Deliveries) - 1; i >= 0 && accepted == ""; i-- {
+		if row.Deliveries[i].Decision == "accept" {
+			accepted = row.Deliveries[i].Commit
+		}
+	}
 	kept := append(slices.Clone(row.Evidence), ev)
 	for j := 0; len(kept) > store.MaxGafferEvidence && j < len(kept); {
-		if kept[j].Commit != ev.Commit {
+		if kept[j].Commit != ev.Commit && (accepted == "" || kept[j].Commit != accepted) {
 			kept = append(kept[:j], kept[j+1:]...)
 			continue
 		}
@@ -1440,9 +1458,7 @@ func (s *Service) DecideDelivery(ctx context.Context, uid int64, id, key string,
 	}
 	record := func(row *store.GafferOutcomeSession) {
 		row.Deliveries = append(row.Deliveries, decision)
-		if extra := len(row.Deliveries) - store.MaxGafferDeliveries; extra > 0 {
-			row.Deliveries = append([]store.GafferDeliveryDecision(nil), row.Deliveries[extra:]...)
-		}
+		trimDeliveries(row)
 		row.ReviewRevision++
 	}
 	if in.Decision == "send_back" {

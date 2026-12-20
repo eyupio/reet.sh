@@ -2303,3 +2303,61 @@ func TestTheMergeGateLeavesThePersonThePipelineAtTheSendBackLimit(t *testing.T) 
 		}
 	}
 }
+
+// An acceptance outlives the trim of a pipeline's decisions, and the evidence
+// of the commit last accepted is not dropped to make room (4D-3).
+func TestAnAcceptanceAndItsEvidenceOutliveTheTrim(t *testing.T) {
+	accepted, older, newer := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40)
+	row := store.GafferOutcomeSession{Deliveries: []store.GafferDeliveryDecision{{RequestID: "accepted", Decision: "accept", Commit: accepted}}}
+	for i := 0; i < store.MaxGafferDeliveries; i++ {
+		row.Deliveries = append(row.Deliveries, store.GafferDeliveryDecision{RequestID: "back" + strconv.Itoa(i), Decision: "send_back", Commit: newer})
+	}
+	trimDeliveries(&row)
+	if len(row.Deliveries) != store.MaxGafferDeliveries || row.Deliveries[0].RequestID != "accepted" || row.Deliveries[1].RequestID != "back1" {
+		t.Fatalf("the trim: %d decisions, first %q then %q", len(row.Deliveries), row.Deliveries[0].RequestID, row.Deliveries[1].RequestID)
+	}
+	// Acceptances alone over the limit: the oldest goes.
+	only := store.GafferOutcomeSession{}
+	for i := 0; i <= store.MaxGafferDeliveries; i++ {
+		only.Deliveries = append(only.Deliveries, store.GafferDeliveryDecision{RequestID: "accept" + strconv.Itoa(i), Decision: "accept"})
+	}
+	trimDeliveries(&only)
+	if len(only.Deliveries) != store.MaxGafferDeliveries || only.Deliveries[0].RequestID != "accept1" {
+		t.Fatalf("acceptances alone: %d, first %q", len(only.Deliveries), only.Deliveries[0].RequestID)
+	}
+	// Acceptances, then the decision just recorded: the decision stays and the oldest acceptance goes.
+	only.Deliveries = append(only.Deliveries, store.GafferDeliveryDecision{RequestID: "latest", Decision: "send_back"})
+	trimDeliveries(&only)
+	if last := only.Deliveries[len(only.Deliveries)-1]; len(only.Deliveries) != store.MaxGafferDeliveries || last.RequestID != "latest" || only.Deliveries[0].RequestID != "accept2" {
+		t.Fatalf("the decision just recorded: %d, first %q, last %q", len(only.Deliveries), only.Deliveries[0].RequestID, last.RequestID)
+	}
+
+	// The accepted commit's evidence is the oldest; room is made from the other commit's.
+	for i := 0; i < store.MaxGafferEvidence; i++ {
+		commit := accepted
+		if i >= store.MaxGafferEvidence/2 {
+			commit = older
+		}
+		row.Evidence = append(row.Evidence, store.GafferEvidence{ID: "e" + strconv.Itoa(i), Commit: commit})
+	}
+	if !addEvidence(&row, store.GafferEvidence{ID: "new", Commit: newer}) {
+		t.Fatal("no room was made")
+	}
+	kept := 0
+	for _, ev := range row.Evidence {
+		if ev.Commit == accepted {
+			kept++
+		}
+	}
+	if kept != store.MaxGafferEvidence/2 || len(row.Evidence) != store.MaxGafferEvidence || row.Evidence[len(row.Evidence)-1].ID != "new" {
+		t.Fatalf("the accepted commit's evidence: %d of %d kept, %d in all", kept, store.MaxGafferEvidence/2, len(row.Evidence))
+	}
+	// With only the accepted commit's evidence there is no room, and nothing changes.
+	full := store.GafferOutcomeSession{Deliveries: row.Deliveries[:1]}
+	for i := 0; i < store.MaxGafferEvidence; i++ {
+		full.Evidence = append(full.Evidence, store.GafferEvidence{ID: "e" + strconv.Itoa(i), Commit: accepted})
+	}
+	if addEvidence(&full, store.GafferEvidence{ID: "new", Commit: newer}) || len(full.Evidence) != store.MaxGafferEvidence {
+		t.Fatal("the accepted commit's evidence was dropped to make room")
+	}
+}

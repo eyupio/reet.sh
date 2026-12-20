@@ -309,9 +309,11 @@ func validStageTier(tier string) bool {
 // thinking stages are heavy, building ones standard and shipping ones light.
 func DefaultStageTier(kind string) string {
 	switch kind {
-	case "plan", "design", "review":
+	case "plan", "design", "review", "verify":
+		// Verify is on the tier above code's, so by default it is not the
+		// agent that did the work checking its own (see verifiedIndependently).
 		return "heavy"
-	case "code", "test", "verify", "custom":
+	case "code", "test", "custom":
 		return "standard"
 	}
 	return "light"

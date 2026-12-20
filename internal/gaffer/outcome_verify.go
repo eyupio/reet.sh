@@ -79,6 +79,7 @@ func (s *Service) verifyDecides(ctx context.Context, uid int64, id, key string) 
 		return
 	}
 	mine := crew.AcceptDeliveriesMyself
+	independent := verifiedIndependently(item)
 	request, err := newChatID()
 	if err != nil {
 		return
@@ -98,7 +99,7 @@ func (s *Service) verifyDecides(ctx context.Context, uid int64, id, key string) 
 			"title": item.Title, "criteria": len(view.Criteria), "rounds": item.VerifyRounds})
 	}
 	switch {
-	case len(failed) == 0 && len(unsure) == 0 && green && !mine:
+	case len(failed) == 0 && len(unsure) == 0 && green && !mine && independent:
 		decision.Decision, decision.Notes = "accept", "Every criterion passed in the verify stage"+map[bool]string{true: " and GitHub's checks are green", false: ""}[head.pull != nil]+"."
 		accepted := false
 		_, err := s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {
@@ -146,8 +147,10 @@ func (s *Service) verifyDecides(ctx context.Context, uid int64, id, key string) 
 			note += "The verify stage still finds " + criteriaNamed(failed) + " needing work after " + strconv.Itoa(maxVerifyRounds) + " rounds sent back by itself."
 		case len(unsure) > 0:
 			note += "The verify stage could not check " + criteriaNamed(unsure) + "."
-		case green:
+		case green && mine:
 			note += "Every criterion passed in the verify stage. Your Factory crew says you accept deliveries yourself."
+		case green:
+			note += "Every criterion passed in the verify stage, but it ran on the same agent and model as the work, so it is not an independent review. Give the verify stage another agent or model for Gaffer to accept by itself."
 		case head.githubUnread:
 			note += "Every criterion passed in the verify stage, but GitHub could not be asked about this branch's pull request and its checks."
 		default:
@@ -155,6 +158,48 @@ func (s *Service) verifyDecides(ctx context.Context, uid int64, id, key string) 
 		}
 		leave(note + " Nothing merges until you accept it.")
 	}
+}
+
+// verifiedIndependently reports whether the latest verify stage ran on another
+// agent, or another model of the same agent, than every stage before it that
+// worked on the delivery: the agent that did the work does not accept it.
+// Plan and design stages wrote no part of it. What cannot be told apart (an
+// agent or a model not known) is not independent.
+func verifiedIndependently(item store.GafferOutcomeSession) bool {
+	// The verify that decided: the latest at or before the stage in hand,
+	// which may have moved on to the merge already.
+	at := min(item.Stage, len(item.Stages)-1)
+	for at >= 0 && item.Stages[at].Kind != "verify" {
+		at--
+	}
+	if at < 0 {
+		return false
+	}
+	ranOn := func(st store.GafferOutcomeStage) (string, string) {
+		tool, model := st.AppliedTool, st.AppliedModel
+		if tool == "" {
+			tool = st.Tool
+		}
+		if model == "" {
+			model = st.Model
+		}
+		return tool, model
+	}
+	vt, vm := ranOn(item.Stages[at])
+	if vt == "" {
+		return false
+	}
+	for _, st := range item.Stages[:at] {
+		switch st.Kind {
+		case "plan", "design", "verify", "merge":
+			continue
+		}
+		wt, wm := ranOn(st)
+		if wt == "" || strings.EqualFold(wt, vt) && (vm == "" || wm == "" || vm == wm) {
+			return false
+		}
+	}
+	return true
 }
 
 // criteriaNamed is "criterion 2" or "criteria 1, 3 and 4".

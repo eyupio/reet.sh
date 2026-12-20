@@ -1940,8 +1940,9 @@ func TestADeliveryIsHeldWhenItsProjectsPolicyCannotBeRead(t *testing.T) {
 func TestAPersonOverridesTheDeliveryPolicyOnlyWhereTheProjectAllowsIt(t *testing.T) {
 	failing := prAt(func(p *terminalproto.InspectPull) { p.Checks[0].State = "FAILURE"; p.Threads.Open = 1 })
 	accept := func(t *testing.T, r *outcomeRig, id string, n byte, reason string) (store.GafferDeliveryDecision, error) {
-		in := decisionFor(r.evidenced(t, id, r.review(t, id), 200), "accept", n)
-		in.Override = reason
+		shown := r.review(t, id)
+		in := decisionFor(r.evidenced(t, id, shown, 200), "accept", n)
+		in.Override, in.Overriding = reason, shown.PolicyAgainst
 		_, _, d, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, id, "a", in)
 		return d, err
 	}
@@ -2013,6 +2014,26 @@ func TestAPersonOverridesTheDeliveryPolicyOnlyWhereTheProjectAllowsIt(t *testing
 		r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
 		r.approveMerge(t, id)
 		r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 3 })
+	})
+	// What GitHub holds against the delivery after the person looked is not
+	// overridden unseen: the override is refused until they look again.
+	t.Run("changed since the person looked", func(t *testing.T) {
+		r, id := start(t, store.DeliveryPolicy{AllowOverride: true}, failing)
+		shown := r.review(t, id)
+		in := decisionFor(r.evidenced(t, id, shown, 200), "accept", 1)
+		in.Override, in.Overriding = "The test is flaky.", shown.PolicyAgainst
+		r.starter.mu.Lock()
+		r.starter.work = prAt(func(p *terminalproto.InspectPull) {
+			p.Checks[0].State, p.Threads.Open, p.Review = "FAILURE", 1, "CHANGES_REQUESTED"
+		})
+		r.starter.mu.Unlock()
+		if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, id, "a", in); conflictCode(err) != "delivery_policy_changed" || !strings.Contains(err.Error(), "asked for changes") {
+			t.Fatalf("an override of a blocker the person was not shown: %v", err)
+		}
+		d, err := accept(t, r, id, 2, "The test is flaky, and the change asked for is done.")
+		if err != nil || d.Override == nil || !d.Override.ChangesRequested {
+			t.Fatalf("the override once looked at again: %+v %v", d.Override, err)
+		}
 	})
 	t.Run("no longer allowed", func(t *testing.T) {
 		r, id := start(t, store.DeliveryPolicy{AllowOverride: true}, failing)

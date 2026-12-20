@@ -26,4 +26,10 @@ limited to what it named, no longer allowed) fails without the change, and `Test
 refuses an override there. `delivery.test.mjs`, `events.test.mjs`,
 `deliveryPolicy.test.mjs` and section 12 of `factory-delivery.e2e.mjs` (1440 px light, 390 px dark) cover the web.
 
+**Review fix (Codex on #1272):** an override recorded what the policy held against the delivery when it was confirmed,
+read afresh from GitHub, so a check failing or a change request arriving after the person looked was excused unseen.
+`DeliveryDecisionInput.Overriding` now carries the card's `policyAgainst`, and the override is refused with
+`delivery_policy_changed` (409; the card reads the review again and keeps the reason typed) while the policy holds
+anything not in it. The "changed since the person looked" case of the override test fails without it.
+
 **Not done:** overriding over MCP, on purpose. No microVM code changed.

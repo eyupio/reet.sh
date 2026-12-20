@@ -100,7 +100,7 @@
   async function decide(kind: 'accept' | 'send_back') {
     const shown = review
     if (deciding || !shown?.open || archived) return
-    const body = { decision: kind, criteriaRevision: shown.criteriaRevision, reviewRevision: shown.reviewRevision, commit: shown.commit, statuses: statusMap(shown), ...(kind === 'send_back' ? { notes: notes.trim(), stage } : {}), ...(kind === 'accept' && overriding ? { override: reason.trim() } : {}), confirmed: true as const }
+    const body = { decision: kind, criteriaRevision: shown.criteriaRevision, reviewRevision: shown.reviewRevision, commit: shown.commit, statuses: statusMap(shown), ...(kind === 'send_back' ? { notes: notes.trim(), stage } : {}), ...(kind === 'accept' && overriding ? { override: reason.trim(), overriding: shown.policyAgainst ?? [] } : {}), confirmed: true as const }
     deciding = true; clear()
     try {
       const answer = await decideGafferDelivery(record, piece.key, { ...body, requestId: decideIds.idFor(JSON.stringify(body)) })

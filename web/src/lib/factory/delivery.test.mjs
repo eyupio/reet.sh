@@ -99,6 +99,7 @@ test('each documented conflict code is said plainly; an unknown one is left to t
   assert.equal(d.conflictWords('delivery_head_changed'), 'A new commit arrived since you looked.')
   assert.equal(d.conflictWords('delivery_closed'), 'This delivery was already decided, or is no longer waiting for a decision.')
   assert.equal(d.conflictWords('delivery_changed'), 'The evidence or a GitHub check changed since you looked.')
+  assert.equal(d.conflictWords('delivery_policy_changed'), 'What the delivery policy holds against this delivery changed since you looked.')
   for (const code of ['delivery_criteria_changed', 'delivery_head_unverified', 'delivery_request_reused']) assert.notEqual(d.conflictWords(code), '', code)
   assert.equal(d.conflictWords('something_else'), '')
   assert.match(d.conflictAdvice, /What you typed is kept/)

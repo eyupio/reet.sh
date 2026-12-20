@@ -750,7 +750,7 @@ try{
         await ask.screenshot({path:`${shots}/override-${width}-${theme}.png`})
         await confirm.click()
         await expect(card.getByRole('status').filter({hasText:'Delivery accepted'})).toBeVisible()
-        expect(f.box.decisions).toEqual([expect.objectContaining({decision:'accept',override:'Lint is known broken on main; fixed in #13.',confirmed:true})])
+        expect(f.box.decisions).toEqual([expect.objectContaining({decision:'accept',override:'Lint is known broken on main; fixed in #13.',overriding:['the check “lint” fails'],confirmed:true})])
         await expect(card).toContainText('Accepted over the delivery policy')
         await expect(card).toContainText('Why the delivery policy was overridden: Lint is known broken on main; fixed in #13.')
         expect(w.errors).toEqual([])

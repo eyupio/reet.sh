@@ -1145,6 +1145,11 @@ type DeliveryDecisionInput struct {
 	// delivery policy, where the project allows it. Only the person's own
 	// route passes it: MCP never sets it, and Gaffer does not decide here.
 	Override string `json:"override,omitempty"`
+	// Overriding is what the review the person overrode said the policy held
+	// against the delivery (policyAgainst). An override is refused when the
+	// policy now holds anything more, so it never excuses a blocker the
+	// person was not shown.
+	Overriding []string `json:"overriding,omitempty"`
 }
 
 // errDeliveryReplay marks a write that found its own request already recorded.
@@ -1322,6 +1327,11 @@ func (s *Service) DecideDelivery(ctx context.Context, uid int64, id, key string,
 				return o, DeliveryReviewView{}, none, false, deliveryConflict("delivery_policy", said+" This project does not allow overriding it.")
 			case len(reason) > maxDeliveryNotesBytes || !store.ValidWorkerText(reason):
 				return o, DeliveryReviewView{}, none, false, invalid("override", "Write the reason in up to 2,000 UTF-8 bytes of plain text.")
+			}
+			for _, now := range facts.against("this commit") {
+				if !slices.Contains(in.Overriding, now) {
+					return o, DeliveryReviewView{}, none, false, deliveryConflict("delivery_policy_changed", "What the project's delivery policy holds against this delivery changed since you looked: "+now+". Look again before overriding it.")
+				}
 			}
 			override = &store.GafferDeliveryOverride{Reason: reason, Checks: facts.failing, Threads: facts.threads, ChangesRequested: facts.changes}
 		}

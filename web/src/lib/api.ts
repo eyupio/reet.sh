@@ -399,7 +399,7 @@ export type DeliveryReview = {
   policyAgainst?: string[]; canOverride?: boolean
 }
 export type DeliveryEvidenceInput = { requestId: string; reviewRevision: number; criterionId: string; kind: 'note' | 'artefact' | 'check'; verdict?: 'passed' | 'needs_work'; text?: string; url?: string; name?: string }
-export type DeliveryDecisionInput = { requestId: string; decision: 'accept' | 'send_back'; criteriaRevision: number; reviewRevision: number; commit: string; statuses: Record<string, DeliveryStatus>; notes?: string; stage?: string; confirmed: true; /** The person's reason for overriding the delivery policy. */ override?: string }
+export type DeliveryDecisionInput = { requestId: string; decision: 'accept' | 'send_back'; criteriaRevision: number; reviewRevision: number; commit: string; statuses: Record<string, DeliveryStatus>; notes?: string; stage?: string; confirmed: true; /** The person's reason for overriding the delivery policy, and what the review overridden said it held against the delivery. */ override?: string; overriding?: string[] }
 const outcomePath = (id: string) => `/api/v2/gaffer/outcomes/${encodeURIComponent(id)}`
 /** Tries a stopped pipeline again. A step that never started is asked for afresh; a session that did start is kept. */
 /** The person moving a pipeline on from the stage in hand. Their decision: it does not wait for Gaffer's review. */

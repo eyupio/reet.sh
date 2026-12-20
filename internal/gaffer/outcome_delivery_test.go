@@ -1663,3 +1663,78 @@ func TestTheVerifyStageSendsWorkBackTwiceThenStopsForThePerson(t *testing.T) {
 		t.Fatalf("rework prompt: %q", prompt)
 	}
 }
+
+// A person or an MCP connection accepting a delivery is held to the policy the
+// merge gate applies: a failing check, an open review thread or a change
+// request refuses the acceptance, each named, and nothing is recorded. A
+// check still running does not: the merge gate waits for it.
+func TestAcceptingADeliveryIsHeldToTheMergeGatesPolicy(t *testing.T) {
+	pull := func(change func(*terminalproto.InspectPull)) func(string, bool) (terminalproto.InspectResult, error) {
+		return func(_ string, github bool) (terminalproto.InspectResult, error) {
+			got := terminalproto.InspectResult{Repo: true, Branch: "reet/export", Remote: "acme/billing", Head: fixedHead}
+			if github {
+				got.Pull = &terminalproto.InspectPull{Number: 7, URL: "https://github.com/acme/billing/pull/7", State: "OPEN", HeadOID: fixedHead,
+					Checks:  []terminalproto.InspectCheck{{Name: "test", State: "SUCCESS"}, {Name: "lint", State: "SUCCESS"}},
+					Threads: &terminalproto.InspectThreads{}, Reviews: &terminalproto.InspectReviews{}, DetailKnown: true}
+				change(got.Pull)
+			}
+			return got, nil
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		work  func(string, bool) (terminalproto.InspectResult, error)
+		named []string
+	}{
+		{"nothing against it", pull(func(*terminalproto.InspectPull) {}), nil},
+		{"a check still running", pull(func(p *terminalproto.InspectPull) { p.Checks[1].State = "IN_PROGRESS" }), nil},
+		{"a check failing", pull(func(p *terminalproto.InspectPull) { p.Checks[0].State = "FAILURE" }), []string{"the check “test” fails on the commit you reviewed"}},
+		{"a thread open", pull(func(p *terminalproto.InspectPull) { p.Threads.Open = 1 }), []string{"a review thread open"}},
+		{"changes requested", pull(func(p *terminalproto.InspectPull) { p.Reviews.ChangesRequested = 1 }), []string{"asked for changes"}},
+		{"everything against it", pull(func(p *terminalproto.InspectPull) {
+			p.Checks[0].State, p.Checks[1].State, p.Threads.Open, p.Review = "FAILURE", "TIMED_OUT", 2, "CHANGES_REQUESTED"
+		}), []string{"the checks “lint” and “test” fail", "2 review threads open", "asked for changes"}},
+		{"at another commit", pull(func(p *terminalproto.InspectPull) { p.HeadOID = strings.Repeat("e", 40) }), []string{"not at the commit you reviewed"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := outcomeFixture(t)
+			r.s.StartGoalSupervisor()
+			created, err := r.s.CreateOutcome(r.p.UserID, deliveryInput(r, false))
+			if err != nil {
+				t.Fatal(err)
+			}
+			toReview(t, r, created.ID)
+			r.starter.mu.Lock()
+			r.starter.work = tc.work
+			r.starter.mu.Unlock()
+			_, _, _, recorded, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(r.evidenced(t, created.ID, r.review(t, created.ID), 200), "accept", 1))
+			if len(tc.named) == 0 {
+				if err != nil || !recorded {
+					t.Fatalf("accepting with nothing against it: recorded %v, %v", recorded, err)
+				}
+				r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.DeliveryAccepted })
+				return
+			}
+			if conflictCode(err) != "delivery_policy" || recorded {
+				t.Fatalf("accepting against the policy: recorded %v, %v", recorded, err)
+			}
+			for _, name := range tc.named {
+				if !strings.Contains(err.Error(), name) {
+					t.Fatalf("the refusal leaves out %q: %q", name, err)
+				}
+			}
+			p := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return true })
+			if p.State != "delivery_review" || p.DeliveryAccepted || len(p.Deliveries) != 0 {
+				t.Fatalf("a refused acceptance changed the pipeline: %+v", p)
+			}
+			// Sending it back stays open: the policy holds back acceptance only.
+			if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", func() DeliveryDecisionInput {
+				in := decisionFor(r.review(t, created.ID), "send_back", 2)
+				in.Notes = "Fix the checks."
+				return in
+			}()); err != nil {
+				t.Fatalf("sending back against the policy: %v", err)
+			}
+		})
+	}
+}

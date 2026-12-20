@@ -17,7 +17,8 @@ handoff entry in `log/`, a changelog fragment where a person would notice, merge
 | 4B-3 Unavailable and retryable | WAITING-FOR-MACHINE-4B | Merged in #1264 |
 | 4C-1a Independent verify | INDEPENDENT-VERIFY-4C | Merged in #1266 |
 | 4C-1b The merge gate names everything | MERGE-GATE-NAMES-4C | Merged in #1267 |
-| 4C-1c, 4C-2, 4D | | Not started |
+| 4C-1c The same gate at acceptance | ACCEPT-GATE-4C | Merged in #1268 |
+| 4C-2, 4D | | Not started |
 | Checkpoint C supervised trial | | Not run. Needs authorisation for a real machine, agent and repository |
 
 Update this table in the pull request that lands a slice.
@@ -28,15 +29,11 @@ Written at the end of the session that landed 4A-2 to 4C-1b (20 December 2026). 
 
 **Next slices, in order:**
 
-1. **4C-1c The same gate at acceptance.** When a person (`DecideDelivery`, `internal/gaffer/outcome_delivery.go`) or an MCP
-   connection (`reet_decide_delivery`, `internal/api/gaffer_factory_mcp.go`) accepts, apply the policy the merge gate applies
-   (`mergeGateHolds`): refuse an acceptance while a check fails, a review thread is open or changes are requested, naming each,
-   as a `deliveryConflict`. Recommended, not yet confirmed with the person: a check still running does not block acceptance,
-   because the merge gate already waits for it. Ask before deciding otherwise. Gaffer's own acceptance already needs green
-   checks (`outcome_verify.go`).
+1. ~~4C-1c~~ landed (ACCEPT-GATE-4C). The policy is in one function, `deliveryAgainst`, shared by `mergeGateHolds` and
+   `acceptGateRefuses`. The person chose that a check still running does not block acceptance.
 2. **4C-2 Edit and override.** Store the policy per project on `store.FolderProject`. Name the fields so their zero values
    are the chosen defaults (for example `AllowOpenThreads`, `AllowChangesRequested`, `AllowSameReviewer`, `AllowOverride`), and
-   then no migration needs to fill them. Read it in `mergeGateHolds`, in the acceptance gate and in `verifiedIndependently`.
+   then no migration needs to fill them. Read it in `deliveryAgainst` (which the merge and acceptance gates share) and in `verifiedIndependently`.
    Edit it on the project page. A person-only override of a failed gate, where the project allows it, is recorded with its
    reason. Gaffer and MCP never override.
 3. **4D** as planned below.

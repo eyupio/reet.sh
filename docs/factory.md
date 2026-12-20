@@ -659,7 +659,10 @@ which can take up to about 15 seconds; **Retry** tries again if the read fails. 
 - **Add evidence** on each criterion, **Accept delivery** and **Send back** side by side, and **Edit criteria**.
 
 **Accept delivery** asks you to confirm, and the confirmation says how many criteria are not **Passed** when any are.
-It records who accepted, when, and which commit. **Accepting the delivery is not approving the merge**: a pipeline that
+It records who accepted, when, and which commit. Accepting is refused while the project's delivery policy holds against the
+merge: a check on the pull request fails, a review thread is open or a reviewer asked for changes. The refusal names each
+of them, and nothing is recorded; **Send back** stays open. A check still running does not refuse it, since the merge
+waits for that check. The same holds for an MCP connection allowed to decide deliveries. **Accepting the delivery is not approving the merge**: a pipeline that
 waits for your approval then stops at **Ready to merge**, where **Approve the merge** is still its own action, and one
 set to merge by itself carries on to its merge stage. **Send back** asks for the stage to do again and your notes (the
 notes are required when no criterion is marked **Needs work**). That stage and the later ones are done again in a fresh

@@ -1234,16 +1234,18 @@ func runVMWork(command string, args []string, out io.Writer) error {
 	return vmhost.TakeWork(disk, terminalproto.VMGuestRepos, state, uid, gid)
 }
 
-// vmGuestIDs is a guest user's uid and gid; ids that are not numbers are refused, never read as root's 0.
+// vmGuestIDs is a guest user's uid and gid; ids that are not 32-bit unsigned numbers are refused, never read as
+// root's 0 or wrapped round.
 func vmGuestIDs(u *user.User) (uid, gid int, err error) {
-	uid, err = strconv.Atoi(u.Uid)
+	var id, group uint64
+	id, err = strconv.ParseUint(u.Uid, 10, 32)
 	if err == nil {
-		gid, err = strconv.Atoi(u.Gid)
+		group, err = strconv.ParseUint(u.Gid, 10, 32)
 	}
 	if err != nil {
 		return 0, 0, fmt.Errorf("the user %s in this guest has no numeric uid and gid", u.Username)
 	}
-	return uid, gid, nil
+	return int(id), int(group), nil
 }
 
 // agentVM is runAgentVM; the set-up, which says what is next itself, runs

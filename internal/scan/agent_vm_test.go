@@ -2717,9 +2717,10 @@ func TestAVMMadeWithACopyWithNoRoomSaysSo(t *testing.T) {
 	}
 }
 
-// A guest user whose ids are not numbers is refused, never taken as root.
+// A guest user whose ids are not 32-bit unsigned numbers is refused, never taken as root or wrapped round.
 func TestAGuestUserWithoutNumericIDsIsRefused(t *testing.T) {
-	for _, u := range []user.User{{Username: "ubuntu", Uid: "x", Gid: "1000"}, {Username: "ubuntu", Uid: "1000", Gid: ""}} {
+	for _, u := range []user.User{{Username: "ubuntu", Uid: "x", Gid: "1000"}, {Username: "ubuntu", Uid: "1000", Gid: ""},
+		{Username: "ubuntu", Uid: "-1", Gid: "1000"}, {Username: "ubuntu", Uid: "1000", Gid: "4294967296"}} {
 		if _, _, err := vmGuestIDs(&u); err == nil {
 			t.Fatalf("%+v was taken", u)
 		}

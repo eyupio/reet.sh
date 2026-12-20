@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"os/exec"
 	"path"
@@ -680,6 +681,9 @@ func GiveWork(state, dst string, uid, gid int) error {
 		return errors.New("this VM's record of the folder it was given cannot be read")
 	}
 	// git runs as the folder's owner, so nothing the agent wrote in .git runs as root, and reads no one's own config.
+	if uid < 0 || uid > math.MaxUint32 || gid < 0 || gid > math.MaxUint32 {
+		return fmt.Errorf("the ids %d:%d are not a user in this guest", uid, gid)
+	}
 	var attr *syscall.SysProcAttr
 	if uid != os.Getuid() || gid != os.Getgid() {
 		attr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}

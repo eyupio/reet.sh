@@ -146,6 +146,15 @@ with the reason and what to fix, when the work cannot come back (`reet could not
 Fix that, then try again.`). A VM whose work could not be read is kept; start it again on Machines to look at it. This
 rule is the same as for [a VM that holds work](#a-vm-that-holds-work-is-kept).
 
+If the work still cannot come back, for example because the VM never writes it, the refusal comes with a second
+choice: **Destroy and lose its work** on Machines, or **Remove and lose its work** on the project. It asks once more,
+naming the folder the work did not reach, and then destroys the VM with that work in it. reet offers it only once a
+bring has been tried and failed, and never while a session runs on the VM.
+
+While a copy is away in a VM, the project it was copied from stays where it is: **Remove from reet** and moving the
+project to another machine or folder are refused (`PROJECT has a copy in a reet microVM. End its session first, so
+reet brings the work back here.`) until the copy's work has come back.
+
 A merge is undone by git itself when git fails on its own. If reet has to stop git because it took too long, the
 folder may be part-merged, and the sentence says so: look at `git status` there.
 
@@ -154,13 +163,13 @@ folder may be part-merged, and the sentence says so: look at `git status` there.
 Claude can start an agent session in a VM the way the web does, over MCP and from a machine's command line:
 
 - **MCP `reet_start_agent_session`** (management scope, writer account) takes the machine, the agent and a prompt, and
-  optionally `project` or `folder`, `where` (`vm` or `machine`) and `from` (`github` or `folder`). With neither
-  `where` nor `from` it chooses a VM when the machine can run one, with the code from GitHub when the project has a
-  remote. It answers at once with `state: starting`; ask again with the same `request_id` to read it as `started` (with
-  the session's link) or `failed`, with a sentence. The same id never makes a second VM: reet keeps it once the start
-  is accepted, so if reet restarts while the start runs, asking again with it, with or without `confirm`, says so and
-  starts nothing. Look for the session under Sessions, or ask again with a new `request_id`. A model or effort left out is
-  the person's starred default for that agent, and the answer's `applied` says what was filled in. Gaffer's own tool
+  optionally `project` or `folder`, `where` (`vm` or `machine`) and `from` (`github` or `folder`). With neither `where`
+  nor `from` it chooses a VM when the machine can run one, with the code from GitHub when the project has a remote. It
+  answers at once with `state: starting`; ask again with the same `request_id` to read it as `started` (with the
+  session's link) or `failed`, with a sentence. The same id never makes a second VM: reet keeps it once the start is
+  accepted, so if reet restarts while the start runs, asking again with it, with or without `confirm`, says so and
+  starts nothing. Look for the session under Sessions, or ask again with a new `request_id`. A model or effort left out
+  is the person's starred default for that agent, and the answer's `applied` says what was filled in. Gaffer's own tool
   of the same name is this one; when Gaffer sends no `request_id`, the same call again in the same turn answers the
   start it already made (`already_started`).
 - **`reet_start_outcome`** takes `each_in_vm`: omitted, each pipeline gets a VM when the project has a GitHub remote,

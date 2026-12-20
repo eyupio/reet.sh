@@ -966,7 +966,8 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind, by string, why func
 	if piece != nil && by != sentByPerson && piece.SendBacks >= maxSendBacks {
 		return s.outcomeView(o), sendBackLimit(*piece)
 	}
-	if piece == nil || len(piece.Stages) == 0 || piece.State != "following" && piece.State != "delivery_review" && piece.State != "ready_to_merge" && piece.State != "done" && piece.State != "unfollowed" {
+	// The merge gate sends back an accepted pipeline the controller holds, before its merge starts.
+	if piece == nil || len(piece.Stages) == 0 || piece.State != "following" && piece.State != "delivery_review" && piece.State != "ready_to_merge" && piece.State != "done" && piece.State != "unfollowed" && !(by == sentByGate && controllerHolds(piece.State)) {
 		return s.outcomeView(o), invalid("back", "That pipeline has no stage to send back to.")
 	}
 	at := piece.Stage
@@ -1025,6 +1026,11 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind, by string, why func
 				continue
 			}
 			if refused = seen.moved(*o, *row, "sent back"); refused != nil {
+				return false
+			}
+			// The merge gate restarts no outcome the person stopped since it read it.
+			if by == sentByGate && o.State != "starting" {
+				refused = errDeliveryReplay
 				return false
 			}
 			if check != nil {

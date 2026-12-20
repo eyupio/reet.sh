@@ -685,7 +685,8 @@ notes are required when no criterion is marked **Needs work**). That stage and t
 session in the same folder and branch, and the agent is told which criteria failed or were not verified, and your notes.
 
 A pipeline is sent back at most 3 times without you. Every send-back counts, yours, an MCP connection's and Gaffer's
-verify rounds alike, and the pipeline keeps the latest of them. Past 3, Gaffer and MCP no longer send it back: the
+verify rounds and the merge gate's alike, and the pipeline keeps the latest of them. Past 3, Gaffer, MCP and the merge
+gate no longer send it back: the
 delivery waits for your review, and its note lists each send-back, by whom, to which stage and why. You can still send
 it back yourself.
 
@@ -698,7 +699,12 @@ accepted on a commit that is no longer the current one, the card says so.
 After you accept, the pipeline moves on. If, when its merge is about to start, the commit is not the one you accepted,
 the criteria were reworded, or the commit cannot be read, the pipeline comes back to **Delivery review**: its note
 starts "Delivery review. The work changed after you accepted it", your acceptance and any merge approval are withdrawn,
-and nothing merges until you accept what is there now. **Send back** from **Ready to merge** also clears the
+and nothing merges until you accept what is there now. If the commit is the one you accepted but the pull request has a
+check failing, a review thread open or a change request that the project's delivery policy holds against it, the merge
+gate sends the pipeline back to its code stage with what it found, withdrawing your acceptance and the merge approval,
+and the delivery comes back to you for review once the work is done again. The review shows it as sent back by the
+**Merge gate**. It counts towards the limit of 3 send-backs: past it, the delivery comes back to your review instead,
+saying what was found and what was tried. **Send back** from **Ready to merge** also clears the
 acceptance. The merge itself is never a stage you can send back to, so a pipeline with no stage before its merge has no
 **Send back** in its review. The plain **Send back…** is not offered while a pipeline is in delivery review; the card's
 **Send back** is the way.

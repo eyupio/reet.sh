@@ -81,26 +81,89 @@ func awaitsDelivery(item store.GafferOutcomeSession) bool {
 // same criteria, and a pull request GitHub would let merge. When it is not,
 // the note says why. wait says the merge only waits for checks still running,
 // and the acceptance stands. A pipeline with no criteria has nothing to hold.
-func (s *Service) acceptedStillStands(ctx context.Context, o store.GafferOutcome, item store.GafferOutcomeSession) (stands bool, note string, wait bool) {
+// feedback names what holds the merge back when it is all the worker's to put
+// right on the accepted commit (failing checks, open threads, a change
+// request), for the merge gate to send it back with (4D-2); otherwise none.
+func (s *Service) acceptedStillStands(ctx context.Context, o store.GafferOutcome, item store.GafferOutcomeSession) (stands bool, note string, wait bool, feedback []string) {
 	if len(item.Criteria) == 0 || !item.DeliveryAccepted {
-		return true, "", false
+		return true, "", false, nil
 	}
 	for i := len(item.Deliveries) - 1; i >= 0; i-- {
 		if d := item.Deliveries[i]; d.Decision == "accept" {
 			head := s.readDeliveryHead(ctx, o, item, true)
 			if !head.decidable() || head.commit != d.Commit || d.CriteriaRevision != item.CriteriaRevision {
-				return false, deliveryChangedNote, false
+				return false, deliveryChangedNote, false, nil
 			}
 			// An override counts only while the project still allows them.
 			policy, excused := s.deliveryPolicy(o), d.Override
 			if !policy.AllowOverride {
 				excused = nil
 			}
-			return mergeGateHolds(head, policy, excused)
+			stands, note, wait = mergeGateHolds(head, policy, excused)
+			if facts := policyFor(head, policy).excuse(excused); !stands && !wait && facts.hard == "" {
+				feedback = facts.against("commit " + commitShort(head.commit))
+			}
+			return stands, note, wait, feedback
 		}
 	}
-	return false, deliveryChangedNote, false
+	return false, deliveryChangedNote, false, nil
 }
+
+// gateSendsBack is the merge gate sending an accepted pipeline back to its
+// work stage, with what GitHub's pull request holds against the merge
+// (against), counted against the send-back limit like any other. It reports
+// whether it did; past the limit, or with no stage to do again, it does not,
+// and the delivery goes back to the person instead.
+func (s *Service) gateSendsBack(uid int64, o store.GafferOutcome, item store.GafferOutcomeSession, against []string) bool {
+	stage := deliveryView(o, item, deliveryHead{}).DefaultStage
+	if item.SendBacks >= maxSendBacks || stage == "" || len(against) == 0 {
+		return false
+	}
+	request, err := newChatID()
+	if err != nil {
+		return false
+	}
+	commit := ""
+	for i := len(item.Deliveries) - 1; i >= 0 && commit == ""; i-- {
+		if item.Deliveries[i].Decision == "accept" {
+			commit = item.Deliveries[i].Commit
+		}
+	}
+	said := "GitHub's pull request holds the merge back: " + namesAnd(against) + "."
+	words := "Sent back from the merge gate of commit " + commitShort(commit) + ". " + said + " Put that right on this branch and push. The delivery is reviewed again before it merges."
+	decision := store.GafferDeliveryDecision{RequestID: request, Decision: "send_back", Commit: commit, CriteriaRevision: item.CriteriaRevision, ByName: mergeGateName, At: time.Now().UnixMilli(), Notes: said, Stage: stage}
+	at := item.Stage
+	check := func(row store.GafferOutcomeSession) error {
+		// Still the accepted delivery waiting at its merge, with no merge session started.
+		if !controllerHolds(row.State) || row.Stage != at || row.SessionID != "" || row.UnsureRequest != "" || !row.DeliveryAccepted {
+			return errDeliveryReplay
+		}
+		return nil
+	}
+	record := func(row *store.GafferOutcomeSession) {
+		row.Deliveries = append(row.Deliveries, decision)
+		if extra := len(row.Deliveries) - store.MaxGafferDeliveries; extra > 0 {
+			row.Deliveries = append([]store.GafferDeliveryDecision(nil), row.Deliveries[extra:]...)
+		}
+		row.ReviewRevision++
+	}
+	if _, err := s.sendPipelineBack(uid, o.ID, item.Key, stage, sentByGate, func(string) string { return words }, check, record, nil); err != nil {
+		return false
+	}
+	s.audit(uid, "gaffer-delivery-sent-back", map[string]any{"outcome": o.ID, "pipeline": item.Key, "commit": commit, "criteriaRevision": item.CriteriaRevision, "stage": stage, "by": "gate", "title": item.Title})
+	return true
+}
+
+// commitShort is a commit as the words a worker is told give it.
+func commitShort(commit string) string {
+	if len(commit) > 12 {
+		return commit[:12]
+	}
+	return commit
+}
+
+// mergeGateName is who a send-back by the merge gate is recorded as.
+const mergeGateName = "Merge gate"
 
 // projectPolicy is a project's delivery policy as the gates read it. unread
 // marks one that could not be read, which holds every delivery: the default

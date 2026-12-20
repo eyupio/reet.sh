@@ -1144,7 +1144,8 @@ func (s *Service) AddDeliveryEvidence(ctx context.Context, uid int64, id, key st
 // (4D-3). Acceptances go, oldest first, only when they alone are over it.
 func trimDeliveries(row *store.GafferOutcomeSession) {
 	for len(row.Deliveries) > store.MaxGafferDeliveries {
-		at := max(slices.IndexFunc(row.Deliveries, func(d store.GafferDeliveryDecision) bool { return d.Decision != "accept" }), 0)
+		// The newest entry is the decision just recorded, so it is never the one dropped.
+		at := max(slices.IndexFunc(row.Deliveries[:len(row.Deliveries)-1], func(d store.GafferDeliveryDecision) bool { return d.Decision != "accept" }), 0)
 		row.Deliveries = slices.Delete(slices.Clone(row.Deliveries), at, at+1)
 	}
 }

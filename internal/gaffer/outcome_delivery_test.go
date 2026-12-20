@@ -2325,6 +2325,12 @@ func TestAnAcceptanceAndItsEvidenceOutliveTheTrim(t *testing.T) {
 	if len(only.Deliveries) != store.MaxGafferDeliveries || only.Deliveries[0].RequestID != "accept1" {
 		t.Fatalf("acceptances alone: %d, first %q", len(only.Deliveries), only.Deliveries[0].RequestID)
 	}
+	// Acceptances, then the decision just recorded: the decision stays and the oldest acceptance goes.
+	only.Deliveries = append(only.Deliveries, store.GafferDeliveryDecision{RequestID: "latest", Decision: "send_back"})
+	trimDeliveries(&only)
+	if last := only.Deliveries[len(only.Deliveries)-1]; len(only.Deliveries) != store.MaxGafferDeliveries || last.RequestID != "latest" || only.Deliveries[0].RequestID != "accept2" {
+		t.Fatalf("the decision just recorded: %d, first %q, last %q", len(only.Deliveries), only.Deliveries[0].RequestID, last.RequestID)
+	}
 
 	// The accepted commit's evidence is the oldest; room is made from the other commit's.
 	for i := 0; i < store.MaxGafferEvidence; i++ {

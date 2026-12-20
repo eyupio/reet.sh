@@ -15,4 +15,7 @@ Stage 4D, slice 4D-3, in [the roadmap](../../roadmap.md) and [stage-4.md](../sta
 Tests: `TestAnAcceptanceAndItsEvidenceOutliveTheTrim` fails without each half (the acceptance is the first trimmed; one of
 the accepted commit's evidence is dropped).
 
+**Own review fix:** as first written, a decision recorded after a run of acceptances was itself the one trimmed, so it
+vanished as soon as it was saved. The trim now never drops the newest entry. The test's third case fails without this.
+
 **Not done:** nothing further is planned for 4D. No microVM code changed.

@@ -79,56 +79,91 @@ func awaitsDelivery(item store.GafferOutcomeSession) bool {
 // acceptedStillStands reports whether a pipeline about to merge is still the
 // delivery that was accepted: the same commit, read from the machine now, the
 // same criteria, and a pull request GitHub would let merge. When it is not,
-// the note says why. A pipeline with no criteria has nothing to hold.
-func (s *Service) acceptedStillStands(ctx context.Context, o store.GafferOutcome, item store.GafferOutcomeSession) (bool, string) {
+// the note says why. wait says the merge only waits for checks still running,
+// and the acceptance stands. A pipeline with no criteria has nothing to hold.
+func (s *Service) acceptedStillStands(ctx context.Context, o store.GafferOutcome, item store.GafferOutcomeSession) (stands bool, note string, wait bool) {
 	if len(item.Criteria) == 0 || !item.DeliveryAccepted {
-		return true, ""
+		return true, "", false
 	}
 	for i := len(item.Deliveries) - 1; i >= 0; i-- {
 		if d := item.Deliveries[i]; d.Decision == "accept" {
 			head := s.readDeliveryHead(ctx, o, item, true)
 			if !head.decidable() || head.commit != d.Commit || d.CriteriaRevision != item.CriteriaRevision {
-				return false, deliveryChangedNote
+				return false, deliveryChangedNote, false
 			}
 			return mergeGateHolds(head)
 		}
 	}
-	return false, deliveryChangedNote
+	return false, deliveryChangedNote, false
 }
 
 // mergeGateHolds reports whether GitHub's pull request lets an accepted
-// delivery merge: at the accepted commit, no check failing on it, no review
-// thread open and no reviewer asking for changes. What an older machine does
-// not report is not held against it; a pull request GitHub could not be
-// asked about is, since nothing then says it may merge.
-func mergeGateHolds(head deliveryHead) (bool, string) {
+// delivery merge under the project's delivery policy (the defaults the person
+// chose, docs/handoffs/stage-4.md): at the accepted commit, every check on it
+// passed, no review thread open and no reviewer asking for changes. Every
+// failing check, open thread and change request is named, not only the first.
+// Checks still running, with nothing else against the merge, only make it
+// wait (wait), and the acceptance stands. What an older machine does not
+// report is not held against it; a pull request GitHub could not be asked
+// about is, since nothing then says it may merge.
+func mergeGateHolds(head deliveryHead) (holds bool, note string, wait bool) {
 	const tail = " Nothing merges until you accept the delivery again."
 	if head.githubUnread {
-		return false, "Delivery review. GitHub could not be asked about this work's pull request just before the merge." + tail
+		return false, "Delivery review. GitHub could not be asked about this work's pull request just before the merge." + tail, false
 	}
 	p := head.pull
 	if p == nil {
-		return true, ""
+		return true, "", false
 	}
 	if p.HeadOID != "" && p.HeadOID != head.commit {
-		return false, "Delivery review. GitHub's pull request is not at the commit you accepted: push the accepted commit, or review what is there." + tail
+		return false, "Delivery review. GitHub's pull request is not at the commit you accepted: push the accepted commit, or review what is there." + tail, false
 	}
 	live := liveChecks(head)
-	names := slices.Sorted(maps.Keys(live))
-	for _, name := range names {
-		if checkTone(live[name].State) == "bad" {
-			return false, "Delivery review. The check “" + clipBytes(name, 80) + "” fails on the commit you accepted." + tail
+	var failing, running, against []string
+	for _, name := range slices.Sorted(maps.Keys(live)) {
+		switch checkTone(live[name].State) {
+		case "bad":
+			failing = append(failing, "“"+clipBytes(name, 80)+"”")
+		case "pending":
+			running = append(running, "“"+clipBytes(name, 80)+"”")
 		}
 	}
-	if p.Threads != nil && p.Threads.Open > 0 {
-		return false, "Delivery review. The pull request has a review thread open." + tail
+	switch len(failing) {
+	case 0:
+	case 1:
+		against = append(against, "the check "+failing[0]+" fails on the commit you accepted")
+	default:
+		against = append(against, "the checks "+namesAnd(failing)+" fail on the commit you accepted")
+	}
+	if p.Threads != nil && p.Threads.Open == 1 {
+		against = append(against, "the pull request has a review thread open")
+	} else if p.Threads != nil && p.Threads.Open > 1 {
+		against = append(against, "the pull request has "+strconv.Itoa(p.Threads.Open)+" review threads open")
 	}
 	// The pull request's own review decision stands when the counts of the
 	// second read are absent.
 	if p.Reviews != nil && p.Reviews.ChangesRequested > 0 || strings.EqualFold(p.Review, "CHANGES_REQUESTED") {
-		return false, "Delivery review. A reviewer asked for changes on the pull request." + tail
+		against = append(against, "a reviewer asked for changes on the pull request")
 	}
-	return true, ""
+	if len(against) > 0 {
+		said := namesAnd(against)
+		return false, "Delivery review. " + strings.ToUpper(said[:1]) + said[1:] + "." + tail, false
+	}
+	switch len(running) {
+	case 0:
+		return true, "", false
+	case 1:
+		return false, "Ready to merge. Waiting for the check " + running[0] + " to finish on the commit you accepted.", true
+	}
+	return false, "Ready to merge. Waiting for the checks " + namesAnd(running) + " to finish on the commit you accepted.", true
+}
+
+// namesAnd is "a", "a and b" or "a, b and c".
+func namesAnd(names []string) string {
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
 // acceptedAt reports whether the delivery was accepted at commit, under the

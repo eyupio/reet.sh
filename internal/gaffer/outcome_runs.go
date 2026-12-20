@@ -1953,7 +1953,20 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		// request that a check, a review thread or a reviewer now holds back:
 		// the delivery goes back to the person, and so does the merge approval.
 		if stage.Kind == "merge" && item.SessionID == "" && item.UnsureRequest == "" {
-			if stands, note := s.acceptedStillStands(ctx, o, item); !stands {
+			if stands, note, wait := s.acceptedStillStands(ctx, o, item); wait {
+				// Checks still running: the acceptance stands and the merge waits for them.
+				if item.Note != note {
+					if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, item.State, note, &wrote, nil)); err != nil {
+						return false
+					}
+				}
+				select {
+				case <-ctx.Done():
+					return false
+				case <-time.After(outcomeFollowEvery):
+				}
+				return true
+			} else if !stands {
 				after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, "delivery_review", note, &wrote, func(row *store.GafferOutcomeSession) {
 					row.DeliveryAccepted, row.MergeApproved = false, false
 					row.ReviewRevision++

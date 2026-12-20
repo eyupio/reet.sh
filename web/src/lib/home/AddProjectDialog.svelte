@@ -12,6 +12,7 @@
   import { browseFolder, createFolderProject, getFolderProject, listBranches, machineModels, readiness, refusalSentence, updateFolderProject, TerminalError,
     type BrowseRepo, type BrowseResult, type FolderProject, type FolderProjectInput, type PullLatest, type TerminalMachine, type WorktreeDefault } from '../terminal/api'
   import { cleanPath } from '../projects'
+  import { cleanPolicy, policyFields, policyProblem, policyWords, samePolicy, MAX_REQUIRED_CHECKS, type PolicyFields } from '../deliveryPolicy'
   import FolderBrowser from './FolderBrowser.svelte'
   import AddFromGitHub from './AddFromGitHub.svelte'
   import type { CloneEnd, OutstandingClone } from '../githubRepo'
@@ -72,6 +73,7 @@
   let defaultModel = $state(initial?.defaultModel ?? '')
   let defaultEffort = $state(initial?.defaultEffort ?? '')
   let defaultYolo = $state(initial?.defaultYolo ?? false)
+  let policy = $state<PolicyFields>(policyFields(initial?.deliveryPolicy))
   // The machine's own agents: Cline only where the connector takes agents-v2 and reports it installed. A saved agent
   // that the machine no longer offers stays visible, so an edit elsewhere never drops it by itself.
   const agentOptions = $derived.by(() => {
@@ -102,12 +104,12 @@
   knowSaved(initial)
 
   let dialog = $state<HTMLDialogElement>(), folderInput = $state<HTMLInputElement>(), submitButton = $state<HTMLButtonElement>(), modelButton = $state<HTMLButtonElement>()
-  let promptFold = $state<HTMLDetailsElement>(), moreFold = $state<HTMLDetailsElement>()
+  let promptFold = $state<HTMLDetailsElement>(), moreFold = $state<HTMLDetailsElement>(), policyFold = $state<HTMLDetailsElement>()
   let busy = $state(false), message = $state(''), failed = $state(false)
   // A save met someone else's change: Save waits until the latest version is loaded, so the stale one is never sent again.
   let stale = $state(false), reloadButton = $state<HTMLButtonElement>()
   // What this person had changed when the latest version was loaded, to use again on top of it.
-  type Mine = Partial<{ host: string; dir: string; name: string; worktreeDefault: WorktreeDefault; pullLatest: PullLatest; starterPrompt: string; baseBranch: string; defaultTool: string; defaultModel: string; defaultEffort: string; defaultYolo: boolean }>
+  type Mine = Partial<{ host: string; dir: string; name: string; worktreeDefault: WorktreeDefault; pullLatest: PullLatest; starterPrompt: string; baseBranch: string; defaultTool: string; defaultModel: string; defaultEffort: string; defaultYolo: boolean; deliveryPolicy: PolicyFields }>
   let mine = $state<Mine | null>(null)
   let branches = $state<string[]>([]), branchNote = $state('')
   // The project's model list and this account's favourites are suggestions only: a failed read changes the status line,
@@ -359,6 +361,7 @@
       if (model) input.defaultModel = model
       if (effort) input.defaultEffort = effort
       if (defaultYolo) input.defaultYolo = true
+      if (!samePolicy(policy, policyFields())) input.deliveryPolicy = cleanPolicy(policy)
       return input
     }
     // A change sends only what changed: absent keeps, "" clears.
@@ -384,17 +387,18 @@
     if (model !== (editing.defaultModel ?? '')) input.defaultModel = model
     if (effort !== (editing.defaultEffort ?? '')) input.defaultEffort = effort
     if (defaultYolo !== (editing.defaultYolo ?? false)) input.defaultYolo = defaultYolo
+    if (!samePolicy(policy, policyFields(editing.deliveryPolicy))) input.deliveryPolicy = cleanPolicy(policy)
     return input
   }
 
   const definite = (e: unknown) => e instanceof TerminalError && [400, 401, 403, 404, 409, 410, 413, 422, 429].includes(e.status)
   // The field a refusal names, so focus goes there (opening its fold first).
   async function focusField(field: string) {
-    const fold = field === 'starterPrompt' ? promptFold : ['baseBranch', 'pullLatest', 'defaultTool', 'defaultModel', 'defaultEffort', 'defaultYolo'].includes(field) ? moreFold : undefined
+    const fold = field === 'starterPrompt' ? promptFold : field === 'deliveryPolicy' ? policyFold : ['baseBranch', 'pullLatest', 'defaultTool', 'defaultModel', 'defaultEffort', 'defaultYolo'].includes(field) ? moreFold : undefined
     if (fold) fold.open = true
     await tick()
     if (life.signal.aborted) return
-    const target = ({ host: 'machine', dir: 'folder', name: 'name', worktreeDefault: 'worktree', starterPrompt: 'prompt', baseBranch: 'branch', pullLatest: 'latest', defaultTool: 'tool', defaultModel: 'model', defaultEffort: 'effort', defaultYolo: 'approvals' } as Record<string, string>)[field]
+    const target = ({ host: 'machine', dir: 'folder', name: 'name', worktreeDefault: 'worktree', starterPrompt: 'prompt', baseBranch: 'branch', pullLatest: 'latest', defaultTool: 'tool', defaultModel: 'model', defaultEffort: 'effort', defaultYolo: 'approvals', deliveryPolicy: 'checks' } as Record<string, string>)[field]
     let el = target ? dialog?.querySelector<HTMLElement>(`#${CSS.escape(`${id}-${target}`)}`) : null
     // A disabled model picker has no agent to pick for: the agent select is the field to fix.
     if (el instanceof HTMLButtonElement && el.disabled) el = dialog?.querySelector<HTMLElement>(`#${CSS.escape(`${id}-tool`)}`) ?? null
@@ -420,7 +424,7 @@
   }
 
   // The fields as they read now, by the name a change sends.
-  const fields = (): Required<Mine> => ({ host, dir, name: name.trim(), worktreeDefault, pullLatest, starterPrompt, baseBranch: baseBranch.trim(), defaultTool, defaultModel: cleanModel(defaultModel), defaultEffort, defaultYolo })
+  const fields = (): Required<Mine> => ({ host, dir, name: name.trim(), worktreeDefault, pullLatest, starterPrompt, baseBranch: baseBranch.trim(), defaultTool, defaultModel: cleanModel(defaultModel), defaultEffort, defaultYolo, deliveryPolicy: { ...policy } })
   function fill(p: Mine) {
     if (p.host !== undefined) host = p.host
     if (p.dir !== undefined) dir = p.dir
@@ -433,6 +437,7 @@
     if (p.defaultModel !== undefined) defaultModel = p.defaultModel
     if (p.defaultEffort !== undefined) defaultEffort = p.defaultEffort
     if (p.defaultYolo !== undefined) defaultYolo = p.defaultYolo
+    if (p.deliveryPolicy !== undefined) policy = { ...p.deliveryPolicy }
   }
   // Someone else saved first: read the latest version (with its starter prompt), put it in the fields, and keep what this
   // person had changed in a list they can use again with one press. Nothing is saved until they press Save.
@@ -446,7 +451,7 @@
       if (life.signal.aborted) return
       editing = latest
       fill({ host: latest.host, dir: latest.dir, name: latest.name, worktreeDefault: latest.worktreeDefault, pullLatest: latest.pullLatest, starterPrompt: latest.starterPrompt ?? '',
-        baseBranch: latest.baseBranch, defaultTool: latest.defaultTool ?? '', defaultModel: latest.defaultModel ?? '', defaultEffort: latest.defaultEffort ?? '', defaultYolo: latest.defaultYolo ?? false })
+        baseBranch: latest.baseBranch, defaultTool: latest.defaultTool ?? '', defaultModel: latest.defaultModel ?? '', defaultEffort: latest.defaultEffort ?? '', defaultYolo: latest.defaultYolo ?? false, deliveryPolicy: policyFields(latest.deliveryPolicy) })
       known.clear(); notes.clear(); knowSaved(latest); checkSeq++; clearBranches()
       fieldNote = null
       mine = changed.length ? Object.fromEntries(changed.map(k => [k, now[k]])) as Mine : null
@@ -484,6 +489,7 @@
     if (m.defaultModel !== undefined) out.push({ label: 'Default model', value: shown(m.defaultModel) })
     if (m.defaultEffort !== undefined) out.push({ label: 'Default thinking', value: shown(m.defaultEffort) })
     if (m.defaultYolo !== undefined) out.push({ label: 'Approvals', value: m.defaultYolo ? 'YOLO' : 'Ask me' })
+    if (m.deliveryPolicy !== undefined) out.push({ label: 'Delivery policy', value: policyWords(m.deliveryPolicy) })
     return out
   }
 
@@ -497,7 +503,8 @@
       const invalid: [string, string] | null = nameProblem() ? ['name', nameProblem()]
         : promptKnown && validatePrompt(defaultTool, starterPrompt) ? ['starterPrompt', validatePrompt(defaultTool, starterPrompt)!]
         : modelProblem() ? ['defaultModel', modelProblem()]
-        : effortProblem() ? ['defaultEffort', effortProblem()] : null
+        : effortProblem() ? ['defaultEffort', effortProblem()]
+        : policyProblem(policy) ? ['deliveryPolicy', policyProblem(policy)] : null
       if (invalid) { failed = true; message = invalid[1]; void focusField(invalid[0]); return }
       const input = inputFor()
       if (editing && Object.keys(input).length === 0) { failed = false; message = 'Nothing has changed.'; return }
@@ -721,6 +728,20 @@
             </div>
           </div>
         </details>
+
+        <details class="fold" bind:this={policyFold}>
+          <summary>Delivery policy</summary>
+          <div class="fold-body">
+            <p class="hint">What a Factory delivery in this project must meet before it is accepted or merged. Every change is audited.</p>
+            <label class="label" for={`${id}-checks`}>Required checks</label>
+            <textarea id={`${id}-checks`} bind:value={policy.requiredChecks} oninput={edited} rows="3" placeholder="Every check on the pull request" spellcheck="false" aria-describedby={`${id}-checks-hint`}></textarea>
+            <p class="hint" id={`${id}-checks-hint`}>One check name per line, up to {MAX_REQUIRED_CHECKS}. Leave it empty to require every check. A named check that has not reported yet is waited for.</p>
+            <label class="check"><input type="checkbox" bind:checked={policy.allowOpenThreads} onchange={edited} />Accept and merge with review threads open</label>
+            <label class="check"><input type="checkbox" bind:checked={policy.allowChangesRequested} onchange={edited} />Accept and merge when a reviewer asked for changes</label>
+            <label class="check"><input type="checkbox" bind:checked={policy.allowSameReviewer} onchange={edited} />Let Gaffer accept a verify that ran on the same agent and model as the work</label>
+            {#if policy.allowOpenThreads || policy.allowChangesRequested || policy.allowSameReviewer}<p class="hint yolo-hint">This loosens what a delivery is held to in this project. A merge still waits for your approval unless the pipeline merges by itself.</p>{/if}
+          </div>
+        </details>
       </fieldset>
     </div>
     <footer data-shell-foot>
@@ -815,6 +836,8 @@
   .fold-body.defaults { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
   .defaults-hint { grid-column: 1 / -1; }
   .yolo-hint { color: var(--warn); }
+  .check { display: flex; align-items: center; gap: 8px; color: var(--ink); font-size: 14px; line-height: 1.45; cursor: pointer; }
+  .check input { flex: none; min-height: 0; margin: 0; }
   .picker { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-width: 0; height: 42px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: 14px var(--sans); text-align: left; cursor: pointer; }
   .picker:disabled { opacity: .55; cursor: default; }
   .picker .value { min-width: 0; overflow-wrap: anywhere; }
@@ -846,6 +869,7 @@
     input:not([type=checkbox]), select { height: 44px; min-height: 44px; }
     .select-wrap .chev { top: 15px; }
     summary { padding: 12px 0; line-height: 20px; }
+    .check { min-height: 44px; }
   }
 
   /* Phone: a full-screen sheet (the shell's `full`). The machine, folder, browser and fields scroll; the chosen folder and

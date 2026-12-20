@@ -488,6 +488,8 @@ export type FolderProject = {
   hasStarterPrompt: boolean
   /** Only in the single read (`getFolderProject`), for the edit form. */
   starterPrompt?: string
+  /** What a Factory delivery here is held to (deliveryPolicy.ts); absent from an older controller, which means the default. */
+  deliveryPolicy?: { requiredChecks?: string; allowOpenThreads?: boolean; allowChangesRequested?: boolean; allowSameReviewer?: boolean }
   /** The one-time notice from moving saved Projects here: the names of the other Projects with this folder whose shared
    * prompts were not kept ("A, B"), or "". Show it once; an update with `note: ''` clears it. */
   note: string
@@ -495,7 +497,7 @@ export type FolderProject = {
 }
 /** A create sends host (the machine's enrollment id) and dir at least; an update sends only what changed (absent keeps, "" clears a text field).
  * `note` can only be cleared (anything else is 422 `invalid_note`). */
-export type FolderProjectInput = Partial<Pick<FolderProject, 'host' | 'dir' | 'name' | 'isRepo' | 'baseBranch' | 'worktreeDefault' | 'pullLatest' | 'colour' | 'defaultTool' | 'defaultModel' | 'defaultEffort' | 'defaultYolo' | 'starterPrompt'>> & { note?: '' }
+export type FolderProjectInput = Partial<Pick<FolderProject, 'host' | 'dir' | 'name' | 'isRepo' | 'baseBranch' | 'worktreeDefault' | 'pullLatest' | 'colour' | 'defaultTool' | 'defaultModel' | 'defaultEffort' | 'defaultYolo' | 'starterPrompt' | 'deliveryPolicy'>> & { note?: '' }
 export type RemovedFolderProject = { ok: boolean; message: string; cloneDeleted?: boolean }
 /** The rail's list; `savedWaiting` counts saved Project repositories still waiting for room (offer `importSavedProjects`). */
 export type FolderProjectList = { projects: FolderProject[]; savedWaiting: number }

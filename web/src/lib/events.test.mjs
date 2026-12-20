@@ -67,6 +67,7 @@ test('folder project activity reads as plain sentences and never names a prompt'
   assert.equal(eventLabel(event('project-add', { project: 'p1', machine: 'a1', host: 'studio', folder: '/home/me/reet', name: 'reet' })), 'Added project reet (/home/me/reet on studio)')
   assert.equal(eventLabel(event('project-add', { project: 'p1', machine: 'a1', host: '', folder: '/home/me/reet', name: 'reet' })), 'Added project reet (/home/me/reet on a machine)')
   assert.equal(eventLabel(event('project-update', { project: 'p1', machine: 'a1', host: 'studio', folder: '/home/me/reet', name: 'reet' })), 'Updated project reet')
+  assert.equal(eventLabel(event('project-update', { project: 'p1', name: 'reet', deliveryPolicy: { allowOpenThreads: true } })), 'Changed the delivery policy of reet')
   assert.equal(eventLabel(event('project-remove', { project: 'p1', machine: 'a1', host: 'studio', folder: '/home/me/reet', name: 'reet' })), 'Removed project reet; its folder on studio is untouched')
   assert.equal(eventLabel(event('project-remove')), 'Removed a project')
   assert.equal(eventLabel(event('project-remove', { project: 'p1', machine: 'a1', host: 'studio', folder: '/home/me/reet/repos/acme/site', name: 'site', cloneDeleted: true, clonePath: '/home/me/reet/repos/acme/site' })),

@@ -68,18 +68,18 @@ func (s *Service) verifyDecides(ctx context.Context, uid int64, id, key string) 
 			unsure = append(unsure, strconv.Itoa(i+1))
 		}
 	}
-	// Green needs GitHub to have said there is no pull request, or that its checks of this commit passed.
-	green := head.pull == nil && !head.githubUnread || head.atHead()
-	for _, c := range view.Checks {
-		green = green && c.Tone == "good"
-	}
+	// Green needs GitHub to have said there is no pull request, or that the checks of this commit the project's
+	// delivery policy requires passed, with nothing else it holds against the merge (deliveryAgainst).
+	policy := s.deliveryPolicy(o)
+	against, running := deliveryAgainst(head, policy, "this commit")
+	green := (head.pull == nil && !head.githubUnread || head.atHead()) && len(against) == 0 && len(running) == 0
 	// A person who accepts deliveries themselves is left the acceptance; send-backs stay Gaffer's.
 	crew, err := s.store.GafferCrewFor(uid)
 	if err != nil {
 		return
 	}
 	mine := crew.AcceptDeliveriesMyself
-	independent := verifiedIndependently(item)
+	independent := policy.AllowSameReviewer || verifiedIndependently(item)
 	request, err := newChatID()
 	if err != nil {
 		return
@@ -153,6 +153,8 @@ func (s *Service) verifyDecides(ctx context.Context, uid int64, id, key string) 
 			note += "Every criterion passed in the verify stage, but it ran on the same agent and model as the work, so it is not an independent review. Give the verify stage another agent or model for Gaffer to accept by itself."
 		case head.githubUnread:
 			note += "Every criterion passed in the verify stage, but GitHub could not be asked about this branch's pull request and its checks."
+		case len(against) > 0:
+			note += "Every criterion passed in the verify stage, but " + namesAnd(against) + "."
 		default:
 			note += "Every criterion passed in the verify stage, but GitHub's checks of this commit are not all green yet."
 		}

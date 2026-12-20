@@ -91,18 +91,28 @@ func (s *Service) acceptedStillStands(ctx context.Context, o store.GafferOutcome
 			if !head.decidable() || head.commit != d.Commit || d.CriteriaRevision != item.CriteriaRevision {
 				return false, deliveryChangedNote, false
 			}
-			return mergeGateHolds(head)
+			return mergeGateHolds(head, s.deliveryPolicy(o))
 		}
 	}
 	return false, deliveryChangedNote, false
+}
+
+// deliveryPolicy is the delivery policy of the outcome's project, or the
+// default (the strictest) when the project cannot be read: removed, say.
+func (s *Service) deliveryPolicy(o store.GafferOutcome) store.DeliveryPolicy {
+	project, err := s.store.FolderProjectFor(o.OwnerID, o.ProjectID)
+	if err != nil {
+		return store.DeliveryPolicy{}
+	}
+	return project.DeliveryPolicy
 }
 
 // mergeGateHolds reports whether GitHub's pull request lets an accepted
 // delivery merge under the project's delivery policy (deliveryAgainst).
 // Checks still running, with nothing else against the merge, only make it
 // wait (wait), and the acceptance stands.
-func mergeGateHolds(head deliveryHead) (holds bool, note string, wait bool) {
-	against, running := deliveryAgainst(head, "the commit you accepted")
+func mergeGateHolds(head deliveryHead, policy store.DeliveryPolicy) (holds bool, note string, wait bool) {
+	against, running := deliveryAgainst(head, policy, "the commit you accepted")
 	if len(against) > 0 {
 		said := namesAnd(against)
 		return false, "Delivery review. " + strings.ToUpper(said[:1]) + said[1:] + ". Nothing merges until you accept the delivery again.", false
@@ -120,23 +130,24 @@ func mergeGateHolds(head deliveryHead) (holds bool, note string, wait bool) {
 // connection accepting at head: what the merge gate would hold against the
 // merge, every piece named. A check still running does not refuse it, since
 // the merge gate waits for it (the person's choice, 20 December 2026).
-func acceptGateRefuses(head deliveryHead) error {
-	against, _ := deliveryAgainst(head, "the commit you reviewed")
+func acceptGateRefuses(head deliveryHead, policy store.DeliveryPolicy) error {
+	against, _ := deliveryAgainst(head, policy, "the commit you reviewed")
 	if len(against) == 0 {
 		return nil
 	}
 	return deliveryConflict("delivery_policy", "This delivery cannot be accepted yet: "+namesAnd(against)+". The project's delivery policy holds it back until that is put right.")
 }
 
-// deliveryAgainst names what the project's delivery policy (the defaults the
-// person chose, docs/handoffs/stage-4.md) holds against a delivery at
+// deliveryAgainst names what the project's delivery policy (its defaults are
+// the person's choice, docs/handoffs/stage-4.md) holds against a delivery at
 // head.commit, which the words call at: GitHub's pull request could not be
-// asked about, or is at another commit; else every failing check on it, open
-// review thread and change request, not only the first. running names the
-// checks still running. What an older machine does not report is not held
-// against it; a pull request GitHub could not be asked about is, since
-// nothing then says it may merge.
-func deliveryAgainst(head deliveryHead, at string) (against, running []string) {
+// asked about, or is at another commit; else every failing required check on
+// it (every check, unless the policy names some), open review thread and
+// change request the policy does not allow, not only the first. running names
+// the required checks still running, or not reported yet. What an older
+// machine does not report is not held against it; a pull request GitHub could
+// not be asked about is, since nothing then says it may merge.
+func deliveryAgainst(head deliveryHead, policy store.DeliveryPolicy, at string) (against, running []string) {
 	if head.githubUnread {
 		return []string{"GitHub could not be asked about this work's pull request"}, nil
 	}
@@ -148,9 +159,17 @@ func deliveryAgainst(head deliveryHead, at string) (against, running []string) {
 		return []string{"GitHub's pull request is not at " + at + ": push that commit, or review what is there"}, nil
 	}
 	live := liveChecks(head)
+	names := slices.Sorted(maps.Keys(live))
+	if required := policy.Checks(); len(required) > 0 && head.atHead() {
+		names = slices.Sorted(slices.Values(required))
+	}
 	var failing []string
-	for _, name := range slices.Sorted(maps.Keys(live)) {
-		switch checkTone(live[name].State) {
+	for _, name := range names {
+		tone := "pending" // a required check not reported yet
+		if check, ok := live[name]; ok {
+			tone = checkTone(check.State)
+		}
+		switch tone {
 		case "bad":
 			failing = append(failing, "“"+clipBytes(name, 80)+"”")
 		case "pending":
@@ -164,14 +183,17 @@ func deliveryAgainst(head deliveryHead, at string) (against, running []string) {
 	default:
 		against = append(against, "the checks "+namesAnd(failing)+" fail on "+at)
 	}
-	if p.Threads != nil && p.Threads.Open == 1 {
-		against = append(against, "the pull request has a review thread open")
-	} else if p.Threads != nil && p.Threads.Open > 1 {
-		against = append(against, "the pull request has "+strconv.Itoa(p.Threads.Open)+" review threads open")
+	if p.Threads != nil && !policy.AllowOpenThreads {
+		switch open := p.Threads.Open; {
+		case open == 1:
+			against = append(against, "the pull request has a review thread open")
+		case open > 1:
+			against = append(against, "the pull request has "+strconv.Itoa(open)+" review threads open")
+		}
 	}
 	// The pull request's own review decision stands when the counts of the
 	// second read are absent.
-	if p.Reviews != nil && p.Reviews.ChangesRequested > 0 || strings.EqualFold(p.Review, "CHANGES_REQUESTED") {
+	if !policy.AllowChangesRequested && (p.Reviews != nil && p.Reviews.ChangesRequested > 0 || strings.EqualFold(p.Review, "CHANGES_REQUESTED")) {
 		against = append(against, "a reviewer asked for changes on the pull request")
 	}
 	return against, running
@@ -1190,7 +1212,7 @@ func (s *Service) DecideDelivery(ctx context.Context, uid int64, id, key string,
 		}
 	}
 	if in.Decision == "accept" {
-		if err := acceptGateRefuses(head); err != nil {
+		if err := acceptGateRefuses(head, s.deliveryPolicy(o)); err != nil {
 			return o, DeliveryReviewView{}, none, false, err
 		}
 		if bare := withoutEvidenceNow(view); len(bare) > 0 {

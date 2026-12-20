@@ -64,6 +64,8 @@ type Detail = {
   dir?: string
   members?: number
   previousName?: string
+  /** A project's delivery policy, on a project update that changed it. */
+  deliveryPolicy?: Record<string, unknown>
   position?: number
   attempt?: number
   branch?: string
@@ -155,7 +157,7 @@ export function eventLabel(e: Event): string {
     case 'yolo-allowed': return 'Allowed YOLO sessions for the account'
     case 'yolo-disallowed': return 'Turned off YOLO sessions for the account'
     case 'project-create': return d.name ? `Created project ${d.name}${typeof d.members === 'number' ? ` with ${repositories(d.members)}` : ''}` : 'Created a project'
-    case 'project-update': return d.previousName && d.name ? `Renamed project ${d.previousName} to ${d.name}` : d.name ? `Updated project ${d.name}` : 'Updated a project'
+    case 'project-update': return d.previousName && d.name ? `Renamed project ${d.previousName} to ${d.name}` : d.deliveryPolicy && d.name ? `Changed the delivery policy of ${d.name}` : d.name ? `Updated project ${d.name}` : 'Updated a project'
     case 'project-delete': return d.name ? `Deleted project ${d.name}` : 'Deleted a project'
     case 'project-run': return typeof d.members === 'number' ? `Started a Project run on ${repositories(d.members)}` : 'Started a Project run'
     case 'project-run-retry': return typeof d.position === 'number' ? `Tried repository ${d.position + 1} of a Project run again${typeof d.attempt === 'number' ? ` (attempt ${d.attempt})` : ''}` : 'Tried a repository of a Project run again'

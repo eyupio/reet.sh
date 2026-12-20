@@ -100,7 +100,7 @@ func (s *server) createReviewedChat(ctx context.Context, uid int64, agentID, hos
 		}
 		// A gated chat the account has off reads as unverified whatever the machine said, so that is the reason to give.
 		if s.st.ChatOffFor(uid, tool) {
-			return nil, errors.New(host + " cannot start a " + tool + " chat: chats with " + tool + " are off for this account while they are still being verified. Turn " + tool + " on under Account, Agents, Chats still being verified" + other + ". Nothing was started.")
+			return nil, errors.New(host + " cannot start a " + tool + " chat: it is turned off for your account. Turn it on in Settings > Agents" + other + ". Nothing was started.")
 		}
 		// Where the machine says why, the refusal says it and what to do there.
 		for _, a := range *caps.Capabilities.ACPAgents {

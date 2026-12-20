@@ -295,7 +295,7 @@ func TestAnAgentTheMachineCannotChatWithFailsTheStartLater(t *testing.T) {
 	like := f.savedLike(t, "acme/site")
 	got := f.startAndWait(t, sessionStartInput{RequestID: strings.Repeat("8", 32), Machine: f.agent, ProjectID: like.ID, Tool: "claude", Prompt: "Hi", Where: "machine", By: "mcp"})
 	// Claude's chat is gated and off for an account that has not turned it on, whatever the machine says: that is why.
-	if got.State != "failed" || got.Sentence != "studio cannot start a claude chat: chats with claude are off for this account while they are still being verified. Turn claude on under Account, Agents, Chats still being verified, or choose an agent it can start: opencode. Nothing was started." || got.Session != nil {
+	if got.State != "failed" || got.Sentence != "studio cannot start a claude chat: it is turned off for your account. Turn it on in Settings > Agents, or choose an agent it can start: opencode. Nothing was started." || got.Session != nil {
 		t.Fatalf("the start: %+v", got)
 	}
 	if creates := f.createsSent(); len(creates) != 0 {

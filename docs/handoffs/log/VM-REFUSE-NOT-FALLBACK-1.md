@@ -12,7 +12,7 @@ What changed.
   `where "machine"` for MCP and Gaffer. A machine that runs agents only in VMs is refused with that sentence first.
   The `vm_why` answer field is gone; the command still prints one from an older controller.
 - `internal/api/gaffer_start_session.go` `createReviewedChat`: a gated chat (claude, codex) that the account has off
-  says so and where to turn it on (Account, Agents, Chats still being verified). That was the live machine's claude
+  says so and where to turn it on (Settings > Agents, as `chatOffMessage` does). That was the live machine's claude
   refusal: the store reads a gated chat the account has off as unverified whatever the machine reported, so the
   refusal could not say more. A tool whose adapter is missing or too old says which adapter and what to do. "or choose
   an agent it can start" is left out when there is none.

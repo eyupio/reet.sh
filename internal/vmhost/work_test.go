@@ -535,7 +535,7 @@ func TestPackRefusesAFileThatBecameAFIFO(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- packOne(tar.NewWriter(io.Discard), root, packEntry{"a.txt", info}) }()
+	go func() { done <- packOne(tar.NewWriter(io.Discard), root, packEntry{rel: "a.txt", info: info}) }()
 	select {
 	case err := <-done:
 		if err == nil || !strings.Contains(err.Error(), "a.txt changed while it was copied") {
@@ -1219,5 +1219,139 @@ func TestLandChecksTheObjectsItFetchesWhateverTheFolderSays(t *testing.T) {
 	}
 	if checks {
 		noWorkLanded(t, src, out)
+	}
+}
+
+// tarFile is the content of the entry name in a tar.
+func tarFile(t *testing.T, path, name string) string {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	tr := tar.NewReader(f)
+	for {
+		h, err := tr.Next()
+		if err != nil {
+			t.Fatalf("the tar has no %s: %v", name, err)
+		}
+		if h.Name == name {
+			data, err := io.ReadAll(tr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(data)
+		}
+	}
+}
+
+// No key in a repository's git settings reaches the VM: a token in a URL, a header sent with every request, a
+// credential helper or a rewrite to a URL with a token in it. The rest of the settings arrive, and the folder's own
+// settings are never changed.
+func TestPackLeavesTheKeysInGitSettingsBehind(t *testing.T) {
+	needGit(t)
+	dir := newWorkRepo(t)
+	set := func(repo string, kv ...string) {
+		for i := 0; i < len(kv); i += 2 {
+			runTestGit(t, repo, "config", "--add", kv[i], kv[i+1])
+		}
+	}
+	set(dir,
+		"remote.origin.url", "https://someone:example-token@git.example.com/acme/site.git",
+		"remote.origin.pushurl", "https://example-token@git.example.com/acme/site.git",
+		"remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*",
+		"http.extraheader", "Authorization: Bearer example-token",
+		"http.https://git.example.com/.extraHeader", "Authorization: Basic example-token",
+		"credential.helper", "store",
+		"credential.https://git.example.com.username", "someone",
+		"url.https://someone:example-token@git.example.com/.insteadOf", "https://git.example.com/",
+		"alias.say", "!echo \"a \\\\ quoted\ttab\"",
+		"branch.main.description", "two\nlines",
+	)
+	// A submodule's own repository lives inside .git, with settings of its own.
+	sub := newWorkRepo(t)
+	runTestGit(t, dir, "submodule", "add", "-q", sub, "lib")
+	runTestGit(t, dir, "commit", "-q", "-m", "lib")
+	modules := filepath.Join(dir, ".git", "modules", "lib")
+	set(modules, "remote.origin.url", "https://someone:example-token@git.example.com/acme/lib.git")
+	// An untracked clone inside the folder arrives as files only.
+	nested := filepath.Join(dir, "vendor", "tool")
+	runTestGit(t, dir, "clone", "-q", sub, nested)
+	set(nested, "remote.origin.url", "https://someone:example-token@git.example.com/acme/tool.git")
+	own := map[string][]byte{}
+	for _, repo := range []string{dir, modules, nested} {
+		data, err := os.ReadFile(filepath.Join(repo, "config"))
+		if repo != modules {
+			data, err = os.ReadFile(filepath.Join(repo, ".git", "config"))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		own[repo] = data
+	}
+
+	out := filepath.Join(t.TempDir(), "in.tar")
+	if err := PackFolder(context.Background(), dir, "site", "vm-ab12", out); err != nil {
+		t.Fatal(err)
+	}
+	_, entries := tarEntries(t, out)
+	noGitBelow(t, entries)
+	for _, name := range []string{"work/.git/config", "work/.git/modules/lib/config"} {
+		packed := tarFile(t, out, name)
+		if strings.Contains(packed, "example-token") || strings.Contains(packed, "someone") || strings.Contains(strings.ToLower(packed), "extraheader") ||
+			strings.Contains(packed, "credential") || strings.Contains(packed, "insteadOf") {
+			t.Errorf("%s holds a key:\n%s", name, packed)
+		}
+		if entries[name].Size != int64(len(packed)) {
+			t.Errorf("%s says it holds %d bytes, and holds %d", name, entries[name].Size, len(packed))
+		}
+	}
+	// What is left reads back as it was, but for the token.
+	settings := filepath.Join(t.TempDir(), "config")
+	writeFile(t, settings, tarFile(t, out, "work/.git/config"))
+	for key, want := range map[string]string{
+		"remote.origin.url":       "https://git.example.com/acme/site.git",
+		"remote.origin.pushurl":   "https://git.example.com/acme/site.git",
+		"remote.origin.fetch":     "+refs/heads/*:refs/remotes/origin/*",
+		"alias.say":               "!echo \"a \\\\ quoted\ttab\"",
+		"branch.main.description": "two\nlines",
+		"submodule.lib.url":       sub,
+		"core.bare":               "false",
+	} {
+		if got := runTestGit(t, dir, "config", "--file", settings, "--get-all", key); got != strings.TrimSpace(want) {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+	for repo, data := range own {
+		path := filepath.Join(repo, ".git", "config")
+		if repo == modules {
+			path = filepath.Join(repo, "config")
+		}
+		if now, err := os.ReadFile(path); err != nil || !bytes.Equal(now, data) {
+			t.Errorf("the folder's own %s changed: %v", path, err)
+		}
+	}
+	// The VM's repository still works with what arrived.
+	root, _ := takeInto(t, out)
+	if got := runTestGit(t, filepath.Join(root, "site"), "remote", "get-url", "origin"); got != "https://git.example.com/acme/site.git" {
+		t.Fatalf("origin in the VM is %q", got)
+	}
+}
+
+// Settings that are a link would carry whatever they point to, so a copy of them is refused.
+func TestPackRefusesGitSettingsThatAreALink(t *testing.T) {
+	needGit(t)
+	dir := newWorkRepo(t)
+	settings := filepath.Join(dir, ".git", "config")
+	if err := os.Rename(settings, filepath.Join(dir, "settings")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../settings", settings); err != nil {
+		t.Fatal(err)
+	}
+	err := PackFolder(context.Background(), dir, "site", "vm-ab12", filepath.Join(t.TempDir(), "in.tar"))
+	if err == nil || err.Error() != "site has git settings, .git/config, that are a link, and cannot be copied into a reet microVM. Put the file itself there instead" {
+		t.Fatal(err)
 	}
 }

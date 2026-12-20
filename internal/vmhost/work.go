@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"unicode"
@@ -124,6 +125,7 @@ func gitAs(ctx context.Context, attr *syscall.SysProcAttr, w io.Writer, dir stri
 type packEntry struct {
 	rel  string
 	info fs.FileInfo
+	data []byte // what is packed in place of the file, when not nil
 }
 
 // PackFolder writes dir into tarPath: the manifest, then the files under "work/". A repository gives what
@@ -174,9 +176,23 @@ func PackFolder(ctx context.Context, dir, name, vm, tarPath string) (err error) 
 			entries = append(entries, gitEntries...)
 		}
 	}
+	// No key in the repository's git settings reaches the VM; the folder's own are never changed.
+	for i, e := range entries {
+		if !strings.HasPrefix(e.rel, ".git/") || !gitSettings(root, e.rel) || e.info.IsDir() {
+			continue
+		}
+		if !e.info.Mode().IsRegular() {
+			return fmt.Errorf("%s has git settings, %s, that are a link, and cannot be copied into a reet microVM. Put the file itself there instead", name, e.rel)
+		}
+		if entries[i].data, err = keylessSettings(ctx, root, e.rel, filepath.Dir(tarPath)); err != nil {
+			return fmt.Errorf("%s has git settings, %s, that git cannot read, and cannot be copied into a reet microVM. Repair them, then try again", name, e.rel)
+		}
+	}
 	var total int64
 	for _, e := range entries {
-		if e.info.Mode().IsRegular() {
+		if e.data != nil {
+			total += int64(len(e.data))
+		} else if e.info.Mode().IsRegular() {
 			total += e.info.Size()
 		}
 	}
@@ -242,7 +258,7 @@ func walkEntries(root *os.Root, start string) ([]packEntry, error) {
 			return err
 		}
 		if t := info.Mode().Type(); t == 0 || t == fs.ModeDir || t == fs.ModeSymlink {
-			entries = append(entries, packEntry{p, info})
+			entries = append(entries, packEntry{rel: p, info: info})
 		}
 		return nil
 	})
@@ -281,7 +297,7 @@ func listedEntries(ctx context.Context, root *os.Root, dir, rel string, env []st
 			if g, err := root.Lstat(path.Join(p, ".git")); err == nil && g.IsDir() {
 				inner, err = listedEntries(ctx, root, dir, p, env)
 				if err == nil {
-					inner = append([]packEntry{{p, info}}, inner...)
+					inner = append([]packEntry{{rel: p, info: info}}, inner...)
 				}
 			}
 			if inner == nil {
@@ -291,7 +307,7 @@ func listedEntries(ctx context.Context, root *os.Root, dir, rel string, env []st
 			}
 			entries = append(entries, inner...)
 		case t == 0 || t == fs.ModeDir || t == fs.ModeSymlink:
-			entries = append(entries, packEntry{p, info})
+			entries = append(entries, packEntry{rel: p, info: info})
 		}
 	}
 	return entries, nil
@@ -310,6 +326,9 @@ func packOne(tw *tar.Writer, root *os.Root, e packEntry) error {
 		return err
 	}
 	h.Name, h.Uid, h.Gid, h.Uname, h.Gname = workPrefix+e.rel, 0, 0, "", ""
+	if e.data != nil {
+		h.Size = int64(len(e.data))
+	}
 	if e.info.IsDir() {
 		h.Name += "/"
 	}
@@ -318,6 +337,10 @@ func packOne(tw *tar.Writer, root *os.Root, e packEntry) error {
 	}
 	if !e.info.Mode().IsRegular() {
 		return nil
+	}
+	if e.data != nil {
+		_, err := tw.Write(e.data)
+		return err
 	}
 	// O_NONBLOCK: a FIFO swapped in since it was listed opens at once, and is refused below rather than waited on.
 	f, err := root.OpenFile(e.rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
@@ -333,6 +356,73 @@ func packOne(tw *tar.Writer, root *os.Root, e packEntry) error {
 		return fmt.Errorf("%s changed while it was copied: %w", e.rel, err)
 	}
 	return nil
+}
+
+// gitSettings is whether rel, under .git, is a git directory's own settings: config or config.worktree beside a
+// HEAD, as in .git itself, a submodule's repository under .git/modules and a worktree's under .git/worktrees.
+func gitSettings(root *os.Root, rel string) bool {
+	if base := path.Base(rel); base != "config" && base != "config.worktree" {
+		return false
+	}
+	_, err := root.Lstat(path.Join(path.Dir(rel), "HEAD"))
+	return err == nil
+}
+
+// userinfo is the user name and password of a URL: scheme://user:token@host.
+var userinfo = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)[^/?#\s]*@`)
+
+// keylessSettings is the git settings file rel rewritten with no key in it, as git reads it (comments and includes
+// left out): every URL without its user name and password, and without credential settings, the headers http sends
+// (extraHeader) or any setting named after a URL that carries a user name. tmp is a folder for git to read a copy in.
+// shortcut: a token a tool keeps under a key of its own (github.token and the like) is copied; drop such keys here if
+// one turns up.
+func keylessSettings(ctx context.Context, root *os.Root, rel, tmp string) ([]byte, error) {
+	data, err := root.ReadFile(rel)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.CreateTemp(tmp, ".settings-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return nil, err
+	}
+	out, err := workGit(ctx, tmp, nil, "config", "--file", f.Name(), "--no-includes", "--list", "-z")
+	if err != nil {
+		return nil, err
+	}
+	quote := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\t", `\t`, "\b", `\b`)
+	quoteName := strings.NewReplacer(`\`, `\\`, `"`, `\"`) // a section's name has only these two escapes
+	var b strings.Builder
+	last := ""
+	for _, kv := range strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00") {
+		key, value, hasValue := strings.Cut(kv, "\n")
+		section, rest, _ := strings.Cut(key, ".")
+		header, setting := "["+section+"]", rest
+		if i := strings.LastIndex(rest, "."); i >= 0 {
+			header, setting = "["+section+` "`+quoteName.Replace(rest[:i])+`"]`, rest[i+1:]
+		}
+		if key == "" || section == "credential" || section == "include" || section == "includeif" ||
+			section == "http" && setting == "extraheader" || userinfo.MatchString(header) {
+			continue
+		}
+		if header != last {
+			b.WriteString(header + "\n")
+			last = header
+		}
+		if hasValue {
+			b.WriteString("\t" + setting + " = \"" + quote.Replace(userinfo.ReplaceAllString(value, "$1")) + "\"\n")
+		} else {
+			b.WriteString("\t" + setting + "\n")
+		}
+	}
+	return []byte(b.String()), nil
 }
 
 // workState is what TakeWork leaves at its state path, for give-work: the folder, the commit the work starts from,

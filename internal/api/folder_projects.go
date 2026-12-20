@@ -708,6 +708,7 @@ func (s *server) folderProjectDelete(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		DeleteClone bool   `json:"deleteClone"`
 		Fingerprint string `json:"fingerprint"`
+		DiscardWork bool   `json:"discard_work"`
 	}
 	if !folderProjectOptionalBody(w, r, &in) {
 		return
@@ -733,10 +734,32 @@ func (s *server) folderProjectDelete(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		running := p.Name + " still has its reet microVM. End its session first, so reet brings the work back to " + folder + "."
-		if folder != "" {
-			if sentence := s.bringByHand(uid, p, vm, host, folder, running); sentence != "" {
+		if folder != "" && in.DiscardWork {
+			// The person chose to lose the work a bring failed to bring back: the VM goes, and the copy with it.
+			if !claimTemporary(uid, p.ID) {
+				writeErrCode(w, http.StatusConflict, "project_removing", "", sentenceTemporaryRemoving, "")
+				return
+			}
+			defer releaseTemporary(uid, p.ID)
+			if sentence := s.mayLoseWork(uid, p, host.ID, name, folder, running); sentence != "" {
 				code := map[bool]string{true: "copy_vm_running", false: "copy_not_brought"}[sentence == running]
 				writeErrCode(w, http.StatusConflict, code, "", sentence, "")
+				return
+			}
+			if sentence := s.removeVM(uid, vm.ID, name, host); sentence != "" {
+				writeErrCode(w, http.StatusConflict, "vm_not_destroyed", "", sentence, "")
+				return
+			}
+			_ = s.st.DeleteProjectWorkFor(uid, host.ID+"/"+name)
+			detail := folderAuditDetail(p, names)
+			detail["vm"], detail["lostWork"] = name, folder
+			s.event(uid, eventSource(r), "project-remove", "", detail)
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "Project removed, and its reet microVM with the work that never came back to " + folder + "."})
+			return
+		}
+		if folder != "" {
+			if sentence := s.bringByHand(uid, p, vm, host, folder, running); sentence != "" {
+				s.refuseBring(w, uid, host.ID, name, folder, sentence, running)
 				return
 			}
 			if _, _, still := s.vmHostOf(uid, p.Host); !still {

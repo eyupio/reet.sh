@@ -57,6 +57,8 @@ export class TerminalError extends Error {
   field?: string
   /** The worktree a refused session removal would delete (code `worktree_unsaved`): the counts and fingerprint a confirmation repeats. */
   worktree?: UnsavedWorktree
+  /** The folder a copied VM's work did not come back to (code `copy_bring_failed`). */
+  folder?: string
   constructor(status: number, message: string, code?: string, detail?: string, field?: string, worktree?: UnsavedWorktree) { super(message); this.status = status; if (code) this.code = code; if (detail) this.detail = detail; if (field) this.field = field; if (worktree) this.worktree = worktree }
 }
 /** What to start instead of a plain shell. Only the fields that are set are sent; the machine decides the program and flags. */
@@ -86,7 +88,7 @@ export async function terminalRequest(path: string, init: RequestInit = {}): Pro
   if (init.body) headers.set('Content-Type', 'application/json')
   const response = await fetch(path, { ...init, headers, credentials: 'same-origin', cache: 'no-store' })
   if (!response.ok) {
-    let message = 'The terminal connection is unavailable.', code: string | undefined, detail: string | undefined, field: string | undefined, worktree: UnsavedWorktree | undefined
+    let message = 'The terminal connection is unavailable.', code: string | undefined, detail: string | undefined, field: string | undefined, worktree: UnsavedWorktree | undefined, folder: string | undefined
     try {
       const body = await response.json()
       if (typeof body?.error === 'string' && body.error) message = body.error
@@ -94,8 +96,11 @@ export async function terminalRequest(path: string, init: RequestInit = {}): Pro
       if (typeof body?.detail === 'string' && body.detail) detail = body.detail
       if (typeof body?.field === 'string' && body.field) field = body.field
       if (code === 'worktree_unsaved' && typeof body?.worktree?.fingerprint === 'string') worktree = { changed: Number(body.worktree.changed) || 0, unpushed: Number(body.worktree.unpushed) || 0, paths: Array.isArray(body.worktree.paths) ? body.worktree.paths.map(String) : [], fingerprint: body.worktree.fingerprint }
+      if (typeof body?.folder === 'string' && body.folder) folder = body.folder
     } catch { /* fixed fallback */ }
-    throw new TerminalError(response.status, message, code, detail, field, worktree)
+    const error = new TerminalError(response.status, message, code, detail, field, worktree)
+    if (folder) error.folder = folder
+    throw error
   }
   return response
 }
@@ -563,8 +568,11 @@ export async function updateFolderProject(id: string, input: FolderProjectInput,
  *  deletes the clone reet made, and the project goes only when the machine confirms that: 409 `clone_changed` when the
  *  clone is no longer what was shown, 409 `clone_kept` with why, 409 `clone_unconfirmed` when reet cannot say whether the
  *  folder went. The machine answers a delete within a minute, so that request waits longer than the others. */
-export async function deleteFolderProject(id: string, version: number, signal?: AbortSignal, clone?: { fingerprint: string }): Promise<RemovedFolderProject> {
+/** With `discardWork`, the person chose to lose a copied VM's work after a bring of it failed (409 copy_bring_failed): its VM
+ *  is destroyed, which the controller gives the machine 2m15s for. */
+export async function deleteFolderProject(id: string, version: number, signal?: AbortSignal, clone?: { fingerprint: string } | { discardWork: true }): Promise<RemovedFolderProject> {
   const headers = versionHeader(version)
+  if (clone && 'discardWork' in clone) return (await terminalRequest(folderProjectPath(id), { method: 'DELETE', signal: within(signal, 150000), headers, body: JSON.stringify({ discard_work: true }) })).json()
   if (!clone) return (await terminalRequest(folderProjectPath(id), { method: 'DELETE', signal: within(signal), headers })).json()
   const body = JSON.stringify({ deleteClone: true, fingerprint: clone.fingerprint })
   return (await terminalRequest(folderProjectPath(id), { method: 'DELETE', signal: within(signal, CLONE_REMOVE_MS), headers, body })).json()

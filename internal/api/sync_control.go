@@ -137,13 +137,16 @@ var vmStartAccessWords = accessWords{
 }
 
 func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
-	var in struct{ ID, Action string }
+	var in struct {
+		ID, Action  string
+		DiscardWork bool `json:"discard_work"`
+	}
 	if !decode(w, r, &in) {
 		return
 	}
 	if in.Action == "destroy" {
 		// It makes a machine act, so it takes what a terminal takes: a signed-in browser, not a token.
-		s.featureAccess(vmAccessWords, func(w http.ResponseWriter, r *http.Request) { s.destroyVM(w, r, in.ID) })(w, r)
+		s.featureAccess(vmAccessWords, func(w http.ResponseWriter, r *http.Request) { s.destroyVM(w, r, in.ID, in.DiscardWork) })(w, r)
 		return
 	}
 	if in.Action == "start" {
@@ -207,8 +210,9 @@ func (s *server) vmHostOf(uid int64, id string) (vm, host store.SyncAgent, ok bo
 // gone, or forgets it when no session of it is left to read. That happens
 // only when the host says the VM is gone: a record with no VM is
 // harmless and can be asked about again, and a VM with no record could be
-// removed by nobody from here.
-func (s *server) destroyVM(w http.ResponseWriter, r *http.Request, id string) {
+// removed by nobody from here. With discard, the person chose to lose the work of a copy that a bring failed to bring
+// back (mayLoseWork).
+func (s *server) destroyVM(w http.ResponseWriter, r *http.Request, id string, discard bool) {
 	uid := s.uid(r)
 	vm, host, ok := s.vmHostOf(uid, id)
 	if !ok {
@@ -223,6 +227,7 @@ func (s *server) destroyVM(w http.ResponseWriter, r *http.Request, id string) {
 		writeErr(w, 500, "reet could not read its projects just now, so nothing was destroyed. Try again.")
 		return
 	}
+	lost := "" // the folder whose work the person chose to lose
 	for _, p := range projects {
 		if p.Host != id {
 			continue
@@ -235,8 +240,22 @@ func (s *server) destroyVM(w http.ResponseWriter, r *http.Request, id string) {
 		if folder == "" {
 			continue
 		}
-		if sentence := s.bringByHand(uid, p, vm, host, folder, "End its session first: reet brings the work back to "+folder+", then removes the VM."); sentence != "" {
-			writeErr(w, 409, sentence)
+		running := "End its session first: reet brings the work back to " + folder + ", then removes the VM."
+		if discard {
+			if !claimTemporary(uid, p.ID) {
+				writeErr(w, 409, sentenceTemporaryRemoving)
+				return
+			}
+			defer releaseTemporary(uid, p.ID)
+			if sentence := s.mayLoseWork(uid, p, host.ID, name, folder, running); sentence != "" {
+				writeErr(w, 409, sentence)
+				return
+			}
+			lost = folder
+			continue
+		}
+		if sentence := s.bringByHand(uid, p, vm, host, folder, running); sentence != "" {
+			s.refuseBring(w, uid, host.ID, name, folder, sentence, running)
 			return
 		}
 		if _, _, still := s.vmHostOf(uid, id); !still {
@@ -250,7 +269,12 @@ func (s *server) destroyVM(w http.ResponseWriter, r *http.Request, id string) {
 		writeErr(w, 409, sentence)
 		return
 	}
-	s.eventRequest(r, "vm-destroy", "", map[string]string{"agent": id, "vm": name, "host": host.Host})
+	detail := map[string]string{"agent": id, "vm": name, "host": host.Host}
+	if lost != "" {
+		_ = s.st.DeleteProjectWorkFor(uid, host.ID+"/"+name)
+		detail["lostWork"] = lost
+	}
+	s.eventRequest(r, "vm-destroy", "", detail)
 	s.syncState(w, r)
 }
 

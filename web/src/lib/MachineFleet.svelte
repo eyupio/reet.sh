@@ -14,7 +14,7 @@
   import { bytes, fresh as healthFresh, percent, value } from './terminal/health'
   import type { MachineHealth } from './terminal/api'
   import type { Machine, SyncAgent, SyncEnvironment, SyncJob, SyncSkills, SyncState } from './api'
-  import { getSyncState, controlSyncAgent, controlSyncJob, forgetEnvironment, forgetMachine, updateSyncAgent } from './api'
+  import { ApiError, getSyncState, controlSyncAgent, controlSyncJob, forgetEnvironment, forgetMachine, updateSyncAgent } from './api'
   import { agentBuild, agentOnline, agentGroups, agentUpdateState, agentUpdateTarget, groupLabel, machineMatchesSearch, REMOVE_MACHINE_BODY, REMOVE_TOKEN_NOTE, updateJobFor } from './machines'
   import { machineStatus, scanOnlyAgents, supportedAgents } from './machineSetup'
   import MachineCommands from './MachineCommands.svelte'
@@ -227,7 +227,8 @@
     if (!fresh(group)) return 'Out of date'
     return 'Current'
   }
-  async function run(key: string, fn: () => Promise<SyncState>): Promise<boolean> {
+  // refused, when given, takes a refusal it can answer itself (true) instead of it being shown as an error.
+  async function run(key: string, fn: () => Promise<SyncState>, refused?: (error: unknown) => boolean): Promise<boolean> {
     if (busy) return false
     busy = key
     settingsLine = null
@@ -235,6 +236,7 @@
       onupdate(await fn())
       return true
     } catch (error) {
+      if (refused?.(error)) return false
       if (settingsHost) settingsLine = { text: error instanceof Error ? error.message : String(error), bad: true }
       onerror(error)
       return false
@@ -349,8 +351,21 @@
       body: `This deletes the VM's disk on ${host}. Work on it that was not pushed is lost, and it cannot be undone.${vm.kept?.because ? ` reet kept it because: ${vm.kept.because}` : ''}`,
       confirmLabel: 'Destroy VM',
       danger: true,
-      action: async () => { if (await run(`destroy-${vm.id}`, () => controlSyncAgent(vm.id, 'destroy'))) onnotice(`Destroyed ${vm.name} on ${host}.`) },
+      action: async () => { if (await run(`destroy-${vm.id}`, () => controlSyncAgent(vm.id, 'destroy'), (error) => askLoseWork(vm, host, error))) onnotice(`Destroyed ${vm.name} on ${host}.`) },
     }
+  }
+  // A copied VM whose work a bring failed to bring back can still be destroyed, by an explicit choice that names what is lost.
+  function askLoseWork(vm: { id: string; name: string }, host: string, error: unknown): boolean {
+    const folder = error instanceof ApiError && error.code === 'copy_bring_failed' && typeof error.body.folder === 'string' ? error.body.folder : ''
+    if (!folder) return false
+    confirm = {
+      title: `Destroy ${vm.name} and lose its work?`,
+      body: `${(error as ApiError).message} Destroying ${vm.name} now loses the work in it that never came back to ${folder}. It cannot be undone.`,
+      confirmLabel: 'Destroy and lose its work',
+      danger: true,
+      action: async () => { if (await run(`destroy-${vm.id}`, () => controlSyncAgent(vm.id, 'destroy', true))) onnotice(`Destroyed ${vm.name} on ${host}, and the work that never came back to ${folder}.`) },
+    }
+    return true
   }
   function askRevoke(agent: SyncAgent) {
     confirm = {

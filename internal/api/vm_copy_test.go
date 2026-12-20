@@ -540,7 +540,7 @@ func TestEndingAKeptCopyByHandBringsItsWorkBackFirst(t *testing.T) {
 			if code != http.StatusConflict || out["error"] != want || f.vmRecord(t, vm.ID).GoneAt != 0 || projectErr != nil {
 				t.Fatal(code, out, projectErr)
 			}
-			if out["code"] != nil && out["code"] != "copy_not_brought" {
+			if out["code"] != "copy_bring_failed" || out["folder"] != like.Dir {
 				t.Fatalf("code %v", out["code"])
 			}
 		})

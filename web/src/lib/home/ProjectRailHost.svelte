@@ -100,6 +100,8 @@
   // Manage projects: the whole registry, arranged in one place. Its Add and Edit open the same dialogs as the rail's.
   let managing = $state<{ opener: HTMLElement | null } | null>(null)
   let removing = $state<{ opener: HTMLElement | null; project: FolderProject } | null>(null)
+  // A copy whose VM's work a bring failed to bring back: removed only by an explicit choice to lose that work.
+  let losing = $state<{ opener: HTMLElement | null; project: FolderProject; folder: string; sentence: string } | null>(null)
   let listing = $state<{ opener: HTMLElement | null; project: FolderProject } | null>(null)
   let groupDialog = $state<{ opener: HTMLElement | null; group?: ProjectGroup; error?: string } | null>(null)
   let groupRemoving = $state<{ opener: HTMLElement | null; group: ProjectGroup } | null>(null)
@@ -203,16 +205,17 @@
   }
   // After a remove the focus goes to the card now in its place (or the one before, or Add); a refused remove gives it back
   // to the control that opened the confirmation.
-  async function remove(project: FolderProject, opener: HTMLElement | null) {
+  async function remove(project: FolderProject, opener: HTMLElement | null, discardWork = false) {
     if (pending.has(project.id)) return
     pending.add(project.id)
     onnotice(null)
     const at = (projects ?? []).findIndex(p => p.id === project.id)
     try {
-      const answer = await deleteFolderProject(project.id, project.version, signal())
+      const answer = await deleteFolderProject(project.id, project.version, signal(), discardWork ? { discardWork: true } : undefined)
       await removed(project, at, answer.message)
     } catch (e) {
-      removeRefused(e, opener)
+      if (!discardWork && e instanceof TerminalError && e.code === 'copy_bring_failed' && e.folder) losing = { opener, project, folder: e.folder, sentence: e.message }
+      else removeRefused(e, opener)
     } finally { pending.delete(project.id) }
   }
   async function removed(project: FolderProject, at: number, message: string) {
@@ -493,6 +496,13 @@
   {@const p = removing.project}
   <ConfirmDialog title={`Remove ${p.name} from reet?`} body={`It leaves the rail. Its sessions and any worktrees stay on ${p.machine || 'its machine'}, and the folder isn't touched.`}
     confirmLabel="Remove from reet" danger onconfirm={() => { const target = p, opener = removing?.opener ?? null; removing = null; void remove(target, opener) }} oncancel={() => { const o = removing?.opener; removing = null; o?.focus() }} />
+{/if}
+{#if losing}
+  {@const l = losing}
+  <ConfirmDialog title={`Remove ${l.project.name} and lose its work?`}
+    body={`${l.sentence} Removing it now destroys its reet microVM and loses the work in it that never came back to ${l.folder}. It cannot be undone.`}
+    confirmLabel="Remove and lose its work" danger onconfirm={() => { const target = l.project, opener = l.opener; losing = null; void remove(target, opener, true) }}
+    oncancel={() => { const opener = l.opener; losing = null; opener?.focus() }} />
 {/if}
 {#if listing}
   <ProjectWorktrees project={listing.project} {sessions} {sessionsFailed} opener={listing.opener} onsignedout={signOut} onclose={() => (listing = null)} />

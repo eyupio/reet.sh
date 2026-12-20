@@ -81,6 +81,23 @@ controls were measured with. `TestAgentVMPrepareHandsOverWhatTheOwnerAsked` chec
 
 Reaches. The template, once made again with a reet that has this.
 
+### Found 5: a chat in a fenced VM was started without the proxy (a regression from M)
+
+With fixes 3 and 4 in the template, A started ("Started … in a reet microVM") but the chat stayed "working" and never
+answered. The VM's `egress.log` had dev.reet.sh, the relay and github.com, and no request to Anthropic at all.
+
+Root cause. A chat adapter's environment is an allowlist (`acpagent.minimalEnvironment`): the base names, the kind's
+`EnvAllowlist`, and whatever `withHanded` adds for what the VM was handed (`terminalhost.HandedEnv(os.Environ())`).
+`HandedEnv` adds only names the environment lacks. Before M the agent in a fenced guest lacked the proxy settings, so
+they were handed and allowed through. Since M it restarts itself with them, so `HandedEnv` hands none of them, and the
+allowlist then drops them: the adapter starts with no proxy and goes direct. With nothing handed at all, `withHanded`
+returned at once, so a fenced VM with no sign-ins had the same fault before M.
+
+Changed. `withHanded` lets `vmhost.FenceEnv`'s names through in a fenced guest, handed or not.
+`TestAChatAgentInAFencedGuestIsAllowedTheProxy` fails without it (both with a sign-in handed and with none).
+
+Reaches. The reet in the VM template.
+
 ### Results so far
 
 - A: refused (Found 1). To retest once the machine has reconnected or runs the fix.

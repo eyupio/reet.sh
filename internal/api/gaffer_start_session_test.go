@@ -59,7 +59,7 @@ func TestGafferStartsAReviewedAgentSession(t *testing.T) {
 	if err := f.st.SetGafferToolModesFor(f.uid, map[string]string{startAgentSessionTool: "allow"}); err != nil {
 		t.Fatal(err)
 	}
-	call := `{"machine":"` + f.agent.ID + `","agent":"opencode","prompt":"Tidy the README","effort":"high","request_id":"` + strings.Repeat("d", 32) + `"}`
+	call := `{"machine":"` + f.agent.ID + `","agent":"opencode","where":"machine","prompt":"Tidy the README","effort":"high","request_id":"` + strings.Repeat("d", 32) + `"}`
 	var got struct {
 		State   string
 		Session struct{ ID, Title, Agent string } `json:"session"`

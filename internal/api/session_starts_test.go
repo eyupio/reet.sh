@@ -84,7 +84,7 @@ func TestAServerStartDefaultsToTheVM(t *testing.T) {
 	f := serverStarts(t, vmCloneHost{caps: vmReady})
 	like := f.savedLike(t, "acme/site")
 	got := f.startAndWait(t, sessionStartInput{RequestID: strings.Repeat("1", 32), Machine: "STUDIO", ProjectID: like.ID, Tool: "opencode", Prompt: "Tidy the README", By: "mcp"})
-	if got.State != "started" || got.Where != "vm" || got.VMWhy != "" {
+	if got.State != "started" || got.Where != "vm" {
 		t.Fatalf("the start: %+v", got)
 	}
 	if makes := f.vmMakesSent(); len(makes) != 1 || makes[0].Copy != nil {
@@ -126,11 +126,18 @@ func TestAServerStartAskedForAVMOnAMachineThatCannotSaysTheWebsSentence(t *testi
 	}
 }
 
-func TestAnEmptyWhereFallsBackToTheMachineAndSaysWhy(t *testing.T) {
+// A start that names no place runs in a VM, and is refused, never moved onto the machine, when it cannot: the person
+// asks for the machine by name.
+func TestAnEmptyWhereThatCannotRunInAVMIsRefusedAndSaysHowToStartOnTheMachine(t *testing.T) {
 	f := serverStarts(t, vmCloneHost{})
 	like := f.savedLike(t, "acme/site")
-	got := f.startAndWait(t, sessionStartInput{RequestID: strings.Repeat("4", 32), Machine: f.agent, ProjectID: like.ID, Tool: "opencode", Prompt: "Hi", By: "mcp"})
-	if got.State != "started" || got.Where != "machine" || got.VMWhy != "VMs are off on studio. Turn them on there with reet agent vm on to start in a reet microVM." {
+	_, err := f.srv.s.startAgentSession(f.uid, sessionStartInput{RequestID: strings.Repeat("4", 32), Machine: f.agent, ProjectID: like.ID, Tool: "opencode", Prompt: "Hi", By: "mcp"})
+	refusedWith(t, err, `VMs are off on studio. Turn them on there with reet agent vm on to start in a reet microVM. To start on studio itself, ask with where "machine".`)
+	if sent := f.sentRequests(); len(sent) != 0 {
+		t.Fatalf("the machines were asked %+v", sent)
+	}
+	got := f.startAndWait(t, sessionStartInput{RequestID: strings.Repeat("6", 32), Machine: f.agent, ProjectID: like.ID, Tool: "opencode", Prompt: "Hi", Where: "machine", By: "mcp"})
+	if got.State != "started" || got.Where != "machine" {
 		t.Fatalf("the start: %+v", got)
 	}
 	if creates := f.createsSent(); len(creates) != 1 || creates[0].Dir != like.Dir || len(f.vmMakesSent()) != 0 {
@@ -139,6 +146,19 @@ func TestAnEmptyWhereFallsBackToTheMachineAndSaysWhy(t *testing.T) {
 	// The project is the controller's own record, never sent to the machine.
 	if session, err := f.st.TerminalSessionFor(f.uid, got.Session["id"].(string)); err != nil || session.ProjectID == nil || *session.ProjectID != like.ID {
 		t.Fatalf("the session's project: %+v %v", session, err)
+	}
+}
+
+// A copy asked for on a machine whose template cannot take one is refused with the reason, never started elsewhere.
+func TestAFolderCopyAMachineCannotMakeIsRefused(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{caps: vmReady})
+	like := f.savedLike(t, "")
+	_, err := f.srv.s.startAgentSession(f.uid, sessionStartInput{RequestID: strings.Repeat("7", 32), Machine: f.agent, ProjectID: like.ID, Tool: "opencode", Prompt: "Hi", From: "folder", By: "machine"})
+	if err == nil || !strings.Contains(err.Error(), "to copy folders into VMs.") || !strings.Contains(err.Error(), "--on-machine") || !strings.HasSuffix(err.Error(), "Nothing was started.") {
+		t.Fatalf("the refusal: %v", err)
+	}
+	if sent := f.sentRequests(); len(sent) != 0 {
+		t.Fatalf("the machines were asked %+v", sent)
 	}
 }
 
@@ -238,7 +258,7 @@ func TestAServerStartRefusesWhatItCannotStart(t *testing.T) {
 func TestAStartAnswersWithItsRequestIDAndRefusesABadOne(t *testing.T) {
 	f := serverStarts(t, vmCloneHost{})
 	like := f.savedLike(t, "acme/site")
-	in := sessionStartInput{Machine: f.agent, ProjectID: like.ID, Tool: "opencode", Prompt: "Hi", By: "gaffer"}
+	in := sessionStartInput{Machine: f.agent, ProjectID: like.ID, Tool: "opencode", Prompt: "Hi", By: "gaffer", Where: "machine"}
 	first, err := f.srv.s.startAgentSession(f.uid, in)
 	if err != nil || !startRequestID.MatchString(first.RequestID) {
 		t.Fatalf("the server's id: %+v %v", first, err)
@@ -273,8 +293,9 @@ func TestAnAgentTheMachineCannotChatWithFailsTheStartLater(t *testing.T) {
 		caps.ACPAgents = &[]terminalproto.ACPAgent{{Tool: "opencode", Adapter: "opencode", State: "available", MinimumVersion: "1"}, {Tool: "claude", Adapter: "claude-agent-acp", State: "missing"}}
 	}})
 	like := f.savedLike(t, "acme/site")
-	got := f.startAndWait(t, sessionStartInput{RequestID: strings.Repeat("8", 32), Machine: f.agent, ProjectID: like.ID, Tool: "claude", Prompt: "Hi", By: "mcp"})
-	if got.State != "failed" || !strings.Contains(got.Sentence, "cannot start a claude chat. It can start: opencode") || got.Session != nil {
+	got := f.startAndWait(t, sessionStartInput{RequestID: strings.Repeat("8", 32), Machine: f.agent, ProjectID: like.ID, Tool: "claude", Prompt: "Hi", Where: "machine", By: "mcp"})
+	// Claude's chat is gated and off for an account that has not turned it on, whatever the machine says: that is why.
+	if got.State != "failed" || got.Sentence != "studio cannot start a claude chat: it is turned off for your account. Turn it on in Settings > Agents, or choose an agent it can start: opencode. Nothing was started." || got.Session != nil {
 		t.Fatalf("the start: %+v", got)
 	}
 	if creates := f.createsSent(); len(creates) != 0 {
@@ -384,6 +405,17 @@ func TestAnAccountHasAtMost32StartsStarting(t *testing.T) {
 	}
 }
 
+func TestAChatWhoseAdapterIsMissingSaysWhichAndWhatToDo(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{caps: func(caps *terminalproto.Capabilities) {
+		caps.ACPAgents = &[]terminalproto.ACPAgent{{Tool: "opencode", Adapter: "opencode", State: "available", MinimumVersion: "1"}, {Tool: "cline", Adapter: "cline", State: "missing"}}
+	}})
+	like := f.savedLike(t, "acme/site")
+	got := f.startAndWait(t, sessionStartInput{RequestID: strings.Repeat("6", 32), Machine: f.agent, ProjectID: like.ID, Tool: "cline", Prompt: "Hi", Where: "machine", By: "mcp"})
+	if got.State != "failed" || got.Sentence != "studio cannot start a cline chat: reet there cannot find the adapter its chat needs (cline) on its PATH. Install it on studio, or choose an agent it can start: opencode. Nothing was started." || got.Session != nil {
+		t.Fatalf("the start: %+v", got)
+	}
+}
+
 // A chat that fails in a VM that was made does not say nothing was started: it names the VM and what becomes of it.
 func TestAChatThatFailsInANewVMSaysTheVMWasMade(t *testing.T) {
 	f := serverStarts(t, vmCloneHost{caps: vmReady, guest: func(caps *terminalproto.Capabilities) {
@@ -396,7 +428,7 @@ func TestAChatThatFailsInANewVMSaysTheVMWasMade(t *testing.T) {
 		t.Fatalf("the VMs: %+v", vms)
 	}
 	want := "reet made the reet microVM " + vms[0].Host + ", but the session could not start in it. " + vms[0].Host +
-		" cannot start a opencode chat. It can start: none. reet removes the VM by itself once nothing has used it for a while."
+		" cannot start a opencode chat: reet there cannot find the adapter its chat needs (opencode) on its PATH. Install it on " + vms[0].Host + ". reet removes the VM by itself once nothing has used it for a while."
 	if got.State != "failed" || got.Sentence != want || got.Session != nil {
 		t.Fatalf("the start: %+v\nwant %q", got, want)
 	}

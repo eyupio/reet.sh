@@ -169,3 +169,16 @@ func TestAFailedStartWithNoSentenceStillSaysSo(t *testing.T) {
 		t.Fatalf("failed with %v", err)
 	}
 }
+
+// reet agent --help lists the agent's commands, session among them, rather than calling help an unknown command.
+func TestAgentHelpListsItsCommands(t *testing.T) {
+	for _, ask := range []string{"--help", "-h", "help"} {
+		var out bytes.Buffer
+		if err := RunAgent([]string{ask}, &out, "test"); err != nil || !strings.Contains(out.String(), "|session|") {
+			t.Fatalf("%s: %v %q", ask, err, out.String())
+		}
+	}
+	if err := RunAgent([]string{"nope"}, &bytes.Buffer{}, "test"); err == nil || !strings.Contains(err.Error(), "unknown agent command nope. usage: reet agent") {
+		t.Fatalf("an unknown command: %v", err)
+	}
+}

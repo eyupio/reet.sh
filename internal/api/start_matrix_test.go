@@ -235,7 +235,7 @@ func TestStartMatrixDirectSession(t *testing.T) {
 		t.Fatalf("HTTP start: %d %s", status, body)
 	}
 	viaHTTP, _ := out["id"].(string)
-	args := map[string]any{"machine": m.agent.ID, "agent": "opencode", "folder": matrixDir, "model": matrixModel, "effort": matrixEffort, "prompt": matrixPrompt}
+	args := map[string]any{"machine": m.agent.ID, "agent": "opencode", "where": "machine", "folder": matrixDir, "model": matrixModel, "effort": matrixEffort, "prompt": matrixPrompt}
 	turn := gaffer.WithToolCall(context.Background(), "conversation-1", "turn-1")
 	answer, err := startAsGafferAndWait(turn, m.srv.s, m.uid, args)
 	if err != nil {
@@ -631,7 +631,7 @@ func TestStartMatrixGafferDefaultsOnRetry(t *testing.T) {
 	t.Parallel()
 	m := newStartMatrix(t)
 	m.starDefault(t)
-	args := map[string]any{"machine": m.agent.ID, "agent": "opencode", "folder": matrixDir, "prompt": matrixPrompt}
+	args := map[string]any{"machine": m.agent.ID, "agent": "opencode", "where": "machine", "folder": matrixDir, "prompt": matrixPrompt}
 	turn := gaffer.WithToolCall(context.Background(), "conversation-1", "turn-1")
 	first, err := startAsGafferAndWait(turn, m.srv.s, m.uid, args)
 	if err != nil {

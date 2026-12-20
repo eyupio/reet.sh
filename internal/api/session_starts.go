@@ -39,7 +39,6 @@ type sessionStart struct {
 	Where     string         `json:"where"`                // vm|machine
 	From      string         `json:"from,omitempty"`       // a VM start's code: github|folder
 	Sentence  string         `json:"sentence,omitempty"`   // why it failed
-	VMWhy     string         `json:"vm_why,omitempty"`     // vmChoiceFor's sentence, when an empty Where ran on the machine
 	Session   map[string]any `json:"session,omitempty"`    // {id, agent_id, title, machine, agent, model, effort}
 	Href      string         `json:"href,omitempty"`
 	Applied   []startApplied `json:"applied,omitempty"`         // what was filled in from the person's defaults
@@ -167,11 +166,11 @@ func (s *server) sessionStartAnswer(st sessionStart) sessionStart {
 // sessionPlan is a start that passed every check: the machine, where it runs, a clone to wait for first (into a VM,
 // or of a repository on the machine), and the chat, whose folder is known now unless a clone makes it.
 type sessionPlan struct {
-	agent, host  string
-	where, vmWhy string
-	from         string // a VM start's: github or folder
-	job          *cloneJob
-	create       terminalproto.Create
+	agent, host string
+	where       string
+	from        string // a VM start's: github or folder
+	job         *cloneJob
+	create      terminalproto.Create
 }
 
 // startAgentSession starts in, or answers the start already registered under its request id. A start refused before
@@ -207,7 +206,7 @@ func (s *server) startAgentSession(uid int64, in sessionStartInput) (sessionStar
 	if sentence != "" {
 		return refused(sentence)
 	}
-	st, fresh, err := s.sessionStarts.add(key, sessionStart{RequestID: in.RequestID, State: startStarting, Where: plan.where, From: plan.from, VMWhy: plan.vmWhy})
+	st, fresh, err := s.sessionStarts.add(key, sessionStart{RequestID: in.RequestID, State: startStarting, Where: plan.where, From: plan.from})
 	if errors.Is(err, errStartLimit) {
 		return refused(strconv.Itoa(maxStartsRunning) + " sessions of yours are starting already. Ask again once one has started.")
 	}
@@ -336,16 +335,19 @@ func (s *server) planSessionStart(uid int64, in sessionStartInput) (sessionPlan,
 	choice := vmChoiceFor(machine.Host, caps, repo, project.ID != "", false, false, project.Name)
 	plan := sessionPlan{agent: machine.ID, host: machine.Host, where: in.Where,
 		create: terminalproto.Create{Tool: strings.ToLower(in.Tool), Model: in.Model, Effort: in.Effort, Prompt: in.Prompt}}
+	// A start that names no place runs in a VM, and one that cannot is refused, never moved onto the machine: that is
+	// asked for by name, so a session never runs on the machine itself without the person choosing it.
 	switch {
 	case in.Where == "vm" && !choice.Offer:
 		return no, choice.Why
 	case in.Where == "" && choice.Offer:
 		plan.where = "vm"
-	case in.Where == "":
-		plan.where, plan.vmWhy = "machine", choice.Why
-	}
-	if plan.where == "machine" && choice.Only {
+	case choice.Only:
 		return no, strings.TrimSpace(machine.Host + " runs agents only in reet microVMs, so a session cannot start on the machine itself. " + choice.Why)
+	case in.Where == "" && in.By == "machine":
+		return no, choice.Why + " To start on " + machine.Host + " itself, run the command again with --on-machine."
+	case in.Where == "":
+		return no, choice.Why + " To start on " + machine.Host + ` itself, ask with where "machine".`
 	}
 	if plan.where == "vm" && s.terminals.Locked(uid, machine.ID) {
 		return no, machine.Host + " is locked. Unlock it on the machine first."

@@ -863,7 +863,7 @@ func Land(ctx context.Context, out, dir, vm string) (Landed, error) {
 	failed := fmt.Errorf("The work in reet microVM %s could not be brought back to %s.", vm, dir)
 	scratch := "refs/reet/landing/vm-" + vm
 	defer workGit(context.WithoutCancel(ctx), dir, env, "update-ref", "-d", scratch)
-	if _, err := workGit(ctx, dir, env, "-c", "transfer.fsckObjects=true", "-c", "maintenance.auto=false", "-c", "gc.auto=0",
+	if _, err := workGit(ctx, dir, env, "-c", "transfer.fsckObjects=true", "-c", "fetch.fsckObjects=true", "-c", "maintenance.auto=false", "-c", "gc.auto=0",
 		"fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", bundle, "+"+workRef(vm)+":"+scratch); err != nil {
 		return Landed{}, failed
 	}

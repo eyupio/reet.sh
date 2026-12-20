@@ -1167,3 +1167,57 @@ func TestGiveWorkLeavesASubmoduleAsItWas(t *testing.T) {
 		t.Fatalf("the branch changed %q", changed)
 	}
 }
+
+// The bundle's objects are checked as they are fetched, whatever the folder's own settings say: git is told on its
+// command line, and a git that checks a bundle's objects at all never lands a commit with no author.
+func TestLandChecksTheObjectsItFetchesWhateverTheFolderSays(t *testing.T) {
+	needGit(t)
+	src := newWorkRepo(t)
+	runTestGit(t, src, "config", "fetch.fsckObjects", "false")
+	head := runTestGit(t, src, "rev-parse", "HEAD")
+	guest := filepath.Join(t.TempDir(), "guest")
+	runTestGit(t, t.TempDir(), "clone", "-q", src, guest)
+	commit := "tree " + runTestGit(t, guest, "rev-parse", "HEAD^{tree}") + "\nparent " + head +
+		"\ncommitter Test <test@example.invalid> 0 +0000\n\nno author\n"
+	writeFile(t, filepath.Join(guest, "bad"), commit)
+	bad := runTestGit(t, guest, "hash-object", "-t", "commit", "--literally", "-w", "bad")
+	runTestGit(t, guest, "update-ref", workRef("vm-ab12"), bad)
+	bundle := filepath.Join(filepath.Dir(guest), "work.bundle")
+	runTestGit(t, guest, "bundle", "create", "-q", bundle, workRef("vm-ab12"), "^"+head)
+	body, err := os.ReadFile(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Only a git that checks a bundle's objects when asked (newer than some) can be held to refusing it.
+	probe := filepath.Join(t.TempDir(), "probe")
+	runTestGit(t, t.TempDir(), "clone", "-q", src, probe)
+	checks := exec.Command("git", "-C", probe, "-c", "fetch.fsckObjects=true", "fetch", "-q", bundle, workRef("vm-ab12")+":refs/probe").Run() != nil
+
+	out, _ := giveBack(t, src, func(string) {})
+	writeOut(t, out, outEntry{"work.json", workJSON(1, []string{"a.txt"}, body)}, outEntry{"work.bundle", body})
+	// A git in front of the real one writes down what it was asked.
+	bin, log := t.TempDir(), filepath.Join(t.TempDir(), "asked")
+	real, _ := exec.LookPath("git")
+	writeFile(t, filepath.Join(bin, "git"), "#!/bin/sh\necho \"$*\" >> "+log+"\nexec "+real+" \"$@\"\n")
+	if err := os.Chmod(filepath.Join(bin, "git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	_, err = Land(context.Background(), out, src, "vm-ab12")
+	asked, _ := os.ReadFile(log)
+	fetched := false
+	for _, line := range strings.Split(string(asked), "\n") {
+		if strings.Contains(line, " fetch ") {
+			fetched = strings.Contains(line, "-c transfer.fsckObjects=true") && strings.Contains(line, "-c fetch.fsckObjects=true")
+		}
+	}
+	if !fetched {
+		t.Fatalf("the fetch did not ask for its objects to be checked:\n%s", asked)
+	}
+	if checks && (err == nil || !strings.Contains(err.Error(), "could not be brought back")) {
+		t.Fatalf("landed a commit with no author: %v", err)
+	}
+	if checks {
+		noWorkLanded(t, src, out)
+	}
+}

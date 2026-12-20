@@ -670,6 +670,12 @@ func (s *server) folderProjectUpdate(w http.ResponseWriter, r *http.Request) {
 		refusal.write(w)
 		return
 	}
+	if p.Host != current.Host || p.Dir != current.Dir {
+		if sentence, err := s.copyAway(uid, current); err != nil || sentence != "" {
+			refuseCopyAway(w, sentence, err)
+			return
+		}
+	}
 	var saved store.FolderProject
 	// Not while reet removes it as a temporary project: see temporaryGate.
 	if !unlessRemoving(uid, current.ID, func() { saved, err = s.st.UpdateFolderProjectFor(uid, p, expect) }) {
@@ -691,6 +697,15 @@ func (s *server) folderProjectUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("ETag", projectETag(saved.Version))
 	writeJSON(w, http.StatusOK, v)
+}
+
+// refuseCopyAway answers copyAway's refusal, or its error.
+func refuseCopyAway(w http.ResponseWriter, sentence string, err error) {
+	if err != nil {
+		folderRefusal(err, "").write(w)
+		return
+	}
+	writeErrCode(w, http.StatusConflict, "project_has_copy", "", sentence, "")
 }
 
 // folderProjectDelete removes the registry entry; sessions and worktrees stay
@@ -723,6 +738,10 @@ func (s *server) folderProjectDelete(w http.ResponseWriter, r *http.Request) {
 	names, err := s.machineNames(uid)
 	if err != nil {
 		folderRefusal(err, "").write(w)
+		return
+	}
+	if sentence, err := s.copyAway(uid, p); err != nil || sentence != "" {
+		refuseCopyAway(w, sentence, err)
 		return
 	}
 	// A copy's work is brought back by the sweep, which finds its VM through this project: removed, it never would be.

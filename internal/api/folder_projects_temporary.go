@@ -588,6 +588,33 @@ func (s *server) mayLoseWork(uid int64, p store.FolderProject, host, name, folde
 	return ""
 }
 
+// copyAway answers the refusal for removing or moving the project p while a copy of it has a reet microVM whose
+// work has not come back to it: that work comes back to p's folder, and only there. It answers "" otherwise.
+func (s *server) copyAway(uid int64, p store.FolderProject) (string, error) {
+	projects, err := s.st.ListFolderProjectsFor(uid)
+	if err != nil {
+		return "", err
+	}
+	for _, c := range projects {
+		if c.CopiedFrom != p.ID {
+			continue
+		}
+		vm, host, onVM := s.vmHostOf(uid, c.Host)
+		if !onVM {
+			continue
+		}
+		name, _, _ := strings.Cut(vm.Host, ".")
+		folder, err := s.copyFolderOf(uid, c, host.ID, name)
+		if err != nil {
+			return "", err
+		}
+		if folder != "" {
+			return p.Name + " has a copy in a reet microVM. End its session first, so reet brings the work back here.", nil
+		}
+	}
+	return "", nil
+}
+
 // putWorkFailure stores item, which says why no work came back, unless the item already stored for its VM says where
 // its work landed: a bring whose VM's record could not then be marked gone or removed is asked again, and that later
 // answer does not hide the work.

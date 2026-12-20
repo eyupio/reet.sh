@@ -136,3 +136,51 @@ func (f *browseAPI) stillThere(t *testing.T, vm store.SyncAgent, p store.FolderP
 		t.Fatal("the copy was removed:", err)
 	}
 }
+
+// patchProject asks, as the signed-in browser does, for a change to a saved project.
+func (f *browseAPI) patchProject(t *testing.T, id string, body map[string]any) (int, map[string]any) {
+	t.Helper()
+	raw, _ := json.Marshal(body)
+	r := httptest.NewRequest("PATCH", "/api/v2/folder-projects/"+id, strings.NewReader(string(raw)))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Origin", "https://reet.example")
+	r.AddCookie(&http.Cookie{Name: sessionCookie, Value: f.cookie})
+	w := httptest.NewRecorder()
+	f.srv.ServeHTTP(w, r)
+	out := map[string]any{}
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	return w.Code, out
+}
+
+// The project a running copy was made from is where its work comes back to: it is neither removed nor moved until
+// the work has come back. Anything else about it may change.
+func TestAProjectWithACopyAwayIsNeitherRemovedNorMoved(t *testing.T) {
+	f, _, like, _ := copiedVM(t, func(terminalproto.VMEnd) terminalproto.VMEndResult { return terminalproto.VMEndResult{} })
+	desk := f.addMachine(t, "desk", cloneRemoveCaps())
+	want := like.Name + " has a copy in a reet microVM. End its session first, so reet brings the work back here."
+	refused := func(what string, code int, out map[string]any) {
+		t.Helper()
+		if code != http.StatusConflict || out["code"] != "project_has_copy" || out["error"] != want {
+			t.Fatal(what, code, out)
+		}
+	}
+	code, out := f.remove(t, f.cookie, like.ID, "", "")
+	refused("remove", code, out)
+	code, out = f.patchProject(t, like.ID, map[string]any{"host": desk, "dir": "/home/tester/site"})
+	refused("move to another machine", code, out)
+	code, out = f.patchProject(t, like.ID, map[string]any{"dir": browseTestHome + "/elsewhere"})
+	refused("move to another folder", code, out)
+	if saved, err := f.st.FolderProjectFor(f.uid, like.ID); err != nil || saved.Host != like.Host || saved.Dir != like.Dir {
+		t.Fatal("the project changed", saved, err)
+	}
+	if code, out := f.patchProject(t, like.ID, map[string]any{"name": "Site"}); code != http.StatusOK {
+		t.Fatal("rename", code, out)
+	}
+	// Once the work has come back, the project is the person's to remove.
+	if err := f.st.PutProjectWorkFor(f.uid, store.WorkItem{ProjectID: like.ID, Host: f.agent, Dir: like.Dir, VM: "vm-1", Branch: "reet/vm-vm-1", Files: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := f.remove(t, f.cookie, like.ID, "", ""); code != http.StatusOK {
+		t.Fatal("remove after the work came back", code, out)
+	}
+}

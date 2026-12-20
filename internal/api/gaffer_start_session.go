@@ -2,11 +2,11 @@ package api
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -18,98 +18,64 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// A tool only Gaffer is given: start a reviewed agent chat on one of the
-// person's machines, when they ask for one in Gaffer's chat. It is not an MCP
-// tool, so no outside client can start agents with it. Like every Gaffer tool
-// it starts off, and "Ask me" shows the person the exact machine, agent,
-// folder and prompt before anything starts. The session starts as a reviewed
-// chat with ordinary approvals: never YOLO, and never past a folder-trust
-// warning, which the person answers in Start agent themselves.
-const gafferStartSessionTool = "reet_start_agent_session"
+const startAgentSessionTool = "reet_start_agent_session"
 
-var gafferOwnTools = func() []*mcp.Tool {
-	var tools []*mcp.Tool
-	if err := json.Unmarshal([]byte(`[{
-  "name": "`+gafferStartSessionTool+`",
-  "title": "Start an agent session",
-  "description": "Start a reviewed agent chat on one of the user's machines, with the prompt as its first message. Use only when the user asked you to start this session. Find the machine and the agents it can chat with in reet_list_machines (chat_tools). The session asks the user for its own approvals as usual; it never starts in YOLO and never past a folder-trust warning. Answers the session's id, title, model, effort and link, and what was filled in from the user's defaults (applied); offer to look after it. Calling it again in the same turn with the same arguments answers the session already started (already_started) rather than starting another.",
-  "inputSchema": {"type": "object", "additionalProperties": false, "required": ["machine", "agent", "prompt"], "properties": {
-    "machine": {"type": "string", "minLength": 1, "maxLength": 200, "description": "The machine's id or name, from reet_list_machines."},
-    "agent": {"type": "string", "minLength": 1, "maxLength": 40, "description": "One of the machine's chat_tools, such as claude, codex or opencode."},
-    "folder": {"type": "string", "maxLength": 4096, "description": "The folder on that machine to work in. Omit for the agent's default."},
-    "prompt": {"type": "string", "minLength": 1, "maxLength": 8000, "description": "The first message, in the user's words: at most 8,000 bytes."},
-    "model": {"type": "string", "maxLength": 200, "description": "A model the agent takes. Omit for the user's starred default for that agent, else the agent's own."},
-    "effort": {"type": "string", "maxLength": 40, "description": "A thinking level the agent offers, such as low, medium or high. Omit for the user's starred default for that agent, else the agent's own."}
-  }},
-  "annotations": {"readOnlyHint": false, "destructiveHint": false}
-}]`), &tools); err != nil {
-		panic(err)
-	}
-	return tools
-}()
-
-var gafferOwnSchemas = func() map[string]*jsonschema.Resolved {
-	out := map[string]*jsonschema.Resolved{}
-	for _, tool := range gafferOwnTools {
-		raw, _ := json.Marshal(tool.InputSchema)
-		var schema jsonschema.Schema
-		if err := json.Unmarshal(raw, &schema); err != nil {
-			panic(err)
+// gafferToolDefinitions is every tool Gaffer could be given: reet's MCP tools. A start's request_id is optional for
+// Gaffer, which the server gives one (executeMCP); the answer carries it.
+func gafferToolDefinitions() []*mcp.Tool {
+	out := slices.Clone(mcpToolDefinitions)
+	for i, tool := range out {
+		if tool.Name != startAgentSessionTool {
+			continue
 		}
-		resolved, err := schema.Resolve(&jsonschema.ResolveOptions{ValidateDefaults: true})
-		if err != nil {
-			panic(err)
+		schema, ok := tool.InputSchema.(map[string]any)
+		if !ok {
+			panic("reet_start_agent_session's schema is not an object")
 		}
-		out[tool.Name] = resolved
+		clone := *tool
+		schema = maps.Clone(schema)
+		required, _ := schema["required"].([]any)
+		schema["required"] = slices.DeleteFunc(slices.Clone(required), func(v any) bool { return v == "request_id" })
+		clone.InputSchema = schema
+		out[i] = &clone
 	}
 	return out
-}()
-
-// gafferToolDefinitions is every tool Gaffer could be given: reet's MCP tools and Gaffer's own.
-func gafferToolDefinitions() []*mcp.Tool {
-	return append(slices.Clone(mcpToolDefinitions), gafferOwnTools...)
 }
 
 func gafferToolSchema(name string) (*jsonschema.Resolved, bool) {
-	if schema, ok := gafferOwnSchemas[name]; ok {
-		return schema, true
+	if name == startAgentSessionTool {
+		return gafferStartSchema, true
 	}
 	schema, ok := mcpInputSchemas[name]
 	return schema, ok
 }
 
-func (s *server) gafferStartAgentSession(ctx context.Context, uid int64, args map[string]any) (map[string]any, error) {
-	str := func(key string) string { v, _ := args[key].(string); return strings.TrimSpace(v) }
-	if !s.terminalEnabled() || s.terminals == nil {
-		return nil, errors.New("Agent sessions are switched off on this controller. Nothing was started.")
-	}
-	agents, err := s.st.SyncAgentsToStartOnFor(uid)
-	if err != nil {
-		return nil, errors.New("Your machines could not be read. Nothing was started.")
-	}
-	want, agentID, host := str("machine"), "", ""
-	for _, a := range agents {
-		if a.ID == want || strings.EqualFold(a.Host, want) {
-			agentID, host = a.ID, a.Host
-			break
-		}
-	}
-	if agentID == "" {
-		// A destroyed VM is not a machine to start on any more; say so rather than that it does not exist.
-		if all, err := s.st.SyncAgentsWithVMsFor(uid); err == nil {
-			for _, a := range all {
-				if a.GoneAt > 0 && (a.ID == want || strings.EqualFold(a.Host, want)) {
-					return nil, errors.New(s.goneVM(uid, a.ID) + " Nothing was started.")
-				}
+var gafferStartSchema = func() *jsonschema.Resolved {
+	for _, tool := range gafferToolDefinitions() {
+		if tool.Name == startAgentSessionTool {
+			raw, _ := json.Marshal(tool.InputSchema)
+			var schema jsonschema.Schema
+			if err := json.Unmarshal(raw, &schema); err != nil {
+				panic(err)
 			}
+			resolved, err := schema.Resolve(&jsonschema.ResolveOptions{ValidateDefaults: true})
+			if err != nil {
+				panic(err)
+			}
+			return resolved
 		}
-		return nil, errors.New("No machine of yours is called " + want + ". Read reet_list_machines for its id. Nothing was started.")
 	}
-	// The launch protocol counts bytes; the schema can only count characters.
-	if len(str("prompt")) > terminalproto.MaxPromptBytes {
-		return nil, errors.New("The prompt is over 8,000 bytes. Shorten it, or start the session from Start agent. Nothing was started.")
-	}
-	tool := strings.ToLower(str("agent"))
+	panic("reet_start_agent_session is not an MCP tool")
+}()
+
+// createReviewedChat starts c on agentID, called host, as a reviewed chat with ordinary approvals: never YOLO, and
+// never past a folder-trust warning. It refuses, starting nothing, when the machine or its agent cannot take the chat,
+// and answers the session and where to find it. The server's own start (session_starts.go) is its caller, with the
+// start's request id: the machine is asked under it, so a create it already recorded is answered, not made again.
+// A blank model or effort is filled in from the person's starred default (resolveSessionStart), and the answer's
+// applied says what was.
+func (s *server) createReviewedChat(ctx context.Context, uid int64, agentID, host, requestID string, c terminalproto.Create) (map[string]any, error) {
+	tool := c.Tool
 	caps, err := s.st.RemoteCapabilitiesFor(uid, agentID)
 	if err != nil || !caps.Capabilities.TerminalEnabled {
 		return nil, errors.New(host + " does not take agent sessions from the browser. Nothing was started.")
@@ -130,14 +96,11 @@ func (s *server) gafferStartAgentSession(ctx context.Context, uid int64, args ma
 		}
 		return nil, errors.New(host + " cannot start a " + tool + " chat. It can start: " + can + ". Nothing was started.")
 	}
-	requestID, err := gafferSessionRequestID(ctx, agentID, tool, args)
-	if err != nil {
-		return nil, errors.New("Nothing was started. Try again.")
-	}
-	create := terminalproto.Create{Cols: 100, Rows: 30, Tool: tool, Model: str("model"), Effort: str("effort"), Dir: str("folder"), Prompt: str("prompt"), Structured: true}
+	create := c
+	create.Cols, create.Rows, create.Structured, create.Yolo, create.Trust = 100, 30, true, false, false
 	create.Title, create.TitleOrigin = terminalproto.ResolveTitle("", "", create.Tool, create.Prompt, create.Dir)
 	asked := create
-	plan := s.resolveSessionStart(sessionStart{uid: uid, agentID: agentID, requestID: requestID, create: create, starred: true})
+	plan := s.resolveSessionStart(startAsk{uid: uid, agentID: agentID, requestID: requestID, create: create, starred: true})
 	if plan.Blocking != nil {
 		why := plan.Blocking.Message
 		if why == "" {
@@ -155,9 +118,9 @@ func (s *server) gafferStartAgentSession(ctx context.Context, uid int64, args ma
 	// only once a model is chosen), is dropped and the start asked for once more, on a request of its own, as a Factory
 	// stage is. An effort the request named is never dropped.
 	var unconfirmed *terminalbroker.ACPUnavailableError
-	if err != nil && errors.As(err, &unconfirmed) && unconfirmed.EffortNotConfirmed() && str("effort") == "" && create.Effort != "" {
+	if err != nil && errors.As(err, &unconfirmed) && unconfirmed.EffortNotConfirmed() && c.Effort == "" && create.Effort != "" {
 		requestID += "-no-effort"
-		plan = s.resolveSessionStart(sessionStart{uid: uid, agentID: agentID, requestID: requestID, create: asked, starred: true})
+		plan = s.resolveSessionStart(startAsk{uid: uid, agentID: agentID, requestID: requestID, create: asked, starred: true})
 		if plan.Blocking != nil {
 			return nil, errors.New("The session did not start. Nothing was started.")
 		}
@@ -177,7 +140,7 @@ func (s *server) gafferStartAgentSession(ctx context.Context, uid int64, args ma
 		s.auditTerminalLaunch(uid, agentID, create, session)
 	}
 	out := map[string]any{"session": map[string]any{"id": session.ID, "agent_id": agentID, "title": session.Title, "machine": host, "agent": tool, "model": create.Model, "effort": create.Effort},
-		"href": "/sessions?agent=" + url.QueryEscape(agentID) + "&session=" + url.QueryEscape(session.ID)}
+		"href": sessionHref(agentID, session.ID)}
 	if len(plan.Applied) > 0 {
 		out["applied"] = plan.Applied
 	}
@@ -187,28 +150,27 @@ func (s *server) gafferStartAgentSession(ctx context.Context, uid int64, args ma
 	return out, nil
 }
 
-// gafferSessionRequestID is the start's request id. A call Gaffer repeats in
-// the same turn with the same arguments (its answer was lost) gets the same
-// id, so the broker answers the session it started instead of starting a
-// second. A call made outside a Gaffer turn gets a fresh one.
-func gafferSessionRequestID(ctx context.Context, agentID, tool string, args map[string]any) (string, error) {
+// gafferSessionRequestID is the request id of a Gaffer start that names none, or "" outside a Gaffer turn (the
+// server then makes a fresh one). A call Gaffer repeats in the same turn with the same arguments (its answer was lost)
+// gets the same id, so it reads the start it made instead of making a second; the same words in a later turn are a
+// new start.
+func gafferSessionRequestID(ctx context.Context, args map[string]any) string {
 	turn, ok := gaffer.ToolCallFrom(ctx)
 	if !ok {
-		var b [16]byte
-		if _, err := rand.Read(b[:]); err != nil {
-			return "", err
-		}
-		return hex.EncodeToString(b[:]), nil
+		return ""
 	}
 	h := sha256.New()
-	for _, part := range []string{turn, agentID, tool} {
-		h.Write([]byte(part))
-		h.Write([]byte{0})
-	}
-	for _, key := range []string{"folder", "prompt", "model", "effort"} {
+	h.Write([]byte(turn))
+	h.Write([]byte{0})
+	for _, key := range []string{"machine", "agent", "project_id", "folder", "repo", "prompt", "model", "effort", "where", "from"} {
 		v, _ := args[key].(string)
 		h.Write([]byte(strings.TrimSpace(v)))
 		h.Write([]byte{0})
 	}
-	return "gaffer-" + hex.EncodeToString(h.Sum(nil))[:32], nil
+	return hex.EncodeToString(h.Sum(nil))[:32]
+}
+
+// sessionHref is where a session is read, from the site's root.
+func sessionHref(agentID, sessionID string) string {
+	return "/sessions?agent=" + url.QueryEscape(agentID) + "&session=" + url.QueryEscape(sessionID)
 }

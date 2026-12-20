@@ -115,6 +115,18 @@ func (s *Service) prepareVM(ctx context.Context, o store.GafferOutcome, item sto
 	return after, row, true, true
 }
 
+// VMRoomWhy is why o's pipelines could not each run in a reet microVM now (vmRoom's sentence), "" when they could.
+func (s *Service) VMRoomWhy(uid int64, o store.GafferOutcome) string {
+	project, err := s.store.FolderProjectFor(uid, o.ProjectID)
+	if err != nil {
+		return ""
+	}
+	if err := s.vmRoom(uid, project, o.Sessions); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
 // vmRoom refuses a plan that could not run each pipeline in a VM: the project
 // has no repository on GitHub to clone, the host has fewer free places than
 // the plan has pipelines, or a stage merges where no GH_TOKEN is handed in.

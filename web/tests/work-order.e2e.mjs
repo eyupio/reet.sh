@@ -1094,6 +1094,22 @@ try{
       }finally{await w.context.close()}
     }
     expect(bodies[0]).toEqual(bodies[1])
+    // A machine that can run microVMs says so for a plain outcome, and says nothing about them once the outcome adds to one.
+    {
+      const vm=[{...everyAgent[0],capabilities:{...everyAgent[0].capabilities,vmMake:true,vmEnd:true,vmHost:{maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20,signIns:['GH_TOKEN']}}}]
+      const {w,page,dialog:first}=await open(1440,'light',{withOutcome:true,machines:vm})
+      try{
+        const sentence=page.getByText("A pipeline's reet microVM clones its project from GitHub, and this project has no GitHub remote.",{exact:true})
+        await first.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'billing · workshop'})
+        await expect(sentence).toBeVisible()
+        await paste(first,continuing)
+        await first.getByRole('button',{name:'Read the work order',exact:true}).click()
+        const dialog=page.getByRole('dialog',{name:'Add to an outcome',exact:true})
+        await expect(dialog.getByRole('heading',{name:'Add to “Add CSV export to the reports page”',exact:true})).toBeVisible()
+        await expect(dialog.getByText(/microVM/)).toHaveCount(0)
+        await expect(dialog.getByRole('radiogroup',{name:'Runs',exact:true})).toHaveCount(0)
+      }finally{await w.context.close()}
+    }
     const added=[]
     for(const edit of [false,true]){
       const {f,w,page,dialog:first}=await open(1440,'light',{withOutcome:true})

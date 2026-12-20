@@ -385,6 +385,9 @@ type folderProjectView struct {
 	// added by path.
 	Origin string `json:"origin,omitempty"`
 	Cloned bool   `json:"cloned,omitempty"`
+	// CopiedFrom is the saved project whose folder was copied into a VM to
+	// make this one; left out for any other project.
+	CopiedFrom string `json:"copiedFrom,omitempty"`
 	// Temporary marks a project reet made for one start, which it removes
 	// with its clone once nothing uses it and nothing would be lost;
 	// KeptBecause is why it last stayed. Both are left out otherwise.
@@ -418,7 +421,7 @@ type folderProjectView struct {
 
 func viewFolderProject(p store.FolderProject, names map[string]string) folderProjectView {
 	return folderProjectView{ID: p.ID, Host: p.Host, Machine: names[p.Host], Dir: p.Dir, Name: p.Name, IsRepo: p.IsRepo, BaseBranch: p.BaseBranch, WorktreeDefault: p.WorktreeDefault, PullLatest: p.PullLatest,
-		DefaultTool: p.DefaultTool, DefaultModel: p.DefaultModel, DefaultEffort: p.DefaultEffort, DefaultYolo: p.DefaultYolo, HasStarterPrompt: p.StarterPrompt != "", Colour: p.Colour, Origin: p.Origin, Cloned: p.Cloned, Temporary: p.Temporary, KeptBecause: p.KeptBecause, Remote: p.Remote, Note: p.Note, Position: p.Position,
+		DefaultTool: p.DefaultTool, DefaultModel: p.DefaultModel, DefaultEffort: p.DefaultEffort, DefaultYolo: p.DefaultYolo, HasStarterPrompt: p.StarterPrompt != "", Colour: p.Colour, Origin: p.Origin, Cloned: p.Cloned, CopiedFrom: p.CopiedFrom, Temporary: p.Temporary, KeptBecause: p.KeptBecause, Remote: p.Remote, Note: p.Note, Position: p.Position,
 		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, Version: p.Version}
 }
 
@@ -667,6 +670,12 @@ func (s *server) folderProjectUpdate(w http.ResponseWriter, r *http.Request) {
 		refusal.write(w)
 		return
 	}
+	if p.Host != current.Host || p.Dir != current.Dir {
+		if sentence, err := s.copyAway(uid, current); err != nil || sentence != "" {
+			refuseCopyAway(w, sentence, err)
+			return
+		}
+	}
 	var saved store.FolderProject
 	// Not while reet removes it as a temporary project: see temporaryGate.
 	if !unlessRemoving(uid, current.ID, func() { saved, err = s.st.UpdateFolderProjectFor(uid, p, expect) }) {
@@ -690,6 +699,15 @@ func (s *server) folderProjectUpdate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, v)
 }
 
+// refuseCopyAway answers copyAway's refusal, or its error.
+func refuseCopyAway(w http.ResponseWriter, sentence string, err error) {
+	if err != nil {
+		folderRefusal(err, "").write(w)
+		return
+	}
+	writeErrCode(w, http.StatusConflict, "project_has_copy", "", sentence, "")
+}
+
 // folderProjectDelete removes the registry entry; sessions and worktrees stay
 // on the machine. If-Match works as for an update. With the body
 // {"deleteClone": true, "fingerprint": "..."} the clone reet made is deleted
@@ -705,6 +723,7 @@ func (s *server) folderProjectDelete(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		DeleteClone bool   `json:"deleteClone"`
 		Fingerprint string `json:"fingerprint"`
+		DiscardWork bool   `json:"discard_work"`
 	}
 	if !folderProjectOptionalBody(w, r, &in) {
 		return
@@ -720,6 +739,55 @@ func (s *server) folderProjectDelete(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		folderRefusal(err, "").write(w)
 		return
+	}
+	if sentence, err := s.copyAway(uid, p); err != nil || sentence != "" {
+		refuseCopyAway(w, sentence, err)
+		return
+	}
+	// A copy's work is brought back by the sweep, which finds its VM through this project: removed, it never would be.
+	if vm, host, onVM := s.vmHostOf(uid, p.Host); onVM {
+		name, _, _ := strings.Cut(vm.Host, ".")
+		folder, err := s.copyFolderOf(uid, p, host.ID, name)
+		if err != nil {
+			folderRefusal(err, "").write(w)
+			return
+		}
+		running := p.Name + " still has its reet microVM. End its session first, so reet brings the work back to " + folder + "."
+		if folder != "" && in.DiscardWork {
+			// The person chose to lose the work a bring failed to bring back: the VM goes, and the copy with it.
+			if !claimTemporary(uid, p.ID) {
+				writeErrCode(w, http.StatusConflict, "project_removing", "", sentenceTemporaryRemoving, "")
+				return
+			}
+			defer releaseTemporary(uid, p.ID)
+			if sentence := s.mayLoseWork(uid, p, vm.ID, name, folder, running); sentence != "" {
+				code := map[bool]string{true: "copy_vm_running", false: "copy_not_brought"}[sentence == running]
+				writeErrCode(w, http.StatusConflict, code, "", sentence, "")
+				return
+			}
+			if sentence := s.removeVM(uid, vm.ID, name, host); sentence != "" {
+				writeErrCode(w, http.StatusConflict, "vm_not_destroyed", "", sentence, "")
+				return
+			}
+			_ = s.st.DeleteProjectWorkFor(uid, host.ID+"/"+name)
+			detail := folderAuditDetail(p, names)
+			detail["vm"], detail["lostWork"] = name, folder
+			s.event(uid, eventSource(r), "project-remove", "", detail)
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "Project removed, and its reet microVM with the work that never came back to " + folder + "."})
+			return
+		}
+		if folder != "" {
+			if sentence := s.bringByHand(uid, p, vm, host, folder, running); sentence != "" {
+				s.refuseBring(w, uid, vm.ID, folder, sentence, running)
+				return
+			}
+			if _, _, still := s.vmHostOf(uid, p.Host); !still {
+				// The VM went once its work had landed, and its project with it.
+				s.event(uid, eventSource(r), "project-remove", "", folderAuditDetail(p, names))
+				writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "Project removed. reet brought its work back to " + folder + " first, and its reet microVM is gone."})
+				return
+			}
+		}
 	}
 	machine := machineLabel(names, p.Host)
 	detail := folderAuditDetail(p, names)

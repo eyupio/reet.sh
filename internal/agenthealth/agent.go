@@ -152,6 +152,10 @@ type AgentConfig struct {
 	vmAgain bool
 	// vmOnly is vm-only-v1 negotiated.
 	vmOnly bool
+	// vmCopy is vm-copy-v1 negotiated.
+	vmCopy bool
+	// projectWork is project-work-v1 negotiated by a machine whose terminal control merges work (ProjectWork).
+	projectWork bool
 	// reconcilePartial is reconcile-partial-v1 negotiated.
 	reconcilePartial bool
 	locked           bool
@@ -225,6 +229,8 @@ type AgentConfig struct {
 	// (reet agent vm status). It is polled with Consent, so it must not wait
 	// on anything slow. Nil, or a nil report, sends none.
 	VMHost func() *terminalproto.VMHost
+	// ProjectWork says the terminal control merges or discards work a VM brought back beside a folder.
+	ProjectWork bool
 
 	Collector        Collector
 	HTTPClient       *http.Client
@@ -683,6 +689,11 @@ func gateMachineRequests(cfg AgentConfig, control func(context.Context, terminal
 				m.Body = terminalproto.VMEndResult{Reason: terminalproto.VMMakeDenied}
 				return send(ctx, m)
 			}
+		case *terminalproto.ProjectWork:
+			if cfg.projectWork && !currentCapabilities(cfg).ProjectWork {
+				m.Body = terminalproto.ProjectWorkResult{Reason: terminalproto.VMMakeDenied}
+				return send(ctx, m)
+			}
 		case *terminalproto.RepoList:
 			if cfg.repoList && !currentCapabilities(cfg).RepoList {
 				m.Body = terminalproto.RepoListResult{Reason: terminalproto.RepoListDenied}
@@ -746,10 +757,11 @@ func vmHost(cfg AgentConfig) *terminalproto.VMHost {
 	if !cfg.vmHost || cfg.vmHostNow == nil || !cfg.vmHostNow.Valid() {
 		return nil
 	}
-	if cfg.vmHostNow.Only && !cfg.vmOnly {
-		// A controller from before vm-only-v1 refuses the word; the machine refuses an agent all the same.
+	if (cfg.vmHostNow.Only && !cfg.vmOnly) || (cfg.vmHostNow.Copy && !cfg.vmCopy) {
+		// A controller from before vm-only-v1 or vm-copy-v1 refuses the word; the machine refuses all the same.
 		report := *cfg.vmHostNow
-		report.Only = false
+		report.Only = report.Only && cfg.vmOnly
+		report.Copy = report.Copy && cfg.vmCopy
 		return &report
 	}
 	return cfg.vmHostNow
@@ -905,6 +917,11 @@ func unavailable(m terminalproto.Message, features string) (terminalproto.Messag
 			return m, false
 		}
 		m.Body = terminalproto.VMEndResult{Reason: terminalproto.VMMakeBusy}
+	case *terminalproto.ProjectWork:
+		if !terminalproto.SupportsProjectWork(features) {
+			return m, false
+		}
+		m.Body = terminalproto.ProjectWorkResult{Reason: terminalproto.VMMakeBusy}
 	case *terminalproto.RepoCloneStatus:
 		if !terminalproto.SupportsRepoCloneRemove(features) || (fetches(m.Body) && !terminalproto.SupportsRepoCloneFetch(features)) {
 			return m, false
@@ -1308,6 +1325,8 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.vmEnd = terminalproto.SupportsVMEnd(advertised)
 	cfg.vmAgain = terminalproto.SupportsVMAgain(advertised)
 	cfg.vmOnly = terminalproto.SupportsVMOnly(advertised)
+	cfg.vmCopy = terminalproto.SupportsVMCopy(advertised)
+	cfg.projectWork = cfg.ProjectWork && terminalproto.SupportsProjectWork(advertised)
 	cfg.reconcilePartial = terminalproto.ParseFeatures(advertised).Has(terminalproto.ReconcilePartialFeature)
 }
 
@@ -1552,6 +1571,12 @@ func terminalFeatures(cfg AgentConfig) string {
 	}
 	if cfg.vmOnly {
 		features = append(features, terminalproto.VMOnlyFeature)
+	}
+	if cfg.vmCopy {
+		features = append(features, terminalproto.VMCopyFeature)
+	}
+	if cfg.projectWork {
+		features = append(features, terminalproto.ProjectWorkFeature)
 	}
 	if cfg.mirrorFirst {
 		features = append(features, terminalproto.SoftwareMirrorFirstFeature)
@@ -1855,7 +1880,9 @@ func capabilitiesFor(cfg AgentConfig, enabled bool, readiness terminalproto.Read
 		// ending of old ones. It needs a machine that has the VM code.
 		VMEnd: cfg.vmEnd && control && enabled && cfg.VMHost != nil,
 		// Starting one it kept follows making one: only while VMs are on.
-		VMAgain:         cfg.vmAgain && control && enabled && vmHost(cfg) != nil,
+		VMAgain: cfg.vmAgain && control && enabled && vmHost(cfg) != nil,
+		// A merge changes a folder as a terminal could, so it follows terminal access, not VMs being on.
+		ProjectWork:     cfg.projectWork && control && enabled,
 		TerminalControl: cfg.TerminalSession != nil,
 		CommandHistory:  cfg.commandHistory && cfg.TerminalSession != nil && (osName == "linux" || osName == "darwin"),
 		ProtocolVersion: terminalproto.Version,

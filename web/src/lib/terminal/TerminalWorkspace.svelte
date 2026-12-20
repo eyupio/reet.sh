@@ -1,7 +1,7 @@
 <script lang="ts">
   import Sentence from '../Sentence.svelte'
   import { SESSION_LOCKED } from '../machineLock'
-  import { sessionMachines } from '../vmHost'
+  import { sessionMachines, type RunsSource } from '../vmHost'
   import { listGafferOutcomes } from '../api'
   import { followTarget, readFollow, FOLLOW_KEY } from '../factory/follow'
   import { FACTORY_SESSION_END_DEFAULT, factoryEndWarning, factoryMembers, factorySessionEndModeOf, factorySessionEndRequest, offFinishedFactory, type FactoryMember, type FactorySessionEndMode } from '../gafferOutcome'
@@ -36,7 +36,8 @@
   import PanelResizer from '../shell/PanelResizer.svelte'
   import { HELD_SENTENCE, STOPPED_LINE, heldWork, sessionStatus, statusLabel, stoppedWaiting } from '../sessionStatus'
   import { canReattachChat, closeTab, continuationFor, newVMContinuation, openTab } from '../sessions'
-  import { cloneForStart } from '../cloneForStart'
+  import { cloneForStart, vmForTerminal, vmGone, type TerminalVM } from '../cloneForStart'
+  import TerminalRuns from '../TerminalRuns.svelte'
   import { continuationFailureInPane, offersContinueAfterReattach, quietReattachRefusal, reattachTrust, recoveryInFlight, shouldAutoReattach } from './reattachState'
   import ConfirmDialog from '../ConfirmDialog.svelte'
   import HealthHistory from './HealthHistory.svelte'
@@ -142,7 +143,9 @@
   let health = $state<HealthResponse>({ serverNow:Date.now(),machines:[] })
   let receivedAt = performance.now(), elapsed = $state(0)
   let loading = $state(true), busy = $state(false), error = $state(''), title = $state('')
-  type Creation = { requestId: string; title: string; dir: string; projectId?: string; error: string }
+  // `vm`: the shell starts in a new reet microVM, with that project's code or none. `made`: the VM, once it is made, so a
+  // retry starts in that same VM and never makes a second.
+  type Creation = { requestId: string; title: string; dir: string; projectId?: string; error: string; vm?: { from: RunsSource; project?: FolderProject }; made?: TerminalVM }
   let creations = $state<Record<string, Creation>>({})
   // A continuation whose reply was lost keeps its request id and launch, so Continue again replays the same operation.
   type Continuation = { requestId: string; title: string; launch: LaunchRequest; vm?: { host: string; hostName: string; repo: string } }
@@ -177,6 +180,9 @@
   const requestId=$derived(formCreation?.requestId || '')
   const createActive=$derived(sessions.filter(item=>item.agentId===terminalAgent&&['creating','running','end_requested'].includes(item.state)).length)
   const dirError=$derived(terminalDir ? validateDir(terminalDir) : null)
+  // The project the form's shell is in: the one it was opened on, or the one whose folder on that machine was typed.
+  const terminalProject=$derived(projects?.find(p=>p.id===terminalProjectId)??projects?.find(p=>p.host===terminalAgent&&!!terminalDir.trim()&&p.dir===terminalDir.trim()))
+  let terminalVM=$state(false),terminalFrom=$state<RunsSource>('github'),vmLine=$state('')
   let accessDenied=$state(false), machineSearchInput=$state<HTMLInputElement>()
   let creationRequest:AbortController|undefined
   let statusError = $state(''), machineSearch = $state(''), machineSearchOpen = $state(false)
@@ -471,14 +477,26 @@
     // One immutable retry operation per machine, including its original title. A project launch keeps its projectId only
     // while the folder is the project's; editing the folder clears it, and a validation refusal (422) puts the form back so
     // the person can correct the folder instead of retrying an invalid request forever.
-    const agent=terminalAgent
+    const agent=terminalAgent,machine=createMachine
     const originAgent=selectedAgent,originSession=selectedSession
-    const operation=creations[agent] || {requestId:crypto.randomUUID(),title:title.trim()||autoName,dir:terminalDir,projectId:terminalProjectId||undefined,error:''}
+    const operation=creations[agent] || {requestId:crypto.randomUUID(),title:title.trim()||autoName,dir:terminalDir,projectId:terminalProjectId||undefined,error:'',...(terminalVM?{vm:{from:terminalFrom,project:terminalProject}}:{})}
     creations={...creations,[agent]:{...operation,error:''}}
-    const request=new AbortController();creationRequest=request
-    const timeout=setTimeout(()=>request.abort(),15000)
+    const forget=()=>{const next={...creations};delete next[agent];creations=next;clearOpenTerminalRequestId(agent)}
+    let timeout:ReturnType<typeof setTimeout>|undefined
     try {
-      const created=await createTerminal(agent,operation.requestId,operation.title,100,30,request.signal,(operation.dir||operation.projectId)?{...(operation.dir?{dir:operation.dir}:{}),...(operation.projectId?{projectId:operation.projectId}:{})}:undefined)
+      if(operation.vm&&!operation.made){
+        const ready=await vmForTerminal(machine,operation.vm.project,operation.vm.from,projects??[],AbortSignal.timeout(300000),line=>{vmLine=line})
+        if(disposed)return
+        if('signedout' in ready){forget();accessDenied=true;return}
+        if('sentence' in ready){forget();if(terminalAgent===agent)error=ready.sentence||'The new microVM took too long. A microVM may still have been made; reet removes an unused one after about half an hour.';return}
+        projectAdded(ready.project)
+        operation.made=ready
+        creations={...creations,[agent]:{...operation,error:''}}
+      }
+      const request=new AbortController();creationRequest=request
+      timeout=setTimeout(()=>request.abort(),operation.made?60000:15000)
+      const launch=operation.made?.launch??((operation.dir||operation.projectId)?{...(operation.dir?{dir:operation.dir}:{}),...(operation.projectId?{projectId:operation.projectId}:{})}:undefined)
+      const created=await createTerminal(operation.made?.agentId??agent,operation.requestId,operation.title,100,30,request.signal,launch)
       if(disposed)return
       inventoryVersion++
       // A retry can resolve to an old closed record; let the filtered history list
@@ -490,9 +508,16 @@
       await refresh()
     } catch(e){
       if(disposed)return
-      if(e instanceof TerminalError&&[400,422].includes(e.status)){const next={...creations};delete next[agent];creations=next;clearOpenTerminalRequestId(agent);if(e.status===422)terminalProjectId='';if(terminalAgent===agent)error=e.message}
+      // A microVM that is gone is not asked for again: retrying makes a fresh one.
+      if(operation.made&&vmGone(e)){forget();if(terminalAgent===agent)error=(e as TerminalError).message}
+      else if(e instanceof TerminalError&&[400,422].includes(e.status)){
+        // A refusal once the microVM is made keeps it, with a new request: retrying starts there, not in a second one.
+        if(operation.made){creations={...creations,[agent]:{...operation,requestId:crypto.randomUUID(),error:''}};clearOpenTerminalRequestId(agent)}
+        else forget()
+        if(e.status===422)terminalProjectId='';if(terminalAgent===agent)error=e.message
+      }
       else creations={...creations,[agent]:{...operation,error:e instanceof TerminalError?e.message:'Creation could not be confirmed. Retry the same operation.'}}
-    } finally{clearTimeout(timeout);busy=false}
+    } finally{clearTimeout(timeout);busy=false;vmLine=''}
   }
   function openAgentStart(agent:string,opener:HTMLElement|null){
     if(accessDenied||!machines.length||agentStart)return
@@ -833,6 +858,8 @@
     </select></label>
     <label>Folder<input bind:value={terminalDir} disabled={busy || !!requestId} oninput={()=>{terminalProjectId=''}} placeholder="Home folder (default)" aria-invalid={!!dirError} aria-describedby="terminal-folder-help" /></label>
     <p id="terminal-folder-help">{dirError || 'Leave empty for the machine’s home folder, or enter a full path starting with /.'}</p>
+    <TerminalRuns id="terminal-create" machine={createMachine} project={terminalProject} folder={terminalDir} disabled={busy || !!requestId} bind:vm={terminalVM} bind:from={terminalFrom} />
+    {#if busy && vmLine}<p role="status">{vmLine}</p>{/if}
     <label>New session name<input bind:value={title} disabled={busy || !!requestId} maxlength="80" placeholder={autoName} aria-describedby="terminal-name-help" /></label>
     <p id="terminal-name-help">Optional. Left empty, the session is called {autoName}.</p>
     {#if !createMachine?.ready || createMachine.serverEnabled===false}<p class="create-reason" role="status">{#if readiness(createMachine)}<Sentence text={readiness(createMachine)} />{:else}Choose a machine before creating a shell.{/if}</p>{/if}

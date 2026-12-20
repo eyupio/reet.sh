@@ -26,6 +26,15 @@ var (
 	// (terminalbroker.VMEndCallTimeout). A shutdown waits a minute for the
 	// guest before the VM is stopped.
 	vmEndAnswerAfter = 2 * time.Minute
+	// vmBringAnswerAfter is a bring's: under the controller's 4 minutes 15 seconds
+	// (terminalbroker.VMBringCallTimeout). The guest gets two minutes to give its work, which is then landed.
+	vmBringAnswerAfter = 4 * time.Minute
+	// projectWorkSlot is one merge or discard of a VM's work at a time on this machine, whichever connection asked,
+	// apart from the VM slot: a merge does not wait for a VM being made.
+	projectWorkSlot    = make(chan struct{}, 1)
+	projectWorkRunning atomic.Int32
+	// projectWorkAnswerAfter is under the controller's 30 seconds (terminalbroker.ProjectWorkCallTimeout).
+	projectWorkAnswerAfter = 25 * time.Second
 )
 
 func (r *agentReq) handleVMMake(op *terminalproto.VMMake) error {
@@ -34,13 +43,13 @@ func (r *agentReq) handleVMMake(op *terminalproto.VMMake) error {
 		r.reply.Body = terminalproto.VMMakeResult{Reason: terminalproto.VMMakeDenied}
 		return r.send(callCtx, r.reply)
 	}
-	name, again, makeVM, limit := op.Name, op.Again, opts.MakeVM, vmMakeAnswerAfter-vmMakeStopBefore
+	req, makeVM, limit := *op, opts.MakeVM, vmMakeAnswerAfter-vmMakeStopBefore
 	return r.aside(callCtx, r.reply, vmSlot, &vmsRunning, vmMakeAnswerAfter,
 		terminalproto.VMMakeResult{Reason: terminalproto.VMMakeBusy}, terminalproto.VMMakeResult{Reason: terminalproto.VMMakeTimedOut},
 		func(ctx context.Context) terminalproto.Body {
 			ctx, cancel := context.WithTimeout(ctx, limit)
 			defer cancel()
-			return makeVM(ctx, name, again)
+			return makeVM(ctx, req)
 		})
 }
 
@@ -50,17 +59,33 @@ func (r *agentReq) handleVMEnd(op *terminalproto.VMEnd) error {
 		r.reply.Body = terminalproto.VMEndResult{Reason: terminalproto.VMMakeDenied}
 		return r.send(callCtx, r.reply)
 	}
-	name, keep, endVM, sized := op.Name, op.Keep, opts.EndVM, r.features.Has(terminalproto.VMAgainFeature)
+	req, endVM, sized, after := *op, opts.EndVM, r.features.Has(terminalproto.VMAgainFeature), vmEndAnswerAfter
+	if req.Bring != nil {
+		after = vmBringAnswerAfter
+	}
 	// The VM slot, held until the work has ended: a delete cannot be
 	// stopped, and no VM is made beside one.
-	return r.asideHolding(callCtx, r.reply, vmSlot, &vmsRunning, vmEndAnswerAfter, true,
+	return r.asideHolding(callCtx, r.reply, vmSlot, &vmsRunning, after, true,
 		terminalproto.VMEndResult{Reason: terminalproto.VMMakeBusy}, terminalproto.VMEndResult{Reason: terminalproto.VMMakeTimedOut},
 		func(ctx context.Context) terminalproto.Body {
-			result := endVM(ctx, name, keep)
+			result := endVM(ctx, req)
 			if !sized {
 				// A controller from before vm-again-v1 refuses a field it does not know.
 				result.DiskBytes = 0
 			}
 			return result
 		})
+}
+
+func (r *agentReq) handleProjectWork(op *terminalproto.ProjectWork) error {
+	callCtx, opts := r.callCtx, r.opts
+	if opts.ProjectWork == nil || !allowed(opts.Consent) {
+		r.reply.Body = terminalproto.ProjectWorkResult{Reason: terminalproto.VMMakeDenied}
+		return r.send(callCtx, r.reply)
+	}
+	req, work := *op, opts.ProjectWork
+	// The slot is held until git has finished with the folder, even past the answer: nothing else starts on it then.
+	return r.asideHolding(callCtx, r.reply, projectWorkSlot, &projectWorkRunning, projectWorkAnswerAfter, true,
+		terminalproto.ProjectWorkResult{Reason: terminalproto.VMMakeBusy}, terminalproto.ProjectWorkResult{Reason: terminalproto.VMMakeTimedOut},
+		func(ctx context.Context) terminalproto.Body { return work(ctx, req) })
 }

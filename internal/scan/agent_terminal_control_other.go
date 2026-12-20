@@ -13,6 +13,9 @@ func terminalControl(context.Context, string, agentConfig, string) agenthealth.T
 	return nil
 }
 
+// projectWorkWired is false where there is no terminal control to merge a VM's work.
+const projectWorkWired = false
+
 // launchTools is nil where the connector cannot start terminal sessions.
 var launchTools func() []string
 

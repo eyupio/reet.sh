@@ -1,6 +1,9 @@
 package terminalproto
 
-import "regexp"
+import (
+	"path"
+	"regexp"
+)
 
 // VMMakeFeature lets the controller ask a machine that hosts VMs to make
 // one. A machine offers it only while its owner has VMs on.
@@ -30,10 +33,51 @@ type VMMake struct {
 	// Again boots the VM of that name the machine already has, kept from
 	// before, and makes none. It is sent only where vm-again-v1 was agreed.
 	Again bool `json:"again,omitempty"`
+	// Copy copies the folder Dir into the new VM. It is sent only where vm-copy-v1 was agreed, and never with Again.
+	Copy *VMCopy `json:"copy,omitempty"`
 }
 
-func (VMMake) kind() string  { return "vm_make" }
-func (m VMMake) valid() bool { return vmNameRE.MatchString(m.Name) }
+func (VMMake) kind() string { return "vm_make" }
+func (m VMMake) valid() bool {
+	return vmNameRE.MatchString(m.Name) && (m.Copy == nil || !m.Again && m.Copy.valid())
+}
+
+// VMCopyFeature lets the controller ask a machine to copy a folder into a new VM and bring the VM's work back,
+// and lets the machine's VMHost say its template can (VMHost.Copy).
+const VMCopyFeature = "vm-copy-v1"
+
+// SupportsVMCopy reports whether features includes vm-copy-v1.
+func SupportsVMCopy(features string) bool { return ParseFeatures(features).Has(VMCopyFeature) }
+
+// MaxVMWorkName bounds a file name in VMWork.Names; MaxVMWorkNames bounds how many there are.
+const (
+	MaxVMWorkName  = 300
+	MaxVMWorkNames = 20
+	// VMGuestHome is the guest's home folder, where a terminal in an empty VM starts.
+	VMGuestHome = "/home/ubuntu"
+	// VMGuestRepos is the folder in the guest that holds a copied project, as <VMGuestRepos>/<name>.
+	VMGuestRepos = VMGuestHome + "/reet/repos"
+)
+
+// VMCopy names the folder to copy into the VM. The controller sends only a saved project's Dir.
+type VMCopy struct {
+	Dir string `json:"dir"`
+	// Name is the project's name, which words the sentence when the folder is over the cap.
+	Name string `json:"name"`
+	// NoRemote says the project has no GitHub remote, so that sentence does not offer GitHub.
+	NoRemote bool `json:"noRemote,omitempty"`
+}
+
+func (c VMCopy) valid() bool { return validDir(c.Dir) && c.Name != "" && plainText(c.Name, 100) }
+
+// VMWorkName is the folder's name in the guest: the last part of dir when that is a plain name, else "work".
+func VMWorkName(dir string) string {
+	name := path.Base(dir) // validDir has already refused control characters
+	if !validDir(dir) || name == "/" || name[0] == '.' || len(name) > 100 {
+		return "work"
+	}
+	return name
+}
 
 // VMMakeReason says why no VM was made.
 type VMMakeReason string

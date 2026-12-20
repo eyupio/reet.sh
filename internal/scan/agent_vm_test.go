@@ -1170,7 +1170,7 @@ func TestTheVMReportChecksAgainWhenTheTemplateChanges(t *testing.T) {
 // connection hands the request over.
 func makeVM(t *testing.T, ctx context.Context, config, name string) terminalproto.VMMakeResult {
 	t.Helper()
-	r := vmMake(config, "test")(ctx, name, false)
+	r := vmMake(config, "test")(ctx, terminalproto.VMMake{Name: name})
 	// Whatever it says must be an answer the controller takes: one it refuses ends the machine's connection.
 	if _, err := terminalproto.Encode(terminalproto.Message{Version: terminalproto.Version, RequestID: "vm-request-0000001", Generation: 1, Body: r}); err != nil {
 		t.Fatalf("an answer the controller would refuse: %+v", r)
@@ -1383,7 +1383,7 @@ func TestAnAgentThatStartsRemovesTheVMItWasStillMaking(t *testing.T) {
 	gone := make(chan struct{})
 	go func() {
 		defer close(gone)
-		vmMake(config, "test")(context.Background(), "vm-a", false)
+		vmMake(config, "test")(context.Background(), terminalproto.VMMake{Name: "vm-a"})
 	}()
 	<-gone
 	if vms, _ := h.List(); len(vms) != 2 || !vms[1].Running {
@@ -1495,7 +1495,7 @@ func TestAMarkIsOnlyOnAVMTheRequestMade(t *testing.T) {
 
 func endVM(t *testing.T, config, name string, keep bool) terminalproto.VMEndResult {
 	t.Helper()
-	r := vmEnd(config)(t.Context(), name, keep)
+	r := vmEnd(config)(t.Context(), terminalproto.VMEnd{Name: name, Keep: keep})
 	// As with making one: an answer the controller refuses ends the machine's connection.
 	if _, err := terminalproto.Encode(terminalproto.Message{Version: terminalproto.Version, RequestID: "vm-request-0000001", Generation: 1, Body: r}); err != nil {
 		t.Fatalf("an answer the controller would refuse: %+v", r)
@@ -1564,7 +1564,7 @@ func TestALockTakenWhileADestroyWaitsKeepsTheVM(t *testing.T) {
 		t.Fatal(err)
 	}
 	answer := make(chan terminalproto.VMEndResult, 1)
-	go func() { answer <- vmEnd(config)(context.Background(), "vm-a", false) }()
+	go func() { answer <- vmEnd(config)(context.Background(), terminalproto.VMEnd{Name: "vm-a"}) }()
 	// Long enough for the request to have read the settings and be waiting.
 	time.Sleep(500 * time.Millisecond)
 	if err := editAgentConfig(config, func(c *agentConfig) error { c.Locked = true; return nil }); err != nil {
@@ -1642,8 +1642,197 @@ func TestAVMThatCannotBeEndedSaysWhy(t *testing.T) {
 	if r := endVM(t, config, "vm-a", false); r != want {
 		t.Fatalf("the answer: %+q", r.Detail)
 	}
-	if r := vmEnd(filepath.Join(t.TempDir(), "none.json"))(t.Context(), "vm-a", false); r != (terminalproto.VMEndResult{Reason: terminalproto.VMMakeDenied}) {
+	if r := vmEnd(filepath.Join(t.TempDir(), "none.json"))(t.Context(), terminalproto.VMEnd{Name: "vm-a"}); r != (terminalproto.VMEndResult{Reason: terminalproto.VMMakeDenied}) {
 		t.Fatalf("unreadable settings: %+v", r)
+	}
+}
+
+// bringing replaces Land for a test: it records what it was asked once the VM had stopped, and answers what it is given.
+func bringing(t *testing.T, h *vmhost.Host, landed vmhost.Landed, err error) *[]string {
+	t.Helper()
+	old := vmLand
+	t.Cleanup(func() { vmLand = old })
+	var asked []string
+	vmLand = func(_ context.Context, out, dir, vm string) (vmhost.Landed, error) {
+		if vms, _ := h.List(); len(vms) != 1 || vms[0].Running {
+			t.Errorf("work was landed from a VM that had not stopped: %+v", vms)
+		}
+		asked = append(asked, out, dir, vm)
+		return landed, err
+	}
+	return &asked
+}
+
+func bringVM(t *testing.T, config, name, dir string) terminalproto.VMEndResult {
+	t.Helper()
+	r := vmEnd(config)(t.Context(), terminalproto.VMEnd{Name: name, Bring: &terminalproto.VMBring{Dir: dir}})
+	if _, err := terminalproto.Encode(terminalproto.Message{Version: terminalproto.Version, RequestID: "vm-request-0000001", Generation: 1, Body: r}); err != nil {
+		t.Fatalf("an answer the controller would refuse: %+v", r)
+	}
+	return r
+}
+
+func TestABringLandsTheWorkThenDestroysTheVM(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	vmOK(t, config, "start", "vm-a")
+	folder := filepath.Join(loaded(t, config).Home, "site")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	asked := bringing(t, h, vmhost.Landed{Branch: "reet/vm-vm-a", Files: 2, Names: []string{"a.go", "b.go"}}, nil)
+	want := terminalproto.VMEndResult{Work: &terminalproto.VMWork{Branch: "reet/vm-vm-a", Files: 2, Names: []string{"a.go", "b.go"}}}
+	if r := bringVM(t, config, "vm-a", folder); !reflect.DeepEqual(r, want) {
+		t.Fatalf("the answer: %+v", r)
+	}
+	resolved, _ := filepath.EvalSymlinks(folder)
+	if want := []string{filepath.Join(h.Dir, "vm-a", "out.raw"), resolved, "vm-a"}; !reflect.DeepEqual(*asked, want) {
+		t.Fatalf("Land was asked %q, want %q", *asked, want)
+	}
+	if _, err := os.Stat(filepath.Join(h.Dir, "vm-a")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the VM directory is still there:", err)
+	}
+}
+
+func TestABringThatCannotLandKeepsTheVM(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	vmOK(t, config, "start", "vm-a")
+	home := loaded(t, config).Home
+	folder := filepath.Join(home, "site")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const kept = " The VM is kept: start it again on Machines."
+	sentence := "Nothing came back from reet microVM vm-a to " + folder + ", as the work could not be read."
+	asked := bringing(t, h, vmhost.Landed{}, errors.New(sentence))
+	if r := bringVM(t, config, "vm-a", folder); r != (terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: sentence + kept}) {
+		t.Fatalf("the answer: %+v", r)
+	}
+	// A folder that has gone is said where it was looked for, and nothing is landed; nor is anything landed beside home.
+	for _, dir := range []string{filepath.Join(home, "gone"), home} {
+		want := dir + " is not a project folder in this machine's home, so the work of reet microVM vm-a was not brought back." + kept
+		if r := bringVM(t, config, "vm-a", dir); r != (terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: want}) {
+			t.Fatalf("%s: %+v", dir, r)
+		}
+	}
+	if len(*asked) != 3 {
+		t.Fatalf("Land was asked %d times, want once", len(*asked)/3)
+	}
+	// A long sentence is cut to make room for the kept one.
+	asked = bringing(t, h, vmhost.Landed{}, errors.New(strings.Repeat("x", 400)))
+	if r := bringVM(t, config, "vm-a", folder); len(r.Detail) != terminalproto.MaxVMMakeDetail || !strings.HasSuffix(r.Detail, kept) {
+		t.Fatalf("a long sentence: %q", r.Detail)
+	}
+	// A lock refuses it, as a destroy is refused.
+	if err := editAgentConfig(config, func(c *agentConfig) error { c.Locked = true; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if r := bringVM(t, config, "vm-a", folder); r != (terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: "This machine is locked. Run reet agent unlock first."}) {
+		t.Fatalf("on a locked machine: %+v", r)
+	}
+	if len(*asked) != 3 {
+		t.Fatalf("Land was asked %d times, want once", len(*asked)/3)
+	}
+	if vms, _ := h.List(); len(vms) != 1 || vms[0].Name != "vm-a" || vms[0].Running {
+		t.Fatalf("the kept VM: %+v", vms)
+	}
+}
+
+// Land's own sentence that the VM can be started again is not said twice.
+func TestABringSaysStartAgainOnce(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	vmOK(t, config, "start", "vm-a")
+	folder := filepath.Join(loaded(t, config).Home, "site")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sentence := "Nothing came back from reet microVM vm-a to " + folder + ", as the work could not be read. Start the VM again on Machines to give its work back."
+	bringing(t, h, vmhost.Landed{}, errors.New(sentence))
+	if r := bringVM(t, config, "vm-a", folder); r.Detail != sentence+" The VM is kept." {
+		t.Fatalf("the answer: %q", r.Detail)
+	}
+}
+
+// A VM that had no work to bring back and could not be removed says so, with no empty place for the work.
+func TestABringWithNoWorkThatCannotRemoveTheVMSaysSo(t *testing.T) {
+	onLinux(t)
+	config, _ := vmMachine(t)
+	vmOK(t, config, "on")
+	vmOK(t, config, "start", "vm-a")
+	folder := filepath.Join(loaded(t, config).Home, "site")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := vmLand
+	t.Cleanup(func() { vmLand = old })
+	vmLand = func(context.Context, string, string, string) (vmhost.Landed, error) {
+		// A lock taken while the work was landed refuses the destroy.
+		if err := editAgentConfig(config, func(c *agentConfig) error { c.Locked = true; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		return vmhost.Landed{}, nil
+	}
+	want := "reet microVM vm-a had no work to bring back, and the VM could not be removed: This machine is locked. Run reet agent unlock first."
+	if r := bringVM(t, config, "vm-a", folder); r.Detail != want {
+		t.Fatalf("the answer: %q", r.Detail)
+	}
+}
+
+// The folder is checked before the VM is stopped: a bring to a folder that cannot take the work leaves the VM running.
+func TestABringToAFolderThatCannotTakeTheWorkLeavesTheVMRunning(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	vmOK(t, config, "start", "vm-a")
+	asked := bringing(t, h, vmhost.Landed{}, nil)
+	gone := filepath.Join(loaded(t, config).Home, "gone")
+	if r := bringVM(t, config, "vm-a", gone); !strings.HasPrefix(r.Detail, gone+" is not a project folder") {
+		t.Fatalf("the answer: %q", r.Detail)
+	}
+	if vms, _ := h.List(); len(vms) != 1 || !vms[0].Running || len(*asked) != 0 {
+		t.Fatalf("the VM after a refused bring: %+v, Land asked %q", vms, *asked)
+	}
+}
+
+// While a bring is under way the VM cannot be started from the machine's own command; a mark left by an agent that
+// was stopped part way is cleared when it next starts.
+func TestAStartIsRefusedWhileABringIsUnderWay(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	vmOK(t, config, "start", "vm-a")
+	folder := filepath.Join(loaded(t, config).Home, "site")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := vmLand
+	t.Cleanup(func() { vmLand = old })
+	var during error
+	vmLand = func(context.Context, string, string, string) (vmhost.Landed, error) {
+		_, during = vm(t, config, "start", "vm-a")
+		return vmhost.Landed{}, errors.New("not landed")
+	}
+	bringVM(t, config, "vm-a", folder)
+	if want := "vm-a is bringing its work back to its folder. Start it once that has finished."; during == nil || during.Error() != want {
+		t.Fatalf("a start during the bring: %v", during)
+	}
+	if vms, _ := h.List(); len(vms) != 1 || vms[0].Running {
+		t.Fatalf("the kept VM: %+v", vms)
+	}
+	if _, err := vm(t, config, "start", "vm-a"); err != nil {
+		t.Fatalf("a start after the bring: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(h.Dir, "vm-a.bringing"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	vmSweepUnfinished(loaded(t, config))
+	if _, err := os.Lstat(filepath.Join(h.Dir, "vm-a.bringing")); !os.IsNotExist(err) {
+		t.Fatalf("a starting agent kept a bring's mark: %v", err)
 	}
 }
 
@@ -1703,7 +1892,7 @@ func TestAgentVMPrepareRemembersItsAgent(t *testing.T) {
 		t.Fatalf("prepare with no agent: %q", out)
 	}
 	// A template reet made has the bridge a fenced VM needs; one put there by hand may not.
-	if c := loaded(t, config); c.VMs.TemplateAgent != "none" || !c.VMs.TemplateFenceable {
+	if c := loaded(t, config); c.VMs.TemplateAgent != "none" || !c.VMs.TemplateFenceable || !c.VMs.TemplateCopies {
 		t.Fatalf("stored %+v", c.VMs)
 	}
 	for _, mode := range []string{"status", "on"} {
@@ -1740,7 +1929,7 @@ func TestAgentVMMistypedCommandIsCorrected(t *testing.T) {
 // againVM is a controller asking this machine to start a VM it kept.
 func againVM(t *testing.T, config, name string) terminalproto.VMMakeResult {
 	t.Helper()
-	r := vmMake(config, "test")(t.Context(), name, true)
+	r := vmMake(config, "test")(t.Context(), terminalproto.VMMake{Name: name, Again: true})
 	if _, err := terminalproto.Encode(terminalproto.Message{Version: terminalproto.Version, RequestID: "vm-request-0000001", Generation: 1, Body: r}); err != nil {
 		t.Fatalf("an answer the controller would refuse: %+v", r)
 	}
@@ -2216,5 +2405,352 @@ func TestASignInIsKeptWithoutTheSpacesAroundIt(t *testing.T) {
 	vmOK(t, config, "signin", "set", "CLAUDE_CODE_OAUTH_TOKEN")
 	if got := loaded(t, config).VMs.SignIns["CLAUDE_CODE_OAUTH_TOKEN"]; got != "sk-ant-oat01-hidden-value" {
 		t.Fatalf("stored %q, want the value without the spaces and line ending around it", got)
+	}
+}
+
+// keptCheck writes check.json for h as a machine that last checked age ago, with the template's stamp moved by skew bytes.
+func keptCheck(t *testing.T, h *vmhost.Host, age time.Duration, skew int64, missing ...string) {
+	t.Helper()
+	if err := os.MkdirAll(h.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.Template(), []byte("template"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	size, at := vmTemplateStamp(h)
+	b, _ := json.Marshal(vmKeptCheck{Missing: missing, TemplateSize: size + skew, TemplateAt: at, CheckedAt: time.Now().Add(-age).UnixMilli()})
+	if err := os.WriteFile(vmCheckFile(h), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// blockedCheck holds the background check until the test ends, then waits for it to keep its answer so that
+// it does not write into a directory that is being removed.
+func blockedCheck(t *testing.T, h *vmhost.Host) {
+	t.Helper()
+	release := make(chan struct{})
+	vmCheck = func(*vmhost.Host, agentConfig, bool) []string { <-release; return nil }
+	t.Cleanup(func() {
+		close(release)
+		for range 400 {
+			var k vmKeptCheck
+			if b, err := os.ReadFile(vmCheckFile(h)); err == nil && json.Unmarshal(b, &k) == nil && time.Since(time.UnixMilli(k.CheckedAt)) < time.Minute {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	})
+}
+
+func TestTheVMReportSaysTheKeptAnswerAtOnce(t *testing.T) {
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	keptCheck(t, h, time.Hour, 0, "passt is not installed.")
+	blockedCheck(t, h)
+	if r := vmHostReport(config)(); r == nil || len(r.Missing) != 1 || r.Missing[0] != "passt is not installed." {
+		t.Fatalf("the first report: %+v", r)
+	}
+}
+
+func TestTheVMReportIgnoresAKeptAnswerForAnotherTemplate(t *testing.T) {
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	keptCheck(t, h, time.Hour, 1, "passt is not installed.")
+	blockedCheck(t, h)
+	if r := vmHostReport(config)(); r == nil || len(r.Missing) != 1 || r.Missing[0] != vmChecking {
+		t.Fatalf("the first report: %+v", r)
+	}
+}
+
+func TestTheVMReportIgnoresAKeptAnswerADayOld(t *testing.T) {
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	keptCheck(t, h, 25*time.Hour, 0, "passt is not installed.")
+	blockedCheck(t, h)
+	if r := vmHostReport(config)(); r == nil || len(r.Missing) != 1 || r.Missing[0] != vmChecking {
+		t.Fatalf("a day-old answer: %+v", r)
+	}
+	if err := os.WriteFile(vmCheckFile(h), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := vmHostReport(config)(); r == nil || len(r.Missing) != 1 || r.Missing[0] != vmChecking {
+		t.Fatalf("garbage: %+v", r)
+	}
+}
+
+func TestTheVMReportKeepsEachAnswer(t *testing.T) {
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	if err := os.MkdirAll(h.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.Template(), []byte("template"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	kept := keptSignal(t)
+	report := vmHostReport(config)
+	report()
+	<-kept
+	size, at := vmTemplateStamp(h)
+	var k vmKeptCheck
+	if b, err := os.ReadFile(vmCheckFile(h)); err != nil || json.Unmarshal(b, &k) != nil {
+		t.Fatalf("no kept check: %v", err)
+	}
+	if len(k.Missing) != 0 || k.TemplateSize != size || k.TemplateAt != at || k.CheckedAt == 0 {
+		t.Fatalf("kept: %+v", k)
+	}
+	vmOK(t, config, "off")
+	report()
+	if _, err := os.Stat(vmCheckFile(h)); err == nil {
+		t.Fatal("VMs off kept the check")
+	}
+}
+
+// keptSignal says each time the report has kept an answer in check.json.
+func keptSignal(t *testing.T) <-chan struct{} {
+	t.Helper()
+	kept, old := make(chan struct{}, 8), vmKeepCheck
+	vmKeepCheck = func(h *vmhost.Host, k vmKeptCheck) { old(h, k); kept <- struct{}{} }
+	t.Cleanup(func() { vmKeepCheck = old })
+	return kept
+}
+
+// A machine whose settings cannot be read says nothing, and keeps its check for when they can be read again.
+func TestTheVMReportKeepsItsCheckWhenTheSettingsCannotBeRead(t *testing.T) {
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	keptCheck(t, h, time.Hour, 0, "passt is not installed.")
+	if err := editAgentConfig(config, func(c *agentConfig) error { c.Hostname = "another-machine"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if r := vmHostReport(config)(); r != nil {
+		t.Fatalf("unreadable settings reported %+v", r)
+	}
+	if _, err := os.Stat(vmCheckFile(h)); err != nil {
+		t.Fatalf("unreadable settings removed the kept check: %v", err)
+	}
+}
+
+// While VMs are off the report removes the kept check once, and does not touch the folder at each report after.
+func TestTheVMReportForgetsTheKeptCheckOnce(t *testing.T) {
+	config, h := vmMachine(t)
+	keptCheck(t, h, time.Hour, 0, "passt is not installed.")
+	report := vmHostReport(config)
+	if r := report(); r != nil {
+		t.Fatalf("VMs off reported %+v", r)
+	}
+	if _, err := os.Stat(vmCheckFile(h)); err == nil {
+		t.Fatal("VMs off kept the check")
+	}
+	keptCheck(t, h, time.Hour, 0, "written by no report")
+	report()
+	if _, err := os.Stat(vmCheckFile(h)); err != nil {
+		t.Fatalf("a second report while off touched the folder again: %v", err)
+	}
+}
+
+// A check that answers after VMs were turned off says nothing about the machine, and is not kept.
+func TestTheVMReportDropsAnAnswerThatComesAfterOff(t *testing.T) {
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	asked, release := make(chan struct{}), make(chan struct{})
+	vmCheck = func(*vmhost.Host, agentConfig, bool) []string { close(asked); <-release; return []string{"late"} }
+	report := vmHostReport(config)
+	report()
+	<-asked
+	// vmSetOn, as the command's on would run a check of its own.
+	if err := vmSetOn(config, false); err != nil {
+		t.Fatal(err)
+	}
+	report()
+	if err := vmSetOn(config, true); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	// The next check starts only once the late one has finished; by then a kept late answer would be on disk.
+	again := make(chan bool, 1)
+	vmCheck = func(*vmhost.Host, agentConfig, bool) []string {
+		_, err := os.Stat(vmCheckFile(h))
+		again <- err == nil
+		return nil
+	}
+	kept := keptSignal(t)
+	for {
+		if r := report(); r == nil || (len(r.Missing) == 1 && r.Missing[0] == "late") {
+			t.Fatalf("a report after the late answer: %+v", r)
+		}
+		select {
+		case late := <-again:
+			<-kept
+			if late {
+				t.Fatal("the late answer was kept")
+			}
+			return
+		default:
+			runtime.Gosched()
+		}
+	}
+}
+
+// A copy is of a folder in the machine's home, never home itself: anything else is refused before a VM is made.
+func TestAVMMadeWithACopyRefusesHomeAndFoldersOutsideIt(t *testing.T) {
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	home := loaded(t, config).Home
+	outside, missing := t.TempDir(), filepath.Join(home, "missing")
+	out, in := filepath.Join(home, "out"), filepath.Join(home, "in")
+	if err := os.Symlink(outside, out); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(home, in); err != nil {
+		t.Fatal(err)
+	}
+	for dir, want := range map[string]string{
+		"":      "No folder was named to copy into a reet microVM.",
+		home:    "This machine's home folder cannot be copied into a reet microVM.",
+		outside: outside + " is not a folder in this machine's home, so it cannot be copied into a reet microVM.",
+		missing: missing + " is not a folder in this machine's home, so it cannot be copied into a reet microVM.",
+		out:     out + " is not a folder in this machine's home, so it cannot be copied into a reet microVM.",
+		in:      "This machine's home folder cannot be copied into a reet microVM.",
+	} {
+		r := vmMake(config, "test")(t.Context(), terminalproto.VMMake{Name: "vm-a", Copy: &terminalproto.VMCopy{Dir: dir, Name: "site"}})
+		if r != vmFailed(want) {
+			t.Fatalf("a copy of %s: %+v", dir, r)
+		}
+		if _, err := os.Lstat(filepath.Join(h.Dir, "vm-a")); !os.IsNotExist(err) {
+			t.Fatalf("a copy of %s made a VM directory: %v", dir, err)
+		}
+	}
+}
+
+// A folder over the cap is said in the project's own name, offering GitHub only where it has a remote.
+func TestAVMMadeWithACopyOver2GBSaysSo(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	folder := filepath.Join(loaded(t, config).Home, "site")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Sparse, so it holds 2.5 GB as git and the cap count it, and nothing on this disk.
+	if err := os.WriteFile(filepath.Join(folder, "big.bin"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(filepath.Join(folder, "big.bin"), 5<<29); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		copy terminalproto.VMCopy
+		want string
+	}{
+		{terminalproto.VMCopy{Dir: folder, Name: "site"}, "site holds 2.5 GB, and a folder copied into a reet microVM may hold 2 GB at most. Start from GitHub instead, or add what makes it large to .gitignore."},
+		{terminalproto.VMCopy{Dir: folder, Name: "site", NoRemote: true}, "site holds 2.5 GB, and a folder copied into a reet microVM may hold 2 GB at most. Add what makes it large to .gitignore."},
+	} {
+		r := vmMake(config, "test")(t.Context(), terminalproto.VMMake{Name: "vm-a", Copy: &c.copy})
+		if r != vmFailed(c.want) {
+			t.Fatalf("a copy over the cap: %+v", r)
+		}
+		if _, err := os.Lstat(filepath.Join(h.Dir, "vm-a")); !os.IsNotExist(err) {
+			t.Fatalf("a refused copy left a VM directory: %v", err)
+		}
+		if _, err := os.Lstat(vmMaking(h, "vm-a")); !os.IsNotExist(err) {
+			t.Fatalf("a refused copy left its mark: %v", err)
+		}
+	}
+}
+
+// copyFolder is a small folder in the machine's home to copy into a VM.
+func copyFolder(t *testing.T, config string) string {
+	t.Helper()
+	folder := filepath.Join(loaded(t, config).Home, "site")
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "a.txt"), []byte("a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return folder
+}
+
+// A copy that takes the whole window for making a VM says so in the project's name, not that the VM did not enrol.
+func TestAVMMadeWithACopyThatTookTooLongSaysSo(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	folder := copyFolder(t, config)
+	for _, c := range []struct {
+		copy terminalproto.VMCopy
+		want string
+	}{
+		{terminalproto.VMCopy{Dir: folder, Name: "site"}, "Copying site into a reet microVM took too long. Start from GitHub instead, or add what makes it large to .gitignore."},
+		{terminalproto.VMCopy{Dir: folder, Name: "site", NoRemote: true}, "Copying site into a reet microVM took too long. Add what makes it large to .gitignore."},
+	} {
+		ctx, cancel := context.WithCancel(t.Context())
+		vmServe = func(context.Context, *vmhost.Host, string, map[string]string, func() (vmhost.Enrolment, error)) (vmhost.Served, error) {
+			cancel() // the window closes while the guest is still unpacking
+			return vmhost.Served{}, nil
+		}
+		if r := vmMake(config, "test")(ctx, terminalproto.VMMake{Name: "vm-a", Copy: &c.copy}); r != vmFailed(c.want) {
+			t.Fatalf("a copy that took too long: %+v", r)
+		}
+		if _, err := os.Lstat(filepath.Join(h.Dir, "vm-a")); !os.IsNotExist(err) {
+			t.Fatalf("a copy that took too long left its VM: %v", err)
+		}
+	}
+}
+
+// A copy with no room on the disk for it and for the work that comes back is refused before anything is written.
+func TestAVMMadeWithACopyWithNoRoomSaysSo(t *testing.T) {
+	onLinux(t)
+	config, h := vmMachine(t)
+	vmOK(t, config, "on")
+	folder := copyFolder(t, config)
+	old := vmhost.FreeBytes
+	vmhost.FreeBytes = func(string) (int64, error) { return 1 << 30, nil }
+	t.Cleanup(func() { vmhost.FreeBytes = old })
+	r := vmMake(config, "test")(t.Context(), terminalproto.VMMake{Name: "vm-a", Copy: &terminalproto.VMCopy{Dir: folder, Name: "site"}})
+	if want := "site needs 2.1 GB free on this machine to be copied into a reet microVM, and 1.0 GB is free. Free some room, then start again."; r != vmFailed(want) {
+		t.Fatalf("a copy with no room: %+v", r)
+	}
+	if _, err := os.Lstat(filepath.Join(h.Dir, "vm-a")); !os.IsNotExist(err) {
+		t.Fatalf("a copy with no room left a VM directory: %v", err)
+	}
+}
+
+// A guest user whose ids are not numbers from 0 to 2^31-1 is refused, never taken as root or wrapped round.
+func TestAGuestUserWithoutNumericIDsIsRefused(t *testing.T) {
+	for _, u := range []user.User{{Username: "ubuntu", Uid: "x", Gid: "1000"}, {Username: "ubuntu", Uid: "1000", Gid: ""},
+		{Username: "ubuntu", Uid: "-1", Gid: "1000"}, {Username: "ubuntu", Uid: "1000", Gid: "4294967296"}} {
+		if _, _, err := vmGuestIDs(&u); err == nil {
+			t.Fatalf("%+v was taken", u)
+		}
+	}
+	if uid, gid, err := vmGuestIDs(&user.User{Username: "ubuntu", Uid: "1000", Gid: "1001"}); err != nil || uid != 1000 || gid != 1001 {
+		t.Fatalf("1000:1001 gave %d:%d %v", uid, gid, err)
+	}
+}
+
+// The size is rounded up to a tenth, so a folder just over the cap never reads as within it.
+func TestTheSizeOverTheCapIsRoundedUp(t *testing.T) {
+	for bytes, want := range map[int64]string{2<<30 + 1: "2.1", 2190433321: "2.1", 5 << 29: "2.5", 3 << 30: "3.0"} {
+		if got := vmTooLarge(terminalproto.VMCopy{Name: "site", NoRemote: true}, bytes); !strings.HasPrefix(got, "site holds "+want+" GB,") {
+			t.Errorf("%d bytes: %q", bytes, got)
+		}
+	}
+}
+
+// Only a template with reet-work.service can take a folder, so only one prepare made says so.
+func TestTheReportSaysCopyOnlyForATemplateThatCan(t *testing.T) {
+	config, _ := vmMachine(t)
+	vmOK(t, config, "on")
+	report := vmHostReport(config)
+	if r := reported(t, report); r.Copy {
+		t.Fatalf("a template nothing is known of copies: %+v", r)
+	}
+	if err := editAgentConfig(config, func(c *agentConfig) error { c.VMs.TemplateCopies = true; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if r := reported(t, report); !r.Copy {
+		t.Fatalf("a template prepare made does not copy: %+v", r)
 	}
 }

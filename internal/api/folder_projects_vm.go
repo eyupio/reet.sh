@@ -80,8 +80,13 @@ func (s *server) vmForClone(id string, job *cloneJob) (vm, host store.SyncAgent,
 	if !s.terminals.Ready(uid, host.ID) && !s.terminals.Locked(uid, host.ID) {
 		return vm, host, "machine_offline", host.Host + " is offline. Try again when it's back."
 	}
+	req := terminalproto.VMMake{Name: name}
+	if job.copy {
+		// Only a saved project's folder is ever sent; the host checks it is a folder in its home.
+		req.Copy = &terminalproto.VMCopy{Dir: job.like.Dir, Name: job.like.Name, NoRemote: job.like.Origin == "" && job.like.Remote == ""}
+	}
 	ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.VMMakeCallTimeout)
-	result, err := s.terminals.MakeVM(ctx, uid, host.ID, terminalproto.VMMake{Name: name})
+	result, err := s.terminals.MakeVM(ctx, uid, host.ID, req)
 	cancel()
 	unknown := host.Host + " did not answer in time, so " + name + " may still be there. Look under " + host.Host + " on Machines."
 	switch {
@@ -128,11 +133,13 @@ func (s *server) vmForClone(id string, job *cloneJob) (vm, host store.SyncAgent,
 		case <-time.After(min(vmLookEvery, vmConnectWait)):
 		}
 	}
-	if caps, err := s.st.RemoteCapabilitiesFor(uid, vm.ID); err != nil || !caps.Capabilities.RepoClone {
+	if caps, err := s.st.RemoteCapabilitiesFor(uid, vm.ID); !job.copy && !job.empty && (err != nil || !caps.Capabilities.RepoClone) {
 		return failed("repo_clone_unsupported", name+" cannot clone: its template has no git or no GitHub CLI. Run reet agent vm prepare on "+host.Host+" again.")
 	}
 	job.agent = vm.ID
-	s.clones.stage(id, stageClone)
+	if !job.empty {
+		s.clones.stage(id, stageClone)
+	}
 	return vm, host, "", ""
 }
 

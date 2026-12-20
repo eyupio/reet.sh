@@ -90,6 +90,8 @@ type backlogInput struct {
 	Chat      bool               `json:"chat"`
 	Trust     bool               `json:"trust"`
 	Images    []store.DraftImage `json:"images"`
+	VM        bool               `json:"vm"`
+	VMFrom    string             `json:"vmFrom"`
 	Version   int64              `json:"version"`
 }
 
@@ -98,7 +100,7 @@ func (s *server) sessionBacklogSave(w http.ResponseWriter, r *http.Request) {
 	if !backlogBody(w, r, &in) {
 		return
 	}
-	d := store.SessionDraft{ID: r.PathValue("id"), Title: strings.TrimSpace(in.Title), Prompt: in.Prompt, AgentID: in.AgentID, ProjectID: in.ProjectID, Dir: in.Dir, Tool: in.Tool, Model: strings.TrimSpace(in.Model), Effort: in.Effort, Provider: strings.TrimSpace(in.Provider), Idea: in.Idea, Yolo: in.Yolo, Worktree: in.Worktree, Base: strings.TrimSpace(in.Base), Chat: in.Chat, Trust: in.Trust, Images: in.Images, Version: in.Version}
+	d := store.SessionDraft{ID: r.PathValue("id"), Title: strings.TrimSpace(in.Title), Prompt: in.Prompt, AgentID: in.AgentID, ProjectID: in.ProjectID, Dir: in.Dir, Tool: in.Tool, Model: strings.TrimSpace(in.Model), Effort: in.Effort, Provider: strings.TrimSpace(in.Provider), Idea: in.Idea, Yolo: in.Yolo, Worktree: in.Worktree, Base: strings.TrimSpace(in.Base), Chat: in.Chat, Trust: in.Trust, Images: in.Images, VM: in.VM, VMFrom: in.VMFrom, Version: in.Version}
 	bad := func(message string) { writeJSON(w, 422, map[string]string{"error": message}) }
 	emptyIdea := d.Title == "" && d.Prompt == ""
 	if d.Idea && emptyIdea {
@@ -158,6 +160,10 @@ func (s *server) sessionBacklogSave(w http.ResponseWriter, r *http.Request) {
 			bad("Choose the project's own machine and folder.")
 			return
 		}
+	}
+	if d.VMFrom != "" && !d.VM || d.VMFrom != "" && d.VMFrom != "github" && d.VMFrom != "folder" {
+		bad("Choose where a reet microVM gets its code: github or folder.")
+		return
 	}
 	baseWithoutWorktree := d.Base != "" && !d.Worktree
 	invalidBase := d.Base != "" && !terminalproto.ValidRefName(d.Base)
@@ -241,6 +247,8 @@ func (s *server) sessionBacklogStart(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Version int64  `json:"version"`
 		Prompt  string `json:"prompt"`
+		// VMProjectID is the temporary project on the VM the browser made for this item.
+		VMProjectID string `json:"vmProjectId"`
 	}
 	if !backlogBody(w, r, &in) {
 		return
@@ -259,13 +267,30 @@ func (s *server) sessionBacklogStart(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 422, map[string]string{"error": "This is an idea. Add a prompt and switch off Idea before starting it.", "code": "idea_not_startable"})
 		return
 	}
+	// A VM start runs in the project the browser made on a VM of the item's own machine, never on another's.
+	launchHost, launchDir, launchProject := cur.AgentID, cur.Dir, cur.ProjectID
+	if curErr == nil && cur.VM && in.VMProjectID == "" {
+		writeJSON(w, 422, map[string]string{"error": "This item starts in a reet microVM. Start it from the board, which makes one first.", "code": "vm_project_required"})
+		return
+	}
+	if in.VMProjectID != "" {
+		p, err := s.st.FolderProjectFor(s.uid(r), in.VMProjectID)
+		_, parent, onVM := s.vmHostOf(s.uid(r), p.Host)
+		// An item edited back to the machine since its VM was made does not start in that VM.
+		if err != nil || curErr != nil || !cur.VM || !p.Temporary || !onVM || parent.ID != cur.AgentID {
+			writeJSON(w, 422, map[string]string{"error": "That microVM is not one of this machine's, so the item was not started.", "code": "vm_project_mismatch"})
+			return
+		}
+		launchHost, launchDir, launchProject = p.Host, p.Dir, p.ID
+	}
 	// The worktree slug is resolved once and frozen with the prompt; a retry
 	// must not re-read a project that was renamed or changed since.
 	wtProject := ""
 	worktreeProject := curErr == nil && cur.Worktree
-	hasChatProject := !cur.Chat && cur.ProjectID != ""
+	hasChatProject := !cur.Chat && launchProject != ""
 	if worktreeProject && hasChatProject {
-		if p, err := s.st.FolderProjectFor(s.uid(r), cur.ProjectID); err == nil && p.IsRepo {
+		// A copied project has no worktree: its sessions work in the copy, which is what comes back.
+		if p, err := s.st.FolderProjectFor(s.uid(r), launchProject); err == nil && p.IsRepo && p.CopiedFrom == "" {
 			wtProject = terminalproto.Slug(p.Name, "project")
 		}
 	}
@@ -274,11 +299,11 @@ func (s *server) sessionBacklogStart(w http.ResponseWriter, r *http.Request) {
 		backlogError(w, err)
 		return
 	}
-	if d.SessionID != "" && !s.terminalCreateRecorded(s.uid(r), d.AgentID, d.ID) {
+	if d.SessionID != "" && !s.terminalCreateRecorded(s.uid(r), launchHost, d.ID) {
 		writeJSON(w, 404, map[string]string{"error": "That session is no longer available. Create a new backlog item to start new work."})
 		return
 	}
-	launch := map[string]any{"agentId": d.AgentID, "requestId": d.ID, "title": d.Title, "cols": 100, "rows": 30, "tool": d.Tool, "model": d.Model, "effort": d.Effort, "dir": d.Dir, "projectId": d.ProjectID, "prompt": d.PreparedPrompt}
+	launch := map[string]any{"agentId": launchHost, "requestId": d.ID, "title": d.Title, "cols": 100, "rows": 30, "tool": d.Tool, "model": d.Model, "effort": d.Effort, "dir": launchDir, "projectId": launchProject, "prompt": d.PreparedPrompt}
 	// YOLO is checked by the normal create path (account setting, machine and
 	// agent) and audited there, exactly as for an active launch.
 	if d.Yolo {

@@ -107,7 +107,7 @@ func (f *browseAPI) connect(t *testing.T, agent string, caps terminalproto.Capab
 		case terminalproto.Reconcile:
 			reply.Body = terminalproto.Reconcile{Complete: true, Sessions: []terminalproto.SessionSnapshot{}}
 		case terminalproto.Browse, terminalproto.Branches, terminalproto.BranchPrunePlan, terminalproto.BranchPrune, terminalproto.BaseCheck, terminalproto.Inspect, terminalproto.RepoClone,
-			terminalproto.RepoCloneStatus, terminalproto.RepoCloneRemove, terminalproto.RepoList, terminalproto.VMEnd, terminalproto.VMMake:
+			terminalproto.RepoCloneStatus, terminalproto.RepoCloneRemove, terminalproto.RepoList, terminalproto.VMEnd, terminalproto.VMMake, terminalproto.ProjectWork:
 			f.mu.Lock()
 			f.asked = append(f.asked, op)
 			answer := f.answer
@@ -121,6 +121,12 @@ func (f *browseAPI) connect(t *testing.T, agent string, caps terminalproto.Capab
 				f.mu.Unlock()
 				return nil
 			}
+		case terminalproto.Create:
+			// Recorded, and running at once.
+			f.mu.Lock()
+			f.asked = append(f.asked, op)
+			f.mu.Unlock()
+			reply.Body = terminalproto.SessionChanged{State: terminalproto.Running}
 		default:
 			reply.Body = terminalproto.Result{Code: terminalproto.OK}
 		}

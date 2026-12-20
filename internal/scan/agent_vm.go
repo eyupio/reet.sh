@@ -28,6 +28,7 @@ import (
 	"unicode"
 
 	"github.com/eyupio/reet.sh/internal/clientconfig"
+	"github.com/eyupio/reet.sh/internal/terminalhost"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 	"github.com/eyupio/reet.sh/internal/vmegress"
 	"github.com/eyupio/reet.sh/internal/vmhost"
@@ -38,6 +39,9 @@ const agentVMUsage = "reet agent vm setup|status|on|off|only on|only off|limits|
 // vmStopGrace is how long a guest gets to shut itself down before its VM is
 // ended as a power cut would end it.
 const vmStopGrace = 60 * time.Second
+
+// vmBringGrace is how long a copied VM's guest gets to give its work back (reet-work.service stops within 110 s).
+const vmBringGrace = 2 * time.Minute
 
 // vmSettings is what this machine's owner decided about VMs here. Only a
 // command on the machine changes it. A limit of zero means the default.
@@ -66,6 +70,8 @@ type vmSettings struct {
 	CAs        []vmegress.CA       `json:"cas,omitempty"`
 	// TemplateFenceable is whether the template can run fenced.
 	TemplateFenceable bool `json:"templateFenceable,omitempty"`
+	// TemplateCopies is whether the template has reet-work.service, so a folder can be copied into a VM.
+	TemplateCopies bool `json:"templateCopies,omitempty"`
 	// Relays are the controller's relays spliced at the last fenced start, for status to show.
 	Relays []string `json:"relays,omitempty"`
 }
@@ -121,6 +127,39 @@ const vmPersonalToken = "This machine is enrolled with a personal token, and a V
 // vmCheckEvery is how long the report below keeps one check's answer.
 var vmCheckEvery = time.Minute
 
+// vmKeptFor is how old a check saved in check.json may be and still be shown at once after a restart.
+var vmKeptFor = 24 * time.Hour
+
+// vmKeptCheck is check.json: the last answer, and the template it was asked of.
+type vmKeptCheck struct {
+	Missing      []string
+	TemplateSize int64
+	TemplateAt   int64 // the template's ModTime, Unix seconds
+	CheckedAt    int64 // Unix ms
+}
+
+func vmCheckFile(h *vmhost.Host) string { return filepath.Join(h.Dir, "check.json") }
+
+// vmTemplateStamp is the template's size and ModTime in Unix seconds; zero for both when there is none.
+func vmTemplateStamp(h *vmhost.Host) (size, at int64) {
+	if info, err := os.Stat(h.Template()); err == nil {
+		return info.Size(), info.ModTime().Unix()
+	}
+	return 0, 0
+}
+
+// vmKeepCheck saves an answer beside the template; a failure only loses the head start. Tests replace it.
+var vmKeepCheck = func(h *vmhost.Host, k vmKeptCheck) {
+	b, err := json.Marshal(k)
+	if err != nil || os.MkdirAll(h.Dir, 0o700) != nil {
+		return
+	}
+	p := vmCheckFile(h)
+	if os.WriteFile(p+".new", b, 0o600) == nil && os.Rename(p+".new", p) != nil {
+		os.Remove(p + ".new")
+	}
+}
+
 // vmChecking is the one reason in a report whose check has not answered yet.
 const vmChecking = "It is still checking whether it can run VMs."
 
@@ -139,40 +178,64 @@ func vmHostReport(config string) func() *terminalproto.VMHost {
 		checked  time.Time
 		template int64 // the template's time when the kept answer was asked for
 		checking bool
+		loaded   bool
+		kept     = true // check.json may be there: one from an earlier run, or one written since VMs were last off
+		turn     int    // which spell of VMs being on a check belongs to; one from before off is dropped
 	)
-	forget := func() {
+	forget := func(c agentConfig) {
 		mu.Lock()
-		checked = time.Time{}
-		mu.Unlock()
+		defer mu.Unlock()
+		checked, turn = time.Time{}, turn+1
+		if !kept {
+			return
+		}
+		if h, err := vmHostFor(c); err == nil {
+			os.Remove(vmCheckFile(h))
+			kept = false
+		}
 	}
 	return func() *terminalproto.VMHost {
 		c, err := loadAgentConfig(config)
-		if err != nil || c.VMs == nil || !c.VMs.On {
-			forget()
+		if err != nil {
+			return nil // settings that cannot be read say nothing about VMs, so the kept check stays
+		}
+		if c.VMs == nil || !c.VMs.On {
+			forget(c)
 			return nil
 		}
 		h, err := vmHostFor(c)
 		if err != nil {
-			forget()
+			forget(c)
 			return nil
 		}
-		var made int64
-		if info, err := os.Stat(h.Template()); err == nil {
-			made = info.ModTime().Unix()
-		}
+		size, made := vmTemplateStamp(h)
 		mu.Lock()
+		if !loaded {
+			loaded = true
+			var k vmKeptCheck
+			b, err := os.ReadFile(vmCheckFile(h))
+			if err == nil && json.Unmarshal(b, &k) == nil && k.TemplateSize == size && k.TemplateAt == made &&
+				k.CheckedAt > 0 && time.Since(time.UnixMilli(k.CheckedAt)) < vmKeptFor {
+				missing, checked, template = k.Missing, time.UnixMilli(k.CheckedAt), made
+			}
+		}
 		if made != template {
 			checked = time.Time{}
 		}
 		if !checking && time.Since(checked) > vmCheckEvery {
 			checking = true
-			check := vmCheck
+			check, asked := vmCheck, turn
 			go func() {
 				h.List() // which stops a fenced VM's QEMU whose proxy has gone, and the other way round
 				found := check(h, c, true)
 				mu.Lock()
-				missing, checked, template, checking = found, time.Now(), made, false
-				mu.Unlock()
+				defer mu.Unlock()
+				checking = false
+				if asked != turn {
+					return
+				}
+				missing, checked, template, kept = found, time.Now(), made, true
+				vmKeepCheck(h, vmKeptCheck{Missing: found, TemplateSize: size, TemplateAt: made, CheckedAt: checked.UnixMilli()})
 			}()
 		}
 		known, found := !checked.IsZero(), missing
@@ -185,7 +248,7 @@ func vmHostReport(config string) func() *terminalproto.VMHost {
 		return &terminalproto.VMHost{
 			Missing: found[:min(len(found), terminalproto.MaxVMHostMissing)], TemplateAt: made,
 			MaxVMs: limits.MaxVMs, CPUs: limits.CPUs, MemoryMiB: limits.MemoryMiB, DiskGiB: limits.DiskGiB,
-			SignIns: names, Only: c.VMs.Only,
+			SignIns: names, Only: c.VMs.Only, Copy: c.VMs.TemplateCopies,
 		}
 	}
 }
@@ -203,6 +266,8 @@ var (
 		return h.Serve(ctx, name, values, enrol)
 	}
 	vmSecretIn io.Reader = os.Stdin
+	// vmLand brings a copied VM's work back beside its folder.
+	vmLand = vmhost.Land
 	// vmSignInWait is how long a start waits for the guest to take them.
 	vmSignInWait = 2 * time.Minute
 )
@@ -243,6 +308,9 @@ func vmEnrolment(ctx context.Context, c agentConfig, name, version string, as *a
 // file beside its directory, under a name no VM can have.
 func vmMaking(h *vmhost.Host, name string) string { return filepath.Join(h.Dir, name+".making") }
 
+// vmBringing marks a VM whose work is being brought back.
+func vmBringing(h *vmhost.Host, name string) string { return filepath.Join(h.Dir, name+".bringing") }
+
 // vmSweepUnfinished destroys the VMs a request was still making when the
 // agent last stopped. Restarted, updated or killed mid-make, it answered
 // nobody, QEMU outlived it, and nobody else would remove them. It runs when
@@ -251,6 +319,11 @@ func vmSweepUnfinished(c agentConfig) {
 	h, err := vmHostFor(c)
 	if err != nil {
 		return
+	}
+	// No bring is under way while the agent starts: a mark is one a stopped agent left.
+	bringing, _ := filepath.Glob(filepath.Join(h.Dir, "*.bringing"))
+	for _, mark := range bringing {
+		os.Remove(mark)
 	}
 	marks, _ := filepath.Glob(filepath.Join(h.Dir, "*.making"))
 	for _, mark := range marks {
@@ -283,11 +356,12 @@ func vmPlain(format string, a ...any) string {
 // vmEnd ends a VM for the machine's controller: shut down with its disk
 // kept, or destroyed. It does not need VMs to be on, which only stops new
 // ones. A VM the machine does not have is done already.
-func vmEnd(config string) func(context.Context, string, bool) terminalproto.VMEndResult {
+func vmEnd(config string) func(context.Context, terminalproto.VMEnd) terminalproto.VMEndResult {
 	failed := func(format string, a ...any) terminalproto.VMEndResult {
 		return terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: vmPlain(format, a...)}
 	}
-	return func(_ context.Context, name string, keep bool) terminalproto.VMEndResult {
+	return func(ctx context.Context, req terminalproto.VMEnd) terminalproto.VMEndResult {
+		name, keep := req.Name, req.Keep
 		c, err := loadAgentConfig(config)
 		if err != nil {
 			return terminalproto.VMEndResult{Reason: terminalproto.VMMakeDenied}
@@ -295,6 +369,9 @@ func vmEnd(config string) func(context.Context, string, bool) terminalproto.VMEn
 		h, err := vmHostFor(c)
 		if err != nil {
 			return failed("%v", err)
+		}
+		if req.Bring != nil {
+			return vmBring(ctx, config, c, h, name, req.Bring.Dir)
 		}
 		if !keep {
 			// A lock keeps what is on the machine. The gate refuses this too;
@@ -335,6 +412,62 @@ func vmEnd(config string) func(context.Context, string, bool) terminalproto.VMEn
 	}
 }
 
+// vmBring ends a copied VM by bringing its work back: the guest gets vmBringGrace to give its work, which is landed
+// beside dir, and only then is the VM destroyed. A VM whose work does not land is kept, shut down with its disk, so
+// it can be started again; its in.tar stays beside out.raw, which Land reads.
+func vmBring(ctx context.Context, config string, c agentConfig, h *vmhost.Host, name, dir string) terminalproto.VMEndResult {
+	failed := func(format string, a ...any) terminalproto.VMEndResult {
+		return terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: vmPlain(format, a...)}
+	}
+	// The kept sentence always ends the detail: what comes before it is cut to make room. One that already says the VM
+	// can be started again on Machines, as Land's can, is not told so twice.
+	keptAfter := func(format string, a ...any) terminalproto.VMEndResult {
+		said, kept := vmPlain(format, a...), " The VM is kept: start it again on Machines."
+		if strings.Contains(said, "again on Machines") {
+			kept = " The VM is kept."
+		}
+		cut := []rune(said)
+		cut = cut[:min(len(cut), terminalproto.MaxVMMakeDetail-len(kept))]
+		return terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: string(cut) + kept}
+	}
+	// A lock keeps what is on the machine, as it refuses a destroy.
+	if c.Locked {
+		return failed("This machine is locked. Run reet agent unlock first.")
+	}
+	if _, err := os.Lstat(filepath.Join(h.Dir, name)); errors.Is(err, os.ErrNotExist) {
+		return failed("This machine has no VM called %s, so no work came back from it.", name)
+	}
+	// The folder first: a bring that cannot land leaves the VM as it was.
+	folder, err := terminalhost.ResolveDir(c.Home, dir)
+	if home, _ := filepath.EvalSymlinks(c.Home); err == nil && folder == home {
+		err = errors.New("home") // a patch beside home would land outside it
+	}
+	if err != nil {
+		return keptAfter("%s is not a project folder in this machine's home, so the work of reet microVM %s was not brought back.", dir, name)
+	}
+	// Marked while it is under way, so the machine's own command does not start the VM again meanwhile.
+	mark := vmBringing(h, name)
+	if err := os.WriteFile(mark, nil, 0o600); err != nil {
+		return keptAfter("%v", err)
+	}
+	defer os.Remove(mark)
+	if err := h.Stop(name, vmBringGrace); err != nil {
+		return keptAfter("%v", err)
+	}
+	landed, err := vmLand(ctx, filepath.Join(h.Dir, name, "out.raw"), folder, name)
+	if err != nil {
+		return keptAfter("%v", err)
+	}
+	if err := h.DestroyUnless(name, vmRefuseLocked(config)); err != nil {
+		if at := landed.Branch + landed.Patch; at != "" {
+			return failed("The work of reet microVM %s came back as %s, and the VM could not be removed: %v", name, at, err)
+		}
+		return failed("reet microVM %s had no work to bring back, and the VM could not be removed: %v", name, err)
+	}
+	os.Remove(vmMaking(h, name))
+	return terminalproto.VMEndResult{Work: &terminalproto.VMWork{Branch: landed.Branch, Patch: landed.Patch, Files: landed.Files, Names: landed.Names}}
+}
+
 // vmAgain boots a VM this machine kept, because the controller asked, and
 // hands it its sign-ins again: they were in its memory only. It makes no VM
 // and removes none. One that does not take its sign-ins is shut down again,
@@ -365,7 +498,7 @@ func vmAgain(ctx context.Context, config, version string, c agentConfig, h *vmho
 		return failed("This machine has no VM called %s.", name)
 	}
 	h.Refuse = vmRefuseLocked(config)
-	values, err := vmStart(ctx, config, version, c, h, name, false)
+	values, err := vmStart(ctx, config, version, c, h, name, false, vmhost.StartOptions{})
 	if errors.Is(err, vmhost.ErrNotFenceable) {
 		return failed("%s", vmNotFenceable(name))
 	}
@@ -392,11 +525,12 @@ func vmAgain(ctx context.Context, config, version string, c agentConfig, h *vmho
 // the lock are read at each call. It never touches a VM the machine already
 // has, unless asked to start that one again (vmAgain). ctx is the request's:
 // when the controller stops listening, it ends.
-func vmMake(config, version string) func(context.Context, string, bool) terminalproto.VMMakeResult {
+func vmMake(config, version string) func(context.Context, terminalproto.VMMake) terminalproto.VMMakeResult {
 	failed := func(format string, a ...any) terminalproto.VMMakeResult {
 		return terminalproto.VMMakeResult{Reason: terminalproto.VMMakeFailed, Detail: vmPlain(format, a...)}
 	}
-	return func(ctx context.Context, name string, again bool) terminalproto.VMMakeResult {
+	return func(ctx context.Context, req terminalproto.VMMake) terminalproto.VMMakeResult {
+		name, again := req.Name, req.Again
 		c, err := loadAgentConfig(config)
 		if err != nil || c.VMs == nil || !c.VMs.On {
 			return terminalproto.VMMakeResult{Reason: terminalproto.VMMakeDenied}
@@ -410,6 +544,20 @@ func vmMake(config, version string) func(context.Context, string, bool) terminal
 		}
 		if missing := vmCheck(h, c, true); len(missing) > 0 {
 			return failed("This machine cannot host VMs yet. %s", strings.Join(missing, " "))
+		}
+		var copied vmhost.StartOptions
+		if req.Copy != nil {
+			if req.Copy.Dir == "" {
+				return failed("No folder was named to copy into a reet microVM.")
+			}
+			dir, err := terminalhost.ResolveDir(c.Home, req.Copy.Dir)
+			if home, _ := filepath.EvalSymlinks(c.Home); err == nil && dir == home {
+				return failed("This machine's home folder cannot be copied into a reet microVM.")
+			}
+			if err != nil {
+				return failed("%s is not a folder in this machine's home, so it cannot be copied into a reet microVM.", req.Copy.Dir)
+			}
+			copied = vmhost.StartOptions{CopyFrom: dir, CopyName: terminalproto.VMWorkName(req.Copy.Dir), Ctx: ctx}
 		}
 		// Asked when the start has its turn, with the machine's VMs held to
 		// it: only a name with nothing under it is started, so nothing the
@@ -432,10 +580,20 @@ func vmMake(config, version string) func(context.Context, string, bool) terminal
 			marked = true
 			return nil
 		}
-		values, err := vmStart(ctx, config, version, c, h, name, false)
+		values, err := vmStart(ctx, config, version, c, h, name, false, copied)
 		if err != nil {
 			if marked {
 				os.Remove(mark)
+			}
+			if large := (vmhost.ErrTooLarge{}); errors.As(err, &large) {
+				return failed("%s", vmTooLarge(*req.Copy, large.Bytes))
+			}
+			if room := (vmhost.ErrNoRoom{}); errors.As(err, &room) {
+				return failed("%s needs %s GB free on this machine to be copied into a reet microVM, and %s GB is free. Free some room, then start again.",
+					req.Copy.Name, vmGB(room.Need, true), vmGB(room.Free, false))
+			}
+			if req.Copy != nil && ctx.Err() != nil {
+				return failed("%s", vmTooSlow(*req.Copy))
 			}
 			return failed("%v", err)
 		}
@@ -452,6 +610,9 @@ func vmMake(config, version string) func(context.Context, string, bool) terminal
 		case served.Enrolled && err == nil:
 			os.Remove(mark)
 			return terminalproto.VMMakeResult{}
+		case req.Copy != nil && ctx.Err() != nil:
+			// The window closed: packing, booting and unpacking the copy took it, whatever the guest got to.
+			why = vmTooSlow(*req.Copy)
 		case served.Enrolled:
 			why = name + " enrolled and did not take its sign-ins."
 		case as.Load() != nil:
@@ -468,6 +629,34 @@ func vmMake(config, version string) func(context.Context, string, bool) terminal
 		os.Remove(mark)
 		return failed("%s", why)
 	}
+}
+
+// vmTooLarge is why a folder over the cap was not copied, offering GitHub only where the project has a remote. The
+// size is rounded up, so a folder just over the cap never reads as 2.0 GB.
+func vmTooLarge(c terminalproto.VMCopy, bytes int64) string {
+	return fmt.Sprintf("%s holds %s GB, and a folder copied into a reet microVM may hold 2 GB at most.", c.Name, vmGB(bytes, true)) + vmTrim(c)
+}
+
+// vmTooSlow is why a copy that took the whole window for making a VM was not made.
+func vmTooSlow(c terminalproto.VMCopy) string {
+	return "Copying " + c.Name + " into a reet microVM took too long." + vmTrim(c)
+}
+
+// vmTrim is what makes a copy smaller, offering GitHub only where the project has a remote.
+func vmTrim(c terminalproto.VMCopy) string {
+	if c.NoRemote {
+		return " Add what makes it large to .gitignore."
+	}
+	return " Start from GitHub instead, or add what makes it large to .gitignore."
+}
+
+// vmGB is bytes in GB with one decimal place, rounded up or down.
+func vmGB(bytes int64, up bool) string {
+	tenths := bytes * 10 / (1 << 30)
+	if up {
+		tenths = (bytes*10 + 1<<30 - 1) / (1 << 30)
+	}
+	return fmt.Sprintf("%d.%d", tenths/10, tenths%10)
 }
 
 // vmSecret reads a value without showing it: typed at a prompt that does not
@@ -796,8 +985,10 @@ func runVMTakeSignIns(args []string, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("there is no user %s in this guest", *owner)
 	}
-	uid, _ := strconv.Atoi(u.Uid)
-	gid, _ := strconv.Atoi(u.Gid)
+	uid, gid, err := vmGuestIDs(u)
+	if err != nil {
+		return err
+	}
 	open := func() (channel io.ReadWriteCloser, err error) {
 		if !vmWaitFor(context.Background(), *wait, func() error { channel, err = vmOpenPort(*port); return err }) {
 			return nil, fmt.Errorf("this guest has no channel from its host at %s", *port)
@@ -1004,6 +1195,59 @@ func runAgentVM(args []string, out io.Writer, version string) error {
 	return agentVM(args, out, version, true)
 }
 
+// runVMWork is the guest's side of a folder its host copied in, run as root by reet-work.service: take-work, at the
+// VM's first start, unpacks it into the guest's repos folder, owned by the VM's user (a later start finds it done);
+// give-work, as the VM stops, writes the work done on it to the disk its host reads once the VM has gone.
+func runVMWork(command string, args []string, out io.Writer) error {
+	f := flag.NewFlagSet("agent vm "+command, flag.ContinueOnError)
+	f.SetOutput(out)
+	owner := f.String("for", "ubuntu", "the user the folder is for, and the VM's agent runs as")
+	if err := f.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if f.NArg() != 0 {
+		return fmt.Errorf("usage: reet agent vm %s [--for USER]", command)
+	}
+	u, err := user.Lookup(*owner)
+	if err != nil {
+		return fmt.Errorf("there is no user %s in this guest", *owner)
+	}
+	uid, gid, err := vmGuestIDs(u)
+	if err != nil {
+		return err
+	}
+	const state = "/var/lib/reet/work.json"
+	if command == "give-work" {
+		disk, ok := vmhost.GuestDisk("reet-out")
+		if !ok {
+			return nil // a VM given no folder
+		}
+		return vmhost.GiveWork(state, disk, uid, gid)
+	}
+	disk, ok := vmhost.GuestDisk("reet-in")
+	if !ok {
+		return nil // a VM given no folder
+	}
+	return vmhost.TakeWork(disk, terminalproto.VMGuestRepos, state, uid, gid)
+}
+
+// vmGuestIDs is a guest user's uid and gid; ids that are not numbers from 0 to 2^31-1 are refused, never read as
+// root's 0 or wrapped round. Signed 32-bit parsing keeps every id an int on any platform.
+func vmGuestIDs(u *user.User) (uid, gid int, err error) {
+	var id, group int64
+	id, err = strconv.ParseInt(u.Uid, 10, 32)
+	if err == nil {
+		group, err = strconv.ParseInt(u.Gid, 10, 32)
+	}
+	if err != nil || id < 0 || group < 0 {
+		return 0, 0, fmt.Errorf("the user %s in this guest has no numeric uid and gid", u.Username)
+	}
+	return int(id), int(group), nil
+}
+
 // agentVM is runAgentVM; the set-up, which says what is next itself, runs
 // its steps with next false.
 func agentVM(args []string, out io.Writer, version string, next bool) error {
@@ -1019,6 +1263,8 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 	switch args[0] {
 	case "take-signins":
 		return runVMTakeSignIns(args[1:], out)
+	case "take-work", "give-work":
+		return runVMWork(args[0], args[1:], out)
 	case "egress", "bridge":
 		// Run by vmhost beside QEMU, and by a fenced guest's unit: neither is in the usage.
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -1390,7 +1636,8 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 			if s.VMs == nil {
 				s.VMs = &vmSettings{}
 			}
-			s.VMs.TemplateAgent, s.VMs.TemplateFenceable = "none", true // it has the bridge
+			// It has the bridge and reet-work.service.
+			s.VMs.TemplateAgent, s.VMs.TemplateFenceable, s.VMs.TemplateCopies = "none", true, true
 			if len(agents) > 0 {
 				s.VMs.TemplateAgent = "claude"
 			}
@@ -1412,15 +1659,20 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 			return errors.New("This machine cannot host VMs yet. " + strings.Join(missing, " "))
 		}
 		// Asked when the start has its turn, not now: a lock taken while it
-		// waited behind another start or a destroy still refuses it.
-		h.Refuse = refuseLocked
+		// waited behind another start or a destroy, or a bring, still refuses it.
+		h.Refuse = func() error {
+			if _, err := os.Lstat(vmBringing(h, name)); err == nil {
+				return fmt.Errorf("%s is bringing its work back to its folder. Start it once that has finished.", name)
+			}
+			return refuseLocked()
+		}
 		made := true // a VM started again is enrolled already, or was told why not
 		if vms, err := h.List(); err == nil {
 			for _, vm := range vms {
 				made = made && vm.Name != name
 			}
 		}
-		values, err := vmStart(context.Background(), path, version, c, h, name, *unfencedOnce)
+		values, err := vmStart(context.Background(), path, version, c, h, name, *unfencedOnce, vmhost.StartOptions{})
 		if errors.Is(err, vmhost.ErrNotFenceable) && !made {
 			return errors.New(vmNotFenceable(name))
 		}

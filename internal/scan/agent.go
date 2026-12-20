@@ -250,7 +250,7 @@ func RunAgent(args []string, out io.Writer, version string) error {
 
 func runAgentInput(args []string, in io.Reader, out io.Writer, version string) error {
 	if len(args) == 0 {
-		return errors.New("usage: reet agent enroll|set-server|follow-moves|start|stop|restart|status|run|restore|allow-apply|lock|unlock|disk-housekeeping|vm|terminal|service|skill [--config PATH]; run backgrounds by default; --foreground for debugging")
+		return errors.New("usage: reet agent enroll|set-server|follow-moves|start|stop|restart|status|run|restore|allow-apply|lock|unlock|disk-housekeeping|vm|session|terminal|service|skill [--config PATH]; run backgrounds by default; --foreground for debugging")
 	}
 	action := args[0]
 	if action == "run" {
@@ -265,6 +265,9 @@ func runAgentInput(args []string, in io.Reader, out io.Writer, version string) e
 			return runVMSetup(args[2:], in, out, version)
 		}
 		return runAgentVM(args[1:], out, version)
+	}
+	if action == "session" {
+		return runAgentSession(args[1:], out, version)
 	}
 	if action == "library-import" {
 		return ErrLibraryImportRemoved
@@ -582,6 +585,7 @@ func runAgentInput(args []string, in io.Reader, out io.Writer, version string) e
 				Locked:           lockedNow(*config),
 				LockedAt:         lockedSince(*config),
 				VMHost:           vmHostReport(*config),
+				ProjectWork:      projectWorkWired,
 				OnConnection:     state.connected.Store,
 				OnError:          func(message string) { state.note(&state.privateError, message) },
 				ServerURL:        c.Server, Token: c.Token, AgentID: c.ID, Secret: c.Secret,

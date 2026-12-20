@@ -86,8 +86,12 @@ type FolderProject struct {
 	// and never change.
 	Origin string
 	Cloned bool
+	// CopiedFrom is the saved project whose folder reet copied into a VM to make this one, "" for any other
+	// project. Written once, on create, like Origin; its work comes back beside that project's folder.
+	CopiedFrom string
 	// Temporary marks a project reet made for one start: a repository picked
-	// From GitHub in Start an agent or a Factory outcome, cloned for it. reet
+	// From GitHub in Start an agent or a Factory outcome, cloned for it, or a
+	// project's folder copied into a VM. reet
 	// removes it, and deletes its clone, once nothing uses it and nothing in
 	// the clone would be lost. Set only on create; KeepFolderProjectFor (the
 	// person keeping it) clears it, and so does moving it to another folder.
@@ -131,6 +135,7 @@ func (s *Store) migrateFolderProjects() error {
 				colour TEXT NOT NULL DEFAULT '',
 				origin TEXT NOT NULL DEFAULT '',
 				cloned INTEGER NOT NULL DEFAULT 0,
+				copied_from TEXT NOT NULL DEFAULT '',
 				temporary INTEGER NOT NULL DEFAULT 0,
 				kept_because TEXT NOT NULL DEFAULT '',
 				remote TEXT NOT NULL DEFAULT '',
@@ -231,6 +236,8 @@ func (s *Store) migrateFolderProjects() error {
 			{"remote", `remote TEXT NOT NULL DEFAULT ''`},
 			{"remote_checked_at", `remote_checked_at INTEGER NOT NULL DEFAULT 0`},
 			{"remote_tried_at", `remote_tried_at INTEGER NOT NULL DEFAULT 0`},
+			// Tables made before a folder could be copied into a VM: nothing was copied.
+			{"copied_from", `copied_from TEXT NOT NULL DEFAULT ''`},
 		} {
 			var has int
 			if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('folder_projects') WHERE name=?`, col.name).Scan(&has); err != nil {
@@ -446,14 +453,14 @@ func folderConflict(err error) error {
 	return ErrFolderProjectExists
 }
 
-const folderColumns = `id,host,dir,name,is_repo,base_branch,worktree_default,pull_latest,default_tool,default_model,default_effort,default_yolo,starter_prompt,colour,origin,cloned,temporary,kept_because,remote,remote_checked_at,position,COALESCE(legacy_project_id,''),note,created_at,updated_at,version`
+const folderColumns = `id,host,dir,name,is_repo,base_branch,worktree_default,pull_latest,default_tool,default_model,default_effort,default_yolo,starter_prompt,colour,origin,cloned,copied_from,temporary,kept_because,remote,remote_checked_at,position,COALESCE(legacy_project_id,''),note,created_at,updated_at,version`
 
 // folderDest is where a row of folderColumns is read into, in their order.
 // Every read of folder_projects goes through it, so a new column is added in
 // one place.
 func folderDest(p *FolderProject) []any {
 	return []any{&p.ID, &p.Host, &p.Dir, &p.Name, &p.IsRepo, &p.BaseBranch, &p.WorktreeDefault, &p.PullLatest, &p.DefaultTool, &p.DefaultModel, &p.DefaultEffort, &p.DefaultYolo,
-		&p.StarterPrompt, &p.Colour, &p.Origin, &p.Cloned, &p.Temporary, &p.KeptBecause, &p.Remote, &p.RemoteCheckedAt, &p.Position, &p.LegacyProjectID, &p.Note, &p.CreatedAt, &p.UpdatedAt, &p.Version}
+		&p.StarterPrompt, &p.Colour, &p.Origin, &p.Cloned, &p.CopiedFrom, &p.Temporary, &p.KeptBecause, &p.Remote, &p.RemoteCheckedAt, &p.Position, &p.LegacyProjectID, &p.Note, &p.CreatedAt, &p.UpdatedAt, &p.Version}
 }
 
 type rowScanner interface{ Scan(dest ...any) error }
@@ -534,11 +541,13 @@ func insertFolderProject(tx *sql.Tx, uid int64, p FolderProject, note string) (F
 	if p.LegacyProjectID != "" {
 		legacy = p.LegacyProjectID
 	}
-	// Only a clone reet made can be temporary; why one was kept is the clean-up's to say.
-	p.Temporary, p.KeptBecause = p.Temporary && p.Cloned, ""
-	_, err = tx.Exec(`INSERT INTO folder_projects(id,user_id,host,dir,name,name_key,is_repo,base_branch,worktree_default,pull_latest,default_tool,default_model,default_effort,default_yolo,starter_prompt,colour,origin,cloned,temporary,position,legacy_project_id,note,created_at,updated_at,version)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`,
-		p.ID, uid, p.Host, p.Dir, p.Name, nameKey(p.Name), p.IsRepo, p.BaseBranch, p.WorktreeDefault, p.PullLatest, p.DefaultTool, p.DefaultModel, p.DefaultEffort, p.DefaultYolo, p.StarterPrompt, p.Colour, p.Origin, p.Cloned, p.Temporary, p.Position, legacy, note, t, t)
+	// Only a clone or a copy reet made, or an empty VM's home folder, can be temporary; why one was kept is the
+	// clean-up's to say.
+	emptyVM := p.Dir == terminalproto.VMGuestHome && p.Origin == "" && !p.IsRepo
+	p.Temporary, p.KeptBecause = p.Temporary && (p.Cloned || p.CopiedFrom != "" || emptyVM), ""
+	_, err = tx.Exec(`INSERT INTO folder_projects(id,user_id,host,dir,name,name_key,is_repo,base_branch,worktree_default,pull_latest,default_tool,default_model,default_effort,default_yolo,starter_prompt,colour,origin,cloned,copied_from,temporary,position,legacy_project_id,note,created_at,updated_at,version)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`,
+		p.ID, uid, p.Host, p.Dir, p.Name, nameKey(p.Name), p.IsRepo, p.BaseBranch, p.WorktreeDefault, p.PullLatest, p.DefaultTool, p.DefaultModel, p.DefaultEffort, p.DefaultYolo, p.StarterPrompt, p.Colour, p.Origin, p.Cloned, p.CopiedFrom, p.Temporary, p.Position, legacy, note, t, t)
 	if err != nil {
 		return FolderProject{}, folderConflict(err)
 	}
@@ -572,14 +581,14 @@ func (s *Store) UpdateFolderProjectFor(uid int64, p FolderProject, expect int64)
 		// Where a project came from is a fact of its create, not an edit: an
 		// edit keeps it, unless it moves the project to another machine or
 		// folder, which is not where it came from (or what reet cloned).
-		p.Origin, p.Cloned, p.Temporary, p.KeptBecause = cur.Origin, cur.Cloned, cur.Temporary, cur.KeptBecause
+		p.Origin, p.Cloned, p.CopiedFrom, p.Temporary, p.KeptBecause = cur.Origin, cur.Cloned, cur.CopiedFrom, cur.Temporary, cur.KeptBecause
 		p.Remote, p.RemoteCheckedAt = cur.Remote, cur.RemoteCheckedAt
 		defaultsChanged := p.DefaultTool != cur.DefaultTool || p.DefaultModel != cur.DefaultModel || p.DefaultEffort != cur.DefaultEffort
 		if p, err = normalizeFolderWith(p, p.StarterPrompt != cur.StarterPrompt, defaultsChanged); err != nil {
 			return err
 		}
 		if p.Host != cur.Host || p.Dir != cur.Dir {
-			p.Origin, p.Cloned, p.Temporary, p.KeptBecause = "", false, false, ""
+			p.Origin, p.Cloned, p.CopiedFrom, p.Temporary, p.KeptBecause = "", false, "", false, ""
 			p.Remote, p.RemoteCheckedAt = "", 0
 		}
 		if p.Note != "" {
@@ -593,8 +602,8 @@ func (s *Store) UpdateFolderProjectFor(uid int64, p FolderProject, expect int64)
 			t = cur.CreatedAt
 		}
 		p.ID, p.Position, p.LegacyProjectID, p.CreatedAt, p.UpdatedAt, p.Version = id, cur.Position, cur.LegacyProjectID, cur.CreatedAt, t, cur.Version+1
-		res, err := tx.Exec(`UPDATE folder_projects SET host=?,dir=?,name=?,name_key=?,is_repo=?,base_branch=?,worktree_default=?,pull_latest=?,default_tool=?,default_model=?,default_effort=?,default_yolo=?,starter_prompt=?,colour=?,origin=?,cloned=?,temporary=?,kept_because=?,remote=?,remote_checked_at=?,remote_tried_at=CASE WHEN ?=0 THEN 0 ELSE remote_tried_at END,note=CASE WHEN ?='' THEN '' ELSE note END,updated_at=?,version=? WHERE id=? AND user_id=? AND version=?`,
-			p.Host, p.Dir, p.Name, nameKey(p.Name), p.IsRepo, p.BaseBranch, p.WorktreeDefault, p.PullLatest, p.DefaultTool, p.DefaultModel, p.DefaultEffort, p.DefaultYolo, p.StarterPrompt, p.Colour, p.Origin, p.Cloned, p.Temporary, p.KeptBecause, p.Remote, p.RemoteCheckedAt, p.RemoteCheckedAt, p.Note, t, p.Version, id, uid, cur.Version)
+		res, err := tx.Exec(`UPDATE folder_projects SET host=?,dir=?,name=?,name_key=?,is_repo=?,base_branch=?,worktree_default=?,pull_latest=?,default_tool=?,default_model=?,default_effort=?,default_yolo=?,starter_prompt=?,colour=?,origin=?,cloned=?,copied_from=?,temporary=?,kept_because=?,remote=?,remote_checked_at=?,remote_tried_at=CASE WHEN ?=0 THEN 0 ELSE remote_tried_at END,note=CASE WHEN ?='' THEN '' ELSE note END,updated_at=?,version=? WHERE id=? AND user_id=? AND version=?`,
+			p.Host, p.Dir, p.Name, nameKey(p.Name), p.IsRepo, p.BaseBranch, p.WorktreeDefault, p.PullLatest, p.DefaultTool, p.DefaultModel, p.DefaultEffort, p.DefaultYolo, p.StarterPrompt, p.Colour, p.Origin, p.Cloned, p.CopiedFrom, p.Temporary, p.KeptBecause, p.Remote, p.RemoteCheckedAt, p.RemoteCheckedAt, p.Note, t, p.Version, id, uid, cur.Version)
 		if err != nil {
 			return folderConflict(err)
 		}

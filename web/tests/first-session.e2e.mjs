@@ -109,6 +109,9 @@ try {
    await g.getByRole('button', {name:'Describe my own task'}).click()
    const dialog = page.getByRole('dialog', {name:'Start an agent', exact:true})
    await expect(dialog.getByLabel('Opening prompt')).toHaveValue('')
+   // The pointer is moved off the dialog first: the Session field's help, open under it where the button was, takes the first Escape.
+   await page.mouse.move(0, 0)
+   await expect(page.locator('[role="tooltip"]:popover-open')).toHaveCount(0)
    await page.keyboard.press('Escape')
    await expect(g.getByRole('button', {name:'Describe my own task'})).toBeFocused()
    await reachable(page, width)

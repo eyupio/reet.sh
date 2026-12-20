@@ -51,7 +51,7 @@ export function filterRepositories<T extends { name: string }>(repos: readonly T
 
 /** What is said when the controller no longer knows a clone this page started (it restarted mid-clone, or the job
  *  expired): the page cannot tell how it ended. `repo` is owner/name. */
-export const lostCloneLine = (repo: string): string => `reet lost track of cloning ${repo}. Add it again; if the clone finished, reet picks it up.`
+export const lostCloneLine = (repo: string): string => repo ? `reet lost track of cloning ${repo}. Add it again; if the clone finished, reet picks it up.` : 'reet lost track of copying the folder into the microVM. Check your sessions, then start again.'
 
 /** What is said when the request that starts a clone got no answer in time: the controller may have started it all the
  *  same, and this page then has no clone to follow. */

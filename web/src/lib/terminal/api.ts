@@ -34,8 +34,8 @@ export type TerminalSession = { id: string; agentId: string; title: string; stat
    *  against GitHub (`baseRelation`, one of baseNotice's relations) and the commit it was cut at (`baseStart`). */
   baseName?: string; baseRelation?: string; baseStart?: string; structured?: boolean; agentMode?: string; acpSessionId?: string; activityAt?: number; bellAt?: number; attention?: AttentionState; attentionSource?: AttentionSource; changedSinceSeen?: boolean; pendingPermission?: PendingPermission; pendingQuestion?: PendingQuestion; /** The dialog a terminal agent is waiting on (absent: none; older machines never send one). Text read off a terminal screen: untrusted. */ terminalQuestion?: TerminalQuestion; promptExcerpt?: string; promptMore?: boolean; completedAt?: number; /** What the chat last reported: 'background' is a turn that ended with work it started still running. */ chatStatus?: string; /** When the chat began holding work its ended turn left running. */ heldSince?: number; /** The session's live working folder, as its machine last reported it (desk-shell-v1). */ liveDir?: string }
 /** `missing` is why it cannot host VMs yet, in the machine's words; `templateAt` is unix seconds; `signIns` are names only. */
-export type VMHost = { missing?: string[]; templateAt?: number; maxVMs: number; cpus: number; memoryMiB: number; diskGiB: number; signIns?: string[]; /** The machine starts no agent on itself (reet agent vm only on). */ only?: boolean }
-export type Capabilities = { /** The machine can make a VM, and end one, when the controller asks (vm-make-v1, vm-end-v1). */ vmMake?: boolean; vmEnd?: boolean; diskCleanup?: boolean; /** The machine can say which agents are signed in (agent-accounts-v1, with terminal access on). */ agentAccounts?: boolean; nativeView?: boolean; acpPreviews?: boolean; /** The machine reports what a chat's agent used (acp-usage-v2). Absent on a reet too old to. */ acpUsage?: boolean; acpStartOptions?: boolean; /** Terminal launches may carry levels beyond high (effort-levels-v1). */ effortLevels?: boolean; /** A Cline terminal launch may carry a billing source (terminal-provider-v1). */ terminalProvider?: boolean; acpProvider?: boolean; acpLiveControls?: boolean; chatReattach?: boolean; agentsV2?: boolean; osVersion?: string; yolo?: boolean; commandHistory?:boolean; /** The machine can copy a terminal's output to a file of its own (pane-log-v1, with terminal access on). */ paneLog?: boolean; launch?: boolean; resume?: boolean; worktree?: boolean; tools?: string[]; browse?: boolean; browseOff?: boolean; branches?: boolean; uploads?: boolean; uploadsOff?: boolean; models?: boolean; modelsOff?: boolean; acp?: boolean; acpAgents?: StructuredAgent[]; acpModel?: boolean; acpAgentMode?: boolean; acpAgentOptions?: boolean; acpHistory?: boolean; acpImages?: boolean; acpApproval?: boolean; shellDir?: boolean; /** The machine can start an agent with other projects beside its own (with-dirs-v1). */ with?: boolean; /** The machine reports each running session's live folder (desk-shell-v1). */ deskShell?: boolean; attention?: boolean; sessionMode?: boolean; sessionModeAgents?: boolean; inspect?: boolean; /** The machine can type one literal command and Enter into a running session (terminal-command-v1). */ terminalCommand?: boolean; software?: SoftwareEntry[]; softwareApply?: boolean; repoClone?: boolean; /** The machine can list the GitHub repositories its gh sign-in reaches (repo-list-v1). */ repoList?: boolean; protocolVersion: number; os: string; osUser: string; terminalEnabled: boolean; terminalControl?: boolean; healthEnabled: boolean; readiness: string; locked?: boolean; lockedAt?: number; /** What a machine with VMs on says about hosting them (vm-host-v1); absent while VMs are off. */ vmHost?: VMHost }
+export type VMHost = { missing?: string[]; templateAt?: number; maxVMs: number; cpus: number; memoryMiB: number; diskGiB: number; signIns?: string[]; /** The machine starts no agent on itself (reet agent vm only on). */ only?: boolean; /** The machine can copy a project's folder into a VM (vm-copy-v1). */ copy?: boolean }
+export type Capabilities = { /** The machine can make a VM, and end one, when the controller asks (vm-make-v1, vm-end-v1). */ vmMake?: boolean; vmEnd?: boolean; diskCleanup?: boolean; /** The machine can say which agents are signed in (agent-accounts-v1, with terminal access on). */ agentAccounts?: boolean; nativeView?: boolean; acpPreviews?: boolean; /** The machine reports what a chat's agent used (acp-usage-v2). Absent on a reet too old to. */ acpUsage?: boolean; acpStartOptions?: boolean; /** Terminal launches may carry levels beyond high (effort-levels-v1). */ effortLevels?: boolean; /** A Cline terminal launch may carry a billing source (terminal-provider-v1). */ terminalProvider?: boolean; acpProvider?: boolean; acpLiveControls?: boolean; chatReattach?: boolean; agentsV2?: boolean; osVersion?: string; yolo?: boolean; commandHistory?:boolean; /** The machine can copy a terminal's output to a file of its own (pane-log-v1, with terminal access on). */ paneLog?: boolean; launch?: boolean; resume?: boolean; worktree?: boolean; tools?: string[]; browse?: boolean; browseOff?: boolean; branches?: boolean; uploads?: boolean; uploadsOff?: boolean; models?: boolean; modelsOff?: boolean; acp?: boolean; acpAgents?: StructuredAgent[]; acpModel?: boolean; acpAgentMode?: boolean; acpAgentOptions?: boolean; acpHistory?: boolean; acpImages?: boolean; acpApproval?: boolean; shellDir?: boolean; /** The machine can start an agent with other projects beside its own (with-dirs-v1). */ with?: boolean; /** The machine reports each running session's live folder (desk-shell-v1). */ deskShell?: boolean; attention?: boolean; sessionMode?: boolean; sessionModeAgents?: boolean; inspect?: boolean; /** The machine can type one literal command and Enter into a running session (terminal-command-v1). */ terminalCommand?: boolean; software?: SoftwareEntry[]; softwareApply?: boolean; repoClone?: boolean; /** The machine can list the GitHub repositories its gh sign-in reaches (repo-list-v1). */ repoList?: boolean; protocolVersion: number; os: string; osUser: string; terminalEnabled: boolean; terminalControl?: boolean; healthEnabled: boolean; readiness: string; locked?: boolean; lockedAt?: number; /** What a machine with VMs on says about hosting them (vm-host-v1); absent while VMs are off. */ vmHost?: VMHost; /** The machine can land work a VM brings back from a copied folder (project-work-v1). */ projectWork?: boolean }
 export type TerminalMachine = { agentId: string; host: string; ready: boolean; /** A VM's host; absent on a machine. */ parentId?: string; /** A destroyed VM's record, kept while it has sessions to read. */ gone?: boolean; /** A destroyed VM's repository (owner/name), what a new VM is made from for a session that ran there. */ origin?: string; /** A VM shut down with its disk because it holds work: a session started there starts it again first. */ kept?: boolean; serverEnabled?:boolean; /** Locked by its owner with reet agent lock: reet starts nothing there until they unlock it on the machine. */ locked?: boolean; /** When it was locked, in unix seconds; only when locked and the machine said. */ lockedAt?: number; capabilities?: Capabilities }
 export type Reading = { value: number | null; reason?: string }
 export type Capacity = { totalBytes: Reading; availableBytes: Reading }
@@ -57,6 +57,8 @@ export class TerminalError extends Error {
   field?: string
   /** The worktree a refused session removal would delete (code `worktree_unsaved`): the counts and fingerprint a confirmation repeats. */
   worktree?: UnsavedWorktree
+  /** The folder a copied VM's work did not come back to (code `copy_bring_failed`). */
+  folder?: string
   constructor(status: number, message: string, code?: string, detail?: string, field?: string, worktree?: UnsavedWorktree) { super(message); this.status = status; if (code) this.code = code; if (detail) this.detail = detail; if (field) this.field = field; if (worktree) this.worktree = worktree }
 }
 /** What to start instead of a plain shell. Only the fields that are set are sent; the machine decides the program and flags. */
@@ -86,7 +88,7 @@ export async function terminalRequest(path: string, init: RequestInit = {}): Pro
   if (init.body) headers.set('Content-Type', 'application/json')
   const response = await fetch(path, { ...init, headers, credentials: 'same-origin', cache: 'no-store' })
   if (!response.ok) {
-    let message = 'The terminal connection is unavailable.', code: string | undefined, detail: string | undefined, field: string | undefined, worktree: UnsavedWorktree | undefined
+    let message = 'The terminal connection is unavailable.', code: string | undefined, detail: string | undefined, field: string | undefined, worktree: UnsavedWorktree | undefined, folder: string | undefined
     try {
       const body = await response.json()
       if (typeof body?.error === 'string' && body.error) message = body.error
@@ -94,8 +96,11 @@ export async function terminalRequest(path: string, init: RequestInit = {}): Pro
       if (typeof body?.detail === 'string' && body.detail) detail = body.detail
       if (typeof body?.field === 'string' && body.field) field = body.field
       if (code === 'worktree_unsaved' && typeof body?.worktree?.fingerprint === 'string') worktree = { changed: Number(body.worktree.changed) || 0, unpushed: Number(body.worktree.unpushed) || 0, paths: Array.isArray(body.worktree.paths) ? body.worktree.paths.map(String) : [], fingerprint: body.worktree.fingerprint }
+      if (typeof body?.folder === 'string' && body.folder) folder = body.folder
     } catch { /* fixed fallback */ }
-    throw new TerminalError(response.status, message, code, detail, field, worktree)
+    const error = new TerminalError(response.status, message, code, detail, field, worktree)
+    if (folder) error.folder = folder
+    throw error
   }
   return response
 }
@@ -161,6 +166,14 @@ export async function terminalMachines(signal?: AbortSignal): Promise<TerminalMa
 export async function terminalFleet(signal?: AbortSignal): Promise<{ machines: TerminalMachine[]; vms: TerminalMachine[] }> {
   const body = await (await terminalRequest('/api/v2/terminal/machines', { signal })).json()
   return { machines: body.machines, vms: body.vms ?? [] }
+}
+/** Work a reet microVM brought back beside a project's folder, waiting for the person. `createdAt` is unix milliseconds.
+ *  An item with neither branch nor patch is a failure: `failure` says what happened, and only Dismiss applies. */
+export type ProjectWork = { id: string; projectId: string; projectName: string; host: string; machine: string; dir: string; vm: string; branch: string; patch: string; files: number; names: string[]; failure: string; createdAt: number }
+export async function listProjectWork(signal?: AbortSignal): Promise<ProjectWork[]> { return (await (await terminalRequest('/api/v2/project-work', { signal })).json()).items ?? [] }
+/** Merge, keep or discard one item; answers the items still waiting. A refusal from the machine throws a TerminalError with its sentence. The id holds a slash (HOST/VM), so it is escaped. */
+export async function actOnProjectWork(id: string, action: 'merge' | 'keep' | 'discard'): Promise<ProjectWork[]> {
+  return (await (await terminalRequest(`/api/v2/project-work/${encodeURIComponent(id)}/${action}`, { method: 'POST' })).json()).items ?? []
 }
 const modelsQuery = (tool: string): string => new URLSearchParams({ tool }).toString()
 export async function machineModels(agentId: string, tool: string, signal?: AbortSignal): Promise<MachineModels> {
@@ -453,6 +466,8 @@ export type FolderProject = {
   /** Reet cloned this repository on the machine itself (From GitHub), so where a session starts needs no confirmation
    *  (`needsConfirm`). Absent when false. */
   cloned?: boolean
+  /** The folder a copied project's code was copied in from, as the project's name for it; absent for any other. */
+  copiedFrom?: string
   /** The GitHub repository the project was added from, as `owner/name`; absent for a folder added from a machine. */
   origin?: string
   /** reet cloned it for one start (A repository from GitHub… in Start an agent or a Factory outcome) and removes it, with
@@ -553,8 +568,11 @@ export async function updateFolderProject(id: string, input: FolderProjectInput,
  *  deletes the clone reet made, and the project goes only when the machine confirms that: 409 `clone_changed` when the
  *  clone is no longer what was shown, 409 `clone_kept` with why, 409 `clone_unconfirmed` when reet cannot say whether the
  *  folder went. The machine answers a delete within a minute, so that request waits longer than the others. */
-export async function deleteFolderProject(id: string, version: number, signal?: AbortSignal, clone?: { fingerprint: string }): Promise<RemovedFolderProject> {
+/** With `discardWork`, the person chose to lose a copied VM's work after a bring of it failed (409 copy_bring_failed): its VM
+ *  is destroyed, which the controller gives the machine 2m15s for. */
+export async function deleteFolderProject(id: string, version: number, signal?: AbortSignal, clone?: { fingerprint: string } | { discardWork: true }): Promise<RemovedFolderProject> {
   const headers = versionHeader(version)
+  if (clone && 'discardWork' in clone) return (await terminalRequest(folderProjectPath(id), { method: 'DELETE', signal: within(signal, 150000), headers, body: JSON.stringify({ discard_work: true }) })).json()
   if (!clone) return (await terminalRequest(folderProjectPath(id), { method: 'DELETE', signal: within(signal), headers })).json()
   const body = JSON.stringify({ deleteClone: true, fingerprint: clone.fingerprint })
   return (await terminalRequest(folderProjectPath(id), { method: 'DELETE', signal: within(signal, CLONE_REMOVE_MS), headers, body })).json()
@@ -573,11 +591,11 @@ export const CLONE_REMOVE_CODES = ['clone_changed', 'clone_kept', 'clone_unconfi
 /** Starts cloning a GitHub repository (`owner/name` or its github.com link) on a machine that reports `repoClone`, to be
  *  saved as a project when it is done (202). Read the clone with `cloneStatus`; asking again while it runs answers the
  *  same id. `name` "" names the project after the repository. */
-export async function addFromGitHub(host: string, repo: string, name: string, signal?: AbortSignal, { temporary = false, vm = false, like = '' }: { temporary?: boolean; vm?: boolean; like?: string } = {}): Promise<{ cloneId: string; dir: string }> {
+export async function addFromGitHub(host: string, repo: string, name: string, signal?: AbortSignal, { temporary = false, vm = false, like = '', from, empty = false }: { temporary?: boolean; vm?: boolean; like?: string; from?: 'github' | 'folder'; empty?: boolean } = {}): Promise<{ cloneId: string; dir: string }> {
   // `vm`: the machine makes a new VM and the clone lands there; the project's machine is then the VM. `like`: the saved
   // project the VM's clone stands in for. The controller takes the machine and the repository from that project, and
-  // gives the VM's project its base branch and settings.
-  const body = { host, repo, name, ...(temporary ? { temporary } : {}), ...(vm ? { vm } : {}), ...(like ? { like } : {}) }
+  // gives the VM's project its base branch and settings. `empty`: a VM with no code at all, for a plain terminal.
+  const body = { host, repo, name, ...(temporary ? { temporary } : {}), ...(vm ? { vm } : {}), ...(like ? { like } : {}), ...(from ? { from } : {}), ...(empty ? { empty } : {}) }
   return (await terminalRequest('/api/v2/folder-projects/from-github', { method: 'POST', signal: within(signal), body: JSON.stringify(body) })).json()
 }
 /** Keeps a temporary project: it becomes an ordinary project, which reet never removes. */

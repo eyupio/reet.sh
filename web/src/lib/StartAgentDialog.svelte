@@ -40,7 +40,8 @@
  import { startsFromLatest } from './launchBar'
  import RepoField from './home/RepoField.svelte'
  import { cloneForStart } from './cloneForStart'
- import { sessionMachines, vmChoice } from './vmHost'
+ import { sessionMachines, vmChoice, type RunsSource } from './vmHost'
+ import RunsChoice from './RunsChoice.svelte'
  import { cloneFolder, parseGitHubRepo, repoProject } from './githubRepo'
  import { yoloCanStart, type YoloGate } from './launchBar'
 
@@ -170,7 +171,14 @@
  // The repository on GitHub of a saved project, which a VM clones for itself: where reet cloned it from, or what its
  // machine reported of the folder.
  const projectRepo = $derived(pickedProject?.origin || pickedProject?.remote || '')
- const runs = $derived(vms ? vmChoice(machine, githubVisible || !!projectRepo) : undefined)
+ const runs = $derived(vms ? vmChoice(machine, { repo: githubVisible ? 'github' : projectRepo, folder: !!pickedProject && !githubVisible, project: pickedProject?.name }) : undefined)
+ // Where the VM's code comes from; it goes back to the choice's own pick when the machine or project changes.
+ let from = $state<RunsSource>('github')
+ $effect(() => { void agentId; void projectSel; untrack(() => { if (!locked) { onMachine = false; from = runs?.from ?? 'github' } }) })
+ // A pick that is off, as when the machine reports late that it can copy, or no longer can, moves to the choice's own:
+ // a start never sends a source that is off.
+ const pickOff = $derived(!!runs?.sources.some(s => s.id === from && s.off))
+ $effect(() => { if (pickOff) untrack(() => { if (!locked && runs) from = runs.from }) })
  const inVM = $derived(!!runs?.offer && (!onMachine || !!runs.only))
  // A saved project started in a VM is cloned afresh there, so nothing about its folder on the machine applies.
  const savedInVM = $derived(inVM && !githubVisible)
@@ -398,7 +406,7 @@
  function startYolo() { if (!yoloCanStart(yoloGateList)) return; yoloChosen = true; yoloOpen = false; edited() }
  // While a request is held, the line says what was asked for, not what the current machine list would offer.
  const launchProvider = $derived(launchSource(chosenTool, structured, machine?.capabilities, chosenSource) || terminalSource(chosenTool, structured, machine?.capabilities, chosenSource))
- const sentence = $derived(operation ? launchSentence(operation.launch.tool, operation.launch.dir ?? '', operation.host, !!operation.launch.prompt, !!operation.launch.structured, operation.launch.provider ?? '') : machine && chosenTool ? (savedInVM ? launchSentence(chosenTool, `a clone of ${projectRepo}`, `${machine.host}, in a new reet microVM`, prompt !== '', structured, launchProvider) : launchSentence(chosenTool, dir, machine.host, prompt !== '', structured, launchProvider)) : '')
+ const sentence = $derived(operation ? launchSentence(operation.launch.tool, operation.launch.dir ?? '', operation.host, !!operation.launch.prompt, !!operation.launch.structured, operation.launch.provider ?? '') : machine && chosenTool ? (savedInVM ? launchSentence(chosenTool, from === 'folder' ? `a copy of ${pickedProject?.dir}` : `a clone of ${projectRepo}`, `${machine.host}, in a new reet microVM`, prompt !== '', structured, launchProvider) : launchSentence(chosenTool, dir, machine.host, prompt !== '', structured, launchProvider)) : '')
 
  // The machine's list follows the machine and agent. A read failure is a status line: suggestions, Other and Start stay.
  function failedModels(tool: string, sentence: string, previous: MachineModels | null): MachineModels {
@@ -693,7 +701,7 @@
    message = vm ? `Starting a reet microVM on ${name}…` : `Getting ${ghParsed!.owner}/${ghParsed!.repo} ready on ${name}…`
    const unread = vm && vmUnread?.host === host && vmUnread.repo === repo && vmUnread.like === like ? vmUnread.ready : undefined
    vmUnread = undefined
-   const ready = unread ?? await cloneForStart(host, name, repo, allProjects, life.signal, { vm, like, onwaiting: line => { if (!life.signal.aborted) message = line } })
+   const ready = unread ?? await cloneForStart(host, name, repo, allProjects, life.signal, { vm, like, from, onwaiting: line => { if (!life.signal.aborted) message = line } })
    cloning = false
    if (life.signal.aborted) return
    if ('signedout' in ready) { if (onsignedout) onsignedout(ready.signedout); else { failed = true; message = 'You were signed out. Sign in again, then start.' } return }
@@ -758,8 +766,9 @@
    if (onProject && withChosen.length) launch.with = withChosen.map(p => ({ projectId: p.id, label: withPicks[p.id]! }))
    // A chosen project that is a repository always starts in a worktree of its own, from its own base branch: the
    // controller isolates such a start whatever the project's worktree setting says, so the dialog asks for it too and
-   // the latest-code choice travels with it. A project that is not a repository, or a chat, keeps its own folder.
-   if (onProject && !structured && chosenProject?.isRepo && machine.capabilities?.worktree) {
+   // the latest-code choice travels with it. A project that is not a repository, or a chat, keeps its own folder, and
+   // so does a copy of a project's folder in a VM: its work is the work that comes back.
+   if (onProject && !structured && chosenProject?.isRepo && !chosenProject.copiedFrom && machine.capabilities?.worktree) {
     launch.worktree = crypto.randomUUID().replaceAll('-', '')
     launch.project = projectSlug(chosenProject.name)
     const base = chosenProject.baseBranch || accountDefaults?.defaultBaseBranch || ''
@@ -965,21 +974,12 @@
      {#if vmMachine && machine === vmMachine}<option value={vmMachine.agentId}>{vmMachine.host}</option>{/if}
     </select>
     {#if blocked}<p class="reason" class:hint={blocked === 'Choose a machine.'} id={`${id}-blocked`}><Sentence text={blocked} /></p>
-    {:else if runs && !runs.offer}<p class="hint">{runs.line}</p>{/if}
+    {/if}
     {#if onaddmachine}<button type="button" class="linklike" onclick={addMachine}>Not listed? Add a machine</button>{/if}
    </div>
 
-   {#if runs?.offer}
-    <div class="field approvals" role="radiogroup" aria-labelledby={`${id}-runs-label`} aria-describedby={`${id}-runs-why${savedInVM ? ` ${id}-runs-clone` : ''}`}>
-     <span class="legend" id={`${id}-runs-label`}>Runs</span>
-     <div class="approval-choices">
-      <label class:on={inVM}><input type="radio" name={`${id}-runs`} value="vm" checked={inVM} disabled={locked} onchange={() => { onMachine = false; edited() }} />In a reet microVM</label>
-      {#if !runs.only}<label class:on={onMachine}><input type="radio" name={`${id}-runs`} value="machine" checked={onMachine} disabled={locked} onchange={() => { onMachine = true; edited() }} />On the machine</label>{/if}
-     </div>
-     <p class="hint" id={`${id}-runs-why`}>{onMachine && !runs.only ? `Runs on ${machine?.host} itself.` : runs.line}</p>
-     {#if savedInVM && pickedProject}<p class="hint" id={`${id}-runs-clone`}>It clones {projectRepo} from GitHub and the agent starts there{pickedProject.baseBranch ? `, on a branch from ${pickedProject.baseBranch}` : ''}. Work in {pickedProject.dir} that isn't on GitHub is not in it. Once its sessions are done reet destroys the microVM, unless its clone holds work that isn't on GitHub.</p>{/if}
-    </div>
-   {/if}
+   <RunsChoice {id} choice={blocked && !runs?.offer ? undefined : runs} describedby={savedInVM && from === 'github' ? `${id}-clone-hint` : ''} host={machine?.host ?? ''} {onMachine} {from} disabled={locked} onchange={next => { onMachine = next.onMachine; from = next.from; edited() }} />
+   {#if savedInVM && pickedProject && from === 'github'}<p class="hint" id={`${id}-clone-hint`}>It clones {projectRepo} from GitHub and the agent starts there{pickedProject.baseBranch ? `, on a branch from ${pickedProject.baseBranch}` : ''}. Work in {pickedProject.dir} that isn't on GitHub is not in it. Once its sessions are done reet destroys the microVM, unless its clone holds work that isn't on GitHub.</p>{/if}
 
    {#if githubVisible}
     {@const known = machine && ghParsed ? repoProject(allProjects, { host: machine.agentId, repo: `${ghParsed.owner}/${ghParsed.repo}` }) : undefined}

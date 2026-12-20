@@ -25,14 +25,17 @@ type SessionDraft struct {
 	Idea bool `json:"idea,omitempty"`
 	// Launch options carried to Start. Yolo is only an intent: the account
 	// setting, machine and agent gates and the audit run when it starts.
-	Yolo           bool         `json:"yolo,omitempty"`
-	Worktree       bool         `json:"worktree,omitempty"`
-	Base           string       `json:"base,omitempty"`
-	Chat           bool         `json:"chat,omitempty"`
-	Trust          bool         `json:"trust,omitempty"`
-	Images         []DraftImage `json:"images,omitempty"`
-	ImageCount     int          `json:"imageCount"`
-	PreparedPrompt string       `json:"preparedPrompt,omitempty"`
+	Yolo     bool         `json:"yolo,omitempty"`
+	Worktree bool         `json:"worktree,omitempty"`
+	Base     string       `json:"base,omitempty"`
+	Chat     bool         `json:"chat,omitempty"`
+	Trust    bool         `json:"trust,omitempty"`
+	Images   []DraftImage `json:"images,omitempty"`
+	// VM starts the item in a new reet microVM, its code VMFrom ("github" or "folder").
+	VM             bool   `json:"vm,omitempty"`
+	VMFrom         string `json:"vmFrom,omitempty"`
+	ImageCount     int    `json:"imageCount"`
+	PreparedPrompt string `json:"preparedPrompt,omitempty"`
 	// PreparedProject is the worktree project slug frozen with the prompt, so a
 	// retried start sends the same create parameters even if the project is
 	// renamed or stops being a repository. Empty means no worktree.

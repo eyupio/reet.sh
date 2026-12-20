@@ -47,7 +47,8 @@ func (s *server) isolateWorktree(uid int64, agent, requestID string, c *terminal
 		return c.Worktree != ""
 	}
 	p, ok, err := s.st.RepoProjectForDir(uid, agent, c.Dir)
-	if err != nil || !ok {
+	// A copied project's sessions work in the copy itself: that is the work that comes back.
+	if err != nil || !ok || p.CopiedFrom != "" {
 		return false
 	}
 	c.Worktree = worktreeRunToken(requestID)

@@ -9,7 +9,9 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -34,6 +36,46 @@ const (
 	matrixEffort = "high"
 	matrixDir    = "/work/billing"
 )
+
+// startAsGafferAndWait calls reet_start_agent_session as Gaffer does (in the app), then asks the tool again with the
+// request id its answer carries until the start has ended. It answers the start's session and applied, and
+// already_started as the first answer carried it (an ask again names the id, so it is never a repeated call), or the
+// start's refusal or failure as an error.
+func startAsGafferAndWait(ctx context.Context, s *server, uid int64, args map[string]any) (map[string]any, error) {
+	access, ok := gafferToolHost{s}.access(uid)
+	if !ok {
+		return nil, fmt.Errorf("no Gaffer access for %d", uid)
+	}
+	first, err := s.executeMCPStartSession(ctx, access, args)
+	if err != nil {
+		return nil, err
+	}
+	rid, _ := first["request_id"].(string)
+	again := maps.Clone(args)
+	again["request_id"] = rid
+	out := first
+	for deadline := time.Now().Add(20 * time.Second); out["state"] == startStarting; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("the start under %s is still starting", rid)
+		}
+		if out, err = s.executeMCPStartSession(ctx, access, again); err != nil {
+			return nil, err
+		}
+	}
+	if out["state"] != startStarted {
+		return nil, fmt.Errorf("%v", out["sentence"])
+	}
+	answer := map[string]any{"request_id": rid, "session": out["session"], "href": out["href"]}
+	var applied []startApplied
+	raw, _ := json.Marshal(out["applied"])
+	if json.Unmarshal(raw, &applied) == nil && len(applied) > 0 {
+		answer["applied"] = applied
+	}
+	if first["already_started"] == true {
+		answer["already_started"] = true
+	}
+	return answer, nil
+}
 
 // recordingStarter is the controller's own starter, with each launch the
 // Factory loop resolved kept before it becomes a create.
@@ -195,7 +237,7 @@ func TestStartMatrixDirectSession(t *testing.T) {
 	viaHTTP, _ := out["id"].(string)
 	args := map[string]any{"machine": m.agent.ID, "agent": "opencode", "folder": matrixDir, "model": matrixModel, "effort": matrixEffort, "prompt": matrixPrompt}
 	turn := gaffer.WithToolCall(context.Background(), "conversation-1", "turn-1")
-	answer, err := m.srv.s.gafferStartAgentSession(turn, m.uid, args)
+	answer, err := startAsGafferAndWait(turn, m.srv.s, m.uid, args)
 	if err != nil {
 		t.Fatalf("Gaffer start: %v", err)
 	}
@@ -216,7 +258,7 @@ func TestStartMatrixDirectSession(t *testing.T) {
 	// the create Start an agent sent: the comparison its handler is moved
 	// onto it with.
 	asked := terminalproto.Create{Tool: "opencode", Structured: true, Dir: matrixDir, ProjectID: m.project.ID, Model: matrixModel, Effort: matrixEffort, Prompt: matrixPrompt}
-	plan := m.srv.s.resolveSessionStart(sessionStart{uid: m.uid, agentID: m.agent.ID, requestID: request, create: asked})
+	plan := m.srv.s.resolveSessionStart(startAsk{uid: m.uid, agentID: m.agent.ID, requestID: request, create: asked})
 	if plan.Blocking != nil || len(plan.Applied) != 0 {
 		t.Fatalf("the shared resolution of Start an agent's request: %+v", plan)
 	}
@@ -226,7 +268,7 @@ func TestStartMatrixDirectSession(t *testing.T) {
 	if status, out, body = m.create(t, start); status != 200 || out["id"] != viaHTTP {
 		t.Fatalf("HTTP retry: %d %s", status, body)
 	}
-	again, err := m.srv.s.gafferStartAgentSession(turn, m.uid, args)
+	again, err := startAsGafferAndWait(turn, m.srv.s, m.uid, args)
 	if err != nil || again["session"].(map[string]any)["id"] != viaGaffer || again["already_started"] != true {
 		t.Fatalf("Gaffer retry: %v %v", again, err)
 	}
@@ -234,7 +276,7 @@ func TestStartMatrixDirectSession(t *testing.T) {
 		t.Fatalf("a retry of both routes sent %d creates in all, want 2", len(sent))
 	}
 	// The same words in a later turn are a new request.
-	if _, err = m.srv.s.gafferStartAgentSession(gaffer.WithToolCall(context.Background(), "conversation-1", "turn-2"), m.uid, args); err != nil {
+	if _, err = startAsGafferAndWait(gaffer.WithToolCall(context.Background(), "conversation-1", "turn-2"), m.srv.s, m.uid, args); err != nil {
 		t.Fatalf("Gaffer start in a later turn: %v", err)
 	}
 	m.waitSent(t, 3)
@@ -244,7 +286,7 @@ func TestStartMatrixDirectSession(t *testing.T) {
 	m.starDefault(t)
 	delete(args, "model")
 	delete(args, "effort")
-	answer, err = m.srv.s.gafferStartAgentSession(turn, m.uid, args)
+	answer, err = startAsGafferAndWait(turn, m.srv.s, m.uid, args)
 	if err != nil {
 		t.Fatalf("Gaffer start without a model: %v", err)
 	}
@@ -256,7 +298,7 @@ func TestStartMatrixDirectSession(t *testing.T) {
 		t.Fatalf("Gaffer's answer says it filled in %v, want %v", answer["applied"], want)
 	}
 	asked.Model, asked.Effort = "", ""
-	if plan = m.srv.s.resolveSessionStart(sessionStart{uid: m.uid, agentID: m.agent.ID, requestID: terminalbroker.ID(), create: asked}); plan.Create.Model != "" || plan.Create.Effort != "" {
+	if plan = m.srv.s.resolveSessionStart(startAsk{uid: m.uid, agentID: m.agent.ID, requestID: terminalbroker.ID(), create: asked}); plan.Create.Model != "" || plan.Create.Effort != "" {
 		t.Fatalf("Start an agent's resolution filled in %q %q", plan.Create.Model, plan.Create.Effort)
 	}
 }
@@ -591,14 +633,14 @@ func TestStartMatrixGafferDefaultsOnRetry(t *testing.T) {
 	m.starDefault(t)
 	args := map[string]any{"machine": m.agent.ID, "agent": "opencode", "folder": matrixDir, "prompt": matrixPrompt}
 	turn := gaffer.WithToolCall(context.Background(), "conversation-1", "turn-1")
-	first, err := m.srv.s.gafferStartAgentSession(turn, m.uid, args)
+	first, err := startAsGafferAndWait(turn, m.srv.s, m.uid, args)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := m.st.SetModelFavouriteDefaultEffortFor(m.uid, "opencode", "low"); err != nil {
 		t.Fatal(err)
 	}
-	again, err := m.srv.s.gafferStartAgentSession(turn, m.uid, args)
+	again, err := startAsGafferAndWait(turn, m.srv.s, m.uid, args)
 	if err != nil || again["already_started"] != true || again["session"].(map[string]any)["id"] != first["session"].(map[string]any)["id"] {
 		t.Fatalf("a repeat after the star changed: %v %v", again, err)
 	}
@@ -611,7 +653,7 @@ func TestStartMatrixGafferDefaultsOnRetry(t *testing.T) {
 	}
 	m.mu.Unlock()
 	later := gaffer.WithToolCall(context.Background(), "conversation-1", "turn-2")
-	out, err := m.srv.s.gafferStartAgentSession(later, m.uid, args)
+	out, err := startAsGafferAndWait(later, m.srv.s, m.uid, args)
 	if err != nil {
 		t.Fatalf("a start whose starred effort was not confirmed: %v", err)
 	}
@@ -623,14 +665,14 @@ func TestStartMatrixGafferDefaultsOnRetry(t *testing.T) {
 	}
 	// The same call again answers that session, not a third.
 	before := len(m.sent())
-	if again, err := m.srv.s.gafferStartAgentSession(later, m.uid, args); err != nil || again["session"].(map[string]any)["id"] != out["session"].(map[string]any)["id"] {
+	if again, err := startAsGafferAndWait(later, m.srv.s, m.uid, args); err != nil || again["session"].(map[string]any)["id"] != out["session"].(map[string]any)["id"] {
 		t.Fatalf("a repeat of the start without the effort: %v %v", again, err)
 	}
 	if len(m.sent()) != before {
 		t.Fatalf("a repeat sent %d more creates", len(m.sent())-before)
 	}
 	args["effort"] = "high"
-	if _, err := m.srv.s.gafferStartAgentSession(gaffer.WithToolCall(context.Background(), "conversation-1", "turn-3"), m.uid, args); err == nil {
+	if _, err := startAsGafferAndWait(gaffer.WithToolCall(context.Background(), "conversation-1", "turn-3"), m.srv.s, m.uid, args); err == nil {
 		t.Fatal("an effort the call named was dropped")
 	}
 }

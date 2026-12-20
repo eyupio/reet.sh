@@ -61,10 +61,12 @@ type ManagerOptions struct {
 	// settings and lock each time. With again it boots the VM of that name
 	// the machine kept, and makes or removes none. nil where the machine
 	// makes none.
-	MakeVM func(ctx context.Context, name string, again bool) terminalproto.VMMakeResult
+	MakeVM func(ctx context.Context, req terminalproto.VMMake) terminalproto.VMMakeResult
 	// EndVM ends a VM on this machine: shut down with its disk kept, or
 	// destroyed. Nil where the machine's agent has no VMs.
-	EndVM func(ctx context.Context, name string, keep bool) terminalproto.VMEndResult
+	EndVM func(ctx context.Context, req terminalproto.VMEnd) terminalproto.VMEndResult
+	// ProjectWork merges or discards work a VM left beside a folder. Nil where the machine has none.
+	ProjectWork func(ctx context.Context, req terminalproto.ProjectWork) terminalproto.ProjectWorkResult
 	// ApplyConsent re-reads the machine's local allow-apply opt-in
 	// (reet agent allow-apply on|off), the one skills use, before a setup
 	// copy is planned, applied or undone. nil or an error refuses it.

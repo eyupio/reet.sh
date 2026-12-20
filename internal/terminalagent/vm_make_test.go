@@ -36,10 +36,10 @@ func holdVM(t *testing.T, result terminalproto.VMMakeResult) *heldVM {
 	return h
 }
 
-func (h *heldVM) make(ctx context.Context, name string, again bool) terminalproto.VMMakeResult {
+func (h *heldVM) make(ctx context.Context, req terminalproto.VMMake) terminalproto.VMMakeResult {
 	h.mu.Lock()
-	h.names = append(h.names, name)
-	h.again = append(h.again, again)
+	h.names = append(h.names, req.Name)
+	h.again = append(h.again, req.Again)
 	h.mu.Unlock()
 	h.started <- struct{}{}
 	select {

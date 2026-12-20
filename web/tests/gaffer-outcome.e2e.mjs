@@ -702,9 +702,10 @@ try {
       await field.click()
       await field.pressSequentially('site')
       await outcome.getByRole('listbox',{name:"workshop's repositories"}).getByRole('option',{name:/acme\/site/}).click()
-      // On the machine unless asked, and nothing about a microVM is said until it is.
-      const runs=outcome.getByRole('radiogroup',{name:'Where it runs',exact:true})
-      await expect(runs.getByRole('radio',{name:'On the machine',exact:true})).toBeChecked()
+      // In a microVM unless the person asks for the machine, and it says why.
+      const runs=outcome.getByRole('radiogroup',{name:'Runs',exact:true})
+      await expect(runs.getByRole('radio',{name:'In a reet microVM',exact:true})).toBeChecked()
+      await runs.getByRole('radio',{name:'On the machine',exact:true}).check()
       await expect(outcome.getByText('Runs on workshop itself.',{exact:true})).toBeVisible()
       await runs.getByRole('radio',{name:'In a reet microVM',exact:true}).check()
       await expect(outcome.getByText('Each microVM clones acme/site from GitHub',{exact:false})).toBeVisible()
@@ -737,9 +738,8 @@ try {
       const {outcome}=await openOutcome(w)
       await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill(objective)
       await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'billing · workshop'})
-      const runs=outcome.getByRole('radiogroup',{name:'Where it runs',exact:true})
-      await expect(runs.getByRole('radio',{name:'On the machine',exact:true})).toBeChecked()
-      await runs.getByRole('radio',{name:'In a reet microVM',exact:true}).check()
+      const runs=outcome.getByRole('radiogroup',{name:'Runs',exact:true})
+      await expect(runs.getByRole('radio',{name:'In a reet microVM',exact:true})).toBeChecked()
       await expect(outcome.getByText('Each microVM clones acme/billing from GitHub',{exact:false})).toBeVisible()
       await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click()
       await expect.poll(()=>f.box.plans.length,{timeout:15000}).toBe(1)
@@ -758,6 +758,57 @@ try {
       expect(w.errors).toEqual([])
     } finally { await w.context.close() }
   }
+  // The way that plans with Gaffer plans in microVMs by default, and a project with no GitHub remote says why not.
+  {
+    const f=fixture()
+    const able={...machines[0].capabilities,repoClone:true,worktree:true}
+    const host={...machines[0],capabilities:{...able,vmMake:true,vmEnd:true,vmHost:{maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20,signIns:['GH_TOKEN']}}}
+    const saved={...folder('p-billing','billing','a1','workshop'),origin:'acme/billing'}
+    f.routes['/api/v2/folder-projects']=()=>({projects:[saved,{...folder('p-local','local','a1','workshop'),origin:'',remote:''}],savedWaiting:0})
+    const w=await openWorkspace(browser,{width:1440,height:1000,theme:'light',terminalMachines:[host],routes:f.routes})
+    try {
+      const {outcome}=await openOutcome(w)
+      await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill(objective)
+      await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'billing · workshop'})
+      await expect(outcome.getByRole('radiogroup',{name:'Runs',exact:true}).getByRole('radio',{name:'In a reet microVM',exact:true})).toBeChecked()
+      await expect(outcome.getByRole('radio',{name:'Copy my folder'})).toHaveCount(0)
+      await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click()
+      await expect.poll(()=>f.box.plans.length,{timeout:15000}).toBe(1)
+      await outcome.getByRole('button',{name:/^Review [0-9]+ pipeline/}).click()
+      await outcome.getByRole('button',{name:/^Approve and start/}).click()
+      await expect.poll(()=>f.box.approved.length,{timeout:15000}).toBe(1)
+      expect(f.box.approved[0]).toMatchObject({projectId:'p-billing',eachInVm:true})
+    } finally { await w.context.close() }
+  }
+  {
+    const f=fixture()
+    const able={...machines[0].capabilities,repoClone:true,worktree:true}
+    const host={...machines[0],capabilities:{...able,vmMake:true,vmEnd:true,vmHost:{maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20,signIns:['GH_TOKEN']}}}
+    f.routes['/api/v2/folder-projects']=()=>({projects:[{...folder('p-local','local','a1','workshop'),origin:'',remote:''}],savedWaiting:0})
+    const w=await openWorkspace(browser,{width:1440,height:1000,theme:'light',terminalMachines:[host],routes:f.routes})
+    try {
+      const {outcome}=await openOutcome(w)
+      await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill(objective)
+      await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'local · workshop'})
+      await expect(outcome.getByText("A pipeline's reet microVM clones its project from GitHub, and this project has no GitHub remote.",{exact:true})).toBeVisible()
+      await expect(outcome.getByRole('radiogroup',{name:'Runs',exact:true})).toHaveCount(0)
+    } finally { await w.context.close() }
+  }
+  // A pasted work order names its project, so it has no Runs choice (an add-to is covered in work-order.e2e.mjs and a template in factory-templates.e2e.mjs).
+  {
+    const f=fixture()
+    const able={...machines[0].capabilities,repoClone:true,worktree:true}
+    const host={...machines[0],capabilities:{...able,vmMake:true,vmEnd:true,vmHost:{maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20,signIns:['GH_TOKEN']}}}
+    f.routes['/api/v2/folder-projects']=()=>({projects:[{...folder('p-billing','billing','a1','workshop'),origin:'acme/billing'}],savedWaiting:0})
+    const w=await openWorkspace(browser,{width:1440,height:1000,theme:'light',terminalMachines:[host],routes:f.routes})
+    try {
+      const {outcome}=await openOutcome(w)
+      await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'billing · workshop'})
+      await expect(outcome.getByRole('radiogroup',{name:'Runs',exact:true})).toBeVisible()
+      await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill('---\nreet: work-order/1\n---\n')
+      await expect(outcome.getByRole('radiogroup',{name:'Runs',exact:true})).toHaveCount(0)
+    } finally { await w.context.close() }
+  }
   // A machine set to VM only has no On the machine choice: pipelines run in microVMs, and the plan is approved for them.
   {
     const f=fixture()
@@ -769,7 +820,7 @@ try {
       const {outcome}=await openOutcome(w)
       await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill(objective)
       await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'billing · workshop'})
-      const runs=outcome.getByRole('radiogroup',{name:'Where it runs',exact:true})
+      const runs=outcome.getByRole('radiogroup',{name:'Runs',exact:true})
       await expect(runs.getByRole('radio',{name:'On the machine',exact:true})).toHaveCount(0)
       await expect(runs.getByRole('radio',{name:'In a reet microVM',exact:true})).toBeChecked()
       await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click()
@@ -793,7 +844,7 @@ try {
       const {outcome}=await openOutcome(w)
       await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill(objective)
       await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'billing · workshop'})
-      await expect(outcome.getByRole('radiogroup',{name:'Where it runs',exact:true})).toHaveCount(0)
+      await expect(outcome.getByRole('radiogroup',{name:'Runs',exact:true})).toHaveCount(0)
       await expect(outcome.getByText('workshop cannot run reet microVMs yet. There is no template yet.',{exact:true})).toBeVisible()
     } finally { await w.context.close() }
   }
@@ -808,7 +859,7 @@ try {
       const {outcome}=await openOutcome(w)
       await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill(objective)
       await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'billing · workshop'})
-      await outcome.getByRole('radiogroup',{name:'Where it runs',exact:true}).getByRole('radio',{name:'In a reet microVM',exact:true}).check()
+      await outcome.getByRole('radiogroup',{name:'Runs',exact:true}).getByRole('radio',{name:'In a reet microVM',exact:true}).check()
       await outcome.getByRole('button',{name:'Write the plan myself',exact:true}).click()
       await outcome.getByRole('textbox',{name:'Pipeline 1 title',exact:true}).fill('Whole export')
       await outcome.getByRole('textbox',{name:'Pipeline 1 prompt',exact:true}).fill('Build the export and raise a pull request. Do not merge.')

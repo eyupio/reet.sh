@@ -145,3 +145,12 @@ test('a Factory stage at its usage limit is one item, whatever else names its se
     assert.deepEqual(entries[0].item.need.choices.map(c => c.id), ['backup', 'replace-worker'])
   }
 })
+
+test('a project’s work waits for the person, oldest first, under its project', () => {
+  const work = (id, createdAt) => ({ id, projectId: 'p1', projectName: 'billing', host: 'a1', machine: 'studio', dir: '/work/billing', vm: id, branch: `reet/vm-${id}`, patch: '', files: 2, names: ['a.go', 'b.go'], failure: '', createdAt })
+  const { entries } = whatWaits([waitingOn('s1', { bellAt: NOW - 8 * MIN })], NOW, new Map(), [{ agentId: 'a1', host: 'studio' }], [], undefined, undefined, [], [work('late', NOW - MIN), work('early', NOW - 30 * MIN)])
+  assert.deepEqual(entries.map(e => e.id), ['work:early', 'session:s1', 'work:late'])
+  assert.equal(entries[0].source, 'work')
+  assert.equal(entries[0].since, NOW - 30 * MIN)
+  assert.equal(entries[0].work.branch, 'reet/vm-early')
+})

@@ -1031,7 +1031,7 @@ func (o outcomeStarter) StartOutcomeSession(ctx context.Context, uid int64, in g
 	// The machine, the project and the worktree resolve as on every session route. A later pipeline stage works in
 	// the folder its first stage was given and names no project: it is not a new project launch. The stage's model and
 	// effort were settled when the outcome was planned, so no default is filled in here.
-	plan := s.resolveSessionStart(sessionStart{uid: uid, agentID: in.AgentID, requestID: in.RequestID, create: create})
+	plan := s.resolveSessionStart(startAsk{uid: uid, agentID: in.AgentID, requestID: in.RequestID, create: create})
 	if b := plan.Blocking; b != nil {
 		if b.Err != nil {
 			return refusal(b.Err)

@@ -154,6 +154,8 @@ type OutcomeInput struct {
 	// EachInVM has every pipeline work in a reet microVM of its own, made
 	// when its first stage starts, instead of in the project's folder.
 	EachInVM bool `json:"eachInVm"`
+	// VMIfRoom has them work in microVMs when the plan fits and otherwise on the machine; EachInVM wins.
+	VMIfRoom bool `json:"-"`
 	// AutoReport has Gaffer report across the outcome by itself when a
 	// pipeline finishes or stops. Each report is one model request, and it
 	// only ever proposes.
@@ -707,6 +709,8 @@ func (s *Service) planOutcome(uid int64, in OutcomeInput) (o store.GafferOutcome
 		if err = s.vmRoom(uid, project, sessions); err != nil {
 			return o, false, err
 		}
+	} else if in.VMIfRoom && s.vmRoom(uid, project, sessions) == nil {
+		in.EachInVM = true
 	}
 	if !validBalanceBelow(in.BalanceBelow) {
 		return o, false, invalid("balance", "Choose between 5 and 90 percent for when a backup takes over.")

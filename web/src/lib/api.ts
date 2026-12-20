@@ -1702,7 +1702,8 @@ export type SyncJob = { id: string; agentId: string; targetId: string; kind: str
 
 
 export async function controlSyncJob(id: string, action: string, hash = ''): Promise<SyncState> { return (await req('/api/v2/sync/jobs', { method: 'PATCH', body: json({ id, action, hash }) })).json() }
-export async function controlSyncAgent(id: string, action: string): Promise<SyncState> { return (await req('/api/v2/sync/agents', { method: 'PATCH', body: json({ id, action }) })).json() }
+/** discardWork, for a Destroy only, is the person's choice to lose a copied VM's work after a bring of it failed (409 copy_bring_failed). */
+export async function controlSyncAgent(id: string, action: string, discardWork = false): Promise<SyncState> { return (await req('/api/v2/sync/agents', { method: 'PATCH', body: json(discardWork ? { id, action, discard_work: true } : { id, action }) })).json() }
 
 
 

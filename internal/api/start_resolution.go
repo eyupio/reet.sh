@@ -5,9 +5,9 @@ import (
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
-// sessionStart is what one route asks a machine to start: the create as the
+// startAsk is what one route asks a machine to start: the create as the
 // caller gave it, and whether the server fills in what it names nothing for.
-type sessionStart struct {
+type startAsk struct {
 	uid       int64
 	agentID   string
 	requestID string
@@ -46,7 +46,7 @@ type startPlan struct {
 	Blocking *startBlock
 }
 
-func (s *server) resolveSessionStart(in sessionStart) startPlan {
+func (s *server) resolveSessionStart(in startAsk) startPlan {
 	plan := startPlan{Create: in.create}
 	c := &plan.Create
 	if gone := s.goneVM(in.uid, in.agentID); gone != "" {

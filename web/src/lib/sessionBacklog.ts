@@ -9,13 +9,14 @@ export async function listDrafts(signal?: AbortSignal): Promise<SessionDraft[]> 
 export async function getDraft(id: string, signal?: AbortSignal): Promise<SessionDraft> {
   return (await terminalRequest(at(id), { signal })).json()
 }
-export type DraftInput = Pick<SessionDraft, 'title' | 'prompt' | 'agentId' | 'projectId' | 'dir' | 'tool' | 'model' | 'effort' | 'provider' | 'idea' | 'yolo' | 'worktree' | 'base' | 'chat' | 'trust' | 'images' | 'version'>
+export type DraftInput = Pick<SessionDraft, 'title' | 'prompt' | 'agentId' | 'projectId' | 'dir' | 'tool' | 'model' | 'effort' | 'provider' | 'idea' | 'yolo' | 'worktree' | 'base' | 'chat' | 'trust' | 'images' | 'vm' | 'vmFrom' | 'version'>
 export async function saveDraft(input: DraftInput, id?: string, signal?: AbortSignal): Promise<SessionDraft> {
   return (await terminalRequest(id ? at(id) : path, { method: id ? 'PUT' : 'POST', body: JSON.stringify(input), signal })).json()
 }
 export async function deleteDraft(draft: SessionDraft, signal?: AbortSignal): Promise<void> {
   await terminalRequest(at(draft.id), { method: 'DELETE', body: JSON.stringify({ version: draft.version }), signal })
 }
-export async function startDraft(draft: SessionDraft, prompt: string, signal?: AbortSignal): Promise<TerminalSession> {
-  return (await terminalRequest(`${at(draft.id)}/start`, { method: 'POST', body: JSON.stringify({ version: draft.version, prompt }), signal })).json()
+/** `vmProjectId` is the project made on the new VM for an item that runs in one. */
+export async function startDraft(draft: SessionDraft, prompt: string, signal?: AbortSignal, vmProjectId?: string): Promise<TerminalSession> {
+  return (await terminalRequest(`${at(draft.id)}/start`, { method: 'POST', body: JSON.stringify({ version: draft.version, prompt, ...(vmProjectId ? { vmProjectId } : {}) }), signal })).json()
 }

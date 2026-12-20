@@ -307,7 +307,10 @@ type Capabilities struct {
 	VMEnd bool `json:"vmEnd,omitempty"`
 	// VMAgain is sent only when vm-again-v1 was negotiated, by a machine that
 	// hosts VMs: its controller may ask it to start one it kept.
-	VMAgain         bool      `json:"vmAgain,omitempty"`
+	VMAgain bool `json:"vmAgain,omitempty"`
+	// ProjectWork is sent only when project-work-v1 was negotiated: the machine can merge or discard work that
+	// landed beside a folder.
+	ProjectWork     bool      `json:"projectWork,omitempty"`
 	ProtocolVersion int       `json:"protocolVersion"`
 	OS              string    `json:"os"`
 	OSUser          string    `json:"osUser"`
@@ -431,6 +434,12 @@ func (c Capabilities) Validate() error {
 	}
 	if c.VMHost != nil && c.VMHost.Only {
 		features = append(features, VMOnlyFeature)
+	}
+	if c.VMHost != nil && c.VMHost.Copy {
+		features = append(features, VMCopyFeature)
+	}
+	if c.ProjectWork {
+		features = append(features, ProjectWorkFeature)
 	}
 	if c.SoftwareMirrorFirst {
 		features = append(features, SoftwareMirrorFirstFeature)
@@ -583,6 +592,12 @@ func (c Capabilities) ValidateFor(features string) error {
 		return ErrInvalid
 	}
 	if c.VMHost != nil && c.VMHost.Only && !SupportsVMOnly(features) {
+		return ErrInvalid
+	}
+	if c.VMHost != nil && c.VMHost.Copy && !SupportsVMCopy(features) {
+		return ErrInvalid
+	}
+	if c.ProjectWork && !SupportsProjectWork(features) {
 		return ErrInvalid
 	}
 	if c.AgentAccounts && !(c.TerminalControl && c.TerminalEnabled && SupportsAgentAccounts(features)) {
@@ -1228,6 +1243,10 @@ func Decode(data []byte) (Message, error) {
 		b = &VMEnd{}
 	case "vm_end_result":
 		b = &VMEndResult{}
+	case "project_work":
+		b = &ProjectWork{}
+	case "project_work_result":
+		b = &ProjectWorkResult{}
 	case "repo_list":
 		b = &RepoList{}
 	case "repo_list_result":

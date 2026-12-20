@@ -12,6 +12,8 @@
   import { signalAttentionChanged } from '../attentionSignal'
   import { gafferSessionContext } from '../gafferContext'
   import { continuationFor } from '../sessions'
+  import { sessionMachines, type RunsSource } from '../vmHost'
+  import { vmForTerminal, vmGone, type TerminalVM } from '../cloneForStart'
   import { getDesk, patchDesk, reopenPane, StaleDesk, type Desk, type DeskSummary } from './api'
   import { agentName, dirLabel, isRunning, PANE_CARDS, paneState, reopenable, type PaneActionKind, type PaneFailure } from './paneState'
   import { createAutosave, type Autosave, type Change, type SaveState } from './autosave'
@@ -43,12 +45,14 @@
   // desk starts nothing: a shell starts only from New tab, a split or a press on a pane's card (Reopen, Start, Reopen
   // all). The desk's keys are Alt+Shift chords, caught
   // before the terminal sees them.
-  let { id, desks, sessions, machines, ready, health, healthNow = 0, healthUnavailable = false, removeOnClose = false, onopen, onlist, onnew, ondesk, onfromtemplate, onrefresh, onsignedout }: {
+  let { id, desks, sessions, machines, vms = [], ready, health, healthNow = 0, healthUnavailable = false, removeOnClose = false, onopen, onlist, onnew, ondesk, onfromtemplate, onrefresh, onsignedout }: {
     id: string
     /** Every desk, for the switcher; read again every 15 seconds, so a newer version of this desk is read in. */
     desks: DeskSummary[]
     sessions: TerminalSession[]
     machines: TerminalMachine[]
+    /** The VMs of those machines: only for naming the machine of a session that runs on one, never to start on. */
+    vms?: TerminalMachine[]
     health?: HealthResponse
     healthNow?: number
     healthUnavailable?: boolean
@@ -226,7 +230,7 @@
   let pageVisible = $state(false)
   const sessionById = $derived(new Map([...fresh, ...sessions].map(s => [s.id, s])))
   $effect(() => { const listed = new Set(sessions.map(s => s.id)); if (untrack(() => fresh).some(s => listed.has(s.id))) fresh = untrack(() => fresh).filter(s => !listed.has(s.id)) })
-  const machineById = $derived(new Map(machines.map(m => [m.agentId, m])))
+  const machineById = $derived(new Map(sessionMachines(machines, vms, [...sessionById.values()]).map(m => [m.agentId, m])))
   const live = (p: Pane) => { const s = p.session ? sessionById.get(p.session) : undefined; return !!s && !terminalClosed(s.state) }
   const panesOf = (t: Tab) => leaves(t.root).map(pid => t.panes[pid]).filter((p): p is Pane => !!p)
   const waiting = $derived(new Set(tabs.filter(t => panesOf(t).some(p => { const s = p.session ? sessionById.get(p.session) : undefined; return !!s && sessionStatus(s) === 'waiting' })).map(t => t.id)))
@@ -418,7 +422,36 @@
   function limitSentence(kind: PaneFailure, host: string): string {
     return PANE_CARDS.limit.heading({ host: machineById.get(host)?.host ?? '', dir: '', agent: '', perMachine: SESSIONS_PER_MACHINE, perAccount: SESSIONS_PER_ACCOUNT, accountLimit: kind === 'accountLimit', canContinue: false })
   }
-  async function createTab(agentId: string, dir: string) {
+  // The projects the New shell dialog offers a reet microVM for, read as it opens.
+  let addingProjects = $state<FolderProject[] | undefined>()
+  $effect(() => { if (adding || remoteSplit) untrack(() => { addingProjects = undefined; void folderProjects().then(list => { addingProjects = list ?? [] }) }) })
+  // A reet microVM made for a new shell, by what it was made for, until a shell starts in it: trying again uses it, and
+  // never makes a second.
+  const vmsMade = new Map<string, TerminalVM>()
+  async function shellVM(agentId: string, want: { project?: FolderProject; from: RunsSource }): Promise<TerminalVM> {
+    const key = `${agentId}\n${want.project?.id ?? ''}\n${want.from}`
+    const held = vmsMade.get(key)
+    if (held) return held
+    const ready = await vmForTerminal({ agentId, host: machineById.get(agentId)?.host ?? 'the machine' }, want.project, want.from, addingProjects ?? [], AbortSignal.timeout(300000))
+    if ('signedout' in ready) { onsignedout(ready.signedout); throw new Error('You were signed out. Sign in again, then try again.') }
+    if ('sentence' in ready) throw new Error(ready.sentence || 'The new microVM took too long. A microVM may still have been made; reet removes an unused one after about half an hour.')
+    vmsMade.set(key, ready)
+    onrefresh()
+    return ready
+  }
+  // Once a shell starts in it, or it is gone (the sweep removed it), a held microVM is not used again.
+  const dropVM = (host: string) => { for (const [k, v] of vmsMade) if (v.agentId === host) vmsMade.delete(k) }
+  // `at`: the pane and tab Split on another machine was opened for.
+  async function createShell(agentId: string, dir: string, place: 'tab' | Split, vm?: { project?: FolderProject; from: RunsSource }, at?: { pane: string; tab: string }) {
+    // The limits are read before a microVM is made, not after: a refused start would leave one unused.
+    const limit = vm ? limited(agentId) : undefined
+    if (limit) throw new Error(limitSentence(limit, agentId))
+    const made = vm ? await shellVM(agentId, vm) : undefined
+    const host = made?.agentId ?? agentId, where = made?.launch.dir ?? dir, projectId = made?.launch.projectId
+    await (place === 'tab' ? createTab(host, where, projectId) : splitPane(place, at?.pane ?? activePaneId, { host, dir: where, projectId, tab: at?.tab }))
+    dropVM(host)
+  }
+  async function createTab(agentId: string, dir: string, projectId?: string) {
     // The tab goes to the desk the dialog was opened on, even if another desk is shown by the time the shell starts.
     const mine = auto
     const name = cleanName(dir.split('/').filter(Boolean).pop() || machineById.get(agentId)?.host || 'Shell')
@@ -429,9 +462,10 @@
     const key = `tab\n${agentId}\n${dir}`, { request, pane: pid } = attempt(key)
     let created: TerminalSession
     try {
-      created = await createTerminal(agentId, request, name, 100, 30, AbortSignal.timeout(15000), dir ? { dir, deskPane: pid } : { deskPane: pid })
+      created = await createTerminal(agentId, request, name, 100, 30, AbortSignal.timeout(projectId ? 60000 : 15000), { ...(dir ? { dir } : {}), ...(projectId ? { projectId } : {}), deskPane: pid })
     } catch (e) {
       if (refused(e)) attempts.delete(key)
+      if (vmGone(e)) dropVM(agentId)
       if (e instanceof TerminalError && e.status === 401) { onsignedout(e); throw e }
       throw new Error(startProblem(e, agentId))
     }
@@ -555,7 +589,7 @@
 
   // Same-host split stays one click. A split from a dialog reports failures there, so retry keeps the same request id.
   let splitting = false
-  async function splitPane(dir: Split, paneId = activePaneId, on?: { host: string; dir: string; tab?: string }) {
+  async function splitPane(dir: Split, paneId = activePaneId, on?: { host: string; dir: string; tab?: string; projectId?: string }) {
     const t = activeTab, p = t?.panes[paneId]
     const refuse = (message: string) => { if (on) throw new Error(message); notice = message }
     if (!t || !p || (on?.tab && t.id !== on.tab) || phone || template) return refuse('This pane can no longer be split. Close this dialog and try again.')
@@ -574,7 +608,7 @@
       const name = cleanName(where.split('/').filter(Boolean).pop() || machineById.get(host)?.host || 'Shell')
       // Pane ids are unique across the whole desk; the id comes first so the shell starts with the pane's own history.
       const { request, pane: pid } = attempt(key)
-      const created = await createTerminal(host, request, name, 100, 30, AbortSignal.timeout(15000), where ? { dir: where, deskPane: pid } : { deskPane: pid })
+      const created = await createTerminal(host, request, name, 100, 30, AbortSignal.timeout(on?.projectId ? 60000 : 15000), { ...(where ? { dir: where } : {}), ...(on?.projectId ? { projectId: on.projectId } : {}), deskPane: pid })
       attempts.delete(key)
       fresh = [...fresh, created]
       onrefresh()
@@ -587,6 +621,7 @@
       change({ kind: 'active', tab: t.id, pane: pane.id })
     } catch (e) {
       if (refused(e)) attempts.delete(key)
+      if (vmGone(e)) dropVM(host)
       if (e instanceof TerminalError && e.status === 401) { onsignedout(e); return }
       refuse(startProblem(e, host))
     } finally { splitting = false }
@@ -1231,18 +1266,18 @@
 {/if}
 
 {#if adding}
-  <NewTabDialog {machines} agentId={startAgent} dir={startDir} beside={!phone && !template && !!activeTab && ids.length > 0 && ids.length < MAX_PANES} oncreate={(agentId, dir, place) => place === 'tab' ? createTab(agentId, dir) : splitPane(place, activePaneId, { host: agentId, dir })} onclose={() => void closeNewTab()} />
+  <NewTabDialog {machines} agentId={startAgent} dir={startDir} projects={addingProjects} beside={!phone && !template && !!activeTab && ids.length > 0 && ids.length < MAX_PANES} oncreate={createShell} onclose={() => void closeNewTab()} />
 {/if}
 
 {#if remoteSplit}
   {@const target = remoteSplit}
-  <NewTabDialog machines={remoteMachines} splitChoices={target.choices} {recentFolders}
+  <NewTabDialog machines={remoteMachines} splitChoices={target.choices} {recentFolders} projects={addingProjects}
     title="Split on another machine" aside={target.choices.length === 1 ? `A new shell opens ${target.choices[0] === 'down' ? 'below' : 'to the right of'} this pane. The current shell stays where it is.` : 'A new shell opens next to this pane. The current shell stays where it is.'} submit="Open pane"
-    oncreate={(host, dir, place) => splitPane(place === 'tab' ? target.choices[0] : place, target.pane, { host, dir, tab: target.tab })} onclose={() => void closeRemoteSplit()} />
+    oncreate={(host, dir, place, vm) => createShell(host, dir, place === 'tab' ? target.choices[0] : place, vm, { pane: target.pane, tab: target.tab })} onclose={() => void closeRemoteSplit()} />
 {/if}
 
 {#if agentStart}
-  <StartAgentDialog {machines} snapshot={undefined} projects={agentStart.projects} initialAgent={startAgent} projectId={agentStart.projectId} opener={agentStart.opener} vms={false}
+  <StartAgentDialog {machines} snapshot={undefined} projects={agentStart.projects} initialAgent={startAgent} projectId={agentStart.projectId} opener={agentStart.opener} vms={true}
     onstarted={agentStarted} onsignedout={onsignedout} onclose={() => { const o = agentStart?.opener; agentStart = null; o?.focus() }} />
 {/if}
 

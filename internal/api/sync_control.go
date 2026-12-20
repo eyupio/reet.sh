@@ -26,6 +26,7 @@ func (s *server) registerSyncControl(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v2/sync/agents/update/stage", s.requireWriter(s.reportUpdateStage))
 	mux.HandleFunc("POST "+enrolPath, s.requireWriter(s.enrollSyncAgent))
 	mux.HandleFunc("POST "+vmEnrolPath, s.requireWriter(s.createVMEnrolCode))
+	mux.HandleFunc("POST /api/v2/sync/sessions", s.requireWriter(s.machineSessionStart))
 	mux.HandleFunc("POST /api/v2/sync/enrol-codes", s.browserOnly("create enrolment codes", "enrolment codes require accounts mode", s.requireWriter(s.createEnrolCode)))
 	mux.HandleFunc("PATCH /api/v2/sync/agents", s.requireWriter(s.controlSyncAgent))
 	mux.HandleFunc("PATCH /api/v2/sync/jobs", s.requireWriter(s.controlSyncJob))
@@ -136,13 +137,16 @@ var vmStartAccessWords = accessWords{
 }
 
 func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
-	var in struct{ ID, Action string }
+	var in struct {
+		ID, Action  string
+		DiscardWork bool `json:"discard_work"`
+	}
 	if !decode(w, r, &in) {
 		return
 	}
 	if in.Action == "destroy" {
 		// It makes a machine act, so it takes what a terminal takes: a signed-in browser, not a token.
-		s.featureAccess(vmAccessWords, func(w http.ResponseWriter, r *http.Request) { s.destroyVM(w, r, in.ID) })(w, r)
+		s.featureAccess(vmAccessWords, func(w http.ResponseWriter, r *http.Request) { s.destroyVM(w, r, in.ID, in.DiscardWork) })(w, r)
 		return
 	}
 	if in.Action == "start" {
@@ -206,8 +210,9 @@ func (s *server) vmHostOf(uid int64, id string) (vm, host store.SyncAgent, ok bo
 // gone, or forgets it when no session of it is left to read. That happens
 // only when the host says the VM is gone: a record with no VM is
 // harmless and can be asked about again, and a VM with no record could be
-// removed by nobody from here.
-func (s *server) destroyVM(w http.ResponseWriter, r *http.Request, id string) {
+// removed by nobody from here. With discard, the person chose to lose the work of a copy that a bring failed to bring
+// back (mayLoseWork).
+func (s *server) destroyVM(w http.ResponseWriter, r *http.Request, id string, discard bool) {
 	uid := s.uid(r)
 	vm, host, ok := s.vmHostOf(uid, id)
 	if !ok {
@@ -216,11 +221,60 @@ func (s *server) destroyVM(w http.ResponseWriter, r *http.Request, id string) {
 	}
 	// A VM is named NAME.HOST, and its host knows it as NAME.
 	name, _, _ := strings.Cut(vm.Host, ".")
+	// A VM that holds a copy of a project's folder is ended by bringing its work back first, never by destroying it.
+	projects, err := s.st.ListFolderProjectsFor(uid)
+	if err != nil {
+		writeErr(w, 500, "reet could not read its projects just now, so nothing was destroyed. Try again.")
+		return
+	}
+	lost := "" // the folder whose work the person chose to lose
+	for _, p := range projects {
+		if p.Host != id {
+			continue
+		}
+		folder, err := s.copyFolderOf(uid, p, host.ID, name)
+		if err != nil {
+			writeErr(w, 500, "reet could not read its projects just now, so nothing was destroyed. Try again.")
+			return
+		}
+		if folder == "" {
+			continue
+		}
+		running := "End its session first: reet brings the work back to " + folder + ", then removes the VM."
+		if discard {
+			if !claimTemporary(uid, p.ID) {
+				writeErr(w, 409, sentenceTemporaryRemoving)
+				return
+			}
+			defer releaseTemporary(uid, p.ID)
+			if sentence := s.mayLoseWork(uid, p, vm.ID, name, folder, running); sentence != "" {
+				writeErr(w, 409, sentence)
+				return
+			}
+			lost = folder
+			continue
+		}
+		if sentence := s.bringByHand(uid, p, vm, host, folder, running); sentence != "" {
+			s.refuseBring(w, uid, vm.ID, folder, sentence, running)
+			return
+		}
+		if _, _, still := s.vmHostOf(uid, id); !still {
+			// Its host destroyed it once the work had landed.
+			s.eventRequest(r, "vm-destroy", "", map[string]string{"agent": id, "vm": name, "host": host.Host})
+			s.syncState(w, r)
+			return
+		}
+	}
 	if sentence := s.removeVM(uid, id, name, host); sentence != "" {
 		writeErr(w, 409, sentence)
 		return
 	}
-	s.eventRequest(r, "vm-destroy", "", map[string]string{"agent": id, "vm": name, "host": host.Host})
+	detail := map[string]string{"agent": id, "vm": name, "host": host.Host}
+	if lost != "" {
+		_ = s.st.DeleteProjectWorkFor(uid, host.ID+"/"+name)
+		detail["lostWork"] = lost
+	}
+	s.eventRequest(r, "vm-destroy", "", detail)
 	s.syncState(w, r)
 }
 
@@ -260,6 +314,12 @@ func (s *server) removeVM(uid int64, id, name string, host store.SyncAgent) stri
 	case result.Reason != "":
 		return unknown
 	}
+	return s.vmGone(uid, id)
+}
+
+// vmGone records that its host destroyed the VM id (empty when no record was found): its record is marked gone and
+// its connection cut. It returns why that could not be recorded, or nothing.
+func (s *server) vmGone(uid int64, id string) string {
 	if id == "" {
 		return ""
 	}
@@ -285,7 +345,7 @@ func (s *server) startVMAgain(w http.ResponseWriter, r *http.Request, id string)
 		writeErr(w, 409, sentence)
 		return
 	}
-	_ = s.st.ClearVMKept(uid, id)
+	s.clearVMKept(uid, vm, host)
 	vmUsed(id)
 	s.eventRequest(r, "vm-start", "", map[string]string{"agent": id, "vm": name, "host": host.Host})
 	s.syncState(w, r)
@@ -323,7 +383,7 @@ func (s *server) wakeKeptVM(ctx context.Context, uid int64, id string) string {
 		case <-time.After(vmLookEvery):
 		}
 	}
-	_ = s.st.ClearVMKept(uid, id)
+	s.clearVMKept(uid, vm, host)
 	vmUsed(id)
 	s.event(uid, "ui", "vm-start", "", map[string]string{"agent": id, "vm": name, "host": host.Host, "because": "a session was started on it"})
 	return ""

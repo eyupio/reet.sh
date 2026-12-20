@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"time"
 
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
@@ -61,30 +60,28 @@ func (p pipelineVMs) Make(ctx context.Context, uid int64, host, projectID, resum
 	}
 	go s.runClone(id, job)
 	named := false
-	for {
-		if j, ok := s.clones.lookup(uid, id); ok {
-			if j.vmName != "" && !named {
-				named = true
-				recorded(j.vmName)
-			}
-			switch j.state {
-			case cloneDone:
-				vm, found := p.resumable(uid, host, j.vmName)
-				if !found {
-					return store.GafferPipelineVM{}, errors.New("The microVM was made, but its project is gone.")
-				}
-				return vm, nil
-			case cloneFailed:
-				return store.GafferPipelineVM{}, errors.New(j.sentence)
-			}
-		}
-		select {
-		case <-ctx.Done():
-			// The clone runs on under the server; a restart finds it by its name.
-			return store.GafferPipelineVM{}, ctx.Err()
-		case <-time.After(vmLookEvery):
+	record := func(j cloneJob) {
+		if j.vmName != "" && !named {
+			named = true
+			recorded(j.vmName)
 		}
 	}
+	// The VM is named before it connects, so every step after the first can record it.
+	j, err := s.awaitClone(ctx, uid, id, func(string) {
+		if j, ok := s.clones.lookup(uid, id); ok {
+			record(j)
+		}
+	})
+	record(j)
+	if err != nil {
+		// On ctx's end the clone runs on under the server; a restart finds it by its name.
+		return store.GafferPipelineVM{}, err
+	}
+	vm, found := p.resumable(uid, host, j.vmName)
+	if !found {
+		return store.GafferPipelineVM{}, errors.New("The microVM was made, but its project is gone.")
+	}
+	return vm, nil
 }
 
 // resumable is the VM called name on host with the clone of its project, when

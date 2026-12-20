@@ -1675,6 +1675,192 @@ try {
   await context.close()
  }
 
+ if (run('two projects start in two microVMs')) {
+  const vmCaps = {vmMake:true, vmEnd:true, vmHost:{maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20,signIns:['GH_TOKEN']}}
+  const clones = [], ends = {}
+  const vmProject = (id, name, repo) => fproject(id,`vm-${id}`,'a1',`/home/ubuntu/reet/repos/${repo}`,{name,origin:repo,cloned:true,temporary:true})
+  const routes = {
+   '/api/v2/terminal/machines': () => ({machines:[{agentId:'a1',host:'studio',ready:true,serverEnabled:true,capabilities:caps(vmCaps)}]}),
+   '/api/v2/folder-projects/from-github': request => {
+    const body = request.postDataJSON(); clones.push(body)
+    const id = `${'c'.repeat(31)}${clones.length}`
+    ends[id] = vmProject(body.like === 'fp1' ? 'vp1' : 'vp3', body.like === 'fp1' ? 'Store rewrite' : 'Site', `acme/${body.like}`)
+    return {status:202, json:{cloneId:id, dir:'~/reet/repos/acme/x'}}
+   },
+  }
+  for (const n of [1,2]) routes[`/api/v2/folder-projects/clones/${'c'.repeat(31)}${n}`] = () => ({state:'done', project:ends[`${'c'.repeat(31)}${n}`]})
+  const {context,page,errors,box} = await launch({projects:[fproject('fp1','Store rewrite','a1','/home/dev/store',{remote:'acme/store'}), fproject('fp3','Site','a1','/home/dev/site',{remote:'acme/site',position:2})], routes,
+   answer: body => session(`vm-${body.requestId.slice(0,8)}`, body.agentId, body.title, {createdAt:Date.now(),updatedAt:Date.now()})})
+  await page.goto(`${base}/?projects=fp1,fp3`); await openQuick(page)
+  await expect.poll(() => sentenceText(page)).toContain('on 2 projects at studio in a reet microVM each')
+  await prompt(page).fill('Tidy up')
+  await startButton(page).click()
+  await expect(bar(page).locator('.status')).toContainText('Started 2 sessions.')
+  expect(clones.map(c => ({vm:c.vm, like:c.like, from:c.from, repo:c.repo}))).toEqual([{vm:true,like:'fp1',from:'github',repo:'acme/store'},{vm:true,like:'fp3',from:'github',repo:'acme/site'}])
+  expect(box.posts.map(b => b.projectId)).toEqual(['vp1','vp3'])
+  expect(box.posts[0].worktree).toBeDefined()
+  expect(errors).toEqual([])
+  await context.close()
+ }
+
+ if (run('a microVM whose session failed is reused by the next Start, with the same request')) {
+  const vmCaps = {vmMake:true, vmEnd:true, vmHost:{maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20,signIns:['GH_TOKEN']}}
+  const clones = [], ends = {}
+  const routes = {
+   '/api/v2/terminal/machines': () => ({machines:[{agentId:'a1',host:'studio',ready:true,serverEnabled:true,capabilities:caps(vmCaps)}], vms:clones.length ? [{agentId:'vm1',host:'vm-a41f.studio',parentId:'a1',ready:true,serverEnabled:true,capabilities:caps()}] : []}),
+   '/api/v2/folder-projects/from-github': request => {
+    const body = request.postDataJSON(); clones.push(body)
+    const id = `${'c'.repeat(31)}${clones.length}`
+    ends[id] = fproject(`vp${clones.length}`,`vm-${clones.length}`,'vm1',`/home/ubuntu/reet/repos/acme/${body.like}`,{name:body.like,origin:`acme/${body.like}`,cloned:true,temporary:true})
+    box.projects.push(ends[id])
+    return {status:202, json:{cloneId:id, dir:'~/reet/repos/acme/x'}}
+   },
+  }
+  for (const n of [1,2,3]) routes[`/api/v2/folder-projects/clones/${'c'.repeat(31)}${n}`] = () => ({state:'done', project:ends[`${'c'.repeat(31)}${n}`]})
+  const {context,page,errors,box} = await launch({projects:[fproject('fp1','Store rewrite','a1','/home/dev/store',{remote:'acme/store'}), fproject('fp3','Site','a1','/home/dev/site',{remote:'acme/site',position:2})], routes,
+   answer: (body, n) => n === 1 ? {status:502, json:{error:'bad gateway'}} : session(`vm-${body.requestId.slice(0,8)}`, body.agentId, body.title, {createdAt:Date.now(),updatedAt:Date.now()})})
+  await page.goto(`${base}/?projects=fp1,fp3`); await openQuick(page)
+  await expect.poll(() => sentenceText(page)).toContain('on 2 projects at studio in a reet microVM each')
+  await prompt(page).fill('Tidy up')
+  await startButton(page).click()
+  await expect(bar(page).locator('.status')).toContainText('Started 1 of 2 sessions.')
+  expect(clones.map(c => c.like)).toEqual(['fp1','fp3'])
+  // The first session's reply was lost: Start again is for that project only, in the microVM already made.
+  await startButton(page).click()
+  await expect.poll(() => box.posts.length).toBe(3)
+  expect(clones).toHaveLength(2)
+  expect(box.posts[2].requestId).toBe(box.posts[0].requestId)
+  expect(box.posts[2].projectId).toBe(box.posts[0].projectId)
+  expect(errors.filter(e => !/502/.test(e))).toEqual([])
+  await context.close()
+ }
+
+ if (run('in several projects, a session the machine ended at once is not counted as started and is asked for again in its microVM')) {
+  const vmCaps = {vmMake:true, vmEnd:true, vmHost:{maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20,signIns:['GH_TOKEN']}}
+  const clones = [], ends = {}
+  const routes = {
+   '/api/v2/terminal/machines': () => ({machines:[{agentId:'a1',host:'studio',ready:true,serverEnabled:true,capabilities:caps(vmCaps)}], vms:clones.length ? [{agentId:'vm1',host:'vm-a41f.studio',parentId:'a1',ready:true,serverEnabled:true,capabilities:caps()}] : []}),
+   '/api/v2/folder-projects/from-github': request => {
+    const body = request.postDataJSON(); clones.push(body)
+    const id = `${'c'.repeat(31)}${clones.length}`
+    ends[id] = fproject(`vp${clones.length}`,`vm-${clones.length}`,'vm1',`/home/ubuntu/reet/repos/acme/${body.like}`,{name:body.like,origin:`acme/${body.like}`,cloned:true,temporary:true})
+    box.projects.push(ends[id])
+    return {status:202, json:{cloneId:id, dir:'~/reet/repos/acme/x'}}
+   },
+  }
+  for (const n of [1,2,3]) routes[`/api/v2/folder-projects/clones/${'c'.repeat(31)}${n}`] = () => ({state:'done', project:ends[`${'c'.repeat(31)}${n}`]})
+  const {context,page,errors,box} = await launch({projects:[fproject('fp1','Store rewrite','a1','/home/dev/store',{remote:'acme/store'}), fproject('fp3','Site','a1','/home/dev/site',{remote:'acme/site',position:2})], routes,
+   answer: (body, n) => n === 1 ? session('ended-1', body.agentId, body.title, {state:'ended', createdAt:Date.now(), updatedAt:Date.now()}) : session(`vm-${body.requestId.slice(0,8)}`, body.agentId, body.title, {createdAt:Date.now(),updatedAt:Date.now()})})
+  await page.goto(`${base}/?projects=fp1,fp3`); await openQuick(page)
+  await expect.poll(() => sentenceText(page)).toContain('on 2 projects at studio in a reet microVM each')
+  await prompt(page).fill('Tidy up')
+  await startButton(page).click()
+  await expect(bar(page).locator('.status')).toContainText('Started 1 of 2 sessions.')
+  await expect(bar(page).locator('.status')).toContainText("didn't start the agent")
+  // That request is done: Start again is a new one, for that project only, in the microVM already made.
+  await startButton(page).click()
+  await expect.poll(() => box.posts.length).toBe(3)
+  expect(clones).toHaveLength(2)
+  expect(box.posts[2].requestId).not.toBe(box.posts[0].requestId)
+  expect(box.posts[2].projectId).toBe(box.posts[0].projectId)
+  expect(errors).toEqual([])
+  await context.close()
+ }
+
+ if (run('a session the machine ended at once is asked for again as a new request, in the same microVM')) {
+  const vmCaps = {vmMake:true, vmEnd:true, vmHost:{maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20,signIns:['GH_TOKEN']}}
+  const clones = [], ends = {}
+  const routes = {
+   '/api/v2/terminal/machines': () => ({machines:[{agentId:'a1',host:'studio',ready:true,serverEnabled:true,capabilities:caps(vmCaps)}], vms:clones.length ? [{agentId:'vm1',host:'vm-a41f.studio',parentId:'a1',ready:true,serverEnabled:true,capabilities:caps()}] : []}),
+   '/api/v2/folder-projects/from-github': request => {
+    const body = request.postDataJSON(); clones.push(body)
+    const id = `${'c'.repeat(31)}${clones.length}`
+    ends[id] = fproject(`vp${clones.length}`,`vm-${clones.length}`,'vm1',`/home/ubuntu/reet/repos/acme/${body.like}`,{name:body.like,origin:`acme/${body.like}`,cloned:true,temporary:true})
+    box.projects.push(ends[id])
+    return {status:202, json:{cloneId:id, dir:'~/reet/repos/acme/x'}}
+   },
+  }
+  for (const n of [1,2,3]) routes[`/api/v2/folder-projects/clones/${'c'.repeat(31)}${n}`] = () => ({state:'done', project:ends[`${'c'.repeat(31)}${n}`]})
+  const {context,page,errors,box} = await launch({projects:[fproject('fp1','Store rewrite','a1','/home/dev/store',{remote:'acme/store'})], routes,
+   answer: (body, n) => n === 1 ? session('ended-1', body.agentId, body.title, {state:'ended', createdAt:Date.now(), updatedAt:Date.now()}) : session(`vm-${body.requestId.slice(0,8)}`, body.agentId, body.title, {createdAt:Date.now(),updatedAt:Date.now()})})
+  await page.goto(`${base}/?projects=fp1`); await openQuick(page)
+  await expect.poll(() => sentenceText(page)).toContain('on Store rewrite at studio in a reet microVM')
+  await prompt(page).fill('Tidy up')
+  await startButton(page).click()
+  await expect(bar(page).locator('.status')).toContainText("didn't start the agent")
+  await startButton(page).click()
+  await expect.poll(() => box.posts.length).toBe(2)
+  expect(clones).toHaveLength(1)
+  expect(box.posts[1].projectId).toBe(box.posts[0].projectId)
+  expect(box.posts[1].requestId).not.toBe(box.posts[0].requestId)
+  await context.close()
+ }
+
+ if (run('a microVM that is gone is not asked for again')) {
+  const vmCaps = {vmMake:true, vmEnd:true, vmHost:{maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20,signIns:['GH_TOKEN']}}
+  const clones = [], ends = {}
+  const routes = {
+   '/api/v2/terminal/machines': () => ({machines:[{agentId:'a1',host:'studio',ready:true,serverEnabled:true,capabilities:caps(vmCaps)}], vms:clones.length ? [{agentId:'vm1',host:'vm-a41f.studio',parentId:'a1',ready:true,serverEnabled:true,capabilities:caps()}] : []}),
+   '/api/v2/folder-projects/from-github': request => {
+    const body = request.postDataJSON(); clones.push(body)
+    const id = `${'c'.repeat(31)}${clones.length}`
+    ends[id] = fproject(`vp${clones.length}`,`vm-${clones.length}`,'vm1',`/home/ubuntu/reet/repos/acme/${body.like}`,{name:body.like,origin:`acme/${body.like}`,cloned:true,temporary:true})
+    box.projects.push(ends[id])
+    return {status:202, json:{cloneId:id, dir:'~/reet/repos/acme/x'}}
+   },
+  }
+  for (const n of [1,2,3]) routes[`/api/v2/folder-projects/clones/${'c'.repeat(31)}${n}`] = () => ({state:'done', project:ends[`${'c'.repeat(31)}${n}`]})
+  const {context,page,errors,box} = await launch({projects:[fproject('fp1','Store rewrite','a1','/home/dev/store',{remote:'acme/store'}), fproject('fp3','Site','a1','/home/dev/site',{remote:'acme/site',position:2})], routes,
+   answer: (body, n) => n === 1 ? {status:409, json:{error:'That microVM was destroyed.', code:'vm_destroyed'}} : session(`vm-${body.requestId.slice(0,8)}`, body.agentId, body.title, {createdAt:Date.now(),updatedAt:Date.now()})})
+  await page.goto(`${base}/?projects=fp1,fp3`); await openQuick(page)
+  await expect.poll(() => sentenceText(page)).toContain('on 2 projects at studio in a reet microVM each')
+  await prompt(page).fill('Tidy up')
+  await startButton(page).click()
+  await expect(bar(page).locator('.status')).toContainText('Started 1 of 2 sessions.')
+  expect(clones.map(c => c.like)).toEqual(['fp1','fp3'])
+  // Its microVM is gone: Start again makes a fresh one for that project.
+  await startButton(page).click()
+  await expect.poll(() => clones.length).toBe(3)
+  expect(clones[2].like).toBe('fp1')
+  await context.close()
+ }
+
+ if (run('a refused start keeps its microVM')) {
+  const vmCaps = {vmMake:true, vmEnd:true, vmHost:{maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20,signIns:['GH_TOKEN']}}
+  const clones = [], ends = {}
+  const routes = {
+   '/api/v2/terminal/machines': () => ({machines:[{agentId:'a1',host:'studio',ready:true,serverEnabled:true,capabilities:caps(vmCaps)}], vms:clones.length ? [{agentId:'vm1',host:'vm-a41f.studio',parentId:'a1',ready:true,serverEnabled:true,capabilities:caps()}] : []}),
+   '/api/v2/folder-projects/from-github': request => {
+    const body = request.postDataJSON(); clones.push(body)
+    const id = `${'c'.repeat(31)}${clones.length}`
+    ends[id] = fproject(`vp${clones.length}`,`vm-${clones.length}`,'vm1',`/home/ubuntu/reet/repos/acme/${body.like}`,{name:body.like,origin:`acme/${body.like}`,cloned:true,temporary:true})
+    box.projects.push(ends[id])
+    return {status:202, json:{cloneId:id, dir:'~/reet/repos/acme/x'}}
+   },
+  }
+  for (const n of [1,2,3]) routes[`/api/v2/folder-projects/clones/${'c'.repeat(31)}${n}`] = () => ({state:'done', project:ends[`${'c'.repeat(31)}${n}`]})
+  // A 403 does not say the microVM is gone (YOLO not allowed, or a codeless refusal such as remote terminals switched off).
+  const {context,page,errors,box} = await launch({projects:[fproject('fp1','Store rewrite','a1','/home/dev/store',{remote:'acme/store'}), fproject('fp3','Site','a1','/home/dev/site',{remote:'acme/site',position:2})], routes,
+   answer: (body, n) => n === 1 ? {status:403, json:{error:'YOLO is not allowed.', code:'yolo_not_allowed'}} : n === 3 ? {status:403, json:{error:'remote terminals are disabled'}} : session(`vm-${body.requestId.slice(0,8)}`, body.agentId, body.title, {createdAt:Date.now(),updatedAt:Date.now()})})
+  await page.goto(`${base}/?projects=fp1,fp3`); await openQuick(page)
+  await expect.poll(() => sentenceText(page)).toContain('on 2 projects at studio in a reet microVM each')
+  await prompt(page).fill('Tidy up')
+  await startButton(page).click()
+  await expect(bar(page).locator('.status')).toContainText('Started 1 of 2 sessions.')
+  expect(clones.map(c => c.like)).toEqual(['fp1','fp3'])
+  // Each Start after a 403 asks again in the microVM already made.
+  await startButton(page).click()
+  await expect.poll(() => box.posts.length).toBe(3)
+  await expect(startButton(page)).toBeEnabled()
+  await startButton(page).click()
+  await expect.poll(() => box.posts.length).toBe(4)
+  expect(clones).toHaveLength(2)
+  expect(box.posts[2].projectId).toBe(box.posts[0].projectId)
+  expect(box.posts[3].projectId).toBe(box.posts[0].projectId)
+  expect(errors.filter(e => !/403/.test(e))).toEqual([])
+  await context.close()
+ }
+
  console.log('Launch bar: Select and start in several projects (lost reply, status sheet, retry, touch, 320 px, strip count), one press with the resolved defaults and Recent, profile defaults, machine lists and Refresh, several machines, favourites and stars, Other, a failed list, offline/old/off states, tablet and phone model pickers, each slot, unready machines, the starter prompt chip, lost replies and refusals, a -x folder, the locked bar and a card chosen while it is locked, a refusal kept across the same selection, Show run status going once all started or after a later start, Enter and Shift+Enter (and no key on touch), a pasted image uploaded before the session starts and its path in the prompt, the phone Change sheet and the landscape phone with one Change, the keyboard-open prompt, Tab and Escape from a list, no card marked for the home folder, branch reads, the YOLO reason, the YOLO confirmation and its single flag, Stop selecting on the strip, unread projects, a removed project under a kept request, a run that is gone and nothing in storage checked.')
 } finally {
  await browser.close()

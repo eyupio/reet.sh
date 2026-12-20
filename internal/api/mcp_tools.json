@@ -1475,6 +1475,10 @@
           "minimum": 5,
           "maximum": 90
         },
+        "each_in_vm": {
+          "description": "Run each pipeline in a reet microVM of its own. Omit it for the default: a microVM when the project has a GitHub remote, the machine can run them and there is room for every pipeline, else on the machine. true refuses the start, with nothing started, when the machine cannot; false runs them on the machine, which is refused on a machine that runs agents only in microVMs. The answer says each_in_vm.",
+          "type": "boolean"
+        },
         "confirm": {
           "type": "boolean",
           "description": "Must be true, and only when the user asked for exactly this change."
@@ -1521,9 +1525,123 @@
     }
   },
   {
+    "name": "reet_start_agent_session",
+    "title": "Start an agent session",
+    "description": "Requires management scope and a writer account. Start an agent chat on one of the user’s machines, with the prompt as its first message. Use only when the user asked for this session. Find the machine and the agents it can chat with in reet_list_machines (chat_tools). It defaults to a fresh reet microVM when the machine can run one, with the project’s code from GitHub when it has a remote, else copied from its folder; pass where=machine to start on the machine itself, or from to choose the code’s source. The answer is state starting at once: a VM can take minutes. Ask again with the same request_id to read it: state starting (with stage), started (with the session’s id, title, model, effort and link, and applied: what was filled in from the user’s defaults) or failed (with a sentence). The answer also carries request_id, so a caller that sent none can ask again with it. Gaffer, which may send none, is answered the start it already made (already_started) when it repeats the same call in the same turn. The same request_id never makes a second VM, and asking again with it reads the start without starting another. The session asks the user for its own approvals as usual; it never starts in YOLO and never past a folder-trust warning. Returns {data: object} as structured content and text.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "machine": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "The machine’s id or name, from reet_list_machines."
+        },
+        "agent": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "One of the machine’s chat_tools, such as claude, codex or opencode."
+        },
+        "request_id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{32}$",
+          "description": "Stable request ID, 32 lowercase hex characters, chosen by you for this start. Keep it and ask again with it to read the start; it never makes a second one."
+        },
+        "project_id": {
+          "description": "A saved project’s id on that machine. Name at most one of project_id, folder and repo.",
+          "type": "string",
+          "maxLength": 128
+        },
+        "folder": {
+          "description": "A saved project’s folder on that machine, or any folder when where is machine.",
+          "type": "string",
+          "maxLength": 4096
+        },
+        "repo": {
+          "description": "A GitHub repository, OWNER/NAME, to clone and work in.",
+          "type": "string",
+          "maxLength": 200
+        },
+        "prompt": {
+          "description": "The first message, in the user’s words: at most 8,000 bytes.",
+          "type": "string",
+          "maxLength": 8000
+        },
+        "model": {
+          "description": "A model the agent takes. Omit for the user’s starred default for that agent, else the agent’s own.",
+          "type": "string",
+          "maxLength": 200
+        },
+        "effort": {
+          "description": "A thinking level the agent offers, such as low, medium or high. Omit for the user’s starred default for that agent, else the agent’s own.",
+          "type": "string",
+          "maxLength": 40
+        },
+        "where": {
+          "description": "vm for a reet microVM, machine for the machine itself. Omit for the VM when the machine can run one.",
+          "type": "string",
+          "enum": [
+            "vm",
+            "machine"
+          ]
+        },
+        "from": {
+          "description": "Where a VM’s code comes from: Latest from GitHub, or a copy of the project’s folder. Omit for GitHub when the project has a remote.",
+          "type": "string",
+          "enum": [
+            "github",
+            "folder"
+          ]
+        },
+        "confirm": {
+          "description": "Must be true for a connection starting a new session (not for asking again with a request_id it has used), and only when the user asked for exactly this session. Gaffer needs none.",
+          "type": "boolean"
+        },
+        "response_format": {
+          "default": "json",
+          "description": "JSON or a Markdown JSON code block.",
+          "type": "string",
+          "enum": [
+            "json",
+            "markdown"
+          ]
+        }
+      },
+      "required": [
+        "machine",
+        "agent",
+        "request_id"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
     "name": "reet_add_pipelines",
     "title": "Add pipelines to an outcome",
-    "description": "Requires management scope and a writer account. Add up to five pipelines to an existing outcome; the controller starts them with the outcome’s agent. With pathway, each stage runs on the agent the pathway gives it or on its tier’s saved crew, and on an outcome approved without folder trust a pathway that can run on an agent needing it is refused. An outcome holds at most ten pipelines, each with its own title: a title already in the outcome is refused and nothing is added, so a call sent twice adds once. Added pipelines never merge by themselves. Refused for an outcome that runs on YOLO unless this connection controls it: otherwise pipelines join one on the Factory page only. Give either pipelines or a work_order that continues this outcome (its continues line is this outcome_id). A work order here takes no crew: give its stages tiers instead. This starts real agents. Use only when the user asked for exactly these, with confirm=true. Returns {data: object} as structured content and text.",
+    "description": "Requires management scope and a writer account. Add up to five pipelines to an existing outcome; the controller starts them with the outcome’s agent. With pathway, each stage runs on the agent the pathway gives it or on its tier’s saved crew, and on an outcome approved without folder trust a pathway that can run on an agent needing it is refused. An outcome holds at most ten pipelines, each with its own title: a title already in the outcome is refused and nothing is added, so a call sent twice adds once. Added pipelines never merge by themselves, and run in a reet microVM exactly when their outcome’s do. Refused for an outcome that runs on YOLO unless this connection controls it: otherwise pipelines join one on the Factory page only. Give either pipelines or a work_order that continues this outcome (its continues line is this outcome_id). A work order here takes no crew: give its stages tiers instead. This starts real agents. Use only when the user asked for exactly these, with confirm=true. Returns {data: object} as structured content and text.",
     "inputSchema": {
       "type": "object",
       "properties": {

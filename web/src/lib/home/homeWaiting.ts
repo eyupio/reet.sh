@@ -2,6 +2,7 @@
 import { inSection, sectionSummary, waited } from '../factory/factoryList'
 import type { FactoryItem } from '../factory/factoryList'
 import type { NeedCard } from '../home'
+import type { ProjectWork } from '../terminal/api'
 
 /** A Gaffer goal that needs review on a session, as the list shows it: the session's title and place, and Gaffer's reason. */
 /** `evidence` is what the reason rests on, when the controller's own reason did not say. */
@@ -13,6 +14,8 @@ export type WaitingEntry =
   | { source: 'gaffer'; id: string; since: number; goal: GoalNeed }
   // Skills New on a machine, all in one entry: how many, where, and the Skills page's review of them.
   | { source: 'skills'; id: string; since: number; count: number; text: string; href: string }
+  // Work a reet microVM brought back beside a project's folder, for the person to merge, keep or discard.
+  | { source: 'work'; id: string; since: number; work: ProjectWork }
 
 /** Pipelines waiting for the person, sessions needing them and Gaffer's goals that need review, oldest first. A finished
  *  session is not waiting. A session's card gives way to its pipeline's item only while that item waits and shows what
@@ -45,16 +48,17 @@ export function homeWaiting(items: FactoryItem[], cards: NeedCard[], goals: Goal
 export const seenable = (entries: readonly WaitingEntry[]): string[] =>
   entries.flatMap(entry => entry.source === 'session' && entry.card.markSeen ? [entry.card.sessionId] : [])
 
-type Label = 'decision' | 'approval' | 'delivery' | 'merge' | 'question' | 'waiting' | 'stopped' | 'failed' | 'review' | 'gaffer' | 'skills'
-const ORDER: Label[] = ['decision', 'approval', 'delivery', 'merge', 'question', 'waiting', 'stopped', 'failed', 'review', 'gaffer', 'skills']
+type Label = 'decision' | 'approval' | 'delivery' | 'merge' | 'question' | 'waiting' | 'stopped' | 'failed' | 'review' | 'gaffer' | 'skills' | 'work'
+const ORDER: Label[] = ['decision', 'approval', 'delivery', 'merge', 'question', 'waiting', 'stopped', 'failed', 'review', 'gaffer', 'skills', 'work']
 const WORDS: Record<Label, [string, string]> = {
   decision: ['decision', 'decisions'], approval: ['approval', 'approvals'], delivery: ['delivery review', 'delivery reviews'], merge: ['merge', 'merges'], question: ['question', 'questions'], waiting: ['waiting', 'waiting'],
   stopped: ['stopped', 'stopped'], failed: ['failed', 'failed'], review: ['to review', 'to review'], gaffer: ['Gaffer goal', 'Gaffer goals'],
-  skills: ['new skill', 'new skills'],
+  skills: ['new skill', 'new skills'], work: ['change ready', 'changes ready'],
 }
 
 function labelOf(entry: WaitingEntry): Label {
   if (entry.source === 'skills') return 'skills'
+  if (entry.source === 'work') return 'work'
   if (entry.source === 'gaffer') return 'gaffer'
   if (entry.source === 'factory') {
     const kind = entry.item.kind

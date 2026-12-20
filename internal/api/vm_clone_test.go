@@ -22,6 +22,8 @@ type vmCloneHost struct {
 	silent bool                                 // the VM enrols and its agent never connects
 	clone  func() terminalproto.Body            // the VM's answer to the clone; nil clones acme/site
 	end    terminalproto.Body                   // studio's answer when asked to end a VM; nil ends it
+	caps   func(*terminalproto.Capabilities)    // changes what studio says it can do
+	guest  func(*terminalproto.Capabilities)    // changes what the VMs say they can do
 }
 
 func vmCloneCaps() terminalproto.Capabilities {
@@ -34,7 +36,11 @@ func vmCloneCaps() terminalproto.Capabilities {
 // the VM is enrolled under it and connects as a machine that can clone.
 func vmCloneFixture(t *testing.T, h vmCloneHost) *browseAPI {
 	t.Helper()
-	f := vmDestroyFixture(t, vmCloneCaps())
+	caps := vmCloneCaps()
+	if h.caps != nil {
+		h.caps(&caps)
+	}
+	f := vmDestroyFixture(t, caps)
 	f.answering(func(body terminalproto.Body) terminalproto.Body {
 		switch op := body.(type) {
 		case terminalproto.VMMake:
@@ -43,7 +49,11 @@ func vmCloneFixture(t *testing.T, h vmCloneHost) *browseAPI {
 			}
 			vm := f.addVM(t, f.agent, op.Name)
 			if !h.silent {
-				f.connect(t, vm.ID, repoCloneCaps())
+				guest := repoCloneCaps()
+				if h.guest != nil {
+					h.guest(&guest)
+				}
+				f.connect(t, vm.ID, guest)
 			}
 			return terminalproto.VMMakeResult{}
 		case terminalproto.RepoClone:
@@ -610,8 +620,13 @@ func TestAPipelineVMWhoseProjectWentIsNotReady(t *testing.T) {
 		return cloned("acme", "site")
 	}})
 	like := f.savedLike(t, "acme/site")
-	vm, err := pipelineVMs{f.srv.s}.Make(t.Context(), f.uid, f.agent, like.ID, "", func(string) {})
+	recorded := ""
+	vm, err := pipelineVMs{f.srv.s}.Make(t.Context(), f.uid, f.agent, like.ID, "", func(name string) { recorded = name })
 	if err == nil {
 		t.Fatalf("a VM with nothing of its project was made ready: %+v", vm)
+	}
+	// Its name is recorded all the same, so a later attempt can find what is left of it.
+	if recorded != f.vmAsked(t) {
+		t.Fatalf("recorded %q", recorded)
 	}
 }

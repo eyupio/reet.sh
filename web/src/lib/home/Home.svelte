@@ -10,10 +10,12 @@
   import { FACTORY_SESSION_END_DEFAULT, factoryMembers, factorySessionEndModeOf, offFinishedFactory, type FactoryMember, type FactorySessionEndMode } from '../gafferOutcome'
   import { gafferChatEntry, GAFFER_GOALS_CHANGED } from '../gafferContext'
   import { createTerminal, folderProjectList, listProjectGroups, machineHealth, markSessionSeen, readiness, terminalFleet, folderProjectForLegacy, sessionHref, terminalSessions, TerminalError,
-    refusalSentence, type FolderProject, type MachineHealth, type ProjectGroup, type TerminalMachine, type TerminalSession } from '../terminal/api'
+    refusalSentence, type FolderProject, type MachineHealth, type ProjectGroup, type ProjectWork, listProjectWork, type TerminalMachine, type TerminalSession } from '../terminal/api'
   import { notStartedText, refusalText, titleFor } from '../agentLaunch'
   import { hasPending } from '../attention'
-  import { sessionMachines } from '../vmHost'
+  import { sessionMachines, vmChoice, type RunsSource } from '../vmHost'
+  import { vmForTerminal, vmGone, type TerminalVM } from '../cloneForStart'
+  import TerminalRuns from '../TerminalRuns.svelte'
   import { announceWaiting, fleetCards, handedProjects, reporting, inFlight, projectRunning, projectWorktrees, sessionOwners, type FleetCard, type GroupBy, type HomeSession } from '../home'
   import { clampRailWidth, RAIL_DEFAULT, readWidth } from '../shell/workspaceLayout'
   import type { LaunchDefaults } from '../launchBar'
@@ -34,6 +36,7 @@
   import { readSections, writeSections } from '../factory/sectionMemory'
   import { waitingSummary, workingSummary, type WaitingEntry } from './homeWaiting'
   import { whatWaits } from './whatWaits'
+  import WorkWaitingItem from './WorkWaitingItem.svelte'
   import { offDesks, type DeskRef } from './deskSessions'
   import { listDesks } from '../desks/api'
   import { keepFocusIn } from '../shell/keepFocus'
@@ -152,6 +155,8 @@
   let factoryRecords = $state<Outcome[]>([])
   // The skills New on a machine: one Waiting for you entry opens their review on the Skills page.
   let newSkills = $state<NewSkill[]>([])
+  // What reet microVMs brought back beside a folder: one Waiting for you entry each, merged, kept or discarded there.
+  let projectWork = $state<ProjectWork[]>([])
   // The desks, read with the rest for their names and counts: a session on a desk is left out of Continue working, the
   // board and the head's count of open sessions, and never waits for you there (whatWaits). The listing itself marks a
   // desk session, so a failed read cannot let one back in; it keeps the desks last read, called last known.
@@ -171,7 +176,7 @@
   const machineReporting = $derived(new Map(cards.map(c => [c.agentId, reporting(c)])))
   // What waits for the person, by the one rule every page uses (whatWaits): Factory items, sessions and Gaffer's goals
   // together, oldest first. The bell and the title count all of it; the page shows what is in the chosen project or group.
-  const waits = $derived(whatWaits(sessions ?? [], now, owners, named, factoryRecords, followups?.goals, desks, newSkills))
+  const waits = $derived(whatWaits(sessions ?? [], now, owners, named, factoryRecords, followups?.goals, desks, newSkills, projectWork))
   // Home's session lists leave desk sessions out, and the stages the Factory has finished with: their pipeline is the item
   // that says what became of them. A desk session leaves the lists even while its Factory pipeline is working; the
   // pipeline itself still shows as a Factory item.
@@ -184,7 +189,7 @@
   const byConversation = $derived(new Map((followups?.goals ?? []).map(row => [row.goal.conversationId, row])))
   const pairs = $derived(new Map<string, { record: Outcome; piece: GafferOutcomeSession }>(factoryRecords.flatMap(record => record.sessions.map(piece => [`${record.id}.${piece.key}`, { record, piece }] as const))))
   const sessionProject = $derived(new Map((sessions ?? []).map(s => [s.id, s.projectId ?? ''])))
-  const projectOf = (entry: WaitingEntry) => entry.source === 'factory' ? entry.item.projectId : entry.source === 'skills' ? '' : sessionProject.get(entry.source === 'session' ? entry.card.sessionId : entry.goal.sessionId) ?? ''
+  const projectOf = (entry: WaitingEntry) => entry.source === 'factory' ? entry.item.projectId : entry.source === 'skills' ? '' : entry.source === 'work' ? entry.work.projectId : sessionProject.get(entry.source === 'session' ? entry.card.sessionId : entry.goal.sessionId) ?? ''
   const inScope = (projectId: string) => scopedIds === undefined || scopedIds.includes(projectId)
   // New skills belong to no project: their entry shows whatever the page is narrowed to.
   const waiting = $derived(allWaiting.filter(entry => entry.source === 'skills' || inScope(projectOf(entry))))
@@ -343,7 +348,7 @@
     loading = true
     const signOut = () => { life.abort(); onsignedout(new UnauthorizedError()) }
     try {
-      const [h, y, s, p, g, t, f, o, d, n] = await Promise.allSettled([
+      const [h, y, s, p, g, t, f, o, d, n, w] = await Promise.allSettled([
         healthReadable ? machineHealth(bounded()) : Promise.resolve(undefined),
         loadMachineState(bounded()),
         writer ? terminalSessions(bounded()) : Promise.resolve(undefined),
@@ -358,6 +363,8 @@
         writer ? listDesks(bounded()) : Promise.resolve(undefined),
         // Never a problem line: a failed read keeps the new skills as last read.
         writer ? loadNewSkills(bounded()) : Promise.resolve(undefined),
+        // Never a problem line: an older controller has no such read, and the work last read stays.
+        writer ? listProjectWork(bounded()) : Promise.resolve(undefined),
       ])
       if (stale()) return
       if ([h, y, s, p, g, t, f, o].some(r => r.status === 'rejected' && refused(r.reason, r !== y))) return signOut()
@@ -387,6 +394,7 @@
         // Never a problem line nor a sign-out: without the desks Home shows every session, as it did before desks.
         if (d.status === 'fulfilled' && d.value) { desks = d.value; desksFailed = false } else if (writer) desksFailed = true
         if (n.status === 'fulfilled' && n.value) newSkills = n.value
+        if (w.status === 'fulfilled' && w.value) projectWork = w.value
       }
       now = at
       if (!failed) lastRead = at
@@ -589,22 +597,41 @@
   // A terminal session is a shell on the machine: no agent, no prompt, no project. It goes straight to the new session.
   // A request whose reply was lost is kept per machine and sent again with the same request id, exactly as the launch
   // bar's Start does, so choosing New terminal twice can never make a second shell.
-  type ShellRequest = { requestId: string; title: string }
+  // `made`: the reet microVM a terminal in one was given, so asking again starts there and never makes a second.
+  type ShellRequest = { requestId: string; title: string; made?: TerminalVM }
   let shellRequests = $state<Record<string, ShellRequest>>({})
   let shellStarting = ''
   function forgetShell(key: string) { const next = { ...shellRequests }; delete next[key]; shellRequests = next }
+  // Where the terminal runs is asked first wherever its machine offers a reet microVM (TerminalRuns chooses the default);
+  // a machine that offers none starts the shell at once, as before.
+  let terminalRuns = $state<{ agentId: string; project?: FolderProject; opener: HTMLElement | null } | null>(null)
+  let runsVM = $state(false), runsFrom = $state<RunsSource>('github')
   // With a project the shell opens in its folder and belongs to it; its request is kept apart from the machine's own.
-  async function startTerminalOn(agentId: string, opener?: HTMLElement | null, project?: FolderProject) {
+  async function startTerminalOn(agentId: string, opener?: HTMLElement | null, project?: FolderProject, where?: { vm: boolean; from: RunsSource }) {
     if (shellStarting) return
-    const why = readiness(terminals?.find(m => m.agentId === agentId))
+    const machine = terminals?.find(m => m.agentId === agentId)
+    const why = readiness(machine)
     if (why) { notice = { text: why, bad: true }; opener?.focus(); return }
-    const key = project ? `${agentId}:${project.id}` : agentId
+    if (!where && vmChoice(machine, { repo: project?.origin || project?.remote || '', folder: !!project, shell: true, project: project?.name })?.offer) { terminalRuns = { agentId, project, opener: opener ?? null }; return }
+    const key = `${project ? `${agentId}:${project.id}` : agentId}${where?.vm ? `:vm:${where.from}` : ''}`
     const request = shellRequests[key] ?? { requestId: crypto.randomUUID(), title: titleFor('', project?.dir ?? '') }
     if (!shellRequests[key]) shellRequests = { ...shellRequests, [key]: request }
     shellStarting = key
     notice = null
     try {
-      const session = await createTerminal(agentId, request.requestId, request.title, 100, 30, bounded(), project ? { dir: project.dir, projectId: project.id } : undefined)
+      if (where?.vm && !request.made && machine) {
+        notice = { text: `Starting a reet microVM on ${machine.host}…`, bad: false }
+        const ready = await vmForTerminal(machine, project, where.from, projects ?? [], AbortSignal.any([life.signal, AbortSignal.timeout(300000)]), line => { if (!life.signal.aborted) notice = { text: line, bad: false } })
+        if (life.signal.aborted) return
+        if ('signedout' in ready) { life.abort(); onsignedout(new UnauthorizedError()); return }
+        if ('sentence' in ready) { forgetShell(key); notice = { text: ready.sentence || 'The new microVM took too long. A microVM may still have been made; reet removes an unused one after about half an hour.', bad: true }; return }
+        if (projects && !projects.some(p => p.id === ready.project.id)) projects = [...projects, ready.project]
+        request.made = ready
+        shellRequests = { ...shellRequests, [key]: request }
+      }
+      const launch = request.made?.launch ?? (project ? { dir: project.dir, projectId: project.id } : undefined)
+      const signal = request.made ? AbortSignal.any([life.signal, AbortSignal.timeout(60000)]) : bounded()
+      const session = await createTerminal(request.made?.agentId ?? agentId, request.requestId, request.title, 100, 30, signal, launch)
       if (life.signal.aborted) return
       const notStarted = notStartedText(session.state)
       if (notStarted) { forgetShell(key); notice = { text: notStarted, bad: true }; return }
@@ -615,7 +642,9 @@
       if (life.signal.aborted) return
       if (e instanceof UnauthorizedError || (e instanceof TerminalError && e.status === 401)) { life.abort(); onsignedout(new UnauthorizedError()); return }
       if (e instanceof TerminalError && [400, 403, 404, 409, 422].includes(e.status)) {
-        forgetShell(key)
+        // A refusal once the microVM is made keeps it, with a new request: asking again starts there. One that is gone does not.
+        if (request.made && !vmGone(e)) shellRequests = { ...shellRequests, [key]: { ...request, requestId: crypto.randomUUID() } }
+        else forgetShell(key)
         notice = { text: refusalText(e.status, e.code, e.message), bad: true }
       } else {
         notice = { text: "We didn't hear back, so the terminal may have started. Choosing New terminal again asks about the same request.", bad: true }
@@ -679,6 +708,7 @@
       onchoose={choice => choice.id === 'review' ? location.assign(deliveryHref(pair.record.id, pair.piece.key)) : choices?.choose(choice, pair.record, pair.piece)} detailsHref={pipelineHref(entry.item)} ondetails={() => location.assign(pipelineHref(entry.item))} onanswered={answered}/>
   {/if}
   {:else if entry.source === 'session'}<SessionWaitingItem card={entry.card} layout={narrow ? 'card' : 'row'} onseen={markSeen} onanswered={answered}/>
+  {:else if entry.source === 'work'}<WorkWaitingItem work={entry.work} layout={narrow ? 'card' : 'row'} onchanged={items => (projectWork = items)}/>
   {:else if entry.source === 'skills'}
     <a class="new-skills" href={entry.href}>
       <span class="new-skills-kind">Skills</span>
@@ -803,6 +833,15 @@
           <div class="pick-machines">{#each terminals ?? [] as item (item.agentId)}{@const why = readiness(item)}<button type="button" class="pick-machine" disabled={!!why} onclick={() => { const opener = terminalPick?.opener; terminalPick = null; void startTerminalOn(item.agentId, opener) }}><strong>{item.host}</strong><span>{#if why}<Sentence text={why} />{:else}Ready{/if}</span></button>{/each}</div>
         </WorkspaceDialog>
       {/if}
+      {#if terminalRuns}
+        {@const r = terminalRuns}
+        {@const machine = terminals?.find(m => m.agentId === r.agentId)}
+        <WorkspaceDialog title="New terminal session" onclose={() => { const opener = r.opener; terminalRuns = null; opener?.focus() }}>
+          <p class="pick-copy">A terminal on {machine?.host ?? 'the machine'}, {r.project ? `in ${r.project.name}` : 'in its home folder'}.</p>
+          <TerminalRuns id="home-terminal" {machine} project={r.project} bind:vm={runsVM} bind:from={runsFrom} />
+          <div class="pick-actions"><button type="button" class="btn primary" onclick={() => { const { agentId, opener, project } = r; terminalRuns = null; void startTerminalOn(agentId, opener, project, { vm: runsVM, from: runsFrom }) }}>New terminal</button></div>
+        </WorkspaceDialog>
+      {/if}
       {#if agentStart && terminals}
         <StartAgentDialog machines={terminals} snapshot={sync?.machines ?? []} projects={projects ?? []}
           initialAgent={agentStart.project?.host ?? agentStart.agentId ?? ''} projectId={agentStart.project?.id ?? ''} initialPrompt={agentStart.prompt ?? ''} delivery={!!accounts} onhandoff={handOn}
@@ -893,6 +932,7 @@
   .column { min-width: 0; display: flex; flex-direction: column; gap: 12px; padding: 16px 24px 0; min-height: calc(100dvh - var(--top) - var(--bottom-chrome, 0px)); }
   .home:not(.writer) .column { padding-bottom: 36px; }
   .pick-copy { margin: 0 0 12px; color: var(--muted); }
+  .pick-actions { display: flex; justify-content: flex-end; }
   .pick-machines { display: grid; gap: 8px; }
   .pick-machine { display: grid; gap: 4px; min-height: 44px; text-align: left; padding: 12px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); font: inherit; cursor: pointer; }
   .pick-machine:hover:not(:disabled), .pick-machine:focus-visible { border-color: var(--accent); }

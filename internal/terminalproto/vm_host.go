@@ -48,6 +48,9 @@ type VMHost struct {
 	// Only says the machine starts no agent on itself (reet agent vm only on). Sent only where vm-only-v1 was
 	// agreed.
 	Only bool `json:"only,omitempty"`
+	// Copy says the template has reet-work.service, so a folder can be copied in and its work brought back. Sent
+	// only where vm-copy-v1 was agreed.
+	Copy bool `json:"copy,omitempty"`
 }
 
 var vmHostSignInRE = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)

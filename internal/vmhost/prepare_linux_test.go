@@ -280,6 +280,38 @@ func TestPrepareUserDataEnablesTheBridge(t *testing.T) {
 	}
 }
 
+// A VM given a folder takes it at its start, before ubuntu's service manager, and gives its work back as it stops,
+// within the time its host waits.
+func TestTheTemplateInstallsReetWork(t *testing.T) {
+	full := string(prepareUserData(nil, 0))
+	unit := strings.Join([]string{"cat > /etc/systemd/system/reet-work.service <<'UNIT'", "[Unit]",
+		"Description=Take the folder this VM was given, and give back its work",
+		"Before=user@1000.service",
+		"[Service]", "Type=oneshot", "RemainAfterExit=yes", "Environment=HOME=/root",
+		"ExecStart=/usr/local/bin/reet agent vm take-work",
+		"ExecStop=/usr/local/bin/reet agent vm give-work", "TimeoutStopSec=110",
+		"[Install]", "WantedBy=multi-user.target", "UNIT", "systemctl enable reet-work.service"}, "\n      ")
+	at := strings.Index(full, unit)
+	if at < strings.Index(full, "systemctl enable reet-bridge.service") || at > strings.Index(full, ": > /etc/machine-id") {
+		t.Fatalf("reet-work's unit is missing or out of place in:\n%s", full)
+	}
+}
+
+// Every reet command applies the client's defaults first, which needs a HOME, and systemd gives a system unit none:
+// without the line reet exits at once (take-work and give-work did, so a copied folder never reached its VM).
+func TestEveryUnitThatRunsReetGivesItAHome(t *testing.T) {
+	units := strings.Split(string(prepareUserData(nil, 0)), "cat > /etc/systemd/system/")[1:]
+	if len(units) == 0 {
+		t.Fatal("the template installs no units")
+	}
+	for _, unit := range units {
+		unit = unit[:strings.Index(unit, "\n      UNIT\n")]
+		if strings.Contains(unit, "/usr/local/bin/reet ") && !strings.Contains(unit, "\n      Environment=HOME=/root\n") {
+			t.Errorf("this unit runs reet with no HOME:\n%s", unit)
+		}
+	}
+}
+
 // The refusal is known before anything is fetched or booted, so it comes then.
 func TestPrepareOverAHandPlacedTemplateInUseIsRefusedBeforeItStarts(t *testing.T) {
 	h, bin := standIns(t)

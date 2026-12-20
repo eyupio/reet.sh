@@ -392,7 +392,7 @@ func (s *server) terminalCreate(w http.ResponseWriter, r *http.Request) {
 	uid := s.uid(r)
 	// The machine, the project and the worktree resolve as on every session route. The project is checked before
 	// any machine is asked, so an unknown project is refused the same way whether the machine is online or not.
-	plan := s.resolveSessionStart(sessionStart{uid: uid, agentID: in.AgentID, requestID: in.RequestID, create: create})
+	plan := s.resolveSessionStart(startAsk{uid: uid, agentID: in.AgentID, requestID: in.RequestID, create: create})
 	if b := plan.Blocking; b != nil {
 		if b.Err != nil {
 			s.terminalCreateError(w, b.Err, uid, in.AgentID, in.Tool)

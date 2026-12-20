@@ -61,10 +61,23 @@ export type GafferStartedSession = { id: string; agentId: string; title: string;
 export function gafferStartedSession(tool: Pick<GafferTurnTool, 'name' | 'state' | 'result'>): GafferStartedSession | null {
   if (tool.name !== 'reet_start_agent_session' || tool.state !== 'ran' || !tool.result) return null
   try {
-    const { session: s, href } = JSON.parse(tool.result)
-    if (typeof s?.id !== 'string' || typeof s.agent_id !== 'string' || typeof href !== 'string' || !href.startsWith('/sessions?')) return null
-    return { id: s.id, agentId: s.agent_id, title: String(s.title || 'Agent session'), machine: String(s.machine ?? ''), tool: String(s.agent ?? ''), href }
+    // A start answers `starting` first; only a started one has its session. The answer's link is absolute, so the in-app link is made here.
+    const { state, session: s } = JSON.parse(tool.result)
+    if (state !== 'started' || typeof s?.id !== 'string' || typeof s.agent_id !== 'string') return null
+    return { id: s.id, agentId: s.agent_id, title: String(s.title || 'Agent session'), machine: String(s.machine ?? ''), tool: String(s.agent ?? ''), href: `/sessions?agent=${encodeURIComponent(s.agent_id)}&session=${encodeURIComponent(s.id)}` }
   } catch { return null }
+}
+
+/** How many pieces of work Gaffer started in these turns: each started session once, however often a later turn reads it back, and each outcome. A failed or still-starting answer is not one. */
+export function gafferStartedCount(turns: { tools?: Pick<GafferTurnTool, 'name' | 'state' | 'result'>[] }[]): number {
+  const sessions = new Set<string>()
+  let outcomes = 0
+  for (const t of turns) for (const tool of t.tools ?? []) {
+    if (tool.state !== 'ran') continue
+    if (tool.name === 'reet_start_outcome') outcomes++
+    else { const started = gafferStartedSession(tool); if (started) sessions.add(started.agentId + '/' + started.id) }
+  }
+  return outcomes + sessions.size
 }
 
 /** The reasoning efforts a Gaffer provider kind takes, as [value, label]; '' is the default. The server checks the same

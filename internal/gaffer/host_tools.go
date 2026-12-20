@@ -49,6 +49,17 @@ func SessionTextAllowed(ctx context.Context) bool {
 	return !set || allowed
 }
 
+type askSkippedKey struct{}
+
+// AskSkipped reports whether the call's Ask gate was skipped because the host said it only reads (ReadsStart). The host
+// must then read and never start, whatever has changed since it said so.
+func AskSkipped(ctx context.Context) bool { return ctx.Value(askSkippedKey{}) == true }
+
+// AskSkippedContext marks ctx as a call whose Ask gate was skipped, as AskSkipped reads it.
+func AskSkippedContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, askSkippedKey{}, true)
+}
+
 type toolCallKey struct{}
 
 // WithToolCall marks ctx with the Gaffer turn a tool call belongs to.
@@ -205,13 +216,21 @@ func (s *Service) runHostTool(ctx context.Context, job *chatJob, c store.GafferC
 		return result, asked, terr
 	}
 	record := store.GafferTurnTool{ID: id, Name: tool.Name, Args: args, Mode: tool.Mode, At: time.Now().UnixMilli(), SessionText: tool.SessionText, OthersText: tool.OthersText}
+	host := s.toolHost.Load()
+	if host != nil && tool.Mode == "ask" {
+		if skip, ok := (*host).(interface {
+			ReadsStart(uid int64, name string, args json.RawMessage) bool
+		}); ok && skip.ReadsStart(job.uid, tool.Name, json.RawMessage(args)) {
+			tool.Mode, record.Mode = "allow", "allow" // reads a start that is already made: nothing to approve
+			ctx = AskSkippedContext(ctx)
+		}
+	}
 	if tool.Mode == "ask" {
 		record.State = "pending"
 		turn.Tools = append(turn.Tools, record)
 		s.audit(job.uid, "gaffer-tool-proposed", map[string]any{"tool": tool.Name, "conversation": c.ID, "turn": turn.ID})
 		return "This call was NOT run. It is shown to the user, who must approve it in the chat before it runs. Tell them plainly what you have asked to do and that it waits for their approval.", true, nil
 	}
-	host := s.toolHost.Load()
 	if host == nil {
 		return "", false, errors.New("reet's tools are not available just now. Nothing was run.")
 	}

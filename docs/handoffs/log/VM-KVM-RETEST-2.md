@@ -65,6 +65,22 @@ Changed. `networkGitEnv` and `ghEnvironment` add `vmhost.FenceEnv` in a fenced g
 
 Reaches. The reet in the VM template: a VM runs the template's reet.
 
+### Found 4: a template had Claude Code but not the adapter a Claude session runs through
+
+With fix 3 in the template (made with a build of this branch, `dev-retest`), A cloned through the proxy (github.com
+spliced in `egress.log`) and then failed: "reet made the reet microVM vm-1e04.PROD_Snicket, but the session could not
+start in it. … cannot find the adapter its chat needs (claude-agent-acp) on its PATH."
+
+Root cause. A session's Claude is a structured chat, which reet runs through `claude-agent-acp`
+(`acpagent.ClaudeCandidate`). `claudeSetup` installed only the Claude CLI. The adapter is an npm package that needs
+Node.js 22 or later, and Ubuntu 24.04's is 18.
+
+Changed. `claudeSetup` also installs Node.js from nodejs.org's `latest-v22.x` (the tarball checked against its
+SHASUMS256) and `@agentclientprotocol/claude-agent-acp@` at `ClaudeCandidate.MinVersion`, the version reet's chat
+controls were measured with. `TestAgentVMPrepareHandsOverWhatTheOwnerAsked` checks both and fails without them.
+
+Reaches. The template, once made again with a reet that has this.
+
 ### Results so far
 
 - A: refused (Found 1). To retest once the machine has reconnected or runs the fix.

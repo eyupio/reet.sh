@@ -27,6 +27,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/eyupio/reet.sh/internal/acpagent"
 	"github.com/eyupio/reet.sh/internal/clientconfig"
 	"github.com/eyupio/reet.sh/internal/terminalhost"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
@@ -1092,13 +1093,26 @@ var vmPackages = []string{"tmux", "git", "gh", "curl", "ca-certificates"}
 const vmSetupLimit = 1 << 20
 
 // claudeSetup installs Claude Code with its own installer, fetched whole
-// before it runs, and links it where reet looks for an agent.
-const claudeSetup = `#!/bin/sh
+// before it runs, and links it where reet looks for an agent. A session's
+// Claude is a chat, which runs through the adapter reet measured, so that is
+// installed too, with the Node.js 22 it needs (newer than Ubuntu's), checked
+// against nodejs.org's sums.
+var claudeSetup = `#!/bin/sh
 set -eu
 curl -fsSL https://claude.ai/install.sh -o /tmp/claude-install.sh
 bash /tmp/claude-install.sh
 rm -f /tmp/claude-install.sh
 sudo ln -sf "$HOME/.local/bin/claude" /usr/local/bin/claude
+case $(uname -m) in x86_64) arch=x64 ;; aarch64) arch=arm64 ;; *) echo "no Node.js for $(uname -m)" >&2; exit 1 ;; esac
+node=https://nodejs.org/dist/latest-v22.x
+cd /tmp
+curl -fsSL "$node/SHASUMS256.txt" -o node-sums
+file=$(grep -o "node-v22[.0-9]*-linux-$arch.tar.gz" node-sums | head -n 1)
+curl -fsSL "$node/$file" -o "$file"
+grep "  $file\$" node-sums | sha256sum -c -
+sudo tar -xzf "$file" -C /usr/local --strip-components=1 --wildcards --exclude='*/CHANGELOG.md' --exclude='*/LICENSE' --exclude='*/README.md'
+rm -f "$file" node-sums
+sudo npm install --global @agentclientprotocol/claude-agent-acp@` + acpagent.ClaudeCandidate.MinVersion + `
 `
 
 // vmFile refuses a flag's file that is not one, before anything is fetched.

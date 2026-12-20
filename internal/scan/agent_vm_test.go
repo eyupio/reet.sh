@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/acpagent"
 	"github.com/eyupio/reet.sh/internal/filelock"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 	"github.com/eyupio/reet.sh/internal/vmegress"
@@ -431,6 +432,13 @@ func TestAgentVMPrepareHandsOverWhatTheOwnerAsked(t *testing.T) {
 	}
 	if strings.Contains(claude, "| bash") || strings.Contains(claude, "|bash") {
 		t.Fatalf("the installer is piped into a shell:\n%s", claude)
+	}
+	// A session's Claude is a chat, which runs through the adapter: a template without it starts no Claude session.
+	// The adapter needs Node.js 22, newer than Ubuntu's, so Node comes from nodejs.org and is checked against its sums.
+	for _, line := range []string{"https://nodejs.org/dist/latest-v22.x", "sha256sum -c", "npm install --global @agentclientprotocol/claude-agent-acp@" + acpagent.ClaudeCandidate.MinVersion} {
+		if !strings.Contains(claude, line) {
+			t.Fatalf("the Claude Code script lacks %q:\n%s", line, claude)
+		}
 	}
 
 	// With an image of the owner's, nothing is fetched and nothing else is installed.

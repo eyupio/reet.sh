@@ -59,6 +59,8 @@ await page.route('**/api/**',async route=>{
  else if(path==='/api/v2/folder-projects')data={projects:[],savedWaiting:0}
  else if(path==='/api/v2/terminal/sessions')data={sessions:[]}
  else if(path==='/api/v2/notifications/count')data={unread:0}
+ // What reet microVMs brought back, for the bell's Waiting for you: nothing here.
+ else if(path==='/api/v2/project-work')data={items:[]}
  else if(path==='/api/version')data={version:'v1.2.3',commit:'fixture'}
  else if(path==='/api/v2/skill-bundles')data={bundles:[{id:BUNDLE,name:'demo',head:REV,createdAt:Date.now()}]}
  else if(path===`/api/v2/skill-bundles/${BUNDLE}/revisions`)data={revisions:[{id:REV,createdAt:Date.now(),manifestDigest:'1'.repeat(64),origin:{kind:'user'}}]}

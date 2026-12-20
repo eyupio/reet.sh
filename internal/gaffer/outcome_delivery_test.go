@@ -991,8 +991,9 @@ func TestAMergeOfACommitNobodyAcceptedGoesBackForReview(t *testing.T) {
 // Just before an accepted delivery merges, GitHub is asked about its pull
 // request. One a check, a review thread or a reviewer holds back, one at
 // another commit, or one GitHub cannot be asked about, sends the delivery
-// back to the person with the reason, and starts no merge session. A pull
-// request with nothing against it merges.
+// back to the person with every reason named, and starts no merge session. A
+// check still running makes the merge wait, the acceptance standing, until it
+// passes. A pull request with nothing against it merges.
 func TestThePullRequestIsCheckedOnGitHubJustBeforeTheMerge(t *testing.T) {
 	pull := func(change func(*terminalproto.InspectPull)) func(string, bool) (terminalproto.InspectResult, error) {
 		return func(_ string, github bool) (terminalproto.InspectResult, error) {
@@ -1001,7 +1002,7 @@ func TestThePullRequestIsCheckedOnGitHubJustBeforeTheMerge(t *testing.T) {
 				return got, nil
 			}
 			p := &terminalproto.InspectPull{Number: 7, URL: "https://github.com/acme/billing/pull/7", State: "OPEN", HeadOID: fixedHead,
-				Checks:  []terminalproto.InspectCheck{{Name: "test", State: "SUCCESS"}, {Name: "lint", State: "IN_PROGRESS"}},
+				Checks:  []terminalproto.InspectCheck{{Name: "test", State: "SUCCESS"}, {Name: "lint", State: "SUCCESS"}, {Name: "docs", State: "SKIPPED"}},
 				Threads: &terminalproto.InspectThreads{Resolved: 2}, Reviews: &terminalproto.InspectReviews{Approved: 1}, DetailKnown: true}
 			change(p)
 			got.Pull = p
@@ -1015,19 +1016,27 @@ func TestThePullRequestIsCheckedOnGitHubJustBeforeTheMerge(t *testing.T) {
 		}
 		return got, nil
 	}
+	running := func(p *terminalproto.InspectPull) { p.Checks[1].State = "IN_PROGRESS" }
 	for _, tc := range []struct {
 		name, note string
 		work       func(string, bool) (terminalproto.InspectResult, error)
+		also       []string
+		wait       bool
 	}{
-		{"nothing against it", "", pull(func(*terminalproto.InspectPull) {})},
-		{"at another commit", "not at the commit you accepted", pull(func(p *terminalproto.InspectPull) { p.HeadOID = strings.Repeat("e", 40) })},
+		{"nothing against it", "", pull(func(*terminalproto.InspectPull) {}), nil, false},
+		{"a check still running", "Waiting for the check “lint” to finish", pull(running), nil, true},
+		{"everything against it", "The checks “lint” and “test” fail", pull(func(p *terminalproto.InspectPull) {
+			p.Checks[0].State, p.Checks[1].State, p.Threads.Open, p.Reviews.ChangesRequested = "FAILURE", "TIMED_OUT", 2, 1
+		}), []string{"2 review threads open", "a reviewer asked for changes"}, false},
+		{"a check running and a thread open", "review thread open", pull(func(p *terminalproto.InspectPull) { running(p); p.Threads.Open = 1 }), nil, false},
+		{"at another commit", "not at the commit you accepted", pull(func(p *terminalproto.InspectPull) { p.HeadOID = strings.Repeat("e", 40) }), nil, false},
 		{"a check failing", "“test” fails", pull(func(p *terminalproto.InspectPull) {
 			p.Checks = append(p.Checks, terminalproto.InspectCheck{Name: "test", State: "FAILURE"})
-		})},
-		{"a thread open", "review thread open", pull(func(p *terminalproto.InspectPull) { p.Threads.Open = 1 })},
-		{"changes requested", "asked for changes", pull(func(p *terminalproto.InspectPull) { p.Reviews.ChangesRequested = 1 })},
-		{"changes requested, counts not read", "asked for changes", pull(func(p *terminalproto.InspectPull) { p.Reviews, p.Threads, p.Review = nil, nil, "CHANGES_REQUESTED" })},
-		{"GitHub unreadable", "could not be asked", unread},
+		}), nil, false},
+		{"a thread open", "review thread open", pull(func(p *terminalproto.InspectPull) { p.Threads.Open = 1 }), nil, false},
+		{"changes requested", "asked for changes", pull(func(p *terminalproto.InspectPull) { p.Reviews.ChangesRequested = 1 }), nil, false},
+		{"changes requested, counts not read", "asked for changes", pull(func(p *terminalproto.InspectPull) { p.Reviews, p.Threads, p.Review = nil, nil, "CHANGES_REQUESTED" }), nil, false},
+		{"GitHub unreadable", "could not be asked", unread, nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := outcomeFixture(t)
@@ -1050,12 +1059,80 @@ func TestThePullRequestIsCheckedOnGitHubJustBeforeTheMerge(t *testing.T) {
 				r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 3 })
 				return
 			}
+			if tc.wait {
+				held := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return strings.Contains(p.Note, tc.note) })
+				r.startsNothingMore(t, launches)
+				if held.State == "delivery_review" || !held.DeliveryAccepted || !held.MergeApproved {
+					t.Fatalf("a running check undid the acceptance: %+v", held)
+				}
+				// Once it passes, the merge goes ahead on the acceptance that stood.
+				r.starter.mu.Lock()
+				r.starter.work = pull(func(*terminalproto.InspectPull) {})
+				r.starter.mu.Unlock()
+				r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 3 })
+				return
+			}
 			back := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "delivery_review" })
 			r.startsNothingMore(t, launches)
 			if back.DeliveryAccepted || back.MergeApproved || !strings.Contains(back.Note, tc.note) {
 				t.Fatalf("back for review: %+v", back)
 			}
+			for _, also := range tc.also {
+				if !strings.Contains(back.Note, also) {
+					t.Fatalf("the note leaves out %q: %q", also, back.Note)
+				}
+			}
 		})
+	}
+}
+
+// A merge waiting for a check holds back only its own pipeline: another
+// pipeline of the same outcome whose stage hands over meanwhile moves on.
+func TestAMergeWaitingForAChecksLetsTheOtherPipelinesMoveOn(t *testing.T) {
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	in := deliveryInput(r, false)
+	in.Sessions = append(in.Sessions, OutcomeSession{Title: "Export button", Prompt: "Add the export button.", Stages: []OutcomeStageInput{{Kind: "code", Tool: "opencode"}, {Kind: "test", Tool: "opencode"}}})
+	created, err := r.s.CreateOutcome(r.p.UserID, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	toReview(t, r, created.ID)
+	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(r.evidenced(t, created.ID, r.review(t, created.ID), 200), "accept", 1)); err != nil {
+		t.Fatal(err)
+	}
+	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
+	r.starter.mu.Lock()
+	r.starter.work = func(_ string, github bool) (terminalproto.InspectResult, error) {
+		got := terminalproto.InspectResult{Repo: true, Branch: "reet/export", Remote: "acme/billing", Head: fixedHead}
+		if github {
+			got.Pull = &terminalproto.InspectPull{Number: 7, URL: "https://github.com/acme/billing/pull/7", State: "OPEN", HeadOID: fixedHead,
+				Checks:  []terminalproto.InspectCheck{{Name: "test", State: "IN_PROGRESS"}},
+				Threads: &terminalproto.InspectThreads{}, Reviews: &terminalproto.InspectReviews{}, DetailKnown: true}
+		}
+		return got, nil
+	}
+	r.starter.mu.Unlock()
+	r.approveMerge(t, created.ID)
+	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return strings.Contains(p.Note, "Waiting for the check") })
+	other := mustOutcome(t, r, created.ID).Sessions[1]
+	if other.State != "following" || other.Stage != 0 || other.ConversationID == "" {
+		t.Fatalf("the other pipeline: %+v", other)
+	}
+	r.s.stageHandedOver(r.p.UserID, other.ConversationID, "The code stage is finished.", "gaffer")
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		o := mustOutcome(t, r, created.ID)
+		if p := o.Sessions[1]; p.State == "following" && p.Stage == 1 {
+			if held := o.Sessions[0]; held.State == "delivery_review" || !held.MergeApproved {
+				t.Fatalf("the waiting merge: %+v", held)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the other pipeline waited on this one's check: %+v", o.Sessions[1])
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

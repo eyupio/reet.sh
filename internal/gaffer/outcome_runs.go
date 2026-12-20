@@ -1450,17 +1450,36 @@ func mergeWaitNote(item store.GafferOutcomeSession) string {
 // next stage. It returns early, leaving the record resumable, when the
 // controller is shutting down or the person stopped the outcome.
 func (s *Service) runOutcome(ctx context.Context, uid int64, id string) {
+	// A pipeline whose merge waits for checks is passed over until it is due
+	// to be asked again, so it holds back no other pipeline.
+	held := mergeHolds{}
+	ctx = context.WithValue(ctx, mergeHoldsKey{}, held)
 	for {
 		o, err := s.store.GafferOutcomeFor(uid, id)
 		if err != nil || o.State != "starting" || ctx.Err() != nil {
 			return
 		}
 		var item *store.GafferOutcomeSession
+		var due time.Time
 		for i := range o.Sessions {
 			if st := o.Sessions[i].State; st == "waiting" || st == "starting" || st == "advancing" {
+				if until := held[o.Sessions[i].Key]; time.Now().Before(until) {
+					if due.IsZero() || until.Before(due) {
+						due = until
+					}
+					continue
+				}
 				item = &o.Sessions[i]
 				break
 			}
+		}
+		if item == nil && !due.IsZero() {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Until(due)):
+			}
+			continue
 		}
 		if item == nil {
 			_, _ = s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {
@@ -1488,6 +1507,13 @@ func (s *Service) runOutcome(ctx context.Context, uid int64, id string) {
 		}
 	}
 }
+
+// mergeHolds is when each pipeline whose merge waits for checks is next due
+// to be asked again, by key. It is one run of an outcome's, used by its
+// goroutine only.
+type mergeHolds map[string]time.Time
+
+type mergeHoldsKey struct{}
 
 // pipelineStage reports whether this conversation's goal is the stage in hand
 // of a pipeline. It reads the store only.
@@ -1953,7 +1979,24 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		// request that a check, a review thread or a reviewer now holds back:
 		// the delivery goes back to the person, and so does the merge approval.
 		if stage.Kind == "merge" && item.SessionID == "" && item.UnsureRequest == "" {
-			if stands, note := s.acceptedStillStands(ctx, o, item); !stands {
+			if stands, note, wait := s.acceptedStillStands(ctx, o, item); wait {
+				// Checks still running: the acceptance stands and the merge waits for them.
+				if item.Note != note {
+					if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, item.State, note, &wrote, nil)); err != nil {
+						return false
+					}
+				}
+				if held, ok := ctx.Value(mergeHoldsKey{}).(mergeHolds); ok {
+					held[item.Key] = time.Now().Add(outcomeFollowEvery)
+					return true
+				}
+				select {
+				case <-ctx.Done():
+					return false
+				case <-time.After(outcomeFollowEvery):
+				}
+				return true
+			} else if !stands {
 				after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, "delivery_review", note, &wrote, func(row *store.GafferOutcomeSession) {
 					row.DeliveryAccepted, row.MergeApproved = false, false
 					row.ReviewRevision++

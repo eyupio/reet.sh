@@ -16,10 +16,57 @@ handoff entry in `log/`, a changelog fragment where a person would notice, merge
 | 4B-2 Supervision stopped, worker still running | NOT-FOLLOWED-4B | Merged in #1263 |
 | 4B-3 Unavailable and retryable | WAITING-FOR-MACHINE-4B | Merged in #1264 |
 | 4C-1a Independent verify | INDEPENDENT-VERIFY-4C | Merged in #1266 |
-| 4C-1b, 4C-1c, 4C-2, 4D | | Not started |
+| 4C-1b The merge gate names everything | MERGE-GATE-NAMES-4C | Merged in #1267 |
+| 4C-1c, 4C-2, 4D | | Not started |
 | Checkpoint C supervised trial | | Not run. Needs authorisation for a real machine, agent and repository |
 
 Update this table in the pull request that lands a slice.
+
+## Where the next session picks up
+
+Written at the end of the session that landed 4A-2 to 4C-1b (20 December 2026). Read the progress table above first.
+
+**Next slices, in order:**
+
+1. **4C-1c The same gate at acceptance.** When a person (`DecideDelivery`, `internal/gaffer/outcome_delivery.go`) or an MCP
+   connection (`reet_decide_delivery`, `internal/api/gaffer_factory_mcp.go`) accepts, apply the policy the merge gate applies
+   (`mergeGateHolds`): refuse an acceptance while a check fails, a review thread is open or changes are requested, naming each,
+   as a `deliveryConflict`. Recommended, not yet confirmed with the person: a check still running does not block acceptance,
+   because the merge gate already waits for it. Ask before deciding otherwise. Gaffer's own acceptance already needs green
+   checks (`outcome_verify.go`).
+2. **4C-2 Edit and override.** Store the policy per project on `store.FolderProject`. Name the fields so their zero values
+   are the chosen defaults (for example `AllowOpenThreads`, `AllowChangesRequested`, `AllowSameReviewer`, `AllowOverride`), and
+   then no migration needs to fill them. Read it in `mergeGateHolds`, in the acceptance gate and in `verifiedIndependently`.
+   Edit it on the project page. A person-only override of a failed gate, where the project allows it, is recorded with its
+   reason. Gaffer and MCP never override.
+3. **4D** as planned below.
+
+**Known gaps left open on purpose** (each named in its handoff entry):
+
+- New Factory outcome applies a work order's crew in the browser only to the stages it shows, so its verify stage stays on the
+  outcome's agent (INDEPENDENT-VERIFY-4C).
+- MCP has no "check the machine" or "stop the worker" tool (UNCERTAIN-LAUNCH-4B, NOT-FOLLOWED-4B).
+- A check that never finishes keeps its pipeline's merge waiting, with the note naming it; other pipelines carry on
+  (MERGE-GATE-NAMES-4C).
+
+**Still the person's:** the supervised trial (checkpoint C) needs their authorisation for a real machine, agent and repository.
+The real-user checks for 1A and 1B, stage 2's fourth item and checkpoint A stay open until there is real evidence. Do not start
+Stage 5. The parked branches `claude/great-mendel-qvee45-4a3` and `claude/great-mendel-qvee45-4a4` have landed. The session
+could not delete them (the proxy refuses branch deletion), so the person deletes them.
+
+**What this session learned:**
+
+- The whole `internal/gaffer` package under `-race` takes longer here than Go's 10-minute default, because this container is
+  slower than a CI runner, not because a test hangs. Run it locally in `-run` groups that cover what the slice touches, as CI
+  splits it into two shards, and leave the whole package to CI.
+- Amending a pull request's head cancels the runs on the old head, and their summary jobs ("test", "gaffer-settings",
+  "terminal-browser") then report failure for that old commit. Only the current head's checks count.
+- `terminal-phone` failed once on a resize after attach and passed on the next head; it is already in
+  `docs/handoffs/flaky-tests.md`.
+- Codex reviews a pull request when it is marked ready. Its findings have been worth checking: UNCERTAIN-LAUNCH-4B's race was
+  one, and so was INDEPENDENT-VERIFY-4C's stale model. A stage's `Applied*` fields hold what its session is confirmed to be on
+  only as of its last handover; the page's live values come from the terminal session row (`keepConfirmedChoice`). Anything
+  that decides on a stage's model reads the stored stage, so check which of the two it sees.
 
 ## What existed when the plan was made (checked against `main` at e812e51)
 

@@ -528,8 +528,17 @@ var wantDeliveryMCPDifferences = []string{
 	"Stages: code=opencode/cheap/coder/high review=opencode/deep/reviewer/high verify=opencode/cheap/coder/high | code=opencode/cheap/coder/high review=opencode/cheap/coder/high verify=opencode/cheap/coder/high",
 }
 
-// Recorded: with the switch on, only the fixed limits differ.
-var wantDeliveryCrewDifferences = []string{"MaxReviews: 8 | 12", "Hours: 12 | 24"}
+// Recorded: with the switch on, the fixed limits differ, and so does the verify
+// stage, which takes the heavy tier (INDEPENDENT-VERIFY-4C): MCP gives it the
+// work order's heavy suggestion, while New Factory outcome applies the
+// suggestion in the browser to the stages it shows and leaves the verify
+// stage, which the server adds, on the outcome's agent. That verify is the code
+// stage's worker, so Gaffer leaves its acceptance to the person.
+var wantDeliveryCrewDifferences = []string{
+	"MaxReviews: 8 | 12",
+	"Hours: 12 | 24",
+	"Stages: code=opencode/cheap/coder/high review=opencode/deep/reviewer/high verify=opencode/cheap/coder/high | code=opencode/cheap/coder/high review=opencode/deep/reviewer/high verify=opencode/deep/reviewer/high",
+}
 
 // continuationRun starts matrixOrder through New Factory outcome, then adds
 // one pipeline of code and review with a criterion through add.

@@ -172,7 +172,7 @@
         <label class:on={acceptMyself}><input type="radio" name={`${formId}-accept`} checked={acceptMyself} disabled={busy} onchange={() => acceptMyself = true}/>I accept</label>
       </div>
     </div>
-    <p class="hint">With every criterion passed and GitHub’s checks green, Gaffer accepts the delivery and tells you. Choose I accept and it waits for you instead. Either way Gaffer sends work the verify stage found wanting back, twice at most.</p>
+    <p class="hint">With every criterion passed and GitHub’s checks green, Gaffer accepts the delivery and tells you, if the verify stage ran on another agent or model than the work. Verify takes the heavy worker, so give heavy and standard different models for that. Choose I accept and it waits for you instead. Either way Gaffer sends work the verify stage found wanting back, twice at most.</p>
     <div class="row who" role="group" aria-label="Verify skills"><span class="who-name">Verify skills</span>
       {#if verify.length}<ul class="skills">{#each verify as id (id)}<li><span>{skillName(id)}</span><button class="link" type="button" disabled={busy} aria-label={`Remove ${skillName(id)}`} onclick={() => verify = verify.filter(one => one !== id)}>Remove</button></li>{/each}</ul>{/if}
       {#if shelf === null && shelfFailed}<p class="hint">Your skills could not be read. <button class="link" type="button" onclick={readShelf}>Retry</button></p>

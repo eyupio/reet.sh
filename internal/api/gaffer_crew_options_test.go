@@ -397,12 +397,12 @@ func verifyOf(t *testing.T, m crewMachine, order string) (saved []store.GafferOu
 	return saved, planned
 }
 
-// A work order that names the standard tier gives it to the verify stage too,
+// A work order that names the heavy tier gives it to the verify stage too,
 // whether the check plans it or a start saves it.
 func TestMCPCrewReachesTheVerifyStage(t *testing.T) {
 	t.Parallel()
 	m := newCrewMachine(t)
-	saved, planned := verifyOf(t, m, verifyOrder("crew: standard=claude/model-02/high\n", true))
+	saved, planned := verifyOf(t, m, verifyOrder("crew: heavy=claude/model-02/high\n", true))
 	if len(saved) != 1 || saved[0].Tool != "claude" || saved[0].Model != "model-02" || saved[0].Effort != "high" || saved[0].FromCrew {
 		t.Fatalf("saved verify stage: %+v", saved)
 	}
@@ -411,15 +411,15 @@ func TestMCPCrewReachesTheVerifyStage(t *testing.T) {
 	}
 }
 
-// With no crew line, the verify stage takes the saved crew's standard tier.
+// With no crew line, the verify stage takes the saved crew's heavy tier.
 func TestMCPVerifyStageKeepsTheSavedCrewWithNoCrewLine(t *testing.T) {
 	t.Parallel()
 	m := newCrewMachine(t)
 	saved, planned := verifyOf(t, m, verifyOrder("", true))
-	if len(saved) != 1 || saved[0].Tool != "opencode" || saved[0].Model != "mid" || !saved[0].FromCrew {
+	if len(saved) != 1 || saved[0].Tool != "opencode" || saved[0].Model != "big" || !saved[0].FromCrew {
 		t.Fatalf("saved verify stage: %+v", saved)
 	}
-	if len(planned) != 1 || planned[0]["agent"] != "opencode" || planned[0]["model"] != "mid" {
+	if len(planned) != 1 || planned[0]["agent"] != "opencode" || planned[0]["model"] != "big" {
 		t.Fatalf("planned verify stage: %+v", planned)
 	}
 }

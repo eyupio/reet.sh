@@ -94,11 +94,7 @@ func (s *Service) withAgentUsage(uid int64, o store.GafferOutcome) store.GafferO
 				// the session's row holds what it is confirmed to be on, and a
 				// later change in the session's own chat is recorded there. The
 				// stage in hand is therefore compared again on every read.
-				if stage := &piece.Stages[at]; stage.ChoiceCheck == "applied" || stage.ChoiceCheck == "mismatch" {
-					got := SessionChoice{Tool: row.Tool, Model: row.Model, Effort: row.Effort}
-					stage.AppliedTool, stage.AppliedModel, stage.AppliedEffort = got.Tool, got.Model, got.Effort
-					stage.ChoiceCheck, stage.ChoiceNote = stageChoiceCheck(*stage, got)
-				}
+				keepConfirmedChoice(&piece.Stages[at], row)
 			}
 		}
 		if used, ok := s.stageAgentUsage(uid, *piece, at); ok {
@@ -108,4 +104,15 @@ func (s *Service) withAgentUsage(uid int64, o store.GafferOutcome) store.GafferO
 		}
 	}
 	return o
+}
+
+// keepConfirmedChoice copies what a stage's session is confirmed to be on
+// onto the stage, once the stage's choice has been read back from the machine.
+func keepConfirmedChoice(stage *store.GafferOutcomeStage, row store.TerminalSession) {
+	if stage.ChoiceCheck != "applied" && stage.ChoiceCheck != "mismatch" {
+		return
+	}
+	got := SessionChoice{Tool: row.Tool, Model: row.Model, Effort: row.Effort}
+	stage.AppliedTool, stage.AppliedModel, stage.AppliedEffort = got.Tool, got.Model, got.Effort
+	stage.ChoiceCheck, stage.ChoiceNote = stageChoiceCheck(*stage, got)
 }

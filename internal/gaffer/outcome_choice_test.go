@@ -199,3 +199,27 @@ func TestAPipelineWithNoStagesSaysWhetherTheOutcomesChoiceWasApplied(t *testing.
 		t.Fatalf("applied: %+v", got)
 	}
 }
+
+// What a stage's session was last confirmed to be on is kept with the stage
+// as it closes, so a later decision on whether the verify stage was
+// independent of the work reads the model that did it, not the one it was
+// launched on.
+func TestAStageKeepsALaterChangeOfModelWhenItCloses(t *testing.T) {
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, choiceInput(r))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.checked(t, created.ID, 0)
+	piece := mustOutcome(t, r, created.ID).Sessions[0]
+	if err = r.st.RecordTerminalControlsFor(r.p.UserID, piece.SessionID, "strong/reviewer", "low"); err != nil {
+		t.Fatal(err)
+	}
+	r.s.stageHandedOver(r.p.UserID, piece.ConversationID, "Done.", "gaffer")
+	r.checked(t, created.ID, 1)
+	code := mustOutcome(t, r, created.ID).Sessions[0].Stages[0]
+	if code.State != "done" || code.AppliedModel != "strong/reviewer" || code.ChoiceCheck != "mismatch" || !strings.Contains(code.ChoiceNote, "strong/reviewer") {
+		t.Fatalf("closed code stage: %+v", code)
+	}
+}

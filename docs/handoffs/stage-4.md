@@ -15,7 +15,8 @@ handoff entry in `log/`, a changelog fragment where a person would notice, merge
 | 4B-1 Uncertain is not failed | UNCERTAIN-LAUNCH-4B | Merged in #1262 |
 | 4B-2 Supervision stopped, worker still running | NOT-FOLLOWED-4B | Merged in #1263 |
 | 4B-3 Unavailable and retryable | WAITING-FOR-MACHINE-4B | Merged in #1264 |
-| 4C, 4D | | Not started. The 4C defaults are chosen (see 4C below) |
+| 4C-1a Independent verify | INDEPENDENT-VERIFY-4C | Merged in #1266 |
+| 4C-1b, 4C-1c, 4C-2, 4D | | Not started |
 | Checkpoint C supervised trial | | Not run. Needs authorisation for a real machine, agent and repository |
 
 Update this table in the pull request that lands a slice.
@@ -65,9 +66,14 @@ Browser suites: home-waiting, factory-controller, compact-work-items, attention-
 
 ## 4C · One project delivery policy
 
-1. **4C-1 Policy stored and enforced.** One policy per project, applied at acceptance and again in the 4A-2 gate. The fields are
-   required checks, no open review threads, no changes requested, and review independence (the agent that did the work cannot
-   accept it). Human approval stays required by default. The gate explains each missing check or stale piece of evidence by name.
+1. **4C-1 Policy enforced.** One policy per project, applied at acceptance and again in the 4A-2 gate. The fields are required
+   checks, no open review threads, no changes requested, and review independence (the agent that did the work cannot accept it).
+   Human approval stays required by default. The gate explains each missing check or stale piece of evidence by name. Split in
+   three, each enforcing the defaults below, so that 4C-2 only has to store and edit them:
+   - **4C-1a Independent verify.** Gaffer accepts only a verify stage that ran on another agent or model than the work.
+   - **4C-1b The merge gate names everything.** Every failing check, open thread and change request is named, not only the first;
+     a check still running holds the merge until it finishes instead of sending the delivery back.
+   - **4C-1c The same gate at acceptance.** A person or an MCP connection accepting a delivery is held to the same policy.
 2. **4C-2 Edit and override.** Edit the policy on the project page. A person can override a failed gate only where the policy
    permits it, and the override is recorded with its reason. Gaffer and MCP can never override.
 
@@ -80,6 +86,11 @@ Defaults the person chose (20 December 2026), for a project that has not changed
 - Overrides are off. A project can allow a person to override a failed gate, each override recorded with its reason. Gaffer and
   MCP never override.
 - Human merge approval stays required.
+- Review independence is judged by agent and model: Gaffer accepts only when the verify stage ran on another agent, or another
+  model of the same agent, than every stage that worked on the delivery; otherwise the acceptance is the person's. The person
+  and an MCP connection allowed to decide deliveries decide as before.
+- The verify stage takes the crew's heavy tier (it took standard, the same as code), so a crew whose heavy and standard
+  workers differ gets an independent verify by default.
 
 ## 4D · Feedback goes back to the worker, within a limit
 

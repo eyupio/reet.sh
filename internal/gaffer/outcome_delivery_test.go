@@ -1203,7 +1203,7 @@ func TestAPipelineWithCriteriaGetsOneVerifyStageBeforeItsMerge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := created.Sessions[0].Stages; len(got) != 4 || got[2].Kind != "verify" || got[2].Tier != "standard" {
+	if got := created.Sessions[0].Stages; len(got) != 4 || got[2].Kind != "verify" || got[2].Tier != "heavy" {
 		t.Fatalf("stages approved: %+v", got)
 	}
 	toReview(t, r, created.ID)
@@ -1347,7 +1347,8 @@ func driveStages(t *testing.T, r *outcomeRig, id string, done func(store.GafferO
 func verifyInput(r *outcomeRig) OutcomeInput {
 	in := deliveryInput(r, false)
 	in.Automation = true
-	in.Sessions[0].Stages = []OutcomeStageInput{{Kind: "code", Tool: "opencode"}, {Kind: "merge", Tool: "opencode"}}
+	// The verify stage runs on another model than the code: an independent review Gaffer may accept.
+	in.Sessions[0].Stages = []OutcomeStageInput{{Kind: "code", Tool: "opencode", Model: "mid/model"}, {Kind: "verify", Tool: "opencode", Model: "big/model"}, {Kind: "merge", Tool: "opencode"}}
 	return in
 }
 
@@ -1452,6 +1453,56 @@ func TestGafferAcceptsADeliveryEveryCriterionOfWhichPassed(t *testing.T) {
 	})
 	if p.State != "delivery_review" || p.DeliveryAccepted || len(p.Deliveries) != 0 || !strings.Contains(p.Note, "you accept deliveries yourself") {
 		t.Fatalf("accepted for a person who accepts themselves: state %s note %q", p.State, p.Note)
+	}
+}
+
+// The verify stage passed every criterion but ran on the same agent and model
+// as the code stage: that is the agent that did the work checking its own, so
+// Gaffer leaves the acceptance to the person and says why.
+func TestGafferDoesNotAcceptAVerifyOnTheAgentThatDidTheWork(t *testing.T) {
+	r := outcomeFixture(t)
+	passed := `[{"criterion":1,"verdict":"passed","note":"Opened export.csv."},{"criterion":2,"verdict":"passed","note":"Amounts read 12.50."}]`
+	verdictModel(r, func() string { return passed })
+	r.s.StartGoalSupervisor()
+	in := verifyInput(r)
+	in.Sessions[0].Stages[1].Model = "mid/model"
+	created, err := r.s.CreateOutcome(r.p.UserID, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := driveStages(t, r, created.ID, func(p store.GafferOutcomeSession) bool {
+		return p.State == "ready_to_merge" || p.State == "delivery_review" && strings.Contains(p.Note, "independent")
+	})
+	if p.State != "delivery_review" || p.DeliveryAccepted || len(p.Deliveries) != 0 || !strings.Contains(p.Note, "not an independent review") || !strings.Contains(p.Note, "Nothing merges until you accept it.") {
+		t.Fatalf("Gaffer accepted its own agent's work: state %s note %q deliveries %+v", p.State, p.Note, p.Deliveries)
+	}
+}
+
+func TestVerifiedIndependentlyComparesTheAgentAndModelOfTheWork(t *testing.T) {
+	st := func(kind, tool, model string) store.GafferOutcomeStage {
+		return store.GafferOutcomeStage{Kind: kind, Tool: tool, Model: model}
+	}
+	for name, c := range map[string]struct {
+		stages []store.GafferOutcomeStage
+		want   bool
+	}{
+		"another agent":              {[]store.GafferOutcomeStage{st("code", "codex", "m"), st("verify", "claude", "m")}, true},
+		"another model":              {[]store.GafferOutcomeStage{st("code", "claude", "sonnet"), st("verify", "claude", "opus")}, true},
+		"the same agent and model":   {[]store.GafferOutcomeStage{st("code", "claude", "opus"), st("verify", "claude", "opus")}, false},
+		"a model not known":          {[]store.GafferOutcomeStage{st("code", "claude", ""), st("verify", "claude", "opus")}, false},
+		"the verify agent not known": {[]store.GafferOutcomeStage{st("code", "claude", "opus"), st("verify", "", "")}, false},
+		"a plan on the same worker":  {[]store.GafferOutcomeStage{st("plan", "claude", "opus"), st("code", "codex", "m"), st("verify", "claude", "opus")}, true},
+		"a review on the same one":   {[]store.GafferOutcomeStage{st("code", "codex", "m"), st("review", "claude", "opus"), st("verify", "claude", "opus")}, false},
+	} {
+		item := store.GafferOutcomeSession{Stages: c.stages, Stage: len(c.stages) - 1}
+		if got := verifiedIndependently(item); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+	// What the session was read back to run on counts over what was chosen.
+	read := store.GafferOutcomeSession{Stage: 1, Stages: []store.GafferOutcomeStage{st("code", "claude", "opus"), {Kind: "verify", Tool: "claude", Model: "sonnet", AppliedModel: "opus"}}}
+	if verifiedIndependently(read) {
+		t.Error("a verify read back on the work's model counted as independent")
 	}
 }
 

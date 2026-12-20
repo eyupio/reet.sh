@@ -23,5 +23,7 @@ func TestMain(m *testing.M) {
 		}
 		return nil
 	}
+	// Asking the test binary for its version would run the suite again.
+	vmReetVersion = func() string { return "test (abc123)" }
 	os.Exit(m.Run())
 }

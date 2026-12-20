@@ -2,11 +2,14 @@ package terminalagent
 
 import (
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/eyupio/reet.sh/internal/acpagent"
+	"github.com/eyupio/reet.sh/internal/vmhost"
 )
 
 // A chat agent's environment is cut down to what its kind allows. What a VM
@@ -36,6 +39,30 @@ func TestAChatAgentOnAVMIsAllowedWhatItWasHanded(t *testing.T) {
 	// An ordinary machine: nothing handed, nothing changed.
 	if got, base := withHanded(spec, env, nil); !slices.Equal(got.EnvAllowlist, before) || !slices.Equal(base, env) {
 		t.Fatalf("with nothing handed: %q %q", got.EnvAllowlist, base)
+	}
+}
+
+// A fenced guest's agent has the proxy in its own environment (it restarts itself with it), so HandedEnv no longer
+// hands it, and the kind's list kept it out: the adapter went direct, where there is no network device, and no chat
+// reached its provider. Its names are let through whether they came handed or were the agent's own.
+func TestAChatAgentInAFencedGuestIsAllowedTheProxy(t *testing.T) {
+	port := filepath.Join(t.TempDir(), "reet.1")
+	if err := os.WriteFile(port, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := vmhost.FencePort
+	vmhost.FencePort = port
+	t.Cleanup(func() { vmhost.FencePort = old })
+	spec, _ := acpagent.Lookup("claude")
+	env := append([]string{"PATH=/bin"}, vmhost.FenceEnv...)
+	for name, handed := range map[string][]string{"a sign-in handed": {"CLAUDE_CODE_OAUTH_TOKEN=t"}, "nothing handed": nil} {
+		got, base := withHanded(spec, env, handed)
+		for _, entry := range vmhost.FenceEnv {
+			key, _, _ := strings.Cut(entry, "=")
+			if !slices.Contains(got.EnvAllowlist, key) || !slices.Contains(base, entry) {
+				t.Fatalf("%s: %s is kept out: allowed %q", name, key, got.EnvAllowlist)
+			}
+		}
 	}
 }
 

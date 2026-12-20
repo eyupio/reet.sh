@@ -27,6 +27,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/eyupio/reet.sh/internal/acpagent"
 	"github.com/eyupio/reet.sh/internal/clientconfig"
 	"github.com/eyupio/reet.sh/internal/terminalhost"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
@@ -74,6 +75,8 @@ type vmSettings struct {
 	TemplateCopies bool `json:"templateCopies,omitempty"`
 	// TemplateSetup is whether the template was made with a --setup script. reet keeps no copy of the script.
 	TemplateSetup bool `json:"templateSetup,omitempty"`
+	// TemplateReet is the version of the reet put in the template, as reet version says it without "reet ".
+	TemplateReet string `json:"templateReet,omitempty"`
 	// Relays are the controller's relays spliced at the last fenced start, for status to show.
 	Relays []string `json:"relays,omitempty"`
 }
@@ -1090,13 +1093,26 @@ var vmPackages = []string{"tmux", "git", "gh", "curl", "ca-certificates"}
 const vmSetupLimit = 1 << 20
 
 // claudeSetup installs Claude Code with its own installer, fetched whole
-// before it runs, and links it where reet looks for an agent.
-const claudeSetup = `#!/bin/sh
+// before it runs, and links it where reet looks for an agent. A session's
+// Claude is a chat, which runs through the adapter reet measured, so that is
+// installed too, with the Node.js 22 it needs (newer than Ubuntu's), checked
+// against nodejs.org's sums.
+var claudeSetup = `#!/bin/sh
 set -eu
 curl -fsSL https://claude.ai/install.sh -o /tmp/claude-install.sh
 bash /tmp/claude-install.sh
 rm -f /tmp/claude-install.sh
 sudo ln -sf "$HOME/.local/bin/claude" /usr/local/bin/claude
+case $(uname -m) in x86_64) arch=x64 ;; aarch64) arch=arm64 ;; *) echo "no Node.js for $(uname -m)" >&2; exit 1 ;; esac
+node=https://nodejs.org/dist/latest-v22.x
+cd /tmp
+curl -fsSL "$node/SHASUMS256.txt" -o node-sums
+file=$(grep -o "node-v22[.0-9]*-linux-$arch.tar.gz" node-sums | head -n 1)
+curl -fsSL "$node/$file" -o "$file"
+grep "  $file\$" node-sums | sha256sum -c -
+sudo tar -xzf "$file" -C /usr/local --strip-components=1 --wildcards --exclude='*/CHANGELOG.md' --exclude='*/LICENSE' --exclude='*/README.md'
+rm -f "$file" node-sums
+sudo npm install --global @agentclientprotocol/claude-agent-acp@` + acpagent.ClaudeCandidate.MinVersion + `
 `
 
 // vmFile refuses a flag's file that is not one, before anything is fetched.
@@ -1530,7 +1546,7 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 			vmFenceStatus(out, c.VMs)
 		}
 		if info, err := os.Stat(h.Template()); err == nil {
-			fmt.Fprintf(out, "Template: made %s%s\n", info.ModTime().Local().Format("2006-01-02 15:04"), vmTemplateHas(c.VMs))
+			fmt.Fprintf(out, "Template: made %s%s\n", info.ModTime().Local().Format("2006-01-02 15:04"), vmTemplateHas(c.VMs, vmReetVersion()))
 		}
 		handed := "none"
 		if names, _ := c.VMs.signIns(); len(names) > 0 {
@@ -1640,7 +1656,7 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 			}
 			// It has the bridge and reet-work.service.
 			s.VMs.TemplateAgent, s.VMs.TemplateFenceable, s.VMs.TemplateCopies = "none", true, true
-			s.VMs.TemplateSetup = set["setup"]
+			s.VMs.TemplateSetup, s.VMs.TemplateReet = set["setup"], vmReetVersion()
 			if len(agents) > 0 {
 				s.VMs.TemplateAgent = "claude"
 			}
@@ -1749,9 +1765,26 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 	return nil
 }
 
-// vmTemplateHas is what status says reet put in the template, as prepare recorded it: its agent, whether a --setup
-// script ran, and whether a folder can be copied into a VM made from it.
-func vmTemplateHas(v *vmSettings) string {
+// vmReetVersion is this reet's version as reet version says it, without "reet ": "dev" alone names no build. Tests
+// replace it.
+var vmReetVersion = func() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	cmd := exec.Command(exe, "version")
+	cmd.Env = append(os.Environ(), "REET_AGENT_UPDATE_PROTOCOL=") // the update probe answers in place of the version
+	b, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	line, _, _ := strings.Cut(string(b), "\n")
+	return strings.TrimPrefix(strings.TrimSpace(line), "reet ")
+}
+
+// vmTemplateHas is what status says reet put in the template, as prepare recorded it: its reet, its agent, whether a
+// --setup script ran, and whether a folder can be copied into a VM made from it. now is this machine's reet.
+func vmTemplateHas(v *vmSettings, now string) string {
 	if v == nil || v.TemplateAgent == "" {
 		return ", before reet kept what it holds. reet agent vm prepare makes a new one."
 	}
@@ -1759,13 +1792,20 @@ func vmTemplateHas(v *vmSettings) string {
 	if v.TemplateAgent == "claude" {
 		has = "Claude Code"
 	}
+	if v.TemplateReet != "" {
+		has = "reet " + v.TemplateReet + ", " + has
+	}
 	if v.TemplateSetup {
 		has += " and a --setup script"
 	} else {
 		has += " and no --setup script"
 	}
-	if !v.TemplateCopies {
-		return ", with " + has + ". A folder cannot be copied into its VMs: reet agent vm prepare makes a template that can."
+	said := ", with " + has + "."
+	if v.TemplateReet != "" && now != "" && now != v.TemplateReet {
+		said += " This machine runs reet " + now + ": reet agent vm prepare makes a template with it."
 	}
-	return ", with " + has + "."
+	if !v.TemplateCopies {
+		said += " A folder cannot be copied into its VMs: reet agent vm prepare makes a template that can."
+	}
+	return said
 }

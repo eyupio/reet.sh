@@ -1434,6 +1434,9 @@ func terminalFeatures(cfg AgentConfig) string {
 	if cfg.models {
 		features = append(features, terminalproto.ModelsFeature)
 	}
+	if cfg.modelsRefresh {
+		features = append(features, terminalproto.ModelsRefreshFeature)
+	}
 	if cfg.acp {
 		features = append(features, terminalproto.ACPFeature)
 	}

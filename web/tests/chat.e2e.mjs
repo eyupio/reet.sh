@@ -86,7 +86,7 @@ try {
       const unavailableDialog = page.getByRole('dialog', { name: 'Start an agent', exact: true })
       await unavailableDialog.getByRole('combobox', { name: 'Agent', exact: true }).selectOption({ label: 'OpenCode' })
       await expect(unavailableDialog.getByRole('combobox', { name: 'Session', exact: true })).toHaveCount(0)
-      await expect(unavailableDialog.getByText('This machine does not currently offer Gaffer for OpenCode.', { exact: false })).toBeVisible()
+      await expect(unavailableDialog.getByText('This machine does not currently offer a chat for OpenCode.', { exact: false })).toBeVisible()
       await unavailableDialog.getByRole('button', { name: 'Close', exact: true }).click()
     }
     machine.capabilities.acpAgents = [availableChat]
@@ -103,7 +103,7 @@ try {
   await about.hover()
   const help = page.getByRole('tooltip')
   await expect(help).toBeVisible()
-  await expect(help).toHaveText(`Gaffer${explanation}`)
+  await expect(help).toHaveText(`Chat${explanation}`)
   await expect(about).toHaveAccessibleDescription(explanation)
   const backgrounds = []
   for (const theme of ['light', 'dark']) {
@@ -126,7 +126,7 @@ try {
   await expect(help).toBeVisible()
   // On a phone the dropdown opens the native picker, so the explanation lives in the hint under it rather than a tooltip.
   await page.setViewportSize({ width: 390, height: 844 })
-  await expect(dialog.getByText('In Gaffer, OpenCode asks before it edits', { exact: false })).toBeVisible()
+  await expect(dialog.getByText('In a chat, OpenCode asks before it edits', { exact: false })).toBeVisible()
   await page.mouse.move(0, 0)
   await page.keyboard.press('Escape')
   await page.setViewportSize({ width: 1360, height: 900 })
@@ -147,14 +147,14 @@ try {
   // A live chat offers no New chat in its status strip: a new session is started from the left panel instead.
   await expect(page.locator('.chat-status').getByRole('button', { name: 'New chat', exact: true })).toHaveCount(0)
   await expect(page.locator('.ended-note')).toHaveCount(0)
-  // The interface control names Gaffer. This machine has not negotiated session-mode-v1, so it offers no switch.
+  // The interface control names the chat. This machine has not negotiated session-mode-v1, so it offers no switch.
   await page.getByRole('button', {name:'Session actions',exact:true}).click()
   const tui = page.locator('.session-screen .tui-pill')
-  await expect(tui).toHaveText('Gaffer')
-  await expect(tui).toHaveAttribute('title','Update reet on this machine to switch between Gaffer and the agent’s TUI.')
+  await expect(tui).toHaveText('Chat')
+  await expect(tui).toHaveAttribute('title','Update reet on this machine to switch between the chat and the agent’s TUI.')
   await expect(page.locator('.session-screen .tui-picker select')).toHaveCount(0)
   await tui.hover()
-  await expect(page.getByRole('tooltip')).toHaveText(`Gaffer${explanation}`)
+  await expect(page.getByRole('tooltip')).toHaveText(`Chat${explanation}`)
   await page.keyboard.press('Escape')
   await expect(page.getByRole('tooltip')).toHaveCount(0)
   await page.keyboard.press('Escape')

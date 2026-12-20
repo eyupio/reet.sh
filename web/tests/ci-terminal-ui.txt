@@ -1,5 +1,6 @@
 public-workspace
 first-run
+first-session
 session-board
 compact-work-items
 attention-contract
@@ -66,3 +67,4 @@ machine-skill-review
 core-skills
 vm-session
 vm-start
+home-results

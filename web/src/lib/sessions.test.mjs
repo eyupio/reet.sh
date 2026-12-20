@@ -284,10 +284,10 @@ test('switchModeState: the inactive TUI button, enabled or with the reason it is
   const tui = { ...chat, structured: false }
   const started = { ...chat, structured: false, acpSessionId: undefined }
   const BUSY = 'Wait for the agent to finish or answer what it is asking.'
-  const NO_SESSION = 'This session started in the agent’s TUI, so Gaffer cannot pick up its conversation.'
-  const UPDATE = 'Update reet on this machine to switch between Gaffer and the agent’s TUI.'
+  const NO_SESSION = 'This session started in the agent’s TUI, so a chat cannot pick up its conversation.'
+  const UPDATE = 'Update reet on this machine to switch between the chat and the agent’s TUI.'
   const NOT_LIVE = 'Only a running session can switch.'
-  const NO_CHAT = 'Only an agent with a Gaffer chat can switch between Gaffer and its TUI.'
+  const NO_CHAT = 'Only an agent that can run as a chat can switch between the chat and its TUI.'
   const NO_CONVERSATION = 'This session has no saved conversation yet, so it cannot move to the agent’s TUI.'
   const fresh = { ...chat, acpSessionId: undefined }
   const rows = [
@@ -338,7 +338,7 @@ test('switchWhy: the switch always says why it cannot be used now', () => {
   const on = { to: 'terminal', enabled: true, why: '' }
   assert.equal(switchWhy(on, 'OpenCode TUI', false), 'Switching to the OpenCode TUI…')
   assert.equal(switchWhy(off, 'OpenCode TUI', true), 'Switching to the OpenCode TUI…')
-  assert.equal(switchWhy(on, 'Gaffer', false), 'Switching to Gaffer…')
+  assert.equal(switchWhy(on, 'Chat', false), 'Switching to the chat…')
   assert.equal(switchWhy(off, undefined, true), 'Only a running session can switch.')
   assert.equal(switchWhy(on, undefined, true), 'Another action on this session is running.')
   assert.equal(switchWhy(on, undefined, false), '')

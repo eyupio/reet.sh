@@ -24,7 +24,7 @@
   import WorkspaceDialog from './terminal/WorkspaceDialog.svelte'
   import { readFloorDefaults, writeFloorDefaults } from './gafferFloor'
   import { BUILT_IN_GOAL_PROMPTS } from './gafferPrompts'
-  import { CREW_TIERS, DEFAULT_STAGES, defaultTier, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, planBlocker, previousPlan, replyBlocker, stagePlan, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanStageWorker, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, controllerPrompt, withTask, workOrderKind, workOrderSummary, privateHost, sheetSummary, tierReasons, steerLabel, steerOrder, continuesOf, headerValue, withContinues, stageInSentence, withStageWorker, withStageSkills, pathwayStageKey, withPathwayOverride, pathwayStageOverridesPayload, matchedStageSkills, type CrewOptions, type CrewTier, type WorkOrder } from './gafferOutcome'
+  import { CREW_TIERS, DEFAULT_STAGES, defaultTier, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, planBlocker, previousPlan, replyBlocker, stagePlan, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanStageWorker, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, controllerPrompt, withTask, workOrderKind, workOrderSummary, privateHost, sheetSummary, tierReasons, steerLabel, steerOrder, continuesOf, headerValue, withContinues, stageInSentence, withStageWorker, withStageSkills, pathwayStageKey, withPathwayOverride, pathwayStageOverridesPayload, matchedStageSkills, checkedStage, startsOn, type CrewOptions, type CrewTier, type WorkOrder } from './gafferOutcome'
   import { copyLater } from './clipboard'
   import StageParts from './factory/StageParts.svelte'
   import AssignmentBatch from './factory/AssignmentBatch.svelte'
@@ -133,7 +133,16 @@
   let route = $state<'gaffer' | 'agent' | 'controller'>(waited === null ? 'gaffer' : 'agent'), earlier = $state(waited !== null)
   // A work order pasted into the outcome box is read from there too, as it always was.
   const bring = $derived(route === 'agent' || pastedOrder)
-  function setRoute(next: 'gaffer' | 'agent' | 'controller') { route = next; copiedText = ''; if (next !== 'agent') { remember(null); earlier = false } }
+  const ROUTES = [
+    { id: 'gaffer', name: 'Describe it to Gaffer', line: 'Gaffer drafts the plan. You approve it before it starts.' },
+    { id: 'agent', name: 'Bring a plan from your agent', line: 'Your agent writes a work order. You approve it before it starts.' },
+    { id: 'controller', name: 'Let your agent run it', line: 'Your agent starts and directs it through MCP.' },
+  ] as const
+  function setRoute(next: 'gaffer' | 'agent' | 'controller') {
+    // Text described for Gaffer is the task an outside agent is given, and back again, so it is never typed twice.
+    if (next !== 'gaffer' && !pastedOrder && objective.trim() && !task.trim()) { task = objective; objective = '' }
+    else if (next === 'gaffer' && !objective.trim() && task.trim()) { objective = task; task = '' }
+    route = next; copiedText = ''; if (next !== 'agent') { remember(null); earlier = false } }
   // Whether any MCP connection may control Factory outcomes, read once the route is chosen; null until read or when it cannot be.
   let canControl = $state<boolean | null>(null), controlAsked = false
   let managers = $state<{ id: number; name: string }[]>([])
@@ -1033,6 +1042,8 @@
   const canCheckPlanSkills = $derived(step === 'plan' && !template && !approveBlocker && !closed && !!provider && sessions.length > 0 && (adding ? !!adding.projectId && !!adding.tool : limitsOk && !!project && !!tool))
   const plannedKey = $derived(canCheckPlanSkills ? JSON.stringify(checkBody) : '')
   let planSkills = $state<GafferPlanSkills | null>(null)
+  // The plan planSkills answered: what a stage starts on is shown only from a check of the plan on screen.
+  let planSkillsFor = $state('')
   let planSkillsReading = $state(false)
   let planSkillsFailed = $state(false)
   $effect(() => {
@@ -1043,7 +1054,7 @@
     const timer = setTimeout(async () => {
       try {
         const out = await checkGafferOutcome(sent, abort.signal)
-        if (!abort.signal.aborted && mine === plannedKey) { planSkills = out; planSkillsFailed = false }
+        if (!abort.signal.aborted && mine === plannedKey) { planSkills = out; planSkillsFor = mine; planSkillsFailed = false }
       } catch {
         if (!abort.signal.aborted) { planSkills = null; planSkillsFailed = true }
       } finally {
@@ -1247,14 +1258,12 @@
     <ol class="steps" aria-label="Steps">
       {#each [['objective', template ? 'Template' : addTo || (step === 'objective' ? bring : !!order) ? 'Work order' : 'Outcome'],['plan','Pipeline'],[adding || addTo || step === 'results' ? 'results' : 'confirm',step === 'results' ? applied && !record ? 'Done' : 'Started' : adding || addTo ? 'Apply' : 'Confirm']] as [id,name],index (id)}<li aria-current={phase===id?'step':undefined} class:done={['objective','plan','confirm','results'].indexOf(phase)>index}><span class="n">{index+1}</span>{name}</li>{/each}
     </ol>
-    {#if step === 'plan' || (step === 'objective' && !addTo)}
-      <p class="control-mode" class:external={step === 'objective' ? bring : !!order} class:delegated={(step === 'objective' && route === 'controller') || (confirming && !!manager)}>
-        {#if step === 'objective' && route === 'controller'}
-          <strong>MCP handoff</strong> Your connected agent can start and direct the outcome. You can take control in Factory.
-        {:else if adding}<strong>Existing outcome</strong> Current decisions and approvals apply.
+    {#if step === 'plan'}
+      <p class="control-mode" class:external={!!order} class:delegated={confirming && !!manager}>
+        {#if adding}<strong>Existing outcome</strong> Current decisions and approvals apply.
         {:else}
-          <strong>{confirming && manager ? 'MCP handoff · External contract' : step === 'plan' ? order ? 'External contract' : template ? 'Template' : 'Gaffer plan' : bring ? 'External contract' : template ? 'Template' : 'Gaffer plan'}</strong>
-          {confirming && manager ? manager.name + ' will control this run via MCP.' : step === 'plan' ? automation ? 'Gaffer decides when a stage stops.' : 'You decide when a stage stops.' : bring ? 'You review the plan before it starts.' : 'You approve the plan before it starts.'}
+          <strong>{confirming && manager ? 'MCP handoff · External contract' : order ? 'External contract' : template ? 'Template' : 'Gaffer plan'}</strong>
+          {confirming && manager ? manager.name + ' will control this run via MCP.' : automation ? 'Gaffer decides when a stage stops.' : 'You decide when a stage stops.'}
         {/if}
       </p>
     {/if}
@@ -1314,15 +1323,14 @@
     {#if step === 'objective'}
       {#if canResume}<div class="actions"><button type="button" class="btn" disabled={planning || reading} onclick={resumeDraft}>Resume pipeline edits</button></div>{/if}
       {#if addTo}<p>Paste the work order your agent wrote for “{addTo.objective}”. reet reads it itself and shows what it would do. Nothing changes until you approve.</p>
-      {:else}<div class="choice route" role="radiogroup" aria-label="How to start">
-        <label class:on={route === 'gaffer'}><input type="radio" name={`${formId}-route`} checked={route === 'gaffer'} disabled={planning || reading} onchange={() => setRoute('gaffer')}/>Describe it to Gaffer</label>
-        <label class:on={route === 'agent'}><input type="radio" name={`${formId}-route`} checked={route === 'agent'} disabled={planning || reading} onchange={() => setRoute('agent')}/>Bring a plan from your agent</label>
-        <label class:on={route === 'controller'}><input type="radio" name={`${formId}-route`} checked={route === 'controller'} disabled={planning || reading} onchange={() => setRoute('controller')}/>Let your agent run it</label>
+      {:else}<div class="route" role="radiogroup" aria-label="How to start">
+        {#each ROUTES as way (way.id)}<div class="route-way" class:on={route === way.id}>
+          <label><input type="radio" name={`${formId}-route`} checked={route === way.id} disabled={planning || reading} aria-describedby={`${formId}-route-${way.id}`} onchange={() => setRoute(way.id)}/>{way.name}</label>
+          <p class="hint" id={`${formId}-route-${way.id}`}>{way.line}</p>
+        </div>{/each}
       </div>
-      {#if route === 'controller'}<p>Your agent can start directly without another confirmation here. To review first, bring a work order and choose your MCP connection at Confirm. YOLO stays off and you retain control of folder trust and merging. It plans the work, starts the outcome through MCP and decides each stage in Gaffer’s place. You watch it in Factory and can take control at any time.</p>
-      {:else if route === 'agent'}<p>Plan the work with an agent you already use outside reet, such as one in your editor or terminal. It writes the plan as a work order, reet reads it, and nothing starts until you approve it.</p>
-      {:else}<p>Describe the result you want. Gaffer can draft the plan for your approval. Once you start it, track the work in Factory.</p>
-        <p><button class="link" type="button" onclick={() => { pickingId = ''; picking = true }}>Start from a template</button></p>{/if}{/if}
+      {#if route === 'controller'}<p>Your agent plans the work, starts the outcome through MCP and decides each stage in Gaffer’s place, with no further confirmation here. YOLO stays off, and folder trust and merging stay yours. Watch it in Factory and take control at any time. To review the plan first, bring a work order instead and choose your MCP connection at Confirm.</p>
+      {:else if route === 'agent'}<p>Plan with an agent you already use outside reet, in your editor or terminal. It writes the plan as a work order, reet reads it, and nothing starts until you approve it.</p>{/if}{/if}
       {#if loading}<p role="status">Reading your projects…</p>
       {:else if loadError}<p class="warning" role="alert">{loadError}</p>
       {:else}
@@ -1369,8 +1377,8 @@
               </li>
             </ol>
             {@render where('rest')}
-          {:else}{@render box('Outcome', 'Ship CSV export for billing: an API endpoint, a button on the billing page, and tests.')}
-            <ImageAttachment bind:files={images} max={MAX_ATTACHMENTS} label="Attach an image to the outcome" disabled={planning} busy={imageUploading} error={imageError} />
+          {:else}<div class="objective-field">{@render box('Outcome', 'Ship CSV export for billing: an API endpoint, a button on the billing page, and tests.', true)}
+            <ImageAttachment bind:files={images} max={MAX_ATTACHMENTS} label="Attach an image to the outcome" disabled={planning} busy={imageUploading} error={imageError} /></div>
             {@render where()}
           {/if}
           {#if route !== 'controller'}
@@ -1383,6 +1391,9 @@
           {#if project && !project.isRepo}<p class="hint">This folder is not a git repository, so several sessions would share the same files. One session is safest.</p>{/if}
           <!-- What is said above the buttons for an objective and for a work order share one slot as tall as the taller, so
                pasting a work order does not move the button the person is about to press. -->
+          {@render planProgress()}
+          {#if planError}<p class="warning" role="alert">{planError}</p>{/if}
+          <div class="foot">
           <div class="swap">
             <div class="swap-one" class:off={bring} aria-hidden={bring ? 'true' : undefined}>
               {#if provider}<p class="hint">Gaffer plans with {provider.name} · {provider.model || 'model not chosen'}. It is sent only what you type here and the project’s name, and may use provider credits.</p>{/if}
@@ -1397,10 +1408,9 @@
               {:else if orderBlocker}<p class="warning" role="status">{orderBlocker}{#if !provider}{' '}<a href="/account/gaffer">Open Gaffer settings</a>{/if}</p>{/if}
             </div>
           </div>
-          {@render planProgress()}
-          {#if planError}<p class="warning" role="alert">{planError}</p>{/if}
           {#if bring}<div class="actions foot-actions"><button class="btn primary" type="submit" disabled={reading || cloning || !pastedOrder || !!orderBlocker}>{cloning ? 'Cloning…' : reading ? 'Reading the work order…' : 'Read the work order'}</button></div>
           {:else}<div class="actions foot-actions"><button class="btn primary" type="submit" disabled={planning || cloning || !!blocker}>{cloning ? 'Cloning…' : planning ? 'Gaffer is planning…' : 'Ask Gaffer for a plan'}</button><button class="btn quiet" type="button" disabled={planning || cloning || !!blocker} onclick={() => void writeOwn()}>Write the plan myself</button></div>{/if}
+          </div>
           {:else if cloneLine}<p class="hint" role="status">{cloneLine}</p>{/if}
           {/if}
         </form>
@@ -1775,14 +1785,16 @@
       {@const label = run ? stageTitle(run.stage) : stageLabel(kind) + (part ? ' · ' + part.title : '')}
       {@const key = 'review:' + item.key + ':' + at}
       {@const open = !!openEditors[key]}
+      {@const shown = startsOn(member, readonly && planSkillsFor === plannedKey ? checkedStage(planSkills, index, run ? (run.stage.kind === 'custom' && run.stage.name ? run.stage.name : run.stage.kind) : kind, part ? part.title.trim() : undefined, at) : undefined)}
       <li class="assignment" class:expanded={open}>
         <button type="button" class="row" aria-expanded={readonly ? undefined : open} disabled={busy || readonly} onclick={() => toggleEditor(key)}>
           <span class="stage"><span class="number">{at+1}</span><span><strong>{label}</strong><small>{entry.tier ? tierLabel(entry.tier) + ' · ' : ''}{ready.sourceFact.label}</small></span></span>
-          <span><span class="sr-only">Agent </span>{run?.origin === 'unknown-crew' ? 'Unknown' : member.tool ? chatToolName(member.tool) : 'Choose agent'}</span>
-          <span><span class="sr-only">Model </span>{member.model || 'Default'}</span>
-          <span><span class="sr-only">Effort </span>{member.effort || (efforts(member.tool).includes(agentEfforts[member.tool] ?? '-') ? `${agentEfforts[member.tool]} (your default)` : efforts(member.tool).length > 1 ? 'Default' : 'Not offered')}</span>
+          <span><span class="sr-only">Agent </span>{run?.origin === 'unknown-crew' ? 'Unknown' : shown.tool ? chatToolName(shown.tool) : 'Choose agent'}</span>
+          <span><span class="sr-only">Model </span>{shown.model ? shown.model + (shown.filled.model ? ' (your default)' : '') : 'Default'}</span>
+          <span><span class="sr-only">Effort </span>{shown.filled.effort ? `${shown.effort} (your default)` : shown.effort || (efforts(shown.tool).includes(agentEfforts[shown.tool] ?? '-') ? `${agentEfforts[shown.tool]} (your default)` : efforts(shown.tool).length > 1 ? 'Default' : 'Not offered')}</span>
           {#if !readonly}<span class="edit">{open ? 'Done' : 'Edit'}</span>{/if}
         </button>
+        {#if shown.changed}<p class="issue">Check · {shown.changed}</p>{/if}
         {#if ready.issue}<p class="issue" class:warning={ready.level === 'blocked'}>{ready.locked ? 'Waiting' : ready.level === 'blocked' ? 'Cannot start' : 'Check'} · {ready.issue}</p>{/if}
         {#if open && !readonly}
           <div class="details">
@@ -1875,8 +1887,9 @@
   {/if}
 {/snippet}
 <!-- The outcome's text, or the work order: one box, so what is typed or pasted is kept when the way to start changes. -->
-{#snippet box(label: string, placeholder: string)}
-          <label for={`${formId}-objective`}>{label}</label>
+{#snippet box(label: string, placeholder: string, templates = false)}
+          {#if templates}<div class="label-row"><label for={`${formId}-objective`}>{label}</label><button class="link" type="button" disabled={planning} onclick={() => { pickingId = ''; picking = true }}>Start from a template</button></div>
+          {:else}<label for={`${formId}-objective`}>{label}</label>{/if}
           <textarea id={`${formId}-objective`} bind:value={objective} rows="4" maxlength="65536" {placeholder} disabled={planning || reading} onpaste={pasted} oninput={() => { orderProblems = [] }} bind:this={objectiveBox}></textarea>
           {#if orderProblems.length}<ul class="warning order-problems" aria-label="Problems in the work order" tabindex="-1" bind:this={problemList}>{#each orderProblems as problem, at (at)}<li>{problem.line ? `Line ${problem.line}: ` : ''}{problem.text}</li>{/each}</ul>{/if}
 {/snippet}
@@ -1900,18 +1913,25 @@
           {/if}
 {/snippet}
 <!-- `part` is for the work-order way, where the project is the first step and the rest follows the work order. -->
+<!-- A work order sets its own pipelines: the count says so in its place, so nothing below moves. -->
+{#snippet sessionsField()}
+            {#if !template && (step === 'objective' || !order)}<label class="f-sessions">Sessions{#if bring}<select aria-label="Sessions" disabled><option>Set by the work order</option></select>
+            {:else}<select aria-label="Sessions" bind:value={wanted} disabled={planning}>
+              {#each Array.from({ length: cap }, (_, n) => n + 1) as n (n)}<option value={n}>Up to {n}</option>{/each}
+            </select>{/if}</label>{/if}
+{/snippet}
 {#snippet where(part: '' | 'project' | 'rest' = '')}
-          <div class="pair">
-            {#if part !== 'rest'}<div class="field"><label>Project<select aria-label="Project" bind:value={projectId} bind:this={projectSelect} disabled={planning || cloning} aria-describedby={unmatched && step === 'objective' ? `${formId}-unmatched` : undefined}>
+          <div class="where"><div class="pair" class:full={part === ''}>
+            {#if part !== 'rest'}<div class="field f-project"><label>Project<select aria-label="Project" bind:value={projectId} bind:this={projectSelect} disabled={planning || cloning} aria-describedby={unmatched && step === 'objective' ? `${formId}-unmatched` : undefined}>
               <option value="">Choose a project…</option>
               {#each projects as item (item.id)}<option value={item.id}>{item.name}{item.machine ? ` · ${item.machine}` : ''}</option>{/each}
               {#if !template && step === 'objective'}<option value={GITHUB}>A repository from GitHub…</option>{/if}
             </select></label>
             {#if unmatched && step === 'objective'}<p class="warning" id={`${formId}-unmatched`} role="status">The work order names “{unmatched}”, which does not match exactly one of your projects. Choose the project it should run in, then read the work order again.</p>{/if}</div>
-            {#if github}<label>Machine<select aria-label="Machine" bind:value={ghHost} disabled={planning || cloning || !cloners.length}>
+            {#if github}<label class="f-machine">Machine<select aria-label="Machine" bind:value={ghHost} disabled={planning || cloning || !cloners.length}>
               {#if !ghHost}<option value="" disabled>{cloners.length ? 'Choose a machine…' : 'None can clone'}</option>{/if}
               {#each cloners as item (item.agentId)}<option value={item.agentId}>{item.host}</option>{/each}
-            </select></label>{/if}{/if}
+            </select></label>{/if}{#if part === ''}{@render sessionsField()}{/if}{/if}
             {#if part !== 'project'}<label>Agent<select aria-label="Agent" bind:value={tool} disabled={planning || !tools.length} onchange={() => { model = ''; effort = ''; source = ''; explicitSource = false }}>
               {#if !tools.length}<option value="">{project ? 'None available' : 'Choose a project first'}</option>{/if}
               {#each tools as id (id)}<option value={id}>{chatToolName(id)}</option>{/each}
@@ -1920,13 +1940,9 @@
             <label>Effort<select aria-label="Effort" bind:value={effort} disabled={planning || efforts(tool).length < 2}>
               {#each efforts(tool) as level (level)}<option value={level}>{level ? level[0].toUpperCase() + level.slice(1) : efforts(tool).length < 2 ? 'Not offered by this agent' : 'Agent’s default effort'}</option>{/each}
             </select></label>
-            <!-- A work order sets its own pipelines: the count says so in its place, so nothing below moves. -->
-            {#if !template && (step === 'objective' || !order)}<label>Sessions{#if bring}<select aria-label="Sessions" disabled><option>Set by the work order</option></select>
-            {:else}<select aria-label="Sessions" bind:value={wanted} disabled={planning}>
-              {#each Array.from({ length: cap }, (_, n) => n + 1) as n (n)}<option value={n}>Up to {n}</option>{/each}
-            </select>{/if}</label>{/if}
+            {#if part === 'rest'}{@render sessionsField()}{/if}
             {#if sourceShown}<div class="source-field"><ClineSourceSelect label="Source" value={chosenSource} saved={savedSource} offered={sourceOffered} note={startSource.note} disabled={planning} onchange={pickSource} onsaved={next => savedSource = next} /></div>{/if}{/if}
-          </div>
+          </div></div>
           {#if part !== 'project' && launchesInWorktree && machine && project}
             <div class="latest-field">
               <LatestCodeChoice agentId={machine.agentId} host={machine.host} dir={project.dir} base={project.baseBranch}
@@ -1937,8 +1953,8 @@
 <!-- What the person saved in Gaffer settings: the crew editor starts from it. -->
 {#snippet savedCrewBlock()}
           {#if crewRead !== 'reading'}
-            <section class="saved-crew" aria-label="Your Gaffer settings">
-              <h3>Your Gaffer settings</h3>
+            <section class="saved-crew" class:quiet={!savedSettings.length} aria-label="Your Gaffer settings">
+              {#if savedSettings.length}<h3>Your Gaffer settings</h3>{/if}
               {#if savedSettings.length}
                 <dl class="saved-crew-list">
                   {#each savedSettings as row (row.tier)}<div>
@@ -2060,16 +2076,19 @@
   .check-pipeline h4{margin:0;font-size:1rem}
   .check-pipeline summary{cursor:pointer;align-content:center;min-height:44px}
   .check-pipeline .row:disabled{opacity:1;cursor:default;background:none}
+  /* The dialog's frame never scrolls, only its content (WorkspaceDialog). hidden still lets a scroll into view move it,
+     as the low Start from a template on a phone did, pushing the title and Close out of view; clip does not. */
+  :global(dialog):has(.outcome){overflow:clip}
   .outcome{display:grid;gap:14px;min-width:0;font-size:14px;line-height:1.5}p{margin:0;overflow-wrap:anywhere}.hint{color:var(--muted)}.warning{color:var(--bad)}
   .work-grid{display:grid;gap:14px;min-width:0;align-items:start}.work-main,.work-side{display:grid;gap:14px;min-width:0}
   .work-foot{position:sticky;bottom:-20px;background:var(--card);border-top:1px solid var(--line);padding:10px 0;z-index:2}
   @media(min-width:900px){.work-grid{grid-template-columns:minmax(0,1fr) minmax(280px,340px)}.work-side{position:sticky;top:8px;max-height:calc(100dvh - 170px);overflow-y:auto;overscroll-behavior:contain;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}.work-foot{grid-column:1/-1}}
   form{display:grid;gap:12px;min-width:0}label{font-weight:600;display:grid;gap:6px;min-width:0}
-  form>.foot-actions{position:sticky;bottom:-20px;background:var(--card);border-top:1px solid var(--line);padding:10px 0;z-index:2}
+  form>.foot-actions,form>.foot{position:sticky;bottom:-20px;background:var(--card);border-top:1px solid var(--line);padding:10px 0;z-index:2}
   textarea,input,select{font:inherit;font-weight:400;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-width:0;width:100%;max-width:100%;min-height:44px;box-sizing:border-box}textarea{resize:vertical}
   .pathway-choice{display:contents}
   .repo-field{display:grid;gap:6px;min-width:0}
-  .pair{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}.pair.two{grid-template-columns:1fr 1fr;padding-top:8px}.source-field{min-width:0}.crew-source{grid-column:1/-1;min-width:0}
+  .pair{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}.pair.two{grid-template-columns:1fr 1fr;padding-top:8px}.source-field{min-width:0}.where{container-type:inline-size;min-width:0}@container (min-width:640px){.pair.full{grid-template-columns:repeat(6,minmax(0,1fr))}.full>*{grid-column:span 2}.full>.f-project{grid-column:span 4}.full:has(>.f-machine)>.f-project{grid-column:span 2}.full:not(:has(>.f-sessions))>.f-project{grid-column:span 6}.full:not(:has(>.f-sessions)):has(>.f-machine)>:is(.f-project,.f-machine){grid-column:span 3}.full>.source-field{grid-column:1/-1}}.crew-source{grid-column:1/-1;min-width:0}
   .eyebrow{display:block;font-size:0.875rem;color:var(--muted);margin-bottom:2px}.objective{white-space:pre-wrap}
   .summary,.access{border-left:2px solid var(--line-strong);padding-left:12px}
   .talk{display:grid;gap:12px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}
@@ -2080,10 +2099,10 @@
   .plan-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.link{border:0;background:none;color:var(--accent-text);font:600 14px var(--sans);cursor:pointer;min-height:44px;padding:0 4px}
   .add{justify-self:start}.adding-head{margin:0;font:600 16px/1.4 var(--sans);overflow-wrap:anywhere}
   .copied{color:var(--ink)}.copied:empty{position:absolute;width:0;height:0;overflow:hidden}
-  .route{display:grid;grid-template-columns:repeat(3,1fr);justify-self:stretch}@media(max-width:560px){.route{grid-template-columns:1fr}.route label+label{border-left:0;border-top:1px solid var(--line)}}.route label{padding:8px 12px;line-height:1.3;gap:10px}.route input{flex:none}
+  .route{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}@media(max-width:640px){.route{grid-template-columns:1fr}}.route-way{position:relative;display:grid;gap:2px;align-content:start;padding:10px 14px 12px;border:1px solid var(--line);border-radius:10px;cursor:pointer}.route-way.on{background:var(--tint);border-color:var(--accent)}.route-way label{display:flex;align-items:center;gap:10px;min-height:28px;line-height:1.3;cursor:pointer}.route-way label::after{content:'';position:absolute;inset:0;border-radius:inherit}.route-way input{position:relative;z-index:1;width:18px;height:18px;min-height:0;margin:0;padding:0;flex:none;accent-color:var(--accent)}.route-way .hint{padding-left:28px;font-size:0.875rem;line-height:1.4}.route-way:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}.route-way:has(input:disabled){cursor:default;opacity:.6}@media(pointer:coarse){.route-way label{min-height:44px}}
   .bring{margin:0;padding-left:22px;display:grid;gap:20px;min-width:0}.bring>li{min-width:0}.bring>li>*+*{margin-top:8px}.bring>li::marker{font-weight:600}.bring h3{margin:0;font:600 14px/1.5 var(--sans)}
   .prompt{font:14px/1.5 var(--mono);resize:vertical}
-  .field{display:grid;gap:6px;min-width:0;align-content:start}
+  .field{display:grid;gap:6px;min-width:0;align-content:start}.objective-field{display:grid;gap:6px;min-width:0}.label-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:28px}.label-row .link{min-height:28px;font-size:0.875rem}@media(pointer:coarse){.label-row .link{min-height:44px}}.foot{display:grid;gap:8px}.foot>.foot-actions{padding:0}.foot .hint,.foot .warning{font-size:0.875rem}
   .swap{display:grid;min-width:0}.swap-one{grid-area:1/1;display:grid;gap:12px;align-content:start;min-width:0}.swap-one.off{visibility:hidden}.ghost::before{content:attr(data-ghost)}
   .order-summary{padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--tint);color:var(--ink)}.order-summary .mark{color:var(--good);font-weight:700}.order-summary:focus-visible,.warning[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .order-line{color:var(--ink)}.order-problems{margin:0;padding-left:20px;display:grid;gap:4px;overflow-wrap:anywhere}.order-problems:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -2094,7 +2113,7 @@
   .balance{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr);align-items:center;gap:6px 10px;margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}.balance label{font-weight:600;line-height:1.3}.percent{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;color:var(--ink)}.percent input{width:5.5rem;min-height:44px;text-align:right;font-variant-numeric:tabular-nums}.balance+.hint{margin-top:8px}@media(max-width:479px){.balance{grid-template-columns:1fr}}
   .crew-more{grid-column:2/-1;justify-self:start;min-height:44px;font-size:0.875rem}.crew-spares-from{grid-column:2/-1;font-size:0.875rem;color:var(--muted)}.crew-reset{margin-left:auto}
   .saved-crew{display:grid;gap:8px;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
-  .saved-crew h3{margin:0;font:600 14px var(--sans)}
+  .saved-crew h3{margin:0;font:600 14px var(--sans)}.saved-crew.quiet{padding:0;border:0;background:none}
   .saved-crew-list{margin:0;display:grid;gap:4px}
   .saved-crew-list>div{display:grid;grid-template-columns:5.5rem minmax(0,1fr);gap:2px 10px;align-items:baseline}
   .saved-crew-list dt{font-weight:600}

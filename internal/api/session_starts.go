@@ -28,6 +28,7 @@ type sessionStartInput struct {
 	From                                                                     string // "github", "folder", "" (vmChoiceFor's From)
 	By                                                                       string // "mcp", "gaffer", "machine"
 	ReadOnly                                                                 bool   // asked without consent because the start was held: read it, never start
+	FromTurn                                                                 bool   // RequestID was made from a Gaffer turn and its arguments: a start already held under it is a repeated call
 }
 
 // sessionStart is what a start says about itself, as MCP and the command read it.
@@ -39,8 +40,10 @@ type sessionStart struct {
 	From      string         `json:"from,omitempty"`       // a VM start's code: github|folder
 	Sentence  string         `json:"sentence,omitempty"`   // why it failed
 	VMWhy     string         `json:"vm_why,omitempty"`     // vmChoiceFor's sentence, when an empty Where ran on the machine
-	Session   map[string]any `json:"session,omitempty"`    // {id, agent_id, title, machine, agent}
+	Session   map[string]any `json:"session,omitempty"`    // {id, agent_id, title, machine, agent, model, effort}
 	Href      string         `json:"href,omitempty"`
+	Applied   []startApplied `json:"applied,omitempty"`         // what was filled in from the person's defaults
+	Already   bool           `json:"already_started,omitempty"` // a repeated call answered with the start it made, not a second
 }
 
 var startRequestID = regexp.MustCompile(`^[a-f0-9]{32}$`)
@@ -184,6 +187,7 @@ func (s *server) startAgentSession(uid int64, in sessionStartInput) (sessionStar
 	}
 	key := strconv.FormatInt(uid, 10) + "/" + in.RequestID
 	if st, ok := s.sessionStarts.get(key); ok {
+		st.Already = st.Already || in.FromTurn
 		return s.sessionStartAnswer(st), nil
 	}
 	if in.ReadOnly {
@@ -201,6 +205,7 @@ func (s *server) startAgentSession(uid int64, in sessionStartInput) (sessionStar
 		return refused("reet is shutting down.")
 	}
 	if !fresh {
+		st.Already = st.Already || in.FromTurn
 		return s.sessionStartAnswer(st), nil
 	}
 	jobID := ""
@@ -237,6 +242,16 @@ func (s *server) planSessionStart(uid int64, in sessionStartInput) (sessionPlan,
 		if a.ID == in.Machine || strings.EqualFold(a.Host, in.Machine) {
 			machine = a
 			break
+		}
+	}
+	if machine.ID == "" {
+		// A destroyed VM is not a machine to start on any more; say so rather than that it does not exist.
+		if all, err := s.st.SyncAgentsWithVMsFor(uid); err == nil {
+			for _, a := range all {
+				if a.GoneAt > 0 && (a.ID == in.Machine || strings.EqualFold(a.Host, in.Machine)) {
+					return no, s.goneVM(uid, a.ID)
+				}
+			}
 		}
 	}
 	switch {
@@ -370,7 +385,8 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, plan sessionPla
 		agent, create.Dir, create.ProjectID = job.project.Host, job.project.Dir, job.project.ID
 		host = firstOf(s.machineHost(uid, agent), host)
 	}
-	out, err := s.createReviewedChat(ctx, uid, agent, host, create)
+	_, requestID, _ := strings.Cut(key, "/")
+	out, err := s.createReviewedChat(ctx, uid, agent, host, requestID, create)
 	if err != nil && plan.where == "vm" {
 		// The VM is there, so "nothing was started" would not be true. It is the VM's temporary project, which the
 		// clean-up removes with the VM (bringing back a copy's work first) once nothing has used it for a while.
@@ -383,7 +399,11 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, plan sessionPla
 		return
 	}
 	session, _ := out["session"].(map[string]any)
-	s.sessionStarts.update(key, func(st *sessionStart) { st.State, st.Stage, st.Session = startStarted, "", session })
+	applied, _ := out["applied"].([]startApplied)
+	s.sessionStarts.update(key, func(st *sessionStart) {
+		st.State, st.Stage, st.Session, st.Applied = startStarted, "", session, applied
+		st.Already = out["already_started"] == true
+	})
 }
 
 // awaitClone follows uid's clone job id until it ends, telling stage each step it reaches. A clone that failed is

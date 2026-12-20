@@ -13,9 +13,9 @@
   import { chatNeedsTrust, chatTrustText, createTerminal, machineAccounts, machineModels, readiness, refreshMachineAccounts, sessionHref, structuredAgent, TerminalError,
     type FolderProject, type LaunchRequest, type TerminalMachine, type TerminalSession } from '../terminal/api'
   import { FIRST_SESSION_DOC_URL } from '../links'
-  import { FIRST_PROMPT, guideBack, guideShown, nameList, replyOf, type FirstRunMemory } from './firstRun'
+  import { FIRST_PROMPT, NEXT_TASKS, guideBack, guideShown, nameList, replyOf, type FirstRunMemory } from './firstRun'
 
-  let { machine, sessions, projects, userId, showing = $bindable(false), back = $bindable(false), onchanged, onterminal, onsignedout }: {
+  let { machine, sessions, projects, userId, showing = $bindable(false), back = $bindable(false), onchanged, onterminal, onstart, onsignedout }: {
     /** The first connected machine, as the terminal list reports it. */
     machine: TerminalMachine | undefined
     sessions: TerminalSession[] | undefined
@@ -29,6 +29,9 @@
     onchanged: () => void
     /** The existing way to open a terminal, given the button it came from. */
     onterminal: (opener: HTMLElement) => void
+    /** Open Start an agent with this task filled in (empty for the person's own), on this machine and, when the guide looked
+     *  in one of their projects, that project. Nothing is sent until they press Start there. */
+    onstart: (prompt: string, opener: HTMLElement, projectId: string) => void
     onsignedout: () => void
   } = $props()
 
@@ -72,7 +75,7 @@
   let models = $state<Record<string, MachineModels | null | 'reading'>>({})
   let checking = $state(false)
   const installed = $derived(machine ? toolChoices(machine).filter(choice => choice.available) : [])
-  // Only an agent that runs as a chat lets reet see the turn end; the rest are started from Start an agent session.
+  // Only an agent that runs as a chat lets reet see the turn end; the rest are started from Work with an agent.
   const chats = $derived(installed.filter(choice => structuredAgent(machine?.capabilities, choice.id)))
   const terminalOnly = $derived(installed.filter(choice => !chats.includes(choice)).map(choice => choice.name))
   const supported = CATALOGUE.filter(agent => agent.enabled).map(agent => agent.name)
@@ -93,7 +96,7 @@
   const current = $derived(rows.find(row => row.id === picked) ?? rows.find(row => row.usable && !chatNeedsTrust(row.id)) ?? rows.find(row => row.usable) ?? rows[0])
   const other = $derived(rows.find(row => row.usable && row.id !== current?.id))
   const askOther = $derived(rows.find(row => row.usable && row.id !== current?.id && !chatNeedsTrust(row.id)))
-  // With only terminal agents here the guide has nothing to ask, so Start an agent session is the step again.
+  // With only terminal agents here the guide has nothing to ask, so Work with an agent is the step again.
   $effect(() => { showing = shown && !(installed.length && !rows.length && !stuck) })
   const signedOut = $derived(current?.signIn.state === 'missing')
 
@@ -139,6 +142,7 @@
   const folders = $derived(machine ? projects.filter(project => project.host === machine.agentId) : [])
   const needsTrust = $derived(!!current && chatNeedsTrust(current.id))
   const where = $derived(folder || `the home folder on ${host}`)
+  const folderProject = $derived(folders.find(project => project.dir === folder)?.id ?? '')
   const trustId = `${id}-trust`
   let openLink = $state<HTMLAnchorElement | null>(null)
   let wantFocus = false
@@ -198,7 +202,7 @@
   // The shared sign-in sentence also warns the first message may be refused; the guide already says what it is waiting for.
   const signInText = (text: string) => text.replace(', or its first message may be refused.', '.')
   const stuckHelp = $derived(!!stuck || !installed.length || signedOut || reply === 'ended')
-  const terminalLine = (names: string[]) => `${nameList(names)} ${names.length === 1 ? 'runs' : 'run'} in a terminal here. Start ${names.length === 1 ? 'it' : 'one'} from Start an agent session.`
+  const terminalLine = (names: string[]) => `${nameList(names)} ${names.length === 1 ? 'runs' : 'run'} in a terminal here. Start ${names.length === 1 ? 'it' : 'one'} from Work with an agent.`
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
 </script>
 
@@ -252,6 +256,7 @@
           {:else}
             <div class="actions">
               <button type="button" class="btn primary" aria-busy={starting} aria-describedby={needsTrust && !trust ? trustId : undefined} disabled={starting || !current?.usable || (needsTrust && !trust)} onclick={ask}>{starting ? `Starting ${name}…` : `Ask ${name}`}</button>
+              <button type="button" class="btn quiet" disabled={starting} onclick={event => onstart('', event.currentTarget, folderProject)}>Describe my own task</button>
             </div>
           {/if}
         {:else}
@@ -268,6 +273,17 @@
     {/if}
 
     <p class="status" role="status" class:good={reply === 'replied'}><Sentence text={status} /></p>
+
+    {#if reply === 'replied'}
+      <div class="next" role="group" aria-labelledby={`${id}-next`} aria-describedby={`${id}-next-how`}>
+        <h3 id={`${id}-next`}>Next, give it a useful task</h3>
+        <p id={`${id}-next-how`} class="quiet-line">Each opens Start an agent with the task filled in. Choose the project there; nothing is sent until you press Start.</p>
+        <div class="actions">
+          {#each NEXT_TASKS as task (task.label)}<button type="button" class="btn" onclick={event => onstart(task.prompt, event.currentTarget, folderProject)}>{task.label}</button>{/each}
+          <button type="button" class="btn quiet" onclick={event => onstart('', event.currentTarget, folderProject)}>Describe my own task</button>
+        </div>
+      </div>
+    {/if}
 
     {#if stuckHelp}<p class="help"><a href={FIRST_SESSION_DOC_URL} target="_blank" rel="noopener noreferrer">How the first session works<span class="vh"> (opens in a new tab)</span></a></p>{/if}
 
@@ -309,6 +325,8 @@
   .field label { font-size: 0.875rem; font-weight: 600; }
   .field select { min-height: 40px; max-width: 100%; }
   .trust { display: flex; gap: 8px; align-items: flex-start; font-size: 0.875rem; }
+  .next { display: grid; gap: 8px; min-width: 0; }
+  h3 { margin: 0; font-size: 0.9375rem; font-weight: 600; }
   .quiet-line { margin: 0; color: var(--muted); font-size: 0.875rem; }
   .help a { color: var(--accent-text); font-weight: 600; }
   .help { margin: 0; font-size: 0.875rem; }

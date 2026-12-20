@@ -7,8 +7,9 @@
   import { hostLabel } from '../projects'
   import { sessionHref, type MachineHealth, type TerminalMachine } from '../terminal/api'
   import { GROUP_CHOICES, shortAge, stateWord, type GroupBy, type Group, type HomeSession, type SessionOwner } from '../home'
-  import { HELD_SENTENCE, STOPPED_LINE, heldWork, sessionStatus, statusLabel, stoppedWaiting } from '../sessionStatus'
+  import { HELD_SENTENCE, STOPPED_LINE, heldWork, resultLine, sessionStatus, statusLabel, stoppedWaiting } from '../sessionStatus'
   import SessionActions from '../sessions/SessionActions.svelte'
+  import { deliveryHref } from '../gafferOutcome'
   import { FACTORY_SESSION_END_DEFAULT, factoryBadge, sessionAgent, type FactoryMember, type FactorySessionEndMode } from '../gafferOutcome'
   import SessionHoverCard from '../terminal/SessionHoverCard.svelte'
   import Glance from './Glance.svelte'
@@ -143,9 +144,11 @@
                   <p>{s.tool ? toolName(s.tool) : 'Terminal'}{s.model ? ` · ${modelLabel(s.model)}` : ''}{s.yolo ? ' · YOLO' : ''}</p>
                   <p>{hostOf(s.agentId)}{s.dir ? ` · ${s.dir}` : ''}</p>
                   {#if s.worktreeBranch}<p><code>{s.worktreeBranch}</code></p>{/if}
-                  {#if s.promptExcerpt}<p>{s.promptExcerpt}{s.promptMore ? '…' : ''}</p>{/if}
+                  {#if s.promptExcerpt}<p>Asked: {s.promptExcerpt}{s.promptMore ? '…' : ''}</p>{/if}
                   <p>{word.source}{lastKnown(s) ? ' · last known' : ''} · Changed {shortAge(Math.max(0, now - s.updatedAt))} ago</p>
+                  {#if resultLine(status, !!factory.get(s.id), stoppedWaiting(s))}<p class="result">{resultLine(status, !!factory.get(s.id), stoppedWaiting(s))}</p>{/if}
                   <a href={sessionHref(s)}>Open session →</a>
+                  {#if factory.get(s.id)?.key}<a href={deliveryHref(factory.get(s.id)!.outcomeId, factory.get(s.id)!.key)}>Review it in Factory →</a>{/if}
                 </div>
                 {#if card && card.item.id === s.id}
                   <Glance anchor={card.anchor} onkeep={keep} onclose={() => (card = null)}>
@@ -159,9 +162,10 @@
         </div>
       {/each}
     </div>
-    {#if total > PAGE_SIZE}<div class="list-window"><span>Showing {Math.min(limit, total)} of {total} sessions</span>
+    {#if total}<div class="list-window">{#if total > PAGE_SIZE}<span>Showing {Math.min(limit, total)} of {total} sessions</span>
       {#if limit < total}<button type="button" onclick={event => void showItems(limit + PAGE_SIZE, event.currentTarget)}>Show {Math.min(PAGE_SIZE, total - limit)} more</button><button type="button" onclick={event => void showItems(total, event.currentTarget)}>View all {total}</button>
-      {:else}<button type="button" onclick={async event => { const panel = event.currentTarget.parentElement; limit = PAGE_SIZE; expanded = []; await tick(); panel?.querySelector('button')?.focus() }}>Show fewer</button>{/if}
+      {:else}<button type="button" onclick={async event => { const panel = event.currentTarget.parentElement; limit = PAGE_SIZE; expanded = []; await tick(); panel?.querySelector('button')?.focus() }}>Show fewer</button>{/if}{/if}
+      <!-- Finished sessions leave this list after a day; their history stays on the Sessions page. -->
       <a href="/sessions?view=list">All session history →</a>
     </div>{/if}
   {/if}
@@ -195,6 +199,8 @@
   .summary { display: flex; align-items: stretch; min-width: 0; }
   .item-details { padding: 0 14px 12px; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
   .item-details p { margin: 6px 0; }
+  .item-details .result { color: var(--ink); }
+  .item-details a + a { margin-left: 16px; }
   .item-details a { display: inline-flex; align-items: center; min-height: 44px; color: var(--ink); }
   .list-window { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; font-size: 14px; color: var(--muted); }
   .list-window button, .list-window a { min-height: 44px; align-content: center; border: 0; padding: 4px 0; background: transparent; color: var(--ink); font: inherit; cursor: pointer; text-decoration: underline; }

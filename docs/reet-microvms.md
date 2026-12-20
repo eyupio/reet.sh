@@ -157,8 +157,10 @@ Claude can start an agent session in a VM the way the web does, over MCP and fro
   optionally `project` or `folder`, `where` (`vm` or `machine`) and `from` (`github` or `folder`). With neither
   `where` nor `from` it chooses a VM when the machine can run one, with the code from GitHub when the project has a
   remote. It answers at once with `state: starting`; ask again with the same `request_id` to read it as `started` (with
-  the session's link) or `failed`, with a sentence. The same id never makes a second VM. Gaffer's own tool of the same
-  name is this one.
+  the session's link) or `failed`, with a sentence. The same id never makes a second VM. A model or effort left out is
+  the person's starred default for that agent, and the answer's `applied` says what was filled in. Gaffer's own tool
+  of the same name is this one; when Gaffer sends no `request_id`, the same call again in the same turn answers the
+  start it already made (`already_started`).
 - **`reet_start_outcome`** takes `each_in_vm`: omitted, each pipeline gets a VM when the project has a GitHub remote,
   the machine can run VMs and there is room for all of them. `true` refuses when it cannot, and `false` is refused on a
   VM-only machine. Added pipelines follow their outcome. Factory outcomes always take the code from GitHub.

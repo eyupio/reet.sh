@@ -29,6 +29,10 @@ let workers
 async function session(marker){
   const s=workers[marker].session
   await page.goto(`${base}/sessions?agent=${s.agentId}&session=${s.id}`)
+  // Gaffer's chat takes its scope from the open session, so wait until the page shows it. The floating launcher is there
+  // before the session is (the phone's entry is not), and after a controller restart the session is listed only once its
+  // machine has connected again, which can take longer than a chat's title is given.
+  await expect(page.getByRole('heading',{name:s.title,exact:true,level:2})).toBeVisible({timeout:30000})
   // The phone chat carries Gaffer in its status row; the floating launcher is hidden over a chat.
   const opener=mode==='docker'?page.locator('.gaffer-entry:visible'):page.getByRole('button',{name:'Ask Gaffer',exact:true})
   await opener.click()

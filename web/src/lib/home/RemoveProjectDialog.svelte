@@ -166,7 +166,6 @@
   .kept { color: var(--ink); }
   .refusal { color: var(--bad); }
   .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 24px; flex-wrap: wrap; }
-  .danger { background: var(--bad); border-color: var(--bad); color: var(--bg); }
   .btn:disabled { opacity: .5; cursor: default; }
   @media (max-width: 560px) {
     .box { padding: 20px; border-radius: 12px; }

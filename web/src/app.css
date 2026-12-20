@@ -130,7 +130,10 @@ textarea { width: 100%; resize: vertical; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
 .btn.quiet { background: transparent; border-color: transparent; color: var(--muted); }
 .btn.quiet:hover:not(:disabled) { color: var(--ink); text-decoration: underline; }
-.btn.danger:hover { color: var(--bad); }
+/* Danger text turns red on hover; a filled danger button keeps its own red fill and light label instead. */
+.btn.danger:not(.primary):hover:not(:disabled) { color: var(--bad); }
+.btn.primary.danger:not(:disabled), .btn.primary.danger[aria-busy="true"] { background: var(--bad); border-color: var(--bad); color: var(--bg); }
+.btn.primary.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--bad) 90%, var(--ink)); border-color: var(--bad); }
 .badge { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; color: var(--muted); font-size: 0.875rem; font-variant-numeric: tabular-nums; }
 .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 @media (prefers-reduced-motion: no-preference) {

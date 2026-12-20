@@ -23,36 +23,43 @@
   const id = $props.id()
   const none = $derived(machines !== undefined && machines.connected === 0)
   const nothingEnrolled = $derived(machines !== undefined && machines.total === 0)
-  const others: { kind: NewSessionKind; action: string }[] = [
-    { kind: 'factory', action: 'New Factory outcome' },
-    { kind: 'terminal', action: 'Open terminal' },
-  ]
 </script>
 
 <section class="workbench" aria-labelledby={`${id}-heading`}>
-  <h2 id={`${id}-heading`}>{onDesks ? 'Nothing running outside your Desks.' : 'No sessions running.'}</h2>
+  <h2 id={`${id}-heading`}>Start work</h2>
+  {#if onDesks}<p class="guidance">Nothing running outside your Desks.</p>{/if}
   {#if none}
     <p class="guidance">{nothingEnrolled ? 'A session runs on one of your machines, and none is connected yet.' : 'None of your machines is connected right now.'}</p>
     {#if nothingEnrolled && canAdd}<a class="btn primary" href={addHref}>Add a machine</a>
     {:else}<a class="btn primary" href={machinesHref}>Open Machines</a>{/if}
   {:else}
-    <button class="btn" class:primary={!quiet} type="button" onclick={event => onchoose('agent', event.currentTarget)}>Start an agent session</button>
-    {#if factory}<p class="guidance">Or set Gaffer a goal and follow the work on the Factory page.</p>{/if}
+    <div class="choices">
+      <div>
+        <button class="btn" class:primary={!quiet} type="button" aria-describedby={`${id}-agent`} onclick={event => onchoose('agent', event.currentTarget)}>Work with an agent</button>
+        <p id={`${id}-agent`} class="guidance">Start a session and work together.</p>
+      </div>
+      {#if factory}
+        <div>
+          <button class="btn" type="button" aria-describedby={`${id}-factory`} onclick={event => onchoose('factory', event.currentTarget)}>Deliver a change</button>
+          <p id={`${id}-factory`} class="guidance">Review a plan, then let Factory run it.</p>
+        </div>
+      {/if}
+    </div>
   {/if}
   <div class="more">
     {#if !none}
-      {#each others.filter(choice => factory || choice.kind !== 'factory') as choice (choice.kind)}
-        <button type="button" class="later" onclick={event => onchoose(choice.kind, event.currentTarget)}>{choice.action}</button>
-      {/each}
+      <button type="button" class="later" onclick={event => onchoose('terminal', event.currentTarget)}>Open terminal</button>
     {/if}
-    <button type="button" class="later" onclick={onplan}>Plan a session</button>
+    <button type="button" class="later" onclick={onplan}>Save for later</button>
     {#if onguide}<button type="button" class="later" onclick={onguide}>Show the first-session guide</button>{/if}
   </div>
 </section>
 
 <style>
-  .workbench{display:grid;gap:10px;justify-items:center;text-align:center;min-width:0;padding:16px 20px;border:1px dashed var(--line-strong);border-radius:14px;color:var(--ink)}
-  h2{margin:0;font:500 1rem/1.4 var(--sans);color:var(--muted);overflow-wrap:anywhere}
+  .workbench{display:grid;gap:8px;justify-items:center;text-align:center;min-width:0;padding:16px 20px;border:1px dashed var(--line-strong);border-radius:14px;color:var(--ink)}
+  h2{margin:0;font:600 1rem/1.4 var(--sans);overflow-wrap:anywhere}
+  .choices{display:flex;flex-wrap:wrap;justify-content:center;gap:12px 24px;max-width:100%;min-width:0}
+  .choices > div{display:grid;justify-items:center;gap:4px;min-width:0}
   .btn{min-height:44px;max-width:100%}
   .guidance{margin:0;color:var(--muted);font-size:.875rem;max-width:52ch}
   .more{display:flex;flex-wrap:wrap;justify-content:center;gap:0 4px;min-width:0;max-width:100%}

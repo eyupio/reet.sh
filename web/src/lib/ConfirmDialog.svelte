@@ -93,8 +93,6 @@
   /* Every target at least 44 px, on a desktop pointer too. */
   .actions button { min-height: 44px; }
   /* Scoped under .actions so it outranks the global .btn.primary, which otherwise paints it the accent colour. */
-  .actions .danger { background: var(--bad); border-color: var(--bad); color: var(--bg); }
-  .actions .danger:hover:not(:disabled) { background: color-mix(in srgb, var(--bad) 90%, var(--ink)); border-color: var(--bad); }
   .secondary { color: var(--bad); }
   .secondary.plain { color: var(--ink); }
   @media (max-width: 560px) {

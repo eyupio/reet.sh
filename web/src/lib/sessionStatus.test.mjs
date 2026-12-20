@@ -5,7 +5,7 @@ import ts from 'typescript'
 
 const compile = name => ts.transpileModule(readFileSync(new URL(name, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
 const await_module = await import(`data:text/javascript;base64,${Buffer.from(compile('./sessionStatus.ts')).toString('base64')}`)
-const { sessionStatus, stateStatus, statusLabel, needStatus } = await_module
+const { sessionStatus, stateStatus, statusLabel, needStatus, resultLine } = await_module
 
 const session = (over = {}) => ({ state: 'running', exitCode: null, attention: undefined, attentionSource: undefined, ...over })
 
@@ -90,4 +90,14 @@ test('the interface a session is open in: Chat or Terminal for an agent, nothing
   assert.equal(interfaceWord({ tool: 'claude' }), 'Terminal')
   assert.equal(interfaceWord({ tool: undefined, structured: undefined }), '')
   assert.equal(interfaceWord({ structured: true }), 'Chat')
+})
+
+test('a session that stops is never called a checked result; Factory work points to its review', () => {
+  for (const status of ['working', 'waiting', 'starting', 'ending', 'quiet']) assert.equal(resultLine(status, false), '')
+  assert.match(resultLine('finished', false), /has not checked the result/)
+  assert.match(resultLine('finished', true), /Factory reviews the result before it is accepted, and merging is a separate approval/)
+  assert.match(resultLine('failed', false), /stopped before it finished/)
+  assert.match(resultLine('ended', false), /session history/)
+  assert.match(resultLine('finished', false, true), /may still be running/)
+  assert.doesNotMatch(resultLine('finished', false), /verified|succeeded|success/i)
 })

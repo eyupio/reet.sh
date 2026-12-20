@@ -136,8 +136,8 @@
   // The launch bar's modal, for Select and an address that hands Home projects.
   let launchOpen = $state(false)
   // The standard Start an agent dialog, opened from the rail's + or a machine's New session.
-  let agentStart = $state<{ opener: HTMLElement | null; project?: FolderProject; agentId?: string } | null>(null)
-  let factoryStart = $state<{ opener: HTMLElement } | null>(null)
+  let agentStart = $state<{ opener: HTMLElement | null; project?: FolderProject; agentId?: string; prompt?: string } | null>(null)
+  let factoryStart = $state<{ opener: HTMLElement | null; objective?: string; projectId?: string } | null>(null)
   let board = $state<SessionBoard>(), planningButton = $state<HTMLButtonElement>()
   let backlogCount = $state<number | undefined>()
   let now = $state(Date.now())
@@ -441,11 +441,16 @@
     projectStart = { opener }
     chooseProjectStart('terminal')
   }
-  async function planFromWorkbench() {
+  async function planFromWorkbench(carried?: { prompt: string; projectId: string }) {
     chooseHomeView('board')
     await tick()
     // The board tab remains mounted after the launcher goes, so closing the composer has a visible focus destination.
-    if (planningButton) board?.planSession(planningButton)
+    if (planningButton) board?.planSession(planningButton, carried)
+  }
+  // Start an agent's Save for later and Deliver it as a reviewed change: the words and project go on, nothing is started.
+  function handOn(to: 'later' | 'factory', prompt: string, projectId: string) {
+    if (to === 'factory') { factoryStart = { opener: agentStart?.opener ?? null, objective: prompt, projectId }; return }
+    void planFromWorkbench({ prompt, projectId })
   }
   async function closeFactoryStart() {
     const opener = factoryStart?.opener
@@ -752,9 +757,6 @@
     <div class="live" role="status" aria-live="polite">{#if movedShown}<p class="notice">{writer ? (narrow ? 'Projects now live on the Sessions screen.' : 'Projects now live in the rail on Home.') : 'Projects are on Home for accounts that can start sessions.'}</p>{/if}{#if problem}<p class="problem">{problem}</p>{/if}</div>
     {#if writer}
       <div class="live" role="status" aria-live="polite">{#if notice}<p class="notice" class:bad={notice.bad}><Sentence text={notice.text} />{#if notice.href}{' '}<a href={notice.href}>Open it</a>{/if}</p>{/if}{#if waitingNotice}<p class="vh">{waitingNotice}</p>{/if}</div>
-      <FirstRun bind:this={firstRun} machine={firstMachine} {sessions} projects={projects ?? []} {userId} bind:showing={guideShowing} bind:back={guideBack} onterminal={opener => startFromWorkbench('terminal', opener)} onchanged={() => void load(true)} onsignedout={() => { life.abort(); onsignedout(new UnauthorizedError()) }} />
-      <!-- The guide's own running session hides the workbench, where this link otherwise lives. -->
-      {#if guideBack && !showWorkbench}<div class="guide-back"><button type="button" class="btn quiet" onclick={() => void firstRun?.restore()}>Show the first-session guide</button></div>{/if}
       <ListSection name="Waiting for you" count={waiting.length} summary={waitingSummary(waiting, now)} open={waitingOpen} ontoggle={toggleWaiting}>
         <MarkAllSeen entries={waiting} onseen={markAllSeen} />
         {#if waiting.length}
@@ -764,6 +766,9 @@
           {#if waiting.length > WAITING_PAGE}<div class="attention-window"><span>Showing {Math.min(waitingLimit, waiting.length)} of {waiting.length}</span><button type="button" onclick={() => waitingLimit = waitingLimit < waiting.length ? waitingLimit + WAITING_PAGE : WAITING_PAGE}>{waitingLimit < waiting.length ? `Show ${Math.min(WAITING_PAGE, waiting.length - waitingLimit)} more` : 'Show fewer'}</button>{#if waitingLimit < waiting.length}<button type="button" onclick={async event => { const panel = event.currentTarget.parentElement; waitingLimit = waiting.length; await tick(); panel?.querySelector('button')?.focus() }}>View all {waiting.length}</button>{/if}</div>{/if}
         {:else}<p class="none">{factoryFailed ? 'Nothing that could be read is waiting for you.' : 'Nothing is waiting for you.'}</p>{/if}
       </ListSection>
+      <FirstRun bind:this={firstRun} machine={firstMachine} {sessions} projects={projects ?? []} {userId} bind:showing={guideShowing} bind:back={guideBack} onterminal={opener => startFromWorkbench('terminal', opener)} onstart={(prompt, opener, projectId) => { notice = null; agentStart = { opener, agentId: firstMachine?.agentId, project: projects?.find(p => p.id === projectId), prompt } }} onchanged={() => void load(true)} onsignedout={() => { life.abort(); onsignedout(new UnauthorizedError()) }} />
+      <!-- The guide's own running session hides the workbench, where this link otherwise lives. -->
+      {#if guideBack && !showWorkbench}<div class="guide-back"><button type="button" class="btn quiet" onclick={() => void firstRun?.restore()}>Show the first-session guide</button></div>{/if}
       {#if working.length}
         <ListSection name="Factory, working without you" count={working.length} summary={workingSummary(working)} open={!!opened.working} ontoggle={() => toggleSection('working')}>
           <ul class="working-list" class:rows={!narrow}>
@@ -812,7 +817,7 @@
         scopeIds={scopedIds} scopeKind={scope?.kind} scopeName={scopeName} onclearscope={() => (scope = null)}
         onchanged={() => load(true)} onstart={(opener) => startNewSession(opener)} onsignedout={() => { life.abort(); onsignedout(new UnauthorizedError()) }} />
       </div>
-      {#if factoryStart && accounts}<GafferOutcome room={floorRoom((followups?.goals ?? []).map(row => row.goal))} {userId} {timeZone} {dateFormat} onstarted={() => load(true)} onclose={() => void closeFactoryStart()} />{/if}
+      {#if factoryStart && accounts}<GafferOutcome projectId={factoryStart.projectId ?? ''} initialObjective={factoryStart.objective ?? ''} room={floorRoom((followups?.goals ?? []).map(row => row.goal))} {userId} {timeZone} {dateFormat} onstarted={() => load(true)} onclose={() => void closeFactoryStart()} />{/if}
       <ListSection name="Your machines" region={false} count={`${connected.length} of ${cards.length} connected`} summary={connected.map(card => card.name).join(', ')} open={!!opened.machines} ontoggle={() => toggleSection('machines')}>
         <FleetStrip {cards} sessions={sessions !== undefined} addHref={canAdd ? machinesAt(accounts ? 'add-machine' : 'connect-machine') : null} loaded={health !== undefined}
           onnew={newSessionOn} onproject={newProjectOn} onterminal={(card, opener) => void startTerminalOn(card.agentId, opener)} />
@@ -839,7 +844,7 @@
       {/if}
       {#if agentStart && terminals}
         <StartAgentDialog machines={terminals} snapshot={sync?.machines ?? []} projects={projects ?? []}
-          initialAgent={agentStart.project?.host ?? agentStart.agentId ?? ''} projectId={agentStart.project?.id ?? ''}
+          initialAgent={agentStart.project?.host ?? agentStart.agentId ?? ''} projectId={agentStart.project?.id ?? ''} initialPrompt={agentStart.prompt ?? ''} delivery={!!accounts} onhandoff={handOn}
           opener={agentStart.opener} onstarted={started} onleavefailed={leaveFailed}
           onaddmachine={() => location.assign(machinesAt(accounts ? 'add-machine' : 'connect-machine'))}
           onsignedout={() => { life.abort(); onsignedout(new UnauthorizedError()) }}

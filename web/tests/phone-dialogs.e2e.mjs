@@ -102,7 +102,7 @@ const DIALOGS = [
  {name:'switch tui (trust)', path:`/sessions?agent=${moved.agentId}&session=${moved.id}`, extra:switchable, upright:true, sheet:'bottom', open:async page => {
   await page.route('**/api/v2/terminal/sessions/*/mode', route => route.fulfill({status:409, json:{error:'This folder has OpenCode plugins. Start only in a folder you trust.', code:'acp_trust_required', detail:`This folder has agent extensions: .opencode/plugin/${'a_really_long_plugin_name_without_any_spaces'.repeat(2)}.ts. Start a chat only in a folder you trust.`}}))
   await switchTui(page)
-  await page.locator('dialog[open]').getByRole('button', {name:'Switch to Gaffer'}).click()
+  await page.locator('dialog[open]').getByRole('button', {name:'Switch to the chat'}).click()
   await page.locator('dialog[open]').getByRole('checkbox').waitFor()
  }},
 ]

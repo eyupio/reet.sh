@@ -8,7 +8,7 @@ only says which tool to use when.
 | --- | --- |
 | `reet_check_work_order` | Check a work order without starting anything. Pass `work_order`, and `project_id` to check its crew against that project's machine; add `agent` (and `model`) to see who would run each stage and whether a start would be refused. Any connection on a writer account may call it. |
 | `reet_list_crew_options` | See which agents, models and efforts a `crew:` line may name for a project. Pass `project_id`. |
-| `reet_start_outcome` | Start the outcome from a checked work order. Pass `work_order`, `project_id`, `agent` (the agent that runs the stages, such as `opencode`) and `confirm: true`. |
+| `reet_start_outcome` | Start the outcome from a checked work order. Pass `work_order`, `project_id`, `agent` (the agent that runs the stages, such as `opencode`), `request_id` and `confirm: true` (see [Starting](#starting)). |
 | `reet_add_pipelines` | Add the pipelines of a `continues` work order to that outcome. Pass `work_order`, `outcome_id` and `confirm: true`. |
 | `reet_get_work_report` | Read an outcome as a work report. Pass `outcome_id`. |
 | `reet_list_factory_projects` | Find the project a work order should run in. |
@@ -17,6 +17,38 @@ only says which tool to use when.
 
 The other Factory tools (stop, archive, retry, send back, tell an agent, merge approval) are the person's controls. Use one only
 when the person asked for exactly that.
+
+## Starting
+
+A start looks like this. `request_id` is required: 32 lowercase hexadecimal characters that you choose for this start.
+
+```json
+{
+  "work_order": "---\nreet: work-order/1\nobjective: Add CSV export to the billing API.\n---\n\n## Pipeline: Export endpoint\n\nAdd GET /invoices/export.csv with tests.\n\n### Criteria\n- It returns CSV\n",
+  "project_id": "PROJECT_ID",
+  "agent": "opencode",
+  "request_id": "6f1c0e2a9b8d4c7e5a3f2b1d0c9e8a7f",
+  "confirm": true
+}
+```
+
+- Choose a new `request_id` for each outcome you mean to start, and remember it.
+- If the call is not answered (a timeout or a lost connection), send the same call again with the same `request_id`. If it
+  had started, the answer is that outcome with `applied: false`, and nothing more starts. A new `request_id` would start a
+  second outcome.
+- A refusal starts nothing and keeps nothing. Fix what it names and send the start again.
+
+## A valid work order is not always a start
+
+`ok: true` means the text is a valid work order. It does not mean a start will go ahead. Read `would_start` for that.
+
+- `## Tell:` and `## Send back:` sections are valid only when the person pastes the work order into reet. Over MCP,
+  `reet_start_outcome` and `reet_add_pipelines` refuse a work order that has them. The check lists them under `steering`,
+  answers `would_start: false` and gives the refusal in `start_refusal`, whether or not you passed `agent` and
+  `project_id`. To steer over MCP, use `reet_tell_pipeline_agent` and `reet_send_pipeline_back`, and remove the sections.
+- A work order with `continues:` is for `reet_add_pipelines`, never `reet_start_outcome`.
+- Anything else that would stop a start (the machine, the crew, folder trust, room, access) is in `start_refusal` only
+  when you pass `agent` and `project_id`.
 
 ## What the check answers
 
@@ -40,6 +72,11 @@ when the person asked for exactly that.
   `skills` (each skill's `id`, `name` and `revision`; never its text) and `would_start` says whether a start would go ahead. When it would not, `start_refusal` is the sentence a start would
   give: an agent the machine cannot run, a crew it cannot take, Antigravity without folder trust (an MCP start cannot
   give it), no room for the pipelines, a connection without management access, a fenced controller, remote sessions off. `ok` is still only about whether the order reads.
+  A stage whose tier the work order's crew named, where that crew is not applied, also has `requested` (the agent,
+  model, effort and any backups the crew asked for) and `changed` (why it runs on something else). The check also answers `limits`
+  (`max_reviews` and `hours` the start takes, and `from`, which says where they come from) and `environment` (`project`,
+  `folder`, `in_vm`, `approvals` and
+  `folder_trust`).
 - Besides the format, the check refuses a pathway that is not switched on, and a `continues` that is not a running
   outcome of the person's: `No running outcome of yours has that id. Copy a fresh report from the outcome and use its id.`
 
@@ -67,7 +104,7 @@ Each refusal below starts nothing.
 - `reet_add_pipelines` never takes a crew. With the switch on, a work order with `crew:` is refused there: give the
   stages a tier with `tiers:` instead.
 - Acceptance criteria in the order are kept on their pipelines.
-- Pass `confirm: true` only when the person asked you to start exactly this work. A stable `request_id` makes a retry
-  safe.
-- An outcome started over MCP has ordinary approvals, never YOLO, no folder trust and the person's usual limits, and
-  every pipeline stops at Ready to merge. You cannot change that, and no work order can ask for it.
+- Pass `confirm: true` only when the person asked you to start exactly this work. Every start needs a `request_id`; keep
+  it to retry (see [Starting](#starting)).
+- An outcome started over MCP has ordinary approvals, never YOLO, no folder trust and the person's usual limits (those
+  they last started an outcome with in reet, else 12 reviews and 24 hours), and every pipeline stops at Ready to merge. You cannot change that, and no work order can ask for it.

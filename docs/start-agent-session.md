@@ -72,7 +72,7 @@ change its sign-in, or execute anything.
 
 ## Gaffer or the agent TUI
 
-Google Antigravity (AGY) offers **Gaffer** on an updated machine that reports its
+Google Antigravity (AGY) offers **Chat** (Gaffer) on an updated machine that reports its
 native ACP integration. Choose **Google Antigravity (AGY) TUI** for its terminal
 instead. Gaffer uses AGY's configured permission rules, displays its approval
 requests, and supports model/effort choices, images and continuing closed chats
@@ -81,12 +81,12 @@ folder you trust. Sign in with `agy` on that machine first. See
 [AGY in Gaffer](https://github.com/eyupio/reet.sh/blob/main/docs/structured-sessions.md#google-antigravity-agy-in-gaffer).
 
 For OpenCode (1.19.5 or newer) or Cline (3.0.74 or newer) on a machine that advertises `acp`, the dialog's **Session**
-choice is **Gaffer** by default; choose the agent's own TUI for the terminal interface instead. A chat sends
+choice is **Chat** by default; choose the agent's own TUI for the terminal interface instead. A chat sends
 `structured: true`, and OpenCode also sends the person's trust confirmation. The **Model** control chooses the model;
 **Agent default** uses the agent's configured model, and Thinking stays the agent's own. The opening prompt is the first
 message. The new session opens on its Gaffer, where the agent asks before it edits a file or runs a command with
 **Allow once** / **Deny**. On a machine that negotiated `session-mode-v1`, a Gaffer chat for any agent with one (OpenCode, Claude Code, Codex,
-Cline, Antigravity) can be restarted in the agent's own terminal UI from Session actions, and **Gaffer** switches it back,
+Cline, Antigravity) can be restarted in the agent's own terminal UI from Session actions, and **Chat** switches it back,
 once the agent is idle; a session started in the agent's TUI cannot move to Gaffer. Terminal scrollback is not
 kept across a switch, and returning to Gaffer asks you to trust a folder with OpenCode plugins. **Attach image** (or
 paste/drop) sends a file through the launch-upload path and puts its path in the message. A Gaffer chat that was lost or
@@ -147,9 +147,9 @@ several projects and for an address that hands Home projects (`#launch`, `/?proj
 `/?projects=<id>,<id>`). It is a **Describe the job** box, **Start**, and the launch sentence, whose
 bold words are the choices. It no longer sits docked at the foot of the page.
 
-For OpenCode, Cline or AGY on a machine that offers its Gaffer integration, the sentence says **in Gaffer** by default and Start
+For OpenCode, Cline or AGY on a machine that offers its Gaffer integration, the sentence says **in Chat** by default and Start
 opens Gaffer instead of the agent terminal UI. OpenCode and AGY ask you to confirm **I trust this folder** first:
-OpenCode plugins in `.opencode`, or AGY workspace hooks and customizations, may run. Cline has no folder plugin warning. The **Gaffer**
+OpenCode plugins in `.opencode`, or AGY workspace hooks and customizations, may run. Cline has no folder plugin warning. The **Chat**
 word switches it to **in the agent TUI**; the worktree choices come back for that terminal. AGY also offers its supported effort choices in Gaffer. The Model word
 chooses the chat's model; leave it at **default** to use the agent's configured model. Gaffer runs in the chosen project
 folder (not a worktree) and can attach images through Home's existing pasted-image path. It starts in one folder at a time. A session's actions menu has **Open a terminal here…**, which starts a plain shell in

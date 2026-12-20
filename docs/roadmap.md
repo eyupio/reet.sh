@@ -1,69 +1,119 @@
-# Roadmap
+# reet.sh roadmap and implementation handoff
 
-What is planned but not shipped yet. Everything else described on the landing page is available today.
+**Start with 1A.** This is the delivery order for the next releases. Each numbered stage delivers something useful on its own. The first two changes can ship independently of any new API, migration or navigation redesign. Estimates are planning targets for one contributor, subject to review and testing.
 
-These are directions, not commitments: there are no dates.
+> **Give your coding agents work on your machines. See what needs you. Review what they deliver.**
 
-Next, in this order:
+Design first for one developer with one machine and one agent. The same experience should scale to a fleet. A session lets you work directly with an agent. Factory coordinates several steps towards a reviewed change. Both belong behind one clear invitation to start work. Keep self-hosting, existing agent accounts, optional hosting and no telemetry.
 
-- **Structured chats across agents.** OpenCode in Gaffer is available. Google Antigravity is too, and GitHub Copilot has no Gaffer chat: it runs in a terminal only. Cline is also available: a machine with Cline 3.0.74 or newer offers Gaffer for it, launched with `--auto-approve false`, asking before every read, edit and command, with act/plan modes and its stored history. Claude Code and Codex chats are built and wired but off by default: each account turns them on for itself in Settings > Agents, and nobody is offered them otherwise. On a machine that opts in, a Codex chat is offered in the browser with its approvals control (read-only, or let Codex decide, in words that say what each means) and an approval card that shows the model's reason and says that a reject ends the turn. Claude Code in Gaffer is feature-complete for a chat: history and reconnect, a chosen model and thinking level, images, YOLO behind the usual gates, a missing-adapter hint, and a terminal launch with resume, YOLO and a thinking level. It still waits, like Codex, on a signed-in run before it is on by default; its logged-out behaviour is recorded and the browser names that sign-in step. Typed agent questions, force-stop and late-callback handling are done. Codex login access is merged (#391), with its sign-in error and a label-only notice. Live model controls now follow each agent’s descriptor (#392, merged). Pending approval recovery through full reconnect backlogs is merged ([#396](https://github.com/eyupio/reet.sh/pull/396)). Pending typed-question recovery (#402), confirmed live model switches (#406) and explicit startup model confirmation (#409) are also merged. Connector-restart recovery (#414) now reopens recorded chats and restores the controller transcript. The bounded SC5 slice describes the other selectable options an adapter was measured to offer: effort now has controls (the same choices in both start dialogs, in saved backlog plans and in the live session, through `acp-start-options-v1` and the live controls), and the adapters' other options (fast mode, plan collaboration) have no control and are not listed. Next: finish and record the device and login checks, then make the chats on by default; the steps and the recording ledger are in [Device checks](device-checks.md). See the [implementation plan](https://github.com/eyupio/reet.sh/blob/main/docs/structured-chat-plan.md) and the resume-here section of [handoff.md](https://github.com/eyupio/reet.sh/blob/main/handoff.md).
+| Order | User value | First useful release |
+| --- | --- | --- |
+| 1A · Identity | I understand reet before choosing how to host it | Copy and examples, target half a day |
+| 1B · Home | I know where to start and where to return | Existing actions regrouped, target one to two days |
+| 2 · First task | I can finish useful work and find the result | Guided first task and return journey |
+| 3 · Consistent execution | The same request has a predictable result from any supported interface | Shared preview and launch rules, one path at a time |
+| 4 · Dependable delivery | I can leave work running and trust the review | Recovery and evidence against the delivered revision |
+| 5 · Continuous Factory | Approved work keeps moving while I am away | A durable local queue, then one issue source |
+| 6 · Economics | I can judge whether automation saves time and money | Local measurements and optional budget limits |
 
-Reliability, hardening and speed (a workstream that runs alongside the Factory delivery review; items are proposals, in
-priority order within each group):
+## 1A · Restore the identity in the first release
 
-- **Security and access.**
-  - Harden sign-in rate limiting for controllers behind a reverse proxy, so one visitor cannot throttle another and a failed
-    attempt is charged to the right key. Built: `REET_TRUSTED_PROXIES` names the proxies whose `X-Forwarded-For` is
-    believed, IPv6 addresses are counted by their /64, and a failed password sign-in is charged to its address, to the
-    email from that address and to the email from anywhere (hourly), a right one to none of them.
-  - Give machine enrolment its own narrow, short-lived credential instead of a personal API token, and require a browser
-    session to create or revoke tokens. Built in the controller and the CLI: a single-use enrolment code that lasts 15
-    minutes enrols a machine, which then holds and sends only its own id and secret, good on the machine agent's routes
-    alone; API tokens are listed, made and revoked only from a signed-in browser; machines still using a personal token
-    keep working and are marked.
-  - Extend `SECURITY.md` with a scope and trust model for the remote surfaces: the machine agent, enrolment, the
-    controller-to-machine terminal path, YOLO and approval-bypass modes, and what a relay can see. Written from the code;
-    not checked against a real relay.
-  - A machine-local lock that refuses every controller-initiated launch and attach until the owner lifts it. Built: `reet agent lock`;
-    not yet run against a real machine.
-- **Agent behaviour.**
-  - Terminal "waiting" detection for Cline, Antigravity and Copilot, with the question and its options, not only a yes/no.
-  - A turn that ends while a subagent or background command is still running should not read as finished. Built for
-    ACP chats; not yet checked against real agents.
-  - Show an agent's slash commands in Chat (`available_commands_update`), and say when a command needs the terminal. Built;
-    not yet checked against real agents.
-  - Show the full Claude Code plan at its approval dialog, and make the Codex queue visible, with answer keys re-checked
-    against the current attachment before they are written. The question card and the re-checked
-    answer are built for Claude Code and Codex, not yet checked against real agents; the full plan and the Codex queue
-    are not.
-  - An Antigravity chat read from the conversation ledger the agent writes, so a turn cannot go silent. Staged; the plan is in
-    `docs/superpowers/plans/2026-11-22-agy-transcript-chat.md`.
-- **Phone and web.** Keep unsent drafts and queued messages across a reload or a discarded tab, keep the composer typeable
-  through a short reconnect, notice and repair a dead push subscription, open a notification on the exact session and view,
-  and add an optional audible alert. Built: drafts and the browser-held queue survive a reload, the chat box stays
-  typeable while it reconnects, a dead push subscription is kept, noticed and repaired in one tap, a tapped notification opens
-  its session in the window already open, and a quiet tone is optional per device. Not yet checked on a real phone or against a
-  real push service.
-- **Delivery speed.** Shard the Go suite across CI jobs (`internal/store` on its own shard), run the web tests in parallel and
-  report every failure, give flaky tests an owner and an end date, move changelog entries to one fragment per PR, and keep
-  `handoff.md` to a bounded length with a short `AGENTS.md` for the traps the code does not show. Built: the Go suite runs in six shards (about 15 minutes
-  whole), the terminal browser suites run in four shards and every failing suite is named, unstable tests are listed with an
-  owner and a date, handoff entries and changelog fragments are one file each, the `gaffer-settings` job runs in three shards, and
-  a `notes` check fails a pull request that adds no handoff entry.
+- [x] Put the promise above first in `docs/index.md`, the README opening and `PRODUCT.md`. Follow it with one example, “Fix the failing retry test, run the suite and show me the changes.” Move the self-hosted and hosted choices immediately below the explanation. Keep install commands, existing URLs and the sign-in path.
+- [x] Use one vocabulary in the quick start and empty state. **Work with an agent** opens a conversation. **Deliver a change** asks Factory for a plan. **Waiting for you** means a decision is needed. Introduce Gaffer as the assistant when it first helps. Explain crews, tiers, pathways and work orders only where someone edits them.
+- [x] Lead with the path from one connected machine to a result. Link to advanced fleet setup, reusable skills and isolation afterwards. Check page titles, descriptions, links and the rendered first screen on a phone and desktop.
 
-Overlap with the Factory delivery review, so the two do not collide: its stage 4 (delivery reliability) and the recovery states
-of stage 3 should own anything about a lost connection or a launch that is retried, and the "turn ended with background work"
-item above should reuse the states they define. Its stage 5 (first useful run) should carry the phone setup step. Its stage 7
-(release verification) and the CI items above should be planned together so the test lanes are changed once.
+**Ship when** a first-time reader can describe what reet does, identify where work runs and find the first action without reading about deployment options. Ask three unfamiliar users to do this and record the words that confused them. Ship the copy independently and use feedback for 1B.
 
-Copy and paste (text and images), structured OpenCode chats, the session workspace (Overview, Changes, Files and GitHub
-views), YOLO sessions, **Needs you** (`attention-v1`), inline
-approvals on Home, **agent software** (OpenCode install/update/rollback/remove and restart recovery, with a fleet review,
-a reviewed batch apply with a pilot order, one-machine-at-a-time apply, and a controller-side artifact mirror for
-machines without registry access, which an owner or admin can have tried first, with a half-finished download continued), **model defaults** (Make default in every
-model picker, live model switching and clearer provider errors), **per-session model and effort** (the same choices in both
-start dialogs, in saved backlog plans and in the live session, with agent default always available) and **agent image
-previews** (inline previews of images an agent reads, writes or references, a full-size viewer, and labelled placeholders
-for offline, expired, unsupported or oversized images) and **desks** (saved sets of terminal tabs split into panes on any
-machine, with each shell's live folder, a command history per pane and Reopen after a restart; see [Desks](desks.md))
-have shipped; see the merged pull requests.
+**Status** — implemented in #1233 (ROADMAP-IDENTITY-1). The three-reader check has not been run.
+
+## 1B · Give Home one obvious starting point
+
+- [x] In `web/src/lib/home/StartWorkbench.svelte` and `Home.svelte`, make **Start work** the single primary starting area. Keep **Work with an agent** one click away and follow with **Deliver a change** and a sentence explaining the extra review. Reuse the existing launchers. Keep terminal, save for later and direct shortcuts available. Avoid adding a new wizard.
+- [x] Keep **Waiting for you** first when action is needed. Show one next action per item. Otherwise prioritise resuming active work, then starting something new. Preserve Desks, deep links, keyboard access and read-only accounts.
+- [x] When a prerequisite is missing, offer the specific next step. A user with a working agent can start directly even if Factory has no project or Gaffer provider. Preserve terminal-only agents.
+
+**Ship when** new, returning, blocked and read-only accounts reach the correct existing action. Extend `web/tests/workbench.e2e.mjs` and `web/tests/first-session.e2e.mjs`. Check keyboard focus, both themes, 390 px and desktop. No launch payload, authority or stored preference changes in stage 1.
+
+**Status** — implemented in #1234 (START-WORK-1B), with the browser suites above. No real-user check has been run.
+
+## 2 · Complete the first useful task
+
+- [x] Build on `home/FirstRun.svelte` and `home/firstRun.ts`. Keep the safe folder check. Offer an optional useful follow-up such as “Explain how to run this project's tests. Do not change files.” Let the person supply their own task or skip the guide. Never run a paid prompt automatically.
+- [x] Carry project and task through direct work, planning, saving for later and pasted work orders. Detect a contract and open the existing review with the original text preserved. Show the destination and approval mode before launch. Keep advanced settings folded.
+- [x] Give the finished item a summary, evidence or transcript and a route back after refresh. Explain the distinction between an agent stopping and a verified delivery. Keep acceptance and merge separate.
+- [ ] Test whether people can locate ongoing work before reorganising navigation. If they struggle, group backlog, sessions and outcomes under Work, machines and skills under Resources. Preserve routes and direct tools. Present templates and pathways in one chooser with their different effects explained.
+
+**Status** — the first three items are implemented (FIRST-TASK-2A, CARRY-TASK-2B, RETURN-2C). The fixture review of the whole journey is SIMPLICITY-2D; the fourth item waits for observation of real people, as does checkpoint A. Pasted work orders are detected in Start an agent and Factory, not yet in the launch bar or backlog. The others are open.
+
+**Foundation checkpoint A** — observe five new users on a ready machine. Target four completing a useful task unaided and finding it again after reload. Target under two minutes to submit the task from Home. Record setup time separately, plus wrong turns and abandoned attempts. Use voluntary observation or local test records. Fix the largest obstacle before widening the interface.
+
+## 3 · Make every supported start predictable
+
+**Rule** — equal intent, permissions, project policy and machine capabilities should produce the same effective plan. A restriction must be visible before the user commits. Keep existing public request formats and permission boundaries.
+
+### 3A · Characterise current behaviour and fix misleading instructions
+
+- [x] Start with fixture tests for one direct session, one two-stage delivery with criteria and one continuation. Replay through applicable routes below. Capture the resolved request and actual worker launch. Compare behaviour, excluding generated IDs and timestamps.
+- [x] Add the required stable `request_id` to the start example in `internal/api/builtin_skills/factory-contract/mcp.md`. Test the example against the tool schema. Reuse the ID on retry. Distinguish a valid document from an executable request, including paste-only Tell and Send back instructions.
+- [x] Show requested versus effective agent, model, effort, backups, skills, environment and limits. Flag ignored crew suggestions and substitutions before start. Offer a supported alternative or block an unmet hard requirement.
+
+**Status** — the fixture tests are in START-MATRIX-3A, and its findings are in `docs/handoffs/start-matrix.md`. Each finding names the slice meant to resolve it. The MCP start example and the check's answer for paste-only sections are MCP-START-DOC-3A. Requested and effective settings before start are EFFECTIVE-PLAN-3A, in New Factory outcome's Confirm launch and both checks.
+
+| Surface | Implementation starting point | Regression to prevent |
+| --- | --- | --- |
+| Direct, machine, project, Desk, backlog and HTTP session | `internal/api/terminal.go`, `session_isolation.go` in the same directory | Lost project, model, effort, provider, branch or isolation |
+| Gaffer session | `internal/api/gaffer_start_session.go` | Different defaults or bypassed folder trust. Keep the internal start tool private |
+| Factory, template, pathway and pasted order | `web/src/lib/GafferOutcome.svelte`, `gafferOutcome.ts` | Lost overrides, backups, criteria or skills |
+| HTTP check and create | `internal/api/gaffer_outcomes.go`, `gaffer_workorder.go` | Preview and start resolving differently |
+| MCP check, start and continuation | `internal/api/gaffer_factory_mcp.go`, `gaffer_workorder_mcp_test.go` | Ignored crew, fixed 12-review/24-hour limits, omitted VM requirement or steering reported as applied |
+
+### 3B · Share resolution incrementally
+
+- [ ] Extract common resolution from existing handlers in Go. Start with project and worker defaults, then environment, limits and approval rules. Keep session and delivery execution distinct. Return applied values, warnings, required human actions and blocking reasons. Reuse the result for preview and revalidate permissions, capabilities and revision on start.
+- [ ] Apply mandatory project isolation and approval rules on every route. A required microVM that cannot start must never fall back to the host. Restrict caller overrides to permitted values. Keep trust, unattended execution, controller access and merge authority separately granted. Do not expose a new external session tool merely to achieve symmetry.
+- [ ] Migrate one route per change. Compare old and new resolutions in tests before removing duplicate logic. Preserve older clients and negotiated machine capabilities. Define explicit behaviour for unsupported options and ask for confirmation on material changes.
+
+**Status** — one session's start resolves in `resolveSessionStart` (RESOLVE-GAFFER-3B): the machine, the project, the person's defaults, then the worktree, with what it filled in and what blocks it. Gaffer's own session tool and Start an agent use it (RESOLVE-DIRECT-3B). New Factory outcome's check and create now refuse an agent the machine says it cannot run, with the rule the MCP start uses (FACTORY-AGENT-3B). MCP starts take the limits the person last started an outcome with in New Factory outcome, kept on the server, else 12 reviews and 24 hours (MCP-LIMITS-3B). Factory's own stage launches use the shared resolution too, and a pipeline that works in a microVM has an explicit guard: without a ready VM it is not started, never started on the host (FACTORY-LAUNCH-3B). Pipelines added to a microVM outcome are checked for VM room before saving (CONTINUE-VM-3B). The session MCP warning is still to do.
+
+**Foundation checkpoint B** — run the matrix with an unavailable worker, denied crew choice, missing VM, untrusted folder, changed project, expired permission and lost response. Require zero unexplained differences, zero duplicate launches on retry and zero silent weakening of isolation or approval. Re-run stage 2. Only then expand unattended execution.
+
+## 4 · Make delivery dependable
+
+- [ ] Reuse Factory history, session recovery, Babysit and delivery review. Give waiting, unavailable, retryable, failed and uncertain work a clear next action in Home. Distinguish stopping supervision from stopping a worker. Reconcile the recorded attempt with the machine before retrying. Never replay an uncertain side effect automatically.
+- [ ] Start with one project policy for required tests, review independence, outstanding comments and evidence tied to the current commit. Enforce required gates at acceptance and again before merge. Explain missing checks, stale evidence and permitted overrides. Preserve human approval by default.
+- [ ] Route failed checks and review feedback back to the responsible worker within bounded retries. Escalate repeated failures to one attention item with the reason, attempted fixes and choices. Retain evidence after a session ends.
+
+**Ship when** a fixture survives a controller restart, worker disconnect, failed check, changed PR head and lost approval response. It produces one delivery, refuses outdated evidence and never merges twice. Run a supervised trial on a disposable repository before enabling unattended work.
+
+### Carry forward real-world checks alongside stages 2–4
+
+Use the [device ledger](device-checks.md) and [real-agent procedures](handoffs/real-agent-checks.md) as evidence records. Record build, adapter version, device, result and remaining limitation. An unrun check stays open. Use fixtures until authorised for real accounts, machines or provider calls.
+
+- [ ] **Before widening defaults** — complete signed-in Claude Code and Codex checks, typed questions on a phone and screen reader, and authenticated GitHub CLI access to Git. Respect deferred login checks. Keep existing opt-ins until the corresponding gate passes.
+- [ ] **Before relying on attention states** — check Claude Code, Codex and OpenCode terminal questions. Reproduce missing waiting states for Cline, Antigravity and Copilot. Verify complete plan text, queued questions, answer targeting, slash commands and background work. Add missing UI only for confirmed gaps. The Antigravity ledger reader exists separately. Wire it into chat only if real turns still disappear and tests prove correct attribution.
+- [ ] **Before claiming mobile reliability** — test drafts, queued sends, short reconnects, notification deep links, push repair and optional sound on a real phone. Confirm the phone dialog suite on the target runner.
+- [ ] **Before expanding fleet automation** — verify single-use enrolment, token boundaries, local lock, proxy sign-in behaviour and relay visibility. Check pilot update, rollback and setup copy on disposable machines. Keep these as maintenance checks outside the first-run journey.
+
+## 5 · Add continuous work in small releases
+
+1. **Queue locally.** Persist ready, waiting, running and blocked work with dependencies, priorities, capacity and cancellation. Start with one machine and one free slot. Preserve current safety limits. A second task waits, survives restart and runs once when capacity returns.
+2. **Connect one source.** Opt a single repository into a GitHub issue label. Map source and issue to one work item. Reconcile duplicate events, removals and changes. Treat issue content as task input only. Pause intake without losing active work. Demonstrate one issue becoming one reviewed PR with a link back.
+3. **Expand on evidence.** Add multi-machine placement, rate-limit-aware scheduling and draining after the single-machine trial. Consider scheduled work and other trackers only after measuring demand. Keep automation opt-in and provide a visible pause control.
+
+**Ship when** a supervised backlog drains without duplicate work, required approvals remain intact and failed jobs can be recovered individually. Disable intake to roll back while preserving records.
+
+## 6 · Show the return on automation
+
+- [ ] Derive time to acceptance, first-pass acceptance, rework, waiting time and human interventions from local events. Define the denominator and report missing observations. Record a baseline before changing defaults.
+- [ ] Show token coverage and distinguish metered use from subscriptions. Offer spend limits only where pricing and usage support them. Explain uncertainty and stop or request a decision at the configured limit.
+- [ ] Compare workflows on similar tasks only after sufficient observations. Show sample size and let the user approve changes. Defer automatic optimisation.
+
+**Ship when** an owner can trace a sample delivery's time, retries and known cost back to its events. Missing data must never appear as zero cost.
+
+## Scope and handoff discipline
+
+The active backlog is above. Use [Factory behaviour](factory.md), the [handoff index](https://github.com/eyupio/reet.sh/blob/main/handoff.md) and its log for evidence. The old Gaffer pause sequence and historical delivery plans do not set the implementation order. Keep their approval boundaries and outstanding real-world checks.
+
+Existing structured chats, model controls, session recovery, worktrees, optional microVMs, review cards, skill sync, Desks, mobile persistence, access controls and CI sharding are baseline capabilities. Extend them only for a demonstrated gap. Leave public-list URL migration, additional marketing pages, animation variants and unrelated administration out of this sequence. Revisit them when they address an observed problem.
+
+For each change, identify the stage and failing scenario, add the smallest regression test, run the affected suites from `CONTRIBUTING.md` and record what remains unverified under `docs/handoffs/log/`. Follow `AGENTS.md` for user-visible fragments. Link evidence before retiring a task. Keep this page as the single implementation order and review it at each checkpoint.

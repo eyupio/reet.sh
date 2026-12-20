@@ -74,13 +74,14 @@ const open = async (options = {}, scenery = {}) => {
 const readAgain = async (page, check) => expect(async () => { await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await check() }).toPass({timeout:15_000})
 const guide = page => page.getByRole('region', {name:'Your first session'})
 // What stays reachable the whole time: Factory and Sessions in the navigation, and a way to start a session on Home (an empty Home
-// offers it as Start an agent session, with the terminal and Factory starts beside it).
-const start = page => page.getByRole('button', {name:/^(New session|Start an agent session)$/})
+// offers it as Work with an agent, with the terminal and Factory starts beside it).
+const start = page => page.getByRole('button', {name:/^(New session|Work with an agent)$/})
 const reachable = async (page, width) => {
  const nav = page.getByRole('navigation', {name:'Main navigation'})
  if (width >= 1100) await expect(nav.getByRole('link', {name:'Factory'})).toBeVisible()
  await expect(nav.getByRole('link', {name:'Sessions'})).toBeVisible()
  await expect(start(page)).toBeVisible()
+ if (await page.getByRole('region', {name:'Start work',exact:true}).count()) await expect(start(page)).toHaveAccessibleDescription('Start a session and work together.')
 }
 
 try {
@@ -104,9 +105,15 @@ try {
    await expect(g.getByRole('button', {name:'Show the first-session guide'})).toHaveCount(0)
    await expect(g.getByRole('button', {name:'Ask Claude Code'})).toBeEnabled()
    await expect(opencode).not.toBeChecked()
+   // The look is optional: the person's own task goes straight to Start an agent, empty, and nothing is sent.
+   await g.getByRole('button', {name:'Describe my own task'}).click()
+   const dialog = page.getByRole('dialog', {name:'Start an agent', exact:true})
+   await expect(dialog.getByLabel('Opening prompt')).toHaveValue('')
+   await page.keyboard.press('Escape')
+   await expect(g.getByRole('button', {name:'Describe my own task'})).toBeFocused()
    await reachable(page, width)
    // While the guide shows, it holds the one filled step on the page: the workbench's own is plain, and the header's New session is not on Home yet.
-   await expect(page.getByRole('button', {name:'Start an agent session'})).not.toHaveClass(/primary/)
+   await expect(page.getByRole('button', {name:'Work with an agent'})).not.toHaveClass(/primary/)
    await expect(page.getByRole('button', {name:'Open terminal', exact:true})).toBeVisible()
    // The status region is there from the start, empty, so its first message is announced.
    await expect(g.getByRole('status')).toBeAttached()
@@ -128,9 +135,9 @@ try {
  if (run('workbench')) {
   const {context, page} = await open({width:1280})
   await page.goto(base)
-  await expect(page.getByRole('button', {name:'Start an agent session'})).not.toHaveClass(/primary/)
+  await expect(page.getByRole('button', {name:'Work with an agent'})).not.toHaveClass(/primary/)
   await guide(page).getByRole('button', {name:'Not now'}).click()
-  await expect(page.getByRole('button', {name:'Start an agent session'})).toHaveClass(/primary/)
+  await expect(page.getByRole('button', {name:'Work with an agent'})).toHaveClass(/primary/)
   await context.close()
  }
 
@@ -174,7 +181,19 @@ try {
    // Done is the one way out once there is a reply.
    await expect(g.getByRole('button', {name:'Not now'})).toHaveCount(0)
    await expect(g.getByRole('button', {name:'Done'})).toBeVisible()
+   // Next, a useful task: each fills in Start an agent and sends nothing.
+   const next = g.getByRole('group', {name:'Next, give it a useful task'})
+   await expect(next.getByRole('button')).toHaveText(['Explain what this project does', 'Explain how to run its tests', 'Suggest improvements', 'Describe my own task'])
    await capture('guide-first-reply')
+   const tests = next.getByRole('button', {name:'Explain how to run its tests'})
+   await tests.click()
+   const dialog = page.getByRole('dialog', {name:'Start an agent', exact:true})
+   await expect(dialog.getByLabel('Opening prompt')).toHaveValue('Explain how to run this project’s tests, including anything to install first. Do not change any files.')
+   expect(world.posts).toHaveLength(1)
+   await page.keyboard.press('Escape')
+   await expect(dialog).toHaveCount(0)
+   await expect(tests).toBeFocused()
+   expect(world.posts).toHaveLength(1)
    await page.reload()
    await expect(page.getByRole('heading', {name:'Home', level:1})).toBeVisible()
    await expect(guide(page)).toHaveCount(0)
@@ -193,6 +212,13 @@ try {
    expect(world.posts[0].projectId).toBeUndefined()
    world.sessions = world.sessions.map(s => ({...s, attention:'finished'}))
    await readAgain(page, () => expect(g.getByRole('button', {name:'Done'})).toBeVisible({timeout:1000}))
+   // A task suggested after a look in a project opens Start an agent on that project.
+   await g.getByRole('button', {name:'Suggest improvements'}).click()
+   const dialog = page.getByRole('dialog', {name:'Start an agent', exact:true})
+   await expect(dialog.getByLabel('Project')).toHaveValue('fp1')
+   await expect(dialog.getByLabel('Opening prompt')).toHaveValue(/^Review this project and suggest/)
+   await dialog.getByRole('button', {name:'Close', exact:true}).click()
+   expect(world.posts).toHaveLength(1)
    await g.getByRole('button', {name:'Done'}).click()
    await expect(guide(page)).toHaveCount(0)
    await expect(start(page)).toBeFocused()
@@ -344,20 +370,20 @@ try {
   })
  }
 
- // Agents that only run in a terminal are not rows: one quiet line names them. With no chat agent at all, the guide says so and Start an agent session is the step.
+ // Agents that only run in a terminal are not rows: one quiet line names them. With no chat agent at all, the guide says so and Work with an agent is the step.
  if (run('terminal-only')) {
   await both({tools:['claude', 'codex', 'copilot'], acpAgents:[descriptor('claude', 'claude-agent-acp')], accounts:[account('claude'), account('codex')]}, async ({page, g, capture}) => {
    await expect(g.getByRole('radio')).toHaveCount(1)
    await expect(g.getByRole('radio', {name:/Codex/})).toHaveCount(0)
-   await expect(g.getByText('Codex and GitHub Copilot run in a terminal here. Start one from Start an agent session.')).toBeVisible()
-   await expect(page.getByRole('button', {name:'Start an agent session'})).not.toHaveClass(/primary/)
+   await expect(g.getByText('Codex and GitHub Copilot run in a terminal here. Start one from Work with an agent.')).toBeVisible()
+   await expect(page.getByRole('button', {name:'Work with an agent'})).not.toHaveClass(/primary/)
    await capture('guide-terminal-only-line')
   })
   await both({tools:['codex'], acpAgents:[], accounts:[account('codex')]}, async ({page, g, capture}) => {
    await expect(g.getByRole('radio')).toHaveCount(0)
-   await expect(g.getByText('None of the agents on studio runs as a chat here, so reet cannot see when one answers. Codex runs in a terminal here. Start it from Start an agent session.')).toBeVisible()
+   await expect(g.getByText('None of the agents on studio runs as a chat here, so reet cannot see when one answers. Codex runs in a terminal here. Start it from Work with an agent.')).toBeVisible()
    await expect(g.getByRole('button', {name:/^Ask /})).toHaveCount(0)
-   await expect(page.getByRole('button', {name:'Start an agent session'})).toHaveClass(/primary/)
+   await expect(page.getByRole('button', {name:'Work with an agent'})).toHaveClass(/primary/)
    await capture('guide-no-chat-agent')
   })
  }

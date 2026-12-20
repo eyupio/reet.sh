@@ -9,7 +9,9 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/store"
@@ -153,6 +155,12 @@ func (s *server) outcomePlan(w http.ResponseWriter, r *http.Request, replay bool
 			return in, false
 		}
 	}
+	// The dialog offers only the agents the machine can run; a client that names another is refused before anything
+	// is saved, as an MCP start is, rather than at the first launch.
+	if tool := s.outcomeAgentMissing(s.uid(r), in.OutcomeInput); tool != "" {
+		writeErrCode(w, http.StatusUnprocessableEntity, "agent_unavailable", "tool", "This project’s machine cannot run a "+tool+" chat right now: it is not installed there, is out of date, or its chat is switched off for this account. Nothing was started.", "")
+		return in, false
+	}
 	if err := s.usePathway(s.uid(r), in.Pathway, in.Sessions); err != nil {
 		gafferDeliveryError(w, err)
 		return in, false
@@ -179,6 +187,8 @@ func (s *server) gafferOutcomeCreate(w http.ResponseWriter, r *http.Request) {
 		gafferOutcomeError(w, err)
 		return
 	}
+	// What a start over MCP, which cannot name limits, takes next (factoryLimits).
+	_ = s.st.SetFactoryLimitsFor(s.uid(r), o.MaxReviews, o.Hours)
 	s.recordAddedSkills(s.uid(r), o, len(in.Sessions))
 	s.eventRequest(r, "gaffer-outcome-approved", "", map[string]any{"outcome": o.ID, "sessions": len(o.Sessions), "machine": o.AgentID, "projectId": o.ProjectID, "tool": o.Tool, "yolo": o.Yolo})
 	w.Header().Set("Cache-Control", "no-store")
@@ -202,10 +212,16 @@ func (s *server) gafferOutcomeCheck(w http.ResponseWriter, r *http.Request) {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	}
+	// Agent, model, effort and backups are what the stage will start on, with
+	// the defaults the person starred filled in: the plan as the start saves it.
 	type stageRow struct {
-		Stage  string     `json:"stage"`
-		Part   string     `json:"part,omitempty"`
-		Skills []skillRow `json:"skills"`
+		Stage   string     `json:"stage"`
+		Part    string     `json:"part,omitempty"`
+		Skills  []skillRow `json:"skills"`
+		Agent   string     `json:"agent"`
+		Model   string     `json:"model,omitempty"`
+		Effort  string     `json:"effort,omitempty"`
+		Backups []string   `json:"backups"`
 	}
 	type pipelineRow struct {
 		Title  string     `json:"title"`
@@ -219,16 +235,29 @@ func (s *server) gafferOutcomeCheck(w http.ResponseWriter, r *http.Request) {
 			for _, sk := range st.SkillGuidance {
 				skills = append(skills, skillRow{ID: sk.ID, Name: sk.Name})
 			}
-			row.Stages = append(row.Stages, stageRow{Stage: st.Label(), Part: st.Part, Skills: skills})
+			backups := []string{}
+			if st.Backup != nil {
+				backups = append(backups, spareWord(*st.Backup))
+			}
+			for _, b := range st.More {
+				backups = append(backups, spareWord(b))
+			}
+			row.Stages = append(row.Stages, stageRow{Stage: st.Label(), Part: st.Part, Skills: skills, Agent: st.Tool, Model: st.Model, Effort: st.Effort, Backups: backups})
 		}
 		out = append(out, row)
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	result := map[string]any{"pipelines": out}
+	result := map[string]any{"pipelines": out, "limits": map[string]int{"maxReviews": planned.MaxReviews, "hours": planned.Hours},
+		"environment": map[string]any{"project": planned.ProjectName, "folder": planned.Dir, "inVm": planned.EachInVM, "yolo": planned.Yolo, "trust": planned.Trust}}
 	if in.Manager != nil {
 		result["reviewRevision"] = in.Manager.Revision
 	}
 	writeJSON(w, 200, result)
+}
+
+// spareWord names a backup as the plan shows it: agent, then model and effort when it has them.
+func spareWord(a store.GafferStageAgent) string {
+	return strings.Join(slices.DeleteFunc([]string{a.Tool, a.Model, a.Effort}, func(s string) bool { return s == "" }), " · ")
 }
 
 // outcomeRevision reads the {"revision"} body that stop, stop following, archive
@@ -999,20 +1028,23 @@ func (o outcomeStarter) StartOutcomeSession(ctx context.Context, uid int64, in g
 			}
 		}
 	}
-	// A later pipeline stage works in the folder its first stage was given and
-	// names no project: it is not a new project launch.
-	if in.ProjectID != "" && !s.terminalCreateRecorded(uid, in.AgentID, in.RequestID) {
-		if err := s.st.TerminalProjectCheckFor(uid, in.AgentID, in.ProjectID, in.Dir); err != nil {
-			return refusal(err)
+	// The machine, the project and the worktree resolve as on every session route. A later pipeline stage works in
+	// the folder its first stage was given and names no project: it is not a new project launch. The stage's model and
+	// effort were settled when the outcome was planned, so no default is filled in here.
+	plan := s.resolveSessionStart(startAsk{uid: uid, agentID: in.AgentID, requestID: in.RequestID, create: create})
+	if b := plan.Blocking; b != nil {
+		if b.Err != nil {
+			return refusal(b.Err)
 		}
+		return "", "", errors.New(b.Message + " No session was started.")
 	}
+	create = plan.Create
 	// A stage in a VM that was shut down with its work starts the VM again first; nothing is sent until it is back.
 	if !s.terminalCreateRecorded(uid, in.AgentID, in.RequestID) {
 		if asleep := s.wakeKeptVM(ctx, uid, in.AgentID); asleep != "" {
 			return "", "", errors.New(asleep + " No session was started.")
 		}
 	}
-	s.isolateWorktree(uid, in.AgentID, in.RequestID, &create)
 	// The stage's worker is given reet's two skill tools where its machine
 	// takes them. The connection is bound to the session as it is reserved,
 	// before the machine is asked, so it works from the agent's first turn and

@@ -271,7 +271,7 @@ export function vmFrom(choice: LaunchChoice, project: LaunchProject, machines: L
 export function summary(parts: SentencePart[]): string {
   const text = (slot: SentencePart['slot']) => parts.find(p => p.slot === slot)?.text ?? ''
   const out = [`${text('agent')} on ${text('project')} at ${text('machine')}`]
-  const chat = parts.some(p => p.slot === 'chat' && p.text === 'Gaffer')
+  const chat = parts.some(p => p.slot === 'chat' && p.text === 'Chat')
   const worktree = text('worktree')
   if (text('runs').startsWith('a reet microVM')) out.push(...(text('branch') ? [text('branch')] : []), 'reet microVM')
   else if (!chat && worktree === 'a fresh worktree') out.push(text('branch'), 'fresh worktree')
@@ -321,7 +321,7 @@ export function sentence(choice: LaunchChoice, projects: LaunchProject[], machin
   const supports = choice.chat === true || supportsChat(choice.agent, chatHost, machines)
   const chat = supports && choice.chat === true
   const opening: SentencePart[] = []
-  if (supports) opening.push(word('in'), { slot: 'chat', text: chat ? 'Gaffer' : `${toolName(choice.agent)} TUI` })
+  if (supports) opening.push(word('in'), { slot: 'chat', text: chat ? 'Chat' : `${toolName(choice.agent)} TUI` })
   opening.push(word('with'), { slot: 'model', text: cleanModel(choice.model) || 'default' })
   const parts: SentencePart[] = [
     word('Run'), { slot: 'agent', text: toolName(choice.agent || undefined) },
@@ -371,7 +371,7 @@ export function startable(choice: LaunchChoice, projects: LaunchProject[], machi
     if (model) return model
     const target = machines.find(x => x.agentId === (picked[0]?.host ?? choice.homeMachine ?? ''))
     if (readiness(target)) return readiness(target)!
-    if (!target?.capabilities || !structuredAgent(target.capabilities, choice.agent)) return 'This machine does not offer Gaffer for that agent.'
+    if (!target?.capabilities || !structuredAgent(target.capabilities, choice.agent)) return 'This machine does not offer a chat for that agent.'
     if (choice.effort && !target.capabilities.acpStartOptions) return 'Update reet on this machine to choose Gaffer effort before starting.'
     if (choice.approvals === 'yolo' && !target.capabilities.yolo) return `${target.host} doesn't accept YOLO sessions.`
     return null

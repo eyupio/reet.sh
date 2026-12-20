@@ -390,24 +390,18 @@ func (s *server) terminalCreate(w http.ResponseWriter, r *http.Request) {
 	// under the same name and origin.
 	create.Title, create.TitleOrigin = terminalproto.ResolveTitle(in.Title, in.TitleOrigin, in.Tool, in.Prompt, in.Dir)
 	uid := s.uid(r)
-	if gone := s.goneVM(uid, in.AgentID); gone != "" {
-		writeErrCode(w, 409, "vm_destroyed", "agentId", gone, "")
+	// The machine, the project and the worktree resolve as on every session route. The project is checked before
+	// any machine is asked, so an unknown project is refused the same way whether the machine is online or not.
+	plan := s.resolveSessionStart(startAsk{uid: uid, agentID: in.AgentID, requestID: in.RequestID, create: create})
+	if b := plan.Blocking; b != nil {
+		if b.Err != nil {
+			s.terminalCreateError(w, b.Err, uid, in.AgentID, in.Tool)
+		} else {
+			writeErrCode(w, 409, b.Code, b.Field, b.Message, "")
+		}
 		return
 	}
-	// The project is checked before any machine is asked, so an unknown
-	// project is refused the same way whether the machine is online or not.
-	// The store checks it again when it reserves the session. A resend of a
-	// create already recorded (its reply was lost) skips this check: the
-	// store compares its project with the recorded one and answers the
-	// session that started, even if the project was removed since.
-	if in.ProjectID != "" && !s.terminalCreateRecorded(uid, in.AgentID, in.RequestID) {
-		if err := s.st.TerminalProjectCheckFor(uid, in.AgentID, in.ProjectID, in.Dir); err != nil {
-			s.terminalCreateError(w, err, uid, in.AgentID, in.Tool)
-			return
-		}
-	}
-	// A launch in a saved git repository always gets a worktree of its own.
-	s.isolateWorktree(uid, in.AgentID, in.RequestID, &create)
+	create = plan.Create
 	if len(in.With) > 0 && !s.terminalCreateWith(w, uid, in.AgentID, in.RequestID, in.With, &create) {
 		return
 	}

@@ -28,11 +28,13 @@
   import type { TerminalPrompt } from '../terminal/api'
   import { suggestedAgent, suggestedOptions } from '../terminal/prompts'
 
-  let { draft = null, startNow = false, startCheck, projects, machines, profile, initialProject = '', onsaved, onclose, onerror, onsignedout }: {
+  let { draft = null, startNow = false, startCheck, projects, machines, profile, initialProject = '', initialPrompt = '', onsaved, onclose, onerror, onsignedout }: {
     draft?: SessionDraft | null; projects: FolderProject[]; machines: TerminalMachine[]; profile: LaunchDefaults
     /** Refine an idea to start it: it leaves Idea behind, and saving hands it straight on to be started. */
     startNow?: boolean; startCheck?: (place: StartPlace) => string | null
-    initialProject?: string; onsaved: (draft: SessionDraft) => void; onclose: () => void; onerror: (e: unknown) => void
+    initialProject?: string
+    /** A prompt carried from another way of starting, for a new item: closing without saving asks first, as for typed text. */
+    initialPrompt?: string; onsaved: (draft: SessionDraft) => void; onclose: () => void; onerror: (e: unknown) => void
     /** The sign-in has gone, as a read of the favourite models found out. */
     onsignedout?: (e: unknown) => void
   } = $props()
@@ -185,7 +187,9 @@
         if (untouched) original = initial()
       })
     }
-    original = initial(); dialog.showModal()
+    original = initial()
+    if (!draft && initialPrompt) prompt = initialPrompt
+    dialog.showModal()
     return () => life.abort()
   })
 
@@ -387,7 +391,7 @@
         <div class="options">
           <RunsChoice {id} choice={runs} host={machine?.host ?? ''} {onMachine} from={source} onchange={next => { onMachine = next.onMachine; from = next.from }} />
           <div class="field"><span>Approvals</span><div class="mode" role="group" aria-label="Approvals"><button type="button" class:on={!yolo} aria-pressed={!yolo} onclick={() => yolo = false}>Ask me</button><button type="button" class:on={yolo} aria-pressed={yolo} onclick={() => yolo = true}>YOLO</button></div></div>
-          {#if rules.showChat}<div class="field"><span>Opens in</span><div class="mode" role="group" aria-label="Opens in"><button use:gafferTooltip type="button" class:on={chat} aria-pressed={chat} onclick={() => chat = true}>Gaffer</button><button type="button" class:on={!chat} aria-pressed={!chat} onclick={() => chat = false}>{toolName(tool)} TUI</button></div></div>{/if}
+          {#if rules.showChat}<div class="field"><span>Opens in</span><div class="mode" role="group" aria-label="Opens in"><button use:gafferTooltip type="button" class:on={chat} aria-pressed={chat} onclick={() => chat = true}>Chat</button><button type="button" class:on={!chat} aria-pressed={!chat} onclick={() => chat = false}>{toolName(tool)} TUI</button></div></div>{/if}
           {#if rules.showWorktree}<label class="check"><input type="checkbox" bind:checked={worktree} /> Start in a fresh worktree</label>
             {#if worktree}<label class="field"><span>Base branch <small>Optional · leave empty for the default</small></span><input aria-label="Base branch" bind:value={base} placeholder="main" maxlength="200" /></label>{/if}{/if}
           {#if rules.showTrust}<label class="check"><input type="checkbox" bind:checked={trust} /> {chatTrustText(tool)}</label>{/if}

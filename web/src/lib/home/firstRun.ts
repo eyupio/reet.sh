@@ -5,6 +5,14 @@ import type { TerminalSession } from '../terminal/api'
 /** Asks for a look and changes nothing: the agent only says where it is and lists what it sees. */
 export const FIRST_PROMPT = 'Say which folder you are in and list the files and folders you can see there. Do not change, create or delete anything.'
 
+/** Useful first tasks offered once the agent has answered. Each only asks it to read and explain, and each fills in Start an
+ *  agent rather than being sent, so the person chooses the project and nothing runs, or costs, until they press Start. */
+export const NEXT_TASKS: readonly { label: string; prompt: string }[] = [
+  { label: 'Explain what this project does', prompt: 'Explain what this project does, how it is organised and where a newcomer should start reading. Do not change any files.' },
+  { label: 'Explain how to run its tests', prompt: 'Explain how to run this project’s tests, including anything to install first. Do not change any files.' },
+  { label: 'Suggest improvements', prompt: 'Review this project and suggest the three most useful improvements, naming the files involved. Do not change any files.' },
+]
+
 /** What the person did with the guide in this browser: `dismissed` with Not now, `done` once a first reply arrived. */
 export type FirstRunMemory = '' | 'dismissed' | 'done'
 

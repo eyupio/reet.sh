@@ -295,6 +295,17 @@ func (s *Service) addPipelinesOnce(uid int64, id string, in AddPipelinesInput) (
 			}
 		}
 	}
+	// An outcome whose pipelines each work in a microVM of their own takes added pipelines only where each can have
+	// one, checked as a new outcome's plan is: before anything is saved, not at the first launch.
+	if current.EachInVM {
+		project, err := s.store.FolderProjectFor(uid, current.ProjectID)
+		if err != nil {
+			return current, err
+		}
+		if err = s.vmRoom(uid, project, pieces); err != nil {
+			return current, err
+		}
+	}
 	o, err := s.store.UpdateGafferOutcomeFor(uid, id, current.Revision, func(o *store.GafferOutcome) bool {
 		if o.ArchivedAt > 0 {
 			return false

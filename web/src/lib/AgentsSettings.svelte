@@ -560,7 +560,7 @@
   </div>
 
   <fieldset class="chatgate" disabled={!canWrite || loading || !profileLoaded || busy}>
-    <legend>Gaffer chats still being verified</legend>
+    <legend>Chats still being verified</legend>
     <p class="muted">{CHAT_GATE_HELP}</p>
     {@render note('chats')}
     {#each chatToggles(chatOn) as chat (chat.id)}

@@ -601,17 +601,7 @@ func TestASkillIsCheckedWhenAPathwayOrCrewIsSaved(t *testing.T) {
 func TestATemplateStartsOnlyTheSkillsItSaved(t *testing.T) {
 	st, srv, owner, project, _ := pathwayStart(t)
 	id := stageLibrarySkill(t, st, "review-pinned", "Review it closely.")
-	outcome, _, _, _ := startWithStages(t, srv, owner, project, `[{"kind":"code"},{"kind":"review"}]`)
-	started, err := st.GafferOutcomeFor(1, outcome)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.UpdateGafferOutcomeFor(1, outcome, started.Revision, func(o *store.GafferOutcome) bool {
-		o.State, o.Sessions[0].State = "settled", "done"
-		return true
-	}); err != nil {
-		t.Fatalf("settle: %v", err)
-	}
+	outcome := doneOutcomeWithReviewSkills(t, st, 1, nil).ID
 	code, raw := gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/templates", `{"requestId":"`+strings.Repeat("1", 32)+`","outcomeId":"`+outcome+`","name":"Export"}`)
 	if code != 201 {
 		t.Fatalf("save: %d %s", code, raw)
@@ -639,10 +629,15 @@ func TestATemplateStartsOnlyTheSkillsItSaved(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, stage := range o.Sessions[0].Stages {
-		if stage.Kind == "review" && len(stage.SkillGuidance) != 0 {
+		if stage.Kind != "review" {
+			continue
+		}
+		if len(stage.SkillGuidance) != 0 {
 			t.Fatalf("a pin reached a template's review stage: %s", raw)
 		}
+		return
 	}
+	t.Fatalf("template lost its review stage: %s", raw)
 }
 
 func archiveStoredSkill(t *testing.T, st *store.Store, id string) {

@@ -78,11 +78,13 @@
     </ul>
   {/if}
   {#if !full}
+    <div class="add">
     <button type="button" class="attach" disabled={disabled || busy} aria-describedby={`${id}-hint`} onclick={() => input?.click()}>
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" /></svg>
       {files.length ? 'Attach another image' : label}
     </button>
     <p class="hint" id={`${id}-hint`}>{hint}{max > 1 ? ` · up to ${Math.min(max, MAX_ATTACHMENTS)} images` : ''}</p>
+    </div>
   {/if}
   {#if busy}<p class="status" role="status">Uploading the {files.length === 1 ? 'image' : 'images'}…</p>{/if}
   {#if shownError}<p class="error" role="alert">{shownError}</p>{/if}
@@ -91,6 +93,8 @@
 <style>
   .attachment { display: grid; gap: 6px; min-width: 0; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+  /* The hint sits beside its button while there is room, and just under it when there is not. */
+  .add { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; min-width: 0; }
   .attach { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0; border: 0; background: none; color: var(--accent-text); font: 600 14px var(--sans); cursor: pointer; justify-self: start; }
   .attach svg { width: 14px; height: 14px; flex: none; }
   .attach:disabled { color: var(--muted); cursor: default; }

@@ -104,7 +104,7 @@ try {
    await composer.getByLabel('Project',{exact:true}).selectOption('project-options')
    await composer.getByRole('textbox',{name:'Session title',exact:true}).fill('Saved native options')
    await composer.getByRole('textbox',{name:'Prompt',exact:true}).fill('Use the saved model and effort')
-   await composer.getByRole('button',{name:'Gaffer',exact:true}).click()
+   await composer.getByRole('button',{name:'Chat',exact:true}).click()
    await pickModel(composer);await pickEffort(composer)
    await composer.getByRole('button',{name:'Add to backlog',exact:true}).click()
    await expect.poll(()=>drafts.length).toBe(1)
@@ -126,7 +126,7 @@ try {
    await page.getByRole('button',{name:'Show details for Saved native options',exact:true}).click()
    await page.getByRole('button',{name:'Edit Saved native options',exact:true}).click()
    const offline=page.getByRole('dialog',{name:'Edit session',exact:true})
-   await expect(offline.getByRole('button',{name:'Gaffer',exact:true})).toHaveAttribute('aria-pressed','true')
+   await expect(offline.getByRole('button',{name:'Chat',exact:true})).toHaveAttribute('aria-pressed','true')
    await expect(offline.getByRole('button',{name:'Effort: ultra',exact:true})).toBeVisible()
    await offline.getByRole('textbox',{name:'Prompt',exact:true}).fill('Keep the native settings while offline')
    await offline.getByRole('button',{name:'Save changes',exact:true}).click()
@@ -166,16 +166,16 @@ try {
     await chooseIn(where,'TUI','Codex TUI')
     await chooseIn(where,'Thinking','medium')
     await expect(where.getByRole('button',{name:/^Thinking: /})).toHaveAccessibleName('Thinking: medium')
-    await chooseIn(where,'TUI','Gaffer')
+    await chooseIn(where,'TUI','Chat')
     await expect(where.getByRole('button',{name:/^Thinking: /})).toHaveAccessibleName('Thinking: default')
     await chooseIn(where,'TUI','Codex TUI')
     await expect(where.getByRole('button',{name:/^Thinking: /})).toHaveAccessibleName('Thinking: medium')
     // A level chosen in the chat is not overwritten by the one set aside.
-    await chooseIn(where,'TUI','Gaffer')
+    await chooseIn(where,'TUI','Chat')
     await chooseIn(where,'Thinking','high')
     await chooseIn(where,'TUI','Codex TUI')
     await expect(where.getByRole('button',{name:/^Thinking: /})).toHaveAccessibleName('Thinking: high')
-    await chooseIn(where,'TUI','Gaffer')
+    await chooseIn(where,'TUI','Chat')
    })
 
    // The level the bar holds belongs to the project it was held for: when that project goes and the bar falls back to another,
@@ -185,7 +185,7 @@ try {
    await changing(staleBar,async where=>{
     await chooseIn(where,'TUI','Codex TUI')
     await chooseIn(where,'Thinking','medium')
-    await chooseIn(where,'TUI','Gaffer')
+    await chooseIn(where,'TUI','Chat')
     await expect(where.getByRole('button',{name:/^Thinking: /})).toHaveAccessibleName('Thinking: default')
    })
    const before=projects.splice(0,projects.length,{...project,id:'project-other',name:'Other project'})
@@ -194,7 +194,7 @@ try {
    await changing(staleBar,async where=>{
     await chooseIn(where,'TUI','Codex TUI')
     await expect(where.getByRole('button',{name:/^Thinking: /})).toHaveAccessibleName('Thinking: default')
-    await chooseIn(where,'TUI','Gaffer')
+    await chooseIn(where,'TUI','Chat')
    })
    projects.splice(0,projects.length,...before)
 

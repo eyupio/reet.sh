@@ -12,7 +12,6 @@ import (
 
 	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/store"
-	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 // The Factory over MCP. Two tools read the outcomes and their pipelines; the
@@ -1339,6 +1338,54 @@ func (s *server) mcpStartGate(access mcpAccess) error {
 
 // mcpStageWho is who a stage runs on, as the outcome read and the dry run both
 // say it, so a client compares one with the other under the same names.
+// withCrewAsked adds to a checked stage what the work order's crew asked for
+// its tier, when that is not what will run because the crew is not applied.
+func withCrewAsked(item map[string]any, stage store.GafferOutcomeStage, crew map[string]gaffer.WorkOrderMember, applied bool) map[string]any {
+	asked, ok := crew[stage.Tier]
+	if applied || !ok {
+		return item
+	}
+	// A backup list in the order replaces the saved one only where the crew is applied, so it counts as asked too.
+	var spares []store.GafferStageAgent
+	if stage.Backup != nil {
+		spares = append(spares, *stage.Backup)
+	}
+	spares = append(spares, stage.More...)
+	sameSpares := len(asked.Backups) == 0 || len(asked.Backups) == len(spares)
+	for i := 0; sameSpares && i < len(asked.Backups); i++ {
+		sameSpares = crewMemberIs(asked.Backups[i], spares[i].Tool, spares[i].Model, spares[i].Effort)
+	}
+	if crewMemberIs(asked, stage.Tool, stage.Model, stage.Effort) && sameSpares {
+		return item
+	}
+	requested := crewMemberWords(asked)
+	if len(asked.Backups) > 0 {
+		backups := []map[string]any{}
+		for _, b := range asked.Backups {
+			backups = append(backups, crewMemberWords(b))
+		}
+		requested["backups"] = backups
+	}
+	item["requested"], item["changed"] = requested, workOrderCrewNote
+	return item
+}
+
+// crewMemberIs reports whether a crew line's member is the agent, model and effort given; a model or effort it leaves out is any.
+func crewMemberIs(m gaffer.WorkOrderMember, tool, model, effort string) bool {
+	return m.Tool == tool && (m.Model == "" || m.Model == model) && (m.Effort == "" || m.Effort == effort)
+}
+
+func crewMemberWords(m gaffer.WorkOrderMember) map[string]any {
+	words := map[string]any{"agent": m.Tool}
+	if m.Model != "" {
+		words["model"] = m.Model
+	}
+	if m.Effort != "" {
+		words["effort"] = m.Effort
+	}
+	return words
+}
+
 func mcpStageWho(stage store.GafferOutcomeStage) map[string]any {
 	item := map[string]any{"kind": stage.Kind, "name": stage.Label(), "agent": stage.Tool}
 	if stage.Model != "" {
@@ -1370,6 +1417,17 @@ func mcpStageWho(stage store.GafferOutcomeStage) map[string]any {
 	return item
 }
 
+// factoryLimits is the review budget and hours a start that names none takes:
+// the ones the person last started an outcome with in New Factory outcome,
+// else reet's 12 reviews and 24 hours. A caller cannot name others. from says
+// which, in words.
+func (s *server) factoryLimits(uid int64) (maxReviews, hours int, from string) {
+	if r, h, err := s.st.FactoryLimitsFor(uid); err == nil && r >= 1 && r <= 48 && h >= 1 && h <= 168 {
+		return r, h, "your last New Factory outcome"
+	}
+	return 12, 24, "reet's default"
+}
+
 // mcpStartInput is everything a start settles before it saves anything: the
 // pipelines of its work order or arguments, the crew a connection the person
 // allowed to choose one has applied, the pathway, each stage's skills and the
@@ -1393,7 +1451,7 @@ func (s *server) mcpStartInput(uid int64, access mcpAccess, args map[string]any)
 		if cerr != nil || !caps.Capabilities.ACP {
 			return in, "", false, false, errors.New("This project’s machine has not reported that it can run agent chats: it is offline, has never connected, or is too old. Nothing was started.")
 		}
-		if _, ok := caps.Capabilities.ChatAgent(str("agent")); !ok && terminalproto.ReviewedChatTool(str("agent")) {
+		if chatAgentMissing(caps.Capabilities, str("agent")) {
 			return in, "", false, false, errors.New("That agent cannot run a Gaffer chat on this project's machine right now: it is not installed there, is out of date, or its chat is switched off for this account. Nothing was started.")
 		}
 		// Each pipeline in a reet microVM: by default where the machine can and the plan fits, and always
@@ -1454,7 +1512,8 @@ func (s *server) mcpStartInput(uid int64, access mcpAccess, args map[string]any)
 		}
 		controller = access.Connection.ID
 	}
-	in = gaffer.OutcomeInput{ControllerID: controller, Objective: objective, ProjectID: str("project_id"), Tool: str("agent"), Model: str("model"), Effort: str("effort"), Sessions: pipelines, EachInVM: eachInVM, VMIfRoom: ifRoom, BalanceBelow: balanceBelow, MaxReviews: 12, Hours: 24, Confirmed: true, AutoReport: args["reports_by_itself"] == true}
+	in = gaffer.OutcomeInput{ControllerID: controller, Objective: objective, ProjectID: str("project_id"), Tool: str("agent"), Model: str("model"), Effort: str("effort"), Sessions: pipelines, EachInVM: eachInVM, VMIfRoom: ifRoom, BalanceBelow: balanceBelow, Confirmed: true, AutoReport: args["reports_by_itself"] == true}
+	in.MaxReviews, in.Hours, _ = s.factoryLimits(uid)
 	return in, pathway, crewIgnored, choseCrew, nil
 }
 
@@ -1650,7 +1709,9 @@ func (s *server) mcpCheckWorkOrder(uid int64, access mcpAccess, args map[string]
 		steering = append(steering, map[string]any{"kind": "sendBack", "pipeline": b.Pipeline, "stage": b.Stage, "line": b.Line})
 	}
 	if len(steering) > 0 {
+		// A valid order that no MCP start or add can take: say so as a start would, with or without an agent and project.
 		out["steering"] = steering
+		out["would_start"], out["start_refusal"] = false, mcpSteerRefusal+" Nothing was started."
 		notes = append(notes, mcpSteerRefusal)
 	}
 	if len(notes) > 0 {
@@ -1659,7 +1720,7 @@ func (s *server) mcpCheckWorkOrder(uid int64, access mcpAccess, args map[string]
 	// With an agent and a project, the check does what a start does short of
 	// saving, so each stage says who would run it and a refusal is the start's
 	// own. A work order that continues an outcome is for reet_add_pipelines.
-	if agent != "" && projectID != "" && order.Continues == "" {
+	if agent != "" && projectID != "" && order.Continues == "" && len(steering) == 0 {
 		err := s.mcpStartGate(access)
 		var in gaffer.OutcomeInput
 		if err == nil {
@@ -1676,9 +1737,14 @@ func (s *server) mcpCheckWorkOrder(uid int64, access mcpAccess, args map[string]
 		for i := 0; err == nil && i < len(plan) && i < len(planned.Sessions); i++ {
 			stages := []map[string]any{}
 			for _, st := range planned.Sessions[i].Stages {
-				stages = append(stages, mcpStageWho(st))
+				stages = append(stages, withCrewAsked(mcpStageWho(st), st, order.Crew, access.Connection.ChooseCrew))
 			}
 			plan[i]["stages"] = stages
+		}
+		if err == nil {
+			_, _, from := s.factoryLimits(uid)
+			out["limits"] = map[string]any{"max_reviews": planned.MaxReviews, "hours": planned.Hours, "from": from}
+			out["environment"] = map[string]any{"project": planned.ProjectName, "folder": planned.Dir, "in_vm": planned.EachInVM, "approvals": "ask", "folder_trust": planned.Trust}
 		}
 	}
 	out["ok"], out["plan"] = true, plan

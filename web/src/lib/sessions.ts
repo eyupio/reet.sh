@@ -265,11 +265,11 @@ export function decisionsLine(s: Pick<TerminalSession, 'yolo' | 'structured' | '
 export function switchModeState(session: TerminalSession, caps: Capabilities | undefined, busy: boolean): { to: 'terminal' | 'chat'; enabled: boolean; why: string } {
   const to = session.structured ? 'terminal' : 'chat'
   const no = (why: string) => ({ to, enabled: false, why } as const)
-  if (!isChatTool(session.tool)) return no('Only an agent with a Gaffer chat can switch between Gaffer and its TUI.')
+  if (!isChatTool(session.tool)) return no('Only an agent that can run as a chat can switch between the chat and its TUI.')
   if (session.state !== 'running') return no('Only a running session can switch.')
-  if (to === 'chat' && !session.acpSessionId) return no('This session started in the agent’s TUI, so Gaffer cannot pick up its conversation.')
+  if (to === 'chat' && !session.acpSessionId) return no('This session started in the agent’s TUI, so a chat cannot pick up its conversation.')
   // The controller also requires the agent to be one of the machine's launch tools (Capabilities.SessionModeFor); an absent list is unknown.
-  if (caps?.sessionMode !== true || (session.tool !== 'opencode' && caps.sessionModeAgents !== true) || (caps.tools && !caps.tools.includes(session.tool as string)) || (to === 'chat' && structuredAgent(caps, session.tool)?.history !== true)) return no('Update reet on this machine to switch between Gaffer and the agent’s TUI.')
+  if (caps?.sessionMode !== true || (session.tool !== 'opencode' && caps.sessionModeAgents !== true) || (caps.tools && !caps.tools.includes(session.tool as string)) || (to === 'chat' && structuredAgent(caps, session.tool)?.history !== true)) return no('Update reet on this machine to switch between the chat and the agent’s TUI.')
   // The agent's resume flag needs the id; the controller refuses with this same sentence (session_mode_no_conversation), and
   // as there, an old machine is named first.
   if (to === 'terminal' && !session.acpSessionId) return no('This session has no saved conversation yet, so it cannot move to the agent’s TUI.')
@@ -280,7 +280,7 @@ export function switchModeState(session: TerminalSession, caps: Capabilities | u
 /** Why the switch cannot be used now, for its title and accessible description: a switch already running (named by the TUI it
  *  goes to), else switchModeState's reason, else another action holding the session (actionBusy). Empty only when it can. */
 export function switchWhy(state: { why: string }, switchingTo: string | undefined, actionBusy: boolean): string {
-  if (switchingTo) return `Switching to ${switchingTo === 'Gaffer' ? switchingTo : `the ${switchingTo}`}…`
+  if (switchingTo) return `Switching to ${switchingTo === 'Chat' ? 'the chat' : `the ${switchingTo}`}…`
   if (state.why) return state.why
   return actionBusy ? 'Another action on this session is running.' : ''
 }

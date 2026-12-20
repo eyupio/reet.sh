@@ -92,6 +92,8 @@ function onDesk(f,{only=false,fail=false}={}){
 async function open(width,theme='light',change=()=>{},height){
  const f=fixture();change(f)
  const w=await openWorkspace(browser,{width,height:height||(width<500?844:width<1000?1112:900),theme,touch:width<1000,routes:f.routes})
+ // Keep age labels relative to the fixture even when earlier browser cases take over a minute.
+ await w.page.clock.setFixedTime(now)
  await w.page.addInitScript(()=>{window.EventSource=class{addEventListener(){}close(){}}})
  await w.page.goto(`${base}/`)
  return {...w,f}
@@ -342,6 +344,14 @@ try{
   try{
    await expect(entries(page)).toHaveCount(many?10:7)
    const settled=()=>expect.poll(()=>page.evaluate(()=>new Promise(done=>{const el=document.querySelector('.gaffer-launcher');if(!el)return done(false);const a=el.getBoundingClientRect();requestAnimationFrame(()=>requestAnimationFrame(()=>{const b=el.getBoundingClientRect();done(el.style.getPropertyValue('--launcher-clearance')!==''&&a.top===b.top&&a.left===b.left)}))}))).toBe(true)
+   // Under load the scroll event, which is what moves the button, can arrive a frame or two after the scroll itself, after
+   // the button has looked still for two frames. So a scroll that moved the page waits for its own event before settling.
+   const scrolled=async act=>{
+    const before=await page.evaluate(()=>{window.__scrollSeen=new Promise(done=>document.addEventListener('scroll',done,{once:true,capture:true}));return scrollY})
+    await act()
+    if(await page.evaluate(()=>scrollY)!==before)await page.evaluate(()=>window.__scrollSeen)
+    await settled()
+   }
    const under=()=>page.evaluate(()=>{
     const r=document.querySelector('.gaffer-launcher').getBoundingClientRect(),hit=[]
     const controls=[...document.querySelectorAll('.waiting-list button,.waiting-list a[href]')]
@@ -352,13 +362,13 @@ try{
     }
     return {hit,onScreen:r.top>=0&&r.bottom<=innerHeight}
    })
-   await page.evaluate(()=>scrollTo(0,0));await settled()
+   await scrolled(()=>page.evaluate(()=>scrollTo(0,0)))
    expect(await under()).toEqual({hit:[],onScreen:true})
    await page.screenshot({path:`${shots}/home-launcher-${width}${many?'-crowded':''}-top.png`})
    // Scrolled part-way through ten rows spaced closer than the button is tall there is no gap anywhere in view, and then
    // the button may cover only a sliver of a button's corner, never its label (a quarter of it at most).
    if(many)for(let y=70;y<=2100;y+=70){
-    await page.evaluate(y=>scrollTo(0,y),y);await settled()
+    await scrolled(()=>page.evaluate(y=>scrollTo(0,y),y))
     const worst=await page.evaluate(()=>{
      const r=document.querySelector('.gaffer-launcher').getBoundingClientRect();let most=0
      for(const node of document.querySelectorAll('.waiting-list button,.waiting-list a[href]')){
@@ -369,12 +379,12 @@ try{
     })
     expect(worst.onScreen,`scrolled to ${y}`).toBe(true);expect(worst.most,`scrolled to ${y}`).toBeLessThanOrEqual(.25)
    }
-   await page.evaluate(()=>scrollTo(0,0));await settled()
+   await scrolled(()=>page.evaluate(()=>scrollTo(0,0)))
    const last=page.locator('.waiting-list > li').last()
-   await last.scrollIntoViewIfNeeded();await settled()
+   await scrolled(()=>last.scrollIntoViewIfNeeded())
    expect(await under()).toEqual({hit:[],onScreen:true})
    await page.screenshot({path:`${shots}/home-launcher-${width}${many?'-crowded':''}-list-end.png`})
-   await page.evaluate(()=>scrollTo(0,document.scrollingElement.scrollHeight));await settled()
+   await scrolled(()=>page.evaluate(()=>scrollTo(0,document.scrollingElement.scrollHeight)))
    expect(await under()).toEqual({hit:[],onScreen:true})
    await page.screenshot({path:`${shots}/home-launcher-${width}${many?'-crowded':''}-end.png`})
    expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
@@ -475,8 +485,9 @@ try{
   try{
    await expect(section(page,'Waiting for you')).toContainText('Nothing is waiting for you.')
    await page.getByRole('group',{name:'Home view',exact:true}).getByRole('button',{name:'Continue working',exact:true}).click()
-   await expect(page.getByRole('region',{name:'Nothing running outside your Desks.',exact:true})).toBeVisible()
-   await expect(page.getByRole('region',{name:'No sessions running.',exact:true})).toHaveCount(0)
+   const start=section(page,'Start work')
+   await expect(start.getByText('Nothing running outside your Desks.',{exact:true})).toBeVisible()
+   await expect(start).not.toContainText('No sessions running.')
    await expect(page.getByRole('region',{name:'On your Desks',exact:true})).toContainText('2 shells running')
    await expect(page.locator('.workspace-heading .counts')).toHaveText('0 waiting for you · 2 shells on Desks')
    await expect(page.getByRole('main')).not.toContainText('Desk idle shell')

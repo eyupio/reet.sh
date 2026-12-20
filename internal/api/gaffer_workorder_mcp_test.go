@@ -302,6 +302,19 @@ func TestMCPWorkOrderSteeringIsPasteOnly(t *testing.T) {
 	if got := out["steering"].([]map[string]any); len(got) != 2 || got[0]["kind"] != "tell" || got[0]["pipeline"] != "Logs" || got[1]["kind"] != "sendBack" || got[1]["stage"] != "code" || got[1]["line"] != 9 {
 		t.Fatalf("steering: %+v", out["steering"])
 	}
+	// A valid document is not an executable request: the check says no start
+	// would go ahead, in the add's own words, with or without agent and project.
+	refusal := mcpSteerRefusal + " Nothing was started."
+	if out["would_start"] != false || out["start_refusal"] != refusal {
+		t.Fatalf("a steering order checked as startable: %v %v", out["would_start"], out["start_refusal"])
+	}
+	withAgent, err := s.executeMCPFactory(ctx, write, "reet_check_work_order", map[string]any{"work_order": mcpWorkOrder("continues: "+id+"\n", steer), "project_id": project, "agent": "opencode"})
+	if err != nil || withAgent["ok"] != true || withAgent["would_start"] != false || withAgent["start_refusal"] != refusal {
+		t.Fatalf("check with agent and project: %v %v", withAgent, err)
+	}
+	if _, err = s.executeMCPFactory(ctx, write, "reet_add_pipelines", map[string]any{"outcome_id": id, "confirm": true, "work_order": mcpWorkOrder("continues: "+id+"\n", steer)}); err == nil || err.Error() != refusal {
+		t.Fatalf("the add's refusal is not what the check said: %v", err)
+	}
 	for _, tc := range []struct{ tool, order string }{
 		{"reet_add_pipelines", mcpWorkOrder("continues: "+id+"\n", steer+"\n"+mcpOrderBody)},
 		{"reet_start_outcome", mcpWorkOrder("objective: Ship it.\n", mcpOrderBody+"\n"+steer)},
@@ -315,5 +328,67 @@ func TestMCPWorkOrderSteeringIsPasteOnly(t *testing.T) {
 	}
 	if o, _ := s.st.GafferOutcomeFor(user.ID, id); len(o.Sessions) != 1 {
 		t.Fatalf("a pipeline was added: %d", len(o.Sessions))
+	}
+}
+
+// The start example in factory-contract's mcp.md is a call the tool schema
+// takes, with the request_id every start needs; sent, it starts the outcome,
+// and sent again with that request_id it starts nothing more.
+func TestFactoryContractStartExampleIsAStartTheSchemaTakes(t *testing.T) {
+	t.Parallel()
+	doc := contractTopic(t, "mcp.md")
+	_, rest, ok := strings.Cut(doc, "## Starting\n")
+	_, rest, ok2 := strings.Cut(rest, "```json\n")
+	block, _, ok3 := strings.Cut(rest, "\n```\n")
+	if !ok || !ok2 || !ok3 {
+		t.Fatal("mcp.md has no json example under Starting")
+	}
+	var args map[string]any
+	if err := json.Unmarshal([]byte(block), &args); err != nil {
+		t.Fatalf("the example is not JSON: %v", err)
+	}
+	if err := mcpInputSchemas["reet_start_outcome"].Validate(args); err != nil {
+		t.Fatalf("the example does not match reet_start_outcome's schema: %v", err)
+	}
+	if id, _ := args["request_id"].(string); id == "" || args["confirm"] != true {
+		t.Fatalf("the example lacks request_id or confirm: %v", args)
+	}
+	if _, problems := gaffer.ParseWorkOrder(args["work_order"].(string)); len(problems) > 0 {
+		t.Fatalf("the example's work order does not parse: %v", problems)
+	}
+	s, user, write, project, _ := factoryMCPPathways(t)
+	args["project_id"] = project
+	ctx := context.Background()
+	out, err := s.executeMCPFactory(ctx, write, "reet_start_outcome", args)
+	if err != nil || out["applied"] != true {
+		t.Fatalf("start: %v %v", out, err)
+	}
+	again, err := s.executeMCPFactory(ctx, write, "reet_start_outcome", args)
+	if err != nil || again["applied"] != false {
+		t.Fatalf("retry: %v %v", again, err)
+	}
+	if rows, _ := s.st.GafferOutcomesFor(user.ID); len(rows) != 1 {
+		t.Fatalf("a retry under the same request_id started %d outcomes", len(rows))
+	}
+}
+
+// A crew line whose first choice is the stage's but whose backups are not is
+// still a crew asked for and not applied: the stage says so, with the backups.
+func TestACrewLineWithOtherBackupsIsMarkedWhenNotApplied(t *testing.T) {
+	stage := store.GafferOutcomeStage{Kind: "review", Tier: "heavy", Tool: "opencode", Model: "deep/reviewer", Effort: "high",
+		Backup: &store.GafferStageAgent{Tool: "claude", Model: "sonnet"}}
+	same := map[string]gaffer.WorkOrderMember{"heavy": {Tool: "opencode", Model: "deep/reviewer", Backups: []gaffer.WorkOrderMember{{Tool: "claude", Model: "sonnet"}}}}
+	if item := withCrewAsked(map[string]any{}, stage, same, false); item["requested"] != nil {
+		t.Fatalf("the crew the stage runs on was marked: %v", item)
+	}
+	other := map[string]gaffer.WorkOrderMember{"heavy": {Tool: "opencode", Model: "deep/reviewer", Backups: []gaffer.WorkOrderMember{{Tool: "codex"}}}}
+	item := withCrewAsked(map[string]any{}, stage, other, false)
+	asked, _ := item["requested"].(map[string]any)
+	backups, _ := asked["backups"].([]map[string]any)
+	if item["changed"] != workOrderCrewNote || len(backups) != 1 || backups[0]["agent"] != "codex" {
+		t.Fatalf("other backups were not marked: %v", item)
+	}
+	if item := withCrewAsked(map[string]any{}, stage, other, true); item["requested"] != nil {
+		t.Fatalf("an applied crew was marked: %v", item)
 	}
 }

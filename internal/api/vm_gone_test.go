@@ -2,10 +2,12 @@ package api
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
@@ -94,5 +96,26 @@ func TestASessionOfADestroyedVMCanBeArchived(t *testing.T) {
 		if a == vm.Host {
 			t.Fatalf("the VM's record stayed with nothing left to open: %v", f.enrolled(t))
 		}
+	}
+}
+
+// Gaffer's tool refuses a destroyed VM with the reason, by id or by name, and sends nothing.
+func TestGafferCannotStartOnADestroyedVM(t *testing.T) {
+	f, vm, _, _ := destroyedVM(t)
+	for _, machine := range []string{vm.ID, vm.Host} {
+		_, err := f.srv.s.gafferStartAgentSession(context.Background(), f.uid, map[string]any{"machine": machine, "agent": "claude", "prompt": "Hello"})
+		if err == nil || !strings.Contains(err.Error(), "was destroyed") || !strings.Contains(err.Error(), "Nothing was started.") {
+			t.Fatalf("starting on %s: %v", machine, err)
+		}
+	}
+}
+
+// A Factory stage on a destroyed VM is refused with the reason, as a start that
+// surely did not happen, not as a machine that did not answer.
+func TestAFactoryStageCannotStartOnADestroyedVM(t *testing.T) {
+	f, vm, _, _ := destroyedVM(t)
+	_, _, err := outcomeStarter{s: f.srv.s}.StartOutcomeSession(context.Background(), f.uid, gaffer.OutcomeLaunch{AgentID: vm.ID, RequestID: terminalbroker.ID(), Title: "Export API · Code", Tool: "claude", Prompt: "Add the export."})
+	if err == nil || !strings.Contains(err.Error(), "was destroyed") || errors.Is(err, gaffer.ErrLaunchUnknown) {
+		t.Fatalf("a stage on a destroyed VM: %v", err)
 	}
 }

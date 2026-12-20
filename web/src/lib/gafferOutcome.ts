@@ -80,7 +80,7 @@ export function objectiveBlocker(input: { objective: string; project: boolean; m
   if (bytes(input.objective.trim()) > MAX_OBJECTIVE_BYTES) return `Keep the outcome within ${MAX_OBJECTIVE_BYTES.toLocaleString('en-GB')} bytes.`
   if (!input.project) return 'Choose the project the sessions work in.'
   if (!input.machineReady) return 'That project’s machine is not connected.'
-  if (!input.agent) return 'That machine has no agent that can run a Gaffer chat.'
+  if (!input.agent) return 'That machine has no agent that can run as a chat.'
   if (input.room < 1) return 'Gaffer is already following ten sessions. Pause or stop one first.'
   return ''
 }
@@ -444,20 +444,48 @@ export function pathwayStageOverridesPayload(
   return out.length ? out : undefined
 }
 /** Finds the server-resolved skills for one stage (or split stage part) from a checkGafferOutcome answer. */
+/** A stage as the plan check answered it: its skills and, from controllers that send them, what it will start on. */
+export type CheckedStage = { stage: string; part?: string; skills: { id: string; name: string }[]; agent?: string; model?: string; effort?: string; backups?: string[] }
+
+/** The stage of the plan check that a stage on screen is: by its index when that is the same stage, else by name and part. */
+export function checkedStage(
+  planSkills: { pipelines: { title: string; stages: CheckedStage[] }[] } | null | undefined,
+  pipelineIndex: number,
+  stageKeyOrName: string,
+  part?: string,
+  stageIndex?: number,
+): CheckedStage | undefined {
+  const stages = planSkills?.pipelines?.[pipelineIndex]?.stages
+  if (!stages?.length) return undefined
+  if (stageIndex !== undefined && stages[stageIndex] && stages[stageIndex].stage === stageKeyOrName && (part === undefined || (stages[stageIndex].part ?? '') === part)) {
+    return stages[stageIndex]
+  }
+  return stages.find(s => s.stage === stageKeyOrName && (part === undefined ? !s.part : (s.part ?? '') === part))
+}
+
 export function matchedStageSkills(
-  planSkills: { pipelines: { title: string; stages: { stage: string; part?: string; skills: { id: string; name: string }[] }[] }[] } | null | undefined,
+  planSkills: { pipelines: { title: string; stages: CheckedStage[] }[] } | null | undefined,
   pipelineIndex: number,
   stageKeyOrName: string,
   part?: string,
   stageIndex?: number,
 ): { id: string; name: string }[] {
-  const stages = planSkills?.pipelines?.[pipelineIndex]?.stages
-  if (!stages?.length) return []
-  if (stageIndex !== undefined && stages[stageIndex] && stages[stageIndex].stage === stageKeyOrName && (part === undefined || (stages[stageIndex].part ?? '') === part)) {
-    return stages[stageIndex].skills
+  return checkedStage(planSkills, pipelineIndex, stageKeyOrName, part, stageIndex)?.skills ?? []
+}
+
+/** What a stage starts on beside what the person sees chosen for it. A blank choice shows the check's agent, model and
+ *  effort as filled in (the defaults the person starred); a choice the check answers differently is a change, said in
+ *  `changed`, so it is seen before the start. No check, or a controller that does not say, leaves the choice as it is. */
+export function startsOn(chosen: { tool: string; model?: string; effort?: string }, checked: CheckedStage | undefined): { tool: string; model: string; effort: string; filled: { tool: boolean; model: boolean; effort: boolean }; changed: string } {
+  const out = { tool: chosen.tool, model: chosen.model ?? '', effort: chosen.effort ?? '', filled: { tool: false, model: false, effort: false }, changed: '' }
+  if (!checked?.agent) return out
+  const differs: string[] = []
+  for (const [key, said] of [['tool', checked.agent], ['model', checked.model ?? ''], ['effort', checked.effort ?? '']] as const) {
+    if (!out[key]) { out[key] = said; out.filled[key] = !!said }
+    else if (said !== out[key]) { differs.push(`${said || 'its default'} instead of ${out[key]}`); out[key] = said }
   }
-  const found = stages.find(s => s.stage === stageKeyOrName && (part === undefined ? !s.part : (s.part ?? '') === part))
-  return found?.skills ?? []
+  if (differs.length) out.changed = `Starts on ${differs.join(', ')}.`
+  return out
 }
 
 /** A backup as it is sent with a stage. */

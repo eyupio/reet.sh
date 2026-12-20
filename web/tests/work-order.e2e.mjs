@@ -356,10 +356,10 @@ try{
       const why='The work order names “reports-api”, which does not match exactly one of your projects. Choose the project it should run in, then read the work order again.'
       await expect(dialog.getByText(why,{exact:true})).toBeVisible()
       await expect(select).toHaveAttribute('aria-describedby',/unmatched/)
-      // The note sits under Project without stretching the Agent field beside it.
+      // The note sits under Project without stretching the Sessions field beside it.
       const agent=dialog.getByRole('combobox',{name:'Agent',exact:true})
       expect(await agent.evaluate(el=>el.selectedOptions[0]?.textContent)).toBe('Choose a project first')
-      const [p,a]=[await select.boundingBox(),await agent.boundingBox()]
+      const [p,a]=[await select.boundingBox(),await dialog.getByRole('combobox',{name:'Sessions',exact:true}).boundingBox()]
       expect(Math.abs(a.height-p.height)).toBeLessThanOrEqual(1)
       if(width>500)expect(Math.abs(a.y-p.y)).toBeLessThanOrEqual(1)
       expect(await holeAfterFields(dialog)).toBeLessThanOrEqual(48)
@@ -739,6 +739,27 @@ try{
     }finally{await w.context.close()}
   }
   console.log('ok - the task is added to the prompt as it is typed, and copied with it')
+  // An outcome described for Gaffer becomes the outside agent's task when the way changes, and comes back, never typed twice.
+  {
+    const {w,dialog}=await open(1440,'light')
+    try{
+      await dialog.getByRole('textbox',{name:'Outcome',exact:true}).fill('Add a CSV export to the reports page.')
+      await bringWay(dialog)
+      await expect(dialog.getByRole('textbox',{name:'Your task',exact:true})).toHaveValue('Add a CSV export to the reports page.')
+      await expect(dialog.getByRole('textbox',{name:'Paste the work order your agent writes',exact:true})).toHaveValue('')
+      await expect(dialog.getByText(/This does not look like a work order/)).toHaveCount(0)
+      await dialog.getByRole('radio',{name:'Describe it to Gaffer',exact:true}).check()
+      await expect(dialog.getByRole('textbox',{name:'Outcome',exact:true})).toHaveValue('Add a CSV export to the reports page.')
+      // Edited and moved again, the outside agent gets the edit, and the work order box stays empty.
+      await dialog.getByRole('textbox',{name:'Outcome',exact:true}).fill('Add a PDF export to the reports page.')
+      await bringWay(dialog)
+      await expect(dialog.getByRole('textbox',{name:'Your task',exact:true})).toHaveValue('Add a PDF export to the reports page.')
+      await expect(dialog.getByRole('textbox',{name:'Paste the work order your agent writes',exact:true})).toHaveValue('')
+      await expect(dialog.getByText(/This does not look like a work order/)).toHaveCount(0)
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - the outcome carries to the outside agent task and back, again after an edit')
   // The copy starts inside the click, before the crew list has come back, so a browser that copies only during the
   // click takes it; the text it is given holds the crew block once the list arrives.
   {
@@ -855,6 +876,68 @@ try{
     }finally{await w.context.close()}
   }
   console.log('ok - the imported plan shows stage assignments and keeps approval in reach')
+
+  // Confirm launch shows what each stage starts on, as the plan check answered it: a model left blank shows the
+  // default the person starred, and a choice the controller answers differently is said before the start.
+  for(const [width,theme] of [[390,'light'],[390,'dark'],[1440,'light'],[1440,'dark']]){
+    const {f,w,page,dialog}=await open(width,theme)
+    try{
+      const on=(stage,agent,model,effort,part)=>({stage,...(part?{part}:{}),skills:[],agent,model,effort,backups:[]})
+      await page.route('**/api/v2/gaffer/outcomes/check',route=>route.fulfill({json:{pipelines:[{title:'Export endpoint',stages:[
+        on('plan','claude','sonnet','high'),on('code','claude','opus','high','Streaming writer'),on('code','claude','opus','high','Endpoint and auth'),
+        on('review','codex','gpt-5.3-codex','medium'),on('test','codex','gpt-5.3-codex','medium'),on('pr','codex','gpt-5.3-codex','medium'),on('verify','codex','gpt-5.3-codex','medium')]}],
+        limits:{maxReviews:12,hours:24},environment:{project:'reports-api',folder:'/work/reports',inVm:false,yolo:false,trust:false}}}))
+      await paste(dialog,example)
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await dialog.getByRole('button',{name:'Review 1 pipeline',exact:true}).click()
+      await expect(dialog.getByRole('heading',{name:'Confirm launch'})).toBeFocused()
+      const rows=dialog.locator('.check-pipeline .assignment')
+      await expect(rows).toHaveCount(6)
+      await expect(rows.nth(0).locator('.row')).toContainText('sonnet')
+      await expect(rows.nth(0).locator('.issue')).toHaveText('Check · Starts on sonnet instead of opus.')
+      await expect(rows.nth(3).locator('.row')).toContainText('gpt-5.3-codex (your default)')
+      await expect(rows.nth(3).locator('.row')).toContainText('medium (your default)')
+      await expect(rows.nth(1).locator('.issue')).toHaveCount(0)
+      expect(f.box.approved).toHaveLength(0)
+      await page.evaluate(()=>document.documentElement.scrollWidth).then(sw=>expect(sw).toBeLessThanOrEqual(width))
+      await rows.nth(0).scrollIntoViewIfNeeded()
+      await page.mouse.move(0,0);await page.screenshot({path:`${sheetShots}/confirm-starts-on-${width}-${theme}.png`})
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - confirm launch shows what each stage starts on')
+
+  // A check of an earlier plan says nothing about the plan on screen: changed after a check, until the next answer
+  // comes, the stages show what was chosen and no substitution.
+  {
+    const {w,page,dialog}=await open(1440,'light')
+    try{
+      const on=(stage,agent,model,effort,part)=>({stage,...(part?{part}:{}),skills:[],agent,model,effort,backups:[]})
+      let checks=0
+      await page.route('**/api/v2/gaffer/outcomes/check',route=>{
+        if(++checks>1)return
+        return route.fulfill({json:{pipelines:[{title:'Export endpoint',stages:[on('plan','claude','sonnet','high')]}],limits:{maxReviews:12,hours:24},environment:{project:'reports-api',folder:'/work/reports',inVm:false,yolo:false,trust:false}}})
+      })
+      await paste(dialog,example)
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await dialog.getByRole('button',{name:'Review 1 pipeline',exact:true}).click()
+      await expect(dialog.getByRole('heading',{name:'Confirm launch'})).toBeFocused()
+      const first=dialog.locator('.check-pipeline .assignment').nth(0)
+      await expect(first.locator('.issue')).toHaveText('Check · Starts on sonnet instead of opus.')
+      // Changed back on the sheet, the plan is checked again, and that answer never comes.
+      await dialog.getByRole('button',{name:'Back to pipeline'}).click()
+      await dialog.locator('details.sheet-launch > summary').click()
+      await dialog.locator('details.sheet-launch details.limit-editor > summary').click()
+      await dialog.getByRole('spinbutton',{name:'Review budget'}).fill('9')
+      await expect.poll(()=>checks).toBe(2)
+      await dialog.getByRole('button',{name:'Review 1 pipeline',exact:true}).click()
+      await expect(dialog.getByRole('heading',{name:'Confirm launch'})).toBeFocused()
+      await expect(first.locator('.issue')).toHaveCount(0)
+      await expect(first.locator('.row')).toContainText('opus')
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - confirm launch ignores a check of an earlier plan')
 
   // A contract can be approved for a named MCP connection only after a dry run.
   {

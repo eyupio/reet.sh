@@ -684,6 +684,11 @@ set to merge by itself carries on to its merge stage. **Send back** asks for the
 notes are required when no criterion is marked **Needs work**). That stage and the later ones are done again in a fresh
 session in the same folder and branch, and the agent is told which criteria failed or were not verified, and your notes.
 
+A pipeline is sent back at most 3 times without you. Every send-back counts, yours, an MCP connection's and Gaffer's
+verify rounds alike, and the pipeline keeps the latest of them. Past 3, Gaffer and MCP no longer send it back: the
+delivery waits for your review, and its note lists each send-back, by whom, to which stage and why. You can still send
+it back yourself.
+
 If something changed while you were looking (a new commit arrived, someone added evidence or edited the criteria, a
 GitHub check changed state, or the delivery was already decided) the decision is refused, the card says what changed, reads the review again and keeps what you typed, so
 you can decide again on what is now shown. A decision names the criteria revision, the review revision, the commit and

@@ -781,13 +781,23 @@ func MergesByItself(o store.GafferOutcome, row store.GafferOutcomeSession) bool 
 // every one after it are to do again, in a fresh session in the same folder
 // and branch; the agent is told why. Nothing already committed is undone.
 func (s *Service) SendPipelineBack(uid int64, id, key, kind, reason string) (store.GafferOutcome, error) {
-	return s.SendPipelineBackAsSeen(uid, id, key, kind, reason, nil)
+	return s.sendPipelineBackAs(uid, id, key, kind, reason, nil, sentByPerson)
+}
+
+// SendPipelineBackByMCP is SendPipelineBack for an MCP connection: it is held
+// to the send-back limit, which the person is not.
+func (s *Service) SendPipelineBackByMCP(uid int64, id, key, kind, reason string) (store.GafferOutcome, error) {
+	return s.sendPipelineBackAs(uid, id, key, kind, reason, nil, sentByMCP)
 }
 
 // SendPipelineBackAsSeen is SendPipelineBack for a person who was shown the
 // stage in hand (seen, nil for none): a pipeline no longer at it is not sent
 // back, judged again in the write itself.
 func (s *Service) SendPipelineBackAsSeen(uid int64, id, key, kind, reason string, seen *StageSeen) (store.GafferOutcome, error) {
+	return s.sendPipelineBackAs(uid, id, key, kind, reason, seen, sentByPerson)
+}
+
+func (s *Service) sendPipelineBackAs(uid int64, id, key, kind, reason string, seen *StageSeen, by string) (store.GafferOutcome, error) {
 	if _, err := s.chatPrincipal(uid); err != nil {
 		return store.GafferOutcome{}, err
 	}
@@ -798,9 +808,51 @@ func (s *Service) SendPipelineBackAsSeen(uid int64, id, key, kind, reason string
 	if !validSendBackReason(reason) {
 		return store.GafferOutcome{}, invalid("back", "Say why it is being sent back, in up to 2,000 UTF-8 bytes of plain text.")
 	}
-	return s.sendPipelineBack(uid, id, key, kind, func(from string) string {
+	return s.sendPipelineBack(uid, id, key, kind, by, func(from string) string {
 		return "Sent back from the " + from + " stage. " + clipBytes(reason, 1500)
 	}, nil, nil, seen)
+}
+
+// Who sends a pipeline back, as its send-back log records it.
+const (
+	sentByPerson = "person"
+	sentByMCP    = "mcp"
+	sentByGaffer = "gaffer"
+	sentByGate   = "gate"
+)
+
+// maxSendBacks is how many times a pipeline is sent back, by anyone, before
+// only the person may send it back again (the person's choice, 20 December
+// 2026). Gaffer's verify rounds count towards it.
+const maxSendBacks = 3
+
+// sendBackLimit is the refusal of a send-back past maxSendBacks by anyone but
+// the person, with what was tried.
+func sendBackLimit(row store.GafferOutcomeSession) error {
+	return deliveryConflict("send_back_limit", "This pipeline has been sent back "+strconv.Itoa(row.SendBacks)+" times, the most it is sent back without you. "+sendBackHistory(row)+"It is left to you: accept it, send it back yourself, or stop it.")
+}
+
+// sendBackReason is what a send-back's log keeps of the words its stage was
+// told: the reason, without the first sentence that says where it came from.
+func sendBackReason(words string) string {
+	if i := strings.Index(words, ". "); i >= 0 {
+		words = words[i+2:]
+	}
+	return clipBytes(words, 240)
+}
+
+// sendBackHistory lists the latest send-backs of a pipeline, oldest first, as
+// one or more sentences, each ending in a space; "" for none.
+func sendBackHistory(row store.GafferOutcomeSession) string {
+	out := ""
+	for _, b := range row.SendBackLog {
+		who := map[string]string{sentByPerson: "you", sentByMCP: "an MCP connection", sentByGaffer: "Gaffer's verify", sentByGate: "the merge gate"}[b.By]
+		if who == "" {
+			who = "someone"
+		}
+		out += "Sent back to " + b.Stage + " by " + who + ": " + clipBytes(b.Reason, 160) + " "
+	}
+	return out
 }
 
 // StageSeen is the stage in hand a person was shown for a pipeline: its name
@@ -874,7 +926,11 @@ func validSendBackReason(reason string) bool {
 // record then notes the decision on the pipeline, saved with the rest. With
 // neither, this is the person's plain send-back, which is not for a pipeline
 // waiting on its delivery review: that decision is recorded.
-func (s *Service) sendPipelineBack(uid int64, id, key, kind string, why func(from string) string, check func(row store.GafferOutcomeSession) error, record func(row *store.GafferOutcomeSession), seen *StageSeen) (store.GafferOutcome, error) {
+//
+// by says who sends it back (sentByPerson and the others). Every send-back is
+// counted and logged on the pipeline; past maxSendBacks only the person's
+// goes through, and anyone else's is refused with errSendBackLimit's words.
+func (s *Service) sendPipelineBack(uid int64, id, key, kind, by string, why func(from string) string, check func(row store.GafferOutcomeSession) error, record func(row *store.GafferOutcomeSession), seen *StageSeen) (store.GafferOutcome, error) {
 	o, err := s.store.GafferOutcomeFor(uid, id)
 	if err != nil {
 		return o, err
@@ -896,6 +952,9 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind string, why func(fro
 		if err := seen.moved(o, *piece, "sent back"); err != nil {
 			return s.outcomeView(o), err
 		}
+	}
+	if piece != nil && by != sentByPerson && piece.SendBacks >= maxSendBacks {
+		return s.outcomeView(o), sendBackLimit(*piece)
 	}
 	if piece != nil && check != nil {
 		// Decided or moved on meanwhile: nothing of the pipeline as it is now is touched.
@@ -966,6 +1025,10 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind string, why func(fro
 			if refused = seen.moved(*o, *row, "sent back"); refused != nil {
 				return false
 			}
+			if by != sentByPerson && row.SendBacks >= maxSendBacks {
+				refused = sendBackLimit(*row)
+				return false
+			}
 			if check != nil {
 				if refused = check(*row); refused != nil {
 					return false
@@ -992,6 +1055,11 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind string, why func(fro
 				carryUsage(&row.Stages[j], prev)
 			}
 			row.Stages[target].SentBack = why(from)
+			row.SendBacks++
+			row.SendBackLog = append(row.SendBackLog, store.GafferSendBack{By: by, Stage: kind, Reason: sendBackReason(row.Stages[target].SentBack), At: time.Now().UnixMilli()})
+			if extra := len(row.SendBackLog) - store.MaxGafferSendBackLog; extra > 0 {
+				row.SendBackLog = append([]store.GafferSendBack(nil), row.SendBackLog[extra:]...)
+			}
 			raiseTier(&row.Stages[target], crew, o.Trust, stageYolo(*o, row.Stages[target]))
 			// Work that is done again is delivered again: an earlier acceptance
 			// was of what is now being changed.

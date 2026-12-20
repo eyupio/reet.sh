@@ -130,7 +130,7 @@ func (s *Service) verifyDecides(ctx context.Context, uid int64, id, key string) 
 			audit("gaffer-delivery-accepted")
 		}
 		s.wakeOutcomes()
-	case len(failed) > 0 && item.VerifyRounds < maxVerifyRounds && view.DefaultStage != "":
+	case len(failed) > 0 && item.VerifyRounds < maxVerifyRounds && item.SendBacks < maxSendBacks && view.DefaultStage != "":
 		decision.Decision, decision.Stage = "send_back", view.DefaultStage
 		decision.Notes = "The verify stage found " + criteriaNamed(failed) + " needing work. Round " + strconv.Itoa(item.VerifyRounds+1) + " of " + strconv.Itoa(maxVerifyRounds) + "."
 		words := sentBackFrom("the verify stage", view, "")
@@ -143,7 +143,7 @@ func (s *Service) verifyDecides(ctx context.Context, uid int64, id, key string) 
 			}
 			return nil
 		}
-		if _, err := s.sendPipelineBack(uid, id, key, decision.Stage, func(string) string { return words }, guard, func(row *store.GafferOutcomeSession) {
+		if _, err := s.sendPipelineBack(uid, id, key, decision.Stage, sentByGaffer, func(string) string { return words }, guard, func(row *store.GafferOutcomeSession) {
 			record(row)
 			row.VerifyRounds++
 		}, nil); err == nil {
@@ -152,6 +152,8 @@ func (s *Service) verifyDecides(ctx context.Context, uid int64, id, key string) 
 	default:
 		note := "Delivery review. "
 		switch {
+		case len(failed) > 0 && item.SendBacks >= maxSendBacks:
+			note += "The verify stage still finds " + criteriaNamed(failed) + " needing work, and the pipeline has been sent back " + strconv.Itoa(item.SendBacks) + " times, the most it is sent back without you. " + strings.TrimSpace(sendBackHistory(item))
 		case len(failed) > 0:
 			note += "The verify stage still finds " + criteriaNamed(failed) + " needing work after " + strconv.Itoa(maxVerifyRounds) + " rounds sent back by itself."
 		case len(unsure) > 0:

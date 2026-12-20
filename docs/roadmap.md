@@ -87,7 +87,7 @@ Design first for one developer with one machine and one agent. The same experien
 
 **Ship when** a fixture survives a controller restart, worker disconnect, failed check, changed PR head and lost approval response. It produces one delivery, refuses outdated evidence and never merges twice. Run a supervised trial on a disposable repository before enabling unattended work.
 
-**Status** — planned as 4A (never deliver twice or on stale evidence), 4B (a next action for every stuck item in Home), 4C (one project delivery policy) and 4D (feedback back to the worker, within a limit). A merge stage tried again after its session ended no longer starts a second merge when GitHub already has it at that commit (MERGED-ONCE-4A).
+**Status** — planned as 4A (never deliver twice or on stale evidence), 4B (a next action for every stuck item in Home), 4C (one project delivery policy) and 4D (feedback back to the worker, within a limit). A merge stage tried again after its session ended no longer starts a second merge when GitHub already has it at that commit (MERGED-ONCE-4A). Just before an accepted delivery merges, GitHub is asked about its pull request: one at another commit, with a failing check, an open review thread or changes requested goes back to review with the reason (MERGE-GATE-4A).
 
 ### Carry forward real-world checks alongside stages 2–4
 

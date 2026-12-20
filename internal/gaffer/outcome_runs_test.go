@@ -731,13 +731,13 @@ func TestPipelineHandsOverStageByStageAndWaitsForTheMerge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.s.ApproveMerge(other.ID, created.ID, ready.Key, o.Revision); !errors.Is(err, store.ErrNotFound) {
+	if _, err := r.s.ApproveMerge(other.ID, created.ID, ready.Key, o.Revision, ""); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("another account's approval: %v", err)
 	}
-	if _, err := r.s.ApproveMerge(r.p.UserID, created.ID, ready.Key, o.Revision-1); !errors.Is(err, store.ErrGafferOutcomeBusy) {
+	if _, err := r.s.ApproveMerge(r.p.UserID, created.ID, ready.Key, o.Revision-1, ""); !errors.Is(err, store.ErrGafferOutcomeBusy) {
 		t.Fatalf("stale approval: %v", err)
 	}
-	if _, err := r.s.ApproveMerge(r.p.UserID, created.ID, ready.Key, o.Revision); err != nil {
+	if _, err := r.s.ApproveMerge(r.p.UserID, created.ID, ready.Key, o.Revision, ""); err != nil {
 		t.Fatal(err)
 	}
 	merge := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 3 })
@@ -753,7 +753,7 @@ func TestPipelineHandsOverStageByStageAndWaitsForTheMerge(t *testing.T) {
 	if done.Stages[3].State != "done" {
 		t.Fatalf("done: %+v", done)
 	}
-	if _, err := r.s.ApproveMerge(r.p.UserID, created.ID, done.Key, mustOutcome(t, r, created.ID).Revision); err == nil {
+	if _, err := r.s.ApproveMerge(r.p.UserID, created.ID, done.Key, mustOutcome(t, r, created.ID).Revision, ""); err == nil {
 		t.Fatal("a finished pipeline accepted a merge approval")
 	}
 }

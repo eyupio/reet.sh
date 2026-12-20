@@ -249,6 +249,9 @@ type GafferOutcomeSession struct {
 	// stops at Ready to merge whatever AutoMerge says.
 	YoloMergeOK   bool `json:"yoloMergeOk,omitempty"`
 	MergeApproved bool `json:"mergeApproved,omitempty"`
+	// MergeApprovalID is the request ID of the person's approval, so the same
+	// approval asked again after its answer was lost is recorded once.
+	MergeApprovalID string `json:"mergeApprovalId,omitempty"`
 	// Retired are the Gaffer conversations of sessions this pipeline has left
 	// behind: a stage that was sent back, or a session that ended and was
 	// replaced. Their closed goals belong to the pipeline, not to the list of

@@ -32,6 +32,7 @@
   import { copyText } from '../clipboard'
   import { toolName } from '../agentLaunch'
   import { signalAttentionChanged } from '../attentionSignal'
+  import { attemptIds, mayHaveArrived } from './delivery'
   import ConfirmDialog from '../ConfirmDialog.svelte'
   import WorkspaceDialog from '../terminal/WorkspaceDialog.svelte'
   import GafferGoal from '../GafferGoal.svelte'
@@ -171,15 +172,21 @@
     busy = false
     await onchanged()
   }
+  // An approval whose answer was lost keeps its request ID, so approving the same pipeline again is recorded once.
+  const mergeIds = attemptIds()
   async function approve() {
     if (!merging || busy) return
     const { record, piece } = merging
     busy = true; onnotice('')
     try {
-      await approveGafferMerge(latest(record), piece.key)
+      await approveGafferMerge(latest(record), piece.key, mergeIds.idFor(`${record.id}:${piece.key}`))
+      mergeIds.clear()
       signalAttentionChanged()
       onnotice(`Merge approved for “${piece.title}”. Its agent merges once every check passes, no review thread is open and there are no conflicts.`)
-    } catch (e) { fail(e, 'The merge was not approved.') }
+    } catch (e) {
+      if (!mayHaveArrived(e)) { mergeIds.clear(); fail(e, 'The merge was not approved.') }
+      else onnotice(`${e instanceof Error && e.message ? e.message : 'No answer came back.'} The merge approval for “${piece.title}” may not have arrived. Approving again is safe: it is recorded once.`, true)
+    }
     busy = false; merging = null
     await onchanged()
   }

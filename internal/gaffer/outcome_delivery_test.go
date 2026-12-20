@@ -48,7 +48,7 @@ func toReview(t *testing.T, r *outcomeRig, id string) store.GafferOutcomeSession
 func (r *outcomeRig) approveMerge(t *testing.T, id string) {
 	t.Helper()
 	for attempt := 0; ; attempt++ {
-		_, err := r.s.ApproveMerge(r.p.UserID, id, "a", mustOutcome(t, r, id).Revision)
+		_, err := r.s.ApproveMerge(r.p.UserID, id, "a", mustOutcome(t, r, id).Revision, "")
 		if err == nil {
 			return
 		}
@@ -149,7 +149,7 @@ func TestAPipelineWithCriteriaWaitsForItsDeliveryReviewAndTheMergeStaysSeparate(
 	if _, err := r.s.MovePipelineOn(r.p.UserID, created.ID, "a", ""); err == nil {
 		t.Fatal("a pipeline in delivery review was moved on")
 	}
-	if _, err := r.s.ApproveMerge(r.p.UserID, created.ID, "a", mustOutcome(t, r, created.ID).Revision); err == nil {
+	if _, err := r.s.ApproveMerge(r.p.UserID, created.ID, "a", mustOutcome(t, r, created.ID).Revision, ""); err == nil {
 		t.Fatal("a merge was approved before the delivery was accepted")
 	}
 	v = r.note(t, created.ID, v, 0, CriterionPassed, "Downloaded it and opened it in a spreadsheet.", 1)

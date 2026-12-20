@@ -989,7 +989,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 			if _, err := mcpPipelineSeen(cur, key, args, "approved"); err != nil {
 				return cur, err
 			}
-			return s.gafferProviders.ApproveMerge(uid, id, key, cur.Revision)
+			return s.gafferProviders.ApproveMerge(uid, id, key, cur.Revision, "")
 		})
 	case "reet_stop_outcome":
 		// Stopping is everything the person means by it: nothing more starts,

@@ -213,3 +213,25 @@ test('an outside agent that controls the outcome is named on every pipeline, wha
   const [own] = f.factoryItems([{ id: 'o2', objective: 'x', projectId: 'p', sessions: [running] }], new Map())
   assert.equal('orchestrator' in own, false)
 })
+
+test('a launch reet cannot confirm waits as not sure it started, not as failed', () => {
+  const record = { id: 'o1', objective: 'x', projectId: 'p', sessions: [
+    piece('a', 'failed', { sessionId: '', unsureRequest: 'r1', note: 'The session was asked for, and reet cannot tell whether it started.' }),
+    piece('b', 'unfollowed', { stage: 1, stages: stages(3, 1), unsureRequest: 'r2' }),
+    piece('c', 'failed', { sessionId: '' }),
+    piece('d', 'unfollowed'),
+    piece('e', 'starting', { unsureRequest: 'r3' }),
+  ] }
+  const items = f.factoryItems([record], new Map())
+  assert.deepEqual(items.map(i => i.kind), ['uncertain', 'uncertain', 'failed', 'halted', 'running'])
+  assert.deepEqual(items.map(i => i.section), ['waiting', 'waiting', 'waiting', 'finished', 'working'])
+  assert.equal(items[0].chip, 'Not sure it started')
+  assert.match(items[0].why, /cannot tell/)
+})
+
+test('an uncertain launch’s stage waits on the person instead of showing as failed', () => {
+  const record = { id: 'o1', objective: 'x', projectId: 'p', sessions: [piece('a', 'failed', { unsureRequest: 'r1' }), piece('b', 'failed')] }
+  const [unsure, failed] = f.factoryItems([record], new Map())
+  assert.equal(unsure.nodes[0].state, 'waiting')
+  assert.equal(failed.nodes[0].state, 'failed')
+})

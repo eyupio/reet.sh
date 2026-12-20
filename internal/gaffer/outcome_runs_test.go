@@ -47,6 +47,9 @@ type outcomeStarterFake struct {
 	// offline answers every launch as a machine that cannot be reached: the
 	// request says nothing about whether an earlier one started anything.
 	offline bool
+	// unanswered names a title whose first launch reaches the machine, which
+	// records it and then never reports the session started.
+	unanswered string
 	// refusal, when set, is the machine's answer to the nth launch (from 0):
 	// a non-nil error refuses it and nothing starts.
 	refusal func(n int, in OutcomeLaunch) error
@@ -139,6 +142,15 @@ func (f *outcomeStarterFake) StartOutcomeSession(ctx context.Context, uid int64,
 		if err = f.st.RecordTerminalWorktreeFor(uid, in.AgentID, row.ID, work, "billing"); err != nil {
 			return "", "", err
 		}
+	}
+	f.mu.Lock()
+	unanswered := f.unanswered == in.Title
+	if unanswered {
+		f.unanswered = ""
+	}
+	f.mu.Unlock()
+	if unanswered {
+		return "", "", LaunchUnknown("That machine did not answer.")
 	}
 	if row.State != terminalproto.Running {
 		if err = f.st.ObserveTerminalStateFor(uid, in.AgentID, row.ID, f.gen, terminalproto.Running, nil); err != nil {

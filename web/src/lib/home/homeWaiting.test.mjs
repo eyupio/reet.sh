@@ -145,3 +145,8 @@ test('changes a microVM brought back are counted in the singular for one', () =>
   assert.equal(w.waitingSummary([work('a')], HOUR), '1 change ready · oldest 1 h')
   assert.equal(w.waitingSummary([work('a'), work('b')], HOUR), '2 changes ready · oldest 1 h')
 })
+
+test('a launch reet cannot confirm is counted as not sure it started', () => {
+  const out = w.homeWaiting([item('o.a', 'uncertain', 'waiting', HOUR), item('o.b', 'uncertain', 'waiting', HOUR), item('o.c', 'failed', 'waiting', HOUR)], [])
+  assert.equal(w.waitingSummary(out, 2 * HOUR), '1 failed, 2 not sure they started · oldest 1 h')
+})

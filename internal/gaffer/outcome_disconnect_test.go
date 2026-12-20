@@ -1149,3 +1149,92 @@ func TestALaunchInFlightAtARestartIsKeptWhileTheAccountCannotStartSessions(t *te
 		t.Fatalf("Try again started a second session: %d sessions, %+v", n, again)
 	}
 }
+
+// Launch the machine recorded but has not reported started: the pipeline is
+// uncertain, and checking it changes nothing while the machine has not
+// answered. Once the machine reports the session running, checking takes that
+// session up under the same request: nothing is started twice.
+func TestAnUncertainLaunchIsCheckedAndTakenUpOnceTheMachineAnswers(t *testing.T) {
+	r := outcomeFixture(t)
+	r.starter.unanswered = "Export API"
+	r.in.Sessions = r.in.Sessions[:1]
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, r.in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsure := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "failed" })
+	if !Uncertain(unsure) {
+		t.Fatalf("a launch the machine has not answered is not uncertain: %+v", unsure)
+	}
+	if _, err = r.s.CheckPipelineLaunch(r.p.UserID, created.ID, "a", r.settle(t, created.ID).Revision); err == nil || !strings.Contains(err.Error(), "has not answered") {
+		t.Fatalf("checked before the machine answered: %v", err)
+	}
+	if still := mustPiece(t, r, created.ID); !Uncertain(still) || still.Note != unsure.Note {
+		t.Fatalf("a check the machine could not answer changed the pipeline: %+v", still)
+	}
+	r.startsNothingMore(t, 1)
+	op, err := r.st.TerminalOperationFor(r.p.UserID, r.starter.agent, "create", unsure.UnsureRequest)
+	if err != nil || op.State != "pending" {
+		t.Fatalf("the launch's record: %+v %v", op, err)
+	}
+	if err = r.st.ObserveTerminalStateFor(r.p.UserID, r.starter.agent, op.SessionID, r.starter.gen, terminalproto.Running, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.s.CheckPipelineLaunch(r.p.UserID, created.ID, "a", r.settle(t, created.ID).Revision); err != nil {
+		t.Fatal(err)
+	}
+	taken := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" })
+	if taken.SessionID != op.SessionID || r.starter.sessions() != 1 {
+		t.Fatalf("the check did not take up the session the launch started: %+v, %d sessions", taken, r.starter.sessions())
+	}
+	for _, asked := range r.starter.asked() {
+		if asked.RequestID != unsure.UnsureRequest {
+			t.Fatalf("a new launch was asked for: %+v", r.starter.asked())
+		}
+	}
+}
+
+// Launch whose reply was lost, its session ended since: checking says so and
+// leaves an ordinary failure that Try again starts afresh.
+func TestAnUncertainLaunchWhoseSessionEndedIsLeftToTryAgain(t *testing.T) {
+	r := outcomeFixture(t)
+	machine := &lostReply{outcomeStarterFake: r.starter}
+	machine.lose.Store(1)
+	r.s.SetSessionStarter(machine)
+	r.in.Sessions = r.in.Sessions[:1]
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, r.in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsure := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "failed" })
+	op, err := r.st.TerminalOperationFor(r.p.UserID, r.starter.agent, "create", unsure.UnsureRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = r.starter.EndOutcomeSession(context.Background(), r.p.UserID, op.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.s.CheckPipelineLaunch(r.p.UserID, created.ID, "a", r.settle(t, created.ID).Revision); err != nil {
+		t.Fatal(err)
+	}
+	checked := mustPiece(t, r, created.ID)
+	if Uncertain(checked) || checked.State != "failed" || !strings.Contains(checked.Note, "ended since") || r.starter.sessions() != 1 {
+		t.Fatalf("after checking an ended launch: %+v", checked)
+	}
+	if _, err = r.s.CheckPipelineLaunch(r.p.UserID, created.ID, "a", r.settle(t, created.ID).Revision); err == nil {
+		t.Fatal("a pipeline already checked was checked again")
+	}
+	r.retry(t, created.ID)
+	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" })
+	if n := r.starter.sessions(); n != 2 {
+		t.Fatalf("Try again after the check: %d sessions", n)
+	}
+}
+
+// mustPiece is the outcome's first pipeline as it is now.
+func mustPiece(t *testing.T, r *outcomeRig, id string) store.GafferOutcomeSession {
+	t.Helper()
+	return mustOutcome(t, r, id).Sessions[0]
+}

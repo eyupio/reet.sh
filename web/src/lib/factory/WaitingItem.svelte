@@ -44,6 +44,7 @@
   const filled = $derived.by((): NeedChoice | undefined => {
     if (item.archived) return undefined
     if (item.kind === 'failed') return { id: 'restart', label: 'Try again' }
+    if (item.kind === 'uncertain') return { id: 'check-launch', label: 'Check the machine' }
     // The filled button is the choice marked primary, without its trailing "…": the dialog that choice opens still asks first.
     const primary = item.need?.choices.find(choice => choice.primary && usable(choice))
     return primary && { ...primary, label: primary.label.replace(/…$/, '') }

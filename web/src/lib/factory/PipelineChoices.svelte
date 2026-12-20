@@ -27,7 +27,7 @@
   // what changed is said through `onchanged`, and what happened through `onnotice`. A choice that was carried out also
   // tells the app's attention read (the bell, the title), while `busy` is still set, so a page that listens and shares
   // `busy` can leave that signal to its own `onchanged`.
-  import { approveGafferMerge, controlGafferGoal, getGafferGoal, getGafferSettings, moveGafferPipelineOn, recoverGafferPipeline, restartGafferPipeline, retryGafferPipeline, setGafferOutcomeAutomation, setupGafferGoal, stopFollowingGafferOutcome, tellGafferPipelineAgent, type GafferGoalOverview, type GafferGoalView } from '../api'
+  import { approveGafferMerge, checkGafferPipelineLaunch, controlGafferGoal, getGafferGoal, getGafferSettings, moveGafferPipelineOn, recoverGafferPipeline, restartGafferPipeline, retryGafferPipeline, setGafferOutcomeAutomation, setupGafferGoal, stopFollowingGafferOutcome, tellGafferPipelineAgent, type GafferGoalOverview, type GafferGoalView } from '../api'
   import { controllerPrompt, heldStops, sessionLost, stageInSentence, stageKey, withTask } from '../gafferOutcome'
   import { copyText } from '../clipboard'
   import { toolName } from '../agentLaunch'
@@ -89,6 +89,7 @@
     else if (choice.id === 'replace-worker') replacing = { record, piece }
     else if (choice.id === 'restart' && piece.state === 'following' && piece.sessionId && !sessionLost(piece)) restarting = { record, piece }
     else if (choice.id === 'restart' || choice.id === 'backup') void retry(record, piece, choice.id === 'backup')
+    else if (choice.id === 'check-launch') void checkLaunch(record, piece)
     else if (choice.id === 'stop') releasing = record
     else if (choice.id === 'control') void takeControl(record)
     else if (choice.id === 'controller-prompt') void copyControllerPrompt(record)
@@ -132,6 +133,18 @@
       signalAttentionChanged()
       onnotice(`Gaffer is following “${piece.title}” again.`)
     } catch (e) { fail(e, 'Gaffer was not allowed this session again.') }
+    busy = false
+    await onchanged()
+  }
+  // A launch reet could not confirm is asked about, never tried again: what the machine reported decides.
+  async function checkLaunch(record: Outcome, piece: GafferOutcomeSession) {
+    if (busy) return
+    busy = true; onnotice('')
+    try {
+      const after = (await checkGafferPipelineLaunch(latest(record), piece.key)).sessions.find(p => p.key === piece.key)
+      signalAttentionChanged()
+      onnotice(after && (after.state === 'failed' || after.state === 'unfollowed') ? `“${piece.title}”: ${after.note}` : `“${piece.title}” did start. Gaffer is following it.`)
+    } catch (e) { fail(e, 'The machine was not checked.') }
     busy = false
     await onchanged()
   }

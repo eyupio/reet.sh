@@ -2151,9 +2151,9 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 			}
 			switch {
 			case unsure == launch.RequestID:
-				note = asked + " was asked for, and reet cannot tell whether it started: " + clipBytes(err.Error(), 300) + " Try again once the machine can be reached: a session that did start is taken up, not started twice."
+				note = asked + " was asked for, and reet cannot tell whether it started: " + clipBytes(err.Error(), 300) + " Check the machine once it can be reached: a session that did start is taken up, not started twice."
 			case unsure != "":
-				note = asked + " was not asked for again: " + clipBytes(err.Error(), 300) + " reet cannot tell whether an earlier launch started it. Try again once the machine can be reached: a session that did start is taken up."
+				note = asked + " was not asked for again: " + clipBytes(err.Error(), 300) + " reet cannot tell whether an earlier launch started it. Check the machine once it can be reached: a session that did start is taken up."
 			}
 			after, stepErr := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, state, note, &wrote, func(row *store.GafferOutcomeSession) {
 				row.UnsureRequest = unsure

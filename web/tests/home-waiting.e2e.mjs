@@ -600,6 +600,38 @@ try{
   }
  }
  console.log('ok - a worker usage limit is explained on Home, with the backup and another model in place')
+// A launch reet could not confirm: it waits as Not sure it started, offers Check the machine and never Try again. The
+ // check asks what the machine reported; here the session did start, so the pipeline is followed and leaves the list.
+ for(const [width,theme] of [[1440,'light'],[390,'dark']]){
+  const unsure=f=>{
+   f.box.checks=[]
+   f.outcome.sessions.push({key:'e',title:'Import CSV',prompt:'p',state:'failed',note:'The session was asked for, and reet cannot tell whether it started: That machine did not answer. Check the machine once it can be reached: a session that did start is taken up, not started twice.',unsureRequest:'9'.repeat(32),updatedAt:now-70*MIN,stage:0,stages:[{kind:'code',tool:'opencode',model:'',state:'pending',requestId:'9'.repeat(32)}]})
+   f.routes[`/api/v2/gaffer/outcomes/${oid}/sessions/e/check`]=request=>{f.box.checks.push(request.postDataJSON());const piece=f.outcome.sessions[4];Object.assign(piece,{state:'following',sessionState:'running',sessionId:'s-e',conversationId:'e'.repeat(32),note:'The code stage is under way.',unsureRequest:undefined});piece.stages[0].state='running';f.outcome.revision++;return f.outcome}
+   f.routes[`/api/v2/gaffer/outcomes/${oid}/sessions/e/retry`]=()=>{throw new Error('an uncertain launch was tried again')}
+  }
+  const w=await open(width,theme,unsure),page=w.page
+  try{
+   const item=entries(page).filter({hasText:'Import CSV'})
+   await expect(entries(page)).toHaveCount(6)
+   await expect(entries(page).first()).toContainText('Import CSV')
+   await expect(item).toContainText('Not sure it started')
+   await expect(item).toContainText('reet cannot tell whether it started')
+   await expect(item).not.toContainText('Failed')
+   await expect(item.getByRole('button',{name:'Try again'})).toHaveCount(0)
+   const check=item.getByRole('button',{name:'Check the machine',exact:true})
+   await expect(check).toBeVisible()
+   if(width<1000){const box=await check.boundingBox();expect(box.height).toBeGreaterThanOrEqual(44)}
+   if(width>=1000)await expect(head(page,'Waiting for you')).toContainText('1 not sure it started')
+   expect(await noSideways(page)).toBe(true)
+   await page.screenshot({path:`${shots}/home-waiting-${width}-${theme}-uncertain.png`,fullPage:true})
+   await check.click()
+   await expect(page.getByText('“Import CSV” did start. Gaffer is following it.')).toBeVisible()
+   expect(w.f.box.checks).toEqual([{revision:5}])
+   await expect(entries(page)).toHaveCount(5)
+   expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
+  }finally{await w.context.close()}
+ }
+ console.log('ok - a launch reet could not confirm waits as Not sure it started and is checked, not tried again')
 // The four captures kept in docs/images/ui, at twice the pixel density and as the person sees the screen (not full page).
  // Saved only when REET_UI_SCREENSHOTS names a folder.
  if(process.env.REET_UI_SCREENSHOTS){

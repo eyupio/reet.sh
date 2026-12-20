@@ -51,6 +51,7 @@ func (s *server) registerGafferOutcomeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v2/gaffer/outcomes/{id}", access(s.gafferOutcomeDelete))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/sessions/{key}/merge", access(s.gafferOutcomeMerge))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/sessions/{key}/retry", access(s.gafferOutcomeRetry))
+	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/sessions/{key}/check", access(s.gafferOutcomeCheckLaunch))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/sessions/{key}/advance", access(s.gafferOutcomeAdvance))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/sessions/{key}/automerge", access(s.gafferOutcomeAutoMerge))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/sessions/{key}/back", access(s.gafferOutcomeBack))
@@ -810,6 +811,33 @@ func (s *server) gafferOutcomeRetry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.eventRequest(r, "gaffer-pipeline-retried", "", map[string]any{"outcome": o.ID, "pipeline": r.PathValue("key"), "session": r.PathValue("key")})
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, o)
+}
+
+// gafferOutcomeCheckLaunch asks what became of a launch reet could not
+// confirm. It starts nothing new: a session the launch started is taken up.
+func (s *server) gafferOutcomeCheckLaunch(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Revision int64 `json:"revision"`
+	}
+	if !decodeStrictJSON(w, r, 1024, &in, "That check is invalid.") {
+		return
+	}
+	if in.Revision < 1 {
+		writeErr(w, 400, "Reload this pipeline before checking it.")
+		return
+	}
+	if !s.terminalEnabled() {
+		writeErr(w, 403, "Remote sessions are disabled on this controller, so Gaffer cannot follow any.")
+		return
+	}
+	o, err := s.gafferProviders.CheckPipelineLaunch(s.uid(r), r.PathValue("id"), r.PathValue("key"), in.Revision)
+	if err != nil {
+		gafferOutcomeError(w, err)
+		return
+	}
+	s.eventRequest(r, "gaffer-pipeline-checked", "", map[string]any{"outcome": o.ID, "pipeline": r.PathValue("key")})
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, o)
 }

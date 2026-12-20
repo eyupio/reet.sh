@@ -4,7 +4,7 @@ import { stageKey, track, waitingDecisions } from '../gafferOutcome'
 import type { Need, TrackNode } from '../gafferOutcome'
 
 export type FactorySection = 'waiting' | 'working' | 'finished'
-export type ItemKind = 'decision' | 'approval' | 'delivery' | 'merge' | 'stopped' | 'failed' | 'running' | 'checking' | 'controller' | 'queued' | 'done' | 'halted'
+export type ItemKind = 'decision' | 'approval' | 'delivery' | 'merge' | 'stopped' | 'failed' | 'uncertain' | 'running' | 'checking' | 'controller' | 'queued' | 'done' | 'halted'
 export type FactoryItem = {
   id: string
   /** The session the pipeline has in hand, '' when none. */
@@ -34,7 +34,7 @@ export type ListRecord = {
   id: string; objective: string; projectId: string; archivedAt?: number; controllerId?: number; controllerName?: string; controllerClient?: string
   sessions: {
     key: string; title: string; state: string; sessionState?: string; sessionId?: string; conversationId?: string
-    stage?: number; updatedAt: number; note?: string; archivedAt?: number; controllerWait?: number; controllerNote?: string
+    stage?: number; updatedAt: number; note?: string; unsureRequest?: string; archivedAt?: number; controllerWait?: number; controllerNote?: string
     /** What the outcome list carries of a pipeline's delivery review, enough to say its status without reading the machine. */
     criteria?: readonly unknown[]; deliveries?: readonly { decision: string }[]
     stages?: { kind: string; part?: string; tool: string; model?: string; effort?: string; effortNotOffered?: string; provider?: string; tier?: string; tierWhy?: string; balanced?: string; nextUsageBackup?: string; nextUsageBackupState?: string; appliedModel?: string; agentState?: string; appliedEffort?: string; agentActiveAt?: number; agentHeldSince?: number; choiceCheck?: string; choiceNote?: string; state: string; summary?: string; closedBy?: string }[]
@@ -46,8 +46,8 @@ export type ListGoal = {
   goal: { state: string; note: string; waitingOnWorker?: boolean; reviewFailed?: boolean; noStep?: boolean; advice?: { choice: string; why: string; text?: string }; updatedAt: number }
 }
 
-const CHIPS: Record<ItemKind, string> = { decision: 'Decision', approval: 'Approval', delivery: 'Delivery review', merge: 'Ready to merge', stopped: 'Agent stopped', failed: 'Failed', running: 'Running', checking: 'Checking', controller: 'With your agent', queued: 'Waiting its turn', done: 'Finished', halted: 'Stopped' }
-const SECTIONS: Record<ItemKind, FactorySection> = { decision: 'waiting', approval: 'waiting', delivery: 'waiting', merge: 'waiting', stopped: 'waiting', failed: 'waiting', running: 'working', checking: 'working', controller: 'working', queued: 'working', done: 'finished', halted: 'finished' }
+const CHIPS: Record<ItemKind, string> = { decision: 'Decision', approval: 'Approval', delivery: 'Delivery review', merge: 'Ready to merge', stopped: 'Agent stopped', failed: 'Failed', uncertain: 'Not sure it started', running: 'Running', checking: 'Checking', controller: 'With your agent', queued: 'Waiting its turn', done: 'Finished', halted: 'Stopped' }
+const SECTIONS: Record<ItemKind, FactorySection> = { decision: 'waiting', approval: 'waiting', delivery: 'waiting', merge: 'waiting', stopped: 'waiting', failed: 'waiting', uncertain: 'waiting', running: 'working', checking: 'working', controller: 'working', queued: 'working', done: 'finished', halted: 'finished' }
 
 /** Whether a pipeline waits on its outcome's controlling agent, which is still acting: once the agent has gone quiet the
  *  goal is the person's (`needs_user`) and the pipeline waits for them instead. */
@@ -56,6 +56,9 @@ export function withController(piece: { controllerWait?: number }, goal?: ListGo
 }
 // A quiet agent's pipeline is the person's to take back, or to wake the agent for.
 const QUIET_CHOICES: Need['choices'] = [{ id: 'control', label: 'Take control…', primary: true }, { id: 'controller-prompt', label: 'Copy controller prompt' }]
+
+/** Whether reet cannot tell if a pipeline's last launch started its session. As the controller's `Uncertain`. */
+export const uncertain = (piece: { state: string; unsureRequest?: string }) => !!piece.unsureRequest && (piece.state === 'failed' || piece.state === 'unfollowed')
 
 /** Every pipeline as one item, in record order. `permissions` is the set of session ids that hold a pending permission. */
 export function factoryItems(records: ListRecord[], goals: ReadonlyMap<string, ListGoal>, permissions: ReadonlySet<string> = new Set()): FactoryItem[] {
@@ -68,6 +71,8 @@ export function factoryItems(records: ListRecord[], goals: ReadonlyMap<string, L
       let kind: ItemKind
       if (decision) kind = decision.kind === 'merge' ? 'merge' : decision.kind === 'delivery' ? 'delivery' : decision.kind === 'ended' ? 'stopped' : goal?.goal.waitingOnWorker && piece.sessionId && permissions.has(piece.sessionId) ? 'approval' : 'decision'
       else if (record.controllerId && withController(piece, goal)) kind = 'controller'
+      // A launch that was not answered may have started its session: it is checked, not tried again.
+      else if (uncertain(piece)) kind = 'uncertain'
       else if (piece.state === 'failed') kind = 'failed'
       else if (piece.state === 'done') kind = 'done'
       else if (piece.state === 'cancelled' || piece.state === 'unfollowed') kind = 'halted'

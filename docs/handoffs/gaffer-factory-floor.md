@@ -408,6 +408,13 @@ needs you**. Auto-merge stays off by default.
 - **Try again.** `POST …/outcomes/{id}/sessions/{key}/retry {revision}` for a
   pipeline that is failed, unfollowed or cancelled. A step that never started is
   asked for under a new request ID; a session that did start is kept and followed.
+- **Check the machine.** `POST …/outcomes/{id}/sessions/{key}/check {revision}`
+  for a pipeline whose last launch was not answered (`unsureRequest` on a failed
+  or unfollowed row). It reads what the machine reported of that request: never
+  received or refused leaves an ordinary failure to try again, a running session
+  is taken up under the same request, an ended one is said so, and while the
+  machine has not answered it changes nothing. Home and the Factory offer it in
+  place of Try again.
 - **Usage.** At hand-over a stage keeps Gaffer's reviews and tokens for it
   (`Reviews`, `InputTokens`, `OutputTokens`, `UsageReported`). The page sums
   finished stages, the goal in hand and any report (`pipelineUsage`,

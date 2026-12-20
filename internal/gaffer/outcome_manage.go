@@ -31,6 +31,72 @@ func (s *Service) RetryPipeline(uid int64, id, key string, revision int64) (stor
 	return s.retryPipeline(uid, id, key, revision, nil, "")
 }
 
+// Uncertain reports whether a pipeline stopped on a launch that was not
+// answered: reet cannot tell whether its session started. Such a pipeline is
+// checked, not tried again, until its machine has answered.
+func Uncertain(row store.GafferOutcomeSession) bool {
+	return row.UnsureRequest != "" && (row.State == "failed" || row.State == "unfollowed")
+}
+
+// CheckPipelineLaunch is the person asking what became of a launch reet
+// could not confirm, from what its machine has reported. A launch the machine
+// never received, or refused, started nothing: the pipeline is left as an
+// ordinary failure that can be tried again. A session it started and that
+// still runs is taken up, never started twice. One that has ended since is
+// said so. While the machine has not answered, nothing changes.
+func (s *Service) CheckPipelineLaunch(uid int64, id, key string, revision int64) (store.GafferOutcome, error) {
+	if _, err := s.chatPrincipal(uid); err != nil {
+		return store.GafferOutcome{}, err
+	}
+	o, err := s.store.GafferOutcomeFor(uid, id)
+	if err != nil {
+		return o, err
+	}
+	if o.ArchivedAt > 0 {
+		return s.outcomeView(o), errOutcomeArchived
+	}
+	i := slices.IndexFunc(o.Sessions, func(row store.GafferOutcomeSession) bool { return row.Key == key })
+	if i < 0 || !Uncertain(o.Sessions[i]) {
+		return s.outcomeView(o), invalid("check", "reet already knows whether this pipeline’s session started.")
+	}
+	row := o.Sessions[i]
+	request := row.UnsureRequest
+	agentID, _, _ := o.MachineFor(row)
+	op, opErr := s.store.TerminalOperationFor(uid, agentID, "create", request)
+	note := ""
+	switch {
+	case errors.Is(opErr, store.ErrRemoteNotFound) || opErr == nil && op.State == "failed":
+		note = "Not started: the machine started no session from that launch. Try again to start it."
+	case opErr != nil || op.State != "succeeded":
+		return s.outcomeView(o), invalid("check", "The machine has not answered yet, so reet still cannot tell whether the session started. Check again once the machine is on and connected.")
+	case s.sessionRunning(uid, op.SessionID):
+		// The launch started its session after all. Tried again with the request
+		// still held, the controller asks it first and takes that session up.
+		return s.retryPipeline(uid, id, key, revision, func(r *store.GafferOutcomeSession) bool { return r.UnsureRequest == request }, "")
+	default:
+		// A session removed since has ended too.
+		if held, err := s.store.TerminalSessionFor(uid, op.SessionID); err != nil && !errors.Is(err, store.ErrRemoteNotFound) || err == nil && !held.State.Closed() {
+			return s.outcomeView(o), invalid("check", "The session did start, and reet cannot follow it now. Look after it from the floor.")
+		}
+		note = "The session did start, and has ended since. Try again to start it afresh."
+	}
+	found := false
+	o, err = s.store.UpdateGafferOutcomeFor(uid, id, revision, func(o *store.GafferOutcome) bool {
+		for j := range o.Sessions {
+			if r := &o.Sessions[j]; r.Key == key && Uncertain(*r) && r.UnsureRequest == request {
+				r.UnsureRequest, r.Note, r.UpdatedAt = "", note, time.Now().UnixMilli()
+				found = true
+				return true
+			}
+		}
+		return false
+	})
+	if err == nil && !found {
+		err = invalid("check", "That pipeline changed while reet checked it. Look again.")
+	}
+	return s.outcomeView(o), err
+}
+
 // RestartPipelineStage is the person running the stage in hand again in a new
 // session while its session is still open: the agent there is stuck. It is
 // refused unless the stage is waiting for the person, so work that is under

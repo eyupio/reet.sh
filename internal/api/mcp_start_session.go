@@ -23,6 +23,9 @@ func (s *server) executeMCPStartSession(ctx context.Context, access mcpAccess, a
 	readOnly := gaffer.AskSkipped(ctx)
 	if !access.inApp() && args["confirm"] != true {
 		if !s.startKnown(access.User.ID, rid) {
+			if reserved, _ := s.st.SessionStartReservedFor(access.User.ID, rid); reserved {
+				return nil, errors.New(sentenceStartRestarted)
+			}
 			return nil, errors.New("Pass confirm=true only when the user has asked for exactly this session. Nothing was started.")
 		}
 		readOnly = true

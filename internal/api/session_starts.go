@@ -46,6 +46,9 @@ type sessionStart struct {
 	Already   bool           `json:"already_started,omitempty"` // a repeated call answered with the start it made, not a second
 }
 
+// sentenceStartRestarted answers a request id whose start was accepted before the controller last restarted.
+const sentenceStartRestarted = "reet restarted while the session was starting. Look for it under Sessions, or ask again with a new request_id."
+
 var startRequestID = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
 // maxStartsRunning is how many starts one account may have starting at once, on machines and in VMs alike.
@@ -190,6 +193,13 @@ func (s *server) startAgentSession(uid int64, in sessionStartInput) (sessionStar
 		st.Already = st.Already || in.FromTurn
 		return s.sessionStartAnswer(st), nil
 	}
+	// Starts are held in memory, and their request ids in the store: one a restart lost is never planned afresh, or a
+	// second VM would be made.
+	if reserved, err := s.st.SessionStartReservedFor(uid, in.RequestID); err != nil {
+		return refused("reet could not read its starts just now. Try again.")
+	} else if reserved {
+		return sessionStart{}, errors.New(sentenceStartRestarted)
+	}
 	if in.ReadOnly {
 		return refused("reet no longer holds that start. Ask again with a new request_id to start one.")
 	}
@@ -208,11 +218,16 @@ func (s *server) startAgentSession(uid int64, in sessionStartInput) (sessionStar
 		st.Already = st.Already || in.FromTurn
 		return s.sessionStartAnswer(st), nil
 	}
+	if err := s.st.ReserveSessionStartFor(uid, in.RequestID); err != nil {
+		s.sessionStarts.drop(key)
+		return refused("reet could not save the start just now. Try again.")
+	}
 	jobID := ""
 	if plan.job != nil {
 		id, _, freshClone, err := s.clones.start(*plan.job)
 		if err != nil {
 			s.sessionStarts.drop(key)
+			_ = s.st.ForgetSessionStartFor(uid, in.RequestID)
 			if errors.Is(err, errCloneLimit) {
 				return refused(sentenceCloneLimit)
 			}

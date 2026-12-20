@@ -2,8 +2,10 @@ package api
 
 import (
 	"encoding/json"
+	"maps"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/store"
@@ -198,5 +200,59 @@ func TestAViewerCannotStartASessionByConnectionOrGaffer(t *testing.T) {
 	}
 	if sent := f.sentRequests(); len(sent) != 0 || f.srv.s.startKnown(f.uid, strings.Repeat("a", 32)) {
 		t.Fatalf("something started: %+v", sent)
+	}
+}
+
+// forgetStarts is a controller restart: the starts held in memory are gone, and the store stays.
+func (f *browseAPI) forgetStarts() {
+	f.srv.s.sessionStarts.mu.Lock()
+	f.srv.s.sessionStarts.starts = nil
+	f.srv.s.sessionStarts.mu.Unlock()
+}
+
+// mcpStartAndWait starts through the tool with confirm, then asks again with its request id until it has ended.
+func (f *browseAPI) mcpStartAndWait(t *testing.T, access mcpAccess, args map[string]any) map[string]any {
+	t.Helper()
+	out, err := f.mcpStart(t, access, args)
+	for deadline := time.Now().Add(5 * time.Second); err == nil && out["state"] == "starting"; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the start never ended: %v", out)
+		}
+		again := maps.Clone(args)
+		delete(again, "confirm")
+		out, err = f.mcpStart(t, access, again)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// A start's request id is kept in the store once the start is accepted, so asking again after a restart, with or
+// without confirm, never plans it afresh: no second VM and no second session. A new request id still starts.
+func TestAnAskAgainAfterARestartStartsNothing(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{caps: vmReady})
+	like := f.savedLike(t, "acme/site")
+	access := f.mcpAccess(t, "write")
+	args := map[string]any{"machine": f.agent, "agent": "opencode", "project_id": like.ID, "prompt": "Hi", "request_id": strings.Repeat("d", 32), "confirm": true}
+	if out := f.mcpStartAndWait(t, access, args); out["state"] != "started" {
+		t.Fatalf("the start: %v", out)
+	}
+	makes, creates := len(f.vmMakesSent()), len(f.createsSent())
+	f.forgetStarts()
+	const restarted = "reet restarted while the session was starting. Look for it under Sessions, or ask again with a new request_id."
+	for _, confirm := range []bool{false, true} {
+		again := maps.Clone(args)
+		again["confirm"] = confirm
+		if _, err := f.mcpStart(t, access, again); err == nil || err.Error() != restarted {
+			t.Fatalf("asked again with confirm=%v: %v", confirm, err)
+		}
+	}
+	if len(f.vmMakesSent()) != makes || len(f.createsSent()) != creates {
+		t.Fatalf("the machines were asked %+v", f.sentRequests())
+	}
+	args["request_id"] = strings.Repeat("e", 32)
+	if out := f.mcpStartAndWait(t, access, args); out["state"] != "started" || len(f.vmMakesSent()) != makes+1 {
+		t.Fatalf("a new request id: %v", out)
 	}
 }

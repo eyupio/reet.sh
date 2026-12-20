@@ -153,6 +153,8 @@ export async function installApi(page, { status = null, extra = {} } = {}) {
     if (path === '/api/v2/desks' && method === 'GET') return json({ desks: [] })
     // Skills New on a machine, for Home's Waiting for you and the bell: none.
     if (path === '/api/v2/skills/new' && method === 'GET') return json({ newOnMachines: [] })
+    // Work a reet microVM brought back, for Home's Waiting for you and the bell: none.
+    if (path === '/api/v2/project-work' && method === 'GET') return json({ items: [] })
     if (path === '/api/v2/terminal/commands') return json({ commands: [{ id: 'c1', name: 'Tail the app log', command: 'tail -f /var/log/app/production-application-server.log | grep --line-buffered -i error', createdAt: now }] })
     if (path.endsWith('/attachments')) return json({ ticket: 'fixture-ticket00000000000' })
     if (path.endsWith('/history')) return route.fulfill({ body: '' })

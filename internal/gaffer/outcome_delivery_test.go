@@ -1086,6 +1086,56 @@ func TestThePullRequestIsCheckedOnGitHubJustBeforeTheMerge(t *testing.T) {
 	}
 }
 
+// A merge waiting for a check holds back only its own pipeline: another
+// pipeline of the same outcome whose stage hands over meanwhile moves on.
+func TestAMergeWaitingForAChecksLetsTheOtherPipelinesMoveOn(t *testing.T) {
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	in := deliveryInput(r, false)
+	in.Sessions = append(in.Sessions, OutcomeSession{Title: "Export button", Prompt: "Add the export button.", Stages: []OutcomeStageInput{{Kind: "code", Tool: "opencode"}, {Kind: "test", Tool: "opencode"}}})
+	created, err := r.s.CreateOutcome(r.p.UserID, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	toReview(t, r, created.ID)
+	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(r.evidenced(t, created.ID, r.review(t, created.ID), 200), "accept", 1)); err != nil {
+		t.Fatal(err)
+	}
+	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
+	r.starter.mu.Lock()
+	r.starter.work = func(_ string, github bool) (terminalproto.InspectResult, error) {
+		got := terminalproto.InspectResult{Repo: true, Branch: "reet/export", Remote: "acme/billing", Head: fixedHead}
+		if github {
+			got.Pull = &terminalproto.InspectPull{Number: 7, URL: "https://github.com/acme/billing/pull/7", State: "OPEN", HeadOID: fixedHead,
+				Checks:  []terminalproto.InspectCheck{{Name: "test", State: "IN_PROGRESS"}},
+				Threads: &terminalproto.InspectThreads{}, Reviews: &terminalproto.InspectReviews{}, DetailKnown: true}
+		}
+		return got, nil
+	}
+	r.starter.mu.Unlock()
+	r.approveMerge(t, created.ID)
+	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return strings.Contains(p.Note, "Waiting for the check") })
+	other := mustOutcome(t, r, created.ID).Sessions[1]
+	if other.State != "following" || other.Stage != 0 || other.ConversationID == "" {
+		t.Fatalf("the other pipeline: %+v", other)
+	}
+	r.s.stageHandedOver(r.p.UserID, other.ConversationID, "The code stage is finished.", "gaffer")
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		o := mustOutcome(t, r, created.ID)
+		if p := o.Sessions[1]; p.State == "following" && p.Stage == 1 {
+			if held := o.Sessions[0]; held.State == "delivery_review" || !held.MergeApproved {
+				t.Fatalf("the waiting merge: %+v", held)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the other pipeline waited on this one's check: %+v", o.Sessions[1])
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // Ten criteria at their longest, a full handover and a delivery sent back
 // with long notes still fit a stage's prompt with every criterion and the
 // stage's boundary in it: the handover gives way, not they.

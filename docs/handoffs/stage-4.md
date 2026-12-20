@@ -46,7 +46,8 @@ Written at the end of the session that landed 4A-2 to 4C-1b (20 December 2026). 
 - New Factory outcome applies a work order's crew in the browser only to the stages it shows, so its verify stage stays on the
   outcome's agent (INDEPENDENT-VERIFY-4C).
 - MCP has no "check the machine" or "stop the worker" tool (UNCERTAIN-LAUNCH-4B, NOT-FOLLOWED-4B).
-- A check that never finishes keeps a merge waiting, with the note naming it (MERGE-GATE-NAMES-4C).
+- A check that never finishes keeps its pipeline's merge waiting, with the note naming it; other pipelines carry on
+  (MERGE-GATE-NAMES-4C).
 
 **Still the person's:** the supervised trial (checkpoint C) needs their authorisation for a real machine, agent and repository.
 The real-user checks for 1A and 1B, stage 2's fourth item and checkpoint A stay open until there is real evidence. Do not start
@@ -55,8 +56,9 @@ could not delete them (the proxy refuses branch deletion), so the person deletes
 
 **What this session learned:**
 
-- The whole `internal/gaffer` package under `-race` runs past Go's 10-minute default here, and can pass 45 minutes on a
-  loaded container. Run it with `-timeout 50m`, or in `-run` groups; CI splits it into two shards.
+- The whole `internal/gaffer` package under `-race` takes longer here than Go's 10-minute default, because this container is
+  slower than a CI runner, not because a test hangs. Run it locally in `-run` groups that cover what the slice touches, as CI
+  splits it into two shards, and leave the whole package to CI.
 - Amending a pull request's head cancels the runs on the old head, and their summary jobs ("test", "gaffer-settings",
   "terminal-browser") then report failure for that old commit. Only the current head's checks count.
 - `terminal-phone` failed once on a resize after attach and passed on the next head; it is already in

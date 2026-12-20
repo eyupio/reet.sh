@@ -222,6 +222,11 @@ func TestModelsRefreshCapabilityFollowsTheControllerAdvertisement(t *testing.T) 
 		if err := caps.Validate(); err != nil {
 			t.Fatal(tc.advertised, err)
 		}
+		// What a running connection sends is checked against the machine's own list: refused there, no capability
+		// change reached the controller until it reconnected.
+		if err := caps.ValidateFor(terminalFeatures(cfg)); err != nil {
+			t.Fatal(tc.advertised, "the machine's own capabilities:", err)
+		}
 		if caps.Models != tc.models || caps.ModelsRefresh != tc.refresh {
 			t.Fatalf("%q: models=%v refresh=%v", tc.advertised, caps.Models, caps.ModelsRefresh)
 		}

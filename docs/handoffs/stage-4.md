@@ -20,7 +20,7 @@ handoff entry in `log/`, a changelog fragment where a person would notice, merge
 | 4C-1c The same gate at acceptance | ACCEPT-GATE-4C | Merged in #1268 |
 | 4C-2a The policy per project | DELIVERY-POLICY-4C | Merged in #1270 |
 | 4C-2b Override with a reason | OVERRIDE-4C | Merged in #1272 |
-| 4D-1 One limit on send-backs | | Not started |
+| 4D-1 One limit on send-backs | SEND-BACK-LIMIT-4D | Merged in #1273 |
 | 4D-2 A failed gate tells the worker | | Not started |
 | 4D-3 Evidence outlives the session | | Not started |
 | Checkpoint C supervised trial | | Not run. Needs authorisation for a real machine, agent and repository |
@@ -40,10 +40,14 @@ Written at the end of the session that landed 4A-2 to 4C-1b (20 December 2026). 
    `AllowOverride`, and a person-only override with its reason recorded on the decision. `policyFor` and `policyFacts`
    replace `deliveryAgainst`. The person chose that it covers only what it named and stops counting when the project stops
    allowing overrides. Gaffer and MCP never override, and nothing overrides a project whose policy cannot be read.
-3. **4D** as planned below.
+3. **4D** as planned below. ~~4D-1~~ landed (SEND-BACK-LIMIT-4D): every send-back is counted and logged, and past
+   three only the person can send a pipeline back (a fixed limit, the person's choice). 4D-2 and 4D-3 follow.
 4. **Follow-up, not scheduled:** the project's delivery policy holds only pipelines with acceptance criteria. Holding the
    merge of a pipeline without criteria on its required checks was left out of 4C-2a by the person's choice
-   (20 December 2026). The merge stage's own instruction stays stricter than a relaxed policy, also by choice.
+   (20 December 2026). The merge stage's own instruction stays stricter than a relaxed policy, also by choice. The
+   machine's inspection keeps at most 40 checks, so a required check past those reads as not reported and the merge
+   waits (it never merges on a missing check). Fixing it needs the machine to report the named checks first, a terminal
+   protocol change; recorded unscheduled by the person's choice (20 December 2026).
 
 **Known gaps left open on purpose** (each named in its handoff entry):
 

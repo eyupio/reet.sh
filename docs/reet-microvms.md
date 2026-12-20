@@ -192,6 +192,10 @@ Claude can start an agent session in a VM the way the web does, over MCP and fro
   project unless `--on-machine`. The command waits for the start and repeats the same request until it has started
   or failed.
 
+  `reet agent session list` shows the sessions running on the machine and in its VMs, and `reet agent session end ID`
+  ends one, by its id or the start of it shown in the list. A worktree with changes is kept, as when a session is
+  ended in the web.
+
 Starting a terminal in a VM is for the web only, not MCP or the command.
 
 ## A terminal in a reet microVM

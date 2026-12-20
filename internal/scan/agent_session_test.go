@@ -3,6 +3,7 @@ package scan
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -180,5 +181,45 @@ func TestAgentHelpListsItsCommands(t *testing.T) {
 	}
 	if err := RunAgent([]string{"nope"}, &bytes.Buffer{}, "test"); err == nil || !strings.Contains(err.Error(), "unknown agent command nope. usage: reet agent") {
 		t.Fatalf("an unknown command: %v", err)
+	}
+}
+
+func TestTheCommandListsAndEndsSessions(t *testing.T) {
+	config := enrolledMachine(t, "https://example.invalid")
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		asked = append(asked, r.URL.Path+" "+fmt.Sprint(body["id"]))
+		switch r.URL.Path {
+		case "/api/v2/sync/sessions/list":
+			io.WriteString(w, `{"sessions":[{"id":"0123456789abcdef0123456789abcdef","title":"Tidy the README","agent":"claude","state":"running","host":"vm-1.studio","vm":true},{"id":"fedcba9876543210","title":"Fix tests","agent":"opencode","state":"end_requested","host":"studio","vm":false}]}`)
+		case "/api/v2/sync/sessions/end":
+			w.WriteHeader(http.StatusConflict)
+			io.WriteString(w, `{"error":"More than one session starts with 0. Give more of its id."}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	if err := editAgentConfig(config, func(c *agentConfig) error { c.Server, c.Token = srv.URL, ""; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := RunAgent([]string{"session", "list", "--config", config}, &out, "test"); err != nil {
+		t.Fatal(err)
+	}
+	want := "0123456789ab  claude  vm-1.studio (reet microVM)  running  Tidy the README\nfedcba987654  opencode  studio  ending  Fix tests\nreet agent session end ID ends one.\n"
+	if out.String() != want {
+		t.Fatalf("said %q", out.String())
+	}
+	// A refusal is said as the controller wrote it.
+	err := RunAgent([]string{"session", "end", "--config", config, "0"}, &out, "test")
+	if err == nil || err.Error() != "More than one session starts with 0. Give more of its id." {
+		t.Fatalf("the end: %v", err)
+	}
+	if strings.Join(asked, "|") != "/api/v2/sync/sessions/list <nil>|/api/v2/sync/sessions/end 0" {
+		t.Fatalf("asked %v", asked)
+	}
+	if err := RunAgent([]string{"session", "end", "--config", config}, &out, "test"); err == nil || !strings.HasPrefix(err.Error(), "usage: ") {
+		t.Fatalf("an end without an id: %v", err)
 	}
 }

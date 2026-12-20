@@ -3,6 +3,9 @@ package api
 import (
 	"net/http"
 	"strings"
+
+	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 // machineSessionStart is POST /api/v2/sync/sessions, reet agent session start: a machine starts a session on itself,
@@ -60,4 +63,93 @@ func (s *server) machineSessionStart(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, st)
+}
+
+// machineSessionList is POST /api/v2/sync/sessions/list, reet agent session list: the account's sessions that have not
+// ended on this machine and in its reet microVMs, newest first. Only the machine's own id and secret open it.
+func (s *server) machineSessionList(w http.ResponseWriter, r *http.Request) {
+	machine, ok := authenticatedMachine(r)
+	if !ok {
+		writeErr(w, http.StatusForbidden, "Only an enrolled machine can list its sessions this way, with its own id and secret.")
+		return
+	}
+	uid := s.uid(r)
+	sessions, hosts, err := s.machineLiveSessions(uid, machine)
+	if err != nil {
+		writeErr(w, http.StatusServiceUnavailable, "reet could not read the sessions just now. Try again.")
+		return
+	}
+	out := []map[string]any{}
+	for _, one := range sessions {
+		out = append(out, map[string]any{"id": one.ID, "title": one.Title, "agent": one.Tool, "state": one.State,
+			"host": hosts[one.AgentID], "vm": one.AgentID != machine.ID, "createdAt": one.CreatedAt})
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": out})
+}
+
+// machineSessionEnd is POST /api/v2/sync/sessions/end, reet agent session end: it ends one of the sessions the list
+// gives, named by its id or the start of it, as the browser's End does. A worktree with changes is kept, as there.
+func (s *server) machineSessionEnd(w http.ResponseWriter, r *http.Request) {
+	machine, ok := authenticatedMachine(r)
+	if !ok {
+		writeErr(w, http.StatusForbidden, "Only an enrolled machine can end its sessions this way, with its own id and secret.")
+		return
+	}
+	var in struct{ ID string }
+	if !decode(w, r, &in) {
+		return
+	}
+	uid := s.uid(r)
+	sessions, hosts, err := s.machineLiveSessions(uid, machine)
+	if err != nil {
+		writeErr(w, http.StatusServiceUnavailable, "reet could not read the sessions just now. Try again.")
+		return
+	}
+	in.ID = strings.TrimSpace(in.ID)
+	var found []store.TerminalSession
+	for _, one := range sessions {
+		if in.ID != "" && strings.HasPrefix(one.ID, in.ID) {
+			found = append(found, one)
+		}
+	}
+	switch {
+	case len(found) == 0:
+		writeErr(w, http.StatusNotFound, "No session that has not ended on "+machine.Host+" or its reet microVMs has the id "+in.ID+". reet agent session list shows them.")
+		return
+	case len(found) > 1:
+		writeErr(w, http.StatusConflict, "More than one session starts with "+in.ID+". Give more of its id.")
+		return
+	}
+	one := found[0]
+	if _, err := s.terminals.End(r.Context(), uid, one.ID, cloneID(), false); err != nil {
+		terminalError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": one.ID, "title": one.Title, "host": hosts[one.AgentID]})
+}
+
+// machineLiveSessions is the account's sessions that have not ended on the machine and in its VMs, and each one's
+// host by its machine id.
+func (s *server) machineLiveSessions(uid int64, machine store.SyncAgent) ([]store.TerminalSession, map[string]string, error) {
+	hosts := map[string]string{machine.ID: machine.Host}
+	vms, err := s.st.VMsOf(uid, machine.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, vm := range vms {
+		hosts[vm.ID] = vm.Host
+	}
+	all, err := s.st.TerminalSessionsFor(uid)
+	if err != nil {
+		return nil, nil, err
+	}
+	live := []store.TerminalSession{}
+	for _, one := range all {
+		_, here := hosts[one.AgentID]
+		if here && (one.State == terminalproto.Creating || one.State == terminalproto.Running || one.State == terminalproto.EndRequested) {
+			live = append(live, one)
+		}
+	}
+	return live, hosts, nil
 }

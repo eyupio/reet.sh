@@ -72,6 +72,8 @@ type vmSettings struct {
 	TemplateFenceable bool `json:"templateFenceable,omitempty"`
 	// TemplateCopies is whether the template has reet-work.service, so a folder can be copied into a VM.
 	TemplateCopies bool `json:"templateCopies,omitempty"`
+	// TemplateSetup is whether the template was made with a --setup script. reet keeps no copy of the script.
+	TemplateSetup bool `json:"templateSetup,omitempty"`
 	// Relays are the controller's relays spliced at the last fenced start, for status to show.
 	Relays []string `json:"relays,omitempty"`
 }
@@ -1528,7 +1530,7 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 			vmFenceStatus(out, c.VMs)
 		}
 		if info, err := os.Stat(h.Template()); err == nil {
-			fmt.Fprintf(out, "Template: made %s\n", info.ModTime().Local().Format("2006-01-02 15:04"))
+			fmt.Fprintf(out, "Template: made %s%s\n", info.ModTime().Local().Format("2006-01-02 15:04"), vmTemplateHas(c.VMs))
 		}
 		handed := "none"
 		if names, _ := c.VMs.signIns(); len(names) > 0 {
@@ -1638,6 +1640,7 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 			}
 			// It has the bridge and reet-work.service.
 			s.VMs.TemplateAgent, s.VMs.TemplateFenceable, s.VMs.TemplateCopies = "none", true, true
+			s.VMs.TemplateSetup = set["setup"]
 			if len(agents) > 0 {
 				s.VMs.TemplateAgent = "claude"
 			}
@@ -1744,4 +1747,25 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 		fmt.Fprintf(out, "Destroyed %s.\n", name)
 	}
 	return nil
+}
+
+// vmTemplateHas is what status says reet put in the template, as prepare recorded it: its agent, whether a --setup
+// script ran, and whether a folder can be copied into a VM made from it.
+func vmTemplateHas(v *vmSettings) string {
+	if v == nil || v.TemplateAgent == "" {
+		return ", before reet kept what it holds. reet agent vm prepare makes a new one."
+	}
+	has := "no agent reet installed"
+	if v.TemplateAgent == "claude" {
+		has = "Claude Code"
+	}
+	if v.TemplateSetup {
+		has += " and a --setup script"
+	} else {
+		has += " and no --setup script"
+	}
+	if !v.TemplateCopies {
+		return ", with " + has + ". A folder cannot be copied into its VMs: reet agent vm prepare makes a template that can."
+	}
+	return ", with " + has + "."
 }

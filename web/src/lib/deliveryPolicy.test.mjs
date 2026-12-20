@@ -8,7 +8,9 @@ const d = await import(`data:text/javascript;base64,${Buffer.from(source).toStri
 
 test('an absent policy reads as the default and is sent as nothing', () => {
   const fields = d.policyFields(undefined)
-  assert.deepEqual(fields, { requiredChecks: '', allowOpenThreads: false, allowChangesRequested: false, allowSameReviewer: false })
+  assert.deepEqual(fields, { requiredChecks: '', allowOpenThreads: false, allowChangesRequested: false, allowSameReviewer: false, allowOverride: false })
+  assert.deepEqual(d.cleanPolicy(d.policyFields({ allowOverride: true })), { allowOverride: true })
+  assert.equal(d.policyWords(d.policyFields({ allowOverride: true })), 'every check required · you may override it with a reason')
   assert.deepEqual(d.cleanPolicy(fields), {})
   assert.equal(d.policyWords(fields), 'every check required')
 })

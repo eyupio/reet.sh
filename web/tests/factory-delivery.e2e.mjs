@@ -44,7 +44,7 @@ function fixture(over={}){
     const accepted=box.recorded.length>0&&box.recorded.at(-1).decision==='accept'
     return {outcomeId:oid,key:'a',title:'Export API',state:piece.state,open:piece.state==='delivery_review',criteriaRevision:box.criteriaRevision,reviewRevision:box.rev,commit:box.commitState==='verified'?box.head:'',commitState:box.commitState,commitNote:box.commitState==='unverified'?'The machine is too old to report its folder’s commit.':'',branch:box.long?'reet/'+'long-branch-name-'.repeat(8):'reet/export-api',remote:box.noRemote?'':'acme/billing',
       pull:{number:12,url:'https://github.com/acme/billing/pull/12',state:'OPEN',headCommit:box.pullAtHead?box.head:HEAD0,atHead:box.pullAtHead},checks:box.pullAtHead&&box.commitState==='verified'?[{name:'test',state:'SUCCESS',tone:'good',url:'https://github.com/acme/billing/actions/runs/1'},...(box.dupChecks?[{name:'test',state:'SUCCESS',tone:'good',url:'https://github.com/acme/billing/actions/runs/3'}]:[]),{name:'lint',state:'FAILURE',tone:'bad',url:'https://github.com/acme/billing/actions/runs/2'}]:[],
-      criteria,decisions:box.recorded,accepted,acceptedCommit:accepted?box.recorded.at(-1).commit:'',acceptedCurrent:accepted&&box.recorded.at(-1).commit===box.head,stages:box.stagesEmpty?[]:['code','review','test'],defaultStage:box.stagesEmpty?'':'code',next:'ready_to_merge'}
+      criteria,decisions:box.recorded,accepted,acceptedCommit:accepted?box.recorded.at(-1).commit:'',acceptedCurrent:accepted&&box.recorded.at(-1).commit===box.head,stages:box.stagesEmpty?[]:['code','review','test'],defaultStage:box.stagesEmpty?'':'code',next:'ready_to_merge',...(box.policy?{policyAgainst:box.policy.against,canOverride:box.policy.canOverride}:{})}
   }
   const bump=()=>{box.rev++;piece.reviewRevision=box.rev;outcome.revision++;piece.criteriaRevision=box.criteriaRevision}
   const path=`/api/v2/gaffer/outcomes/${oid}/sessions/a/delivery`
@@ -100,7 +100,9 @@ function fixture(over={}){
       if(body.criteriaRevision!==box.criteriaRevision)return{status:409,json:{error:'changed',code:'delivery_criteria_changed'}}
       if(body.commit!==(box.commitState==='verified'?box.head:''))return{status:409,json:{error:'changed',code:'delivery_head_changed'}}
       if(body.reviewRevision!==box.rev)return{status:409,json:{error:'changed',code:'delivery_changed'}}
+      if(body.decision==='accept'&&box.policy&&!(box.policy.canOverride&&body.override))return{status:409,json:{error:'This delivery cannot be accepted yet.',code:'delivery_policy'}}
       const decision={requestId:body.requestId,decision:body.decision,commit:body.commit,criteriaRevision:body.criteriaRevision,byName:'Sam',at:Date.now(),notes:body.notes??'',stage:body.stage??'',statuses:body.statuses,failed:Object.entries(body.statuses).filter(([,s])=>s==='needs_work').map(([id])=>id)}
+      if(body.override)decision.override={reason:body.override,checks:['lint']}
       box.recorded.push(decision);piece.deliveries=[...piece.deliveries,{decision:body.decision}]
       if(body.decision==='accept'){piece.state='advancing';piece.note='You accepted the delivery. Moving on.';piece.deliveryAccepted=true;box.promoting=1}
       else{piece.state='advancing';piece.note=`Sent back to the ${body.stage} stage.`;piece.stage=['code','review','test'].indexOf(body.stage);piece.stages=piece.stages.map((s,n)=>n>=piece.stage?{...s,state:n===piece.stage?'running':'pending'}:s);piece.sessionId='s-a2'}
@@ -723,6 +725,48 @@ try{
         await expect(card.getByRole('heading',{name:'Delivery review',level:3})).toBeFocused()
         await expect(card.getByText('Waiting for your decision',{exact:true})).toBeVisible()
         await expect(page).toHaveURL(/review=1/)
+      }finally{await w.context.close()}
+    }
+
+    // 12. The project's delivery policy: where the project lets the person override it, the card says what holds the
+    //     delivery back, the confirmation asks for a reason and sends it, and the decision shows it. Where it does not,
+    //     Accept is held with the reason.
+    {
+      const {f,w,page}=await open(width,theme,{policy:{against:['the check “lint” fails'],canOverride:true}})
+      try{
+        await page.goto(REVIEW)
+        const card=cardOf(page)
+        await expect(card.getByText('Waiting for your decision',{exact:true})).toBeVisible()
+        await expect(card).toContainText('The project\'s delivery policy holds this delivery back: the check “lint” fails. This project lets you override it, giving a reason.')
+        await card.getByRole('button',{name:'Accept delivery',exact:true}).click()
+        const ask=card.getByRole('group',{name:'Override the delivery policy?',exact:true})
+        await expect(ask).toContainText(`You are accepting commit ${FIRST} of “Export API” although the check “lint” fails.`)
+        const confirm=ask.getByRole('button',{name:'Override and accept',exact:true}),why=ask.getByRole('textbox',{name:'Why you are overriding it',exact:true})
+        await expect(confirm).toBeDisabled()
+        await why.fill('   ')
+        await expect(confirm).toBeDisabled()
+        await why.fill('  Lint is known broken on main; fixed in #13. ')
+        await noOverflow(page,card)
+        await ask.screenshot({path:`${shots}/override-${width}-${theme}.png`})
+        await confirm.click()
+        await expect(card.getByRole('status').filter({hasText:'Delivery accepted'})).toBeVisible()
+        expect(f.box.decisions).toEqual([expect.objectContaining({decision:'accept',override:'Lint is known broken on main; fixed in #13.',overriding:['the check “lint” fails'],confirmed:true})])
+        await expect(card).toContainText('Accepted over the delivery policy')
+        await expect(card).toContainText('Why the delivery policy was overridden: Lint is known broken on main; fixed in #13.')
+        expect(w.errors).toEqual([])
+      }finally{await w.context.close()}
+    }
+    {
+      const {f,w,page}=await open(width,theme,{policy:{against:['the check “lint” fails','1 review thread is open'],canOverride:false}})
+      try{
+        await page.goto(REVIEW)
+        const card=cardOf(page)
+        await expect(card.getByText('Waiting for your decision',{exact:true})).toBeVisible()
+        await expect(card.getByRole('button',{name:'Accept delivery',exact:true})).toBeDisabled()
+        await expect(card).toContainText('The project\'s delivery policy holds this delivery back: the check “lint” fails and 1 review thread is open. Put that right, or send the delivery back.')
+        await expect(card.getByRole('button',{name:'Send back',exact:true})).toBeEnabled()
+        expect(f.box.decisions).toEqual([])
+        expect(w.errors).toEqual([])
       }finally{await w.context.close()}
     }
   }

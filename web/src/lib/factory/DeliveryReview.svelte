@@ -11,7 +11,7 @@
   import { checkLabel, checkTone, safeInsightURL } from '../sessionInsights'
   import CriteriaEditor from './CriteriaEditor.svelte'
   import { mergesByItself } from './PipelineChoices.svelte'
-  import { acceptBlocker, acceptConfirm, attemptIds, byGaffer, commitBlocker, commitStateWord, conflictAdvice, conflictWords, decisionLine, earlierLabel, EDITABLE_STATES, evidenceKinds, KIND_WORD, mayHaveArrived, nextNow, nextWords, noChecksWords, noCommitWords, notPassedThen, sendBackBlocker, shortCommit, STATUS_MARK, STATUS_WORD, statusCount, statusMap, summaryLine, verifyStopped } from './delivery'
+  import { acceptBlocker, acceptConfirm, attemptIds, byGaffer, commitBlocker, commitStateWord, conflictAdvice, conflictWords, decisionLine, earlierLabel, EDITABLE_STATES, policyLine, evidenceKinds, KIND_WORD, mayHaveArrived, nextNow, nextWords, noChecksWords, noCommitWords, notPassedThen, sendBackBlocker, shortCommit, STATUS_MARK, STATUS_WORD, statusCount, statusMap, summaryLine, verifyStopped } from './delivery'
 
   let { record, piece, archived = false, reviewShown = false, when, onchanged }: {
     record: GafferOutcome
@@ -92,17 +92,20 @@
   // Accepting asks first; sending back is a form of its own, so what is typed in it survives a conflict.
   let confirming = $state(false), sending = $state(false), deciding = $state(false)
   let notes = $state(''), stage = $state('')
+  // The person's reason for accepting against the project's delivery policy, where the project lets them.
+  let reason = $state('')
+  const overriding = $derived(!!review?.canOverride && !!review.policyAgainst?.length)
   $effect(() => { if (review?.stages?.length && !review.stages.includes(stage)) stage = review.defaultStage && review.stages.includes(review.defaultStage) ? review.defaultStage : review.stages[review.stages.length - 1] })
   const sendBlocker = $derived(review ? sendBackBlocker(review, notes, stage) : '')
   async function decide(kind: 'accept' | 'send_back') {
     const shown = review
     if (deciding || !shown?.open || archived) return
-    const body = { decision: kind, criteriaRevision: shown.criteriaRevision, reviewRevision: shown.reviewRevision, commit: shown.commit, statuses: statusMap(shown), ...(kind === 'send_back' ? { notes: notes.trim(), stage } : {}), confirmed: true as const }
+    const body = { decision: kind, criteriaRevision: shown.criteriaRevision, reviewRevision: shown.reviewRevision, commit: shown.commit, statuses: statusMap(shown), ...(kind === 'send_back' ? { notes: notes.trim(), stage } : {}), ...(kind === 'accept' && overriding ? { override: reason.trim(), overriding: shown.policyAgainst ?? [] } : {}), confirmed: true as const }
     deciding = true; clear()
     try {
       const answer = await decideGafferDelivery(record, piece.key, { ...body, requestId: decideIds.idFor(JSON.stringify(body)) })
       decideIds.clear()
-      review = answer.review; sending = false; notes = ''
+      review = answer.review; sending = false; notes = ''; reason = ''
       notice = kind === 'accept'
         ? `Delivery accepted${shown.commit ? ` on ${shortCommit(shown.commit)}` : ''}. ${nextWords(next)}`
         : `Sent back to ${stageLabel(stage).toLowerCase()}. The controller is starting that stage again, and the agent is told what failed and your notes.`
@@ -285,14 +288,15 @@
           <button class="btn primary" type="button" bind:this={acceptButton} aria-expanded={confirming} aria-describedby={acceptWhy ? `${uid}-accept-why` : undefined} disabled={deciding || reading || !!blocker || !!acceptWhy || saving || addingBusy} onclick={() => void askToAccept()}>Accept delivery</button>
           <button class="btn" type="button" bind:this={sendToggle} aria-expanded={sending} aria-controls={`${uid}-back`} disabled={deciding || reading || !!blocker || !(review.stages ?? []).length} onclick={() => { clear(); confirming = false; sending = !sending }}>Send back</button>
         </div>
-        {#if acceptWhy}<p class="hint" id={`${uid}-accept-why`}>{acceptWhy}</p>{/if}
+        {#if acceptWhy}<p class="hint" id={`${uid}-accept-why`}>{acceptWhy}</p>{:else if overriding}<p class="hint held">{policyLine(review)}</p>{/if}
         {#if !(review.stages ?? []).length}<p class="hint">Send back is not offered: this pipeline has no stage before its merge to do again.</p>{/if}
         <p class="hint">{nextWords(next)}</p>
         {#if confirming}{@const ask = acceptConfirm({ ...review, next })}
           <div class="confirm" role="group" aria-labelledby={`${uid}-ask`}>
             <h4 id={`${uid}-ask`}>{ask.title}</h4>
             <p>{ask.body}</p>
-            <div class="actions"><button class="btn quiet" type="button" bind:this={cancelAccept} disabled={deciding} onkeydown={escapes} onclick={closeConfirm}>Cancel</button><button class="btn primary" type="button" disabled={deciding || reading} onkeydown={escapes} onclick={() => void decide('accept')}>{deciding ? 'Accepting…' : ask.confirmLabel}</button></div>
+            {#if overriding}<label>Why you are overriding it<textarea bind:value={reason} rows="3" maxlength="2000" disabled={deciding} onkeydown={escapes}></textarea></label>{/if}
+            <div class="actions"><button class="btn quiet" type="button" bind:this={cancelAccept} disabled={deciding} onkeydown={escapes} onclick={closeConfirm}>Cancel</button><button class="btn primary" type="button" disabled={deciding || reading || overriding && !reason.trim()} onkeydown={escapes} onclick={() => void decide('accept')}>{deciding ? 'Accepting…' : ask.confirmLabel}</button></div>
           </div>
         {/if}
         {#if sending}
@@ -320,6 +324,7 @@
         {#each recorded as d (`${d.requestId ?? ''}${d.at}`)}
           <li><p><strong>{decisionLine({ ...d, stage: d.stage ? stageLabel(d.stage) : '' })}</strong>{#if d.at} · <time datetime={new Date(d.at).toISOString()}>{when(d.at)}</time>{/if}</p>
             {#if d.notes}<p class="ev-text">{d.notes}</p>{/if}
+            {#if d.override}<p class="ev-text">Why the delivery policy was overridden: {d.override.reason}</p>{/if}
             {#if notPassedThen(d)}<p class="hint">Not passed then: {notPassedThen(d) === 1 ? '1 criterion' : `${notPassedThen(d)} criteria`}.</p>{/if}</li>
         {/each}
       </ol>
@@ -343,7 +348,7 @@
 <style>
   .delivery{display:grid;gap:12px;padding:14px 16px;border:1px solid var(--accent);border-radius:10px;background:var(--card);min-width:0;font-size:14px;line-height:1.5}
   p{margin:0;overflow-wrap:anywhere}
-  .hint{color:var(--muted);font-size:0.875rem}.warning{color:var(--bad)}
+  .hint{color:var(--muted);font-size:0.875rem}.warning{color:var(--bad)}.held{color:var(--warn)}
   .top{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}
   h3{margin:0;font:600 1.1rem var(--serif)}h3:focus{outline:none}h3:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   h4{margin:0;font-size:0.95rem}

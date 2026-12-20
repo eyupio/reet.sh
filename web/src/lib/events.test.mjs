@@ -132,6 +132,7 @@ test('YOLO approvals read as one counted line per turn, and Gaffer\'s own action
   assert.equal(eventLabel(event('gaffer-pipeline-waiting-delivery', {})), 'A pipeline is ready and waits for your delivery review')
   assert.equal(eventLabel(event('gaffer-delivery-accepted', { commit: '9f2c1ab0d3e4' })), "A pipeline's delivery was accepted on 9f2c1ab; the merge approval is a separate decision")
   assert.equal(eventLabel(event('gaffer-delivery-accepted', {})), "A pipeline's delivery was accepted; the merge approval is a separate decision")
+  assert.equal(eventLabel(event('gaffer-delivery-accepted', { commit: '9f2c1ab0d3e4', override: { reason: 'Flaky.' } })), "A pipeline's delivery was accepted over the project's delivery policy on 9f2c1ab; the merge approval is a separate decision")
   assert.equal(eventLabel(event('gaffer-delivery-sent-back', { stage: 'code' })), "A pipeline's delivery was sent back to its code stage")
   assert.equal(eventLabel(event('gaffer-delivery-sent-back', {})), "A pipeline's delivery was sent back")
   assert.equal(eventLabel(event('gaffer-delivery-evidence', { kind: 'check' })), 'Added a GitHub check to a delivery criterion')

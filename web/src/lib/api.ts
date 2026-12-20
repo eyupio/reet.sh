@@ -378,7 +378,9 @@ export type DeliveryStatus = 'passed' | 'needs_work' | 'unverified'
 export type DeliveryEvidence = { id: string; kind: 'note' | 'artefact' | 'check'; verdict?: 'passed' | 'needs_work' | 'unverified' | ''; text?: string; url?: string; name?: string; state?: string; commit?: string; criteriaRevision?: number; byName?: string; at: number; historical?: boolean; unverified?: boolean }
 export type DeliveryCriterion = { id: string; text: string; status: DeliveryStatus; evidence?: DeliveryEvidence[] }
 /** A recorded decision: `accept` or `send_back`, on the commit and criteria revision the reviewer saw. */
-export type DeliveryDecision = { requestId?: string; decision: 'accept' | 'send_back'; commit?: string; criteriaRevision?: number; by?: number | string; byName?: string; at: number; notes?: string; stage?: string; statuses?: Record<string, DeliveryStatus>; failed?: string[] }
+export type DeliveryDecision = { requestId?: string; decision: 'accept' | 'send_back'; commit?: string; criteriaRevision?: number; by?: number | string; byName?: string; at: number; notes?: string; stage?: string; statuses?: Record<string, DeliveryStatus>; failed?: string[]
+  /** On an acceptance the person made against the project's delivery policy: why, and what it overrode. */
+  override?: { reason: string; checks?: string[]; threads?: number; changesRequested?: boolean } }
 export type DeliveryReview = {
   outcomeId: string; key: string; title: string; state: string; open: boolean
   criteriaRevision: number; reviewRevision: number
@@ -392,9 +394,12 @@ export type DeliveryReview = {
   stages?: string[]; defaultStage?: string
   /** What accepting leads to: the merge approval, a merge by itself, or the end. */
   next?: 'ready_to_merge' | 'merge' | 'done'
+  /** What the project's delivery policy holds against accepting now, each a phrase; `canOverride` says the person may
+   *  accept anyway, giving a reason. */
+  policyAgainst?: string[]; canOverride?: boolean
 }
 export type DeliveryEvidenceInput = { requestId: string; reviewRevision: number; criterionId: string; kind: 'note' | 'artefact' | 'check'; verdict?: 'passed' | 'needs_work'; text?: string; url?: string; name?: string }
-export type DeliveryDecisionInput = { requestId: string; decision: 'accept' | 'send_back'; criteriaRevision: number; reviewRevision: number; commit: string; statuses: Record<string, DeliveryStatus>; notes?: string; stage?: string; confirmed: true }
+export type DeliveryDecisionInput = { requestId: string; decision: 'accept' | 'send_back'; criteriaRevision: number; reviewRevision: number; commit: string; statuses: Record<string, DeliveryStatus>; notes?: string; stage?: string; confirmed: true; /** The person's reason for overriding the delivery policy, and what the review overridden said it held against the delivery. */ override?: string; overriding?: string[] }
 const outcomePath = (id: string) => `/api/v2/gaffer/outcomes/${encodeURIComponent(id)}`
 /** Tries a stopped pipeline again. A step that never started is asked for afresh; a session that did start is kept. */
 /** The person moving a pipeline on from the stage in hand. Their decision: it does not wait for Gaffer's review. */

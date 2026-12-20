@@ -66,6 +66,8 @@ type Detail = {
   previousName?: string
   /** A project's delivery policy, on a project update that changed it. */
   deliveryPolicy?: Record<string, unknown>
+  /** An acceptance over the project's delivery policy: the reason and what it overrode. */
+  override?: { reason?: string }
   position?: number
   attempt?: number
   branch?: string
@@ -136,7 +138,7 @@ export function eventLabel(e: Event): string {
     case 'gaffer-stage-started': return d.stage ? `A pipeline's ${d.stage} stage started` : 'An outcome session started and Gaffer is following it'
     case 'gaffer-pipeline-waiting-merge': return 'A pipeline is ready and waits for your merge decision'
     case 'gaffer-pipeline-waiting-delivery': return 'A pipeline is ready and waits for your delivery review'
-    case 'gaffer-delivery-accepted': return `A pipeline's delivery was accepted${d.commit ? ` on ${d.commit.slice(0, 7)}` : ''}; the merge approval is a separate decision`
+    case 'gaffer-delivery-accepted': return `A pipeline's delivery was accepted${d.override ? ' over the project\'s delivery policy' : ''}${d.commit ? ` on ${d.commit.slice(0, 7)}` : ''}; the merge approval is a separate decision`
     case 'gaffer-delivery-sent-back': return `A pipeline's delivery was sent back${d.stage ? ` to its ${d.stage} stage` : ''}`
     case 'gaffer-delivery-evidence': return `Added ${({ note: 'a reviewer note', check: 'a GitHub check', artefact: 'an artefact' } as Record<string, string>)[String(d.kind)] ?? 'evidence'} to a delivery criterion`
     case 'gaffer-delivery-criteria': return 'Changed the acceptance criteria a pipeline is reviewed against'

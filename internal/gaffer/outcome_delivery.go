@@ -91,7 +91,12 @@ func (s *Service) acceptedStillStands(ctx context.Context, o store.GafferOutcome
 			if !head.decidable() || head.commit != d.Commit || d.CriteriaRevision != item.CriteriaRevision {
 				return false, deliveryChangedNote, false
 			}
-			return mergeGateHolds(head, s.deliveryPolicy(o))
+			// An override counts only while the project still allows them.
+			policy, excused := s.deliveryPolicy(o), d.Override
+			if !policy.AllowOverride {
+				excused = nil
+			}
+			return mergeGateHolds(head, policy, excused)
 		}
 	}
 	return false, deliveryChangedNote, false
@@ -121,15 +126,17 @@ func (s *Service) deliveryPolicy(o store.GafferOutcome) projectPolicy {
 }
 
 // mergeGateHolds reports whether GitHub's pull request lets an accepted
-// delivery merge under the project's delivery policy (deliveryAgainst).
-// Checks still running, with nothing else against the merge, only make it
-// wait (wait), and the acceptance stands.
-func mergeGateHolds(head deliveryHead, policy projectPolicy) (holds bool, note string, wait bool) {
-	against, running := deliveryAgainst(head, policy, "the commit you accepted")
-	if len(against) > 0 {
+// delivery merge under the project's delivery policy (policyFor), less what
+// the acceptance overrode (excused, nil for none). Checks still running, with
+// nothing else against the merge, only make it wait (wait), and the
+// acceptance stands.
+func mergeGateHolds(head deliveryHead, policy projectPolicy, excused *store.GafferDeliveryOverride) (holds bool, note string, wait bool) {
+	facts := policyFor(head, policy).excuse(excused)
+	if against := facts.against("the commit you accepted"); len(against) > 0 {
 		said := namesAnd(against)
 		return false, "Delivery review. " + strings.ToUpper(said[:1]) + said[1:] + ". Nothing merges until you accept the delivery again.", false
 	}
+	running := quoted(facts.running)
 	switch len(running) {
 	case 0:
 		return true, "", false
@@ -139,54 +146,49 @@ func mergeGateHolds(head deliveryHead, policy projectPolicy) (holds bool, note s
 	return false, "Ready to merge. Waiting for the checks " + namesAnd(running) + " to finish on the commit you accepted.", true
 }
 
-// acceptGateRefuses is the delivery policy held to a person or an MCP
-// connection accepting at head: what the merge gate would hold against the
-// merge, every piece named. A check still running does not refuse it, since
-// the merge gate waits for it (the person's choice, 20 December 2026).
-func acceptGateRefuses(head deliveryHead, policy projectPolicy) error {
-	against, _ := deliveryAgainst(head, policy, "the commit you reviewed")
-	if len(against) == 0 {
-		return nil
-	}
-	return deliveryConflict("delivery_policy", "This delivery cannot be accepted yet: "+namesAnd(against)+". The project's delivery policy holds it back until that is put right.")
+// policyFacts is what the project's delivery policy (its defaults are the
+// person's choice, docs/handoffs/stage-4.md) finds against a delivery. hard is
+// what no override excuses: the project's policy could not be read, GitHub's
+// pull request could not be asked about, or it is at another commit. The rest an override names: the failing required
+// checks (every check, unless the policy names some), the review threads open
+// and a change request, where the policy does not allow them. running are the
+// required checks still running or not reported yet, which only make the
+// merge wait.
+type policyFacts struct {
+	hard             string
+	failing, running []string
+	threads          int
+	changes          bool
 }
 
-// deliveryAgainst names what the project's delivery policy (its defaults are
-// the person's choice, docs/handoffs/stage-4.md) holds against a delivery at
-// head.commit, which the words call at: GitHub's pull request could not be
-// asked about, or is at another commit; else every failing required check on
-// it (every check, unless the policy names some), open review thread and
-// change request the policy does not allow, not only the first. running names
-// the required checks still running, or not reported yet. What an older
+// policyFor reads the facts from GitHub's pull request at head. What an older
 // machine does not report is not held against it; a pull request GitHub could
 // not be asked about is, since nothing then says it may merge.
-func deliveryAgainst(head deliveryHead, policy projectPolicy, at string) (against, running []string) {
+func policyFor(head deliveryHead, policy projectPolicy) policyFacts {
 	if policy.unread {
-		return []string{policyUnreadWords}, nil
+		return policyFacts{hard: policyUnreadWords}
 	}
 	if head.githubUnread {
-		return []string{"GitHub could not be asked about this work's pull request"}, nil
+		return policyFacts{hard: "GitHub could not be asked about this work's pull request"}
 	}
 	p := head.pull
 	if p == nil {
 		// No pull request on GitHub yet: no check the project requires has
 		// reported, so each is waited for.
 		if head.githubAsked {
-			for _, name := range policy.Checks() {
-				running = append(running, "“"+clipBytes(name, 80)+"”")
-			}
+			return policyFacts{running: policy.Checks()}
 		}
-		return nil, running
+		return policyFacts{}
 	}
 	if p.HeadOID != "" && p.HeadOID != head.commit {
-		return []string{"GitHub's pull request is not at " + at + ": push that commit, or review what is there"}, nil
+		return policyFacts{hard: "GitHub's pull request is not at that commit: push it, or review what is there"}
 	}
+	var f policyFacts
 	live := liveChecks(head)
 	names := slices.Sorted(maps.Keys(live))
 	if required := policy.Checks(); len(required) > 0 && head.atHead() {
 		names = slices.Sorted(slices.Values(required))
 	}
-	var failing []string
 	for _, name := range names {
 		tone := "pending" // a required check not reported yet
 		if check, ok := live[name]; ok {
@@ -194,32 +196,73 @@ func deliveryAgainst(head deliveryHead, policy projectPolicy, at string) (agains
 		}
 		switch tone {
 		case "bad":
-			failing = append(failing, "“"+clipBytes(name, 80)+"”")
+			f.failing = append(f.failing, name)
 		case "pending":
-			running = append(running, "“"+clipBytes(name, 80)+"”")
+			f.running = append(f.running, name)
 		}
-	}
-	switch len(failing) {
-	case 0:
-	case 1:
-		against = append(against, "the check "+failing[0]+" fails on "+at)
-	default:
-		against = append(against, "the checks "+namesAnd(failing)+" fail on "+at)
 	}
 	if p.Threads != nil && !policy.AllowOpenThreads {
-		switch open := p.Threads.Open; {
-		case open == 1:
-			against = append(against, "the pull request has a review thread open")
-		case open > 1:
-			against = append(against, "the pull request has "+strconv.Itoa(open)+" review threads open")
-		}
+		f.threads = p.Threads.Open
 	}
 	// The pull request's own review decision stands when the counts of the
 	// second read are absent.
-	if !policy.AllowChangesRequested && (p.Reviews != nil && p.Reviews.ChangesRequested > 0 || strings.EqualFold(p.Review, "CHANGES_REQUESTED")) {
-		against = append(against, "a reviewer asked for changes on the pull request")
+	f.changes = !policy.AllowChangesRequested && (p.Reviews != nil && p.Reviews.ChangesRequested > 0 || strings.EqualFold(p.Review, "CHANGES_REQUESTED"))
+	return f
+}
+
+// excuse drops what an override named: the checks it named, threads up to
+// the number then open, and a change request. Anything new still counts.
+func (f policyFacts) excuse(o *store.GafferDeliveryOverride) policyFacts {
+	if o == nil {
+		return f
 	}
-	return against, running
+	f.failing = slices.DeleteFunc(slices.Clone(f.failing), func(name string) bool { return slices.Contains(o.Checks, name) })
+	if f.threads <= o.Threads {
+		f.threads = 0
+	}
+	f.changes = f.changes && !o.ChangesRequested
+	return f
+}
+
+// overridable reports whether an override could excuse everything the facts
+// hold against a delivery: something, and nothing hard.
+func (f policyFacts) overridable() bool {
+	return f.hard == "" && (len(f.failing) > 0 || f.threads > 0 || f.changes)
+}
+
+// against names every piece of it, each failing check "on at" (the commit as
+// the words call it).
+func (f policyFacts) against(at string) []string {
+	if f.hard != "" {
+		return []string{strings.Replace(f.hard, "that commit", at, 1)}
+	}
+	var out []string
+	switch failing := quoted(f.failing); len(failing) {
+	case 0:
+	case 1:
+		out = append(out, "the check "+failing[0]+" fails on "+at)
+	default:
+		out = append(out, "the checks "+namesAnd(failing)+" fail on "+at)
+	}
+	switch {
+	case f.threads == 1:
+		out = append(out, "the pull request has a review thread open")
+	case f.threads > 1:
+		out = append(out, "the pull request has "+strconv.Itoa(f.threads)+" review threads open")
+	}
+	if f.changes {
+		out = append(out, "a reviewer asked for changes on the pull request")
+	}
+	return out
+}
+
+// quoted is each check name in quotation marks, clipped for a sentence.
+func quoted(names []string) []string {
+	out := make([]string, len(names))
+	for i, name := range names {
+		out[i] = "“" + clipBytes(name, 80) + "”"
+	}
+	return out
 }
 
 // namesAnd is "a", "a and b" or "a, b and c".
@@ -527,6 +570,11 @@ type DeliveryReviewView struct {
 	Stages       []string `json:"stages"`
 	DefaultStage string   `json:"defaultStage"`
 	Next         string   `json:"next"`
+	// PolicyAgainst names what the project's delivery policy holds against
+	// accepting the delivery now; CanOverride says the person may accept it
+	// anyway, giving a reason.
+	PolicyAgainst []string `json:"policyAgainst,omitempty"`
+	CanOverride   bool     `json:"canOverride,omitempty"`
 }
 
 // counts reports whether evidence is of the commit and the wording under
@@ -736,7 +784,20 @@ func (s *Service) deliveryRead(ctx context.Context, o store.GafferOutcome, item 
 	if len(item.Criteria) > 0 {
 		head = s.readDeliveryHead(ctx, o, item, true)
 	}
-	return deliveryView(o, item, head)
+	return s.policyView(o, head, deliveryView(o, item, head))
+}
+
+// policyView adds to an open review what the project's delivery policy holds
+// against accepting it now, and whether the person can override that.
+func (s *Service) policyView(o store.GafferOutcome, head deliveryHead, view DeliveryReviewView) DeliveryReviewView {
+	if !view.Open || !head.decidable() {
+		return view
+	}
+	policy := s.deliveryPolicy(o)
+	facts := policyFor(head, policy)
+	view.PolicyAgainst = facts.against("this commit")
+	view.CanOverride = policy.AllowOverride && facts.overridable()
+	return view
 }
 
 // deliveryAfter is the review after a write, against the machine's answer
@@ -746,7 +807,7 @@ func (s *Service) deliveryAfter(uid int64, id, key string, head deliveryHead) (s
 	if err != nil {
 		return o, DeliveryReviewView{}, err
 	}
-	return o, deliveryView(o, item, head), nil
+	return o, s.policyView(o, head, deliveryView(o, item, head)), nil
 }
 
 func actorName(u store.User) string {
@@ -1080,13 +1141,23 @@ type DeliveryDecisionInput struct {
 	Notes            string            `json:"notes,omitempty"`
 	Stage            string            `json:"stage,omitempty"`
 	Confirmed        bool              `json:"confirmed"`
+	// Override is the person's reason for accepting against the project's
+	// delivery policy, where the project allows it. Only the person's own
+	// route passes it: MCP never sets it, and Gaffer does not decide here.
+	Override string `json:"override,omitempty"`
+	// Overriding is what the review the person overrode said the policy held
+	// against the delivery (policyAgainst). An override is refused when the
+	// policy now holds anything more, so it never excuses a blocker the
+	// person was not shown.
+	Overriding []string `json:"overriding,omitempty"`
 }
 
 // errDeliveryReplay marks a write that found its own request already recorded.
 var errDeliveryReplay = errors.New("delivery decision already recorded")
 
 func sameDecision(d store.GafferDeliveryDecision, in DeliveryDecisionInput, notes string) bool {
-	return d.Decision == in.Decision && d.Commit == in.Commit && d.CriteriaRevision == in.CriteriaRevision && d.Notes == notes && (in.Stage == "" || d.Stage == in.Stage)
+	return d.Decision == in.Decision && d.Commit == in.Commit && d.CriteriaRevision == in.CriteriaRevision && d.Notes == notes && (in.Stage == "" || d.Stage == in.Stage) &&
+		(d.Override == nil || d.Override.Reason == strings.TrimSpace(in.Override))
 }
 
 func recordedDecision(item store.GafferOutcomeSession, request string) (store.GafferDeliveryDecision, bool) {
@@ -1237,15 +1308,38 @@ func (s *Service) DecideDelivery(ctx context.Context, uid int64, id, key string,
 			return o, DeliveryReviewView{}, none, false, changed
 		}
 	}
+	reason := strings.TrimSpace(in.Override)
+	var override *store.GafferDeliveryOverride
 	if in.Decision == "accept" {
-		if err := acceptGateRefuses(head, s.deliveryPolicy(o)); err != nil {
-			return o, DeliveryReviewView{}, none, false, err
+		// The project's delivery policy holds an acceptance to what the merge
+		// gate holds a merge to. A check still running does not refuse it,
+		// since the merge gate waits for it (the person's choice, 20 December
+		// 2026). Where the project allows it, the person can override it with
+		// a reason; Gaffer and MCP never pass one.
+		policy := s.deliveryPolicy(o)
+		facts := policyFor(head, policy)
+		if against := facts.against("the commit you reviewed"); len(against) > 0 {
+			said := "This delivery cannot be accepted yet: " + namesAnd(against) + ". The project's delivery policy holds it back until that is put right."
+			switch {
+			case reason == "" || !facts.overridable():
+				return o, DeliveryReviewView{}, none, false, deliveryConflict("delivery_policy", said)
+			case !policy.AllowOverride:
+				return o, DeliveryReviewView{}, none, false, deliveryConflict("delivery_policy", said+" This project does not allow overriding it.")
+			case len(reason) > maxDeliveryNotesBytes || !store.ValidWorkerText(reason):
+				return o, DeliveryReviewView{}, none, false, invalid("override", "Write the reason in up to 2,000 UTF-8 bytes of plain text.")
+			}
+			for _, now := range facts.against("this commit") {
+				if !slices.Contains(in.Overriding, now) {
+					return o, DeliveryReviewView{}, none, false, deliveryConflict("delivery_policy_changed", "What the project's delivery policy holds against this delivery changed since you looked: "+now+". Look again before overriding it.")
+				}
+			}
+			override = &store.GafferDeliveryOverride{Reason: reason, Checks: facts.failing, Threads: facts.threads, ChangesRequested: facts.changes}
 		}
 		if bare := withoutEvidenceNow(view); len(bare) > 0 {
 			return o, DeliveryReviewView{}, none, false, invalid("decision", "Add evidence for "+criteriaNamed(bare)+" before accepting: a note on what you checked is enough.")
 		}
 	}
-	decision := store.GafferDeliveryDecision{RequestID: in.RequestID, Decision: in.Decision, Commit: head.commit, CriteriaRevision: item.CriteriaRevision, By: uid, ByName: actorName(user), At: time.Now().UnixMilli(), Notes: notes, Statuses: statuses}
+	decision := store.GafferDeliveryDecision{RequestID: in.RequestID, Decision: in.Decision, Commit: head.commit, CriteriaRevision: item.CriteriaRevision, By: uid, ByName: actorName(user), At: time.Now().UnixMilli(), Notes: notes, Statuses: statuses, Override: override}
 	for _, c := range view.Criteria {
 		if c.Status == CriterionNeedsWork {
 			decision.Failed = append(decision.Failed, c.ID)

@@ -88,7 +88,13 @@ func (s *server) gafferDeliveryDecision(w http.ResponseWriter, r *http.Request) 
 		if decision.Decision == "send_back" {
 			name = "gaffer-delivery-sent-back"
 		}
-		s.eventRequest(r, name, "", map[string]any{"outcome": o.ID, "pipeline": review.Key, "commit": decision.Commit, "criteriaRevision": decision.CriteriaRevision, "stage": decision.Stage, "needsWork": len(decision.Failed)})
+		detail := map[string]any{"outcome": o.ID, "pipeline": review.Key, "commit": decision.Commit, "criteriaRevision": decision.CriteriaRevision, "stage": decision.Stage, "needsWork": len(decision.Failed)}
+		// An acceptance over the project's delivery policy is recorded with
+		// its reason and what it overrode.
+		if decision.Override != nil {
+			detail["override"] = decision.Override
+		}
+		s.eventRequest(r, name, "", detail)
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, map[string]any{"outcome": o, "review": review, "decision": decision})

@@ -739,7 +739,8 @@
             <label class="check"><input type="checkbox" bind:checked={policy.allowOpenThreads} onchange={edited} />Accept and merge with review threads open</label>
             <label class="check"><input type="checkbox" bind:checked={policy.allowChangesRequested} onchange={edited} />Accept and merge when a reviewer asked for changes</label>
             <label class="check"><input type="checkbox" bind:checked={policy.allowSameReviewer} onchange={edited} />Let Gaffer accept a verify that ran on the same agent and model as the work</label>
-            {#if policy.allowOpenThreads || policy.allowChangesRequested || policy.allowSameReviewer}<p class="hint yolo-hint">This loosens what a delivery is held to in this project. A merge still waits for your approval unless the pipeline merges by itself.</p>{/if}
+            <label class="check"><input type="checkbox" bind:checked={policy.allowOverride} onchange={edited} />Let me accept a delivery the policy holds back, giving a reason</label>
+            {#if policy.allowOpenThreads || policy.allowChangesRequested || policy.allowSameReviewer || policy.allowOverride}<p class="hint yolo-hint">This loosens what a delivery is held to in this project. A merge still waits for your approval unless the pipeline merges by itself.</p>{/if}
           </div>
         </details>
       </fieldset>

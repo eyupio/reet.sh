@@ -69,10 +69,11 @@ func (s *Service) verifyDecides(ctx context.Context, uid int64, id, key string) 
 		}
 	}
 	// Green needs GitHub to have said there is no pull request, or that the checks of this commit the project's
-	// delivery policy requires passed, with nothing else it holds against the merge (deliveryAgainst).
+	// delivery policy requires passed, with nothing else it holds against the merge (policyFor). Gaffer never overrides.
 	policy := s.deliveryPolicy(o)
-	against, running := deliveryAgainst(head, policy, "this commit")
-	green := (head.pull == nil && !head.githubUnread || head.atHead()) && len(against) == 0 && len(running) == 0
+	facts := policyFor(head, policy)
+	against := facts.against("this commit")
+	green := (head.pull == nil && !head.githubUnread || head.atHead()) && len(against) == 0 && len(facts.running) == 0
 	// A person who accepts deliveries themselves is left the acceptance; send-backs stay Gaffer's.
 	crew, err := s.store.GafferCrewFor(uid)
 	if err != nil {

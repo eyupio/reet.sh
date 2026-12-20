@@ -1026,6 +1026,7 @@ func TestThePullRequestIsCheckedOnGitHubJustBeforeTheMerge(t *testing.T) {
 		})},
 		{"a thread open", "review thread open", pull(func(p *terminalproto.InspectPull) { p.Threads.Open = 1 })},
 		{"changes requested", "asked for changes", pull(func(p *terminalproto.InspectPull) { p.Reviews.ChangesRequested = 1 })},
+		{"changes requested, counts not read", "asked for changes", pull(func(p *terminalproto.InspectPull) { p.Reviews, p.Threads, p.Review = nil, nil, "CHANGES_REQUESTED" })},
 		{"GitHub unreadable", "could not be asked", unread},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

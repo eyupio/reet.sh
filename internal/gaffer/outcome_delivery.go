@@ -123,7 +123,9 @@ func mergeGateHolds(head deliveryHead) (bool, string) {
 	if p.Threads != nil && p.Threads.Open > 0 {
 		return false, "Delivery review. The pull request has a review thread open." + tail
 	}
-	if p.Reviews != nil && p.Reviews.ChangesRequested > 0 {
+	// The pull request's own review decision stands when the counts of the
+	// second read are absent.
+	if p.Reviews != nil && p.Reviews.ChangesRequested > 0 || strings.EqualFold(p.Review, "CHANGES_REQUESTED") {
 		return false, "Delivery review. A reviewer asked for changes on the pull request." + tail
 	}
 	return true, ""

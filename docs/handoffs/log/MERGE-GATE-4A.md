@@ -10,7 +10,8 @@ the pull request to be at the accepted commit, no check failing on it, no review
 holds it back, or GitHub cannot be asked about it, the delivery goes back to review with that reason, the acceptance and merge
 approval are cleared, and no merge session starts, as a changed commit already did. Checks still running do not hold it back:
 the merge session waits for them. What an older machine does not report (the pull request's head, threads, reviews) is not held
-against it. Pipelines without criteria are unchanged: nothing asks their machine.
+against it. When the counts of reviews could not be read, the pull request's own review decision (`CHANGES_REQUESTED`) still holds it
+back (review finding on the pull request). Pipelines without criteria are unchanged: nothing asks their machine.
 
 Test: `TestThePullRequestIsCheckedOnGitHubJustBeforeTheMerge` in `outcome_delivery_test.go`, one case for each reason and one
 with nothing against it that merges. Every held-back case fails without the change.

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 // mergeWaits fails when the pipeline's merge stage is started, and returns
@@ -128,6 +129,79 @@ func TestRetryingAMergeWhoseSessionEndedWaitsForApprovalAgain(t *testing.T) {
 	r.retry(t, created.ID)
 	if again := r.mergeWaits(t, created.ID, 2); again.MergeApproved {
 		t.Fatalf("after the retry: %+v", again)
+	}
+}
+
+// A merge session merges the pull request and ends before it hands over. Tried
+// again and approved again, the merge is not made a second time: GitHub
+// already has it, so the stage is recorded done and no session starts.
+func TestAMergeGitHubAlreadyHasIsNotStartedAgain(t *testing.T) {
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	in := pipelineInput(r, false)
+	in.Sessions[0].Stages = []OutcomeStageInput{{Kind: "code", Tool: "opencode"}, {Kind: "merge", Tool: "opencode"}}
+	created, err := r.s.CreateOutcome(r.p.UserID, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" })
+	r.s.stageHandedOver(r.p.UserID, code.ConversationID, "Done.", "gaffer")
+	r.mergeWaits(t, created.ID, 1)
+	r.approveMerge(t, created.ID)
+	merge := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 1 })
+	pull := "https://github.com/acme/billing/pull/7"
+	r.starter.mu.Lock()
+	r.starter.work = func(_ string, github bool) (terminalproto.InspectResult, error) {
+		got := terminalproto.InspectResult{Repo: true, Branch: "reet/export", Remote: "acme/billing", Head: fixedHead}
+		if github {
+			got.Pull = &terminalproto.InspectPull{Number: 7, URL: pull, State: "MERGED", MergedAt: time.Now().UnixMilli(), HeadOID: fixedHead}
+		}
+		return got, nil
+	}
+	r.starter.mu.Unlock()
+	r.endSession(t, merge.SessionID, false)
+	r.retry(t, created.ID)
+	r.mergeWaits(t, created.ID, 2)
+	r.approveMerge(t, created.ID)
+	done := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "done" })
+	r.startsNothingMore(t, 2)
+	if got := done.Stages[1]; got.State != "done" || got.ClosedBy != "controller" || !strings.Contains(got.Summary, pull) {
+		t.Fatalf("the merge stage: %+v", got)
+	}
+}
+
+// A pull request GitHub merged at an earlier commit is not this merge: work
+// that moved on since, tried again at its merge, starts its merge session.
+func TestAPullRequestMergedAtAnEarlierCommitDoesNotStopTheMerge(t *testing.T) {
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	in := pipelineInput(r, false)
+	in.Sessions[0].Stages = []OutcomeStageInput{{Kind: "code", Tool: "opencode"}, {Kind: "merge", Tool: "opencode"}}
+	created, err := r.s.CreateOutcome(r.p.UserID, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" })
+	r.s.stageHandedOver(r.p.UserID, code.ConversationID, "Done.", "gaffer")
+	r.mergeWaits(t, created.ID, 1)
+	r.approveMerge(t, created.ID)
+	merge := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 1 })
+	r.starter.mu.Lock()
+	r.starter.work = func(_ string, github bool) (terminalproto.InspectResult, error) {
+		got := terminalproto.InspectResult{Repo: true, Branch: "reet/export", Remote: "acme/billing", Head: fixedHead}
+		if github {
+			got.Pull = &terminalproto.InspectPull{Number: 7, URL: "https://github.com/acme/billing/pull/7", State: "MERGED", MergedAt: time.Now().UnixMilli(), HeadOID: strings.Repeat("b", 40)}
+		}
+		return got, nil
+	}
+	r.starter.mu.Unlock()
+	r.endSession(t, merge.SessionID, false)
+	r.retry(t, created.ID)
+	r.mergeWaits(t, created.ID, 2)
+	r.approveMerge(t, created.ID)
+	again := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 1 })
+	if again.SessionID == merge.SessionID || len(r.starter.asked()) != 3 {
+		t.Fatalf("the merge tried again: %+v launches=%d", again, len(r.starter.asked()))
 	}
 }
 

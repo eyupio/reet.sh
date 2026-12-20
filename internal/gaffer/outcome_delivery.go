@@ -27,6 +27,8 @@ const (
 
 	deliveryChangedNote = "Delivery review. The work changed after you accepted it: a new commit arrived, the criteria were reworded, or the commit could not be read. Nothing merges until you accept what is there now."
 
+	deliveryMergedUnreviewedNote = "Delivery review. The pull request was merged on GitHub at a commit you had not accepted, so nothing was merged again. Review what was merged."
+
 	maxEvidenceTextBytes  = 1000
 	maxDeliveryNotesBytes = 2000
 	// maxDeliverySentBackBytes bounds what a sent-back stage is told, so the
@@ -87,6 +89,35 @@ func (s *Service) acceptedStillStands(ctx context.Context, o store.GafferOutcome
 		}
 	}
 	return false
+}
+
+// acceptedAt reports whether the delivery was accepted at commit, under the
+// criteria it has now. A pipeline with no criteria has nothing to hold.
+func acceptedAt(item store.GafferOutcomeSession, commit string) bool {
+	if len(item.Criteria) == 0 {
+		return true
+	}
+	for i := len(item.Deliveries) - 1; item.DeliveryAccepted && i >= 0; i-- {
+		if d := item.Deliveries[i]; d.Decision == "accept" {
+			return d.Commit == commit && d.CriteriaRevision == item.CriteriaRevision
+		}
+	}
+	return false
+}
+
+// mergedPull is the pipeline's pull request when GitHub says it is already
+// merged at the commit the folder is at now, read from the machine; nil when
+// it is not, or cannot be read. A pull request merged at an earlier commit
+// does not count: work sent back after it merged still needs merging.
+func (s *Service) mergedPull(ctx context.Context, o store.GafferOutcome, item store.GafferOutcomeSession) *terminalproto.InspectPull {
+	if item.WorkDir == "" {
+		return nil
+	}
+	head := s.readDeliveryHead(ctx, o, item, true)
+	if p := head.pull; head.atHead() && (p.MergedAt > 0 || strings.EqualFold(p.State, "merged")) {
+		return p
+	}
+	return nil
 }
 
 // hasWorkStage reports whether a pipeline has a stage other than the merge

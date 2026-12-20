@@ -1233,6 +1233,50 @@ func TestAnUncertainLaunchWhoseSessionEndedIsLeftToTryAgain(t *testing.T) {
 	}
 }
 
+// The session a check found running ends before the controller takes it up:
+// the controller then finds the launch started a session that has ended, and
+// stops there. It starts no new session in its place; Try again does.
+func TestALaunchTakenUpAfterItsSessionEndedStartsNothingNew(t *testing.T) {
+	r := outcomeFixture(t)
+	machine := &lostReply{outcomeStarterFake: r.starter}
+	machine.lose.Store(1)
+	r.s.SetSessionStarter(machine)
+	r.in.Sessions = r.in.Sessions[:1]
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, r.in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsure := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "failed" })
+	op, err := r.st.TerminalOperationFor(r.p.UserID, r.starter.agent, "create", unsure.UnsureRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = r.starter.EndOutcomeSession(context.Background(), r.p.UserID, op.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	// What the check hands the controller once it has seen the session run.
+	if _, err = r.s.retryPipeline(r.p.UserID, created.ID, "a", r.settle(t, created.ID).Revision, func(row *store.GafferOutcomeSession) bool { return row.UnsureRequest == unsure.UnsureRequest }, ""); err != nil {
+		t.Fatal(err)
+	}
+	stopped := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "failed" && p.UnsureRequest == "" })
+	if !strings.Contains(stopped.Note, "ended since") {
+		t.Fatalf("the note: %q", stopped.Note)
+	}
+	for i := 0; i < 3; i++ {
+		r.s.wakeOutcomes()
+		time.Sleep(30 * time.Millisecond)
+	}
+	for _, asked := range r.starter.asked() {
+		if asked.RequestID != unsure.UnsureRequest {
+			t.Fatalf("a new launch was asked for: %+v", r.starter.asked())
+		}
+	}
+	if n := r.starter.sessions(); n != 1 {
+		t.Fatalf("sessions started: %d", n)
+	}
+}
+
 // mustPiece is the outcome's first pipeline as it is now.
 func mustPiece(t *testing.T, r *outcomeRig, id string) store.GafferOutcomeSession {
 	t.Helper()

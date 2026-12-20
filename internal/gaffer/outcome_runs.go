@@ -2091,6 +2091,25 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 						}
 					case heldErr != nil || !held.State.Closed():
 						unknown = true
+					default:
+						// It did start, and has ended since. That is not a launch
+						// that started nothing: a new session is started only when
+						// the person tries again, never in its place unasked.
+						state, note := "failed", "The session did start, and has ended since. Try again to start it afresh."
+						if staged && item.Stage > 0 {
+							state, note = "unfollowed", "The "+item.Stages[item.Stage].Label()+" stage did start, and its session has ended since. Try again to start it afresh."
+						}
+						after, stepErr := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, state, note, &wrote, func(row *store.GafferOutcomeSession) {
+							row.UnsureRequest = ""
+							// Nobody can tell what an ended merge session did, so its merge is approved again.
+							if staged && item.Stages[item.Stage].Kind == "merge" {
+								row.MergeApproved = false
+							}
+						}))
+						if stepErr == nil && wrote {
+							s.auditPipeline(after, item.Key)
+						}
+						return stepErr == nil
 					}
 				} else if opErr != nil && !errors.Is(opErr, store.ErrRemoteNotFound) {
 					unknown = true

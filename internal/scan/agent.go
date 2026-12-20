@@ -83,6 +83,9 @@ type agentConfig struct {
 
 func agentConfigPath() string { return AgentConfigPath() }
 
+// restartWithFenceEnv is vmhost.RestartWithFenceEnv, which replaces this process: the tests put a stand-in here.
+var restartWithFenceEnv = vmhost.RestartWithFenceEnv
+
 // controllerOrigin checks a controller address the way enrollment does: an
 // origin without credentials, path, query or fragment, over HTTPS (plain HTTP
 // only to this machine), and returns it without a trailing slash.
@@ -260,8 +263,11 @@ func runAgentInput(args []string, in io.Reader, out io.Writer, version string) e
 		return nil
 	}
 	if action == "run" {
-		// A fenced guest's agent has no way out but its bridge, and net/http reads the proxy once.
-		vmhost.UseFenceEnv()
+		// A fenced guest's agent has no way out but its bridge, and net/http has read the proxy already: this restarts
+		// the agent with it when it started without.
+		if err := restartWithFenceEnv(); err != nil {
+			fmt.Fprintln(out, "reet could not restart with the fence's proxy settings, so some requests may fail: "+err.Error())
+		}
 	}
 	if action == "disk-housekeeping" {
 		return runAgentDiskHousekeeping(args[1:], out)

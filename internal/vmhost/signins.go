@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -73,6 +74,35 @@ func UseFenceEnv() {
 			os.Setenv(name, value)
 		}
 	}
+}
+
+// execSelf replaces this process. A test swaps it to see the restart without one.
+var execSelf = syscall.Exec
+
+// RestartWithFenceEnv is UseFenceEnv for a long-running reet in a fenced guest that started without FenceEnv. Setting
+// it is not enough there: net/http reads the proxy environment once, and a dependency reads it as it loads (the MCP
+// SDK's oauthex asks whether a proxy is set), so every transport would go direct, which a guest with no network device
+// cannot. So it sets the names and runs this program again in place, where they are there from the start. It returns
+// only when nothing was missing, or when the restart could not be made; the names are set either way.
+func RestartWithFenceEnv() error {
+	if !InFencedGuest() {
+		return nil
+	}
+	missing := false
+	for _, entry := range FenceEnv {
+		if name, _, _ := strings.Cut(entry, "="); os.Getenv(name) == "" {
+			missing = true
+		}
+	}
+	if !missing {
+		return nil
+	}
+	UseFenceEnv()
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	return execSelf(exe, os.Args, os.Environ())
 }
 
 // FenceEnv is what everything in a fenced guest is given: it has no network

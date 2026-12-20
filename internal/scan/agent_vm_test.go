@@ -2301,9 +2301,10 @@ func TestAFencedGuestsAgentNamesItsBridgeFirst(t *testing.T) {
 		t.Fatalf("unfenced: %v, HTTPS_PROXY %q", err, os.Getenv("HTTPS_PROXY"))
 	}
 	fencedGuest(t)
-	// It fails at once, on a machine with no enrolment: the environment was set before that.
-	if err := RunAgent(run, io.Discard, "test"); err == nil {
-		t.Fatal("ran with no enrolment")
+	// It fails at once, on a machine with no enrolment: it asked to restart with the environment before that.
+	before := restartsAsked
+	if err := RunAgent(run, io.Discard, "test"); err == nil || restartsAsked != before+1 {
+		t.Fatalf("ran with no enrolment, or asked for %d restarts: %v", restartsAsked-before, err)
 	}
 	for _, entry := range vmhost.FenceEnv {
 		if name, value, _ := strings.Cut(entry, "="); os.Getenv(name) != value {

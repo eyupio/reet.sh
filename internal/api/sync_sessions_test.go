@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 const syncSessionsPath = "/api/v2/sync/sessions"
@@ -235,5 +236,23 @@ func TestAMachineListsAndEndsItsOwnSessions(t *testing.T) {
 	}
 	if session, err := f.st.TerminalSessionFor(f.uid, id); err != nil || session.State == "running" {
 		t.Fatalf("after the end: %+v %v", session, err)
+	}
+}
+
+// VMs turned off since the machine last reported: the controller asks for a VM, the machine refuses it, and the
+// start says what a refusal at planning says.
+func TestAVMTheMachineRefusesSaysHowToStartOnItAndThatNothingStarted(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{caps: vmReady, refuse: func(string) terminalproto.Body {
+		return terminalproto.VMMakeResult{Reason: terminalproto.VMMakeDenied}
+	}})
+	f.savedLike(t, "acme/site")
+	studio := f.codeEnrolled(t, "studio", f.agent)
+	got := f.machineStartAndWait(t, studio, map[string]any{"requestId": strings.Repeat("f", 32), "project": "site", "agent": "opencode", "prompt": "Hi"})
+	want := sentenceNoVMs("studio") + " To start on studio itself, run the command again with --on-machine. Nothing was started."
+	if got["state"] != "failed" || got["sentence"] != want {
+		t.Fatalf("the start: %v\nwant %q", got, want)
+	}
+	if creates := f.createsSent(); len(creates) != 0 {
+		t.Fatalf("a refused start created %+v", creates)
 	}
 }

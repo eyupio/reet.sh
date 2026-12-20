@@ -2150,8 +2150,8 @@ func TestASendBackReplayedAtTheLimitIsTheRecordedDecision(t *testing.T) {
 	}
 	id := created.ID
 	toReview(t, r, id)
-	o := mustOutcome(t, r, id)
-	if _, err := r.st.UpdateGafferOutcomeFor(r.p.UserID, id, o.Revision, func(o *store.GafferOutcome) bool {
+	// The controller writes too: outcomeStep reads again when it wrote in between.
+	if _, err := r.s.outcomeStep(r.p.UserID, id, func(o *store.GafferOutcome) bool {
 		o.Sessions[0].SendBacks = maxSendBacks - 1
 		return true
 	}); err != nil {
@@ -2228,8 +2228,14 @@ func TestTheMergeGateDoesNotRestartAStoppedOutcome(t *testing.T) {
 		}
 		stopped = true
 		all, err := r.st.GafferOutcomesFor(r.p.UserID)
-		if err == nil && len(all) == 1 {
-			_, err = r.s.StopOutcome(r.p.UserID, all[0].ID, all[0].Revision)
+		for try := 0; err == nil && len(all) == 1 && try < 5; try++ {
+			// As the person does when another write came first: read it again and stop it.
+			var o store.GafferOutcome
+			if o, err = r.st.GafferOutcomeFor(r.p.UserID, all[0].ID); err == nil {
+				if _, err = r.s.StopOutcome(r.p.UserID, o.ID, o.Revision); !errors.Is(err, store.ErrGafferOutcomeBusy) {
+					break
+				}
+			}
 		}
 		if err != nil || len(all) != 1 {
 			t.Errorf("stopping the outcome: %d outcomes, %v", len(all), err)

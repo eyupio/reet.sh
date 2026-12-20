@@ -25,4 +25,10 @@ outcome, so a stop between the gate's read and its write was undone: the send-ba
 `sendPipelineBack` now refuses a send-back by the gate unless the outcome is still running; the delivery is then held for
 the person, and nothing starts. `TestTheMergeGateDoesNotRestartAStoppedOutcome` fails without it.
 
+**A test from 4D-1 fixed here:** `TestASendBackReplayedAtTheLimitIsTheRecordedDecision` (merged in #1273) set the
+pipeline's send-backs with the revision it had just read, and failed in CI's gaffer-2 shard when the controller wrote
+first ("That outcome changed"). It now writes through `outcomeStep`, which reads again after a write in between, as the
+controller does; the stop in `TestTheMergeGateDoesNotRestartAStoppedOutcome` reads again the same way. Both passed ten
+runs under `-race`.
+
 **Not done:** 4D-3. No microVM code changed.

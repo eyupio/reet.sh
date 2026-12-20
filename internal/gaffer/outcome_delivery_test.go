@@ -1489,9 +1489,9 @@ func TestGafferAcceptsADeliveryEveryCriterionOfWhichPassed(t *testing.T) {
 		t.Fatal(err)
 	}
 	p = driveStages(t, red, created.ID, func(p store.GafferOutcomeSession) bool {
-		return p.State == "ready_to_merge" || p.State == "delivery_review" && strings.Contains(p.Note, "checks")
+		return p.State == "ready_to_merge" || p.State == "delivery_review" && strings.Contains(p.Note, "check")
 	})
-	if p.State != "delivery_review" || p.DeliveryAccepted || len(p.Deliveries) != 0 || !strings.Contains(p.Note, "GitHub's checks of this commit are not all green") {
+	if p.State != "delivery_review" || p.DeliveryAccepted || len(p.Deliveries) != 0 || !strings.Contains(p.Note, "the check “test” fails on this commit") {
 		t.Fatalf("accepted with a red check: state %s note %q", p.State, p.Note)
 	}
 
@@ -1736,5 +1736,191 @@ func TestAcceptingADeliveryIsHeldToTheMergeGatesPolicy(t *testing.T) {
 				t.Fatalf("sending back against the policy: %v", err)
 			}
 		})
+	}
+}
+
+// prAt is a machine whose folder is at fixedHead with an open pull request
+// there, its checks "test" and "lint" passed, changed by change.
+func prAt(change func(*terminalproto.InspectPull)) func(string, bool) (terminalproto.InspectResult, error) {
+	return func(_ string, github bool) (terminalproto.InspectResult, error) {
+		got := terminalproto.InspectResult{Repo: true, Branch: "reet/export", Remote: "acme/billing", Head: fixedHead}
+		if github {
+			got.Pull = &terminalproto.InspectPull{Number: 7, URL: "https://github.com/acme/billing/pull/7", State: "OPEN", HeadOID: fixedHead,
+				Checks:  []terminalproto.InspectCheck{{Name: "test", State: "SUCCESS"}, {Name: "lint", State: "SUCCESS"}},
+				Threads: &terminalproto.InspectThreads{}, Reviews: &terminalproto.InspectReviews{}, DetailKnown: true}
+			change(got.Pull)
+		}
+		return got, nil
+	}
+}
+
+// withPolicy saves the fixture project's delivery policy.
+func withPolicy(t *testing.T, r *outcomeRig, policy store.DeliveryPolicy) {
+	t.Helper()
+	p, err := r.st.FolderProjectFor(r.p.UserID, r.project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.DeliveryPolicy = policy
+	if _, err := r.st.UpdateFolderProjectFor(r.p.UserID, p, p.Version); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The acceptance and the merge gate read the project's delivery policy: a
+// check it does not name, an open thread or a change request it allows lets
+// the delivery be accepted and merged, and a check it names that is not
+// reported yet makes the merge wait.
+func TestTheGatesReadTheProjectsDeliveryPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		policy store.DeliveryPolicy
+		change func(*terminalproto.InspectPull)
+		wait   string
+	}{
+		{"a failing check it does not name", store.DeliveryPolicy{RequiredChecks: "test"}, func(p *terminalproto.InspectPull) { p.Checks[1].State = "FAILURE" }, ""},
+		{"a check it names, not reported", store.DeliveryPolicy{RequiredChecks: "test\ndeploy"}, func(*terminalproto.InspectPull) {}, "Waiting for the check “deploy”"},
+		{"open threads allowed", store.DeliveryPolicy{AllowOpenThreads: true}, func(p *terminalproto.InspectPull) { p.Threads.Open = 3 }, ""},
+		{"changes requested allowed", store.DeliveryPolicy{AllowChangesRequested: true}, func(p *terminalproto.InspectPull) { p.Reviews.ChangesRequested, p.Review = 1, "CHANGES_REQUESTED" }, ""},
+		// nil: GitHub has no pull request for the branch yet, so no check it names has reported.
+		{"a check it names, no pull request yet", store.DeliveryPolicy{RequiredChecks: "deploy"}, nil, "Waiting for the check “deploy”"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := outcomeFixture(t)
+			withPolicy(t, r, tc.policy)
+			r.s.StartGoalSupervisor()
+			created, err := r.s.CreateOutcome(r.p.UserID, deliveryInput(r, false))
+			if err != nil {
+				t.Fatal(err)
+			}
+			toReview(t, r, created.ID)
+			r.starter.mu.Lock()
+			r.starter.work = prAt(tc.change)
+			if tc.change == nil {
+				r.starter.work = func(string, bool) (terminalproto.InspectResult, error) {
+					return terminalproto.InspectResult{Repo: true, Branch: "reet/export", Remote: "acme/billing", Head: fixedHead}, nil
+				}
+			}
+			r.starter.mu.Unlock()
+			if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(r.evidenced(t, created.ID, r.review(t, created.ID), 200), "accept", 1)); err != nil {
+				t.Fatalf("accepting under the project's policy: %v", err)
+			}
+			r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
+			launches := len(r.starter.asked())
+			r.approveMerge(t, created.ID)
+			if tc.wait == "" {
+				r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 3 })
+				return
+			}
+			held := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return strings.Contains(p.Note, tc.wait) })
+			r.startsNothingMore(t, launches)
+			if held.State == "delivery_review" || !held.DeliveryAccepted {
+				t.Fatalf("a required check not reported undid the acceptance: %+v", held)
+			}
+		})
+	}
+}
+
+// Gaffer's own acceptance is held to the same policy: an open review thread
+// keeps the delivery for the person, with the thread named.
+func TestGafferDoesNotAcceptADeliveryWithAThreadOpen(t *testing.T) {
+	r := outcomeFixture(t)
+	passed := `[{"criterion":1,"verdict":"passed","note":"Opened export.csv."},{"criterion":2,"verdict":"passed","note":"Amounts read 12.50."}]`
+	verdictModel(r, func() string { return passed })
+	r.starter.mu.Lock()
+	r.starter.work = prAt(func(p *terminalproto.InspectPull) { p.Threads.Open = 1 })
+	r.starter.mu.Unlock()
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, verifyInput(r))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := driveStages(t, r, created.ID, func(p store.GafferOutcomeSession) bool {
+		return p.State == "ready_to_merge" || p.State == "delivery_review" && strings.Contains(p.Note, "verify stage")
+	})
+	if p.State != "delivery_review" || p.DeliveryAccepted || !strings.Contains(p.Note, "a review thread open") {
+		t.Fatalf("Gaffer accepted with a thread open: state %s note %q", p.State, p.Note)
+	}
+}
+
+// Where the project allows it, Gaffer accepts a verify on the agent and model
+// that did the work.
+func TestGafferAcceptsASameAgentVerifyWhereTheProjectAllowsIt(t *testing.T) {
+	r := outcomeFixture(t)
+	withPolicy(t, r, store.DeliveryPolicy{AllowSameReviewer: true})
+	passed := `[{"criterion":1,"verdict":"passed","note":"Opened export.csv."},{"criterion":2,"verdict":"passed","note":"Amounts read 12.50."}]`
+	verdictModel(r, func() string { return passed })
+	r.s.StartGoalSupervisor()
+	in := verifyInput(r)
+	in.Sessions[0].Stages[1].Model = "mid/model"
+	created, err := r.s.CreateOutcome(r.p.UserID, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := driveStages(t, r, created.ID, func(p store.GafferOutcomeSession) bool {
+		return p.State == "ready_to_merge" || p.State == "delivery_review" && strings.Contains(p.Note, "verify stage")
+	})
+	if p.State != "ready_to_merge" || !p.DeliveryAccepted {
+		t.Fatalf("Gaffer left an allowed same-agent verify: state %s note %q", p.State, p.Note)
+	}
+}
+
+// Where the project names its required checks, Gaffer's acceptance says those
+// passed, not that every check is green: another may be failing.
+func TestGafferSaysOnlyTheRequiredChecksPassed(t *testing.T) {
+	r := outcomeFixture(t)
+	withPolicy(t, r, store.DeliveryPolicy{RequiredChecks: "test"})
+	verdictModel(r, func() string {
+		return `[{"criterion":1,"verdict":"passed","note":"Opened export.csv."},{"criterion":2,"verdict":"passed","note":"Amounts read 12.50."}]`
+	})
+	r.starter.work = prAt(func(p *terminalproto.InspectPull) { p.Checks[1].State = "FAILURE" })
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, verifyInput(r))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := driveStages(t, r, created.ID, func(p store.GafferOutcomeSession) bool {
+		return p.State == "ready_to_merge" || p.State == "delivery_review" && strings.Contains(p.Note, "verify stage")
+	})
+	if p.State != "ready_to_merge" || len(p.Deliveries) != 1 || p.Deliveries[0].Notes != "Every criterion passed in the verify stage and the checks the project requires passed on GitHub." {
+		t.Fatalf("state %s note %q deliveries %+v", p.State, p.Note, p.Deliveries)
+	}
+}
+
+// A delivery whose project's policy cannot be read (the project was removed)
+// is held for the person: acceptance is refused and the merge does not start,
+// each saying why (the person's choice, 20 December 2026).
+func TestADeliveryIsHeldWhenItsProjectsPolicyCannotBeRead(t *testing.T) {
+	r := outcomeFixture(t)
+	withPolicy(t, r, store.DeliveryPolicy{RequiredChecks: "deploy"})
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, deliveryInput(r, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.ID
+	toReview(t, r, id)
+	r.starter.mu.Lock()
+	r.starter.work = prAt(func(p *terminalproto.InspectPull) {
+		p.Checks = append(p.Checks, terminalproto.InspectCheck{Name: "deploy", State: "SUCCESS"})
+	})
+	r.starter.mu.Unlock()
+	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, id, "a", decisionFor(r.evidenced(t, id, r.review(t, id), 200), "accept", 1)); err != nil {
+		t.Fatal(err)
+	}
+	r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
+	if err := r.st.DeleteFolderProjectFor(r.p.UserID, r.project.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	launches := len(r.starter.asked())
+	r.approveMerge(t, id)
+	back := r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "delivery_review" })
+	r.startsNothingMore(t, launches)
+	if back.DeliveryAccepted || !strings.Contains(back.Note, "The project's delivery policy could not be read") {
+		t.Fatalf("the merge with the policy unread: %+v", back)
+	}
+	_, _, _, _, err = r.s.DecideDelivery(context.Background(), r.p.UserID, id, "a", decisionFor(r.evidenced(t, id, r.review(t, id), 210), "accept", 2))
+	if conflictCode(err) != "delivery_policy" || !strings.Contains(err.Error(), "could not be read") {
+		t.Fatalf("accepting with the policy unread: %v", err)
 	}
 }

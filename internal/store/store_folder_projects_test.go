@@ -660,3 +660,61 @@ func TestFolderProjectOriginIsClearedWhenTheFolderChanges(t *testing.T) {
 		})
 	}
 }
+
+// A project's delivery policy is stored and read back with its check names
+// tidied, a project that never set one reads as the default (stored as ""),
+// and a name that is too long, or too many names, is refused.
+func TestFolderProjectDeliveryPolicy(t *testing.T) {
+	s := newStore(t)
+	uid := projectUser(t, s, "a")
+	plain := mustFP(t, s, uid, fp("laptop", "/home/a/plain"))
+	if plain.DeliveryPolicy != (DeliveryPolicy{}) {
+		t.Fatalf("a new project's policy: %+v", plain.DeliveryPolicy)
+	}
+	var stored string
+	if err := s.db.QueryRow(`SELECT delivery_policy FROM folder_projects WHERE id=?`, plain.ID).Scan(&stored); err != nil || stored != "" {
+		t.Fatalf("the default is stored as %q: %v", stored, err)
+	}
+	in := fp("laptop", "/home/a/reet")
+	in.DeliveryPolicy = DeliveryPolicy{RequiredChecks: " test \r\n\nlint\ntest", AllowOpenThreads: true, AllowSameReviewer: true}
+	made := mustFP(t, s, uid, in)
+	want := DeliveryPolicy{RequiredChecks: "test\nlint", AllowOpenThreads: true, AllowSameReviewer: true}
+	if read, err := s.FolderProjectFor(uid, made.ID); err != nil || read.DeliveryPolicy != want || made.DeliveryPolicy != want {
+		t.Fatalf("read back: %+v %v", read.DeliveryPolicy, err)
+	}
+	if got := want.Checks(); len(got) != 2 || got[0] != "test" || got[1] != "lint" || len(DeliveryPolicy{}.Checks()) != 0 {
+		t.Fatalf("checks: %q", got)
+	}
+	made.DeliveryPolicy = DeliveryPolicy{AllowChangesRequested: true}
+	updated, err := s.UpdateFolderProjectFor(uid, made, made.Version)
+	if err != nil || updated.DeliveryPolicy != made.DeliveryPolicy {
+		t.Fatalf("update: %+v %v", updated.DeliveryPolicy, err)
+	}
+	tooMany := ""
+	for i := range MaxRequiredChecks + 1 {
+		tooMany += fmt.Sprintf("check %d\n", i)
+	}
+	for _, bad := range []string{strings.Repeat("x", 101), tooMany, "a\u2028b"} {
+		updated.DeliveryPolicy.RequiredChecks = bad
+		if _, err := s.UpdateFolderProjectFor(uid, updated, updated.Version); !errors.Is(err, ErrFolderProjectInvalid) {
+			t.Fatalf("%q: %v", bad, err)
+		}
+	}
+	// An edit that leaves the policy out keeps the stored one, not the one it read
+	// before someone changed it, and says what it replaced.
+	stale := updated
+	stale.DeliveryPolicy = DeliveryPolicy{}
+	now := updated
+	now.DeliveryPolicy = DeliveryPolicy{RequiredChecks: "deploy"}
+	if _, err := s.UpdateFolderProjectFor(uid, now, 0); err != nil {
+		t.Fatal(err)
+	}
+	stale.Name = "Renamed"
+	saved, before, err := s.PatchFolderProjectFor(uid, stale, 0, false)
+	if err != nil || saved.Name != "Renamed" || saved.DeliveryPolicy != now.DeliveryPolicy || before.DeliveryPolicy != now.DeliveryPolicy {
+		t.Fatalf("an edit without the policy: saved %+v, before %+v, %v", saved.DeliveryPolicy, before.DeliveryPolicy, err)
+	}
+	if read, _ := s.FolderProjectFor(uid, made.ID); read.DeliveryPolicy != now.DeliveryPolicy {
+		t.Fatalf("stored: %+v", read.DeliveryPolicy)
+	}
+}

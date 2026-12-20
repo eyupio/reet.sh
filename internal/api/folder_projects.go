@@ -158,6 +158,9 @@ type folderProjectInput struct {
 	// Note can only be cleared (""): it is written by the migration of
 	// saved Projects and shown once.
 	Note *string `json:"note"`
+	// DeliveryPolicy replaces the project's delivery policy whole: what a
+	// Factory delivery here is held to before it is accepted or merged.
+	DeliveryPolicy *store.DeliveryPolicy `json:"deliveryPolicy"`
 }
 
 // checkNote refuses a note other than "": only the migration writes one.
@@ -191,6 +194,9 @@ func (in folderProjectInput) apply(p store.FolderProject) store.FolderProject {
 	}
 	if in.DefaultYolo != nil {
 		p.DefaultYolo = *in.DefaultYolo
+	}
+	if in.DeliveryPolicy != nil {
+		p.DeliveryPolicy = *in.DeliveryPolicy
 	}
 	return p
 }
@@ -322,6 +328,9 @@ func (s *server) checkFolderProject(names map[string]string, p *store.FolderProj
 	default:
 		return &projectRefusal{422, "invalid_pull_latest", "pullLatest", "Choose whether each session starts from GitHub's latest code: inherit, yes or no.", ""}
 	}
+	if _, err := store.NormalizeDeliveryPolicy(p.DeliveryPolicy); err != nil {
+		return &projectRefusal{422, "invalid_delivery_policy", "deliveryPolicy", fmt.Sprintf("List at most %d required checks, one per line, each a name of up to 100 bytes of plain text.", store.MaxRequiredChecks), ""}
+	}
 	if !validProjectColour(p.Colour) {
 		return &projectRefusal{422, "invalid_colour", "colour", "Choose a colour from the palette, or no colour.", ""}
 	}
@@ -408,6 +417,9 @@ type folderProjectView struct {
 	DefaultYolo      bool    `json:"defaultYolo"`
 	HasStarterPrompt bool    `json:"hasStarterPrompt"`
 	StarterPrompt    *string `json:"starterPrompt,omitempty"`
+	// DeliveryPolicy is what a Factory delivery here is held to; each field
+	// left out is the default.
+	DeliveryPolicy store.DeliveryPolicy `json:"deliveryPolicy"`
 	// GroupID is the group that holds the project ("" for ungrouped).
 	GroupID string `json:"groupId,omitempty"`
 	// Note is the migration's one-time notice: the saved Projects (by name)
@@ -421,7 +433,7 @@ type folderProjectView struct {
 
 func viewFolderProject(p store.FolderProject, names map[string]string) folderProjectView {
 	return folderProjectView{ID: p.ID, Host: p.Host, Machine: names[p.Host], Dir: p.Dir, Name: p.Name, IsRepo: p.IsRepo, BaseBranch: p.BaseBranch, WorktreeDefault: p.WorktreeDefault, PullLatest: p.PullLatest,
-		DefaultTool: p.DefaultTool, DefaultModel: p.DefaultModel, DefaultEffort: p.DefaultEffort, DefaultYolo: p.DefaultYolo, HasStarterPrompt: p.StarterPrompt != "", Colour: p.Colour, Origin: p.Origin, Cloned: p.Cloned, CopiedFrom: p.CopiedFrom, Temporary: p.Temporary, KeptBecause: p.KeptBecause, Remote: p.Remote, Note: p.Note, Position: p.Position,
+		DefaultTool: p.DefaultTool, DefaultModel: p.DefaultModel, DefaultEffort: p.DefaultEffort, DefaultYolo: p.DefaultYolo, HasStarterPrompt: p.StarterPrompt != "", DeliveryPolicy: p.DeliveryPolicy, Colour: p.Colour, Origin: p.Origin, Cloned: p.Cloned, CopiedFrom: p.CopiedFrom, Temporary: p.Temporary, KeptBecause: p.KeptBecause, Remote: p.Remote, Note: p.Note, Position: p.Position,
 		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, Version: p.Version}
 }
 
@@ -626,7 +638,12 @@ func (s *server) folderProjectCreate(w http.ResponseWriter, r *http.Request) {
 		folderRefusal(err, machineLabel(names, p.Host)).write(w)
 		return
 	}
-	s.auditFolderProject(uid, "project-add", saved, names)
+	detail := folderAuditDetail(saved, names)
+	// A project that starts with a policy other than the default records it, as an edit does.
+	if saved.DeliveryPolicy != (store.DeliveryPolicy{}) {
+		detail["deliveryPolicy"] = saved.DeliveryPolicy
+	}
+	s.event(uid, "ui", "project-add", "", detail)
 	s.nudgeFolderRemotes()
 	w.Header().Set("ETag", projectETag(saved.Version))
 	writeJSON(w, http.StatusCreated, viewFolderProject(saved, names))
@@ -676,9 +693,10 @@ func (s *server) folderProjectUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	var saved store.FolderProject
+	var saved, before store.FolderProject
 	// Not while reet removes it as a temporary project: see temporaryGate.
-	if !unlessRemoving(uid, current.ID, func() { saved, err = s.st.UpdateFolderProjectFor(uid, p, expect) }) {
+	// An edit that leaves the delivery policy out keeps the stored one.
+	if !unlessRemoving(uid, current.ID, func() { saved, before, err = s.st.PatchFolderProjectFor(uid, p, expect, in.DeliveryPolicy != nil) }) {
 		writeErrCode(w, http.StatusConflict, "project_removing", "", sentenceTemporaryRemoving, "")
 		return
 	}
@@ -686,7 +704,14 @@ func (s *server) folderProjectUpdate(w http.ResponseWriter, r *http.Request) {
 		folderRefusal(err, machineLabel(names, p.Host)).write(w)
 		return
 	}
-	s.auditFolderProject(uid, "project-update", saved, names)
+	detail := folderAuditDetail(saved, names)
+	// A changed delivery policy is recorded whole: it can loosen what a delivery
+	// is held to. It is compared with the row the edit replaced, not the one read
+	// before it.
+	if saved.DeliveryPolicy != before.DeliveryPolicy {
+		detail["deliveryPolicy"] = saved.DeliveryPolicy
+	}
+	s.event(uid, "ui", "project-update", "", detail)
 	if saved.Dir != current.Dir || saved.Host != current.Host {
 		s.nudgeFolderRemotes()
 	}

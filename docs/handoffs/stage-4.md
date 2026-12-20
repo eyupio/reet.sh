@@ -18,7 +18,8 @@ handoff entry in `log/`, a changelog fragment where a person would notice, merge
 | 4C-1a Independent verify | INDEPENDENT-VERIFY-4C | Merged in #1266 |
 | 4C-1b The merge gate names everything | MERGE-GATE-NAMES-4C | Merged in #1267 |
 | 4C-1c The same gate at acceptance | ACCEPT-GATE-4C | Merged in #1268 |
-| 4C-2, 4D | | Not started |
+| 4C-2a The policy per project | DELIVERY-POLICY-4C | Merged in #1270 |
+| 4C-2b Override with a reason, 4D | | Not started |
 | Checkpoint C supervised trial | | Not run. Needs authorisation for a real machine, agent and repository |
 
 Update this table in the pull request that lands a slice.
@@ -31,12 +32,15 @@ Written at the end of the session that landed 4A-2 to 4C-1b (20 December 2026). 
 
 1. ~~4C-1c~~ landed (ACCEPT-GATE-4C). The policy is in one function, `deliveryAgainst`, shared by `mergeGateHolds` and
    `acceptGateRefuses`. The person chose that a check still running does not block acceptance.
-2. **4C-2 Edit and override.** Store the policy per project on `store.FolderProject`. Name the fields so their zero values
-   are the chosen defaults (for example `AllowOpenThreads`, `AllowChangesRequested`, `AllowSameReviewer`, `AllowOverride`), and
-   then no migration needs to fill them. Read it in `deliveryAgainst` (which the merge and acceptance gates share) and in `verifiedIndependently`.
-   Edit it on the project page. A person-only override of a failed gate, where the project allows it, is recorded with its
-   reason. Gaffer and MCP never override.
+2. ~~4C-2a~~ landed (DELIVERY-POLICY-4C): `store.DeliveryPolicy` on each project, read by `deliveryAgainst` for every gate
+   (Gaffer's verify included), edited under **Delivery policy** on the project. **4C-2b Override with a reason**: add
+   `AllowOverride`; a person-only override of what the policy holds against a delivery, where the project allows it, is
+   recorded with its reason. The person chose that it covers only what it named and stops counting when the project stops
+   allowing overrides. Gaffer and MCP never override.
 3. **4D** as planned below.
+4. **Follow-up, not scheduled:** the project's delivery policy holds only pipelines with acceptance criteria. Holding the
+   merge of a pipeline without criteria on its required checks was left out of 4C-2a by the person's choice
+   (20 December 2026). The merge stage's own instruction stays stricter than a relaxed policy, also by choice.
 
 **Known gaps left open on purpose** (each named in its handoff entry):
 

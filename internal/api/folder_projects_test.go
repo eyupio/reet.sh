@@ -95,7 +95,7 @@ func TestFolderProjectCreateReadUpdateDelete(t *testing.T) {
 	f := projectFixture(t)
 	created := f.fpCreate(t, nil)
 	id, _ := created["id"].(string)
-	want := []string{"baseBranch", "colour", "createdAt", "defaultEffort", "defaultModel", "defaultTool", "defaultYolo", "dir", "hasStarterPrompt", "host", "id", "isRepo", "machine", "name", "note", "position", "pullLatest", "updatedAt", "version", "worktreeDefault"}
+	want := []string{"baseBranch", "colour", "createdAt", "defaultEffort", "defaultModel", "defaultTool", "defaultYolo", "deliveryPolicy", "dir", "hasStarterPrompt", "host", "id", "isRepo", "machine", "name", "note", "position", "pullLatest", "updatedAt", "version", "worktreeDefault"}
 	if got := keysOf(created); !reflect.DeepEqual(got, want) {
 		t.Fatal("project keys", got)
 	}
@@ -740,4 +740,42 @@ func TestFolderProjectNoStore(t *testing.T) {
 	}(), 429)
 	f.resetFolderWrites()
 	check("delete", f.fpDo(t, f.cookie, "DELETE", path, nil, ""), 200)
+}
+
+// A project's delivery policy is replaced whole by an update, read back with
+// its check names tidied, refused against its field when it cannot be kept,
+// and recorded in the update's audit row when it changes.
+func TestFolderProjectDeliveryPolicy(t *testing.T) {
+	f := projectFixture(t)
+	created := f.fpCreate(t, nil)
+	id, _ := created["id"].(string)
+	if policy, ok := created["deliveryPolicy"].(map[string]any); !ok || len(policy) != 0 {
+		t.Fatalf("a new project's policy: %v", created["deliveryPolicy"])
+	}
+	res := f.fpDo(t, f.cookie, "PATCH", "/api/v2/folder-projects/"+id, map[string]any{"deliveryPolicy": map[string]any{"requiredChecks": "test\n lint \n", "allowOpenThreads": true}}, `"1"`)
+	if res.code != 200 || !reflect.DeepEqual(res.out["deliveryPolicy"], map[string]any{"requiredChecks": "test\nlint", "allowOpenThreads": true}) {
+		t.Fatal("update", res.code, res.raw)
+	}
+	rows := folderRows(t, f, f.uid, "project-update")
+	if len(rows) != 1 || rows[0]["deliveryPolicy"] == nil {
+		t.Fatalf("the audit row: %v", rows)
+	}
+	res = f.fpDo(t, f.cookie, "PATCH", "/api/v2/folder-projects/"+id, map[string]any{"name": "Site front"}, `"2"`)
+	if res.code != 200 || res.out["deliveryPolicy"].(map[string]any)["allowOpenThreads"] != true {
+		t.Fatal("another field kept the policy", res.code, res.raw)
+	}
+	if rows := folderRows(t, f, f.uid, "project-update"); len(rows) != 2 || rows[0]["deliveryPolicy"] != nil || rows[1]["deliveryPolicy"] == nil {
+		t.Fatalf("an unchanged policy in the audit row: %v", rows)
+	}
+	res = f.fpDo(t, f.cookie, "PATCH", "/api/v2/folder-projects/"+id, map[string]any{"deliveryPolicy": map[string]any{"requiredChecks": strings.Repeat("x", 101)}}, `"3"`)
+	if res.code != 422 || res.out["code"] != "invalid_delivery_policy" || res.out["field"] != "deliveryPolicy" {
+		t.Fatal("a check name too long", res.code, res.raw)
+	} // A project added with a policy of its own records it; one with the default does not.
+	if rows := folderRows(t, f, f.uid, "project-add"); len(rows) != 1 || rows[0]["deliveryPolicy"] != nil {
+		t.Fatalf("a default policy in the add row: %v", rows)
+	}
+	f.fpCreate(t, map[string]any{"dir": "/home/dev/strict", "deliveryPolicy": map[string]any{"requiredChecks": "deploy"}})
+	if rows := folderRows(t, f, f.uid, "project-add"); len(rows) != 2 || !reflect.DeepEqual(rows[0]["deliveryPolicy"], map[string]any{"requiredChecks": "deploy"}) {
+		t.Fatalf("the add row: %v", rows)
+	}
 }

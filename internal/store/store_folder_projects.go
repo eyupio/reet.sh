@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -113,8 +114,99 @@ type FolderProject struct {
 	// reads: the names of the other Projects with this folder whose shared
 	// prompts were not kept ("A, B"). It is stored as a list of whole names,
 	// is written only by the migration, and an update can only clear it ("").
-	Note                          string
+	Note string
+	// DeliveryPolicy is what a Factory delivery in this project is held to
+	// before it is accepted or merged. Its zero value is the policy the
+	// person chose for every project (docs/handoffs/stage-4.md), so a row
+	// written before it existed needs nothing filled in.
+	DeliveryPolicy                DeliveryPolicy
 	CreatedAt, UpdatedAt, Version int64
+}
+
+// DeliveryPolicy is a project's delivery policy. Each field's zero value is
+// the default: every check on the pull request's head must pass, an open
+// review thread and a change request hold the delivery back, and Gaffer
+// accepts only a verify that ran on another agent or model than the work.
+type DeliveryPolicy struct {
+	// RequiredChecks names the checks that must pass, one per line (a string,
+	// so a project stays comparable); empty means every check reported on the
+	// pull request's head. A named check not reported yet is waited for, like
+	// one still running.
+	RequiredChecks string `json:"requiredChecks,omitempty"`
+	// AllowOpenThreads lets a delivery be accepted and merged with review
+	// threads open.
+	AllowOpenThreads bool `json:"allowOpenThreads,omitempty"`
+	// AllowChangesRequested lets it through when a reviewer asked for changes.
+	AllowChangesRequested bool `json:"allowChangesRequested,omitempty"`
+	// AllowSameReviewer lets Gaffer accept a verify that ran on the same agent
+	// and model as the work.
+	AllowSameReviewer bool `json:"allowSameReviewer,omitempty"`
+}
+
+// MaxRequiredChecks and maxRequiredCheckBytes bound a policy's check names.
+const (
+	MaxRequiredChecks     = 20
+	maxRequiredCheckBytes = 100
+)
+
+// Scan reads the policy from its column: "" (every row written before the
+// policy existed) is the default.
+func (d *DeliveryPolicy) Scan(v any) error {
+	*d = DeliveryPolicy{}
+	var raw []byte
+	switch v := v.(type) {
+	case nil:
+		return nil
+	case string:
+		raw = []byte(v)
+	case []byte:
+		raw = v
+	default:
+		return fmt.Errorf("delivery policy: unexpected %T", v)
+	}
+	if len(raw) == 0 {
+		return nil
+	}
+	return json.Unmarshal(raw, d)
+}
+
+// Checks is RequiredChecks as a list; none means every check.
+func (d DeliveryPolicy) Checks() []string {
+	if d.RequiredChecks == "" {
+		return nil
+	}
+	return strings.Split(d.RequiredChecks, "\n")
+}
+
+// column is the policy as stored: "" for the default, else its JSON.
+func (d DeliveryPolicy) column() string {
+	if d.AllowOpenThreads || d.AllowChangesRequested || d.AllowSameReviewer || d.RequiredChecks != "" {
+		raw, _ := json.Marshal(d)
+		return string(raw)
+	}
+	return ""
+}
+
+// NormalizeDeliveryPolicy trims the check names, drops blank lines and
+// repeats, and refuses a list too long or a name too long or not plain text.
+func NormalizeDeliveryPolicy(d DeliveryPolicy) (DeliveryPolicy, error) {
+	var names []string
+	for _, name := range strings.Split(d.RequiredChecks, "\n") {
+		name = strings.TrimSpace(name)
+		if len(name) > maxRequiredCheckBytes || !plainText(name) {
+			return d, folderInvalid("a required check is a name of at most %d bytes of plain text", maxRequiredCheckBytes)
+		}
+		if name == "" || slices.Contains(names, name) {
+			continue
+		}
+		// Refused at the first name over the limit, so a long list is never compared whole.
+		if len(names) == MaxRequiredChecks {
+			return d, folderInvalid("name at most %d required checks", MaxRequiredChecks)
+		}
+		names = append(names, name)
+	}
+	d.RequiredChecks = strings.Join(names, "\n")
+	return d, nil
 }
 
 func (s *Store) migrateFolderProjects() error {
@@ -238,6 +330,8 @@ func (s *Store) migrateFolderProjects() error {
 			{"remote_tried_at", `remote_tried_at INTEGER NOT NULL DEFAULT 0`},
 			// Tables made before a folder could be copied into a VM: nothing was copied.
 			{"copied_from", `copied_from TEXT NOT NULL DEFAULT ''`},
+			// Tables made before a project had a delivery policy: every project has the default.
+			{"delivery_policy", `delivery_policy TEXT NOT NULL DEFAULT ''`},
 		} {
 			var has int
 			if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('folder_projects') WHERE name=?`, col.name).Scan(&has); err != nil {
@@ -310,6 +404,9 @@ func normalizeFolderWith(p FolderProject, checkPrompt, checkDefaults bool) (Fold
 	p.Name = strings.TrimSpace(p.Name)
 	if p.Name != "" && !validFolderProjectName(p.Name) {
 		return p, ErrFolderProjectName
+	}
+	if p.DeliveryPolicy, err = NormalizeDeliveryPolicy(p.DeliveryPolicy); err != nil {
+		return p, err
 	}
 	if p.BaseBranch != "" && !terminalproto.ValidRefName(p.BaseBranch) {
 		return p, folderInvalid("base branch must be a valid git branch name of at most 255 bytes")
@@ -453,14 +550,14 @@ func folderConflict(err error) error {
 	return ErrFolderProjectExists
 }
 
-const folderColumns = `id,host,dir,name,is_repo,base_branch,worktree_default,pull_latest,default_tool,default_model,default_effort,default_yolo,starter_prompt,colour,origin,cloned,copied_from,temporary,kept_because,remote,remote_checked_at,position,COALESCE(legacy_project_id,''),note,created_at,updated_at,version`
+const folderColumns = `id,host,dir,name,is_repo,base_branch,worktree_default,pull_latest,default_tool,default_model,default_effort,default_yolo,starter_prompt,colour,origin,cloned,copied_from,temporary,kept_because,remote,remote_checked_at,position,COALESCE(legacy_project_id,''),note,delivery_policy,created_at,updated_at,version`
 
 // folderDest is where a row of folderColumns is read into, in their order.
 // Every read of folder_projects goes through it, so a new column is added in
 // one place.
 func folderDest(p *FolderProject) []any {
 	return []any{&p.ID, &p.Host, &p.Dir, &p.Name, &p.IsRepo, &p.BaseBranch, &p.WorktreeDefault, &p.PullLatest, &p.DefaultTool, &p.DefaultModel, &p.DefaultEffort, &p.DefaultYolo,
-		&p.StarterPrompt, &p.Colour, &p.Origin, &p.Cloned, &p.CopiedFrom, &p.Temporary, &p.KeptBecause, &p.Remote, &p.RemoteCheckedAt, &p.Position, &p.LegacyProjectID, &p.Note, &p.CreatedAt, &p.UpdatedAt, &p.Version}
+		&p.StarterPrompt, &p.Colour, &p.Origin, &p.Cloned, &p.CopiedFrom, &p.Temporary, &p.KeptBecause, &p.Remote, &p.RemoteCheckedAt, &p.Position, &p.LegacyProjectID, &p.Note, &p.DeliveryPolicy, &p.CreatedAt, &p.UpdatedAt, &p.Version}
 }
 
 type rowScanner interface{ Scan(dest ...any) error }
@@ -545,9 +642,9 @@ func insertFolderProject(tx *sql.Tx, uid int64, p FolderProject, note string) (F
 	// clean-up's to say.
 	emptyVM := p.Dir == terminalproto.VMGuestHome && p.Origin == "" && !p.IsRepo
 	p.Temporary, p.KeptBecause = p.Temporary && (p.Cloned || p.CopiedFrom != "" || emptyVM), ""
-	_, err = tx.Exec(`INSERT INTO folder_projects(id,user_id,host,dir,name,name_key,is_repo,base_branch,worktree_default,pull_latest,default_tool,default_model,default_effort,default_yolo,starter_prompt,colour,origin,cloned,copied_from,temporary,position,legacy_project_id,note,created_at,updated_at,version)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`,
-		p.ID, uid, p.Host, p.Dir, p.Name, nameKey(p.Name), p.IsRepo, p.BaseBranch, p.WorktreeDefault, p.PullLatest, p.DefaultTool, p.DefaultModel, p.DefaultEffort, p.DefaultYolo, p.StarterPrompt, p.Colour, p.Origin, p.Cloned, p.CopiedFrom, p.Temporary, p.Position, legacy, note, t, t)
+	_, err = tx.Exec(`INSERT INTO folder_projects(id,user_id,host,dir,name,name_key,is_repo,base_branch,worktree_default,pull_latest,default_tool,default_model,default_effort,default_yolo,starter_prompt,colour,origin,cloned,copied_from,temporary,position,legacy_project_id,note,delivery_policy,created_at,updated_at,version)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`,
+		p.ID, uid, p.Host, p.Dir, p.Name, nameKey(p.Name), p.IsRepo, p.BaseBranch, p.WorktreeDefault, p.PullLatest, p.DefaultTool, p.DefaultModel, p.DefaultEffort, p.DefaultYolo, p.StarterPrompt, p.Colour, p.Origin, p.Cloned, p.CopiedFrom, p.Temporary, p.Position, legacy, note, p.DeliveryPolicy.column(), t, t)
 	if err != nil {
 		return FolderProject{}, folderConflict(err)
 	}
@@ -565,7 +662,18 @@ func insertFolderProject(tx *sql.Tx, uid int64, p FolderProject, note string) (F
 // today's rules refuse does not block editing the other fields. The note can
 // only be cleared: an empty Note clears it, any other value keeps it.
 func (s *Store) UpdateFolderProjectFor(uid int64, p FolderProject, expect int64) (FolderProject, error) {
+	saved, _, err := s.PatchFolderProjectFor(uid, p, expect, true)
+	return saved, err
+}
+
+// PatchFolderProjectFor is UpdateFolderProjectFor for an edit that may leave
+// the delivery policy out (setsPolicy false): the stored policy is then kept
+// as it is in the same transaction, not as the caller last read it, so an
+// unrelated edit never puts back a policy someone changed meanwhile. It also
+// returns the project as it was just before the edit.
+func (s *Store) PatchFolderProjectFor(uid int64, p FolderProject, expect int64, setsPolicy bool) (FolderProject, FolderProject, error) {
 	id := p.ID
+	var before FolderProject
 	err := s.withTx(func(tx *sql.Tx) error {
 		var cur FolderProject
 		cur, err := scanFolderProject(tx.QueryRow(`SELECT `+folderColumns+` FROM folder_projects WHERE id=? AND user_id=?`, id, uid))
@@ -577,6 +685,10 @@ func (s *Store) UpdateFolderProjectFor(uid int64, p FolderProject, expect int64)
 		}
 		if expect != 0 && expect != cur.Version {
 			return ErrFolderProjectChanged
+		}
+		before = cur
+		if !setsPolicy {
+			p.DeliveryPolicy = cur.DeliveryPolicy
 		}
 		// Where a project came from is a fact of its create, not an edit: an
 		// edit keeps it, unless it moves the project to another machine or
@@ -602,8 +714,8 @@ func (s *Store) UpdateFolderProjectFor(uid int64, p FolderProject, expect int64)
 			t = cur.CreatedAt
 		}
 		p.ID, p.Position, p.LegacyProjectID, p.CreatedAt, p.UpdatedAt, p.Version = id, cur.Position, cur.LegacyProjectID, cur.CreatedAt, t, cur.Version+1
-		res, err := tx.Exec(`UPDATE folder_projects SET host=?,dir=?,name=?,name_key=?,is_repo=?,base_branch=?,worktree_default=?,pull_latest=?,default_tool=?,default_model=?,default_effort=?,default_yolo=?,starter_prompt=?,colour=?,origin=?,cloned=?,copied_from=?,temporary=?,kept_because=?,remote=?,remote_checked_at=?,remote_tried_at=CASE WHEN ?=0 THEN 0 ELSE remote_tried_at END,note=CASE WHEN ?='' THEN '' ELSE note END,updated_at=?,version=? WHERE id=? AND user_id=? AND version=?`,
-			p.Host, p.Dir, p.Name, nameKey(p.Name), p.IsRepo, p.BaseBranch, p.WorktreeDefault, p.PullLatest, p.DefaultTool, p.DefaultModel, p.DefaultEffort, p.DefaultYolo, p.StarterPrompt, p.Colour, p.Origin, p.Cloned, p.CopiedFrom, p.Temporary, p.KeptBecause, p.Remote, p.RemoteCheckedAt, p.RemoteCheckedAt, p.Note, t, p.Version, id, uid, cur.Version)
+		res, err := tx.Exec(`UPDATE folder_projects SET host=?,dir=?,name=?,name_key=?,is_repo=?,base_branch=?,worktree_default=?,pull_latest=?,default_tool=?,default_model=?,default_effort=?,default_yolo=?,starter_prompt=?,colour=?,origin=?,cloned=?,copied_from=?,temporary=?,kept_because=?,remote=?,remote_checked_at=?,remote_tried_at=CASE WHEN ?=0 THEN 0 ELSE remote_tried_at END,note=CASE WHEN ?='' THEN '' ELSE note END,delivery_policy=?,updated_at=?,version=? WHERE id=? AND user_id=? AND version=?`,
+			p.Host, p.Dir, p.Name, nameKey(p.Name), p.IsRepo, p.BaseBranch, p.WorktreeDefault, p.PullLatest, p.DefaultTool, p.DefaultModel, p.DefaultEffort, p.DefaultYolo, p.StarterPrompt, p.Colour, p.Origin, p.Cloned, p.CopiedFrom, p.Temporary, p.KeptBecause, p.Remote, p.RemoteCheckedAt, p.RemoteCheckedAt, p.Note, p.DeliveryPolicy.column(), t, p.Version, id, uid, cur.Version)
 		if err != nil {
 			return folderConflict(err)
 		}
@@ -617,9 +729,9 @@ func (s *Store) UpdateFolderProjectFor(uid int64, p FolderProject, expect int64)
 		return nil
 	})
 	if err != nil {
-		return FolderProject{}, err
+		return FolderProject{}, FolderProject{}, err
 	}
-	return p, nil
+	return p, before, nil
 }
 
 // DeleteFolderProjectFor removes the project. A non-zero expect must match the

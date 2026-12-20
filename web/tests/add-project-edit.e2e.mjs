@@ -283,7 +283,46 @@ try {
   await context.close()
  }
 
- console.log('Add project, later fixes: clearing the name gives the folder name back, a typed folder is checked before it is saved, an edit to another folder drops the repository flag and base branch, a stale edit loads the latest version and keeps my changes to use again, retyping a folder keeps its branch suggestions, a failed branch read is tried again, and a filter typed while a folder opens keeps that folder.')
+ // The delivery policy fold: it reads the saved policy, a change is sent whole and tidied, loosening it says so, and each
+ // choice is a 44 px target on a touch screen. Desktop light and a 390 px phone in dark.
+ if (run('delivery policy')) {
+  for (const view of [{width:1440, theme:'light', touch:false}, {width:390, height:844, theme:'dark', touch:true}]) {
+   const patches = []
+   let current = saved({starterPrompt:'', deliveryPolicy:{requiredChecks:'test'}})
+   const routes = {'/api/v2/folder-projects/fp1': request => {
+    if (request.method() === 'GET') return current
+    const body = request.postDataJSON()
+    patches.push(body)
+    current = saved({...current, ...body, version:current.version + 1})
+    return current
+   }}
+   const {context,page,errors} = await open({query:`?edit=fp1&theme=${view.theme}`, routes, ...view})
+   await page.getByRole('button', {name:'Edit', exact:true}).click()
+   const d = dialog(page)
+   await expect(d).toBeVisible()
+   await d.locator('summary', {hasText:'Delivery policy'}).click()
+   const checks = d.getByRole('textbox', {name:'Required checks'})
+   await expect(checks).toHaveValue('test')
+   const threads = d.getByRole('checkbox', {name:'Accept and merge with review threads open'})
+   await expect(threads).not.toBeChecked()
+   await expect(d.getByText('This loosens what a delivery is held to')).toHaveCount(0)
+   await checks.fill(' test \nlint\n\ntest')
+   await threads.check()
+   await expect(d.getByText('This loosens what a delivery is held to')).toBeVisible()
+   if (view.touch) {
+    for (const label of await d.locator('label.check').all()) expect((await label.boundingBox()).height).toBeGreaterThanOrEqual(44)
+   }
+   await d.getByText('This loosens what a delivery is held to').scrollIntoViewIfNeeded()
+   await page.screenshot({path:`${process.env.REET_UI_SCREENSHOTS ?? '/tmp'}/project-policy-${view.width}-${view.theme}.png`})
+   await d.getByRole('button', {name:'Save changes'}).click()
+   await expect(page.getByRole('status').filter({hasText:'Sorted.'})).toHaveText('Sorted. reet saved.')
+   expect(patches).toEqual([{deliveryPolicy:{requiredChecks:'test\nlint', allowOpenThreads:true}}])
+   expect(errors).toEqual([])
+   await context.close()
+  }
+ }
+
+ console.log('Add project, later fixes: clearing the name gives the folder name back, a typed folder is checked before it is saved, an edit to another folder drops the repository flag and base branch, a stale edit loads the latest version and keeps my changes to use again, retyping a folder keeps its branch suggestions, a failed branch read is tried again, and a filter typed while a folder opens keeps that folder, and the delivery policy is edited and sent whole.')
 } finally {
  await browser.close()
  await harness.close()

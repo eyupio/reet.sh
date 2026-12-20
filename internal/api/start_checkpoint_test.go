@@ -46,7 +46,7 @@ func TestCheckpointUnavailableWorker(t *testing.T) {
 	if status, _, body := m.create(t, launchBody(m.agent.ID, strings.Repeat("a", 32), map[string]any{"tool": "claude", "structured": true, "dir": matrixDir, "projectId": m.project.ID, "prompt": matrixPrompt})); status < 400 {
 		t.Fatalf("Start an agent: %d %s", status, body)
 	}
-	if _, err := m.srv.s.gafferStartAgentSession(gaffer.WithToolCall(context.Background(), "c", "t"), m.uid, map[string]any{"machine": m.agent.ID, "agent": "claude", "folder": matrixDir, "prompt": matrixPrompt}); err == nil || !strings.Contains(err.Error(), "cannot start a claude chat") {
+	if _, err := startAsGafferAndWait(gaffer.WithToolCall(context.Background(), "c", "t"), m.srv.s, m.uid, map[string]any{"machine": m.agent.ID, "agent": "claude", "folder": matrixDir, "prompt": matrixPrompt}); err == nil || !strings.Contains(err.Error(), "cannot start a claude chat") {
 		t.Fatalf("Gaffer's tool: %v", err)
 	}
 	body := m.matrixHTTPBody(strings.Repeat("b", 32))
@@ -114,7 +114,7 @@ func TestCheckpointUntrustedFolder(t *testing.T) {
 	if status != 409 || out["code"] != "acp_trust_required" {
 		t.Fatalf("Start an agent: %d %s", status, body)
 	}
-	if _, err := m.srv.s.gafferStartAgentSession(gaffer.WithToolCall(context.Background(), "c", "t"), m.uid, map[string]any{"machine": m.agent.ID, "agent": "opencode", "folder": matrixDir, "prompt": matrixPrompt}); err == nil || !strings.Contains(err.Error(), "Only the user can trust it") {
+	if _, err := startAsGafferAndWait(gaffer.WithToolCall(context.Background(), "c", "t"), m.srv.s, m.uid, map[string]any{"machine": m.agent.ID, "agent": "opencode", "folder": matrixDir, "prompt": matrixPrompt}); err == nil || !strings.Contains(err.Error(), "Only the user can trust it") {
 		t.Fatalf("Gaffer's tool: %v", err)
 	}
 	if _, err := m.srv.s.executeMCPFactory(context.Background(), m.write, "reet_start_outcome", map[string]any{"work_order": matrixOrder, "project_id": m.project.ID, "agent": "opencode", "confirm": true, "request_id": strings.Repeat("e", 32)}); err != nil {
@@ -172,7 +172,7 @@ func TestCheckpointExpiredPermission(t *testing.T) {
 	if _, err := m.srv.s.executeMCPFactory(context.Background(), read, "reet_start_outcome", map[string]any{"work_order": matrixOrder, "project_id": m.project.ID, "agent": "opencode", "confirm": true, "request_id": strings.Repeat("a", 32)}); err == nil || !strings.Contains(err.Error(), "management access") {
 		t.Fatalf("MCP start without management access: %v", err)
 	}
-	if _, err := (gafferToolHost{s: m.srv.s}).CallGafferTool(context.Background(), m.uid, gafferStartSessionTool, []byte(`{"machine":"`+m.agent.ID+`","agent":"opencode","prompt":"Hello"}`)); err == nil || !strings.Contains(err.Error(), "switched off") {
+	if _, err := (gafferToolHost{s: m.srv.s}).CallGafferTool(context.Background(), m.uid, startAgentSessionTool, []byte(`{"machine":"`+m.agent.ID+`","agent":"opencode","prompt":"Hello"}`)); err == nil || !strings.Contains(err.Error(), "switched off") {
 		t.Fatalf("Gaffer's tool, switched off: %v", err)
 	}
 	if n := len(m.sent()); n != 0 {
@@ -197,7 +197,7 @@ func TestCheckpointLostResponse(t *testing.T) {
 		if status, _, body := m.create(t, direct); status != 200 {
 			t.Fatalf("Start an agent, try %d: %d %s", try, status, body)
 		}
-		if _, err := m.srv.s.gafferStartAgentSession(turn, m.uid, gafferArgs); err != nil {
+		if _, err := startAsGafferAndWait(turn, m.srv.s, m.uid, gafferArgs); err != nil {
 			t.Fatalf("Gaffer's tool, try %d: %v", try, err)
 		}
 		if status, _, out := m.do(t, m.cookie, "POST", "/api/v2/gaffer/outcomes", m.matrixHTTPBody(strings.Repeat("b", 32))); status != 201 {

@@ -89,6 +89,21 @@ func (s *Service) acceptedStillStands(ctx context.Context, o store.GafferOutcome
 	return false
 }
 
+// mergedPull is the pipeline's pull request when GitHub says it is already
+// merged at the commit the folder is at now, read from the machine; nil when
+// it is not, or cannot be read. A pull request merged at an earlier commit
+// does not count: work sent back after it merged still needs merging.
+func (s *Service) mergedPull(ctx context.Context, o store.GafferOutcome, item store.GafferOutcomeSession) *terminalproto.InspectPull {
+	if item.WorkDir == "" {
+		return nil
+	}
+	head := s.readDeliveryHead(ctx, o, item, true)
+	if p := head.pull; head.atHead() && (p.MergedAt > 0 || strings.EqualFold(p.State, "merged")) {
+		return p
+	}
+	return nil
+}
+
 // hasWorkStage reports whether a pipeline has a stage other than the merge
 // and the verify: work whose delivery can be reviewed and sent back to.
 func hasWorkStage(stages []store.GafferOutcomeStage) bool {

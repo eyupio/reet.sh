@@ -1882,6 +1882,33 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		if stage.Kind == "merge" && !item.MergeApproved && !MergesByItself(o, item) {
 			return fail("ready_to_merge", mergeWaitNote(item))
 		}
+		// A merge stage that already ran a session may have merged before it
+		// ended. A merge GitHub already has is not made again: the stage is
+		// recorded done and the pipeline moves on. A first merge asks nothing.
+		if stage.Kind == "merge" && stage.StartedAt > 0 && item.SessionID == "" && item.UnsureRequest == "" {
+			if pull := s.mergedPull(ctx, o, item); pull != nil {
+				at, now, merged := item.Stage, time.Now().UnixMilli(), false
+				after, err := s.outcomeStep(uid, o.ID, func(o *store.GafferOutcome) bool {
+					merged = false
+					for i := range o.Sessions {
+						row := &o.Sessions[i]
+						if row.Key != item.Key || row.Stage != at || at >= len(row.Stages) || row.SessionID != "" || row.UnsureRequest != "" || !controllerHolds(row.State) {
+							continue
+						}
+						row.Stages[at].State, row.Stages[at].EndedAt, row.Stages[at].ClosedBy = "done", now, "controller"
+						row.Stages[at].Summary = clipBytes("Already merged on GitHub, so no merge session was started: "+pull.URL, maxHandoverBytes)
+						row.State, row.Note, row.UpdatedAt = "advancing", "Already merged on GitHub. Nothing was merged again.", now
+						merged = true
+						return true
+					}
+					return false
+				})
+				if err == nil && merged {
+					s.auditPipeline(after, item.Key)
+				}
+				return err == nil
+			}
+		}
 		// What merges is what was accepted. A commit that arrived after the
 		// acceptance, or criteria reworded since, were never reviewed: the
 		// delivery goes back to the person, and so does the merge approval.

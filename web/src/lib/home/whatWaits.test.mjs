@@ -154,3 +154,19 @@ test('a project’s work waits for the person, oldest first, under its project',
   assert.equal(entries[0].since, NOW - 30 * MIN)
   assert.equal(entries[0].work.branch, 'reet/vm-early')
 })
+
+test('a pipeline that failed on a machine that is not connected waits for that machine, with no retry', () => {
+  const failed = piece('a', { state: 'failed', note: 'Not started: That machine is offline.', sessionId: '' })
+  const at = state => whatWaits([], NOW, new Map(), [{ agentId: 'a1', host: 'studio', state }], [outcome('o1', [failed])], []).entries[0].item
+  const away = at('disconnected')
+  assert.equal(away.kind, 'unavailable')
+  assert.equal(away.chip, 'Waiting for studio')
+  assert.match(away.why, /^studio is not connected/)
+  assert.equal(away.need, undefined)
+  // Back, or never known to be away (a machine with no state), it is an ordinary failure to try again.
+  assert.equal(at('connected').kind, 'failed')
+  assert.equal(run([], [outcome('o1', [failed])], []).entries[0].item.kind, 'failed')
+  // A pipeline whose microVM is ready starts there: only that VM being away holds it.
+  const inVM = piece('b', { state: 'failed', sessionId: '', vm: { agentId: 'vm1', host: 'vm', state: 'ready' } })
+  assert.equal(whatWaits([], NOW, new Map(), [{ agentId: 'a1', host: 'studio', state: 'disconnected' }], [outcome('o1', [inVM])], []).entries[0].item.kind, 'failed')
+})

@@ -21,7 +21,7 @@ export function whatWaits(
   sessions: TerminalSession[],
   now: number,
   owners: ReadonlyMap<string, SessionOwner>,
-  machines: readonly Pick<MachineHealth, 'agentId' | 'host'>[],
+  machines: readonly (Pick<MachineHealth, 'agentId' | 'host'> & { state?: string })[],
   outcomes: GafferOutcome[],
   goals: GafferGoalOverview[] | undefined,
   desks?: readonly DeskRef[],
@@ -31,7 +31,10 @@ export function whatWaits(
   const floor = outcomes.filter(record => !record.archivedAt)
   const byConversation = new Map((goals ?? []).map(row => [row.goal.conversationId, row]))
   const held = new Map(sessions.flatMap(s => s.pendingPermission?.permissionId ? [[s.id, s.pendingPermission] as const] : []))
-  const items = factoryItems(floor, byConversation, new Set(held.keys()))
+  // A machine whose state is known and is not connected: a pipeline that failed there waits for it. One with no state (a VM
+  // named from the sessions) is not taken to be away.
+  const away = new Map(machines.flatMap(m => m.state !== undefined && m.state !== 'connected' ? [[m.agentId, m.host] as const] : []))
+  const items = factoryItems(floor, byConversation, new Set(held.keys()), away)
   const off = offDesks(sessions, desks)
   const offIds = new Set(off.map(s => s.id))
   // A goal on a session that already has a card is that card's second reason.

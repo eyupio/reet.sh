@@ -155,3 +155,8 @@ test('a worker nothing follows is counted as not followed', () => {
   const out = w.homeWaiting([item('o.a', 'unwatched', 'waiting', HOUR)], [])
   assert.equal(w.waitingSummary(out, 2 * HOUR), '1 not followed · oldest 1 h')
 })
+
+test('a pipeline waiting for its machine is counted as waiting for a machine', () => {
+  const out = w.homeWaiting([item('o.a', 'unavailable', 'waiting', HOUR)], [])
+  assert.equal(w.waitingSummary(out, 2 * HOUR), '1 waiting for a machine · oldest 1 h')
+})

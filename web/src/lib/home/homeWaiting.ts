@@ -48,11 +48,11 @@ export function homeWaiting(items: FactoryItem[], cards: NeedCard[], goals: Goal
 export const seenable = (entries: readonly WaitingEntry[]): string[] =>
   entries.flatMap(entry => entry.source === 'session' && entry.card.markSeen ? [entry.card.sessionId] : [])
 
-type Label = 'decision' | 'approval' | 'delivery' | 'merge' | 'question' | 'waiting' | 'stopped' | 'failed' | 'uncertain' | 'unwatched' | 'review' | 'gaffer' | 'skills' | 'work'
-const ORDER: Label[] = ['decision', 'approval', 'delivery', 'merge', 'question', 'waiting', 'stopped', 'failed', 'uncertain', 'unwatched', 'review', 'gaffer', 'skills', 'work']
+type Label = 'decision' | 'approval' | 'delivery' | 'merge' | 'question' | 'waiting' | 'stopped' | 'failed' | 'uncertain' | 'unwatched' | 'unavailable' | 'review' | 'gaffer' | 'skills' | 'work'
+const ORDER: Label[] = ['decision', 'approval', 'delivery', 'merge', 'question', 'waiting', 'stopped', 'failed', 'uncertain', 'unwatched', 'unavailable', 'review', 'gaffer', 'skills', 'work']
 const WORDS: Record<Label, [string, string]> = {
   decision: ['decision', 'decisions'], approval: ['approval', 'approvals'], delivery: ['delivery review', 'delivery reviews'], merge: ['merge', 'merges'], question: ['question', 'questions'], waiting: ['waiting', 'waiting'],
-  stopped: ['stopped', 'stopped'], failed: ['failed', 'failed'], uncertain: ['not sure it started', 'not sure they started'], unwatched: ['not followed', 'not followed'], review: ['to review', 'to review'], gaffer: ['Gaffer goal', 'Gaffer goals'],
+  stopped: ['stopped', 'stopped'], failed: ['failed', 'failed'], uncertain: ['not sure it started', 'not sure they started'], unwatched: ['not followed', 'not followed'], unavailable: ['waiting for a machine', 'waiting for a machine'], review: ['to review', 'to review'], gaffer: ['Gaffer goal', 'Gaffer goals'],
   skills: ['new skill', 'new skills'], work: ['change ready', 'changes ready'],
 }
 
@@ -62,7 +62,7 @@ function labelOf(entry: WaitingEntry): Label {
   if (entry.source === 'gaffer') return 'gaffer'
   if (entry.source === 'factory') {
     const kind = entry.item.kind
-    return kind === 'approval' || kind === 'delivery' || kind === 'merge' || kind === 'stopped' || kind === 'failed' || kind === 'uncertain' || kind === 'unwatched' ? kind : 'decision'
+    return kind === 'approval' || kind === 'delivery' || kind === 'merge' || kind === 'stopped' || kind === 'failed' || kind === 'uncertain' || kind === 'unwatched' || kind === 'unavailable' ? kind : 'decision'
   }
   const { card } = entry
   if (card.kind === 'failed') return 'failed'

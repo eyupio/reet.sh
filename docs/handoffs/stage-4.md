@@ -14,7 +14,8 @@ handoff entry in `log/`, a changelog fragment where a person would notice, merge
 | 4A-4 The ship gate fixture | SHIP-GATE-4A | Merged in #1261 |
 | 4B-1 Uncertain is not failed | UNCERTAIN-LAUNCH-4B | Merged in #1262 |
 | 4B-2 Supervision stopped, worker still running | NOT-FOLLOWED-4B | Merged in #1263 |
-| 4B-3, 4C, 4D | | Not started. 4C waits for the person's choice of policy defaults |
+| 4B-3 Unavailable and retryable | WAITING-FOR-MACHINE-4B | Merged in #1264 |
+| 4C, 4D | | Not started. The 4C defaults are chosen (see 4C below) |
 | Checkpoint C supervised trial | | Not run. Needs authorisation for a real machine, agent and repository |
 
 Update this table in the pull request that lands a slice.
@@ -71,6 +72,14 @@ Browser suites: home-waiting, factory-controller, compact-work-items, attention-
    permits it, and the override is recorded with its reason. Gaffer and MCP can never override.
 
 The defaults are the person's decision: ask before 4C starts, with a recommendation.
+
+Defaults the person chose (20 December 2026), for a project that has not changed its policy:
+
+- Required checks: every check reported on the pull request's head passes (a skipped check counts as passing).
+- Open review threads, changes requested and review independence all block the merge.
+- Overrides are off. A project can allow a person to override a failed gate, each override recorded with its reason. Gaffer and
+  MCP never override.
+- Human merge approval stays required.
 
 ## 4D · Feedback goes back to the worker, within a limit
 

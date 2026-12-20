@@ -1925,18 +1925,21 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 				return err == nil
 			}
 		}
-		// What merges is what was accepted. A commit that arrived after the
-		// acceptance, or criteria reworded since, were never reviewed: the
-		// delivery goes back to the person, and so does the merge approval.
-		if stage.Kind == "merge" && item.SessionID == "" && item.UnsureRequest == "" && !s.acceptedStillStands(ctx, o, item) {
-			after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, "delivery_review", deliveryChangedNote, &wrote, func(row *store.GafferOutcomeSession) {
-				row.DeliveryAccepted, row.MergeApproved = false, false
-				row.ReviewRevision++
-			}))
-			if err == nil && wrote {
-				s.auditPipeline(after, item.Key)
+		// What merges is what was accepted, as GitHub has it now. A commit that
+		// arrived after the acceptance, criteria reworded since, or a pull
+		// request that a check, a review thread or a reviewer now holds back:
+		// the delivery goes back to the person, and so does the merge approval.
+		if stage.Kind == "merge" && item.SessionID == "" && item.UnsureRequest == "" {
+			if stands, note := s.acceptedStillStands(ctx, o, item); !stands {
+				after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, "delivery_review", note, &wrote, func(row *store.GafferOutcomeSession) {
+					row.DeliveryAccepted, row.MergeApproved = false, false
+					row.ReviewRevision++
+				}))
+				if err == nil && wrote {
+					s.auditPipeline(after, item.Key)
+				}
+				return err == nil
 			}
-			return err == nil
 		}
 		// A stage about to start runs on its backup when its first choice's
 		// plan is running low and the backup's has more left. A launch that

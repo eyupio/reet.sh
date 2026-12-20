@@ -988,6 +988,76 @@ func TestAMergeOfACommitNobodyAcceptedGoesBackForReview(t *testing.T) {
 	r.startsNothingMore(t, launches)
 }
 
+// Just before an accepted delivery merges, GitHub is asked about its pull
+// request. One a check, a review thread or a reviewer holds back, one at
+// another commit, or one GitHub cannot be asked about, sends the delivery
+// back to the person with the reason, and starts no merge session. A pull
+// request with nothing against it merges.
+func TestThePullRequestIsCheckedOnGitHubJustBeforeTheMerge(t *testing.T) {
+	pull := func(change func(*terminalproto.InspectPull)) func(string, bool) (terminalproto.InspectResult, error) {
+		return func(_ string, github bool) (terminalproto.InspectResult, error) {
+			got := terminalproto.InspectResult{Repo: true, Branch: "reet/export", Remote: "acme/billing", Head: fixedHead}
+			if !github {
+				return got, nil
+			}
+			p := &terminalproto.InspectPull{Number: 7, URL: "https://github.com/acme/billing/pull/7", State: "OPEN", HeadOID: fixedHead,
+				Checks:  []terminalproto.InspectCheck{{Name: "test", State: "SUCCESS"}, {Name: "lint", State: "IN_PROGRESS"}},
+				Threads: &terminalproto.InspectThreads{Resolved: 2}, Reviews: &terminalproto.InspectReviews{Approved: 1}, DetailKnown: true}
+			change(p)
+			got.Pull = p
+			return got, nil
+		}
+	}
+	unread := func(_ string, github bool) (terminalproto.InspectResult, error) {
+		got := terminalproto.InspectResult{Repo: true, Branch: "reet/export", Remote: "acme/billing", Head: fixedHead}
+		if github {
+			got.Reason = "github_unavailable"
+		}
+		return got, nil
+	}
+	for _, tc := range []struct {
+		name, note string
+		work       func(string, bool) (terminalproto.InspectResult, error)
+	}{
+		{"nothing against it", "", pull(func(*terminalproto.InspectPull) {})},
+		{"at another commit", "not at the commit you accepted", pull(func(p *terminalproto.InspectPull) { p.HeadOID = strings.Repeat("e", 40) })},
+		{"a check failing", "“test” fails", pull(func(p *terminalproto.InspectPull) {
+			p.Checks = append(p.Checks, terminalproto.InspectCheck{Name: "test", State: "FAILURE"})
+		})},
+		{"a thread open", "review thread open", pull(func(p *terminalproto.InspectPull) { p.Threads.Open = 1 })},
+		{"changes requested", "asked for changes", pull(func(p *terminalproto.InspectPull) { p.Reviews.ChangesRequested = 1 })},
+		{"GitHub unreadable", "could not be asked", unread},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := outcomeFixture(t)
+			r.s.StartGoalSupervisor()
+			created, err := r.s.CreateOutcome(r.p.UserID, deliveryInput(r, false))
+			if err != nil {
+				t.Fatal(err)
+			}
+			toReview(t, r, created.ID)
+			if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(r.evidenced(t, created.ID, r.review(t, created.ID), 200), "accept", 1)); err != nil {
+				t.Fatal(err)
+			}
+			r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
+			r.starter.mu.Lock()
+			r.starter.work = tc.work
+			r.starter.mu.Unlock()
+			launches := len(r.starter.asked())
+			r.approveMerge(t, created.ID)
+			if tc.note == "" {
+				r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 3 })
+				return
+			}
+			back := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "delivery_review" })
+			r.startsNothingMore(t, launches)
+			if back.DeliveryAccepted || back.MergeApproved || !strings.Contains(back.Note, tc.note) {
+				t.Fatalf("back for review: %+v", back)
+			}
+		})
+	}
+}
+
 // Ten criteria at their longest, a full handover and a delivery sent back
 // with long notes still fit a stage's prompt with every criterion and the
 // stage's boundary in it: the handover gives way, not they.

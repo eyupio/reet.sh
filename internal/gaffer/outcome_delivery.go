@@ -3,6 +3,7 @@ package gaffer
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/url"
 	"slices"
 	"strconv"
@@ -76,19 +77,56 @@ func awaitsDelivery(item store.GafferOutcomeSession) bool {
 }
 
 // acceptedStillStands reports whether a pipeline about to merge is still the
-// delivery that was accepted: the same commit, read from the machine now, and
-// the same criteria. A pipeline with no criteria has nothing to hold.
-func (s *Service) acceptedStillStands(ctx context.Context, o store.GafferOutcome, item store.GafferOutcomeSession) bool {
+// delivery that was accepted: the same commit, read from the machine now, the
+// same criteria, and a pull request GitHub would let merge. When it is not,
+// the note says why. A pipeline with no criteria has nothing to hold.
+func (s *Service) acceptedStillStands(ctx context.Context, o store.GafferOutcome, item store.GafferOutcomeSession) (bool, string) {
 	if len(item.Criteria) == 0 || !item.DeliveryAccepted {
-		return true
+		return true, ""
 	}
 	for i := len(item.Deliveries) - 1; i >= 0; i-- {
 		if d := item.Deliveries[i]; d.Decision == "accept" {
-			head := s.readDeliveryHead(ctx, o, item, false)
-			return head.decidable() && head.commit == d.Commit && d.CriteriaRevision == item.CriteriaRevision
+			head := s.readDeliveryHead(ctx, o, item, true)
+			if !head.decidable() || head.commit != d.Commit || d.CriteriaRevision != item.CriteriaRevision {
+				return false, deliveryChangedNote
+			}
+			return mergeGateHolds(head)
 		}
 	}
-	return false
+	return false, deliveryChangedNote
+}
+
+// mergeGateHolds reports whether GitHub's pull request lets an accepted
+// delivery merge: at the accepted commit, no check failing on it, no review
+// thread open and no reviewer asking for changes. What an older machine does
+// not report is not held against it; a pull request GitHub could not be
+// asked about is, since nothing then says it may merge.
+func mergeGateHolds(head deliveryHead) (bool, string) {
+	const tail = " Nothing merges until you accept the delivery again."
+	if head.githubUnread {
+		return false, "Delivery review. GitHub could not be asked about this work's pull request just before the merge." + tail
+	}
+	p := head.pull
+	if p == nil {
+		return true, ""
+	}
+	if p.HeadOID != "" && p.HeadOID != head.commit {
+		return false, "Delivery review. GitHub's pull request is not at the commit you accepted: push the accepted commit, or review what is there." + tail
+	}
+	live := liveChecks(head)
+	names := slices.Sorted(maps.Keys(live))
+	for _, name := range names {
+		if checkTone(live[name].State) == "bad" {
+			return false, "Delivery review. The check “" + clipBytes(name, 80) + "” fails on the commit you accepted." + tail
+		}
+	}
+	if p.Threads != nil && p.Threads.Open > 0 {
+		return false, "Delivery review. The pull request has a review thread open." + tail
+	}
+	if p.Reviews != nil && p.Reviews.ChangesRequested > 0 {
+		return false, "Delivery review. A reviewer asked for changes on the pull request." + tail
+	}
+	return true, ""
 }
 
 // acceptedAt reports whether the delivery was accepted at commit, under the

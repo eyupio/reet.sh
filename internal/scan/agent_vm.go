@@ -1234,15 +1234,15 @@ func runVMWork(command string, args []string, out io.Writer) error {
 	return vmhost.TakeWork(disk, terminalproto.VMGuestRepos, state, uid, gid)
 }
 
-// vmGuestIDs is a guest user's uid and gid; ids that are not 32-bit unsigned numbers are refused, never read as
-// root's 0 or wrapped round.
+// vmGuestIDs is a guest user's uid and gid; ids that are not numbers from 0 to 2^31-1 are refused, never read as
+// root's 0 or wrapped round. Signed 32-bit parsing keeps every id an int on any platform.
 func vmGuestIDs(u *user.User) (uid, gid int, err error) {
-	var id, group uint64
-	id, err = strconv.ParseUint(u.Uid, 10, 32)
+	var id, group int64
+	id, err = strconv.ParseInt(u.Uid, 10, 32)
 	if err == nil {
-		group, err = strconv.ParseUint(u.Gid, 10, 32)
+		group, err = strconv.ParseInt(u.Gid, 10, 32)
 	}
-	if err != nil {
+	if err != nil || id < 0 || group < 0 {
 		return 0, 0, fmt.Errorf("the user %s in this guest has no numeric uid and gid", u.Username)
 	}
 	return int(id), int(group), nil

@@ -278,7 +278,7 @@ func (s *server) sweepTemporaryProject(uid int64, p store.FolderProject, now tim
 	// A VM called kept that answers is running: its owner started it on its host, or its host never shut it
 	// down. It is a VM like any other again, with the whole wait before it.
 	if onVM && vm.KeptAt != 0 && s.cloneReachable(uid, p.Host) {
-		_ = s.st.ClearVMKept(uid, vm.ID)
+		s.clearVMKept(uid, vm, vmHost)
 		vmUsed(vm.ID)
 	}
 	if s.temporaryInUse(uid, p) || onVM && s.vmInUse(uid, p) {
@@ -555,34 +555,51 @@ func (s *server) bringByHand(uid int64, p store.FolderProject, vm, host store.Sy
 	return ""
 }
 
-// bringFailed reports whether a bring of the copied VM name on host was tried and failed: its item says why nothing
-// came back, and names no branch or patch.
-func (s *server) bringFailed(uid int64, host, name string) bool {
-	item, err := s.st.ProjectWorkItemFor(uid, host+"/"+name)
-	return err == nil && item.Failure != "" && item.Branch == "" && item.Patch == ""
+// bringFailed reports whether a bring of the copied VM vmID was tried and failed: the VM is kept, and its item, written
+// since, says why nothing came back and names no branch or patch. An item from before the VM was started again, or
+// from an earlier VM of the same name, is older than the VM's kept time, and says nothing of this VM.
+func (s *server) bringFailed(uid int64, vmID string) bool {
+	vm, host, ok := s.vmHostOf(uid, vmID)
+	if !ok || vm.KeptAt == 0 {
+		return false
+	}
+	name, _, _ := strings.Cut(vm.Host, ".")
+	item, err := s.st.ProjectWorkItemFor(uid, host.ID+"/"+name)
+	return err == nil && item.Failure != "" && item.Branch == "" && item.Patch == "" && item.CreatedAt >= vm.KeptAt
 }
 
-// refuseBring answers a bring by hand that refused with sentence: copy_vm_running while something uses the VM
-// (running is the caller's sentence), and copy_bring_failed once a bring was tried and failed, with the folder, so
-// the person may choose to lose the work instead (mayLoseWork).
-func (s *server) refuseBring(w http.ResponseWriter, uid int64, host, name, folder, sentence, running string) {
+// clearVMKept records that the kept VM vm, on host, was started again, and forgets why a bring of it failed: that
+// bring was of the VM as it was, and the work it did not bring back is in play again.
+func (s *server) clearVMKept(uid int64, vm, host store.SyncAgent) {
+	failed := s.bringFailed(uid, vm.ID)
+	_ = s.st.ClearVMKept(uid, vm.ID)
+	if failed {
+		name, _, _ := strings.Cut(vm.Host, ".")
+		_ = s.st.DeleteProjectWorkFor(uid, host.ID+"/"+name)
+	}
+}
+
+// refuseBring answers a bring by hand of the copied VM vmID that refused with sentence: copy_vm_running while
+// something uses the VM (running is the caller's sentence), and copy_bring_failed once a bring was tried and failed,
+// with the folder, so the person may choose to lose the work instead (mayLoseWork).
+func (s *server) refuseBring(w http.ResponseWriter, uid int64, vmID, folder, sentence, running string) {
 	code := "copy_not_brought"
 	if sentence == running {
 		code = "copy_vm_running"
-	} else if s.bringFailed(uid, host, name) {
+	} else if s.bringFailed(uid, vmID) {
 		code = "copy_bring_failed"
 	}
 	writeJSON(w, http.StatusConflict, map[string]string{"error": sentence, "message": sentence, "code": code, "folder": folder})
 }
 
-// mayLoseWork answers "" when the person may destroy the copied VM name, whose work has not come back to folder, and
-// lose that work: only once a bring of it was tried and failed, and never while something uses it (running is the
-// caller's sentence then). The caller holds the project's claim.
-func (s *server) mayLoseWork(uid int64, p store.FolderProject, host, name, folder, running string) string {
+// mayLoseWork answers "" when the person may destroy the copied VM vmID, named name, whose work has not come back to
+// folder, and lose that work: only once a bring of it was tried and failed, and never while something uses it
+// (running is the caller's sentence then). The caller holds the project's claim.
+func (s *server) mayLoseWork(uid int64, p store.FolderProject, vmID, name, folder, running string) string {
 	if s.temporaryInUse(uid, p) || s.vmInUse(uid, p) {
 		return running
 	}
-	if !s.bringFailed(uid, host, name) {
+	if !s.bringFailed(uid, vmID) {
 		return "reet has not tried to bring " + name + "'s work back to " + folder + " yet, so it will not lose it. Try again without losing the work: reet brings it back first."
 	}
 	return ""

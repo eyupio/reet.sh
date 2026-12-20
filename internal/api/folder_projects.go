@@ -760,7 +760,7 @@ func (s *server) folderProjectDelete(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			defer releaseTemporary(uid, p.ID)
-			if sentence := s.mayLoseWork(uid, p, host.ID, name, folder, running); sentence != "" {
+			if sentence := s.mayLoseWork(uid, p, vm.ID, name, folder, running); sentence != "" {
 				code := map[bool]string{true: "copy_vm_running", false: "copy_not_brought"}[sentence == running]
 				writeErrCode(w, http.StatusConflict, code, "", sentence, "")
 				return
@@ -778,7 +778,7 @@ func (s *server) folderProjectDelete(w http.ResponseWriter, r *http.Request) {
 		}
 		if folder != "" {
 			if sentence := s.bringByHand(uid, p, vm, host, folder, running); sentence != "" {
-				s.refuseBring(w, uid, host.ID, name, folder, sentence, running)
+				s.refuseBring(w, uid, vm.ID, folder, sentence, running)
 				return
 			}
 			if _, _, still := s.vmHostOf(uid, p.Host); !still {

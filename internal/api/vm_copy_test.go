@@ -90,7 +90,12 @@ func TestACopyIsRefusedForATemplateThatCannot(t *testing.T) {
 // saved project site. end is what studio answers each time it is asked to end a VM.
 func copiedVM(t *testing.T, end func(terminalproto.VMEnd) terminalproto.VMEndResult) (f *browseAPI, vm store.SyncAgent, like, p store.FolderProject) {
 	t.Helper()
-	caps := vmEndCaps()
+	return copiedVMOn(t, vmEndCaps(), end)
+}
+
+// copiedVMOn is copiedVM on a studio with caps, which copies as well.
+func copiedVMOn(t *testing.T, caps terminalproto.Capabilities, end func(terminalproto.VMEnd) terminalproto.VMEndResult) (f *browseAPI, vm store.SyncAgent, like, p store.FolderProject) {
+	t.Helper()
 	copying(&caps)
 	f = vmDestroyFixture(t, caps)
 	like = f.savedLike(t, "")

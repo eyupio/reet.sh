@@ -247,7 +247,7 @@ func (s *server) destroyVM(w http.ResponseWriter, r *http.Request, id string, di
 				return
 			}
 			defer releaseTemporary(uid, p.ID)
-			if sentence := s.mayLoseWork(uid, p, host.ID, name, folder, running); sentence != "" {
+			if sentence := s.mayLoseWork(uid, p, vm.ID, name, folder, running); sentence != "" {
 				writeErr(w, 409, sentence)
 				return
 			}
@@ -255,7 +255,7 @@ func (s *server) destroyVM(w http.ResponseWriter, r *http.Request, id string, di
 			continue
 		}
 		if sentence := s.bringByHand(uid, p, vm, host, folder, running); sentence != "" {
-			s.refuseBring(w, uid, host.ID, name, folder, sentence, running)
+			s.refuseBring(w, uid, vm.ID, folder, sentence, running)
 			return
 		}
 		if _, _, still := s.vmHostOf(uid, id); !still {
@@ -345,7 +345,7 @@ func (s *server) startVMAgain(w http.ResponseWriter, r *http.Request, id string)
 		writeErr(w, 409, sentence)
 		return
 	}
-	_ = s.st.ClearVMKept(uid, id)
+	s.clearVMKept(uid, vm, host)
 	vmUsed(id)
 	s.eventRequest(r, "vm-start", "", map[string]string{"agent": id, "vm": name, "host": host.Host})
 	s.syncState(w, r)
@@ -383,7 +383,7 @@ func (s *server) wakeKeptVM(ctx context.Context, uid int64, id string) string {
 		case <-time.After(vmLookEvery):
 		}
 	}
-	_ = s.st.ClearVMKept(uid, id)
+	s.clearVMKept(uid, vm, host)
 	vmUsed(id)
 	s.event(uid, "ui", "vm-start", "", map[string]string{"agent": id, "vm": name, "host": host.Host, "because": "a session was started on it"})
 	return ""

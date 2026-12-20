@@ -2,10 +2,12 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
@@ -182,5 +184,120 @@ func TestAProjectWithACopyAwayIsNeitherRemovedNorMoved(t *testing.T) {
 	}
 	if code, out := f.remove(t, f.cookie, like.ID, "", ""); code != http.StatusOK {
 		t.Fatal("remove after the work came back", code, out)
+	}
+}
+
+// keptAfterAFailedBring is a copied VM, vm-1, that a bring failed to bring the work of back, so it is kept; its host
+// can start it again, and answers a bring by hand with bring.
+func keptAfterAFailedBring(t *testing.T, bring terminalproto.VMEndResult) (*browseAPI, store.SyncAgent, store.FolderProject) {
+	t.Helper()
+	f, vm, _, p := copiedVMOn(t, vmAgainCaps(), failingBring)
+	f.idleTwice(t)
+	if f.vmRecord(t, vm.ID).KeptAt == 0 || len(f.work(t)) != 1 {
+		t.Fatalf("the bring did not fail: %+v, %+v", f.vmRecord(t, vm.ID), f.work(t))
+	}
+	f.answering(func(body terminalproto.Body) terminalproto.Body {
+		if _, ok := body.(terminalproto.VMMake); ok {
+			return terminalproto.VMMakeResult{}
+		}
+		return bring
+	})
+	return f, vm, p
+}
+
+// startedAgain are the ways a kept VM is started again: by the person on Machines, by a session asked for on it, and
+// by the sweep finding it running.
+var startedAgain = map[string]func(t *testing.T, f *browseAPI, vm store.SyncAgent){
+	"on Machines": func(t *testing.T, f *browseAPI, vm store.SyncAgent) {
+		if code, out := f.control(t, vm.ID, "start"); code != http.StatusOK {
+			t.Fatal(code, out)
+		}
+	},
+	"for a session": func(t *testing.T, f *browseAPI, vm store.SyncAgent) {
+		if sentence := f.srv.s.wakeKeptVM(t.Context(), f.uid, vm.ID); sentence != "" {
+			t.Fatal(sentence)
+		}
+	},
+	"found running": func(t *testing.T, f *browseAPI, vm store.SyncAgent) {
+		f.srv.s.sweepTemporaryProjects(later().Add(2 * time5))
+	},
+}
+
+// A VM started again is not the VM a bring failed for: its work may be lost only once a bring of it fails again.
+func TestLosingACopiedVMsWorkIsRefusedOnceItIsStartedAgain(t *testing.T) {
+	for how, start := range startedAgain {
+		for _, end := range []string{"Destroy", "Remove"} {
+			t.Run(how+", "+end, func(t *testing.T) {
+				f, vm, p := keptAfterAFailedBring(t, terminalproto.VMEndResult{})
+				start(t, f, vm)
+				if got := f.vmRecord(t, vm.ID); got.KeptAt != 0 {
+					t.Fatalf("not started again: %+v", got)
+				}
+				if items := f.work(t); len(items) != 0 {
+					t.Fatalf("the failed bring is still said: %+v", items)
+				}
+				code, out := f.losing(t, end, vm, p)
+				if code != http.StatusConflict || !strings.Contains(out["error"].(string), "has not tried to bring vm-1's work back") {
+					t.Fatal(code, out)
+				}
+				f.stillThere(t, vm, p)
+			})
+		}
+	}
+}
+
+// A bring refused for a passing reason after the VM was started again does not offer to lose the work.
+func TestABringRefusedForAPassingReasonAfterARestartDoesNotOfferToLoseTheWork(t *testing.T) {
+	for _, end := range []string{"Destroy", "Remove"} {
+		t.Run(end, func(t *testing.T) {
+			f, vm, p := keptAfterAFailedBring(t, terminalproto.VMEndResult{Reason: terminalproto.VMMakeBusy})
+			startedAgain["on Machines"](t, f, vm)
+			var code int
+			var out map[string]any
+			if end == "Destroy" {
+				code, out = f.destroy(t, vm.ID)
+			} else {
+				code, out = f.remove(t, f.cookie, p.ID, "", "")
+			}
+			if code != http.StatusConflict || out["code"] != "copy_not_brought" {
+				t.Fatal(code, out)
+			}
+		})
+	}
+}
+
+// What a bring of an earlier VM of the same name said is not about this one, kept or not.
+func TestAFailedBringOfAnEarlierVMOfTheSameNameDoesNotCount(t *testing.T) {
+	for _, kept := range []bool{false, true} {
+		for _, end := range []string{"Destroy", "Remove"} {
+			t.Run(fmt.Sprintf("kept %v, %s", kept, end), func(t *testing.T) {
+				f, vm, like, p := copiedVM(t, func(terminalproto.VMEnd) terminalproto.VMEndResult {
+					return terminalproto.VMEndResult{Reason: terminalproto.VMMakeBusy}
+				})
+				earlier := store.WorkItem{ProjectID: like.ID, Host: f.agent, Dir: like.Dir, VM: "vm-1", Failure: workUnreadable}
+				if err := f.st.PutProjectWorkFor(f.uid, earlier); err != nil {
+					t.Fatal(err)
+				}
+				if kept {
+					// This vm-1 was shut down later, for a reason of its own.
+					if err := f.st.MarkVMKept(f.uid, vm.ID, "studio needed the room.", 0, time.Now().Add(time.Second).UnixMilli()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				code, out := f.losing(t, end, vm, p)
+				if code != http.StatusConflict || !strings.Contains(out["error"].(string), "has not tried to bring vm-1's work back") {
+					t.Fatal(code, out)
+				}
+				f.stillThere(t, vm, p)
+				if end == "Destroy" {
+					code, out = f.destroy(t, vm.ID)
+				} else {
+					code, out = f.remove(t, f.cookie, p.ID, "", "")
+				}
+				if code != http.StatusConflict || out["code"] != "copy_not_brought" {
+					t.Fatal(code, out)
+				}
+			})
+		}
 	}
 }

@@ -219,7 +219,7 @@ test('a launch reet cannot confirm waits as not sure it started, not as failed',
     piece('a', 'failed', { sessionId: '', unsureRequest: 'r1', note: 'The session was asked for, and reet cannot tell whether it started.' }),
     piece('b', 'unfollowed', { stage: 1, stages: stages(3, 1), unsureRequest: 'r2' }),
     piece('c', 'failed', { sessionId: '' }),
-    piece('d', 'unfollowed'),
+    piece('d', 'unfollowed', { sessionState: 'ended' }),
     piece('e', 'starting', { unsureRequest: 'r3' }),
   ] }
   const items = f.factoryItems([record], new Map())
@@ -234,4 +234,21 @@ test('an uncertain launch’s stage waits on the person instead of showing as fa
   const [unsure, failed] = f.factoryItems([record], new Map())
   assert.equal(unsure.nodes[0].state, 'waiting')
   assert.equal(failed.nodes[0].state, 'failed')
+})
+
+test('a pipeline nothing follows whose worker still runs waits for the person, with both ways on', () => {
+  const record = { id: 'o1', objective: 'x', projectId: 'p', sessions: [
+    piece('a', 'unfollowed', { note: 'You stopped following this pipeline. Its session, if it still exists, keeps running.' }),
+    piece('b', 'unfollowed', { sessionState: 'ended' }),
+    piece('c', 'unfollowed', { sessionState: 'gone' }),
+    piece('d', 'unfollowed', { sessionId: '', sessionState: undefined }),
+  ] }
+  const items = f.factoryItems([record], new Map())
+  assert.deepEqual(items.map(i => i.kind), ['unwatched', 'halted', 'halted', 'halted'])
+  assert.deepEqual(items.map(i => i.section), ['waiting', 'finished', 'finished', 'finished'])
+  assert.equal(items[0].chip, 'Not followed')
+  assert.match(items[0].why, /still running/)
+  assert.deepEqual(items[0].need.choices.map(c => [c.id, !!c.primary]), [['follow-again', true], ['stop-worker', false]])
+  assert.equal(items[0].nodes[0].state, 'waiting')
+  assert.equal(items[1].nodes[0].state, 'failed')
 })

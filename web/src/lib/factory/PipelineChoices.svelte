@@ -33,6 +33,7 @@
   import { toolName } from '../agentLaunch'
   import { signalAttentionChanged } from '../attentionSignal'
   import { attemptIds, mayHaveArrived } from './delivery'
+  import { endTerminal } from '../terminal/api'
   import ConfirmDialog from '../ConfirmDialog.svelte'
   import WorkspaceDialog from '../terminal/WorkspaceDialog.svelte'
   import GafferGoal from '../GafferGoal.svelte'
@@ -90,6 +91,8 @@
     else if (choice.id === 'restart' && piece.state === 'following' && piece.sessionId && !sessionLost(piece)) restarting = { record, piece }
     else if (choice.id === 'restart' || choice.id === 'backup') void retry(record, piece, choice.id === 'backup')
     else if (choice.id === 'check-launch') void checkLaunch(record, piece)
+    else if (choice.id === 'follow-again') void retry(record, piece, false, false, true)
+    else if (choice.id === 'stop-worker') { if (piece.sessionId) stoppingWorker = { record, piece } }
     else if (choice.id === 'stop') releasing = record
     else if (choice.id === 'control') void takeControl(record)
     else if (choice.id === 'controller-prompt') void copyControllerPrompt(record)
@@ -148,7 +151,27 @@
     busy = false
     await onchanged()
   }
-  async function retry(record: Outcome, piece: GafferOutcomeSession, backup = false, end = false) {
+  // Stopping the worker ends its session on the machine, history kept. Nothing was following it, so no outcome changes.
+  let stoppingWorker = $state<{ record: Outcome; piece: GafferOutcomeSession } | null>(null)
+  // A stop whose answer was lost is asked again under the same request, as the sessions list does.
+  let stopKey: { session: string; id: string } | null = null
+  async function stopWorker() {
+    if (!stoppingWorker || busy) return
+    const { piece } = stoppingWorker
+    stoppingWorker = null
+    if (!piece.sessionId) return
+    busy = true; onnotice('')
+    try {
+      if (stopKey?.session !== piece.sessionId) stopKey = { session: piece.sessionId, id: crypto.randomUUID() }
+      await endTerminal(piece.sessionId, stopKey.id)
+      stopKey = null
+      signalAttentionChanged()
+      onnotice(`The worker of “${piece.title}” is stopping. What it wrote stays in its folder.`)
+    } catch (e) { if (!mayHaveArrived(e)) stopKey = null; fail(e, 'The worker was not stopped.') }
+    busy = false
+    await onchanged()
+  }
+  async function retry(record: Outcome, piece: GafferOutcomeSession, backup = false, end = false, follow = false) {
     if (busy) return
     busy = true; onnotice('')
     try {
@@ -156,7 +179,7 @@
       else if (end && piece.sessionId) await restartGafferPipeline(latest(record), piece.key, piece.sessionId)
       else await retryGafferPipeline(latest(record), piece.key)
       signalAttentionChanged()
-      onnotice(backup ? 'Gaffer is continuing this stage on its backup.' : end ? `Running “${piece.title}” again in a new session. The old one is ending.` : `Trying “${piece.title}” again.`)
+      onnotice(backup ? 'Gaffer is continuing this stage on its backup.' : end ? `Running “${piece.title}” again in a new session. The old one is ending.` : follow ? `Following “${piece.title}” again.` : `Trying “${piece.title}” again.`)
     }
     catch (e) { fail(e, 'That pipeline was not tried again.') }
     busy = false
@@ -249,6 +272,7 @@
 {#if restarting}{@const pair = restarting}<ConfirmDialog title={`Run “${pair.piece.title}” again in a new session?`} body={RESTART_BODY} confirmLabel="Run again" oncancel={() => restarting = null} onconfirm={() => { const { record, piece } = pair; restarting = null; void retry(record, piece, false, true) }}/>{/if}
 {#if allowing}<ConfirmDialog title={`Let Gaffer follow “${allowing.piece.title}” again?`} body={`Gaffer stopped because what it may see for this session no longer matches what was allowed when the stage started: its provider was changed, or sharing was. This allows ${allowing.view.providerName || 'Gaffer’s provider'} to read this session’s history and message text and to send its agent instructions, as before, and Gaffer then reviews the stage. Nothing else is changed.`} confirmLabel="Allow and look again" oncancel={() => allowing = null} onconfirm={() => void allowAgain()}/>{/if}
 {#if taking}{@const { record, gafferWhy } = taking}<ConfirmDialog title={`Take “${short(record.objective)}” back from ${record.controllerName || 'your agent'}?`} body={`${record.controllerName || 'Your agent'} stops controlling this outcome. Nothing that is running stops: choose who decides when a stage stops from now on.`} confirmLabel="I’ll decide" secondaryLabel={gafferWhy ? undefined : 'Gaffer decides'} secondaryTone="plain" oncancel={() => taking = null} onconfirm={() => void decideFor(record, false)} onsecondary={() => void decideFor(record, true)}>{#if gafferWhy}<p class="why-not">Gaffer decides is not offered: {gafferWhy}</p>{/if}</ConfirmDialog>{/if}
+{#if stoppingWorker}<ConfirmDialog title={`Stop the worker of “${stoppingWorker.piece.title}”?`} body="This ends its session on the machine. Files it has written stay in its folder and branch, and its history is kept. Nothing is merged or closed." confirmLabel="Stop the worker" oncancel={() => stoppingWorker = null} onconfirm={() => void stopWorker()}/>{/if}
 {#if releasing}<ConfirmDialog title={`Stop following “${short(releasing.objective)}”?`} body="Gaffer and the controller stop looking after every unfinished pipeline in this outcome and start nothing more for it. Sessions that still exist keep running, and nothing is merged or closed. Use this when a session was lost or removed, or the work is no longer wanted; you can then archive or delete the outcome." confirmLabel="Stop following" oncancel={() => releasing = null} onconfirm={() => releasing && void stopFollowing(releasing)}/>{/if}
 {#if moving}{@const inHand = moving.piece.stages?.[moving.piece.stage ?? 0]}{@const at = stageInSentence(inHand ?? { kind: '' })}{@const heldNow = inHand?.agentState === 'background'}{@const nextStage = moving.piece.stages?.[(moving.piece.stage ?? 0) + 1]}{@const next = nextStage?.kind ?? ''}{@const nextName = nextStage ? stageInSentence(nextStage) : ''}<ConfirmDialog title={next ? `Move “${moving.piece.title}” on to ${nextName}?` : `Finish the ${at} stage of “${moving.piece.title}”?`} body={`${heldNow ? `${heldStops(toolName(inHand?.tool ?? ''), inHand?.agentHeldSince, Date.now())} ` : ''}This is your call: the ${at} stage is closed as it stands, without waiting for Gaffer to find it done${next ? `, and the controller starts the ${nextName} stage with Gaffer’s last review as its handover` : ''}. ${next === 'merge' && !mergesByItself(moving.record, moving.piece) ? 'It then stops at Ready to merge and waits for you.' : next === 'merge' ? 'This pipeline merges by itself once every check passes.' : 'Nothing is merged by this.'}`} confirmLabel={next ? 'Move on' : 'Finish stage'} oncancel={() => moving = null} onconfirm={() => void moveOn()}/>{/if}
 {#if telling}<PipelineNote title={`Tell the agent of “${telling.piece.title}”`} intro="Your words go to this pipeline’s working agent for its next turn, exactly as you write them. It cannot interrupt the agent or answer an approval." label="Instruction" placeholder="Write the plan as text now: files, approach, risks. Change no code." initial={tellStart} confirmLabel="Send to the agent" {busy} error={dialogError} oncancel={() => telling = null} onconfirm={text => void tell(text)}/>{/if}

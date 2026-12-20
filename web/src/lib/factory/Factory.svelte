@@ -35,7 +35,7 @@
   import PipelineDetail, { type DetailActions, type DetailHelpers } from './PipelineDetail.svelte'
   import StagePanel from './StagePanel.svelte'
   import PipelineChoices, { mergesByItself, sessionHref, short, usable } from './PipelineChoices.svelte'
-  import { factoryItems, inSection, sectionSummary, yoloOwners as yoloOwnersOf, type FactoryItem, type FactorySection } from './factoryList'
+  import { factoryItems, inSection, unwatched, sectionSummary, yoloOwners as yoloOwnersOf, type FactoryItem, type FactorySection } from './factoryList'
   import { readSections, writeSections } from './sectionMemory'
 
   // onread hands each fresh read to the app shell, whose bell would otherwise read the same outcomes and goals again.
@@ -159,8 +159,9 @@
   const listed = $derived((showArchived ? records : floor).filter(inScope))
   // Goals the page draws inside a pipeline are left out of the list of other sessions below.
   const drawn = $derived(records.flatMap(record => record.sessions.flatMap(piece => [piece.conversationId, ...(piece.stages ?? []).map(stage => stage.conversationId), ...(piece.retired ?? [])])).filter((id): id is string => !!id))
-  // A pipeline's own sessions are not offered again below, except one that was started and is not followed.
-  const drawnSessions = $derived(records.flatMap(record => record.sessions.filter(piece => piece.state !== 'unfollowed').flatMap(piece => [piece.sessionId, ...(piece.stages ?? []).map(stage => stage.sessionId)])).filter((id): id is string => !!id))
+  // A pipeline's own sessions are not offered again below, except one that was started and is not followed. One whose
+  // worker still runs is not offered either: its pipeline waits in the list with Follow again.
+  const drawnSessions = $derived(records.flatMap(record => record.sessions.filter(piece => piece.state !== 'unfollowed' || unwatched(piece)).flatMap(piece => [piece.sessionId, ...(piece.stages ?? []).map(stage => stage.sessionId)])).filter((id): id is string => !!id))
   const ready = $derived(!!setup && setup.provider && setup.machine && setup.project)
   const live = $derived(records.some(record => record.state === 'starting'))
   // The list and the detail are drawn once there is a pipeline to show.

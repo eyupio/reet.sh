@@ -4,7 +4,7 @@ import { stageKey, track, waitingDecisions } from '../gafferOutcome'
 import type { Need, TrackNode } from '../gafferOutcome'
 
 export type FactorySection = 'waiting' | 'working' | 'finished'
-export type ItemKind = 'decision' | 'approval' | 'delivery' | 'merge' | 'stopped' | 'failed' | 'uncertain' | 'running' | 'checking' | 'controller' | 'queued' | 'done' | 'halted'
+export type ItemKind = 'decision' | 'approval' | 'delivery' | 'merge' | 'stopped' | 'failed' | 'uncertain' | 'unwatched' | 'running' | 'checking' | 'controller' | 'queued' | 'done' | 'halted'
 export type FactoryItem = {
   id: string
   /** The session the pipeline has in hand, '' when none. */
@@ -46,8 +46,8 @@ export type ListGoal = {
   goal: { state: string; note: string; waitingOnWorker?: boolean; reviewFailed?: boolean; noStep?: boolean; advice?: { choice: string; why: string; text?: string }; updatedAt: number }
 }
 
-const CHIPS: Record<ItemKind, string> = { decision: 'Decision', approval: 'Approval', delivery: 'Delivery review', merge: 'Ready to merge', stopped: 'Agent stopped', failed: 'Failed', uncertain: 'Not sure it started', running: 'Running', checking: 'Checking', controller: 'With your agent', queued: 'Waiting its turn', done: 'Finished', halted: 'Stopped' }
-const SECTIONS: Record<ItemKind, FactorySection> = { decision: 'waiting', approval: 'waiting', delivery: 'waiting', merge: 'waiting', stopped: 'waiting', failed: 'waiting', uncertain: 'waiting', running: 'working', checking: 'working', controller: 'working', queued: 'working', done: 'finished', halted: 'finished' }
+const CHIPS: Record<ItemKind, string> = { decision: 'Decision', approval: 'Approval', delivery: 'Delivery review', merge: 'Ready to merge', stopped: 'Agent stopped', failed: 'Failed', uncertain: 'Not sure it started', unwatched: 'Not followed', running: 'Running', checking: 'Checking', controller: 'With your agent', queued: 'Waiting its turn', done: 'Finished', halted: 'Stopped' }
+const SECTIONS: Record<ItemKind, FactorySection> = { decision: 'waiting', approval: 'waiting', delivery: 'waiting', merge: 'waiting', stopped: 'waiting', failed: 'waiting', uncertain: 'waiting', unwatched: 'waiting', running: 'working', checking: 'working', controller: 'working', queued: 'working', done: 'finished', halted: 'finished' }
 
 /** Whether a pipeline waits on its outcome's controlling agent, which is still acting: once the agent has gone quiet the
  *  goal is the person's (`needs_user`) and the pipeline waits for them instead. */
@@ -59,6 +59,10 @@ const QUIET_CHOICES: Need['choices'] = [{ id: 'control', label: 'Take control…
 
 /** Whether reet cannot tell if a pipeline's last launch started its session. As the controller's `Uncertain`. */
 export const uncertain = (piece: { state: string; unsureRequest?: string }) => !!piece.unsureRequest && (piece.state === 'failed' || piece.state === 'unfollowed')
+
+/** Whether nothing follows a pipeline whose worker's session is still running. */
+export const unwatched = (piece: { state: string; sessionId?: string; sessionState?: string; unsureRequest?: string }) => piece.state === 'unfollowed' && !!piece.sessionId && piece.sessionState === 'running' && !piece.unsureRequest
+const UNWATCHED: Need = { why: 'Its worker is still running, and nothing is following it. Follow it again to have Gaffer check its work, or stop the worker.', choices: [{ id: 'follow-again', label: 'Follow again', primary: true }, { id: 'stop-worker', label: 'Stop the worker…' }] }
 
 /** Every pipeline as one item, in record order. `permissions` is the set of session ids that hold a pending permission. */
 export function factoryItems(records: ListRecord[], goals: ReadonlyMap<string, ListGoal>, permissions: ReadonlySet<string> = new Set()): FactoryItem[] {
@@ -73,6 +77,8 @@ export function factoryItems(records: ListRecord[], goals: ReadonlyMap<string, L
       else if (record.controllerId && withController(piece, goal)) kind = 'controller'
       // A launch that was not answered may have started its session: it is checked, not tried again.
       else if (uncertain(piece)) kind = 'uncertain'
+      // Supervision stopped while the worker runs on: the person decides whether it is followed again or stopped.
+      else if (unwatched(piece)) kind = 'unwatched'
       else if (piece.state === 'failed') kind = 'failed'
       else if (piece.state === 'done') kind = 'done'
       else if (piece.state === 'cancelled' || piece.state === 'unfollowed') kind = 'halted'
@@ -87,6 +93,7 @@ export function factoryItems(records: ListRecord[], goals: ReadonlyMap<string, L
       const nodes = track(piece), at = stages.length ? Math.min(piece.stage ?? 0, stages.length - 1) : -1
       const controller = record.controllerId && (piece.controllerWait ?? 0) > 0 && (kind === 'controller' || kind === 'decision') ? record.controllerName || 'Your agent' : ''
       const why = decision ? decision.need.why
+        : kind === 'unwatched' ? UNWATCHED.why
         : kind === 'checking' ? `The ${inHand.part ? `“${inHand.part}” part of the ` : ''}${stageKey(inHand)} stage’s agent finished its turn. Gaffer is checking the work before it moves on.`
         : kind === 'controller' ? piece.controllerNote || piece.note || ''
         : piece.note ?? ''
@@ -94,7 +101,7 @@ export function factoryItems(records: ListRecord[], goals: ReadonlyMap<string, L
         id: `${record.id}.${piece.key}`, sessionId: piece.sessionId ?? '', outcomeId: record.id, key: piece.key, title: piece.title, objective: record.objective, projectId: record.projectId,
         index: index + 1, of: record.sessions.length, section: SECTIONS[kind], kind, chip: decision?.kind === 'usage_limit' ? 'Usage limit' : decision?.need.problem ? 'Review failed' : CHIPS[kind],
         why,
-        ...(decision ? { need: controller ? { why: decision.need.why, choices: QUIET_CHOICES } : decision.need } : {}),
+        ...(decision ? { need: controller ? { why: decision.need.why, choices: QUIET_CHOICES } : decision.need } : kind === 'unwatched' ? { need: UNWATCHED } : {}),
         ...(controller ? { controller } : {}),
         ...(record.controllerId ? { orchestrator: record.controllerName || 'Your agent', ...(record.controllerClient ? { orchestratorClient: record.controllerClient } : {}) } : {}),
         ...(kind === 'controller' ? { caption: `${nodes[at]?.label ?? 'Its stage'} · waiting on ${controller}` } : {}),

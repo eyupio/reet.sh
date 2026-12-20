@@ -13,7 +13,8 @@ handoff entry in `log/`, a changelog fragment where a person would notice, merge
 | 4A-3 Approving a merge twice records it once | MERGE-APPROVAL-ONCE-4A | Merged in #1260 |
 | 4A-4 The ship gate fixture | SHIP-GATE-4A | Merged in #1261 |
 | 4B-1 Uncertain is not failed | UNCERTAIN-LAUNCH-4B | Merged in #1262 |
-| 4B-2, 4B-3, 4C, 4D | | Not started. 4C waits for the person's choice of policy defaults |
+| 4B-2 Supervision stopped, worker still running | NOT-FOLLOWED-4B | Merged in #1263 |
+| 4B-3, 4C, 4D | | Not started. 4C waits for the person's choice of policy defaults |
 | Checkpoint C supervised trial | | Not run. Needs authorisation for a real machine, agent and repository |
 
 Update this table in the pull request that lands a slice.

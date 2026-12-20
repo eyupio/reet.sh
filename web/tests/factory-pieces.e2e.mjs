@@ -397,8 +397,8 @@ try{
  await step('a pipeline no longer followed has no merge switch',async()=>{
   const {w,page}=await open(1440,{tweak:f=>{Object.assign(f.outcome.sessions[1],{state:'unfollowed',note:'Stopped following.'})}})
   try{
-   await page.getByRole('button',{name:/^Finished or stopped/}).click()
-   await page.getByRole('button',{name:'Stopped: Export button',exact:true}).click()
+   // Its worker still runs, so it waits for the person as Not followed rather than being filed under finished.
+   await page.getByRole('button',{name:'Not followed: Export button',exact:true}).click()
    await page.locator('.detail summary').filter({hasText:'Settings for this outcome'}).click()
    await expect(page.locator('.detail .rows')).toContainText('Waits for you')
    await expect(page.getByRole('button',{name:/merge by itself|wait for you before merging/})).toHaveCount(0)

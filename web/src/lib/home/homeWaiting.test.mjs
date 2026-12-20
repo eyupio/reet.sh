@@ -150,3 +150,8 @@ test('a launch reet cannot confirm is counted as not sure it started', () => {
   const out = w.homeWaiting([item('o.a', 'uncertain', 'waiting', HOUR), item('o.b', 'uncertain', 'waiting', HOUR), item('o.c', 'failed', 'waiting', HOUR)], [])
   assert.equal(w.waitingSummary(out, 2 * HOUR), '1 failed, 2 not sure they started · oldest 1 h')
 })
+
+test('a worker nothing follows is counted as not followed', () => {
+  const out = w.homeWaiting([item('o.a', 'unwatched', 'waiting', HOUR)], [])
+  assert.equal(w.waitingSummary(out, 2 * HOUR), '1 not followed · oldest 1 h')
+})

@@ -632,6 +632,50 @@ try{
   }finally{await w.context.close()}
  }
  console.log('ok - a launch reet could not confirm waits as Not sure it started and is checked, not tried again')
+// Supervision stopped, worker still running: it waits as Not followed, says the worker is still running, and offers
+ // Follow again and Stop the worker as separate actions. Stopping asks first and ends only that session.
+ for(const [width,theme,way] of [[1440,'light','follow'],[390,'dark','stop']]){
+  const loose=f=>{
+   Object.assign(f.box,{retried:[],ended:[]})
+   f.outcome.sessions.push({key:'f',title:'Billing export docs',prompt:'p',state:'unfollowed',sessionState:'running',sessionId:'s-f',conversationId:'f'.repeat(31)+'0',note:'You stopped following this pipeline. Its session, if it still exists, keeps running.',updatedAt:now-70*MIN,stage:0,stages:[{kind:'code',tool:'opencode',model:'',state:'running',requestId:'r',sessionId:'s-f'}]})
+   f.box.sessions.push({agentId:'a1',tool:'opencode',model:'m',structured:true,createdAt:now-2*3600000,exitCode:null,dir:'/work/billing',id:'s-f',title:'Billing export docs · code',state:'running',updatedAt:now,projectId:'p1'})
+   f.routes[`/api/v2/gaffer/outcomes/${oid}/sessions/f/retry`]=request=>{f.box.retried.push(request.postDataJSON());Object.assign(f.outcome.sessions[4],{state:'following',note:'Started and followed.'});f.outcome.revision++;return f.outcome}
+   f.routes['/api/v2/terminal/sessions/s-f/end']=request=>{f.box.ended.push(request.postDataJSON());f.outcome.sessions[4].sessionState='ended';return {}}
+  }
+  const w=await open(width,theme,loose),page=w.page
+  try{
+   const item=entries(page).filter({hasText:'Billing export docs'})
+   await expect(entries(page)).toHaveCount(6)
+   await expect(item).toContainText('Not followed')
+   await expect(item).toContainText('Its worker is still running')
+   const follow=item.getByRole('button',{name:'Follow again',exact:true}),stop=item.getByRole('button',{name:'Stop the worker…',exact:true})
+   await expect(follow).toBeVisible();await expect(stop).toBeVisible()
+   await expect(item.getByRole('button',{name:'Try again'})).toHaveCount(0)
+   if(width<1000)for(const b of [follow,stop]){const box=await b.boundingBox();expect(box.height).toBeGreaterThanOrEqual(44)}
+   if(width>=1000)await expect(head(page,'Waiting for you')).toContainText('1 not followed')
+   expect(await noSideways(page)).toBe(true)
+   await page.screenshot({path:`${shots}/home-waiting-${width}-${theme}-unfollowed.png`,fullPage:true})
+   if(way==='follow'){
+    await follow.click()
+    await expect(page.getByText('Following “Billing export docs” again.')).toBeVisible()
+    expect(w.f.box.retried).toEqual([{revision:5}]);expect(w.f.box.ended).toEqual([])
+   }else{
+    await stop.click()
+    let dialog=page.getByRole('dialog',{name:'Stop the worker of “Billing export docs”?'})
+    await expect(dialog).toContainText('Files it has written stay')
+    await dialog.getByRole('button',{name:'Cancel',exact:true}).click()
+    await expect(dialog).toHaveCount(0);expect(w.f.box.ended).toEqual([])
+    await stop.click()
+    dialog=page.getByRole('dialog',{name:'Stop the worker of “Billing export docs”?'})
+    await dialog.getByRole('button',{name:'Stop the worker',exact:true}).click()
+    await expect(page.getByText('The worker of “Billing export docs” is stopping.')).toBeVisible()
+    expect(w.f.box.ended).toHaveLength(1);expect(w.f.box.ended[0]).toMatchObject({removeHistory:false,factoryOutcome:''});expect(w.f.box.retried).toEqual([])
+   }
+   await expect(entries(page)).toHaveCount(5)
+   expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
+  }finally{await w.context.close()}
+ }
+ console.log('ok - a worker nothing follows waits as Not followed, with Follow again and Stop the worker')
 // The four captures kept in docs/images/ui, at twice the pixel density and as the person sees the screen (not full page).
  // Saved only when REET_UI_SCREENSHOTS names a folder.
  if(process.env.REET_UI_SCREENSHOTS){

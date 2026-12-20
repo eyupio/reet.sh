@@ -937,6 +937,57 @@ func TestACommitAfterAcceptanceBringsTheDeliveryBackBeforeItMerges(t *testing.T)
 	}
 }
 
+// The merge session pushes a commit nobody accepted, merges it and ends before
+// it hands over. Tried again, the merge is not made again, and what merged is
+// not called accepted: the delivery goes back to the person. Accepted at the
+// merged commit, the pipeline finishes with no merge session started.
+func TestAMergeOfACommitNobodyAcceptedGoesBackForReview(t *testing.T) {
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, deliveryInput(r, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	toReview(t, r, created.ID)
+	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(r.evidenced(t, created.ID, r.review(t, created.ID), 200), "accept", 1)); err != nil {
+		t.Fatal(err)
+	}
+	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
+	r.approveMerge(t, created.ID)
+	merge := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 3 })
+	later := strings.Repeat("e", 40)
+	r.starter.mu.Lock()
+	r.starter.work = func(_ string, github bool) (terminalproto.InspectResult, error) {
+		got := terminalproto.InspectResult{Repo: true, Branch: "reet/export", Remote: "acme/billing", Head: later}
+		if github {
+			got.Pull = &terminalproto.InspectPull{Number: 7, URL: "https://github.com/acme/billing/pull/7", State: "MERGED", MergedAt: time.Now().UnixMilli(), HeadOID: later}
+		}
+		return got, nil
+	}
+	r.starter.mu.Unlock()
+	r.endSession(t, merge.SessionID, false)
+	r.retry(t, created.ID)
+	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
+	launches := len(r.starter.asked())
+	r.approveMerge(t, created.ID)
+	back := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "delivery_review" })
+	r.startsNothingMore(t, launches)
+	if back.DeliveryAccepted || back.MergeApproved || !strings.Contains(back.Note, "had not accepted") {
+		t.Fatalf("back for review: %+v", back)
+	}
+	v := r.review(t, created.ID)
+	if v.Commit != later {
+		t.Fatalf("the review of what merged: %+v", v)
+	}
+	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(r.evidenced(t, created.ID, v, 210), "accept", 2)); err != nil {
+		t.Fatal(err)
+	}
+	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
+	r.approveMerge(t, created.ID)
+	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "done" })
+	r.startsNothingMore(t, launches)
+}
+
 // Ten criteria at their longest, a full handover and a delivery sent back
 // with long notes still fit a stage's prompt with every criterion and the
 // stage's boundary in it: the handover gives way, not they.

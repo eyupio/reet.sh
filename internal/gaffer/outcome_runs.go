@@ -1887,6 +1887,18 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		// recorded done and the pipeline moves on. A first merge asks nothing.
 		if stage.Kind == "merge" && stage.StartedAt > 0 && item.SessionID == "" && item.UnsureRequest == "" {
 			if pull := s.mergedPull(ctx, o, item); pull != nil {
+				// Merged at a commit nobody accepted: it is not called accepted.
+				// The person reviews what merged; nothing is merged again.
+				if !acceptedAt(item, pull.HeadOID) {
+					after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, "delivery_review", deliveryMergedUnreviewedNote, &wrote, func(row *store.GafferOutcomeSession) {
+						row.DeliveryAccepted, row.MergeApproved = false, false
+						row.ReviewRevision++
+					}))
+					if err == nil && wrote {
+						s.auditPipeline(after, item.Key)
+					}
+					return err == nil
+				}
 				at, now, merged := item.Stage, time.Now().UnixMilli(), false
 				after, err := s.outcomeStep(uid, o.ID, func(o *store.GafferOutcome) bool {
 					merged = false

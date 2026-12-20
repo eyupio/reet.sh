@@ -61,7 +61,7 @@ func TestGafferStartWithoutARequestIDGetsOne(t *testing.T) {
 	like := f.savedLike(t, "acme/site")
 	user, _, _ := f.st.UserByID(f.uid)
 	gaffer := mcpAccess{User: user, Connection: store.MCPConnection{Name: "Gaffer", Scope: "write", Kind: "gaffer"}}
-	args := map[string]any{"machine": f.agent, "agent": "opencode", "project_id": like.ID, "prompt": "Hi"}
+	args := map[string]any{"machine": f.agent, "agent": "opencode", "where": "machine", "project_id": like.ID, "prompt": "Hi"}
 	first, err := f.mcpStart(t, gaffer, args)
 	if err != nil || !startRequestID.MatchString(first["request_id"].(string)) {
 		t.Fatalf("the first: %v %v", first, err)

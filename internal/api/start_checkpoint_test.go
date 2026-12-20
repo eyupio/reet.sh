@@ -46,7 +46,7 @@ func TestCheckpointUnavailableWorker(t *testing.T) {
 	if status, _, body := m.create(t, launchBody(m.agent.ID, strings.Repeat("a", 32), map[string]any{"tool": "claude", "structured": true, "dir": matrixDir, "projectId": m.project.ID, "prompt": matrixPrompt})); status < 400 {
 		t.Fatalf("Start an agent: %d %s", status, body)
 	}
-	if _, err := startAsGafferAndWait(gaffer.WithToolCall(context.Background(), "c", "t"), m.srv.s, m.uid, map[string]any{"machine": m.agent.ID, "agent": "claude", "folder": matrixDir, "prompt": matrixPrompt}); err == nil || !strings.Contains(err.Error(), "cannot start a claude chat") {
+	if _, err := startAsGafferAndWait(gaffer.WithToolCall(context.Background(), "c", "t"), m.srv.s, m.uid, map[string]any{"machine": m.agent.ID, "agent": "claude", "where": "machine", "folder": matrixDir, "prompt": matrixPrompt}); err == nil || !strings.Contains(err.Error(), "cannot start a claude chat") {
 		t.Fatalf("Gaffer's tool: %v", err)
 	}
 	body := m.matrixHTTPBody(strings.Repeat("b", 32))
@@ -114,7 +114,7 @@ func TestCheckpointUntrustedFolder(t *testing.T) {
 	if status != 409 || out["code"] != "acp_trust_required" {
 		t.Fatalf("Start an agent: %d %s", status, body)
 	}
-	if _, err := startAsGafferAndWait(gaffer.WithToolCall(context.Background(), "c", "t"), m.srv.s, m.uid, map[string]any{"machine": m.agent.ID, "agent": "opencode", "folder": matrixDir, "prompt": matrixPrompt}); err == nil || !strings.Contains(err.Error(), "Only the user can trust it") {
+	if _, err := startAsGafferAndWait(gaffer.WithToolCall(context.Background(), "c", "t"), m.srv.s, m.uid, map[string]any{"machine": m.agent.ID, "agent": "opencode", "where": "machine", "folder": matrixDir, "prompt": matrixPrompt}); err == nil || !strings.Contains(err.Error(), "Only the user can trust it") {
 		t.Fatalf("Gaffer's tool: %v", err)
 	}
 	if _, err := m.srv.s.executeMCPFactory(context.Background(), m.write, "reet_start_outcome", map[string]any{"work_order": matrixOrder, "project_id": m.project.ID, "agent": "opencode", "confirm": true, "request_id": strings.Repeat("e", 32)}); err != nil {
@@ -191,7 +191,7 @@ func TestCheckpointLostResponse(t *testing.T) {
 	ctx := context.Background()
 	direct := launchBody(m.agent.ID, strings.Repeat("a", 32), map[string]any{"tool": "opencode", "structured": true, "dir": matrixDir, "projectId": m.project.ID, "prompt": matrixPrompt})
 	turn := gaffer.WithToolCall(ctx, "c", "t")
-	gafferArgs := map[string]any{"machine": m.agent.ID, "agent": "opencode", "folder": matrixDir, "prompt": matrixPrompt}
+	gafferArgs := map[string]any{"machine": m.agent.ID, "agent": "opencode", "where": "machine", "folder": matrixDir, "prompt": matrixPrompt}
 	mcpArgs := map[string]any{"work_order": matrixOrder, "project_id": m.project.ID, "agent": "opencode", "confirm": true, "request_id": strings.Repeat("c", 32)}
 	for try := range 2 {
 		if status, _, body := m.create(t, direct); status != 200 {

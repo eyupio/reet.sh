@@ -94,6 +94,26 @@ func (s *server) createReviewedChat(ctx context.Context, uid int64, agentID, hos
 		if len(chat) > 0 {
 			can = strings.Join(chat, ", ")
 		}
+		other := ""
+		if len(chat) > 0 {
+			other = ", or choose an agent it can start: " + can
+		}
+		// A gated chat the account has off reads as unverified whatever the machine said, so that is the reason to give.
+		if s.st.ChatOffFor(uid, tool) {
+			return nil, errors.New(host + " cannot start a " + tool + " chat: chats with " + tool + " are off for this account while they are still being verified. Turn " + tool + " on under Account, Agents, Chats still being verified" + other + ". Nothing was started.")
+		}
+		// Where the machine says why, the refusal says it and what to do there.
+		for _, a := range *caps.Capabilities.ACPAgents {
+			if a.Tool != tool {
+				continue
+			}
+			switch a.State {
+			case "missing":
+				return nil, errors.New(host + " cannot start a " + tool + " chat: reet there cannot find the adapter its chat needs (" + a.Adapter + ") on its PATH. Install it on " + host + other + ". Nothing was started.")
+			case "incompatible":
+				return nil, errors.New(host + " cannot start a " + tool + " chat: its chat adapter (" + strings.TrimSpace(a.Adapter+" "+a.Version) + ") is older than reet needs. Update it on " + host + other + ". Nothing was started.")
+			}
+		}
 		return nil, errors.New(host + " cannot start a " + tool + " chat. It can start: " + can + ". Nothing was started.")
 	}
 	create := c

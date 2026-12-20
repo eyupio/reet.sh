@@ -145,16 +145,16 @@ func TestAFolderThatIsNotAProjectNeedsOnMachine(t *testing.T) {
 	}
 }
 
-func TestAMachineThatCannotRunVMsStartsOnItselfAndSaysWhy(t *testing.T) {
+func TestAMachineThatCannotRunVMsIsRefusedAndToldAboutOnMachine(t *testing.T) {
 	f := serverStarts(t, vmCloneHost{})
 	f.savedLike(t, "acme/site")
 	studio := f.codeEnrolled(t, "studio", f.agent)
-	got := f.machineStartAndWait(t, studio, map[string]any{"requestId": strings.Repeat("b", 32), "project": "site", "agent": "opencode", "prompt": "Hi"})
-	if got["state"] != "started" || got["where"] != "machine" || got["vm_why"] != "VMs are off on studio. Turn them on there with reet agent vm on to start in a reet microVM." {
-		t.Fatalf("the start: %v", got)
+	code, got := f.machineStart(t, studio, map[string]any{"requestId": strings.Repeat("b", 32), "project": "site", "agent": "opencode", "prompt": "Hi"})
+	if code != http.StatusUnprocessableEntity || got["error"] != "VMs are off on studio. Turn them on there with reet agent vm on to start in a reet microVM. To start on studio itself, run the command again with --on-machine. Nothing was started." {
+		t.Fatalf("%d %v", code, got)
 	}
-	if makes := f.vmMakesSent(); len(makes) != 0 {
-		t.Fatalf("studio was asked for %+v", makes)
+	if sent := f.sentRequests(); len(sent) != 0 {
+		t.Fatalf("studio was asked %+v", sent)
 	}
 }
 

@@ -169,7 +169,8 @@ Claude can start an agent session in a VM the way the web does, over MCP and fro
 
 - **MCP `reet_start_agent_session`** (management scope, writer account) takes the machine, the agent and a prompt, and
   optionally `project` or `folder`, `where` (`vm` or `machine`) and `from` (`github` or `folder`). With neither `where`
-  nor `from` it chooses a VM when the machine can run one, with the code from GitHub when the project has a remote. It
+  nor `from` it starts in a VM, with the code from GitHub when the project has a remote, and is refused with the
+  reason when the machine cannot run one; `where: "machine"` starts on the machine itself. It
   answers at once with `state: starting`; ask again with the same `request_id` to read it as `started` (with the
   session's link) or `failed`, with a sentence. The same id never makes a second VM: reet keeps it once the start is
   accepted, so if reet restarts while the start runs, asking again with it, with or without `confirm`, says so and
@@ -186,7 +187,8 @@ Claude can start an agent session in a VM the way the web does, over MCP and fro
   reet agent session start --project NAME|--folder PATH|--repo OWNER/NAME --agent A [--prompt P] [--on-machine] [--from github|folder]
   ```
 
-  It starts on a VM unless `--on-machine` is given, and says why when it could not. A `--folder` must be a saved
+  It starts in a VM unless `--on-machine` is given. When it cannot, nothing starts: it says why and that
+  `--on-machine` starts on the machine itself. A `--folder` must be a saved
   project unless `--on-machine`. The command waits for the start and repeats the same request until it has started
   or failed.
 

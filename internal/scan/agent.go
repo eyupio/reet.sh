@@ -244,15 +244,21 @@ func setAgentHeaders(h http.Header, c agentConfig, version string) {
 var ErrLibraryImportRemoved = errors.New("reet agent library-import has been removed. Skills found on a machine now appear on the Skills page under New on a machine, where you keep or archive them.")
 
 // RunAgent enrolls a scanner-only installation and processes typed controller jobs.
+const agentUsage = "usage: reet agent enroll|set-server|follow-moves|start|stop|restart|status|run|restore|allow-apply|lock|unlock|disk-housekeeping|vm|session|terminal|service|skill [--config PATH]; run backgrounds by default; --foreground for debugging"
+
 func RunAgent(args []string, out io.Writer, version string) error {
 	return runAgentInput(args, os.Stdin, out, version)
 }
 
 func runAgentInput(args []string, in io.Reader, out io.Writer, version string) error {
 	if len(args) == 0 {
-		return errors.New("usage: reet agent enroll|set-server|follow-moves|start|stop|restart|status|run|restore|allow-apply|lock|unlock|disk-housekeeping|vm|session|terminal|service|skill [--config PATH]; run backgrounds by default; --foreground for debugging")
+		return errors.New(agentUsage)
 	}
 	action := args[0]
+	if action == "help" || action == "-h" || action == "--help" {
+		fmt.Fprintln(out, agentUsage)
+		return nil
+	}
 	if action == "run" {
 		// A fenced guest's agent has no way out but its bridge, and net/http reads the proxy once.
 		vmhost.UseFenceEnv()
@@ -514,7 +520,7 @@ func runAgentInput(args []string, in io.Reader, out io.Writer, version string) e
 		return controlAgent(action, *config, *servicePrefix, out)
 	case "run":
 	default:
-		return errors.New("unknown agent command")
+		return errors.New("unknown agent command " + action + ". " + agentUsage)
 	}
 	c, err := loadAgentConfig(*config)
 	if err != nil {

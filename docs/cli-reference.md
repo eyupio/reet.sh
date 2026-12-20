@@ -70,6 +70,7 @@ Enroll a machine and manage its local agent.
 - `reet agent restore --list` — List skill backups kept on this machine; add a name to restore one.
 - `reet agent lock status` — Whether this machine is locked; agent lock and agent unlock change it.
 - `reet agent disk-housekeeping status` — See the local cleanup policy and latest report or removal.
+- `reet agent session start` — Press e to add --project, --folder or --repo and --agent; starts in a reet microVM unless --on-machine.
 - `reet agent vm status` — Whether this machine can host VMs, its limits and its VMs; on, off, limits, start, stop and destroy change them, start enrols a new VM under this machine, prepare makes the template they start as, signin names the keys and tokens each VM is handed, and setup asks about each of those steps in turn.
 - `reet agent follow-moves status` — Whether this machine follows a moved controller; on or off changes it.
 - `reet agent terminal status` — This machine's terminal access; setup, enable or disable changes it.

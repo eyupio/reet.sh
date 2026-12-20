@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -2048,4 +2049,137 @@ func TestAPersonOverridesTheDeliveryPolicyOnlyWhereTheProjectAllowsIt(t *testing
 			t.Fatalf("an override the project no longer allows let it merge: %q", back.Note)
 		}
 	})
+}
+
+// Every send-back is counted and logged. Past three, an MCP connection is
+// refused, naming what was tried, and nothing changes; the person still sends
+// the pipeline back (the person's choice, 20 December 2026).
+func TestOnlyThePersonSendsAPipelineBackPastTheLimit(t *testing.T) {
+	r := outcomeFixture(t)
+	in := r.in
+	in.Sessions = []OutcomeSession{{Title: "Export API", Prompt: "Add the CSV export endpoint with tests.", Stages: []OutcomeStageInput{{Kind: "code"}, {Kind: "test"}}}}
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := ""
+	working := func() store.GafferOutcomeSession {
+		t.Helper()
+		p := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool {
+			return p.State == "following" && p.SessionID != "" && p.SessionID != session
+		})
+		session = p.SessionID
+		return p
+	}
+	working()
+	for i, send := range []func() (store.GafferOutcome, error){
+		func() (store.GafferOutcome, error) {
+			return r.s.SendPipelineBack(r.p.UserID, created.ID, "a", "code", "The export misses a header row.")
+		},
+		func() (store.GafferOutcome, error) {
+			return r.s.SendPipelineBackByMCP(r.p.UserID, created.ID, "a", "code", "Totals are rounded down.")
+		},
+		func() (store.GafferOutcome, error) {
+			return r.s.SendPipelineBackByMCP(r.p.UserID, created.ID, "a", "code", "Refunds are left out.")
+		},
+	} {
+		if _, err := send(); err != nil {
+			t.Fatalf("send-back %d: %v", i+1, err)
+		}
+		working()
+	}
+	_, err = r.s.SendPipelineBackByMCP(r.p.UserID, created.ID, "a", "code", "Try once more.")
+	var conflict *DeliveryConflict
+	if !errors.As(err, &conflict) || conflict.Code != "send_back_limit" || !strings.Contains(err.Error(), "sent back 3 times") ||
+		!strings.Contains(err.Error(), "Sent back to code by you: The export misses a header row.") || !strings.Contains(err.Error(), "by an MCP connection: Refunds are left out.") {
+		t.Fatalf("a fourth send-back by MCP: %v", err)
+	}
+	if p := mustOutcome(t, r, created.ID).Sessions[0]; p.SendBacks != 3 || p.SessionID != session || p.State != "following" {
+		t.Fatalf("the refused send-back changed the pipeline: %d send-backs, session %s, state %s", p.SendBacks, p.SessionID, p.State)
+	}
+	if _, err := r.s.SendPipelineBack(r.p.UserID, created.ID, "a", "code", "Use banker's rounding."); err != nil {
+		t.Fatalf("the person past the limit: %v", err)
+	}
+	p := working()
+	var by []string
+	for _, b := range p.SendBackLog {
+		by = append(by, b.By)
+	}
+	if p.SendBacks != 4 || strings.Join(by, " ") != "person mcp mcp person" || p.SendBackLog[3].Stage != "code" || p.SendBackLog[3].Reason != "Use banker's rounding." {
+		t.Fatalf("the log: %d %+v", p.SendBacks, p.SendBackLog)
+	}
+}
+
+// A replay of the MCP decision that reached the limit, written while its
+// first send was still under way, is answered as that decision (not applied
+// again), not refused at the limit it reached.
+func TestASendBackReplayedAtTheLimitIsTheRecordedDecision(t *testing.T) {
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, deliveryInput(r, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.ID
+	toReview(t, r, id)
+	o := mustOutcome(t, r, id)
+	if _, err := r.st.UpdateGafferOutcomeFor(r.p.UserID, id, o.Revision, func(o *store.GafferOutcome) bool {
+		o.Sessions[0].SendBacks = maxSendBacks - 1
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	in := decisionFor(r.review(t, id), "send_back", 1)
+	in.Notes, in.ByMCP = "Refunds are left out.", true
+	first := false
+	r.s.beforeBackWrite = func() {
+		r.s.beforeBackWrite = nil
+		_, _, _, applied, err := r.s.DecideDelivery(context.Background(), r.p.UserID, id, "a", in)
+		first = applied && err == nil
+	}
+	_, _, d, applied, err := r.s.DecideDelivery(context.Background(), r.p.UserID, id, "a", in)
+	if !first || err != nil || applied || d.RequestID != in.RequestID || d.Decision != "send_back" {
+		t.Fatalf("the replay at the limit: first applied %v, then %+v applied %v: %v", first, d, applied, err)
+	}
+	if p := mustOutcome(t, r, id).Sessions[0]; p.SendBacks != maxSendBacks {
+		t.Fatalf("send-backs after the replay: %d", p.SendBacks)
+	}
+}
+
+// Gaffer's verify rounds count towards the same limit: after two send-backs by
+// the person and one by the verify stage, the next verify that finds work
+// leaves the delivery to the person, listing what was tried.
+func TestTheVerifyStageStopsAtTheSendBackLimit(t *testing.T) {
+	r := outcomeFixture(t)
+	verdictModel(r, func() string {
+		return `[{"criterion":1,"verdict":"passed","note":"Opened export.csv."},{"criterion":2,"verdict":"needs_work","note":"Refunds show three decimal places."}]`
+	})
+	if _, err := r.st.SetGafferCrewFor(r.p.UserID, store.GafferCrew{AcceptDeliveriesMyself: true}); err != nil {
+		t.Fatal(err)
+	}
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, verifyInput(r))
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := ""
+	for i := 0; i < 2; i++ {
+		p := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool {
+			return p.State == "following" && p.Stage == 0 && p.SessionID != "" && p.SessionID != session
+		})
+		session = p.SessionID
+		if _, err := r.s.SendPipelineBack(r.p.UserID, created.ID, "a", "code", "Not yet, round "+strconv.Itoa(i+1)+"."); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := driveStages(t, r, created.ID, func(p store.GafferOutcomeSession) bool {
+		return p.State == "delivery_review" && strings.Contains(p.Note, "without you")
+	})
+	if p.VerifyRounds != 1 || p.SendBacks != 3 || len(p.Deliveries) != 1 || p.DeliveryAccepted {
+		t.Fatalf("at the limit: rounds %d send-backs %d deliveries %+v", p.VerifyRounds, p.SendBacks, p.Deliveries)
+	}
+	if !strings.Contains(p.Note, "criterion 2 needing work, and the pipeline has been sent back 3 times") || !strings.Contains(p.Note, "Sent back to code by you: Not yet, round 2.") || !strings.Contains(p.Note, "by Gaffer's verify:") {
+		t.Fatalf("note: %q", p.Note)
+	}
 }

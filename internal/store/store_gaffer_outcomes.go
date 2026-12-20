@@ -278,6 +278,11 @@ type GafferOutcomeSession struct {
 	// VerifyRounds counts the times the verify stage sent this delivery back
 	// by itself; past a limit it stops for the person instead.
 	VerifyRounds int `json:"verifyRounds,omitempty"`
+	// SendBacks counts every time this pipeline was sent back, by anyone, and
+	// SendBackLog holds the latest of them, newest last (MaxGafferSendBackLog).
+	// Past a limit, only the person sends it back.
+	SendBacks   int              `json:"sendBacks,omitempty"`
+	SendBackLog []GafferSendBack `json:"sendBackLog,omitempty"`
 	// ArchivedAt is when the person put this finished pipeline away; zero
 	// means it is on the Factory floor. The pipeline's record is kept.
 	ArchivedAt int64 `json:"archivedAt,omitempty"`
@@ -286,8 +291,19 @@ type GafferOutcomeSession struct {
 	SessionState string `json:"sessionState,omitempty"`
 }
 
+// GafferSendBack is one time a pipeline was sent back: by whom ("person",
+// "mcp", "gaffer" for the verify stage, or "gate" for the merge gate), to which
+// stage, and why, clipped.
+type GafferSendBack struct {
+	By     string `json:"by"`
+	Stage  string `json:"stage"`
+	Reason string `json:"reason"`
+	At     int64  `json:"at"`
+}
+
 // Limits of a pipeline's delivery review.
 const (
+	MaxGafferSendBackLog   = 6
 	MaxGafferCriteria      = 10
 	MaxGafferCriterionText = 240
 	MaxGafferEvidence      = 40

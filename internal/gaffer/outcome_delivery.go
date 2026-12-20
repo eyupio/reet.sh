@@ -1150,6 +1150,17 @@ type DeliveryDecisionInput struct {
 	// policy now holds anything more, so it never excuses a blocker the
 	// person was not shown.
 	Overriding []string `json:"overriding,omitempty"`
+	// ByMCP marks a decision an MCP connection made, which is held to the
+	// send-back limit. It is never read from a request body.
+	ByMCP bool `json:"-"`
+}
+
+// by is who sends the pipeline back with this decision.
+func (in DeliveryDecisionInput) by() string {
+	if in.ByMCP {
+		return sentByMCP
+	}
+	return sentByPerson
 }
 
 // errDeliveryReplay marks a write that found its own request already recorded.
@@ -1387,7 +1398,7 @@ func (s *Service) DecideDelivery(ctx context.Context, uid int64, id, key string,
 			return o, DeliveryReviewView{}, none, false, invalid("stage", "Choose a stage this pipeline has done to send the delivery back to. The merge is not one of them.")
 		}
 		words := sentBackWords(view, notes)
-		_, err = s.sendPipelineBack(uid, id, key, decision.Stage, func(string) string { return words }, check, record, nil)
+		_, err = s.sendPipelineBack(uid, id, key, decision.Stage, in.by(), func(string) string { return words }, check, record, nil)
 	} else {
 		var refused error
 		_, err = s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {

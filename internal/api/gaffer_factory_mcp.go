@@ -936,7 +936,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		if _, err := mcpPipelineSeen(cur, key, args, "sent back"); err != nil {
 			return nil, err
 		}
-		o, err = s.gafferProviders.SendPipelineBack(uid, id, key, str("stage"), str("reason"))
+		o, err = s.gafferProviders.SendPipelineBackByMCP(uid, id, key, str("stage"), str("reason"))
 	case "reet_move_pipeline_on":
 		// The stage is what makes this the move the caller read: without it a pipeline that has moved on since would be moved again.
 		if str("stage") == "" {
@@ -1084,7 +1084,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		whole := func(key string) int { n, _ := args[key].(float64); return int(n) }
 		recorded := false
 		o, _, _, recorded, err = s.gafferProviders.DecideDelivery(ctx, uid, id, key, gaffer.DeliveryDecisionInput{RequestID: str("request_id"), Decision: str("decision"),
-			CriteriaRevision: whole("criteria_revision"), ReviewRevision: whole("review_revision"), Commit: str("commit"), Statuses: statuses, Notes: str("notes"), Stage: str("stage"), Confirmed: true})
+			CriteriaRevision: whole("criteria_revision"), ReviewRevision: whole("review_revision"), Commit: str("commit"), Statuses: statuses, Notes: str("notes"), Stage: str("stage"), Confirmed: true, ByMCP: true})
 		if err == nil && !recorded {
 			applied, unchanged = false, "this request_id already recorded this decision"
 		}

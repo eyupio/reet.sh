@@ -1562,6 +1562,10 @@ func (s *Service) handOverStage(uid int64, conversation, summary, by string, rev
 				// Read before the write, which must not wait on the machine.
 				evidence = s.verifyEvidence(o, piece, verdicts)
 			}
+			// What the session is confirmed to be on when the stage closes is
+			// kept with it: a change made in its own chat is otherwise only on
+			// the session, and the verify decision compares the stages' models.
+			confirmed, confirmedErr := s.store.TerminalSessionFor(uid, piece.SessionID)
 			handed := false
 			_, err = s.outcomeStep(uid, o.ID, func(o *store.GafferOutcome) bool {
 				handed = false
@@ -1584,6 +1588,9 @@ func (s *Service) handOverStage(uid int64, conversation, summary, by string, rev
 					}
 					row.Stages[row.Stage].State, row.Stages[row.Stage].Summary, row.Stages[row.Stage].EndedAt = "done", clipBytes(summary, maxHandoverBytes), time.Now().UnixMilli()
 					row.Stages[row.Stage].ClosedBy = by
+					if confirmedErr == nil && piece.SessionID != "" && row.SessionID == piece.SessionID && row.Stage == piece.Stage {
+						keepConfirmedChoice(&row.Stages[row.Stage], confirmed)
+					}
 					// What Gaffer's model used on this stage is kept with it: the next stage's goal starts its own count.
 					row.Stages[row.Stage].Reviews, row.Stages[row.Stage].InputTokens, row.Stages[row.Stage].OutputTokens, row.Stages[row.Stage].UsageReported = used.UsedReviews, used.InputTokens, used.OutputTokens, used.UsageReported
 					if agentReported {

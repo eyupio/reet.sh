@@ -8,7 +8,9 @@ that did it.
 
 - `verifiedIndependently` (`internal/gaffer/outcome_verify.go`) is true when the latest verify stage ran on another agent, or
   another model of the same agent, than every earlier stage that worked on the delivery. "Ran on" is what the session was read
-  back to be running, else what was chosen. Plan and design stages wrote none of the delivery and are not compared. An agent
+  back to be running, else what was chosen. A model changed in the session's own chat after launch was only on the session, so
+  `handOverStage` now keeps what the session is confirmed to be on with the stage as it closes (`keepConfirmedChoice`,
+  `outcome_usage.go`, shared with the page's live read); otherwise a verify switched to the work's model would pass as independent. Plan and design stages wrote none of the delivery and are not compared. An agent
   or a model that is not known is not independent. Gaffer's acceptance needs it. Without it, the delivery waits in delivery
   review with "Every criterion passed in the verify stage, but it ran on the same agent and model as the work, so it is not an
   independent review…".
@@ -17,7 +19,8 @@ that did it.
   and every stage runs on the outcome's agent, the acceptance is the person's. The crew settings hint says so.
 
 Tests: `TestGafferDoesNotAcceptAVerifyOnTheAgentThatDidTheWork`, an end-to-end run with verify on the code stage's model, fails
-without the change (Gaffer accepts). `TestVerifiedIndependentlyComparesTheAgentAndModelOfTheWork` is the table test.
+without the change (Gaffer accepts). `TestVerifiedIndependentlyComparesTheAgentAndModelOfTheWork` is the table test. `TestAStageKeepsALaterChangeOfModelWhenItCloses`
+fails without the handover change.
 `TestGafferAcceptsADeliveryEveryCriterionOfWhichPassed` now gives verify another model (`verifyInput`). The default tier
 expectations are updated in `TestEachStageKindHasADefaultTier`, `TestAPipelineWithCriteriaGetsOneVerifyStageBeforeItsMerge`
 and `gafferOutcome.test.mjs`.

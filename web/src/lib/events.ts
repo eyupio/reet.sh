@@ -166,7 +166,7 @@ export function eventLabel(e: Event): string {
       const n = Array.isArray(d.folderProjects) ? d.folderProjects.length : 0
       return n > 0 ? `Moved saved Project ${d.project} into the rail as ${n} ${n === 1 ? 'project' : 'projects'}` : `Looked at saved Project ${d.project}: none of its folders could become a project`
     }
-    case 'project-add': return d.name ? `Added project ${d.name}${d.folder ? ` (${d.folder} on ${d.host || 'a machine'})` : ''}` : 'Added a project'
+    case 'project-add': return d.name ? `Added project ${d.name}${d.folder ? ` (${d.folder} on ${d.host || 'a machine'})` : ''}${d.deliveryPolicy ? ' with its own delivery policy' : ''}` : 'Added a project'
     case 'project-remove':
       if (d.name && d.cloneDeleted === true) return `Removed project ${d.name} and deleted its clone, ${d.clonePath || 'the folder reet made'} on ${d.host || 'its machine'}`
       // A clone reet made, removed without the tick: this removal left it alone, but an earlier delete that reet could

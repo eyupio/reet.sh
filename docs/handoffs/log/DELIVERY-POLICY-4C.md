@@ -30,5 +30,23 @@ allowed, changes requested allowed), `TestGafferAcceptsASameAgentVerifyWhereTheP
 the last with Gaffer's old green). `TestFolderProjectDeliveryPolicy` in the store and the API, `deliveryPolicy.test.mjs`,
 and the "delivery policy" section of `add-project-edit.e2e.mjs` (1440 px light, 390 px dark on touch, 44 px ticks) are new.
 
+Review fixes (Copilot on #1270):
+
+- A project whose policy cannot be read (removed, or a read error) holds the delivery for the person: acceptance is
+  refused and the merge held, naming why (`projectPolicy.unread`). The default was not always stricter, since it did not
+  wait for a named check that never reported. The person chose this on 20 December 2026.
+- With no pull request on GitHub yet (`deliveryHead.githubAsked`), the checks the project names count as not reported, so
+  the merge waits for them.
+- An edit that leaves `deliveryPolicy` out keeps the stored policy as it is in the same transaction
+  (`store.PatchFolderProjectFor`), so an edit without If-Match never puts back a policy someone changed meanwhile, and
+  the audit compares the policy with the row the edit replaced. `project-add` records a policy other than the default,
+  and Activity says "with its own delivery policy".
+- Gaffer's acceptance says "the checks the project requires passed" where the project names them.
+- Required check names are refused at the 21st distinct one, so a long list is never compared whole.
+- Answered, not changed: the inspection reports at most 40 checks, so a required check past those reads as not reported
+  and the merge waits (a project with over 40 checks should name few enough, or this needs the machine to report the
+  named ones first); the merge stage's own instruction stays stricter than a relaxed policy (the person's choice); and a
+  pipeline without criteria is still not held by the policy (the person's choice: a follow-up in stage-4.md).
+
 **Not done:** the person-only override with a recorded reason (4C-2b). Policy edits over MCP. No microVM code changed; a
 pipeline in a VM is held to the policy of the outcome's project, not the VM's copy.

@@ -97,21 +97,34 @@ func (s *Service) acceptedStillStands(ctx context.Context, o store.GafferOutcome
 	return false, deliveryChangedNote, false
 }
 
-// deliveryPolicy is the delivery policy of the outcome's project, or the
-// default (the strictest) when the project cannot be read: removed, say.
-func (s *Service) deliveryPolicy(o store.GafferOutcome) store.DeliveryPolicy {
+// projectPolicy is a project's delivery policy as the gates read it. unread
+// marks one that could not be read, which holds every delivery: the default
+// is not always stricter, since it does not wait for a check the project
+// names that has not reported.
+type projectPolicy struct {
+	store.DeliveryPolicy
+	unread bool
+}
+
+// policyUnreadWords is what holds a delivery whose project's policy could not be read.
+const policyUnreadWords = "the project's delivery policy could not be read (was the project removed?)"
+
+// deliveryPolicy is the delivery policy of the outcome's project, or an
+// unread one when the project cannot be read: removed, say (the person's
+// choice, 20 December 2026: the delivery is held for them).
+func (s *Service) deliveryPolicy(o store.GafferOutcome) projectPolicy {
 	project, err := s.store.FolderProjectFor(o.OwnerID, o.ProjectID)
 	if err != nil {
-		return store.DeliveryPolicy{}
+		return projectPolicy{unread: true}
 	}
-	return project.DeliveryPolicy
+	return projectPolicy{DeliveryPolicy: project.DeliveryPolicy}
 }
 
 // mergeGateHolds reports whether GitHub's pull request lets an accepted
 // delivery merge under the project's delivery policy (deliveryAgainst).
 // Checks still running, with nothing else against the merge, only make it
 // wait (wait), and the acceptance stands.
-func mergeGateHolds(head deliveryHead, policy store.DeliveryPolicy) (holds bool, note string, wait bool) {
+func mergeGateHolds(head deliveryHead, policy projectPolicy) (holds bool, note string, wait bool) {
 	against, running := deliveryAgainst(head, policy, "the commit you accepted")
 	if len(against) > 0 {
 		said := namesAnd(against)
@@ -130,7 +143,7 @@ func mergeGateHolds(head deliveryHead, policy store.DeliveryPolicy) (holds bool,
 // connection accepting at head: what the merge gate would hold against the
 // merge, every piece named. A check still running does not refuse it, since
 // the merge gate waits for it (the person's choice, 20 December 2026).
-func acceptGateRefuses(head deliveryHead, policy store.DeliveryPolicy) error {
+func acceptGateRefuses(head deliveryHead, policy projectPolicy) error {
 	against, _ := deliveryAgainst(head, policy, "the commit you reviewed")
 	if len(against) == 0 {
 		return nil
@@ -147,13 +160,23 @@ func acceptGateRefuses(head deliveryHead, policy store.DeliveryPolicy) error {
 // the required checks still running, or not reported yet. What an older
 // machine does not report is not held against it; a pull request GitHub could
 // not be asked about is, since nothing then says it may merge.
-func deliveryAgainst(head deliveryHead, policy store.DeliveryPolicy, at string) (against, running []string) {
+func deliveryAgainst(head deliveryHead, policy projectPolicy, at string) (against, running []string) {
+	if policy.unread {
+		return []string{policyUnreadWords}, nil
+	}
 	if head.githubUnread {
 		return []string{"GitHub could not be asked about this work's pull request"}, nil
 	}
 	p := head.pull
 	if p == nil {
-		return nil, nil
+		// No pull request on GitHub yet: no check the project requires has
+		// reported, so each is waited for.
+		if head.githubAsked {
+			for _, name := range policy.Checks() {
+				running = append(running, "“"+clipBytes(name, 80)+"”")
+			}
+		}
+		return nil, running
 	}
 	if p.HeadOID != "" && p.HeadOID != head.commit {
 		return []string{"GitHub's pull request is not at " + at + ": push that commit, or review what is there"}, nil
@@ -364,8 +387,10 @@ type deliveryHead struct {
 	branch, remote      string
 	pull                *terminalproto.InspectPull
 	// githubUnread marks a GitHub repository whose pull request could not be
-	// looked up, which is not the same as there being none.
-	githubUnread bool
+	// looked up, which is not the same as there being none. githubAsked marks
+	// a GitHub repository whose pull request was looked up: with pull nil,
+	// GitHub said there is none.
+	githubUnread, githubAsked bool
 }
 
 // atHead reports whether GitHub's pull request is at the reviewed commit, so
@@ -412,6 +437,7 @@ func (s *Service) readDeliveryHead(ctx context.Context, o store.GafferOutcome, i
 		}
 	}
 	head := deliveryHead{branch: got.Branch, remote: got.Remote, pull: got.Pull, githubUnread: github && got.Reason == "github_unavailable" && got.Remote != ""}
+	head.githubAsked = github && got.Remote != "" && !head.githubUnread
 	switch {
 	case got.Reason == "not_repo":
 		// "Not a repository" is also what a machine says of a folder whose Git

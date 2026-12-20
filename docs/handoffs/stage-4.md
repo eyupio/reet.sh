@@ -38,6 +38,9 @@ Written at the end of the session that landed 4A-2 to 4C-1b (20 December 2026). 
    recorded with its reason. The person chose that it covers only what it named and stops counting when the project stops
    allowing overrides. Gaffer and MCP never override.
 3. **4D** as planned below.
+4. **Follow-up, not scheduled:** the project's delivery policy holds only pipelines with acceptance criteria. Holding the
+   merge of a pipeline without criteria on its required checks was left out of 4C-2a by the person's choice
+   (20 December 2026). The merge stage's own instruction stays stricter than a relaxed policy, also by choice.
 
 **Known gaps left open on purpose** (each named in its handoff entry):
 

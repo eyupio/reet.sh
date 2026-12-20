@@ -196,12 +196,14 @@ func NormalizeDeliveryPolicy(d DeliveryPolicy) (DeliveryPolicy, error) {
 		if len(name) > maxRequiredCheckBytes || !plainText(name) {
 			return d, folderInvalid("a required check is a name of at most %d bytes of plain text", maxRequiredCheckBytes)
 		}
-		if name != "" && !slices.Contains(names, name) {
-			names = append(names, name)
+		if name == "" || slices.Contains(names, name) {
+			continue
 		}
-	}
-	if len(names) > MaxRequiredChecks {
-		return d, folderInvalid("name at most %d required checks", MaxRequiredChecks)
+		// Refused at the first name over the limit, so a long list is never compared whole.
+		if len(names) == MaxRequiredChecks {
+			return d, folderInvalid("name at most %d required checks", MaxRequiredChecks)
+		}
+		names = append(names, name)
 	}
 	d.RequiredChecks = strings.Join(names, "\n")
 	return d, nil
@@ -660,7 +662,18 @@ func insertFolderProject(tx *sql.Tx, uid int64, p FolderProject, note string) (F
 // today's rules refuse does not block editing the other fields. The note can
 // only be cleared: an empty Note clears it, any other value keeps it.
 func (s *Store) UpdateFolderProjectFor(uid int64, p FolderProject, expect int64) (FolderProject, error) {
+	saved, _, err := s.PatchFolderProjectFor(uid, p, expect, true)
+	return saved, err
+}
+
+// PatchFolderProjectFor is UpdateFolderProjectFor for an edit that may leave
+// the delivery policy out (setsPolicy false): the stored policy is then kept
+// as it is in the same transaction, not as the caller last read it, so an
+// unrelated edit never puts back a policy someone changed meanwhile. It also
+// returns the project as it was just before the edit.
+func (s *Store) PatchFolderProjectFor(uid int64, p FolderProject, expect int64, setsPolicy bool) (FolderProject, FolderProject, error) {
 	id := p.ID
+	var before FolderProject
 	err := s.withTx(func(tx *sql.Tx) error {
 		var cur FolderProject
 		cur, err := scanFolderProject(tx.QueryRow(`SELECT `+folderColumns+` FROM folder_projects WHERE id=? AND user_id=?`, id, uid))
@@ -672,6 +685,10 @@ func (s *Store) UpdateFolderProjectFor(uid int64, p FolderProject, expect int64)
 		}
 		if expect != 0 && expect != cur.Version {
 			return ErrFolderProjectChanged
+		}
+		before = cur
+		if !setsPolicy {
+			p.DeliveryPolicy = cur.DeliveryPolicy
 		}
 		// Where a project came from is a fact of its create, not an edit: an
 		// edit keeps it, unless it moves the project to another machine or
@@ -712,9 +729,9 @@ func (s *Store) UpdateFolderProjectFor(uid int64, p FolderProject, expect int64)
 		return nil
 	})
 	if err != nil {
-		return FolderProject{}, err
+		return FolderProject{}, FolderProject{}, err
 	}
-	return p, nil
+	return p, before, nil
 }
 
 // DeleteFolderProjectFor removes the project. A non-zero expect must match the

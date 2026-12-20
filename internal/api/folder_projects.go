@@ -638,7 +638,12 @@ func (s *server) folderProjectCreate(w http.ResponseWriter, r *http.Request) {
 		folderRefusal(err, machineLabel(names, p.Host)).write(w)
 		return
 	}
-	s.auditFolderProject(uid, "project-add", saved, names)
+	detail := folderAuditDetail(saved, names)
+	// A project that starts with a policy other than the default records it, as an edit does.
+	if saved.DeliveryPolicy != (store.DeliveryPolicy{}) {
+		detail["deliveryPolicy"] = saved.DeliveryPolicy
+	}
+	s.event(uid, "ui", "project-add", "", detail)
 	s.nudgeFolderRemotes()
 	w.Header().Set("ETag", projectETag(saved.Version))
 	writeJSON(w, http.StatusCreated, viewFolderProject(saved, names))
@@ -688,9 +693,10 @@ func (s *server) folderProjectUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	var saved store.FolderProject
+	var saved, before store.FolderProject
 	// Not while reet removes it as a temporary project: see temporaryGate.
-	if !unlessRemoving(uid, current.ID, func() { saved, err = s.st.UpdateFolderProjectFor(uid, p, expect) }) {
+	// An edit that leaves the delivery policy out keeps the stored one.
+	if !unlessRemoving(uid, current.ID, func() { saved, before, err = s.st.PatchFolderProjectFor(uid, p, expect, in.DeliveryPolicy != nil) }) {
 		writeErrCode(w, http.StatusConflict, "project_removing", "", sentenceTemporaryRemoving, "")
 		return
 	}
@@ -699,8 +705,10 @@ func (s *server) folderProjectUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	detail := folderAuditDetail(saved, names)
-	// A changed delivery policy is recorded whole: it can loosen what a delivery is held to.
-	if saved.DeliveryPolicy != current.DeliveryPolicy {
+	// A changed delivery policy is recorded whole: it can loosen what a delivery
+	// is held to. It is compared with the row the edit replaced, not the one read
+	// before it.
+	if saved.DeliveryPolicy != before.DeliveryPolicy {
 		detail["deliveryPolicy"] = saved.DeliveryPolicy
 	}
 	s.event(uid, "ui", "project-update", "", detail)

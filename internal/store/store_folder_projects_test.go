@@ -700,4 +700,21 @@ func TestFolderProjectDeliveryPolicy(t *testing.T) {
 			t.Fatalf("%q: %v", bad, err)
 		}
 	}
+	// An edit that leaves the policy out keeps the stored one, not the one it read
+	// before someone changed it, and says what it replaced.
+	stale := updated
+	stale.DeliveryPolicy = DeliveryPolicy{}
+	now := updated
+	now.DeliveryPolicy = DeliveryPolicy{RequiredChecks: "deploy"}
+	if _, err := s.UpdateFolderProjectFor(uid, now, 0); err != nil {
+		t.Fatal(err)
+	}
+	stale.Name = "Renamed"
+	saved, before, err := s.PatchFolderProjectFor(uid, stale, 0, false)
+	if err != nil || saved.Name != "Renamed" || saved.DeliveryPolicy != now.DeliveryPolicy || before.DeliveryPolicy != now.DeliveryPolicy {
+		t.Fatalf("an edit without the policy: saved %+v, before %+v, %v", saved.DeliveryPolicy, before.DeliveryPolicy, err)
+	}
+	if read, _ := s.FolderProjectFor(uid, made.ID); read.DeliveryPolicy != now.DeliveryPolicy {
+		t.Fatalf("stored: %+v", read.DeliveryPolicy)
+	}
 }

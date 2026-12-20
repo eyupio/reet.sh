@@ -100,7 +100,15 @@ func (s *Service) verifyDecides(ctx context.Context, uid int64, id, key string) 
 	}
 	switch {
 	case len(failed) == 0 && len(unsure) == 0 && green && !mine && independent:
-		decision.Decision, decision.Notes = "accept", "Every criterion passed in the verify stage"+map[bool]string{true: " and GitHub's checks are green", false: ""}[head.pull != nil]+"."
+		checks := ""
+		switch {
+		case head.pull != nil && len(policy.Checks()) > 0:
+			// The project names the checks that count; any other may be failing.
+			checks = " and the checks the project requires passed on GitHub"
+		case head.pull != nil:
+			checks = " and GitHub's checks are green"
+		}
+		decision.Decision, decision.Notes = "accept", "Every criterion passed in the verify stage"+checks+"."
 		accepted := false
 		_, err := s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {
 			accepted = false

@@ -770,5 +770,12 @@ func TestFolderProjectDeliveryPolicy(t *testing.T) {
 	res = f.fpDo(t, f.cookie, "PATCH", "/api/v2/folder-projects/"+id, map[string]any{"deliveryPolicy": map[string]any{"requiredChecks": strings.Repeat("x", 101)}}, `"3"`)
 	if res.code != 422 || res.out["code"] != "invalid_delivery_policy" || res.out["field"] != "deliveryPolicy" {
 		t.Fatal("a check name too long", res.code, res.raw)
+	} // A project added with a policy of its own records it; one with the default does not.
+	if rows := folderRows(t, f, f.uid, "project-add"); len(rows) != 1 || rows[0]["deliveryPolicy"] != nil {
+		t.Fatalf("a default policy in the add row: %v", rows)
+	}
+	f.fpCreate(t, map[string]any{"dir": "/home/dev/strict", "deliveryPolicy": map[string]any{"requiredChecks": "deploy"}})
+	if rows := folderRows(t, f, f.uid, "project-add"); len(rows) != 2 || !reflect.DeepEqual(rows[0]["deliveryPolicy"], map[string]any{"requiredChecks": "deploy"}) {
+		t.Fatalf("the add row: %v", rows)
 	}
 }

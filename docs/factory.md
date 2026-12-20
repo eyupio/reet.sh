@@ -668,7 +668,10 @@ Each project has its own delivery policy, under **Delivery policy** when you edi
 the pull request must pass, an open review thread or a change request holds the delivery back, and Gaffer accepts only a
 verify stage that ran on another agent or model than the work. **Required checks** names the checks that must pass, one
 per line; the others are then not held against a delivery, and a named check that has not reported yet is waited for at
-the merge. Each of the other three can be allowed for the project. Every change to the policy is recorded in Activity.
+the merge. A named check is also waited for while the branch has no pull request. Each of the other three can be allowed for the
+project. Every change to the policy is recorded in Activity, and so is a project added with a policy of its own. If the
+project cannot be read (it was removed, say), its deliveries are held for you: accepting is refused and nothing merges,
+saying why, and you can still send the work back or stop the outcome.
 
 **Accepting the delivery is not approving the merge**: a pipeline that
 waits for your approval then stops at **Ready to merge**, where **Approve the merge** is still its own action, and one

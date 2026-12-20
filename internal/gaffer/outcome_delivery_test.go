@@ -2214,6 +2214,51 @@ func TestTheVerifyStageStopsAtTheSendBackLimit(t *testing.T) {
 // The merge gate's send-back counts towards the same limit: a pipeline sent
 // back 3 times already goes to the person's delivery review instead, with
 // what holds the merge back and what was tried.
+// The person stops the outcome after the merge gate read the pipeline and
+// before it sends the work back: the stop stands. Nothing is started again,
+// and the delivery waits for the person.
+func TestTheMergeGateDoesNotRestartAStoppedOutcome(t *testing.T) {
+	r := outcomeFixture(t)
+	stopped := false
+	// Set before the controller starts, which is the only goroutine to run it;
+	// it reads the outcome from the store, the account's only one.
+	r.s.beforeBackWrite = func() {
+		if stopped {
+			return
+		}
+		stopped = true
+		all, err := r.st.GafferOutcomesFor(r.p.UserID)
+		if err == nil && len(all) == 1 {
+			_, err = r.s.StopOutcome(r.p.UserID, all[0].ID, all[0].Revision)
+		}
+		if err != nil || len(all) != 1 {
+			t.Errorf("stopping the outcome: %d outcomes, %v", len(all), err)
+		}
+	}
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, deliveryInput(r, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.ID
+	toReview(t, r, id)
+	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, id, "a", decisionFor(r.evidenced(t, id, r.review(t, id), 200), "accept", 1)); err != nil {
+		t.Fatal(err)
+	}
+	r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
+	r.starter.mu.Lock()
+	r.starter.work = prAt(func(p *terminalproto.InspectPull) { p.Threads.Open = 1 })
+	r.starter.mu.Unlock()
+	launches := len(r.starter.asked())
+	r.approveMerge(t, id)
+	// Held for the person, or (the failure) sent back to its work.
+	back := r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "delivery_review" || p.SendBacks > 0 })
+	r.startsNothingMore(t, launches)
+	if o := mustOutcome(t, r, id); o.State != "stopped" || back.State != "delivery_review" || back.SendBacks != 0 || back.DeliveryAccepted {
+		t.Fatalf("the gate after a stop: outcome %s, pipeline %s with %d send-backs: %q", o.State, back.State, back.SendBacks, back.Note)
+	}
+}
+
 func TestTheMergeGateLeavesThePersonThePipelineAtTheSendBackLimit(t *testing.T) {
 	r := outcomeFixture(t)
 	r.s.StartGoalSupervisor()

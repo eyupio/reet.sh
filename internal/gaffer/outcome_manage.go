@@ -1028,6 +1028,11 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind, by string, why func
 			if refused = seen.moved(*o, *row, "sent back"); refused != nil {
 				return false
 			}
+			// The merge gate restarts no outcome the person stopped since it read it.
+			if by == sentByGate && o.State != "starting" {
+				refused = errDeliveryReplay
+				return false
+			}
 			if check != nil {
 				if refused = check(*row); refused != nil {
 					return false

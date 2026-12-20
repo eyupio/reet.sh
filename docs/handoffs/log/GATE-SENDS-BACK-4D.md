@@ -20,4 +20,9 @@ Tests: `TestThePullRequestIsCheckedOnGitHubJustBeforeTheMerge` (six cases now se
 `TestTheMergeGateLeavesThePersonThePipelineAtTheSendBackLimit`, the override test and the ship gate fixture
 (`TestADeliveryThroughEveryFailureOfTheShipGateMergesOnce`) each fail with the gate's send-back disabled.
 
+**Review fix (Codex on #1275):** the gate's check reads only the pipeline, and stopping an outcome changes only the
+outcome, so a stop between the gate's read and its write was undone: the send-back set the outcome starting again.
+`sendPipelineBack` now refuses a send-back by the gate unless the outcome is still running; the delivery is then held for
+the person, and nothing starts. `TestTheMergeGateDoesNotRestartAStoppedOutcome` fails without it.
+
 **Not done:** 4D-3. No microVM code changed.

@@ -301,3 +301,29 @@ func TestAFailedBringOfAnEarlierVMOfTheSameNameDoesNotCount(t *testing.T) {
 		}
 	}
 }
+
+// A temporary project can be copied into a VM too, and the copy's work comes back to its folder: the sweep keeps it
+// while that work is away, and removes it as usual once the work is back.
+func TestTheSweepKeepsATemporaryProjectWhileACopyOfItIsAway(t *testing.T) {
+	caps := cloneRemoveCaps()
+	caps.VMEnd = true
+	f := vmDestroyFixture(t, caps)
+	like := f.temporaryProject(t)
+	vm := f.addVM(t, f.agent, "vm-1")
+	if _, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: vm.ID, Dir: "/home/ubuntu/reet/repos/site", IsRepo: true, CopiedFrom: like.ID, Temporary: true}); err != nil {
+		t.Fatal(err)
+	}
+	f.machineClone(cleanClone(), terminalproto.RepoCloneRemoved{Dir: siteCloneDir})
+	f.srv.s.sweepTemporaryProjects(later())
+	if sent := f.removesSent(); len(sent) != 0 {
+		t.Fatalf("its clone was removed: %+v", sent)
+	}
+	f.projectKept(t, like.ID)
+	if err := f.st.PutProjectWorkFor(f.uid, store.WorkItem{ProjectID: like.ID, Host: f.agent, Dir: like.Dir, VM: "vm-1", Branch: "reet/vm-vm-1", Files: 1}); err != nil {
+		t.Fatal(err)
+	}
+	f.srv.s.sweepTemporaryProjects(later())
+	if _, err := f.st.FolderProjectFor(f.uid, like.ID); err == nil {
+		t.Fatal("still there once the work came back")
+	}
+}

@@ -386,6 +386,11 @@ func (s *server) sweepTemporaryProject(uid int64, p store.FolderProject, now tim
 		s.destroyDoneVM(uid, p, vm, vmHost, names, keep)
 		return
 	}
+	// A copy of it in a VM brings its work back to this folder, and only here: it stays until that work is back.
+	if away, err := s.copyAway(uid, p); err != nil || away != "" {
+		keep("")
+		return
+	}
 	detail := folderAuditDetail(p, names)
 	detail["origin"], detail["cloned"], detail["temporary"] = p.Origin, p.Cloned, true
 	removed, refusal := s.removeProjectClone(uid, p, machine, state.Fingerprint)

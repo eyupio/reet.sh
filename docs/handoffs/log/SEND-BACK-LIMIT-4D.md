@@ -19,5 +19,11 @@ Stage 4D, slice 4D-1, in [the roadmap](../../roadmap.md) and [stage-4.md](../sta
 Tests: `TestOnlyThePersonSendsAPipelineBackPastTheLimit` and `TestTheVerifyStageStopsAtTheSendBackLimit` fail without the
 limit (MCP's fourth send-back goes through; the verify note never says so).
 
+**Review fix (Codex on #1273):** the limit was checked before the delivery decision's own `check`, which recognises a
+replay. Two overlapping MCP calls with one request ID at the third send-back could both pass the first replay lookup;
+the second then got `send_back_limit` although its decision had been recorded. Both limit checks in
+`sendPipelineBack` now come after `check` and still before any change. `TestASendBackReplayedAtTheLimitIsTheRecordedDecision`
+fails without it.
+
 **Not done:** the failed merge gate sending the pipeline back (4D-2) and keeping accepted evidence past the history trim
 (4D-3). No microVM code changed.

@@ -953,9 +953,6 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind, by string, why func
 			return s.outcomeView(o), err
 		}
 	}
-	if piece != nil && by != sentByPerson && piece.SendBacks >= maxSendBacks {
-		return s.outcomeView(o), sendBackLimit(*piece)
-	}
 	if piece != nil && check != nil {
 		// Decided or moved on meanwhile: nothing of the pipeline as it is now is touched.
 		if err := check(*piece); err != nil {
@@ -963,6 +960,11 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind, by string, why func
 		}
 	} else if piece != nil && piece.State == "delivery_review" {
 		return s.outcomeView(o), invalid("back", "This pipeline is waiting for your delivery review. Send it back from the review, so the decision and its reasons are recorded.")
+	}
+	// After check, so a replay of the decision that reached the limit is
+	// answered as that decision, not refused.
+	if piece != nil && by != sentByPerson && piece.SendBacks >= maxSendBacks {
+		return s.outcomeView(o), sendBackLimit(*piece)
 	}
 	if piece == nil || len(piece.Stages) == 0 || piece.State != "following" && piece.State != "delivery_review" && piece.State != "ready_to_merge" && piece.State != "done" && piece.State != "unfollowed" {
 		return s.outcomeView(o), invalid("back", "That pipeline has no stage to send back to.")
@@ -1025,14 +1027,17 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind, by string, why func
 			if refused = seen.moved(*o, *row, "sent back"); refused != nil {
 				return false
 			}
+			if check != nil {
+				if refused = check(*row); refused != nil {
+					return false
+				}
+			}
+			// After check (a replay is its own decision), before any change.
 			if by != sentByPerson && row.SendBacks >= maxSendBacks {
 				refused = sendBackLimit(*row)
 				return false
 			}
 			if check != nil {
-				if refused = check(*row); refused != nil {
-					return false
-				}
 				record(row)
 			} else if row.State == "delivery_review" {
 				refused = invalid("back", "This pipeline is waiting for your delivery review. Send it back from the review, so the decision and its reasons are recorded.")

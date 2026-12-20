@@ -2111,6 +2111,42 @@ func TestOnlyThePersonSendsAPipelineBackPastTheLimit(t *testing.T) {
 	}
 }
 
+// A replay of the MCP decision that reached the limit, written while its
+// first send was still under way, is answered as that decision (not applied
+// again), not refused at the limit it reached.
+func TestASendBackReplayedAtTheLimitIsTheRecordedDecision(t *testing.T) {
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, deliveryInput(r, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.ID
+	toReview(t, r, id)
+	o := mustOutcome(t, r, id)
+	if _, err := r.st.UpdateGafferOutcomeFor(r.p.UserID, id, o.Revision, func(o *store.GafferOutcome) bool {
+		o.Sessions[0].SendBacks = maxSendBacks - 1
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	in := decisionFor(r.review(t, id), "send_back", 1)
+	in.Notes, in.ByMCP = "Refunds are left out.", true
+	first := false
+	r.s.beforeBackWrite = func() {
+		r.s.beforeBackWrite = nil
+		_, _, _, applied, err := r.s.DecideDelivery(context.Background(), r.p.UserID, id, "a", in)
+		first = applied && err == nil
+	}
+	_, _, d, applied, err := r.s.DecideDelivery(context.Background(), r.p.UserID, id, "a", in)
+	if !first || err != nil || applied || d.RequestID != in.RequestID || d.Decision != "send_back" {
+		t.Fatalf("the replay at the limit: first applied %v, then %+v applied %v: %v", first, d, applied, err)
+	}
+	if p := mustOutcome(t, r, id).Sessions[0]; p.SendBacks != maxSendBacks {
+		t.Fatalf("send-backs after the replay: %d", p.SendBacks)
+	}
+}
+
 // Gaffer's verify rounds count towards the same limit: after two send-backs by
 // the person and one by the verify stage, the next verify that finds work
 // leaves the delivery to the person, listing what was tried.

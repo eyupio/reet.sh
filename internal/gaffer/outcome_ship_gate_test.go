@@ -92,19 +92,19 @@ func TestADeliveryThroughEveryFailureOfTheShipGateMergesOnce(t *testing.T) {
 	}
 	r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
 
-	// A check fails after the acceptance: approved, the merge is held back and nothing starts.
+	// A check fails after the acceptance: approved, the merge is held back, nothing merges, and the merge gate sends
+	// the work back to the code stage with the failing check (4D-2).
 	gh.set(func(p *shipPull) { p.check = "FAILURE" })
 	launches := len(r.starter.asked())
 	r.approveMerge(t, id)
-	held := r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "delivery_review" })
-	r.startsNothingMore(t, launches)
-	if held.DeliveryAccepted || held.MergeApproved || !strings.Contains(held.Note, "fails") {
-		t.Fatalf("after the failed check: %+v", held)
+	if said := gateSentBack(t, r, id, launches); !strings.Contains(said, "fails") || r.mergeLaunches() != 0 {
+		t.Fatalf("after the failed check: %q, %d merge sessions", said, r.mergeLaunches())
 	}
 
 	// The worker pushes a fix: the pull request's head changes. The decision on what was reviewed before is outdated
 	// and refused; the review of the commit there now is accepted.
 	gh.set(func(p *shipPull) { p.local, p.pr, p.check = fix, fix, "SUCCESS" })
+	toReview(t, r, id)
 	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, id, "a", decisionFor(before, "accept", 2)); err == nil {
 		t.Fatal("a decision on the commit reviewed before the fix was accepted")
 	}

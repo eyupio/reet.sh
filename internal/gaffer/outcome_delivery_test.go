@@ -1024,9 +1024,10 @@ func TestThePullRequestIsCheckedOnGitHubJustBeforeTheMerge(t *testing.T) {
 		also       []string
 		wait       bool
 	}{
+		// What the worker can put right is sent back to the code stage (4D-2); anything else goes to the person.
 		{"nothing against it", "", pull(func(*terminalproto.InspectPull) {}), nil, false},
 		{"a check still running", "Waiting for the check “lint” to finish", pull(running), nil, true},
-		{"everything against it", "The checks “lint” and “test” fail", pull(func(p *terminalproto.InspectPull) {
+		{"everything against it", "the checks “lint” and “test” fail", pull(func(p *terminalproto.InspectPull) {
 			p.Checks[0].State, p.Checks[1].State, p.Threads.Open, p.Reviews.ChangesRequested = "FAILURE", "TIMED_OUT", 2, 1
 		}), []string{"2 review threads open", "a reviewer asked for changes"}, false},
 		{"a check running and a thread open", "review thread open", pull(func(p *terminalproto.InspectPull) { running(p); p.Threads.Open = 1 }), nil, false},
@@ -1073,14 +1074,27 @@ func TestThePullRequestIsCheckedOnGitHubJustBeforeTheMerge(t *testing.T) {
 				r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 3 })
 				return
 			}
-			back := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "delivery_review" })
-			r.startsNothingMore(t, launches)
-			if back.DeliveryAccepted || back.MergeApproved || !strings.Contains(back.Note, tc.note) {
-				t.Fatalf("back for review: %+v", back)
+			if tc.name == "at another commit" || tc.name == "GitHub unreadable" {
+				back := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "delivery_review" })
+				r.startsNothingMore(t, launches)
+				if back.DeliveryAccepted || back.MergeApproved || back.SendBacks != 0 || !strings.Contains(back.Note, tc.note) {
+					t.Fatalf("back for review: %+v", back)
+				}
+				return
 			}
-			for _, also := range tc.also {
-				if !strings.Contains(back.Note, also) {
-					t.Fatalf("the note leaves out %q: %q", also, back.Note)
+			back := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 0 })
+			last := back.Deliveries[len(back.Deliveries)-1]
+			if back.DeliveryAccepted || back.MergeApproved || back.SendBacks != 1 || back.SendBackLog[0].By != "gate" || last.Decision != "send_back" || last.ByName != mergeGateName || last.Stage != "code" {
+				t.Fatalf("not sent back by the gate: %+v", back)
+			}
+			asked := r.starter.asked()
+			prompt := asked[len(asked)-1].Prompt
+			if len(asked) != launches+1 || !strings.Contains(prompt, "Sent back from the merge gate of commit "+fixedHead[:12]) || !strings.Contains(strings.ToLower(prompt), strings.ToLower(tc.note)) {
+				t.Fatalf("the code stage was not told why (%d launches): %q", len(asked)-launches, prompt)
+			}
+			for _, also := range append(tc.also, tc.note) {
+				if !strings.Contains(strings.ToLower(last.Notes), strings.ToLower(also)) {
+					t.Fatalf("the decision leaves out %q: %q", also, last.Notes)
 				}
 			}
 		})
@@ -2000,15 +2014,15 @@ func TestAPersonOverridesTheDeliveryPolicyOnlyWhereTheProjectAllowsIt(t *testing
 		})
 		r.starter.mu.Unlock()
 		r.approveMerge(t, id)
-		back := r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "delivery_review" })
-		r.startsNothingMore(t, launches)
-		if !strings.Contains(back.Note, "check “lint” fails") || strings.Contains(back.Note, "“test”") || strings.Contains(back.Note, "thread") {
-			t.Fatalf("the merge gate's note after an override: %q", back.Note)
+		// The merge gate sends it back to the work with what the override did not name (4D-2).
+		if said := gateSentBack(t, r, id, launches); !strings.Contains(said, "check “lint” fails") || strings.Contains(said, "“test”") || strings.Contains(said, "thread") {
+			t.Fatalf("the merge gate's reason after an override: %q", said)
 		}
-		// Accepted again over both, it merges with them failing.
+		// Reviewed again and accepted over both, it merges with them failing.
 		r.starter.mu.Lock()
 		r.starter.work = failing
 		r.starter.mu.Unlock()
+		toReview(t, r, id)
 		if _, err := accept(t, r, id, 3, "Both are known to fail."); err != nil {
 			t.Fatal(err)
 		}
@@ -2043,12 +2057,25 @@ func TestAPersonOverridesTheDeliveryPolicyOnlyWhereTheProjectAllowsIt(t *testing
 		}
 		r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
 		withPolicy(t, r, store.DeliveryPolicy{})
+		launches := len(r.starter.asked())
 		r.approveMerge(t, id)
-		back := r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "delivery_review" })
-		if !strings.Contains(back.Note, "check “test” fails") {
-			t.Fatalf("an override the project no longer allows let it merge: %q", back.Note)
+		if said := gateSentBack(t, r, id, launches); !strings.Contains(said, "check “test” fails") {
+			t.Fatalf("an override the project no longer allows let it merge: %q", said)
 		}
 	})
+}
+
+// gateSentBack waits for the merge gate to send the pipeline back to its code
+// stage, checks that one stage was started for it, and returns the reason it
+// recorded.
+func gateSentBack(t *testing.T, r *outcomeRig, id string, launches int) string {
+	t.Helper()
+	back := r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 0 })
+	last := back.Deliveries[len(back.Deliveries)-1]
+	if back.DeliveryAccepted || back.MergeApproved || last.Decision != "send_back" || last.ByName != mergeGateName || len(r.starter.asked()) != launches+1 {
+		t.Fatalf("not sent back by the merge gate: %+v", back)
+	}
+	return last.Notes
 }
 
 // Every send-back is counted and logged. Past three, an MCP connection is
@@ -2181,5 +2208,47 @@ func TestTheVerifyStageStopsAtTheSendBackLimit(t *testing.T) {
 	}
 	if !strings.Contains(p.Note, "criterion 2 needing work, and the pipeline has been sent back 3 times") || !strings.Contains(p.Note, "Sent back to code by you: Not yet, round 2.") || !strings.Contains(p.Note, "by Gaffer's verify:") {
 		t.Fatalf("note: %q", p.Note)
+	}
+}
+
+// The merge gate's send-back counts towards the same limit: a pipeline sent
+// back 3 times already goes to the person's delivery review instead, with
+// what holds the merge back and what was tried.
+func TestTheMergeGateLeavesThePersonThePipelineAtTheSendBackLimit(t *testing.T) {
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, deliveryInput(r, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, session := created.ID, ""
+	for i := 0; i < 3; i++ {
+		p := r.piece(t, id, func(p store.GafferOutcomeSession) bool {
+			return p.State == "following" && p.Stage == 0 && p.SessionID != "" && p.SessionID != session
+		})
+		session = p.SessionID
+		if _, err := r.s.SendPipelineBack(r.p.UserID, id, "a", "code", "Not yet, round "+strconv.Itoa(i+1)+"."); err != nil {
+			t.Fatal(err)
+		}
+	}
+	toReview(t, r, id)
+	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, id, "a", decisionFor(r.evidenced(t, id, r.review(t, id), 200), "accept", 1)); err != nil {
+		t.Fatal(err)
+	}
+	r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
+	r.starter.mu.Lock()
+	r.starter.work = prAt(func(p *terminalproto.InspectPull) { p.Threads.Open = 1 })
+	r.starter.mu.Unlock()
+	launches := len(r.starter.asked())
+	r.approveMerge(t, id)
+	back := r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "delivery_review" })
+	r.startsNothingMore(t, launches)
+	if back.SendBacks != 3 || back.DeliveryAccepted || back.MergeApproved {
+		t.Fatalf("at the limit: %+v", back)
+	}
+	for _, want := range []string{"Delivery review. The pull request has a review thread open. It has been sent back 3 times, the most it is sent back without you.", "Sent back to code by you: Not yet, round 3.", "Nothing merges until you accept the delivery again."} {
+		if !strings.Contains(back.Note, want) {
+			t.Fatalf("the note leaves out %q: %q", want, back.Note)
+		}
 	}
 }

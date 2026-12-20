@@ -1,0 +1,23 @@
+## GATE-SENDS-BACK-4D: A failed merge gate tells the worker (20 December 2026)
+
+Stage 4D, slice 4D-2, in [the roadmap](../../roadmap.md) and [stage-4.md](../stage-4.md). It follows SEND-BACK-LIMIT-4D.
+
+- `acceptedStillStands` (`internal/gaffer/outcome_delivery.go`) also returns `feedback`: what the project's policy holds
+  against the merge when all of it is the worker's to put right on the accepted commit (failing required checks, open
+  threads, a change request, less what an override named). A changed commit, reworded criteria, GitHub unreadable or a
+  pull request at another commit give none and go to the person as before, and so does a project whose policy cannot
+  be read (DELIVERY-POLICY-4C holds that delivery for the person).
+- `gateSendsBack` sends the pipeline back to its work stage (the delivery view's `DefaultStage`, code where there is one)
+  through the existing `sendPipelineBack`, by `gate`, so it is counted and logged, and records a `send_back` decision by
+  **Merge gate** with what was found. Its check is that the pipeline is still the accepted delivery waiting at its merge
+  with no session started; `sendPipelineBack` now lets the gate send back a pipeline the controller holds.
+- The worker is told "Sent back from the merge gate of commit …" with every piece named. The acceptance and the merge
+  approval are withdrawn, as for any send-back, so the delivery is reviewed and approved again.
+- Past the limit the delivery goes to the person's review, its note adding the send-backs tried. No CI watcher was added:
+  the gate is read where it was, just before the merge starts.
+
+Tests: `TestThePullRequestIsCheckedOnGitHubJustBeforeTheMerge` (six cases now sent back, two still to the person),
+`TestTheMergeGateLeavesThePersonThePipelineAtTheSendBackLimit`, the override test and the ship gate fixture
+(`TestADeliveryThroughEveryFailureOfTheShipGateMergesOnce`) each fail with the gate's send-back disabled.
+
+**Not done:** 4D-3. No microVM code changed.

@@ -1979,7 +1979,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		// request that a check, a review thread or a reviewer now holds back:
 		// the delivery goes back to the person, and so does the merge approval.
 		if stage.Kind == "merge" && item.SessionID == "" && item.UnsureRequest == "" {
-			if stands, note, wait := s.acceptedStillStands(ctx, o, item); wait {
+			if stands, note, wait, feedback := s.acceptedStillStands(ctx, o, item); wait {
 				// Checks still running: the acceptance stands and the merge waits for them.
 				if item.Note != note {
 					if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, item.State, note, &wrote, nil)); err != nil {
@@ -1997,6 +1997,14 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 				}
 				return true
 			} else if !stands {
+				// What the worker can put right goes back to the work, within
+				// the send-back limit; anything else, or past it, to the person.
+				if s.gateSendsBack(uid, o, item, feedback) {
+					return true
+				}
+				if len(feedback) > 0 && item.SendBacks >= maxSendBacks {
+					note = strings.TrimSuffix(note, "Nothing merges until you accept the delivery again.") + "It has been sent back " + strconv.Itoa(item.SendBacks) + " times, the most it is sent back without you. " + sendBackHistory(item) + "Nothing merges until you accept the delivery again."
+				}
 				after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, "delivery_review", note, &wrote, func(row *store.GafferOutcomeSession) {
 					row.DeliveryAccepted, row.MergeApproved = false, false
 					row.ReviewRevision++

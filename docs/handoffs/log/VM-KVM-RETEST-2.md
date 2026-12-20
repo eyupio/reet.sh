@@ -100,10 +100,26 @@ Reaches. The reet in the VM template.
 
 ### Results so far
 
-- A: refused (Found 1). To retest once the machine has reconnected or runs the fix.
-- B, C, F, G: not run yet (need a VM start, blocked as A).
-- D, E: not run yet.
+The template is made with a build of this branch (`reet dev-retest (bcab271f…)`), as `/tmp/retest/reet agent vm
+prepare --agent claude`; the machine's own reet stays dev 1a6d695. After each template, the controller was restarted
+(the owner allowed it) so the machine reconnected and its report was current, which Found 1 otherwise holds back.
+
+- A: a project start with no `where` goes to a VM, clones through the proxy (github.com spliced), and the chat
+  connects ("Started … in a reet microVM"). Its first reply: "Failed to authenticate. API Error: 401 OAuth access token
+  is invalid." The proxy swapped `CLAUDE_CODE_OAUTH_TOKEN` into each request to api.anthropic.com (`egress.log` names
+  the key), so the stored value is what Anthropic refuses: the owner must set it again. The network command waits on
+  that.
+- B, C, G: wait on the sign-in.
+- D: PASS. `reet agent vm limits --cpus 33`, `--memory-mib 70000`, `--disk-gib 600` are each refused with the range
+  ("CPUs must be from 1 to 32, not 33") and the limits stay 2 VMs, 2 CPUs, 4096 MiB, 20 GiB. No start can ask for a size:
+  limits are the owner's, for every VM. Not refused: limits above what the machine has (32 CPUs on this 12-CPU machine).
+- E: PASS. With `reet agent vm off`: "VMs are off on PROD_Snicket. Turn them on there with reet agent vm on to start in
+  a reet microVM. To start on PROD_Snicket itself, run the command again with --on-machine. Nothing was started." Then
+  `--on-machine` started on PROD_Snicket (with opencode: the machine's own claude-agent-acp is 0.93.0, older than reet
+  needs, which is the machine's and not reet's). VMs turned on again.
+- F: list and end work (`reet agent session end aa6075ad` ended the session and the list no longer had it). To be
+  repeated with the sessions from A to C.
 
 ### Not checked
 
-- Anything in a VM until Found 1 is cleared on this machine.
+- B, C, G and the command in A, until the Claude sign-in handed to VMs is set again.

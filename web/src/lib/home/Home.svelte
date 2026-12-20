@@ -113,7 +113,7 @@
   // looked up, and `named` is the health report's names with the VMs' beside them.
   let vmList = $state<TerminalMachine[]>([])
   const known = $derived(sessionMachines(terminals ?? [], vmList, sessions ?? []))
-  const named = $derived([...(health ?? []).map(m => ({ agentId: m.agentId, host: m.host })), ...sessionMachines([], vmList, sessions ?? []).map(m => ({ agentId: m.agentId, host: m.host }))])
+  const named = $derived([...(health ?? []).map(m => ({ agentId: m.agentId, host: m.host, state: m.state })), ...sessionMachines([], vmList, sessions ?? []).map(m => ({ agentId: m.agentId, host: m.host }))])
   // The launch bar starts on a project's machine, which may be a VM: the VMs that projects are on stand beside the machines.
   const launchMachines = $derived(terminals && sessionMachines(terminals, vmList, (projects ?? []).map(p => ({ agentId: p.host }))))
   // A project that arrives on a machine Home does not know (a repository just cloned into a new VM): the fleet names it.

@@ -676,6 +676,35 @@ try{
   }finally{await w.context.close()}
  }
  console.log('ok - a worker nothing follows waits as Not followed, with Follow again and Stop the worker')
+// A pipeline that failed on a machine that is not connected waits for that machine, with nothing to press but Details.
+ // Once the machine reports again it is an ordinary failure that says why and offers Try again.
+ for(const [width,theme,state] of [[1440,'light','disconnected'],[390,'dark','disconnected'],[1440,'dark','connected']]){
+  const away=f=>{
+   f.outcome.sessions.push({key:'g',title:'Invoice totals',prompt:'p',state:'failed',note:'Not started: That machine is offline.',updatedAt:now-70*MIN,stage:0,stages:[{kind:'code',tool:'opencode',model:'',state:'pending',requestId:'r'}]})
+   f.routes['/api/v2/machines/health']={serverNow:now,machines:[{agentId:'a1',host:'Workshop',state}]}
+   f.routes[`/api/v2/gaffer/outcomes/${oid}/sessions/g/retry`]=()=>{throw new Error('retried a pipeline whose machine is away')}
+  }
+  const w=await open(width,theme,away),page=w.page
+  try{
+   const item=entries(page).filter({hasText:'Invoice totals'})
+   await expect(entries(page)).toHaveCount(6)
+   if(state==='connected'){
+    await expect(item).toContainText('Failed')
+    await expect(item).toContainText('Not started: That machine is offline.')
+    await expect(item.getByRole('button',{name:'Try again',exact:true})).toBeVisible()
+   }else{
+    await expect(item).toContainText('Waiting for Workshop')
+    await expect(item).toContainText('Workshop is not connected, so nothing can start there. Try again is offered once it is back.')
+    await expect(item.getByRole('button')).toHaveCount(0)
+    await expect(item.getByRole('link',{name:'Details and other actions for Invoice totals'})).toBeVisible()
+    if(width>=1000)await expect(head(page,'Waiting for you')).toContainText('1 waiting for a machine')
+   }
+   expect(await noSideways(page)).toBe(true)
+   await page.screenshot({path:`${shots}/home-waiting-${width}-${theme}-${state}.png`,fullPage:true})
+   expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
+  }finally{await w.context.close()}
+ }
+ console.log('ok - a pipeline that failed on a machine that is away waits for it, and offers Try again once it is back')
 // The four captures kept in docs/images/ui, at twice the pixel density and as the person sees the screen (not full page).
  // Saved only when REET_UI_SCREENSHOTS names a folder.
  if(process.env.REET_UI_SCREENSHOTS){

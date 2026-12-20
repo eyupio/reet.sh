@@ -81,7 +81,7 @@
   // The project rail, as on Home: the same projects and groups, the same fold and width (kept in this browser). Choosing a
   // project or group narrows the page to its outcomes, and a project is also where the next outcome starts.
   let projects = $state<FolderProject[] | undefined>(), groups = $state<ProjectGroup[] | undefined>(), sessions = $state<TerminalSession[] | undefined>()
-  let projectsFailed = $state(false), sessionsFailed = $state(false), savedWaiting = $state(0), machineReporting = $state(new Map<string, boolean>())
+  let projectsFailed = $state(false), sessionsFailed = $state(false), savedWaiting = $state(0), machineReporting = $state(new Map<string, boolean>()), machinesAway = $state(new Map<string, string>())
   let scope = $state<{ kind: 'project' | 'group'; id: string } | null>(null), outcomeProject = $state('')
   const stored = (key: string) => { try { return localStorage.getItem(key) } catch { return null } }
   let railCollapsed = $state(stored('reet.rail.collapsed') === '1')
@@ -131,6 +131,8 @@
       if (s.status === 'fulfilled') { sessions = s.value; sessionsFailed = false } else sessionsFailed = sessions === undefined
       // Connected machines come from the health report; where this sign-in cannot read it, from the machines that are ready.
       if (h.status === 'fulfilled') machineReporting = new Map((h.value.machines ?? []).map(item => [item.agentId, item.state === 'connected']))
+      // Only the health report says a machine is not connected: without it nothing is taken to be away.
+      if (h.status === 'fulfilled') machinesAway = new Map((h.value.machines ?? []).filter(item => item.state !== 'connected').map(item => [item.agentId, item.host]))
       else if (m.status === 'fulfilled') machineReporting = new Map(m.value.map(item => [item.agentId, item.ready]))
       if (m.status === 'fulfilled') planMachines = new Map(m.value.filter(item => item.capabilities?.agentAccounts === true).map(item => [item.agentId, item.host]))
     } finally { if (mine === railGeneration) railLoading = false }
@@ -503,7 +505,7 @@
   // What waits and works in each project, whatever the page is narrowed to: the picker and the wide rail both say it.
   const projectCounts = $derived.by(() => {
     const counts = new Map<string, { waiting: number; working: number }>()
-    for (const item of factoryItems(floor, byConversation, new Set(held.keys()))) {
+    for (const item of factoryItems(floor, byConversation, new Set(held.keys()), machinesAway)) {
       const count = counts.get(item.projectId) ?? { waiting: 0, working: 0 }
       if (item.section === 'waiting') count.waiting++; else if (item.section === 'working') count.working++
       counts.set(item.projectId, count)
@@ -511,7 +513,7 @@
     return counts
   })
   const railDetail = $derived(new Map((projects ?? []).map(p => [p.id, `${projectCounts.get(p.id)?.waiting ?? 0} waiting · ${projectCounts.get(p.id)?.working ?? 0} working`] as const)))
-  const items = $derived(factoryItems(listed, byConversation, new Set(held.keys())).map((item): FactoryItem => item.archived ? { ...item, section: 'finished' } : item).filter(item => showArchived || !item.archived))
+  const items = $derived(factoryItems(listed, byConversation, new Set(held.keys()), machinesAway).map((item): FactoryItem => item.archived ? { ...item, section: 'finished' } : item).filter(item => showArchived || !item.archived))
   const yoloOwners = $derived(yoloOwnersOf(items))
   const pairs = $derived(new Map<string, { record: Outcome; piece: GafferOutcomeSession }>(listed.flatMap(record => record.sessions.map(piece => [`${record.id}.${piece.key}`, { record, piece }] as const))))
   const byId = $derived(new Map(items.map(item => [item.id, item])))

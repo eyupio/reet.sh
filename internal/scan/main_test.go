@@ -7,10 +7,21 @@ import (
 	"github.com/eyupio/reet.sh/internal/vmhost"
 )
 
+// restartsAsked counts the restarts a fenced guest's agent asked for.
+var restartsAsked int
+
 func TestMain(m *testing.M) {
 	// Run in a VM by a session working on reet, the suite would otherwise take this machine for a fenced guest, or
 	// take away a fenced guest's own files; a test that needs a guest points these at stand-ins.
 	vmhost.FencePort, vmhost.PortNames = "/nonexistent/reet-test/fence", "/nonexistent/reet-test/ports"
 	vmGuestRoot = "/nonexistent/reet-test/root"
+	// A restart would run the whole suite again in place of this one, forever.
+	restartWithFenceEnv = func() error {
+		if vmhost.InFencedGuest() {
+			restartsAsked++
+			vmhost.UseFenceEnv()
+		}
+		return nil
+	}
 	os.Exit(m.Run())
 }

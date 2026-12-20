@@ -171,6 +171,17 @@ type sessionPlan struct {
 	from        string // a VM start's: github or folder
 	job         *cloneJob
 	create      terminalproto.Create
+	// onMachine is how to start on the machine itself, for a VM the start chose without being asked, so that a VM the
+	// machine then refuses says it as a refusal at planning would.
+	onMachine string
+}
+
+// onMachineHint is how the caller starts on host itself: the command's flag, or MCP's and Gaffer's where.
+func onMachineHint(host, by string) string {
+	if by == "machine" {
+		return " To start on " + host + " itself, run the command again with --on-machine."
+	}
+	return " To start on " + host + ` itself, ask with where "machine".`
 }
 
 // startAgentSession starts in, or answers the start already registered under its request id. A start refused before
@@ -342,12 +353,13 @@ func (s *server) planSessionStart(uid int64, in sessionStartInput) (sessionPlan,
 		return no, choice.Why
 	case in.Where == "" && choice.Offer:
 		plan.where = "vm"
+		if !choice.Only {
+			plan.onMachine = onMachineHint(machine.Host, in.By)
+		}
 	case choice.Only:
 		return no, strings.TrimSpace(machine.Host + " runs agents only in reet microVMs, so a session cannot start on the machine itself. " + choice.Why)
-	case in.Where == "" && in.By == "machine":
-		return no, choice.Why + " To start on " + machine.Host + " itself, run the command again with --on-machine."
 	case in.Where == "":
-		return no, choice.Why + " To start on " + machine.Host + ` itself, ask with where "machine".`
+		return no, choice.Why + onMachineHint(machine.Host, in.By)
 	}
 	if plan.where == "vm" && s.terminals.Locked(uid, machine.ID) {
 		return no, machine.Host + " is locked. Unlock it on the machine first."
@@ -394,7 +406,15 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, plan sessionPla
 		job, err := s.awaitClone(ctx, uid, cloneID, func(stage string) {
 			s.sessionStarts.update(key, func(st *sessionStart) { st.Stage = stage })
 		})
-		if err != nil {
+		switch {
+		case err != nil && job.code == "vm_unsupported":
+			// The machine refused the VM before making one, as when VMs were turned off since it last reported.
+			failed(err.Error() + plan.onMachine + " Nothing was started.")
+			return
+		case err != nil && (job.code == "vm_locked" || job.code == "vm_busy"):
+			failed(err.Error() + " Nothing was started.")
+			return
+		case err != nil:
 			failed(err.Error())
 			return
 		}

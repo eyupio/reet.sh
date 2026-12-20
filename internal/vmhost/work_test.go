@@ -1444,3 +1444,42 @@ func TestPackRefusesGitSettingsOver1MiB(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A git directory whose objects, refs or HEAD is a link still has its settings rewritten: a missed settings file would
+// carry its keys into the VM.
+func TestPackLeavesTheKeysBehindWhenPartsOfGitAreLinks(t *testing.T) {
+	needGit(t)
+	for _, part := range []string{"objects", "refs", "HEAD"} {
+		t.Run(part, func(t *testing.T) {
+			dir := newWorkRepo(t)
+			runTestGit(t, dir, "config", "remote.origin.url", "https://someone:example-token@git.example.com/acme/site.git")
+			runTestGit(t, dir, "config", "http.extraheader", "Authorization: Bearer example-token")
+			own := filepath.Join(dir, ".git", part)
+			if part == "HEAD" {
+				// The old way of pointing HEAD at its branch.
+				branch := runTestGit(t, dir, "symbolic-ref", "HEAD")
+				if err := os.Remove(own); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(branch, own); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				elsewhere := filepath.Join(t.TempDir(), part)
+				if err := os.Rename(own, elsewhere); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(elsewhere, own); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out := filepath.Join(t.TempDir(), "in.tar")
+			if err := PackFolder(context.Background(), dir, "site", "vm-ab12", out); err != nil {
+				t.Fatal(err)
+			}
+			if packed := tarFile(t, out, "work/.git/config"); strings.Contains(packed, "example-token") {
+				t.Fatalf("the settings arrived with a key:\n%s", packed)
+			}
+		})
+	}
+}

@@ -358,26 +358,22 @@ func packOne(tw *tar.Writer, root *os.Root, e packEntry) error {
 	return nil
 }
 
-// gitSettings is whether rel, under .git, is a git directory's own settings: config at the top of a git directory
-// (HEAD, objects and refs in it), as .git itself and a submodule's repository under .git/modules are, or
-// config.worktree in .git or a worktree's folder under .git/worktrees. Nothing under a git directory's refs or logs
-// counts: a branch may be called config, beside a HEAD.
+// gitSettings is whether rel, under .git, is a git directory's own settings: config or config.worktree with a HEAD
+// of any kind beside it, as in .git itself, a submodule's repository under .git/modules and a worktree's folder under
+// .git/worktrees. Nothing under a git directory's refs or logs counts: a branch may be called config, beside a HEAD.
+// It errs towards settings: one missed would carry its keys into the VM, one too many only refuses the copy.
 func gitSettings(root *os.Root, rel string) bool {
 	dir, base := path.Dir(rel), path.Base(rel)
+	if base != "config" && base != "config.worktree" {
+		return false
+	}
 	for d := dir; d != "." && d != "/"; d = path.Dir(d) {
 		if b := path.Base(d); (b == "refs" || b == "logs") && regular(root, path.Join(path.Dir(d), "HEAD")) {
 			return false
 		}
 	}
-	switch base {
-	case "config":
-		objects, err := root.Lstat(path.Join(dir, "objects"))
-		refs, rerr := root.Lstat(path.Join(dir, "refs"))
-		return regular(root, path.Join(dir, "HEAD")) && err == nil && objects.IsDir() && rerr == nil && refs.IsDir()
-	case "config.worktree":
-		return (dir == ".git" || path.Dir(dir) == ".git/worktrees") && regular(root, path.Join(dir, "HEAD"))
-	}
-	return false
+	_, err := root.Lstat(path.Join(dir, "HEAD"))
+	return err == nil
 }
 
 // regular is whether rel is a plain file.

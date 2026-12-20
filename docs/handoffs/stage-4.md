@@ -9,9 +9,9 @@ handoff entry in `log/`, a changelog fragment where a person would notice, merge
 | Slice | Handoff entry | State |
 | --- | --- | --- |
 | 4A-1 A merged pull request is not merged again | MERGED-ONCE-4A | Merged in #1256 |
-| 4A-2 The pre-merge gate reads GitHub | MERGE-GATE-4A | #1257 |
-| 4A-3 Approving a merge twice records it once | MERGE-APPROVAL-ONCE-4A | With this note |
-| 4A-4 The ship gate fixture | SHIP-GATE-4A | After 4A-3 |
+| 4A-2 The pre-merge gate reads GitHub | MERGE-GATE-4A | Merged in #1257 |
+| 4A-3 Approving a merge twice records it once | MERGE-APPROVAL-ONCE-4A | The pull request before this one |
+| 4A-4 The ship gate fixture | SHIP-GATE-4A | This pull request |
 | 4B, 4C, 4D | | Not started. 4C waits for the person's choice of policy defaults |
 | Checkpoint C supervised trial | | Not run. Needs authorisation for a real machine, agent and repository |
 

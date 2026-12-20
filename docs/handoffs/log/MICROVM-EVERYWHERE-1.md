@@ -14,6 +14,9 @@ What was built.
   guest writes its work to `reet-out`; the host lands it beside the folder when the sweep ends the VM. Nothing crosses
   the controller. A repository gives what `git ls-files` lists plus `.git`; a plain folder is copied whole; a worktree
   or submodule is refused; a repository with no commit is a plain folder. Cap 2 GB, and about 2 GB free is needed.
+  The copy's git settings (`.git/config`, and a submodule's under `.git/modules`) are rewritten with no key in them:
+  no user name or token in any URL, no credential settings, no `http.extraHeader`, no URL rewrite carrying a token;
+  the person's own files are never changed. Settings that are a link are refused.
   Protocol `vm-copy-v1` (`VMHost.Copy`) and `project-work-v1`.
 - **Work coming back.** A branch `reet/vm-NAME`, or `reet-vm-NAME` when the person's repo has a branch called `reet`;
   a patch `FOLDER.reet-vm-NAME.patch` for a folder that is not a repository. **Changes ready** has Merge, Keep branch
@@ -23,7 +26,12 @@ What was built.
   on Machines; it is never plain-destroyed. Once a bring has been tried and failed, Destroy and Remove accept
   `discard_work: true`: the web offers **Destroy and lose its work** (**Remove and lose its work**) behind a
   confirmation that names the folder, and the server refuses it before a bring was tried and while a session runs.
-  The project a copy was made from cannot be removed or moved while the copy's work is away (`project_has_copy`).
+  A failed bring counts only while the VM is kept and its failure was written since: starting the VM again (on
+  Machines, for a session, or found running by the sweep) forgets it, and an item left by an earlier VM of the same
+  name never counts. Landing checks fetched objects with both `transfer.fsckObjects` and `fetch.fsckObjects`, so the
+  folder's own settings cannot turn the check off (git checks a bundle's objects only from about 2.48).
+  The project a copy was made from cannot be removed or moved while the copy's work is away (`project_has_copy`),
+  and the sweep keeps a temporary one until then.
 - **The guest's work unit.** `reet-work.service` runs take-work and give-work with `Environment=HOME=/root`, as the
   bridge's unit does since VM-FENCE-2: without a HOME every `reet agent` command exits at once. A test now requires a
   HOME in every unit of the template that runs reet.
@@ -67,16 +75,18 @@ Follow-up (the ledger's deferred minors still open, one line each).
 
 - Copy: edits inside a submodule are not carried (documented); a nested repository's listing error is dropped and the
   whole folder copied; the room check is at make time only (two makes can both pass, and the VM's own disk is not
-  counted).
+  counted); landing writes up to about 4 GB more than the room check counts (the temporary copy and the fetched pack).
 - Landing: work items are keyed by VM name, which can be reused; the API stores `Branch` from a clean bring without
   checking its name; any transient failure making `reet/vm-NAME` lands as `reet-vm-NAME`; project-work refusals are
   not audited.
 - Sweep: the temporary-project lock is shared across accounts and its comments say otherwise ("only the sweep takes
   it" is stale); `bringByHand` checks use before its claim, not again under it; a timeout says "took too long" when the
-  controller cancelled for another reason; a refusal depends on the words "again on Machines" in another sentence.
+  controller cancelled for another reason; a refusal depends on the words "again on Machines" in another sentence;
+  a session started between the discard check and the destroy is destroyed with the VM (the sweep has the same gap).
 - Sessions API: an empty project name gives " has no GitHub remote." (as the web does); "Nothing was started." is
   stripped by a string replace inside another function's error; the fallback reason is worked out twice; Gaffer's
-  error paths lack tests.
+  error paths lack tests; "reet restarted while the session was starting" is also said after the 10-minute in-memory
+  expiry; the prune of `session_start_requests` has no index.
 - Web: the VM freeze that stops a retry making a second VM (A7) lives only in the browser's storage; a composer VM item
   moved to an offline machine is saved as On the machine without saying so; the composer offers "or choose Latest
   from GitHub" when the Code group is not drawn; Start an agent hides the VM's why for any blocked reason, and its

@@ -1630,9 +1630,23 @@ func (s *Service) handOverStage(uid int64, conversation, summary, by string, rev
 }
 
 // ApproveMerge is the person saying a pipeline that is ready may merge.
-func (s *Service) ApproveMerge(uid int64, id, key string, revision int64) (store.GafferOutcome, error) {
+func (s *Service) ApproveMerge(uid int64, id, key string, revision int64, requestID string) (store.GafferOutcome, error) {
 	if _, err := s.chatPrincipal(uid); err != nil {
 		return store.GafferOutcome{}, err
+	}
+	if requestID != "" && !store.ValidGafferOutcomeID(requestID) {
+		return store.GafferOutcome{}, invalid("requestId", "A request ID is 32 lowercase hexadecimal characters.")
+	}
+	// The same approval asked again, its first answer lost, is the one already
+	// recorded: it is answered as it was, at whatever revision the record is now.
+	if requestID != "" {
+		if cur, err := s.store.GafferOutcomeFor(uid, id); err == nil {
+			for _, row := range cur.Sessions {
+				if row.Key == key && row.MergeApproved && row.MergeApprovalID == requestID {
+					return s.outcomeView(cur), nil
+				}
+			}
+		}
 	}
 	found := false
 	o, err := s.store.UpdateGafferOutcomeFor(uid, id, revision, func(o *store.GafferOutcome) bool {
@@ -1640,7 +1654,7 @@ func (s *Service) ApproveMerge(uid int64, id, key string, revision int64) (store
 			row := &o.Sessions[i]
 			if row.Key == key && row.State == "ready_to_merge" {
 				settleStoppedOutcome(o)
-				row.MergeApproved, row.State, row.Note, row.UpdatedAt = true, "advancing", "You approved the merge. Starting the merge stage.", time.Now().UnixMilli()
+				row.MergeApproved, row.MergeApprovalID, row.State, row.Note, row.UpdatedAt = true, requestID, "advancing", "You approved the merge. Starting the merge stage.", time.Now().UnixMilli()
 				o.State = "starting"
 				found = true
 				return true

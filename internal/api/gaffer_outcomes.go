@@ -532,8 +532,9 @@ func (s *server) gafferOutcomeDelete(w http.ResponseWriter, r *http.Request) {
 // stage never starts.
 func (s *server) gafferOutcomeMerge(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Revision  int64 `json:"revision"`
-		Confirmed bool  `json:"confirmed"`
+		Revision  int64  `json:"revision"`
+		Confirmed bool   `json:"confirmed"`
+		RequestID string `json:"requestId"`
 	}
 	if !decodeStrictJSON(w, r, 1024, &in, "That merge approval is invalid.") {
 		return
@@ -548,7 +549,7 @@ func (s *server) gafferOutcomeMerge(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 409, "Remote sessions are disabled on this controller, so the merge stage cannot be started.")
 		return
 	}
-	o, err := s.gafferProviders.ApproveMerge(s.uid(r), r.PathValue("id"), r.PathValue("key"), in.Revision)
+	o, err := s.gafferProviders.ApproveMerge(s.uid(r), r.PathValue("id"), r.PathValue("key"), in.Revision, in.RequestID)
 	if err != nil {
 		gafferOutcomeError(w, err)
 		return

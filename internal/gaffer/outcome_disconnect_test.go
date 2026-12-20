@@ -297,7 +297,7 @@ func TestDecisionsRecordedJustBeforeARestartStandAndTheMergeStartsOnce(t *testin
 	launches := len(r.starter.asked())
 	o := r.settle(t, created.ID)
 	r.s.Close()
-	if _, err := r.s.ApproveMerge(r.p.UserID, created.ID, "a", o.Revision); err != nil {
+	if _, err := r.s.ApproveMerge(r.p.UserID, created.ID, "a", o.Revision, ""); err != nil {
 		t.Fatal(err)
 	}
 	r.restart(t)

@@ -1,0 +1,94 @@
+# Stage 4: make delivery dependable
+
+The live continuation note for [stage 4 of the roadmap](../roadmap.md#4-make-delivery-dependable). The plan below was approved
+on 20 December 2026. Same process as stage 3: one slice per pull request, a regression test that fails without the change, a
+handoff entry in `log/`, a changelog fragment where a person would notice, merge when green and reviewed.
+
+## Progress
+
+| Slice | Handoff entry | State |
+| --- | --- | --- |
+| 4A-1 A merged pull request is not merged again | MERGED-ONCE-4A | Merged in #1256 |
+| 4A-2 The pre-merge gate reads GitHub | MERGE-GATE-4A | Merged in #1257 |
+| 4A-3 Approving a merge twice records it once | MERGE-APPROVAL-ONCE-4A | This pull request |
+| 4A-4 The ship gate fixture | SHIP-GATE-4A | After 4A-3 |
+| 4B, 4C, 4D | | Not started. 4C waits for the person's choice of policy defaults |
+| Checkpoint C supervised trial | | Not run. Needs authorisation for a real machine, agent and repository |
+
+Update this table in the pull request that lands a slice.
+
+## What existed when the plan was made (checked against `main` at e812e51)
+
+Much of Stage 4 exists already. The plan reuses it and fills the gaps.
+
+| Roadmap item | Exists | Gap |
+| --- | --- | --- |
+| Reconcile before retrying | Launches are recorded before they are sent; a lost answer is asked again under the same request id and the session is adopted (`outcome_runs.go`). Retry keeps a live session. | Only "did the session start" is checked. Nothing checks GitHub: a retried merge stage never looks at whether the PR is already merged. |
+| Gates at acceptance and before merge | Acceptance re-reads the head from GitHub and refuses stale evidence (`DecideDelivery`). Evidence counts only at the current commit. | The pre-merge recheck (`acceptedStillStands`) reads the local commit only (`github=false`): no PR head, checks, open threads or changes requested. The browser merge approval has no request id. No project policy, no overrides. |
+| Clear next action in Home | Waiting, failed, delivery and merge items. "Try again" on failures. | No uncertain, unavailable or retryable states. An uncertain launch shows as plain "Failed". "Started, but not followed" is filed under finished, not waiting. |
+| Stopping supervision vs the worker | Done: stop following an outcome or a goal leaves the worker running; ending a session is separate. | Home does not say the worker is still running after supervision stops. |
+| Route feedback back, bounded | Delivery send-back carries the failed criteria to the worker. The verify stage stops after 2 rounds. | Person and MCP send-backs have no cap. No escalation item listing what was tried. Failed checks reach the worker only if its own agent polls. |
+| Ship gate fixture | Each failure is tested alone (`outcome_disconnect_test.go`, `outcome_delivery_test.go`, `outcome_gate_test.go`). | Nothing chains them. "Merges once" is measured as "merge launch asked once" because the fake has no PR that can be merged. |
+
+## 4A · Never deliver twice or on stale evidence
+
+The ship gate's safety half. No new UI.
+
+1. **4A-1 A merge that already happened is not started again.** Before a merge stage launches, is retried or is taken up after
+   a restart, read the PR from the machine; if it is merged, record the delivery and start nothing. Test: a fake PR that
+   reports merged; retry and restart both launch nothing and leave one delivery.
+2. **4A-2 The pre-merge gate reads GitHub.** `acceptedStillStands` reads with GitHub and also requires the PR head to equal the
+   accepted commit, checks green, no open threads and no changes requested. On a mismatch the pipeline goes back to delivery
+   review with the reason, as it does today for a changed commit. Test: head changed on GitHub after acceptance; a check
+   failing after acceptance; a thread opened after acceptance.
+3. **4A-3 Approving a merge twice records it once.** Give the browser merge approval a request id, as delivery decisions have.
+   Test: a lost approval response replayed changes nothing more.
+4. **4A-4 The ship gate fixture.** Give the test machine a PR that can be merged and counts merges. One test chains a controller
+   restart, a worker disconnect, a failed check, a changed PR head and a lost approval response, and asserts one delivery,
+   refused outdated evidence and one merge.
+
+## 4B · A clear next action for every stuck item in Home
+
+Reuses the attention model; web changes plus small read fields from the server.
+
+1. **4B-1 Uncertain is not failed.** Show an uncertain launch as "Not sure it started" with "Check the machine" and never retry it
+   on its own. Retry offered only once the record is reconciled.
+2. **4B-2 Supervision stopped, worker still running.** File "Started, but not followed" under waiting, say the worker is still
+   running, and offer "Follow again" and "Stop the worker" as separate actions.
+3. **4B-3 Unavailable and retryable.** A machine that is offline shows "Waiting for <machine>" with no retry button; a failure that
+   can be retried says why and offers "Try again".
+
+Browser suites: home-waiting, factory-controller, compact-work-items, attention-contract; 390 px and desktop, light and dark.
+
+## 4C · One project delivery policy
+
+1. **4C-1 Policy stored and enforced.** One policy per project, applied at acceptance and again in the 4A-2 gate. The fields are
+   required checks, no open review threads, no changes requested, and review independence (the agent that did the work cannot
+   accept it). Human approval stays required by default. The gate explains each missing check or stale piece of evidence by name.
+2. **4C-2 Edit and override.** Edit the policy on the project page. A person can override a failed gate only where the policy
+   permits it, and the override is recorded with its reason. Gaffer and MCP can never override.
+
+The defaults are the person's decision: ask before 4C starts, with a recommendation.
+
+## 4D · Feedback goes back to the worker, within a limit
+
+1. **4D-1 One limit on send-backs.** Count every send-back (person, MCP, verify, failed gate) per pipeline. When the limit is
+   reached, stop and raise one attention item with the reason, each attempted fix and the choices.
+2. **4D-2 A failed gate tells the worker.** When the 4A-2 gate finds a failing check or an open thread, send the pipeline back
+   with that reason (the existing send-back), inside the 4D-1 limit. No new server-side CI watcher.
+3. **4D-3 Evidence outlives the session.** Keep an accepted decision and its evidence when the history is trimmed (today only the
+   last 20 decisions are kept), so a replay or an audit after the session ends still finds it.
+
+## Checkpoint C (Stage 4's ship gate)
+
+- The 4A-4 fixture passes in CI.
+- **A supervised trial on a disposable repository** before unattended work is switched on. This needs a real machine, a real
+  agent and a real GitHub repository, so it needs the person's authorisation. Until then it stays open.
+
+## Boundaries
+
+- No continuous scheduling (Stage 5), new integrations or cost work (Stage 6).
+- No microVM changes expected: merges and PR reads happen on the worker's machine through the existing inspector. If a slice
+  touches VM code, the PR will say so.
+- Fixtures only. No real provider calls. Prompts are never sent automatically.
+- Real-world checks from Stages 1 and 2 and checkpoint A stay open.

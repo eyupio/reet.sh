@@ -64,7 +64,7 @@ const routesFor=box=>({'/api/v2/gaffer/crew':savedCrew,'/api/v2/machines/a1/acco
   ]}},
  [`/api/v2/gaffer/outcomes/${'e'.repeat(32)}/history`]:{events:story},
  [`/api/v2/gaffer/outcomes/${'e'.repeat(32)}/automation`]:request=>{const input=request.postDataJSON();box.who.push(input.on);outcomes[0].automation=input.on;return outcomes[0]},
- [`/api/v2/gaffer/outcomes/${'e'.repeat(32)}/sessions/c/merge`]:request=>{box.merges.push(request.postDataJSON());const o=outcomes[0],piece=o.sessions[2];Object.assign(piece,{state:'following',mergeApproved:true,note:'The merge stage is under way.'});piece.stages[7].state='running';o.revision++;return o},
+ [`/api/v2/gaffer/outcomes/${'e'.repeat(32)}/sessions/c/merge`]:request=>{const body=request.postDataJSON();box.merges.push(body);const o=outcomes[0],piece=o.sessions[2];if(box.loseMerge){box.loseMerge--;return{status:502,json:{error:'Bad gateway'}}}Object.assign(piece,{state:'following',mergeApproved:true,note:'The merge stage is under way.'});piece.stages[7].state='running';o.revision++;return o},
  [`/api/v2/gaffer/outcomes/${'e'.repeat(32)}/sessions/b/advance`]:request=>{box.moved.push(request.postDataJSON());const o=outcomes[0],piece=o.sessions[1];piece.stages[piece.stage].state='done';piece.stage++;piece.stages[piece.stage].state='running';piece.note='The review stage is under way.';o.revision++;return o},
  [`/api/v2/gaffer/outcomes/${'e'.repeat(32)}/sessions/a/tell`]:request=>{box.told.push(request.postDataJSON());return {message:{id:'m1',state:'queued'}}},
  [`/api/v2/gaffer/outcomes/${'e'.repeat(32)}/sessions/a/back`]:request=>{const input=request.postDataJSON();box.back.push(input);const o=outcomes[0],piece=o.sessions[0];piece.note=`Sent back to the ${input.stage} stage. Starting it again.`;o.revision++;return o},
@@ -310,9 +310,17 @@ try {
       await expect(confirm).toContainText('once every check passes, no review thread is open and there are no conflicts')
       await confirm.getByRole('button',{name:'Cancel',exact:true}).click();await expect(confirm).toHaveCount(0);expect(box.writes).toEqual([])
       await bar.getByRole('button',{name:'Approve the merge… Recommended',exact:true}).click()
+      // No answer comes back: the page says the approval may not have arrived and that approving again is safe, and the
+      // second approval carries the first one's request ID, so a server that did record it records it once.
+      box.loseMerge=1
+      await confirm.getByRole('button',{name:'Approve merge',exact:true}).click()
+      await expect(page.getByText('may not have arrived. Approving again is safe: it is recorded once.')).toBeVisible()
+      await bar.getByRole('button',{name:'Approve the merge… Recommended',exact:true}).click()
       await confirm.getByRole('button',{name:'Approve merge',exact:true}).click()
       await expect(page.getByRole('status').filter({hasText:'Merge approved'})).toContainText('Merge approved for “Export docs”.')
-      expect(box.merges).toEqual([{revision:5,confirmed:true}])
+      expect(box.merges).toHaveLength(2)
+      expect(box.merges[0]).toEqual({revision:5,confirmed:true,requestId:expect.stringMatching(/^[0-9a-f]{32}$/)})
+      expect(box.merges[1].requestId).toBe(box.merges[0].requestId)
       // It no longer waits: the detail stays on it, and it has moved to Working.
       await expect(bar.getByRole('button',{name:/Approve/})).toHaveCount(0)
       await expect(merge.getByRole('heading',{name:'Export docs',level:2,exact:true})).toBeVisible()

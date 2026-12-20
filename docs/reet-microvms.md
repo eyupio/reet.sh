@@ -114,10 +114,10 @@ what git lists: tracked files, and untracked files that `.gitignore` does not hi
 `.git`. Ignored files (`node_modules`, build output, `.env`) are left out. A plain folder is copied whole. Links are
 copied as links and never followed. A folder that is a git worktree or a submodule (its `.git` is a file) is refused
 with a sentence, and a repository with no commit is copied as a plain folder. Edits inside a submodule are not carried.
-No key in the repository's git settings (`.git/config`, and a submodule's under `.git/modules`) is copied in: user
-names and tokens are taken out of every URL, and credential settings, headers sent with every request
-(`http.extraHeader`) and URL rewrites that carry a token are left out. Comments and includes in those files are left
-out too. The folder's own settings are never changed.
+The repository's git settings (`.git/config`, and a submodule's under `.git/modules`) are copied in without these:
+user names and tokens in URLs, `credential.*`, `http.*.extraHeader` and includes. Comments are left out too. Other
+keys a tool keeps in the repository's own settings, such as `github.token`, are copied as they are. The folder's own
+settings are never changed.
 
 A copy may hold **2 GB** at most, and the machine needs about 2 GB free as well, however small the folder is, for the
 copy and for the VM's work coming back. Over the cap, the choice says what is large:

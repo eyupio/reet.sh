@@ -1355,3 +1355,92 @@ func TestPackRefusesGitSettingsThatAreALink(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A branch called config is a ref, not settings, wherever it sits beside a HEAD: local or remote-tracking, packed or
+// loose, and in the reflogs. The copy is made, with those refs as they are.
+func TestPackCopiesABranchCalledConfigAsItIs(t *testing.T) {
+	needGit(t)
+	upstream := newWorkRepo(t)
+	runTestGit(t, upstream, "branch", "config")
+	dir := filepath.Join(t.TempDir(), "site")
+	runTestGit(t, t.TempDir(), "clone", "-q", upstream, dir)
+	runTestGit(t, dir, "branch", "config", "origin/config")
+	runTestGit(t, dir, "pack-refs", "--all")
+	// The fetch writes loose refs and reflogs over the packed ones.
+	writeFile(t, filepath.Join(upstream, "b.txt"), "b\n")
+	runTestGit(t, upstream, "checkout", "-q", "config")
+	runTestGit(t, upstream, "add", "b.txt")
+	runTestGit(t, upstream, "commit", "-q", "-m", "on config")
+	runTestGit(t, dir, "fetch", "-q")
+	runTestGit(t, dir, "update-ref", "-m", "move", "refs/heads/config", "origin/config")
+	refs := []string{".git/refs/heads/config", ".git/refs/remotes/origin/config", ".git/logs/refs/heads/config",
+		".git/logs/refs/remotes/origin/config", ".git/packed-refs"}
+	for _, ref := range refs {
+		if _, err := os.Stat(filepath.Join(dir, ref)); err != nil {
+			t.Fatalf("the repository has no %s to copy: %v", ref, err)
+		}
+	}
+	out := filepath.Join(t.TempDir(), "in.tar")
+	if err := PackFolder(context.Background(), dir, "site", "vm-ab12", out); err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range refs {
+		own, err := os.ReadFile(filepath.Join(dir, ref))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if packed := tarFile(t, out, "work/"+ref); packed != string(own) {
+			t.Errorf("%s arrived as %q, not %q", ref, packed, own)
+		}
+	}
+}
+
+// Settings that became a FIFO are refused at once rather than waited on.
+func TestKeylessSettingsRefusesAFIFO(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(dir, ".git", "config"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	done := make(chan error, 1)
+	go func() {
+		_, err := keylessSettings(context.Background(), root, "site", ".git/config", t.TempDir())
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || err.Error() != ".git/config changed while it was copied: it is no longer a file" {
+			t.Fatalf("a FIFO read as settings: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("reading settings waited on a FIFO")
+	}
+}
+
+// Settings over 1 MiB are refused before they are read.
+func TestPackRefusesGitSettingsOver1MiB(t *testing.T) {
+	needGit(t)
+	dir := newWorkRepo(t)
+	f, err := os.OpenFile(filepath.Join(dir, ".git", "config"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString("# " + strings.Repeat("x", 1<<20) + "\n")
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = PackFolder(context.Background(), dir, "site", "vm-ab12", filepath.Join(t.TempDir(), "in.tar"))
+	if err == nil || err.Error() != "site has git settings, .git/config, over 1 MiB, and cannot be copied into a reet microVM. Make them smaller, then try again" {
+		t.Fatal(err)
+	}
+}

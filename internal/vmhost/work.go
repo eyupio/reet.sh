@@ -184,8 +184,8 @@ func PackFolder(ctx context.Context, dir, name, vm, tarPath string) (err error) 
 		if !e.info.Mode().IsRegular() {
 			return fmt.Errorf("%s has git settings, %s, that are a link, and cannot be copied into a reet microVM. Put the file itself there instead", name, e.rel)
 		}
-		if entries[i].data, err = keylessSettings(ctx, root, e.rel, filepath.Dir(tarPath)); err != nil {
-			return fmt.Errorf("%s has git settings, %s, that git cannot read, and cannot be copied into a reet microVM. Repair them, then try again", name, e.rel)
+		if entries[i].data, err = keylessSettings(ctx, root, name, e.rel, filepath.Dir(tarPath)); err != nil {
+			return err
 		}
 	}
 	var total int64
@@ -358,15 +358,36 @@ func packOne(tw *tar.Writer, root *os.Root, e packEntry) error {
 	return nil
 }
 
-// gitSettings is whether rel, under .git, is a git directory's own settings: config or config.worktree beside a
-// HEAD, as in .git itself, a submodule's repository under .git/modules and a worktree's under .git/worktrees.
+// gitSettings is whether rel, under .git, is a git directory's own settings: config at the top of a git directory
+// (HEAD, objects and refs in it), as .git itself and a submodule's repository under .git/modules are, or
+// config.worktree in .git or a worktree's folder under .git/worktrees. Nothing under a git directory's refs or logs
+// counts: a branch may be called config, beside a HEAD.
 func gitSettings(root *os.Root, rel string) bool {
-	if base := path.Base(rel); base != "config" && base != "config.worktree" {
-		return false
+	dir, base := path.Dir(rel), path.Base(rel)
+	for d := dir; d != "." && d != "/"; d = path.Dir(d) {
+		if b := path.Base(d); (b == "refs" || b == "logs") && regular(root, path.Join(path.Dir(d), "HEAD")) {
+			return false
+		}
 	}
-	_, err := root.Lstat(path.Join(path.Dir(rel), "HEAD"))
-	return err == nil
+	switch base {
+	case "config":
+		objects, err := root.Lstat(path.Join(dir, "objects"))
+		refs, rerr := root.Lstat(path.Join(dir, "refs"))
+		return regular(root, path.Join(dir, "HEAD")) && err == nil && objects.IsDir() && rerr == nil && refs.IsDir()
+	case "config.worktree":
+		return (dir == ".git" || path.Dir(dir) == ".git/worktrees") && regular(root, path.Join(dir, "HEAD"))
+	}
+	return false
 }
+
+// regular is whether rel is a plain file.
+func regular(root *os.Root, rel string) bool {
+	info, err := root.Lstat(rel)
+	return err == nil && info.Mode().IsRegular()
+}
+
+// maxSettingsBytes caps a git settings file that is rewritten for a copy: real ones are a few KiB.
+const maxSettingsBytes = 1 << 20
 
 // userinfo is the user name and password of a URL: scheme://user:token@host.
 var userinfo = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)[^/?#\s]*@`)
@@ -376,10 +397,25 @@ var userinfo = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)[^/?#\s]*@`)
 // (extraHeader) or any setting named after a URL that carries a user name. tmp is a folder for git to read a copy in.
 // shortcut: a token a tool keeps under a key of its own (github.token and the like) is copied; drop such keys here if
 // one turns up.
-func keylessSettings(ctx context.Context, root *os.Root, rel, tmp string) ([]byte, error) {
-	data, err := root.ReadFile(rel)
+func keylessSettings(ctx context.Context, root *os.Root, name, rel, tmp string) ([]byte, error) {
+	tooLarge := fmt.Errorf("%s has git settings, %s, over 1 MiB, and cannot be copied into a reet microVM. Make them smaller, then try again", name, rel)
+	// O_NONBLOCK: a FIFO swapped in since it was listed opens at once, and is refused below rather than waited on.
+	in, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
+	}
+	defer in.Close()
+	if info, err := in.Stat(); err != nil || !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s changed while it was copied: it is no longer a file", rel)
+	} else if info.Size() > maxSettingsBytes {
+		return nil, tooLarge
+	}
+	data, err := io.ReadAll(io.LimitReader(in, maxSettingsBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxSettingsBytes {
+		return nil, tooLarge
 	}
 	f, err := os.CreateTemp(tmp, ".settings-")
 	if err != nil {
@@ -395,7 +431,7 @@ func keylessSettings(ctx context.Context, root *os.Root, rel, tmp string) ([]byt
 	}
 	out, err := workGit(ctx, tmp, nil, "config", "--file", f.Name(), "--no-includes", "--list", "-z")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s has git settings, %s, that git cannot read, and cannot be copied into a reet microVM. Repair them, then try again", name, rel)
 	}
 	quote := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\t", `\t`, "\b", `\b`)
 	quoteName := strings.NewReplacer(`\`, `\\`, `"`, `\"`) // a section's name has only these two escapes

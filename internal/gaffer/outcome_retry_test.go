@@ -419,7 +419,7 @@ func TestAnOutcomeCannotBeReadOrSteeredByAnotherAccountOrAViewer(t *testing.T) {
 		_, tries["tell"] = r.s.TellPipelineAgent(context.Background(), uid, created.ID, code.Key, strings.Repeat("c", 32), "Carry on.")
 		_, tries["stop following"] = r.s.StopFollowingOutcome(uid, created.ID, before.Revision)
 		_, tries["retry"] = r.s.RetryPipeline(uid, created.ID, code.Key, before.Revision)
-		_, tries["approve merge"] = r.s.ApproveMerge(uid, created.ID, code.Key, before.Revision)
+		_, tries["approve merge"] = r.s.ApproveMerge(uid, created.ID, code.Key, before.Revision, "")
 		tries["delete"] = r.s.DeleteOutcome(uid, created.ID, before.Revision)
 		for what, err := range tries {
 			if err == nil {

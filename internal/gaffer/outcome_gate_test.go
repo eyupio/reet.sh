@@ -66,7 +66,7 @@ func TestRetryingAPipelineThatWaitsForItsMergeDoesNotStartTheMerge(t *testing.T)
 		t.Fatalf("a merge goal was set without an approval: %q", g.Text)
 	}
 	// The person's approval still starts it.
-	if _, err = r.s.ApproveMerge(r.p.UserID, created.ID, ready.Key, mustOutcome(t, r, created.ID).Revision); err != nil {
+	if _, err = r.s.ApproveMerge(r.p.UserID, created.ID, ready.Key, mustOutcome(t, r, created.ID).Revision, ""); err != nil {
 		t.Fatal(err)
 	}
 	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 1 })
@@ -205,6 +205,41 @@ func TestAPullRequestMergedAtAnEarlierCommitDoesNotStopTheMerge(t *testing.T) {
 	}
 }
 
+// The person approves a merge and the answer is lost. Sent again with the same
+// request ID, at the revision the person saw, the approval is the one already
+// recorded: it answers as it did and starts nothing more. Another request at
+// that revision is refused as stale, as before.
+func TestAMergeApprovalAskedAgainIsRecordedOnce(t *testing.T) {
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	in := pipelineInput(r, false)
+	in.Sessions[0].Stages = []OutcomeStageInput{{Kind: "code", Tool: "opencode"}, {Kind: "merge", Tool: "opencode"}}
+	created, err := r.s.CreateOutcome(r.p.UserID, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" })
+	r.s.stageHandedOver(r.p.UserID, code.ConversationID, "Done.", "gaffer")
+	ready := r.mergeWaits(t, created.ID, 1)
+	seen := mustOutcome(t, r, created.ID).Revision
+	request := strings.Repeat("c", 32)
+	if _, err := r.s.ApproveMerge(r.p.UserID, created.ID, ready.Key, seen, "not-an-id"); err == nil {
+		t.Fatal("a malformed request ID was accepted")
+	}
+	if _, err := r.s.ApproveMerge(r.p.UserID, created.ID, ready.Key, seen, request); err != nil {
+		t.Fatal(err)
+	}
+	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 1 })
+	again, err := r.s.ApproveMerge(r.p.UserID, created.ID, ready.Key, seen, request)
+	if err != nil || !again.Sessions[0].MergeApproved {
+		t.Fatalf("the same approval again: %v %+v", err, again.Sessions[0])
+	}
+	if _, err := r.s.ApproveMerge(r.p.UserID, created.ID, ready.Key, seen, strings.Repeat("d", 32)); err == nil {
+		t.Fatal("another approval at a stale revision was accepted")
+	}
+	r.startsNothingMore(t, 2)
+}
+
 // A pipeline whose only or first stage is the merge is held at the gate like
 // any other: nothing is launched until the person approves.
 func TestAPipelineThatBeginsWithItsMergeWaitsForApproval(t *testing.T) {
@@ -217,7 +252,7 @@ func TestAPipelineThatBeginsWithItsMergeWaitsForApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	ready := r.mergeWaits(t, created.ID, 0)
-	if _, err = r.s.ApproveMerge(r.p.UserID, created.ID, ready.Key, mustOutcome(t, r, created.ID).Revision); err != nil {
+	if _, err = r.s.ApproveMerge(r.p.UserID, created.ID, ready.Key, mustOutcome(t, r, created.ID).Revision, ""); err != nil {
 		t.Fatal(err)
 	}
 	merge := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" })

@@ -1923,4 +1923,108 @@ func TestADeliveryIsHeldWhenItsProjectsPolicyCannotBeRead(t *testing.T) {
 	if conflictCode(err) != "delivery_policy" || !strings.Contains(err.Error(), "could not be read") {
 		t.Fatalf("accepting with the policy unread: %v", err)
 	}
+	// Nor can it be overridden: nothing says the project allows it.
+	in := decisionFor(r.evidenced(t, id, r.review(t, id), 220), "accept", 3)
+	in.Override = "The project is gone; merge it anyway."
+	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, id, "a", in); conflictCode(err) != "delivery_policy" {
+		t.Fatalf("overriding with the policy unread: %v", err)
+	}
+}
+
+// A person can accept a delivery the project's delivery policy holds back
+// only where the project allows overrides, with a reason. The override is
+// recorded with what it overrode, and the merge gate excuses that and nothing
+// more: a check failing later still holds the merge, and so does an override
+// the project no longer allows. What no override excuses (a pull request at
+// another commit) is refused with or without a reason.
+func TestAPersonOverridesTheDeliveryPolicyOnlyWhereTheProjectAllowsIt(t *testing.T) {
+	failing := prAt(func(p *terminalproto.InspectPull) { p.Checks[0].State = "FAILURE"; p.Threads.Open = 1 })
+	accept := func(t *testing.T, r *outcomeRig, id string, n byte, reason string) (store.GafferDeliveryDecision, error) {
+		in := decisionFor(r.evidenced(t, id, r.review(t, id), 200), "accept", n)
+		in.Override = reason
+		_, _, d, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, id, "a", in)
+		return d, err
+	}
+	start := func(t *testing.T, policy store.DeliveryPolicy, work func(string, bool) (terminalproto.InspectResult, error)) (*outcomeRig, string) {
+		r := outcomeFixture(t)
+		withPolicy(t, r, policy)
+		r.s.StartGoalSupervisor()
+		created, err := r.s.CreateOutcome(r.p.UserID, deliveryInput(r, false))
+		if err != nil {
+			t.Fatal(err)
+		}
+		toReview(t, r, created.ID)
+		r.starter.mu.Lock()
+		r.starter.work = work
+		r.starter.mu.Unlock()
+		return r, created.ID
+	}
+	t.Run("not allowed", func(t *testing.T) {
+		r, id := start(t, store.DeliveryPolicy{}, failing)
+		if v := r.review(t, id); v.CanOverride || len(v.PolicyAgainst) != 2 {
+			t.Fatalf("the review: can override %v, against %q", v.CanOverride, v.PolicyAgainst)
+		}
+		if _, err := accept(t, r, id, 1, "The test is flaky."); conflictCode(err) != "delivery_policy" || !strings.Contains(err.Error(), "does not allow overriding") {
+			t.Fatalf("an override the project does not allow: %v", err)
+		}
+	})
+	t.Run("another commit", func(t *testing.T) {
+		r, id := start(t, store.DeliveryPolicy{AllowOverride: true}, prAt(func(p *terminalproto.InspectPull) { p.HeadOID = strings.Repeat("e", 40) }))
+		if v := r.review(t, id); v.CanOverride {
+			t.Fatal("a pull request at another commit offered an override")
+		}
+		if _, err := accept(t, r, id, 1, "Merge it anyway."); conflictCode(err) != "delivery_policy" {
+			t.Fatalf("an override of a pull request at another commit: %v", err)
+		}
+	})
+	t.Run("allowed", func(t *testing.T) {
+		r, id := start(t, store.DeliveryPolicy{AllowOverride: true}, failing)
+		if v := r.review(t, id); !v.CanOverride || len(v.PolicyAgainst) != 2 {
+			t.Fatalf("the review: can override %v, against %q", v.CanOverride, v.PolicyAgainst)
+		}
+		if _, err := accept(t, r, id, 1, ""); conflictCode(err) != "delivery_policy" {
+			t.Fatalf("accepting with no reason: %v", err)
+		}
+		d, err := accept(t, r, id, 2, "  The test is flaky on main too.  ")
+		if err != nil || d.Override == nil || d.Override.Reason != "The test is flaky on main too." || !slices.Equal(d.Override.Checks, []string{"test"}) || d.Override.Threads != 1 || d.Override.ChangesRequested {
+			t.Fatalf("the override: %+v %v", d.Override, err)
+		}
+		r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
+		launches := len(r.starter.asked())
+		// A check failing since is not excused.
+		r.starter.mu.Lock()
+		r.starter.work = prAt(func(p *terminalproto.InspectPull) {
+			p.Checks[0].State, p.Checks[1].State, p.Threads.Open = "FAILURE", "FAILURE", 1
+		})
+		r.starter.mu.Unlock()
+		r.approveMerge(t, id)
+		back := r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "delivery_review" })
+		r.startsNothingMore(t, launches)
+		if !strings.Contains(back.Note, "check “lint” fails") || strings.Contains(back.Note, "“test”") || strings.Contains(back.Note, "thread") {
+			t.Fatalf("the merge gate's note after an override: %q", back.Note)
+		}
+		// Accepted again over both, it merges with them failing.
+		r.starter.mu.Lock()
+		r.starter.work = failing
+		r.starter.mu.Unlock()
+		if _, err := accept(t, r, id, 3, "Both are known to fail."); err != nil {
+			t.Fatal(err)
+		}
+		r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
+		r.approveMerge(t, id)
+		r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 3 })
+	})
+	t.Run("no longer allowed", func(t *testing.T) {
+		r, id := start(t, store.DeliveryPolicy{AllowOverride: true}, failing)
+		if _, err := accept(t, r, id, 1, "The test is flaky."); err != nil {
+			t.Fatal(err)
+		}
+		r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
+		withPolicy(t, r, store.DeliveryPolicy{})
+		r.approveMerge(t, id)
+		back := r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "delivery_review" })
+		if !strings.Contains(back.Note, "check “test” fails") {
+			t.Fatalf("an override the project no longer allows let it merge: %q", back.Note)
+		}
+	})
 }

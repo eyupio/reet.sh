@@ -51,18 +51,41 @@ export function nextWords(next: DeliveryReview['next']): string {
 }
 
 /** The confirmation for Accept: it names how many criteria are not Passed when any are. */
-export function acceptConfirm(review: Pick<DeliveryReview, 'criteria' | 'commit' | 'title' | 'next'>): { title: string; body: string; confirmLabel: string } {
+export function acceptConfirm(review: Pick<DeliveryReview, 'criteria' | 'commit' | 'title' | 'next' | 'policyAgainst' | 'canOverride'>): { title: string; body: string; confirmLabel: string } {
   const count = statusCount(review)
+  const held = policyHeld(review)
   const commit = review.commit ? `commit ${shortCommit(review.commit)} of “${review.title}”` : `the work of “${review.title}”, which has no Git commit`
   const parts: string[] = []
   if (count.needsWork) parts.push(`${count.needsWork} ${count.needsWork === 1 ? 'needs' : 'need'} work`)
   if (count.unverified) parts.push(`${count.unverified} unverified`)
   const gap = count.notPassed ? ` ${count.notPassed} of ${count.total} ${count.total === 1 ? 'criterion is' : 'criteria are'} not Passed (${parts.join(', ')}).` : ''
+  if (held && review.canOverride) {
+    return {
+      title: 'Override the delivery policy?',
+      body: `You are accepting ${commit} although ${held}.${gap} Your reason is recorded with the decision, and the merge is held back again if anything else stands against it. ${nextWords(review.next)}`,
+      confirmLabel: 'Override and accept',
+    }
+  }
   return {
     title: count.notPassed ? `Accept with ${count.notPassed} not Passed?` : 'Accept this delivery?',
     body: `You are accepting ${commit}.${gap} ${nextWords(review.next)}`,
     confirmLabel: count.notPassed ? 'Accept anyway' : 'Accept delivery',
   }
+}
+
+/** What the project's delivery policy holds against accepting, as one phrase, or ''. */
+export function policyHeld(review: Pick<DeliveryReview, 'policyAgainst'>): string {
+  const items = review.policyAgainst ?? []
+  return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`
+}
+
+/** What the card says about the project's delivery policy before accepting, or '': why accepting is refused, or that the
+ *  person may override it. */
+export function policyLine(review: Pick<DeliveryReview, 'policyAgainst' | 'canOverride'>): string {
+  const held = policyHeld(review)
+  if (!held) return ''
+  const said = `The project's delivery policy holds this delivery back: ${held}.`
+  return review.canOverride ? `${said} This project lets you override it, giving a reason.` : `${said} Put that right, or send the delivery back.`
 }
 
 /** Why a send-back cannot be sent yet, or ''. Notes are required when no criterion needs work. */
@@ -131,10 +154,10 @@ export function noCommitWords(state: DeliveryReview['commitState']): string {
 export const EDITABLE_STATES = ['waiting', 'following', 'delivery_review', 'unfollowed', 'ready_to_merge']
 
 /** One decision as the history reads: "Accepted on 9f2c1ab by Paul" with the notes beside it. */
-export function decisionLine(d: { decision: string; commit?: string; byName?: string; stage?: string }): string {
+export function decisionLine(d: { decision: string; commit?: string; byName?: string; stage?: string; override?: unknown }): string {
   const who = d.byName ? ` by ${d.byName}` : ''
   const commit = d.commit ? ` on ${shortCommit(d.commit)}` : ' with no Git commit'
-  return d.decision === 'accept' ? `Accepted${commit}${who}` : `Sent back${d.stage ? ` to ${d.stage}` : ''}${commit}${who}`
+  return d.decision === 'accept' ? `${d.override ? 'Accepted over the delivery policy' : 'Accepted'}${commit}${who}` : `Sent back${d.stage ? ` to ${d.stage}` : ''}${commit}${who}`
 }
 
 /** The request ID of one attempt, kept while the same attempt is tried again. A request that may have arrived (a lost
@@ -155,9 +178,10 @@ function criteriaNamed(numbers: number[]): string {
 
 /** Why the delivery cannot be accepted yet, or '': a criterion with no evidence for the commit in hand is not accepted,
  *  as the server refuses it too. Evidence of an earlier commit does not count. */
-export function acceptBlocker(review: Pick<DeliveryReview, 'criteria'>): string {
+export function acceptBlocker(review: Pick<DeliveryReview, 'criteria' | 'policyAgainst' | 'canOverride'>): string {
   const bare = review.criteria.flatMap((item, at) => (item.evidence ?? []).some(ev => !ev.historical) ? [] : [at + 1])
-  return bare.length ? `Add evidence for ${criteriaNamed(bare)} before accepting: a note on what you checked is enough.` : ''
+  if (bare.length) return `Add evidence for ${criteriaNamed(bare)} before accepting: a note on what you checked is enough.`
+  return review.canOverride ? '' : policyLine(review)
 }
 
 /** Why Gaffer left the decision to the person after the verify stage, from the pipeline's note, or ''. */

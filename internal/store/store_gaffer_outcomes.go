@@ -341,6 +341,19 @@ type GafferDeliveryDecision struct {
 	Stage            string            `json:"stage,omitempty"`
 	Statuses         map[string]string `json:"statuses,omitempty"`
 	Failed           []string          `json:"failed,omitempty"`
+	// Override is set on an acceptance a person made against the project's
+	// delivery policy, where the project allows overrides: why, and what it
+	// overrode, so the merge gate excuses that and nothing more.
+	Override *GafferDeliveryOverride `json:"override,omitempty"`
+}
+
+// GafferDeliveryOverride is what one acceptance overrode: the failing checks
+// by name, the number of review threads open and a change request.
+type GafferDeliveryOverride struct {
+	Reason           string   `json:"reason"`
+	Checks           []string `json:"checks,omitempty"`
+	Threads          int      `json:"threads,omitempty"`
+	ChangesRequested bool     `json:"changesRequested,omitempty"`
 }
 
 // GafferApprovalAsk is a controlling agent's request for the person's approval.

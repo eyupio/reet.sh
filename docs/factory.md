@@ -671,7 +671,11 @@ per line; the others are then not held against a delivery, and a named check tha
 the merge. A named check is also waited for while the branch has no pull request. Each of the other three can be allowed for the
 project. Every change to the policy is recorded in Activity, and so is a project added with a policy of its own. If the
 project cannot be read (it was removed, say), its deliveries are held for you: accepting is refused and nothing merges,
-saying why, and you can still send the work back or stop the outcome.
+saying why, and you can still send the work back or stop the outcome. A project can also allow overriding the policy. The card then says what holds the delivery back, and
+**Accept delivery** asks why you are overriding it; the reason is recorded with the decision and in Activity. An override
+covers only what it named: a check that fails later, or a new review thread, holds the merge back again, and it stops
+counting if the project stops allowing overrides. A project that cannot be read cannot be overridden either. Only you can
+override: Gaffer and an MCP connection never do.
 
 **Accepting the delivery is not approving the merge**: a pipeline that
 waits for your approval then stops at **Ready to merge**, where **Approve the merge** is still its own action, and one

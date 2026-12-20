@@ -167,3 +167,19 @@ test('the verify stage stopping for the person, and Gaffer’s own decisions, ar
   assert.equal(d.byGaffer({ byName: 'Gaffer' }), true)
   assert.equal(d.byGaffer({ by: 3, byName: 'Gaffer' }), false)
 })
+
+test('the delivery policy refuses accepting, or offers an override with a reason, and an override is named in the record', () => {
+  const held = review(['passed'], { criteria: [{ id: 'c1', text: 'c1', status: 'passed', evidence: [{ id: 'e', kind: 'note', at: 1 }] }], policyAgainst: ['the check “test” fails on this commit', 'the pull request has a review thread open'] })
+  assert.equal(d.policyHeld(held), 'the check “test” fails on this commit and the pull request has a review thread open')
+  assert.equal(d.acceptBlocker(held), "The project's delivery policy holds this delivery back: the check “test” fails on this commit and the pull request has a review thread open. Put that right, or send the delivery back.")
+  const allowed = { ...held, canOverride: true }
+  assert.equal(d.acceptBlocker(allowed), '')
+  assert.match(d.policyLine(allowed), /This project lets you override it, giving a reason\.$/)
+  const ask = d.acceptConfirm(allowed)
+  assert.equal(ask.title, 'Override the delivery policy?')
+  assert.equal(ask.confirmLabel, 'Override and accept')
+  assert.match(ask.body, /although the check “test” fails on this commit and the pull request has a review thread open\. Your reason is recorded/)
+  assert.equal(d.acceptConfirm(review(['passed'])).title, 'Accept this delivery?')
+  assert.equal(d.policyLine(review(['passed'])), '')
+  assert.equal(d.decisionLine({ decision: 'accept', commit: COMMIT, byName: 'Ada', override: { reason: 'Flaky.' } }), 'Accepted over the delivery policy on 9f2c1ab by Ada')
+})

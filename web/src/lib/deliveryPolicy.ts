@@ -3,7 +3,7 @@
 // pass, an open review thread and a change request hold the delivery back, and Gaffer accepts only a verify that ran on
 // another agent or model than the work. No imports, so the dialog and its test share it as it is.
 
-export type DeliveryPolicy = { requiredChecks?: string; allowOpenThreads?: boolean; allowChangesRequested?: boolean; allowSameReviewer?: boolean }
+export type DeliveryPolicy = { requiredChecks?: string; allowOpenThreads?: boolean; allowChangesRequested?: boolean; allowSameReviewer?: boolean; allowOverride?: boolean }
 export type PolicyFields = Required<DeliveryPolicy>
 
 export const MAX_REQUIRED_CHECKS = 20
@@ -11,7 +11,7 @@ const MAX_CHECK_BYTES = 100
 
 /** The editor's fields for a policy as read, an absent one (an older controller) being the default. */
 export const policyFields = (p?: DeliveryPolicy): PolicyFields => ({
-  requiredChecks: p?.requiredChecks ?? '', allowOpenThreads: !!p?.allowOpenThreads, allowChangesRequested: !!p?.allowChangesRequested, allowSameReviewer: !!p?.allowSameReviewer,
+  requiredChecks: p?.requiredChecks ?? '', allowOpenThreads: !!p?.allowOpenThreads, allowChangesRequested: !!p?.allowChangesRequested, allowSameReviewer: !!p?.allowSameReviewer, allowOverride: !!p?.allowOverride,
 })
 
 /** The check names, one per line, trimmed, without blank lines or repeats, as the server keeps them. */
@@ -25,6 +25,7 @@ export function cleanPolicy(p: PolicyFields): DeliveryPolicy {
   if (p.allowOpenThreads) out.allowOpenThreads = true
   if (p.allowChangesRequested) out.allowChangesRequested = true
   if (p.allowSameReviewer) out.allowSameReviewer = true
+  if (p.allowOverride) out.allowOverride = true
   return out
 }
 
@@ -46,5 +47,6 @@ export function policyWords(p: PolicyFields): string {
   if (p.allowOpenThreads) out.push('open threads allowed')
   if (p.allowChangesRequested) out.push('changes requested allowed')
   if (p.allowSameReviewer) out.push('Gaffer may accept a verify on the same agent')
+  if (p.allowOverride) out.push('you may override it with a reason')
   return out.join(' · ')
 }

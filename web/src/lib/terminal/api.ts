@@ -489,7 +489,7 @@ export type FolderProject = {
   /** Only in the single read (`getFolderProject`), for the edit form. */
   starterPrompt?: string
   /** What a Factory delivery here is held to (deliveryPolicy.ts); absent from an older controller, which means the default. */
-  deliveryPolicy?: { requiredChecks?: string; allowOpenThreads?: boolean; allowChangesRequested?: boolean; allowSameReviewer?: boolean }
+  deliveryPolicy?: { requiredChecks?: string; allowOpenThreads?: boolean; allowChangesRequested?: boolean; allowSameReviewer?: boolean; allowOverride?: boolean }
   /** The one-time notice from moving saved Projects here: the names of the other Projects with this folder whose shared
    * prompts were not kept ("A, B"), or "". Show it once; an update with `note: ''` clears it. */
   note: string

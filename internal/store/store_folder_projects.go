@@ -141,6 +141,10 @@ type DeliveryPolicy struct {
 	// AllowSameReviewer lets Gaffer accept a verify that ran on the same agent
 	// and model as the work.
 	AllowSameReviewer bool `json:"allowSameReviewer,omitempty"`
+	// AllowOverride lets the person, never Gaffer or an MCP connection,
+	// accept a delivery the policy holds back, giving a reason. An override
+	// counts only while this stays on.
+	AllowOverride bool `json:"allowOverride,omitempty"`
 }
 
 // MaxRequiredChecks and maxRequiredCheckBytes bound a policy's check names.
@@ -180,7 +184,7 @@ func (d DeliveryPolicy) Checks() []string {
 
 // column is the policy as stored: "" for the default, else its JSON.
 func (d DeliveryPolicy) column() string {
-	if d.AllowOpenThreads || d.AllowChangesRequested || d.AllowSameReviewer || d.RequiredChecks != "" {
+	if d != (DeliveryPolicy{}) {
 		raw, _ := json.Marshal(d)
 		return string(raw)
 	}

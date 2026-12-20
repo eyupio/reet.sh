@@ -629,7 +629,7 @@ try {
   }
   // A VM already made for an item is found again after a reload, whether its start failed or came back not started, and
   // is let go only once a session started in it.
-  for (const first of ['refused', 'not started', 'started']) {
+  for (const first of ['refused', 'not started', 'started', 'moved out']) {
     const vmCaps = { ...caps, vmMake: true, vmEnd: true, vmHost: { maxVMs: 2, cpus: 2, memoryMiB: 4096, diskGiB: 20, signIns: ['GH_TOKEN'] } }
     const clones = []
     const vmProject = { ...project('vp1', 'Reet', '/home/ubuntu/reet/repos/reet', 'vm1'), origin: 'acme/reet', cloned: true, temporary: true }
@@ -640,16 +640,22 @@ try {
       '/api/v2/machines/vm1/uploads': () => ({ headers: { 'X-Reet-Upload-Path': encodeURIComponent('/tmp/reference.png'), 'X-Reet-Upload-Reference': encodeURIComponent('@/tmp/reference.png') } }),
     }
     const { page, context, box, errors } = await workspace(1440, 'light', false, '/', more, { machines: [{ agentId: 'm1', host: 'Studio', ready: true, serverEnabled: true, capabilities: vmCaps }], drafts: [draft('draft-vm', 'Reuse my VM', 'Try it again.', { vm: true, vmFrom: 'github' })] })
-    box.startAnswer = n => n > 1 ? undefined : first === 'refused' ? { status: 502, json: { error: 'bad gateway' } } : first === 'not started' ? { ...session('started-draft-vm', 'Reuse my VM'), state: 'ended' } : undefined
+    box.startAnswer = n => n > 1 ? undefined : first === 'refused' || first === 'moved out' ? { status: 502, json: { error: 'bad gateway' } } : first === 'not started' ? { ...session('started-draft-vm', 'Reuse my VM'), state: 'ended' } : undefined
     const start = () => page.locator('.session-card').filter({ hasText: 'Reuse my VM' }).getByRole('button', { name: 'Start', exact: true }).click()
     await start()
     await expect.poll(() => box.starts.length).toBe(1)
     expect(clones).toHaveLength(1)
     // The item is back in the backlog, as when its session is gone.
     box.drafts.find(d => d.id === 'draft-vm').sessionId = ''; box.sessions = box.sessions.filter(x => x.id !== 'started-draft-vm')
+    // Edited to run on the machine since its VM was made, so that VM is not used.
+    if (first === 'moved out') box.drafts.find(d => d.id === 'draft-vm').vm = false
     await page.reload()
     await expect(page.locator('.session-card').filter({ hasText: 'Reuse my VM' })).toBeVisible()
-    if (first === 'started') {
+    if (first === 'moved out') {
+      await start(); await expect.poll(() => box.starts.length).toBe(2)
+      expect(clones).toHaveLength(1)
+      expect(box.starts[1].vmProjectId).toBeFalsy()
+    } else if (first === 'started') {
       // Started, so the VM is the session's: a second start of the item would make its own.
       await start(); await expect.poll(() => box.starts.length).toBe(2)
       expect(clones).toHaveLength(2)

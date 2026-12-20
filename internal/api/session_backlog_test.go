@@ -344,6 +344,21 @@ func TestABacklogStartRefusesAnotherMachinesVM(t *testing.T) {
 	}
 }
 
+// An item switched back to the machine after its VM was made never starts in that VM.
+func TestABacklogStartRefusesAVMForAnItemNoLongerInOne(t *testing.T) {
+	f := launchAPIFixture(t, launchCaps("claude"))
+	d, p := vmBacklogItem(t, f, f.agent)
+	d.VM, d.VMFrom = false, ""
+	d, err := f.st.SaveSessionDraftFor(f.uid, d, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, out, raw := f.do(t, f.cookie, "POST", "/api/v2/session-backlog/"+d.ID+"/start", map[string]any{"version": d.Version, "prompt": d.Prompt, "vmProjectId": p.ID})
+	if code != 422 || out["code"] != "vm_project_mismatch" || len(f.sent()) != 0 {
+		t.Fatalf("%d %s %+v", code, raw, f.sent())
+	}
+}
+
 func TestABacklogStartInAVMNeedsItsVMProject(t *testing.T) {
 	f := launchAPIFixture(t, launchCaps("claude"))
 	d, _ := vmBacklogItem(t, f, f.agent)

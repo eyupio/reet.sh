@@ -276,7 +276,8 @@ func (s *server) sessionBacklogStart(w http.ResponseWriter, r *http.Request) {
 	if in.VMProjectID != "" {
 		p, err := s.st.FolderProjectFor(s.uid(r), in.VMProjectID)
 		_, parent, onVM := s.vmHostOf(s.uid(r), p.Host)
-		if err != nil || !p.Temporary || !onVM || parent.ID != cur.AgentID {
+		// An item edited back to the machine since its VM was made does not start in that VM.
+		if err != nil || curErr != nil || !cur.VM || !p.Temporary || !onVM || parent.ID != cur.AgentID {
 			writeJSON(w, 422, map[string]string{"error": "That microVM is not one of this machine's, so the item was not started.", "code": "vm_project_mismatch"})
 			return
 		}

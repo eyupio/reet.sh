@@ -48,14 +48,26 @@
   const id = $props.id()
   const life = new AbortController()
   const signal = () => AbortSignal.any([life.signal, AbortSignal.timeout(30_000)])
+  // A VM takes minutes to make, so waiting for one has the terminal starts' window, not a request's.
+  const vmSignal = () => AbortSignal.any([life.signal, AbortSignal.timeout(300_000)])
   // The project made on a VM for each backlog item that runs in one, for the page's life: a retry starts in the same VM and makes no second.
   // shortcut: the freeze lives in this browser only, so another device or cleared storage makes a second VM; a server field on the draft would hold across devices.
   // Kept in the browser too, as ids, so a reload finds the VM again while its project is still listed.
-  const vmProjects = new Map<string, FolderProject>()
+  // Each VM is kept with what it was made for, so an item edited since (another machine, project or source, or no VM) makes no use of it.
+  const madeFor = (d: SessionDraft) => `${d.agentId}|${d.projectId}|${d.vmFrom}`
+  const vmProjects = new Map<string, { project: FolderProject; made: string }>()
   const vmKey = () => `reet.sessionBoard.vm.${userId}`
-  const vmIds = (): Record<string, string> => { try { return JSON.parse(localStorage.getItem(vmKey()) || '{}') } catch { return {} } }
-  const keepVM = (draftId: string, projectId: string) => { try { const ids = vmIds(); if (projectId) ids[draftId] = projectId; else delete ids[draftId]; localStorage.setItem(vmKey(), JSON.stringify(ids)) } catch { /* Without storage a reload makes another VM. */ } }
-  const vmProjectOf = (draftId: string) => vmProjects.get(draftId) ?? projects.find(p => p.id === vmIds()[draftId])
+  const vmIds = (): Record<string, { id: string; made: string }> => { try { return JSON.parse(localStorage.getItem(vmKey()) || '{}') } catch { return {} } }
+  const keepVM = (draftId: string, project?: FolderProject, made = '') => {
+    if (project) vmProjects.set(draftId, { project, made }); else vmProjects.delete(draftId)
+    try { const ids = vmIds(); if (project) ids[draftId] = { id: project.id, made }; else delete ids[draftId]; localStorage.setItem(vmKey(), JSON.stringify(ids)) } catch { /* Without storage a reload makes another VM. */ }
+  }
+  const vmProjectOf = (d: SessionDraft) => {
+    if (!d.vm) return undefined
+    const made = madeFor(d), held = vmProjects.get(d.id), kept = vmIds()[d.id]
+    if (held) return held.made === made ? held.project : undefined
+    return kept?.made === made ? projects.find(p => p.id === kept.id) : undefined
+  }
   let drafts = $state<SessionDraft[] | undefined>(), problem = $state(''), notice = $state('')
   let view = $state<BoardView>('board'), sort = $state('newest'), compact = $state(true)
   let filters = $state(emptyFilters()), filtersOpen = $state(false)
@@ -294,15 +306,15 @@
         if (say) { baseAsk = { draft, say, host, confirmed: confirmedVersion }; return }
       }
       // The VM is made before the images are sent, because they go to it and not to the machine.
-      let vmProject = vmProjectOf(draft.id), uploadTo = draft.agentId
+      let vmProject = vmProjectOf(draft), uploadTo = draft.agentId
       if (draft.vm && !vmProject) {
         const machine = machines.find(m => m.agentId === draft.agentId), like = draft.projectId, folder = draft.vmFrom === 'folder'
         const wanted = projects.find(p => p.id === like)
-        const ready = await cloneForStart(draft.agentId, machine?.host ?? 'the machine', folder ? '' : wanted?.origin || wanted?.remote || '', projects, signal(), { vm: true, like, from: folder ? 'folder' : 'github', onwaiting: line => { phase = line } })
+        const ready = await cloneForStart(draft.agentId, machine?.host ?? 'the machine', folder ? '' : wanted?.origin || wanted?.remote || '', projects, vmSignal(), { vm: true, like, from: folder ? 'folder' : 'github', onwaiting: line => { phase = line } })
         if (life.signal.aborted) return
         if ('signedout' in ready) { onsignedout(); return }
-        if ('sentence' in ready) { notice = ready.sentence; return }
-        vmProject = ready.project; vmProjects.set(draft.id, vmProject); keepVM(draft.id, vmProject.id)
+        if ('sentence' in ready) { notice = ready.sentence || 'The new microVM took too long. A microVM may still have been made; reet removes an unused one after about half an hour.'; return }
+        vmProject = ready.project; keepVM(draft.id, vmProject, madeFor(draft))
       }
       if (vmProject) uploadTo = vmProject.host
       let prompt = draft.preparedPrompt || draft.prompt
@@ -324,7 +336,7 @@
       const session = await startDraft(draft, prompt, signal(), vmProject?.id)
       const notStarted = notStartedText(session.state)
       // Only a session that started is done with its VM; one that did not start is tried again in the same VM.
-      if (!notStarted) keepVM(draft.id, '')
+      if (!notStarted) keepVM(draft.id)
       notice = notStarted || `Started “${draft.title}”. You’ll find it in Active.`
       await Promise.all([load(), onchanged()])
     } catch (e) {
@@ -336,7 +348,7 @@
     if (!removing || deleteBusy) return
     const draft = removing; deleteBusy = true
     try {
-      await deleteDraft(draft, signal()); keepVM(draft.id, ''); generation++; drafts = (drafts ?? []).filter(d => d.id !== draft.id); pruneImages(drafts)
+      await deleteDraft(draft, signal()); keepVM(draft.id); generation++; drafts = (drafts ?? []).filter(d => d.id !== draft.id); pruneImages(drafts)
       removing = null; notice = 'Backlog item deleted.'
     } catch (e) { error(e); notice = e instanceof TerminalError ? e.message : "Couldn't delete that item."; removing = null; await load() }
     finally { deleteBusy = false }

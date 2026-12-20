@@ -982,7 +982,11 @@
         await onprojectadded?.(ready.project)
         // Each project starts from its own default branch, and a copy has no worktree (toCreate sends none for it).
         const req = toCreate({ ...was, projectIds: [ready.project.id], branch: '', worktree: true }, ready.project, held.requestId, held.token, profile)
-        await createTerminal(req.agentId, req.requestId, req.title, 100, 30, AbortSignal.any([life.signal, AbortSignal.timeout(15000)]), req.launch)
+        const session = await createTerminal(req.agentId, req.requestId, req.title, 100, 30, AbortSignal.any([life.signal, AbortSignal.timeout(15000)]), req.launch)
+        if (life.signal.aborted) return
+        // Answered, but the machine did not start it: that request is done, and the next Start tries again in the same microVM.
+        const notStarted = notStartedText(session.state)
+        if (notStarted) { redraw(held.project.id); failures.push(`${p.name}: ${notStarted}`); continue }
         startedIds.push(p.id); vmMade.delete(p.id)
       } catch (e) {
         if (life.signal.aborted) return

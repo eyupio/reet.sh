@@ -1735,6 +1735,38 @@ try {
   await context.close()
  }
 
+ if (run('in several projects, a session the machine ended at once is not counted as started and is asked for again in its microVM')) {
+  const vmCaps = {vmMake:true, vmEnd:true, vmHost:{maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20,signIns:['GH_TOKEN']}}
+  const clones = [], ends = {}
+  const routes = {
+   '/api/v2/terminal/machines': () => ({machines:[{agentId:'a1',host:'studio',ready:true,serverEnabled:true,capabilities:caps(vmCaps)}], vms:clones.length ? [{agentId:'vm1',host:'vm-a41f.studio',parentId:'a1',ready:true,serverEnabled:true,capabilities:caps()}] : []}),
+   '/api/v2/folder-projects/from-github': request => {
+    const body = request.postDataJSON(); clones.push(body)
+    const id = `${'c'.repeat(31)}${clones.length}`
+    ends[id] = fproject(`vp${clones.length}`,`vm-${clones.length}`,'vm1',`/home/ubuntu/reet/repos/acme/${body.like}`,{name:body.like,origin:`acme/${body.like}`,cloned:true,temporary:true})
+    box.projects.push(ends[id])
+    return {status:202, json:{cloneId:id, dir:'~/reet/repos/acme/x'}}
+   },
+  }
+  for (const n of [1,2,3]) routes[`/api/v2/folder-projects/clones/${'c'.repeat(31)}${n}`] = () => ({state:'done', project:ends[`${'c'.repeat(31)}${n}`]})
+  const {context,page,errors,box} = await launch({projects:[fproject('fp1','Store rewrite','a1','/home/dev/store',{remote:'acme/store'}), fproject('fp3','Site','a1','/home/dev/site',{remote:'acme/site',position:2})], routes,
+   answer: (body, n) => n === 1 ? session('ended-1', body.agentId, body.title, {state:'ended', createdAt:Date.now(), updatedAt:Date.now()}) : session(`vm-${body.requestId.slice(0,8)}`, body.agentId, body.title, {createdAt:Date.now(),updatedAt:Date.now()})})
+  await page.goto(`${base}/?projects=fp1,fp3`); await openQuick(page)
+  await expect.poll(() => sentenceText(page)).toContain('on 2 projects at studio in a reet microVM each')
+  await prompt(page).fill('Tidy up')
+  await startButton(page).click()
+  await expect(bar(page).locator('.status')).toContainText('Started 1 of 2 sessions.')
+  await expect(bar(page).locator('.status')).toContainText("didn't start the agent")
+  // That request is done: Start again is a new one, for that project only, in the microVM already made.
+  await startButton(page).click()
+  await expect.poll(() => box.posts.length).toBe(3)
+  expect(clones).toHaveLength(2)
+  expect(box.posts[2].requestId).not.toBe(box.posts[0].requestId)
+  expect(box.posts[2].projectId).toBe(box.posts[0].projectId)
+  expect(errors).toEqual([])
+  await context.close()
+ }
+
  if (run('a session the machine ended at once is asked for again as a new request, in the same microVM')) {
   const vmCaps = {vmMake:true, vmEnd:true, vmHost:{maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20,signIns:['GH_TOKEN']}}
   const clones = [], ends = {}

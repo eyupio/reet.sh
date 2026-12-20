@@ -83,8 +83,8 @@ characterisation.
     `eachInVm` outcome: VM capacity and the GitHub token are checked at the first launch, not before. The loop fails a pipeline whose VM
     cannot be made rather than starting it on the host (`prepareVM`). That relies on ordering in `runOutcomeSession`, not on an
     explicit guard. *Guard added in FACTORY-LAUNCH-3B:* `runOutcomeSession` fails a microVM pipeline with no ready VM before
-    it launches anything. Without it, a pipeline with an unsure launch record and no VM started on the host. The `AddPipelines` check is
-    still to do. *Evidence:* code reading. *Slice:* 3B (never fall back to the host).
+    it launches anything. Without it, a pipeline with an unsure launch record and no VM started on the host. *Resolved in CONTINUE-VM-3B:* `AddPipelines` runs
+    `vmRoom` for an each-in-a-VM outcome before saving. *Evidence:* code reading. *Slice:* 3B (never fall back to the host).
 11. **A machine without session MCP drops it silently.** The broker removes a Factory stage's session MCP when the machine does not
     offer it (`CreateSessionReserved`). The stage starts without reet's tools and says nothing. *Evidence:* code reading. *Slice:* 3A-3
     (show it) or 3B.

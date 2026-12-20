@@ -252,3 +252,38 @@ func TestAPipelineWithoutItsVMNeverStartsOnTheMachine(t *testing.T) {
 		}
 	}
 }
+
+// Pipelines added to an outcome whose pipelines each work in a microVM are
+// checked for room as a new plan is, before anything is saved.
+func TestPipelinesAddedToAVMOutcomeNeedRoomFirst(t *testing.T) {
+	r := outcomeFixture(t)
+	vms := &vmsFake{known: true, free: 2}
+	r.s.SetPipelineVMs(vms)
+	r.s.StartGoalSupervisor()
+	github, err := r.st.CreateFolderProjectFor(r.p.UserID, store.FolderProject{Host: r.project.Host, Dir: "/work/hub", Name: "hub", IsRepo: true, Origin: "acme/hub"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := r.in
+	in.ProjectID, in.EachInVM = github.ID, true
+	created, err := r.s.CreateOutcome(r.p.UserID, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vms.mu.Lock()
+	vms.free = 0
+	vms.mu.Unlock()
+	add := AddPipelinesInput{Confirmed: true, Sessions: []OutcomeSession{{Title: "Export history", Prompt: "Add an export history page. Do not merge."}}}
+	if _, err := r.s.AddPipelines(r.p.UserID, created.ID, add); err == nil || !strings.Contains(err.Error(), "0 free microVM places") {
+		t.Fatalf("added with no room: %v", err)
+	}
+	if o := mustOutcome(t, r, created.ID); len(o.Sessions) != 2 {
+		t.Fatalf("the refused pipeline was saved: %d pipelines", len(o.Sessions))
+	}
+	vms.mu.Lock()
+	vms.free = 1
+	vms.mu.Unlock()
+	if _, err := r.s.AddPipelines(r.p.UserID, created.ID, add); err != nil {
+		t.Fatalf("added with room: %v", err)
+	}
+}

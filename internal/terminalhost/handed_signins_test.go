@@ -194,6 +194,25 @@ func TestHandedEnvInAFencedGuestAddsTheProxyEnvironment(t *testing.T) {
 	}
 }
 
+// The agent's own git and gh run with HOME, PATH and LANG only: in a fenced guest they need the proxy as well, or a
+// clone into the VM goes direct, where there is no network device, and fails.
+func TestGitAndGHInAFencedGuestGoOutByTheProxy(t *testing.T) {
+	handedAt(t, filepath.Join(t.TempDir(), "none"))
+	for name, env := range map[string]func() []string{"git": networkGitEnv, "gh": ghEnvironment} {
+		if slices.Contains(env(), "HTTPS_PROXY=http://127.0.0.1:3128") {
+			t.Fatalf("%s unfenced: %q", name, env())
+		}
+	}
+	fenced(t)
+	for name, env := range map[string]func() []string{"git": networkGitEnv, "gh": ghEnvironment} {
+		for _, entry := range vmhost.FenceEnv {
+			if !slices.Contains(env(), entry) {
+				t.Fatalf("%s fenced lacks %s: %q", name, entry, env())
+			}
+		}
+	}
+}
+
 // REET_ names are reet's own, such as the proxy's authority: a session is never handed one.
 func TestHandedEnvNeverHandsAReetName(t *testing.T) {
 	ghOnPath(t)

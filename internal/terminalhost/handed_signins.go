@@ -102,8 +102,18 @@ func handedGitHubEnv() []string {
 	return nil
 }
 
-// ghEnvironment is what gh runs with: the three variables git keeps, and a
-// VM's handed GitHub sign-in.
+// ghEnvironment is what gh runs with: the three variables git keeps, a VM's
+// handed GitHub sign-in, and a fenced guest's proxy.
 func ghEnvironment() []string {
-	return append(gitEnvironment(os.Environ()), handedGitHubEnv()...)
+	return append(append(gitEnvironment(os.Environ()), handedGitHubEnv()...), guestFenceEnv()...)
+}
+
+// guestFenceEnv is the proxy a fenced guest goes out by, for the git and gh
+// reet runs itself: their environment is cut to HOME, PATH and LANG, so the
+// agent's own proxy settings never reach them.
+func guestFenceEnv() []string {
+	if !vmhost.InFencedGuest() {
+		return nil
+	}
+	return vmhost.FenceEnv
 }

@@ -48,6 +48,23 @@ test binary's version is pinned in `TestMain`, since asking it would run the sui
 Reaches. The machine's reet; the line appears after the next `prepare` with a reet that has it. Not checked live: the
 template here was left as dev 1a6d695 made it, rather than made again with a branch build.
 
+### Found 3: a clone into a fenced VM never used the proxy
+
+After the controller was restarted (so the machine reconnected and its report was current), test A made a VM, the VM
+enrolled, and the start failed: "Couldn't clone eyupio/reet.sh on vm-0928.PROD_Snicket." (and again on vm-0c80). The
+VM's `egress.log`, copied before the VM was removed, had dev.reet.sh and the relay spliced and no github.com at all:
+the clone never asked the proxy.
+
+Root cause. The agent in a fenced guest has the fence's proxy settings (since M it restarts itself with them), but the
+git and gh it runs for a clone, a fetch or a repository list are given an environment of HOME, PATH and LANG only
+(`gitEnvironment`), plus the handed GitHub sign-in. So they went direct, and a fenced guest has no network device.
+Sessions were not affected: `HandedEnv` adds `vmhost.FenceEnv` to an agent's environment.
+
+Changed. `networkGitEnv` and `ghEnvironment` add `vmhost.FenceEnv` in a fenced guest (`guestFenceEnv`).
+`TestGitAndGHInAFencedGuestGoOutByTheProxy` fails without it. `go vet` and `go test ./internal/terminalhost`.
+
+Reaches. The reet in the VM template: a VM runs the template's reet.
+
 ### Results so far
 
 - A: refused (Found 1). To retest once the machine has reconnected or runs the fix.

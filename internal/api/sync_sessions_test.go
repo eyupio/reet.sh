@@ -45,8 +45,14 @@ func (f *browseAPI) vmCred(t *testing.T, parent, name string) machineCred {
 // machineStart posts body to the route as the machine whose credential who is, as reet agent session start does.
 func (f *browseAPI) machineStart(t *testing.T, who machineCred, body map[string]any) (int, map[string]any) {
 	t.Helper()
+	return f.machinePost(t, who, syncSessionsPath, body)
+}
+
+// machinePost posts body to path as the machine whose credential who is.
+func (f *browseAPI) machinePost(t *testing.T, who machineCred, path string, body map[string]any) (int, map[string]any) {
+	t.Helper()
 	raw, _ := json.Marshal(body)
-	r := httptest.NewRequest("POST", syncSessionsPath, strings.NewReader(string(raw)))
+	r := httptest.NewRequest("POST", path, strings.NewReader(string(raw)))
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("X-Reet-Version", "test")
 	for h := who.headers(); len(h) > 1; h = h[2:] {
@@ -195,5 +201,39 @@ func TestAPersonalTokenCannotStartSessionsThisWay(t *testing.T) {
 	}
 	if sent := f.sentRequests(); len(sent) != 0 {
 		t.Fatalf("the machines were asked %+v", sent)
+	}
+}
+
+func TestAMachineListsAndEndsItsOwnSessions(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{caps: vmReady})
+	f.savedLike(t, "acme/site")
+	studio := f.codeEnrolled(t, "studio", f.agent)
+	desktop := f.codeEnrolled(t, "desktop", "")
+	started := f.machineStartAndWait(t, studio, map[string]any{"requestId": strings.Repeat("e", 32), "project": "site", "agent": "opencode", "prompt": "Hi"})
+	id := started["session"].(map[string]any)["id"].(string)
+	vms, _ := f.st.VMsOf(f.uid, f.agent)
+	// A session in one of its VMs is the machine's, with the VM's name; another machine sees none of it.
+	code, got := f.machinePost(t, studio, syncSessionsPath+"/list", map[string]any{})
+	list, _ := got["sessions"].([]any)
+	if code != 200 || len(list) != 1 {
+		t.Fatalf("studio's list: %d %v", code, got)
+	}
+	one := list[0].(map[string]any)
+	if one["id"] != id || one["host"] != vms[0].Host || one["vm"] != true || one["agent"] != "opencode" || one["state"] != "running" {
+		t.Fatalf("the session: %v", one)
+	}
+	if code, got := f.machinePost(t, desktop, syncSessionsPath+"/list", map[string]any{}); code != 200 || len(got["sessions"].([]any)) != 0 {
+		t.Fatalf("desktop's list: %d %v", code, got)
+	}
+	if code, got := f.machinePost(t, desktop, syncSessionsPath+"/end", map[string]any{"id": id}); code != http.StatusNotFound ||
+		got["error"] != "No session that has not ended on desktop or its reet microVMs has the id "+id+". reet agent session list shows them." {
+		t.Fatalf("desktop's end: %d %v", code, got)
+	}
+	// The start of an id is enough.
+	if code, got := f.machinePost(t, studio, syncSessionsPath+"/end", map[string]any{"id": id[:8]}); code != 200 || got["id"] != id || got["host"] != vms[0].Host {
+		t.Fatalf("studio's end: %d %v", code, got)
+	}
+	if session, err := f.st.TerminalSessionFor(f.uid, id); err != nil || session.State == "running" {
+		t.Fatalf("after the end: %+v %v", session, err)
 	}
 }

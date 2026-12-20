@@ -419,6 +419,9 @@ func TestAgentVMPrepareHandsOverWhatTheOwnerAsked(t *testing.T) {
 	if len(o.Setup) != 2 || string(o.Setup[1]) != "#!/bin/sh\nnpm install -g something\n" {
 		t.Fatalf("setup: %q", o.Setup)
 	}
+	if c, err := loadAgentConfig(config); err != nil || !c.VMs.TemplateSetup || c.VMs.TemplateAgent != "claude" {
+		t.Fatalf("what the template holds was not kept: %+v %v", c.VMs, err)
+	}
 	// The installer is fetched to a file and then run, never piped into a shell half-read.
 	claude := string(o.Setup[0])
 	for _, line := range []string{"#!/bin/sh\nset -eu\n", "curl -fsSL https://claude.ai/install.sh -o ", "\nbash ", "\nsudo ln -sf \"$HOME/.local/bin/claude\" /usr/local/bin/claude\n"} {
@@ -438,6 +441,9 @@ func TestAgentVMPrepareHandsOverWhatTheOwnerAsked(t *testing.T) {
 	out = vmOK(t, config, "prepare", "--image", image)
 	if strings.Contains(out, "Fetching") || *fetched != 1 {
 		t.Fatalf("an image was fetched though one was given: %q", out)
+	}
+	if c, err := loadAgentConfig(config); err != nil || c.VMs.TemplateSetup {
+		t.Fatalf("a template made without --setup is kept as having one: %+v %v", c.VMs, err)
 	}
 	if o := (*asked)[1]; o.Image != image || len(o.Setup) != 0 {
 		t.Fatalf("with --image: %+v", o)
@@ -459,9 +465,30 @@ func TestAgentVMStatusSaysWhenTheTemplateWasMade(t *testing.T) {
 	if err := os.Chtimes(h.Template(), made, made); err != nil {
 		t.Fatal(err)
 	}
-	want := "Limits: 2 VMs at once, 2 CPUs, 4096 MiB, 20 GiB disk each\nTemplate: made 2026-12-14 09:30\n"
+	want := "Limits: 2 VMs at once, 2 CPUs, 4096 MiB, 20 GiB disk each\nTemplate: made 2026-12-14 09:30, before reet kept what it holds. reet agent vm prepare makes a new one.\n"
 	if out := vmOK(t, config, "status"); !strings.Contains(out, want) {
 		t.Fatalf("status: %q", out)
+	}
+	// What prepare recorded is said: the agent, a --setup script, and whether a folder can be copied in.
+	for _, c := range []struct {
+		vms  vmSettings
+		want string
+	}{
+		{vmSettings{TemplateAgent: "claude", TemplateSetup: true}, "Template: made 2026-12-14 09:30, with Claude Code and a --setup script. A folder cannot be copied into its VMs: reet agent vm prepare makes a template that can.\n"},
+		{vmSettings{TemplateAgent: "none", TemplateCopies: true}, "Template: made 2026-12-14 09:30, with no agent reet installed and no --setup script.\n"},
+	} {
+		if err := editAgentConfig(config, func(a *agentConfig) error {
+			if a.VMs == nil {
+				a.VMs = &vmSettings{}
+			}
+			a.VMs.TemplateAgent, a.VMs.TemplateSetup, a.VMs.TemplateCopies = c.vms.TemplateAgent, c.vms.TemplateSetup, c.vms.TemplateCopies
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if out := vmOK(t, config, "status"); !strings.Contains(out, c.want) {
+			t.Fatalf("status: %q\nwant %q", out, c.want)
+		}
 	}
 }
 

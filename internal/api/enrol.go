@@ -165,6 +165,8 @@ var machineRoutes = []string{
 	"POST /api/import",                                        // its inventory scan
 	"POST " + vmEnrolPath,                                     // a code that enrols a VM as its child
 	"POST /api/v2/sync/sessions",                              // reet agent session start
+	"POST /api/v2/sync/sessions/list",                         // reet agent session list
+	"POST /api/v2/sync/sessions/end",                          // reet agent session end
 }
 
 // vmRoutes is what a VM's credential opens of machineRoutes: what a session

@@ -489,9 +489,8 @@ func (a *App) upgrade(args []string) error {
 	fmt.Fprintf(a.Out, "Verified: %s\n", strings.TrimSpace(build))
 	if d.Mode == "binary" && sameBinary(candidate, d.Binary) {
 		fmt.Fprintln(a.Out, "Already up to date.")
-		if !*dry {
-			a.offerTerminalSetup(d, state, false, *yes || *skipTerminalSetup || a.nonInteractive)
-		}
+		// Nothing changed, so there is no setup to resume: say so, and how to connect a terminal not yet connected.
+		fmt.Fprintf(a.Out, "Nothing was changed, terminal connections included. Only if this machine's terminal is not connected yet, run: %s\n", quotedCommand(terminalSetupCommand(d, state)))
 		return nil
 	}
 	fmt.Fprintln(a.Out, "Keep the previous binary; for managed servers, stop, back up SQLite, update, restart if previously running, and verify health. Restore the previous deployment on failure.")

@@ -166,6 +166,21 @@ func TestUpgradeStandaloneCheckDryRunConfirmationAndApply(t *testing.T) {
 		})
 	}
 }
+func TestAnUpgradeToTheSameVersionSaysNothingNeedsSettingUp(t *testing.T) {
+	a, state, binary := testApp(t)
+	if err := a.Run("upgrade", []string{"--state-dir", state, "--yes"}); err != nil {
+		t.Fatal(err)
+	}
+	a.Out.(*bytes.Buffer).Reset()
+	if err := a.Run("upgrade", []string{"--state-dir", state, "--yes"}); err != nil {
+		t.Fatal(err)
+	}
+	out := a.Out.(*bytes.Buffer).String()
+	want := "Already up to date.\nNothing was changed, terminal connections included. Only if this machine's terminal is not connected yet, run: " + quotedCommand([]string{binary, "agent", "terminal", "setup"}) + "\n"
+	if !strings.HasSuffix(out, want) || strings.Contains(out, "Resume the connection wizard") {
+		t.Fatalf("said %q", out)
+	}
+}
 func TestFailedDownloadNeverTouchesInstall(t *testing.T) {
 	a, state, binary := testApp(t)
 	a.client = releaseClient(t, "v2.0.0", archive(t, []string{"reet"}, tar.TypeReg), func(s string) string { return s + s })

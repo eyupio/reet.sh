@@ -27,6 +27,8 @@ func (s *server) registerSyncControl(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+enrolPath, s.requireWriter(s.enrollSyncAgent))
 	mux.HandleFunc("POST "+vmEnrolPath, s.requireWriter(s.createVMEnrolCode))
 	mux.HandleFunc("POST /api/v2/sync/sessions", s.requireWriter(s.machineSessionStart))
+	mux.HandleFunc("POST /api/v2/sync/sessions/list", s.requireWriter(s.machineSessionList))
+	mux.HandleFunc("POST /api/v2/sync/sessions/end", s.requireWriter(s.machineSessionEnd))
 	mux.HandleFunc("POST /api/v2/sync/enrol-codes", s.browserOnly("create enrolment codes", "enrolment codes require accounts mode", s.requireWriter(s.createEnrolCode)))
 	mux.HandleFunc("PATCH /api/v2/sync/agents", s.requireWriter(s.controlSyncAgent))
 	mux.HandleFunc("PATCH /api/v2/sync/jobs", s.requireWriter(s.controlSyncJob))

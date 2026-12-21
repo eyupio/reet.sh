@@ -684,7 +684,7 @@ try {
       // Once cloned it is a project like any other: Gaffer plans in it, and the plan names it.
       await expect.poll(()=>f.box.plans.length,{timeout:15000}).toBe(1)
       expect(starts).toEqual([{host:'a1',repo:'acme/site',name:'',temporary:true}])
-      expect(f.box.plans[0].project).toBe('site')
+      expect(f.box.plans[0].project).toBe('site');await fullPlan(outcome)
       await expect(outcome.getByText('site. Each row below is a pipeline',{exact:false})).toBeVisible()
       await expect(outcome.getByText('in its own worktree',{exact:false})).toBeVisible()
     } finally { await w.context.close() }

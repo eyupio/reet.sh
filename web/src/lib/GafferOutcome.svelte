@@ -1847,7 +1847,7 @@
         {:else}
           {#each tierReasons(item) as reason (reason.stage)}<p class="sheet-why">{reason.stage} on {tierLabel(reason.tier)}: {reason.why}</p>{/each}
         {/if}
-        {#if crewRead === 'reading'}<p role="status">Reading your crew…</p>{:else}{@render assignments(item, index)}{/if}
+        {#if crewRead === 'reading'}<p role="status">Reading your crew…</p>{:else}<details class="sheet-criteria sheet-stages" open={sessions.length === 1}><summary>Who does each stage</summary>{@render assignments(item, index)}</details>{/if}
         {#if criteria.length}<details class="sheet-criteria"><summary>{criteria.length} acceptance {criteria.length === 1 ? 'criterion' : 'criteria'}</summary><ul>{#each criteria as one, at (at)}<li>{one}</li>{/each}</ul></details>
         {:else}<p class="hint">No acceptance criteria</p>{/if}
       </li>{/each}</ul></section>{/if}

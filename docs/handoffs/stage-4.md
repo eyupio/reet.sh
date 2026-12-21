@@ -27,6 +27,7 @@ handoff entry in `log/`, a changelog fragment where a person would notice, merge
 | Follow-up: the stage count counts the verify stage | STAGE-COUNT-VERIFY-4C | Merged in #1284 |
 | Follow-up: a pipeline without criteria waits for its required checks at the merge | MERGE-CHECKS-NO-CRITERIA-4C | Merged in #1286 |
 | Follow-up: MCP checks the machine for a launch it is not sure started | CHECK-MACHINE-MCP-4B | Merged in #1289 |
+| Follow-up: MCP stops the worker of a pipeline nothing follows | STOP-WORKER-MCP-4B | Merged in #1291 |
 | Checkpoint C supervised trial | CHECKPOINT-C-PLAN | Planned in [checkpoint-c.md](checkpoint-c.md). Not run. Needs authorisation for a real machine, agent and repository |
 
 Update this table in the pull request that lands a slice.
@@ -69,8 +70,10 @@ Written at the end of the session that landed 4A-2 to 4C-1b, and brought up to d
 - Two follow-ups landed while the trial waits: the verify stage takes New Factory outcome's crew (VERIFY-CREW-4C, #1283)
   and the count under a pipeline's stages includes it (STAGE-COUNT-VERIFY-4C, #1284). A template or a pathway still places
   its own stages; the server adds their verify stage on the saved crew as before.
-- **Waiting on the person's choice, none scheduled:** the 40-check cap (item 4 above) and the MCP tool for "stop the
-  worker" (below). MCP's "check the machine" landed as CHECK-MACHINE-MCP-4B (#1289), at the person's choice (21 December 2026),
+- **Waiting on the person's choice, none scheduled:** the 40-check cap (item 4 above). MCP's "stop the worker" landed
+  as STOP-WORKER-MCP-4B (#1291), at the person's choice (21 December 2026): `reet_stop_pipeline_worker` under a new
+  account switch, **May stop Factory workers**, off by default, with `confirm` and a required `request_id`, allowed on
+  YOLO, not offered to Gaffer. MCP's "check the machine" landed as CHECK-MACHINE-MCP-4B (#1289), at the person's choice (21 December 2026),
   and MCP's retry now refuses a launch reet is not sure started until it is checked, also their choice. Holding a criteria-less pipeline's merge on its required checks landed as
   MERGE-CHECKS-NO-CRITERIA-4C. Ask with
   `/anthropic-skills:askme`, with a recommendation, before starting any of them.
@@ -79,8 +82,8 @@ Written at the end of the session that landed 4A-2 to 4C-1b, and brought up to d
 
 **Known gaps left open on purpose** (each named in its handoff entry):
 
-- MCP has no "stop the worker" tool (NOT-FOLLOWED-4B). It needs its own rule, a separate MCP permission or person-only,
-  which is the person's to choose. "Check the machine" is `reet_check_pipeline_launch` (CHECK-MACHINE-MCP-4B, #1289).
+- ~~MCP has no "stop the worker" tool (NOT-FOLLOWED-4B).~~ It is `reet_stop_pipeline_worker` (STOP-WORKER-MCP-4B,
+  #1291), and "check the machine" is `reet_check_pipeline_launch` (CHECK-MACHINE-MCP-4B, #1289).
 - A check that never finishes keeps its pipeline's merge waiting, with the note naming it; other pipelines carry on
   (MERGE-GATE-NAMES-4C).
 

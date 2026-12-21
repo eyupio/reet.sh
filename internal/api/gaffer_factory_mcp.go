@@ -23,7 +23,7 @@ import (
 
 var mcpFactoryReads = map[string]bool{"reet_list_factory": true, "reet_get_factory_outcome": true, "reet_list_factory_projects": true, "reet_list_pathways": true, "reet_check_work_order": true, "reet_get_work_report": true, "reet_list_crew_options": true}
 var mcpFactoryWrites = map[string]bool{
-	"reet_move_pipeline_on": true, "reet_retry_pipeline": true, "reet_check_pipeline_launch": true, "reet_set_pipeline_merge": true,
+	"reet_move_pipeline_on": true, "reet_retry_pipeline": true, "reet_check_pipeline_launch": true, "reet_stop_pipeline_worker": true, "reet_set_pipeline_merge": true,
 	"reet_approve_pipeline_merge": true, "reet_stop_outcome": true, "reet_archive_outcome": true, "reet_report_outcome": true,
 	"reet_start_outcome": true, "reet_add_pipelines": true, "reet_tell_pipeline_agent": true, "reet_send_pipeline_back": true,
 	"reet_answer_pipeline_agent": true, "reet_decide_delivery": true, "reet_set_pipeline_stage": true, "reet_choose_stage_skill": true,
@@ -293,6 +293,10 @@ func (s *server) mcpOutcome(ctx context.Context, uid int64, o store.GafferOutcom
 		}
 		if piece.SessionID != "" {
 			row["session_id"] = piece.SessionID
+		}
+		// running, ended or gone: an unfollowed pipeline whose session still runs is "Not followed" on the page.
+		if piece.SessionState != "" {
+			row["session_state"] = piece.SessionState
 		}
 		// A pipeline with no stages says on itself whether the outcome's agent and model were applied.
 		if piece.Applied != nil {
@@ -600,6 +604,10 @@ func (s *server) executeMCPFactory(ctx context.Context, access mcpAccess, name s
 	// review. Gaffer takes those only for an outcome whose decisions the
 	// person gave it, by its own path, never through these tools.
 	browser := access.Connection.ID == 0 && access.Connection.Kind == "browser"
+	// Ending a worker's session is the person's too, unless they allowed connections to.
+	if name == "reet_stop_pipeline_worker" && !browser && !access.Connection.StopWorkers {
+		return nil, errors.New("This connection may not stop Factory workers. Stop it in reet, or turn on May stop Factory workers under Account → MCP access, Factory access. Nothing was stopped.")
+	}
 	if mcpFactoryDecisions[name] && !browser && !access.Connection.FactoryDecisions {
 		return nil, errors.New("This connection may not answer stage agents or decide delivery reviews. Do it in reet, or turn on May answer stage agents and decide deliveries under Account → MCP access, Factory access. Nothing was changed.")
 	}
@@ -776,7 +784,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		return map[string]any{"outcome": s.mcpOutcome(ctx, uid, o, full, args["full_objective"] == true)}, nil
 	}
 	confirmed := args["confirm"] == true
-	needsConfirm := name == "reet_tell_pipeline_agent" || name == "reet_start_outcome" || name == "reet_add_pipelines" || name == "reet_send_pipeline_back" || name == "reet_move_pipeline_on" || name == "reet_approve_pipeline_merge" || name == "reet_stop_outcome" || name == "reet_archive_outcome" || mcpCrewChanges[name] != "" || mcpFactoryDecisions[name]
+	needsConfirm := name == "reet_tell_pipeline_agent" || name == "reet_start_outcome" || name == "reet_add_pipelines" || name == "reet_send_pipeline_back" || name == "reet_move_pipeline_on" || name == "reet_approve_pipeline_merge" || name == "reet_stop_outcome" || name == "reet_archive_outcome" || name == "reet_stop_pipeline_worker" || mcpCrewChanges[name] != "" || mcpFactoryDecisions[name]
 	if needsConfirm && !confirmed {
 		return nil, errors.New("Pass confirm=true only when the user has asked for exactly this, or to steer an outcome this connection controls. Nothing was changed.")
 	}
@@ -837,6 +845,10 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 	}
 	if !s.terminalEnabled() && name != "reet_stop_outcome" && name != "reet_archive_outcome" && name != "reet_set_pipeline_merge" {
 		return nil, errRemoteSessionsOff
+	}
+	// It starts and approves nothing, so like reet_stop_outcome it is not refused on YOLO.
+	if name == "reet_stop_pipeline_worker" {
+		return s.mcpStopPipelineWorker(ctx, access, uid, id, key, str("request_id"))
 	}
 	// The record moves while pipelines run, so a control that checks the
 	// revision is applied to the record as it now stands and tried again if

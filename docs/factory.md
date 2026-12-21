@@ -949,6 +949,7 @@ reads need a writer account; the rest also need a management connection.
 - `reet_decide_delivery` accepts a delivery or sends it back, on the commit, criteria and statuses that were read. The connection needs the same permission.
 - `reet_retry_pipeline` tries a pipeline that did not start, or stopped, again. One that is not sure it started is checked first.
 - `reet_check_pipeline_launch` is **Check the machine** for a pipeline that is not sure it started: it reads what the machine reported and changes nothing there.
+- `reet_stop_pipeline_worker` is **Stop the worker** for a pipeline that is **Not followed**: it ends that session on the machine, history kept, and changes nothing else. It needs a `request_id`, `confirm` and your permission; see below.
 - `reet_set_pipeline_merge` makes a pipeline wait for your approval before merging. It cannot do the opposite.
 - `reet_set_pipeline_stage` changes the agent, model and effort of one stage that has not started, or of the stage in hand for its next start, as the stage panel does. It needs your permission to choose the crew (see below), `seen_updated_at` from the read it is made on, and an agent, model and effort the project's machine can run. A stage that is done, one of a pathway, and an outcome on YOLO (unless this connection controls it) are refused. At one part of a split stage, pass `part`: only that part changes.
 - `reet_choose_stage_skill` gives one stage that is not done a skill from `reet_recommend_skills`, or takes one off, as **Use for this stage** and remove do on the Factory page; the stage in hand takes it for its next start, and `part` names the part of a split stage. It needs your permission to choose the crew (see above), `seen_updated_at` from the read it is made on, at most two skills a stage, and a skill that can be loaded. A stage that is done, an archived outcome or pipeline and an outcome on YOLO (unless this connection controls it) are refused.
@@ -957,7 +958,7 @@ reads need a writer account; the rest also need a management connection.
 - `reet_stop_outcome` stops an outcome. Sessions already running keep running.
 - `reet_archive_outcome` puts a finished outcome away, or brings it back. Stop an outcome that is still moving first.
 
-An outcome that runs on YOLO can only be read, made to wait before merging, asked for a report and stopped over MCP, except by the connection that controls it: that one asked for YOLO and you agreed, so it keeps steering.
+An outcome that runs on YOLO can only be read, made to wait before merging, asked for a report, stopped and have a worker nothing follows stopped over MCP, except by the connection that controls it: that one asked for YOLO and you agreed, so it keeps steering.
 No tool turns on YOLO, gives Gaffer an outcome's decisions or merges anything itself.
 
 To watch an outcome, a client reads `reet_list_events` with `source=gaffer` and the `after` cursor, and reads the
@@ -990,6 +991,12 @@ each criterion's status the client read, and is refused if any has changed, as a
 Browser WebMCP acts as you and needs no switch. Gaffer is not given these two tools: it decides for an outcome only when
 you gave it that outcome's decisions. Nor is it given `reet_set_pipeline_stage` or `reet_choose_stage_skill`: it has
 no permission to choose the crew, so each would always be refused.
+
+Stopping a worker over MCP needs a permission of its own too: **May stop Factory workers**, beside the merge switch,
+off until you turn it on and turned off when the connection is made read-only. With it a client can end the session
+of a pipeline that is **Not followed**, as **Stop the worker** does, and nothing else: a pipeline that is followed,
+one not sure it started and one whose session has already ended are refused. Without it `reet_stop_pipeline_worker`
+is refused and nothing is stopped. Browser WebMCP acts as you and needs no switch. Gaffer is not given the tool.
 
 A merge approval is for one start of the merge. If the merge stage fails to start on the machine, or you stop following
 the outcome, the approval is withdrawn: **Try again** brings the pipeline back to **Ready to merge**.

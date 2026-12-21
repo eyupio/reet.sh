@@ -82,12 +82,12 @@ func TestMCPFactoryAccessIsTheAccountsAndOffUntilAllowed(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("%s: %v %v", hash, ok, err)
 		}
-		return FactoryAccess{c.ApproveMerges, c.ChooseCrew, c.FactoryDecisions, c.ControlFactory}
+		return FactoryAccess{c.ApproveMerges, c.ChooseCrew, c.FactoryDecisions, c.ControlFactory, c.StopWorkers}
 	}
 	if got("a-hash") != (FactoryAccess{}) {
 		t.Fatal("a new connection has Factory access")
 	}
-	all := FactoryAccess{true, true, true, true}
+	all := FactoryAccess{true, true, true, true, true}
 	if err = s.SetMCPFactoryAccess(owner.ID, all); err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestMCPMigrationMovesFactorySwitchesToTheAccountFailClosed(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, col := range []string{"approve_merges", "choose_crew", "factory_decisions", "control_factory"} {
+	for _, col := range []string{"approve_merges", "choose_crew", "factory_decisions", "control_factory", "stop_workers"} {
 		if _, err = s.db.Exec(`ALTER TABLE mcp_access DROP COLUMN ` + col); err != nil {
 			t.Fatal(err)
 		}
@@ -135,6 +135,7 @@ func TestMCPMigrationMovesFactorySwitchesToTheAccountFailClosed(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// May stop Factory workers was never a connection's, so it starts off.
 	if f, err := s.MCPFactoryAccess(u.ID); err != nil || f != (FactoryAccess{ChooseCrew: true}) {
 		t.Fatalf("migrated: %+v %v", f, err)
 	}
@@ -145,7 +146,7 @@ func TestMCPMigrationMovesFactorySwitchesToTheAccountFailClosed(t *testing.T) {
 func TestMCPMigrationFromBeforeAnyFactorySwitch(t *testing.T) {
 	s := newStore(t)
 	for _, c := range []struct{ table, col string }{
-		{"mcp_access", "approve_merges"}, {"mcp_access", "choose_crew"}, {"mcp_access", "factory_decisions"}, {"mcp_access", "control_factory"},
+		{"mcp_access", "approve_merges"}, {"mcp_access", "choose_crew"}, {"mcp_access", "factory_decisions"}, {"mcp_access", "control_factory"}, {"mcp_access", "stop_workers"},
 		{"mcp_connections", "approve_merges"}, {"mcp_connections", "choose_crew"}, {"mcp_connections", "factory_decisions"}, {"mcp_connections", "control_factory"},
 	} {
 		if _, err := s.db.Exec(`ALTER TABLE ` + c.table + ` DROP COLUMN ` + c.col); err != nil {

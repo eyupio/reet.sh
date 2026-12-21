@@ -2,7 +2,8 @@
 // search, kind chips, the existing connection actions and the switch that
 // lets a management connection approve Factory merges, and the one that lets
 // it choose the crew for Factory work, and the one that lets it answer stage
-// agents and decide deliveries.
+// agents and decide deliveries, and the one that lets it stop a Factory worker
+// nothing follows.
 import { chromium, expect } from '@playwright/test'
 import { openWorkspace } from './helpers/workspace.mjs'
 
@@ -15,12 +16,12 @@ const now = Date.now()
 const DAY = 86_400_000
 const makeState = () => {
   let connections = [
-    { id: 1, name: 'Claude Desktop', scope: 'write', enabled: true, kind: 'oauth', createdAt: now - 5 * DAY, expiresAt: now + 25 * DAY, lastUsedAt: now - 3_600_000, lastClient: 'Claude Desktop 0.9', approveMerges: false, chooseCrew: false, factoryDecisions: false, controlFactory: false },
-    { id: 2, name: 'Laptop scanner', scope: 'read', enabled: true, kind: 'bearer', createdAt: now - 2 * DAY, expiresAt: now + 28 * DAY, lastUsedAt: now - DAY, lastClient: '', approveMerges: false, chooseCrew: false, factoryDecisions: false, controlFactory: false },
-    { id: 3, name: 'Old phone', scope: 'read', enabled: false, kind: 'bearer', createdAt: now - 10 * DAY, expiresAt: now + 20 * DAY, lastUsedAt: now - 5 * DAY, lastClient: 'Cursor 0.50', approveMerges: false, chooseCrew: false, factoryDecisions: false, controlFactory: false },
+    { id: 1, name: 'Claude Desktop', scope: 'write', enabled: true, kind: 'oauth', createdAt: now - 5 * DAY, expiresAt: now + 25 * DAY, lastUsedAt: now - 3_600_000, lastClient: 'Claude Desktop 0.9', approveMerges: false, chooseCrew: false, factoryDecisions: false, controlFactory: false, stopWorkers: false },
+    { id: 2, name: 'Laptop scanner', scope: 'read', enabled: true, kind: 'bearer', createdAt: now - 2 * DAY, expiresAt: now + 28 * DAY, lastUsedAt: now - DAY, lastClient: '', approveMerges: false, chooseCrew: false, factoryDecisions: false, controlFactory: false, stopWorkers: false },
+    { id: 3, name: 'Old phone', scope: 'read', enabled: false, kind: 'bearer', createdAt: now - 10 * DAY, expiresAt: now + 20 * DAY, lastUsedAt: now - 5 * DAY, lastClient: 'Cursor 0.50', approveMerges: false, chooseCrew: false, factoryDecisions: false, controlFactory: false, stopWorkers: false },
   ]
   const state = { failing: false, sent: [] }
-  let factory = { approveMerges: false, chooseCrew: false, factoryDecisions: false, controlFactory: false }
+  let factory = { approveMerges: false, chooseCrew: false, factoryDecisions: false, controlFactory: false, stopWorkers: false }
   const access = () => ({ factory, enabled: true, browserEnabled: false, browserScope: 'read', canWrite: true, endpoint: 'https://reet.example.test/mcp', connections })
   return {
     routes: {
@@ -124,7 +125,7 @@ try {
       const { context, page, errors, api } = await open({ width, height: width < 500 ? 844 : 1000, theme, touch: width < 500 })
       await page.goto(`${base}/account/mcp`)
       const section = page.getByRole('region', { name: 'Factory access' })
-      const names = ['May control Factory outcomes', 'May choose the crew for Factory work', 'May answer stage agents and decide deliveries', 'May approve Factory merges']
+      const names = ['May control Factory outcomes', 'May choose the crew for Factory work', 'May answer stage agents and decide deliveries', 'May approve Factory merges', 'May stop Factory workers']
       // The switches are the account's, once each, and not on any connection.
       for (const name of names) {
         await expect(section.getByRole('checkbox', { name })).not.toBeChecked()
@@ -140,7 +141,7 @@ try {
       await page.keyboard.press('Space')
       await expect(page.getByText('Connections may now approve Factory merges.', { exact: true })).toBeVisible()
       await expect(merges).toBeChecked()
-      expect(api.sent).toEqual([{ factory: { approveMerges: true, chooseCrew: false, factoryDecisions: false, controlFactory: false } }])
+      expect(api.sent).toEqual([{ factory: { approveMerges: true, chooseCrew: false, factoryDecisions: false, controlFactory: false, stopWorkers: false } }])
       await expect(section.getByRole('checkbox', { name: 'May control Factory outcomes' })).not.toBeChecked()
       // A change that was not saved is not left looking made.
       api.failing = true
@@ -150,6 +151,14 @@ try {
       api.failing = false
       await merges.click()
       await expect(page.getByText('Connections may no longer approve Factory merges.', { exact: true })).toBeVisible()
+      await expect(merges).not.toBeChecked()
+      // Stopping a worker has its own switch, saved with the others as they are.
+      const stop = section.getByRole('checkbox', { name: 'May stop Factory workers' })
+      await expect(stop).toHaveAccessibleDescription(/end the session of a pipeline nothing follows/)
+      await stop.click()
+      await expect(page.getByText('Connections may now stop Factory workers.', { exact: true })).toBeVisible()
+      await expect(stop).toBeChecked()
+      expect(api.sent.at(-1)).toEqual({ factory: { approveMerges: false, chooseCrew: false, factoryDecisions: false, controlFactory: false, stopWorkers: true } })
       await expect(merges).not.toBeChecked()
       expect(errors).toEqual([])
       await context.close()
@@ -182,6 +191,8 @@ try {
       expect(merges.height, `merge approval height at ${width}px`).toBeGreaterThanOrEqual(44)
       const decisions = await page.locator('label', { hasText: 'May answer stage agents and decide deliveries' }).boundingBox()
       expect(decisions.height, `Factory decisions height at ${width}px`).toBeGreaterThanOrEqual(44)
+      const stop = await page.locator('label', { hasText: 'May stop Factory workers' }).boundingBox()
+      expect(stop.height, `stop workers height at ${width}px`).toBeGreaterThanOrEqual(44)
       expect(errors).toEqual([])
       await context.close()
     }
@@ -189,4 +200,4 @@ try {
 } finally {
   await browser.close()
 }
-console.log('Account MCP access: one client panel, honest kind counts, search, pause, merge approval, crew choice, Factory decisions and a phone layout.')
+console.log('Account MCP access: one client panel, honest kind counts, search, pause, merge approval, crew choice, Factory decisions, stopping workers and a phone layout.')

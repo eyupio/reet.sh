@@ -151,10 +151,13 @@ Steps:
    anything is missing.
 2. Create the private repository <account>/reet-trial with a README, the workflow from the plan as
    .github/workflows/trial.yml, and the variables TRIAL_LOCKED=no and TRIAL_SLOW=no. Leave Required checks empty in reet.
-3. Walk me through parts 1 to 5 one row at a time. For each row: tell me what to do in reet, wait until I say it is done, do
-   the GitHub or machine step the row needs (change a variable and re-run all jobs on the pull request's latest run, push a
-   commit, leave a review comment, stop or start the agent service), then look at GitHub, ask me what the page shows, and
-   record the result with its evidence.
+3. Walk me through parts 1 to 5 one row at a time, keeping the order of the row's Try column and the part's opening line. Split
+   each row into its steps and take them in turn: when the next step is mine in reet, tell me exactly what to do and wait until
+   I say it is done; when it is yours on GitHub or the machine (change a variable and re-run all jobs on the pull request's
+   latest run, push a commit, leave a review comment, stop or start the agent service), do it, wait for GitHub to show it, and
+   tell me before I take the next step. In part 2 that is: I accept, you change GitHub, then I approve the merge. Never let me
+   approve a merge before the change the row tests is in place. Then look at GitHub, ask me what the page shows, and record
+   the result with its evidence.
 4. Part 2's change request needs a second GitHub account; ask me whether I have one, otherwise mark it "Not run".
 5. At the end, reset the variables to no, fill in the Targets table, and give me checkpoint-c-results.md to bring back.
 ```

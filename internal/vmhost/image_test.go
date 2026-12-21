@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -76,11 +77,13 @@ func TestFetchImageGivesUpOnASilentServerAndClearsOldImages(t *testing.T) {
 	was := imageSilence
 	imageSilence = 200 * time.Millisecond
 	defer func() { imageSilence = was }()
-	silent, body := true, "the image"
+	var silent atomic.Bool
+	silent.Store(true)
+	body := "the image"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(body[:3]))
 		w.(http.Flusher).Flush()
-		if silent {
+		if silent.Load() {
 			<-r.Context().Done()
 			return
 		}
@@ -103,7 +106,7 @@ func TestFetchImageGivesUpOnASilentServerAndClearsOldImages(t *testing.T) {
 	if err := os.Chtimes(cut, then, then); err != nil {
 		t.Fatal(err)
 	}
-	silent = false
+	silent.Store(false)
 	path, err := FetchImage(context.Background(), dir, image)
 	if err != nil {
 		t.Fatal(err)

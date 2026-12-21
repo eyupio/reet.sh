@@ -112,7 +112,7 @@ test('a microVM is gone on a 404 or a 409 that says so, never on a 403', async (
   const { TerminalError } = await import(api)
   assert.equal(vmGone(new TerminalError(404, 'Not found.')), true)
   assert.equal(vmGone(new TerminalError(409, 'Gone.', 'vm_destroyed')), true)
-  assert.equal(vmGone(new TerminalError(409, 'Not started.', 'vm_not_started')), true)
+  assert.equal(vmGone(new TerminalError(409, 'Not started.', 'vm_not_started')), false)
   assert.equal(vmGone(new TerminalError(409, 'Busy.', 'request_in_progress')), false)
   assert.equal(vmGone(new TerminalError(403, 'Not yours.')), false)
   assert.equal(vmGone(new Error('lost')), false)

@@ -77,6 +77,15 @@ test('a kept VM says so, with its size and its reason', () => {
   ])
 })
 
+test('a VM that went quiet without being kept is down, so it can be started again', () => {
+  const vms = [
+    { id: 'a', host: 'vm-1.studio', parentId: 's', lastSeen: 100 },
+    { id: 'b', host: 'vm-2.studio', parentId: 's', lastSeen: 300 },
+    { id: 'c', host: 'vm-3.studio', parentId: 's', lastSeen: 100, keptAt: 1 },
+  ]
+  assert.deepEqual(vmsOf(vms, 's', 200).map(vm => [vm.name, !!vm.down, !!vm.kept]), [['vm-1', true, false], ['vm-2', false, false], ['vm-3', false, true]])
+})
+
 test('a session\'s machines are the machines and the VMs sessions run on, each VM named for its host', () => {
   const studio = { agentId: 'm1', host: 'studio', ready: true }
   const on = ids => ids.map(agentId => ({ agentId }))

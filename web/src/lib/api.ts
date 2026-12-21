@@ -1146,7 +1146,7 @@ export async function loadMachineState(signal?: AbortSignal): Promise<SyncState>
 }
 
 export async function mergeMachines(from: string, to: string): Promise<SyncState> { return (await req('/api/v2/machines/merge', { method: 'POST', body: json({ from, to }) })).json() }
-export async function forgetMachine(host: string): Promise<SyncState> { return (await req(`/api/v2/machines?host=${encodeURIComponent(host)}`, { method: 'DELETE' })).json() }
+export async function forgetMachine(host: string, discardWork = false): Promise<SyncState> { return (await req(`/api/v2/machines?host=${encodeURIComponent(host)}${discardWork ? '&discard_work=1' : ''}`, { method: 'DELETE' })).json() }
 export async function forgetEnvironment(id: string): Promise<SyncState> { return (await req(`/api/v2/environments?id=${encodeURIComponent(id)}`, { method: 'DELETE' })).json() }
 
 export type Audience = { groupId?: number; groupRole?: string; people: { email: string; role: string }[]; excluded: string[] }

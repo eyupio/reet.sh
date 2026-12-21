@@ -50,6 +50,40 @@ try {
     } finally { await context.close() }
   }
 
+  // Machines: removing the host itself takes its VMs, so the same choice is offered, and what runs in a VM is said.
+  {
+    const lost = 'Work in a reet microVM has not come back to its folder: vm-a41f (/home/dev/site). Destroy the VM on Machines first, so reet brings it back, or remove the machine there and lose that work.'
+    const asked = []
+    const {page, context, errors} = await openWorkspace(browser, {width:390, height:900, theme:'dark', touch:true, sync:{...sync, vms:[{...vms[0], keptAt:0, lastSeen:Date.now() - 600000}]}, routes:{
+      '/api/v2/machines/health':{serverNow:Date.now(),machines:[{agentId:'machine-studio',host:'studio',state:'connected',capabilities:{vmHost:{maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20},vmEnd:true},
+        connection:{connected:true,reportFresh:true,reportAt:Date.now(),report:{scope:'host',memory:{},disk:{}}}}]},
+      '/api/v2/machines':request => { asked.push(new URL(request.url()).search); return request.url().includes('discard_work=1') ? {...sync, vms:[]} : {status:409, json:{error:lost, message:lost, code:'copy_not_brought'}} },
+      '/api/v2/terminal/sessions':{sessions:[{id:'s1',agentId:'vm-a',title:'Agent',state:'running',createdAt:1,updatedAt:1,exitCode:null}]},
+      '/api/v2/sync/agents':request => { const body = request.postDataJSON(); asked.push(body); return sync },
+    }})
+    try {
+      await page.goto(`${base}/machines`)
+      // A VM that went down with its machine is not called kept, and is offered a start all the same.
+      await expect(page.locator('.vm-list li')).toContainText('not answering')
+      await expect(page.getByRole('button', {name:'Start vm-a41f on studio again'})).toBeVisible()
+      await page.getByRole('button', {name:'Destroy vm-a41f on studio'}).click()
+      await expect(page.getByRole('dialog', {name:'Destroy vm-a41f on studio?'})).toContainText('1 session is running in it and will end.')
+      await page.getByRole('dialog', {name:'Destroy vm-a41f on studio?'}).getByRole('button', {name:'Cancel'}).click()
+      expect(await page.evaluate(roomy)).toBe(true)
+      await page.getByLabel('More options for studio').click()
+      await page.getByRole('menuitem', {name:'Settings…'}).click()
+      await page.getByRole('button', {name:'Remove machine…'}).click()
+      await page.getByRole('button', {name:'Remove machine', exact:true}).click()
+      const lose = page.getByRole('dialog', {name:'Remove studio and lose its work?'})
+      await expect(lose).toContainText(lost)
+      expect(asked).toEqual(['?host=studio'])
+      await lose.getByRole('button', {name:'Remove and lose its work'}).click()
+      await expect(page.getByText('Removed studio, and the work in its microVMs.', {exact:true})).toBeVisible()
+      expect(asked).toEqual(['?host=studio', '?host=studio&discard_work=1'])
+      expect(errors).toEqual([])
+    } finally { await context.close() }
+  }
+
   // The project rail: Remove from reet of the copy.
   const caps = {protocolVersion:1,os:'linux',osUser:'dev',terminalEnabled:true,terminalControl:true,healthEnabled:true,readiness:'ready',launch:true,tools:['claude']}
   const copy = {id:'fpc',host:'vm-a',machine:'vm-a41f',dir:'/home/ubuntu/reet/repos/site',name:'site',isRepo:true,baseBranch:'',worktreeDefault:'inherit',defaultTool:'',defaultModel:'',hasStarterPrompt:false,note:'',position:0,createdAt:1,updatedAt:1,version:4,temporary:true}

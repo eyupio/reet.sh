@@ -390,9 +390,18 @@ export function readiness(machine?: TerminalMachine): string {
   if (!caps.terminalEnabled) return 'Enable terminal access locally on this machine.'
   if (caps.readiness === 'tmux_unavailable') return 'Run reet agent terminal setup on this machine to install or repair tmux 3.2+.'
   if (caps.readiness === 'supervisor_unavailable') return 'Install or start the independent terminal service on this machine.'
+  if (machine.kept && !machine.ready) return KEPT_SENTENCE
   if (!machine.ready) return 'The machine is reconnecting. Existing shells will be kept.'
   return ''
 }
+const KEPT_SENTENCE = 'This microVM is shut down, with its work kept. A session started in it starts it again first.'
+/** Why one session cannot be started there; '' when it can. A kept microVM is started again for it, within KEPT_START_MS. */
+export function startReadiness(machine?: TerminalMachine): string {
+  const why = readiness(machine)
+  return why === KEPT_SENTENCE ? '' : why
+}
+/** How long a start waits when its microVM has to start first: the controller gives the host and the VM about four minutes. */
+export const KEPT_START_MS = 300000
 
 /** A machine card's sentence: an enrolled machine the terminal list does not know yet has not connected for terminals. */
 export function cardReadiness(machine?: TerminalMachine): string {
@@ -540,7 +549,9 @@ export function refusalCode<C extends string>(error: unknown, codes: readonly C[
 
 /** The sentence to show for a failed request: the server's own refusal as sent, or one plain sentence when no answer came. */
 export function refusalSentence(error: unknown): string {
-  return error instanceof TerminalError ? error.message : "That didn't reach reet. Check your connection, then try again."
+  if (error instanceof TerminalError) return error.message
+  if (error instanceof Error && error.name === 'TimeoutError') return "reet didn't answer in time, so it may still be doing that. Look again in a moment."
+  return "That didn't reach reet. Check your connection, then try again."
 }
 
 export const folderProjectPath = (id: string): string => `/api/v2/folder-projects/${encodeURIComponent(id)}`
@@ -586,10 +597,11 @@ export async function updateFolderProject(id: string, input: FolderProjectInput,
  *  folder went. The machine answers a delete within a minute, so that request waits longer than the others. */
 /** With `discardWork`, the person chose to lose a copied VM's work after a bring of it failed (409 copy_bring_failed): its VM
  *  is destroyed, which the controller gives the machine 2m15s for. */
-export async function deleteFolderProject(id: string, version: number, signal?: AbortSignal, clone?: { fingerprint: string } | { discardWork: true }): Promise<RemovedFolderProject> {
+/** With `bringsWork`, the project is a copy in a VM: its work comes back first, which the controller gives the machine 4m15s for. */
+export async function deleteFolderProject(id: string, version: number, signal?: AbortSignal, clone?: { fingerprint: string } | { discardWork: true } | { bringsWork: true }): Promise<RemovedFolderProject> {
   const headers = versionHeader(version)
   if (clone && 'discardWork' in clone) return (await terminalRequest(folderProjectPath(id), { method: 'DELETE', signal: within(signal, 150000), headers, body: JSON.stringify({ discard_work: true }) })).json()
-  if (!clone) return (await terminalRequest(folderProjectPath(id), { method: 'DELETE', signal: within(signal), headers })).json()
+  if (!clone || 'bringsWork' in clone) return (await terminalRequest(folderProjectPath(id), { method: 'DELETE', signal: within(signal, clone ? 270000 : undefined), headers })).json()
   const body = JSON.stringify({ deleteClone: true, fingerprint: clone.fingerprint })
   return (await terminalRequest(folderProjectPath(id), { method: 'DELETE', signal: within(signal, CLONE_REMOVE_MS), headers, body })).json()
 }

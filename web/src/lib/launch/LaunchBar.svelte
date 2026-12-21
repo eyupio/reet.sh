@@ -13,7 +13,7 @@
   import { baseKey, baseQuestion, type BaseLaunch } from '../baseGate'
   import { afterLaunch, withoutStarted, vmFor, baseFor, inMicroVM, vmFrom, vmOnly, chatEffort, defaultTitle, effortsFor, initialChoice, runRefusalText, sentence, startable, startedLine, summary, toCreate, toSelectionRun, withAgent, withHome, withProject, withSelection, sendKey, yoloCanStart, yoloGates,
     type LaunchChoice, type LaunchCreate, type LaunchDefaults, type SelectionRunRequest, type SentencePart } from '../launchBar'
-  import { createTerminal, getFolderProject, getSelectionRun, launchProgress, launchUpload, listBranches, machineModels, readiness, refreshMachineModels, refusalSentence, retrySelectionMember, sessionHref, startSelectionRun, TerminalError,
+  import { createTerminal, getFolderProject, getSelectionRun, launchProgress, KEPT_START_MS, launchUpload, listBranches, machineModels, readiness, startReadiness, refreshMachineModels, refusalSentence, retrySelectionMember, sessionHref, startSelectionRun, TerminalError,
     type BranchesResult, type FolderProject, type TerminalMachine, type TerminalPrompt, type TerminalSession } from '../terminal/api'
   import { formatImageSize, imageFiles, imagePrompt, MAX_IMAGES, MAX_IMAGE_TOTAL_BYTES, validateImage } from '../terminal/upload'
   import { rememberUpload } from '../terminal/thumbs'
@@ -576,7 +576,7 @@
     if (slot === 'model') return modelOptionsFor()
     if (slot === 'project') {
       const out: SlotOption[] = (projects ?? []).map(p => {
-        const why = readiness(machineFor(p.host))
+        const why = startReadiness(machineFor(p.host))
         return { value: p.id, label: p.name, detail: p.dir, group: hostLabel(p.host, machines, p.machine) || 'Machine not enrolled', disabled: !!why, reason: why || undefined }
       })
       for (const m of machines ?? []) {
@@ -862,9 +862,10 @@
     if (operation.kind === 'run') return startRun(operation.body)
     const op = operation
     busy = true; phase = 'start'; failed = false
-    message = `Starting ${toolName(op.launch.tool)} on ${op.host}…`
+    const asleep = !!machineFor(op.agentId)?.kept
+    message = asleep ? `Starting ${op.host} again, then ${toolName(op.launch.tool)}… This can take a few minutes.` : `Starting ${toolName(op.launch.tool)} on ${op.host}…`
     try {
-      const session = await createTerminal(op.agentId, op.requestId, op.title, 100, 30, AbortSignal.any([life.signal, AbortSignal.timeout(op.launch.structured ? 60000 : 15000)]), op.launch)
+      const session = await createTerminal(op.agentId, op.requestId, op.title, 100, 30, AbortSignal.any([life.signal, AbortSignal.timeout(asleep ? KEPT_START_MS : op.launch.structured ? 60000 : 15000)]), op.launch)
       if (life.signal.aborted) return
       // Answered, but the machine did not start it: nothing is running, so this request is done and the next Start is a new one.
       const notStarted = notStartedText(session.state)

@@ -795,7 +795,7 @@ func (s *server) refuseLosingCopies(w http.ResponseWriter, uid int64, ids []stri
 	if away == "" {
 		return false
 	}
-	writeErrCode(w, http.StatusConflict, "copy_not_brought", "", "Work in a reet microVM has not come back to its folder: "+away+". Destroy the VM on Machines first, so reet brings it back, or remove the machine and lose that work.", "")
+	writeErrCode(w, http.StatusConflict, "copy_not_brought", "", "Work in a reet microVM has not come back to its folder: "+away+". Destroy the VM on Machines first, so reet brings it back, or remove the machine there and lose that work.", "")
 	return true
 }
 

@@ -2,6 +2,7 @@ package gaffer
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/eyupio/reet.sh/internal/store"
@@ -28,6 +29,9 @@ func (s *Service) SaveCrew(uid int64, crew store.GafferCrew) (store.GafferCrew, 
 	}
 	if !validBalanceBelow(crew.BalanceBelow) {
 		return store.GafferCrew{}, invalid("crew", "Choose between 5 and 90 percent for when a backup takes over.")
+	}
+	if crew.PipelinesAtOnce < 0 || crew.PipelinesAtOnce > store.MaxActiveGafferGoals {
+		return store.GafferCrew{}, invalid("crew", "Choose between 1 and "+strconv.Itoa(store.MaxActiveGafferGoals)+" pipelines at once on a machine, or no limit.")
 	}
 	if len(crew.VerifySkills) > MaxStageSkills {
 		return store.GafferCrew{}, invalid("crew", "A verify stage can use up to 2 skills.")

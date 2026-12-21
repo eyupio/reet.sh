@@ -1508,8 +1508,8 @@ func (s *Service) runOutcome(ctx context.Context, uid int64, id string) {
 	}
 }
 
-// mergeHolds is when each pipeline whose merge waits for checks is next due
-// to be asked again, by key. It is one run of an outcome's, used by its
+// mergeHolds is when each pipeline whose merge waits for checks, or whose next
+// stage waits for a place, is next due to be asked again, by key. It is one run of an outcome's, used by its
 // goroutine only.
 type mergeHolds map[string]time.Time
 
@@ -1850,6 +1850,14 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 	uid := o.OwnerID
 	// A pipeline that works in a microVM of its own gets it before its first session starts.
 	if o.EachInVM && item.SessionID == "" && item.UnsureRequest == "" {
+		if item.VM == nil || item.VM.State != "ready" {
+			// Making a VM is the machine's work too, so it waits for the pipeline's turn.
+			placed, proceed := s.takePlace(ctx, o, item)
+			if !placed {
+				return proceed
+			}
+			item.Place = "held"
+		}
 		var ready, keep bool
 		if o, item, ready, keep = s.prepareVM(ctx, o, item); !ready {
 			return keep
@@ -1982,21 +1990,13 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		if stage.Kind == "merge" && item.SessionID == "" && item.UnsureRequest == "" {
 			if stands, note, wait, feedback := s.acceptedStillStands(ctx, o, item); wait {
 				// Checks still running: the acceptance stands and the merge waits for them.
-				if item.Note != note {
-					if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, item.State, note, &wrote, nil)); err != nil {
+				// Its place on the machine goes to another pipeline meanwhile.
+				if item.Note != note || item.Place != "" {
+					if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, item.State, note, &wrote, func(row *store.GafferOutcomeSession) { row.Place = "" })); err != nil {
 						return false
 					}
 				}
-				if held, ok := ctx.Value(mergeHoldsKey{}).(mergeHolds); ok {
-					held[item.Key] = time.Now().Add(outcomeFollowEvery)
-					return true
-				}
-				select {
-				case <-ctx.Done():
-					return false
-				case <-time.After(outcomeFollowEvery):
-				}
-				return true
+				return passOver(ctx, item.Key, outcomeFollowEvery)
 			} else if !stands && len(item.Criteria) == 0 {
 				// No acceptance to undo: the merge goes back to the person, its approval taken back.
 				after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, "ready_to_merge", note, &wrote, func(row *store.GafferOutcomeSession) {
@@ -2092,6 +2092,9 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 			case <-time.After(outcomeFollowEvery):
 			}
 			return true
+		}
+		if placed, proceed := s.takePlace(ctx, o, item); !placed {
+			return proceed
 		}
 	}
 	sessionID := item.SessionID

@@ -27,12 +27,14 @@
   let spare = $state<Record<Tier, Row>>({ heavy: blank(), standard: blank(), light: blank() })
   // Further backups of a tier, tried in order after the first.
   let others = $state<Record<Tier, Row[]>>({ heavy: [], standard: [], light: [] })
-  let below = $state<number | string>(BALANCE_LOW_PERCENT), decides = $state(false), acceptMyself = $state(false)
+  let below = $state<number | string>(BALANCE_LOW_PERCENT), decides = $state(false), acceptMyself = $state(false), atOnce = $state(0)
   // The verify skills, by id, and the person's skills to choose from: null until read.
   let verify = $state<string[]>([]), shelf = $state.raw<PathwaySkill[] | null>(null), shelfFailed = $state(false)
   let loading = $state(true), busy = $state(false), error = $state(''), notice = $state(''), savedAt = $state(0)
   const formId = $props.id()
   const life = new AbortController()
+  // Gaffer follows this many at once whatever is chosen here, so a higher limit would change nothing.
+  const MAX_AT_ONCE = 10
 
   // The account's machines, read once: null until they are read. Each agent's models across them, read once per agent
   // when it is first in the crew, from what the controller kept (no machine is asked). A failed read leaves the agent's
@@ -48,7 +50,7 @@
       spare[item.tier] = { tool: member.backup?.tool ?? '', model: member.backup?.model ?? '', effort: member.backup?.effort ?? '', source: member.backup?.provider ?? '' }
       others[item.tier] = (member.moreBackups ?? []).map(one => ({ tool: one.tool, model: one.model ?? '', effort: one.effort ?? '', source: one.provider ?? '', key: nextKey++ }))
     }
-    below = balancePercent(crew.balanceBelow); decides = !!crew.gafferDecides; acceptMyself = !!crew.acceptDeliveriesMyself; verify = [...(crew.verifySkills ?? [])]; savedAt = crew.updatedAt ?? 0
+    below = balancePercent(crew.balanceBelow); decides = !!crew.gafferDecides; acceptMyself = !!crew.acceptDeliveriesMyself; atOnce = crew.pipelinesAtOnce ?? 0; verify = [...(crew.verifySkills ?? [])]; savedAt = crew.updatedAt ?? 0
   }
   // The form is shown only once the saved crew has been read: a blank form saved over a failed read would replace it.
   let read = $state(false), readError = $state('')
@@ -102,7 +104,7 @@
     if (busy) return
     busy = true; error = ''; notice = ''
     try {
-      show((await saveGafferCrew({ heavy: tier('heavy'), standard: tier('standard'), light: tier('light'), balanceBelow: balancePercent(below), gafferDecides: decides, ...(verify.length ? { verifySkills: verify } : {}), ...(acceptMyself ? { acceptDeliveriesMyself: true } : {}) })).crew)
+      show((await saveGafferCrew({ heavy: tier('heavy'), standard: tier('standard'), light: tier('light'), balanceBelow: balancePercent(below), gafferDecides: decides, ...(verify.length ? { verifySkills: verify } : {}), ...(acceptMyself ? { acceptDeliveriesMyself: true } : {}), pipelinesAtOnce: atOnce })).crew)
       notice = 'Saved. New outcomes start from this crew.'
     } catch (e) { error = e instanceof Error ? e.message : 'Your crew was not saved.' }
     busy = false
@@ -159,6 +161,11 @@
       <span class="percent"><input id={`${formId}-below`} type="number" inputmode="numeric" min={BALANCE_MIN_PERCENT} max={BALANCE_MAX_PERCENT} step="5" bind:value={below} disabled={busy} aria-describedby={`${formId}-below-unit`} onblur={() => below = balancePercent(below)}/><span id={`${formId}-below-unit`}>% of the first choice’s plan left</span></span>
     </div>
     <p class="hint">A stage starts on its tier’s backup when the first choice’s plan has under this much left in its tightest window and the backup’s has more. It needs the machine to be able to read the agent’s plan.</p>
+    <div class="row">
+      <label for={`${formId}-at-once`}>Pipelines at once on a machine</label>
+      <span class="percent"><select id={`${formId}-at-once`} bind:value={atOnce} disabled={busy} aria-describedby={`${formId}-at-once-hint`}><option value={0}>No limit</option>{#each { length: MAX_AT_ONCE } as _, n (n)}<option value={n + 1}>{n + 1}</option>{/each}</select></span>
+    </div>
+    <p class="hint" id={`${formId}-at-once-hint`}>Past this many, a pipeline waits for its turn and starts by itself, oldest first, when one finishes or waits for you. Answering an agent that waits for you lets it carry on at once, so for a while one more than this may work.</p>
     <div class="row who" role="group" aria-label="Decisions, when a stage stops"><span class="who-name">Decisions, when a stage stops</span>
       <div class="choice" role="radiogroup" aria-label="Who decides by default">
         <label class:on={!decides}><input type="radio" name={`${formId}-who`} checked={!decides} disabled={busy} onchange={() => decides = false}/>Ask me</label>
@@ -205,7 +212,7 @@
   .tier :global(.model select),.tier :global(.model input),.tier :global(.cline-source select){background:var(--card);border-color:var(--line-strong);padding:8px 12px}.tier :global(.model select:hover),.tier :global(.model input:hover),.tier :global(.cline-source select:hover){border-color:var(--muted)}.tier :global(.model select:focus),.tier :global(.model input:focus),.tier :global(.cline-source select:focus){border-color:var(--accent)}.hint.warn{color:var(--warn)}
   .link{border:0;background:none;padding:0;font:inherit;font-size:.875rem;font-weight:600;color:var(--accent-text);cursor:pointer;min-height:44px}.link:hover{text-decoration:underline}.more{grid-column:2/-1;justify-self:start}
   .row{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr);align-items:center;gap:6px 12px;margin:0;padding:12px 0 0;border:0;border-top:1px solid var(--line);min-width:0}.row label,.who-name{font-weight:600}.who{grid-template-columns:1fr}
-  .percent{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}.percent input{width:5.5rem;text-align:right;font-variant-numeric:tabular-nums}
+  .percent{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}.percent select{width:auto}.percent input{width:5.5rem;text-align:right;font-variant-numeric:tabular-nums}
   .choice{display:inline-flex;justify-self:start;border:1px solid var(--line);border-radius:10px;overflow:hidden}.choice label{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 16px;font-weight:600;cursor:pointer;color:var(--muted)}.choice label+label{border-left:1px solid var(--line)}.choice label.on{color:var(--ink);background:var(--tint)}.choice input{width:auto;min-height:0;accent-color:var(--accent)}
   .skills{display:grid;gap:4px;margin:0;padding:0;list-style:none}.skills li{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}.skills span{font-weight:600;overflow-wrap:anywhere}
   .feedback{margin:0;padding:8px 12px;border-radius:8px;border:1px solid var(--line)}.feedback.bad{border-color:var(--bad);color:var(--bad)}

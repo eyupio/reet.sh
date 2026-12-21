@@ -17,9 +17,14 @@ the work order's Heavy suggestion; there Gaffer could not accept the delivery st
 - `TestStartMatrixDelivery`: New Factory outcome's request now carries the verify stage, and the recorded difference with
   MCP under the crew switch is gone; only the fixed limits differ.
 
+A template's readiness line now names the verify stage with the tier it runs on ("used by Review and Verify"): the server
+puts a template's verify on the Heavy crew the dialog sends, so a missing Heavy agent held it too.
+
 Tests: `web/tests/work-order.e2e.mjs` checks the request of a work order's start, its add to a running outcome, and the rows,
 readiness and bulk edit; it fails without the change (the request has no verify stage). `gafferOutcome.test.mjs` covers
 `withVerify`.
 
 **Not done:** the hint under the stage chips still counts the stages chosen, not the verify stage criteria add. A template
-or a pathway places its own stages as before. No microVM code changed.
+or a pathway places its own stages as before. Browser suites rerun against the built UI with the change: work-order,
+factory-templates (its readiness wording updated), gaffer-outcome, gaffer-factory, factory-delivery, factory-controller and
+workbench all pass. No microVM code changed.

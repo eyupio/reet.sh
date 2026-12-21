@@ -623,7 +623,8 @@ try{
         await outcome.getByRole('button',{name:'Back',exact:true}).click()
         await outcome.getByRole('button',{name:'Start from a template',exact:true}).click()
         await page.getByRole('dialog',{name:'Templates',exact:true}).getByRole('button',{name:'Use CSV export',exact:true}).click()
-        await expect(causes.first()).toHaveText(/^✕ Cannot start · Heavy crew, used by Review\. Codex is not on workshop now\. Choose who does what\s?for the Heavy crew$/)
+        // The verify stage the template's criteria add runs on the Heavy crew too, so it is named with Review.
+        await expect(causes.first()).toHaveText(/^✕ Cannot start · Heavy crew, used by Review and Verify\. Codex is not on workshop now\. Choose who does what\s?for the Heavy crew$/)
         await expect(start).toBeDisabled()
         await causes.first().scrollIntoViewIfNeeded()
         await shot(page,'crew-blocked',width,theme)

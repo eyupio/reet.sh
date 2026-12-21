@@ -38,8 +38,9 @@ const (
 	// renewWithin is how long before it expires an access token is renewed.
 	renewWithin = 5 * time.Minute
 	// renewPause is how long after a renewal that failed none is tried again, so a dead renewal token is not sent
-	// with every request.
-	renewPause = time.Minute
+	// with every request. After one the service refused it is refusedPause: trying again soon cannot mend that.
+	renewPause   = 5 * time.Second
+	refusedPause = time.Minute
 	// refusalPause is how long after a renewal made for a provider's refusal the next refusal makes no other. A lapsed
 	// plan refuses every request, whatever the token.
 	refusalPause = 10 * time.Minute
@@ -106,7 +107,7 @@ type Store struct {
 
 	renewing sync.Mutex // held for as long as a renewal takes
 	mu       sync.Mutex
-	failedAt time.Time
+	pausedTo time.Time
 }
 
 // Settle waits for a renewal under way to be saved: the token it spends is worth nothing once spent.
@@ -194,7 +195,7 @@ func (s *Store) Current(ctx context.Context, refused string) (string, error) {
 		return l.Access, nil
 	}
 	s.mu.Lock()
-	paused := !s.failedAt.IsZero() && s.now().Sub(s.failedAt) < renewPause
+	paused := s.now().Before(s.pausedTo)
 	s.mu.Unlock()
 	if paused || l.Refresh == "" {
 		return s.lasting(l)
@@ -204,8 +205,12 @@ func (s *Store) Current(ctx context.Context, refused string) (string, error) {
 	defer cancel()
 	renewed, err := s.ask(ctx, map[string]string{"grant_type": "refresh_token", "refresh_token": l.Refresh})
 	if err != nil {
+		pause := renewPause
+		if errors.Is(err, errRefused) {
+			pause = refusedPause
+		}
 		s.mu.Lock()
-		s.failedAt = s.now()
+		s.pausedTo = s.now().Add(pause)
 		s.mu.Unlock()
 		if errors.Is(err, errRefused) {
 			l.Refused = s.now().UnixMilli()

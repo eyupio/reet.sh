@@ -1427,7 +1427,8 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 	if err != nil {
 		return err
 	}
-	live := false // the Claude sign-in made here is what signin remove takes away
+	live := false     // the Claude sign-in made here is what signin remove takes away
+	replaced := false // signin set changed a value VMs may be running with
 	switch mode {
 	case "signin":
 		if verb == "claude" {
@@ -1494,6 +1495,7 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 				if s.VMs.SignIns == nil {
 					s.VMs.SignIns = map[string]string{}
 				}
+				replaced = s.VMs.SignIns[name] != ""
 				s.VMs.SignIns[name] = value
 				if name == "GH_TOKEN" {
 					s.VMs.GHLogin = fromGH
@@ -1655,6 +1657,11 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 				state = "running since " + vm.StartedAt.Local().Format("2006-01-02 15:04")
 			}
 			fmt.Fprintf(out, "%s  %s  %d MiB\n", vm.Name, state, vm.DiskBytes>>20)
+			if vm.Running {
+				for _, k := range vmRefusedKeys(filepath.Join(h.Dir, vm.Name)) {
+					fmt.Fprintf(out, "  ! %s refused %s (%d, %s)\n", k.Host, k.Key, k.Status, k.At.Local().Format("2006-01-02 15:04"))
+				}
+			}
 		}
 		if next {
 			vmNext(out, path, c, missing)
@@ -1713,6 +1720,9 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 			fmt.Fprintf(out, "Each VM started from now on is handed %s.\n", name)
 			if routes := c.VMs.routesOf(name); len(routes) > 0 && !c.VMs.isPlain(name) {
 				fmt.Fprintf(out, "%s goes to %s.\n", name, strings.Join(routes, ", "))
+			}
+			if replaced && c.VMs.Fence && !c.VMs.isPlain(name) {
+				fmt.Fprintln(out, "Fenced VMs that run with it take the new value from their next request.")
 			}
 		} else if live {
 			fmt.Fprintf(out, "%s is no longer handed to VMs.\n", name)

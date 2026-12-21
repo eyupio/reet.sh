@@ -33,13 +33,57 @@ func (d Dialer) Dial(ctx context.Context, host string, port int) (net.Conn, stri
 	if len(ok) == 0 {
 		return nil, line
 	}
-	nd := net.Dialer{Timeout: 10 * time.Second}
-	for _, a := range ok {
-		if c, err := nd.DialContext(ctx, "tcp", net.JoinHostPort(a.String(), strconv.Itoa(port))); err == nil {
-			return c, ""
-		}
+	if c := race(ctx, ok, port); c != nil {
+		return c, ""
 	}
 	return nil, fmt.Sprintf("reet: %s did not answer.", host)
+}
+
+// race dials addrs in order, each once the one before it has failed or has had 300 ms, and gives the first to
+// connect: on a network where one family of addresses goes nowhere, each would otherwise cost its whole timeout.
+func race(ctx context.Context, addrs []netip.Addr, port int) net.Conn {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	got := make(chan net.Conn, len(addrs))
+	started := 0
+	next := func() {
+		a := addrs[started]
+		started++
+		go func() {
+			c, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", net.JoinHostPort(a.String(), strconv.Itoa(port)))
+			if err != nil {
+				c = nil
+			}
+			got <- c
+		}()
+	}
+	next()
+	for done := 0; done < len(addrs); {
+		var late <-chan time.Time
+		if started < len(addrs) {
+			late = time.After(300 * time.Millisecond)
+		}
+		select {
+		case <-late:
+			next()
+		case c := <-got:
+			done++
+			if c != nil {
+				go func(others int) {
+					for range others {
+						if c := <-got; c != nil {
+							c.Close()
+						}
+					}
+				}(started - done)
+				return c
+			}
+			if started < len(addrs) {
+				next()
+			}
+		}
+	}
+	return nil
 }
 
 // addrs are host's addresses d may dial on port, or none and the line saying why. found is whether host resolved.

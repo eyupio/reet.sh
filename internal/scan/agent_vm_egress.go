@@ -2,12 +2,16 @@ package scan
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/vmegress"
@@ -30,13 +34,51 @@ func runVMEgress(ctx context.Context, args []string) error {
 		return errors.New("the VM's proxy could not open its log")
 	}
 	defer log.Close()
-	switch err := vmegress.RunHost(ctx, *socket, vmEgressConfig(), log); {
+	switch err := vmegress.RunHost(ctx, *socket, vmEgressConfig(), log, vmegress.Keys{
+		Fresh: vmFreshKey(), File: filepath.Join(filepath.Dir(*socket), vmKeysFile)}); {
 	case errors.Is(err, vmegress.ErrConfig):
 		return errors.New("the VM's proxy could not read its configuration")
 	case err != nil:
 		return errors.New("the VM's proxy stopped")
 	}
 	return nil
+}
+
+// vmKeysFile is, in a VM's folder, the keys services refuse from it now (vmegress.RefusedKey).
+const vmKeysFile = "refused-keys.json"
+
+// vmFreshKey gives a fenced VM's proxy the value a key has in the machine's settings now, so one set again reaches the
+// VMs that are running. When GH_TOKEN is this machine's gh sign-in and GitHub refused it, gh is asked too, once a
+// minute at most.
+func vmFreshKey() func(settings, name, refused string) string {
+	var mu sync.Mutex
+	var asked time.Time
+	return func(settings, name, refused string) string {
+		c, err := loadAgentConfig(settings)
+		if err != nil || c.VMs == nil || c.VMs.isPlain(name) {
+			return ""
+		}
+		if name == "GH_TOKEN" && refused != "" && refused == c.VMs.SignIns[name] {
+			mu.Lock()
+			defer mu.Unlock()
+			if time.Since(asked) < time.Minute {
+				return ""
+			}
+			asked = time.Now()
+			vmFreshGHLogin(settings, &c)
+		}
+		return c.VMs.SignIns[name]
+	}
+}
+
+// vmRefusedKeys are the keys services refuse from the VM whose folder is dir, as its proxy last wrote.
+func vmRefusedKeys(dir string) []vmegress.RefusedKey {
+	var keys []vmegress.RefusedKey
+	if b, err := os.ReadFile(filepath.Join(dir, vmKeysFile)); err == nil {
+		json.Unmarshal(b, &keys)
+	}
+	slices.SortFunc(keys, func(a, b vmegress.RefusedKey) int { return strings.Compare(a.Key+" "+a.Host, b.Key+" "+b.Host) })
+	return keys
 }
 
 // vmBridgePort is the guest's end of its channel to the VM's proxy, and vmBridgeWait how long the bridge waits for

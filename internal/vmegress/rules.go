@@ -82,13 +82,31 @@ func ParseHost(s string, project bool) (string, error) {
 		return "", fmt.Errorf("%s is too broad for a project", s)
 	}
 	ascii, err := idna.Lookup.ToASCII(name)
-	if err != nil || ascii == "" || strings.ContainsAny(ascii, "*:/ ") {
+	if err != nil && plainHost(name) {
+		ascii, err = name, nil
+	}
+	if err != nil || ascii == "" || len(ascii) > maxHost || strings.ContainsAny(ascii, "*:/ ") {
 		return "", fmt.Errorf("%q is not a host name", s)
 	}
 	if wild {
 		return "*." + ascii, nil
 	}
 	return ascii, nil
+}
+
+// plainHost is whether s is a name hosts have that the rules for international names refuse: one with an underscore,
+// or with -- as its third and fourth characters.
+func plainHost(s string) bool {
+	if len(s) > maxHost {
+		return false
+	}
+	for _, label := range strings.Split(s, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' || strings.HasPrefix(label, "xn--") ||
+			strings.Trim(label, "abcdefghijklmnopqrstuvwxyz0123456789-_") != "" {
+			return false
+		}
+	}
+	return true
 }
 
 // ParseRoute reads "host[:port][/path][?header=NAME&query=NAME]", where each header or query names one more place

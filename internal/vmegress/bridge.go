@@ -26,7 +26,11 @@ func Bridge(ctx context.Context, listen string, open func() (net.Conn, error)) e
 	b := &bridge{open: open, ready: make(chan struct{}), drop: make(chan struct{}, 1)}
 	b.forward = &httputil.ReverseProxy{
 		// The URL is already http://host/path; the h2 transport refuses an Upgrade header, so it goes too.
-		Rewrite:      func(pr *httputil.ProxyRequest) { pr.Out.Header.Del("Upgrade"); pr.Out.Header.Del("Connection") },
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.Out.Header.Del("Upgrade")
+			pr.Out.Header.Del("Connection")
+			pr.Out.URL.RawQuery = pr.In.URL.RawQuery // ReverseProxy drops the parameters it cannot parse
+		},
 		Transport:    b,
 		ErrorLog:     quiet.ErrorLog,
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) { text(w, http.StatusBadGateway, channelDown) },

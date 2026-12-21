@@ -296,7 +296,10 @@ takes in another header or a query parameter names it in its route: `--to 'api.e
 allowed host is passed through unread. Anything else is refused with `reet: <host> is not allowed for this VM. It is
 waiting for you in reet.` Until the controller side lands, a refused host is only in the VM's `egress.log`:
 `~/.reet/vms/NAME/egress.log` in the home of the user the agent runs as. `reet agent vm status` shows whether each VM
-is running.
+is running, and any key a service refused the last time it was sent there.
+
+An opened connection's refusal is JSON with the line as its `message`, so `gh` and agents show it; git gets the line as
+text. The log names each host a VM connects to when the connection opens, and lists a repeated refusal once a minute.
 
 | Step | Command |
 | --- | --- |
@@ -306,7 +309,7 @@ is running.
 | Stop allowing one | `reet agent vm allow remove HOST` |
 | See the allowed hosts | `reet agent vm allow list` |
 | Change how many hosts a project may add (projects cannot add any yet) | `reet agent vm allow --project-cap N` |
-| Send a sign-in only to some hosts | `reet agent vm signin set NAME --to HOST` (repeat `--to`) |
+| Send a sign-in only to some hosts | `reet agent vm signin set NAME --to HOST` (repeat `--to`; `HOST/PATH` for one path and what is beneath it) |
 | Hand a sign-in as it is, with no stand-in | `reet agent vm signin set NAME --plain` |
 | Start one kept VM unfenced, once | `reet agent vm start NAME --unfenced-once` |
 
@@ -317,7 +320,8 @@ and Ubuntu's apt archive need. `sudo` keeps the proxy settings, and apt uses the
 works in a fenced VM.
 
 A kept VM is handed the same stand-in keys each time it starts, so a login it saved (`gh auth login`, a git credential
-store) still works after a restart, and after you change the real key. The stand-ins are kept in the VM's
+store) still works after a restart, and after you change the real key. A fenced VM that is running takes a new value
+from its next request; when GitHub refuses this machine's `gh` sign-in, reet asks `gh` for the one it has now. The stand-ins are kept in the VM's
 `~/.reet/vms/NAME/vm.json`; the real keys never are.
 
 A fenced VM reaches its controller unread, at the host and port the machine was enrolled with, even on your LAN, a

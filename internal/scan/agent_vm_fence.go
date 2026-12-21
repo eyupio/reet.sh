@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -173,8 +174,12 @@ func vmStart(ctx context.Context, config, version string, c agentConfig, h *vmho
 	}); err != nil {
 		return nil, err
 	}
+	var err error
+	if cfg.Settings, err = filepath.Abs(config); err != nil {
+		return nil, err
+	}
 	o.Fence = &cfg
-	_, err := h.StartWith(name, o)
+	_, err = h.StartWith(name, o)
 	return withGitIdentity(values), err
 }
 

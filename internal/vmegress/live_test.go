@@ -134,7 +134,7 @@ func TestALiveKeyThatHasRunOutIsAnswered503AndNeverSent(t *testing.T) {
 	l.refuse.Store(true)
 	r := send(liveRequest("GET", "/v1/models", ""))
 	body, _ := io.ReadAll(r.Body)
-	if r.StatusCode != http.StatusServiceUnavailable || string(body) != signedOut+"\n" {
+	if r.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(body), `"message":"`+signedOut+`"`) {
 		t.Fatalf("status %d body %q", r.StatusCode, body)
 	}
 	if got := l.sent(); len(got) != 0 {
@@ -235,7 +235,7 @@ func TestAnOutageIsNotCalledADeadSignIn(t *testing.T) {
 	l.p.liveTokenURL = "http://127.0.0.1:1"
 	r := send(liveRequest("GET", "/v1/models", ""))
 	body, _ := io.ReadAll(r.Body)
-	if r.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(body), "Try again shortly") {
+	if r.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(body), "Try again shortly") || r.Header.Get("Retry-After") == "" {
 		t.Fatalf("status %d body %q", r.StatusCode, body)
 	}
 }

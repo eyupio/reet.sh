@@ -23,6 +23,15 @@ type Config struct {
 	Listed []string
 	// Controller is the controller's "host:port" from the machine's enrolment. Rules.Splice holds it and its relays.
 	Controller string
+	// Settings is the machine's own settings file, where a key set again while the VM runs is.
+	Settings string
+}
+
+// Keys is how a VM's proxy follows the keys of the machine it is on. Fresh gives the value the settings file has now
+// for a key (see Proxy.Fresh), and File is Proxy.KeysFile.
+type Keys struct {
+	Fresh func(settings, name, refused string) string
+	File  string
 }
 
 // ErrConfig is RunHost's error for a configuration it cannot read or use.
@@ -30,12 +39,12 @@ var ErrConfig = errors.New("the egress configuration could not be read")
 
 // RunHost reads the config, closes it, and dials the unix socket QEMU listens on, serving each connection with a
 // Proxy. When a connection ends or a dial fails it dials again, until ctx ends, or until QEMU, once reached, has gone.
-func RunHost(ctx context.Context, socket string, config io.Reader, log io.Writer) error {
-	return runHost(ctx, socket, config, log, nil)
+func RunHost(ctx context.Context, socket string, config io.Reader, log io.Writer, keys Keys) error {
+	return runHost(ctx, socket, config, log, keys, nil)
 }
 
 // runHost is RunHost with tune applied to the proxy, so tests can stand in for the network.
-func runHost(ctx context.Context, socket string, config io.Reader, log io.Writer, tune func(*Proxy)) error {
+func runHost(ctx context.Context, socket string, config io.Reader, log io.Writer, keys Keys, tune func(*Proxy)) error {
 	raw, err := io.ReadAll(config)
 	if c, ok := config.(io.Closer); ok {
 		c.Close()
@@ -53,7 +62,13 @@ func runHost(ctx context.Context, socket string, config io.Reader, log io.Writer
 		}
 		listed = append(listed, a)
 	}
-	p := &Proxy{Rules: cfg.Rules, CAs: cfg.CAs, Log: log}
+	p := &Proxy{Rules: cfg.Rules, CAs: cfg.CAs, Log: log, KeysFile: keys.File}
+	if keys.File != "" {
+		os.Remove(keys.File) // the last run's
+	}
+	if keys.Fresh != nil && cfg.Settings != "" {
+		p.Fresh = func(name, refused string) string { return keys.Fresh(cfg.Settings, name, refused) }
+	}
 	d := Dialer{Listed: listed}
 	p.Rules.Splice, d.Private = d.Spliced(ctx, cfg.Controller, cfg.Rules.Splice, func(host string, port int, line string) {
 		p.log(p.newStream(host, port, Refuse, line).line)

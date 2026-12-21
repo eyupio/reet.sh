@@ -1,6 +1,6 @@
 import {chromium,expect} from '@playwright/test'
 import {mkdir} from 'node:fs/promises'
-import {openWorkspace} from './helpers/workspace.mjs'
+import {openWorkspace, fullPlan} from './helpers/workspace.mjs'
 
 // Choosing a pathway when starting work: in the new-outcome dialog's plan and in Add pipelines. "Standard stages" (and no
 // pathways at all, or a pathways read that fails) sends exactly the body the dialogs sent before pathways existed.
@@ -697,7 +697,7 @@ try{
    const outcome=page.getByRole('dialog',{name:'New Factory outcome',exact:true})
    await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill('Ship CSV export for billing.')
    await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption('p1')
-   await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click()
+   await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click();await fullPlan(outcome)
    await expect(outcome.getByRole('textbox',{name:'Pipeline 1 title',exact:true})).toHaveValue('Whole export')
    return outcome
   }
@@ -756,7 +756,7 @@ try{
     await expect(radio(outcome,'Quick fix').locator('xpath=ancestor::label')).toContainText('Gaffer suggests this: A small change.')
     await outcome.getByRole('button',{name:'Back',exact:true}).click()
     f.box.plan=planWith({id:'p2',name:'Careful release',why:'Safer.'})
-    await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click()
+    await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click();await fullPlan(outcome)
     await expect(hint(outcome)).toHaveText('Gaffer suggests this: Safer.')
     await expect(radio(outcome,STANDARD)).toBeChecked()
     await expect(outcome.getByRole('group',{name:'Pipeline 1 stages',exact:true})).toBeVisible()
@@ -790,12 +790,12 @@ try{
     await expect(radio(outcome,'Careful release')).toBeChecked()
     await outcome.getByRole('button',{name:'Back',exact:true}).click()
     f.box.plan=planWith()
-    await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click()
+    await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click();await fullPlan(outcome)
     await expect(radio(outcome,STANDARD)).toBeChecked()
     await expect(outcome.getByText(/Gaffer suggests this/)).toHaveCount(0)
     await outcome.getByRole('button',{name:'Back',exact:true}).click()
     f.box.plan=planWith({id:'p2',name:'Careful release',why:'Safer.'})
-    await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click()
+    await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click();await fullPlan(outcome)
     await expect(radio(outcome,'Careful release')).toBeChecked()
     await outcome.getByRole('button',{name:'Back',exact:true}).click()
     await outcome.getByRole('button',{name:'Write the plan myself',exact:true}).click()

@@ -37,14 +37,17 @@ Adding to an existing outcome keeps its own decision and approval settings.
    Work-order and MCP outcomes do not offer the choice yet.
 2. Choose **Ask Gaffer for a plan**. Gaffer's default provider is sent what you typed and the project's name, nothing
    else, and proposes the pipelines. **Write the plan myself** skips this.
-3. Review the plan. Edit any title or brief, add or remove a pipeline, and tick the stages each runs through.
-   **Reply to Gaffer** asks for a revised proposal.
+3. Review the plan. It opens on a short sheet: the pipelines, whether they can start, and what they may do. If it is
+   right, go straight to **Review**. **Edit the plan** opens the full plan: edit any title or brief, add or remove a
+   pipeline, and tick the stages each runs through. **Reply to Gaffer** asks for a revised proposal. A plan that
+   something holds opens in full by itself.
    Under **Acceptance criteria** you can write what must be true for a pipeline to count as delivered, up to ten
    one-line criteria of up to 240 bytes each. A pipeline with criteria stops for a [delivery review](#delivery-review)
    before it merges or finishes; one without them runs as before.
    Each stage also says what it will run on, and **Launch readiness** above **Approve and start** sums that up. See
    [Before you approve](#before-you-approve).
-4. Set the limits, **Approvals**, **Decisions** and the merge, described below, then choose **Review**.
+4. Set the limits, **Approvals**, **Decisions** and the merge, described below, then choose **Review**. On the sheet,
+   **Change** beside Decisions opens them in a drawer.
    Check the project, machine, stage assignments and permissions on Confirm. **Approve and start** launches the plan.
 
 Nothing starts until you approve. After that the controller does the starting and the moving on, so you can close the

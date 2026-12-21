@@ -89,7 +89,7 @@ jobs:
     # The same shards, on the same runners, as `go` in image.yml. As one job on one fleet runner the suite took 83 to 122
     # minutes when it passed; on 13 December internal/api ran into its 120 minute limit there, with tests that take
     # seconds taking over 100, and nothing was published.
-    runs-on: ubuntu-latest
+    runs-on: zoomies-linux-x64
     timeout-minutes: 50
     strategy:
       fail-fast: false

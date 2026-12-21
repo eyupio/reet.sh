@@ -1021,8 +1021,9 @@ try {
   await expect(dialog).toBeVisible()
   const barBox = await dialog.boundingBox()
   const view = page.viewportSize()
-  expect(barBox.y).toBeGreaterThanOrEqual(0)
-  expect(barBox.y + barBox.height).toBeLessThanOrEqual(view.height + 1)
+  await expect(page.locator('dialog[open]')).toHaveCount(0)
+  expect(barBox.x).toBeGreaterThanOrEqual(0)
+  expect(barBox.x + barBox.width).toBeLessThanOrEqual(view.width + 1)
   expect(errors).toEqual([])
   await context.close()
  }

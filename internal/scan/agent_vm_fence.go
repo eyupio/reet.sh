@@ -145,8 +145,10 @@ func vmStart(ctx context.Context, config, version string, c agentConfig, h *vmho
 			s.VMs = &vmSettings{}
 		}
 		var err error
-		cfg, values, err = s.VMs.egressConfig(controller, relays, kept, time.Now())
-		return err
+		if cfg, values, err = s.VMs.egressConfig(controller, relays, kept, time.Now()); err != nil {
+			return err
+		}
+		return withClaudeLogin(config, s.VMs, &cfg, values, kept)
 	}); err != nil {
 		return nil, err
 	}

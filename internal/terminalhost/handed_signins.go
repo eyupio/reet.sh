@@ -73,7 +73,8 @@ func HandedEnv(env []string) []string {
 	handed := handedSignIns()
 	var out []string
 	for name, value := range handed {
-		if !has[name] && !strings.HasPrefix(name, "REET_") {
+		// A subscription token is given to Claude Code in its own file (PrepareClaude), never as a variable.
+		if !has[name] && !strings.HasPrefix(name, "REET_") && name != claudeTokenName {
 			out = append(out, name+"="+value)
 		}
 	}

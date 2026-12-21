@@ -4,6 +4,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/eyupio/reet.sh/internal/vmhost"
@@ -24,7 +26,16 @@ func RunWithHandedEnv(args []string) error {
 		return errors.New("usage: reet session-env -- /path/to/program [argument...]")
 	}
 	env := os.Environ()
-	if err := syscall.Exec(args[1], args[1:], append(env, HandedEnv(env)...)); err != nil {
+	handed := HandedEnv(env)
+	if filepath.Base(args[1]) == "claude" {
+		// Claude Code reads its key from its own file, where PrepareClaude puts it: given as a variable too, it would
+		// first ask whether to use it, with nobody there to answer.
+		home, _ := os.UserHomeDir()
+		dir, _ := os.Getwd()
+		PrepareClaude(home, dir)
+		handed = slices.DeleteFunc(handed, func(e string) bool { return strings.HasPrefix(e, claudeKeyName+"=") })
+	}
+	if err := syscall.Exec(args[1], args[1:], append(env, handed...)); err != nil {
 		return errors.New("reet session-env: " + args[1] + " could not be started: " + err.Error())
 	}
 	return nil

@@ -168,6 +168,8 @@ try{
       await expect(dialog.locator('.stage-tier[data-stage=review] .stage-why')).toContainText('Suggested by the work order.')
       await expect(dialog.getByRole('textbox',{name:'Criterion 1 for pipeline 1',exact:true})).toHaveValue(order.sessions[0].criteria[0])
       await expect(dialog.getByRole('textbox',{name:'Criterion 2 for pipeline 1',exact:true})).toHaveValue(order.sessions[0].criteria[1])
+      // The count under the stages includes the verify stage the criteria add, as it is sent.
+      await expect(dialog.getByText('6 stages, 1 split into parts: 7 agent sessions in all, one after another. Your criteria add the Verify stage.',{exact:true})).toBeVisible()
       // Heavy and Standard are on the suggestion, Light on the saved crew; each stage line says which.
       await expect(dialog.locator('.crew-row[aria-label="Heavy crew"]')).toContainText('Suggested by the work order')
       await expect(dialog.locator('.crew-row[aria-label="Light crew"]')).not.toContainText('Suggested by the work order')

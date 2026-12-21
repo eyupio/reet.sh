@@ -1573,7 +1573,7 @@
               {/if}
             </div>{/if}{/each}
           </div>{/if}
-          {#if true}{@const count = (item.stages ?? []).reduce((sum, kind) => sum + Math.max(1, stageParts(item, kind).length), 0)}{@const splits = (item.stages ?? []).filter(kind => stageParts(item, kind).length > 1).length}<p class="hint">{item.stages?.length ?? 0} {item.stages?.length === 1 ? 'stage' : 'stages'}{splits ? `, ${splits} split into parts: ${count} agent sessions in all, one after another.` : ', each in an agent session of its own.'}</p>{/if}
+          {#if true}{@const sent = withVerify(item.stages ?? [], cleanCriteria(item.criteria).length > 0)}{@const count = sent.reduce((sum, kind) => sum + Math.max(1, stageParts(item, kind).length), 0)}{@const splits = sent.filter(kind => stageParts(item, kind).length > 1).length}<p class="hint">{sent.length} {sent.length === 1 ? 'stage' : 'stages'}{splits ? `, ${splits} split into parts: ${count} agent sessions in all, one after another.` : ', each in an agent session of its own.'}{sent.length > (item.stages?.length ?? 0) ? ' Your criteria add the Verify stage.' : ''}</p>{/if}
           {/if}
           <CriteriaEditor bind:items={item.criteria} who={`pipeline ${index + 1}`} disabled={busy}/>
         </li>{/each}

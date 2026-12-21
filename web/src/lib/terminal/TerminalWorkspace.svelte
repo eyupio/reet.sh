@@ -41,7 +41,7 @@
   import { continuationFailureInPane, offersContinueAfterReattach, quietReattachRefusal, reattachTrust, recoveryInFlight, shouldAutoReattach } from './reattachState'
   import ConfirmDialog from '../ConfirmDialog.svelte'
   import HealthHistory from './HealthHistory.svelte'
-  import { renameTerminal, endTerminal, terminalArchiveBody, archiveTerminal, discardWorktreeBody, terminalClosed, type UnsavedWorktree } from './api'
+  import { renameTerminal, endTerminal, terminalArchiveBody, archiveTerminal, discardWorktreeBody, unreachableWorktreeBody, terminalClosed, type UnsavedWorktree } from './api'
   import { keepDraft, restoreDraft } from './drafts'
   import { TerminalError, reattachChat, validTerminalTitle, SESSIONS_PER_MACHINE, SESSIONS_PER_ACCOUNT } from './api'
   import WorkspaceDialog from './WorkspaceDialog.svelte'
@@ -754,13 +754,15 @@
   // Removing a session whose worktree holds uncommitted work asks here, and the removal waits for the answer.
   let discarding = $state<{ w: UnsavedWorktree; answer: (yes: boolean) => void } | null>(null)
   const askDiscard = (w: UnsavedWorktree) => new Promise<boolean>(answer => { discarding = { w, answer } })
+  let unreachable = $state<{ message: string; answer: (yes: boolean) => void } | null>(null)
+  const askUnreachable = (message: string) => new Promise<boolean>(answer => { unreachable = { message, answer } })
   async function performAction() {
     const kind=action,id=actionSession;action=null;if(!kind||actionBusy)return
     actionBusy=true;error=''
     try {
       if(kind==='rename'){if(!validTerminalTitle(rename.trim())){error='Use a session name of 1–80 characters without control characters.';return}await renameTerminal(id,rename.trim())}
       else if(kind==='archive'){
-        await archiveTerminal(id,askDiscard)
+        await archiveTerminal(id,askDiscard,askUnreachable)
         if(disposed)return
         sessions=sessions.filter(item=>item.id!==id)
         for(const [agent,selected] of rememberedSessions)if(selected===id)rememberedSessions.delete(agent)
@@ -992,6 +994,9 @@ reet agent service install</pre><CopyButton text={'reet agent stop\nreet agent s
   <ConfirmDialog title="Delete uncommitted changes?" body={discardWorktreeBody(discarding.w)} confirmLabel="Delete changes" danger onconfirm={() => { discarding?.answer(true); discarding = null }} oncancel={() => { discarding?.answer(false); discarding = null }}>
     <ul class="discard-paths">{#each discarding.w.paths.slice(0, 5) as path (path)}<li><code>{path}</code></li>{/each}{#if discarding.w.paths.length > 5}<li>…</li>{/if}</ul>
   </ConfirmDialog>
+{/if}
+{#if unreachable}
+  <ConfirmDialog title="Remove session from history anyway?" body={unreachableWorktreeBody(unreachable.message)} confirmLabel="Remove anyway" danger onconfirm={() => { unreachable?.answer(true); unreachable = null }} oncancel={() => { unreachable?.answer(false); unreachable = null }} />
 {/if}
 
 <style>

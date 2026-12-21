@@ -85,6 +85,28 @@ func baseFreshCaps() terminalproto.Capabilities {
 	return caps
 }
 
+func TestRemovingASessionLeavesAnUnreachableWorktreeOnlyWhenConfirmed(t *testing.T) {
+	f := launchAPIFixture(t, worktreeCaps("claude"))
+	id := endedWorktreeSession(t, f)
+	f.peer.Close()
+	path := "/api/v2/terminal/sessions/" + id + "/archive"
+	if code, out, raw := f.do(t, f.cookie, "POST", path, map[string]any{}); code != 503 || out["code"] != "worktree_unreachable" {
+		t.Fatalf("unconfirmed removal: %d %s", code, raw)
+	}
+	if rows, err := f.st.TerminalSessionsFor(f.uid); err != nil || len(rows) != 1 {
+		t.Fatalf("the unconfirmed session left history: %v %v", rows, err)
+	}
+	if code, _, raw := f.do(t, f.cookie, "POST", path, map[string]any{"discard": true}); code != 200 {
+		t.Fatalf("confirmed removal: %d %s", code, raw)
+	}
+	if rows, err := f.st.TerminalSessionsFor(f.uid); err != nil || len(rows) != 0 {
+		t.Fatalf("the confirmed session stayed in history: %v %v", rows, err)
+	}
+	if events := worktreeEvents(t, f.st, f.uid, "worktree-remove"); len(events) != 0 {
+		t.Fatalf("an unreachable worktree was recorded as removed: %+v", events)
+	}
+}
+
 func TestIsolatedLaunchWithoutABaseUsesTheProjectsBase(t *testing.T) {
 	s, uid, machine := isolationFixture(t, baseFreshCaps())
 	if _, err := s.st.CreateFolderProjectFor(uid, store.FolderProject{Host: machine, Dir: "/home/a/reet", Name: "Reet", IsRepo: true, BaseBranch: "develop"}); err != nil {

@@ -54,6 +54,17 @@ func (s *vmSettings) routesOf(name string) []string {
 	return vmegress.DefaultRoutes[name]
 }
 
+func (s *vmSettings) parsedRoutes(name string) (routes []vmegress.Route, err error) {
+	for _, r := range s.routesOf(name) {
+		rt, err := vmegress.ParseRoute(r)
+		if err != nil {
+			return nil, fmt.Errorf("%s has a route that does not read: %v", name, err)
+		}
+		routes = append(routes, rt)
+	}
+	return routes, nil
+}
+
 // newestCA is the authority that expires last.
 func (s *vmSettings) newestCA() (vmegress.CA, bool) {
 	var best vmegress.CA
@@ -95,15 +106,11 @@ func (s *vmSettings) egressConfig(controller string, relays []string, kept map[s
 		if err != nil {
 			return vmegress.Config{}, nil, fmt.Errorf("%s cannot be swapped for a stand-in: %v. reet agent vm signin set %s sets it again, and with --plain hands it as it is.", name, err, name)
 		}
-		k := vmegress.Key{Name: name, Real: value, Fake: fake}
-		for _, r := range s.routesOf(name) {
-			rt, err := vmegress.ParseRoute(r)
-			if err != nil {
-				return vmegress.Config{}, nil, fmt.Errorf("%s has a route that does not read: %v", name, err)
-			}
-			k.Routes = append(k.Routes, rt)
+		routes, err := s.parsedRoutes(name)
+		if err != nil {
+			return vmegress.Config{}, nil, err
 		}
-		keys = append(keys, k)
+		keys = append(keys, vmegress.Key{Name: name, Real: value, Fake: fake, Routes: routes})
 		handed[name] = fake
 	}
 	handed["REET_EGRESS_CA"] = base64.StdEncoding.EncodeToString(vmegress.Anchors(s.CAs, now))

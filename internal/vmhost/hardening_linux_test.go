@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -232,5 +233,31 @@ func TestAPrepareCutShortByALockSaysSo(t *testing.T) {
 	err := h.Prepare(context.Background(), preparing(t, &bytes.Buffer{}))
 	if err == nil || !strings.HasPrefix(err.Error(), "The template was not made: This machine is locked. The guest's console") {
 		t.Fatalf("Prepare = %v", err)
+	}
+}
+
+// A proxy that is renewing a sign-in finishes before it goes, and one that never stops is killed.
+func TestEndWaitsForWhatAProgramFinishesFirst(t *testing.T) {
+	for name, c := range map[string]struct {
+		grace    time.Duration
+		finishes bool
+	}{"given time": {10 * time.Second, true}, "out of time": {200 * time.Millisecond, false}} {
+		dir := t.TempDir()
+		ready, done := filepath.Join(dir, "ready"), filepath.Join(dir, "done")
+		cmd := exec.Command("sh", "-c", `trap 'sleep 1; : > "$2"; exit' TERM; : > "$1"; while :; do sleep 0.05; done`, "sh", ready, done)
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		go cmd.Wait()
+		for _, err := os.Stat(ready); err != nil; _, err = os.Stat(ready) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		start, _ := processStart(cmd.Process.Pid)
+		if err := end(cmd.Process.Pid, start, c.grace); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if _, err := os.Stat(done); (err == nil) != c.finishes {
+			t.Errorf("%s: finished %v, want %v", name, err == nil, c.finishes)
+		}
 	}
 }

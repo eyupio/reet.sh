@@ -30,7 +30,7 @@ type Config struct {
 // Keys is how a VM's proxy follows the keys of the machine it is on. Fresh gives the value the settings file has now
 // for a key (see Proxy.Fresh), and File is Proxy.KeysFile.
 type Keys struct {
-	Fresh func(settings, name, refused string) string
+	Fresh func(settings string, k Key, refused string) string
 	File  string
 }
 
@@ -67,7 +67,7 @@ func runHost(ctx context.Context, socket string, config io.Reader, log io.Writer
 		os.Remove(keys.File) // the last run's
 	}
 	if keys.Fresh != nil && cfg.Settings != "" {
-		p.Fresh = func(name, refused string) string { return keys.Fresh(cfg.Settings, name, refused) }
+		p.Fresh = func(k Key, refused string) string { return keys.Fresh(cfg.Settings, k, refused) }
 	}
 	d := Dialer{Listed: listed}
 	p.Rules.Splice, d.Private = d.Spliced(ctx, cfg.Controller, cfg.Rules.Splice, func(host string, port int, line string) {

@@ -105,15 +105,64 @@ type Store struct {
 	TokenURL string           // "" is Claude's own
 	Now      func() time.Time // nil is time.Now
 
+	lockWait time.Duration // 0 is 15 seconds, for the lock every process renews under; tests set it
+
 	renewing sync.Mutex // held for as long as a renewal takes
 	mu       sync.Mutex
 	pausedTo time.Time
+	// unsaved is a renewal the file could not take, as on a full disk, and spent the access token the file has then:
+	// its renewal token is worth nothing any more.
+	unsaved *Login
+	spent   string
 }
 
 // Settle waits for a renewal under way to be saved: the token it spends is worth nothing once spent.
 func (s *Store) Settle() {
 	s.renewing.Lock()
 	defer s.renewing.Unlock()
+	s.saveAgain()
+}
+
+// latest is the sign-in as it is now: the file's, or the one this process renewed that to and could not save.
+func (s *Store) latest() (l Login, unsaved bool, err error) {
+	if l, err = s.Load(); err != nil {
+		return l, false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.unsaved != nil && l.Access == s.spent {
+		return *s.unsaved, true, nil
+	}
+	s.unsaved = nil // saved, or someone signed in again
+	return l, false, nil
+}
+
+// saveAgain saves a renewal that could not be saved, unless another process has the lock now.
+func (s *Store) saveAgain() {
+	s.mu.Lock()
+	none := s.unsaved == nil
+	s.mu.Unlock()
+	if none {
+		return
+	}
+	if f, err := filelock.Acquire(s.Path + ".lock"); err == nil {
+		defer f.Close()
+		if l, unsaved, err := s.latest(); err == nil && unsaved {
+			s.save(l)
+		}
+	}
+}
+
+func (s *Store) paused() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.now().Before(s.pausedTo)
+}
+
+func (s *Store) pause(d time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pausedTo = s.now().Add(d)
 }
 
 func (s *Store) now() time.Time {
@@ -174,7 +223,8 @@ func (s *Store) Remove() error {
 // Current is the access token to send now, renewed first when it is within renewWithin of expiring, or when it is
 // refused, the token a provider just refused. A token that could not be renewed is still given while it lasts.
 func (s *Store) Current(ctx context.Context, refused string) (string, error) {
-	l, err := s.Load()
+	s.saveAgain()
+	l, _, err := s.latest()
 	if err != nil {
 		return "", ErrSignedOut
 	}
@@ -183,21 +233,25 @@ func (s *Store) Current(ctx context.Context, refused string) (string, error) {
 	}
 	s.renewing.Lock()
 	defer s.renewing.Unlock()
+	if s.paused() { // the renewal this waited for failed, or never got the lock
+		if l, _, err = s.latest(); err != nil {
+			return "", ErrSignedOut
+		}
+		return s.lasting(l)
+	}
 	unlock, err := s.lock()
 	if err != nil {
+		s.pause(renewPause)
 		return s.lasting(l)
 	}
 	defer unlock()
-	if l, err = s.Load(); err != nil {
+	if l, _, err = s.latest(); err != nil {
 		return "", ErrSignedOut
 	}
 	if !s.due(l, refused) { // another process renewed it meanwhile
 		return l.Access, nil
 	}
-	s.mu.Lock()
-	paused := s.now().Before(s.pausedTo)
-	s.mu.Unlock()
-	if paused || l.Refresh == "" {
+	if l.Refresh == "" {
 		return s.lasting(l)
 	}
 	// The renewal token is spent the moment it is sent, so a request given up half way must not lose the answer.
@@ -209,9 +263,7 @@ func (s *Store) Current(ctx context.Context, refused string) (string, error) {
 		if errors.Is(err, errRefused) {
 			pause = refusedPause
 		}
-		s.mu.Lock()
-		s.pausedTo = s.now().Add(pause)
-		s.mu.Unlock()
+		s.pause(pause)
 		if errors.Is(err, errRefused) {
 			l.Refused = s.now().UnixMilli()
 			s.save(l) // only what status says of it is lost with a save that fails
@@ -227,8 +279,14 @@ func (s *Store) Current(ctx context.Context, refused string) (string, error) {
 	if !s.expiring(l) { // so it was the refusal that asked for it
 		renewed.RenewedFor = s.now().UnixMilli()
 	}
-	// The new access token is good for hours whether or not it could be saved.
-	s.save(renewed)
+	if s.save(renewed) != nil {
+		s.mu.Lock()
+		if s.unsaved == nil {
+			s.spent = l.Access
+		}
+		s.unsaved = &renewed
+		s.mu.Unlock()
+	}
 	return renewed.Access, nil
 }
 
@@ -313,9 +371,13 @@ func (s *Store) save(l Login) error {
 	return os.Rename(tmp.Name(), s.Path) // CreateTemp makes it 0600
 }
 
-// lock waits up to 15 seconds for the lock every process renews under.
+// lock waits for the lock every process renews under.
 func (s *Store) lock() (func(), error) {
-	for end := time.Now().Add(15 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+	wait := s.lockWait
+	if wait == 0 {
+		wait = 15 * time.Second
+	}
+	for end := time.Now().Add(wait); ; time.Sleep(50 * time.Millisecond) {
 		f, err := filelock.Acquire(s.Path + ".lock")
 		if err == nil {
 			return func() { f.Close() }, nil

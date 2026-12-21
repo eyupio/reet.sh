@@ -196,7 +196,7 @@ func (h *Host) Prepare(ctx context.Context, o PrepareOptions) error {
 		}
 		return notMade("the guest shut down before it was done")
 	}
-	end(r.PasstPid, r.PasstStart)
+	end(r.PasstPid, r.PasstStart, 5*time.Second)
 	if err := syncFile(disk); err != nil { // the build ran without waiting for the disk
 		return notMade(err.Error())
 	}

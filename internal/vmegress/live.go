@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -58,7 +59,7 @@ func (p *Proxy) resolve(r *http.Request, keys []Key) (resolved []Key, line strin
 			continue
 		}
 		if k.Live == "" {
-			if v := p.fresh(k.Name, ""); v != "" {
+			if v := p.fresh(k, ""); v != "" {
 				keys[i].Real = v
 			}
 			continue
@@ -74,11 +75,11 @@ func (p *Proxy) resolve(r *http.Request, keys []Key) (resolved []Key, line strin
 	return keys, line
 }
 
-func (p *Proxy) fresh(name, refused string) string {
+func (p *Proxy) fresh(k Key, refused string) string {
 	if p.Fresh == nil {
 		return ""
 	}
-	return p.Fresh(name, refused)
+	return p.Fresh(k, refused)
 }
 
 // carries is whether k's stand-in is anywhere in r that Swap looks, base64 included.
@@ -149,7 +150,7 @@ func (t *keyedTrip) RoundTrip(req *http.Request) (*http.Response, error) {
 	for i, k := range t.swapped {
 		fresh := ""
 		if k.Live == "" {
-			fresh = t.p.fresh(k.Name, k.Real)
+			fresh = t.p.fresh(k, k.Real)
 		} else if v, err := t.p.store(k.Live).Current(req.Context(), k.Real); err == nil {
 			fresh = v
 		}
@@ -163,7 +164,16 @@ func (t *keyedTrip) RoundTrip(req *http.Request) (*http.Response, error) {
 				vals[j], _ = swapIn(v, change)
 			}
 		}
-		again.URL.RawQuery, _ = swapIn(again.URL.RawQuery, change)
+		pairs := strings.Split(again.URL.RawQuery, "&")
+		for j, pair := range pairs {
+			name, v, _ := strings.Cut(pair, "=")
+			if plain, err := url.QueryUnescape(v); err == nil { // Swap put it there escaped
+				if v, found := swapIn(plain, change); found {
+					pairs[j] = name + "=" + url.QueryEscape(v)
+				}
+			}
+		}
+		again.URL.RawQuery = strings.Join(pairs, "&")
 		t.swapped[i].Real, renewed = fresh, true
 	}
 	if !renewed {

@@ -866,16 +866,21 @@ func wait(pid int, start uint64, d time.Duration) bool {
 	return true
 }
 
-// end stops one of a VM's two programs and returns once it has gone.
-func end(pid int, start uint64) error {
+// egressGrace is how long a VM's proxy may take to stop. It stops at once, but for a sign-in it is renewing: the
+// token that spends is lost if the answer is, and the proxy waits up to 15 seconds for the lock and 30 for the answer.
+const egressGrace = 50 * time.Second
+
+// end stops one of a VM's programs, killing it after grace, and returns once it has gone.
+func end(pid int, start uint64, grace time.Duration) error {
 	for _, signal := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
 		if !sameProcess(pid, start) {
 			return nil
 		}
 		syscall.Kill(pid, signal)
-		if wait(pid, start, 5*time.Second) {
+		if wait(pid, start, grace) {
 			return nil
 		}
+		grace = 5 * time.Second
 	}
 	return fmt.Errorf("process %d did not stop", pid)
 }
@@ -942,7 +947,7 @@ func (h *Host) stop(r record, grace time.Duration) error {
 	}
 	// QEMU first: passt or the proxy going first would cut a guest that is still writing.
 	// Their sockets stay for the next start to clear: by now one may have made its own.
-	return errors.Join(end(r.QEMUPid, r.QEMUStart), end(r.PasstPid, r.PasstStart), end(r.EgressPid, r.EgressStart))
+	return errors.Join(end(r.QEMUPid, r.QEMUStart, 5*time.Second), end(r.PasstPid, r.PasstStart, 5*time.Second), end(r.EgressPid, r.EgressStart, egressGrace))
 }
 
 // Stop shuts a VM down and keeps its disk. The guest gets grace to shut

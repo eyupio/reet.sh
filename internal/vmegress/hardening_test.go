@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -265,19 +266,49 @@ func TestAPathRouteStopsAtItsOwnPath(t *testing.T) {
 	k := Key{Name: "GH_TOKEN", Real: "ghp_REALREALREALREAL", Fake: "ghp_FAKEFAKEFAKEFAKE",
 		Routes: []Route{{Host: "api.github.com", Path: "/repos/me/app"}}}
 	for path, want := range map[string]bool{
-		"/repos/me/app": true, "/repos/me/app/pulls": true, "/repos/me/app.git/info/refs": true, "/repos/me/app/a%20b": false,
+		"/repos/me/app": true, "/repos/me/app/pulls": true, "/repos/me/app.git/info/refs": true, "/repos/me/app/a%20b": true, "/repos/me/app/caf%C3%A9.md": true,
 		"/repos/me/app-secret/x": false, "/repos/me/app.github/x": false, "/repos/me/app/..;/x": false,
 		"/repos/me/app/%252e%252e/x": false, "/repos/me/app/..%00/x": false, "/repos/me/app/.../x": false,
-		"/repos/me/app/%c0%ae%c0%ae/x": false,
+		"/repos/me/app/%c0%ae%c0%ae/x": false, "/repos/me/app/%EF%BC%8E%EF%BC%8E/x": false, "/repos/me/app/%20..%20/x": false,
 	} {
 		req := newReq("https://api.github.com" + path)
 		req.Header.Set("Authorization", "token "+k.Fake)
 		_, line := Swap(req, "api.github.com:443", []Key{k})
 		if sent := strings.Contains(req.Header.Get("Authorization"), k.Real); sent != want {
 			t.Errorf("%s: sent %v, want %v (%s)", path, sent, want, line)
-		} else if !want && line != "reet: the key GH_TOKEN may be sent to api.github.com only under /repos/me/app." {
+		} else if !want && !strings.HasPrefix(line, "reet: the key GH_TOKEN may be sent to api.github.com only under /repos/me/app") {
 			t.Errorf("%s: line %q", path, line)
 		}
+	}
+}
+
+// A key in the query is there escaped, and the new value takes its place there too.
+func TestAKeySetAgainWhileAQueryCarriesIt(t *testing.T) {
+	var sent []string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sent = append(sent, r.URL.Query().Get("key")+" "+r.URL.Query().Get("q"))
+		w.Header().Set("X-Echo", r.URL.Query().Get("key"))
+		if r.URL.Query().Get("key") != "new+REAL/VALUE==" {
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	defer srv.Close()
+	p, k, roots := keyed(t, srv, io.Discard)
+	k.Real, k.Routes = "old+REAL/VALUE==", []Route{{Host: "api.github.com", Query: []string{"key"}}}
+	p.Rules.Keys = []Key{k}
+	p.Fresh = func(_ Key, refused string) string {
+		if refused == "" {
+			return ""
+		}
+		return "new+REAL/VALUE=="
+	}
+	_, do := inner(t, p, roots, "api.github.com")
+	r, _ := do("GET /x?q=a%20b&key=" + k.Fake + " HTTP/1.1\r\nHost: api.github.com\r\n\r\n")
+	if r.StatusCode != 200 || !slices.Equal(sent, []string{"old+REAL/VALUE== a b", "new+REAL/VALUE== a b"}) {
+		t.Fatalf("%d, sent %q", r.StatusCode, sent)
+	}
+	if got := r.Header.Get("X-Echo"); got != k.Fake {
+		t.Fatalf("the guest was shown %q", got)
 	}
 }
 
@@ -377,9 +408,9 @@ func TestAKeySetAgainOnTheMachineReachesARunningVM(t *testing.T) {
 	var now, whenRefused atomic.Value
 	now.Store("")
 	whenRefused.Store("")
-	p.Fresh = func(name, refused string) string {
-		if name != "GH_TOKEN" {
-			t.Errorf("asked for %s", name)
+	p.Fresh = func(k Key, refused string) string {
+		if k.Name != "GH_TOKEN" {
+			t.Errorf("asked for %s", k.Name)
 		}
 		if refused != "" {
 			return whenRefused.Load().(string)

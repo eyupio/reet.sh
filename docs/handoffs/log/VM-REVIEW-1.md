@@ -20,6 +20,18 @@ something untrue. This is the fix for them.
   `terminalbroker.Unheard` is the one test for "asked, and not heard from".
 - **The pages**: Home starts a kept VM, Machines offers a start for one that is down, and each removal says what it loses.
 
+Both reviews were then repeated on the result, and what they found is fixed too:
+
+- **Work:** every version of an LFS file in the commits comes back; a plain folder's patch holds contents, not pointers;
+  what lands is synced before the VM's disk goes; an unchanged submodule and an older stash no longer block a bring.
+- **Sign-ins:** a key set again for another host stays out of running VMs; a renewal the disk had no room for is kept in
+  memory and saved later; requests do not queue behind another process's renewal; a VM's proxy has 50 seconds to finish
+  one; the renewal token follows no redirect.
+- **The fence:** each stream has its own 256 KiB upload window; paths may hold spaces and letters of any script;
+  LFS and release hosts are in the base list, which is copied only to a machine with no list of its own.
+- **The template:** a timer sets the guest's clock by its hardware clock, and a checkout whose LFS files cannot be
+  fetched keeps the pointers in place of failing.
+
 **Checked:** `go vet` for Linux and macOS; the Go suite; the web unit tests and `svelte-check`; the VM, machines, launch,
 projects and phone browser suites. Real Ubuntu guests were booted, stopped, started again and made into a template under
 QEMU's emulation (`TestDevice…` with `REET_VM_DEVICE_ACCEL=tcg`).

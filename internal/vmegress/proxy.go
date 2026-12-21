@@ -39,9 +39,9 @@ type Proxy struct {
 	// liveTokenURL is where a live sign-in is renewed; tests replace it.
 	liveTokenURL string
 
-	// Fresh gives the value a key has on the machine now, or "" when that is not known. refused is the value a service
+	// Fresh gives the value a key has on the machine now, or "" when that is not known or is for other hosts. refused is the value a service
 	// just refused, or "". KeysFile is where the keys services refuse are kept for the machine's own status.
-	Fresh    func(name, refused string) string
+	Fresh    func(k Key, refused string) string
 	KeysFile string
 
 	keysMu      sync.Mutex

@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -48,21 +49,34 @@ func runVMEgress(ctx context.Context, args []string) error {
 const vmKeysFile = "refused-keys.json"
 
 // vmFreshKey gives a fenced VM's proxy the value a key has in the machine's settings now, so one set again reaches the
-// VMs that are running. When GH_TOKEN is this machine's gh sign-in and GitHub refused it, gh is asked too, once a
+// VMs that are running: only while it goes where that proxy sends it, as its routes are fixed for its run. When GH_TOKEN is this machine's gh sign-in and GitHub refused it, gh is asked too, once a
 // minute at most.
-func vmFreshKey() func(settings, name, refused string) string {
+func vmFreshKey() func(settings string, k vmegress.Key, refused string) string {
 	var mu sync.Mutex
 	var asked time.Time
-	return func(settings, name, refused string) string {
-		c, err := loadAgentConfig(settings)
-		if err != nil || c.VMs == nil || c.VMs.isPlain(name) {
+	return func(settings string, k vmegress.Key, refused string) string {
+		name := k.Name
+		now := func() (c agentConfig, ok bool) {
+			c, err := loadAgentConfig(settings)
+			if err != nil || c.VMs == nil || c.VMs.isPlain(name) {
+				return c, false
+			}
+			routes, err := c.VMs.parsedRoutes(name)
+			return c, err == nil && reflect.DeepEqual(routes, k.Routes)
+		}
+		c, ok := now()
+		if !ok {
 			return ""
 		}
 		if name == "GH_TOKEN" && refused != "" && refused == c.VMs.SignIns[name] {
 			mu.Lock()
 			defer mu.Unlock()
-			if time.Since(asked) < time.Minute {
+			// Another request may have asked while this one waited.
+			if c, ok = now(); !ok {
 				return ""
+			}
+			if v := c.VMs.SignIns[name]; v != refused || time.Since(asked) < time.Minute {
+				return v
 			}
 			asked = time.Now()
 			vmFreshGHLogin(settings, &c)

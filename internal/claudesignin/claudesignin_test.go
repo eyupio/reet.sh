@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,9 +12,14 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
+
+	"github.com/eyupio/reet.sh/internal/filelock"
 )
 
 // provider is a token endpoint that answers each renewal with a new pair, and counts what it was asked.
@@ -216,6 +222,88 @@ func TestARenewalAnsweredWithNoNewRenewalTokenKeepsTheOneItHas(t *testing.T) {
 	}
 	if l, err := s.Load(); err != nil || l.Refresh != "refresh-0" {
 		t.Fatalf("kept %q, %v", l.Refresh, err)
+	}
+}
+
+// A renewal the disk had no room for is the only one that still works: the one in the file is spent.
+func TestARenewalThatCouldNotBeSavedIsKeptAndSavedLater(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	renews := 0
+	s := answers(t, &now, func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		if want := fmt.Sprintf("refresh-%d", renews); !strings.Contains(string(b), want) {
+			t.Errorf("sent %s, want %s", b, want)
+		}
+		renews++
+		fmt.Fprintf(w, `{"access_token":"access-%d","refresh_token":"refresh-%d","expires_in":28800}`, renews, renews)
+	})
+	var was syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &was); err != nil {
+		t.Fatal(err)
+	}
+	full := func(yes bool) {
+		t.Helper()
+		limit := was
+		if yes {
+			limit.Cur = 0
+		}
+		if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &limit); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer full(false)
+	current := func(want, inFile string) {
+		t.Helper()
+		if v, err := s.Current(context.Background(), ""); err != nil || v != want {
+			t.Errorf("%q %v, want %s", v, err, want)
+		}
+		if l, err := s.Load(); err != nil || l.Refresh != inFile {
+			t.Errorf("the file holds %q, %v, want %s", l.Refresh, err, inFile)
+		}
+	}
+	full(true)
+	current("access-1", "refresh-0")
+	current("access-1", "refresh-0")
+	now = now.Add(8 * time.Hour)
+	current("access-2", "refresh-0")
+	full(false)
+	current("access-2", "refresh-2")
+	if renews != 2 {
+		t.Errorf("renewed %d times", renews)
+	}
+	// Someone who signs in again is not signed back in as before.
+	full(true)
+	now = now.Add(8 * time.Hour)
+	current("access-3", "refresh-2")
+	full(false)
+	if err := s.save(Login{Access: "another", Refresh: "refresh-another", Expires: now.Add(time.Hour).UnixMilli()}); err != nil {
+		t.Fatal(err)
+	}
+	current("another", "refresh-another")
+}
+
+// One stuck renewal in another process holds the lock: only the first request waits for it, and a good token serves.
+func TestRequestsDoNotQueueBehindAnotherProcesssRenewal(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	s := answers(t, &now, func(http.ResponseWriter, *http.Request) { t.Error("renewed without the lock") })
+	s.lockWait = 200 * time.Millisecond
+	f, err := filelock.Acquire(s.Path + ".lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	start := time.Now()
+	var all sync.WaitGroup
+	for range 10 {
+		all.Go(func() {
+			if v, err := s.Current(context.Background(), ""); err != nil || v != "access-0" {
+				t.Errorf("%q %v", v, err)
+			}
+		})
+	}
+	all.Wait()
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("ten requests took %s", took)
 	}
 }
 

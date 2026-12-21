@@ -1199,7 +1199,7 @@ func vmNext(out io.Writer, config string, c agentConfig, missing []string) {
 		fmt.Fprintln(out, "The template has no agent that reet installed. reet agent vm prepare --agent claude builds one with Claude Code.")
 	}
 	if slices.Contains(agents, "codex") && !has(codexKeyName) {
-		fmt.Fprintf(out, "Codex in a VM is not signed in. reet agent vm signin set %s hands it a key.\n", codexKeyName)
+		fmt.Fprintf(out, "Codex chats in a VM are not signed in. reet agent vm signin set %s hands it a key.\n", codexKeyName)
 	}
 	if slices.Contains(agents, "claude") {
 		if !has("ANTHROPIC_API_KEY") && !has("CLAUDE_CODE_OAUTH_TOKEN") && !(c.VMs.Fence && vmClaudeSignedIn(config)) {
@@ -1508,7 +1508,8 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 				if s.VMs.SignIns == nil {
 					s.VMs.SignIns = map[string]string{}
 				}
-				replaced = s.VMs.SignIns[name] != ""
+				was := s.VMs.routesOf(name)
+				replaced = s.VMs.SignIns[name] != "" && (len(to) == 0 || slices.Equal(to, was))
 				s.VMs.SignIns[name] = value
 				if name == "GH_TOKEN" {
 					s.VMs.GHLogin = fromGH
@@ -1745,7 +1746,7 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 				fmt.Fprintf(out, "%s goes to %s.\n", name, strings.Join(routes, ", "))
 			}
 			if replaced && c.VMs.Fence && !c.VMs.isPlain(name) {
-				fmt.Fprintln(out, "Fenced VMs that run with it take the new value from their next request.")
+				fmt.Fprintln(out, "Fenced VMs that run with it take the new value from their next request. One started before reet was last upgraded takes it at its next start.")
 			}
 		} else if live {
 			fmt.Fprintf(out, "%s is no longer handed to VMs.\n", name)

@@ -227,7 +227,7 @@ func TestATemplateWithCodexAloneHasAnAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := vmOK(t, config, "prepare", "--agent", "codex")
-	if strings.Contains(out, "has no agent that reet installed") || !strings.Contains(out, "Codex in a VM is not signed in. reet agent vm signin set OPENAI_API_KEY hands it a key.\n") {
+	if strings.Contains(out, "has no agent that reet installed") || !strings.Contains(out, "Codex chats in a VM are not signed in. reet agent vm signin set OPENAI_API_KEY hands it a key.\n") {
 		t.Fatalf("said %q", out)
 	}
 	vmOK(t, config, "fence", "on")

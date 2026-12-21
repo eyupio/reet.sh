@@ -238,7 +238,7 @@ func vmSetup(config, version, prefix string, consented bool, in io.Reader, out i
 	agents := vmTemplateAgents(c.VMs)
 	for _, s := range []struct{ name, also, question string }{
 		{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "Hand each VM an Anthropic API key, so Claude Code is signed in inside it?"},
-		{codexKeyName, "", "Hand each VM an OpenAI API key, so Codex is signed in inside it?"},
+		{codexKeyName, "", "Hand each VM an OpenAI API key, so Codex chats are signed in inside it?"},
 		{"GH_TOKEN", "", "Hand each VM a GitHub token, to clone private repositories and push?"},
 	} {
 		switch {

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 var base64Encodings = []*base64.Encoding{
@@ -66,11 +67,14 @@ func swapInBase64(tok string, k Key) (string, bool) {
 // dot segments and encoded slashes differently from a prefix test.
 func cleanPath(u *url.URL) bool {
 	// What is left after one decoding, some servers decode again, and some end a segment at a semicolon.
-	if strings.ContainsFunc(u.Path, func(r rune) bool { return r <= 0x20 || r >= 0x7f || r == '%' || r == ';' || r == '\\' }) {
+	if strings.ContainsFunc(u.Path, func(r rune) bool {
+		// Past ASCII only what names are written in: a look-alike of a dot or a slash is neither letter nor number.
+		return r < 0x20 || r == 0x7f || r > 0x7f && !unicode.In(r, unicode.L, unicode.M, unicode.N) || r == '%' || r == ';' || r == '\\'
+	}) {
 		return false
 	}
 	for _, seg := range strings.Split(u.Path, "/") {
-		if seg != "" && strings.Trim(seg, ".+") == "" {
+		if seg != "" && strings.Trim(seg, ".+ ") == "" {
 			return false
 		}
 	}
@@ -112,8 +116,12 @@ func spots(k Key, host string, port int, u *url.URL) (headers, query []string, o
 		if rp != port || !hostMatches(rt.Host, host) {
 			continue
 		}
-		if rt.Path != "" && !(under(p, rt.Path) && cleanPath(u)) {
+		if rt.Path != "" && !under(p, rt.Path) {
 			elsewhere = rt.Path
+			continue
+		}
+		if rt.Path != "" && !cleanPath(u) {
+			elsewhere = rt.Path + ", on a path no service could read as another"
 			continue
 		}
 		ok = true

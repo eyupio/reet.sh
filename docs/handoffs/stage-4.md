@@ -23,7 +23,7 @@ handoff entry in `log/`, a changelog fragment where a person would notice, merge
 | 4D-1 One limit on send-backs | SEND-BACK-LIMIT-4D | Merged in #1273 |
 | 4D-2 A failed gate tells the worker | GATE-SENDS-BACK-4D | Merged in #1275 |
 | 4D-3 Evidence outlives the session | ACCEPTANCE-KEPT-4D | Merged in #1276 |
-| Follow-up: the verify stage takes the dialog's crew | VERIFY-CREW-4C | In review |
+| Follow-up: the verify stage takes the dialog's crew | VERIFY-CREW-4C | Merged in #1283 |
 | Checkpoint C supervised trial | CHECKPOINT-C-PLAN | Planned in [checkpoint-c.md](checkpoint-c.md). Not run. Needs authorisation for a real machine, agent and repository |
 
 Update this table in the pull request that lands a slice.

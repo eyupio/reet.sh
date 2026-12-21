@@ -502,3 +502,22 @@ func TestNamedChecksAreReportedBeforeTheCap(t *testing.T) {
 		t.Fatalf("with two named: more %v, first %v, checks %v", r.Pull.More, r.Pull.RequiredFirst, got)
 	}
 }
+
+// A named check that ran many times (a re-run matrix, say) does not push
+// another named check past the cap: each name's worst entry comes first, its
+// repeats after the other names.
+func TestEveryNamedCheckFitsUnderTheCapHoweverOftenItRan(t *testing.T) {
+	var checks []string
+	for range 45 {
+		checks = append(checks, `{"name":"matrix","conclusion":"SUCCESS"}`)
+	}
+	checks = append(checks, `{"name":"matrix","conclusion":"FAILURE"}`, `{"name":"deploy","conclusion":"SUCCESS"}`)
+	view := strings.Replace(openView, `"statusCheckRollup":[]`, `"statusCheckRollup":[`+strings.Join(checks, ",")+`]`, 1)
+	repo, _ := fakeGH(t, view, openGraphQL, false)
+	r := inspectGitHub(context.Background(), repo, inspectOriginRepo(t, repo), terminalproto.InspectResult{Branch: "feature"}, []string{"matrix", "deploy"})
+	assertInspect(t, r)
+	got := r.Pull.Checks
+	if len(got) != terminalproto.MaxInspectChecks || got[0].Name != "matrix" || got[0].State != "FAILURE" || got[1].Name != "deploy" {
+		t.Fatalf("first checks %+v", got[:3])
+	}
+}

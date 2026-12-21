@@ -69,7 +69,9 @@ var fixedHead = strings.Repeat("a", 40)
 func (f *outcomeStarterFake) OutcomeWorkState(_ context.Context, _ int64, _, dir string, github bool, required []string) (terminalproto.InspectResult, error) {
 	f.mu.Lock()
 	f.worked++
-	f.required = required
+	if github {
+		f.required = required
+	}
 	work := f.work
 	f.mu.Unlock()
 	if work != nil {

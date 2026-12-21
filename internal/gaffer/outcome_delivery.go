@@ -583,8 +583,10 @@ func (s *Service) readDeliveryHead(ctx context.Context, o store.GafferOutcome, i
 	// The project's named checks go with a GitHub read, so a machine that
 	// knows them reports them first and its cap on checks drops none.
 	var required []string
-	if policy := s.deliveryPolicy(o); github && !policy.unread {
-		required = policy.Checks()
+	if github {
+		if policy := s.deliveryPolicy(o); !policy.unread {
+			required = policy.Checks()
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, deliveryReadWait)
 	defer cancel()

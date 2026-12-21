@@ -993,6 +993,10 @@ func (o outcomeStarter) OutcomeSessionChoice(ctx context.Context, uid int64, ses
 	return choice, nil
 }
 
+// outcomeStarter is found by a type assertion, so a changed signature would
+// otherwise read as remote sessions being off.
+var _ gaffer.DeliveryInspector = outcomeStarter{}
+
 // OutcomeWorkState reads the Git state of the folder a pipeline works in from
 // its machine: the commit it is at and, when github is set, its pull request
 // and checks. The folder is the controller's own record, on a machine the

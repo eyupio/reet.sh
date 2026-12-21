@@ -38,6 +38,14 @@ dropping the names, the dispatcher's refusal, the gate sending the names, the no
 inspection. `TestAPipelineWithoutCriteriaNeverStopsForADeliveryReview` and
 `TestAPullRequestMergedAtAnEarlierCommitDoesNotStopTheMerge` pass unchanged.
 
+An independent reviewer (Codex was at its usage limit) found nothing that weakens the gate. Fixed from it: a named
+check that ran many times (a re-run matrix) could push another named check past the cap, so among the named checks
+each name's first, worst entry now comes before its repeats (`TestEveryNamedCheckFitsUnderTheCapHoweverOftenItRan`
+fails without it); the policy is no longer read for a status-only read; the test fake records names only for a GitHub
+read; and `internal/api` asserts that `outcomeStarter` is a `gaffer.DeliveryInspector`. Answered, not changed: check
+names are matched exactly, as before; and a pipeline whose machine reports no `HeadOID` (older than that field) is not
+held on its checks, the documented rule of `policyFor` from before this change.
+
 **Not done:** No real machine or GitHub: the order is checked against a fake `gh`, and the frame against the broker's
 test peer. A named check can still be cut by the 12 KiB answer limit when the named checks alone fill it (each with a
 link of up to 2 KiB); it then waits as not reported, without the cap note. The cap itself stays 40. No microVM code

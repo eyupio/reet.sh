@@ -471,6 +471,23 @@ func inspectGitHub(ctx context.Context, dir string, git func(...string) ([]byte,
 		}
 		return inspectCheckRank(a.State) < inspectCheckRank(b.State)
 	})
+	// Among the named checks, each name's first entry (its worst) comes before its repeats (re-runs),
+	// so every name fits under the cap however often it ran.
+	n := 0
+	for n < len(r.Pull.Checks) && named(r.Pull.Checks[n]) {
+		n++
+	}
+	seen := map[string]bool{}
+	var firsts, repeats []terminalproto.InspectCheck
+	for _, c := range r.Pull.Checks[:n] {
+		if seen[c.Name] {
+			repeats = append(repeats, c)
+			continue
+		}
+		seen[c.Name] = true
+		firsts = append(firsts, c)
+	}
+	copy(r.Pull.Checks, append(firsts, repeats...))
 	r.Pull.RequiredFirst = len(required) > 0
 	if len(r.Pull.Checks) > terminalproto.MaxInspectChecks {
 		r.Pull.More = true

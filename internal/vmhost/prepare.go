@@ -57,7 +57,11 @@ step="installing %[1]s"
 export DEBIAN_FRONTEND=noninteractive
 apt-get -q update
 apt-get -q -y install %[1]s
-if command -v git-lfs > /dev/null; then git lfs install --system --skip-repo; fi
+# A large file that cannot be fetched is left as its pointer: without this the whole checkout fails.
+if command -v git-lfs > /dev/null; then
+  git lfs install --system --skip-repo
+  git config --system lfs.skipdownloaderrors true
+fi
 say "installed %[1]s"
 `, list)
 	}
@@ -99,6 +103,35 @@ ExecStart=/usr/local/sbin/reet-grow
 WantedBy=multi-user.target
 UNIT
 systemctl enable reet-grow.service
+
+# A fenced VM reaches no time server, and no VM is told that its host slept.
+# Its hardware clock is its host's, so it is set by that.
+step="making each VM keep its host's time"
+cat > /usr/local/sbin/reet-clock <<'CLOCK'
+#!/bin/sh
+host=$(cat /sys/class/rtc/rtc0/since_epoch) || exit 0
+off=$((host - $(date +%s)))
+if [ "${off#-}" -gt 2 ]; then date -s "@$host"; fi
+CLOCK
+chmod 0755 /usr/local/sbin/reet-clock
+cat > /etc/systemd/system/reet-clock.service <<'UNIT'
+[Unit]
+Description=Set this VM's clock by its host's
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/reet-clock
+UNIT
+cat > /etc/systemd/system/reet-clock.timer <<'UNIT'
+[Unit]
+Description=Set this VM's clock by its host's
+[Timer]
+OnBootSec=30
+OnUnitActiveSec=30
+AccuracySec=5
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl enable reet-clock.timer
 
 # What its host lets a VM have comes over the VM's channel at each start, and
 # is kept in memory only: nothing of it is in this disk.

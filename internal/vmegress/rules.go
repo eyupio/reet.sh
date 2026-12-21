@@ -46,7 +46,8 @@ const (
 
 var BaseList = []string{
 	"api.anthropic.com", "github.com", "api.github.com", "uploads.github.com", "codeload.github.com",
-	"objects.githubusercontent.com", "raw.githubusercontent.com",
+	"objects.githubusercontent.com", "raw.githubusercontent.com", "release-assets.githubusercontent.com",
+	"github-cloud.githubusercontent.com", "github-cloud.s3.amazonaws.com", // git LFS files
 	"registry.npmjs.org", "pypi.org", "files.pythonhosted.org",
 	"proxy.golang.org", "sum.golang.org", "crates.io", "index.crates.io", "static.crates.io",
 	"archive.ubuntu.com", "*.archive.ubuntu.com", "security.ubuntu.com",

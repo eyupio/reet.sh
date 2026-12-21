@@ -69,6 +69,7 @@ const (
 	maxStreams             = 100              // streams at once on an opened HTTP/2 connection
 	maxLeaves              = 1024             // hosts whose certificates are kept at once for one VM
 	maxInFlight            = 256              // tunnels and requests at once for one VM, so its keys' rate limits are not all spent
+	uploadBuffer           = 256 << 10        // of one stream, held while its host does not take it
 	channelStreams         = maxInFlight + 16 // above maxInFlight: the bridge waits for a stream, so the one past the cap must reach take
 	maxHeaderBytes         = 64 << 10         // a request's headers; real ones are a few KiB
 	readHeaderTimeout      = 10 * time.Second // an opened HTTP/1.1 connection's next request's headers
@@ -241,7 +242,9 @@ func (p *Proxy) ServeConn(ctx context.Context, c net.Conn) {
 		DisableCompression:     true, // what the guest did not ask for is not asked on its behalf
 	}
 	defer tr.CloseIdleConnections()
-	(&http2.Server{MaxConcurrentStreams: channelStreams}).ServeConn(c, &http2.ServeConnOpts{Context: ctx, BaseConfig: quiet, Handler: http.HandlerFunc(
+	// An upload its host does not read holds only its own stream's share: the channel has room for every stream's.
+	(&http2.Server{MaxConcurrentStreams: channelStreams, MaxUploadBufferPerStream: uploadBuffer,
+		MaxUploadBufferPerConnection: channelStreams * uploadBuffer}).ServeConn(c, &http2.ServeConnOpts{Context: ctx, BaseConfig: quiet, Handler: http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodConnect {
 				p.connect(w, r, tr)

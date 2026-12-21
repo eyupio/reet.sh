@@ -185,6 +185,57 @@ func TestAConnectToAnAllowedHostIsSplicedUnread(t *testing.T) {
 	}
 }
 
+// An upload to a server that stops reading waits alone: everything else in the VM shares its one channel.
+func TestAStuckUploadDoesNotHoldUpOtherHosts(t *testing.T) {
+	stuck, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stuck.Close() })
+	echo := echoServer(t)
+	p := &Proxy{Rules: Rules{Allow: []string{"stuck.example", "echo.example"}}, Log: &logBuf{},
+		Dial: func(ctx context.Context, host string, port int) (net.Conn, string) {
+			to := echo
+			if host == "stuck.example" {
+				to = stuck.Addr().String()
+			}
+			return (&dialTo{addr: to}).Dial(ctx, host, port)
+		}}
+	cc := guest(t, p)
+	_, up := connect(t, cc, "stuck.example:443")
+	var sent atomic.Int64
+	go func() {
+		for b := make([]byte, 64<<10); ; {
+			n, err := up.Write(b)
+			sent.Add(int64(n))
+			if err != nil {
+				return
+			}
+		}
+	}()
+	for last := int64(-1); last < 1<<20 || last != sent.Load(); time.Sleep(200 * time.Millisecond) {
+		last = sent.Load() // until nothing more goes
+	}
+	_, tun := connect(t, cc, "echo.example:443")
+	answered := make(chan error, 1)
+	go func() {
+		if _, err := tun.Write([]byte("hello")); err != nil {
+			answered <- err
+			return
+		}
+		_, err := io.ReadFull(tun, make([]byte, 5))
+		answered <- err
+	}()
+	select {
+	case err := <-answered:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("another host waited on the stuck upload")
+	}
+}
+
 func TestARefusedConnectGets403WithTheLine(t *testing.T) {
 	log := &logBuf{}
 	d := &dialTo{addr: echoServer(t)}

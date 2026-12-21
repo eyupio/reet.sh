@@ -219,6 +219,21 @@ func TestARenewalAnsweredWithNoNewRenewalTokenKeepsTheOneItHas(t *testing.T) {
 	}
 }
 
+func TestARenewalTokenIsNotSentOnToAnotherAddress(t *testing.T) {
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("the renewal token was sent on") }))
+	defer other.Close()
+	now := time.Unix(1_800_000_000, 0)
+	s := answers(t, &now, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
+	})
+	if v, err := s.Current(context.Background(), ""); err != nil || v != "access-0" {
+		t.Fatalf("%q %v", v, err) // still good for a minute
+	}
+	if l, err := s.Load(); err != nil || l.Refresh != "refresh-0" {
+		t.Fatalf("kept %q, %v", l.Refresh, err)
+	}
+}
+
 func TestAServiceThatCannotBeReachedIsNotASignOut(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	for name, h := range map[string]http.HandlerFunc{

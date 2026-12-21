@@ -264,9 +264,9 @@ func TestPrepareUserDataSaysWhatTheGuestDoes(t *testing.T) {
 	full := string(prepareUserData([]string{"tmux", "git"}, 2))
 	at := -1
 	for _, step := range []string{"#cloud-config\n", "mount -o ro LABEL=CIDATA", `install -m 0755 "$d/reet" /usr/local/bin/reet`,
-		"apt-get -q update", "apt-get -q -y install tmux git", "loginctl enable-linger ubuntu",
+		"apt-get -q update", "apt-get -q -y install tmux git", "git config --system lfs.skipdownloaderrors true", "loginctl enable-linger ubuntu",
 		`sudo -u ubuntu -H env XDG_RUNTIME_DIR=/run/user/1000 sh -c '"$0"' /run/reet-setup-0`, "/run/reet-setup-1",
-		"systemctl enable reet-grow.service",
+		"systemctl enable reet-grow.service", "systemctl enable reet-clock.timer",
 		`step="making each VM enrol and take its sign-ins when it starts"`,
 		"      Wants=network-online.target",
 		"      After=network-online.target user@1000.service",

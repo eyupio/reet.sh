@@ -263,10 +263,12 @@ func (s *Store) ask(ctx context.Context, fields map[string]string) (Login, error
 		return Login{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	client := s.Client
-	if client == nil {
-		client = http.DefaultClient
+	client := http.Client{}
+	if s.Client != nil {
+		client = *s.Client
 	}
+	// The body holds the renewal token, which goes nowhere but the address asked.
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(req)
 	if err != nil {
 		return Login{}, errors.New("Claude's sign-in service did not answer")

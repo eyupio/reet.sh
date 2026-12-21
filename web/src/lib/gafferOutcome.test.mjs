@@ -509,6 +509,9 @@ test('an outcome lists every decision waiting for the person, the merge included
   const waiting = o.waitingDecisions(record, goals)
   assert.deepEqual(waiting.map(w => [w.piece.key, w.stage, w.need.choices[0].id]), [['a', 'Code', 'again'], ['c', 'Merge', 'merge'], ['d', 'Code', 'restart']])
   assert.match(waiting[1].need.why, /Nothing merges until you approve/)
+  // A merge the gate held on a failing check says which.
+  const held = 'Merge held. The check “lint” fails on commit 0123456789ab. Approve the merge again once that is put right, or send the pipeline back.'
+  assert.equal(o.waitingDecisions({ sessions: [{ ...record.sessions[2], note: held }] }, goals)[0].need.why, held)
 })
 
 test('what Gaffer decided reads as a sentence, and a stage says when it has used its decisions', () => {

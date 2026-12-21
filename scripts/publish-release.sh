@@ -21,7 +21,13 @@ if [ "$REET_TAG" = dev ]; then
   [[ "$REET_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Expected a full source commit' >&2; exit 1; }
   repo=${GITHUB_REPOSITORY:-eyupio/reet.sh}
   if gh api "repos/$repo/git/ref/tags/dev" >/dev/null 2>&1; then
-    gh api --method PATCH "repos/$repo/git/refs/tags/dev" -f sha="$REET_SHA" -F force=true >/dev/null
+    if ! refused=$(gh api --method PATCH "repos/$repo/git/refs/tags/dev" -f sha="$REET_SHA" -F force=true 2>&1 >/dev/null); then
+      # GitHub never lets the workflow token point a ref at a commit that itself changes a workflow, whatever its
+      # permissions. Clients follow dev-build.txt and the commit-named assets, so publish those and leave the tag behind.
+      workflows=$(gh api "repos/$repo/commits/$REET_SHA" --jq '[.files[].filename | select(startswith(".github/workflows/"))] | length') || workflows=0
+      [[ "$refused" == *"HTTP 403"* && "$workflows" -gt 0 ]] || { echo "$refused" >&2; exit 1; }
+      echo "::warning::GitHub refused to move the dev tag to $REET_SHA, which changes a workflow; the tag stays where it was and the build is still published"
+    fi
   else
     gh api --method POST "repos/$repo/git/refs" -f ref=refs/tags/dev -f sha="$REET_SHA" >/dev/null
   fi

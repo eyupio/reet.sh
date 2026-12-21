@@ -17,10 +17,14 @@ func TestPublishRelease(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, tag, existing, problem string
-		missing                      bool
+		// refuse makes GitHub refuse to move the dev tag: "workflow" for a commit that changes a workflow, "code" otherwise.
+		refuse  string
+		missing bool
 	}{
 		{name: "new dev", tag: "dev"},
 		{name: "replace rolling dev", tag: "dev", existing: "conflict"},
+		{name: "dev commit that changes a workflow", tag: "dev", existing: "conflict", refuse: "workflow"},
+		{name: "dev tag refused otherwise", tag: "dev", existing: "conflict", refuse: "code", problem: "Resource not accessible by integration"},
 		{name: "new stable", tag: "v1.2.3"},
 		{name: "new prerelease", tag: "v1.2.3-rc.1"},
 		{name: "build metadata is not prerelease", tag: "v1.2.3+build-with-hyphens"},
@@ -91,7 +95,12 @@ set -euo pipefail
 printf '%s\n' "$*" >> "$MOCK_LOG"
 case "$1 $2" in
  'api '*)
-  case "$*" in *git/ref/tags/dev*) test -f "$MOCK_REMOTE/.exists" ;; *) exit 0 ;; esac ;;
+  case "$*" in
+   *git/ref/tags/dev*) test -f "$MOCK_REMOTE/.exists" ;;
+   *'--method PATCH'*) test -z "$MOCK_REFUSE" || { echo 'gh: Resource not accessible by integration (HTTP 403)' >&2; exit 1; } ;;
+   *commits/*) test "$MOCK_REFUSE" = workflow && echo 2 || echo 0 ;;
+   *) exit 0 ;;
+  esac ;;
  'release edit') exit 0 ;;
  'release view')
   test -f "$MOCK_REMOTE/.exists" || exit 1
@@ -114,7 +123,7 @@ esac
 				t.Fatal(err)
 			}
 			cmd := exec.Command("bash", script, artifacts)
-			cmd.Env = append(os.Environ(), "PATH="+mock+string(os.PathListSeparator)+os.Getenv("PATH"), "REET_TAG="+tc.tag, "MOCK_REMOTE="+remote, "MOCK_LOG="+log, "REET_SHA="+strings.Repeat("a", 40))
+			cmd.Env = append(os.Environ(), "PATH="+mock+string(os.PathListSeparator)+os.Getenv("PATH"), "REET_TAG="+tc.tag, "MOCK_REMOTE="+remote, "MOCK_LOG="+log, "MOCK_REFUSE="+tc.refuse, "REET_SHA="+strings.Repeat("a", 40))
 			out, err := cmd.CombinedOutput()
 			calls, _ := os.ReadFile(log)
 			if tc.problem != "" {
@@ -128,6 +137,9 @@ esac
 			}
 			if err != nil {
 				t.Fatalf("publish: %v: %s", err, out)
+			}
+			if tc.refuse != "" && !strings.Contains(string(out), "::warning::GitHub refused to move the dev tag") {
+				t.Fatalf("a dev tag left behind must say so: %s", out)
 			}
 			for _, name := range names {
 				a, err := os.ReadFile(filepath.Join(artifacts, name))

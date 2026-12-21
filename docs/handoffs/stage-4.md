@@ -32,6 +32,7 @@ handoff entry in `log/`, a changelog fragment where a person would notice, merge
 | Follow-up: a pull request without a head commit makes the merge wait | CHECK-HEAD-4C | Merged in #1296 |
 | Follow-up: an overdue unstable test, the workspace's loading shape | LOADING-WORKSPACE-FIX | Merged in #1298 |
 | Follow-up: that test measures the workspace's own skeleton | LOADING-WORKSPACE-WAIT | Merged in #1300 |
+| Follow-up: `gaffer-widget-ux` waits for Gaffer to be on the session | GAFFER-WIDGET-SCOPE-WAIT | Merged in #1302 |
 | Checkpoint C supervised trial | CHECKPOINT-C-PLAN | Planned in [checkpoint-c.md](checkpoint-c.md). Not run. Needs authorisation for a real machine, agent and repository |
 
 Update this table in the pull request that lands a slice.
@@ -84,8 +85,10 @@ Written at the end of the session that landed 4A-2 to 4C-1b, and brought up to d
 - While the trial waits, the person chose (21 December 2026) to fix one unstable test past its "fix by" date:
   `loading-workspace` was not unstable but failing on `main` and missing from CI's list. The workspace's loading shapes
   now match the live one, and the suite runs in CI (LOADING-WORKSPACE-FIX, #1298). Its first `main` run failed on a
-  race the new boot-shell measurement opened; it now waits for the workspace's own skeleton (LOADING-WORKSPACE-WAIT, #1300). The other overdue lines in
-  `flaky-tests.md` still have no cause found; ask before taking another.
+  race the new boot-shell measurement opened; it now waits for the workspace's own skeleton (LOADING-WORKSPACE-WAIT, #1300).
+  The next `main` run failed once in `gaffer-widget-ux`, a race in that test, fixed at the person's choice
+  (GAFFER-WIDGET-SCOPE-WAIT, #1302). The other overdue lines in `flaky-tests.md` still have no cause found; ask before
+  taking another.
 - `native service (ubuntu-latest)` stalled once until its 25-minute limit on #1283, with no log kept; it passed when re-run
   and is in `docs/handoffs/flaky-tests.md`.
 

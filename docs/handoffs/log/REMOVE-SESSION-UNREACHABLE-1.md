@@ -5,7 +5,7 @@ Why. A session whose worktree was on a destroyed microVM (or any machine that co
 What changed.
 
 - `releaseSessionWorktree` treats an enrolment record that no longer exists as gone, alongside a VM already marked gone.
-- When `WorktreeStatus` is offline, `worktreeConfirm` accepts an explicit confirmation (`discard`, `force` or `forget`) to leave the session's own and extra worktrees where they are, marks them gone on the controller, and allows the session to be archived. Nothing is audited as removed.
+- When `WorktreeStatus` fails, `worktreeConfirm` accepts an explicit confirmation (`discard`, `force` or `forget`) to leave the session's own and extra worktrees where they are, marks them gone on the controller, and allows the session to be archived. Nothing is audited as removed.
 - `archiveTerminal` in the web client asks a second confirmation for `worktree_unreachable` and resends `discard: true`. TerminalWorkspace and SessionActions show the dialog, which says the worktree and branch stay on the machine.
 - `docs/machine-maintenance.md` says the offline case can be confirmed and leaves the worktree behind.
 

@@ -176,7 +176,7 @@ type worktreeHold struct {
 // worktreeConfirm is what a person confirmed when removing a session whose
 // worktree has uncommitted changes: the counts and fingerprint they were shown.
 // Discard, Force or Forget also confirms removing the session when its worktree
-// cannot be reached, leaving that worktree behind.
+// cannot be checked or reached, leaving that worktree behind.
 type worktreeConfirm struct {
 	Discard     bool   `json:"discard"`
 	Changed     *int   `json:"changed"`
@@ -229,7 +229,7 @@ func (s *server) releaseSessionWorktree(ctx context.Context, uid int64, sess sto
 		_ = s.st.MarkWorktreeGone(uid, sess.AgentID, sess.WorktreePath)
 		return nil
 	case err != nil:
-		if errors.Is(err, terminalbroker.ErrOffline) && c.leavesUnreachable() {
+		if c.leavesUnreachable() {
 			_ = s.st.MarkWorktreeGone(uid, sess.AgentID, sess.WorktreePath)
 			return nil
 		}
@@ -284,7 +284,7 @@ func (s *server) releaseExtraWorktrees(ctx context.Context, uid int64, sess stor
 			_ = s.st.MarkWorktreeGone(uid, sess.AgentID, w.Path)
 			continue
 		case err != nil:
-			if errors.Is(err, terminalbroker.ErrOffline) && c.leavesUnreachable() {
+			if c.leavesUnreachable() {
 				_ = s.st.MarkWorktreeGone(uid, sess.AgentID, w.Path)
 				continue
 			}

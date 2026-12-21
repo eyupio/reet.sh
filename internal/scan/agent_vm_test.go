@@ -2794,3 +2794,31 @@ func TestTheReportSaysCopyOnlyForATemplateThatCan(t *testing.T) {
 		t.Fatalf("a template prepare made does not copy: %+v", r)
 	}
 }
+
+func TestAnAnthropicSignInUnderTheOtherNameIsRefusedAndNamed(t *testing.T) {
+	config, _ := vmMachine(t)
+	for name, c := range map[string]struct{ value, want string }{
+		"CLAUDE_CODE_OAUTH_TOKEN": {"sk-ant-api03-hidden-value\n", "That value is an Anthropic API key, which Claude Code reads from ANTHROPIC_API_KEY. Hand it with reet agent vm signin set ANTHROPIC_API_KEY. Nothing was kept."},
+		"ANTHROPIC_API_KEY":       {"sk-ant-oat01-hidden-value\n", "That value is a Claude subscription token, which Claude Code reads from CLAUDE_CODE_OAUTH_TOKEN. Hand it with reet agent vm signin set CLAUDE_CODE_OAUTH_TOKEN. Nothing was kept."},
+	} {
+		typed(t, c.value)
+		if _, err := vm(t, config, "signin", "set", name); err == nil || err.Error() != c.want {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if _, kept := vmSettingsOf(t, config).SignIns[name]; kept {
+			t.Fatalf("%s was kept", name)
+		}
+	}
+	// One kept before reet refused it is named by status, without its value.
+	if err := editAgentConfig(config, func(s *agentConfig) error {
+		s.VMs = &vmSettings{On: true, TemplateAgent: "claude", SignIns: map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-api03-hidden-value"}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out := vmOK(t, config, "status")
+	want := "CLAUDE_CODE_OAUTH_TOKEN holds an Anthropic API key, which Claude Code reads only from ANTHROPIC_API_KEY, so Anthropic refuses it. Run reet agent vm signin remove CLAUDE_CODE_OAUTH_TOKEN, then reet agent vm signin set ANTHROPIC_API_KEY.\n"
+	if !strings.Contains(out, want) || strings.Contains(out, "hidden") {
+		t.Fatalf("status: %q", out)
+	}
+}

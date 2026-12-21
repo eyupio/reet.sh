@@ -683,6 +683,18 @@ func vmSecret(name string, out io.Writer) (string, error) {
 	return strings.TrimSpace(string(b)), nil
 }
 
+// misnamedAnthropic says what an Anthropic credential kept under the other one's name is, and the name Claude Code
+// reads it from: under the wrong name it is sent the wrong way, and Anthropic refuses it. It never returns the value.
+func misnamedAnthropic(name, value string) (what, want string) {
+	switch {
+	case name == "CLAUDE_CODE_OAUTH_TOKEN" && strings.HasPrefix(value, "sk-ant-api"):
+		return "an Anthropic API key", "ANTHROPIC_API_KEY"
+	case name == "ANTHROPIC_API_KEY" && strings.HasPrefix(value, "sk-ant-oat"):
+		return "a Claude subscription token", "CLAUDE_CODE_OAUTH_TOKEN"
+	}
+	return "", ""
+}
+
 // vmOpenPort opens a guest's end of its channel; tests replace it.
 var vmOpenPort = func(path string) (io.ReadWriteCloser, error) { return os.OpenFile(path, os.O_RDWR, 0) }
 
@@ -1170,6 +1182,11 @@ func vmNext(out io.Writer, c agentConfig, missing []string) {
 		if !has("ANTHROPIC_API_KEY") && !has("CLAUDE_CODE_OAUTH_TOKEN") {
 			fmt.Fprintln(out, "Claude Code in a VM is not signed in. reet agent vm signin set ANTHROPIC_API_KEY hands it a key.")
 		}
+		for _, name := range []string{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"} {
+			if what, want := misnamedAnthropic(name, handed[name]); want != "" {
+				fmt.Fprintf(out, "%s holds %s, which Claude Code reads only from %s, so Anthropic refuses it. Run reet agent vm signin remove %s, then reet agent vm signin set %s.\n", name, what, want, name, want)
+			}
+		}
 	}
 	if !has("GH_TOKEN") {
 		fmt.Fprintln(out, "VMs are handed no GitHub token, so they clone public repositories only and cannot push. reet agent vm signin set GH_TOKEN hands one.")
@@ -1415,6 +1432,9 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 			}
 			if err := vmhost.ValidSignIn(name, value); err != nil {
 				return err
+			}
+			if what, want := misnamedAnthropic(name, value); want != "" {
+				return fmt.Errorf("That value is %s, which Claude Code reads from %s. Hand it with reet agent vm signin set %s. Nothing was kept.", what, want, want)
 			}
 		}
 		if err := editAgentConfig(path, func(s *agentConfig) error {

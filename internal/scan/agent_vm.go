@@ -1757,6 +1757,9 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 			fmt.Fprintf(out, "Started %s.\n", name)
 		}
 		names, _ := c.VMs.signIns()
+		if _, ok := values[claudeLoginName]; ok && !slices.Contains(names, claudeLoginName) {
+			names = append(names, claudeLoginName)
+		}
 		// The VM runs either way: a guest that does not answer, and an owner
 		// who stops waiting, leave it as it is.
 		stopped, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGHUP, syscall.SIGTERM)

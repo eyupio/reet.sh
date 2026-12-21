@@ -25,6 +25,9 @@ type Route struct {
 type Key struct {
 	Name, Real, Fake string
 	Routes           []Route
+	// Live is the file of a sign-in made on the machine (claudesignin), read for Real on each request and renewed
+	// there. Real is then empty in the config: the value changes as it is renewed.
+	Live string `json:",omitempty"`
 }
 
 type Rules struct {

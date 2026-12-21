@@ -13,6 +13,7 @@ import (
 
 	"github.com/eyupio/reet.sh/internal/claudesignin"
 	"github.com/eyupio/reet.sh/internal/clientconfig"
+	"github.com/eyupio/reet.sh/internal/vmegress"
 )
 
 // claudeLoginName is the name a Claude sign-in made on the machine is handed to its VMs under, as a stand-in.
@@ -100,5 +101,40 @@ func vmClaudeSignOut(config string, out io.Writer) error {
 		return err
 	}
 	fmt.Fprintln(out, "The Claude sign-in made on this machine is signed out: Claude Code in a VM is signed in one way at a time.")
+	return nil
+}
+
+// withClaudeLogin adds the Claude sign-in made on this machine, if there is one and no Claude sign-in is handed by
+// name, to a fenced start: a live key the proxy reads from the sign-in's file on each request, and its stand-in and
+// scopes handed to the guest. It reads only the file's name and the token's shape: the value is never in cfg.
+func withClaudeLogin(config string, s *vmSettings, cfg *vmegress.Config, handed map[string]string, kept map[string]string) error {
+	if _, ok := s.SignIns["ANTHROPIC_API_KEY"]; ok {
+		return nil
+	}
+	if _, ok := s.SignIns[claudeLoginName]; ok {
+		return nil
+	}
+	login := vmClaudeLogin(config)
+	l, err := login.Load()
+	if err != nil {
+		return nil
+	}
+	fake, err := vmegress.Keep(l.Access, kept[claudeLoginName])
+	if err != nil {
+		return fmt.Errorf("The Claude sign-in made here cannot be swapped for a stand-in: %v. reet agent vm signin claude signs in again.", err)
+	}
+	k := vmegress.Key{Name: claudeLoginName, Fake: fake, Live: login.Path}
+	for _, r := range vmegress.DefaultRoutes[claudeLoginName] {
+		rt, err := vmegress.ParseRoute(r)
+		if err != nil {
+			return err
+		}
+		k.Routes = append(k.Routes, rt)
+	}
+	cfg.Rules.Keys = append(cfg.Rules.Keys, k)
+	handed[claudeLoginName] = fake
+	if len(l.Scopes) > 0 {
+		handed["REET_CLAUDE_SCOPES"] = strings.Join(l.Scopes, " ")
+	}
 	return nil
 }

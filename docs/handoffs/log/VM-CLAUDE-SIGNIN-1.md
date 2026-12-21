@@ -51,3 +51,19 @@ handed. `signin set` or `signin remove` of either name signs it out. `status` li
 
 The plan (Pro, Max) is not known from the token answer, so `REET_CLAUDE_PLAN` is not handed yet; Claude Code then
 shows no plan name. Asking the profile endpoint for it is left open.
+
+### 5. Each fenced VM's proxy sends the sign-in as it is now
+
+`vmegress.Key` has `Live`, the sign-in file's path; such a key has no `Real` in the egress configuration. On each
+request the proxy reads the file (`Proxy.resolve`, one `claudesignin.Store` per file for the process's life, so a
+failed renewal pauses every request) and swaps the stand-in for the current access token, renewing it first when it
+has under 5 minutes left. A request that carries the stand-in when the sign-in has expired and cannot be renewed is
+answered 503 with "reet: the Claude sign-in made on this machine has expired and could not be renewed. Sign in again
+on the machine with reet agent vm signin claude." and never sent. Renewal goes out from the machine (`liveClient`),
+not through any fence.
+
+A fenced start (`withClaudeLogin`, in `vmStart`) adds the live key when the machine is signed in and no Claude key or
+token is handed by name, hands its stand-in as `CLAUDE_CODE_OAUTH_TOKEN` and its scopes as `REET_CLAUDE_SCOPES`, and
+lists `CLAUDE_CODE_OAUTH_TOKEN` under "Handed over". An unfenced start (`--unfenced-once`) hands nothing for it.
+`vmhost` no longer counts any `REET_` value as one of the 16 sign-ins. Tests: `vmegress/live_test.go`,
+`TestAFencedStartHandsTheClaudeSignInAsALiveStandIn`, `TestTheAuthorityDoesNotCountAsASignIn`.

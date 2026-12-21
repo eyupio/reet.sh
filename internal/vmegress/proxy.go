@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/claudesignin"
 	"golang.org/x/net/http2"
 )
 
@@ -33,7 +34,10 @@ type Proxy struct {
 
 	mu     sync.Mutex
 	leaves map[string]*tls.Certificate
+	live   map[string]*claudesignin.Store
 	logMu  sync.Mutex
+	// liveTokenURL is where a live sign-in is renewed; tests replace it.
+	liveTokenURL string
 
 	inFlight    atomic.Int64
 	inFlightCap int64 // maxInFlight unless a test lowers it
@@ -314,11 +318,19 @@ func (p *Proxy) forward(scheme, host string, port int, s *stream, tr http.RoundT
 				keys[i].Routes = nil
 			}
 		}
+		keys = p.resolve(r.Context(), keys)
 		swapped, line := Swap(r, hostport, keys)
 		if line != "" {
 			refused(line)
 			text(w, http.StatusForbidden, line)
 			return
+		}
+		for _, k := range swapped {
+			if k.Live != "" && k.Real == "" {
+				refused(signedOut)
+				text(w, http.StatusServiceUnavailable, signedOut)
+				return
+			}
 		}
 		s.addKeys(swapped)
 		(&httputil.ReverseProxy{

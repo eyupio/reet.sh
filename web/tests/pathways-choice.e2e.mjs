@@ -78,16 +78,16 @@ const open=async(width,theme,over={})=>{
 }
 const shot=async(page,name,width,theme)=>{await page.mouse.move(0,0);await page.waitForTimeout(300);await page.screenshot({path:`${shots}/choice-${name}-${width}-${theme}.png`})}
 const noRequestId=({requestId:_,...rest})=>rest
-const dialogFits=async page=>expect(await page.locator('dialog[open] [data-shell-body]').last().evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
+const dialogFits=async page=>expect(await page.locator('.launch-page, dialog[open] [data-shell-body]').last().evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
 // Scrolls the open dialog's body so `el` is at its top, for a capture.
-const bringUp=async el=>el.evaluate(t=>{const body=t.closest('[data-shell-body]');body.scrollTop+=t.getBoundingClientRect().top-body.getBoundingClientRect().top-8})
+const bringUp=async el=>el.evaluate(t=>t.scrollIntoView())
 
 // The new-outcome dialog, as far as its plan: a goal, the project, one pipeline written by hand.
 // `before` runs once the goal is written, just before the plan opens.
 async function toPlan(page,before){
  await page.goto(base+'/factory')
  await page.getByRole('button',{name:'New Factory outcome',exact:true}).click()
- const outcome=page.getByRole('dialog',{name:'New Factory outcome',exact:true})
+ const outcome=page.getByRole('region',{name:'New Factory outcome',exact:true})
  await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill('Ship CSV export for billing.')
  await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption('p1')
  if(before)await before()
@@ -564,7 +564,7 @@ try{
    const OWN=pathway('p8','Own agents',[st('custom',{name:'Tidy',prompt:'Tidy it.',agent:{tool:'claude'}}),st('pr',{agent:{tool:'claude'}})])
    const {f,w,page}=await open(1280,'light',{pathways:[...PATHWAYS,OWN],tools:['claude','antigravity']})
    try{
-    const outcome=await toPlan(page,()=>page.getByRole('dialog',{name:'New Factory outcome',exact:true}).getByRole('combobox',{name:'Agent',exact:true}).selectOption('antigravity'))
+    const outcome=await toPlan(page,()=>page.getByRole('region',{name:'New Factory outcome',exact:true}).getByRole('combobox',{name:'Agent',exact:true}).selectOption('antigravity'))
     await choose(outcome,'Own agents')
     const trust=outcome.getByRole('checkbox',{name:/^I trust this folder: Claude Code may run/})
     await expect(trust).toBeVisible()
@@ -694,7 +694,7 @@ try{
    f.box.plan=plan
    await page.goto(base+'/factory')
    await page.getByRole('button',{name:'New Factory outcome',exact:true}).click()
-   const outcome=page.getByRole('dialog',{name:'New Factory outcome',exact:true})
+   const outcome=page.getByRole('region',{name:'New Factory outcome',exact:true})
    await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill('Ship CSV export for billing.')
    await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption('p1')
    await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click();await fullPlan(outcome)

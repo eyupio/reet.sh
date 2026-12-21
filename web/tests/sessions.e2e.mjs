@@ -956,11 +956,11 @@ try {
   expect(box.sessions.every(s => s.state !== 'end_requested')).toBe(true)
   // + asks what to start, the same choice as the New session button, rather than assuming an agent session.
   await tabs(page).getByRole('button',{name:'Open a new session',exact:true}).click()
-  const newSession = page.getByRole('dialog',{name:'New session',exact:true})
+  const newSession = page.getByRole('region',{name:'New session',exact:true})
   await expect(newSession).toBeVisible()
   await expect(newSession.getByRole('button',{name:'Agent session'})).toBeVisible()
   await expect(newSession.getByRole('button',{name:'Terminal session'})).toBeVisible()
-  await newSession.getByRole('button',{name:'Close New session',exact:true}).click()
+  await newSession.getByRole('button',{name:'← Back',exact:true}).click()
   // Open tabs are held in memory. Return markers store only time and sequence, with ids in their keys.
   expect(await page.evaluate(() => Object.keys(sessionStorage).every(k => k.startsWith('reet-session-visit:')))).toBe(true)
   const stored = await page.evaluate(() => Object.entries(localStorage).map(([k,v]) => k + '=' + v).join('\n'))

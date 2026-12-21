@@ -112,7 +112,7 @@ async function openOutcome(w,direct=false){
     await w.page.getByRole('button',{name:'New Factory outcome',exact:true}).click()
   }
   await expect(w.page.getByRole('heading',{name:'New Factory outcome',exact:true,level:1})).toBeVisible()
-  return {floor:w.page.locator('[data-floor]'),outcome:w.page.getByRole('dialog',{name:'New Factory outcome',exact:true})}
+  return {floor:w.page.locator('[data-floor]'),outcome:w.page.getByRole('region',{name:'New Factory outcome',exact:true})}
 }
 const watch=(w,box)=>w.page.on('request',r=>{
   const path=new URL(r.url()).pathname, method=r.method()
@@ -122,6 +122,36 @@ const watch=(w,box)=>w.page.on('request',r=>{
 })
 
 try {
+  // Check the actual scroll owner, including the global navigation and bottom tabs.
+  for (const [width,height] of [[1920,1080],[1440,900],[1366,768],[1024,768],[768,1024],[390,844],[375,667]]) {
+    const theme=width===390||width===1366?'dark':'light'
+    const f=fixture(), w=await openWorkspace(browser,{width,height,theme,touch:width<=768,terminalMachines:machines,routes:f.routes})
+    const page=w.page
+    try {
+      const {outcome}=await openOutcome(w)
+      await expect(page.locator('dialog[open]')).toHaveCount(0)
+      await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption('p-billing')
+      await expect(outcome.locator('details.advanced')).not.toHaveAttribute('open','')
+      await page.evaluate(()=>document.fonts.ready)
+      for(const [name,label] of [['describe','Describe it to Gaffer'],['import','Bring a plan from your agent'],['control','Let your agent run it']]){
+        await outcome.getByRole('radio',{name:label}).check()
+        if(name!=='describe')await expect(outcome.getByLabel('Prompt for your agent')).toBeHidden()
+        await page.evaluate(()=>window.scrollTo(0,0))
+        const size=await outcome.evaluate(el=>({
+          width:document.documentElement.scrollWidth,height:document.documentElement.scrollHeight,
+          panels:[...el.querySelectorAll('*')].filter(n=>n.clientHeight&&n.scrollHeight>n.clientHeight+1&&['auto','scroll'].includes(getComputedStyle(n).overflowY)).map(n=>n.className),
+          sticky:[...el.querySelectorAll('footer,.work-foot,.foot')].some(n=>['sticky','fixed'].includes(getComputedStyle(n).position))
+        }))
+        expect(size.width).toBeLessThanOrEqual(width)
+        expect(size.panels).toEqual([])
+        expect(size.sticky).toBe(false)
+        if(width>=1440 || (width===1366 && name==='describe'))expect(size.height).toBeLessThanOrEqual(height)
+        if([1440,390,1366].includes(width))await page.screenshot({path:`${shots}/${name}-${width}.png`,fullPage:width>700})
+      }
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+
   for(const [width,theme] of [[1440,'light'],[390,'dark']]){
     const f=fixture(),w=await openWorkspace(browser,{width,height:1000,theme,touch:width<1000,terminalMachines:machines,routes:f.routes})
     watch(w,f.box)
@@ -470,7 +500,7 @@ try {
       await expect(fromSettings).toContainText('Model gone')
       // The unavailability fallback is stated where the saved crew is read, so a listed agent this machine cannot run
       // is not mistaken for one that will be used as it is.
-      await expect(fromSettings).toContainText('a saved agent this machine cannot run falls back to the outcome’s own agent')
+      await expect(fromSettings.getByRole('link',{name:'Gaffer settings'})).toHaveAttribute('href','/account/gaffer')
       await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill(objective)
       await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption('p-billing')
       await outcome.getByText('Choose who does what',{exact:true}).click()
@@ -705,6 +735,7 @@ try {
     const w=await openWorkspace(browser,{width,height:1000,theme,touch:width<1000,terminalMachines:[host,machines[1]],routes:f.routes})
     try {
       const {outcome}=await openOutcome(w)
+      await outcome.locator('details.advanced > summary').click()
       await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill(objective)
       await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'A repository from GitHub…'})
       const field=outcome.getByRole('combobox',{name:'Repository',exact:true})
@@ -745,6 +776,7 @@ try {
     const w=await openWorkspace(browser,{width:1440,height:1000,theme:'light',terminalMachines:[host],routes:f.routes})
     try {
       const {outcome}=await openOutcome(w)
+      await outcome.locator('details.advanced > summary').click()
       await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill(objective)
       await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'billing · workshop'})
       const runs=outcome.getByRole('radiogroup',{name:'Runs',exact:true})
@@ -777,6 +809,7 @@ try {
     const w=await openWorkspace(browser,{width:1440,height:1000,theme:'light',terminalMachines:[host],routes:f.routes})
     try {
       const {outcome}=await openOutcome(w)
+      await outcome.locator('details.advanced > summary').click()
       await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill(objective)
       await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'billing · workshop'})
       await expect(outcome.getByRole('radiogroup',{name:'Runs',exact:true}).getByRole('radio',{name:'In a reet microVM',exact:true})).toBeChecked()
@@ -797,6 +830,7 @@ try {
     const w=await openWorkspace(browser,{width:1440,height:1000,theme:'light',terminalMachines:[host],routes:f.routes})
     try {
       const {outcome}=await openOutcome(w)
+      await outcome.locator('details.advanced > summary').click()
       await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill(objective)
       await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'local · workshop'})
       await expect(outcome.getByText("A pipeline's reet microVM clones its project from GitHub, and this project has no GitHub remote.",{exact:true})).toBeVisible()
@@ -812,6 +846,7 @@ try {
     const w=await openWorkspace(browser,{width:1440,height:1000,theme:'light',terminalMachines:[host],routes:f.routes})
     try {
       const {outcome}=await openOutcome(w)
+      await outcome.locator('details.advanced > summary').click()
       await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'billing · workshop'})
       await expect(outcome.getByRole('radiogroup',{name:'Runs',exact:true})).toBeVisible()
       await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill('---\nreet: work-order/1\n---\n')
@@ -827,6 +862,7 @@ try {
     const w=await openWorkspace(browser,{width:1440,height:1000,theme:'light',terminalMachines:[host],routes:f.routes})
     try {
       const {outcome}=await openOutcome(w)
+      await outcome.locator('details.advanced > summary').click()
       await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill(objective)
       await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'billing · workshop'})
       const runs=outcome.getByRole('radiogroup',{name:'Runs',exact:true})
@@ -851,6 +887,7 @@ try {
     const w=await openWorkspace(browser,{width:1440,height:1000,theme:'light',terminalMachines:[noTemplate],routes:f.routes})
     try {
       const {outcome}=await openOutcome(w)
+      await outcome.locator('details.advanced > summary').click()
       await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill(objective)
       await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'billing · workshop'})
       await expect(outcome.getByRole('radiogroup',{name:'Runs',exact:true})).toHaveCount(0)
@@ -866,6 +903,7 @@ try {
     const w=await openWorkspace(browser,{width:1440,height:1000,theme:'light',terminalMachines:[noToken],routes:f.routes})
     try {
       const {outcome}=await openOutcome(w)
+      await outcome.locator('details.advanced > summary').click()
       await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill(objective)
       await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'billing · workshop'})
       await outcome.getByRole('radiogroup',{name:'Runs',exact:true}).getByRole('radio',{name:'In a reet microVM',exact:true}).check()
@@ -1212,9 +1250,7 @@ try {
           await causes.first().getByRole('button',{name:'Choose who does what for the Heavy and Standard crews',exact:true}).click()
           await expect(crew).toHaveAttribute('open','')
           await expect(outcome.getByRole('combobox',{name:'Heavy agent',exact:true})).toBeFocused()
-          // Only the dialog's body scrolled: its frame, with the title and Close, is still in view.
-          expect(await outcome.evaluate(el=>{const r=el.querySelector('header').getBoundingClientRect();return el.scrollTop===0&&r.top>=0&&r.bottom<=innerHeight})).toBe(true)
-          await expect(outcome.getByRole('button',{name:'Close New Factory outcome',exact:true})).toBeInViewport()
+          expect(await outcome.evaluate(el=>el.scrollHeight<=el.clientHeight)).toBe(true)
           // The agent that left the machine is still named in its box, not left blank.
           await expect(outcome.getByRole('combobox',{name:'Heavy agent',exact:true}).locator('option:checked')).toHaveText('Claude Code (missing)')
           expect(await outcome.getByRole('combobox',{name:'Heavy agent',exact:true}).evaluate(el=>{const box=el.getBoundingClientRect();return box.top>=0&&box.bottom<=innerHeight})).toBe(true)

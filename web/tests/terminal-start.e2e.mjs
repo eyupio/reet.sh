@@ -61,13 +61,13 @@ try {
  await expect(page.getByRole('heading',{name:'Pick up where you left off'})).toBeVisible()
  await expect(page.locator('.ended .create-form')).toHaveCount(0)
  await page.getByRole('button',{name:'✦ Start a new agent session',exact:true}).click()
- await expect(page.getByRole('dialog')).toBeVisible()
+ await expect(page.getByRole('region',{name:'Start an agent'})).toBeVisible()
  await page.keyboard.press('Escape')
- const terminalDialog=page.getByRole('dialog',{name:'New terminal session'})
+ const terminalDialog=page.getByRole('region',{name:'New terminal session'})
  for(const button of ['New session','✦ Start a new Terminal session']){
   await page.getByRole('button',{name:button,exact:true}).click()
   if(button==='New session'){
-   await expect(page.getByRole('dialog',{name:'New session'})).toBeVisible()
+   await expect(page.getByRole('region',{name:'New session'})).toBeVisible()
    await page.getByRole('button',{name:'Terminal session',exact:true}).click()
   }
   await expect(terminalDialog).toBeVisible()
@@ -75,7 +75,7 @@ try {
   await expect(terminalDialog.getByRole('button',{name:'New terminal',exact:true})).toBeDisabled()
   await terminalDialog.getByLabel('Machine',{exact:true}).selectOption(agentA)
   await expect(terminalDialog.getByRole('button',{name:'New terminal',exact:true})).toBeEnabled()
-  await page.getByRole('button',{name:'Close New terminal session'}).click()
+  await page.getByRole('button',{name:'Cancel'}).click()
  }
  await expect(page.getByRole('heading',{name:'Pick up where you left off'})).toBeVisible()
  expect(writes).toHaveLength(0)
@@ -110,7 +110,7 @@ try {
  await terminalDialog.getByRole('button',{name:'New terminal',exact:true}).click()
  await expect(terminalDialog.getByText(/The creation is unconfirmed/)).toBeVisible()
  await expect(terminalDialog.getByLabel('Folder',{exact:true})).toBeDisabled()
- await page.getByRole('button',{name:'Close New terminal session'}).click()
+ await page.getByRole('button',{name:'Cancel'}).click()
  await page.getByRole('button',{name:'✦ Start a new Terminal session',exact:true}).click()
  await terminalDialog.getByLabel('Machine',{exact:true}).selectOption(agentB)
  await expect(terminalDialog.getByLabel('Folder',{exact:true})).toHaveValue('/srv/project with spaces')
@@ -125,7 +125,7 @@ try {
  await page.getByRole('button',{name:'Terminal session',exact:true}).click()
  await terminalDialog.getByLabel('Machine',{exact:true}).selectOption(agentA)
  await expect(terminalDialog.getByLabel('Folder',{exact:true})).toHaveValue('')
- await page.getByRole('button',{name:'Close New terminal session'}).click()
+ await page.getByRole('button',{name:'Cancel'}).click()
  await live()
  expect(new URL(page.url()).searchParams.get('session')).toBe('configured-terminal0000001')
  expect(configuredCreates).toHaveLength(2)
@@ -211,7 +211,7 @@ try {
  await expect(terminalDialog.getByRole('button',{name:'New terminal',exact:true})).toBeDisabled()
  await terminalDialog.getByLabel('Machine',{exact:true}).selectOption(agentB)
  await expect(terminalDialog.getByRole('button',{name:'New terminal',exact:true})).toBeEnabled()
- await page.getByRole('button',{name:'Close New terminal session'}).click()
+ await page.getByRole('button',{name:'Cancel'}).click()
  // The compact actions and settings stay within a phone viewport.
  await page.setViewportSize({width:390,height:844})
  await expect(page.getByRole('button',{name:'✦ Start a new Terminal session',exact:true})).toBeVisible()
@@ -220,5 +220,5 @@ try {
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
  await page.keyboard.press('Escape')
  expect(errors).toEqual([])
- console.log('Terminal start passed: both modals, cancellation, machine and folder settings, validation, immutable retry, confirmed navigation, unavailable machines and phone layout.')
+ console.log('Terminal start passed: both launch pages, cancellation, machine and folder settings, validation, immutable retry, confirmed navigation, unavailable machines and phone layout.')
 } finally { await browser.close() }

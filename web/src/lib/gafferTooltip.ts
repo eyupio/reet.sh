@@ -22,7 +22,7 @@ export function gafferTooltip(node: HTMLElement, enabled = true) {
   const accessible = document.createElement('span')
   accessible.id = `${tip.id}-description`
   accessible.textContent = GAFFER_DESCRIPTION
-  accessible.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;'
+  accessible.style.cssText = 'position:absolute;top:0;left:0;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;'
   const parent = node.closest('dialog') ?? document.body
   parent.append(tip, accessible)
   let visible = false, hovering = false, focused = false, dismissed = false, pressed = false, held = false

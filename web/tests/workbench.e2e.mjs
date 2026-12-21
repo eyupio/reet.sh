@@ -69,18 +69,23 @@ try {
       await page.keyboard.press('Tab')
       await expect(factory).toBeFocused()
       await page.keyboard.press('Enter')
-      const outcome = page.getByRole('dialog', { name: 'New Factory outcome', exact: true })
+      const outcome = page.getByRole('region', { name: 'New Factory outcome', exact: true })
       await expect(outcome.getByRole('textbox', { name: 'Outcome', exact: true })).toBeVisible()
-      expect(new URL(page.url()).pathname).toBe('/')
+      expect(new URL(page.url()).pathname).toBe('/factory')
       expect(w.writes).toEqual([])
       await page.keyboard.press('Escape')
       await expect(outcome).toHaveCount(0)
       await expect(factory).toBeFocused()
+      await page.goForward()
+      await expect(outcome).toBeVisible()
+      await expect(page.locator('dialog[open]')).toHaveCount(0)
+      await page.goBack()
+      await expect(factory).toBeFocused()
 
       await start.getByRole('button', { name: 'Work with an agent', exact: true }).click()
-      await expect(page.getByRole('dialog', { name: 'Start an agent', exact: true })).toBeVisible()
+      await expect(page.getByRole('region', { name: 'Start an agent', exact: true })).toBeVisible()
       await page.keyboard.press('Escape')
-      await expect(page.getByRole('dialog', { name: 'Start an agent', exact: true })).toHaveCount(0)
+      await expect(page.getByRole('region', { name: 'Start an agent', exact: true })).toHaveCount(0)
 
       // Planning opens the real composer, and closing it returns focus to the now-visible planning tab.
       await start.getByRole('button', { name: 'Save for later', exact: true }).click()
@@ -127,7 +132,7 @@ try {
     try {
       const { page } = w
       await page.goto(base)
-      const agent = page.getByRole('dialog', { name: 'Start an agent', exact: true })
+      const agent = page.getByRole('region', { name: 'Start an agent', exact: true })
       const fill = async text => {
         await workbench(page).getByRole('button', { name: 'Work with an agent', exact: true }).click()
         await agent.getByLabel('Project', { exact: true }).selectOption('p1')
@@ -152,9 +157,10 @@ try {
 
       await fill('Fix the failing retry test and run the suite.')
       await agent.getByRole('button', { name: 'deliver it as a reviewed change', exact: true }).click()
-      const outcome = page.getByRole('dialog', { name: 'New Factory outcome', exact: true })
+      const outcome = page.getByRole('region', { name: 'New Factory outcome', exact: true })
       await expect(outcome.getByRole('textbox', { name: 'Outcome', exact: true })).toHaveValue('Fix the failing retry test and run the suite.')
       await expect(outcome.getByRole('combobox', { name: 'Project', exact: true })).toHaveValue('p1')
+      expect(new URL(page.url()).search).toBe('?outcome=1&project=p1')
       await page.keyboard.press('Escape')
       await expect(outcome).toHaveCount(0)
 
@@ -188,7 +194,7 @@ try {
       await expect(start).toBeVisible()
       await expect(start.getByRole('button', { name: 'Deliver a change' })).toBeVisible()
       await start.getByRole('button', { name: 'Work with an agent' }).click()
-      await expect(w.page.getByRole('dialog', { name: 'Start an agent', exact: true })).toBeVisible()
+      await expect(w.page.getByRole('region', { name: 'Start an agent', exact: true })).toBeVisible()
       expect(w.writes).toEqual([])
     } finally { await w.context.close() }
   }
@@ -238,6 +244,7 @@ try {
       await w.page.route(url => new URL(url).pathname === '/sessions', route => route.fulfill({ contentType: 'text/html', body: '<title>Terminal opened</title>' }))
       await w.page.goto(base)
       await workbench(w.page).getByRole('button', { name: 'Open terminal', exact: true }).click()
+      await w.page.getByRole('region', { name: 'New terminal session' }).getByRole('button', { name: 'New terminal', exact: true }).click()
       await expect(w.page).toHaveURL(/session=created-shell/)
       expect(w.writes).toHaveLength(1)
       expect(w.writes[0].path).toBe('/api/v2/terminal/sessions')

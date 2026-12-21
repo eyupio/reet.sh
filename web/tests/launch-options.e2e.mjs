@@ -36,9 +36,9 @@ try {
    if (width < 600) await page.getByRole('button',{name:/Start a new agent session/}).first().click()
    else {
     await page.getByRole('button',{name:'Start a new session',exact:true}).first().click()
-    await page.getByRole('dialog',{name:'New session',exact:true}).getByRole('button',{name:'Agent session',exact:true}).click()
+    await page.getByRole('region',{name:'New session',exact:true}).getByRole('button',{name:'Agent session',exact:true}).click()
    }
-   const modal=page.getByRole('dialog',{name:'Start an agent',exact:true})
+   const modal=page.getByRole('region',{name:'Start an agent',exact:true})
    await modal.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'No project — start in a folder'})
    await modal.getByRole('combobox',{name:'Agent',exact:true}).selectOption('codex')
    await expect(modal.getByRole('combobox',{name:'Session',exact:true})).toHaveValue('reet')
@@ -56,8 +56,8 @@ try {
    // Home's New session opens the same Start an agent dialog as everywhere else.
    await page.goto(`${base}/`)
    await page.getByRole('button',{name:'New session',exact:true}).click()
-   await page.getByRole('dialog',{name:'New session',exact:true}).getByRole('button',{name:'Agent session',exact:true}).click()
-   const start=page.getByRole('dialog',{name:'Start an agent',exact:true})
+   await page.getByRole('region',{name:'New session',exact:true}).getByRole('button',{name:'Agent session',exact:true}).click()
+   const start=page.getByRole('region',{name:'Start an agent',exact:true})
    await start.getByRole('combobox',{name:'Project',exact:true}).selectOption('project-options')
    await start.getByRole('textbox',{name:/Opening prompt/}).fill('Start with the selected model and effort')
    await pickModel(start)
@@ -139,8 +139,8 @@ try {
    projects.push(heldProject)
    await page.goto(`${base}/`)
    await page.getByRole('button',{name:'New session',exact:true}).click()
-   await page.getByRole('dialog',{name:'New session',exact:true}).getByRole('button',{name:'Agent session',exact:true}).click()
-   const heldDialog=page.getByRole('dialog',{name:'Start an agent',exact:true})
+   await page.getByRole('region',{name:'New session',exact:true}).getByRole('button',{name:'Agent session',exact:true}).click()
+   const heldDialog=page.getByRole('region',{name:'Start an agent',exact:true})
    await heldDialog.getByRole('combobox',{name:'Project',exact:true}).selectOption('project-held')
    const session=heldDialog.getByRole('combobox',{name:'Session',exact:true})
    await expect(session).toHaveValue('reet')
@@ -156,6 +156,7 @@ try {
    await heldDialog.getByRole('combobox',{name:'Effort',exact:true}).selectOption('high')
    await session.selectOption('terminal')
    await expect(heldDialog.getByRole('combobox',{name:'Thinking',exact:true})).toHaveValue('high')
+   await heldDialog.locator('header').getByRole('button',{name:'← Back',exact:true}).click()
 
    // The launch bar holds a thinking level Gaffer cannot take, as the dialog does, and gives it back to the terminal.
    const chooseIn=async(where,slot,option)=>{await where.getByRole('button',{name:new RegExp(`^${slot}: `)}).click();await page.getByRole('listbox',{name:slot,exact:true}).getByRole('option',{name:option,exact:true}).click()}

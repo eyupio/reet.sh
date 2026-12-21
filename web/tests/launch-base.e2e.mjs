@@ -108,7 +108,7 @@ const startButton = page => bar(page).getByRole('button',{name:/^(Start the sess
 const confirm = page => page.getByRole('alertdialog',{name:'Check where this starts'})
 // The other browser start path: the Start an agent dialog, opened from a machine card on Machines (the same dialog the
 // project rail's + and the Sessions screen open), with the saved repository chosen in it.
-const agentDialog = page => page.getByRole('dialog',{name:'Start an agent',exact:true})
+const agentDialog = page => page.getByRole('region',{name:'Start an agent',exact:true})
 const openStartAgent = async page => {
  await page.goto(`${base}/machines`)
  const card = page.locator('article').filter({has:page.getByRole('heading',{name:'studio',exact:true})})

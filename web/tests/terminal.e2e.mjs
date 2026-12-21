@@ -53,7 +53,7 @@ try {
   await page.unroute('**/api/v2/machines/health')
   await page.getByLabel('New session name').fill('Browser durability')
   await page.getByRole('button', { name: 'New terminal', exact: true }).click()
-  await page.getByRole('button',{name:'Close New terminal session'}).click()
+  await page.getByRole('button',{name:'Back to sessions'}).click()
   await chooseMachine(otherAgent)
   const created=page.waitForResponse(response=>response.request().method()==='POST'&&response.url().endsWith('/api/v2/terminal/sessions'))
   releaseCreate();await created
@@ -61,13 +61,13 @@ try {
   // workspace ignores a new-session request while busy. Retry until the dialog actually opens.
   await expect(async()=>{
    await page.getByRole('button',{name:'New session',exact:true}).click()
-   const chooser=page.getByRole('dialog',{name:'New session'})
+   const chooser=page.getByRole('region',{name:'New session'})
    await expect(chooser).toBeVisible({timeout:1000})
    await chooser.getByRole('button',{name:'Terminal session',exact:true}).click()
    await expect(page.getByRole('button',{name:'New terminal',exact:true})).toBeVisible({timeout:1000})
   }).toPass({timeout:15000})
   await expect(page.getByRole('button',{name:'New terminal',exact:true})).toBeDisabled()
-  await page.getByRole('button',{name:'Close New terminal session'}).click()
+  await page.getByRole('button',{name:'Cancel'}).click()
   expect(new URL(page.url()).searchParams.get('agent')).toBe(otherAgent)
   expect(new URL(page.url()).searchParams.get('session')).toBeNull()
   await chooseMachine(process.env.REET_BROWSER_AGENT)
@@ -389,7 +389,7 @@ try {
   await page.getByLabel('New session name').fill('Builder work')
   await page.getByRole('button',{name:'New terminal',exact:true}).click()
   await expect(page.getByText(/The creation is unconfirmed/)).toBeVisible()
-  await page.getByRole('button',{name:'Close New terminal session'}).click()
+  await page.getByRole('button',{name:'Cancel'}).click()
   const builderOriginal=await fixture('state-builder')
   expect(Number(builderOriginal.pid)).toBeGreaterThan(0)
   expect(builderOriginal.pid).not.toBe(original.pid)

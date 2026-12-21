@@ -122,8 +122,8 @@ try {
  try {
   await second.page.goto(`${base}/sessions?agent=${O}`)
   await second.page.getByRole('button', { name: 'Start a new session', exact: true }).first().click()
-  await second.page.getByRole('dialog', { name: 'New session', exact: true }).getByRole('button', { name: 'Agent session', exact: true }).click()
-  const modal = second.page.getByRole('dialog', { name: 'Start an agent', exact: true })
+  await second.page.getByRole('region', { name: 'New session', exact: true }).getByRole('button', { name: 'Agent session', exact: true }).click()
+  const modal = second.page.getByRole('region', { name: 'Start an agent', exact: true })
   const session = modal.getByRole('combobox', { name: 'Session', exact: true })
   await expect(session).toHaveValue('reet')
   await expect(modal.getByRole('combobox', { name: 'Effort', exact: true })).toHaveValue('medium')

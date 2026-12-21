@@ -109,9 +109,9 @@ try{
  await needs(0)
  // An accepted creation with an ambiguous response stays bound to A after working on B.
  await create('Uncertain A')
- await expect(page.getByRole('dialog')).toContainText('Creation response interrupted')
+ await expect(page.getByRole('region',{name:'New terminal session'})).toContainText('Creation response interrupted')
  const originalOperation=operations[0]
- await page.getByRole('button',{name:'Close New terminal session'}).click()
+ await page.getByRole('button',{name:'Cancel'}).click()
  await chooseMachine(agentB);await live()
  await create('Fresh B');await live();await expect(pane).toContainText('Fresh B')
  expect(operations[1].agentId).toBe(agentB)
@@ -268,9 +268,9 @@ try{
  await refresh()
  await page.getByRole('button',{name:'New session',exact:true}).click()
  await page.getByRole('button',{name:'Terminal session',exact:true}).click()
- await expect(page.getByRole('dialog')).toContainText('Session limit reached')
+ await expect(page.getByRole('region',{name:'New terminal session'})).toContainText('Session limit reached')
  await expect(page.getByRole('button',{name:'New terminal',exact:true})).toBeDisabled()
- await page.getByRole('button',{name:'Close New terminal session'}).click()
+ await page.getByRole('button',{name:'Cancel'}).click()
  // Revocation removes the attachment and private inventory, with explicit guidance.
  denied=true;await refresh()
  await expect(page.getByRole('heading',{name:'Terminal access unavailable'})).toBeVisible()

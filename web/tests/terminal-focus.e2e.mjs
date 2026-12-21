@@ -303,7 +303,7 @@ try {
     // A choice not made yet reads as guidance, not as a mistake.
     const { page, context } = await open({ width: 390, height: 844, path: '/sessions' })
     await page.getByRole('button', { name: '✦ Start a new agent session' }).click()
-    const dialog = page.getByRole('dialog', { name: 'Start an agent' })
+    const dialog = page.getByRole('region', { name: 'Start an agent' })
     const hint = dialog.getByText('Choose a project, or choose No project to start in a folder.')
     await expect(hint).toBeVisible()
     const colours = await hint.evaluate(e => { const probe = document.createElement('span'); probe.style.color = 'var(--bad)'; document.body.append(probe); const bad = getComputedStyle(probe).color; probe.style.color = 'var(--muted)'; const muted = getComputedStyle(probe).color; probe.remove(); return { is: getComputedStyle(e).color, bad, muted } })
@@ -414,8 +414,8 @@ try {
       const session = async () => { await page.goto(base + '/sessions?agent=a1&session=t1'); await live(page) }
       await page.goto(base + '/sessions')
       await page.getByRole('button', { name: '✦ Start a new agent session' }).click()
-      await expect(page.getByRole('dialog', { name: 'Start an agent' })).toBeVisible()
-      await inside('dialog[open]', 'Start an agent')
+      await expect(page.getByRole('region', { name: 'Start an agent' })).toBeVisible()
+      await inside('.launch-page > header button:first-child', 'Start an agent')
       await page.goto(base + '/sessions')
       await page.getByRole('button', { name: 'Sessions panel' }).click()
       await expect(page.locator('#terminal-sessions')).toBeVisible()

@@ -17,7 +17,7 @@
   import { createFinishedWatch, finishedToast } from './lib/factory/finished'
   import { DOCS_URL } from './lib/links'
   import FenceStrip from './lib/shell/FenceStrip.svelte'
-  import { onMount, setContext } from 'svelte'
+  import { onMount, setContext, tick } from 'svelte'
   import {
     applyTheme, clearThemeChoice, clearToken, getAuthStatus, getNotificationCount, getProfile, getToken, listEnvironments, listSkills,
     saveProfile, signOutAccount, takeThemeChoice, UnauthorizedError,
@@ -119,7 +119,32 @@
   const syncMoved = syncRedirect(location.pathname, location.search, location.hash)
   if (syncMoved) window.history.replaceState(window.history.state, '', syncMoved)
   // `/` is Home: the full Home for a writer in accounts mode, the fleet strip alone for everyone else signed in (R16).
-  const isHome = location.pathname === '/'
+  // Home can pass an unsent brief into Factory without putting it in the URL or browser storage.
+  let workspacePath = $state(location.pathname)
+  const enteredOnHome = location.pathname === '/'
+  let returnFocus: HTMLElement | null = null
+  let brief = $state('')
+  function startOutcome(project = '', objective = '') {
+    returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    brief = objective
+    const params = new URLSearchParams({ outcome: '1' })
+    if (project) params.set('project', project)
+    history.pushState({ fromHome: true }, '', '/factory?' + params)
+    workspacePath = location.pathname
+  }
+  onMount(() => {
+    // Factory may restore its address when Back steps through a draft.
+    const moved = () => {
+      // Read the address after all popstate handlers, including Factory's draft guard.
+      requestAnimationFrame(() => {
+        workspacePath = location.pathname
+        if (workspacePath === '/') void tick().then(() => returnFocus?.focus())
+      })
+    }
+    window.addEventListener('popstate', moved)
+    return () => window.removeEventListener('popstate', moved)
+  })
+  const isHome = $derived(workspacePath === '/')
   const bootApp = document.documentElement.dataset.boot === 'app'
   const bootLayout = document.documentElement.dataset.bootLayout ?? 'content'
   const isActivity = location.pathname === '/activity'
@@ -130,7 +155,7 @@
   // /factory/pathways/<id> open the editor. For the same accounts as the Factory, and part of its tab.
   const isPathways = /^\/factory\/pathways(?:\/[^/]+)?\/?$/.test(location.pathname)
   // The Factory: Gaffer's outcomes drawn as pipelines. It is for an account that can start sessions.
-  const isFactory = location.pathname === '/factory'
+  const isFactory = $derived(workspacePath === '/factory')
   // Desks: saved sets of terminals. /desks lists them (or opens the last one used) and /desks/<id> opens one; for the same
   // accounts as the Factory. An open desk takes the whole window, as the session workspace does (`deskOpen`).
   const isDesks = /^\/desks(?:\/[^/]+)?\/?$/.test(location.pathname)
@@ -774,27 +799,32 @@
     {:catch}
       <PageLoadError />
     {/await}
-  {:else if isHome}
-    {#await pages.Home()}
-      <RouteSkeleton variant={homeLayout && sessionsAccess ? 'home' : 'cards'} />
-    {:then { default: Page }}
-      <Page userId={currentUser?.id ?? 0} name={currentUser?.name ?? ''} writer={sessionsAccess} canAdd={canWrite} accounts={authMode === 'accounts'} moved={!!retiredProjects} {legacyProject} {timeZone} {dateFormat} onsignedout={fail} onoutcomes={applyFinished} onattention={(entries, seen, answered) => { waitingEntries = entries; onMarkSeen = seen; onAnswered = answered }} />
-    {:catch}
-      <PageLoadError />
-    {/await}
+  {:else if isHome || (isFactory && sessionsAccess && authMode === 'accounts')}
+    {#if enteredOnHome}
+      <div style:display={isHome ? 'contents' : 'none'}>
+        {#await pages.Home()}
+          <RouteSkeleton variant={homeLayout && sessionsAccess ? 'home' : 'cards'} />
+        {:then { default: Page }}
+          <Page userId={currentUser?.id ?? 0} name={currentUser?.name ?? ''} writer={sessionsAccess} canAdd={canWrite} accounts={authMode === 'accounts'} moved={!!retiredProjects} {legacyProject} {timeZone} {dateFormat} onsignedout={fail} onstartoutcome={startOutcome} onoutcomes={applyFinished} onattention={(entries, seen, answered) => { waitingEntries = entries; onMarkSeen = seen; onAnswered = answered }} />
+        {:catch}
+          <PageLoadError />
+        {/await}
+      </div>
+    {/if}
+    {#if isFactory}
+      {#await pages.Factory()}
+        <RouteSkeleton variant="cards" />
+      {:then { default: Page }}
+        <Page userId={currentUser?.id ?? 0} {timeZone} {dateFormat} onsignedout={fail} initialObjective={history.state?.fromHome ? brief : ''} onread={factoryRead} />
+      {:catch}
+        <PageLoadError />
+      {/await}
+    {/if}
   {:else if isPathways && sessionsAccess && authMode === 'accounts'}
     {#await pages.Pathways()}
       <RouteSkeleton variant="rows" />
     {:then { default: Page }}
       <Page userId={currentUser?.id ?? 0} onsignedout={fail} ontitle={title => (workspaceTitle = title)} />
-    {:catch}
-      <PageLoadError />
-    {/await}
-  {:else if isFactory && sessionsAccess && authMode === 'accounts'}
-    {#await pages.Factory()}
-      <RouteSkeleton variant="cards" />
-    {:then { default: Page }}
-      <Page userId={currentUser?.id ?? 0} {timeZone} {dateFormat} onsignedout={fail} onread={factoryRead} />
     {:catch}
       <PageLoadError />
     {/await}
@@ -992,6 +1022,8 @@
   main { width: 100%; max-width: var(--content-width); margin: 0 auto; padding: 36px 40px 56px; flex: 1; }
   main.auth-page { max-width: 1150px; padding-top: clamp(32px, 7vh, 88px); }
   @media (max-width: 760px) { main.auth-page { padding: 24px 20px 36px; } }
+  main#main-content:has(> :global(.launch-page)) { max-width:none; padding:0; }
+  main:has(> :global(.launch-page)) > :global(:not(.launch-page,dialog)) { display:none !important; }
   main.home-layout { max-width: none; padding: 0; }
   main.desks-layout { max-width: none; padding: 0; display: flex; flex-direction: column; }
   main:focus { outline: none; }

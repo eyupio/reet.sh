@@ -54,6 +54,8 @@ type vmSettings struct {
 	// SignIns are the named values each VM is handed when it starts. They
 	// are shown nowhere: only their names are.
 	SignIns map[string]string `json:"signIns,omitempty"`
+	// GHLogin is that GH_TOKEN is this machine's gh sign-in, read again at each start so a VM never gets a stale one.
+	GHLogin bool `json:"ghLogin,omitempty"`
 	// Only makes the machine refuse to start an agent on itself: agents run
 	// in its VMs and nowhere else. Shells and desks are not agents.
 	Only bool `json:"only,omitempty"`
@@ -675,30 +677,31 @@ func vmGB(bytes int64, up bool) string {
 
 // vmSecret reads a value without showing it: typed at a prompt that does not
 // echo, or piped. It is never an argument, which a process list would show.
-func vmSecret(name string, out io.Writer) (string, error) {
+// fromGH is that the value is this machine's gh sign-in.
+func vmSecret(name string, out io.Writer) (value string, fromGH bool, err error) {
 	if vmAtTerminal() {
 		if name == "GH_TOKEN" {
 			if token := vmGHToken(); token != "" {
 				// The machine is signed in to GitHub already: its token is offered first, never shown.
 				yes, err := vmConfirm(vmSecretIn, out, "This machine's gh is signed in to GitHub. Hand each VM its token? It reaches every repository that sign-in can", "yes")
 				if err != nil || yes {
-					return token, err
+					return token, err == nil, err
 				}
 			}
 		}
 		value, err := clientconfig.Require("", "Value for "+name, true, vmSecretIn, out)
 		// A terminal keeps at most 4095 bytes of a line, and drops the rest without saying so.
 		if err == nil && len(value) >= 4095 {
-			return "", fmt.Errorf("A value this long cannot be typed or pasted at the prompt: a terminal cuts it short. Pipe it in instead, as in: cat FILE | reet agent vm signin set %s", name)
+			return "", false, fmt.Errorf("A value this long cannot be typed or pasted at the prompt: a terminal cuts it short. Pipe it in instead, as in: cat FILE | reet agent vm signin set %s", name)
 		}
 		// A paste often brings a space with it, which no key has at either end.
-		return strings.TrimSpace(value), err
+		return strings.TrimSpace(value), false, err
 	}
 	b, err := io.ReadAll(io.LimitReader(vmSecretIn, 8192+3)) // one byte past the longest value and its line ending
 	if err != nil {
-		return "", errors.New("could not read the value")
+		return "", false, errors.New("could not read the value")
 	}
-	return strings.TrimSpace(string(b)), nil
+	return strings.TrimSpace(string(b)), false, nil
 }
 
 // otherClaudeSignIn is, for each of the two ways Claude Code is signed in, the other one.
@@ -1439,9 +1442,9 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 				return fmt.Errorf("%s has no route. Give it one with reet agent vm signin set %s --to HOST, or --plain.", name, name)
 			}
 		}
-		value := ""
+		value, fromGH := "", false
 		if verb == "set" {
-			if value, err = vmSecret(name, out); err != nil {
+			if value, fromGH, err = vmSecret(name, out); err != nil {
 				return err
 			}
 			if err := vmhost.ValidSignIn(name, value); err != nil {
@@ -1463,6 +1466,7 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 				return fmt.Errorf("No sign-in named %s is handed to VMs.", name)
 			case verb == "remove":
 				delete(s.VMs.SignIns, name)
+				s.VMs.GHLogin = s.VMs.GHLogin && name != "GH_TOKEN"
 				delete(s.VMs.Routes, name)
 				delete(s.VMs.Plain, name)
 			case !had && len(s.VMs.SignIns) >= vmhost.MaxSignIns:
@@ -1472,6 +1476,9 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 					s.VMs.SignIns = map[string]string{}
 				}
 				s.VMs.SignIns[name] = value
+				if name == "GH_TOKEN" {
+					s.VMs.GHLogin = fromGH
+				}
 				// Claude Code is signed in one way at a time: the other way goes.
 				if other := otherClaudeSignIn[name]; other != "" {
 					if _, ok := s.VMs.SignIns[other]; ok {

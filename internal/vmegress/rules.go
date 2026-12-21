@@ -58,6 +58,7 @@ var DefaultRoutes = map[string][]string{
 	// and the proxy Anthropic runs for claude.ai's connectors.
 	"CLAUDE_CODE_OAUTH_TOKEN": {"api.anthropic.com", "claude.ai", "mcp-proxy.anthropic.com"},
 	"GH_TOKEN":                {"github.com", "api.github.com", "uploads.github.com"},
+	"OPENAI_API_KEY":          {"api.openai.com"},
 }
 
 // ParseHost normalises a host: lower case, no trailing dot, IDN as ASCII.

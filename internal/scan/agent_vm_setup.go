@@ -235,8 +235,10 @@ func vmSetup(config, version, prefix string, consented bool, in io.Reader, out i
 	}
 	_, handed := c.VMs.signIns()
 	has := func(name string) bool { _, ok := handed[name]; return ok }
+	agents := vmTemplateAgents(c.VMs)
 	for _, s := range []struct{ name, also, question string }{
 		{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "Hand each VM an Anthropic API key, so Claude Code is signed in inside it?"},
+		{codexKeyName, "", "Hand each VM an OpenAI API key, so Codex is signed in inside it?"},
 		{"GH_TOKEN", "", "Hand each VM a GitHub token, to clone private repositories and push?"},
 	} {
 		switch {
@@ -246,8 +248,11 @@ func vmSetup(config, version, prefix string, consented bool, in io.Reader, out i
 		case s.also != "" && has(s.also):
 			fmt.Fprintf(out, "  ✓ %s is handed to each VM\n", s.also)
 			continue
-		case s.name == "ANTHROPIC_API_KEY" && agent == "none":
-			continue // the template has no Claude Code to sign in
+		case s.name == "ANTHROPIC_API_KEY" && c.VMs.Fence && vmClaudeSignedIn(config):
+			fmt.Fprintln(out, "  ✓ Claude Code in each VM uses the Claude sign-in made on this machine")
+			continue
+		case s.name == "ANTHROPIC_API_KEY" && agent == "none", s.name == codexKeyName && !slices.Contains(agents, "codex"):
+			continue // the template has no such agent to sign in
 		}
 		yes, err := ask(s.question, "yes")
 		if err != nil {
@@ -284,14 +289,21 @@ func vmSetup(config, version, prefix string, consented bool, in io.Reader, out i
 	return nil
 }
 
-// vmSetupFence asks whether to fence VMs: yes on a machine with none yet, no where VMs exist, since they
-// were made unfenced and a fenced machine refuses to start them. Each sign-in without a route is asked
+// vmSetupFence asks whether to fence VMs: yes, but no where a VM cannot run fenced, since a fenced
+// machine refuses to start it. Each sign-in without a route is asked
 // for its hosts first, because fencing stops at one.
 func vmSetupFence(config string, c agentConfig, h *vmhost.Host, ask func(label, def string) (bool, error), run func(...string) error, in io.Reader, out io.Writer) error {
 	def := "yes"
-	if vms, _ := h.List(); len(vms) > 0 {
+	vms, _ := h.List()
+	var old []string
+	for _, vm := range vms {
+		if !vm.Fenceable {
+			old = append(old, vm.Name)
+		}
+	}
+	if len(old) > 0 {
 		def = "no"
-		fmt.Fprintln(out, "  This machine has VMs already. They were made unfenced and cannot start fenced; new ones can.")
+		fmt.Fprintf(out, "  Made from a template from before VMs could be fenced, so they cannot start fenced: %s. New ones can.\n", strings.Join(old, ", "))
 	}
 	fmt.Fprintln(out, "  A fenced VM has no network of its own, holds only stand-in keys, and reaches only the hosts you allow.")
 	yes, err := ask("Fence VMs on this machine?", def)

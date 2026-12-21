@@ -1,7 +1,9 @@
 package terminalhost
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,8 +31,8 @@ const claudeNoRefresh = "renewed-by-the-reet-host"
 // PrepareClaude writes, in a VM, the Claude sign-in its host handed it into Claude Code's files under home, and
 // marks Claude Code's first run done and dir trusted, so that a session starts signed in with nothing to answer.
 // It runs before each session and chat starts: Claude Code empties its credentials after a refusal, and the next
-// start puts them back. Every other field of the files is kept, and a VM handed no Claude sign-in keeps whatever
-// Claude Code holds. On an ordinary machine it does nothing. It reports nothing, so no error can repeat a value.
+// start puts them back. Every other field of the files is kept, and a VM handed no Claude sign-in keeps only one made
+// in it. On an ordinary machine it does nothing. It reports nothing, so no error can repeat a value.
 func PrepareClaude(home, dir string) {
 	if !inVM() || home == "" {
 		return
@@ -51,6 +53,11 @@ func PrepareClaude(home, dir string) {
 			return
 		}
 	}
+	// What reet wrote for a sign-in no longer handed goes: the key by the mark kept beside it, the subscription by its
+	// renewal token. A sign-in made in the VM stays.
+	mark := filepath.Join(folder, ".reet-key")
+	wrote, _ := os.ReadFile(mark)
+	sum := func(key string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(key))) }
 	editClaudeJSON(profile, func(doc map[string]any) {
 		doc["hasCompletedOnboarding"] = true
 		if dir != "" {
@@ -70,8 +77,19 @@ func PrepareClaude(home, dir string) {
 			delete(doc, "primaryApiKey") // Claude Code would prefer it
 		case key != "":
 			doc["primaryApiKey"] = key
+		case len(wrote) > 0:
+			if had, _ := doc["primaryApiKey"].(string); sum(had) == string(wrote) {
+				delete(doc, "primaryApiKey")
+			}
 		}
 	})
+	if key != "" && token == "" {
+		if os.MkdirAll(folder, 0o700) == nil {
+			os.WriteFile(mark, []byte(sum(key)), 0o600)
+		}
+	} else {
+		os.Remove(mark)
+	}
 	credentials := filepath.Join(folder, ".credentials.json")
 	switch {
 	case token != "":
@@ -89,6 +107,14 @@ func PrepareClaude(home, dir string) {
 	case key != "":
 		if _, err := os.Lstat(credentials); err == nil {
 			editClaudeJSON(credentials, func(doc map[string]any) { delete(doc, "claudeAiOauth") })
+		}
+	default:
+		if b, err := os.ReadFile(credentials); err == nil && strings.Contains(string(b), claudeNoRefresh) {
+			editClaudeJSON(credentials, func(doc map[string]any) {
+				if oauth, _ := doc["claudeAiOauth"].(map[string]any); oauth["refreshToken"] == claudeNoRefresh {
+					delete(doc, "claudeAiOauth")
+				}
+			})
 		}
 	}
 }

@@ -229,3 +229,13 @@ func TestOnlyARequestCarryingTheStandInRenewsIt(t *testing.T) {
 		t.Fatalf("%d renewals for a request that carries it", l.renews.Load())
 	}
 }
+
+func TestAnOutageIsNotCalledADeadSignIn(t *testing.T) {
+	l, send := newLive(t, liveOld, time.Now().Add(-time.Minute), ok)
+	l.p.liveTokenURL = "http://127.0.0.1:1"
+	r := send(liveRequest("GET", "/v1/models", ""))
+	body, _ := io.ReadAll(r.Body)
+	if r.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(body), "Try again shortly") {
+		t.Fatalf("status %d body %q", r.StatusCode, body)
+	}
+}

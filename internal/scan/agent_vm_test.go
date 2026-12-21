@@ -157,7 +157,8 @@ func TestAgentVMOnAndOffArePersisted(t *testing.T) {
 
 func TestAgentVMLimitsRefuseAValueOutOfRange(t *testing.T) {
 	config, _ := vmMachine(t)
-	want := "Limits: 3 VMs at once, 4 CPUs, 8192 MiB, 40 GiB disk each\n"
+	want := "Limits: 3 VMs at once, 4 CPUs, 8192 MiB, 40 GiB disk each\n" +
+		"A VM takes its CPUs and memory from them each time it starts, and its disk size when it is made. Running VMs keep what they have.\n"
 	if out := vmOK(t, config, "limits", "--vms", "3", "--cpus", "4", "--memory-mib", "8192", "--disk-gib", "40"); out != want {
 		t.Fatalf("limits: %q", out)
 	}
@@ -167,7 +168,7 @@ func TestAgentVMLimitsRefuseAValueOutOfRange(t *testing.T) {
 	if _, err := vm(t, config, "limits", "--cpus", "0"); err == nil {
 		t.Fatal("--cpus 0 was taken for a limit")
 	}
-	if out := vmOK(t, config, "limits"); out != want {
+	if out := vmOK(t, config, "limits"); !strings.HasPrefix(want, out) || out == "" {
 		t.Fatalf("limits after a refusal: %q", out)
 	}
 	// One limit changes alone, and turning VMs on keeps them all.

@@ -34,8 +34,8 @@ It asks about each step in turn and does nothing you did not say yes to:
    the set-up builds it with reet, tmux, git, gh and Claude Code in it.
 4. **Sign-ins handed to each VM.** An Anthropic API key, so Claude Code is signed in inside a VM, and a GitHub
    token, to clone private repositories and push. Each value is typed hidden.
-5. **Fence VMs.** Yes by default on a machine with no VMs yet, no on one that has VMs, since those were made
-   unfenced and cannot start fenced. A sign-in with no route is asked for the hosts it may be sent to first. See
+5. **Fence VMs.** Yes by default, but no where a VM was made from a template from before VMs could be fenced, since
+   it cannot start fenced. A sign-in with no route is asked for the hosts it may be sent to first. See
    [Fenced VMs](#fenced-vms).
 
 A step that is done already says so and asks nothing, so the set-up is safe to run again.
@@ -73,7 +73,12 @@ Each command ends with what is left to do.
 
 A sign-in is a name and a value, such as `GH_TOKEN` or `ANTHROPIC_API_KEY`. The machine keeps the value in its
 private enrolment file and hands it to each VM when the VM starts, over the VM's own channel. Inside the VM it is
-kept in memory only, never on the VM's disk. reet's pages show the names and never a value.
+kept in memory, with one exception: Claude Code reads its sign-in from its own files, so reet writes it there on the
+VM's disk before each session. In a fenced VM that is a stand-in. Once the machine no longer hands it, reet takes it
+out again before the next session. reet's pages show the names and never a value.
+
+Each VM's git also takes the name and email this machine's git commits with (`git config --global user.name` and
+`user.email`), where the VM has none of its own.
 
 Without `GH_TOKEN` a VM can clone public repositories only and cannot push. Without a sign-in for its agent, the
 agent in a VM starts signed out.
@@ -300,13 +305,13 @@ is running.
 | Allow a host | `reet agent vm allow add HOST` |
 | Stop allowing one | `reet agent vm allow remove HOST` |
 | See the allowed hosts | `reet agent vm allow list` |
-| Change how many hosts a project may add | `reet agent vm allow --project-cap N` |
+| Change how many hosts a project may add (projects cannot add any yet) | `reet agent vm allow --project-cap N` |
 | Send a sign-in only to some hosts | `reet agent vm signin set NAME --to HOST` (repeat `--to`) |
 | Hand a sign-in as it is, with no stand-in | `reet agent vm signin set NAME --plain` |
 | Start one kept VM unfenced, once | `reet agent vm start NAME --unfenced-once` |
 
 `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` go to `api.anthropic.com`, and `GH_TOKEN` to `github.com`, `api.github.com` and
-`uploads.github.com`. `ANTHROPIC_CUSTOM_HEADERS` is handed plain. Any other sign-in needs a route or `--plain` before
+`uploads.github.com`, and `OPENAI_API_KEY` to `api.openai.com`. `ANTHROPIC_CUSTOM_HEADERS` is handed plain. Any other sign-in needs a route or `--plain` before
 `fence on` will go ahead. A newly fenced machine allows the hosts Claude Code, GitHub, the usual package registries
 and Ubuntu's apt archive need. `sudo` keeps the proxy settings, and apt uses the proxy, so `sudo apt-get install`
 works in a fenced VM.

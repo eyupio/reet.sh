@@ -104,7 +104,7 @@ func (h *Host) List() ([]VM, error) {
 		if !e.IsDir() || err != nil || r.Name != e.Name() || ValidName(r.Name) != nil {
 			continue
 		}
-		vm := VM{Name: r.Name, Fenced: r.Fenced}
+		vm := VM{Name: r.Name, Fenced: r.Fenced, Fenceable: r.Fenceable}
 		// A fenced VM's QEMU and proxy run together: whichever has gone, the other is stopped. QEMU has no way out
 		// without its proxy, and the proxy holds the real keys.
 		if r.Fenced && sameProcess(r.QEMUPid, r.QEMUStart) != sameProcess(r.EgressPid, r.EgressStart) {

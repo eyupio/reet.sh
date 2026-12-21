@@ -153,3 +153,30 @@ func TestClaudeCodesOwnConfigFolderIsWhereItsSignInGoes(t *testing.T) {
 		})
 	}
 }
+
+// A kept VM started after its sign-in was removed from the host must not go on with it: what reet wrote goes, and a
+// sign-in the person made in the VM stays.
+func TestASignInNoLongerHandedIsTakenOutOfTheVM(t *testing.T) {
+	asVM(t)
+	home := t.TempDir()
+	state, creds := filepath.Join(home, ".claude.json"), filepath.Join(home, ".claude", ".credentials.json")
+	handed(t, `{"ANTHROPIC_API_KEY":"sk-ant-api03-real"}`, 0o600)
+	PrepareClaude(home, "/w")
+	handed(t, `{"GH_TOKEN":"g"}`, 0o600)
+	PrepareClaude(home, "/w")
+	if doc := readJSON(t, state); doc["primaryApiKey"] != nil || doc["hasCompletedOnboarding"] != true {
+		t.Fatalf("the removed key is still there: %v", doc)
+	}
+	writeJSON(t, state, `{"primaryApiKey":"sk-ant-api03-mine"}`)
+	PrepareClaude(home, "/w")
+	if doc := readJSON(t, state); doc["primaryApiKey"] != "sk-ant-api03-mine" {
+		t.Fatalf("a key given in the VM was taken: %v", doc)
+	}
+	handed(t, `{"CLAUDE_CODE_OAUTH_TOKEN":"sk-ant-oat01-stand-in"}`, 0o600)
+	PrepareClaude(home, "/w")
+	handed(t, `{"GH_TOKEN":"g"}`, 0o600)
+	PrepareClaude(home, "/w")
+	if doc := readJSON(t, creds); doc["claudeAiOauth"] != nil {
+		t.Fatalf("the removed subscription is still there: %v", doc)
+	}
+}

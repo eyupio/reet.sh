@@ -82,6 +82,12 @@ func Fake(real string) (string, error) {
 	}
 }
 
+// CanFake is why no stand-in can be made for a key, or nil. The error never quotes the value.
+func CanFake(real string) error {
+	_, err := Fake(real)
+	return err
+}
+
 // separator is a printable ASCII character outside base64url, which a fake keeps in its place.
 func separator(r rune) bool { return r > ' ' && r <= '~' && !strings.ContainsRune(base64url, r) }
 

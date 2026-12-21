@@ -28,7 +28,7 @@ handoff entry in `log/`, a changelog fragment where a person would notice, merge
 | Follow-up: a pipeline without criteria waits for its required checks at the merge | MERGE-CHECKS-NO-CRITERIA-4C | Merged in #1286 |
 | Follow-up: MCP checks the machine for a launch it is not sure started | CHECK-MACHINE-MCP-4B | Merged in #1289 |
 | Follow-up: MCP stops the worker of a pipeline nothing follows | STOP-WORKER-MCP-4B | Merged in #1291 |
-| Follow-up: a required check past the machine's first 40 is found | CHECK-CAP-4C | Pull request open |
+| Follow-up: a required check past the machine's first 40 is found | CHECK-CAP-4C | Open in #1294 |
 | Checkpoint C supervised trial | CHECKPOINT-C-PLAN | Planned in [checkpoint-c.md](checkpoint-c.md). Not run. Needs authorisation for a real machine, agent and repository |
 
 Update this table in the pull request that lands a slice.
@@ -58,7 +58,7 @@ Written at the end of the session that landed 4A-2 to 4C-1b, and brought up to d
    pipeline without criteria on its required checks was left out of 4C-2a by the person's choice (20 December 2026),
    and landed on 21 December 2026 at their choice (MERGE-CHECKS-NO-CRITERIA-4C): required checks only, and a failing
    one goes back to the person at Ready to merge. The merge stage's own instruction stays stricter than a relaxed
-   policy, also by choice. ~~The 40-check cap~~ landed on 21 December 2026 at the person's choice (CHECK-CAP-4C): each
+   policy, also by choice. ~~The 40-check cap~~ landed on 21 December 2026 at the person's choice (CHECK-CAP-4C, #1294): each
    gate's GitHub read names the project's required checks (at most 20, as a project names), and a machine with
    `inspect-required-v1` reports them ahead of its cap of 40. An older machine is asked as before and keeps today's
    wait, now with a note that the check may be past its cap. The cap stays 40, also their choice.
@@ -71,7 +71,7 @@ Written at the end of the session that landed 4A-2 to 4C-1b, and brought up to d
 - Two follow-ups landed while the trial waits: the verify stage takes New Factory outcome's crew (VERIFY-CREW-4C, #1283)
   and the count under a pipeline's stages includes it (STAGE-COUNT-VERIFY-4C, #1284). A template or a pathway still places
   its own stages; the server adds their verify stage on the saved crew as before.
-- **Every follow-up the person named has landed.** The 40-check cap (item 4 above) landed as CHECK-CAP-4C. MCP's "stop the worker" landed
+- **Every follow-up the person named has landed.** The 40-check cap (item 4 above) landed as CHECK-CAP-4C (#1294). MCP's "stop the worker" landed
   as STOP-WORKER-MCP-4B (#1291), at the person's choice (21 December 2026): `reet_stop_pipeline_worker` under a new
   account switch, **May stop Factory workers**, off by default, with `confirm` and a required `request_id`, allowed on
   YOLO, not offered to Gaffer. MCP's "check the machine" landed as CHECK-MACHINE-MCP-4B (#1289), at the person's choice (21 December 2026),

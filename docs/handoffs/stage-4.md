@@ -28,7 +28,7 @@ handoff entry in `log/`, a changelog fragment where a person would notice, merge
 | Follow-up: a pipeline without criteria waits for its required checks at the merge | MERGE-CHECKS-NO-CRITERIA-4C | Merged in #1286 |
 | Follow-up: MCP checks the machine for a launch it is not sure started | CHECK-MACHINE-MCP-4B | Merged in #1289 |
 | Follow-up: MCP stops the worker of a pipeline nothing follows | STOP-WORKER-MCP-4B | Merged in #1291 |
-| Follow-up: a required check past the machine's first 40 is found | CHECK-CAP-4C | Open in #1294 |
+| Follow-up: a required check past the machine's first 40 is found | CHECK-CAP-4C | Merged in #1294 |
 | Checkpoint C supervised trial | CHECKPOINT-C-PLAN | Planned in [checkpoint-c.md](checkpoint-c.md). Not run. Needs authorisation for a real machine, agent and repository |
 
 Update this table in the pull request that lands a slice.

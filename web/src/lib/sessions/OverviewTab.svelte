@@ -57,7 +57,8 @@
   const startedFull = $derived(validStart ? new Date(session.createdAt).toLocaleString(undefined, { dateStyle: 'full', timeStyle: 'short' }) : undefined)
   // The headline names the first running tool, so the line under it says what that same tool is running.
   const runningDetail = $derived(activity.active[0]?.command || activity.active[0]?.path || '')
-  const changesDetail = $derived(!workspace ? '' : workspace.conflicts ? `${workspace.conflicts} conflict${workspace.conflicts === 1 ? ' needs' : 's need'} attention` : workspace.upstream ? `${workspace.ahead} ahead · ${workspace.behind} behind upstream` : 'no upstream comparison')
+  // Short enough to stay whole in a 300 px panel: the conflict count is the part a person must not lose to an ellipsis.
+  const changesDetail = $derived(!workspace ? '' : workspace.conflicts ? `${workspace.conflicts} conflict${workspace.conflicts === 1 ? '' : 's'}` : workspace.upstream ? `${workspace.ahead} ahead · ${workspace.behind} behind` : 'no upstream')
   // The stage derivation takes facts only. Whether the pull request was read at all is decided here: no read yet, no support, or an error is "not read", never "none".
   const live = $derived(session.state === 'creating' || session.state === 'running' || session.state === 'end_requested')
   const planning = $derived(/plan/i.test(session.agentMode ?? ''))

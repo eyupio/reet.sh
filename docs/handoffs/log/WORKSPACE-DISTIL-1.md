@@ -27,5 +27,10 @@ fold: the same facts are asserted in the GitHub view), and the suites that open 
 `calm-session`, `chat-usage`, `stage-follow`, `gaffer-progress`, `terminal-question`. Looked at light and dark at 1600 px
 and the sheet at 390 px.
 
-**Not checked.** A 300 px docked panel by eye (the suite measures it for cut words and overflow). The unsupported
-(older reet) and locked-machine views by eye; their markup is unchanged apart from the header.
+**At 300 px docked** (looked at, light and dark): the footer's freshness line stays on one line and the Session button
+drops its word below 330 px of footer (a container query, so the phone sheet follows it too); the changes row says
+"1 conflict" or "2 ahead · 1 behind", short enough that the count is never cut; and the GitHub view's two buttons take a
+row each when they cannot share one.
+
+**Not checked.** The unsupported (older reet) and locked-machine views by eye; their markup is unchanged apart from the
+header.

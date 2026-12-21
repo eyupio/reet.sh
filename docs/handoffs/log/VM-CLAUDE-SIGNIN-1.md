@@ -17,3 +17,19 @@ it, so fenced machines need no change to their lists. An API key is still routed
 
 `reet agent vm signin set` of `ANTHROPIC_API_KEY` removes `CLAUDE_CODE_OAUTH_TOKEN` (with its routes and plain mark),
 and the other way round, and says so. `TestOneClaudeSignInIsHandedAtATime`.
+
+### 3. The sign-in is given to Claude Code in its own files
+
+In a VM, `terminalhost.PrepareClaude` runs before each session through `reet session-env` and before each chat. It
+writes a handed subscription token into `~/.claude/.credentials.json` as `claudeAiOauth`, with `expiresAt` in 2100 (the
+host renews the real token, so Claude Code in the VM never tries), a placeholder refresh token, the scopes the host
+hands as `REET_CLAUDE_SCOPES` (`user:inference` when none are known, as for a `claude setup-token` token) and the plan
+as `REET_CLAUDE_PLAN` when known. It removes `primaryApiKey` from `~/.claude.json`, which Claude Code would prefer. A
+handed API key goes into `~/.claude.json` as `primaryApiKey`, and `claudeAiOauth` is removed. It also marks Claude
+Code's first run done and the session's folder trusted. Other fields are kept; a VM handed no Claude sign-in keeps
+whatever Claude Code holds. `HandedEnv` never hands `CLAUDE_CODE_OAUTH_TOKEN` as a variable, and `claude` started
+through `reet session-env` is not given `ANTHROPIC_API_KEY` as one (it would ask whether to use it). Other agents,
+and a `claude` typed in a plain shell, still get the key as a variable. Tests in `claude_signin_test.go`.
+
+Rewriting the file before every start stands in for a 30-second restore loop: Claude Code empties its credentials
+after a refusal and stays signed out until it starts again, so the next start is what matters.

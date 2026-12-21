@@ -628,6 +628,7 @@ func (h *chatHost) openChat(requestID, sessionID string, in terminalproto.Create
 	if !dropReplay {
 		started.Store(true)
 	}
+	terminalhost.PrepareClaude(h.sup.opts.Home, dir) // in a VM, Claude Code's sign-in, first run and trust of dir
 	handedSpec, baseEnv := withHanded(spec, os.Environ(), terminalhost.HandedEnv(os.Environ()))
 	process, err := h.sup.start(startCtx, acpagent.Options{
 		Agent: handedSpec, NativeTerminal: in.Tool == "opencode", Binary: binary, Dir: dir, Home: h.sup.opts.Home, Model: in.Model, Effort: in.Effort, Provider: in.Provider, Trust: in.Trust, Resume: in.ResumeACP,

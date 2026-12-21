@@ -15,3 +15,6 @@ change: work-order (35 of 35), gaffer-outcome, gaffer-factory, factory-templates
 and workbench pass. `npm run check` passes.
 
 **Not done:** nothing further on this line. No microVM code changed.
+
+Also brings `docs/roadmap.md` (stage 4 status) and the continuation note in `docs/handoffs/stage-4.md` up to date for the
+next session: the trial is on hold at the person's word, and the follow-ups that wait on their choice are listed there.

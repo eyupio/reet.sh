@@ -57,6 +57,20 @@ Written at the end of the session that landed 4A-2 to 4C-1b, and brought up to d
    waits (it never merges on a missing check). Fixing it needs the machine to report the named checks first, a terminal
    protocol change; recorded unscheduled by the person's choice (20 December 2026).
 
+**Brought up to date on 21 December 2026**, by the session that landed 4D-3 to STAGE-COUNT-VERIFY-4C:
+
+- The trial plan is written ([checkpoint-c.md](checkpoint-c.md), #1277), with a section on running it through a local Claude
+  Code session where the person clicks every reet decision and Claude does the GitHub and machine steps (#1282). The person
+  chose to run it themselves and has put it on hold. Do not start it, or Stage 5, without their word.
+- Two follow-ups landed while the trial waits: the verify stage takes New Factory outcome's crew (VERIFY-CREW-4C, #1283)
+  and the count under a pipeline's stages includes it (STAGE-COUNT-VERIFY-4C, #1284). A template or a pathway still places
+  its own stages; the server adds their verify stage on the saved crew as before.
+- **Waiting on the person's choice, none scheduled:** holding a criteria-less pipeline's merge on its required checks, the
+  40-check cap (item 4 above), and the MCP tools for "check the machine" and "stop the worker" (below). Ask with
+  `/anthropic-skills:askme`, with a recommendation, before starting any of them.
+- `native service (ubuntu-latest)` stalled once until its 25-minute limit on #1283, with no log kept; it passed when re-run
+  and is in `docs/handoffs/flaky-tests.md`.
+
 **Known gaps left open on purpose** (each named in its handoff entry):
 
 - MCP has no "check the machine" or "stop the worker" tool (UNCERTAIN-LAUNCH-4B, NOT-FOLLOWED-4B).

@@ -15,9 +15,12 @@ did not say whether a pipeline's session still ran, so a client could not tell "
   as the other Factory switches are. Its migration adds the column off and, unlike the four older switches, copies
   nothing from the connections, which never had it. Backups copy the database, and the `REET_*` checklist does not apply.
 - The tool also needs management scope, a writer account and `confirm=true`, and a `request_id` (32 lowercase hex,
-  required). The same `request_id` asked again after its answer was lost answers `applied: false` and sends the machine
-  that same end request, as the page does: it is read before the pipeline's state, since a stopped worker is no longer
-  "Not followed". A `request_id` used for another session's end is refused.
+  required). The same `request_id` asked again after its answer was lost answers `applied: false` with `session_id`
+  and `terminal_state` (the session row's own state): it is read before the pipeline's state, since a stopped worker is
+  no longer "Not followed", and it is found for any of the pipeline's sessions, on the outcome's machine or the one its
+  session runs on. The end is sent again only while the machine has not answered it, as the broker's own retry does,
+  so a late replay does not close views of a session that came back (a review finding). A `request_id` used for
+  another session's end on the same machine is refused.
 - Only a pipeline that is `unfollowed`, with a session whose state is running and no uncertain launch, is stopped (the
   page's `unwatched`). A followed pipeline, one not sure it started (pointed to `reet_check_pipeline_launch`) and one
   whose session has ended or gone are refused with nothing stopped (the person's choice for the ended case).
@@ -35,13 +38,20 @@ Tests: `TestFactoryMCPStopsTheWorkerOfAPipelineNothingFollows` in `internal/api/
 reads `session_state`, is refused with the switch off, without `confirm` and without a `request_id`, refused for a
 followed pipeline (over Browser WebMCP, with no switch) and for a launch not sure it started, with both sessions still
 running; then stops the worker on a YOLO outcome (end requested under that `request_id`, the other session untouched,
-the outcome's revision unchanged, the Activity event recorded); the same `request_id` again answers `applied: false`;
+the outcome's revision unchanged, the Activity event recorded once); the same `request_id` again answers
+`applied: false` and records nothing more; the same `request_id` for another worker is refused, leaving it running;
 a new one is refused as already ended and asks the machine nothing; Gaffer is not offered the tool. Without the change
 it fails at each of: the tool not dispatched, the switch check, `confirm`, `session_state`, the lost-answer replay and
 the "Not followed" check (each taken out in turn). The store tests now cover the fifth switch, and the migration tests
 fail without the migration leaving `stop_workers` out of the copy ("no such column: c.stop_workers"). The
 `account-mcp` browser suite checks the switch at 1440 light and 390 dark (unchecked, its description, saved with the
 others, 44 px on the phone). The tool counts in `internal/api/mcp_test.go` and `mcp/test` are now 68.
+
+An independent reviewer (Codex was at its usage limit) found no permission weakening. Fixed from it: the late
+replay above, a replay after the pipeline moved to another session, and the answer's state field renamed from
+`session_state` to `terminal_state`, since it holds the session row's state, not the read's running, ended or gone.
+Answered, not changed: a page loaded before this change that saves another Factory switch turns this one off, which
+fails closed, as when the earlier switches were added.
 
 **Not done:** No real machine: the end is checked to be requested and recorded, not delivered to a peer (the broker's
 own tests cover that). Between the check and the end, a pipeline could be followed again; the page has the same window.

@@ -7,6 +7,7 @@ import (
 
 	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 var mcpRequestID = regexp.MustCompile(`^[a-f0-9]{32}$`)
@@ -34,20 +35,37 @@ func (s *server) mcpStopPipelineWorker(ctx context.Context, access mcpAccess, ui
 		_, err := mcpPipelineSeen(o, key, nil, "stopped")
 		return nil, err
 	}
-	answer := func(applied bool, row store.TerminalSession, note string) map[string]any {
-		return map[string]any{"applied": applied, "outcome_id": o.ID, "pipeline": key, "session_id": piece.SessionID, "session_state": string(row.State), "request_id": requestID, "note": note}
+	answer := func(applied bool, session string, state terminalproto.SessionState, note string) map[string]any {
+		return map[string]any{"applied": applied, "outcome_id": o.ID, "pipeline": key, "session_id": session, "terminal_state": string(state), "request_id": requestID, "note": note}
 	}
-	// A stop already asked under this request_id is read, whatever the pipeline shows now.
+	// A stop already asked under this request_id is read, whatever the pipeline shows now: one of this pipeline's
+	// sessions, on the outcome's machine or the one its session runs on.
+	sessions, agents := map[string]bool{}, map[string]bool{o.AgentID: o.AgentID != ""}
+	for _, st := range piece.Stages {
+		sessions[st.SessionID] = st.SessionID != ""
+	}
 	if piece.SessionID != "" {
+		sessions[piece.SessionID] = true
 		if row, err := s.st.TerminalSessionFor(uid, piece.SessionID); err == nil {
-			if op, err := s.st.TerminalOperationFor(uid, row.AgentID, "end", requestID); err == nil && op.SessionID == piece.SessionID {
-				row, err = s.terminals.End(ctx, uid, piece.SessionID, requestID)
-				if err != nil {
-					return nil, mcpStopRefusal(err)
-				}
-				return answer(false, row, "This request_id already asked this worker to stop. That same request was sent again; nothing new was asked."), nil
+			agents[row.AgentID] = true
+		}
+	}
+	for agent, ok := range agents {
+		op, err := s.st.TerminalOperationFor(uid, agent, "end", requestID)
+		if !ok || err != nil || !sessions[op.SessionID] {
+			continue
+		}
+		// Sent again, as the broker's own retry does, only while the machine has not answered it.
+		if op.State == "pending" {
+			if _, err := s.terminals.End(ctx, uid, op.SessionID, requestID); err != nil {
+				return nil, mcpStopRefusal(err)
 			}
 		}
+		var state terminalproto.SessionState
+		if row, err := s.st.TerminalSessionFor(uid, op.SessionID); err == nil {
+			state = row.State
+		}
+		return answer(false, op.SessionID, state, "This request_id already asked this worker to stop. Nothing new was asked."), nil
 	}
 	switch {
 	case gaffer.Uncertain(piece):
@@ -62,7 +80,7 @@ func (s *server) mcpStopPipelineWorker(ctx context.Context, access mcpAccess, ui
 		return nil, mcpStopRefusal(err)
 	}
 	s.event(uid, "mcp", "mcp-factory-control", "", map[string]any{"connection": access.Connection.Name, "tool": "reet_stop_pipeline_worker", "outcome": id, "pipeline": key, "session": piece.SessionID})
-	return answer(true, row, "The worker's session is ending on the machine. Its history is kept, and what it wrote stays in its folder and branch. Nothing was merged or closed, and the outcome is unchanged."), nil
+	return answer(true, piece.SessionID, row.State, "The worker's session is ending on the machine. Its history is kept, and what it wrote stays in its folder and branch. Nothing was merged or closed, and the outcome is unchanged."), nil
 }
 
 func mcpStopRefusal(err error) error {

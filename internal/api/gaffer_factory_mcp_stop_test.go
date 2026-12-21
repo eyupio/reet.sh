@@ -100,7 +100,7 @@ func TestFactoryMCPStopsTheWorkerOfAPipelineNothingFollows(t *testing.T) {
 	}
 
 	out, err := m.s.executeMCPFactory(ctx, on, "reet_stop_pipeline_worker", args(o.ID, request))
-	if err != nil || out["applied"] != true || out["session_state"] != string(terminalproto.EndRequested) {
+	if err != nil || out["applied"] != true || out["terminal_state"] != string(terminalproto.EndRequested) {
 		t.Fatalf("stop: %v %v", out, err)
 	}
 	if stateOf(worker) != terminalproto.EndRequested || stateOf(followed) != terminalproto.Running {
@@ -112,19 +112,33 @@ func TestFactoryMCPStopsTheWorkerOfAPipelineNothingFollows(t *testing.T) {
 	if op, err := m.s.st.TerminalOperationFor(m.user.ID, m.agent, "end", request); err != nil || op.SessionID != worker {
 		t.Fatalf("the end was not asked under the request_id: %+v %v", op, err)
 	}
-	events, _ := m.s.st.ListEventsFor(m.user.ID, 20, "")
-	logged := false
-	for _, e := range events {
-		logged = logged || e.Action == "mcp-factory-control" && strings.Contains(e.Detail, `"tool":"reet_stop_pipeline_worker"`)
+	stops := func() int {
+		events, _ := m.s.st.ListEventsFor(m.user.ID, 50, "")
+		n := 0
+		for _, e := range events {
+			if e.Action == "mcp-factory-control" && strings.Contains(e.Detail, `"tool":"reet_stop_pipeline_worker"`) {
+				n++
+			}
+		}
+		return n
 	}
-	if !logged {
-		t.Fatalf("no Activity event names the stop: %+v", events)
+	if stops() != 1 {
+		t.Fatalf("Activity should name the stop once: %d", stops())
 	}
 
 	// The answer was lost: the same request_id reads that stop.
 	again, err := m.s.executeMCPFactory(ctx, on, "reet_stop_pipeline_worker", args(o.ID, request))
-	if err != nil || again["applied"] != false {
-		t.Fatalf("the same request again: %v %v", again, err)
+	if err != nil || again["applied"] != false || again["session_id"] != worker || stops() != 1 {
+		t.Fatalf("the same request again: %v %v, %d stops in Activity", again, err, stops())
+	}
+	// The same request_id for another worker is a different stop, and is refused.
+	other := runningStageSession(t, m, strings.Repeat("7", 32))
+	o2 := stagePipeline(t, m, "v", stages(other), "unfollowed", 0, func(o *store.GafferOutcome) { o.Sessions[0].SessionID = other })
+	if _, err := m.s.executeMCPFactory(ctx, on, "reet_stop_pipeline_worker", args(o2.ID, request)); err == nil || !strings.Contains(err.Error(), "already used for another stop") {
+		t.Fatalf("a request_id reused for another worker: %v", err)
+	}
+	if stateOf(other) != terminalproto.Running {
+		t.Fatal("a reused request_id ended another worker")
 	}
 	// A new request finds a worker already stopping, and asks nothing.
 	if _, err := m.s.executeMCPFactory(ctx, on, "reet_stop_pipeline_worker", args(o.ID, strings.Repeat("d", 32))); err == nil || !strings.Contains(err.Error(), "already ended") {

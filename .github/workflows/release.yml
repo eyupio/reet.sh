@@ -38,11 +38,12 @@ jobs:
   source:
     # Keep PR validation available when the self-hosted pool is offline.
     runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'zoomies-linux-x64' }}
+    timeout-minutes: 10
     outputs:
       sha: ${{ steps.source.outputs.sha }}
       tag: ${{ steps.source.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.tag == 'dev' && 'refs/heads/main' || inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
       - id: source
@@ -62,18 +63,19 @@ jobs:
     needs: source
     # Keep PR validation available when the self-hosted pool is offline.
     runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'zoomies-linux-x64' }}
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.source.outputs.sha }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci && npm run check && npm run build
         working-directory: web
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-web
           path: web/dist
@@ -96,7 +98,7 @@ jobs:
       matrix:
         shard: [store, api-1, api-2, gaffer-1, gaffer-2, rest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.source.outputs.sha }}
       - name: Install tmux when the runner lacks it
@@ -110,13 +112,13 @@ jobs:
             $as_root apt-get install -y --no-install-recommends tmux
           fi
           tmux -V
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
           cache: true
       # No `npm ci` here, as before: the one test that needs the web client's packages skips without them and runs in
       # image.yml, and installing packages from a checked-out ref is what code scanning calls cache poisoning.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release-web
           path: web/dist
@@ -133,6 +135,7 @@ jobs:
     needs: [source, web]
     # Keep PR validation available when the self-hosted pool is offline.
     runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'zoomies-linux-x64' }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -142,14 +145,14 @@ jobs:
         os: ${{ fromJSON(github.event_name == 'pull_request' && '["linux"]' || '["linux","darwin"]') }}
         arch: ${{ fromJSON(github.event_name == 'pull_request' && '["amd64"]' || '["amd64","arm64"]') }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.source.outputs.sha }}
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
           cache: true
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release-web
           path: web/dist
@@ -168,7 +171,7 @@ jobs:
           REET_EPOCH=$(git show -s --format=%ct HEAD)
           tar --sort=name --mtime="@$REET_EPOCH" --owner=0 --group=0 --numeric-owner \
             -cf - -C staging reet LICENSE README.md | gzip -n > "artifacts/reet_${version}_${GOOS}_${GOARCH}.tar.gz"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         # Publish is what consumes these archives, and it never runs for a pull request. Uploading there only left
         # artifacts for the cleanup workflow to prune later.
         if: github.event_name != 'pull_request'
@@ -180,11 +183,12 @@ jobs:
     if: (startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main') && needs.verify.result == 'success'
     needs: [source, build, verify]
     runs-on: zoomies-linux-x64
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: binary-*
           path: artifacts

@@ -117,9 +117,10 @@ try{
       const {w,page}=await open(width,theme)
       try{
         await page.getByRole('button',{name:'New Factory outcome',exact:true}).first().click()
-        const dialog=page.getByRole('dialog',{name:'New Factory outcome',exact:true})
+        const dialog=page.getByRole('region',{name:'New Factory outcome',exact:true})
         await dialog.getByRole('radio',{name:'Let your agent run it',exact:true}).check()
         await dialog.getByRole('combobox',{name:'Project',exact:true}).selectOption('p1')
+        await dialog.getByText('Inspect full prompt').click()
         const prompt=dialog.getByRole('textbox',{name:'Prompt for your agent',exact:true})
         await expect(prompt).toHaveValue(/eyupio\/factory-controller[\s\S]*Run this outcome as its controller[\s\S]*- Project: billing[\s\S]*Task:\n$/)
         await expect(dialog.getByRole('link',{name:'Account → MCP access',exact:true})).toHaveAttribute('href','/account/mcp')
@@ -129,7 +130,7 @@ try{
         await dialog.getByRole('button',{name:'Copy the prompt',exact:true}).click()
         await expect(dialog.getByText('✓ Copied, with your task. Paste it to your agent: it starts the outcome, and Factory shows it with your agent in control.',{exact:true})).toBeVisible()
         expect(await page.evaluate(()=>navigator.clipboard.readText())).toMatch(/Task:\nAdd a CSV export to the billing page\.$/)
-        expect(await page.locator('dialog[open] [data-shell-body]').last().evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
+        expect(await page.locator('.launch-page, dialog[open] [data-shell-body]').last().evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
         await page.mouse.move(0,0);await page.screenshot({path:`${shots}/new-outcome-${tag}.png`})
         expect(w.errors).toEqual([])
       }finally{await w.context.close()}

@@ -270,6 +270,8 @@ func (c *agentConn) dispatch(callCtx context.Context, msg terminalproto.Message)
 		return r.handleVMMake(op)
 	case *terminalproto.VMEnd:
 		return r.handleVMEnd(op)
+	case *terminalproto.VMTemplate:
+		return r.handleVMTemplate()
 	case *terminalproto.RepoList:
 		return r.handleRepoList()
 	case *terminalproto.Accounts:
@@ -543,6 +545,10 @@ func bodyFeatureError(body terminalproto.Body, features terminalproto.FeatureSet
 		}
 	case *terminalproto.VMEnd:
 		if !has(terminalproto.VMEndFeature) || b.Bring != nil && !has(terminalproto.VMCopyFeature) {
+			return terminalproto.ErrInvalid
+		}
+	case *terminalproto.VMTemplate:
+		if !has(terminalproto.VMAgentsFeature) {
 			return terminalproto.ErrInvalid
 		}
 	case *terminalproto.ProjectWork:

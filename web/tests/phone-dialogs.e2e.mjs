@@ -59,7 +59,7 @@ const switchTui = async page => { await page.getByRole('button',{name:'Session a
 // button.primary or submit button. sheet: how it sits on an upright phone.
 // upright: the dialog has no way in on a phone held sideways (there the session screen's header gives its rows to the terminal).
 const DIALOGS = [
- {name:'start agent', path:'/machines', open:p => card(p, 'Start an agent').click(), field:'textarea', sheet:'full', both:true},
+ {name:'start agent', launch:true, path:'/machines', open:p => card(p, 'Start an agent').click(), field:'textarea', sheet:'full', both:true},
  {name:'add machine', path:'/machines#add-machine', field:TEXT, sheet:'full'},
  {name:'skill imports', path:'/machines', open:press('Import a machine skill…'), sheet:'full'},
  {name:'machine commands', path:'/machines', open:cardMenu('Commands…'), primary:'Open compare & sync', sheet:'full'},
@@ -89,7 +89,7 @@ const DIALOGS = [
  // (sticky) footer.
  {name:'new list (people)', path:'/shared', open:async p => { await press('Create a list')(p); await p.locator('dialog[open] input[name=audience][value=private]').check() }, field:'textarea', sheet:'full'},
  {name:'manage tags', path:'/skills', open:async p => { await p.locator('button[aria-controls="tools-panel"]:visible').first().click(); await press('Manage tags')(p); await p.locator('dialog[open]').getByRole('button', {name:'Rename'}).last().click() }, field:TEXT, sheet:'full'},
- {name:'terminal workspace', path:'/sessions?view=terminal', open:async p => { await press('New session', {exact:true})(p); await p.getByRole('button',{name:'Terminal session',exact:true}).click() }, field:'input[aria-describedby=terminal-folder-help]', sheet:'full'},
+ {name:'terminal workspace', launch:true, path:'/sessions?view=terminal', open:async p => { await press('New session', {exact:true})(p); await p.getByRole('button',{name:'Terminal session',exact:true}).click() }, field:'input[aria-describedby=terminal-folder-help]', sheet:'full'},
  // The terminal's drawers (placement="drawer"), opened from a live pane's toolbar. last: the dialog's last control must be
  // reachable, so nothing below the screen's edge is lost.
  {name:'appearance drawer', path:live, open:tool('Appearance'), last:true, sheet:'full'},
@@ -283,7 +283,7 @@ async function record(p, spec, state, m) {
 
 async function keyboard(p, spec, mode) {
  const {page, width, height} = p
- const field = page.locator('dialog[open]').last().locator(`${spec.field}:visible`).first()
+ const field = page.locator(spec.launch ? '.launch-page' : 'dialog[open]').last().locator(`${spec.field}:visible`).first()
  try { await field.focus({timeout:3000}) } catch { return [`${width}x${height} ${spec.name} (keyboard, ${mode}): no ${spec.field} to type into`] }
  await frames(page)
  if (mode === 'layout') await page.setViewportSize({width, height:Math.round(height * 0.55)})
@@ -301,9 +301,12 @@ async function keyboard(p, spec, mode) {
  })
  await frames(page)
  // `both`: the page was resized for the keyboard, so the keyboard's edge is the layout height, not the short visual viewport.
+ if (spec.launch) await field.evaluate(el=>el.scrollIntoView({block:'center'}))
  const m = await page.evaluate(measure, {field:spec.field, primary:spec.primary, last:spec.last, layoutBand:mode === 'both'})
  await record(p, spec, `keyboard-${mode}`, m)
- const found = problems(m, {width, height, state:`keyboard, ${mode}`, spec})
+ const found = spec.launch
+   ? await field.evaluate(el=>el.getBoundingClientRect().top < visualViewport.height && el.getBoundingClientRect().bottom > 0 ? [] : ['Launch field unreachable with keyboard'])
+   : problems(m, {width, height, state:`keyboard, ${mode}`, spec})
  if (mode !== 'visual') await page.setViewportSize({width, height})
  if (mode !== 'layout') await page.evaluate(() => { delete visualViewport.height; visualViewport.dispatchEvent(new Event('resize')) })
  await frames(page)
@@ -327,11 +330,17 @@ async function check(viewport) {
    await p.page.evaluate(() => { document.body.style.paddingBottom = '3000px' })
    try {
     if (spec.open) await spec.open(p.page)
-    await p.page.locator('dialog[open]').last().waitFor({timeout:3000})
+    await p.page.locator(spec.launch ? '.launch-page' : 'dialog[open]').last().waitFor({timeout:3000})
    } catch (e) { failures.push(`${p.width}x${p.height} ${spec.name}: could not open it (${e.message.split('\n')[0]})`); continue }
    await p.settled()
    await frames(p.page)
    if (spec.check) { try { await spec.check(p.page) } catch (e) { failures.push(`${p.width}x${p.height} ${spec.name}: ${e.message.split('\n')[0]}`) } }
+   if (spec.launch) {
+     const fits = await p.page.locator('.launch-page').evaluate(el=>el.scrollWidth<=el.clientWidth && el.scrollHeight<=el.clientHeight && !document.querySelector('dialog[open]'))
+     if (!fits) failures.push(`${spec.name} must use the document scroll`)
+     for (const mode of spec.both ? ['layout', 'visual', 'both'] : ['layout', 'visual']) failures.push(...await keyboard(p, spec, mode))
+     continue
+   }
    const rest = await p.page.evaluate(measure, {primary:spec.primary, last:spec.last})
    await record(p, spec, 'rest', rest)
    failures.push(...problems(rest, {width:p.width, height:p.height, state:'rest', spec}))

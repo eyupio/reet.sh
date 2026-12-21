@@ -27,6 +27,10 @@ function list(names: readonly string[]): string {
   return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
 }
 
+// The agents reet can put in a template, as people know them.
+const AGENTS: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', cline: 'Cline', copilot: 'GitHub Copilot' }
+const agentNames = (ids: readonly string[]) => list(ids.map(id => AGENTS[id] ?? id))
+
 /** The limits, and the names of what each VM is handed, for a machine that can host VMs. */
 export function vmHostDetail(report: VMHost | undefined): string {
   if (!report || vmHostMissing(report).length) return ''
@@ -35,7 +39,16 @@ export function vmHostDetail(report: VMHost | undefined): string {
   const limits = `Up to ${report.maxVMs} ${one ? 'VM' : 'VMs'} at once, ${one ? '' : 'each '}with ${report.cpus} ${report.cpus === 1 ? 'CPU' : 'CPUs'}, ${memory} GiB of memory and a disk of up to ${report.diskGiB} GiB.`
   const names = report.signIns ?? []
   const only = report.only ? ' VM only: agents start in its VMs and not on the machine itself.' : ''
-  return (names.length ? `${limits} Each VM is handed ${list(names)} when it starts.` : limits) + only
+  const agents = report.agents?.length ? ` Its template has ${agentNames(report.agents)}.` : ''
+  return (names.length ? `${limits} Each VM is handed ${list(names)} when it starts.` : limits) + agents + only
+}
+
+/** The agents the machine has that its template lacks, and what it is doing about them; '' when it lacks none. */
+export function vmAgentsLine(report: VMHost | undefined): string {
+  const lacks = report?.lacks ?? []
+  if (!lacks.length) return report?.rebuilding ? 'Making the template again.' : ''
+  const names = agentNames(lacks), them = lacks.length === 1 ? 'it' : 'them'
+  return report?.rebuilding ? `Adding ${names} to the template now. A VM started before that is done does not have ${them}.` : `The template lacks ${names}, which this machine has.`
 }
 
 /**

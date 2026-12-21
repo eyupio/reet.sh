@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -38,6 +39,10 @@ func vmMachine(t *testing.T, missing ...string) (string, *vmhost.Host) {
 	if err := editAgentConfig(config, func(c *agentConfig) error { c.Token = ""; return nil }); err != nil {
 		t.Fatal(err)
 	}
+	// The agents of the machine the tests run on are not the machine's in a test.
+	old := vmMachineAgents
+	t.Cleanup(func() { vmMachineAgents = old })
+	vmMachineAgents = func() []string { return nil }
 	return config, vmStubs(t, missing...)
 }
 
@@ -355,7 +360,7 @@ func TestAgentVMPrepareRefusals(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"prepare", "--agent", "codex"}, "reet installs Claude Code only (--agent claude); install anything else with --setup FILE."},
+		{[]string{"prepare", "--agent", "antigravity"}, "reet cannot install antigravity in a VM; it installs claude, codex, opencode, cline, copilot. Install anything else with --setup FILE."},
 		{[]string{"prepare", "--setup", missing}, "--setup " + missing + " is not a file."},
 		{[]string{"prepare", "--setup", dir}, "--setup " + dir + " is not a file."},
 		{[]string{"prepare", "--setup", big}, "--setup " + big + " is larger than 1 MiB."},
@@ -399,7 +404,7 @@ func TestAgentVMPrepareHandsOverWhatTheOwnerAsked(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := vmOK(t, config, "prepare", "--agent", "claude", "--setup", setup)
-	want := "Fetching the stock image.\nStarting the build VM. This takes several minutes.\ninstalled reet test\n" +
+	want := "Installing Claude Code in it.\nFetching the stock image.\nStarting the build VM. This takes several minutes.\ninstalled reet test\n" +
 		"The template is ready. VMs started from now on are made from it.\n" +
 		"Next: reet agent vm setup turns VMs on and walks through the rest, a step at a time.\n"
 	if out != want {
@@ -417,14 +422,15 @@ func TestAgentVMPrepareHandsOverWhatTheOwnerAsked(t *testing.T) {
 	if got := strings.Join(o.Packages, " "); got != "tmux git gh curl ca-certificates" {
 		t.Fatalf("packages: %q", got)
 	}
-	if len(o.Setup) != 2 || string(o.Setup[1]) != "#!/bin/sh\nnpm install -g something\n" {
+	// Node.js, then Claude Code, then the owner's script.
+	if len(o.Setup) != 3 || string(o.Setup[2]) != "#!/bin/sh\nnpm install -g something\n" {
 		t.Fatalf("setup: %q", o.Setup)
 	}
-	if c, err := loadAgentConfig(config); err != nil || !c.VMs.TemplateSetup || c.VMs.TemplateAgent != "claude" {
+	if c, err := loadAgentConfig(config); err != nil || !c.VMs.TemplateSetup || c.VMs.TemplateAgent != "claude" || !slices.Equal(c.VMs.TemplateAgents, []string{"claude"}) {
 		t.Fatalf("what the template holds was not kept: %+v %v", c.VMs, err)
 	}
 	// The installer is fetched to a file and then run, never piped into a shell half-read.
-	claude := string(o.Setup[0])
+	node, claude := string(o.Setup[0]), string(o.Setup[1])
 	for _, line := range []string{"#!/bin/sh\nset -eu\n", "curl -fsSL https://claude.ai/install.sh -o ", "\nbash ", "\nsudo ln -sf \"$HOME/.local/bin/claude\" /usr/local/bin/claude\n"} {
 		if !strings.Contains(claude, line) {
 			t.Fatalf("the Claude Code script lacks %q:\n%s", line, claude)
@@ -435,17 +441,24 @@ func TestAgentVMPrepareHandsOverWhatTheOwnerAsked(t *testing.T) {
 	}
 	// A session's Claude is a chat, which runs through the adapter: a template without it starts no Claude session.
 	// The adapter needs Node.js 22, newer than Ubuntu's, so Node comes from nodejs.org and is checked against its sums.
-	for _, line := range []string{"https://nodejs.org/dist/latest-v22.x", "sha256sum -c", "npm install --global @agentclientprotocol/claude-agent-acp@" + acpagent.ClaudeCandidate.MinVersion} {
+	for _, line := range []string{"https://nodejs.org/dist/latest-v22.x", "sha256sum -c"} {
+		if !strings.Contains(node, line) {
+			t.Fatalf("the Node.js script lacks %q:\n%s", line, node)
+		}
+	}
+	for _, line := range []string{"npm install --global @agentclientprotocol/claude-agent-acp@" + acpagent.ClaudeCandidate.MinVersion, "\ncommand -v claude claude-agent-acp\n"} {
 		if !strings.Contains(claude, line) {
 			t.Fatalf("the Claude Code script lacks %q:\n%s", line, claude)
 		}
 	}
 
-	// With an image of the owner's, nothing is fetched and nothing else is installed.
+	// With an image of the owner's, nothing is fetched. With no --agent, the agents the machine has are put in, and
+	// those the template had are kept.
 	image := filepath.Join(t.TempDir(), "own.img")
 	if err := os.WriteFile(image, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	vmMachineAgents = func() []string { return []string{"codex"} }
 	out = vmOK(t, config, "prepare", "--image", image)
 	if strings.Contains(out, "Fetching") || *fetched != 1 {
 		t.Fatalf("an image was fetched though one was given: %q", out)
@@ -453,8 +466,11 @@ func TestAgentVMPrepareHandsOverWhatTheOwnerAsked(t *testing.T) {
 	if c, err := loadAgentConfig(config); err != nil || c.VMs.TemplateSetup || c.VMs.TemplateReet != "test (abc123)" {
 		t.Fatalf("a template made without --setup is kept as having one, or its reet is not kept: %+v %v", c.VMs, err)
 	}
-	if o := (*asked)[1]; o.Image != image || len(o.Setup) != 0 {
+	if o := (*asked)[1]; o.Image != image || len(o.Setup) != 3 || !strings.Contains(string(o.Setup[2]), "@openai/codex @agentclientprotocol/codex-acp@"+acpagent.CodexAdapterVersion) {
 		t.Fatalf("with --image: %+v", o)
+	}
+	if !strings.HasPrefix(out, "Installing Claude Code and Codex in it.\n") || !slices.Equal(loaded(t, config).VMs.TemplateAgents, []string{"claude", "codex"}) {
+		t.Fatalf("the machine's agent and the template's were not both put in: %q %+v", out, loaded(t, config).VMs)
 	}
 }
 

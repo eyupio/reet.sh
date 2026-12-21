@@ -27,7 +27,6 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/eyupio/reet.sh/internal/acpagent"
 	"github.com/eyupio/reet.sh/internal/clientconfig"
 	"github.com/eyupio/reet.sh/internal/terminalhost"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
@@ -35,7 +34,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/vmhost"
 )
 
-const agentVMUsage = "reet agent vm setup|status|on|off|only on|only off|limits|prepare|signin set NAME [--to ROUTE]... [--plain]|signin remove NAME|signin claude|fence on|fence off|allow add HOST|allow remove HOST|allow list|allow --project-cap N|start NAME [--unfenced-once]|stop NAME|destroy NAME --confirm [--config PATH]; limits [--vms N] [--cpus N] [--memory-mib N] [--disk-gib N]; prepare [--agent claude] [--setup FILE] [--image FILE]; setup [--offer]"
+const agentVMUsage = "reet agent vm setup|status|on|off|only on|only off|limits|prepare|signin set NAME [--to ROUTE]... [--plain]|signin remove NAME|signin claude|fence on|fence off|allow add HOST|allow remove HOST|allow list|allow --project-cap N|start NAME [--unfenced-once]|stop NAME|destroy NAME --confirm [--config PATH]; limits [--vms N] [--cpus N] [--memory-mib N] [--disk-gib N]; prepare [--agent NAME]... [--setup FILE] [--image FILE]; setup [--offer]"
 
 // vmStopGrace is how long a guest gets to shut itself down before its VM is
 // ended as a power cut would end it.
@@ -61,6 +60,9 @@ type vmSettings struct {
 	// TemplateAgent is the agent reet put in the template when it last made
 	// one: "claude", or "none". Empty for a template made before reet kept this.
 	TemplateAgent string `json:"templateAgent,omitempty"`
+	// TemplateAgents are every agent reet put in the template when it last made one, empty for none. Nil for a
+	// template made before reet kept them, where TemplateAgent says.
+	TemplateAgents []string `json:"templateAgents,omitempty"`
 	// Fence puts each VM behind the machine's proxy: no network device of its own, fake keys, and
 	// only the hosts in Allow.
 	Fence      bool                `json:"fence,omitempty"`
@@ -250,10 +252,17 @@ func vmHostReport(config string) func() *terminalproto.VMHost {
 		}
 		limits := c.VMs.limits()
 		names, _ := c.VMs.signIns()
+		// A machine that can host VMs puts the agents it has in its template by itself.
+		lacks := vmMissingAgents(c.VMs, vmMachineAgents())
+		if known && len(found) == 0 {
+			vmKeepAgents(config, c.VMs, lacks)
+		}
+		rebuilding, failed := vmRebuilder.state()
 		return &terminalproto.VMHost{
 			Missing: found[:min(len(found), terminalproto.MaxVMHostMissing)], TemplateAt: made,
 			MaxVMs: limits.MaxVMs, CPUs: limits.CPUs, MemoryMiB: limits.MemoryMiB, DiskGiB: limits.DiskGiB,
 			SignIns: names, Only: c.VMs.Only, Copy: c.VMs.TemplateCopies,
+			Agents: vmTemplateAgents(c.VMs), Lacks: lacks, Rebuilding: rebuilding, RebuildFailed: failed,
 		}
 	}
 }
@@ -667,7 +676,16 @@ func vmGB(bytes int64, up bool) string {
 // vmSecret reads a value without showing it: typed at a prompt that does not
 // echo, or piped. It is never an argument, which a process list would show.
 func vmSecret(name string, out io.Writer) (string, error) {
-	if clientconfig.Interactive(vmSecretIn) {
+	if vmAtTerminal() {
+		if name == "GH_TOKEN" {
+			if token := vmGHToken(); token != "" {
+				// The machine is signed in to GitHub already: its token is offered first, never shown.
+				yes, err := vmConfirm(vmSecretIn, out, "This machine's gh is signed in to GitHub. Hand each VM its token? It reaches every repository that sign-in can", "yes")
+				if err != nil || yes {
+					return token, err
+				}
+			}
+		}
 		value, err := clientconfig.Require("", "Value for "+name, true, vmSecretIn, out)
 		// A terminal keeps at most 4095 bytes of a line, and drops the rest without saying so.
 		if err == nil && len(value) >= 4095 {
@@ -1107,29 +1125,6 @@ var vmPackages = []string{"tmux", "git", "gh", "curl", "ca-certificates"}
 // vmSetupLimit is the largest --setup file: a script, not a payload.
 const vmSetupLimit = 1 << 20
 
-// claudeSetup installs Claude Code with its own installer, fetched whole
-// before it runs, and links it where reet looks for an agent. A session's
-// Claude is a chat, which runs through the adapter reet measured, so that is
-// installed too, with the Node.js 22 it needs (newer than Ubuntu's), checked
-// against nodejs.org's sums.
-var claudeSetup = `#!/bin/sh
-set -eu
-curl -fsSL https://claude.ai/install.sh -o /tmp/claude-install.sh
-bash /tmp/claude-install.sh
-rm -f /tmp/claude-install.sh
-sudo ln -sf "$HOME/.local/bin/claude" /usr/local/bin/claude
-case $(uname -m) in x86_64) arch=x64 ;; aarch64) arch=arm64 ;; *) echo "no Node.js for $(uname -m)" >&2; exit 1 ;; esac
-node=https://nodejs.org/dist/latest-v22.x
-cd /tmp
-curl -fsSL "$node/SHASUMS256.txt" -o node-sums
-file=$(grep -o "node-v22[.0-9]*-linux-$arch.tar.gz" node-sums | head -n 1)
-curl -fsSL "$node/$file" -o "$file"
-grep "  $file\$" node-sums | sha256sum -c -
-sudo tar -xzf "$file" -C /usr/local --strip-components=1 --wildcards --exclude='*/CHANGELOG.md' --exclude='*/LICENSE' --exclude='*/README.md'
-rm -f "$file" node-sums
-sudo npm install --global @agentclientprotocol/claude-agent-acp@` + acpagent.ClaudeCandidate.MinVersion + `
-`
-
 // vmFile refuses a flag's file that is not one, before anything is fetched.
 func vmFile(flag, path string, limit int64) error {
 	info, err := os.Stat(path)
@@ -1178,9 +1173,15 @@ func vmNext(out io.Writer, config string, c agentConfig, missing []string) {
 	}
 	_, handed := c.VMs.signIns()
 	has := func(name string) bool { _, ok := handed[name]; return ok }
+	lacks := vmMissingAgents(c.VMs, vmMachineAgents())
+	if len(lacks) > 0 {
+		fmt.Fprintf(out, "The template lacks %s, which this machine has. %s\n", vmAgentNames(lacks), vmPrepareAgain)
+	}
 	switch c.VMs.TemplateAgent {
 	case "none":
-		fmt.Fprintln(out, "The template has no agent that reet installed. reet agent vm prepare --agent claude builds one with Claude Code.")
+		if len(lacks) == 0 {
+			fmt.Fprintln(out, "The template has no agent that reet installed. reet agent vm prepare --agent claude builds one with Claude Code.")
+		}
 	case "claude":
 		if !has("ANTHROPIC_API_KEY") && !has("CLAUDE_CODE_OAUTH_TOKEN") && !(c.VMs.Fence && vmClaudeSignedIn(config)) {
 			fmt.Fprintln(out, "Claude Code in a VM is not signed in. reet agent vm signin set ANTHROPIC_API_KEY hands it a key.")
@@ -1298,7 +1299,7 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 	}
 	if args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
 		fmt.Fprintln(out, agentVMUsage)
-		fmt.Fprintln(out, "Virtual machines on this machine, each a copy of its template that reet starts and stops. Off until reet agent vm on.\nsetup asks about each step in turn: turning VMs on, making the template with Claude Code, and the sign-ins each VM is handed. The other commands are those steps one at a time.\nstart also enrols a new VM under this machine, with terminal access on, so it is listed under this machine in reet; a VM started again is enrolled already.\nstop keeps the VM's disk, so start boots it again as it was; destroy deletes the disk.\nprepare makes the template every VM starts as: a stock image with reet, tmux, git and gh, Claude Code with --agent claude, and whatever a --setup script installs.\nsignin set NAME asks for a value (an API key, a token; it is not shown, and may be piped in) that each VM is handed as NAME when it starts, in memory only; signin remove NAME stops that.\nsignin claude signs in to Claude here for every fenced VM: this machine keeps the sign-in and renews it, and each VM's proxy hands its Claude Code the current token.")
+		fmt.Fprintln(out, "Virtual machines on this machine, each a copy of its template that reet starts and stops. Off until reet agent vm on.\nsetup asks about each step in turn: turning VMs on, making the template with this machine's agents, and the sign-ins each VM is handed. The other commands are those steps one at a time.\nstart also enrols a new VM under this machine, with terminal access on, so it is listed under this machine in reet; a VM started again is enrolled already.\nstop keeps the VM's disk, so start boots it again as it was; destroy deletes the disk.\nprepare makes the template every VM starts as: a stock image with reet, tmux, git and gh, each agent this machine has that reet can install (or those --agent names: "+vmAgentIDs()+"), and whatever a --setup script installs.\nsignin set NAME asks for a value (an API key, a token; it is not shown, and may be piped in) that each VM is handed as NAME when it starts, in memory only; signin remove NAME stops that.\nsignin claude signs in to Claude here for every fenced VM: this machine keeps the sign-in and renews it, and each VM's proxy hands its Claude Code the current token.")
 		return nil
 	}
 	switch args[0] {
@@ -1373,7 +1374,7 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 	plain := f.Bool("plain", false, "with signin set: hand the value as it is, with no stand-in")
 	projectCap := f.Int("project-cap", 0, "with allow: the most hosts a project may add (0 is the default, 20)")
 	var agents repeated
-	f.Var(&agents, "agent", "with prepare: an agent to install; claude is the only name")
+	f.Var(&agents, "agent", "with prepare: an agent to install, in place of this machine's")
 	setup := f.String("setup", "", "with prepare: a script run in the template as its user, to install anything else")
 	image := f.String("image", "", "with prepare: a stock cloud image on this machine, used as it is instead of the one reet fetches")
 	if err := f.Parse(rest); err != nil {
@@ -1395,8 +1396,8 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 		return usage
 	}
 	for _, agent := range agents {
-		if agent != "claude" {
-			return errors.New("reet installs Claude Code only (--agent claude); install anything else with --setup FILE.")
+		if !vmInstallable(agent) {
+			return fmt.Errorf("reet cannot install %s in a VM; it installs %s. Install anything else with --setup FILE.", agent, vmAgentIDs())
 		}
 	}
 	if set["setup"] {
@@ -1647,11 +1648,7 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 		// A template that cannot run fenced would refuse every new VM, so a new one is made, as prepare makes it.
 		if _, err := os.Stat(h.Template()); verb == "on" && err == nil && !c.VMs.TemplateFenceable {
 			fmt.Fprintln(out, "This machine's template was made before VMs could be fenced, so reet is making a new one. A --setup script is not run again: run reet agent vm prepare --setup FILE afterwards if it had one.")
-			again := []string{"prepare", "--config", path}
-			if c.VMs.TemplateAgent == "claude" {
-				again = append(again, "--agent", "claude")
-			}
-			if err := agentVM(again, out, version, false); err != nil {
+			if err := agentVM([]string{"prepare", "--config", path}, out, version, false); err != nil {
 				return err
 			}
 		}
@@ -1678,8 +1675,18 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 		if o.Reet, err = os.Executable(); err != nil {
 			return err
 		}
+		// With no --agent, the agents this machine has, and those the template has already: none is taken away.
+		if !set["agent"] {
+			agents = repeated(vmMachineAgents())
+			for _, a := range vmTemplateAgents(c.VMs) {
+				if !slices.Contains(agents, a) {
+					agents = append(agents, a)
+				}
+			}
+		}
+		o.Setup = append(o.Setup, vmAgentScripts(agents)...)
 		if len(agents) > 0 {
-			o.Setup = append(o.Setup, []byte(claudeSetup))
+			fmt.Fprintf(out, "Installing %s in it.\n", vmAgentNames(vmInOrder(agents)))
 		}
 		if set["setup"] {
 			script, err := os.ReadFile(*setup)
@@ -1710,7 +1717,8 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 			// It has the bridge and reet-work.service.
 			s.VMs.TemplateAgent, s.VMs.TemplateFenceable, s.VMs.TemplateCopies = "none", true, true
 			s.VMs.TemplateSetup, s.VMs.TemplateReet = set["setup"], vmReetVersion()
-			if len(agents) > 0 {
+			s.VMs.TemplateAgents = vmInOrder(agents)
+			if slices.Contains(agents, "claude") {
 				s.VMs.TemplateAgent = "claude"
 			}
 			return nil
@@ -1845,8 +1853,8 @@ func vmTemplateHas(v *vmSettings, now string) string {
 		return ", before reet kept what it holds. reet agent vm prepare makes a new one."
 	}
 	has := "no agent reet installed"
-	if v.TemplateAgent == "claude" {
-		has = "Claude Code"
+	if agents := vmTemplateAgents(v); len(agents) > 0 {
+		has = vmAgentNames(agents)
 	}
 	if v.TemplateReet != "" {
 		has = "reet " + v.TemplateReet + ", " + has

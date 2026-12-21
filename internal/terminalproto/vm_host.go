@@ -51,13 +51,26 @@ type VMHost struct {
 	// Copy says the template has reet-work.service, so a folder can be copied in and its work brought back. Sent
 	// only where vm-copy-v1 was agreed.
 	Copy bool `json:"copy,omitempty"`
+	// Agents are the agents reet put in the template, and Lacks those this machine has that the template does not,
+	// by preset id. Rebuilding says the machine is making the template again now; RebuildFailed is why the last time
+	// failed. Sent only where vm-agents-v1 was agreed.
+	Agents        []string `json:"agents,omitempty"`
+	Lacks         []string `json:"lacks,omitempty"`
+	Rebuilding    bool     `json:"rebuilding,omitempty"`
+	RebuildFailed string   `json:"rebuildFailed,omitempty"`
+}
+
+// HasAgents is whether the report says anything only vm-agents-v1 carries.
+func (v VMHost) HasAgents() bool {
+	return len(v.Agents) > 0 || len(v.Lacks) > 0 || v.Rebuilding || v.RebuildFailed != ""
 }
 
 var vmHostSignInRE = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
 
 // Valid bounds every part of a report, which a controller stores and shows.
 func (v VMHost) Valid() bool {
-	if len(v.Missing) > MaxVMHostMissing || len(v.SignIns) > maxVMHostSignIns || v.TemplateAt < 0 || v.TemplateAt > MaxCounter {
+	if len(v.Missing) > MaxVMHostMissing || len(v.SignIns) > maxVMHostSignIns || v.TemplateAt < 0 || v.TemplateAt > MaxCounter ||
+		!validVMAgents(v.Agents) || !validVMAgents(v.Lacks) || v.RebuildFailed != "" && !plainText(v.RebuildFailed, MaxVMRebuildFailed) {
 		return false
 	}
 	for _, reason := range v.Missing {

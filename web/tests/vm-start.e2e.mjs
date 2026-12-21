@@ -51,9 +51,9 @@ async function open({width, theme, extra, answers, routes = {}, known = [], vmEx
  const toggle = page.locator('.workspace-actions [aria-controls="terminal-sessions"]')
  await expect(async () => { if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click(); await expect(entry).toBeVisible({timeout:1000}) }).toPass()
  await entry.click()
- await page.getByRole('dialog', {name:'New session', exact:true}).getByRole('button', {name:terminal ? 'Terminal session' : 'Agent session', exact:true}).click()
- if (terminal) return {...opened, dialog:page.getByRole('dialog', {name:'New terminal session', exact:true}), seen}
- const dialog = page.getByRole('dialog', {name:'Start an agent', exact:true})
+ await page.getByRole('region', {name:'New session', exact:true}).getByRole('button', {name:terminal ? 'Terminal session' : 'Agent session', exact:true}).click()
+ if (terminal) return {...opened, dialog:page.getByRole('region', {name:'New terminal session', exact:true}), seen}
+ const dialog = page.getByRole('region', {name:'Start an agent', exact:true})
  await dialog.getByRole('combobox', {name:'Project', exact:true}).selectOption({label:'A repository from GitHub…'})
  return {...opened, dialog, seen}
 }
@@ -154,22 +154,28 @@ try {
    expect(errors).toEqual([])
   } finally { await context.close() }
  }
- // YOLO was confirmed for the machine, and a confirmation names what it is for: it is not carried into the VM, and the
- // start stops to say so instead of quietly starting a session that asks.
- {
-  const {page, context, dialog, seen, errors} = await open({width:1440, theme:'light', extra:{...able, yolo:true}, answers:[{state:'done',project}]})
+ // YOLO confirmed for a start in a microVM names the new microVM, so the one yes carries into it and the session starts
+ // with YOLO. A microVM that refuses YOLO stops the start and says why; the next Start asks.
+ for (const refuses of [false, true]) {
+  const {page, context, dialog, seen, errors} = await open({width:1440, theme:'light', extra:{...able, yolo:true}, vmExtra:refuses ? {yolo:false} : {}, answers:[{state:'done',project}]})
   try {
    await dialog.getByRole('radio', {name:'YOLO', exact:true}).click()
-   await page.getByRole('alertdialog').getByRole('button', {name:'Start with YOLO'}).click()
+   const confirm = page.getByRole('alertdialog')
+   await expect(confirm).toContainText('a new reet microVM on studio')
+   await confirm.getByRole('button', {name:'Start with YOLO'}).click()
    await expect(dialog.getByRole('radio', {name:'YOLO', exact:true})).toBeChecked()
    await startOn(dialog)
-   await expect(dialog.getByText('The microVM is ready. YOLO was confirmed for studio, not for its microVM. Choose YOLO again, or start to be asked.', {exact:true})).toBeVisible({timeout:10000})
-   expect(seen.creates).toEqual([])
-   await expect(dialog.getByRole('radio', {name:'Ask me', exact:true})).toBeChecked()
-   await dialog.getByRole('button', {name:'Start', exact:true}).click()
+   if (refuses) {
+    await expect(dialog.getByText('The microVM is ready, but YOLO cannot be used there: studio · reet microVM doesn’t accept YOLO sessions. Start to be asked.', {exact:true})).toBeVisible({timeout:10000})
+    expect(seen.creates).toEqual([])
+    await expect(dialog.getByRole('radio', {name:'Ask me', exact:true})).toBeChecked()
+    await dialog.getByRole('button', {name:'Start', exact:true}).click()
+   }
    await expect.poll(() => seen.creates.length, {timeout:15000}).toBe(1)
    expect(seen.creates[0].agentId).toBe(VM)
-   expect(seen.creates[0].launch ?? seen.creates[0]).not.toHaveProperty('yolo')
+   const launch = seen.creates[0].launch ?? seen.creates[0]
+   if (refuses) expect(launch).not.toHaveProperty('yolo')
+   else expect(launch).toMatchObject({yolo:true})
    expect(errors).toEqual([])
   } finally { await context.close() }
  }
@@ -446,7 +452,7 @@ try {
    await page.goto(base)
    await page.getByRole('region', {name:'Your machines', exact:true}).getByRole('button', {name:'New on studio'}).click()
    await page.getByRole('menu', {name:'studio'}).getByRole('menuitem', {name:'New terminal'}).click()
-   const dialog = page.getByRole('dialog', {name:'New terminal session', exact:true})
+   const dialog = page.getByRole('region', {name:'New terminal session', exact:true})
    await expect(runs(dialog).getByRole('radio', {name:'On the machine', exact:true})).toBeChecked()
    await runs(dialog).getByRole('radio', {name:'In a reet microVM', exact:true}).check()
    await dialog.getByRole('button', {name:'New terminal', exact:true}).click()
@@ -496,8 +502,8 @@ try {
    await page.goto(base)
    const terminalIn = async () => {
     await page.getByRole('complementary', {name:'Projects'}).getByRole('listitem').filter({hasNotText:'vm-a41f'}).getByRole('button', {name:'New session in site'}).click()
-    await page.getByRole('dialog', {name:'New session in site', exact:true}).getByRole('button', {name:'Terminal session', exact:true}).click()
-    return page.getByRole('dialog', {name:'New terminal session', exact:true})
+    await page.getByRole('region', {name:'New session in site', exact:true}).getByRole('button', {name:'Terminal session', exact:true}).click()
+    return page.getByRole('region', {name:'New terminal session', exact:true})
    }
    let dialog = await terminalIn()
    await expect(runs(dialog).getByRole('radio', {name:'In a reet microVM', exact:true})).toBeChecked()

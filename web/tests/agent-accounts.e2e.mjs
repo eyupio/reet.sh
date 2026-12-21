@@ -137,7 +137,7 @@ try {
     const {context, page, errors} = await open()
     await page.goto(`${base}/machines`)
     await page.getByRole('article', {name:HOST, exact:true}).getByRole('button', {name:'Start an agent', exact:true}).first().click()
-    const dialog = page.getByRole('dialog', {name:'Start an agent', exact:true})
+    const dialog = page.getByRole('region', {name:'Start an agent', exact:true})
     const agent = dialog.getByRole('combobox', {name:'Agent', exact:true})
     await agent.selectOption('codex')
     const hint = dialog.locator('[data-sign-in-hint]')

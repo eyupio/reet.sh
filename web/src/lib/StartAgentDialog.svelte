@@ -1,7 +1,7 @@
 <script lang="ts">
   import { gafferTooltip } from './gafferTooltip'
  import { onMount, tick, untrack } from 'svelte'
- import { shell } from './dialogShell'
+ import LaunchPage from './LaunchPage.svelte'
  import { UnauthorizedError, getProfile, getYoloSetting, type Machine, type Skill, type YoloSetting } from './api'
  import { useSkillPrompt } from './install'
  import { insertSkillPrompt } from './skillPrompt'
@@ -88,7 +88,7 @@
 
  const id = $props.id()
  const OTHER = '\u0000other', TYPED = '\u0000typed', NO_PROJECT = '\u0000folder', GITHUB = '\u0000github'
- let dialog = $state<HTMLDialogElement>(), projectSelect = $state<HTMLSelectElement>(), machineSelect = $state<HTMLSelectElement>(), modelButton = $state<HTMLButtonElement>(), effortSelect = $state<HTMLSelectElement>()
+ let form = $state<HTMLFormElement>(), projectSelect = $state<HTMLSelectElement>(), machineSelect = $state<HTMLSelectElement>(), modelButton = $state<HTMLButtonElement>(), effortSelect = $state<HTMLSelectElement>()
  let startButton = $state<HTMLButtonElement>()
  // The project is a required choice. An action that starts from a project opens with it already chosen; every other
  // opening starts on the placeholder, and "No project" is an explicit choice that reveals the folder fields.
@@ -372,7 +372,8 @@
   event.preventDefault(); addImages(files)
  }
  // YOLO: the account setting, the confirmation, and whether this start was confirmed. It is never remembered; changing the
- // machine or the agent drops it, because the confirmation named them.
+ // machine or the agent drops it, because the confirmation named them. A start in a new microVM is confirmed for that
+ // microVM, so the yes is kept as the machine becomes it.
  let yoloSetting = $state<YoloSetting | null>(null), yoloOpen = $state(false), yoloChosen = $state(false), yoloFailed = $state(false)
  let yoloRadio = $state<HTMLInputElement>()
  // Why YOLO cannot even be offered. A machine that refuses it is named here too, since this dialog has one machine in view.
@@ -636,8 +637,8 @@
   operation = null
   for (const item of attachments) URL.revokeObjectURL(item.preview)
   attachments = []
-  dialog?.close()
-  if (returnFocus && opener?.isConnected) opener.focus()
+  const target = opener
+  if (returnFocus && target?.isConnected) void tick().then(() => target.focus())
  }
  // While a request is in flight the dialog stays: closing would forget a start that may still happen. The 15-second abort ends the wait.
  function close() { if (busy) return; shutdown(true); onclose() }
@@ -658,7 +659,7 @@
  const LOST = `We didn't hear back, so the agent may have started. ${LOST_TAIL}`
  // A refusal the server gave for certain: nothing started, so the person may change the fields and start again.
  const definite = (e: unknown) => e instanceof TerminalError && [400, 401, 403, 404, 409, 422].includes(e.status)
- const field = (name: string) => dialog?.querySelector<HTMLElement>(`#${CSS.escape(`${id}-${name}`)}`)
+ const field = (name: string) => form?.querySelector<HTMLElement>(`#${CSS.escape(`${id}-${name}`)}`)
  // Focus after the fieldset and button are enabled again, so it never drops to the page.
  async function focusAfter(target: () => HTMLElement | null | undefined) { await tick(); if (!life.signal.aborted) (target() ?? startButton)?.focus() }
  function focusFor(where: string) {
@@ -736,12 +737,14 @@
     if (byHand.sessionTouched) { sessionTouched = true; structured = byHand.structured }
     await tick()
    }
+   // The yes named the new microVM: it stands, unless the agent changed or the microVM refuses YOLO.
+   if (vm && yolo && chosenTool === wanted && !yoloWhy) yoloChosen = true
    // A start in a VM that is not the one the person asked for stops and says so: one without the agent that was chosen, one without the skills its host's
-   // library gives it, or one whose YOLO confirmation, which named the machine, was dropped as the machine became its VM.
+   // library gives it, or one where YOLO, confirmed for it, cannot be used.
    const lacks = !!wanted && chosenTool !== wanted
    const pause = !vm ? '' : [lacks ? `The microVM is ready, but it has no ${toolName(wanted)}. ${chosenTool ? `Start again to start ${toolName(chosenTool)} there, or choose another agent.` : 'Choose another agent.'}` : '',
     ready.withoutSkills ? 'The microVM is ready, but its skills had not arrived. Start again to carry on without them.' : '',
-    yolo && !yoloChosen ? `${ready.withoutSkills || lacks ? 'YOLO' : 'The microVM is ready. YOLO'} was confirmed for ${name}, not for its microVM. Choose YOLO again, or start to be asked.` : ''].filter(Boolean).join(' ')
+    yolo && !yoloChosen && !lacks ? `${ready.withoutSkills ? 'YOLO' : 'The microVM is ready, but YOLO'} cannot be used there: ${yoloWhy.replace(/\.$/, '')}. Start to be asked.` : ''].filter(Boolean).join(' ')
    if (pause) { message = pause; void focusAfter(() => startButton); return }
    return start()
   }
@@ -893,8 +896,7 @@
  function edited() { if (invalidMessage) { invalidMessage = false; message = ''; failed = false } }
 
  onMount(() => {
-  dialog?.showModal()
-  projectSelect?.focus()
+  void tick().then(() => projectSelect?.focus({ preventScroll: true }))
   // A phone opens the picker as the shared bottom sheet; a mouse gets the popover.
   const coarse = matchMedia('(pointer: coarse)')
   const readPointer = () => { touch = coarse.matches }
@@ -909,20 +911,15 @@
  })
 </script>
 
-<dialog bind:this={dialog} use:shell oncancel={(event) => { event.preventDefault(); close() }} aria-labelledby={`${id}-title`}>
- <header data-shell-head>
-  <div>
-   <p class="eyebrow" data-shell-aside>Sessions</p>
-   <h2 id={`${id}-title`}>Start an agent</h2>
-   <p class="lede" data-shell-aside>Right then: pick a project and a machine, then an agent. It starts in a new terminal session you can come back to.</p>
-  </div>
-  <button type="button" class="btn" onclick={close} disabled={busy} aria-label="Close" data-shell-close>Close <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
- </header>
- <form class="sheet" oninput={edited} onsubmit={(event) => { event.preventDefault(); void start() }}>
+<LaunchPage title="Start an agent" onback={close} {busy}>
+ <form class="sheet" bind:this={form} oninput={edited} onsubmit={(event) => { event.preventDefault(); void start() }}>
   <!-- While everything is locked there is nothing to tab to in here, so the scrolling part takes focus itself and can be read. -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-  <div class="body" data-shell-body tabindex={locked ? 0 : undefined} role={locked ? 'region' : undefined} aria-label={locked ? 'Your choices' : undefined}>
-  <fieldset disabled={locked}>
+  <div class="body" tabindex={locked ? 0 : undefined} role={locked ? 'region' : undefined} aria-label={locked ? 'Your choices' : undefined}>
+  <fieldset disabled={locked} class="agent-grid">
+   <div class="agent-config">
+    <h2>Configuration</h2>
+   <div class="pair">
    <div class="field">
     <label for={`${id}-project`}>Project</label>
     <select id={`${id}-project`} bind:this={projectSelect} value={projectSel} aria-required="true" aria-describedby={[projectBlocked ? `${id}-project-error` : '', usingProject && !savedInVM ? `${id}-project-dir` : ''].filter(Boolean).join(' ') || undefined} onchange={(event) => pickProject((event.currentTarget as HTMLSelectElement).value)}>
@@ -938,6 +935,19 @@
     {/if}
    </div>
 
+   <div class="field">
+    <label for={`${id}-machine`}>Machine</label>
+    <select id={`${id}-machine`} bind:this={machineSelect} value={agentId} aria-required="true" aria-describedby={blocked ? `${id}-blocked` : undefined} onchange={(event) => pickMachine((event.currentTarget as HTMLSelectElement).value)}>
+     {#if !machine}<option value="" disabled>Choose a machine</option>{/if}
+     {#each machines as item (item.agentId)}<option value={item.agentId} disabled={!item.ready}>{item.host}{item.ready ? '' : ' · not ready'}</option>{/each}
+     {#if vmMachine && machine === vmMachine}<option value={vmMachine.agentId}>{vmMachine.host}</option>{/if}
+    </select>
+    {#if blocked}<p class="reason" class:hint={blocked === 'Choose a machine.'} id={`${id}-blocked`}><Sentence text={blocked} /></p>
+    {/if}
+    {#if onaddmachine}<button type="button" class="linklike" onclick={addMachine}>Not listed? Add a machine</button>{/if}
+   </div>
+
+   </div>
    {#if launchesInWorktree && !savedInVM}
     <div class="field">
      <LatestCodeChoice agentId={machine!.agentId} host={machine!.host} dir={pickedProject!.dir} base={launchBranch}
@@ -965,18 +975,6 @@
      <p class="hint" id={`${id}-with-why`}>{withChosen.length >= MAX_WITH ? `Up to ${MAX_WITH} projects. ` : ''}{launchesInWorktree ? 'Each repository gets its own worktree, like this one. ' : 'This session does not use a worktree, so these projects are used where they are. '}Reference tells the agent to leave a project as it is. It is a request, not a lock.</p>
     </div>
    {/if}
-
-   <div class="field">
-    <label for={`${id}-machine`}>Machine</label>
-    <select id={`${id}-machine`} bind:this={machineSelect} value={agentId} aria-required="true" aria-describedby={blocked ? `${id}-blocked` : undefined} onchange={(event) => pickMachine((event.currentTarget as HTMLSelectElement).value)}>
-     {#if !machine}<option value="" disabled>Choose a machine</option>{/if}
-     {#each machines as item (item.agentId)}<option value={item.agentId} disabled={!item.ready}>{item.host}{item.ready ? '' : ' · not ready'}</option>{/each}
-     {#if vmMachine && machine === vmMachine}<option value={vmMachine.agentId}>{vmMachine.host}</option>{/if}
-    </select>
-    {#if blocked}<p class="reason" class:hint={blocked === 'Choose a machine.'} id={`${id}-blocked`}><Sentence text={blocked} /></p>
-    {/if}
-    {#if onaddmachine}<button type="button" class="linklike" onclick={addMachine}>Not listed? Add a machine</button>{/if}
-   </div>
 
    <RunsChoice {id} choice={blocked && !runs?.offer ? undefined : runs} describedby={savedInVM && from === 'github' ? `${id}-clone-hint` : ''} host={machine?.host ?? ''} {onMachine} {from} disabled={locked} onchange={next => { onMachine = next.onMachine; from = next.from; edited() }} />
    {#if savedInVM && pickedProject && from === 'github'}<p class="hint" id={`${id}-clone-hint`}>It clones {projectRepo} from GitHub and the agent starts there{pickedProject.baseBranch ? `, on a branch from ${pickedProject.baseBranch}` : ''}. Work in {pickedProject.dir} that isn't on GitHub is not in it. Once its sessions are done reet destroys the microVM, unless its clone holds work that isn't on GitHub.</p>{/if}
@@ -1018,6 +1016,7 @@
     </div>
    {/if}
 
+   <div class="pair">
    <div class="field">
     <label for={`${id}-tool`}>Agent</label>
     <select id={`${id}-tool`} value={chosenTool} disabled={!choices.some(c => c.available)} onchange={(event) => selectTool((event.currentTarget as HTMLSelectElement).value)}>
@@ -1026,6 +1025,18 @@
     </select>
    </div>
 
+   {#if chatCapable}
+    <div class="field chat-choice">
+     <label for={`${id}-session`}>Session</label>
+     <select use:gafferTooltip={structured} id={`${id}-session`} value={structured ? 'reet' : 'terminal'} onchange={(event) => { structured = (event.currentTarget as HTMLSelectElement).value === 'reet'; sessionTouched = true; edited() }}>
+      <option value="reet">Chat</option>
+      <option value="terminal">{toolName(chosenTool)} TUI</option>
+     </select>
+
+    </div>
+   {/if}
+
+   </div>
    {#if chosenTool === 'opencode' && machine && !chatCapable}
     <p class="hint">This machine does not currently offer a chat for OpenCode. This starts the OpenCode TUI instead.</p>
    {/if}
@@ -1037,37 +1048,6 @@
     {#if adapterHint}<p class="hint chat-adapter">{adapterHint.split(chatAdapterInstall(chosenTool))[0]}<code>{chatAdapterInstall(chosenTool)}</code></p>{/if}
    {/if}
 
-   {#if chatCapable}
-    <div class="field chat-choice">
-     <label for={`${id}-session`}>Session</label>
-     <select use:gafferTooltip={structured} id={`${id}-session`} value={structured ? 'reet' : 'terminal'} onchange={(event) => { structured = (event.currentTarget as HTMLSelectElement).value === 'reet'; sessionTouched = true; edited() }}>
-      <option value="reet">Chat</option>
-      <option value="terminal">{toolName(chosenTool)} TUI</option>
-     </select>
-     {#if structured}
-      {#if chosenTool === 'claude'}
-       <p class="hint">In a chat, Claude Code asks before it edits a file or runs a command. Only your own Claude settings apply; this folder's repository settings and hooks are ignored. Its transcript is kept with the session.</p>
-      {:else if chosenTool === 'codex'}
-       {#if !structuredAgent(machine?.capabilities, 'codex')?.modes?.length}
-       <p class="hint">In a chat, Codex asks you according to its approvals mode, and in the mode where it decides for itself it may not ask at all. Its transcript is kept with the session.</p>
-       {:else if codexModesPredate2x(structuredAgent(machine?.capabilities, 'codex')?.modes)}
-       <p class="hint">In a chat, Codex starts in the mode where it runs commands inside its sandbox and asks before one leaves it. You can switch it to let Codex decide for itself, in which case you may not be asked. Its transcript is kept with the session.</p>
-       {:else}
-       <p class="hint">In a chat, Codex starts read only and asks before it changes a file. You can switch it to change files in the folder without asking, or to let Codex decide for itself, in which case you may not be asked. Its transcript is kept with the session.</p>
-       {/if}
-      {:else if chosenTool === 'cline'}
-       <p class="hint">In a chat, Cline asks before it reads a file, edits one or runs a command. Its own settings and hooks apply, and its transcript is kept with the session, which can be restored after reet restarts on the machine.</p>
-      {:else if chosenTool === 'antigravity'}
-       <p class="hint">In a chat, Google Antigravity (AGY) starts in Default mode with its configured permission rules. Approval requests appear here. Start only in a folder you trust: AGY workspace hooks and customizations may run. Its transcript is kept with the session.</p>
-      {:else}
-       <p class="hint">In a chat, OpenCode asks before it edits a file or runs a command. Any plugins in this folder's <code>.opencode</code> run when it starts, so use a folder you trust. Its transcript is kept with the session, which can be restored after reet restarts on the machine.</p>
-      {/if}
-     {:else}
-      <p class="hint">Starts the {toolName(chosenTool)} TUI in a terminal session; the agent's own prompts apply.</p>
-     {/if}
-    </div>
-   {/if}
-
    {#if sourceShown}
     <div class="field">
      <ClineSourceSelect label="Source" value={chosenSource} saved={accountDefaults?.defaultClineSource ?? ''} offered={sourceOffered.map(choice => choice.id)} note={startSource.note} disabled={locked} onsignedout={onsignedout}
@@ -1075,6 +1055,7 @@
     </div>
    {/if}
 
+   <div class="pair">
    <div class="field">
     <label for={`${id}-model`}>Model <span class="optional">optional</span></label>
     <button id={`${id}-model`} type="button" class="picker" bind:this={modelButton} disabled={!chosenTool}
@@ -1097,6 +1078,9 @@
     </div>
    {/if}
 
+   </div>
+   </div>
+   <div class="brief">
    <div class="field">
     <div class="label-row">
      <label for={`${id}-prompt`}>Opening prompt <span class="optional">optional</span></label>
@@ -1129,6 +1113,29 @@
     {/if}
    </div>
 
+   {#if chatCapable}
+     {#if structured}
+      {#if chosenTool === 'claude'}
+       <p class="hint">In a chat, Claude Code asks before it edits a file or runs a command. Only your own Claude settings apply; this folder's repository settings and hooks are ignored. Its transcript is kept with the session.</p>
+      {:else if chosenTool === 'codex'}
+       {#if !structuredAgent(machine?.capabilities, 'codex')?.modes?.length}
+       <p class="hint">In a chat, Codex asks you according to its approvals mode, and in the mode where it decides for itself it may not ask at all. Its transcript is kept with the session.</p>
+       {:else if codexModesPredate2x(structuredAgent(machine?.capabilities, 'codex')?.modes)}
+       <p class="hint">In a chat, Codex starts in the mode where it runs commands inside its sandbox and asks before one leaves it. You can switch it to let Codex decide for itself, in which case you may not be asked. Its transcript is kept with the session.</p>
+       {:else}
+       <p class="hint">In a chat, Codex starts read only and asks before it changes a file. You can switch it to change files in the folder without asking, or to let Codex decide for itself, in which case you may not be asked. Its transcript is kept with the session.</p>
+       {/if}
+      {:else if chosenTool === 'cline'}
+       <p class="hint">In a chat, Cline asks before it reads a file, edits one or runs a command. Its own settings and hooks apply, and its transcript is kept with the session, which can be restored after reet restarts on the machine.</p>
+      {:else if chosenTool === 'antigravity'}
+       <p class="hint">In a chat, Google Antigravity (AGY) starts in Default mode with its configured permission rules. Approval requests appear here. Start only in a folder you trust: AGY workspace hooks and customizations may run. Its transcript is kept with the session.</p>
+      {:else}
+       <p class="hint">In a chat, OpenCode asks before it edits a file or runs a command. Any plugins in this folder's <code>.opencode</code> run when it starts, so use a folder you trust. Its transcript is kept with the session, which can be restored after reet restarts on the machine.</p>
+      {/if}
+     {:else}
+      <p class="hint">Starts the {toolName(chosenTool)} TUI in a terminal session; the agent's own prompts apply.</p>
+     {/if}
+   {/if}
    <!-- Approvals: Ask me is the default. YOLO opens a confirmation first and is never remembered. -->
    <div class="field approvals" role="radiogroup" aria-labelledby={`${id}-approvals-label`} aria-describedby={`${id}-approvals-why`}>
     <span class="legend" id={`${id}-approvals-label`}>Approvals</span>
@@ -1140,13 +1147,15 @@
     </div>
     <p class="hint" id={`${id}-approvals-why`}>{yoloWhy || (yoloChosen ? 'This session will not wait for you to approve commands or file changes.' : 'Starts only after a confirmation. Each use is audited.')}</p>
    </div>
+   </div>
   </fieldset>
 
   {#if sentence}<p class="sentence">{sentence}</p>{/if}
   </div>
-  <footer data-shell-foot>
+  <footer>
    <p class="status" class:bad={failed} role="status" aria-live="polite" aria-atomic="true">{message}</p>
-   <small data-shell-aside>reet.sh never sends a command line. The machine starts the agent itself.</small>
+   <button type="button" class="btn quiet" disabled={busy} onclick={close}>Cancel</button>
+   <small>reet.sh never sends a command line. The machine starts the agent itself.</small>
    <button class="btn primary" type="submit" disabled={busy || cloning || (!operation && (!!projectBlocked || !!blocked || !!imageReason))} aria-busy={busy || cloning} bind:this={startButton}>{cloning ? 'Cloning…' : busy ? 'Starting…' : operation ? 'Try the same request again' : 'Start'}</button>
   </footer>
  </form>
@@ -1154,7 +1163,7 @@
   <BaseConfirm sentence={baseText} host={baseHost} oncancel={cancelBase} onstart={() => void confirmBase()} />
  {/if}
  {#if yoloOpen && machine}
-  <YoloDialog gates={yoloGateList} tool={chosenTool} {structured} machine={machine.host} oncancel={cancelYolo} onstart={startYolo} />
+  <YoloDialog gates={yoloGateList} tool={chosenTool} {structured} machine={inVM ? `a new reet microVM on ${machine.host}` : machine.host} oncancel={cancelYolo} onstart={startYolo} />
  {/if}
  {#if skillOpen}
   <SkillPromptPicker opener={skillButton ?? null} sheet={touch} missing={lacking} where={lackingWhere} oninsert={useSkill} onclose={() => { skillOpen = false }} />
@@ -1170,22 +1179,24 @@
    other={{ label: 'Other…', field: 'Model name', validate: validateModel }}
    onpick={pickModel} onclose={() => { pickerOpen = false }} />
  {/if}
-</dialog>
+</LaunchPage>
 
 <style>
- dialog { width: min(640px, calc(100vw - 28px)); max-height: calc(100dvh - 28px); padding: 0; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); }
- dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
- dialog::backdrop { background: rgb(20 18 15 / 0.45); }
- header { display: flex; gap: 20px; align-items: flex-start; justify-content: space-between; padding: 20px 24px; border-bottom: 1px solid var(--line); }
- header > div { min-width: 0; }
- h2 { margin: 4px 0 0; font: 500 1.65rem/1.2 var(--serif); overflow-wrap: anywhere; }
- .eyebrow { margin: 0; color: var(--accent-text); font-size: 0.875rem; font-weight: 600; }
- .lede { margin: 8px 0 0; color: var(--muted); font-size: .88rem; line-height: 1.5; }
- header .btn { flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
- /* The fields scroll; the footer with the status line and Start sits below them, outside the scrolling part, so it never covers a field. */
- .sheet { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; min-width: 0; }
- .body { display: grid; gap: 16px; padding: 20px 24px; min-height: 0; overflow: auto; overflow-wrap: anywhere; align-content: start; }
- fieldset { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; gap: 16px; }
+ .body, .brief, .agent-config { display:grid; min-width:0; align-content:start; gap:14px }
+ .agent-config { padding:18px; border-radius:12px; background:var(--card); gap:10px }
+ .agent-config h2,.brief .label-row label { margin:0; font:600 1.125rem/1.4 var(--sans) }
+ .agent-grid { margin:0; padding:0; border:0; min-width:0; display:grid; align-items:start; gap:20px; grid-template-columns:minmax(0,1fr) }
+ .brief textarea { background:var(--card); padding:16px; min-height:clamp(180px,27dvh,400px); font:1rem/1.55 var(--sans); field-sizing:content }
+ .pair { display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr)); align-items:start }
+ .pair>.field { align-content:start }
+ .agent-config :is(select,button.picker) { min-height:44px }
+ .brief .label-row { flex-wrap:wrap }
+ .brief .label-row button { min-height:44px }
+ @media(min-width:900px) {
+   .agent-grid { grid-template-columns:minmax(0,1.85fr) minmax(380px,1fr); gap:clamp(16px,2vw,32px) }
+   .brief { grid-area:1/1 }
+   .agent-config { grid-area:1/2 }
+ }
  .field { display: grid; gap: 6px; min-width: 0; }
  .folder-row { display: flex; gap: 8px; align-items: stretch; min-width: 0; }
  .folder-row select { flex: 1 1 auto; }
@@ -1237,12 +1248,14 @@
  /* A choice not made yet is the next step, not a mistake: it reads as guidance until something is actually wrong. */
  .reason.hint { color: var(--muted); }
  .missing-skills { color: var(--warn); }
- .chat-choice code { font-size: max(0.875rem, .9em); }
+ .brief code { font-size: max(0.875rem, .9em); }
  .sentence { margin: 0; padding: 12px 16px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 8px; background: var(--bg); font-size: 0.875rem; line-height: 1.5; }
  .status { flex: 1 0 100%; margin: 0; font-size: 0.875rem; line-height: 1.5; }
  .status.bad { color: var(--bad); }
  .linklike { justify-self: start; padding: 4px 0; min-height: 32px; font: inherit; font-size: 0.875rem; color: var(--accent-text); background: none; border: 0; text-decoration: underline; cursor: pointer; text-align: left; }
- /* Always in view below the scrolling fields, so Start is reachable on a short screen. */
- footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 16px 24px 20px; border-top: 1px solid var(--line); background: var(--card); overflow-wrap: anywhere; }
- @media (max-width: 500px) { header { padding: 16px; } .body { padding: 16px; } footer { padding: 12px 16px 16px; } h2 { font-size: 1.35rem; } footer .btn { width: 100%; } }
+ footer { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; padding:12px 64px 8px 0; border-top:1px solid var(--line); margin-top:16px }
+ footer small { margin-left:auto }
+ footer .btn { min-height:44px }
+ @media(max-width:899px) { footer { padding-right:0 } }
+ @media(max-width:500px) { .pair { grid-template-columns:minmax(0,1fr) } footer .btn { width:100% } footer small { order:-1 } }
 </style>

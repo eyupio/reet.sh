@@ -44,7 +44,7 @@ const launchRunExtra = (() => {
 })()
 
 // Dialogs open from the long-host machine's card, the one whose name is hardest to fit.
-const click = name => async page => { const b = page.getByRole('article', {name:LONGHOST}).getByRole('button', {name, exact:true}).first(); await b.scrollIntoViewIfNeeded(); await b.click(); await page.locator('dialog[open]').first().waitFor({timeout:3000}) }
+const click = name => async page => { const b = page.getByRole('article', {name:LONGHOST}).getByRole('button', {name, exact:true}).first(); await b.scrollIntoViewIfNeeded(); await b.click(); await page.locator('.launch-page').waitFor({timeout:3000}) }
 // Home's launch bar opens in a modal; /#launch opens it as a person arriving from another page would.
 const openQuickLaunch = async page => {
  await page.evaluate(() => { location.hash = 'launch' })
@@ -140,7 +140,7 @@ function probe(width) {
  const folded = el => { for (let n = el.parentElement; n; n = n.parentElement) if (n.tagName === 'DETAILS' && !n.open && !(el.closest('summary')?.parentElement === n)) return true; return false }
  const visible = el => { const s = getComputedStyle(el); if (s.display === 'none' || s.visibility === 'hidden') return false; const r = el.getBoundingClientRect(); return r.width > 2 && r.height > 2 }
  const dialog = document.querySelector('dialog[open]')
- const root = dialog || document.body
+ const root = dialog || document.querySelector('.launch-page') || document.body
  // A scroller shows there is more when an item straddles its edge (peeks) or the edge fades out under a mask.
  const cued = sc => { const s = getComputedStyle(sc); if ((s.maskImage || s.webkitMaskImage || 'none') !== 'none') return true; const r = sc.getBoundingClientRect(); return [...sc.children].some(c => { const q = c.getBoundingClientRect(); return (q.left < r.right - 16 && q.right > r.right + 1) || (q.right > r.left + 16 && q.left < r.left - 1) }) }
  // A field under 16 px makes a phone zoom in when it is focused.

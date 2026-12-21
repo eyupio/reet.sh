@@ -3,7 +3,7 @@
   import Sentence from './Sentence.svelte'
   import CopyButton from './CopyButton.svelte'
   import { lockedStatus, runningLine, runningOnMachine } from './machineLock'
-  import { vmCount, vmHostDetail, vmHostLine, vmHostMissing, vmHostOff, vmsOf } from './vmHost'
+  import { vmAgentsLine, vmCount, vmHostDetail, vmHostLine, vmHostMissing, vmHostOff, vmsOf } from './vmHost'
   import { LOCKED_SENTENCE, cardReadiness, folderProjectList, terminalMachines, terminalSessions, type FolderProject, type HealthResponse, type TerminalMachine, type TerminalSession } from './terminal/api'
   import { openTerminalHref } from './terminal/openTerminal'
   import StartAgentDialog from './StartAgentDialog.svelte'
@@ -342,6 +342,9 @@
       action: async () => { if (await run(`forget-${group.id}`, () => forgetEnvironment(group.id))) onnotice(`Forgot ${groupLabel(group)}. Installed files are unchanged.`) },
     }
   }
+  async function rebuildTemplate(id: string, host: string) {
+    if (await run(`template-${id}`, () => controlSyncAgent(id, 'template'))) onnotice(`${host} is making its template again. It takes several minutes; this card says when it is done.`)
+  }
   async function startVM(vm: { id: string; name: string }, host: string) {
     if (await run(`start-${vm.id}`, () => controlSyncAgent(vm.id, 'start'))) onnotice(`Started ${vm.name} on ${host} again.`)
   }
@@ -483,7 +486,18 @@
               {#if missing.length}
                 <ul>{#each missing as reason}<li>{reason}</li>{/each}</ul>
                 <p>Run <code>reet agent vm setup</code> on the machine to go through these a step at a time.</p>
-              {:else}<p>{vmHostDetail(vm)}</p>{/if}
+              {:else}
+                <p>{vmHostDetail(vm)}</p>
+                {#if vmAgentsLine(vm)}
+                  <!-- The machine puts its agents in the template by itself; this says what is missing, and offers it now. -->
+                  <p class="vm-line"><span class="dot {vm.rebuilding ? 'current' : 'paused'}" aria-hidden="true"></span><span>{vmAgentsLine(vm)}</span></p>
+                  {#if vm.rebuildFailed}<p class="vm-why">{vm.rebuildFailed}</p>{/if}
+                  {#if vm.lacks?.length && !vm.rebuilding}
+                    {#if canWrite && reading.capabilities.vmTemplate}<button type="button" class="btn" disabled={!!busy} onclick={() => rebuildTemplate(enrolled.id, enrolled.host)}>{busy === `template-${enrolled.id}` ? 'Asking…' : `Add ${vm.lacks.length === 1 ? 'it' : 'them'} now`}</button>{/if}
+                    <p>Or on {enrolled.host}: <code>reet agent vm prepare</code></p>
+                  {/if}
+                {/if}
+              {/if}
             </div>
           {:else if reading?.connection?.connected && vmHostOff(reading.capabilities) === 'off'}
             <!-- No report from a machine that could send one: VMs are off there, and only its owner, on it, turns them on. -->
@@ -494,7 +508,7 @@
                 <summary>How to turn on</summary>
                 <p>In a terminal on {machine.host}, run:</p>
                 <pre class="legacy-cmd">reet agent vm setup</pre>
-                <p>It checks that the machine can run VMs (Linux with KVM, qemu and passt), turns them on, builds the template with Claude Code in it, and asks which sign-ins each VM is handed. Nothing is turned on until you say yes there.</p>
+                <p>It checks that the machine can run VMs (Linux with KVM, qemu and passt), turns them on, builds the template with Claude Code and this machine's other agents in it, and asks which sign-ins each VM is handed. Nothing is turned on until you say yes there.</p>
                 <p>The same by hand: <code>reet agent vm on</code>, then <code>reet agent vm prepare --agent claude</code>, then <code>reet agent vm signin set GH_TOKEN</code>. <code>reet agent vm status</code> says what is still missing.</p>
               </details>
             </div>

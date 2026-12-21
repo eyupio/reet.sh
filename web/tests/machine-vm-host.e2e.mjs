@@ -179,5 +179,46 @@ try {
       expect(errors).toEqual([])
     } finally { await context.close() }
   }
+  // A template that lacks agents the machine has says which, why the machine's own rebuild failed, and offers to add
+  // them now, with the command to run on the machine.
+  const lacking = {...reports.can, agents:['claude'], lacks:['codex','opencode'], rebuildFailed:'The template could not be made again: KVM is off.'}
+  for (const [width,theme] of [[390,'light'],[1440,'dark']]) {
+    const asked=[]
+    const {page,context,errors}=await openWorkspace(browser,{width,height:900,theme,touch:width<=800,sync,routes:{
+      '/api/v2/machines/health':{serverNow:Date.now(),machines:[{agentId:'machine-studio',host:'studio',state:'connected',capabilities:{vmHost:lacking,vmTemplate:true,os:'linux',vmEnd:true},
+        connection:{connected:true,reportFresh:true,reportAt:Date.now(),report:{scope:'host',memory:{},disk:{}}}}]},
+      '/api/v2/sync/agents':request=>{asked.push(request.postDataJSON());return sync},
+    }})
+    try {
+      await page.goto(`${base}/machines`)
+      await expect(page.getByText('The template lacks Codex and OpenCode, which this machine has.',{exact:true})).toBeVisible()
+      await expect(page.getByText(/Its template has Claude Code\./)).toBeVisible()
+      await expect(page.getByText(lacking.rebuildFailed,{exact:true})).toBeVisible()
+      await expect(page.getByText('reet agent vm prepare',{exact:true})).toBeVisible()
+      const add=page.getByRole('button',{name:'Add them now'})
+      if(width===390) expect((await add.boundingBox()).height).toBeGreaterThanOrEqual(44)
+      if(shots) await page.screenshot({path:`${shots}/vm-lacks-${width}-${theme}.png`,fullPage:true})
+      await add.click()
+      await expect(page.getByText('studio is making its template again. It takes several minutes; this card says when it is done.',{exact:true})).toBeVisible()
+      expect(asked).toEqual([{id:'machine-studio',action:'template'}])
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true)
+      expect(errors).toEqual([])
+    } finally { await context.close() }
+  }
+  // While the machine makes it again, that is said and nothing is offered; a reet from before this has no button.
+  for (const [vmHost,vmTemplate,line] of [[{...reports.can, agents:['claude'], lacks:['codex'], rebuilding:true},true,'Adding Codex to the template now. A VM started before that is done does not have it.'],
+    [{...reports.can, lacks:['codex']},false,'The template lacks Codex, which this machine has.']]) {
+    const {page,context,errors}=await openWorkspace(browser,{width:1440,height:900,theme:'light',sync,routes:{
+      '/api/v2/machines/health':{serverNow:Date.now(),machines:[{agentId:'machine-studio',host:'studio',state:'connected',capabilities:{vmHost,vmTemplate,os:'linux',vmEnd:true},
+        connection:{connected:true,reportFresh:true,reportAt:Date.now(),report:{scope:'host',memory:{},disk:{}}}}]},
+    }})
+    try {
+      await page.goto(`${base}/machines`)
+      await expect(page.getByText(line,{exact:true})).toBeVisible()
+      await expect(page.getByRole('button',{name:/now$/})).toHaveCount(0)
+      await expect(page.getByText('reet agent vm prepare',{exact:true})).toHaveCount(vmTemplate?0:1)
+      expect(errors).toEqual([])
+    } finally { await context.close() }
+  }
   console.log('machine vm host e2e passed')
 } finally { await browser.close() }

@@ -154,6 +154,8 @@ type AgentConfig struct {
 	vmOnly bool
 	// vmCopy is vm-copy-v1 negotiated.
 	vmCopy bool
+	// vmAgents is vm-agents-v1 negotiated.
+	vmAgents bool
 	// projectWork is project-work-v1 negotiated by a machine whose terminal control merges work (ProjectWork).
 	projectWork bool
 	// reconcilePartial is reconcile-partial-v1 negotiated.
@@ -684,6 +686,13 @@ func gateMachineRequests(cfg AgentConfig, control func(context.Context, terminal
 				m.Body = terminalproto.VMMakeResult{Reason: terminalproto.VMMakeDenied}
 				return send(ctx, m)
 			}
+		case *terminalproto.VMTemplate:
+			now := cfg
+			now.vmHostNow = readVMHost(cfg)
+			if cfg.vmAgents && !currentCapabilities(now).VMTemplate {
+				m.Body = terminalproto.VMTemplateResult{Reason: terminalproto.VMMakeDenied}
+				return send(ctx, m)
+			}
 		case *terminalproto.VMEnd:
 			if cfg.vmEnd && !currentCapabilities(cfg).VMEnd {
 				m.Body = terminalproto.VMEndResult{Reason: terminalproto.VMMakeDenied}
@@ -757,11 +766,15 @@ func vmHost(cfg AgentConfig) *terminalproto.VMHost {
 	if !cfg.vmHost || cfg.vmHostNow == nil || !cfg.vmHostNow.Valid() {
 		return nil
 	}
-	if (cfg.vmHostNow.Only && !cfg.vmOnly) || (cfg.vmHostNow.Copy && !cfg.vmCopy) {
-		// A controller from before vm-only-v1 or vm-copy-v1 refuses the word; the machine refuses all the same.
+	if (cfg.vmHostNow.Only && !cfg.vmOnly) || (cfg.vmHostNow.Copy && !cfg.vmCopy) || (cfg.vmHostNow.HasAgents() && !cfg.vmAgents) {
+		// A controller from before vm-only-v1, vm-copy-v1 or vm-agents-v1 refuses the word; the machine refuses all
+		// the same.
 		report := *cfg.vmHostNow
 		report.Only = report.Only && cfg.vmOnly
 		report.Copy = report.Copy && cfg.vmCopy
+		if !cfg.vmAgents {
+			report.Agents, report.Lacks, report.Rebuilding, report.RebuildFailed = nil, nil, false, ""
+		}
 		return &report
 	}
 	return cfg.vmHostNow
@@ -917,6 +930,11 @@ func unavailable(m terminalproto.Message, features string) (terminalproto.Messag
 			return m, false
 		}
 		m.Body = terminalproto.VMEndResult{Reason: terminalproto.VMMakeBusy}
+	case *terminalproto.VMTemplate:
+		if !terminalproto.SupportsVMAgents(features) {
+			return m, false
+		}
+		m.Body = terminalproto.VMTemplateResult{Reason: terminalproto.VMMakeBusy}
 	case *terminalproto.ProjectWork:
 		if !terminalproto.SupportsProjectWork(features) {
 			return m, false
@@ -1326,6 +1344,7 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.vmAgain = terminalproto.SupportsVMAgain(advertised)
 	cfg.vmOnly = terminalproto.SupportsVMOnly(advertised)
 	cfg.vmCopy = terminalproto.SupportsVMCopy(advertised)
+	cfg.vmAgents = terminalproto.SupportsVMAgents(advertised)
 	cfg.projectWork = cfg.ProjectWork && terminalproto.SupportsProjectWork(advertised)
 	cfg.reconcilePartial = terminalproto.ParseFeatures(advertised).Has(terminalproto.ReconcilePartialFeature)
 }
@@ -1577,6 +1596,9 @@ func terminalFeatures(cfg AgentConfig) string {
 	}
 	if cfg.vmCopy {
 		features = append(features, terminalproto.VMCopyFeature)
+	}
+	if cfg.vmAgents {
+		features = append(features, terminalproto.VMAgentsFeature)
 	}
 	if cfg.projectWork {
 		features = append(features, terminalproto.ProjectWorkFeature)
@@ -1884,6 +1906,8 @@ func capabilitiesFor(cfg AgentConfig, enabled bool, readiness terminalproto.Read
 		VMEnd: cfg.vmEnd && control && enabled && cfg.VMHost != nil,
 		// Starting one it kept follows making one: only while VMs are on.
 		VMAgain: cfg.vmAgain && control && enabled && vmHost(cfg) != nil,
+		// Making the template again follows making a VM: only while VMs are on.
+		VMTemplate: cfg.vmAgents && control && enabled && vmHost(cfg) != nil,
 		// A merge changes a folder as a terminal could, so it follows terminal access, not VMs being on.
 		ProjectWork:     cfg.projectWork && control && enabled,
 		TerminalControl: cfg.TerminalSession != nil,

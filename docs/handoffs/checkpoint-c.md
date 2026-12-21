@@ -86,10 +86,12 @@ whoever decides.
 | --- | --- | --- |
 | Set `TRIAL_LOCKED` to `yes`, run a new outcome to **Review delivery** | **Accept delivery** is held back with the reason naming `locked`; it cannot be accepted | The review card |
 | Edit the project: **Let me accept a delivery the policy holds back, giving a reason**. Review again | **Override and accept** stays disabled until a reason is typed; once accepted, Activity says it was accepted over the project's delivery policy, with the reason | The review card and Activity |
-| With the review open, set **Required checks** to `test` only in the second window and save; then override in the first | Refused: "What the delivery policy holds against this delivery changed since you looked." Nothing is accepted until you look again | Both windows |
+| With the review open, leave a review comment on a line of the pull request on GitHub (a new open thread); then override in the first window without reloading | Refused: "What the delivery policy holds against this delivery changed since you looked." Nothing is accepted until you look again, when the open thread is named too. Resolve the thread afterwards | The review card before and after |
 | Untick the override in the project after accepting over the policy, then approve the merge | The override stops counting: nothing merges, and the merge gate sends the work back for `locked` | The outcome's note and decisions |
 
-Before the next part, set `TRIAL_LOCKED` and `TRIAL_SLOW` back to anything but `yes` and untick the override.
+Before the next part, set `TRIAL_LOCKED` and `TRIAL_SLOW` back to anything but `yes`, resolve any open thread and untick the
+override. Leave **Required checks** empty throughout: a named check the workflow never reports counts as still running, so the
+merge would wait for it for ever.
 
 ## 4. Feedback goes back, within the limit
 

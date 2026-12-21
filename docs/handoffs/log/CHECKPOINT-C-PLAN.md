@@ -15,6 +15,12 @@ to have the plan written first.
   MERGE-GATE-NAMES-4C, OVERRIDE-4C, SEND-BACK-LIMIT-4D, GATE-SENDS-BACK-4D, INDEPENDENT-VERIFY-4C and the 4B entries), and
   the labels against `web/src`.
 
+**Review fixes (Codex):** the stale-override row first changed **Required checks** to a check the workflow never reports.
+`policyFor` counts such a check as running, which does not hold an acceptance, so nothing stood against the delivery and
+`DecideDelivery` accepted it instead of answering `delivery_policy_changed`; the check list was also never set back, so every
+later merge would have waited for it. The row now adds a new open thread on GitHub instead, and the plan says to leave
+**Required checks** empty.
+
 Tests: none; documentation only.
 
 **Not done:** the trial itself. Nothing was run against a real machine, agent or repository, and no result is recorded. No

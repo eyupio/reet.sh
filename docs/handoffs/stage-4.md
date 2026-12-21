@@ -25,7 +25,7 @@ handoff entry in `log/`, a changelog fragment where a person would notice, merge
 | 4D-3 Evidence outlives the session | ACCEPTANCE-KEPT-4D | Merged in #1276 |
 | Follow-up: the verify stage takes the dialog's crew | VERIFY-CREW-4C | Merged in #1283 |
 | Follow-up: the stage count counts the verify stage | STAGE-COUNT-VERIFY-4C | Merged in #1284 |
-| Follow-up: a pipeline without criteria waits for its required checks at the merge | MERGE-CHECKS-NO-CRITERIA-4C | Open in #PR |
+| Follow-up: a pipeline without criteria waits for its required checks at the merge | MERGE-CHECKS-NO-CRITERIA-4C | Merged in #1286 |
 | Checkpoint C supervised trial | CHECKPOINT-C-PLAN | Planned in [checkpoint-c.md](checkpoint-c.md). Not run. Needs authorisation for a real machine, agent and repository |
 
 Update this table in the pull request that lands a slice.

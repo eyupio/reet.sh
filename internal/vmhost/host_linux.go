@@ -686,35 +686,56 @@ func end(pid int, start uint64) error {
 // powerDown asks the guest, through QEMU's control socket, to shut itself
 // down as it would for a press of the power button.
 func powerDown(qmpSocket string) error {
+	_, err := qmp(qmpSocket, "qmp_capabilities", "system_powerdown")
+	return err
+}
+
+// qmpStatus is QEMU's run state for a guest, such as "running", or "io-error" for one it paused because its disk
+// could not be written; a var so a test can stand for a QEMU.
+var qmpStatus = func(qmpSocket string) (string, error) {
+	said, err := qmp(qmpSocket, "qmp_capabilities", "query-status")
+	if err != nil {
+		return "", err
+	}
+	var state struct{ Status string }
+	if err := json.Unmarshal(said, &state); err != nil {
+		return "", err
+	}
+	return state.Status, nil
+}
+
+// qmp gives QEMU's control socket each command in turn, and returns its answer to the last.
+func qmp(qmpSocket string, commands ...string) (json.RawMessage, error) {
 	c, err := net.DialTimeout("unix", qmpSocket, 2*time.Second)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(5 * time.Second))
 	replies := bufio.NewScanner(c)
 	if !replies.Scan() { // QEMU speaks first
-		return errors.New("QEMU's control socket said nothing")
+		return nil, errors.New("QEMU's control socket said nothing")
 	}
-	for _, command := range []string{"qmp_capabilities", "system_powerdown"} {
+	var answer json.RawMessage
+	for _, command := range commands {
 		if _, err := fmt.Fprintf(c, "{\"execute\":%q}\n", command); err != nil {
-			return err
+			return nil, err
 		}
 		for answered := false; !answered; { // events may come before the answer
 			if !replies.Scan() {
-				return fmt.Errorf("QEMU did not answer %s", command)
+				return nil, fmt.Errorf("QEMU did not answer %s", command)
 			}
 			var reply map[string]json.RawMessage
 			if err := json.Unmarshal(replies.Bytes(), &reply); err != nil {
-				return fmt.Errorf("QEMU answered %s with %q", command, replies.Text())
+				return nil, fmt.Errorf("QEMU answered %s with %q", command, replies.Text())
 			}
 			if said, failed := reply["error"]; failed {
-				return fmt.Errorf("QEMU refused %s: %s", command, said)
+				return nil, fmt.Errorf("QEMU refused %s: %s", command, said)
 			}
-			_, answered = reply["return"]
+			answer, answered = reply["return"]
 		}
 	}
-	return nil
+	return answer, nil
 }
 
 func (h *Host) stop(r record, grace time.Duration) error {

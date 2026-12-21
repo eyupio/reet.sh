@@ -152,7 +152,7 @@ func (h *Host) Prepare(ctx context.Context, o PrepareOptions) error {
 		}
 	}
 	timeout := time.After(o.Timeout)
-	for running := true; running; {
+	for tick, running := 0, true; running; tick++ {
 		select {
 		case <-ctx.Done():
 			return notMade("it was stopped")
@@ -162,6 +162,19 @@ func (h *Host) Prepare(ctx context.Context, o PrepareOptions) error {
 		}
 		running = sameProcess(r.QEMUPid, r.QEMUStart)
 		follow()
+		// QEMU pauses a guest whose disk it cannot write, as when this machine's disk is full, and says nothing:
+		// ask it, about once a second, rather than wait out the timeout.
+		if running && tick%4 == 3 {
+			if status, err := qmpStatus(filepath.Join(dir, "qmp.sock")); err == nil && status == "io-error" {
+				free := ""
+				if n, err := FreeBytes(h.Dir); err == nil {
+					free = fmt.Sprintf(", which has %.1f GB free", float64(n)/1e9)
+				}
+				return notMade(fmt.Sprintf("QEMU paused the build VM because it could not write the VM's disk. "+
+					"This machine's disk is most likely full: free some room for %s%s, then run reet agent vm prepare again",
+					h.Dir, free))
+			}
+		}
 	}
 	// The guest has powered off; its last line may have ended without a newline.
 	if b, _ := os.ReadFile(console); shown < len(b) {

@@ -131,8 +131,6 @@ try{
     try{
       await fresh.page.goto(`${base}/sessions?agent=a1&session=${sid}`)
       const launch=fresh.page.getByRole('button',{name:'Ask Gaffer',exact:true}),chat=fresh.page.getByRole('dialog',{name:'Gaffer',exact:true})
-      // Opened before its session has loaded, Gaffer shows the general chat, then changes to the session's and closes any question.
-      await expect(fresh.page.getByRole('heading',{name:'Improve the release workflow',level:2,exact:true})).toBeVisible()
       await launch.click();await expect(chat).toBeVisible()
       // Wait for the chat to be this session's: opened before the session screen names it, the chat loads the general
       // one first, and the session arriving reloads the chat and closes a confirmation opened on the general one.

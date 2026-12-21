@@ -23,7 +23,7 @@ import (
 
 var mcpFactoryReads = map[string]bool{"reet_list_factory": true, "reet_get_factory_outcome": true, "reet_list_factory_projects": true, "reet_list_pathways": true, "reet_check_work_order": true, "reet_get_work_report": true, "reet_list_crew_options": true}
 var mcpFactoryWrites = map[string]bool{
-	"reet_move_pipeline_on": true, "reet_retry_pipeline": true, "reet_set_pipeline_merge": true,
+	"reet_move_pipeline_on": true, "reet_retry_pipeline": true, "reet_check_pipeline_launch": true, "reet_set_pipeline_merge": true,
 	"reet_approve_pipeline_merge": true, "reet_stop_outcome": true, "reet_archive_outcome": true, "reet_report_outcome": true,
 	"reet_start_outcome": true, "reet_add_pipelines": true, "reet_tell_pipeline_agent": true, "reet_send_pipeline_back": true,
 	"reet_answer_pipeline_agent": true, "reet_decide_delivery": true, "reet_set_pipeline_stage": true, "reet_choose_stage_skill": true,
@@ -35,7 +35,7 @@ var mcpFactoryWrites = map[string]bool{
 // reet_tell_pipeline_agent counts too, once its instruction was taken.
 var mcpControllerActs = map[string]bool{
 	"reet_move_pipeline_on": true, "reet_send_pipeline_back": true, "reet_answer_pipeline_agent": true,
-	"reet_decide_delivery": true, "reet_retry_pipeline": true, "reet_set_pipeline_stage": true,
+	"reet_decide_delivery": true, "reet_retry_pipeline": true, "reet_check_pipeline_launch": true, "reet_set_pipeline_stage": true,
 }
 
 // mcpCrewChanges are the tools that choose who or what does a stage after its
@@ -206,6 +206,10 @@ const mcpObjectiveBytes = 200
 // say it for every pipeline. A stage whose session has ended is not named
 // here: knowing that takes a read of each session.
 func mcpNeeds(o store.GafferOutcome, piece store.GafferOutcomeSession, goal *store.GafferGoal) string {
+	// As the page shows it: checked, not tried again, until its machine has answered.
+	if gaffer.Uncertain(piece) {
+		return "not sure it started: check the machine with reet_check_pipeline_launch"
+	}
 	switch piece.State {
 	case "delivery_review":
 		return "delivery review"
@@ -574,6 +578,9 @@ func mcpPipelineSeen(o store.GafferOutcome, key string, args map[string]any, don
 	return store.GafferOutcomeSession{}, errors.New("That outcome has no pipeline \"" + key + "\". Its pipelines are: " + strings.Join(keys, ", ") + ". Nothing was " + done + ".")
 }
 
+// errMCPRetryUncertain refuses a retry before its machine has answered, which would settle nothing.
+var errMCPRetryUncertain = errors.New("reet is not sure this pipeline's session started: its launch was sent and not answered. Check the machine with reet_check_pipeline_launch first; it is tried again only once reet knows. Nothing was changed.")
+
 var errRemoteSessionsOff = errors.New("Remote sessions are disabled on this controller, so the Factory cannot start or steer any.")
 
 var errFactoryForbidden = errors.New("The Factory needs a writer account, and changing it needs a connection with management access.")
@@ -791,7 +798,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		}
 	}
 	if name == "reet_tell_pipeline_agent" || name == "reet_add_pipelines" || name == "reet_send_pipeline_back" ||
-		name == "reet_retry_pipeline" || name == "reet_move_pipeline_on" || name == "reet_approve_pipeline_merge" || mcpCrewChanges[name] != "" || mcpFactoryDecisions[name] {
+		name == "reet_retry_pipeline" || name == "reet_check_pipeline_launch" || name == "reet_move_pipeline_on" || name == "reet_approve_pipeline_merge" || mcpCrewChanges[name] != "" || mcpFactoryDecisions[name] {
 		cur, err := s.gafferProviders.Outcome(uid, id)
 		if err != nil {
 			return nil, err
@@ -802,6 +809,13 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		}
 		if name == "reet_send_pipeline_back" || name == "reet_move_pipeline_on" {
 			if err := mcpStageNamed(cur, key, str("stage")); err != nil {
+				return nil, err
+			}
+		}
+		// A key the outcome does not have is named as such, not as a pipeline that is not stopped or already checked.
+		if name == "reet_retry_pipeline" || name == "reet_check_pipeline_launch" {
+			if !slices.ContainsFunc(cur.Sessions, func(p store.GafferOutcomeSession) bool { return p.Key == key }) {
+				_, err := mcpPipelineSeen(cur, key, nil, "changed")
 				return nil, err
 			}
 		}
@@ -944,8 +958,21 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		}
 		o, err = s.gafferProviders.MovePipelinePartOn(uid, id, key, str("stage"), str("part"), str("summary"), access.Connection.ID)
 	case "reet_retry_pipeline":
+		o, err = latest(func(int64) (store.GafferOutcome, error) {
+			// Read where the retry is applied: a launch reet cannot confirm is checked
+			// first, as on the page, and one that became so since the read above is too.
+			cur, err := s.gafferProviders.Outcome(uid, id)
+			if err != nil {
+				return cur, err
+			}
+			if slices.ContainsFunc(cur.Sessions, func(p store.GafferOutcomeSession) bool { return p.Key == key && gaffer.Uncertain(p) }) {
+				return cur, errMCPRetryUncertain
+			}
+			return s.gafferProviders.RetryPipeline(uid, id, key, cur.Revision)
+		})
+	case "reet_check_pipeline_launch":
 		o, err = latest(func(revision int64) (store.GafferOutcome, error) {
-			return s.gafferProviders.RetryPipeline(uid, id, key, revision)
+			return s.gafferProviders.CheckPipelineLaunch(uid, id, key, revision)
 		})
 	case "reet_set_pipeline_stage":
 		o, err = latest(func(int64) (store.GafferOutcome, error) {
@@ -1151,6 +1178,18 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 	}
 	if delivery {
 		note = mcpDeliveryNote + " " + note
+	}
+	if name == "reet_check_pipeline_launch" {
+		// What the check found is on the pipeline, which the outcome in short leaves out.
+		for _, piece := range o.Sessions {
+			switch {
+			case piece.Key != key:
+			case piece.State == "failed" || piece.State == "unfollowed":
+				note = piece.Note + " " + note
+			default:
+				note = "The launch did start its session, which still runs: reet takes it up rather than start a second. " + note
+			}
+		}
 	}
 	if onMachine != "" {
 		note = "These pipelines run on the machine, not in reet microVMs: " + onMachine + " " + note

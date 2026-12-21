@@ -1978,6 +1978,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		// arrived after the acceptance, criteria reworded since, or a pull
 		// request that a check, a review thread or a reviewer now holds back:
 		// the delivery goes back to the person, and so does the merge approval.
+		// A pipeline with no criteria is held on the required checks alone.
 		if stage.Kind == "merge" && item.SessionID == "" && item.UnsureRequest == "" {
 			if stands, note, wait, feedback := s.acceptedStillStands(ctx, o, item); wait {
 				// Checks still running: the acceptance stands and the merge waits for them.
@@ -1996,6 +1997,15 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 				case <-time.After(outcomeFollowEvery):
 				}
 				return true
+			} else if !stands && len(item.Criteria) == 0 {
+				// No acceptance to undo: the merge goes back to the person, its approval taken back.
+				after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, "ready_to_merge", note, &wrote, func(row *store.GafferOutcomeSession) {
+					row.MergeApproved = false
+				}))
+				if err == nil && wrote {
+					s.auditPipeline(after, item.Key)
+				}
+				return err == nil
 			} else if !stands {
 				// What the worker can put right goes back to the work, within
 				// the send-back limit; anything else, or past it, to the person.

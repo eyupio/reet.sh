@@ -80,12 +80,17 @@ func awaitsDelivery(item store.GafferOutcomeSession) bool {
 // delivery that was accepted: the same commit, read from the machine now, the
 // same criteria, and a pull request GitHub would let merge. When it is not,
 // the note says why. wait says the merge only waits for checks still running,
-// and the acceptance stands. A pipeline with no criteria has nothing to hold.
+// and the acceptance stands. A pipeline with no criteria is held on the
+// project's required checks alone (requiredChecksHold).
 // feedback names what holds the merge back when it is all the worker's to put
 // right on the accepted commit (failing checks, open threads, a change
 // request), for the merge gate to send it back with (4D-2); otherwise none.
 func (s *Service) acceptedStillStands(ctx context.Context, o store.GafferOutcome, item store.GafferOutcomeSession) (stands bool, note string, wait bool, feedback []string) {
-	if len(item.Criteria) == 0 || !item.DeliveryAccepted {
+	if len(item.Criteria) == 0 {
+		stands, note, wait = s.requiredChecksHold(ctx, o, item)
+		return stands, note, wait, nil
+	}
+	if !item.DeliveryAccepted {
 		return true, "", false, nil
 	}
 	for i := len(item.Deliveries) - 1; i >= 0; i-- {
@@ -205,6 +210,50 @@ func mergeGateHolds(head deliveryHead, policy projectPolicy, excused *store.Gaff
 		return false, "Ready to merge. Waiting for the check " + running[0] + " to finish on the commit you accepted.", true
 	}
 	return false, "Ready to merge. Waiting for the checks " + namesAnd(running) + " to finish on the commit you accepted.", true
+}
+
+// requiredChecksHold is the merge gate of a pipeline with no acceptance
+// criteria: the project's required checks on the commit its folder is at, and
+// nothing else of the policy (the person's choice, 21 December 2026; threads
+// and change requests stay the merge stage's to weigh). A check still running
+// or not reported, or a folder the machine cannot read now, makes the merge
+// wait (wait); a failing check, or what policyFor holds against any delivery
+// (an open pull request at another commit, say), holds it for the person
+// (stands false). A pipeline with no folder yet, one that is not a Git
+// repository, or one with no open pull request has no checks to wait for.
+func (s *Service) requiredChecksHold(ctx context.Context, o store.GafferOutcome, item store.GafferOutcomeSession) (stands bool, note string, wait bool) {
+	if item.WorkDir == "" {
+		return true, "", false
+	}
+	head := s.readDeliveryHead(ctx, o, item, true)
+	switch head.state {
+	case commitNone:
+		return true, "", false
+	case commitVerified:
+	default:
+		return false, "Ready to merge. " + head.note, true
+	}
+	if p := head.pull; !head.githubUnread && (p == nil || p.MergedAt > 0 || strings.EqualFold(p.State, "merged") || strings.EqualFold(p.State, "closed")) {
+		// No open pull request (none yet, or one merged or closed earlier): no
+		// checks of this work to wait for, and nothing would end such a wait.
+		// The merge stage raises or merges what is there, as before.
+		return true, "", false
+	}
+	at := "commit " + commitShort(head.commit)
+	facts := policyFor(head, s.deliveryPolicy(o))
+	facts.threads, facts.changes = 0, false
+	if against := facts.against(at); len(against) > 0 {
+		said := namesAnd(against)
+		return false, "Merge held. " + strings.ToUpper(said[:1]) + said[1:] + ". Approve the merge again once that is put right, or send the pipeline back.", false
+	}
+	switch running := quoted(facts.running); len(running) {
+	case 0:
+		return true, "", false
+	case 1:
+		return false, "Ready to merge. Waiting for the check " + running[0] + " to finish on " + at + ".", true
+	default:
+		return false, "Ready to merge. Waiting for the checks " + namesAnd(running) + " to finish on " + at + ".", true
+	}
 }
 
 // policyFacts is what the project's delivery policy (its defaults are the

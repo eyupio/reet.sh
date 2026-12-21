@@ -927,7 +927,7 @@ export function waitingDecisions<P extends WaitingPiece>(record: { sessions: P[]
     const goal = piece.conversationId ? goals.get(piece.conversationId) : undefined
     if (sessionLost(piece)) out.push({ piece, stage, kind: 'ended', need: sessionEndedChoices(last, piece.sessionState === 'gone') })
     else if (piece.state === 'delivery_review') out.push({ piece, stage, kind: 'delivery', need: recommend(deliveryWhy(piece), [{ id: 'review', label: 'Review delivery' }, { id: 'open', label: 'Open the session' }]) })
-    else if (piece.state === 'ready_to_merge') out.push({ piece, stage, kind: 'merge', need: recommend('Ready to merge. Nothing merges until you approve it.', [{ id: 'merge', label: 'Approve the merge…' }, { id: 'open', label: 'Open the session' }]) })
+    else if (piece.state === 'ready_to_merge') out.push({ piece, stage, kind: 'merge', need: recommend(piece.note?.startsWith('Merge held.') ? piece.note : 'Ready to merge. Nothing merges until you approve it.', [{ id: 'merge', label: 'Approve the merge…' }, { id: 'open', label: 'Open the session' }]) })
     else if (goal && pipelineStatus(piece, goal.attention).label === 'Needs you') {
       // A worker that waits for an approval is answered first: its recovery is only suggested once it asks for nothing.
       if (goal.workerUsageLimited && !goal.goal.waitingOnWorker) {

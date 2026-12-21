@@ -25,6 +25,7 @@ handoff entry in `log/`, a changelog fragment where a person would notice, merge
 | 4D-3 Evidence outlives the session | ACCEPTANCE-KEPT-4D | Merged in #1276 |
 | Follow-up: the verify stage takes the dialog's crew | VERIFY-CREW-4C | Merged in #1283 |
 | Follow-up: the stage count counts the verify stage | STAGE-COUNT-VERIFY-4C | Merged in #1284 |
+| Follow-up: a pipeline without criteria waits for its required checks at the merge | MERGE-CHECKS-NO-CRITERIA-4C | Open in #PR |
 | Checkpoint C supervised trial | CHECKPOINT-C-PLAN | Planned in [checkpoint-c.md](checkpoint-c.md). Not run. Needs authorisation for a real machine, agent and repository |
 
 Update this table in the pull request that lands a slice.
@@ -50,9 +51,11 @@ Written at the end of the session that landed 4A-2 to 4C-1b, and brought up to d
    trim. **Every planned slice of stage 4 has landed.** What is left is checkpoint C's supervised trial, which needs the
    person's authorisation for a real machine, agent and repository; its plan is [checkpoint-c.md](checkpoint-c.md). Stage 5
    is not to start before it.
-4. **Follow-up, not scheduled:** the project's delivery policy holds only pipelines with acceptance criteria. Holding the
-   merge of a pipeline without criteria on its required checks was left out of 4C-2a by the person's choice
-   (20 December 2026). The merge stage's own instruction stays stricter than a relaxed policy, also by choice. The
+4. **Follow-up:** the project's delivery policy held only pipelines with acceptance criteria. Holding the merge of a
+   pipeline without criteria on its required checks was left out of 4C-2a by the person's choice (20 December 2026),
+   and landed on 21 December 2026 at their choice (MERGE-CHECKS-NO-CRITERIA-4C): required checks only, and a failing
+   one goes back to the person at Ready to merge. The merge stage's own instruction stays stricter than a relaxed
+   policy, also by choice. The
    machine's inspection keeps at most 40 checks, so a required check past those reads as not reported and the merge
    waits (it never merges on a missing check). Fixing it needs the machine to report the named checks first, a terminal
    protocol change; recorded unscheduled by the person's choice (20 December 2026).
@@ -65,8 +68,9 @@ Written at the end of the session that landed 4A-2 to 4C-1b, and brought up to d
 - Two follow-ups landed while the trial waits: the verify stage takes New Factory outcome's crew (VERIFY-CREW-4C, #1283)
   and the count under a pipeline's stages includes it (STAGE-COUNT-VERIFY-4C, #1284). A template or a pathway still places
   its own stages; the server adds their verify stage on the saved crew as before.
-- **Waiting on the person's choice, none scheduled:** holding a criteria-less pipeline's merge on its required checks, the
-  40-check cap (item 4 above), and the MCP tools for "check the machine" and "stop the worker" (below). Ask with
+- **Waiting on the person's choice, none scheduled:** the 40-check cap (item 4 above) and the MCP tools for "check the
+  machine" and "stop the worker" (below). Holding a criteria-less pipeline's merge on its required checks landed as
+  MERGE-CHECKS-NO-CRITERIA-4C. Ask with
   `/anthropic-skills:askme`, with a recommendation, before starting any of them.
 - `native service (ubuntu-latest)` stalled once until its 25-minute limit on #1283, with no log kept; it passed when re-run
   and is in `docs/handoffs/flaky-tests.md`.

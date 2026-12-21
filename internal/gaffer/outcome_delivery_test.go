@@ -1836,6 +1836,74 @@ func TestTheGatesReadTheProjectsDeliveryPolicy(t *testing.T) {
 	}
 }
 
+// A pipeline without acceptance criteria is held at its merge on the project's
+// required checks too (the person's choice, 21 December 2026): one still
+// running, or named and not reported, makes the merge wait with the approval
+// standing; one failing takes the approval back, even from a pipeline that
+// merges by itself, and leaves the merge to the person. Review threads and a
+// change request stay the merge stage's to weigh.
+func TestTheMergeGateHoldsAPipelineWithoutCriteriaOnItsRequiredChecks(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		auto     bool
+		policy   store.DeliveryPolicy
+		change   func(*terminalproto.InspectPull)
+		note     string // "" for a merge that starts
+		approved bool
+	}{
+		{"a check failing", false, store.DeliveryPolicy{}, func(p *terminalproto.InspectPull) { p.Checks[1].State = "FAILURE" }, "Merge held. The check “lint” fails on commit " + commitShort(fixedHead) + ". Approve the merge again once that is put right, or send the pipeline back.", false},
+		{"a check failing, merging by itself", true, store.DeliveryPolicy{}, func(p *terminalproto.InspectPull) { p.Checks[1].State = "FAILURE" }, "Merge held. The check “lint” fails on commit ", false},
+		{"a check running", false, store.DeliveryPolicy{}, func(p *terminalproto.InspectPull) { p.Checks[0].State = "PENDING" }, "Ready to merge. Waiting for the check “test” to finish on commit " + commitShort(fixedHead) + ".", true},
+		{"a check it names, not reported", false, store.DeliveryPolicy{RequiredChecks: "deploy"}, func(*terminalproto.InspectPull) {}, "Waiting for the check “deploy”", true},
+		{"a failing check it does not name", false, store.DeliveryPolicy{RequiredChecks: "test"}, func(p *terminalproto.InspectPull) { p.Checks[1].State = "FAILURE" }, "", true},
+		{"threads open and changes requested", false, store.DeliveryPolicy{}, func(p *terminalproto.InspectPull) {
+			p.Threads.Open, p.Reviews.ChangesRequested, p.Review = 2, 1, "CHANGES_REQUESTED"
+		}, "", true},
+		{"an open pull request at another commit", false, store.DeliveryPolicy{}, func(p *terminalproto.InspectPull) { p.HeadOID = strings.Repeat("b", 40) }, "Merge held. GitHub's pull request is not at commit " + commitShort(fixedHead) + ": push it, or review what is there.", false},
+		// nil: no pull request yet, so no check of this work to wait for; the merge stage raises or merges what is there.
+		{"no pull request yet, a check it names", false, store.DeliveryPolicy{RequiredChecks: "deploy"}, nil, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := outcomeFixture(t)
+			withPolicy(t, r, tc.policy)
+			if tc.change != nil {
+				r.starter.work = prAt(tc.change)
+			}
+			r.s.StartGoalSupervisor()
+			created, err := r.s.CreateOutcome(r.p.UserID, pipelineInput(r, tc.auto))
+			if err != nil {
+				t.Fatal(err)
+			}
+			id, merge := created.ID, len(created.Sessions[0].Stages)-1
+			for {
+				p := r.piece(t, id, func(p store.GafferOutcomeSession) bool {
+					return p.State == "ready_to_merge" || p.State == "following" && p.ConversationID != "" || p.Stage == merge && p.Note != ""
+				})
+				if p.State != "following" || p.Stage == merge {
+					break
+				}
+				r.s.stageHandedOver(r.p.UserID, p.ConversationID, "The "+p.Stages[p.Stage].Kind+" stage is finished.", "gaffer")
+				at := p.Stage
+				r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State != "following" || p.Stage != at })
+			}
+			launches := len(r.starter.asked())
+			if !tc.auto {
+				r.approveMerge(t, id)
+			}
+			if tc.note == "" {
+				r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == merge })
+				return
+			}
+			held := r.piece(t, id, func(p store.GafferOutcomeSession) bool { return strings.Contains(p.Note, tc.note) })
+			r.startsNothingMore(t, launches)
+			held = mustOutcome(t, r, id).Sessions[0]
+			if held.MergeApproved != tc.approved || !tc.approved && held.State != "ready_to_merge" || !strings.Contains(held.Note, tc.note) {
+				t.Fatalf("held: state %s, approved %v, note %q", held.State, held.MergeApproved, held.Note)
+			}
+		})
+	}
+}
+
 // Gaffer's own acceptance is held to the same policy: an open review thread
 // keeps the delivery for the person, with the thread named.
 func TestGafferDoesNotAcceptADeliveryWithAThreadOpen(t *testing.T) {

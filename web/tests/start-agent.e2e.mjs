@@ -1262,6 +1262,29 @@ try{
  await expect(d.getByRole('radio',{name:'Ask me',exact:true})).toBeChecked()
  await page.keyboard.press('Escape')
  delete tmachines[0].capabilities.acp;delete tmachines[0].capabilities.acpAgents
+ // The opening prompt and YOLO can be chosen before the project, machine and agent on the right: YOLO asks for its
+ // confirmation once those are named, and Start sends both the typed prompt and the confirmed YOLO.
+ await page.goto(`${base}/sessions`)
+ await expect(sidebarEntry()).toBeEnabled()
+ d=await openFromSidebar(false);p=parts(d)
+ await expect(p.machine).toHaveValue('')
+ await expect(p.prompt).toBeEnabled()
+ await p.prompt.fill('tidy the readme')
+ await expect(d.getByRole('radio',{name:'YOLO',exact:true})).toBeEnabled()
+ await d.getByRole('radio',{name:'YOLO',exact:true}).click()
+ await expect(d.getByRole('radio',{name:'YOLO',exact:true})).toBeChecked()
+ await expect(page.getByRole('alertdialog')).toHaveCount(0)
+ await p.project.selectOption({label:'No project — start in a folder'})
+ await p.machine.selectOption(A)
+ await expect(page.getByRole('alertdialog')).toContainText('Start this session on YOLO?')
+ await page.getByRole('alertdialog').getByRole('button',{name:'Start with YOLO'}).click()
+ await expect(d.getByRole('radio',{name:'YOLO',exact:true})).toBeChecked()
+ await expect(p.prompt).toHaveValue('tidy the readme')
+ const earlyYoloPosts=posts.length
+ await p.start.click()
+ await expect(d).toHaveCount(0)
+ await expect.poll(()=>posts.length).toBe(earlyYoloPosts+1)
+ expect(JSON.parse(posts.at(-1))).toMatchObject({prompt:'tidy the readme',yolo:true})
  // A machine that does not accept it says so and keeps Ask me.
  tmachines[0].capabilities.yolo=false
  d=await openAt(A);p=parts(d)

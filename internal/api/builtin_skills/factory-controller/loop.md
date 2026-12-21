@@ -43,7 +43,9 @@ wrote.
 - A tell is refused while a pipeline waits at Ready to merge or in its delivery review. A pipeline in its delivery
   review is sent back with `reet_decide_delivery` (decision `send_back`), not `reet_send_pipeline_back`.
 - `reet_retry_pipeline` also counts as acting. It is only for a pipeline that is stopped or failed, and needs no
-  `confirm`.
+  `confirm`. A pipeline whose `needs` says it is not sure it started is checked with `reet_check_pipeline_launch`
+  first (no `confirm`, also acting): retry is refused until then. If the machine has not answered, leave it and check
+  again later.
 - `reet_set_pipeline_stage` also counts as acting. It changes the agent, model and effort of a stage that has not
   started, and needs the account's **May choose the crew for Factory work** switch. Use it only when a stage should
   run on a different agent.

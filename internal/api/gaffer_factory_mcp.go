@@ -23,7 +23,7 @@ import (
 
 var mcpFactoryReads = map[string]bool{"reet_list_factory": true, "reet_get_factory_outcome": true, "reet_list_factory_projects": true, "reet_list_pathways": true, "reet_check_work_order": true, "reet_get_work_report": true, "reet_list_crew_options": true}
 var mcpFactoryWrites = map[string]bool{
-	"reet_move_pipeline_on": true, "reet_retry_pipeline": true, "reet_set_pipeline_merge": true,
+	"reet_move_pipeline_on": true, "reet_retry_pipeline": true, "reet_check_pipeline_launch": true, "reet_set_pipeline_merge": true,
 	"reet_approve_pipeline_merge": true, "reet_stop_outcome": true, "reet_archive_outcome": true, "reet_report_outcome": true,
 	"reet_start_outcome": true, "reet_add_pipelines": true, "reet_tell_pipeline_agent": true, "reet_send_pipeline_back": true,
 	"reet_answer_pipeline_agent": true, "reet_decide_delivery": true, "reet_set_pipeline_stage": true, "reet_choose_stage_skill": true,
@@ -35,7 +35,7 @@ var mcpFactoryWrites = map[string]bool{
 // reet_tell_pipeline_agent counts too, once its instruction was taken.
 var mcpControllerActs = map[string]bool{
 	"reet_move_pipeline_on": true, "reet_send_pipeline_back": true, "reet_answer_pipeline_agent": true,
-	"reet_decide_delivery": true, "reet_retry_pipeline": true, "reet_set_pipeline_stage": true,
+	"reet_decide_delivery": true, "reet_retry_pipeline": true, "reet_check_pipeline_launch": true, "reet_set_pipeline_stage": true,
 }
 
 // mcpCrewChanges are the tools that choose who or what does a stage after its
@@ -206,6 +206,10 @@ const mcpObjectiveBytes = 200
 // say it for every pipeline. A stage whose session has ended is not named
 // here: knowing that takes a read of each session.
 func mcpNeeds(o store.GafferOutcome, piece store.GafferOutcomeSession, goal *store.GafferGoal) string {
+	// As the page shows it: checked, not tried again, until its machine has answered.
+	if gaffer.Uncertain(piece) {
+		return "not sure it started: check the machine with reet_check_pipeline_launch"
+	}
 	switch piece.State {
 	case "delivery_review":
 		return "delivery review"
@@ -791,7 +795,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		}
 	}
 	if name == "reet_tell_pipeline_agent" || name == "reet_add_pipelines" || name == "reet_send_pipeline_back" ||
-		name == "reet_retry_pipeline" || name == "reet_move_pipeline_on" || name == "reet_approve_pipeline_merge" || mcpCrewChanges[name] != "" || mcpFactoryDecisions[name] {
+		name == "reet_retry_pipeline" || name == "reet_check_pipeline_launch" || name == "reet_move_pipeline_on" || name == "reet_approve_pipeline_merge" || mcpCrewChanges[name] != "" || mcpFactoryDecisions[name] {
 		cur, err := s.gafferProviders.Outcome(uid, id)
 		if err != nil {
 			return nil, err
@@ -808,6 +812,11 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		for _, piece := range cur.Sessions {
 			if piece.Key != key {
 				continue
+			}
+			// A launch reet cannot confirm is checked first, as on the page: a retry
+			// before its machine answers settles nothing.
+			if name == "reet_retry_pipeline" && gaffer.Uncertain(piece) {
+				return nil, errors.New("reet is not sure this pipeline's session started: its launch was sent and not answered. Check the machine with reet_check_pipeline_launch first; it is tried again only once reet knows. Nothing was changed.")
 			}
 			// Work that waits for a decision is what was shown for it. A stage
 			// agent holds the same kind of connection as the person's client,
@@ -946,6 +955,10 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 	case "reet_retry_pipeline":
 		o, err = latest(func(revision int64) (store.GafferOutcome, error) {
 			return s.gafferProviders.RetryPipeline(uid, id, key, revision)
+		})
+	case "reet_check_pipeline_launch":
+		o, err = latest(func(revision int64) (store.GafferOutcome, error) {
+			return s.gafferProviders.CheckPipelineLaunch(uid, id, key, revision)
 		})
 	case "reet_set_pipeline_stage":
 		o, err = latest(func(int64) (store.GafferOutcome, error) {
@@ -1151,6 +1164,18 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 	}
 	if delivery {
 		note = mcpDeliveryNote + " " + note
+	}
+	if name == "reet_check_pipeline_launch" {
+		// What the check found is on the pipeline, which the outcome in short leaves out.
+		for _, piece := range o.Sessions {
+			switch {
+			case piece.Key != key:
+			case piece.State == "failed" || piece.State == "unfollowed":
+				note = piece.Note + " " + note
+			default:
+				note = "The launch did start its session, which still runs: reet takes it up rather than start a second. " + note
+			}
+		}
 	}
 	if onMachine != "" {
 		note = "These pipelines run on the machine, not in reet microVMs: " + onMachine + " " + note

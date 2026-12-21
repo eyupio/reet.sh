@@ -87,7 +87,7 @@ func TestFactoryMCPToolsReadForWritersAndControlOnlyWithManagementScope(t *testi
 	}
 	// Nor try a pipeline again, move it on or approve its merge: each sets
 	// an agent that asks nobody going, or lets it merge.
-	for _, name := range []string{"reet_tell_pipeline_agent", "reet_add_pipelines", "reet_send_pipeline_back", "reet_retry_pipeline", "reet_move_pipeline_on", "reet_approve_pipeline_merge"} {
+	for _, name := range []string{"reet_tell_pipeline_agent", "reet_add_pipelines", "reet_send_pipeline_back", "reet_retry_pipeline", "reet_check_pipeline_launch", "reet_move_pipeline_on", "reet_approve_pipeline_merge"} {
 		_, err := s.executeMCPFactory(ctx, write, name, map[string]any{"outcome_id": yolo.ID, "pipeline": "a", "confirm": true, "stage": "code", "reason": "Again.", "text": "Do more.", "request_id": strings.Repeat("c", 32), "seen_updated_at": float64(1), "pipelines": []any{map[string]any{"title": "More", "brief": "Do more."}}})
 		if err == nil || !strings.Contains(err.Error(), "runs on YOLO") {
 			t.Fatalf("%s on a YOLO outcome: %v", name, err)

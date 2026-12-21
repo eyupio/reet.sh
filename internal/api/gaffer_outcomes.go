@@ -993,11 +993,16 @@ func (o outcomeStarter) OutcomeSessionChoice(ctx context.Context, uid int64, ses
 	return choice, nil
 }
 
+// outcomeStarter is found by a type assertion, so a changed signature would
+// otherwise read as remote sessions being off.
+var _ gaffer.DeliveryInspector = outcomeStarter{}
+
 // OutcomeWorkState reads the Git state of the folder a pipeline works in from
 // its machine: the commit it is at and, when github is set, its pull request
 // and checks. The folder is the controller's own record, on a machine the
 // account owns, and the read is the bounded, read-only one a session page uses.
-func (o outcomeStarter) OutcomeWorkState(ctx context.Context, uid int64, agentID, dir string, github bool) (terminalproto.InspectResult, error) {
+// required names the project's checks, which a newer machine reports first.
+func (o outcomeStarter) OutcomeWorkState(ctx context.Context, uid int64, agentID, dir string, github bool, required []string) (terminalproto.InspectResult, error) {
 	s := o.s
 	if !s.terminalEnabled() || s.terminals == nil {
 		return terminalproto.InspectResult{}, errors.New("Remote sessions are disabled on this controller.")
@@ -1006,7 +1011,7 @@ func (o outcomeStarter) OutcomeWorkState(ctx context.Context, uid int64, agentID
 	if github {
 		view = "github"
 	}
-	return s.terminals.InspectFolderView(ctx, uid, agentID, dir, view)
+	return s.terminals.InspectFolderView(ctx, uid, agentID, dir, view, required)
 }
 
 func (o outcomeStarter) StartOutcomeSession(ctx context.Context, uid int64, in gaffer.OutcomeLaunch) (string, string, error) {

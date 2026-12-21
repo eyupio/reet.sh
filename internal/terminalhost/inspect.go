@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -100,7 +101,7 @@ func InspectSession(ctx context.Context, home string, req terminalproto.Inspect)
 		r.Remote = inspectRemote(git)
 	}
 	if req.View == "github" {
-		return inspectGitHub(ctx, dir, git, r)
+		return inspectGitHub(ctx, dir, git, r, req.Required)
 	}
 	// Status and numstat both detect renames, regardless of checkout preferences.
 	// Listing individual untracked files keeps new directories selectable in Changes.
@@ -381,7 +382,7 @@ func inspectPlain(s string, n int) string {
 
 // Only an explicit github.com origin is eligible. Remote helpers and URLs carrying
 // credentials are never passed to gh. gh uses credentials configured on the machine.
-func inspectGitHub(ctx context.Context, dir string, git func(...string) ([]byte, error), r terminalproto.InspectResult) terminalproto.InspectResult {
+func inspectGitHub(ctx context.Context, dir string, git func(...string) ([]byte, error), r terminalproto.InspectResult, required []string) terminalproto.InspectResult {
 	remote, err := git("config", "--get", "remote.origin.url")
 	if err != nil {
 		r.Reason = "github_unavailable"
@@ -460,13 +461,37 @@ func inspectGitHub(ctx context.Context, dir string, git func(...string) ([]byte,
 		}
 		r.Pull.Checks = append(r.Pull.Checks, terminalproto.InspectCheck{Name: inspectPlain(name, 180), State: state, URL: link, StartedAt: inspectTime(c.StartedAt), CompletedAt: inspectTime(c.CompletedAt)})
 	}
-	// Failures first, then active, then passing; truncation never hides a failure behind passes.
+	// The checks the controller named first, so the cap never drops one of them; then failures,
+	// active, passing: truncation never hides a failure behind passes.
+	named := func(c terminalproto.InspectCheck) bool { return slices.Contains(required, c.Name) }
 	sort.SliceStable(r.Pull.Checks, func(i, j int) bool {
-		return inspectCheckRank(r.Pull.Checks[i].State) < inspectCheckRank(r.Pull.Checks[j].State)
+		a, b := r.Pull.Checks[i], r.Pull.Checks[j]
+		if named(a) != named(b) {
+			return named(a)
+		}
+		return inspectCheckRank(a.State) < inspectCheckRank(b.State)
 	})
-	if len(r.Pull.Checks) > 40 {
+	// Among the named checks, each name's first entry (its worst) comes before its repeats (re-runs),
+	// so every name fits under the cap however often it ran.
+	n := 0
+	for n < len(r.Pull.Checks) && named(r.Pull.Checks[n]) {
+		n++
+	}
+	seen := map[string]bool{}
+	var firsts, repeats []terminalproto.InspectCheck
+	for _, c := range r.Pull.Checks[:n] {
+		if seen[c.Name] {
+			repeats = append(repeats, c)
+			continue
+		}
+		seen[c.Name] = true
+		firsts = append(firsts, c)
+	}
+	copy(r.Pull.Checks, append(firsts, repeats...))
+	r.Pull.RequiredFirst = len(required) > 0
+	if len(r.Pull.Checks) > terminalproto.MaxInspectChecks {
 		r.Pull.More = true
-		r.Pull.Checks = r.Pull.Checks[:40]
+		r.Pull.Checks = r.Pull.Checks[:terminalproto.MaxInspectChecks]
 	}
 	fitInspect(&r)
 	return r

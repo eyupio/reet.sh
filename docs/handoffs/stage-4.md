@@ -28,6 +28,7 @@ handoff entry in `log/`, a changelog fragment where a person would notice, merge
 | Follow-up: a pipeline without criteria waits for its required checks at the merge | MERGE-CHECKS-NO-CRITERIA-4C | Merged in #1286 |
 | Follow-up: MCP checks the machine for a launch it is not sure started | CHECK-MACHINE-MCP-4B | Merged in #1289 |
 | Follow-up: MCP stops the worker of a pipeline nothing follows | STOP-WORKER-MCP-4B | Merged in #1291 |
+| Follow-up: a required check past the machine's first 40 is found | CHECK-CAP-4C | Merged in #1294 |
 | Checkpoint C supervised trial | CHECKPOINT-C-PLAN | Planned in [checkpoint-c.md](checkpoint-c.md). Not run. Needs authorisation for a real machine, agent and repository |
 
 Update this table in the pull request that lands a slice.
@@ -57,10 +58,10 @@ Written at the end of the session that landed 4A-2 to 4C-1b, and brought up to d
    pipeline without criteria on its required checks was left out of 4C-2a by the person's choice (20 December 2026),
    and landed on 21 December 2026 at their choice (MERGE-CHECKS-NO-CRITERIA-4C): required checks only, and a failing
    one goes back to the person at Ready to merge. The merge stage's own instruction stays stricter than a relaxed
-   policy, also by choice. The
-   machine's inspection keeps at most 40 checks, so a required check past those reads as not reported and the merge
-   waits (it never merges on a missing check). Fixing it needs the machine to report the named checks first, a terminal
-   protocol change; recorded unscheduled by the person's choice (20 December 2026).
+   policy, also by choice. ~~The 40-check cap~~ landed on 21 December 2026 at the person's choice (CHECK-CAP-4C, #1294): each
+   gate's GitHub read names the project's required checks (at most 20, as a project names), and a machine with
+   `inspect-required-v1` reports them ahead of its cap of 40. An older machine is asked as before and keeps today's
+   wait, now with a note that the check may be past its cap. The cap stays 40, also their choice.
 
 **Brought up to date on 21 December 2026**, by the session that landed 4D-3 to STAGE-COUNT-VERIFY-4C:
 
@@ -70,13 +71,13 @@ Written at the end of the session that landed 4A-2 to 4C-1b, and brought up to d
 - Two follow-ups landed while the trial waits: the verify stage takes New Factory outcome's crew (VERIFY-CREW-4C, #1283)
   and the count under a pipeline's stages includes it (STAGE-COUNT-VERIFY-4C, #1284). A template or a pathway still places
   its own stages; the server adds their verify stage on the saved crew as before.
-- **Waiting on the person's choice, none scheduled:** the 40-check cap (item 4 above). MCP's "stop the worker" landed
+- **Every follow-up the person named has landed.** The 40-check cap (item 4 above) landed as CHECK-CAP-4C (#1294). MCP's "stop the worker" landed
   as STOP-WORKER-MCP-4B (#1291), at the person's choice (21 December 2026): `reet_stop_pipeline_worker` under a new
   account switch, **May stop Factory workers**, off by default, with `confirm` and a required `request_id`, allowed on
   YOLO, not offered to Gaffer. MCP's "check the machine" landed as CHECK-MACHINE-MCP-4B (#1289), at the person's choice (21 December 2026),
   and MCP's retry now refuses a launch reet is not sure started until it is checked, also their choice. Holding a criteria-less pipeline's merge on its required checks landed as
   MERGE-CHECKS-NO-CRITERIA-4C. Ask with
-  `/anthropic-skills:askme`, with a recommendation, before starting any of them.
+  `/anthropic-skills:askme`, with a recommendation, before starting anything new.
 - `native service (ubuntu-latest)` stalled once until its 25-minute limit on #1283, with no log kept; it passed when re-run
   and is in `docs/handoffs/flaky-tests.md`.
 
@@ -86,6 +87,11 @@ Written at the end of the session that landed 4A-2 to 4C-1b, and brought up to d
   #1291), and "check the machine" is `reet_check_pipeline_launch` (CHECK-MACHINE-MCP-4B, #1289).
 - A check that never finishes keeps its pipeline's merge waiting, with the note naming it; other pipelines carry on
   (MERGE-GATE-NAMES-4C).
+- A named check can still be dropped by the machine's 12 KiB answer limit when the named checks alone (with long links)
+  fill it; it then reads as not reported and the merge waits, without the cap note (CHECK-CAP-4C). Not seen with GitHub's
+  links, which are short.
+- A machine on an older reet keeps the cap: a named check past its first 40 waits, with a note to update reet there
+  (CHECK-CAP-4C).
 
 **Still the person's:** the supervised trial (checkpoint C) needs their authorisation for a real machine, agent and repository.
 The real-user checks for 1A and 1B, stage 2's fourth item and checkpoint A stay open until there is real evidence. Do not start

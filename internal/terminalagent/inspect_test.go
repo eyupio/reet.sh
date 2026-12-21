@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -78,4 +79,45 @@ func TestGitHubInspectionDoesNotBlockLocalViews(t *testing.T) {
 		t.Fatalf("GitHub blocked local view: %+v", local)
 	}
 	next(t, got, "inspect-github-0001")
+}
+
+// A GitHub inspect that names required checks needs inspect-required-v1 as
+// well, and reaches the machine's reader with its names; without the feature
+// it is refused, and the same request naming none is served as before.
+func TestInspectNamingRequiredChecksNeedsItsFeature(t *testing.T) {
+	original := inspectWorkspace
+	var asked []string
+	inspectWorkspace = func(_ context.Context, _ string, req terminalproto.Inspect) terminalproto.InspectResult {
+		asked = req.Required
+		return terminalproto.InspectResult{CheckedAt: 1}
+	}
+	defer func() { inspectWorkspace = original }()
+	for _, tc := range []struct {
+		name, features string
+		required       []string
+		refused        bool
+	}{
+		{"older peer", terminalproto.InspectFeature, []string{"deploy"}, true},
+		{"older peer, none named", terminalproto.InspectFeature, nil, false},
+		{"newer peer", terminalproto.InspectFeature + "," + terminalproto.InspectRequiredFeature, []string{"deploy"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			asked = nil
+			handle, got, home := browseConnector(t, tc.features, nil)
+			err := handle(t.Context(), message("inspect-required-001", &terminalproto.Inspect{Dir: home, View: "github", Required: tc.required}))
+			if tc.refused {
+				if !errors.Is(err, terminalproto.ErrInvalid) {
+					t.Fatalf("not refused: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			next(t, got, "inspect-required-001")
+			if !slices.Equal(asked, tc.required) {
+				t.Fatalf("asked with %v, want %v", asked, tc.required)
+			}
+		})
+	}
 }

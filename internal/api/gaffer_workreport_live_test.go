@@ -25,7 +25,7 @@ type folderMachine struct {
 	asked []string
 }
 
-func (f *folderMachine) OutcomeWorkState(_ context.Context, _ int64, _, dir string, _ bool) (terminalproto.InspectResult, error) {
+func (f *folderMachine) OutcomeWorkState(_ context.Context, _ int64, _, dir string, _ bool, _ []string) (terminalproto.InspectResult, error) {
 	f.mu.Lock()
 	f.asked = append(f.asked, dir)
 	f.mu.Unlock()

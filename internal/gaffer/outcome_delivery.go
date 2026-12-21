@@ -67,7 +67,7 @@ func deliveryConflict(code, message string) error { return &DeliveryConflict{cod
 // request and checks. It is the same bounded, read-only read the session page
 // uses, addressed by the controller's own record of the folder.
 type DeliveryInspector interface {
-	OutcomeWorkState(ctx context.Context, uid int64, agentID, dir string, github bool) (terminalproto.InspectResult, error)
+	OutcomeWorkState(ctx context.Context, uid int64, agentID, dir string, github bool, required []string) (terminalproto.InspectResult, error)
 }
 
 // awaitsDelivery reports whether a pipeline stops for the person's delivery
@@ -207,9 +207,9 @@ func mergeGateHolds(head deliveryHead, policy projectPolicy, excused *store.Gaff
 	case 0:
 		return true, "", false
 	case 1:
-		return false, "Ready to merge. Waiting for the check " + running[0] + " to finish on the commit you accepted.", true
+		return false, "Ready to merge. Waiting for the check " + running[0] + " to finish on the commit you accepted." + facts.cappedWords(), true
 	}
-	return false, "Ready to merge. Waiting for the checks " + namesAnd(running) + " to finish on the commit you accepted.", true
+	return false, "Ready to merge. Waiting for the checks " + namesAnd(running) + " to finish on the commit you accepted." + facts.cappedWords(), true
 }
 
 // requiredChecksHold is the merge gate of a pipeline with no acceptance
@@ -250,9 +250,9 @@ func (s *Service) requiredChecksHold(ctx context.Context, o store.GafferOutcome,
 	case 0:
 		return true, "", false
 	case 1:
-		return false, "Ready to merge. Waiting for the check " + running[0] + " to finish on " + at + ".", true
+		return false, "Ready to merge. Waiting for the check " + running[0] + " to finish on " + at + "." + facts.cappedWords(), true
 	default:
-		return false, "Ready to merge. Waiting for the checks " + namesAnd(running) + " to finish on " + at + ".", true
+		return false, "Ready to merge. Waiting for the checks " + namesAnd(running) + " to finish on " + at + "." + facts.cappedWords(), true
 	}
 }
 
@@ -263,12 +263,23 @@ func (s *Service) requiredChecksHold(ctx context.Context, o store.GafferOutcome,
 // checks (every check, unless the policy names some), the review threads open
 // and a change request, where the policy does not allow them. running are the
 // required checks still running or not reported yet, which only make the
-// merge wait.
+// merge wait. capped marks a required check not reported by a machine that
+// cut its list of checks without putting the named ones first (one that
+// predates inspect-required-v1), so the check may be past that cut.
 type policyFacts struct {
 	hard             string
 	failing, running []string
 	threads          int
-	changes          bool
+	changes, capped  bool
+}
+
+// cappedWords is what a wait adds when a required check may be past the
+// machine's cap (the person's choice, 21 December 2026).
+func (f policyFacts) cappedWords() string {
+	if !f.capped {
+		return ""
+	}
+	return " This machine reports only its first " + strconv.Itoa(terminalproto.MaxInspectChecks) + " checks, so a required check may be past them. Update reet on the machine."
 }
 
 // policyFor reads the facts from GitHub's pull request at head. What an older
@@ -303,6 +314,8 @@ func policyFor(head deliveryHead, policy projectPolicy) policyFacts {
 		tone := "pending" // a required check not reported yet
 		if check, ok := live[name]; ok {
 			tone = checkTone(check.State)
+		} else if p.More && !p.RequiredFirst {
+			f.capped = true
 		}
 		switch tone {
 		case "bad":
@@ -567,13 +580,21 @@ func (s *Service) readDeliveryHead(ctx context.Context, o store.GafferOutcome, i
 	if inspector == nil {
 		return deliveryHead{state: commitUnreachable, note: "Remote sessions are disabled on this controller, so the reviewed commit cannot be read."}
 	}
+	// The project's named checks go with a GitHub read, so a machine that
+	// knows them reports them first and its cap on checks drops none.
+	var required []string
+	if github {
+		if policy := s.deliveryPolicy(o); !policy.unread {
+			required = policy.Checks()
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, deliveryReadWait)
 	defer cancel()
 	var got terminalproto.InspectResult
 	for {
 		var err error
 		agentID, _, _ := o.MachineFor(item)
-		got, err = inspector.OutcomeWorkState(ctx, o.OwnerID, agentID, item.WorkDir, github)
+		got, err = inspector.OutcomeWorkState(ctx, o.OwnerID, agentID, item.WorkDir, github, required)
 		if err != nil {
 			return deliveryHead{state: commitUnreachable, note: "The machine could not be asked for the commit this work is at. Try again when it is online."}
 		}

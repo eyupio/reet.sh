@@ -266,6 +266,9 @@ type Capabilities struct {
 	// the machine then reports a terminal agent's question and takes answers.
 	TerminalQuestion bool `json:"terminalQuestion,omitempty"`
 	Inspect          bool `json:"inspect,omitempty"`
+	// InspectRequired is sent only when inspect-required-v1 was negotiated,
+	// with Inspect: a GitHub inspect may then name the checks to report first.
+	InspectRequired bool `json:"inspectRequired,omitempty"`
 	// TerminalCommand is sent only when terminal-command-v1 was negotiated:
 	// the machine can type one literal command and Enter into a running session.
 	TerminalCommand bool `json:"terminalCommand,omitempty"`
@@ -356,6 +359,9 @@ func (c Capabilities) Validate() error {
 	}
 	if c.ModelsRefresh {
 		features = append(features, ModelsRefreshFeature)
+	}
+	if c.InspectRequired {
+		features = append(features, InspectRequiredFeature)
 	}
 	for _, tool := range c.Tools {
 		if tool == "antigravity" {
@@ -499,6 +505,9 @@ func (c Capabilities) ValidateFor(features string) error {
 		return ErrInvalid
 	}
 	if c.SessionMCP && !SupportsSessionMCP(features) {
+		return ErrInvalid
+	}
+	if c.InspectRequired && !(c.Inspect && SupportsInspectRequired(features)) {
 		return ErrInvalid
 	}
 	unsupported := c.ACPAgents != nil && !SupportsACPAgents(features)

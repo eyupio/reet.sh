@@ -23,7 +23,7 @@ handoff entry in `log/`, a changelog fragment where a person would notice, merge
 | 4D-1 One limit on send-backs | SEND-BACK-LIMIT-4D | Merged in #1273 |
 | 4D-2 A failed gate tells the worker | GATE-SENDS-BACK-4D | Merged in #1275 |
 | 4D-3 Evidence outlives the session | ACCEPTANCE-KEPT-4D | Merged in #1276 |
-| Checkpoint C supervised trial | | Not run. Needs authorisation for a real machine, agent and repository |
+| Checkpoint C supervised trial | CHECKPOINT-C-PLAN | Planned in [checkpoint-c.md](checkpoint-c.md). Not run. Needs authorisation for a real machine, agent and repository |
 
 Update this table in the pull request that lands a slice.
 
@@ -46,7 +46,8 @@ Written at the end of the session that landed 4A-2 to 4C-1b, and brought up to d
    (GATE-SENDS-BACK-4D): a merge gate that finds the worker's to put right sends the pipeline back to its work stage,
    inside the limit. ~~4D-3~~ landed (ACCEPTANCE-KEPT-4D): the latest acceptance and its evidence survive the history
    trim. **Every planned slice of stage 4 has landed.** What is left is checkpoint C's supervised trial, which needs the
-   person's authorisation for a real machine, agent and repository; stage 5 is not to start before it.
+   person's authorisation for a real machine, agent and repository; its plan is [checkpoint-c.md](checkpoint-c.md). Stage 5
+   is not to start before it.
 4. **Follow-up, not scheduled:** the project's delivery policy holds only pipelines with acceptance criteria. Holding the
    merge of a pipeline without criteria on its required checks was left out of 4C-2a by the person's choice
    (20 December 2026). The merge stage's own instruction stays stricter than a relaxed policy, also by choice. The

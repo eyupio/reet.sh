@@ -128,7 +128,7 @@ jobs:
   terminal-browser:
     needs: [terminal-ui]
     if: ${{ always() }}
-    runs-on: ubuntu-latest
+    runs-on: zoomies-linux-x64
     timeout-minutes: 5
     steps:
       - name: Every shard passed

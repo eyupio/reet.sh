@@ -667,7 +667,16 @@ func vmGB(bytes int64, up bool) string {
 // vmSecret reads a value without showing it: typed at a prompt that does not
 // echo, or piped. It is never an argument, which a process list would show.
 func vmSecret(name string, out io.Writer) (string, error) {
-	if clientconfig.Interactive(vmSecretIn) {
+	if vmAtTerminal() {
+		if name == "GH_TOKEN" {
+			if token := vmGHToken(); token != "" {
+				// The machine is signed in to GitHub already: its token is offered first, never shown.
+				yes, err := vmConfirm(vmSecretIn, out, "This machine's gh is signed in to GitHub. Hand each VM its token? It reaches every repository that sign-in can", "yes")
+				if err != nil || yes {
+					return token, err
+				}
+			}
+		}
 		value, err := clientconfig.Require("", "Value for "+name, true, vmSecretIn, out)
 		// A terminal keeps at most 4095 bytes of a line, and drops the rest without saying so.
 		if err == nil && len(value) >= 4095 {

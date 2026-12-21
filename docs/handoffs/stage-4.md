@@ -23,6 +23,7 @@ handoff entry in `log/`, a changelog fragment where a person would notice, merge
 | 4D-1 One limit on send-backs | SEND-BACK-LIMIT-4D | Merged in #1273 |
 | 4D-2 A failed gate tells the worker | GATE-SENDS-BACK-4D | Merged in #1275 |
 | 4D-3 Evidence outlives the session | ACCEPTANCE-KEPT-4D | Merged in #1276 |
+| Follow-up: the verify stage takes the dialog's crew | VERIFY-CREW-4C | Merged in #1283 |
 | Checkpoint C supervised trial | CHECKPOINT-C-PLAN | Planned in [checkpoint-c.md](checkpoint-c.md). Not run. Needs authorisation for a real machine, agent and repository |
 
 Update this table in the pull request that lands a slice.
@@ -57,8 +58,6 @@ Written at the end of the session that landed 4A-2 to 4C-1b, and brought up to d
 
 **Known gaps left open on purpose** (each named in its handoff entry):
 
-- New Factory outcome applies a work order's crew in the browser only to the stages it shows, so its verify stage stays on the
-  outcome's agent (INDEPENDENT-VERIFY-4C).
 - MCP has no "check the machine" or "stop the worker" tool (UNCERTAIN-LAUNCH-4B, NOT-FOLLOWED-4B).
 - A check that never finishes keeps its pipeline's merge waiting, with the note naming it; other pipelines carry on
   (MERGE-GATE-NAMES-4C).

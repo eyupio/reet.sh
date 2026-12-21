@@ -24,7 +24,7 @@
   import WorkspaceDialog from './terminal/WorkspaceDialog.svelte'
   import { readFloorDefaults, writeFloorDefaults } from './gafferFloor'
   import { BUILT_IN_GOAL_PROMPTS } from './gafferPrompts'
-  import { CREW_TIERS, DEFAULT_STAGES, defaultTier, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, planBlocker, previousPlan, replyBlocker, stagePlan, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanStageWorker, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, controllerPrompt, withTask, workOrderKind, workOrderSummary, privateHost, sheetSummary, tierReasons, steerLabel, steerOrder, continuesOf, headerValue, withContinues, stageInSentence, withStageWorker, withStageSkills, pathwayStageKey, withPathwayOverride, pathwayStageOverridesPayload, matchedStageSkills, checkedStage, startsOn, type CrewOptions, type CrewTier, type WorkOrder } from './gafferOutcome'
+  import { CREW_TIERS, DEFAULT_STAGES, defaultTier, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, planBlocker, previousPlan, replyBlocker, stagePlan, withVerify, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanStageWorker, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, controllerPrompt, withTask, workOrderKind, workOrderSummary, privateHost, sheetSummary, tierReasons, steerLabel, steerOrder, continuesOf, headerValue, withContinues, stageInSentence, withStageWorker, withStageSkills, pathwayStageKey, withPathwayOverride, pathwayStageOverridesPayload, matchedStageSkills, checkedStage, startsOn, type CrewOptions, type CrewTier, type WorkOrder } from './gafferOutcome'
   import { copyLater } from './clipboard'
   import StageParts from './factory/StageParts.svelte'
   import AssignmentBatch from './factory/AssignmentBatch.svelte'
@@ -533,7 +533,7 @@
   const pathwayRuns = $derived(!pathway ? [] : resolvePathwayRuns(pathway, savedCrew, { tool, model, effort }, crewKnown))
   const pathwayRunsByPipeline = $derived(!pathway ? [] : sessions.map(item => pathwayRunsOf(item)))
   // The stages each pipeline sends under standard stages; the start's body is built from these.
-  const sentStages = $derived(sessions.map(item => withReportedEfforts(stagePlan(item.stages ?? DEFAULT_STAGES, crewSent, machine?.capabilities?.acpProvider === true, item), machine?.capabilities ? efforts : null)))
+  const sentStages = $derived(sessions.map(item => withReportedEfforts(stagePlan(withVerify(item.stages ?? DEFAULT_STAGES, cleanCriteria(item.criteria).length > 0), crewSent, machine?.capabilities?.acpProvider === true, item), machine?.capabilities ? efforts : null)))
   const agentsOf = (plan: { tool: string; backup?: { tool: string }; moreBackups?: { tool: string }[] }[]) => plan.flatMap(one => [one.tool, one.backup?.tool ?? '', ...(one.moreBackups ?? []).map(spare => spare.tool)]).filter(Boolean)
   // Every agent the start can use, as the controller counts them for folder trust and YOLO: the outcome's own agent, and the
   // first choice and backups of each stage it sends, so a tier no stage uses counts for nothing. A template's stages run on
@@ -563,7 +563,7 @@
     return { ...summary, blocker }
   })
   // Every stage, and every part of a split stage, with the readiness of its custom worker or its tier.
-  const launch = $derived(pathwayLaunch ?? launchSummary(sessions.flatMap(item => (item.stages ?? []).flatMap(kind => {
+  const launch = $derived(pathwayLaunch ?? launchSummary(sessions.flatMap(item => withVerify(item.stages ?? [], cleanCriteria(item.criteria).length > 0).flatMap(kind => {
     const split = stageParts(item, kind), stage = stageLabel(kind)
     if (split.length > 1) {
       return split.map(part => part.worker?.tool

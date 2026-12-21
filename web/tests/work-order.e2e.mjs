@@ -202,9 +202,11 @@ try{
         expect(body.objective).toBe(order.objective);expect(body.projectId).toBe('p-reports')
         expect(stagesOf(body).map(s=>[s.kind,s.part??'',s.tier,s.tool,s.model,s.effort??''])).toEqual([
           ['plan','','heavy','claude','opus','high'],['code','Streaming writer','heavy','claude','opus','high'],['code','Endpoint and auth','heavy','claude','opus','high'],
-          ['review','','standard','codex','',''],['test','','standard','codex','',''],['pr','','light','opencode','','']])
+          ['review','','standard','codex','',''],['test','','standard','codex','',''],['pr','','light','opencode','',''],
+          // The verify stage its criteria add is sent too, on the order's Heavy suggestion rather than the saved crew.
+          ['verify','','heavy','claude','opus','high']])
         // The saved Heavy backup rides along with the suggestion; the other tiers had none.
-        expect(stagesOf(body).map(s=>s.backup?.tool??'')).toEqual(['claude','claude','claude','','',''])
+        expect(stagesOf(body).map(s=>s.backup?.tool??'')).toEqual(['claude','claude','claude','','','','claude'])
         // The order gave its tiers no reasons, so none is sent.
         expect(stagesOf(body).some(s=>s.tierWhy||s.tierWhyFrom)).toBe(false)
         expect(body.sessions[0].criteria).toEqual(order.sessions[0].criteria)
@@ -236,7 +238,7 @@ try{
       await dialog.getByRole('button',{name:/^Approve and start/}).click()
       await expect.poll(()=>f.box.approved.length).toBe(1)
       const stages=stagesOf(f.box.approved[0])
-      expect(stages.map(s=>[s.kind,s.tool])).toEqual([['plan','opencode'],['code','opencode'],['code','opencode'],['review','opencode'],['test','opencode'],['pr','claude']])
+      expect(stages.map(s=>[s.kind,s.tool])).toEqual([['plan','opencode'],['code','opencode'],['code','opencode'],['review','opencode'],['test','opencode'],['pr','claude'],['verify','opencode']])
       // The saved Heavy backup is back with the saved crew.
       expect(stages[0].backup?.tool).toBe('claude')
       expect(w.errors).toEqual([])
@@ -278,7 +280,8 @@ try{
           ['code','Endpoint and auth','heavy','claude','codex','opencode','',''],
           ['review','','standard','codex','','','',''],
           ['test','','heavy','claude','codex','opencode','parses untrusted input, twice','work-order'],
-          ['pr','','light','opencode','','','','']])
+          ['pr','','light','opencode','','','',''],
+          ['verify','','heavy','claude','codex','opencode','','']])
       }
       expect(w.errors).toEqual([])
     }finally{await w.context.close()}
@@ -526,7 +529,7 @@ try{
         expect(body.sessions.map(s=>s.title)).toEqual(['Export endpoint'])
         expect(body.sessions[0].criteria).toEqual(order.sessions[0].criteria)
         // The same stages a start sends: kinds, parts, briefs and tiers, on the saved crew as the add request uses it.
-        expect(body.sessions[0].stages.map(s=>[s.kind,s.part??'',s.tier,s.tool])).toEqual([['plan','','heavy','opencode'],['code','Streaming writer','heavy','opencode'],['code','Endpoint and auth','heavy','opencode'],['review','','standard','opencode'],['test','','standard','opencode'],['pr','','light','opencode']])
+        expect(body.sessions[0].stages.map(s=>[s.kind,s.part??'',s.tier,s.tool])).toEqual([['plan','','heavy','opencode'],['code','Streaming writer','heavy','opencode'],['code','Endpoint and auth','heavy','opencode'],['review','','standard','opencode'],['test','','standard','opencode'],['pr','','light','opencode'],['verify','','heavy','opencode']])
         expect(body.sessions[0].stages[1].brief).toBe('Write rows as they are read, never the whole file in memory.')
         expect(JSON.stringify(body)).not.toMatch(/"(yolo|trust|autoMerge)":true/)
         expect(f.box.approved).toEqual([])
@@ -844,7 +847,9 @@ try{
       await expect(pipes.locator('.sheet-title')).toHaveText('Export endpoint')
       await expect(dialog.locator('.control-mode')).toContainText('External contract')
       const rows=pipes.locator('.assignment .row')
-      await expect(rows).toHaveCount(6)
+      // The verify stage its criteria add is a row of its own, on the Heavy worker.
+      await expect(rows).toHaveCount(7)
+      await expect(rows.nth(6)).toContainText('Verify')
       await expect(rows.nth(1)).toContainText('Streaming writer')
       await expect(rows.nth(1)).toContainText('Claude Code')
       await expect(rows.nth(1)).toContainText('opus')
@@ -852,7 +857,7 @@ try{
       await expect(rows.nth(3)).toContainText('Codex')
       const criteria=pipes.locator('details.sheet-criteria')
       await expect(criteria.locator('summary')).toHaveText('2 acceptance criteria')
-      await expect(dialog.locator('p.launch')).toContainText('On workshop: 6 of 6 stages ready.')
+      await expect(dialog.locator('p.launch')).toContainText('On workshop: 7 of 7 stages ready.')
       await expect(dialog.locator('.sheet-access')).toContainText('Decisions: Ask me · 12 reviews · 24 hours')
       await expect(dialog.getByRole('radiogroup',{name:'Approvals',exact:true})).toBeVisible()
       await expect(dialog.getByText('YOLO, folder trust and merging by itself are yours to choose. A work order cannot turn them on.',{exact:true})).toBeVisible()
@@ -892,7 +897,7 @@ try{
       await dialog.getByRole('button',{name:'Review 1 pipeline',exact:true}).click()
       await expect(dialog.getByRole('heading',{name:'Confirm launch'})).toBeFocused()
       const rows=dialog.locator('.check-pipeline .assignment')
-      await expect(rows).toHaveCount(6)
+      await expect(rows).toHaveCount(7)
       await expect(rows.nth(0).locator('.row')).toContainText('sonnet')
       await expect(rows.nth(0).locator('.issue')).toHaveText('Check · Starts on sonnet instead of opus.')
       await expect(rows.nth(3).locator('.row')).toContainText('gpt-5.3-codex (your default)')
@@ -1010,7 +1015,8 @@ try{
       await dialogFits(page)
       await panel.getByRole('button',{name:'Apply to 1 stage',exact:true}).click()
       await expect(dialog.locator('.assignment').nth(1)).toContainText('opus')
-      await expect(dialog.locator('.assignment').nth(7)).toContainText(model)
+      // The second pipeline's Streaming writer, after the first pipeline's seven rows (its verify stage included).
+      await expect(dialog.locator('.assignment').nth(8)).toContainText(model)
       await dialogFits(page)
       expect(f.box.approved).toHaveLength(0)
       expect(w.errors).toEqual([])
@@ -1027,7 +1033,8 @@ try{
       const panel=dialog.getByRole('group',{name:'Change assignments'})
       await expect(panel.locator('input:checked')).toHaveCount(1)
       await panel.getByRole('button',{name:'Select Heavy'}).click()
-      await expect(panel.locator('.loss')).toHaveCount(4)
+      // Plan, both code parts, test and the verify stage the criteria add.
+      await expect(panel.locator('.loss')).toHaveCount(5)
       await expect(panel.locator('.loss').first()).toContainText('Codex, then OpenCode')
       await panel.getByLabel('Agent',{exact:true}).selectOption('claude')
       await panel.getByLabel('Model',{exact:true}).selectOption('claude-model')
@@ -1035,7 +1042,7 @@ try{
       await dialogFits(page)
       const first=dialog.locator('.assignment').first()
       await expect(first).toContainText('opus')
-      await panel.getByRole('button',{name:'Apply to 4 stages'}).click()
+      await panel.getByRole('button',{name:'Apply to 5 stages'}).click()
       await expect(first).toContainText('claude-model')
       await dialog.getByText('Reset pipelines',{exact:true}).click()
       await dialog.getByRole('button',{name:'Restore original pipelines'}).click()
@@ -1048,7 +1055,7 @@ try{
       await dialog.getByRole('button',{name:/^Approve and start/}).click()
       await expect.poll(()=>f.box.approved.length).toBe(1)
       const stages=stagesOf(f.box.approved[0])
-      expect(stages.filter(s=>s.tier==='heavy').map(s=>[s.model,s.effort,!!s.backup])).toEqual(Array(4).fill(['claude-model','medium',false]))
+      expect(stages.filter(s=>s.tier==='heavy').map(s=>[s.model,s.effort,!!s.backup])).toEqual(Array(5).fill(['claude-model','medium',false]))
       expect(stages[3].tool).toBe('codex')
       expect(w.errors).toEqual([])
     }finally{await w.context.close()}

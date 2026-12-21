@@ -46,8 +46,9 @@ func gafferToolGroup(name string, readOnly bool) string {
 // Nor are the two that take the person's decisions for them: Gaffer decides
 // for an outcome only when the person gave it that outcome's decisions. Nor are the two that choose a started
 // stage's crew or skills: a Gaffer connection has no permission to choose a crew, so each would always be refused.
+// Nor is stopping a worker, which is the person's or a connection's they allowed (the person's choice).
 func gafferToolOffered(name string) bool {
-	return !mcpWorkerTool(name) && !mcpContextTool(name) && !mcpFactoryDecisions[name] && mcpCrewChanges[name] == ""
+	return !mcpWorkerTool(name) && !mcpContextTool(name) && !mcpFactoryDecisions[name] && mcpCrewChanges[name] == "" && name != "reet_stop_pipeline_worker"
 }
 
 // gafferToolReturnsSessionText reports whether a tool's answer can carry

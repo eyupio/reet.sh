@@ -42,12 +42,12 @@ jobs:
     runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'zoomies-linux-x64' }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -79,7 +79,7 @@ jobs:
       matrix:
         shard: [store, api-1, api-2, gaffer-1, gaffer-2, rest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install tmux when the runner lacks it
         run: |
           if command -v tmux >/dev/null; then tmux -V; exit 0; fi
@@ -91,11 +91,11 @@ jobs:
             $as_root apt-get install -y --no-install-recommends tmux
           fi
           tmux -V
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -126,27 +126,28 @@ jobs:
     needs: test
     if: github.event_name != 'pull_request'
     runs-on: zoomies-linux-x64
+    timeout-minutes: 70
     permissions:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The two platforms' Go builds each compile modernc.org/libc, which takes over a gigabyte, and
       # BuildKit ran them side by side: on a runner with about 3 GB between the job and its Docker
       # daemon the compiler was killed ("cannot allocate memory"). One build step at a time keeps the
       # peak to a single compile; the cost is a minute or two of wall-clock.
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           buildkitd-config-inline: |
             [worker.oci]
               max-parallelism = 1
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/${{ github.repository }}
           # `latest` is what docker-compose.yml pulls by default, so it moves only on a stable release tag
@@ -158,7 +159,7 @@ jobs:
             type=raw,value=dev,enable={{is_default_branch}}
             type=semver,pattern=v{{version}}
             type=sha,prefix=sha-
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64,linux/arm64

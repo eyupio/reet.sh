@@ -247,6 +247,8 @@
         <p class="hint merges-hint" id="decisions-hint">Turn this on only for clients you trust: they could then allow what a stage agent asks to run on your machine, answer its questions and accept its work for you.</p>
         <label class="check merges"><input type="checkbox" checked={access.factory.approveMerges} disabled={busy} aria-describedby="merges-hint" onchange={(e) => allowFactory('approveMerges', e.currentTarget, e.currentTarget.checked ? 'Connections may now approve Factory merges.' : 'Connections may no longer approve Factory merges.')} />May approve Factory merges</label>
         <p class="hint merges-hint" id="merges-hint">Turn this on only for clients you trust: an agent could then approve its own work.</p>
+        <label class="check merges"><input type="checkbox" checked={access.factory.stopWorkers} disabled={busy} aria-describedby="stop-hint" onchange={(e) => allowFactory('stopWorkers', e.currentTarget, e.currentTarget.checked ? 'Connections may now stop Factory workers.' : 'Connections may no longer stop Factory workers.')} />May stop Factory workers</label>
+        <p class="hint merges-hint" id="stop-hint">Lets a client end the session of a pipeline nothing follows, as Stop the worker does on the Factory page. Its history is kept, what it wrote stays in its folder, and nothing is merged.</p>
       </section>
     {/if}
 

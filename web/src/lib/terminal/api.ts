@@ -333,13 +333,25 @@ export function terminalArchiveBody(state: SessionState): string {
 export function discardWorktreeBody(w: UnsavedWorktree): string {
   return `This session's worktree has ${w.changed} uncommitted change${w.changed === 1 ? '' : 's'}${w.unpushed ? ` and ${w.unpushed} unpushed commit${w.unpushed === 1 ? '' : 's'} (the branch is kept)` : ''}. Removing the session deletes those uncommitted changes.`
 }
-/** Remove a session from history. Its worktree is removed with it; uncommitted changes need `confirmUnsaved` to say yes, and the session is never removed while its worktree stays behind. */
-export async function archiveTerminal(id: string, confirmUnsaved?: (w: UnsavedWorktree) => boolean | Promise<boolean>): Promise<void> {
+/** The question asked when a session's worktree cannot be reached: the person can still remove the session and leave its worktree behind. */
+export function unreachableWorktreeBody(message: string): string {
+  return `${message} Remove the session from history anyway? Its worktree stays on the machine, and its branch is kept.`
+}
+/** Remove a session from history. Its worktree is removed with it; uncommitted changes need `confirmUnsaved` to say yes, and a worktree that cannot be reached needs `confirmUnreachable`, which leaves it behind. */
+export async function archiveTerminal(id: string, confirmUnsaved?: (w: UnsavedWorktree) => boolean | Promise<boolean>, confirmUnreachable?: (message: string) => boolean | Promise<boolean>): Promise<void> {
   const path = `/api/v2/terminal/sessions/${encodeURIComponent(id)}/archive`
   try { await terminalRequest(path, { method: 'POST', body: '{}' }) } catch (e) {
-    if (!(e instanceof TerminalError) || e.code !== 'worktree_unsaved' || !e.worktree || !confirmUnsaved || !(await confirmUnsaved(e.worktree))) throw e
-    const w = e.worktree
-    await terminalRequest(path, { method: 'POST', body: JSON.stringify({ discard: true, changed: w.changed, unpushed: w.unpushed, fingerprint: w.fingerprint }) })
+    if (!(e instanceof TerminalError)) throw e
+    if (e.code === 'worktree_unsaved' && e.worktree && confirmUnsaved && (await confirmUnsaved(e.worktree))) {
+      const w = e.worktree
+      await terminalRequest(path, { method: 'POST', body: JSON.stringify({ discard: true, changed: w.changed, unpushed: w.unpushed, fingerprint: w.fingerprint }) })
+      return
+    }
+    if (e.code === 'worktree_unreachable' && confirmUnreachable && (await confirmUnreachable(e.message))) {
+      await terminalRequest(path, { method: 'POST', body: JSON.stringify({ discard: true }) })
+      return
+    }
+    throw e
   }
 }
 /** Choose one option of the dialog a terminal agent waits on. Never throws: the result says what happened, and `sentence` is the server's own words. */

@@ -1,0 +1,1 @@
+- Removing a session from history when its machine or microVM cannot be reached now offers to remove it anyway after a confirmation. The worktree stays on that machine and its branch is kept.

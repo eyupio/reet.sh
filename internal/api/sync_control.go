@@ -439,6 +439,20 @@ func (s *server) goneVM(uid int64, agentID string) string {
 	return ""
 }
 
+// agentEnrolled reports whether the account still has an enrolment record for agentID.
+func (s *server) agentEnrolled(uid int64, agentID string) bool {
+	agents, err := s.st.SyncAgentsWithVMsFor(uid)
+	if err != nil {
+		return true
+	}
+	for _, a := range agents {
+		if a.ID == agentID {
+			return true
+		}
+	}
+	return false
+}
+
 // controlSyncJob cancels a job that has not started.
 func (s *server) controlSyncJob(w http.ResponseWriter, r *http.Request) {
 	var in struct{ ID, Action string }

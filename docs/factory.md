@@ -678,7 +678,8 @@ per line; the others are then not held against a delivery, and a named check tha
 the merge. A named check is also waited for while the branch has no pull request. A machine reports at most 40 checks of a
 pull request, and puts the named ones first, so a pull request with more checks never hides one. A machine on an older
 reet does not, so a named check past its first 40 reads as not reported and the merge waits, with a note saying so: update
-reet on that machine. Each of the other three can be allowed for the
+reet on that machine. A pull request GitHub gives no head commit for has no checks that can be read as the work's, so
+the merge waits for one. Each of the other three can be allowed for the
 project. Every change to the policy is recorded in Activity, and so is a project added with a policy of its own. If the
 project cannot be read (it was removed, say), its deliveries are held for you: accepting is refused and nothing merges,
 saying why, and you can still send the work back or stop the outcome. A project can also allow overriding the policy. The card then says what holds the delivery back, and

@@ -180,7 +180,7 @@ try {
    if(low)await expect(line).toHaveClass(/low/);else await expect(line).not.toHaveClass(/low/)
    // The words a screen reader gets carry the whole sentence, not only the figure.
    if(usage)await expect(line.locator('.vh')).toContainText('OpenCode reports')
-   const top=await panel.evaluate(el=>Math.round([...el.querySelectorAll('.panel-body h4')].find(n=>n.textContent.trim().toLowerCase()==='workspace changes').getBoundingClientRect().top))
+   const top=await panel.evaluate(el=>Math.round(el.querySelector('.change-summary').getBoundingClientRect().top))
    tops[width]??=top;expect(top,`${name} at ${width}px: the sections under the usage line moved`).toBe(tops[width])
    expect(await panel.evaluate(el=>{const n=el.querySelector('.usage-line');return n.scrollWidth<=n.clientWidth+1&&parseFloat(getComputedStyle(n).fontSize)>=14})).toBe(true)
    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
@@ -195,7 +195,7 @@ try {
   await expect(sw.getByText('Latest agent update')).toBeVisible()
   // The pull request card is taller than the loading row it replaces, once; the baseline is taken after that.
   await expect(sw.getByRole('group',{name:'Pull request'})).toContainText('#42')
-  const pinned=()=>sw.evaluate(el=>{const top=n=>Math.round(n.getBoundingClientRect().top),h=name=>[...el.querySelectorAll('.panel-body h4')].find(n=>n.textContent.trim().toLowerCase()===name);return{changes:top(h('workspace changes')),where:top(h("where it's working")),details:top(el.querySelector('.session-details > summary'))}})
+  const pinned=()=>sw.evaluate(el=>{const top=n=>Math.round(n.getBoundingClientRect().top),h=name=>[...el.querySelectorAll('.panel-body h4')].find(n=>n.textContent.trim().toLowerCase()===name);return{changes:top(el.querySelector('.change-summary')),where:top(h("where it's working")),details:top(el.querySelector('.session-details > summary'))}})
   const settle=()=>sp.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))))
   const baseline=await pinned()
   expect(Object.values(baseline),`${width}px: every block was found for the baseline`).not.toContain(null)
@@ -771,51 +771,40 @@ try {
   const withPull = over => open(1600,'dark',true,null,{pull:{mergeable:'CONFLICTING',review:'CHANGES_REQUESTED',base:'main',lastPushAt:Date.now()-4*60000,...detail(),...over}})
   {
    const {page,context,panel,errors,box,calls}=await withPull({})
-   const card=panel.getByRole('group',{name:'Pull request'}),fold=card.locator('details.more'),summary=fold.locator('summary')
-   const isOpen=()=>fold.evaluate(d=>d.open)
-   // Folded by default: the summary holds what a person scans for, and the rest waits behind Details.
+   const card=panel.getByRole('group',{name:'Pull request'}),view=panel.getByRole('tabpanel')
+   // The card holds what a person scans for. What the pull request needs next is the Progress block's to say, and the rest is in the GitHub view.
    await expect(card).toContainText('#42 · open');await expect(card.locator('.title')).toHaveText('Improve the session workspace')
    await expect(card.locator('.title')).toHaveAttribute('title','Improve the session workspace')
-   await expect(card).toContainText('Resolve merge conflicts')
+   await expect(card).not.toContainText('Resolve merge conflicts')
    await expect(card.getByRole('img',{name:'Checks: 1 failing, 1 running, 1 passed',exact:true})).toBeVisible()
    await expect(card.locator('.summary-facts .review')).toHaveText('Changes requested')
    await expect(card.locator('.summary-facts .conflicts')).toHaveText('Conflicts')
-   await expect(card.getByRole('link',{name:'Open pull request'})).toHaveAttribute('href','https://github.com/example/project/pull/42')
-   expect(await isOpen(),'the Details fold starts closed').toBe(false)
-   await expect(summary).toHaveText('Details');await expect(summary).toBeVisible()
-   for(const hidden of [card.getByText('1 failing',{exact:true}),card.getByText('1 approved · changes requested by 1'),card.getByText('3 open threads'),card.getByText('pushed 4m ago'),card.getByRole('link',{name:'Open failing check'}),card.getByRole('link',{name:'Open review'}),card.getByRole('button',{name:'Copy pull request link'}),card.getByRole('button',{name:'Full detail'})])await expect(hidden,'a secondary fact or action shows while the fold is closed').toBeHidden()
-   // Details opens the fold with the keyboard as well as the pointer, and holds every secondary fact and action.
-   await summary.focus();await page.keyboard.press('Enter')
-   await expect.poll(isOpen,'Details opened the fold').toBe(true)
-   await expect(card.getByText('1 failing',{exact:true})).toBeVisible();await expect(card.getByText('1 running',{exact:true})).toBeVisible();await expect(card.getByText('1 passed',{exact:true})).toBeVisible()
-   await expect(card.getByRole('img',{name:'1 failing, 1 running, 1 passed',exact:true})).toBeVisible()
-   await expect(card.getByText('1 approved · changes requested by 1')).toBeVisible()
-   await expect(card.getByText('3 open threads')).toBeVisible()
-   await expect(card.getByText('Conflicts with main')).toBeVisible()
-   await expect(card).toContainText('+45');await expect(card).toContainText('13')
-   await expect(card.getByText('pushed 4m ago')).toBeVisible()
-   await expect(card).not.toContainText('can merge')
-   await expect(card.getByRole('link',{name:'Open failing check'})).toHaveAttribute('href','https://github.com/example/project/actions/runs/1')
-   await expect(card.getByRole('link',{name:'Open review'})).toHaveAttribute('href','https://github.com/example/project/pull/42')
+   await expect(card.locator('details, a'),'the card repeats neither the fold nor the link the Progress block and the GitHub view hold').toHaveCount(0)
+   await expect(panel.getByRole('link',{name:'Open pull request'})).toHaveCount(1)
+   // Full detail opens the GitHub view, with the keyboard as well as the pointer; every secondary fact and action is there.
+   await card.getByRole('button',{name:'Full detail'}).focus();await page.keyboard.press('Enter')
+   await expect(panel.getByRole('tab',{name:/^GitHub/})).toHaveAttribute('aria-selected','true')
+   await expect(view.getByText('1 failing',{exact:true})).toBeVisible();await expect(view.getByText('1 running',{exact:true})).toBeVisible();await expect(view.getByText('1 passed',{exact:true})).toBeVisible()
+   await expect(view.getByRole('img',{name:'1 failing, 1 running, 1 passed',exact:true})).toBeVisible()
+   await expect(view.getByText('1 approved · changes requested by 1')).toBeVisible()
+   await expect(view.getByText('3 open threads')).toBeVisible()
+   await expect(view.getByText('Conflicts with base',{exact:true})).toHaveAttribute('title','Conflicts with main')
+   await expect(view).toContainText('+45');await expect(view).toContainText('13')
+   await expect(view.locator('.facts > div').filter({hasText:'Last push'})).toContainText('4m ago')
+   await expect(view.getByRole('link',{name:'Open failing check'})).toHaveAttribute('href','https://github.com/example/project/actions/runs/1')
+   await expect(view.getByRole('link',{name:'Open pull request'})).toHaveAttribute('href','https://github.com/example/project/pull/42')
    await context.grantPermissions(['clipboard-read','clipboard-write'])
-   await card.getByRole('button',{name:'Copy pull request link'}).click()
+   await view.getByRole('button',{name:'Copy pull request link'}).click()
    expect(await panel.evaluate(()=>navigator.clipboard.readText())).toBe('https://github.com/example/project/pull/42')
-   // The fold is the person's: neither a refresh nor the workspace's own poll closes it, while the facts inside it move on.
+   // The facts move on with a refresh and with the workspace's own poll.
    box.pull=()=>({...snapshot(),pull:{...pull().pull,mergeable:'CONFLICTING',review:'CHANGES_REQUESTED',base:'main',...detail({threads:{open:5,resolved:2}})}})
    await panel.getByRole('button',{name:'Refresh session workspace'}).click()
-   await expect(card.getByText('5 open threads')).toBeVisible()
-   expect(await isOpen(),'a refresh closed the Details fold').toBe(true)
-   // The Overview's own GitHub poll, once its cadence has passed.
+   await expect(view.getByText('5 open threads')).toBeVisible()
    const reads=()=>calls.filter(c=>c.view==='github').length,before=reads()
    box.pull=()=>({...snapshot(),pull:{...pull().pull,mergeable:'CONFLICTING',review:'CHANGES_REQUESTED',base:'main',...detail({threads:{open:6,resolved:2}})}})
    await page.clock.install();await page.clock.runFor(130000)
-   await expect.poll(reads,'the Overview polled GitHub').toBeGreaterThan(before)
-   await expect(card.getByText('6 open threads')).toBeVisible()
-   expect(await isOpen(),'a poll closed the Details fold').toBe(true)
-   await summary.click();await expect.poll(isOpen,'Details closes the fold again').toBe(false)
-   await summary.click();await expect.poll(isOpen).toBe(true)
-   await card.getByRole('button',{name:'Full detail'}).click()
-   await expect(panel.getByRole('tab',{name:/^GitHub/})).toHaveAttribute('aria-selected','true')
+   await expect.poll(reads,'the panel polled GitHub').toBeGreaterThan(before)
+   await expect(view.getByText('6 open threads')).toBeVisible()
    await expect(panel.getByText('Resolve merge conflicts')).toBeVisible()
    expect(errors).toEqual([]);await context.close()
   }
@@ -824,18 +813,18 @@ try {
    const card=panel.getByRole('group',{name:'Pull request'})
    await expect(card.locator('.summary-facts .review')).toHaveText('Approved')
    // The honest words are one tap away, never replaced by a count the machine did not read.
-   await card.locator('summary').click()
-   await expect(card.getByText('Review threads not read on this machine')).toBeVisible()
-   await expect(card).not.toContainText('No open threads');await expect(card).not.toContainText('0 open')
-   await expect(card).not.toContainText('pushed')
-   await expect(card.getByRole('link',{name:'Open review'})).toHaveCount(0)
+   await card.getByRole('button',{name:'Full detail'}).click()
+   const view=panel.getByRole('tabpanel')
+   await expect(view.getByText('Review threads not read on this machine')).toBeVisible()
+   await expect(view).not.toContainText('No open threads');await expect(view).not.toContainText('0 open')
+   await expect(view).not.toContainText('Last push');await expect(view).not.toContainText('Reviewers')
    expect(errors).toEqual([]);await context.close()
   }
   {
    const {context,panel,errors}=await withPull({threads:{open:0,resolved:0,more:true},review:'APPROVED',mergeable:'MERGEABLE'})
    const card=panel.getByRole('group',{name:'Pull request'})
-   await card.locator('summary').click()
-   await expect(card.getByText('100+ threads, not all read')).toBeVisible()
+   await card.getByRole('button',{name:'Full detail'}).click()
+   await expect(panel.getByRole('tabpanel').getByText('100+ threads, not all read')).toBeVisible()
    expect(errors).toEqual([]);await context.close()
   }
   for(const [reason,text] of [['no_pr','No pull request yet.'],['github_unavailable','GitHub status is not available on this machine.'],['timed_out','GitHub status could not be read.']]){
@@ -897,7 +886,7 @@ try {
   if(!phone)await page.locator('.session-screen').evaluate((el,w)=>el.style.setProperty('--context-width',w+'px'),width)
   await expect(panel.getByRole('group',{name:'Pull request'})).toContainText('#42')
   const settle=()=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))))
-  const pinned=()=>panel.evaluate(el=>{const top=n=>Math.round(n.getBoundingClientRect().top),h=name=>[...el.querySelectorAll('.panel-body h4')].find(n=>n.textContent.trim().toLowerCase()===name);return{tracker:top(h('progress')),pull:top(h('pull request')),changes:top(h('workspace changes')),where:top(h("where it's working")),details:top(el.querySelector('.session-details > summary'))}})
+  const pinned=()=>panel.evaluate(el=>{const top=n=>Math.round(n.getBoundingClientRect().top),h=name=>[...el.querySelectorAll('.panel-body h4')].find(n=>n.textContent.trim().toLowerCase()===name);return{tracker:top(h('progress')),pull:top(h('pull request')),changes:top(el.querySelector('.change-summary')),where:top(h("where it's working")),details:top(el.querySelector('.session-details > summary'))}})
   const baseline=await pinned()
   expect(Object.values(baseline),'every block was found for the baseline').not.toContain(null)
   const folded=()=>panel.evaluate(el=>Math.round(el.querySelector('.pull').getBoundingClientRect().height))
@@ -928,16 +917,14 @@ try {
   await expect(panel.getByRole('group',{name:'Progress'}).locator('li[data-step=merge]')).toHaveAttribute('data-state','attention')
   const fits=await panel.evaluate(el=>[...el.querySelectorAll('.tracker, .pull')].every(n=>n.scrollWidth<=n.clientWidth+1))
   expect(fits,`${theme} ${width}px: the tracker or card overflows sideways`).toBe(true)
-  // The fixed words (step labels and states, the Next and fix buttons, the card's buttons and its Details summary) are never cut, at
-  // any of these widths, with the fold closed and open.
+  // The fixed words (step labels and states, the Next and fix buttons, the card's button) are never cut, at
+   // any of these widths.
   const cutWords=()=>panel.evaluate(el=>[...el.querySelectorAll('.tracker li .label, .tracker li .word, .tracker .primary, .tracker .fix, .tracker .fix-note, .pull .btn, .pull .copy, .pull summary, .pull .summary-facts .review')].filter(n=>n.checkVisibility()&&(n.scrollWidth>n.clientWidth+1||n.scrollHeight>n.clientHeight+1)).map(n=>n.textContent.trim()))
   expect(await cutWords(),`${theme} ${width}px: a fixed word is cut`).toEqual([])
   // At 340 px and wider the five steps are one row and the two Next buttons share one; the 300 px panel has three steps over two.
   const layout=await panel.evaluate(el=>{const top=n=>Math.round(n.getBoundingClientRect().top);return{rows:new Set([...el.querySelectorAll('.tracker ol > li')].map(top)).size,buttons:top(el.querySelector('.tracker .primary'))===top(el.querySelector('.tracker .fix'))}})
   expect(layout,`${theme} ${width}px: the steps' rows and the Next buttons`).toEqual(width===300?{rows:2,buttons:false}:{rows:1,buttons:true})
-  await panel.getByRole('group',{name:'Pull request'}).locator('summary').click()
   await expect(panel.getByRole('group',{name:'Pull request'}).getByRole('button',{name:'Full detail'})).toBeVisible()
-  expect(await cutWords(),`${theme} ${width}px: a fixed word is cut in the open fold`).toEqual([])
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
   if(phone){for(const target of await panel.locator('.tracker button, .tracker a, .pull button, .pull a, .pull summary').all()){const b=await target.boundingBox();if(b)expect(b.height,'a touch target under 44px').toBeGreaterThanOrEqual(43)}}
   expect(errors).toEqual([]);await context.close()
@@ -950,7 +937,7 @@ try {
   if(!phone)await page.locator('.session-screen').evaluate((el,w)=>el.style.setProperty('--context-width',w+'px'),width)
   await expect(panel.getByRole('group',{name:'Progress'}).getByRole('button',{name:/conflicts/})).toBeVisible()
   await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))))
-  const pinned=()=>panel.evaluate(el=>{const top=n=>Math.round(n.getBoundingClientRect().top),h=name=>[...el.querySelectorAll('.panel-body h4')].find(n=>n.textContent.trim().toLowerCase()===name);return{pull:top(h('pull request')),changes:top(h('workspace changes')),where:top(h("where it's working"))}})
+  const pinned=()=>panel.evaluate(el=>{const top=n=>Math.round(n.getBoundingClientRect().top),h=name=>[...el.querySelectorAll('.panel-body h4')].find(n=>n.textContent.trim().toLowerCase()===name);return{pull:top(h('pull request')),changes:top(el.querySelector('.change-summary')),where:top(h("where it's working"))}})
   const baseline=await pinned()
   box.pull=()=>({...snapshot(),pull:{...pull().pull,state:'MERGED',mergeable:'UNKNOWN',checks:[],mergedAt:Date.now()-720000}})
   await panel.getByRole('button',{name:'Refresh session workspace'}).click()
@@ -1006,7 +993,7 @@ try {
   await expect(panel.getByRole('group',{name:'Pull request'})).toContainText('#42')
   await expect(panel.getByRole('group',{name:'You asked'})).toContainText('Rebuild the session overview')
   const settle=()=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))))
-  const pinned=()=>panel.evaluate(el=>{const top=n=>n?Math.round(n.getBoundingClientRect().top):null,h=name=>[...el.querySelectorAll('.panel-body h4')].find(n=>n.textContent.trim().toLowerCase()===name);return{run:top(el.querySelector('.run-line')),notice:top(el.querySelector('.session-summary .status-line')),facts:top(h('in progress')),latest:top(h('latest agent update')),prompt:top(h('you asked')),tracker:top(h('progress')),pull:top(h('pull request')),changes:top(h('workspace changes')),where:top(h("where it's working")),details:top(el.querySelector('.session-details > summary'))}})
+  const pinned=()=>panel.evaluate(el=>{const top=n=>n?Math.round(n.getBoundingClientRect().top):null,h=name=>[...el.querySelectorAll('.panel-body h4')].find(n=>n.textContent.trim().toLowerCase()===name);return{run:top(el.querySelector('.run-line')),notice:top(el.querySelector('.session-summary .status-line')),facts:top(el.querySelector('.command-line')),latest:top(h('latest agent update')),prompt:top(h('you asked')),tracker:top(h('progress')),pull:top(h('pull request')),changes:top(el.querySelector('.change-summary')),where:top(h("where it's working")),details:top(el.querySelector('.session-details > summary'))}})
   const baseline=await pinned()
   expect(Object.values(baseline),'every block was found for the baseline').not.toContain(null)
   const long='Allow the agent to run a command that rewrites several generated files across the whole repository before the build starts?'
@@ -1061,10 +1048,10 @@ try {
    await expect(panel.getByRole('group',{name:'You asked'})).toContainText('Rebuild the session overview')
    if(width<800)expect(await page.evaluate(()=>matchMedia('(pointer: coarse)').matches),'the phone context has a coarse pointer').toBe(true)
    expect(await small(panel),`${label}: text under 14px in the Overview`).toEqual([])
-   // The fold's own words are measured too, so it is opened first; it stays open for every state below.
-   await panel.getByRole('group',{name:'Pull request'}).locator('summary').click()
-   await expect(panel.getByRole('group',{name:'Pull request'}).getByText('pushed 4m ago')).toBeVisible()
-   expect(await small(panel),`${label}: text under 14px in the open Details fold`).toEqual([])
+   // The GitHub view's own words are measured too.
+   await panel.getByRole('group',{name:'Pull request'}).getByRole('button',{name:'Full detail'}).click()
+   await expect(panel.getByRole('tabpanel')).toContainText('4m ago')
+   expect(await small(panel),`${label}: text under 14px in the GitHub view`).toEqual([]);await panel.getByRole('tab',{name:'Overview',exact:true}).click()
    // The Last known marker on the card and the Next line, then the machine back.
    let before=box.lists
    box.offline=true;await page.evaluate(()=>window.dispatchEvent(new Event('online')))

@@ -641,7 +641,7 @@
   {
     "name": "reet_check_pipeline_launch",
     "title": "Check whether a pipeline started",
-    "description": "Requires management scope and a writer account. For a pipeline whose needs says reet is not sure it started (its launch was sent and not answered), read what its machine has reported about that launch. Nothing on the machine is changed. Never received or refused: the pipeline is left failed, to try again with reet_retry_pipeline. Started and still running: reet takes that session up and never starts a second. Started and ended since: the pipeline is left to try again afresh. Not answered yet: nothing changes; check again once the machine is connected. The answer’s note says which. Refused for a pipeline whose launch reet already knows about. Returns {data: object} as structured content and text.",
+    "description": "Requires management scope and a writer account. For a pipeline whose needs says reet is not sure it started (its launch was sent and not answered), read what its machine has reported about that launch. Nothing on the machine is changed. Never received or refused: the pipeline stays stopped (failed, or not followed at a later stage), to try again with reet_retry_pipeline. Started and still running: reet takes that session up and never starts a second. Started and ended since: the pipeline is left to try again afresh. Not answered yet: nothing changes; check again once the machine is connected. The answer’s note says which. Refused for a pipeline whose launch reet already knows about. Returns {data: object} as structured content and text.",
     "inputSchema": {
       "type": "object",
       "properties": {

@@ -37,6 +37,13 @@ func TestFactoryMCPChecksALaunchItIsNotSureStartedBeforeTryingAgain(t *testing.T
 		t.Fatalf("a refused retry changed the outcome: %+v %v", now.Sessions[0], err)
 	}
 
+	// A key the outcome does not have is named, not taken for a launch already checked.
+	for _, name := range []string{"reet_check_pipeline_launch", "reet_retry_pipeline"} {
+		if _, err := s.executeMCPFactory(ctx, write, name, map[string]any{"outcome_id": o.ID, "pipeline": "z"}); err == nil || !strings.Contains(err.Error(), `has no pipeline "z"`) {
+			t.Fatalf("%s of an unknown pipeline: %v", name, err)
+		}
+	}
+
 	out, err := s.executeMCPFactory(ctx, write, "reet_check_pipeline_launch", args)
 	if err != nil || out["applied"] != true || !strings.Contains(out["note"].(string), "Not started") {
 		t.Fatalf("check: %v %v", out, err)

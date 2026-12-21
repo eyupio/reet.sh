@@ -578,6 +578,9 @@ func mcpPipelineSeen(o store.GafferOutcome, key string, args map[string]any, don
 	return store.GafferOutcomeSession{}, errors.New("That outcome has no pipeline \"" + key + "\". Its pipelines are: " + strings.Join(keys, ", ") + ". Nothing was " + done + ".")
 }
 
+// errMCPRetryUncertain refuses a retry before its machine has answered, which would settle nothing.
+var errMCPRetryUncertain = errors.New("reet is not sure this pipeline's session started: its launch was sent and not answered. Check the machine with reet_check_pipeline_launch first; it is tried again only once reet knows. Nothing was changed.")
+
 var errRemoteSessionsOff = errors.New("Remote sessions are disabled on this controller, so the Factory cannot start or steer any.")
 
 var errFactoryForbidden = errors.New("The Factory needs a writer account, and changing it needs a connection with management access.")
@@ -809,14 +812,16 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 				return nil, err
 			}
 		}
+		// A key the outcome does not have is named as such, not as a pipeline that is not stopped or already checked.
+		if name == "reet_retry_pipeline" || name == "reet_check_pipeline_launch" {
+			if !slices.ContainsFunc(cur.Sessions, func(p store.GafferOutcomeSession) bool { return p.Key == key }) {
+				_, err := mcpPipelineSeen(cur, key, nil, "changed")
+				return nil, err
+			}
+		}
 		for _, piece := range cur.Sessions {
 			if piece.Key != key {
 				continue
-			}
-			// A launch reet cannot confirm is checked first, as on the page: a retry
-			// before its machine answers settles nothing.
-			if name == "reet_retry_pipeline" && gaffer.Uncertain(piece) {
-				return nil, errors.New("reet is not sure this pipeline's session started: its launch was sent and not answered. Check the machine with reet_check_pipeline_launch first; it is tried again only once reet knows. Nothing was changed.")
 			}
 			// Work that waits for a decision is what was shown for it. A stage
 			// agent holds the same kind of connection as the person's client,
@@ -953,8 +958,17 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		}
 		o, err = s.gafferProviders.MovePipelinePartOn(uid, id, key, str("stage"), str("part"), str("summary"), access.Connection.ID)
 	case "reet_retry_pipeline":
-		o, err = latest(func(revision int64) (store.GafferOutcome, error) {
-			return s.gafferProviders.RetryPipeline(uid, id, key, revision)
+		o, err = latest(func(int64) (store.GafferOutcome, error) {
+			// Read where the retry is applied: a launch reet cannot confirm is checked
+			// first, as on the page, and one that became so since the read above is too.
+			cur, err := s.gafferProviders.Outcome(uid, id)
+			if err != nil {
+				return cur, err
+			}
+			if slices.ContainsFunc(cur.Sessions, func(p store.GafferOutcomeSession) bool { return p.Key == key && gaffer.Uncertain(p) }) {
+				return cur, errMCPRetryUncertain
+			}
+			return s.gafferProviders.RetryPipeline(uid, id, key, cur.Revision)
 		})
 	case "reet_check_pipeline_launch":
 		o, err = latest(func(revision int64) (store.GafferOutcome, error) {

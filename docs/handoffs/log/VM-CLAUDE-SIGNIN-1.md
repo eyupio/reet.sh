@@ -77,6 +77,14 @@ headers get the stand-in back for the value last sent. Only a body of known leng
 streaming or larger body is sent once and its refusal passed on. A refusal that renewing does not change is passed on
 as it is. Tests in `vmegress/live_test.go`.
 
+### Review fixes
+
+- `PrepareClaude` writes both files into the folder `CLAUDE_CONFIG_DIR` names when it is set (resolved against the
+  session's folder when relative, as Claude Code resolves it), as `agentaccounts` reads them. Without this, a session
+  with it set lost its sign-in: the variable is no longer handed. Test `TestClaudeCodesOwnConfigFolderIsWhereItsSignInGoes`.
+- The proxy reads and renews a live sign-in only for a request that carries its stand-in (`carries`), so a slow
+  renewal no longer holds up other traffic. Test `TestOnlyARequestCarryingTheStandInRenewsIt`.
+
 ## Open
 
 - `REET_CLAUDE_PLAN` is never handed: the plan needs the profile endpoint, not asked.

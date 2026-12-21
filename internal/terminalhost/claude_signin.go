@@ -37,7 +37,21 @@ func PrepareClaude(home, dir string) {
 	}
 	handed := handedSignIns()
 	token, key := handed[claudeTokenName], handed[claudeKeyName]
-	editClaudeJSON(filepath.Join(home, ".claude.json"), func(doc map[string]any) {
+	folder, profile := filepath.Join(home, ".claude"), filepath.Join(home, ".claude.json")
+	if named := os.Getenv("CLAUDE_CONFIG_DIR"); named != "" {
+		// Claude Code keeps both files in the folder it names, which it resolves where it starts: in dir.
+		if !filepath.IsAbs(named) {
+			named = filepath.Join(dir, named)
+		}
+		if !filepath.IsAbs(named) {
+			return
+		}
+		folder, profile = named, filepath.Join(named, ".claude.json")
+		if os.MkdirAll(folder, 0o700) != nil {
+			return
+		}
+	}
+	editClaudeJSON(profile, func(doc map[string]any) {
 		doc["hasCompletedOnboarding"] = true
 		if dir != "" {
 			projects, _ := doc["projects"].(map[string]any)
@@ -58,7 +72,7 @@ func PrepareClaude(home, dir string) {
 			doc["primaryApiKey"] = key
 		}
 	})
-	credentials := filepath.Join(home, ".claude", ".credentials.json")
+	credentials := filepath.Join(folder, ".credentials.json")
 	switch {
 	case token != "":
 		scopes := strings.Fields(handed[claudeScopes])

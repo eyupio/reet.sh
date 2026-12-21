@@ -126,3 +126,30 @@ func TestClaudeStartedThroughReetReadsItsKeyFromItsOwnFile(t *testing.T) {
 		t.Fatalf("claude was given the key as a variable: %q, %v", out, err)
 	}
 }
+
+// Claude Code reads both files from the folder CLAUDE_CONFIG_DIR names, resolved where it starts.
+func TestClaudeCodesOwnConfigFolderIsWhereItsSignInGoes(t *testing.T) {
+	asVM(t)
+	handed(t, `{"CLAUDE_CODE_OAUTH_TOKEN":"sk-ant-oat01-stand-in"}`, 0o600)
+	for _, c := range []struct{ name, value, dir string }{
+		{"absolute", filepath.Join(t.TempDir(), "claude-work"), ""},
+		{"relative to the session's folder", "claude-work", t.TempDir()},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("CLAUDE_CONFIG_DIR", c.value)
+			home := t.TempDir()
+			PrepareClaude(home, c.dir)
+			folder := c.value
+			if !filepath.IsAbs(folder) {
+				folder = filepath.Join(c.dir, folder)
+			}
+			oauth, _ := readJSON(t, filepath.Join(folder, ".credentials.json"))["claudeAiOauth"].(map[string]any)
+			if oauth["accessToken"] != "sk-ant-oat01-stand-in" || readJSON(t, filepath.Join(folder, ".claude.json"))["hasCompletedOnboarding"] != true {
+				t.Fatalf("credentials %v", oauth)
+			}
+			if _, err := os.Stat(filepath.Join(home, ".claude.json")); err == nil {
+				t.Fatal("wrote beside the home's default folder too")
+			}
+		})
+	}
+}

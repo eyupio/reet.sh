@@ -2,7 +2,6 @@ package vmegress
 
 import (
 	"bytes"
-	"context"
 	"io"
 	"net/http"
 	"slices"
@@ -32,18 +31,35 @@ func (p *Proxy) store(path string) *claudesignin.Store {
 	return s
 }
 
-// resolve gives keys with each live key's current value as Real, or none when it has run out. keys is not changed.
-func (p *Proxy) resolve(ctx context.Context, keys []Key) []Key {
+// resolve gives keys with the current value as Real of each live key whose stand-in r carries, or none when it has
+// run out. Only those: renewing waits on the sign-in service, and no other request should. keys is not changed.
+func (p *Proxy) resolve(r *http.Request, keys []Key) []Key {
 	if !slices.ContainsFunc(keys, func(k Key) bool { return k.Live != "" }) {
 		return keys
 	}
 	keys = slices.Clone(keys)
 	for i, k := range keys {
-		if k.Live != "" {
-			keys[i].Real, _ = p.store(k.Live).Current(ctx, "")
+		if k.Live != "" && carries(r, k) {
+			keys[i].Real, _ = p.store(k.Live).Current(r.Context(), "")
 		}
 	}
 	return keys
+}
+
+// carries is whether k's stand-in is anywhere in r that Swap looks, base64 included.
+func carries(r *http.Request, k Key) bool {
+	for _, vals := range r.Header {
+		for _, v := range vals {
+			if _, found := swapIn(v, k); found {
+				return true
+			}
+		}
+	}
+	if r.URL == nil {
+		return false
+	}
+	_, found := swapIn(r.URL.RawQuery+" "+r.URL.Path+" "+r.URL.EscapedPath(), k)
+	return found
 }
 
 // maxRetryBody is the largest request body kept so that a request a live sign-in was refused for can be sent again.

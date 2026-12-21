@@ -216,3 +216,16 @@ func TestABodyTooLargeToKeepIsSentOnceAndNotRetried(t *testing.T) {
 		t.Fatalf("upstream saw %d requests", len(got))
 	}
 }
+
+// Renewing waits on Claude's sign-in service: a request that does not carry the stand-in must not wait with it.
+func TestOnlyARequestCarryingTheStandInRenewsIt(t *testing.T) {
+	l, send := newLive(t, liveOld, time.Now().Add(time.Minute), ok)
+	plain, _ := http.NewRequest("GET", "https://api.anthropic.com/v1/models", nil)
+	if r := send(plain); r.StatusCode != 200 || l.renews.Load() != 0 {
+		t.Fatalf("status %d after %d renewals", r.StatusCode, l.renews.Load())
+	}
+	send(liveRequest("GET", "/v1/models", ""))
+	if l.renews.Load() != 1 {
+		t.Fatalf("%d renewals for a request that carries it", l.renews.Load())
+	}
+}

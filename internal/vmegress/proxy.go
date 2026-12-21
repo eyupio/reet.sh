@@ -318,7 +318,7 @@ func (p *Proxy) forward(scheme, host string, port int, s *stream, tr http.RoundT
 				keys[i].Routes = nil
 			}
 		}
-		keys = p.resolve(r.Context(), keys)
+		keys = p.resolve(r, keys)
 		swapped, line := Swap(r, hostport, keys)
 		if line != "" {
 			refused(line)

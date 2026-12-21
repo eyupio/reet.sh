@@ -851,7 +851,7 @@
           <div class="pick-actions">
             <button type="button" class="btn quiet" onclick={cancelTerminal}>Cancel</button>
             <button type="button" class="btn primary" disabled={!machine || !!readiness(machine)}
-              onclick={() => { terminalRuns = null; void startTerminalOn(r.agentId, r.opener, r.project, { vm: runsVM, from: runsFrom }) }}>New terminal</button>
+              onclick={() => { const { agentId, opener, project } = r; terminalRuns = null; void startTerminalOn(agentId, opener, project, { vm: runsVM, from: runsFrom }) }}>New terminal</button>
           </div>
         </LaunchPage>
       {/if}

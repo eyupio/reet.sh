@@ -268,7 +268,7 @@ try{
  await refresh()
  await page.getByRole('button',{name:'New session',exact:true}).click()
  await page.getByRole('button',{name:'Terminal session',exact:true}).click()
- await expect(page.getByRole('dialog')).toContainText('Session limit reached')
+ await expect(page.getByRole('region',{name:'New terminal session'})).toContainText('Session limit reached')
  await expect(page.getByRole('button',{name:'New terminal',exact:true})).toBeDisabled()
  await page.getByRole('button',{name:'Cancel'}).click()
  // Revocation removes the attachment and private inventory, with explicit guidance.

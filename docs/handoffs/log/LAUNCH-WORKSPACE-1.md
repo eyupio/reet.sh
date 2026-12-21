@@ -22,3 +22,5 @@ The Chromium fixtures use synthetic accounts and machines. The regression matrix
 document width, vertical overflow, configuration scrolling and action placement across seven
 viewport sizes. See the PR for screenshots, commands and results. No live provider, software
 keyboard on a phone, real terminal or microVM was provisioned for these checks.
+
+After the first browser run, the phone Start, Zoom, chat, workbench, terminal lifecycle and VM start checks were updated for the full-page launchers. Home now reads the chosen terminal before closing its launch page, so New terminal still creates and opens the session. Those suites pass locally against the built UI.

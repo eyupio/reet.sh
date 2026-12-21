@@ -156,6 +156,7 @@ try {
    await heldDialog.getByRole('combobox',{name:'Effort',exact:true}).selectOption('high')
    await session.selectOption('terminal')
    await expect(heldDialog.getByRole('combobox',{name:'Thinking',exact:true})).toHaveValue('high')
+   await heldDialog.locator('header').getByRole('button',{name:'← Back',exact:true}).click()
 
    // The launch bar holds a thinking level Gaffer cannot take, as the dialog does, and gives it back to the terminal.
    const chooseIn=async(where,slot,option)=>{await where.getByRole('button',{name:new RegExp(`^${slot}: `)}).click();await page.getByRole('listbox',{name:slot,exact:true}).getByRole('option',{name:option,exact:true}).click()}

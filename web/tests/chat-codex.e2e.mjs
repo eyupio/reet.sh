@@ -52,7 +52,7 @@ try {
   const dark = page.getByRole('region', { name: 'Start an agent', exact: true })
   await dark.getByRole('combobox', { name: 'Agent', exact: true }).selectOption({ label: 'Codex' })
   await expect(dark.getByRole('combobox', { name: 'Session', exact: true })).toHaveCount(0)
-  await dark.getByRole('button', { name: 'Close', exact: true }).click()
+  await dark.getByRole('button', { name: '← Back', exact: true }).click()
 
   // A machine whose reet predates the 2.x modes lists no workspace-write and may run the 1.x adapter, where read-only edits the workspace without
   // asking, so the dialog promises only an ask before Codex leaves its sandbox.
@@ -64,7 +64,7 @@ try {
   await older.getByRole('combobox', { name: 'Agent', exact: true }).selectOption({ label: 'Codex' })
   await expect(older.getByText('Codex starts in the mode where it runs commands inside its sandbox and asks before one leaves it.', { exact: false })).toBeVisible()
   await expect(older.getByText('starts read only', { exact: false })).toHaveCount(0)
-  await older.getByRole('button', { name: 'Close', exact: true }).click()
+  await older.getByRole('button', { name: '← Back', exact: true }).click()
 
   // A descriptor that lists no modes at all says nothing about the adapter, so the dialog says neither the 1.x nor the 2.x sentence.
   machine.capabilities.acpAgents = [{ ...codexChat, modes: [] }]
@@ -76,7 +76,7 @@ try {
   await expect(unknown.getByText('Codex asks you according to its approvals mode', { exact: false })).toBeVisible()
   await expect(unknown.getByText('starts read only', { exact: false })).toHaveCount(0)
   await expect(unknown.getByText('inside its sandbox', { exact: false })).toHaveCount(0)
-  await unknown.getByRole('button', { name: 'Close', exact: true }).click()
+  await unknown.getByRole('button', { name: '← Back', exact: true }).click()
 
   // Opted in: Gaffer is offered with Codex's own copy, which says it starts read only and asks before it changes a file, and no plugin warning.
   machine.capabilities.acpAgents = [codexChat]

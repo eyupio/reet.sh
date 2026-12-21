@@ -42,7 +42,7 @@ try {
   const dark = page.getByRole('region', { name: 'Start an agent', exact: true })
   await dark.getByRole('combobox', { name: 'Agent', exact: true }).selectOption({ label: 'Claude Code' })
   await expect(dark.getByRole('combobox', { name: 'Session', exact: true })).toHaveCount(0)
-  await dark.getByRole('button', { name: 'Close', exact: true }).click()
+  await dark.getByRole('button', { name: '← Back', exact: true }).click()
 
   // Opted in: Gaffer is offered, with Claude's own copy and none of OpenCode's plugin warning.
   machine.capabilities.acpAgents = [claudeChat]

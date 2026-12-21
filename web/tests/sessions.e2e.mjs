@@ -665,7 +665,7 @@ try {
     await expect(tab.locator('.vh')).toContainText(sentence)
     if (after) await tab.screenshot({path:`${after}/tab-${theme}-${width}.png`})
    } else expect(phone, 'the tabs show on a desktop').toBe(true)
-   // The Overview's "Right now" agrees with the list.
+   // The Overview's state pill agrees with the list.
    // The session header's pill and the workspace list say it too, with the ring.
    await expect(page.locator('.session-screen .pill')).toContainText('Working in the background')
    await expect(page.locator('.session-screen .pill .status-ring')).toBeVisible()
@@ -675,7 +675,7 @@ try {
     await expect(side.locator('.status-ring')).toBeVisible()
     await page.getByRole('button',{name:'Session details panel',exact:true}).click()
    }
-   const now = page.getByRole('complementary',{name:'Session context'}).locator('.eyebrow .state')
+   const now = page.getByRole('complementary',{name:'Session context'}).locator('.now .state')
    if (await now.count() && await now.first().isVisible()) {
     await expect(now.first()).toHaveText('Working in the background')
     await expect(now.first()).toHaveAttribute('data-held','')

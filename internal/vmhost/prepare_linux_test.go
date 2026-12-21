@@ -135,6 +135,34 @@ func TestPrepareStopsWhenItIsCutShort(t *testing.T) {
 	}
 }
 
+// A full disk on the machine pauses the build VM in QEMU, and nothing in the guest can say so: without asking QEMU,
+// prepare sat silent until its timeout (seen on a real machine, after the last setup script, at 96% used).
+func TestPrepareStopsWhenQEMUPausesTheBuildVM(t *testing.T) {
+	h, bin := standIns(t)
+	asked := ""
+	was := qmpStatus
+	qmpStatus = func(socket string) (string, error) { asked = socket; return "io-error", nil }
+	t.Cleanup(func() { qmpStatus = was })
+	o := preparing(t, &bytes.Buffer{})
+	o.Timeout = time.Minute
+	began := time.Now()
+	err := h.Prepare(context.Background(), o)
+	if err == nil || !strings.HasPrefix(err.Error(), "The template was not made: QEMU paused the build VM because it could not write the VM's disk. "+
+		"This machine's disk is most likely full: free some room for "+h.Dir) {
+		t.Fatalf("Prepare = %v", err)
+	}
+	if took := time.Since(began); took > 5*time.Second {
+		t.Errorf("it took %s to see the pause", took)
+	}
+	if want := filepath.Join(h.Dir, ".prepare", "qmp.sock"); asked != want {
+		t.Errorf("asked %q, want the build VM's socket %q", asked, want)
+	}
+	standInsGone(t, bin, "paused")
+	if b, _ := os.ReadFile(h.Template()); string(b) != "template" {
+		t.Fatalf("the earlier template now reads %q", b)
+	}
+}
+
 func TestASecondPrepareIsRefusedWhileOneRuns(t *testing.T) {
 	h, _ := standIns(t)
 	ctx, cancel := context.WithCancel(context.Background())

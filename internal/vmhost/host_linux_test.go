@@ -311,6 +311,39 @@ func TestPowerDownSpeaksQMP(t *testing.T) {
 	}
 }
 
+func TestQMPStatusReadsAPausedGuest(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "qmp.sock")
+	l, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		lines := bufio.NewScanner(c)
+		fmt.Fprintln(c, `{"QMP": {"version": {}, "capabilities": []}}`)
+		for _, answer := range []string{`{"return": {}}`,
+			// An event can come first, as QEMU's does when it pauses a guest.
+			`{"event": "BLOCK_IO_ERROR", "data": {"reason": "No space left on device"}}` + "\n" +
+				`{"return": {"running": false, "singlestep": false, "status": "io-error"}}`} {
+			if !lines.Scan() {
+				return
+			}
+			fmt.Fprintln(c, answer)
+		}
+	}()
+	if status, err := qmpStatus(socket); err != nil || status != "io-error" {
+		t.Fatalf("qmpStatus = %q, %v; want io-error", status, err)
+	}
+	if _, err := qmpStatus(filepath.Join(t.TempDir(), "none.sock")); err == nil {
+		t.Fatal("no socket, and no error")
+	}
+}
+
 func TestStopFallsBackToASignalAndKeepsTheDisk(t *testing.T) {
 	h, _ := standIns(t)
 	if _, err := h.Start("a"); err != nil {

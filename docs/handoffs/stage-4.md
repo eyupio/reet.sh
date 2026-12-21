@@ -30,6 +30,7 @@ handoff entry in `log/`, a changelog fragment where a person would notice, merge
 | Follow-up: MCP stops the worker of a pipeline nothing follows | STOP-WORKER-MCP-4B | Merged in #1291 |
 | Follow-up: a required check past the machine's first 40 is found | CHECK-CAP-4C | Merged in #1294 |
 | Follow-up: a pull request without a head commit makes the merge wait | CHECK-HEAD-4C | Merged in #1296 |
+| Follow-up: an overdue unstable test, the workspace's loading shape | LOADING-WORKSPACE-FIX | Merged in #1298 |
 | Checkpoint C supervised trial | CHECKPOINT-C-PLAN | Planned in [checkpoint-c.md](checkpoint-c.md). Not run. Needs authorisation for a real machine, agent and repository |
 
 Update this table in the pull request that lands a slice.
@@ -79,6 +80,10 @@ Written at the end of the session that landed 4A-2 to 4C-1b, and brought up to d
   and MCP's retry now refuses a launch reet is not sure started until it is checked, also their choice. Holding a criteria-less pipeline's merge on its required checks landed as
   MERGE-CHECKS-NO-CRITERIA-4C. Ask with
   `/anthropic-skills:askme`, with a recommendation, before starting anything new.
+- While the trial waits, the person chose (21 December 2026) to fix one unstable test past its "fix by" date:
+  `loading-workspace` was not unstable but failing on `main` and missing from CI's list. The workspace's loading shapes
+  now match the live one, and the suite runs in CI (LOADING-WORKSPACE-FIX, #1298). The other overdue lines in
+  `flaky-tests.md` still have no cause found; ask before taking another.
 - `native service (ubuntu-latest)` stalled once until its 25-minute limit on #1283, with no log kept; it passed when re-run
   and is in `docs/handoffs/flaky-tests.md`.
 

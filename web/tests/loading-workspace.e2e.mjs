@@ -34,8 +34,22 @@ try {
       width, height: 900, touch: width < 800, routes,
       gates: { '/api/v2/terminal/machines': dataGate, '/api/v2/terminal/sessions': dataGate },
     })
+    // The static boot shell first: the app's scripts wait until it has been measured.
+    let releaseScripts
+    const scripts = new Promise(resolve => (releaseScripts = resolve))
+    await page.route(/\/assets\/.*\.js$/, async route => { await scripts; await route.continue() })
     try {
-      await page.goto(base + path)
+      await page.goto(base + path, { waitUntil: 'commit' })
+      const shell = page.locator('#boot .boot-ws')
+      await expect(shell).toBeVisible()
+      const boot = {
+        card: await boxOf(shell),
+        toolbar: await boxOf(shell.locator('.boot-ws-toolbar')),
+        panel: await boxOf(shell.locator('.boot-ws-panel')),
+        stage: await boxOf(shell.locator('.boot-ws-stage')),
+        details: await boxOf(shell.locator('.boot-ws-details')),
+      }
+      releaseScripts()
       const skeleton = page.locator('.workspace-skeleton')
       await expect(skeleton).toBeVisible()
       await page.waitForTimeout(300)
@@ -63,8 +77,14 @@ try {
       sameBox(stage, sk.stage, `${path} ${width}: session area`)
       if (sk.details) sameBox(details, sk.details, `${path} ${width}: details panel`)
       else expect(details, `${path} ${width}: a skeleton without details grew one`).toBeNull()
+      // The boot shell holds the same shape, so the first paint does not move either.
+      for (const [part, box] of Object.entries(boot)) {
+        if (sk[part]) sameBox(box, sk[part], `${path} ${width}: boot shell ${part}`)
+        else expect(box, `${path} ${width}: the boot shell has a ${part} the skeleton does not`).toBeNull()
+      }
       expect(errors).toEqual([])
     } finally {
+      releaseScripts()
       release()
       await context.close()
     }

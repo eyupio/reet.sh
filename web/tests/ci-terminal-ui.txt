@@ -9,6 +9,7 @@ phone-layout
 navigation
 loading
 loading-width
+loading-workspace
 readiness
 single-sign-on
 first-machine

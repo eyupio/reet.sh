@@ -1,3 +1,4 @@
+import { expect } from '@playwright/test'
 // A browser page with the workspace API answered from fixtures, for UI contract tests. Unmocked private paths answer 404 and are recorded.
 export const owner = {id:1,name:'Sam',email:'sam@example.test',role:'owner'}
 
@@ -140,4 +141,13 @@ export const freshInstanceSync = () => {
 export const machineWith = (host, skills) => {
   const scope = {id:`${host}-agents`,host,agent:'agents',name:host,skills,skillCount:skills.length,complete:true,scannedAt:Date.now(),lastSeen:Date.now(),os:'linux',arch:'amd64',version:'test'}
   return {environments:[scope],machines:[{host,groups:[scope],skillCount:skills.length}]}
+}
+
+// A Gaffer plan opens on the short sheet. Checks of the full plan go through Edit the plan, as a person would; a plan
+// that something holds opens in full by itself.
+export async function fullPlan(outcome) {
+  const edit = outcome.getByRole('button', {name:'Edit the plan', exact:true}), full = outcome.locator('.work-grid')
+  await expect(edit.or(full).first()).toBeVisible()
+  if (await edit.isVisible()) await edit.click()
+  await expect(full).toBeVisible()
 }

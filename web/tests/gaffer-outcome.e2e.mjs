@@ -1,6 +1,6 @@
 import { chromium, expect } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
-import { openWorkspace } from './helpers/workspace.mjs'
+import { openWorkspace, fullPlan } from './helpers/workspace.mjs'
 
 // Gaffer owns an outcome: it proposes the sessions, the person edits and approves the plan, and only then are the
 // sessions started through the ordinary launch and put in Gaffer's care. Nothing starts on the model's say-so.
@@ -216,6 +216,15 @@ try {
       await outcome.screenshot({path:`${shots}/gaffer-outcome-objective-${width}-${theme}.png`})
       expect(f.box.writes).toEqual([])
       await ask.click()
+      // Gaffer's plan opens on the short sheet, as a work order does: what runs, whether it can start and what it may
+      // do, with the same buttons, and the full plan behind Edit the plan.
+      await expect(outcome.locator('.sheet-head h3')).toHaveText(objective)
+      await expect(outcome.locator('.summary')).toContainText(proposed.summary)
+      await expect(outcome.getByRole('list',{name:'Pipelines',exact:true}).locator('.sheet-title')).toHaveText(proposed.sessions.map(one=>one.title))
+      for(const name of [`Review ${proposed.sessions.length} pipelines`,'Edit the plan','Decline proposal','Back','Reply to Gaffer'])await expect(outcome.getByRole('button',{name,exact:true})).toBeVisible()
+      await expect(outcome.locator('.review-actions .status')).toHaveCount(1)
+      await outcome.screenshot({path:`${shots}/gaffer-outcome-sheet-${width}-${theme}.png`})
+      await fullPlan(outcome)
       // The plan is the typed objective and the project's name, nothing else.
       const plan=outcome.getByRole('list',{name:'Planned sessions',exact:true})
       await expect(plan.getByRole('listitem')).toHaveCount(2)
@@ -389,7 +398,7 @@ try {
         await effort.selectOption(level)
         await expect(effort).toHaveValue(level)
       }
-      await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click()
+      await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click();await fullPlan(outcome)
       const trust=outcome.getByRole('checkbox',{name:/^I trust this folder: OpenCode may run the plugins/})
       await expect(trust).not.toBeChecked();await trust.check()
       // Merging by itself is this outcome's own choice, off until ticked.
@@ -474,7 +483,7 @@ try {
       await outcome.getByRole('combobox',{name:'Model',exact:true}).selectOption('haiku')
       await expect(outcome.getByRole('combobox',{name:'Heavy model',exact:true})).toHaveValue('opus')
       await expect(outcome.getByRole('combobox',{name:'Standard model',exact:true})).toHaveValue('haiku')
-      await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click()
+      await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click();await fullPlan(outcome)
       await expect(outcome.getByRole('alert')).toHaveText('This model did not return a plan. Choose a model that supports tools, or write the plan yourself.')
       await outcome.getByRole('button',{name:'Write the plan myself',exact:true}).click()
       await expect(outcome.getByRole('list',{name:'Planned sessions',exact:true}).getByRole('listitem')).toHaveCount(1)
@@ -569,7 +578,7 @@ try {
       await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption('p-billing')
       await expect(outcome.getByText('outcome.png',{exact:true})).toBeVisible()
       expect(f.box.uploads).toBe(0)
-      await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click()
+      await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click();await fullPlan(outcome)
       await expect(outcome.getByRole('list',{name:'Planned sessions',exact:true}).getByRole('listitem')).toHaveCount(2)
       await expect(outcome.getByText('outcome.png',{exact:true})).toBeVisible()
       expect(f.box.uploads).toBe(0)
@@ -608,7 +617,7 @@ try {
       const {outcome}=await openOutcome(w)
       await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill(objective)
       await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption('p-billing')
-      await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click()
+      await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click();await fullPlan(outcome)
       await expect(outcome.getByRole('list',{name:'Planned sessions',exact:true}).getByRole('listitem')).toHaveCount(2)
       const replyText='Not that: keep the export in one session and put its tests with it.'
       const replyBox=outcome.getByRole('textbox',{name:'Reply to Gaffer',exact:true})
@@ -712,7 +721,7 @@ try {
       await expect(outcome.getByText('Each pipeline gets one of its own when its first stage starts',{exact:false})).toBeVisible()
       expect(await outcome.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
       await outcome.screenshot({path:`${shots}/gaffer-outcome-microvm-${width}-${theme}.png`})
-      await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click()
+      await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click();await fullPlan(outcome)
       await expect.poll(()=>f.box.plans.length,{timeout:15000}).toBe(1)
       expect(starts).toEqual([{host:'a1',repo:'acme/site',name:'',temporary:true}])
       expect(f.box.plans[0].project).toBe('site')
@@ -741,7 +750,7 @@ try {
       const runs=outcome.getByRole('radiogroup',{name:'Runs',exact:true})
       await expect(runs.getByRole('radio',{name:'In a reet microVM',exact:true})).toBeChecked()
       await expect(outcome.getByText('Each microVM clones acme/billing from GitHub',{exact:false})).toBeVisible()
-      await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click()
+      await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click();await fullPlan(outcome)
       await expect.poll(()=>f.box.plans.length,{timeout:15000}).toBe(1)
       // YOLO keeps its gates in a microVM, which follows the machine's YOLO setting.
       const approvals=outcome.getByRole('radiogroup',{name:'Approvals',exact:true})
@@ -772,7 +781,7 @@ try {
       await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'billing · workshop'})
       await expect(outcome.getByRole('radiogroup',{name:'Runs',exact:true}).getByRole('radio',{name:'In a reet microVM',exact:true})).toBeChecked()
       await expect(outcome.getByRole('radio',{name:'Copy my folder'})).toHaveCount(0)
-      await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click()
+      await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click();await fullPlan(outcome)
       await expect.poll(()=>f.box.plans.length,{timeout:15000}).toBe(1)
       await outcome.getByRole('button',{name:/^Review [0-9]+ pipeline/}).click()
       await outcome.getByRole('button',{name:/^Approve and start/}).click()
@@ -823,7 +832,7 @@ try {
       const runs=outcome.getByRole('radiogroup',{name:'Runs',exact:true})
       await expect(runs.getByRole('radio',{name:'On the machine',exact:true})).toHaveCount(0)
       await expect(runs.getByRole('radio',{name:'In a reet microVM',exact:true})).toBeChecked()
-      await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click()
+      await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click();await fullPlan(outcome)
       await expect.poll(()=>f.box.plans.length,{timeout:15000}).toBe(1)
       await outcome.getByRole('button',{name:/^Review [0-9]+ pipeline/}).click()
       await outcome.getByRole('button',{name:/^Approve and start/}).click()
@@ -921,7 +930,7 @@ try {
       await expect(outcome.getByRole('alert')).toHaveText('Attach up to 8 images.')
       await expect(attached.getByRole('listitem')).toHaveCount(8)
       expect(f.box.uploads).toBe(0)
-      await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click()
+      await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click();await fullPlan(outcome)
       await expect(outcome.getByRole('list',{name:'Planned sessions',exact:true}).getByRole('listitem')).toHaveCount(2)
       await expect(attached.getByRole('listitem')).toHaveCount(8)
       await expect(outcome.getByText('All 8 attached images travel with every pipeline this outcome starts.',{exact:true})).toBeVisible()

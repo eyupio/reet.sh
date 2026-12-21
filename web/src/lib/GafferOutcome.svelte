@@ -676,7 +676,7 @@
       sessions = plan.sessions.map(item => ({ key: key(), title: item.title, prompt: item.prompt, stages: item.stages?.length ? orderStages([...new Set(item.stages.map(stage => stage.kind))]) : [...DEFAULT_STAGES], ...planRatings(item.stages) }))
       rememberDraft()
       followPlan(plan)
-      step = 'plan'; planPhase = ''
+      view = 'sheet'; step = 'plan'; planPhase = ''
     } catch (e) { if (!signal.aborted) planError = e instanceof Error ? e.message : 'Gaffer could not plan this outcome.' }
     finally { planning = false; planDone() }
   }
@@ -857,6 +857,10 @@
   const startLabel = $derived(busy ? 'Saving the plan…' : `Approve and start ${sessions.length} ${sessions.length === 1 ? 'pipeline' : 'pipelines'}`)
   // Edit the plan opens the full review on everything as read. There is no way back to the sheet from there.
   async function editPlan() { view = 'full'; asideWhy = ''; await tick(); summaryLine?.focus() }
+  async function replyFromSheet() { view = 'full'; asideWhy = ''; await tick(); document.getElementById(`${formId}-reply`)?.focus() }
+  // The sheet's access choices open in a drawer over it: a modal dialog, so Escape closes it and not the plan.
+  let accessDrawer = $state<HTMLDialogElement>()
+  $effect(() => { const box = accessDrawer; if (!box) return; if (launchOpen && !box.open) box.showModal(); else if (!launchOpen && box.open) box.close() })
   // Back from a work order's plan shows the work order as it was pasted.
   async function back() { if (order) objective = order.text; leaveAdding(); step = 'objective'; await tick(); objectiveBox?.focus() }
   // The prompt as it would be copied now. The crew list is read once per project from what the controller keeps (no
@@ -1448,7 +1452,7 @@
           <button class="btn primary" type="button" disabled={busy || tplReading || !!approveBlocker} aria-describedby={[merging ? `${formId}-merging` : '', approveBlocker ? `${formId}-blocker` : ''].filter(Boolean).join(' ') || undefined} onclick={review}>{reviewLabel}</button><button class="btn quiet" type="button" disabled={busy} onclick={leaveTemplate}>Back</button></div>
         </div>
       {/if}
-    {:else if step === 'plan' && view === 'sheet' && order}
+    {:else if step === 'plan' && view === 'sheet' && !declined && sessions.length + steering.length > 0}
       {@render sheet()}
     {:else if step === 'plan'}
       <div class="work-grid">
@@ -1828,16 +1832,16 @@
 {/snippet}
 <!-- The short sheet: the work order as read, on one screen, with the same Approve as the full review. -->
 {#snippet sheet()}
-      <p class="order-summary" role="status" tabindex="-1" bind:this={summaryLine}><span class="mark" aria-hidden="true">✓</span> {sheetLine.replace(/^✓ /, '')}</p>
+      {#if order}<p class="order-summary" role="status" tabindex="-1" bind:this={summaryLine}><span class="mark" aria-hidden="true">✓</span> {sheetLine.replace(/^✓ /, '')}</p>{/if}
       <div class="sheet-head">
         <h3 class="adding-head">{adding ? `Add to “${adding.objective}”` : objective.trim()}</h3>
-        <p class="hint">in {adding ? adding.projectName : project?.name}{machine ? ` on ${machine.host}` : ''}</p>
+        <p class="hint">in {adding ? adding.projectName : project?.name}{machine ? ` on ${machine.host}` : ''}{!adding && inVM ? ' · a microVM for each pipeline' : ''}</p>
       </div>
+      {#if !order && summary}<div class="summary"><p class="eyebrow">Gaffer’s plan</p><p>{summary}</p><p><button class="link" type="button" disabled={busy} onclick={() => void replyFromSheet()}>Reply to Gaffer</button></p></div>{/if}
       {#if order?.named}<p class="hint">The work order named “{order.named}”.</p>{/if}
       {#if order?.notes.length}<ul class="order-notes" aria-label="Notes on the work order">{#each order.notes as note, at (at)}<li><span aria-hidden="true">!</span> {note}</li>{/each}</ul>{/if}
-      {#if sessions.length && launch.ready + launch.look + launch.blocked + launch.reading}<p class="launch" class:look={launch.look > 0 || launch.waiting > 0} class:ok={!launch.look && !launch.waiting && !launch.reading}><span aria-hidden="true">{launch.waiting ? '!' : launch.look ? '!' : launch.reading ? '…' : '✓'}</span> On {machine?.host || 'the machine'}: {launch.text}</p>{/if}
       {@render batchControls()}
-      {#if sessions.length}<ul class="sheet-pipes" aria-label="Pipelines">{#each sessions as item, index (item.key)}{@const criteria = cleanCriteria(item.criteria)}<li>
+      {#if sessions.length}<section class="sheet-row" aria-labelledby={`${formId}-sheet-plan`}><h4 id={`${formId}-sheet-plan`}>Plan</h4><ul class="sheet-pipes" aria-label="Pipelines">{#each sessions as item, index (item.key)}{@const criteria = cleanCriteria(item.criteria)}<li>
         <p class="sheet-title">{item.title}</p>
         {#if pathway}<p class="hint">{pathway.name}</p>
         {:else}
@@ -1846,22 +1850,32 @@
         {#if crewRead === 'reading'}<p role="status">Reading your crew…</p>{:else}{@render assignments(item, index)}{/if}
         {#if criteria.length}<details class="sheet-criteria"><summary>{criteria.length} acceptance {criteria.length === 1 ? 'criterion' : 'criteria'}</summary><ul>{#each criteria as one, at (at)}<li>{one}</li>{/each}</ul></details>
         {:else}<p class="hint">No acceptance criteria</p>{/if}
-      </li>{/each}</ul>{/if}
+      </li>{/each}</ul></section>{/if}
       {@render steeringRows()}
-      {#if sessions.length}
-        <!-- A new outcome's access is the person's to choose, as when Gaffer plans: the same controls, folded under the line that says what they are. Adding to a running outcome keeps the outcome's own. -->
+      {#if sessions.length && (vmBlocker || launch.ready + launch.look + launch.blocked + launch.reading)}<section class="sheet-row" aria-labelledby={`${formId}-sheet-ready`}><h4 id={`${formId}-sheet-ready`}>Ready</h4><div>
+        {#if vmBlocker}<p class="launch stop"><span aria-hidden="true">✕</span> <Sentence text={vmBlocker} /></p>{/if}
+        {#if launch.ready + launch.look + launch.blocked + launch.reading}<p class="launch" class:look={launch.look > 0 || launch.waiting > 0} class:ok={!launch.look && !launch.waiting && !launch.reading}><span aria-hidden="true">{launch.waiting ? '!' : launch.look ? '!' : launch.reading ? '…' : '✓'}</span> On {machine?.host || 'the machine'}: {launch.text}</p>{/if}
+      </div></section>{/if}
+      {#if sessions.length}<section class="sheet-row" aria-labelledby={`${formId}-sheet-access`}><h4 id={`${formId}-sheet-access`}>Access</h4><div>
+        <!-- A new outcome's access is the person's to choose, as when Gaffer plans. Adding to a running outcome keeps the outcome's own. -->
         {#if adding}<p class="sheet-start">Approvals: {adding.yolo ? 'YOLO' : 'Ask me'} · Decisions: {adding.automation ? 'Gaffer decides' : 'Ask me'}</p>
         {:else}{@render approvalsChoice()}
-          <details class="limit-editor sheet-launch" bind:open={launchOpen}><summary>Decisions: {automation ? 'Gaffer decides' : 'Ask me'}{#if autoMerge && hasMerge} · Merges by itself when green{/if} · limits and trust <span>Change</span></summary>
-          {@render launchChoices(false)}
-        </details>{/if}
-        <p class="hint">YOLO, folder trust and merging by itself are yours to choose. A work order cannot turn them on.</p>{/if}
-      <p class="status" class:warning={sheetHeld || (!adding && !limitsOk)} class:hint={!sheetHeld && (adding || limitsOk)} id={`${formId}-blocker`} role="status"><Sentence text={approveBlocker || (!adding && !limitsOk ? 'Choose a whole number of reviews from 1 to 48 and hours from 1 to 168, under limits and trust above.' : '')} /></p>
-      {#if closed || startError}<p class="warning" role="alert" tabindex="-1" bind:this={errorLine}>{closed || startError}</p>{/if}
+          <p class="sheet-access"><span>Decisions: {automation ? 'Gaffer decides' : 'Ask me'}{#if autoMerge && hasMerge} · Merges by itself when green{/if} · {maxReviews} reviews · {hours} hours</span> <button class="link" type="button" disabled={busy} aria-haspopup="dialog" onclick={() => launchOpen = true}>Change<span class="sr-only"> decisions, limits and trust</span></button></p>
+          <dialog class="sheet-launch" aria-label="Decisions, limits and trust" bind:this={accessDrawer} onclose={() => launchOpen = false}>
+            <div class="drawer-head"><h4>Decisions, limits and trust</h4><button class="btn" type="button" onclick={() => launchOpen = false}>Done</button></div>
+            {@render launchChoices(false)}
+            {#if !limitsOk}<p class="warning" role="status">Choose a whole number of reviews from 1 to 48 and hours from 1 to 168.</p>{/if}
+          </dialog>
+        {/if}
+        {#if order}<p class="hint">YOLO, folder trust and merging by itself are yours to choose. A work order cannot turn them on.</p>{/if}
+      </div></section>{/if}
       <div class="actions review-actions">
+        <p class="status" class:warning={sheetHeld || (!adding && !limitsOk)} class:hint={!sheetHeld && (adding || limitsOk)} id={`${formId}-blocker`} role="status"><Sentence text={approveBlocker || (!adding && !limitsOk ? 'Choose a whole number of reviews from 1 to 48 and hours from 1 to 168, under Access above.' : '')} /></p>
+        {#if closed || startError}<p class="warning" role="alert" tabindex="-1" bind:this={errorLine}>{closed || startError}</p>{/if}
         {#if sessions.length && (adding ? adding.yolo : yolo)}<strong class="review-policy">YOLO · Agents can run commands and edit files without asking.</strong>{/if}
         <button class="btn" class:primary={!sheetHeld} type="button" disabled={busy || planning || !!approveBlocker || !!closed || (!adding && !limitsOk)} aria-describedby={approveBlocker ? `${formId}-blocker` : undefined} onclick={event => adding ? void addToOutcome() : void review(event)}>{adding ? addLabel : reviewLabel}</button>
         <button class="btn" class:primary={sheetHeld && !batchAgent} class:quiet={!sheetHeld || !!batchAgent} type="button" disabled={busy || !!batchAgent} onclick={() => void editPlan()}>Edit the plan</button>
+        {#if !order && !adding}<button class="btn quiet" type="button" disabled={busy || planning} onclick={() => declining = true}>Decline proposal</button>{/if}
         <button class="btn quiet" type="button" disabled={busy} onclick={returnToSource}>Back</button>
       </div>
 {/snippet}
@@ -2086,7 +2100,7 @@
   .outcome{display:grid;gap:14px;min-width:0;font-size:14px;line-height:1.5}p{margin:0;overflow-wrap:anywhere}.hint{color:var(--muted)}.warning{color:var(--bad)}
   .work-grid{display:grid;gap:14px;min-width:0;align-items:start}.work-main,.work-side{display:grid;gap:14px;min-width:0}
   .work-foot{position:sticky;bottom:-20px;background:var(--card);border-top:1px solid var(--line);padding:10px 0;z-index:2}.work-foot p{flex-basis:100%}
-  @media(min-width:900px){.work-grid{grid-template-columns:minmax(0,1fr) minmax(280px,340px)}.work-side{position:sticky;top:8px;max-height:calc(100dvh - 170px);overflow-y:auto;overscroll-behavior:contain;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}.work-foot{grid-column:1/-1}}
+  @media(min-width:900px){.work-grid{grid-template-columns:minmax(0,1fr) minmax(280px,340px)}.work-side{padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}.work-foot{grid-column:1/-1}}
   form{display:grid;gap:12px;min-width:0}label{font-weight:600;display:grid;gap:6px;min-width:0}
   form>.foot-actions,form>.foot{position:sticky;bottom:-20px;background:var(--card);border-top:1px solid var(--line);padding:10px 0;z-index:2}
   textarea,input,select{font:inherit;font-weight:400;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-width:0;width:100%;max-width:100%;min-height:44px;box-sizing:border-box}textarea{resize:vertical}
@@ -2196,6 +2210,13 @@
   .sheet-why{font-size:0.875rem;color:var(--muted)}
   .sheet-criteria summary{min-height:44px;display:list-item;align-content:center;cursor:pointer;color:var(--ink-soft)}.sheet-criteria ul{margin:0;padding-left:20px;display:grid;gap:2px}
   .sheet-start{color:var(--ink-soft)}
+  .sheet-row{display:grid;gap:6px 16px;min-width:0;padding-top:12px;border-top:1px solid var(--line)}.sheet-row>h4{margin:0;font-size:0.875rem;font-weight:600;color:var(--muted)}.sheet-row>div{display:grid;gap:8px;min-width:0}
+  @media(min-width:720px){.sheet-row{grid-template-columns:96px minmax(0,1fr)}}
+  .sheet-access{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;color:var(--ink-soft)}.sheet-access .link{min-height:28px}@media(pointer:coarse){.sheet-access .link{min-height:44px}}
+  .review-actions p{flex-basis:100%}
+  dialog.sheet-launch{margin:0 0 0 auto;width:min(420px,100vw);max-width:100vw;height:100dvh;max-height:100dvh;padding:16px 18px;border:0;border-left:1px solid var(--line-strong);background:var(--card);color:var(--ink);font-size:14px;line-height:1.5;overflow-y:auto}
+  dialog.sheet-launch[open]{display:grid;gap:14px;align-content:start}dialog.sheet-launch::backdrop{background:var(--scrim)}
+  .drawer-head{display:flex;justify-content:space-between;align-items:center;gap:12px}.drawer-head h4{margin:0;font-family:var(--serif);font-size:18px}
   .steering{border:0;margin:0;padding:0;display:grid;gap:6px;min-width:0}.steering legend{font-weight:600;padding:0;margin-bottom:6px}
   .steering ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
   .steering li{display:grid;grid-template-columns:20px minmax(0,1fr);gap:2px 10px;align-items:start;padding:10px 14px;border:1px solid var(--line);border-radius:12px;min-width:0}

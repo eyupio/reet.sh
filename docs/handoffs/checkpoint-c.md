@@ -27,6 +27,8 @@ happen; leave a row "Not run" rather than guess.
 - **A disposable GitHub repository** that nothing else uses, private, with the workflow below. Do not use a repository you care
   about: the trial pushes branches, opens pull requests and merges them.
 - Two browser windows on the controller, so that a reload or a second click can be tried mid-step.
+- For part 2's change request, a second GitHub account with access to the repository: GitHub does not let the author of a pull
+  request request changes on it. Without one, leave that row "Not run".
 
 The trial workflow (`.github/workflows/trial.yml`) gives two checks the person steers with repository variables, so a check can
 fail or run long on the commit already accepted. Pushing a file to make it fail would change the pull request's head, which the
@@ -77,7 +79,7 @@ whoever decides.
 | Push one more commit to the pull request's branch by hand, then **Approve merge** | Nothing merges. The delivery goes back to review saying the pull request is at another commit | The review note and the branch's commits |
 | Set `TRIAL_LOCKED` to `yes`, re-run the jobs, then approve | Nothing merges. The pipeline is sent back to its work stage, and the worker is told "Sent back from the merge gate of commit …" naming the check `locked`. Its next delivery waits for your review, held back for `locked` | The worker's message and the outcome's decisions |
 | Leave a review comment on a line (an open thread), then approve | Sent back the same way, naming the open thread | As above |
-| Request changes in a review, then approve | Sent back the same way, naming the change request | As above |
+| From a second GitHub account with access to the repository, request changes in a review, then approve | Sent back the same way, naming the change request | As above |
 | Set `TRIAL_SLOW` to `yes`, re-run the jobs, then approve | "Ready to merge. Waiting for the check “slow” to finish on the commit you accepted." The merge starts by itself once the check passes, and once only | The outcome page while it waits, and after |
 
 ## 3. The project's policy and an override
@@ -118,6 +120,47 @@ Gaffer's own acceptance needs a verify on another agent or model than the work:
 | Stop the agent service on the machine just as a stage launches | Home shows "Not sure it started" with **Check the machine**, not "Failed" with Try again | Home, and whether a session did start on the machine |
 | With a stage failed, take the machine offline | "Waiting for <machine>" with no Try again until it is back | Home before and after it reconnects |
 | **Stop following this outcome** while a worker runs | "Not followed", saying the worker is still running, with **Follow again** and **Stop the worker…** as separate actions | Home and the machine's sessions |
+
+## Running it with a local Claude Code session
+
+A Claude Code session on the trial machine can do everything except the person's decisions: create the repository, flip the
+variables and re-run the jobs, push the stray commit, open review threads, stop and start the agent service, act as the MCP
+client in part 4, and keep the tables. The person chose (21 December 2026) to make every decision in reet themselves: starting
+each outcome, **Accept delivery**, **Approve merge**, **Override and accept**, **Send back…** and the stage's own approvals. The
+trial is there to show that a person's approval holds, so the session never makes one.
+
+Start it in an empty folder on the trial machine and give it this:
+
+```text
+You are helping me run checkpoint C of reet's stage 4: a supervised trial on a disposable repository. The plan is
+docs/handoffs/checkpoint-c.md in eyupio/reet.sh on main; read it in full first (gh api repos/eyupio/reet.sh/contents/docs/handoffs/checkpoint-c.md
+-H "Accept: application/vnd.github.raw"), and save a copy here as checkpoint-c-results.md to record results in.
+
+Rules:
+- I make every decision in reet myself, in the browser: starting each outcome, Accept delivery, Approve merge, Override and
+  accept, Send back, and the agents' own approval prompts. Never click in reet, never drive a browser, never send a prompt to
+  an agent, and never call a reet MCP tool that decides, sends back, approves or starts anything, except the one
+  reet_send_pipeline_back call in part 4, and only when I say so. Reading with reet's MCP tools is fine.
+- Touch nothing outside the trial repository and this machine's reet agent service. Do not delete the repository unless I ask.
+- Do not mark a row passed on what should happen. Mark it from what you and I saw: the pull request, its checks and timeline
+  on GitHub, and what I tell you the page said. Write "Not run" for a row we skip, and keep the evidence of a row that fails.
+
+Steps:
+1. Check the machine: reet --version, reet agent service status, gh auth status, and that Claude Code or Codex is signed in.
+   Check that the controller runs 50aaff0 or later (curl -s <controller>/api/version). Tell me what you find and stop if
+   anything is missing.
+2. Create the private repository <account>/reet-trial with a README, the workflow from the plan as
+   .github/workflows/trial.yml, and the variables TRIAL_LOCKED=no and TRIAL_SLOW=no. Leave Required checks empty in reet.
+3. Walk me through parts 1 to 5 one row at a time, keeping the order of the row's Try column and the part's opening line. Split
+   each row into its steps and take them in turn: when the next step is mine in reet, tell me exactly what to do and wait until
+   I say it is done; when it is yours on GitHub or the machine (change a variable and re-run all jobs on the pull request's
+   latest run, push a commit, leave a review comment, stop or start the agent service), do it, wait for GitHub to show it, and
+   tell me before I take the next step. In part 2 that is: I accept, you change GitHub, then I approve the merge. Never let me
+   approve a merge before the change the row tests is in place. Then look at GitHub, ask me what the page shows, and record
+   the result with its evidence.
+4. Part 2's change request needs a second GitHub account; ask me whether I have one, otherwise mark it "Not run".
+5. At the end, reset the variables to no, fill in the Targets table, and give me checkpoint-c-results.md to bring back.
+```
 
 ## What to send back
 

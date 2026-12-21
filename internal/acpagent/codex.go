@@ -50,13 +50,16 @@ import (
 //
 // The adapter uses the person's existing Codex folder, never an ACP authenticate
 // call. The signed-in runtime check remains a release gate.
+// CodexAdapterVersion is the codex-acp release reet installs and asks for.
+const CodexAdapterVersion = "2.13.0"
+
 var CodexCandidate = Spec{
 	Key:          "codex",
 	Command:      "codex-acp",
 	DisplayName:  "Codex",
 	ExpectedName: "@agentclientprotocol/codex-acp",
 	MinVersion:   "2.6.0",
-	UpdateHint:   "The Gaffer chat runs through the codex-acp adapter, and the version above is the adapter's, not the Codex CLI's. Update it on that machine with: npm install --global @agentclientprotocol/codex-acp@2.13.0",
+	UpdateHint:   "The Gaffer chat runs through the codex-acp adapter, and the version above is the adapter's, not the Codex CLI's. Update it on that machine with: npm install --global @agentclientprotocol/codex-acp@" + CodexAdapterVersion,
 	LoginHomeEnv: "CODEX_HOME",
 	LoginHomeDir: ".codex",
 	// codex refuses to start when CODEX_HOME names a folder that does not exist,

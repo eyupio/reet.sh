@@ -50,7 +50,9 @@ try {
         details: await boxOf(shell.locator('.boot-ws-details')),
       }
       releaseScripts()
-      const skeleton = page.locator('.workspace-skeleton')
+      // Then the workspace's own skeleton, the one that waits for the data: the route's and the chunk's hand over to it,
+      // and one measured mid-handover is not on the page.
+      const skeleton = page.locator('.workspace-skeleton[aria-label="Loading your sessions"]:not(.route-skeleton *)')
       await expect(skeleton).toBeVisible()
       await page.waitForTimeout(300)
       const sk = {

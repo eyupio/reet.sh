@@ -272,7 +272,7 @@ func vmSetup(config, version, prefix string, consented bool, in io.Reader, out i
 	if len(left) > 0 {
 		printVMCheck(out, left)
 	}
-	vmNext(out, c, left)
+	vmNext(out, config, c, left)
 	return nil
 }
 

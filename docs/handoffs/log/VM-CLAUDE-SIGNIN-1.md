@@ -33,3 +33,21 @@ and a `claude` typed in a plain shell, still get the key as a variable. Tests in
 
 Rewriting the file before every start stands in for a 30-second restore loop: Claude Code empties its credentials
 after a refusal and stays signed out until it starts again, so the next start is what matters.
+
+### 4. `reet agent vm signin claude` signs in to a Claude plan on the machine
+
+New package `internal/claudesignin`: the code-paste sign-in Claude Code's own client uses (PKCE S256, its client ID
+and callback page, scopes `user:profile user:inference user:sessions:claude_code user:mcp_servers`), exchanged at
+`platform.claude.com/v1/oauth/token`, as `agentaccounts` renews. The sign-in is kept in `claude-signin.json` beside
+the machine's enrolment, 0600, replaced by rename, under a lock (`claude-signin.json.lock`, `filelock`) taken for
+every write. `Current` gives the access token, renewing it first when it has under 5 minutes left or was just refused,
+reading the file again under the lock so a token another process renewed is used, not renewed again. A renewal that
+fails is not tried again for a minute, and the old token is given while it lasts; after that `ErrSignedOut`.
+
+`reet agent vm signin claude` needs the fence (the proxy renews it; unfenced, the token would enter the VM), prints the
+page, reads the pasted `code#state`, and removes `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` from what VMs are
+handed. `signin set` or `signin remove` of either name signs it out. `status` lists it as
+`CLAUDE_CODE_OAUTH_TOKEN (signed in here)`. Tests: `internal/claudesignin`, `agent_vm_claude_test.go`.
+
+The plan (Pro, Max) is not known from the token answer, so `REET_CLAUDE_PLAN` is not handed yet; Claude Code then
+shows no plan name. Asking the profile endpoint for it is left open.

@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -71,6 +72,33 @@ func TestASubscriptionTokenIsRoutedToItsProviderByDefault(t *testing.T) {
 	}
 	if fake := cfg.Rules.Keys[0].Fake; !strings.HasPrefix(fake, "sk-ant-oat01-") || strings.Contains(fake, "abcdefghij") {
 		t.Fatalf("fake %q keeps more than the vendor tag", fake)
+	}
+	// A subscription sign-in also serves claude.ai's account calls and Anthropic's connector proxy.
+	var hosts []string
+	for _, r := range cfg.Rules.Keys[0].Routes {
+		hosts = append(hosts, r.Host)
+	}
+	if !slices.Equal(hosts, []string{"api.anthropic.com", "claude.ai", "mcp-proxy.anthropic.com"}) {
+		t.Fatalf("routed to %q", hosts)
+	}
+}
+
+func TestOneClaudeSignInIsHandedAtATime(t *testing.T) {
+	config, _ := vmMachine(t)
+	typed(t, "sk-ant-api03-hidden-value\n")
+	vmOK(t, config, "signin", "set", "ANTHROPIC_API_KEY")
+	typed(t, "sk-ant-oat01-hidden-value\n")
+	out := vmOK(t, config, "signin", "set", "CLAUDE_CODE_OAUTH_TOKEN")
+	if s := vmSettingsOf(t, config); len(s.SignIns) != 1 || s.SignIns["CLAUDE_CODE_OAUTH_TOKEN"] == "" {
+		t.Fatalf("handed %v", slices.Sorted(maps.Keys(s.SignIns)))
+	}
+	if !strings.HasPrefix(out, "ANTHROPIC_API_KEY is no longer handed to VMs: Claude Code in a VM is signed in one way at a time.\n") {
+		t.Fatalf("said %q", out)
+	}
+	typed(t, "sk-ant-api03-hidden-value\n")
+	vmOK(t, config, "signin", "set", "ANTHROPIC_API_KEY")
+	if s := vmSettingsOf(t, config); len(s.SignIns) != 1 || s.SignIns["ANTHROPIC_API_KEY"] == "" {
+		t.Fatalf("handed %v", slices.Sorted(maps.Keys(s.SignIns)))
 	}
 }
 

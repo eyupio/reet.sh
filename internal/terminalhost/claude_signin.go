@@ -1,0 +1,122 @@
+package terminalhost
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// The two ways Claude Code is signed in, of which a VM is handed one. In a VM it is given the one it was handed in
+// Claude Code's own files, never as a variable: a subscription token in CLAUDE_CODE_OAUTH_TOKEN comes with no scopes,
+// and Claude Code then limits itself to inference. REET_CLAUDE_SCOPES and REET_CLAUDE_PLAN are what the host knows
+// of a subscription sign-in made on it.
+const (
+	claudeKeyName   = "ANTHROPIC_API_KEY"
+	claudeTokenName = "CLAUDE_CODE_OAUTH_TOKEN"
+	claudeScopes    = "REET_CLAUDE_SCOPES"
+	claudePlan      = "REET_CLAUDE_PLAN"
+)
+
+// claudeNever is when a subscription sign-in written in a VM expires, in milliseconds: 1 January 2100. The host
+// renews the real token behind it, so Claude Code in the VM must never try.
+const claudeNever = 4102444800000
+
+// claudeNoRefresh stands where Claude Code keeps a refresh token. It has to be there, and is never sent: the token
+// written beside it does not expire.
+const claudeNoRefresh = "renewed-by-the-reet-host"
+
+// PrepareClaude writes, in a VM, the Claude sign-in its host handed it into Claude Code's files under home, and
+// marks Claude Code's first run done and dir trusted, so that a session starts signed in with nothing to answer.
+// It runs before each session and chat starts: Claude Code empties its credentials after a refusal, and the next
+// start puts them back. Every other field of the files is kept, and a VM handed no Claude sign-in keeps whatever
+// Claude Code holds. On an ordinary machine it does nothing. It reports nothing, so no error can repeat a value.
+func PrepareClaude(home, dir string) {
+	if !inVM() || home == "" {
+		return
+	}
+	handed := handedSignIns()
+	token, key := handed[claudeTokenName], handed[claudeKeyName]
+	folder, profile := filepath.Join(home, ".claude"), filepath.Join(home, ".claude.json")
+	if named := os.Getenv("CLAUDE_CONFIG_DIR"); named != "" {
+		// Claude Code keeps both files in the folder it names, which it resolves where it starts: in dir.
+		if !filepath.IsAbs(named) {
+			named = filepath.Join(dir, named)
+		}
+		if !filepath.IsAbs(named) {
+			return
+		}
+		folder, profile = named, filepath.Join(named, ".claude.json")
+		if os.MkdirAll(folder, 0o700) != nil {
+			return
+		}
+	}
+	editClaudeJSON(profile, func(doc map[string]any) {
+		doc["hasCompletedOnboarding"] = true
+		if dir != "" {
+			projects, _ := doc["projects"].(map[string]any)
+			if projects == nil {
+				projects = map[string]any{}
+			}
+			project, _ := projects[dir].(map[string]any)
+			if project == nil {
+				project = map[string]any{}
+			}
+			project["hasTrustDialogAccepted"] = true
+			projects[dir], doc["projects"] = project, projects
+		}
+		switch {
+		case token != "":
+			delete(doc, "primaryApiKey") // Claude Code would prefer it
+		case key != "":
+			doc["primaryApiKey"] = key
+		}
+	})
+	credentials := filepath.Join(folder, ".credentials.json")
+	switch {
+	case token != "":
+		scopes := strings.Fields(handed[claudeScopes])
+		if len(scopes) == 0 {
+			scopes = []string{"user:inference"} // a token with no scopes is signed out, as far as Claude Code can tell
+		}
+		oauth := map[string]any{"accessToken": token, "refreshToken": claudeNoRefresh, "expiresAt": claudeNever, "scopes": scopes}
+		if plan := handed[claudePlan]; plan != "" {
+			oauth["subscriptionType"] = plan
+		}
+		if os.MkdirAll(filepath.Dir(credentials), 0o700) == nil {
+			editClaudeJSON(credentials, func(doc map[string]any) { doc["claudeAiOauth"] = oauth })
+		}
+	case key != "":
+		if _, err := os.Lstat(credentials); err == nil {
+			editClaudeJSON(credentials, func(doc map[string]any) { delete(doc, "claudeAiOauth") })
+		}
+	}
+}
+
+// editClaudeJSON applies edit to the JSON object at path, or to an empty one when there is no file, and writes it
+// back whole, private to this user. A file that is not a JSON object is left as it is.
+func editClaudeJSON(path string, edit func(map[string]any)) {
+	doc := map[string]any{}
+	if b, err := os.ReadFile(path); err == nil {
+		if json.Unmarshal(b, &doc) != nil || doc == nil {
+			return
+		}
+	} else if !os.IsNotExist(err) {
+		return
+	}
+	edit(doc)
+	b, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".reet-claude-*")
+	if err != nil {
+		return
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(b); err != nil || tmp.Chmod(0o600) != nil || tmp.Close() != nil {
+		tmp.Close()
+		return
+	}
+	os.Rename(tmp.Name(), path)
+}

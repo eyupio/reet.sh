@@ -712,6 +712,7 @@ func (s *chatSupervisor) resumeChat(rec chatRecord) {
 		s.mu.Unlock()
 		s.announceRunning(cs)
 	}
+	terminalhost.PrepareClaude(s.opts.Home, dir) // in a VM, Claude Code's sign-in, first run and trust of dir
 	handedSpec, baseEnv := withHanded(spec, os.Environ(), terminalhost.HandedEnv(os.Environ()))
 	process, err := s.start(startCtx, acpagent.Options{
 		NativeTerminal: rec.Tool == "opencode",

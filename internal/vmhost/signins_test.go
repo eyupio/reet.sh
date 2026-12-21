@@ -319,10 +319,10 @@ func TestTheHostHearsTheGuestWhileItAnswersASecondQuestion(t *testing.T) {
 	}
 }
 
-// The authority a fenced VM is handed is reet's own value, so a machine with every sign-in it may have still starts
-// fenced.
+// The authority a fenced VM is handed, and the scopes of a Claude sign-in made on the machine, are reet's own values,
+// so a machine with every sign-in it may have still starts fenced.
 func TestTheAuthorityDoesNotCountAsASignIn(t *testing.T) {
-	values := map[string]string{"REET_EGRESS_CA": "cert"}
+	values := map[string]string{"REET_EGRESS_CA": "cert", "REET_CLAUDE_SCOPES": "user:inference user:profile"}
 	for i := range MaxSignIns {
 		values[fmt.Sprintf("KEY_%d", i)] = "value"
 	}

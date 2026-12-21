@@ -25,6 +25,9 @@ type Route struct {
 type Key struct {
 	Name, Real, Fake string
 	Routes           []Route
+	// Live is the file of a sign-in made on the machine (claudesignin), read for Real on each request and renewed
+	// there. Real is then empty in the config: the value changes as it is renewed.
+	Live string `json:",omitempty"`
 }
 
 type Rules struct {
@@ -50,8 +53,10 @@ var BaseList = []string{
 }
 
 var DefaultRoutes = map[string][]string{
-	"ANTHROPIC_API_KEY":       {"api.anthropic.com"},
-	"CLAUDE_CODE_OAUTH_TOKEN": {"api.anthropic.com"}, // a long-lived subscription token, sent as Authorization: Bearer
+	"ANTHROPIC_API_KEY": {"api.anthropic.com"},
+	// A subscription sign-in, sent as Authorization: Bearer. Beside the model API it serves claude.ai's account calls
+	// and the proxy Anthropic runs for claude.ai's connectors.
+	"CLAUDE_CODE_OAUTH_TOKEN": {"api.anthropic.com", "claude.ai", "mcp-proxy.anthropic.com"},
 	"GH_TOKEN":                {"github.com", "api.github.com", "uploads.github.com"},
 }
 

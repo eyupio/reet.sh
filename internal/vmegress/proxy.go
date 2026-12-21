@@ -318,7 +318,7 @@ func (p *Proxy) forward(scheme, host string, port int, s *stream, tr http.RoundT
 				keys[i].Routes = nil
 			}
 		}
-		keys = p.resolve(r, keys)
+		keys, out := p.resolve(r, keys)
 		swapped, line := Swap(r, hostport, keys)
 		if line != "" {
 			refused(line)
@@ -327,8 +327,8 @@ func (p *Proxy) forward(scheme, host string, port int, s *stream, tr http.RoundT
 		}
 		for _, k := range swapped {
 			if k.Live != "" && k.Real == "" {
-				refused(signedOut)
-				text(w, http.StatusServiceUnavailable, signedOut)
+				refused(out)
+				text(w, http.StatusServiceUnavailable, out)
 				return
 			}
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -165,5 +166,103 @@ func TestRemoveSignsOut(t *testing.T) {
 	}
 	if err := s.Remove(); err != nil {
 		t.Fatal("signing out twice:", err)
+	}
+}
+
+// answers is a store whose token endpoint is h, with a sign-in that is about to expire.
+func answers(t *testing.T, now *time.Time, h http.HandlerFunc) *Store {
+	t.Helper()
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	s := &Store{Path: filepath.Join(t.TempDir(), "claude-signin.json"), TokenURL: srv.URL, Now: func() time.Time { return *now }}
+	if err := s.save(Login{Access: "access-0", Refresh: "refresh-0", Expires: now.Add(time.Minute).UnixMilli()}); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestARenewalOutlivesTheRequestThatNeededIt(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	ctx, cancel := context.WithCancel(context.Background())
+	settled := make(chan struct{})
+	var s *Store
+	s = answers(t, &now, func(w http.ResponseWriter, _ *http.Request) {
+		cancel() // Esc, with the renewal token spent and the answer on its way
+		go func() { s.Settle(); close(settled) }()
+		time.Sleep(50 * time.Millisecond)
+		select {
+		case <-settled:
+			t.Error("Settle did not wait for the renewal")
+		default:
+		}
+		io.WriteString(w, `{"access_token":"access-1","refresh_token":"refresh-1","expires_in":28800}`)
+	})
+	if v, err := s.Current(ctx, ""); err != nil || v != "access-1" {
+		t.Fatalf("%q %v", v, err)
+	}
+	<-settled
+	if l, err := s.Load(); err != nil || l.Refresh != "refresh-1" {
+		t.Fatalf("the file still holds the spent token: %v %v", l.Refresh, err)
+	}
+}
+
+func TestARenewalAnsweredWithNoNewRenewalTokenKeepsTheOneItHas(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	s := answers(t, &now, func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `{"access_token":"access-1","expires_in":28800}`)
+	})
+	if v, err := s.Current(context.Background(), ""); err != nil || v != "access-1" {
+		t.Fatalf("%q %v", v, err)
+	}
+	if l, err := s.Load(); err != nil || l.Refresh != "refresh-0" {
+		t.Fatalf("kept %q, %v", l.Refresh, err)
+	}
+}
+
+func TestAServiceThatCannotBeReachedIsNotASignOut(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	for name, h := range map[string]http.HandlerFunc{
+		"unavailable":  func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) },
+		"rate limited": func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTooManyRequests) },
+		"cut off":      func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			at := now
+			s := answers(t, &at, h)
+			at = at.Add(time.Hour)
+			if _, err := s.Current(context.Background(), ""); !errors.Is(err, ErrNotRenewed) {
+				t.Fatalf("err = %v", err)
+			}
+			if l, _ := s.Load(); l.Refused != 0 {
+				t.Fatal("the sign-in is marked refused")
+			}
+		})
+	}
+	s := answers(t, &now, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadRequest) })
+	if v, err := s.Current(context.Background(), ""); err != nil || v != "access-0" {
+		t.Fatalf("a refused sign-in serves while it lasts: %q %v", v, err)
+	}
+	if l, err := s.Load(); err != nil || l.Refused == 0 || l.Refresh != "refresh-0" {
+		t.Fatalf("the refusal is not kept for status: %+v %v", l.Refused, err)
+	}
+}
+
+func TestAProviderThatGoesOnRefusingIsNotRenewedForAgainAtOnce(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	s, p := newStore(t, &now)
+	s.save(Login{Access: "access-0", Refresh: "refresh-0", Expires: now.Add(8 * time.Hour).UnixMilli()})
+	v := "access-0"
+	for range 10 {
+		var err error
+		if v, err = s.Current(context.Background(), v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if p.asked.Load() != 1 {
+		t.Fatalf("%d renewals for 10 refused requests", p.asked.Load())
+	}
+	now = now.Add(refusalPause)
+	if again, _ := s.Current(context.Background(), v); again == v || p.asked.Load() != 2 {
+		t.Fatalf("ten minutes on, asked %d", p.asked.Load())
 	}
 }

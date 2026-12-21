@@ -40,10 +40,24 @@ const (
 	// renewPause is how long after a renewal that failed none is tried again, so a dead renewal token is not sent
 	// with every request.
 	renewPause = time.Minute
+	// refusalPause is how long after a renewal made for a provider's refusal the next refusal makes no other. A lapsed
+	// plan refuses every request, whatever the token.
+	refusalPause = 10 * time.Minute
+	// renewTime is the most a renewal takes, whatever becomes of the request that needed it.
+	renewTime = 30 * time.Second
 )
 
-// ErrSignedOut is Current's error when there is no sign-in, or its access token has expired and could not be renewed.
-var ErrSignedOut = errors.New("the Claude sign-in made on this machine has expired and could not be renewed")
+var (
+	// ErrSignedOut is Current's error when there is no sign-in, or its access token has expired and Claude's sign-in
+	// service refuses to renew it: only signing in again helps.
+	ErrSignedOut = errors.New("the Claude sign-in made on this machine has expired and could not be renewed")
+	// ErrNotRenewed is Current's error when the access token has expired and the service could not be asked for
+	// another: the sign-in may be good, and a later request tries again.
+	ErrNotRenewed = errors.New("Claude's sign-in service could not be reached to renew the sign-in made on this machine")
+
+	// errRefused is ask's error when the service refuses what it was sent, rather than failing to answer.
+	errRefused = errors.New("Claude's sign-in service refused it")
+)
 
 // Login is the sign-in as the file keeps it. Expires is in milliseconds, as Claude Code keeps it.
 type Login struct {
@@ -51,6 +65,10 @@ type Login struct {
 	Refresh string   `json:"refreshToken"`
 	Expires int64    `json:"expiresAt"`
 	Scopes  []string `json:"scopes,omitempty"`
+	// Refused is when the service refused to renew this sign-in, and RenewedFor when it was last renewed because a
+	// provider refused its access token. Both in milliseconds, 0 for never.
+	Refused    int64 `json:"refused,omitempty"`
+	RenewedFor int64 `json:"renewedFor,omitempty"`
 }
 
 // Pending is a sign-in that was started and waits for its code.
@@ -86,8 +104,15 @@ type Store struct {
 	TokenURL string           // "" is Claude's own
 	Now      func() time.Time // nil is time.Now
 
+	renewing sync.Mutex // held for as long as a renewal takes
 	mu       sync.Mutex
 	failedAt time.Time
+}
+
+// Settle waits for a renewal under way to be saved: the token it spends is worth nothing once spent.
+func (s *Store) Settle() {
+	s.renewing.Lock()
+	defer s.renewing.Unlock()
 }
 
 func (s *Store) now() time.Time {
@@ -155,6 +180,8 @@ func (s *Store) Current(ctx context.Context, refused string) (string, error) {
 	if !s.due(l, refused) {
 		return l.Access, nil
 	}
+	s.renewing.Lock()
+	defer s.renewing.Unlock()
 	unlock, err := s.lock()
 	if err != nil {
 		return s.lasting(l)
@@ -172,29 +199,47 @@ func (s *Store) Current(ctx context.Context, refused string) (string, error) {
 	if paused || l.Refresh == "" {
 		return s.lasting(l)
 	}
+	// The renewal token is spent the moment it is sent, so a request given up half way must not lose the answer.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), renewTime)
+	defer cancel()
 	renewed, err := s.ask(ctx, map[string]string{"grant_type": "refresh_token", "refresh_token": l.Refresh})
-	if err == nil {
-		if len(renewed.Scopes) == 0 {
-			renewed.Scopes = l.Scopes
-		}
-		err = s.save(renewed)
-	}
 	if err != nil {
 		s.mu.Lock()
 		s.failedAt = s.now()
 		s.mu.Unlock()
+		if errors.Is(err, errRefused) {
+			l.Refused = s.now().UnixMilli()
+			s.save(l) // only what status says of it is lost with a save that fails
+		}
 		return s.lasting(l)
 	}
+	if len(renewed.Scopes) == 0 {
+		renewed.Scopes = l.Scopes
+	}
+	if renewed.Refresh == "" { // the service may keep the one it was sent
+		renewed.Refresh = l.Refresh
+	}
+	if !s.expiring(l) { // so it was the refusal that asked for it
+		renewed.RenewedFor = s.now().UnixMilli()
+	}
+	// The new access token is good for hours whether or not it could be saved.
+	s.save(renewed)
 	return renewed.Access, nil
 }
 
+func (s *Store) expiring(l Login) bool { return s.now().Add(renewWithin).UnixMilli() >= l.Expires }
+
 func (s *Store) due(l Login, refused string) bool {
-	return refused != "" && refused == l.Access || s.now().Add(renewWithin).UnixMilli() >= l.Expires
+	return s.expiring(l) ||
+		refused != "" && refused == l.Access && s.now().UnixMilli()-l.RenewedFor >= refusalPause.Milliseconds()
 }
 
 func (s *Store) lasting(l Login) (string, error) {
 	if s.now().UnixMilli() < l.Expires {
 		return l.Access, nil
+	}
+	if l.Refused == 0 && l.Refresh != "" {
+		return "", ErrNotRenewed
 	}
 	return "", ErrSignedOut
 }
@@ -229,8 +274,11 @@ func (s *Store) ask(ctx context.Context, fields map[string]string) (Login, error
 		Scope   string `json:"scope"`
 	}
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if c := resp.StatusCode; c >= 400 && c < 500 && c != http.StatusRequestTimeout && c != http.StatusTooManyRequests {
+		return Login{}, fmt.Errorf("%w (%d)", errRefused, c)
+	}
 	if resp.StatusCode != http.StatusOK || json.Unmarshal(raw, &got) != nil || got.Access == "" || got.Expires <= 0 {
-		return Login{}, fmt.Errorf("Claude's sign-in service refused it (%d)", resp.StatusCode)
+		return Login{}, fmt.Errorf("Claude's sign-in service gave no sign-in (%d)", resp.StatusCode)
 	}
 	return Login{Access: got.Access, Refresh: got.Refresh, Scopes: strings.Fields(got.Scope),
 		Expires: s.now().Add(time.Duration(got.Expires) * time.Second).UnixMilli()}, nil
@@ -244,7 +292,11 @@ func (s *Store) save(l Login) error {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(b); err != nil {
+	_, err = tmp.Write(b)
+	if err == nil {
+		err = tmp.Sync()
+	}
+	if err != nil {
 		tmp.Close()
 		return err
 	}

@@ -62,6 +62,7 @@ func runHost(ctx context.Context, socket string, config io.Reader, log io.Writer
 	if tune != nil {
 		tune(p)
 	}
+	defer p.settle()
 	reached := false
 	for {
 		c, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)

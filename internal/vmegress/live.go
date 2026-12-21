@@ -2,7 +2,9 @@ package vmegress
 
 import (
 	"bytes"
+	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -12,6 +14,8 @@ import (
 )
 
 const signedOut = "reet: the Claude sign-in made on this machine has expired and could not be renewed. Sign in again on the machine with reet agent vm signin claude."
+
+const notRenewed = "reet: Claude's sign-in service did not answer this machine, so its Claude sign-in could not be renewed. The sign-in is kept. Try again shortly."
 
 // liveClient renews a live sign-in. It goes out from the machine, not through any VM's fence.
 var liveClient = &http.Client{Timeout: 30 * time.Second}
@@ -31,19 +35,36 @@ func (p *Proxy) store(path string) *claudesignin.Store {
 	return s
 }
 
+// settle waits for each live sign-in's renewal under way, before this process ends.
+func (p *Proxy) settle() {
+	p.mu.Lock()
+	stores := slices.Collect(maps.Values(p.live))
+	p.mu.Unlock()
+	for _, s := range stores {
+		s.Settle()
+	}
+}
+
 // resolve gives keys with the current value as Real of each live key whose stand-in r carries, or none when it has
-// run out. Only those: renewing waits on the sign-in service, and no other request should. keys is not changed.
-func (p *Proxy) resolve(r *http.Request, keys []Key) []Key {
+// run out, with the line saying why. Only those: renewing waits on the sign-in service, and no other request should.
+// keys is not changed.
+func (p *Proxy) resolve(r *http.Request, keys []Key) (resolved []Key, line string) {
 	if !slices.ContainsFunc(keys, func(k Key) bool { return k.Live != "" }) {
-		return keys
+		return keys, ""
 	}
 	keys = slices.Clone(keys)
 	for i, k := range keys {
 		if k.Live != "" && carries(r, k) {
-			keys[i].Real, _ = p.store(k.Live).Current(r.Context(), "")
+			var err error
+			switch keys[i].Real, err = p.store(k.Live).Current(r.Context(), ""); {
+			case errors.Is(err, claudesignin.ErrNotRenewed):
+				line = notRenewed
+			case err != nil:
+				line = signedOut
+			}
 		}
 	}
-	return keys
+	return keys, line
 }
 
 // carries is whether k's stand-in is anywhere in r that Swap looks, base64 included.

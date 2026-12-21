@@ -323,10 +323,11 @@ func (m *startMatrix) starDefault(t *testing.T) {
 }
 
 // matrixHTTPBody is what New Factory outcome sends for matrixOrder once it
-// has read it: the crew suggestion in place on the heavy stage (the dialog
-// applies it, web/src/lib/gafferOutcome.ts workOrderCrew), the other stage
-// left to the outcome's agent, and the limits the person last used, which
-// the dialog remembers in the browser.
+// has read it: the crew suggestion in place on the heavy stages (the dialog
+// applies it, web/src/lib/gafferOutcome.ts workOrderCrew), the verify stage
+// the criteria add among them (withVerify), the other stage left to the
+// outcome's agent, and the limits the person last used, which the dialog
+// remembers in the browser.
 func (m *startMatrix) matrixHTTPBody(request string) map[string]any {
 	return map[string]any{"objective": "Ship CSV export.", "projectId": m.project.ID, "tool": "opencode", "model": "", "provider": "", "trust": false, "yolo": false,
 		"autoReport": false, "automation": false, "balanceBelow": 0, "autoMerge": false, "maxReviews": 8, "hours": 12, "confirmed": true, "requestId": request,
@@ -334,6 +335,7 @@ func (m *startMatrix) matrixHTTPBody(request string) map[string]any {
 			"stages": []any{
 				map[string]any{"kind": "code", "tool": "", "model": "", "tier": "standard"},
 				map[string]any{"kind": "review", "tool": "opencode", "model": "deep/reviewer", "tier": "heavy"},
+				map[string]any{"kind": "verify", "tool": "opencode", "model": "deep/reviewer", "tier": "heavy"},
 			}}}}
 }
 
@@ -521,23 +523,20 @@ func TestStartMatrixDelivery(t *testing.T) {
 // Recorded: an MCP start takes fixed limits of 12 reviews and 24 hours
 // (gaffer_factory_mcp.go mcpStartInput), not the person's; and without the
 // connection's crew switch it ignores the work order's crew, which New Factory
-// outcome applies, so the review runs on the starred default instead.
+// outcome applies, so the review and verify run on the starred default instead.
 var wantDeliveryMCPDifferences = []string{
 	"MaxReviews: 8 | 12",
 	"Hours: 12 | 24",
-	"Stages: code=opencode/cheap/coder/high review=opencode/deep/reviewer/high verify=opencode/cheap/coder/high | code=opencode/cheap/coder/high review=opencode/cheap/coder/high verify=opencode/cheap/coder/high",
+	"Stages: code=opencode/cheap/coder/high review=opencode/deep/reviewer/high verify=opencode/deep/reviewer/high | code=opencode/cheap/coder/high review=opencode/cheap/coder/high verify=opencode/cheap/coder/high",
 }
 
-// Recorded: with the switch on, the fixed limits differ, and so does the verify
-// stage, which takes the heavy tier (INDEPENDENT-VERIFY-4C): MCP gives it the
-// work order's heavy suggestion, while New Factory outcome applies the
-// suggestion in the browser to the stages it shows and leaves the verify
-// stage, which the server adds, on the outcome's agent. That verify is the code
-// stage's worker, so Gaffer leaves its acceptance to the person.
+// Recorded: with the switch on, only the fixed limits differ. The verify stage
+// takes the work order's heavy suggestion on both routes: MCP gives it on the
+// server, and New Factory outcome sends the verify stage the criteria add with
+// the rest (VERIFY-CREW-4C), so neither leaves it on the code stage's worker.
 var wantDeliveryCrewDifferences = []string{
 	"MaxReviews: 8 | 12",
 	"Hours: 12 | 24",
-	"Stages: code=opencode/cheap/coder/high review=opencode/deep/reviewer/high verify=opencode/cheap/coder/high | code=opencode/cheap/coder/high review=opencode/deep/reviewer/high verify=opencode/deep/reviewer/high",
 }
 
 // continuationRun starts matrixOrder through New Factory outcome, then adds

@@ -377,6 +377,14 @@ export function orderStages(kinds: Iterable<string>): StageKind[] {
   return STAGES.filter(stage => chosen.has(stage.kind)).map(stage => stage.kind)
 }
 
+/** The stages a pipeline runs, as the server gives them (`WithVerifyStage`): one with acceptance criteria gets a verify
+ *  stage after the work and before a closing merge, unless it already has one or its only stage is the merge. Sent with
+ *  the rest, the verify stage takes the dialog's heavy worker rather than the saved crew's. */
+export function withVerify(kinds: Iterable<string>, criteria: boolean): string[] {
+  const list = [...kinds]
+  return criteria && !list.includes('verify') && list.some(kind => kind !== 'merge') ? [...list, 'verify'] : list
+}
+
 /** Sets or clears a per-stage custom worker override on a standard pipeline stage. */
 export function withStageWorker(ratings: Pick<StageRatings, 'workers'> | undefined, kind: string, next: PlanStageWorker | null): Record<string, PlanStageWorker> {
   const workers = { ...(ratings?.workers ?? {}) }

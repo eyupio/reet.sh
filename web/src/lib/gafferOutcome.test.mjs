@@ -99,6 +99,18 @@ test('the floor groups by the controller record first, then by goals that only n
   assert.equal(o.floorOutcomeLine(settled[0]), '2 sessions planned · 1 following · 1 not started')
 })
 
+test('a pipeline with criteria sends its verify stage on the heavy worker, where the server would put it', () => {
+  const crew = { heavy: { tool: 'claude', model: 'opus' }, standard: { tool: 'codex', model: '' }, light: { tool: 'claude', model: 'haiku' } }
+  assert.deepEqual(o.withVerify(['code', 'review', 'merge'], true), ['code', 'review', 'merge', 'verify'])
+  assert.deepEqual(o.stagePlan(o.withVerify(['code', 'review', 'merge'], true), crew).map(stage => [stage.kind, stage.tier, stage.tool, stage.model]),
+    [['code', 'standard', 'codex', ''], ['review', 'heavy', 'claude', 'opus'], ['verify', 'heavy', 'claude', 'opus'], ['merge', 'light', 'claude', 'haiku']])
+  // None without criteria, none added twice, and none for a pipeline that only merges or has no stages, as the server does.
+  assert.deepEqual(o.withVerify(['code'], false), ['code'])
+  assert.deepEqual(o.withVerify(['verify', 'code'], true), ['verify', 'code'])
+  assert.deepEqual(o.withVerify(['merge'], true), ['merge'])
+  assert.deepEqual(o.withVerify([], true), [])
+})
+
 test('stages keep pipeline order and take the agent and model of their tier', () => {
   const crew = { heavy: { tool: 'claude', model: ' opus ' }, standard: { tool: 'codex', model: '' }, light: { tool: 'claude', model: 'haiku' } }
   assert.deepEqual(o.orderStages(['merge', 'code', 'bogus', 'plan']), ['plan', 'code', 'merge'])

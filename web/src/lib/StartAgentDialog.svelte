@@ -374,14 +374,16 @@
  // YOLO: the account setting, the confirmation, and whether this start was confirmed. It is never remembered; changing the
  // machine or the agent drops it, because the confirmation named them. A start in a new microVM is confirmed for that
  // microVM, so the yes is kept as the machine becomes it.
- let yoloSetting = $state<YoloSetting | null>(null), yoloOpen = $state(false), yoloChosen = $state(false), yoloFailed = $state(false)
+ let yoloSetting = $state<YoloSetting | null>(null), yoloOpen = $state(false), yoloChosen = $state(false), yoloPending = $state(false), yoloFailed = $state(false)
  let yoloRadio = $state<HTMLInputElement>()
+ const yoloSelected = $derived(yoloChosen || yoloPending)
  // Why YOLO cannot even be offered. A machine that refuses it is named here too, since this dialog has one machine in view.
  const yoloWhy = $derived.by(() => {
   if (!yoloSetting) return yoloFailed ? 'Couldn’t read the account setting. Choose YOLO to try again.' : 'Reading the account setting…'
   if (!yoloSetting.allowed) return 'An owner or admin can allow YOLO for this account in Settings.'
+  if (!machine) return ''
   if (!chosenTool || !CATALOGUE.find(a => a.id === chosenTool)?.yolo) return 'This agent has no option reet can use for that.'
-  if (machine && !machine.capabilities?.yolo) return `${machine.host} doesn’t accept YOLO sessions.`
+  if (!machine.capabilities?.yolo) return `${machine.host} doesn’t accept YOLO sessions.`
   return ''
  })
  const yoloGateList = $derived.by((): YoloGate[] => {
@@ -397,14 +399,26 @@
   ]
  })
  $effect(() => { agentId; chosenTool; structured; untrack(() => { yoloChosen = false }) })
- $effect(() => { if (yoloWhy) untrack(() => { yoloChosen = false }) })
+ $effect(() => { if (yoloWhy) untrack(() => { yoloChosen = false; yoloPending = false }) })
+ // YOLO picked before a machine and agent are named waits for them, then asks for its confirmation.
+ $effect(() => {
+  if (!yoloPending || yoloOpen || locked || yoloWhy || !machine || !chosenTool) return
+  untrack(() => { yoloOpen = true })
+ })
  async function loadYolo() { yoloFailed = false; try { yoloSetting = await getYoloSetting() } catch { yoloSetting = null; yoloFailed = true } }
- function openYolo() { if (yoloFailed) { void loadYolo(); return } if (locked || yoloWhy || yoloChosen) return; yoloOpen = true }
+ function openYolo(): boolean {
+  if (yoloChosen || yoloPending) return true
+  if (yoloFailed) { void loadYolo(); return false }
+  if (locked || yoloWhy) return false
+  if (!machine || !chosenTool) { yoloPending = true; edited(); return true }
+  yoloOpen = true
+  return false
+ }
  function cancelBase() { baseOpen = false; baseText = ''; baseAsked = ''; void focusAfter(() => startButton) }
  // The yes is for exactly what was asked about, and for the press that follows it.
  async function confirmBase() { baseOpen = false; baseText = ''; baseYes = baseAsked; baseAsked = ''; await tick(); await start() }
- function cancelYolo() { yoloOpen = false; yoloChosen = false; void focusAfter(() => yoloRadio) }
- function startYolo() { if (!yoloCanStart(yoloGateList)) return; yoloChosen = true; yoloOpen = false; edited() }
+ function cancelYolo() { yoloOpen = false; yoloChosen = false; yoloPending = false; void focusAfter(() => yoloRadio) }
+ function startYolo() { if (!yoloCanStart(yoloGateList)) return; yoloChosen = true; yoloPending = false; yoloOpen = false; edited() }
  // While a request is held, the line says what was asked for, not what the current machine list would offer.
  const launchProvider = $derived(launchSource(chosenTool, structured, machine?.capabilities, chosenSource) || terminalSource(chosenTool, structured, machine?.capabilities, chosenSource))
  const sentence = $derived(operation ? launchSentence(operation.launch.tool, operation.launch.dir ?? '', operation.host, !!operation.launch.prompt, !!operation.launch.structured, operation.launch.provider ?? '') : machine && chosenTool ? (savedInVM ? launchSentence(chosenTool, from === 'folder' ? `a copy of ${pickedProject?.dir}` : `a clone of ${projectRepo}`, `${machine.host}, in a new reet microVM`, prompt !== '', structured, launchProvider) : launchSentence(chosenTool, dir, machine.host, prompt !== '', structured, launchProvider)) : '')
@@ -687,6 +701,7 @@
   if (busy || cloning || checking || life.signal.aborted) return
   pickerOpen = false
   attempted = true
+  if (!operation && yoloPending && !yoloChosen && !yoloWhy && machine && chosenTool) { yoloOpen = true; return }
   if (!operation && (githubVisible || inVM)) {
    // A repository From GitHub: make it a project first (its clone, or the project already there), then start on it as
    // on any project, worktree and base branch included. The dialog can be closed while it clones; the clone carries on.
@@ -1089,7 +1104,7 @@
       <button type="button" class="linklike skill-add" bind:this={skillButton} disabled={!chosenTool} aria-haspopup="listbox" aria-expanded={skillOpen} onclick={() => skillOpen = !skillOpen}>Use a skill</button>
      </span>
     </div>
-    <textarea id={`${id}-prompt`} bind:this={promptInput} bind:value={prompt} rows="3" disabled={!chosenTool} oninput={typedPrompt} onkeydown={event => promptMenu.keys(event)} onpaste={pasted} onblur={() => promptMenu.close(false)} aria-invalid={promptError ? 'true' : undefined} aria-describedby={`${id}-prompt-count${promptError ? ` ${id}-prompt-error` : ''}`}></textarea>
+    <textarea id={`${id}-prompt`} bind:this={promptInput} bind:value={prompt} rows="3" disabled={locked} oninput={typedPrompt} onkeydown={event => promptMenu.keys(event)} onpaste={pasted} onblur={() => promptMenu.close(false)} aria-invalid={promptError ? 'true' : undefined} aria-describedby={`${id}-prompt-count${promptError ? ` ${id}-prompt-error` : ''}`}></textarea>
     {#if promptMenu.trigger}
      <InlinePromptMenu inline bind:this={promptMenu.el} prompts={promptMenu.library?.prompts ?? []} skills={promptMenu.library?.skills ?? {}} query={promptMenu.trigger.query} context={promptContext} loading={promptMenu.loading} error={promptMenu.error} oninsert={pickPrompt} onclose={() => promptMenu.close(false)} />
     {/if}
@@ -1140,9 +1155,9 @@
    <div class="field approvals" role="radiogroup" aria-labelledby={`${id}-approvals-label`} aria-describedby={`${id}-approvals-why`}>
     <span class="legend" id={`${id}-approvals-label`}>Approvals</span>
     <div class="approval-choices">
-     <label class:on={!yoloChosen}><input type="radio" name={`${id}-approvals`} value="ask" checked={!yoloChosen} disabled={locked} onchange={() => { yoloChosen = false; edited() }} />Ask me</label>
-     <label class:on={yoloChosen} class:off={!!yoloWhy} title={yoloWhy || 'Starts only after a confirmation.'}>
-      <input type="radio" name={`${id}-approvals`} value="yolo" bind:this={yoloRadio} checked={yoloChosen} disabled={locked || (!!yoloWhy && !yoloFailed)} onclick={(event) => { if (!yoloChosen) { event.preventDefault(); openYolo() } }} onchange={(event) => { if (!yoloChosen) { (event.currentTarget as HTMLInputElement).checked = false; openYolo() } }} />YOLO
+     <label class:on={!yoloSelected}><input type="radio" name={`${id}-approvals`} value="ask" checked={!yoloSelected} disabled={locked} onchange={() => { yoloChosen = false; yoloPending = false; edited() }} />Ask me</label>
+     <label class:on={yoloSelected} class:off={!!yoloWhy} title={yoloWhy || 'Starts only after a confirmation.'}>
+      <input type="radio" name={`${id}-approvals`} value="yolo" bind:this={yoloRadio} checked={yoloSelected} disabled={locked || (!!yoloWhy && !yoloFailed)} onclick={(event) => { if (!yoloSelected && !openYolo()) event.preventDefault() }} onchange={(event) => { if (!yoloSelected && !openYolo()) (event.currentTarget as HTMLInputElement).checked = false }} />YOLO
      </label>
     </div>
     <p class="hint" id={`${id}-approvals-why`}>{yoloWhy || (yoloChosen ? 'This session will not wait for you to approve commands or file changes.' : 'Starts only after a confirmation. Each use is audited.')}</p>

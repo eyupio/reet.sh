@@ -303,7 +303,8 @@ machine and agent gates.
 
 ## The dialog
 
-It is one screen:
+It is one screen. The **Opening prompt** and **Approvals** can be set before the project, machine and agent on the
+right; **YOLO** asks for its confirmation once a machine and agent are named.
 
 | Field | What it offers |
 | --- | --- |

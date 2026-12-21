@@ -67,3 +67,18 @@ token is handed by name, hands its stand-in as `CLAUDE_CODE_OAUTH_TOKEN` and its
 lists `CLAUDE_CODE_OAUTH_TOKEN` under "Handed over". An unfenced start (`--unfenced-once`) hands nothing for it.
 `vmhost` no longer counts any `REET_` value as one of the 16 sign-ins. Tests: `vmegress/live_test.go`,
 `TestAFencedStartHandsTheClaudeSignInAsALiveStandIn`, `TestTheAuthorityDoesNotCountAsASignIn`.
+
+### 6. A request refused for a renewed sign-in is sent once more
+
+When a request carrying a live key is answered 401, or 403 on `api.anthropic.com/v1/messages`, the proxy asks
+`Current` with the refused value. If that gives a different value (another VM's proxy renewed it, or the machine was
+signed in again), the request is sent once more with it (`liveRetry` in `vmegress/live.go`), and the response's
+headers get the stand-in back for the value last sent. Only a body of known length up to 8 MiB is kept for this; a
+streaming or larger body is sent once and its refusal passed on. A refusal that renewing does not change is passed on
+as it is. Tests in `vmegress/live_test.go`.
+
+## Open
+
+- `REET_CLAUDE_PLAN` is never handed: the plan needs the profile endpoint, not asked.
+- Not tried against Anthropic or in a VM: the sign-in, renewal and retry are tested against stand-in services only.
+- Whether `claude-agent-acp` needs the onboarding and trust marks too.

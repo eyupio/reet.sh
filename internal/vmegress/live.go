@@ -1,9 +1,12 @@
 package vmegress
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/claudesignin"
@@ -41,4 +44,72 @@ func (p *Proxy) resolve(ctx context.Context, keys []Key) []Key {
 		}
 	}
 	return keys
+}
+
+// maxRetryBody is the largest request body kept so that a request a live sign-in was refused for can be sent again.
+const maxRetryBody = 8 << 20
+
+// liveRetry sends a request once more, with the renewed value, when the provider refuses a live sign-in that was
+// renewed meanwhile: by another VM's proxy, or by signing in again on the machine. It changes swapped in place, so
+// the response's headers get the stand-in back for the value that was last sent.
+type liveRetry struct {
+	p       *Proxy
+	base    http.RoundTripper
+	host    string
+	swapped []Key
+}
+
+func (t *liveRetry) RoundTrip(req *http.Request) (*http.Response, error) {
+	var body []byte
+	if req.Body != nil && req.Body != http.NoBody {
+		// Only a body whose length is known is kept: one that streams may wait on the answer before it ends.
+		if req.ContentLength < 0 || req.ContentLength > maxRetryBody {
+			return t.base.RoundTrip(req)
+		}
+		var err error
+		if body, err = io.ReadAll(io.LimitReader(req.Body, maxRetryBody)); err != nil {
+			return nil, err
+		}
+		req.Body.Close()
+		req.Body = io.NopCloser(bytes.NewReader(body))
+	}
+	resp, err := t.base.RoundTrip(req)
+	if err != nil || !t.refused(resp, req) {
+		return resp, err
+	}
+	again := req.Clone(req.Context())
+	renewed := false
+	for i, k := range t.swapped {
+		if k.Live == "" {
+			continue
+		}
+		fresh, err := t.p.store(k.Live).Current(req.Context(), k.Real)
+		if err != nil || fresh == k.Real {
+			continue
+		}
+		// The value sent is put in place of the one refused, wherever Swap put it, base64 included.
+		change := Key{Fake: k.Real, Real: fresh}
+		for _, vals := range again.Header {
+			for j, v := range vals {
+				vals[j], _ = swapIn(v, change)
+			}
+		}
+		again.URL.RawQuery, _ = swapIn(again.URL.RawQuery, change)
+		t.swapped[i].Real, renewed = fresh, true
+	}
+	if !renewed {
+		return resp, nil
+	}
+	resp.Body.Close()
+	if body != nil {
+		again.Body = io.NopCloser(bytes.NewReader(body))
+	}
+	return t.base.RoundTrip(again)
+}
+
+// refused is whether resp refuses the sign-in: a 401 anywhere, or a 403 on Anthropic's messages API, which answers
+// a revoked subscription token so.
+func (t *liveRetry) refused(resp *http.Response, req *http.Request) bool {
+	return resp.StatusCode == http.StatusUnauthorized ||
+		resp.StatusCode == http.StatusForbidden && t.host == "api.anthropic.com" && strings.HasPrefix(req.URL.Path, "/v1/messages")
 }

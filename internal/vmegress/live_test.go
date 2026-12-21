@@ -146,3 +146,73 @@ func TestALiveKeyThatHasRunOutIsAnswered503AndNeverSent(t *testing.T) {
 		t.Fatalf("a request with no key: %d", r.StatusCode)
 	}
 }
+
+// refusesOld answers 401 to the old token, as Anthropic does to one revoked or renewed elsewhere, and code to path.
+func refusesOld(code int, path string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.Header.Get("Authorization"), liveOld) {
+			if r.URL.Path == path {
+				http.Error(w, "{}", code)
+				return
+			}
+			if code == http.StatusUnauthorized {
+				http.Error(w, "{}", code)
+				return
+			}
+		}
+		io.WriteString(w, "ok")
+	}
+}
+
+func TestARefusedLiveKeyIsRenewedAndTheRequestSentOnceMore(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		code int
+		path string
+	}{{"401", http.StatusUnauthorized, "/v1/models"}, {"403 on messages", http.StatusForbidden, "/v1/messages"}} {
+		t.Run(c.name, func(t *testing.T) {
+			l, send := newLive(t, liveOld, time.Now().Add(time.Hour), refusesOld(c.code, c.path))
+			r := send(liveRequest("POST", c.path, `{"model":"m"}`))
+			body, _ := io.ReadAll(r.Body)
+			if r.StatusCode != 200 || string(body) != "ok" || r.Header.Get("X-Echo") != "Bearer "+liveFake {
+				t.Fatalf("status %d body %q echo %q", r.StatusCode, body, r.Header.Get("X-Echo"))
+			}
+			want := []string{c.path + " Bearer " + liveOld + ` {"model":"m"}`, c.path + " Bearer " + liveNew + ` {"model":"m"}`}
+			if got := l.sent(); strings.Join(got, "\n") != strings.Join(want, "\n") || l.renews.Load() != 1 {
+				t.Fatalf("upstream saw %q after %d renewals", got, l.renews.Load())
+			}
+		})
+	}
+}
+
+func TestARefusalIsPassedOnWhenRenewingGivesNothingNew(t *testing.T) {
+	l, send := newLive(t, liveOld, time.Now().Add(time.Hour), refusesOld(http.StatusUnauthorized, "/v1/models"))
+	l.refuse.Store(true)
+	if r := send(liveRequest("GET", "/v1/models", "")); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status %d", r.StatusCode)
+	}
+	if got := l.sent(); len(got) != 1 {
+		t.Fatalf("upstream saw %q", got)
+	}
+}
+
+func TestA403ElsewhereIsNotTakenForARefusedSignIn(t *testing.T) {
+	l, send := newLive(t, liveOld, time.Now().Add(time.Hour), refusesOld(http.StatusForbidden, "/api/organizations"))
+	if r := send(liveRequest("GET", "/api/organizations", "")); r.StatusCode != http.StatusForbidden {
+		t.Fatalf("status %d", r.StatusCode)
+	}
+	if got := l.sent(); len(got) != 1 || l.renews.Load() != 0 {
+		t.Fatalf("upstream saw %q after %d renewals", got, l.renews.Load())
+	}
+}
+
+func TestABodyTooLargeToKeepIsSentOnceAndNotRetried(t *testing.T) {
+	l, send := newLive(t, liveOld, time.Now().Add(time.Hour), refusesOld(http.StatusUnauthorized, "/v1/messages"))
+	big := strings.Repeat("x", maxRetryBody+1)
+	if r := send(liveRequest("POST", "/v1/messages", big)); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status %d", r.StatusCode)
+	}
+	if got := l.sent(); len(got) != 1 || len(got[0]) < maxRetryBody {
+		t.Fatalf("upstream saw %d requests", len(got))
+	}
+}

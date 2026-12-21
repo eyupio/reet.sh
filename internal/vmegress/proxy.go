@@ -333,6 +333,10 @@ func (p *Proxy) forward(scheme, host string, port int, s *stream, tr http.RoundT
 			}
 		}
 		s.addKeys(swapped)
+		tr := tr
+		if slices.ContainsFunc(swapped, func(k Key) bool { return k.Live != "" }) {
+			tr = &liveRetry{p: p, base: tr, host: host, swapped: swapped}
+		}
 		(&httputil.ReverseProxy{
 			Rewrite:   func(pr *httputil.ProxyRequest) { pr.Out.URL.Scheme, pr.Out.URL.Host = scheme, hostport },
 			Transport: tr,

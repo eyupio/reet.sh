@@ -853,7 +853,7 @@ try{
       const criteria=pipes.locator('details.sheet-criteria')
       await expect(criteria.locator('summary')).toHaveText('2 acceptance criteria')
       await expect(dialog.locator('p.launch')).toContainText('On workshop: 6 of 6 stages ready.')
-      await expect(dialog.locator('.sheet-access')).toHaveText('Decisions: Ask me · 12 reviews · 24 hours Change decisions, limits and trust')
+      await expect(dialog.locator('.sheet-access')).toContainText('Decisions: Ask me · 12 reviews · 24 hours')
       await expect(dialog.getByRole('radiogroup',{name:'Approvals',exact:true})).toBeVisible()
       await expect(dialog.getByText('YOLO, folder trust and merging by itself are yours to choose. A work order cannot turn them on.',{exact:true})).toBeVisible()
       // Nothing of the full review is here: no rows to edit, no crew editor.

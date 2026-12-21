@@ -252,10 +252,17 @@ func vmHostReport(config string) func() *terminalproto.VMHost {
 		}
 		limits := c.VMs.limits()
 		names, _ := c.VMs.signIns()
+		// A machine that can host VMs puts the agents it has in its template by itself.
+		lacks := vmMissingAgents(c.VMs, vmMachineAgents())
+		if known && len(found) == 0 {
+			vmKeepAgents(config, c.VMs, lacks)
+		}
+		rebuilding, failed := vmRebuilder.state()
 		return &terminalproto.VMHost{
 			Missing: found[:min(len(found), terminalproto.MaxVMHostMissing)], TemplateAt: made,
 			MaxVMs: limits.MaxVMs, CPUs: limits.CPUs, MemoryMiB: limits.MemoryMiB, DiskGiB: limits.DiskGiB,
 			SignIns: names, Only: c.VMs.Only, Copy: c.VMs.TemplateCopies,
+			Agents: vmTemplateAgents(c.VMs), Lacks: lacks, Rebuilding: rebuilding, RebuildFailed: failed,
 		}
 	}
 }

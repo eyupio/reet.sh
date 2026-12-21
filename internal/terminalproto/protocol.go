@@ -308,6 +308,9 @@ type Capabilities struct {
 	// VMAgain is sent only when vm-again-v1 was negotiated, by a machine that
 	// hosts VMs: its controller may ask it to start one it kept.
 	VMAgain bool `json:"vmAgain,omitempty"`
+	// VMTemplate is sent only when vm-agents-v1 was negotiated, by a machine that makes its template again when asked
+	// (VMTemplate). Like VMMake it follows terminal access and VMs being on.
+	VMTemplate bool `json:"vmTemplate,omitempty"`
 	// ProjectWork is sent only when project-work-v1 was negotiated: the machine can merge or discard work that
 	// landed beside a folder.
 	ProjectWork     bool      `json:"projectWork,omitempty"`
@@ -437,6 +440,9 @@ func (c Capabilities) Validate() error {
 	}
 	if c.VMHost != nil && c.VMHost.Copy {
 		features = append(features, VMCopyFeature)
+	}
+	if c.VMTemplate {
+		features = append(features, VMAgentsFeature)
 	}
 	if c.ProjectWork {
 		features = append(features, ProjectWorkFeature)
@@ -595,6 +601,9 @@ func (c Capabilities) ValidateFor(features string) error {
 		return ErrInvalid
 	}
 	if c.VMHost != nil && c.VMHost.Copy && !SupportsVMCopy(features) {
+		return ErrInvalid
+	}
+	if (c.VMTemplate || c.VMHost != nil && c.VMHost.HasAgents()) && !SupportsVMAgents(features) {
 		return ErrInvalid
 	}
 	if c.ProjectWork && !SupportsProjectWork(features) {
@@ -1243,6 +1252,10 @@ func Decode(data []byte) (Message, error) {
 		b = &VMEnd{}
 	case "vm_end_result":
 		b = &VMEndResult{}
+	case "vm_template":
+		b = &VMTemplate{}
+	case "vm_template_result":
+		b = &VMTemplateResult{}
 	case "project_work":
 		b = &ProjectWork{}
 	case "project_work_result":

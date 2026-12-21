@@ -77,6 +77,17 @@ func (r *agentReq) handleVMEnd(op *terminalproto.VMEnd) error {
 		})
 }
 
+// handleVMTemplate begins making the template again, in the background, and answers at once: the report says when
+// it is done.
+func (r *agentReq) handleVMTemplate() error {
+	if r.opts.RebuildVMTemplate == nil || !allowed(r.opts.Consent) {
+		r.reply.Body = terminalproto.VMTemplateResult{Reason: terminalproto.VMMakeDenied}
+	} else {
+		r.reply.Body = r.opts.RebuildVMTemplate()
+	}
+	return r.send(r.callCtx, r.reply)
+}
+
 func (r *agentReq) handleProjectWork(op *terminalproto.ProjectWork) error {
 	callCtx, opts := r.callCtx, r.opts
 	if opts.ProjectWork == nil || !allowed(opts.Consent) {

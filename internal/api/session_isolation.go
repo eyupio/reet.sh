@@ -175,12 +175,18 @@ type worktreeHold struct {
 
 // worktreeConfirm is what a person confirmed when removing a session whose
 // worktree has uncommitted changes: the counts and fingerprint they were shown.
+// Discard, Force or Forget also confirms removing the session when its worktree
+// cannot be checked or reached, leaving that worktree behind.
 type worktreeConfirm struct {
 	Discard     bool   `json:"discard"`
 	Changed     *int   `json:"changed"`
 	Unpushed    *int   `json:"unpushed"`
 	Fingerprint string `json:"fingerprint"`
+	Force       bool   `json:"force"`
+	Forget      bool   `json:"forget"`
 }
+
+func (c worktreeConfirm) leavesUnreachable() bool { return c.Discard || c.Force || c.Forget }
 
 // releaseSessionWorktree makes sure a session being removed from history
 // leaves no worktree behind. It returns nil only when the worktree is gone (or
@@ -208,12 +214,13 @@ func (s *server) releaseSessionWorktree(ctx context.Context, uid int64, sess sto
 		return &worktreeHold{Status: http.StatusConflict, Code: "session_running", Msg: "End the session and wait for it to stop before removing it. Its worktree is still in use."}
 	}
 	// A destroyed VM's worktrees went with its disk: there is nothing to remove and nobody to ask.
-	if s.goneVM(uid, sess.AgentID) != "" {
+	// The same holds for an enrolment that no longer exists at all, if its record was removed by an older controller.
+	if s.goneVM(uid, sess.AgentID) != "" || !s.agentEnrolled(uid, sess.AgentID) {
 		return nil
 	}
 	// The worktrees made for the session's extra folders go first, so a
 	// session is never left with its own gone and one of theirs unmanaged.
-	if hold := s.releaseExtraWorktrees(ctx, uid, sess, project, run); hold != nil {
+	if hold := s.releaseExtraWorktrees(ctx, uid, sess, project, run, c); hold != nil {
 		return hold
 	}
 	state, err := s.terminals.WorktreeStatus(ctx, uid, sess.AgentID, project, sess.WorktreeRepo, run)
@@ -222,6 +229,10 @@ func (s *server) releaseSessionWorktree(ctx context.Context, uid int64, sess sto
 		_ = s.st.MarkWorktreeGone(uid, sess.AgentID, sess.WorktreePath)
 		return nil
 	case err != nil:
+		if c.leavesUnreachable() {
+			_ = s.st.MarkWorktreeGone(uid, sess.AgentID, sess.WorktreePath)
+			return nil
+		}
 		return &worktreeHold{Status: http.StatusServiceUnavailable, Code: "worktree_unreachable", Msg: "Couldn't reach " + s.machineHost(uid, sess.AgentID) + " to remove this session's worktree. The session is kept; try again when the machine is online."}
 	}
 	status, reason := classifyWorktree(state)
@@ -261,7 +272,7 @@ func (s *server) releaseSessionWorktree(ctx context.Context, uid int64, sess sto
 // each folder's repository. Only a clean one goes. The person's confirmation
 // to discard unsaved work covers the session's own worktree only, so one of
 // these with unsaved work holds the removal, and nothing is lost.
-func (s *server) releaseExtraWorktrees(ctx context.Context, uid int64, sess store.TerminalSession, project, run string) *worktreeHold {
+func (s *server) releaseExtraWorktrees(ctx context.Context, uid int64, sess store.TerminalSession, project, run string, c worktreeConfirm) *worktreeHold {
 	create, ok := s.st.TerminalCreateFor(uid, sess.AgentID, sess.ID)
 	if !ok {
 		return nil
@@ -273,6 +284,10 @@ func (s *server) releaseExtraWorktrees(ctx context.Context, uid int64, sess stor
 			_ = s.st.MarkWorktreeGone(uid, sess.AgentID, w.Path)
 			continue
 		case err != nil:
+			if c.leavesUnreachable() {
+				_ = s.st.MarkWorktreeGone(uid, sess.AgentID, w.Path)
+				continue
+			}
 			return &worktreeHold{Status: http.StatusServiceUnavailable, Code: "worktree_unreachable", Msg: "Couldn't reach " + s.machineHost(uid, sess.AgentID) + " to remove the worktrees this session made. The session is kept; try again when the machine is online."}
 		}
 		if status, reason := classifyWorktree(state); status != sweepSafe {

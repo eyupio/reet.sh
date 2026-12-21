@@ -8,7 +8,7 @@
   import AddToDeskDialog from '../desks/AddToDeskDialog.svelte'
   import { hostLabel } from '../projects'
   import { offlineSentence, tabFromMenu, worktreeTargetOf } from '../sessions'
-  import { terminalArchivable, terminalArchiveBody, archiveTerminal, discardWorktreeBody, endTerminal, type UnsavedWorktree, renameTerminal, sessionHref, terminalClosed, TerminalError, validTerminalTitle,
+  import { terminalArchivable, terminalArchiveBody, archiveTerminal, discardWorktreeBody, unreachableWorktreeBody, endTerminal, type UnsavedWorktree, renameTerminal, sessionHref, terminalClosed, TerminalError, validTerminalTitle,
     type TerminalMachine, type TerminalSession } from '../terminal/api'
 
   // The actions menu a session offers wherever its row is drawn (Home's In flight and the Sessions page): right-click,
@@ -110,6 +110,8 @@
   // Removing a session whose worktree holds uncommitted work asks here, and the removal waits for the answer.
   let discarding = $state<{ w: UnsavedWorktree; answer: (yes: boolean) => void } | null>(null)
   const askDiscard = (w: UnsavedWorktree) => new Promise<boolean>(answer => { discarding = { w, answer } })
+  let unreachable = $state<{ message: string; answer: (yes: boolean) => void } | null>(null)
+  const askUnreachable = (message: string) => new Promise<boolean>(answer => { unreachable = { message, answer } })
   async function perform() {
     if (!action || busy) return
     const { kind, item } = action
@@ -119,7 +121,7 @@
       if (kind === 'rename') await renameTerminal(item.id, rename.trim())
       else if (kind === 'archive') {
         // The session's worktree is removed with it; uncommitted changes ask first, and a worktree that can't go keeps the session.
-        await archiveTerminal(item.id, askDiscard)
+        await archiveTerminal(item.id, askDiscard, askUnreachable)
       }
       else {
         let op = endKeys.get(item.id)
@@ -202,6 +204,9 @@
   <ConfirmDialog title="Delete uncommitted changes?" body={discardWorktreeBody(discarding.w)} confirmLabel="Delete changes" danger onconfirm={() => { discarding?.answer(true); discarding = null }} oncancel={() => { discarding?.answer(false); discarding = null }}>
     <ul class="discard-paths">{#each discarding.w.paths.slice(0, 5) as path (path)}<li><code>{path}</code></li>{/each}{#if discarding.w.paths.length > 5}<li>…</li>{/if}</ul>
   </ConfirmDialog>
+{/if}
+{#if unreachable}
+  <ConfirmDialog title="Remove session from history anyway?" body={unreachableWorktreeBody(unreachable.message)} confirmLabel="Remove anyway" danger onconfirm={() => { unreachable?.answer(true); unreachable = null }} oncancel={() => { unreachable?.answer(false); unreachable = null }} />
 {/if}
 {#if adding}
   <AddToDeskDialog session={adding} onclose={() => { adding = null; returnFocus?.focus() }} ondone={text => { onnotice({ text }); ondesks?.(); void onchanged() }} ondesks={() => ondesks?.()} onsignedout={() => onsignedout(new UnauthorizedError())} />

@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
@@ -353,18 +354,21 @@ func TestDestroyRefusesACopiedVMWhileItsSessionRuns(t *testing.T) {
 func TestDestroyEndsACopiedVMWithNowhereLeftToBringItsWork(t *testing.T) {
 	for _, c := range []struct {
 		name   string
-		change func(f *browseAPI, like store.FolderProject) error
+		change func(f *browseAPI, vm store.SyncAgent, like store.FolderProject) error
 	}{
-		{"its work landed", func(f *browseAPI, like store.FolderProject) error {
+		{"its work landed", func(f *browseAPI, vm store.SyncAgent, like store.FolderProject) error {
+			if err := f.st.MarkVMKept(f.uid, vm.ID, "studio could not destroy it", 0, time.Now().UnixMilli()); err != nil {
+				return err
+			}
 			return f.st.PutProjectWorkFor(f.uid, store.WorkItem{ProjectID: like.ID, Host: f.agent, Dir: like.Dir, VM: "vm-1", Branch: "reet/vm-vm-1", Files: 1})
 		}},
-		{"its project is gone", func(f *browseAPI, like store.FolderProject) error {
+		{"its project is gone", func(f *browseAPI, _ store.SyncAgent, like store.FolderProject) error {
 			return f.st.DeleteFolderProjectFor(f.uid, like.ID, 0)
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, vm, like, _ := copiedVM(t, func(terminalproto.VMEnd) terminalproto.VMEndResult { return terminalproto.VMEndResult{} })
-			if err := c.change(f, like); err != nil {
+			if err := c.change(f, vm, like); err != nil {
 				t.Fatal(err)
 			}
 			if code, out := f.destroy(t, vm.ID); code != http.StatusOK {

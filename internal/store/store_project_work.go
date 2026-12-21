@@ -28,7 +28,52 @@ func (s *Store) migrateProjectWork() error {
 		files INTEGER NOT NULL DEFAULT 0, names_json TEXT NOT NULL DEFAULT '[]',
 		created_at INTEGER NOT NULL,
 		PRIMARY KEY(user_id,id))`)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`CREATE TABLE IF NOT EXISTS vm_making (
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		host TEXT NOT NULL REFERENCES sync_agents(id) ON DELETE CASCADE, name TEXT NOT NULL,
+		created_at INTEGER NOT NULL,
+		PRIMARY KEY(user_id,host,name))`)
 	return err
+}
+
+// VMInMaking is a VM a start asked Host for, and has not finished with.
+type VMInMaking struct {
+	UserID     int64
+	Host, Name string
+	CreatedAt  int64
+}
+
+// VMMaking records that host is about to be asked for a VM called name.
+func (s *Store) VMMaking(uid int64, host, name string) error {
+	_, err := s.db.Exec(`INSERT OR REPLACE INTO vm_making(user_id,host,name,created_at) VALUES(?,?,?,?)`, uid, host, name, now())
+	return err
+}
+
+// VMMade forgets it: the VM has its project, or is gone.
+func (s *Store) VMMade(uid int64, host, name string) error {
+	_, err := s.db.Exec(`DELETE FROM vm_making WHERE user_id=? AND host=? AND name=?`, uid, host, name)
+	return err
+}
+
+// VMsMaking lists every account's, oldest first.
+func (s *Store) VMsMaking() ([]VMInMaking, error) {
+	rows, err := s.db.Query(`SELECT user_id,host,name,created_at FROM vm_making ORDER BY created_at`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []VMInMaking
+	for rows.Next() {
+		var m VMInMaking
+		if err := rows.Scan(&m.UserID, &m.Host, &m.Name, &m.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
 }
 
 // PutProjectWorkFor stores w under Host + "/" + VM, replacing the item already there; the time is now.

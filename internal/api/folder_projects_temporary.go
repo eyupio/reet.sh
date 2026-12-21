@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,9 +44,10 @@ var temporaryMu sync.Mutex
 // while the mark is held. So a Keep either lands before the clean-up reads
 // the project again (which then finds it no longer temporary and stops) or
 // is refused while the removal runs: a kept project is never removed.
+// A session start is reserved under it too (startUnlessRemoving).
 var temporaryGate struct {
 	sync.Mutex
-	removing map[string]bool
+	removing map[string]store.FolderProject
 }
 
 // vmIdle is when the clean-up first saw each VM with nothing using it, by the VM's id, and the newest session it
@@ -120,8 +122,7 @@ func (s *server) keepVM(uid int64, vm, host store.SyncAgent, name, because strin
 	ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.VMEndCallTimeout)
 	defer cancel()
 	result, err := s.terminals.EndVM(ctx, uid, host.ID, terminalproto.VMEnd{Name: name, Keep: true})
-	unheard := errors.Is(err, terminalbroker.ErrMachineTimeout) || errors.Is(err, terminalbroker.ErrMachineAnswer) ||
-		errors.Is(err, context.DeadlineExceeded) || err == nil && result.Reason == terminalproto.VMMakeTimedOut
+	unheard := terminalbroker.Unheard(err) || err == nil && result.Reason == terminalproto.VMMakeTimedOut
 	if !unheard && (err != nil || result.Reason != "") {
 		return false
 	}
@@ -133,16 +134,17 @@ const sentenceTemporaryRemoving = "reet is removing this project and its clone r
 func temporaryKey(uid int64, id string) string { return strconv.FormatInt(uid, 10) + "/" + id }
 
 // claimTemporary marks the project as being removed; false when it already is.
-func claimTemporary(uid int64, id string) bool {
+func claimTemporary(uid int64, p store.FolderProject) bool {
 	temporaryGate.Lock()
 	defer temporaryGate.Unlock()
-	if temporaryGate.removing[temporaryKey(uid, id)] {
+	key := temporaryKey(uid, p.ID)
+	if _, removing := temporaryGate.removing[key]; removing {
 		return false
 	}
 	if temporaryGate.removing == nil {
-		temporaryGate.removing = map[string]bool{}
+		temporaryGate.removing = map[string]store.FolderProject{}
 	}
-	temporaryGate.removing[temporaryKey(uid, id)] = true
+	temporaryGate.removing[key] = p
 	return true
 }
 
@@ -157,11 +159,32 @@ func releaseTemporary(uid int64, id string) {
 func unlessRemoving(uid int64, id string, change func()) bool {
 	temporaryGate.Lock()
 	defer temporaryGate.Unlock()
-	if temporaryGate.removing[temporaryKey(uid, id)] {
+	if _, removing := temporaryGate.removing[temporaryKey(uid, id)]; removing {
 		return false
 	}
 	change()
 	return true
+}
+
+var errProjectRemoving = errors.New(sentenceTemporaryRemoving)
+
+// startUnlessRemoving reserves a session under the gate, unless what it would start in is being removed: its project,
+// that project's folder, or the VM the project is on. The removal looks at the sessions again once it holds its mark,
+// so one of the two always sees the other.
+func (s *server) startUnlessRemoving(uid int64, agent string, in terminalproto.Create, reserve func()) error {
+	temporaryGate.Lock()
+	defer temporaryGate.Unlock()
+	for key, p := range temporaryGate.removing {
+		if key != temporaryKey(uid, p.ID) || p.Host != agent {
+			continue
+		}
+		_, _, onVM := s.vmHostOf(uid, p.Host)
+		if onVM || in.ProjectID == p.ID || in.Dir == p.Dir || strings.HasPrefix(in.Dir, p.Dir+"/") {
+			return errProjectRemoving
+		}
+	}
+	reserve()
+	return nil
 }
 
 func (s *server) temporaryProjectWorker() {
@@ -194,15 +217,68 @@ func (s *server) sweepTemporaryProjects(now time.Time) {
 	if err != nil {
 		return
 	}
+	// One machine at a time does nothing for the others: a bring takes minutes. Each machine's own are taken in turn,
+	// as it ends one VM at a time.
+	machines := map[string][]store.TemporaryFolderProject{}
 	for _, item := range list {
-		select {
-		case <-s.stop:
-			return
-		default:
+		machine := item.Project.Host
+		if _, host, onVM := s.vmHostOf(item.UserID, machine); onVM {
+			machine = host.ID
 		}
-		s.sweepTemporaryProject(item.UserID, item.Project, now)
+		machines[machine] = append(machines[machine], item)
+	}
+	var sweeping sync.WaitGroup
+	slots := make(chan struct{}, 8)
+	for _, items := range machines {
+		slots <- struct{}{}
+		sweeping.Go(func() {
+			defer func() { <-slots }()
+			for _, item := range items {
+				select {
+				case <-s.stop:
+					return
+				default:
+				}
+				s.sweepTemporaryProject(item.UserID, item.Project, now)
+			}
+		})
+	}
+	sweeping.Wait()
+	s.sweepUnfinishedVMs(now)
+}
+
+// sweepUnfinishedVMs destroys the VMs a start made and never finished with, as when the server stopped in the middle
+// of one: nothing uses such a VM, and it holds a place on its host. A VM a person made is never among them.
+func (s *server) sweepUnfinishedVMs(now time.Time) {
+	making, err := s.st.VMsMaking()
+	if err != nil {
+		return
+	}
+	for _, m := range making {
+		if now.Sub(time.UnixMilli(m.CreatedAt)) < vmMakingWait || s.st.Fenced() {
+			continue
+		}
+		vms, err := s.st.VMsOf(m.UserID, m.Host)
+		if err != nil {
+			continue
+		}
+		i := slices.IndexFunc(vms, func(vm store.SyncAgent) bool { name, _, _ := strings.Cut(vm.Host, "."); return name == m.Name })
+		if i >= 0 {
+			// Something uses it after all: its project was saved, or a person took it up.
+			used := s.vmInUse(m.UserID, store.FolderProject{Host: vms[i].ID})
+			if !used {
+				if !s.terminals.Ready(m.UserID, m.Host) || s.removeVM(m.UserID, vms[i].ID, m.Name, store.SyncAgent{ID: m.Host}) != "" {
+					continue // asked again at the next look
+				}
+				s.event(m.UserID, "system", "vm-destroy", "", map[string]string{"agent": vms[i].ID, "vm": m.Name, "host": s.machineHost(m.UserID, m.Host), "because": "its start never finished"})
+			}
+		}
+		_ = s.st.VMMade(m.UserID, m.Host, m.Name)
 	}
 }
+
+// vmMakingWait is longer than any start takes: the VM, its connection, a clone of 10 minutes and its skills.
+const vmMakingWait = time.Hour
 
 // temporaryInUse reports whether anything still uses the project: a session
 // that has not stopped, started on it or running in its folder, or a Factory
@@ -293,7 +369,7 @@ func (s *server) sweepTemporaryProject(uid int64, p store.FolderProject, now tim
 	// for its owner to start it again.
 	if p.CopiedFrom != "" {
 		if onVM && vm.KeptAt == 0 && s.terminals.Ready(uid, vmHost.ID) &&
-			vmIdleFor(vm.ID, s.newestSessionOn(uid, p.Host), now) >= temporaryCheckEvery && claimTemporary(uid, p.ID) {
+			vmIdleFor(vm.ID, s.newestSessionOn(uid, p.Host), now) >= temporaryCheckEvery && claimTemporary(uid, p) {
 			defer releaseTemporary(uid, p.ID)
 			// What uses it, and the fence, are looked at once more, under the mark.
 			current, err := s.st.FolderProjectFor(uid, p.ID)
@@ -314,7 +390,7 @@ func (s *server) sweepTemporaryProject(uid int64, p store.FolderProject, now tim
 			vmUsed(vm.ID)
 			return
 		}
-		if !claimTemporary(uid, p.ID) {
+		if !claimTemporary(uid, p) {
 			return
 		}
 		defer releaseTemporary(uid, p.ID)
@@ -342,7 +418,7 @@ func (s *server) sweepTemporaryProject(uid int64, p store.FolderProject, now tim
 	// From here the project is marked: Keep and Edit wait their turn. It is
 	// read again under the mark, and the removal goes on only if it is still
 	// this temporary project, unchanged since the sweep listed it.
-	if !claimTemporary(uid, p.ID) {
+	if !claimTemporary(uid, p) {
 		return
 	}
 	defer releaseTemporary(uid, p.ID)
@@ -469,8 +545,7 @@ func (s *server) bringWork(uid int64, p store.FolderProject, vm, host store.Sync
 	ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.VMBringCallTimeout)
 	result, err := s.terminals.EndVM(ctx, uid, host.ID, terminalproto.VMEnd{Name: name, Bring: &terminalproto.VMBring{Dir: like.Dir}})
 	cancel()
-	unheard := errors.Is(err, terminalbroker.ErrMachineTimeout) || errors.Is(err, terminalbroker.ErrMachineAnswer) ||
-		errors.Is(err, context.DeadlineExceeded) || err == nil && result.Reason == terminalproto.VMMakeTimedOut
+	unheard := terminalbroker.Unheard(err) || err == nil && result.Reason == terminalproto.VMMakeTimedOut
 	switch {
 	case errors.Is(err, terminalbroker.ErrVMEndUnsupported) || err == nil && result.Reason == terminalproto.VMMakeDenied:
 		note(host.Host + " cannot bring " + name + "'s work back now: VMs or terminal access are off there. reet asks again once they are on.")
@@ -550,7 +625,7 @@ func (s *server) bringByHand(uid int64, p store.FolderProject, vm, host store.Sy
 	if s.terminals == nil {
 		return "reet could not bring the work back to " + folder + ": " + host.Host + " is not connected. Fix that, then try again."
 	}
-	if !claimTemporary(uid, p.ID) {
+	if !claimTemporary(uid, p) {
 		return sentenceTemporaryRemoving
 	}
 	defer releaseTemporary(uid, p.ID)
@@ -661,14 +736,67 @@ func (s *server) copyFolderOf(uid int64, p store.FolderProject, host, name strin
 	if err != nil {
 		return "", err
 	}
-	item, err := s.st.ProjectWorkItemFor(uid, host+"/"+name)
-	if err == nil && (item.Branch != "" || item.Patch != "") {
-		return "", nil
+	// A VM that runs again since its work landed has more to bring: one that landed and stayed is called kept.
+	if vm, _, onVM := s.vmHostOf(uid, p.Host); onVM && vm.KeptAt == 0 {
+		return like.Dir, nil
 	}
-	if err != nil && !errors.Is(err, store.ErrProjectWorkNotFound) {
+	landed, err := s.workLanded(uid, host, name)
+	if err != nil || landed != "" {
 		return "", err
 	}
 	return like.Dir, nil
+}
+
+// workLanded is the branch or patch that the work of host's VM name came back as, "" while none has.
+func (s *server) workLanded(uid int64, host, name string) (string, error) {
+	item, err := s.st.ProjectWorkItemFor(uid, host+"/"+name)
+	if errors.Is(err, store.ErrProjectWorkNotFound) {
+		return "", nil
+	}
+	return firstOf(item.Branch, item.Patch), err
+}
+
+// copiesAway names the VMs of the machines ids whose work has not come back to the folder it was copied from, each
+// with that folder, "" when there is none: removing the machine would lose that work.
+func (s *server) copiesAway(uid int64, ids []string) (string, error) {
+	projects, err := s.st.ListFolderProjectsFor(uid)
+	if err != nil {
+		return "", err
+	}
+	var away []string
+	for _, p := range projects {
+		vm, host, onVM := s.vmHostOf(uid, p.Host)
+		if !onVM || !slices.Contains(ids, host.ID) && !slices.Contains(ids, vm.ID) {
+			continue
+		}
+		name, _, _ := strings.Cut(vm.Host, ".")
+		folder, err := s.copyFolderOf(uid, p, host.ID, name)
+		if err != nil {
+			return "", err
+		}
+		if folder != "" {
+			away = append(away, name+" ("+folder+")")
+		}
+	}
+	return strings.Join(away, ", "), nil
+}
+
+// refuseLosingCopies answers the removal of the machines ids while a VM of theirs holds work that has not come back,
+// unless the person chose to lose it. It reports whether it answered.
+func (s *server) refuseLosingCopies(w http.ResponseWriter, uid int64, ids []string, lose bool) bool {
+	if lose {
+		return false
+	}
+	away, err := s.copiesAway(uid, ids)
+	if err != nil {
+		writeErr(w, 500, "reet could not read its projects just now, so nothing was removed. Try again.")
+		return true
+	}
+	if away == "" {
+		return false
+	}
+	writeErrCode(w, http.StatusConflict, "copy_not_brought", "", "Work in a reet microVM has not come back to its folder: "+away+". Destroy the VM on Machines first, so reet brings it back, or remove the machine and lose that work.", "")
+	return true
 }
 
 // auditBring records a copied VM that its host destroyed once its work came back, with where the work is.

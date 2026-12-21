@@ -64,6 +64,8 @@ type Broker struct {
 	// sessionClosed hears that a row reached a closed state, so the server can
 	// release what the end asked to remove (a worktree that is no longer in use).
 	sessionClosed func(uid int64, agent, session string)
+	// startGate runs the reservation of a new session, or refuses it: see OnSessionStart.
+	startGate func(uid int64, agent string, in terminalproto.Create, reserve func()) error
 	// chatChanged hears that a chat's state changed, and what it is now: a turn began or ended, or an approval or question
 	// was asked or answered.
 	chatChanged func(uid int64, session, state string)
@@ -813,6 +815,12 @@ type errReplyLost struct{}
 func (errReplyLost) Error() string        { return ErrOffline.Error() }
 func (errReplyLost) Is(target error) bool { return target == ErrOffline }
 
+// Unheard reports whether err leaves open what the machine did: it was asked, and no answer that can be read came.
+func Unheard(err error) bool {
+	var lost errReplyLost
+	return errors.As(err, &lost) || errors.Is(err, ErrMachineTimeout) || errors.Is(err, ErrMachineAnswer) || errors.Is(err, context.DeadlineExceeded)
+}
+
 // ErrNotSent is ErrOffline for a request that never left the controller, because
 // the machine was not connected when the request was due. Nothing reached the
 // machine, so nothing changed there and the work can safely be left for later. A
@@ -1281,7 +1289,17 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 			}
 		}
 	}
-	s, created, err := b.st.ReserveTerminalCreateFor(uid, agent, request, p.Generation, in)
+	var s store.TerminalSession
+	var created bool
+	reserve := func() { s, created, err = b.st.ReserveTerminalCreateFor(uid, agent, request, p.Generation, in) }
+	b.mu.Lock()
+	gate := b.startGate
+	b.mu.Unlock()
+	if gate == nil {
+		reserve()
+	} else if refused := gate(uid, agent, in, reserve); refused != nil {
+		return store.TerminalSession{}, false, refused
+	}
 	if err != nil {
 		return s, false, err
 	}
@@ -1499,6 +1517,14 @@ func (p *Peer) end(ctx context.Context, session, request string, forgetDesk ...b
 func (b *Broker) dropForgetDesk(k endKey) {
 	b.mu.Lock()
 	delete(b.forgetDesk, k)
+	b.mu.Unlock()
+}
+
+// OnSessionStart sets fn to run each reservation of a new session, which it may refuse with an error, so that a start
+// and the removal of what it would start in cannot pass each other. Nothing is recorded or sent when it refuses.
+func (b *Broker) OnSessionStart(fn func(uid int64, agent string, in terminalproto.Create, reserve func()) error) {
+	b.mu.Lock()
+	b.startGate = fn
 	b.mu.Unlock()
 }
 

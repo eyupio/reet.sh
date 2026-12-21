@@ -98,7 +98,7 @@ func (p *Peer) answer(ctx context.Context, reply terminalproto.Message, err erro
 	if errors.Is(err, errReplyLost{}) {
 		select {
 		case <-p.done:
-			return nil, ErrOffline
+			return nil, err // still ErrOffline, and Unheard
 		default:
 		}
 		if ctx.Err() != nil {

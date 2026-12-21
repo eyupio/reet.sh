@@ -780,7 +780,7 @@ func (s *server) folderProjectDelete(w http.ResponseWriter, r *http.Request) {
 		running := p.Name + " still has its reet microVM. End its session first, so reet brings the work back to " + folder + "."
 		if folder != "" && in.DiscardWork {
 			// The person chose to lose the work a bring failed to bring back: the VM goes, and the copy with it.
-			if !claimTemporary(uid, p.ID) {
+			if !claimTemporary(uid, p) {
 				writeErrCode(w, http.StatusConflict, "project_removing", "", sentenceTemporaryRemoving, "")
 				return
 			}
@@ -818,6 +818,10 @@ func (s *server) folderProjectDelete(w http.ResponseWriter, r *http.Request) {
 	detail := folderAuditDetail(p, names)
 	message := "Project removed. Its sessions and any worktrees stay on " + machine + "."
 	answer := map[string]any{"ok": true}
+	if vm, host, onVM := s.vmHostOf(uid, p.Host); onVM {
+		name, _, _ := strings.Cut(vm.Host, ".")
+		message = "Project removed. Its reet microVM " + name + " stays on " + host.Host + " with what is in it: destroy it on Machines when you are done with it."
+	}
 	if in.DeleteClone {
 		if expect != 0 && expect != p.Version {
 			folderRefusal(store.ErrFolderProjectChanged, machine).write(w)

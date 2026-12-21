@@ -516,6 +516,8 @@ func (s *server) terminalCreateError(w http.ResponseWriter, err error, uid int64
 		writeErrCode(w, http.StatusNotFound, "project_not_found", "projectId", "That project isn't on this account.", "")
 	case errors.Is(err, store.ErrProjectMachineMismatch):
 		writeErrCode(w, http.StatusUnprocessableEntity, "project_machine_mismatch", "projectId", "That project is on another machine. Start the session on its machine.", "")
+	case errors.Is(err, errProjectRemoving):
+		writeErrCode(w, http.StatusConflict, "project_removing", "projectId", sentenceTemporaryRemoving, "")
 	case errors.Is(err, store.ErrProjectFolderMismatch):
 		writeErrCode(w, http.StatusUnprocessableEntity, "project_folder_mismatch", "dir", "That isn't the project's folder. Start the session in the project's folder.", "")
 	case errors.Is(err, terminalbroker.ErrResumeUnsupported):

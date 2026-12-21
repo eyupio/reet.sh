@@ -1,6 +1,6 @@
 ## STAGE-COUNT-VERIFY-4C: the stage count counts the verify stage criteria add (21 December 2026)
 
-Follow-up to VERIFY-CREW-4C, the "Not done" it recorded. The person chose it while the checkpoint C trial waits.
+Follow-up to VERIFY-CREW-4C (#1283), the "Not done" it recorded. The person chose it while the checkpoint C trial waits.
 
 The line under a pipeline's stage chips in New Factory outcome ("5 stages, each in an agent session of its own.")
 counted only the stages ticked. Since VERIFY-CREW-4C the dialog sends, shows and counts in its readiness line the verify

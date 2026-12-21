@@ -133,3 +133,42 @@ func TestARequestCanCarryEveryCheckAProjectNames(t *testing.T) {
 		t.Fatalf("a request carries %d names, a project names up to %d", terminalproto.MaxInspectRequired, store.MaxRequiredChecks)
 	}
 }
+
+// A pull request GitHub gives no head commit for has no checks that can be
+// read as the work's, so the merge waits, whether the pipeline has criteria or
+// not, instead of merging on checks nobody read.
+func TestAPullRequestWithoutAHeadCommitMakesTheMergeWait(t *testing.T) {
+	noHead := func(p *terminalproto.InspectPull) { p.HeadOID = ""; p.Checks[1].State = "FAILURE" }
+	head := deliveryHead{state: commitVerified, commit: fixedHead, pull: &terminalproto.InspectPull{State: "OPEN",
+		Checks: []terminalproto.InspectCheck{{Name: "test", State: "FAILURE"}}}}
+	if holds, note, wait := mergeGateHolds(head, projectPolicy{}, nil); holds || !wait || note != headUnknownWords {
+		t.Fatalf("with criteria: holds %v, wait %v, note %q", holds, wait, note)
+	}
+
+	r := outcomeFixture(t)
+	r.starter.work = prAt(noHead)
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, pipelineInput(r, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.ID
+	for {
+		p := r.piece(t, id, func(p store.GafferOutcomeSession) bool {
+			return p.State == "ready_to_merge" || p.State == "following" && p.ConversationID != ""
+		})
+		if p.State != "following" {
+			break
+		}
+		r.s.stageHandedOver(r.p.UserID, p.ConversationID, "The "+p.Stages[p.Stage].Kind+" stage is finished.", "gaffer")
+		at := p.Stage
+		r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State != "following" || p.Stage != at })
+	}
+	launches := len(r.starter.asked())
+	r.approveMerge(t, id)
+	r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.Note == headUnknownWords })
+	r.startsNothingMore(t, launches)
+	if held := mustOutcome(t, r, id).Sessions[0]; !held.MergeApproved || held.Note != headUnknownWords {
+		t.Fatalf("without criteria: approved %v, note %q", held.MergeApproved, held.Note)
+	}
+}

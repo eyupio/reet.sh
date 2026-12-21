@@ -29,6 +29,7 @@ handoff entry in `log/`, a changelog fragment where a person would notice, merge
 | Follow-up: MCP checks the machine for a launch it is not sure started | CHECK-MACHINE-MCP-4B | Merged in #1289 |
 | Follow-up: MCP stops the worker of a pipeline nothing follows | STOP-WORKER-MCP-4B | Merged in #1291 |
 | Follow-up: a required check past the machine's first 40 is found | CHECK-CAP-4C | Merged in #1294 |
+| Follow-up: a pull request without a head commit makes the merge wait | CHECK-HEAD-4C | Pull request open |
 | Checkpoint C supervised trial | CHECKPOINT-C-PLAN | Planned in [checkpoint-c.md](checkpoint-c.md). Not run. Needs authorisation for a real machine, agent and repository |
 
 Update this table in the pull request that lands a slice.
@@ -92,6 +93,9 @@ Written at the end of the session that landed 4A-2 to 4C-1b, and brought up to d
   links, which are short.
 - A machine on an older reet keeps the cap: a named check past its first 40 waits, with a note to update reet there
   (CHECK-CAP-4C).
+- ~~A pull request GitHub gives no head commit for was not held on its checks.~~ The merge now waits for one
+  (CHECK-HEAD-4C, the person's choice, 21 December 2026). No machine is known to reach it: a machine too old to report
+  that commit also does not report the folder's, and every gate already waits for that.
 
 **Still the person's:** the supervised trial (checkpoint C) needs their authorisation for a real machine, agent and repository.
 The real-user checks for 1A and 1B, stage 2's fourth item and checkpoint A stay open until there is real evidence. Do not start

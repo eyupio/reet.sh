@@ -202,6 +202,9 @@ func mergeGateHolds(head deliveryHead, policy projectPolicy, excused *store.Gaff
 		said := namesAnd(against)
 		return false, "Delivery review. " + strings.ToUpper(said[:1]) + said[1:] + ". Nothing merges until you accept the delivery again.", false
 	}
+	if facts.headUnknown {
+		return false, headUnknownWords, true
+	}
 	running := quoted(facts.running)
 	switch len(running) {
 	case 0:
@@ -246,6 +249,9 @@ func (s *Service) requiredChecksHold(ctx context.Context, o store.GafferOutcome,
 		said := namesAnd(against)
 		return false, "Merge held. " + strings.ToUpper(said[:1]) + said[1:] + ". Approve the merge again once that is put right, or send the pipeline back.", false
 	}
+	if facts.headUnknown {
+		return false, headUnknownWords, true
+	}
 	switch running := quoted(facts.running); len(running) {
 	case 0:
 		return true, "", false
@@ -271,7 +277,14 @@ type policyFacts struct {
 	failing, running []string
 	threads          int
 	changes, capped  bool
+	// headUnknown marks a pull request GitHub gave no head commit for, so
+	// none of its checks can be read as the work's: the merge waits.
+	headUnknown bool
 }
+
+// headUnknownWords is the wait of a pull request whose head commit GitHub did
+// not give.
+const headUnknownWords = "Ready to merge. Waiting for GitHub to say which commit the pull request is at, so its checks can be read."
 
 // cappedWords is what a wait adds when a required check may be past the
 // machine's cap (the person's choice, 21 December 2026).
@@ -284,7 +297,8 @@ func (f policyFacts) cappedWords() string {
 
 // policyFor reads the facts from GitHub's pull request at head. What an older
 // machine does not report is not held against it; a pull request GitHub could
-// not be asked about is, since nothing then says it may merge.
+// not be asked about is, since nothing then says it may merge, and so is one
+// GitHub gave no head commit for, whose checks are then not the work's.
 func policyFor(head deliveryHead, policy projectPolicy) policyFacts {
 	if policy.unread {
 		return policyFacts{hard: policyUnreadWords}
@@ -304,7 +318,7 @@ func policyFor(head deliveryHead, policy projectPolicy) policyFacts {
 	if p.HeadOID != "" && p.HeadOID != head.commit {
 		return policyFacts{hard: "GitHub's pull request is not at that commit: push it, or review what is there"}
 	}
-	var f policyFacts
+	f := policyFacts{headUnknown: p.HeadOID == ""}
 	live := liveChecks(head)
 	names := slices.Sorted(maps.Keys(live))
 	if required := policy.Checks(); len(required) > 0 && head.atHead() {

@@ -51,14 +51,14 @@ jobs:
       # has replaced it. Empty when there is nothing to send.
       indexnow_payload: ${{ steps.indexnow.outputs.payload }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # The sitemap stamps each URL with the date its page was last edited,
           # which is in the history. A shallow checkout has none, so no page
           # would be dated and the sitemap could not say which pages changed.
           fetch-depth: 0
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
           cache: pip
@@ -113,7 +113,7 @@ jobs:
       - name: Check search, navigation and responsive layouts in Chromium
         run: python scripts/check-docs-browser.py --browser-executable "$(command -v google-chrome)"
 
-      - uses: actions/upload-pages-artifact@v5
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
         with:
           path: site
           # The skills CLI reads /eyupio/<slug>/.well-known/agent-skills/, and
@@ -124,14 +124,15 @@ jobs:
     if: github.event_name != 'pull_request'
     needs: build
     runs-on: zoomies-linux-x64
+    timeout-minutes: 10
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/configure-pages@v6
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
 
       - id: deployment
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
 
       # After the deploy, not before: an engine told about a page fetches it
       # straight away, and it has to find the new one. A failed submission is

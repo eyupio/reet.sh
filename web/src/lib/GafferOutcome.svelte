@@ -1847,7 +1847,7 @@
         {:else}
           {#each tierReasons(item) as reason (reason.stage)}<p class="sheet-why">{reason.stage} on {tierLabel(reason.tier)}: {reason.why}</p>{/each}
         {/if}
-        {#if crewRead === 'reading'}<p role="status">Reading your crew…</p>{:else}<details class="sheet-criteria sheet-stages" open={sessions.length === 1}><summary>Who does each stage</summary>{@render assignments(item, index)}</details>{/if}
+        {#if crewRead === 'reading'}<p role="status">Reading your crew…</p>{:else}<details class="sheet-stages" open={sessions.length === 1}><summary>Who does each stage</summary>{@render assignments(item, index)}</details>{/if}
         {#if criteria.length}<details class="sheet-criteria"><summary>{criteria.length} acceptance {criteria.length === 1 ? 'criterion' : 'criteria'}</summary><ul>{#each criteria as one, at (at)}<li>{one}</li>{/each}</ul></details>
         {:else}<p class="hint">No acceptance criteria</p>{/if}
       </li>{/each}</ul></section>{/if}
@@ -2208,7 +2208,7 @@
   .sheet-title{font-weight:600}
   .launch.ok span{color:var(--good)}
   .sheet-why{font-size:0.875rem;color:var(--muted)}
-  .sheet-criteria summary{min-height:44px;display:list-item;align-content:center;cursor:pointer;color:var(--ink-soft)}.sheet-criteria ul{margin:0;padding-left:20px;display:grid;gap:2px}
+  .sheet-criteria summary,.sheet-stages summary{min-height:44px;display:list-item;align-content:center;cursor:pointer;color:var(--ink-soft)}.sheet-criteria ul{margin:0;padding-left:20px;display:grid;gap:2px}
   .sheet-start{color:var(--ink-soft)}
   .sheet-row{display:grid;gap:6px 16px;min-width:0;padding-top:12px;border-top:1px solid var(--line)}.sheet-row>h4{margin:0;font-size:0.875rem;font-weight:600;color:var(--muted)}.sheet-row>div{display:grid;gap:8px;min-width:0}
   @media(min-width:720px){.sheet-row{grid-template-columns:96px minmax(0,1fr)}}

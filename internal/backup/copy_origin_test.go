@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/store/storetest"
 )
 
 func manifestOfCopy(t *testing.T, svc *Service, id string) Manifest {
@@ -210,7 +211,7 @@ func TestAnImportOfAFencedCopyNeedsNoFlag(t *testing.T) {
 
 func mustStore(t *testing.T) *store.Store {
 	t.Helper()
-	st, err := store.Open(t.TempDir())
+	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}

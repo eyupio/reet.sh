@@ -9,6 +9,7 @@ import (
 
 	"github.com/eyupio/reet.sh/internal/meta"
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/store/storetest"
 )
 
 // fenceCall sends one request to the target with an optional JSON body, from
@@ -165,11 +166,11 @@ func TestTheOwnersBackupRoutesAndTheLiftStillWorkWhileFenced(t *testing.T) {
 // The state is in the database, so a restarted controller comes up still
 // fenced, and quiet.
 func TestTheFenceSurvivesARestart(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(dir)
+	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}
+	dir := st.Dir()
 	if _, err := st.EnsureLocalOwner(); err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +218,7 @@ func TestAFencedControllerSyncsNoTopicsUntilTheLift(t *testing.T) {
 
 func mustTestStore(t *testing.T) *store.Store {
 	t.Helper()
-	st, err := store.Open(t.TempDir())
+	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}

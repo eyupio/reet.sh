@@ -14,6 +14,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/store/storetest"
 )
 
 const otherKey = "fedcba9876543210fedcba9876543210"
@@ -64,11 +65,11 @@ func movable(t *testing.T) (raw []byte, user store.User) {
 // under the source's key opens there.
 func destination(t *testing.T) (*Service, string) {
 	t.Helper()
-	dir := t.TempDir()
-	st, err := store.Open(dir)
+	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}
+	dir := st.Dir()
 	sealer, err := NewSealer(otherKey, "test")
 	if err != nil {
 		t.Fatal(err)
@@ -176,11 +177,11 @@ func TestAnUnreadableDestinationIsClearedSwitchedOffAndListed(t *testing.T) {
 }
 
 func TestACopyFromANewerSchemaIsRefusedAndNothingIsStaged(t *testing.T) {
-	src := t.TempDir()
-	st, err := store.Open(src)
+	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}
+	src := st.Dir()
 	st.Close()
 	db, err := sql.Open("sqlite", filepath.Join(src, "reet.db"))
 	if err != nil {

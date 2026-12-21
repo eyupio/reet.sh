@@ -73,10 +73,7 @@ jobs:
           fc-list | grep -i 'DejaVu Sans Mono' | sed -n '1,2p'
       - run: npm ci
         working-directory: web
-      # The check does not depend on the shard, so it runs once.
-      - run: npm run check
-        if: matrix.shard == '1'
-        working-directory: web
+      # `npm run check` is not repeated here: image.yml's `checks` job runs it for the same changes.
       - run: npm run build
         working-directory: web
       - name: Prepare Chromium

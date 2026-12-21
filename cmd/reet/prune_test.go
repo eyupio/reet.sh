@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/store/storetest"
 )
 
 // REET_EVENTS_KEEP_DAYS sets how long activity is kept: a year unless set,
@@ -23,7 +23,7 @@ func TestEventsAreKeptForTheDaysSet(t *testing.T) {
 			t.Fatalf("REET_EVENTS_KEEP_DAYS=%q was accepted", v)
 		}
 	}
-	st, err := store.Open(t.TempDir())
+	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestEventsAreKeptForTheDaysSet(t *testing.T) {
 // A session that runs out while the controller is up is dropped without a
 // restart.
 func TestPruneEveryDropsWhatExpiresWhileRunning(t *testing.T) {
-	st, err := store.Open(t.TempDir())
+	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}

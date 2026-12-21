@@ -5,7 +5,7 @@ import "testing"
 // A machine enrolled before enrolment codes existed was enrolled with a
 // personal token: its row gets "token" and it is marked as such.
 func TestMachinesFromBeforeCodesCountAsTokenEnrolled(t *testing.T) {
-	st, err := Open(t.TempDir())
+	st, err := openTemplateStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}

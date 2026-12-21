@@ -12,17 +12,18 @@ import (
 	"testing"
 
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/store/storetest"
 )
 
 // sealedAtVersion is a whole-instance copy of an empty controller whose data
 // format is stamped as version, sealed under svc's key.
 func sealedAtVersion(t *testing.T, svc *Service, id string, version int) []byte {
 	t.Helper()
-	src := t.TempDir()
-	st, err := store.Open(src)
+	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}
+	src := st.Dir()
 	if _, err := st.CreateUser("owner@example.com", "Owner", "owner", "x"); err != nil {
 		t.Fatal(err)
 	}

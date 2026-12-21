@@ -40,8 +40,7 @@ func BenchmarkCommunity(b *testing.B) {
 			}
 		}
 	}
-	b.ResetTimer()
-	for range b.N {
+	for b.Loop() {
 		if _, _, err := s.Community(); err != nil {
 			b.Fatal(err)
 		}

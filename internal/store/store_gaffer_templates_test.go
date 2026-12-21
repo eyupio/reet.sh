@@ -9,7 +9,7 @@ import (
 
 func templateStore(t *testing.T) (*Store, int64, int64) {
 	t.Helper()
-	s, err := Open(t.TempDir())
+	s, err := openTemplateStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}

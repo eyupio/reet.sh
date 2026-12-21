@@ -21,6 +21,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/agenthealth"
 	"github.com/eyupio/reet.sh/internal/privateconn"
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/store/storetest"
 	"github.com/eyupio/reet.sh/internal/terminalagent"
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
 	"github.com/eyupio/reet.sh/internal/terminalhost"
@@ -600,11 +601,11 @@ func TestTerminalPrivateBrowseAndBranches(t *testing.T) {
 	integrationRepo(t, site)
 	mustGit(t, site, "branch", "feature-tapir")
 
-	storeDir := t.TempDir()
-	st, err := store.Open(storeDir)
+	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}
+	storeDir := st.Dir()
 	t.Cleanup(func() { st.Close() })
 	uid, _ := st.DefaultOwner()
 	agent, secret, err := st.EnrollSyncAgentVia(uid, "studio", "test", "", store.EnrolledByCode)

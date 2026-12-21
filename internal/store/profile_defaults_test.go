@@ -82,7 +82,7 @@ func TestDefaultClineSourceMigratesAndSurvivesReopen(t *testing.T) {
 }
 
 func TestFactorySessionEndModeDefaultsToDeleteAndOnlyKeepsKnownValues(t *testing.T) {
-	st, err := Open(t.TempDir())
+	st, err := openTemplateStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestFactorySessionEndModeDefaultsToDeleteAndOnlyKeepsKnownValues(t *testing
 }
 
 func TestFactoryRemoveModeDefaultsToArchiveAndOnlyKeepsKnownValues(t *testing.T) {
-	st, err := Open(t.TempDir())
+	st, err := openTemplateStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}

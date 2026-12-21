@@ -7,7 +7,7 @@ import (
 
 func softwareBatchFixture(t *testing.T) (*Store, int64, SyncAgent, SyncAgent) {
 	t.Helper()
-	s, err := Open(t.TempDir())
+	s, err := openTemplateStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}

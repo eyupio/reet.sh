@@ -8,7 +8,7 @@ import (
 )
 
 func TestGafferProvidersAreOwnedVersionedAndHaveOneExplicitDefault(t *testing.T) {
-	s, err := Open(t.TempDir())
+	s, err := openTemplateStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestGafferProvidersAreOwnedVersionedAndHaveOneExplicitDefault(t *testing.T)
 }
 
 func TestRestoreClearsAnUnreadableGafferKeyAndPausesItsProvider(t *testing.T) {
-	s, err := Open(t.TempDir())
+	s, err := openTemplateStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestRestoreClearsAnUnreadableGafferKeyAndPausesItsProvider(t *testing.T) {
 }
 
 func TestGafferProviderCheckCannotResurrectADeletedProvider(t *testing.T) {
-	s, err := Open(t.TempDir())
+	s, err := openTemplateStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}

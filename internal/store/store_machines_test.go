@@ -166,7 +166,7 @@ func TestMachineMergePreservesInventoriesAndAliases(t *testing.T) {
 // The proof a controller gives is keyed by the stored hash, and the machine
 // makes it from its own secret, so the two must hash alike.
 func TestTheStoredSecretHashIsWhatTheMachineComputesForItsProof(t *testing.T) {
-	st, err := Open(t.TempDir())
+	st, err := openTemplateStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}

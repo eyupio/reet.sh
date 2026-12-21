@@ -18,6 +18,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/skillbuddy"
 	"github.com/eyupio/reet.sh/internal/skillbundle"
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/store/storetest"
 )
 
 // pathwayStart is an account with a default provider, a project and a saved
@@ -25,7 +26,7 @@ import (
 // sessions on.
 func pathwayStart(t *testing.T) (*store.Store, *httptest.Server, *http.Client, string, string) {
 	t.Helper()
-	st, err := store.Open(t.TempDir())
+	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}

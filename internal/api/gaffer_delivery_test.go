@@ -9,7 +9,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/auth"
 	"github.com/eyupio/reet.sh/internal/meta"
 	"github.com/eyupio/reet.sh/internal/sealed"
-	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/store/storetest"
 )
 
 // A delivery review is read and decided by the owning browser account only:
@@ -18,7 +18,7 @@ import (
 // is refused where remote sessions are off, as a merge approval is.
 func TestGafferDeliveryRoutesNeedTheOwningBrowser(t *testing.T) {
 	t.Parallel()
-	st, err := store.Open(t.TempDir())
+	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}

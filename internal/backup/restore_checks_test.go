@@ -14,6 +14,7 @@ import (
 
 	"github.com/eyupio/reet.sh/internal/skillbundle"
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/store/storetest"
 )
 
 // liveController is a controller with one copy of itself taken, ready to be
@@ -21,11 +22,11 @@ import (
 func liveController(t *testing.T) (svc *Service, st *store.Store, dir, id string) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
-	dir = t.TempDir()
-	st, err := store.Open(dir)
+	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}
+	dir = st.Dir()
 	if _, err := st.CreateUser("owner@example.com", "Owner", "owner", "x"); err != nil {
 		t.Fatal(err)
 	}

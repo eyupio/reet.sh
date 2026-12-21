@@ -9,6 +9,7 @@ import (
 
 	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/store/storetest"
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
@@ -58,7 +59,7 @@ func TestIsolateWorktreeOnlyTouchesRepoLaunches(t *testing.T) {
 // exercise isolateWorktree's own decisions.
 func isolationFixture(t *testing.T, caps terminalproto.Capabilities) (*server, int64, string) {
 	t.Helper()
-	st, err := store.Open(t.TempDir())
+	st, err := storetest.Open(t)
 	if err != nil {
 		t.Skip("cannot open store:", err)
 	}

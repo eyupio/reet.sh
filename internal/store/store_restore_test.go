@@ -14,11 +14,11 @@ import (
 // reports, closed so the file can be read the way a copy is.
 func restoreFixture(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
-	st, err := Open(dir)
+	st, err := openTemplateStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
+	dir := st.Dir()
 	owner, err := st.CreateUser("owner@example.com", "Owner", "owner", "x")
 	if err != nil {
 		t.Fatal(err)

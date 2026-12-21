@@ -12,6 +12,7 @@ import (
 
 	"github.com/eyupio/reet.sh/internal/meta"
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/store/storetest"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -38,7 +39,7 @@ func (f *workerAPIFake) ReconcileWorkerQueue(uid int64, session string) error {
 }
 func TestWorkerMessagingHTTPAndMCPRequireSeparateGrants(t *testing.T) {
 	t.Parallel()
-	st, err := store.Open(t.TempDir())
+	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +161,7 @@ func TestWorkerMessagingHTTPAndMCPRequireSeparateGrants(t *testing.T) {
 
 func TestMCPWorkerMessageToAnEndedSessionSaysSo(t *testing.T) {
 	t.Parallel()
-	st, err := store.Open(t.TempDir())
+	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}

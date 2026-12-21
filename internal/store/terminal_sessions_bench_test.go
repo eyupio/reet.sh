@@ -43,8 +43,7 @@ func benchTerminalSessionsStore(b *testing.B) (*Store, int64) {
 
 func BenchmarkTerminalSessionsFor(b *testing.B) {
 	s, uid := benchTerminalSessionsStore(b)
-	b.ResetTimer()
-	for range b.N {
+	for b.Loop() {
 		if _, err := s.TerminalSessionsFor(uid); err != nil {
 			b.Fatal(err)
 		}

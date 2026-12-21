@@ -14,7 +14,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/meta"
 	"github.com/eyupio/reet.sh/internal/sealed"
-	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/store/storetest"
 )
 
 // A page cannot see a comment line, so a reply stream with nothing new sends a named ping. Not parallel: it sets a
@@ -23,7 +23,7 @@ func TestGafferReplyStreamSendsAPingThePageCanHear(t *testing.T) {
 	every := gafferHeartbeatEvery
 	gafferHeartbeatEvery = 20 * time.Millisecond
 	t.Cleanup(func() { gafferHeartbeatEvery = every })
-	st, err := store.Open(t.TempDir())
+	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}

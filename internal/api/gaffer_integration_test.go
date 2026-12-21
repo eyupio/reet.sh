@@ -25,6 +25,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/privateconn"
 	"github.com/eyupio/reet.sh/internal/sealed"
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/store/storetest"
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
@@ -66,12 +67,13 @@ type gm6Harness struct {
 
 func newGM6Harness(t *testing.T) *gm6Harness {
 	t.Helper()
-	h := &gm6Harness{t: t, dir: t.TempDir(), workers: map[string]*gm6Worker{}, finished: make(chan bool, 1), errors: make(chan error, 16)}
+	h := &gm6Harness{t: t, workers: map[string]*gm6Worker{}, finished: make(chan bool, 1), errors: make(chan error, 16)}
 	var err error
-	h.st, err = store.Open(h.dir)
+	h.st, err = storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}
+	h.dir = h.st.Dir()
 	password, err := auth.HashPassword(gm6Password)
 	if err != nil {
 		t.Fatal(err)

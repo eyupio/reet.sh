@@ -12,6 +12,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/meta"
 	"github.com/eyupio/reet.sh/internal/sealed"
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/store/storetest"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
@@ -94,7 +95,7 @@ func checkLiveReport(t *testing.T, report string, machine *folderMachine) {
 }
 
 func TestWorkReportRouteReadsCriteriaLive(t *testing.T) {
-	st, err := store.Open(t.TempDir())
+	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +203,7 @@ func TestMCPWorkReportPrintsRecordedStatuses(t *testing.T) {
 // A project folder that is not a repository has no branch: its review is
 // decided without a commit, and the report does not call its statuses live.
 func TestWorkReportOfAPlainFolderIsNotLive(t *testing.T) {
-	st, err := store.Open(t.TempDir())
+	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}

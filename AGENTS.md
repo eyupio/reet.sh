@@ -34,6 +34,9 @@ Only what the code does not show. How to build, test and open a pull request is 
   other people's runs.
 - **`git fetch` before you merge `main`.** A stale local `origin/main` leaves the pull request conflicted, and a
   conflicted pull request does not start the main test workflow at all (only CodeQL runs).
+- **A test that needs a fresh store opens it with `storetest.Open(t)`** (`openTemplateStore(t)` inside `internal/store`),
+  which copies a database migrated once. `store.Open` runs every migration, about 2.5 s a test under `-race`: keep it for
+  reopening a store and for tests of the migrations.
 - **The Go suite runs in six shards in CI** (`scripts/ci-go-shard.sh`). A new slow package should get its own shard.
   Locally, `go test ./...` is still the whole suite.
 - **Do not skip, retry or lengthen a timeout to get green.** Find the cause. Known unstable tests, with an owner and a

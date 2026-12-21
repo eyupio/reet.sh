@@ -7,7 +7,7 @@ import (
 )
 
 func TestMachineSkillPolicyExcludesNewMachineFromLegacyWorkAndCapture(t *testing.T) {
-	s, err := Open(t.TempDir())
+	s, err := openTemplateStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func TestMachineSkillPolicyExcludesNewMachineFromLegacyWorkAndCapture(t *testing
 }
 
 func TestMachineSkillPolicyCodeEnrolAndInPlaceReplacement(t *testing.T) {
-	s, err := Open(t.TempDir())
+	s, err := openTemplateStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}

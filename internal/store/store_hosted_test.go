@@ -182,7 +182,7 @@ func TestHostedDraftHidesItsShelfProjectionAndKeepsItsData(t *testing.T) {
 }
 
 func TestPublishedHostedSkillsListsOnlyPublicEnabledAuthors(t *testing.T) {
-	st, err := Open(t.TempDir())
+	st, err := openTemplateStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +299,7 @@ func TestHostedHideAndDeleteCoverEveryAddress(t *testing.T) {
 // The summary names a skill's files without the bundle coming into Go: with the stored bundle made one that cannot be
 // decoded, the full read fails and the summary does not.
 func TestPublishedHostedSummaryNamesFilesWithoutTheBundle(t *testing.T) {
-	st, err := Open(t.TempDir())
+	st, err := openTemplateStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}

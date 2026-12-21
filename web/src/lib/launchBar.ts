@@ -1,6 +1,6 @@
 import type { Profile, YoloSetting } from './api'
 import type { BranchesResult, Capabilities, FolderProject, LaunchRequest, TerminalMachine, TerminalSession } from './terminal/api'
-import { chatNeedsTrust, isChatTool, readiness, startReadiness, structuredAgent } from './terminal/api'
+import { chatNeedsTrust, isChatTool, startReadiness, structuredAgent } from './terminal/api'
 import { CATALOGUE, agentChoices } from './catalogue'
 import { launchEfforts, launchSource } from './terminal/launchOptions'
 import { effortChoices, resolveLaunchDefaults, type ModelFavourite } from './models'
@@ -385,8 +385,7 @@ export function startable(choice: LaunchChoice, projects: LaunchProject[], machi
     : [{ agentId: choice.homeMachine ?? '', repo: false, base: false }]
   for (const target of targets) {
     const m = machines.find(x => x.agentId === target.agentId)
-    // One session starts a kept microVM again first; a run of several projects does not.
-    const ready = (targets.length === 1 ? startReadiness : readiness)(m as TerminalMachine | undefined)
+    const ready = startReadiness(m as TerminalMachine | undefined)
     if (ready) return ready
     const caps = m!.capabilities!
     const offer = agentChoices(m as TerminalMachine).find(c => c.agent.id === choice.agent)

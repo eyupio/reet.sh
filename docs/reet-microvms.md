@@ -88,7 +88,7 @@ agent in a VM starts signed out.
 - **Machines.** Each connected machine's card says **Can run VMs**, **Cannot run VMs yet** with the machine's own
   reasons, or **VMs off** with **How to turn on**. A machine that is not on Linux says **No VMs: they need Linux**.
   A machine with terminal access off, or running a reet from before VMs, says nothing. The card also lists the
-  machine's VMs, each with **Destroy…**, and a kept one with **Start it again**.
+  machine's VMs, each with **Destroy…**, and one that is kept or not answering with **Start it again**.
 - **Start an agent**, Home's launch bar, the planning board and its composer, and the desks. On a machine that can run
   VMs, **Runs** offers **In a reet microVM** and **On the machine**, with the VM chosen first. A project with a GitHub
   remote, or a folder on the machine, can go in a VM. See [Start an agent session](start-agent-session.md).
@@ -142,6 +142,13 @@ The VM's work never goes onto your branches by itself:
 - In a folder that is not a repository, or has no commit, it comes back as a patch file beside the folder,
   `FOLDER.reet-vm-NAME.patch`.
 
+What comes back is the branch the VM's copy of the folder has checked out, with its uncommitted changes, and the
+[Git LFS](https://git-lfs.com) files it added. Work the VM has anywhere else in that repository is not in it: another
+branch, another worktree, a repository inside the folder. When there is some, the bring refuses and names it, and the
+VM stays: check it out or push it there, then end the session again. A folder that shares its objects with another
+repository (`git clone --shared` or `--reference`) is refused before it is copied: run `git repack -ad` in it and remove
+`.git/objects/info/alternates` first.
+
 Either way a **Changes ready** item appears under **Waiting for you** on Home, in the bell, and on the project's
 page, with:
 
@@ -164,6 +171,12 @@ bring has been tried and failed, and never while a session runs on the VM.
 While a copy is away in a VM, the project it was copied from stays where it is: **Remove from reet** and moving the
 project to another machine or folder are refused (`PROJECT has a copy in a reet microVM. End its session first, so
 reet brings the work back here.`) until the copy's work has come back.
+
+A VM whose work came back and that could not be destroyed is not started again from the web: what was done there next
+would have nowhere to go. Destroy it on Machines, and start another from the work that came back.
+
+Removing the machine itself, or revoking it, takes its VMs with it. While one holds a copy's work, reet refuses and
+names the VM and the folder: destroy the VM first, so its work comes back, or choose **Remove and lose its work**.
 
 A merge is undone by git itself when git fails on its own. If reet has to stop git because it took too long, the
 folder may be part-merged, and the sentence says so: look at `git status` there.
@@ -239,7 +252,11 @@ the machine is unavailable).
 a reet from before this starts none from the web, and the page says why.
 
 A VM you shut down yourself with `reet agent vm stop NAME`, or that stopped when its machine restarted, is not said
-to be kept and has no **Start it again**: start it on the machine.
+to be kept. Its row says **not answering** after about five minutes and offers **Start it again** all the same.
+
+A VM that a start made and never finished with, as when reet itself was restarted in the middle of it, is destroyed
+after about an hour. VMs made on the machine with `reet agent vm start` are never removed that way. **Remove from reet**
+on a project that was cloned in a VM leaves the VM where it is, and says so: destroy it on Machines.
 
 A restart of the reet agent, as an update does, leaves its VMs running where systemd can give each VM's programs a
 scope of their own: an agent run as root, or as a user with their own service manager. Elsewhere, as for an agent
@@ -347,7 +364,13 @@ has the open network and real keys it had before.
 ## Limits
 
 A machine runs 2 VMs at once by default, each with 2 CPUs, 4 GiB of memory and a disk that can grow to 20 GiB.
-`reet agent vm limits --vms N --cpus N --memory-mib N --disk-gib N` changes them.
+`reet agent vm limits --vms N --cpus N --memory-mib N --disk-gib N` changes them, for VMs started from then on, up to
+the CPUs and memory the machine has.
+
+A machine makes and ends one VM at a time, so a start that finds it busy waits up to three minutes for its turn. No VM is
+started while the machine has less than about 5 % of its memory available or its programs are often held up waiting for
+memory, and no new VM or template is made with less than 5 GiB, or 5 % of a small disk, free. If the disk fills up all
+the same, the VMs on it are paused and `reet agent vm status` says so: free some space and stop, then start, each one.
 
 ## Turn it off
 

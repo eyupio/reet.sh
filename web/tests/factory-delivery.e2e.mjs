@@ -137,7 +137,7 @@ try{
       try{
         await page.goto(base+'/factory')
         await page.getByRole('button',{name:'New Factory outcome',exact:true}).first().click()
-        const outcome=page.getByRole('dialog',{name:'New Factory outcome',exact:true})
+        const outcome=page.getByRole('region',{name:'New Factory outcome',exact:true})
         await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill('Ship CSV export for billing.')
         await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption('p1')
         await outcome.getByRole('button',{name:'Write the plan myself',exact:true}).click();

@@ -1,11 +1,11 @@
 # Start an agent session
 
-Home starts sessions from its launch bar ([below](#on-home-the-launch-bar)). The **Start an agent**
-dialog stays for Machines and the Sessions panel: pick a project and a machine, then an agent and, if
+Home, Machines and the Sessions panel share a full-page **Start an agent**
+workspace. Pick a project and a machine, then an agent and, if
 you like, a model and an opening prompt. Choose **A repository from GitHub…** to start in a repository
 without adding a project first, or **No project — start in a folder** to pick a folder instead. Press **Start**
 and you land in a new browser terminal session with that agent already running, or in Gaffer when you
-choose it. The dialog is
+choose it. The page is
 `web/src/lib/StartAgentDialog.svelte`. The launch request it sends and how a machine handles it are
 in [Launch requests](terminal-launch.md). The design spec was removed in the docs tidy-up
 (see git history before bd9e56c).
@@ -22,7 +22,7 @@ the machine's reet connector if AGY is installed but not offered. Its model defa
 sign-in remain AGY's own; reet does not install it or sign in for you.
 
 **GitHub Copilot** uses the Copilot CLI's `copilot` command on the machine's PATH. It
-starts in a terminal session only, so the dialog shows no **Session** choice for it. It
+starts in a terminal session only, so the page shows no **Session** choice for it. It
 supports an optional model, an interactive opening prompt (including one word) and
 low/medium/high thinking; which levels a model takes is Copilot's own rule. **YOLO**
 starts it with all of its permission prompts off (`--allow-all`), behind the same account,
@@ -47,7 +47,7 @@ duplicate, edit or delete them, and export or import JSON. Import creates new en
 it does not overwrite existing prompts. Each account can keep up to 200 prompts, with
 an 8,000-byte body per prompt.
 
-Choose **Use a prompt** in the Start dialog or backlog composer, or **Prompts** in
+Choose **Use a prompt** in the Start page or backlog composer, or **Prompts** in
 Home's launch bar or a session. In text composers, typing a backslash at the start of
 the field or after whitespace opens an inline search. A selection inserts editable
 text; it does not start a session or send a message. In a raw terminal it types the
@@ -80,7 +80,7 @@ with history. Workspace hooks and customizations may run, so start only in a
 folder you trust. Sign in with `agy` on that machine first. See
 [AGY in Gaffer](https://github.com/eyupio/reet.sh/blob/main/docs/structured-sessions.md#google-antigravity-agy-in-gaffer).
 
-For OpenCode (1.19.5 or newer) or Cline (3.0.74 or newer) on a machine that advertises `acp`, the dialog's **Session**
+For OpenCode (1.19.5 or newer) or Cline (3.0.74 or newer) on a machine that advertises `acp`, the page's **Session**
 choice is **Chat** by default; choose the agent's own TUI for the terminal interface instead. A chat sends
 `structured: true`, and OpenCode also sends the person's trust confirmation. The **Model** control chooses the model;
 **Agent default** uses the agent's configured model, and Thinking stays the agent's own. The opening prompt is the first
@@ -97,10 +97,10 @@ conversation into a new session row. The conditions, deadlines and limits are in
 [structured sessions](https://github.com/eyupio/reet.sh/blob/main/docs/structured-sessions.md).
 
 For a plain shell, **New session**, the workspace’s **✦ Start a new Terminal session**, and the
-sidebar machine menu’s **Terminal** open the terminal settings dialog. Choose its machine, enter an
+sidebar machine menu’s **Terminal** open the terminal settings page. Choose its machine, enter an
 absolute folder path (or leave it empty for that machine’s home folder), and, if you like, name the
 session before pressing **New terminal**. Left empty, the name is Terminal, followed by the folder’s last
-part when you chose one (Terminal · api); the field shows it as you type the folder. Changing draft settings or closing the dialog leaves the current session
+part when you chose one (Terminal · api); the field shows it as you type the folder. Changing draft settings or closing the page leaves the current session
 in place. An unconfirmed creation preserves its original machine, folder, name and request ID for retry.
 
 ## Who sees it
@@ -116,8 +116,7 @@ account; the controller and machines no longer count live sessions.
 - **Sessions → New agent session.** It appears under **Your sessions** in the sessions sidebar,
   in a machine's menu next to **New terminal**, and as **✦ Start a new agent session** in the empty
   or ended workspace beside **✦ Start a new Terminal session** and, where the account has
-  Gaffer, **✦ New Factory outcome**. Each opens its settings dialog, except the Factory
-  outcome, which opens the Factory page with its outcome dialog ready.
+  Gaffer, **✦ New Factory outcome**. Each opens a full page with Back and Cancel.
   The machine you were on is preselected; the project is still a deliberate choice. On success the new
   session opens in the workspace.
 - **Machines → Start an agent** on every enrolled machine's card. While the machine isn't ready the
@@ -126,16 +125,16 @@ account; the controller and machines no longer count live sessions.
   "Couldn't check this machine just now. Try again in a moment." On success you are taken to
   `/sessions?agent=…&session=…`.
 
-**Close** and Escape both close the dialog without sending anything and return focus to the button
+**Cancel**, **Back** and Escape leave the page without sending anything and return focus to the button
 you pressed, except while a request is in flight (see below).
 
 Home starts an agent from the rail card's **+** (and **New session here** in the card's menu): the
-same **Start an agent** dialog that Machines, the Sessions panel and a project list open, with the
+same **Start an agent** page that Machines, the Sessions panel and a project list open, with the
 project, its machine, folder and defaults already chosen. Nothing starts until **Start** is pressed.
 
 Every entry point asks for the same two required choices. A project or machine action fills in what it
 already knows: a project action fills the project and its machine, and a machine action fills the
-machine. Nothing else is chosen for you, so opening the dialog from elsewhere starts on **Choose a
+machine. Nothing else is chosen for you, so opening the page from elsewhere starts on **Choose a
 project** and **Choose a machine**. The **Folder** and **Folder path** fields appear only under **No
 project — start in a folder**; a project supplies its own folder.
 

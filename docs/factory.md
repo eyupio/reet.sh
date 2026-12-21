@@ -18,7 +18,10 @@ starts nothing and makes no model request.
 An **outcome** is what you asked for, in up to 4,000 bytes of plain text, in one project. A **pipeline** is one piece
 of that work, with its own title, brief and stages. Pipelines of an outcome run side by side and cannot see each other.
 
-Choose **New Factory outcome** to open the Factory wizard. You can use **Back to pipeline** from Confirm to
+Choose **New Factory outcome** in Factory or **Deliver a change** on Home. Both open the same full page.
+To carry an opening prompt across from an agent session, choose **deliver it as a reviewed change** before starting.
+Your words and project go with you. You can also start from a saved template.
+You can use **Back to pipeline** from Confirm to
 change the plan. If you return to the first step, **Resume pipeline edits** restores your work while the source
 and project are unchanged. The draft lives in the open page. Refreshing starts a fresh review and never starts work.
 Adding to an existing outcome keeps its own decision and approval settings.
@@ -27,8 +30,9 @@ Adding to an existing outcome keeps its own decision and approval settings.
 1. Write the outcome and choose the **Project**, or **A repository from GitHub…** to have a connected machine clone
    one as a [temporary project](projects.md#temporary-projects). Choose the **Agent**, and a **Model** and **Effort**
    if you like, and how many pipelines Gaffer may propose under **Sessions** (up to five).
-   Where the machine can run [reet microVMs](reet-microvms.md), a **Runs** choice says where the outcome runs. It is
-   **On the machine** unless you choose **In a reet microVM**. Each pipeline then gets a microVM of its own, made when
+   Open **Advanced settings** to check where the outcome runs. Where the machine offers
+   [reet microVMs](reet-microvms.md), **In a reet microVM** is selected first. You can choose **On the machine**
+   if the host allows it. Each pipeline then gets a microVM of its own, made when
    its first stage starts and kept for its later stages. It clones the repository from GitHub (a saved project's own,
    or the one you named). Only the agents in the microVM's template are there, so a stage whose agent is not fails with a
    sentence naming it. Approving is refused when the machine has fewer free places than the plan has pipelines, or
@@ -47,7 +51,7 @@ Adding to an existing outcome keeps its own decision and approval settings.
    Each stage also says what it will run on, and **Launch readiness** above **Approve and start** sums that up. See
    [Before you approve](#before-you-approve).
 4. Set the limits, **Approvals**, **Decisions** and the merge, described below, then choose **Review**. On the sheet,
-   **Change** beside Decisions opens them in a drawer.
+   **Change** beside Decisions expands the settings in place. **Done** folds them away.
    Check the project, machine, stage assignments and permissions on Confirm. **Approve and start** launches the plan.
 
 Nothing starts until you approve. After that the controller does the starting and the moving on, so you can close the
@@ -66,7 +70,7 @@ crew editor and puts you on the first affected tier's agent.
 
 Each stage, and each part of a split stage, is one line: a mark, the agent, model and effort it will run on, and where
 the choice came from. **✓** is ready, and says nothing more; **!** (**Look at**), **✕** (**Cannot start**) and **…**
-(**Reading**) carry their word. The source is your **Saved crew** for that tier, **Your choice** made in this dialog, or
+(**Reading**) carry their word. The source is your **Saved crew** for that tier, **Your choice** made on this page, or
 **Outcome's agent**, which is the outcome's own agent because no crew is saved for the tier or because the saved agent is
 not on this machine. A model or effort you left to the agent reads as a choice: **Agent's default model and effort**. It
 runs on the model you starred as that agent's default, and the effort saved beside it when the machine lists that effort
@@ -113,16 +117,16 @@ review, and starts nothing until you approve.
 
 ### Getting an agent to write one
 
-In **New Factory outcome**, choose **Bring a plan from your agent**. It has three steps: choose the project, copy the
-prompt shown and give it to the agent with your task, then paste the work order the agent writes. Once you have copied
-the prompt you can close the dialog: this browser remembers the project and opens on the same step until a work order
+In **New Factory outcome**, choose **Bring a plan from your agent**. Choose a project and enter your task.
+Use **Inspect full prompt** to read what will leave reet. Choose **Copy the prompt**, give it to your agent and paste
+the work order it returns. After copying, you can leave the page. This browser remembers the project until a work order
 is read, or you choose **Describe it to Gaffer**. A work order pasted into the outcome box on the Gaffer side is read
 too. The prompt holds:
 
 - one line that runs `npx skills use` for this controller's `factory-contract` skill, which tells the agent the format;
 - one line asking the agent to write a work order for the task at the end of the prompt and give it back in one code
   block, and to ask you for the task if it is empty;
-- a short **Context** block: the name of the project chosen in the dialog (left out when none is chosen), the names of
+- a short **Context** block: the name of the project chosen on the page (left out when none is chosen), the names of
   your [pathways](#pathways) that are on, one to a line, and which tiers have a saved crew;
 - a **Crew you can suggest** block: for the project's machine, each agent that can run a Factory chat there, with the id the work order uses, up to twelve of its listed models (your favourites
   first, then `and N more`) and the efforts it offers, and a line telling the agent to suggest only from this list.
@@ -133,12 +137,12 @@ too. The prompt holds:
 Nothing else about your account is in it: no pathway prompts, no keys, nothing about plans, usage or who is signed
 in. Where the browser will
 not copy, the prompt is shown for you to select and copy. The agent fetches the skill from your controller's address,
-so an agent running somewhere else cannot reach a controller on `localhost` or a private network; the dialog says so
+so an agent running somewhere else cannot reach a controller on `localhost` or a private network; the page says so
 when that is the case.
 
 ### Pasting it
 
-Paste the work order the agent gives you into the outcome box. The dialog says whether it is a work order for a new
+Paste the work order the agent gives you into the outcome box. The page says whether it is a work order for a new
 outcome or one that adds to an outcome already running, and **Read the work order** replaces **Ask Gaffer for a plan**.
 Reading one makes no model request.
 
@@ -207,7 +211,7 @@ order's reason**, never as Gaffer's assessment.
 
 ### What stays yours
 
-reet never takes these from a work order. They are set in the dialog, by you:
+reet never takes these from a work order. You choose them during review.
 
 - YOLO
 - folder trust
@@ -329,9 +333,9 @@ To set it up:
 1. Under Account → MCP access, turn on **May control Factory outcomes** under **Factory access**. It is off until you
    turn it on, applies to every Read & manage connection of your account, and never to a read only one. Give the
    agent a connection of its own: a working agent on your machines that shares it could steer its own stage.
-2. In **New Factory outcome**, choose **Let your agent run it**, copy the prompt, write your task after **Task:** and
-   give it to the agent. The prompt runs `npx skills use` for this controller's `factory-controller` skill and carries
-   the same Context and Crew blocks as the work-order prompt. If the switch is off, the dialog says so and
+2. In **New Factory outcome**, choose **Let your agent run it**, choose a project and enter your task.
+   Choose **Copy the prompt** and give it to the agent. The prompt runs `npx skills use` for this controller's `factory-controller` skill and carries
+   the same Context and Crew blocks as the work-order prompt. If the switch is off, the page says so and
    links to Account → MCP access.
 3. The agent starts the outcome with `control: true`. It is refused, and nothing starts, without the switch, and
    together with Gaffer deciding, reports by itself or YOLO.

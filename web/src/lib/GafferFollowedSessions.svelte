@@ -6,7 +6,6 @@
   import WorkspaceDialog from './terminal/WorkspaceDialog.svelte'
   import GafferGoal from './GafferGoal.svelte'
   import GafferFloorReview from './GafferFloorReview.svelte'
-  import GafferOutcome from './GafferOutcome.svelte'
   import { floorOutcomeLine, floorOutcomes, outcomeOf, outcomePart, strayStageGoal } from './gafferOutcome'
   import GafferCompanionAvatar from './GafferCompanionAvatar.svelte'
   import { gafferStanding } from './gafferMotion'
@@ -17,8 +16,7 @@
   import { formatWhen } from './time'
   import { deliveryLabel, deliveryStop } from './factory/stops'
 
-  let { onclose, onchanged, onselect, onhistory, onerror, userId=0, timeZone='', dateFormat='locale', startWithOutcome=false, inline=false, hidden=[], hiddenSessions=[], projectIds=undefined }: {
-    startWithOutcome?:boolean;
+  let { onclose, onchanged, onselect, onhistory, onerror, userId=0, timeZone='', dateFormat='locale', inline=false, hidden=[], hiddenSessions=[], projectIds=undefined }: {
     /** On the Factory page the floor is part of the page, not a dialog, and the page shows outcomes itself. `hidden` are goals the page already draws as pipelines. */
     inline?:boolean; hidden?:string[]; hiddenSessions?:string[];
     /** The projects the page is narrowed to: only their sessions are listed. A session with no project is then left out. */
@@ -35,7 +33,7 @@
   // With looking-after pre-approved, the button starts at once; "Review first" still shows the goal and limits beforehand.
   let quick=$state(false)
   // An outcome is an objective Gaffer owns across sessions; its sessions' goals name it, which is how they group here.
-  let outcomeOpen=$state(false), outcomeFilter=$state(''), outcomeButton=$state<HTMLButtonElement>()
+  let outcomeFilter=$state('')
   let records=$state<OutcomeRecord[]>([])
   // One action for the sessions shown: pause or stop every followed one in the current view.
   let bulkBusy=$state(false), bulkNotice=$state(''), confirmStop=$state(false)
@@ -115,9 +113,8 @@
   }
   onMount(()=>{
     // Arriving to give Gaffer an outcome opens that straight away, over the floor it will appear on.
-    if(startWithOutcome)outcomeOpen=true
     void load()
-    const timer=setInterval(()=>{if(!managing&&!reviewing&&!outcomeOpen&&!document.hidden)void load()},10000)
+    const timer=setInterval(()=>{if(!managing&&!reviewing&&!document.hidden)void load()},10000)
     return()=>{epoch++;controller?.abort();clearInterval(timer)}
   })
   function openSession(event:MouseEvent,row:GafferGoalOverview) {
@@ -137,7 +134,6 @@
     if(!window.dispatchEvent(request)){event.preventDefault();onselect()}
     else onclose()
   }
-  async function closeOutcome(){outcomeOpen=false;await load(true);await tick();(outcomeButton?.isConnected?outcomeButton:refreshButton)?.focus({preventScroll:true})}
   $effect(()=>{if(outcomeFilter&&!outcomes.some(group=>group.id===outcomeFilter))outcomeFilter=''})
   const pausable=$derived(visible.filter(row=>row.goal.state==='active'))
   const stoppable=$derived(visible.filter(row=>!['completed','stopped'].includes(row.goal.state)))
@@ -240,7 +236,7 @@
     <div class="own">
       <GafferCompanionAvatar size={48}/>
       <div class="own-copy"><p class="own-title">Hand Gaffer the outcome, not the chores.</p><p class="muted">Gaffer plans the sessions, you approve, and it follows each one to the finish.</p></div>
-      <button class="btn primary" type="button" bind:this={outcomeButton} onclick={()=>outcomeOpen=true}>New Factory outcome</button>
+      <button class="btn primary" type="button" onclick={()=>location.assign('/factory?outcome=1')}>New Factory outcome</button>
     </div>
     {#if outcomes.length}<section class="outcomes" aria-label="Outcomes">
       <h3>Outcomes</h3>
@@ -258,7 +254,6 @@
 {/if}
 {#if removing}<ConfirmDialog title="Remove this goal?" body="This deletes Gaffer’s saved chat and goal for a session that is archived or no longer available. It cannot be undone. Nothing on any machine is changed." confirmLabel="Remove" oncancel={()=>removing=null} onconfirm={()=>void removeGoal()}/>{/if}
 {#if confirmStop}<ConfirmDialog title={`Stop ${stoppable.length} goals?`} body="This ends Gaffer looking after for every session shown and removes goal instructions still queued. The working models keep running. Resuming is done one session at a time, after you have checked it." confirmLabel="Stop goals" danger oncancel={()=>confirmStop=false} onconfirm={()=>void bulk('stop',stoppable)}/>{/if}
-{#if outcomeOpen}<GafferOutcome {room} {userId} onstarted={onchanged} onclose={()=>void closeOutcome()}/>{/if}
 {#if reviewing}<GafferFloorReview auto={quick} sessions={chosen} {room} {userId} onstarted={onchanged} onclose={()=>void closeReview()}/>{/if}
 {#if managing}<WorkspaceDialog title="Look after this session" onclose={()=>void closeGoal()}><GafferGoal id={managing.goal.conversationId} sessionId={managing.goal.sessionId} {userId} {timeZone} {dateFormat} onchanged={async()=>{await load(true);await onchanged()}}/></WorkspaceDialog>{/if}
 <style>

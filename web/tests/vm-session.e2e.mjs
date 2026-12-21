@@ -87,11 +87,11 @@ try {
     if (shots) await page.screenshot({path:`${shots}/vm-session-screen-${width}-${theme}.png`})
     // Nothing offers to start on the VM: the chooser names no machine, and Start an agent lists the machines alone.
     await page.getByRole('button', {name:'New session'}).first().click()
-    const chooser = page.locator('dialog[open]')
+    const chooser = page.getByRole('region', {name:'New session', exact:true})
     await expect(chooser.getByText('Agent session')).toBeVisible()
     await expect(chooser).not.toContainText('microVM')
     await chooser.getByText('Agent session').click()
-    const start = page.locator('dialog[open]').filter({hasText:'Start an agent'})
+    const start = page.getByRole('region',{name:'Start an agent',exact:true})
     await expect(start.getByLabel('Machine')).toBeVisible()
     expect(await start.getByLabel('Machine').locator('option').allInnerTexts()).toEqual(['Choose a machine', 'studio'])
     expect(errors).toEqual([])

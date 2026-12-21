@@ -39,12 +39,12 @@
   import { readSections, writeSections } from './sectionMemory'
 
   // onread hands each fresh read to the app shell, whose bell would otherwise read the same outcomes and goals again.
-  let { userId = 0, timeZone = '', dateFormat = 'locale', onsignedout, onread }: { userId?: number; timeZone?: string; dateFormat?: string; onsignedout?: (e: unknown) => void; onread?: (outcomes: Outcome[], goals: GafferGoalOverview[], startedAt: number) => void } = $props()
+  let { userId = 0, timeZone = '', dateFormat = 'locale', onsignedout, onread, initialObjective = '' }: { initialObjective?: string; userId?: number; timeZone?: string; dateFormat?: string; onsignedout?: (e: unknown) => void; onread?: (outcomes: Outcome[], goals: GafferGoalOverview[], startedAt: number) => void } = $props()
   let records = $state<Outcome[]>([]), goals = $state<GafferGoalOverview[]>([]), loading = $state(true), error = $state(''), readAt = $state(0)
   // What a new installation still needs before a pipeline can run. Each is read once and again after an outcome dialog closes.
   let setup = $state<{ provider: boolean; machine: boolean; project: boolean } | null>(null)
   let wizard = $state<GafferOutcome>()
-  let openedHere = false
+  let openedHere = false, leavingHome = false
   let outcomeOpen = $state(false), outcomeButton = $state<HTMLButtonElement>(), outcomeObjective = $state('')
   // Private templates: the list (opened on one when an address or an outcome names it), the template an outcome is being
   // started from, and the finished outcome whose plan is being saved.
@@ -152,7 +152,8 @@
   function openOutcome(project = scope?.kind === 'project' ? scope.id : '', objective = '') {
     outcomeProject = project; outcomeObjective = objective; outcomeAddTo = undefined; outcomeOpener = null
     openedHere = new URLSearchParams(location.search).get('outcome') !== '1'
-    if (openedHere) history.pushState(history.state, '', addressed({ outcome: '1', project: project || null }))
+    if (openedHere) history.pushState({ ...history.state, outcomeTemplate: $state.snapshot(outcomeTemplate) }, '', addressed({ outcome: '1', project: project || null }))
+    else outcomeTemplate = history.state?.outcomeTemplate
     outcomeOpen = true
   }
   // Paste a work order, from an outcome: the same dialog, on that outcome, and the focus goes back to the button after.
@@ -194,11 +195,11 @@
     void load(); void loadSetup(); void loadRail()
     const query = matchMedia(NARROW), small = matchMedia(PHONE), resized = () => { narrow = query.matches; phone = small.matches }
     query.addEventListener('change', resized); small.addEventListener('change', resized)
-    const railTimer = setInterval(() => { if (!document.hidden) void loadRail() }, 15_000)
+    const railTimer = setInterval(() => { if (!document.hidden && !outcomeOpen) void loadRail() }, 15_000)
     void getProfile().then(p => { removeMode = p.profile.factoryRemoveMode === 'delete' ? 'delete' : 'archive' }).catch(() => { /* archiving is the safe default */ })
     void getYoloSetting().then(found => { yoloSetting = found }).catch(() => { yoloSetting = { allowed: false } })
-    // A page opened to give Gaffer an outcome (from Home or the chat) starts with that dialog up.
-    if (new URLSearchParams(location.search).get('outcome') === '1') openOutcome(wanted)
+    // A page opened to give Gaffer an outcome (from Home or the chat) starts in the workspace.
+    if (new URLSearchParams(location.search).get('outcome') === '1') openOutcome(wanted, initialObjective)
     const named = new URLSearchParams(location.search).get('template')
     if (named) { templateWanted = named; templatesOpen = true }
     const timer = setInterval(() => { clock = Date.now(); if (!document.hidden && !outcomeOpen && !choices?.holdsRefresh() && !adding && !reporting && !(reading && clock - reading < 30000)) void load() }, 5000)
@@ -209,7 +210,13 @@
     const offAttention = onAttentionChanged(() => { if (busy) { missed = true; return } heard = true; queueMicrotask(() => { heard = false }); void load(); void loadRail(true) })
     return () => { offAttention(); epoch++; controller?.abort(); life.abort(); clearInterval(timer); clearInterval(railTimer); query.removeEventListener('change', resized); small.removeEventListener('change', resized); window.removeEventListener(GAFFER_GOALS_CHANGED, changed) }
   })
-  function leaveWizard() {
+  function leaveWizard(cancel = false) {
+    if (cancel && history.state?.fromHome && !outcomeAddTo) {
+      leavingHome = true
+      openedHere = false
+      history.back()
+      return
+    }
     if (openedHere && !outcomeAddTo && new URLSearchParams(location.search).get('outcome') === '1') {
       openedHere = false
       history.back()
@@ -219,7 +226,10 @@
     openedHere = false
     const opener = outcomeOpener
     outcomeOpen = false; outcomeTemplate = undefined; outcomeAddTo = undefined; outcomeOpener = null; floorKey++
-    address({ outcome: null, project: null })
+    const state = { ...history.state }
+    delete state.fromHome
+    delete state.outcomeTemplate
+    history.replaceState(state, '', addressed({ outcome: null, project: null }))
     await Promise.all([load(), loadSetup(), loadRail(true)]); await tick()
     if (opener?.isConnected) opener.focus({ preventScroll: true }); else if (outcomeButton?.isConnected) outcomeButton.focus({ preventScroll: true }); else welcome?.focus()
   }
@@ -614,8 +624,12 @@
     const moved = () => {
       const wantsOutcome = new URLSearchParams(location.search).get('outcome') === '1'
       if (outcomeOpen && !outcomeAddTo && !wantsOutcome) {
+        if (location.pathname === '/') {
+          if (!leavingHome && wizard?.keepDraft()) history.pushState({ fromHome: true }, '', '/factory?outcome=1' + (outcomeProject ? '&project=' + encodeURIComponent(outcomeProject) : ''))
+          return
+        }
         if (openedHere && wizard?.keepDraft()) {
-          history.pushState(history.state, '', addressed({ outcome: '1', project: outcomeProject || null }))
+          history.pushState({ ...history.state, outcomeTemplate: $state.snapshot(outcomeTemplate) }, '', addressed({ outcome: '1', project: outcomeProject || null }))
           return
         }
         void closeOutcome()
@@ -704,7 +718,7 @@
 
 {#snippet foot()}{#if readAt}<p class="foot">Read {when(readAt)}{live ? ', while the controller starts sessions' : ''}. The page refreshes every few seconds. Reading the factory makes no model request and starts nothing.</p>{/if}{/snippet}
 
-<div style:display={outcomeOpen && !outcomeAddTo ? 'none' : 'contents'}>
+<div style:display={templatesOpen || outcomeOpen && !outcomeAddTo ? 'none' : 'contents'}>
 <div class="factory-page" class:rail-collapsed={railCollapsed} style:--rail-width={`${railWidth}px`}>
 <!-- On a desktop the project list is the page's left column, as on Home. A tablet or phone has no rail here: the outcome
      dialog asks for the project instead. -->

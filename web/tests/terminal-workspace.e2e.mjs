@@ -562,13 +562,13 @@ try{
  for(const key of ['attention','attentionSource','changedSinceSeen','bellAt'])delete desked[key]
  desks=[]
  await page.getByRole('button',{name:'✦ Start a new agent session',exact:true}).click()
- await expect(page.getByRole('dialog')).toBeVisible()
+ await expect(page.getByRole('region',{name:'Start an agent'})).toBeVisible()
  await page.keyboard.press('Escape')
- const terminalDialog=page.getByRole('dialog',{name:'New terminal session'})
+ const terminalDialog=page.getByRole('region',{name:'New terminal session'})
  for(const button of ['New session','✦ Start a new Terminal session']){
   await page.getByRole('button',{name:button,exact:true}).click()
   if(button==='New session'){
-   await expect(page.getByRole('dialog',{name:'New session'})).toBeVisible()
+   await expect(page.getByRole('region',{name:'New session'})).toBeVisible()
    await page.getByRole('button',{name:'Terminal session',exact:true}).click()
   }
   await expect(terminalDialog).toBeVisible()
@@ -576,14 +576,14 @@ try{
   await expect(terminalDialog.getByRole('button',{name:'New terminal',exact:true})).toBeDisabled()
   await terminalDialog.getByLabel('Machine',{exact:true}).selectOption(agentA)
   await expect(terminalDialog.getByRole('button',{name:'New terminal',exact:true})).toBeEnabled()
-  await page.getByRole('button',{name:'Close New terminal session'}).click()
+  await page.getByRole('button',{name:'Cancel'}).click()
  }
  // The other answer opens the Start an agent dialog instead of the shell form.
  await page.getByRole('button',{name:'New session',exact:true}).click()
  await page.getByRole('button',{name:'Agent session',exact:true}).click()
- const startAgent=page.getByRole('dialog',{name:'Start an agent'})
+ const startAgent=page.getByRole('region',{name:'Start an agent'})
  await expect(startAgent).toBeVisible()
- await startAgent.getByRole('button',{name:'Close',exact:true}).click()
+ await startAgent.getByRole('button',{name:'Cancel',exact:true}).click()
  await expect(page.getByRole('heading',{name:'Pick up where you left off'})).toBeVisible()
  expect(writes).toHaveLength(0)
  // header badge equals the panel count with no machine selected (3 sessions on 2 machines): both count the account's live

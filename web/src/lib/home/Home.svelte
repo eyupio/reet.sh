@@ -20,7 +20,7 @@
   import { clampRailWidth, RAIL_DEFAULT, readWidth } from '../shell/workspaceLayout'
   import type { LaunchDefaults } from '../launchBar'
   import StartAgentDialog from '../StartAgentDialog.svelte'
-  import WorkspaceDialog from '../terminal/WorkspaceDialog.svelte'
+  import LaunchPage from '../LaunchPage.svelte'
   import FleetStrip from './FleetStrip.svelte'
   import InFlight from './InFlight.svelte'
   import SessionBoard from './SessionBoard.svelte'
@@ -42,14 +42,12 @@
   import { keepFocusIn } from '../shell/keepFocus'
   import MarkAllSeen from '../shell/MarkAllSeen.svelte'
   import { deliveryHref, short } from '../gafferOutcome'
-  import { floorRoom } from '../gafferFloor'
   import type { GafferOutcome as Outcome, GafferOutcomeSession } from '../api'
   import ProjectRailHost from './ProjectRailHost.svelte'
   import NewSessionChoice, { type NewSessionKind } from '../terminal/NewSessionChoice.svelte'
   import LaunchDialog from './LaunchDialog.svelte'
   import StartWorkbench from './StartWorkbench.svelte'
   import FirstRun from './FirstRun.svelte'
-  import GafferOutcome from '../GafferOutcome.svelte'
   import RouteSkeleton from '../RouteSkeleton.svelte'
   import PageLoadError from '../PageLoadError.svelte'
   import { homeFirstRead } from './homeFirstRead'
@@ -58,7 +56,7 @@
   // the launch bar opens in a modal for Select and an address that hands over projects.
   // SessionBoard owns backlog reads; these loaders supply sessions and the fleet.
   // Both refresh every 15 seconds and retain the last successful read on failure.
-  let { userId, writer, canAdd, accounts, moved = false, legacyProject = '', timeZone = '', dateFormat = 'locale', onsignedout, onattention, onoutcomes }: {
+  let { userId, writer, canAdd, accounts, moved = false, legacyProject = '', timeZone = '', dateFormat = 'locale', onsignedout, onattention, onstartoutcome, onoutcomes }: {
     userId: number
     /** The person's time zone and date format, for the dates in a pipeline's Goal and limits dialog. */
     timeZone?: string
@@ -73,6 +71,7 @@
     moved?: boolean
     /** The saved Project id an old /projects/<id> address named: its folder project is looked up and chosen. */
     legacyProject?: string
+    onstartoutcome: (project?: string, objective?: string) => void
     onsignedout: (e: unknown) => void
     /** What waits for the person (Factory items, sessions and Gaffer's goals), for the bell and the document title. */
     onattention?: (entries: WaitingEntry[], onseen: (...sessionIds: string[]) => Promise<void>, onanswered: () => Promise<void>) => void
@@ -137,7 +136,6 @@
   let launchOpen = $state(false)
   // The standard Start an agent dialog, opened from the rail's + or a machine's New session.
   let agentStart = $state<{ opener: HTMLElement | null; project?: FolderProject; agentId?: string; prompt?: string } | null>(null)
-  let factoryStart = $state<{ opener: HTMLElement | null; objective?: string; projectId?: string } | null>(null)
   let board = $state<SessionBoard>(), planningButton = $state<HTMLButtonElement>()
   let backlogCount = $state<number | undefined>()
   let now = $state(Date.now())
@@ -436,7 +434,7 @@
   })
   function startFromWorkbench(kind: NewSessionKind, opener: HTMLElement) {
     notice = null
-    if (kind === 'factory') { factoryStart = { opener }; return }
+    if (kind === 'factory') { onstartoutcome(); return }
     if (kind === 'agent') { startNewSession(opener); return }
     projectStart = { opener }
     chooseProjectStart('terminal')
@@ -449,15 +447,8 @@
   }
   // Start an agent's Save for later and Deliver it as a reviewed change: the words and project go on, nothing is started.
   function handOn(to: 'later' | 'factory', prompt: string, projectId: string) {
-    if (to === 'factory') { factoryStart = { opener: agentStart?.opener ?? null, objective: prompt, projectId }; return }
+    if (to === 'factory') { onstartoutcome(projectId, prompt); return }
     void planFromWorkbench({ prompt, projectId })
-  }
-  async function closeFactoryStart() {
-    const opener = factoryStart?.opener
-    factoryStart = null
-    await load(true)
-    await tick()
-    if (opener?.isConnected) opener.focus()
   }
 
   let notice = $state<{ text: string; href?: string; bad?: boolean } | null>(null)
@@ -567,26 +558,26 @@
   // A project's + asks what to start in it: an agent session, a terminal in its folder, or an outcome for the Factory.
   // New session and a machine's + ask the same, for the whole account or for that machine.
   let projectStart = $state<{ project?: FolderProject; agentId?: string; machine?: string; opener: HTMLElement | null } | null>(null)
-  // A terminal with no machine named, on an account with several: which machine it opens on.
-  let terminalPick = $state<{ opener: HTMLElement | null } | null>(null)
   function chooseProjectStart(kind: NewSessionKind) {
     const target = projectStart
     projectStart = null
     if (!target) return
     const { project, agentId, opener } = target
-    if (kind === 'factory') { location.assign(`/factory?outcome=1${project ? `&project=${encodeURIComponent(project.id)}` : ''}`); return }
+    if (kind === 'factory') { onstartoutcome(project?.id); return }
     if (kind === 'agent') {
       if (project) { startProjectNow(project, opener); return }
       if (!terminals) { notice = { text: 'Home is still opening. Try again in a moment.', bad: true }; return }
       agentStart = { opener, agentId }
       return
     }
-    if (project) { void startTerminalOn(project.host, opener, project); return }
-    if (agentId) { void startTerminalOn(agentId, opener); return }
     if (!terminals) { notice = { text: 'Home is still opening. Try again in a moment.', bad: true }; return }
-    if (terminals.length === 1) { void startTerminalOn(terminals[0].agentId, opener); return }
     if (!terminals.length) { notice = { text: 'Connect a machine first: a terminal session runs on one of your machines.', bad: true }; opener?.focus(); return }
-    terminalPick = { opener }
+    terminalRuns = { agentId: project?.host ?? agentId ?? (terminals.length === 1 ? terminals[0].agentId : ''), project, opener }
+  }
+  function cancelTerminal() {
+    const opener = terminalRuns?.opener
+    terminalRuns = null
+    void tick().then(() => opener?.focus())
   }
   // New session on the board starts now, in the same Start an agent dialog as the rail and the machine cards.
   function startNewSession(opener: HTMLElement) {
@@ -683,7 +674,7 @@
     const query = matchMedia(NARROW), small = matchMedia(PHONE), resized = () => { narrow = query.matches; phone = small.matches }
     query.addEventListener('change', resized); small.addEventListener('change', resized)
     // The poll holds while a pipeline's goal or merge dialog is open, as the Factory page's does.
-    const timer = setInterval(() => { if (document.visibilityState === 'visible' && !choices?.holdsRefresh()) void load() }, POLL_MS)
+    const timer = setInterval(() => { if (location.pathname === '/' && document.visibilityState === 'visible' && !choices?.holdsRefresh()) void load() }, POLL_MS)
     const shown = () => { if (document.visibilityState === 'visible') void load() }
     document.addEventListener('visibilitychange', shown)
     // Back from the session the person just started: a page restored from the browser's cache shows lists as they were, so
@@ -817,7 +808,6 @@
         scopeIds={scopedIds} scopeKind={scope?.kind} scopeName={scopeName} onclearscope={() => (scope = null)}
         onchanged={() => load(true)} onstart={(opener) => startNewSession(opener)} onsignedout={() => { life.abort(); onsignedout(new UnauthorizedError()) }} />
       </div>
-      {#if factoryStart && accounts}<GafferOutcome projectId={factoryStart.projectId ?? ''} initialObjective={factoryStart.objective ?? ''} room={floorRoom((followups?.goals ?? []).map(row => row.goal))} {userId} {timeZone} {dateFormat} onstarted={() => load(true)} onclose={() => void closeFactoryStart()} />{/if}
       <ListSection name="Your machines" region={false} count={`${connected.length} of ${cards.length} connected`} summary={connected.map(card => card.name).join(', ')} open={!!opened.machines} ontoggle={() => toggleSection('machines')}>
         <FleetStrip {cards} sessions={sessions !== undefined} addHref={canAdd ? machinesAt(accounts ? 'add-machine' : 'connect-machine') : null} loaded={health !== undefined}
           onnew={newSessionOn} onproject={newProjectOn} onterminal={(card, opener) => void startTerminalOn(card.agentId, opener)} />
@@ -825,22 +815,45 @@
       <PipelineChoices bind:this={choices} bind:busy {userId} {timeZone} {dateFormat} goals={byConversation} {latest} onchanged={async () => { await load(true); await keepWaitingFocus() }} onnotice={(text, bad = false) => { notice = text ? { text, bad } : null }} onsignedout={() => { life.abort(); onsignedout(new UnauthorizedError()) }}/>
       {#if projectStart}
         <NewSessionChoice project={projectStart.project?.name ?? ''} machine={projectStart.project ? projectStart.project.machine || terminals?.find(m => m.agentId === projectStart?.project?.host)?.host || '' : projectStart.machine ?? ''} factory={accounts}
-          onchoose={chooseProjectStart} onclose={() => { const opener = projectStart?.opener; projectStart = null; opener?.focus() }} />
-      {/if}
-      {#if terminalPick}
-        <WorkspaceDialog title="New terminal session" onclose={() => { const opener = terminalPick?.opener; terminalPick = null; opener?.focus() }}>
-          <p class="pick-copy">Choose the machine the terminal runs on.</p>
-          <div class="pick-machines">{#each terminals ?? [] as item (item.agentId)}{@const why = readiness(item)}<button type="button" class="pick-machine" disabled={!!why} onclick={() => { const opener = terminalPick?.opener; terminalPick = null; void startTerminalOn(item.agentId, opener) }}><strong>{item.host}</strong><span>{#if why}<Sentence text={why} />{:else}Ready{/if}</span></button>{/each}</div>
-        </WorkspaceDialog>
+          onchoose={chooseProjectStart} onclose={() => { const opener = projectStart?.opener; projectStart = null; void tick().then(() => opener?.focus()) }} />
       {/if}
       {#if terminalRuns}
         {@const r = terminalRuns}
         {@const machine = terminals?.find(m => m.agentId === r.agentId)}
-        <WorkspaceDialog title="New terminal session" onclose={() => { const opener = r.opener; terminalRuns = null; opener?.focus() }}>
-          <p class="pick-copy">A terminal on {machine?.host ?? 'the machine'}, {r.project ? `in ${r.project.name}` : 'in its home folder'}.</p>
-          <TerminalRuns id="home-terminal" {machine} project={r.project} bind:vm={runsVM} bind:from={runsFrom} />
-          <div class="pick-actions"><button type="button" class="btn primary" onclick={() => { const { agentId, opener, project } = r; terminalRuns = null; void startTerminalOn(agentId, opener, project, { vm: runsVM, from: runsFrom }) }}>New terminal</button></div>
-        </WorkspaceDialog>
+        <LaunchPage title="New terminal session" onback={cancelTerminal}>
+          <div class="terminal-setup">
+            <section>
+              <h2>Where should the shell open?</h2>
+              {#if r.project}
+                <p>{r.project.name} · {r.project.dir} on {machine?.host ?? 'the machine'}</p>
+              {:else}
+                <p class="pick-copy">Choose the machine the terminal runs on.</p>
+                <div class="pick-machines">
+                  {#each terminals ?? [] as item (item.agentId)}
+                    {@const why = readiness(item)}
+                    <button type="button" class="pick-machine" aria-pressed={r.agentId === item.agentId} disabled={!!why}
+                      onclick={() => terminalRuns = { ...r, agentId: item.agentId }}>
+                      <strong>{item.host}</strong><span>{#if why}<Sentence text={why} />{:else}Ready{/if}</span>
+                    </button>
+                  {/each}
+                </div>
+              {/if}
+            </section>
+            <aside>
+              <h2>Configuration</h2>
+              {#if machine}
+                <p>A shell on {machine.host} in {r.project?.name ?? 'its home folder'}. No agent starts.</p>
+                <TerminalRuns id="home-terminal" {machine} project={r.project} bind:vm={runsVM} bind:from={runsFrom} />
+                {#if readiness(machine)}<p class="bad" role="status"><Sentence text={readiness(machine)} /></p>{/if}
+              {:else}<p>Choose a machine to see where the session can run.</p>{/if}
+            </aside>
+          </div>
+          <div class="pick-actions">
+            <button type="button" class="btn quiet" onclick={cancelTerminal}>Cancel</button>
+            <button type="button" class="btn primary" disabled={!machine || !!readiness(machine)}
+              onclick={() => { terminalRuns = null; void startTerminalOn(r.agentId, r.opener, r.project, { vm: runsVM, from: runsFrom }) }}>New terminal</button>
+          </div>
+        </LaunchPage>
       {/if}
       {#if agentStart && terminals}
         <StartAgentDialog machines={terminals} snapshot={sync?.machines ?? []} projects={projects ?? []}
@@ -931,9 +944,15 @@
   .home:not(.writer) > .column { grid-column: 1; grid-row: 1; }
   .column { min-width: 0; display: flex; flex-direction: column; gap: 12px; padding: 16px 24px 0; min-height: calc(100dvh - var(--top) - var(--bottom-chrome, 0px)); }
   .home:not(.writer) .column { padding-bottom: 36px; }
+  .terminal-setup { display:grid; gap:20px; grid-template-columns:minmax(0,1fr); align-items:start }
+  .terminal-setup h2 { margin:0 0 14px; font:600 1.125rem/1.4 var(--sans) }
+  .terminal-setup aside { background:var(--card); padding:18px; border-radius:12px }
+  .pick-machine[aria-pressed=true] { border-color:var(--accent); background:var(--tint) }
+  .pick-actions button { min-height:44px }
+  @media(min-width:900px) { .terminal-setup { grid-template-columns:minmax(0,1.85fr) minmax(360px,1fr) } }
   .pick-copy { margin: 0 0 12px; color: var(--muted); }
-  .pick-actions { display: flex; justify-content: flex-end; }
-  .pick-machines { display: grid; gap: 8px; }
+  .pick-actions { display:flex; justify-content:space-between; padding:16px 64px 0 0; border-top:1px solid var(--line) }
+  .pick-machines { display: grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); gap:14px; }
   .pick-machine { display: grid; gap: 4px; min-height: 44px; text-align: left; padding: 12px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); font: inherit; cursor: pointer; }
   .pick-machine:hover:not(:disabled), .pick-machine:focus-visible { border-color: var(--accent); }
   .pick-machine:disabled { cursor: default; opacity: 0.7; }

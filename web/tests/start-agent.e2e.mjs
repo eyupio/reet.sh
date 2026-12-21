@@ -147,7 +147,7 @@ await page.addInitScript(()=>{
  }
 })
 
-const dialog=()=>page.getByRole('dialog',{name:'Start an agent',exact:true})
+const dialog=()=>page.getByRole('region',{name:'Start an agent',exact:true})
 const parts=d=>({
  project:d.getByRole('combobox',{name:'Project',exact:true}),
  machine:d.getByRole('combobox',{name:'Machine',exact:true}),
@@ -167,7 +167,7 @@ const parts=d=>({
  start:d.getByRole('button',{name:'Start',exact:true}),
  retry:d.getByRole('button',{name:'Try the same request again',exact:true}),
  starting:d.getByRole('button',{name:'Starting…',exact:true}),
- close:d.locator('header').getByRole('button',{name:'Close',exact:true}),
+ close:d.locator('header').getByRole('button',{name:'← Back',exact:true}),
  notListed:d.getByRole('button',{name:'Not listed? Add a machine',exact:true}),
 })
 const escapeRe=text=>text.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')
@@ -196,7 +196,7 @@ const locked=async p=>{
 // The project is a required choice. A start that is not opened from a project must choose No project before the folder
 // fields appear; this helper does that, leaving the machine selection as the entry point supplied it.
 const useFolder=async d=>{const p=parts(d);if(await p.folder.count()===0){await p.project.selectOption({label:'No project — start in a folder'});await expect(p.folder).toBeVisible()}}
-const openFromSidebar=async(folder=true)=>{await sidebarEntry().click();await page.getByRole('dialog',{name:'New session',exact:true}).getByRole('button',{name:'Agent session',exact:true}).click();const d=dialog();await expect(d).toBeVisible();if(folder)await useFolder(d);return d}
+const openFromSidebar=async(folder=true)=>{await sidebarEntry().click();await page.getByRole('region',{name:'New session',exact:true}).getByRole('button',{name:'Agent session',exact:true}).click();const d=dialog();await expect(d).toBeVisible();if(folder)await useFolder(d);return d}
 const openFromCard=async(host,folder=true)=>{await cardEntry(host).click();const d=dialog();await expect(d).toBeVisible();if(folder)await useFolder(d);return d}
 
 try{
@@ -421,7 +421,7 @@ try{
  // A plain new terminal is unchanged: none of the launch keys.
  await page.locator('#terminal-sessions').getByRole('button',{name:'New terminal on dev-laptop',exact:true}).first().click()
  await page.getByRole('menuitem',{name:'Terminal',exact:true}).click()
- await expect(page.getByRole('dialog',{name:'New terminal session'})).toBeVisible()
+ await expect(page.getByRole('region',{name:'New terminal session'})).toBeVisible()
  expect(posts).toHaveLength(1)
  await page.getByRole('button',{name:'New terminal',exact:true}).click()
  await expect.poll(()=>posts.length).toBe(2)
@@ -666,9 +666,9 @@ try{
  const postsBefore=posts.length
  await expect(p.start).toBeEnabled()
  // Pressed from inside: Playwright's own click waits for the navigation it starts, which a 204 never finishes.
- await page.evaluate(()=>document.querySelector('dialog[open] footer button[type=submit]').click())
+ await page.evaluate(()=>document.querySelector('.launch-page footer button[type=submit]').click())
  // Playwright's locators wait for a navigation a 204 never finishes, so the page is read from inside.
- const held=()=>page.evaluate(()=>{const x=document.querySelector('dialog[open]');return{url:location.pathname,open:!!x,text:x?.querySelector('footer button[type=submit]')?.textContent,close:x?.querySelector('[data-shell-close]')?.disabled}})
+ const held=()=>page.evaluate(()=>{const x=document.querySelector('.launch-page');return{url:location.pathname,open:!!x,text:x?.querySelector('footer button[type=submit]')?.textContent,close:x?.querySelector('header button')?.disabled}})
  await expect.poll(()=>posts.length).toBe(postsBefore+1)
  await page.waitForTimeout(1500)
  expect(await held()).toEqual({url:'/machines',open:true,text:'Starting…',close:true})
@@ -755,7 +755,7 @@ try{
  await expect(projectPlus).toBeEnabled()
  await projectPlus.click()
  // The project's + asks agent or terminal first; the agent choice opens the dialog on that project's machine.
- await page.getByRole('dialog',{name:'New session in Site',exact:true}).getByRole('button',{name:'Agent session',exact:true}).click()
+ await page.getByRole('region',{name:'New session in Site',exact:true}).getByRole('button',{name:'Agent session',exact:true}).click()
  d=dialog();p=parts(d)
  await expect(p.project).toHaveValue(PROJECT_ID)
  await expect(p.machine).toHaveValue(A)
@@ -870,7 +870,12 @@ try{
  // Scrolling lands on whole pixels while layout is fractional, so an element scrolled to an edge can sit a fraction of a pixel
  // outside it; one pixel of slack keeps that from failing a button that is fully visible and the topmost thing at its centre.
  const reachable=async locator=>{
-  await locator.scrollIntoViewIfNeeded()
+  // A long prompt grows with its contents. Its visible text must remain reachable by document scroll.
+  if(await locator.evaluate(el=>el.matches('textarea') && el.clientHeight>innerHeight)){
+   await locator.evaluate(el=>el.scrollIntoView({block:'center'}))
+   return locator.evaluate(el=>el.scrollHeight<=el.clientHeight+1 && document.elementFromPoint(el.getBoundingClientRect().left+20,innerHeight/2)===el)
+  }
+  await locator.evaluate(el=>el.scrollIntoView({block:'center'}))
   return locator.evaluate(el=>{const r=el.getBoundingClientRect(),top=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return r.width>0&&r.left>=-1&&r.right<=innerWidth+1&&r.top>=-1&&r.bottom<=innerHeight+1&&(top===el||el.contains(top))||`${el.tagName}#${el.id} at ${Math.round(r.left)},${Math.round(r.top)}-${Math.round(r.right)},${Math.round(r.bottom)} in ${innerWidth}x${innerHeight}, under ${top?.tagName}.${top?.className}`})
  }
  const surfaces={}
@@ -886,7 +891,7 @@ try{
     const fit=await dialog().evaluate(el=>{
      const r=el.getBoundingClientRect(),body=el.querySelector('.body')
      const spill=[...el.querySelectorAll('*')].filter(n=>{const b=n.getBoundingClientRect();return b.width>0&&b.height>0&&(b.left<r.left-0.5||b.right>r.right+0.5)}).map(n=>n.tagName+'.'+n.className)
-     return{inside:r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight,dialog:el.scrollWidth<=el.clientWidth,body:body.scrollWidth<=body.clientWidth,spill,surface:getComputedStyle(el).backgroundColor}
+     return{inside:r.left>=0&&r.right<=innerWidth&&el.scrollHeight<=el.clientHeight,dialog:el.scrollWidth<=el.clientWidth,body:body.scrollWidth<=body.clientWidth,spill,surface:getComputedStyle(el).backgroundColor}
     })
     expect({...fit,surface:undefined},`${where}: the dialog does not fit`).toEqual({inside:true,dialog:true,body:true,spill:[],surface:undefined})
     surfaces[c.scheme]=fit.surface

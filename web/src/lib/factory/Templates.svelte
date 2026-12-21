@@ -5,8 +5,7 @@
   import { onMount, tick } from 'svelte'
   import { ApiError, deleteGafferTemplate, diffGafferTemplate, editGafferTemplate, getGafferTemplate, listGafferTemplates, type Template, type TemplateDiff, type TemplateSummary } from '../api'
   import { formatWhen } from '../time'
-  import WorkspaceDialog from '../terminal/WorkspaceDialog.svelte'
-  import { reveal } from '../dialogShell'
+  import LaunchPage from '../LaunchPage.svelte'
   import ConfirmDialog from '../ConfirmDialog.svelte'
   import TemplatePlan from './TemplatePlan.svelte'
   import TemplateChanges from './TemplateChanges.svelte'
@@ -70,7 +69,7 @@
       current = await editGafferTemplate(one.id, { ...body, requestId: ids.idFor(JSON.stringify(body)) }, life.signal)
       ids.clear(); editing = false; say(`Saved as version ${current.version}. Outcomes already started keep the version they used.`); void compare(); void loadList()
       // The form is gone, so the focus would be lost: it goes to the notice, brought into view inside the dialog's own body.
-      await tick(); noticeEl?.focus({ preventScroll: true }); if (noticeEl?.closest('dialog')) reveal(noticeEl, noticeEl.closest('dialog')!)
+      await tick(); noticeEl?.focus()
     } catch (e) {
       if (life.signal.aborted) return
       const code = e instanceof ApiError ? e.code : ''
@@ -92,7 +91,7 @@
       const body = { baseVersion: one.latest, content: withCurrentSkills(one.content, one.skillGaps ?? []) }
       current = await editGafferTemplate(one.id, { ...body, requestId: ids.idFor(JSON.stringify(body)) }, life.signal)
       ids.clear(); say(movedWords(current.version, names)); void compare(); void loadList()
-      await tick(); noticeEl?.focus({ preventScroll: true }); if (noticeEl?.closest('dialog')) reveal(noticeEl, noticeEl.closest('dialog')!)
+      await tick(); noticeEl?.focus()
     } catch (e) {
       if (life.signal.aborted) return
       const code = e instanceof ApiError ? e.code : ''
@@ -117,7 +116,7 @@
   }
 </script>
 
-<WorkspaceDialog title="Templates" subtitle={current ? '' : 'Plans you saved'} wide {onclose}>
+<LaunchPage title="Templates" onback={onclose}>
   <div class="templates">
     <p class="notice" class:bad class:none={!notice} role="status" tabindex="-1" bind:this={noticeEl}>{notice}</p>
     {#if current}
@@ -176,7 +175,7 @@
       </ul>
     {/if}
   </div>
-</WorkspaceDialog>
+</LaunchPage>
 {#snippet newer(t: { latest: number; lastUsedVersion?: number })}{#if newerThanLastUsed(t)}<p class="newer"><span class="badge">Changed since you last used it (version {t.lastUsedVersion} → {t.latest})</span></p>{/if}{/snippet}
 {#if deleting && current}<ConfirmDialog title={`Delete “${current.content.name}”?`} body={`This removes the template and its ${current.versions.length === 1 ? 'version' : `${current.versions.length} versions`}. Outcomes already started from it keep their own inputs and are not touched.`} confirmLabel="Delete template" danger oncancel={() => (deleting = false)} onconfirm={() => void remove()}/>{/if}
 

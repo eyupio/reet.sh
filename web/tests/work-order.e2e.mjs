@@ -93,17 +93,17 @@ async function open(width,theme,over){
   const f=fixture(over),w=await openWorkspace(browser,{width,height:width<500?844:1000,theme,touch:width<1000,terminalMachines:f.machines,routes:f.routes})
   await w.page.goto(base+'/factory')
   await w.page.getByRole('button',{name:'New Factory outcome',exact:true}).first().click()
-  const dialog=w.page.getByRole('dialog',{name:'New Factory outcome',exact:true})
+  const dialog=w.page.getByRole('region',{name:'New Factory outcome',exact:true})
   await expect(dialog.getByRole('combobox',{name:'Project',exact:true})).toBeVisible()
   return {f,w,page:w.page,dialog}
 }
 const paste=async(dialog,text)=>dialog.getByRole('textbox',{name:'Outcome',exact:true}).fill(text)
 // Reads a clean work order and leaves its short sheet for the full plan review.
 const readFull=async dialog=>{await dialog.getByRole('button',{name:'Read the work order',exact:true}).click();await dialog.getByRole('button',{name:'Edit the plan',exact:true}).click()}
-const dialogFits=async page=>expect(await page.locator('dialog[open] [data-shell-body]').last().evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
+const dialogFits=async page=>expect(await page.locator('.launch-page, dialog[open] [data-shell-body]').last().evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
 // Every control in the open dialog is at least 44 px tall on a phone.
 async function targets(page){
-  const small=await page.evaluate(()=>[...document.querySelectorAll('dialog[open]:last-of-type :is(button,select,input:not([type=checkbox]):not([type=radio]),textarea,summary,a[href])')].filter(el=>{const r=el.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(el).visibility!=='hidden'&&!(el.matches('a')&&getComputedStyle(el).display==='inline')&&!el.closest('details:not([open]) > :not(summary)')}).map(el=>({name:(el.getAttribute('aria-label')||el.textContent||el.tagName).trim().slice(0,40),h:Math.round(el.getBoundingClientRect().height)})).filter(item=>item.h<44))
+  const small=await page.evaluate(()=>[...document.querySelectorAll(':is(.launch-page,dialog[open]:last-of-type) :is(button,select,input:not([type=checkbox]):not([type=radio]),textarea,summary,a[href])')].filter(el=>{const r=el.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(el).visibility!=='hidden'&&!(el.matches('a')&&getComputedStyle(el).display==='inline')&&!el.closest('details:not([open]) > :not(summary)')}).map(el=>({name:(el.getAttribute('aria-label')||el.textContent||el.tagName).trim().slice(0,40),h:Math.round(el.getBoundingClientRect().height)})).filter(item=>item.h<44))
   expect(small).toEqual([])
 }
 const stagesOf=body=>body.sessions[0].stages
@@ -117,22 +117,24 @@ const holeAfterFields=dialog=>dialog.getByRole('combobox',{name:'Project',exact:
   let next=pair.nextElementSibling;while(next&&!shown(next))next=next.nextElementSibling
   return Math.max(hole,next?next.getBoundingClientRect().top-bottom:0)
 })
-const top=async page=>page.locator('dialog[open] [data-shell-body]').last().evaluate(el=>{el.scrollTop=0})
+const top=async page=>page.locator('.launch-page, dialog[open] [data-shell-body]').last().evaluate(el=>el.closest('dialog') ? el.scrollTo(0,0) : window.scrollTo(0,0))
 
 try{
   // The four looks: a clean work order opens the plan review filled in, with its crew suggested for this outcome.
   for(const [width,theme] of [[1440,'light'],[1440,'dark'],[390,'light'],[390,'dark']]){
     const {f,w,page,dialog}=await open(width,theme)
     try{
-      // Pasting a work order says which kind it is and does not move the button the person is about to press.
-      const before=(await dialog.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).boundingBox()).y
+      // A long pasted order expands the editor. The action follows the text in document flow.
+      const editor=dialog.getByRole('textbox',{name:'Outcome',exact:true})
       await paste(dialog,example)
       await expect(dialog.getByText('This is a work order for a new outcome.',{exact:true})).toBeVisible()
       await expect(dialog.getByRole('list',{name:'Steps',exact:true})).toContainText('Work order')
       await expect(dialog.getByRole('button',{name:'Ask Gaffer for a plan',exact:true})).toHaveCount(0)
       await expect(dialog.getByRole('button',{name:'Write the plan myself',exact:true})).toHaveCount(0)
       const after=(await dialog.getByRole('button',{name:'Read the work order',exact:true}).boundingBox()).y
-      expect(Math.abs(after-before)).toBeLessThanOrEqual(8)
+      const bounds=await editor.boundingBox()
+      expect(after).toBeGreaterThanOrEqual(bounds.y+bounds.height)
+      expect(await editor.evaluate(el=>el.scrollHeight<=el.clientHeight+1)).toBe(true)
       // The session count says the work order sets it, in its own place: nothing is left blank.
       const count=dialog.getByRole('combobox',{name:'Sessions',exact:true})
       await expect(count).toBeDisabled();await expect(count).toHaveText('Set by the work order')
@@ -361,12 +363,12 @@ try{
       const why='The work order names “reports-api”, which does not match exactly one of your projects. Choose the project it should run in, then read the work order again.'
       await expect(dialog.getByText(why,{exact:true})).toBeVisible()
       await expect(select).toHaveAttribute('aria-describedby',/unmatched/)
-      // The note sits under Project without stretching the Sessions field beside it.
+      // The note sits under Project without stretching the Sessions field below it.
       const agent=dialog.getByRole('combobox',{name:'Agent',exact:true})
       expect(await agent.evaluate(el=>el.selectedOptions[0]?.textContent)).toBe('Choose a project first')
       const [p,a]=[await select.boundingBox(),await dialog.getByRole('combobox',{name:'Sessions',exact:true}).boundingBox()]
       expect(Math.abs(a.height-p.height)).toBeLessThanOrEqual(1)
-      if(width>500)expect(Math.abs(a.y-p.y)).toBeLessThanOrEqual(1)
+      if(width>500)expect(a.y).toBeGreaterThanOrEqual(p.y+p.height)
       expect(await holeAfterFields(dialog)).toBeLessThanOrEqual(48)
       await expect(dialog.getByRole('list',{name:'Planned sessions',exact:true})).toHaveCount(0)
       await page.mouse.move(0,0);await page.screenshot({path:`${shots}/unmatched-${width}-${theme}.png`})
@@ -492,7 +494,7 @@ try{
       await expect(first.getByRole('list',{name:'Steps',exact:true})).toContainText('Work order')
       await first.getByRole('button',{name:'Read the work order',exact:true}).click()
       // The dialog says what it now does.
-      const dialog=page.getByRole('dialog',{name:'Add to an outcome',exact:true});await dialog.getByRole('button',{name:'Edit the plan',exact:true}).click()
+      const dialog=page.getByRole('region',{name:'Add to an outcome',exact:true});await dialog.getByRole('button',{name:'Edit the plan',exact:true}).click()
       await expect(dialog.locator('.order-summary')).toHaveText(summaryOf('1 pipeline, 5 stages, 2 acceptance criteria'))
       await expect(dialog.locator('.order-summary')).toBeFocused()
       await expect(dialog.getByText(/^In reports-api\. Each row below is a pipeline/)).toBeVisible()
@@ -519,7 +521,7 @@ try{
       await page.evaluate(()=>document.documentElement.scrollWidth).then(sw=>expect(sw).toBeLessThanOrEqual(width))
       await dialogFits(page)
       if(width<500)await targets(page)
-      await page.locator('dialog[open] [data-shell-body]').last().evaluate(el=>{el.scrollTop=0})
+      await page.locator('.launch-page, dialog[open] [data-shell-body]').last().evaluate(el=>el.closest('dialog') ? el.scrollTo(0,0) : window.scrollTo(0,0))
       await page.mouse.move(0,0);await page.screenshot({path:`${shots}/add-${width}-${theme}.png`})
       if(width===1440&&theme==='light'){
         // The outcome moved on while the person read: the add goes to it as it now stands.
@@ -548,7 +550,7 @@ try{
     try{
       await paste(first,continuing)
       await first.getByRole('button',{name:'Read the work order',exact:true}).click()
-      const dialog=page.getByRole('dialog',{name:'Add to an outcome',exact:true})
+      const dialog=page.getByRole('region',{name:'Add to an outcome',exact:true})
       f.box.finished=true
       await dialog.getByRole('button',{name:'Approve and add',exact:true}).click()
       const said=dialog.getByRole('alert')
@@ -570,7 +572,7 @@ try{
       await dialog.getByRole('combobox',{name:'Effort',exact:true}).selectOption('high')
       await paste(dialog,continuing)
       await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
-      const added=page.getByRole('dialog',{name:'Add to an outcome',exact:true})
+      const added=page.getByRole('region',{name:'Add to an outcome',exact:true})
       await added.getByRole('button',{name:'Back',exact:true}).click()
       await expect(dialog.getByRole('textbox',{name:'Outcome',exact:true})).toHaveValue(continuing)
       await expect(dialog.getByRole('combobox',{name:'Project',exact:true})).toHaveValue('p-billing')
@@ -593,13 +595,13 @@ try{
     try{
       await page.goto(base+'/factory')
       await page.getByRole('button',{name:'New Factory outcome',exact:true}).first().click()
-      const dialog=page.getByRole('dialog',{name:'New Factory outcome',exact:true})
+      const dialog=page.getByRole('region',{name:'New Factory outcome',exact:true})
       await dialog.getByRole('combobox',{name:'Project',exact:true}).selectOption('p-reports')
       await dialog.getByRole('combobox',{name:'Agent',exact:true}).selectOption('cline')
       await dialog.getByRole('combobox',{name:'Source',exact:true}).selectOption('cline')
       await paste(dialog,continuing)
       await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
-      await page.getByRole('dialog',{name:'Add to an outcome',exact:true}).getByRole('button',{name:'Back',exact:true}).click()
+      await page.getByRole('region',{name:'Add to an outcome',exact:true}).getByRole('button',{name:'Back',exact:true}).click()
       await expect(dialog.getByRole('combobox',{name:'Agent',exact:true})).toHaveValue('cline')
       await expect(dialog.getByRole('combobox',{name:'Source',exact:true})).toHaveValue('cline')
       expect(w.errors).toEqual([])
@@ -673,7 +675,8 @@ try{
       await expect(ways.getByRole('radio',{name:'Describe it to Gaffer',exact:true})).toBeChecked()
       await ways.getByRole('radio',{name:'Bring a plan from your agent',exact:true}).check()
       await expect(dialog.getByRole('list',{name:'Steps',exact:true})).toContainText('Work order')
-      // The prompt is shown before anything is copied, and so is the word about the address.
+      // Inspect the full prompt before copying. The address warning remains visible.
+      await dialog.getByText('Inspect full prompt').click()
       const prompt=dialog.getByRole('textbox',{name:'Prompt for your agent',exact:true})
       await expect(prompt).toHaveValue(`${use}${named}- Tiers with a saved crew: heavy, standard, light\n\nCrew you can suggest: none yet, as no project is chosen. Leave crew out of the work order.\n\nTask:\n`)
       await expect(dialog.getByText(local,{exact:true})).toBeVisible()
@@ -707,7 +710,7 @@ try{
       await expect(dialog.getByRole('button',{name:'Ask Gaffer for a plan',exact:true})).toHaveCount(0)
       await expect(done).toBeVisible()
       // Closed and opened again, the dialog is where the person left it: this way, this project, waiting.
-      await dialog.getByRole('button',{name:'Close New Factory outcome',exact:true}).click()
+      await dialog.getByRole('button',{name:'Cancel',exact:true}).click()
       await page.getByRole('button',{name:'New Factory outcome',exact:true}).first().click()
       await expect(dialog.getByRole('radio',{name:'Bring a plan from your agent',exact:true})).toBeChecked()
       await expect(dialog.getByRole('combobox',{name:'Project',exact:true})).toHaveValue('p-reports')
@@ -729,6 +732,7 @@ try{
       await w.context.grantPermissions(['clipboard-read','clipboard-write'],{origin:new URL(base).origin})
       await bringWay(dialog)
       const task=dialog.getByRole('textbox',{name:'Your task',exact:true})
+      await dialog.getByText('Inspect full prompt').click()
       const prompt=dialog.getByRole('textbox',{name:'Prompt for your agent',exact:true})
       await dialog.getByRole('combobox',{name:'Project',exact:true}).selectOption('p-reports')
       const whole=`${use}- Project: reports-api\n${named}- Tiers with a saved crew: heavy, standard, light\n\n${crewBlock}\n\nTask:\n`
@@ -781,7 +785,7 @@ try{
     try{
       await page.goto(base+'/factory')
       await page.getByRole('button',{name:'New Factory outcome',exact:true}).first().click()
-      const dialog=page.getByRole('dialog',{name:'New Factory outcome',exact:true})
+      const dialog=page.getByRole('region',{name:'New Factory outcome',exact:true})
       await bringWay(dialog)
       await dialog.getByRole('combobox',{name:'Project',exact:true}).selectOption('p-reports')
       await expect.poll(()=>asked).toBe(1)
@@ -817,15 +821,16 @@ try{
     try{
       await page.goto(base+'/factory')
       await page.getByRole('button',{name:'New Factory outcome',exact:true}).first().click()
-      const dialog=page.getByRole('dialog',{name:'New Factory outcome',exact:true})
+      const dialog=page.getByRole('region',{name:'New Factory outcome',exact:true})
       await bringWay(dialog)
+      await dialog.getByText('Inspect full prompt').click()
       const shown=dialog.getByRole('textbox',{name:'Prompt for your agent',exact:true})
       await expect(shown).toHaveValue(`${use}${named}- Tiers with a saved crew: heavy, standard, light\n\nCrew you can suggest: none yet, as no project is chosen. Leave crew out of the work order.\n\nTask:\n`)
       await dialog.getByRole('button',{name:'Copy the prompt',exact:true}).click()
       await expect(dialog.getByText('This browser did not let reet copy it. It is selected above: copy it by hand.',{exact:true})).toBeVisible()
       await expect(shown).toBeFocused()
       expect(await shown.evaluate(box=>box.selectionEnd-box.selectionStart)).toBe((await shown.inputValue()).length)
-      await expect(page.getByRole('dialog')).toHaveCount(1)
+      await expect(page.getByRole('dialog')).toHaveCount(0)
       await page.mouse.move(0,0);await page.screenshot({path:`${shots}/prompt-fallback-${width}-${theme}.png`})
       expect(w.errors).toEqual([])
     }finally{await w.context.close()}
@@ -866,10 +871,15 @@ try{
       // Nothing of the full review is here: no rows to edit, no crew editor.
       await expect(dialog.getByRole('list',{name:'Planned sessions',exact:true})).toHaveCount(0)
       await expect(dialog.locator('details.crew')).toHaveCount(0)
-      // One screen on a phone: the primary button is in view without scrolling.
+      // Long reviews scroll with the page. The primary action must be reachable and uncovered.
       const approve=dialog.getByRole('button',{name:'Review 1 pipeline',exact:true})
       await expect(approve).toBeEnabled();await expect(approve).toHaveClass(/primary/)
-      expect(await page.locator('dialog[open] [data-shell-body]').last().evaluate(el=>el.scrollTop)).toBe(0)
+      expect(await page.evaluate(()=>scrollY)).toBe(0)
+      await approve.evaluate(el=>el.scrollIntoView({block:'center'}))
+      expect(await approve.evaluate(el=>{
+        const r=el.getBoundingClientRect()
+        return el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))
+      })).toBe(true)
       const box=await approve.boundingBox(),height=width<500?844:1000
       expect(box.y+box.height).toBeLessThanOrEqual(height)
       await page.evaluate(()=>document.documentElement.scrollWidth).then(sw=>expect(sw).toBeLessThanOrEqual(width))
@@ -934,9 +944,9 @@ try{
       // Changed back on the sheet, the plan is checked again, and that answer never comes.
       await dialog.getByRole('button',{name:'Back to pipeline'}).click()
       await dialog.getByRole('button',{name:'Change decisions, limits and trust',exact:true}).click()
-      await dialog.getByRole('dialog',{name:'Decisions, limits and trust',exact:true}).locator('details.limit-editor > summary').click()
+      await dialog.getByRole('region',{name:'Decisions, limits and trust',exact:true}).locator('details.limit-editor > summary').click()
       await dialog.getByRole('spinbutton',{name:'Review budget'}).fill('9')
-      await dialog.getByRole('dialog',{name:'Decisions, limits and trust',exact:true}).getByRole('button',{name:'Done',exact:true}).click()
+      await dialog.getByRole('region',{name:'Decisions, limits and trust',exact:true}).getByRole('button',{name:'Done',exact:true}).click()
       await expect.poll(()=>checks).toBe(2)
       await dialog.getByRole('button',{name:'Review 1 pipeline',exact:true}).click()
       await expect(dialog.getByRole('heading',{name:'Confirm launch'})).toBeFocused()
@@ -1111,10 +1121,11 @@ try{
       try{
         const sentence=page.getByText("A pipeline's reet microVM clones its project from GitHub, and this project has no GitHub remote.",{exact:true})
         await first.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'billing · workshop'})
+        await first.locator('details.advanced > summary').click()
         await expect(sentence).toBeVisible()
         await paste(first,continuing)
         await first.getByRole('button',{name:'Read the work order',exact:true}).click()
-        const dialog=page.getByRole('dialog',{name:'Add to an outcome',exact:true})
+        const dialog=page.getByRole('region',{name:'Add to an outcome',exact:true})
         await expect(dialog.getByRole('heading',{name:'Add to “Add CSV export to the reports page”',exact:true})).toBeVisible()
         await expect(dialog.getByText(/microVM/)).toHaveCount(0)
         await expect(dialog.getByRole('radiogroup',{name:'Runs',exact:true})).toHaveCount(0)
@@ -1126,7 +1137,7 @@ try{
       try{
         await paste(first,continuing)
         await first.getByRole('button',{name:'Read the work order',exact:true}).click()
-        const dialog=page.getByRole('dialog',{name:'Add to an outcome',exact:true})
+        const dialog=page.getByRole('region',{name:'Add to an outcome',exact:true})
         await expect(dialog.getByRole('heading',{name:'Add to “Add CSV export to the reports page”',exact:true})).toBeVisible()
         if(edit)await dialog.getByRole('button',{name:'Edit the plan',exact:true}).click()
         await dialog.getByRole('button',{name:'Approve and add',exact:true}).click()
@@ -1152,8 +1163,8 @@ try{
       const confirm=page.getByRole('alertdialog',{name:'Turn on YOLO for this launch?',exact:true})
       await confirm.getByRole('button',{name:'Turn on YOLO',exact:true}).click()
       await expect(approvals.getByRole('radio',{name:'YOLO',exact:true})).toBeChecked()
-      // Decisions, limits and trust open in a drawer over the sheet; Escape closes the drawer, not the plan.
-      const drawer=dialog.getByRole('dialog',{name:'Decisions, limits and trust',exact:true})
+      // Decisions, limits and trust open inline. Escape closes the section, not the plan.
+      const drawer=dialog.getByRole('region',{name:'Decisions, limits and trust',exact:true})
       await dialog.getByRole('button',{name:'Change decisions, limits and trust',exact:true}).click()
       await drawer.getByRole('radiogroup',{name:'Decisions',exact:true}).getByRole('radio',{name:'Gaffer decides',exact:true}).check()
       await page.keyboard.press('Escape')
@@ -1234,7 +1245,7 @@ try{
     const o=await open(width,theme,{withOutcome:true,two:true})
     await paste(o.dialog,text)
     await o.dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
-    return {...o,dialog:o.page.getByRole('dialog',{name:'Add to an outcome',exact:true})}
+    return {...o,dialog:o.page.getByRole('region',{name:'Add to an outcome',exact:true})}
   }
   for(const [width,theme] of [[390,'dark'],[1440,'light']]){
     const {f,w,page,dialog}=await openSteer(width,theme,steerText)

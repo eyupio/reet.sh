@@ -60,19 +60,19 @@ try {
    if (width < 600) await page.getByRole('button', { name: /Start a new agent session/ }).first().click()
    else {
     await page.getByRole('button', { name: 'Start a new session', exact: true }).first().click()
-    await page.getByRole('dialog', { name: 'New session', exact: true }).getByRole('button', { name: 'Agent session', exact: true }).click()
+    await page.getByRole('region', { name: 'New session', exact: true }).getByRole('button', { name: 'Agent session', exact: true }).click()
    }
-   const dialog = page.getByRole('dialog', { name: 'Start an agent', exact: true })
+   const dialog = page.getByRole('region', { name: 'Start an agent', exact: true })
    await dialog.getByRole('combobox', { name: 'Agent', exact: true }).selectOption('antigravity')
    await expect(dialog.getByRole('combobox', { name: 'Session', exact: true })).toHaveCount(0)
-   await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
 
    machine.capabilities.acpAgents = [descriptor]
    await page.goto(`${base}/sessions?agent=${A}`)
    if (width < 600) await page.getByRole('button', { name: /Start a new agent session/ }).first().click()
    else {
     await page.getByRole('button', { name: 'Start a new session', exact: true }).first().click()
-    await page.getByRole('dialog', { name: 'New session', exact: true }).getByRole('button', { name: 'Agent session', exact: true }).click()
+    await page.getByRole('region', { name: 'New session', exact: true }).getByRole('button', { name: 'Agent session', exact: true }).click()
    }
    await expect(dialog.getByRole('combobox', { name: 'Session', exact: true })).toHaveValue('reet')
    await expect(dialog.getByText('AGY workspace hooks and customizations may run.', { exact: false })).toBeVisible()

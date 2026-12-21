@@ -21,6 +21,8 @@
   import { CATALOGUE, CHAT_AGENTS } from './catalogue'
   import type { MachineModels, ModelFavourite } from './models'
   import { reportedEfforts } from './terminal/launchOptions'
+  import LaunchPage from './LaunchPage.svelte'
+  import AgentPrompt from './factory/AgentPrompt.svelte'
   import WorkspaceDialog from './terminal/WorkspaceDialog.svelte'
   import { readFloorDefaults, writeFloorDefaults } from './gafferFloor'
   import { BUILT_IN_GOAL_PROMPTS } from './gafferPrompts'
@@ -56,7 +58,7 @@
     /** A template to start from: the dialog opens on its plan, read only, with the launch choices still open. */
     template?: { id: string; version: number };
     /** The project the page had chosen when the dialog opened; it starts selected and can be changed. */
-    projectId?: string; initialObjective?: string; onclose: () => void; onstarted: () => void | Promise<void> } = $props()
+    projectId?: string; initialObjective?: string; onclose: (cancel?: boolean) => void; onstarted: () => void | Promise<void> } = $props()
   const formId = $props.id()
   const life = new AbortController()
   let step = $state<'objective' | 'plan' | 'results'>(untrack(() => initialTemplate ? 'plan' : 'objective'))
@@ -122,7 +124,7 @@
     if (beforeAdding) { ({ projectId, tool, model, effort, source, explicitSource } = beforeAdding); lastTool = tool; beforeAdding = null }
   }
   // Two ways to start: describe the outcome to Gaffer, or bring a work order from an agent outside reet. The second is
-  // three steps: the project, the prompt (always shown, as it is what leaves), then the work order. A copied prompt is
+  // Choose a project, inspect or copy the prompt, then paste the work order. A copied prompt is
   // remembered in this browser with its project, so the dialog opens on the wait for the work order after the person
   // has been away. An agent elsewhere cannot reach a controller on this network to fetch the skill.
   const BRING = 'reet.factory.bring'
@@ -134,9 +136,9 @@
   // A work order pasted into the outcome box is read from there too, as it always was.
   const bring = $derived(route === 'agent' || pastedOrder)
   const ROUTES = [
-    { id: 'gaffer', name: 'Describe it to Gaffer', line: 'Gaffer drafts the plan. You approve it before it starts.' },
-    { id: 'agent', name: 'Bring a plan from your agent', line: 'Your agent writes a work order. You approve it before it starts.' },
-    { id: 'controller', name: 'Let your agent run it', line: 'Your agent starts and directs it through MCP.' },
+    { id: 'gaffer', name: 'Describe it to Gaffer', line: 'Review a plan drafted by Gaffer.' },
+    { id: 'agent', name: 'Bring a plan from your agent', line: 'Import a work order for approval.' },
+    { id: 'controller', name: 'Let your agent run it', line: 'Delegate the run through MCP.' },
   ] as const
   function setRoute(next: 'gaffer' | 'agent' | 'controller') {
     // Text described for Gaffer is the task an outside agent is given, and back again, so it is never typed twice.
@@ -157,7 +159,7 @@
     }, () => { canControl = false })
   })
   // `promptMade` is the prompt as a promise, so a copy starts inside the click even while the crew list is being read.
-  let promptText = $state(''), copiedText = $state(''), copyFailed = $state(false), task = $state(''), promptBox = $state<HTMLTextAreaElement>()
+  let promptText = $state(''), copiedText = $state(''), copyFailed = $state(false), task = $state(''), promptBox = $state<AgentPrompt>()
   let promptMade: Promise<string> = Promise.resolve(''), crewAsked: { id: string; options: Promise<CrewOptions | null> } | null = null
   const localOrigin = privateHost(location.hostname)
   // The base prompt with the task as typed. An empty base means the crew read is still pending, so the box keeps its
@@ -608,6 +610,7 @@
     // Scrolls the dialog's own body only: scrollIntoView would move the dialog frame too and cut off its title.
     const frame = agent?.closest('dialog')
     if (agent && frame) reveal(agent, frame)
+    else agent?.scrollIntoView({ block: 'center' })
     agent?.focus({ preventScroll: true })
   }
   const yoloGates = $derived.by((): YoloGate[] => {
@@ -687,6 +690,10 @@
     dropOrder()
     summary = ''; sessions = [{ key: key(), title: '', prompt: '', stages: [...DEFAULT_STAGES] }]; rememberDraft(); planError = ''; reply = ''; planThread = []; declined = false; followPlan(); step = 'plan'
   }
+  // Opening the next step must not leave a phone at the bottom of the previous form.
+  $effect(() => {
+    if (page && (step === 'plan' || step === 'results')) window.scrollTo(0, 0)
+  })
   // A pasted work order is read by the controller, which starts nothing and asks no model. Its problems are listed with
   // their lines; a clean one opens the plan review filled in: pipelines, stages, tiers, parts, criteria, crew, project and
   // pathway. Everything stays the person's to change before Approve.
@@ -858,9 +865,11 @@
   // Edit the plan opens the full review on everything as read. There is no way back to the sheet from there.
   async function editPlan() { view = 'full'; asideWhy = ''; await tick(); summaryLine?.focus() }
   async function replyFromSheet() { view = 'full'; asideWhy = ''; await tick(); document.getElementById(`${formId}-reply`)?.focus() }
-  // The sheet's access choices open in a drawer over it: a modal dialog, so Escape closes it and not the plan.
-  let accessDrawer = $state<HTMLDialogElement>()
-  $effect(() => { const box = accessDrawer; if (!box) return; if (launchOpen && !box.open) box.showModal(); else if (!launchOpen && box.open) box.close() })
+  let accessToggle = $state<HTMLButtonElement>()
+  function closeAccess() {
+    launchOpen = false
+    accessToggle?.focus()
+  }
   // Back from a work order's plan shows the work order as it was pasted.
   async function back() { if (order) objective = order.text; leaveAdding(); step = 'objective'; await tick(); objectiveBox?.focus() }
   // The prompt as it would be copied now. The crew list is read once per project from what the controller keeps (no
@@ -881,7 +890,7 @@
     const id = project?.id ?? '', wanted = task, done = await copyLater(promptMade.then(base => withTask(base, wanted)))
     copyFailed = !done.ok
     if (done.ok) { copiedText = done.text; if (route === 'agent') remember(id) }
-    else { await tick(); promptBox?.focus(); promptBox?.select() }
+    else { await tick(); promptBox?.selectPrompt() }
   }
   // A reply is sent back to Gaffer with the proposal it answers, and the revised plan replaces the rows. The person's
   // words stay in the review as part of the exchange; nothing is saved or started until the existing approve action.
@@ -1181,7 +1190,7 @@
   $effect(() => { if (step !== 'objective') paused = undefined })
   async function review(event: MouseEvent) {
     returnButton = event.currentTarget as HTMLButtonElement
-    returnScroll = returnButton.closest('[data-shell-body]')?.scrollTop ?? 0
+    returnScroll = page ? window.scrollY : returnButton.closest('[data-shell-body]')?.scrollTop ?? 0
     managerId = 0; revision = ''; managerIssue = ''
     confirming = true
     readMachines()
@@ -1195,7 +1204,8 @@
     confirming = false
     managerId = 0
     await tick()
-    returnButton?.closest('[data-shell-body]')?.scrollTo(0, returnScroll)
+    if (page) window.scrollTo(0, returnScroll)
+    else returnButton?.closest('[data-shell-body]')?.scrollTo(0, returnScroll)
     returnButton?.focus({ preventScroll: true })
   }
   async function launchReviewed() {
@@ -1208,7 +1218,7 @@
   let paused = $state<{ text: string; objective: string; project: string; route: string; scroll: number }>()
   function returnToSource() {
     if (adding || addTo || template || declined || !sessions.length) { void back(); return }
-    paused = { text: order?.text ?? objective, objective, project: projectId, route, scroll: draft?.closest('[data-shell-body]')?.scrollTop ?? 0 }
+    paused = { text: order?.text ?? objective, objective, project: projectId, route, scroll: page ? window.scrollY : draft?.closest('[data-shell-body]')?.scrollTop ?? 0 }
     void back()
   }
   let draft = $state<HTMLDivElement>()
@@ -1220,14 +1230,15 @@
     paused = undefined
     step = 'plan'
     await tick()
-    draft?.closest('[data-shell-body]')?.scrollTo(0, saved.scroll)
+    if (page) window.scrollTo(0, saved.scroll)
+    else draft?.closest('[data-shell-body]')?.scrollTo(0, saved.scroll)
     draft?.querySelector<HTMLElement>('button:not(:disabled),input:not(:disabled)')?.focus({ preventScroll: true })
   }
   function allowExit() {
     return !page || step === 'results' || busy || (!paused && step !== 'plan') ||
       window.confirm('Discard this pipeline draft? Your saved crew and the original work order will stay unchanged.')
   }
-  function closeWizard() { if (allowExit()) onclose() }
+  function closeWizard() { if (allowExit()) onclose(step !== 'results') }
   function warnOnLeave(event: BeforeUnloadEvent) {
     if (page && !busy && (step === 'plan' || paused)) {
       event.preventDefault()
@@ -1243,25 +1254,44 @@
     if (!result.ok) { handoffBox?.focus(); handoffBox?.select() }
   }
   export function keepDraft() {
+    if (picking) { picking = false; return true }
     if (busy || planning || reading) return true
     if (confirming) { void editAgain(); return true }
     if (step === 'plan' && !template && !adding && !addTo) { returnToSource(); return true }
     return !allowExit()
   }
   function escape(event: KeyboardEvent) {
-    if (!page || event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog:modal')) return
+    if (picking || !page || event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog:modal')) return
     event.preventDefault()
-    if (confirming) void editAgain()
+    if (launchOpen && !confirming && view === 'sheet') closeAccess()
+    else if (confirming) void editAgain()
     else closeWizard()
   }
 </script>
 
 <svelte:window onkeydown={escape} onbeforeunload={warnOnLeave}/>
-<WorkspaceDialog {page} wide title={adding || addTo ? 'Add to an outcome' : 'New Factory outcome'} onclose={closeWizard}>
-  <div class="outcome">
+{#snippet progress()}
     <ol class="steps" aria-label="Steps">
       {#each [['objective', template ? 'Template' : addTo || (step === 'objective' ? bring : !!order) ? 'Work order' : 'Outcome'],['plan','Pipeline'],[adding || addTo || step === 'results' ? 'results' : 'confirm',step === 'results' ? applied && !record ? 'Done' : 'Started' : adding || addTo ? 'Apply' : 'Confirm']] as [id,name],index (id)}<li aria-current={phase===id?'step':undefined} class:done={['objective','plan','confirm','results'].indexOf(phase)>index}><span class="n">{index+1}</span>{name}</li>{/each}
     </ol>
+{/snippet}
+{#if picking}
+  <Templates openId={pickingId} {timeZone} {dateFormat}
+    onuse={(id, version) => { picking = false; pickingId = ''; void readTemplate(id, version) }}
+    onclose={() => { picking = false; pickingId = '' }}/>
+{:else if page}
+  <LaunchPage escape={false} title={adding ? 'Add to an outcome' : 'New Factory outcome'} {progress} onback={() => { if (!keepDraft()) onclose(step !== 'results') }}>
+    {@render workspace()}
+  </LaunchPage>
+{:else}
+  <WorkspaceDialog wide title="Add to an outcome" onclose={closeWizard}>
+    {@render progress()}
+    {@render workspace()}
+  </WorkspaceDialog>
+{/if}
+
+{#snippet workspace()}
+  <div class="outcome">
     {#if step === 'plan'}
       <p class="control-mode" class:external={!!order} class:delegated={confirming && !!manager}>
         {#if adding}<strong>Existing outcome</strong> Current decisions and approvals apply.
@@ -1334,89 +1364,93 @@
           <p class="hint" id={`${formId}-route-${way.id}`}>{way.line}</p>
         </div>{/each}
       </div>
-      {#if route === 'controller'}<p>Your agent plans the work, starts the outcome through MCP and decides each stage in Gaffer’s place, with no further confirmation here. YOLO stays off, and folder trust and merging stay yours. Watch it in Factory and take control at any time. To review the plan first, bring a work order instead and choose your MCP connection at Confirm.</p>
-      {:else if route === 'agent'}<p>Plan with an agent you already use outside reet, in your editor or terminal. It writes the plan as a work order, reet reads it, and nothing starts until you approve it.</p>{/if}{/if}
+      {/if}
       {#if loading}<p role="status">Reading your projects…</p>
       {:else if loadError}<p class="warning" role="alert">{loadError}</p>
       {:else}
-        <form onsubmit={event => { event.preventDefault(); if (pastedOrder) void readOrder(); else if (!addTo && !bring && route !== 'controller') void ask() }}>
+        <form class:compose={!addTo} onsubmit={event => { event.preventDefault(); if (pastedOrder) void readOrder(); else if (!addTo && !bring && route !== 'controller') void ask() }}>
           {#if addTo}
             {@render box('Work order', '---\nreet: work-order/1\n…')}
             <p class="order-line" role="status"><strong>{objective.trim() && !pastedOrder ? 'This is not a work order. It starts with a --- line, then reet: work-order/1.' : workOrderKind(objective, addTo)}</strong></p>
             {#if orderBlocker}<p class="warning" role="status">{orderBlocker}{#if !provider}{' '}<a href="/account/gaffer">Open Gaffer settings</a>{/if}</p>{/if}
             {#if planError}<p class="warning" role="alert">{planError}</p>{/if}
             <div class="actions foot-actions"><button class="btn primary" type="submit" disabled={reading || !pastedOrder || !!orderBlocker}>{reading ? 'Reading the work order…' : 'Read the work order'}</button></div>
-          {:else}{#if route === 'controller'}
-            <ol class="bring">
-              <li><h3>Choose the project it is for</h3>{@render where('project')}{@render repo()}</li>
-              <li><h3>Copy this prompt to your agent</h3>
-                <p class="hint">It has your agent run the outcome as its controller, and names your project, your pathways and the agents its machine can run. Nothing else about your account is in it. Your task is added to the end of the prompt below.</p>
-                {#if canControl === false}<p class="hint">! None of your MCP connections may control Factory outcomes yet. Tick <strong>May control Factory outcomes</strong> for your agent’s connection in <a href="/account/mcp">Account → MCP access</a>.</p>{/if}
-                <label for={`${formId}-task`}>Your task</label>
-                <textarea id={`${formId}-task`} bind:value={task} rows="3" maxlength="65536" aria-describedby={`${formId}-task-hint`} placeholder="What should the agent build or change?"></textarea>
-                <p class="hint" id={`${formId}-task-hint`}>Added to the end of the prompt below, after ‘Task:’.</p>
-                <textarea class="prompt" readonly rows="8" aria-label="Prompt for your agent" value={shownPrompt} placeholder="Reading what this project’s machine can run…" bind:this={promptBox}></textarea>
-                {#if localOrigin}<p class="hint">This controller’s address works only on your network. An agent running somewhere else cannot fetch the skill from it.</p>{/if}
-                <div class="actions"><button class="btn primary" type="button" onclick={() => void copyOutsidePrompt()}>{copiedText ? 'Copy again' : 'Copy the prompt'}</button>{#if copiedText}<button class="btn quiet" type="button" onclick={onclose}>Monitor in Factory</button>{/if}</div>
-                <p class="copied" role="status">{copyLine}</p>
-              </li>
-            </ol>
-          {:else if route === 'agent'}
-            <ol class="bring">
-              <li><h3>Choose the project it is for</h3>{@render where('project')}{@render repo()}</li>
-              <li><h3>Copy this prompt to your agent</h3>
-                <p class="hint">It tells your agent how to write a work order, and names your project, your pathways and the agents its machine can run. Nothing else about your account is in it. Your task is added to the end of the prompt below.</p>
-                <label for={`${formId}-task`}>Your task</label>
-                <textarea id={`${formId}-task`} bind:value={task} rows="3" maxlength="65536" aria-describedby={`${formId}-task-hint`} placeholder="What should the agent build or change?" disabled={planning}></textarea>
-                <p class="hint" id={`${formId}-task-hint`}>Added to the end of the prompt below, after ‘Task:’.</p>
-                <textarea class="prompt" readonly rows="8" aria-label="Prompt for your agent" value={shownPrompt} placeholder="Reading what this project’s machine can run…" bind:this={promptBox}></textarea>
-                {#if localOrigin}<p class="hint">This controller’s address works only on your network. An agent running somewhere else cannot fetch the skill from it.</p>{/if}
-                <div class="actions"><button class="btn" type="button" onclick={() => void copyOutsidePrompt()}>{copiedText || earlier ? 'Copy again' : 'Copy the prompt'}</button></div>
-                <p class="copied" role="status">{copyLine}</p>
-              </li>
-              <li>{@render box('Paste the work order your agent writes', '---\nreet: work-order/1\n…')}
+          {:else}
+          <div class="composer">
+            {#if route === 'gaffer'}
+              <div class="objective-field">
+                {@render box('Outcome', 'Ship CSV export for billing: an API endpoint, a button on the billing page, and tests.', true)}
+                <ImageAttachment bind:files={images} max={MAX_ATTACHMENTS} label="Attach an image to the outcome" disabled={planning} busy={imageUploading} error={imageError} />
+              </div>
+            {:else}
+              <h2>{route === 'agent' ? '1 · Prepare your agent’s prompt' : 'Hand over to your agent'}</h2>
+              {@render where('project')}{@render repo()}
+              <AgentPrompt bind:this={promptBox} bind:task prompt={shownPrompt} controller={route === 'controller'}
+                copied={!!copiedText || (route === 'agent' && earlier)} feedback={copyLine} failed={copyFailed}
+                local={localOrigin} oncopy={copyOutsidePrompt} onmonitor={() => onclose()}/>
+              {#if route === 'agent'}
+                <h2>2 · Import the work order</h2>
+                {@render box('Paste the work order your agent writes', '---\nreet: work-order/1\n…')}
                 <ImageAttachment bind:files={images} max={MAX_ATTACHMENTS} label="Attach an image to the outcome" disabled={planning} busy={imageUploading} error={imageError} />
                 {#if objective.trim() && !pastedOrder}<p class="warning" role="status">This does not look like a work order. One starts with a --- line, then a line that begins reet: work-order/. Paste the whole code block your agent gave you.</p>
                   <p><button class="link" type="button" onclick={() => setRoute('gaffer')}>Describe it to Gaffer instead</button></p>
                 {:else if !objective.trim() && (copiedText || earlier)}<p class="hint">Waiting for your agent’s work order. You can close this and come back: reet remembers where you were in this browser.</p>{/if}
-              </li>
-            </ol>
-            {@render where('rest')}
-          {:else}<div class="objective-field">{@render box('Outcome', 'Ship CSV export for billing: an API endpoint, a button on the billing page, and tests.', true)}
-            <ImageAttachment bind:files={images} max={MAX_ATTACHMENTS} label="Attach an image to the outcome" disabled={planning} busy={imageUploading} error={imageError} /></div>
-            {@render where()}
-          {/if}
-          {#if route !== 'controller'}
-          {@render savedCrewBlock()}
-          {@render crewDetails()}
+              {/if}
+            {/if}
+          </div>
+          {#if route === 'controller'}
+            <aside class="configuration">
+              <h2>Control and permissions</h2>
+              <p>Your agent plans, starts and directs the outcome through MCP without further confirmation here.</p>
+              <p><strong>YOLO stays off.</strong> You decide folder trust and merging. Take control at any time in Factory.</p>
+              <p class="hint">To review first, bring a work order and choose the MCP connection at Confirm.</p>
+              {#if canControl === false}<p class="warning">! None of your MCP connections may control Factory outcomes yet. Tick <strong>May control Factory outcomes</strong> for your agent’s connection in <a href="/account/mcp">Account → MCP access</a>.</p>{/if}
+            </aside>
+          {:else}
+          <aside class="configuration" aria-label="Configuration">
+          <h2>Configuration</h2>
+          {@render where(route === 'agent' ? 'rest' : '')}
           {#if route !== 'agent'}{@render repo()}{/if}
-          {@render runsChoice()}
+          {@render savedCrewBlock()}
+          <details class="limit-editor advanced">
+            <summary>Advanced settings <span>{inVM ? 'microVM' : machine?.host || 'Execution environment'}</span></summary>
+            {#if !runs && !launchesInWorktree}<p class="hint">{machine ? 'Runs on the selected machine.' : 'Choose a project to see its execution options.'}</p>{/if}
+            {@render latestCode()}
+            {@render runsChoice()}
+          </details>
+          {@render crewDetails()}
           {#if cloneLine}<p class="hint" role="status">{cloneLine}</p>{/if}
           {#if !projects.length && !github}<p class="hint">No projects yet. Choose <strong>A repository from GitHub…</strong> above, or <a href="/">add a project on Home</a>, so sessions have a folder to work in.</p>{/if}
           {#if project && !project.isRepo}<p class="hint">This folder is not a git repository, so several sessions would share the same files. One session is safest.</p>{/if}
-          <!-- What is said above the buttons for an objective and for a work order share one slot as tall as the taller, so
-               pasting a work order does not move the button the person is about to press. -->
+          </aside>
+          {/if}
+          <div class="foot">
+          {#if route !== 'controller'}
           {@render planProgress()}
           {#if planError}<p class="warning" role="alert">{planError}</p>{/if}
-          <div class="foot">
           <div class="swap">
-            <div class="swap-one" class:off={bring} aria-hidden={bring ? 'true' : undefined}>
-              {#if provider}<p class="hint">Gaffer plans with {provider.name} · {provider.model || 'model not chosen'}. It is sent only what you type here and the project’s name, and may use provider credits.</p>{/if}
-              <!-- The slot not in use keeps its height with a ghost of its line, which holds no text of its own. -->
-              {#if blocker && bring}<p class="ghost" data-ghost={blocker}></p>
-              {:else if blocker}<p class={provider&&!objective.trim()?'hint':'warning'} role="status">{blocker}{#if !provider}{' '}<a href="/account/gaffer">Open Gaffer settings</a>{/if}</p>{/if}
-            </div>
-            <div class="swap-one" class:off={!bring} aria-hidden={bring ? undefined : 'true'}>
-              <p class="order-line" role="status"><strong>{workOrderKind(objective)}</strong></p>
+            {#if bring}
+              <p class="order-line" role="status"><strong>{workOrderKind(objective) || 'Paste the work order to continue.'}</strong></p>
               <p class="hint">reet reads it itself: no model is asked, and nothing starts until you approve the plan.</p>
-              {#if orderBlocker && !bring}<p class="ghost" data-ghost={orderBlocker}></p>
-              {:else if orderBlocker}<p class="warning" role="status">{orderBlocker}{#if !provider}{' '}<a href="/account/gaffer">Open Gaffer settings</a>{/if}</p>{/if}
-            </div>
+              {#if orderBlocker}<p class="warning" role="status">{orderBlocker}{#if !provider}{' '}<a href="/account/gaffer">Open Gaffer settings</a>{/if}</p>{/if}
+            {:else}
+              {#if provider}<p class="hint">Gaffer plans with {provider.name} · {provider.model || 'model not chosen'}. It is sent only what you type here and the project’s name, and may use provider credits.</p>{/if}
+              {#if blocker}<p class={provider&&!objective.trim()?'hint':'warning'} role="status">{blocker}{#if !provider}{' '}<a href="/account/gaffer">Open Gaffer settings</a>{/if}</p>{/if}
+            {/if}
           </div>
-          {#if bring}<div class="actions foot-actions"><button class="btn primary" type="submit" disabled={reading || cloning || !pastedOrder || !!orderBlocker}>{cloning ? 'Cloning…' : reading ? 'Reading the work order…' : 'Read the work order'}</button></div>
-          {:else}<div class="actions foot-actions"><button class="btn primary" type="submit" disabled={planning || cloning || !!blocker}>{cloning ? 'Cloning…' : planning ? 'Gaffer is planning…' : 'Ask Gaffer for a plan'}</button><button class="btn quiet" type="button" disabled={planning || cloning || !!blocker} onclick={() => void writeOwn()}>Write the plan myself</button></div>{/if}
+          {/if}
+          <div class="actions foot-actions">
+            <button class="btn quiet cancel" type="button" onclick={closeWizard}>Cancel</button>
+            {#if route === 'controller'}
+              {#if cloneLine}<p class="hint" role="status">{cloneLine}</p>{/if}
+            {:else if bring}
+              <button class="btn primary" type="submit" disabled={reading || cloning || !pastedOrder || !!orderBlocker}>{cloning ? 'Cloning…' : reading ? 'Reading the work order…' : 'Read the work order'}</button>
+            {:else}
+              <button class="btn quiet" type="button" disabled={planning || cloning || !!blocker} onclick={() => void writeOwn()}>Write the plan myself</button>
+              <button class="btn primary" type="submit" disabled={planning || cloning || !!blocker}>{cloning ? 'Cloning…' : planning ? 'Gaffer is planning…' : 'Ask Gaffer for a plan'}</button>
+            {/if}
           </div>
-          {:else if cloneLine}<p class="hint" role="status">{cloneLine}</p>{/if}
+          </div>
           {/if}
         </form>
       {/if}
@@ -1614,7 +1648,7 @@
           <ul>{#each applied as row, at (at)}<li class:missed={!row.ok}><span class="mark" aria-hidden="true">{row.ok ? '✓' : '!'}</span><span><strong>{row.label}</strong> {row.ok ? 'Done.' : row.unsure ? 'Not known.' : 'Not done.'} {row.said}</span></li>{/each}</ul>
           <p class="hint">{missed ? (applied.some(row => row.unsure) ? 'What is not known may have happened: look at its pipeline before you try it again. ' : '') + 'What was not done is unchanged. Do it on the Factory page, or copy a fresh work report for your agent and paste what it writes.' : 'Follow it on the Factory page. Copy for your agent gives your agent the outcome as it is now.'}</p>
         </section>
-        {#if !record}<div class="actions"><button class="btn primary" type="button" onclick={onclose}>Back to the Factory</button></div>{/if}
+        {#if !record}<div class="actions"><button class="btn primary" type="button" onclick={() => onclose()}>Back to the Factory</button></div>{/if}
       {/if}
       {#if record}
       <p class="objective"><span class="eyebrow">Outcome</span>{record.objective}</p>
@@ -1639,14 +1673,13 @@
         </li>{/each}
       </ul>
       {#if done}<p class="hint">Each session has its own goal naming this outcome, and its own budget. The floor groups them under the outcome; only you mark a goal complete.</p>
-        <div class="actions"><button class="btn primary" type="button" onclick={onclose}>Back to the Factory</button></div>
-      {:else}<div class="actions"><button class="btn" type="button" onclick={onclose}>Close and let it run</button><button class="btn quiet" type="button" disabled={busy} onclick={() => void stop()}>Stop starting sessions</button></div>{/if}
+        <div class="actions"><button class="btn primary" type="button" onclick={() => onclose()}>Back to the Factory</button></div>
+      {:else}<div class="actions"><button class="btn" type="button" onclick={() => onclose()}>Close and let it run</button><button class="btn quiet" type="button" disabled={busy} onclick={() => void stop()}>Stop starting sessions</button></div>{/if}
       {/if}
     {/if}
     </div>
   </div>
-</WorkspaceDialog>
-{#if picking}<Templates openId={pickingId} {timeZone} {dateFormat} onuse={(id, version) => { picking = false; pickingId = ''; void readTemplate(id, version) }} onclose={() => { picking = false; pickingId = '' }}/>{/if}
+{/snippet}
 {#if yoloOpen && machine}<YoloDialog gates={yoloGates} tool={tool} structured machine={machine.host} enabling oncancel={() => { yoloOpen = false }} onstart={() => { if (yoloCanStart(yoloGates)) yolo = true; yoloOpen = false }}/>{/if}
 {#if declining}<ConfirmDialog title="Decline this proposal?" body="Nothing has started. This plan will not be approved or started, and stays here so you can tell Gaffer what you want instead or go back to the outcome." confirmLabel="Decline proposal" oncancel={() => declining = false} onconfirm={() => { declined = true; declining = false }}/>{/if}
 
@@ -1832,6 +1865,7 @@
 {/snippet}
 <!-- The short sheet: the work order as read, on one screen, with the same Approve as the full review. -->
 {#snippet sheet()}
+      <div class="work-grid sheet"><div class="work-main">
       {#if order}<p class="order-summary" role="status" tabindex="-1" bind:this={summaryLine}><span class="mark" aria-hidden="true">✓</span> {sheetLine.replace(/^✓ /, '')}</p>{/if}
       <div class="sheet-head">
         <h3 class="adding-head">{adding ? `Add to “${adding.objective}”` : objective.trim()}</h3>
@@ -1852,6 +1886,8 @@
         {:else}<p class="hint">No acceptance criteria</p>{/if}
       </li>{/each}</ul></section>{/if}
       {@render steeringRows()}
+      </div>
+      <aside class="work-side" aria-label="Launch choices">
       {#if sessions.length && (vmBlocker || launch.ready + launch.look + launch.blocked + launch.reading)}<section class="sheet-row" aria-labelledby={`${formId}-sheet-ready`}><h4 id={`${formId}-sheet-ready`}>Ready</h4><div>
         {#if vmBlocker}<p class="launch stop"><span aria-hidden="true">✕</span> <Sentence text={vmBlocker} /></p>{/if}
         {#if launch.ready + launch.look + launch.blocked + launch.reading}<p class="launch" class:look={launch.look > 0 || launch.waiting > 0} class:ok={!launch.look && !launch.waiting && !launch.reading}><span aria-hidden="true">{launch.waiting ? '!' : launch.look ? '!' : launch.reading ? '…' : '✓'}</span> On {machine?.host || 'the machine'}: {launch.text}</p>{/if}
@@ -1860,16 +1896,17 @@
         <!-- A new outcome's access is the person's to choose, as when Gaffer plans. Adding to a running outcome keeps the outcome's own. -->
         {#if adding}<p class="sheet-start">Approvals: {adding.yolo ? 'YOLO' : 'Ask me'} · Decisions: {adding.automation ? 'Gaffer decides' : 'Ask me'}</p>
         {:else}{@render approvalsChoice()}
-          <p class="sheet-access"><span>Decisions: {automation ? 'Gaffer decides' : 'Ask me'}{#if autoMerge && hasMerge} · Merges by itself when green{/if} · {maxReviews} reviews · {hours} hours</span> <button class="link" type="button" disabled={busy} aria-haspopup="dialog" onclick={() => launchOpen = true}>Change<span class="sr-only"> decisions, limits and trust</span></button></p>
-          <dialog class="sheet-launch" aria-label="Decisions, limits and trust" bind:this={accessDrawer} onclose={() => launchOpen = false}>
-            <div class="drawer-head"><h4>Decisions, limits and trust</h4><button class="btn" type="button" onclick={() => launchOpen = false}>Done</button></div>
+          <p class="sheet-access"><span>Decisions: {automation ? 'Gaffer decides' : 'Ask me'}{#if autoMerge && hasMerge} · Merges by itself when green{/if} · {maxReviews} reviews · {hours} hours</span> <button class="link" type="button" disabled={busy} bind:this={accessToggle} aria-expanded={launchOpen} onclick={() => launchOpen = !launchOpen}>Change<span class="sr-only"> decisions, limits and trust</span></button></p>
+          {#if launchOpen}<section class="sheet-launch" aria-label="Decisions, limits and trust">
+            <div class="access-head"><h4>Decisions, limits and trust</h4><button class="btn" type="button" onclick={closeAccess}>Done</button></div>
             {@render launchChoices(false)}
             {#if !limitsOk}<p class="warning" role="status">Choose a whole number of reviews from 1 to 48 and hours from 1 to 168.</p>{/if}
-          </dialog>
+          </section>{/if}
         {/if}
         {#if order}<p class="hint">YOLO, folder trust and merging by itself are yours to choose. A work order cannot turn them on.</p>{/if}
       </div></section>{/if}
-      <div class="actions review-actions">
+      </aside>
+      <div class="actions review-actions work-foot">
         <p class="status" class:warning={sheetHeld || (!adding && !limitsOk)} class:hint={!sheetHeld && (adding || limitsOk)} id={`${formId}-blocker`} role="status"><Sentence text={approveBlocker || (!adding && !limitsOk ? 'Choose a whole number of reviews from 1 to 48 and hours from 1 to 168, under Access above.' : '')} /></p>
         {#if closed || startError}<p class="warning" role="alert" tabindex="-1" bind:this={errorLine}>{closed || startError}</p>{/if}
         {#if sessions.length && (adding ? adding.yolo : yolo)}<strong class="review-policy">YOLO · Agents can run commands and edit files without asking.</strong>{/if}
@@ -1877,6 +1914,7 @@
         <button class="btn" class:primary={sheetHeld && !batchAgent} class:quiet={!sheetHeld || !!batchAgent} type="button" disabled={busy || !!batchAgent} onclick={() => void editPlan()}>Edit the plan</button>
         {#if !order && !adding}<button class="btn quiet" type="button" disabled={busy || planning} onclick={() => declining = true}>Decline proposal</button>{/if}
         <button class="btn quiet" type="button" disabled={busy} onclick={returnToSource}>Back</button>
+      </div>
       </div>
 {/snippet}
 <!-- A continuation's Tell and Send back sections: each applies only if it is ticked, and only to the stage shown. -->
@@ -1906,9 +1944,9 @@
 {/snippet}
 <!-- The outcome's text, or the work order: one box, so what is typed or pasted is kept when the way to start changes. -->
 {#snippet box(label: string, placeholder: string, templates = false)}
-          {#if templates}<div class="label-row"><label for={`${formId}-objective`}>{label}</label><button class="link" type="button" disabled={planning} onclick={() => { pickingId = ''; picking = true }}>Start from a template</button></div>
+          {#if templates}<div class="label-row"><label for={`${formId}-objective`} aria-label="Outcome">What do you want to achieve?</label><button class="link" type="button" disabled={planning} onclick={() => { pickingId = ''; picking = true }}>Start from a template</button></div>
           {:else}<label for={`${formId}-objective`}>{label}</label>{/if}
-          <textarea id={`${formId}-objective`} bind:value={objective} rows="4" maxlength="65536" {placeholder} disabled={planning || reading} onpaste={pasted} oninput={() => { orderProblems = [] }} bind:this={objectiveBox}></textarea>
+          <textarea id={`${formId}-objective`} aria-label={label} bind:value={objective} rows="4" maxlength="65536" {placeholder} disabled={planning || reading} onpaste={pasted} oninput={() => { orderProblems = [] }} bind:this={objectiveBox}></textarea>
           {#if orderProblems.length}<ul class="warning order-problems" aria-label="Problems in the work order" tabindex="-1" bind:this={problemList}>{#each orderProblems as problem, at (at)}<li>{problem.line ? `Line ${problem.line}: ` : ''}{problem.text}</li>{/each}</ul>{/if}
 {/snippet}
 {#snippet runsChoice()}
@@ -1961,7 +1999,10 @@
             {#if part === 'rest'}{@render sessionsField()}{/if}
             {#if sourceShown}<div class="source-field"><ClineSourceSelect label="Source" value={chosenSource} saved={savedSource} offered={sourceOffered} note={startSource.note} disabled={planning} onchange={pickSource} onsaved={next => savedSource = next} /></div>{/if}{/if}
           </div></div>
-          {#if part !== 'project' && launchesInWorktree && machine && project}
+          {#if step !== 'objective' && part !== 'project'}{@render latestCode()}{/if}
+{/snippet}
+{#snippet latestCode()}
+          {#if launchesInWorktree && machine && project}
             <div class="latest-field">
               <LatestCodeChoice agentId={machine.agentId} host={machine.host} dir={project.dir} base={project.baseBranch}
                 value={latestChoice} disabled={planning} onchange={(choice) => { latestOverride = choice === 'github'; planError = '' }} />
@@ -1980,12 +2021,12 @@
                     <dd><span class="saved-part">Agent</span> {chatToolName(row.tool)}<span class="saved-sep" aria-hidden="true">·</span><span class="saved-part">Model</span> {row.model || 'Agent’s default model'}</dd>
                   </div>{/each}
                 </dl>
-                <p class="hint">The agent and model saved for each tier in <a href="/account/gaffer">Gaffer settings</a>. The crew below starts from these; a saved agent this machine cannot run falls back to the outcome’s own agent. You can change them for this outcome below.</p>
+                <p class="hint">Change these for this outcome below or edit <a href="/account/gaffer">Gaffer settings</a>.</p>
                 {#if unavailableCrew.length}<p class="hint" role="status">{unavailableCrew.map(item => `${item.label} uses the outcome’s agent because ${chatToolName(item.tool)} is unavailable on this machine.`).join(' ')}</p>{/if}
               {:else if crewRead === 'failed'}
                 <p class="hint">Your Gaffer settings could not be read. Each stage will use the agent and model you choose below. <a href="/account/gaffer">Open Gaffer settings</a>.</p>
               {:else}
-                <p class="hint">No crew is saved in <a href="/account/gaffer">Gaffer settings</a> yet. Each stage will use the agent and model you choose below.</p>
+                <p class="hint">No crew is saved in <a href="/account/gaffer">Gaffer settings</a> yet.</p>
               {/if}
             </section>
           {/if}
@@ -2098,11 +2139,11 @@
      as the low Start from a template on a phone did, pushing the title and Close out of view; clip does not. */
   :global(dialog):has(.outcome){overflow:clip}
   .outcome{display:grid;gap:14px;min-width:0;font-size:14px;line-height:1.5}p{margin:0;overflow-wrap:anywhere}.hint{color:var(--muted)}.warning{color:var(--bad)}
-  .work-grid{display:grid;gap:14px;min-width:0;align-items:start}.work-main,.work-side{display:grid;gap:14px;min-width:0}
-  .work-foot{position:sticky;bottom:-20px;background:var(--card);border-top:1px solid var(--line);padding:10px 0;z-index:2}.work-foot p{flex-basis:100%}
-  @media(min-width:900px){.work-grid{grid-template-columns:minmax(0,1fr) minmax(280px,340px)}.work-side{padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}.work-foot{grid-column:1/-1}}
+  .work-grid{display:grid;min-width:0;align-items:start}.work-main,.work-side{display:grid;gap:14px;min-width:0}
+  .work-foot{border-top:1px solid var(--line);padding:12px 0}
+  @media(min-width:900px){.work-side{padding:18px;border-radius:12px;background:var(--card)}.work-foot{grid-column:1/-1}}
   form{display:grid;gap:12px;min-width:0}label{font-weight:600;display:grid;gap:6px;min-width:0}
-  form>.foot-actions,form>.foot{position:sticky;bottom:-20px;background:var(--card);border-top:1px solid var(--line);padding:10px 0;z-index:2}
+  form>.foot-actions,form>.foot{border-top:1px solid var(--line);padding:12px 0}
   textarea,input,select{font:inherit;font-weight:400;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-width:0;width:100%;max-width:100%;min-height:44px;box-sizing:border-box}textarea{resize:vertical}
   .pathway-choice{display:contents}
   .repo-field{display:grid;gap:6px;min-width:0}
@@ -2116,17 +2157,14 @@
   .plan{list-style:none;margin:0;padding:0;display:grid;gap:12px}.plan li{display:grid;gap:8px;padding:12px;border:1px solid var(--line);border-radius:12px;min-width:0}
   .plan-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.link{border:0;background:none;color:var(--accent-text);font:600 14px var(--sans);cursor:pointer;min-height:44px;padding:0 4px}
   .add{justify-self:start}.adding-head{margin:0;font:600 16px/1.4 var(--sans);overflow-wrap:anywhere}
-  .copied{color:var(--ink)}.copied:empty{position:absolute;width:0;height:0;overflow:hidden}
   .route{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}@media(max-width:640px){.route{grid-template-columns:1fr}}.route-way{position:relative;display:grid;gap:2px;align-content:start;padding:10px 14px 12px;border:1px solid var(--line);border-radius:10px;cursor:pointer}.route-way.on{background:var(--tint);border-color:var(--accent)}.route-way label{display:flex;align-items:center;gap:10px;min-height:28px;line-height:1.3;cursor:pointer}.route-way label::after{content:'';position:absolute;inset:0;border-radius:inherit}.route-way input{position:relative;z-index:1;width:18px;height:18px;min-height:0;margin:0;padding:0;flex:none;accent-color:var(--accent)}.route-way .hint{padding-left:28px;font-size:0.875rem;line-height:1.4}.route-way:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}.route-way:has(input:disabled){cursor:default;opacity:.6}@media(pointer:coarse){.route-way label{min-height:44px}}
-  .bring{margin:0;padding-left:22px;display:grid;gap:20px;min-width:0}.bring>li{min-width:0}.bring>li>*+*{margin-top:8px}.bring>li::marker{font-weight:600}.bring h3{margin:0;font:600 14px/1.5 var(--sans)}
-  .prompt{font:14px/1.5 var(--mono);resize:vertical}
   .field{display:grid;gap:6px;min-width:0;align-content:start}.objective-field{display:grid;gap:6px;min-width:0}.label-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:28px}.label-row .link{min-height:28px;font-size:0.875rem}@media(pointer:coarse){.label-row .link{min-height:44px}}.foot{display:grid;gap:8px}.foot>.foot-actions{padding:0}.foot .hint,.foot .warning{font-size:0.875rem}
-  .swap{display:grid;min-width:0}.swap-one{grid-area:1/1;display:grid;gap:12px;align-content:start;min-width:0}.swap-one.off{visibility:hidden}.ghost::before{content:attr(data-ghost)}
+  .swap{display:grid;min-width:0;gap:4px}
   .order-summary{padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--tint);color:var(--ink)}.order-summary .mark{color:var(--good);font-weight:700}.order-summary:focus-visible,.warning[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .order-line{color:var(--ink)}.order-problems{margin:0;padding-left:20px;display:grid;gap:4px;overflow-wrap:anywhere}.order-problems:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .order-notes{list-style:none;margin:0;padding:0;display:grid;gap:4px;color:var(--ink-soft)}.order-notes span{color:var(--warn);font-weight:700}
   .limit-editor summary{min-height:44px;display:list-item;align-content:center;cursor:pointer;font-variant-numeric:tabular-nums}.limit-editor summary span{color:var(--accent-text);margin-left:8px}
-  .steps{list-style:none;display:flex;gap:6px 18px;flex-wrap:wrap;margin:0;padding:0 0 12px;border-bottom:1px solid var(--line);color:var(--muted);font-size:0.875rem}.steps li{display:flex;align-items:center;gap:8px}.steps .n{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;border:1px solid var(--line-strong);font-variant-numeric:tabular-nums;font-size:0.875rem}.steps li[aria-current]{color:var(--ink);font-weight:600}.steps li[aria-current] .n,.steps li.done .n{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+  .steps{list-style:none;display:flex;gap:6px 18px;flex-wrap:wrap;margin:0;padding:0;color:var(--muted);font-size:0.875rem}.steps li{display:flex;align-items:center;gap:8px}.steps .n{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;border:1px solid var(--line-strong);font-variant-numeric:tabular-nums;font-size:0.875rem}.steps li[aria-current]{color:var(--ink);font-weight:600}.steps li[aria-current] .n,.steps li.done .n{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
   .crew-backup{grid-column:1/-1;display:grid;grid-template-columns:subgrid;gap:6px 10px;align-items:start}.crew-slot{align-self:start;line-height:44px;font-size:0.875rem;font-weight:600;color:var(--muted)}.crew-none{grid-column:3/-1;align-self:start;line-height:44px;font-size:0.875rem;color:var(--muted)}.crew-row select{width:100%;min-width:0}
   .balance{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr);align-items:center;gap:6px 10px;margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}.balance label{font-weight:600;line-height:1.3}.percent{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;color:var(--ink)}.percent input{width:5.5rem;min-height:44px;text-align:right;font-variant-numeric:tabular-nums}.balance+.hint{margin-top:8px}@media(max-width:479px){.balance{grid-template-columns:1fr}}
   .crew-more{grid-column:2/-1;justify-self:start;min-height:44px;font-size:0.875rem}.crew-spares-from{grid-column:2/-1;font-size:0.875rem;color:var(--muted)}.crew-reset{margin-left:auto}
@@ -2194,7 +2232,6 @@
   .issue{padding:0 6px 10px;color:var(--warn)}
   .issue.warning{color:var(--bad)}
   .review-policy{flex-basis:100%;color:var(--warn)}
-  .review-actions{position:sticky;bottom:-20px;background:var(--card);border-top:1px solid var(--line);padding:10px 0;z-index:2}
   @container (max-width:580px){
     .columns{display:none}
     .row{grid-template-columns:minmax(0,1fr) auto;gap:2px 8px}
@@ -2213,10 +2250,7 @@
   .sheet-row{display:grid;gap:6px 16px;min-width:0;padding-top:12px;border-top:1px solid var(--line)}.sheet-row>h4{margin:0;font-size:0.875rem;font-weight:600;color:var(--muted)}.sheet-row>div{display:grid;gap:8px;min-width:0}
   @media(min-width:720px){.sheet-row{grid-template-columns:96px minmax(0,1fr)}}
   .sheet-access{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;color:var(--ink-soft)}.sheet-access .link{min-height:28px}@media(pointer:coarse){.sheet-access .link{min-height:44px}}
-  .review-actions p{flex-basis:100%}
-  dialog.sheet-launch{margin:0 0 0 auto;width:min(420px,100vw);max-width:100vw;height:100dvh;max-height:100dvh;padding:16px 18px;border:0;border-left:1px solid var(--line-strong);background:var(--card);color:var(--ink);font-size:14px;line-height:1.5;overflow-y:auto}
-  dialog.sheet-launch[open]{display:grid;gap:14px;align-content:start}dialog.sheet-launch::backdrop{background:var(--scrim)}
-  .drawer-head{display:flex;justify-content:space-between;align-items:center;gap:12px}.drawer-head h4{margin:0;font-family:var(--serif);font-size:18px}
+  .access-head{display:flex;justify-content:space-between;align-items:center;gap:12px}.access-head h4{margin:0;font-family:var(--serif);font-size:18px}
   .steering{border:0;margin:0;padding:0;display:grid;gap:6px;min-width:0}.steering legend{font-weight:600;padding:0;margin-bottom:6px}
   .steering ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
   .steering li{display:grid;grid-template-columns:20px minmax(0,1fr);gap:2px 10px;align-items:start;padding:10px 14px;border:1px solid var(--line);border-radius:12px;min-width:0}
@@ -2227,4 +2261,67 @@
   .applied li{display:grid;grid-template-columns:20px minmax(0,1fr);gap:8px;overflow-wrap:anywhere}.applied .mark{font-weight:700;color:var(--good);text-align:center}.applied li.missed .mark{color:var(--warn)}
   button:focus-visible,a:focus-visible,summary:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   @media(max-width:559px){.pair,.pair.two{grid-template-columns:1fr}}
+  @media(min-width:900px) and (max-height:800px) {
+    .outcome .configuration { gap:6px; padding-block:12px }
+    .outcome .compose { row-gap:10px }
+    .outcome .route-way { padding-block:6px }
+    .outcome .compose .foot { padding-block:8px }
+  }
+  .compose,.work-grid { gap:clamp(14px,2vw,32px); grid-template-columns:minmax(0,1fr) }
+  .composer,.configuration { display:grid; align-content:start; gap:10px; min-width:0 }
+  .configuration { padding:16px 20px; background:var(--card); border-radius:12px }
+  .configuration .limit-editor { border-top:1px solid var(--line) }
+  .configuration .saved-crew { padding:0; background:none; border:0; gap:4px }
+  .configuration .saved-crew-list { font-size:.875rem }
+  .configuration .pair>*:only-child,.composer .pair>*:only-child { grid-column:1/-1 }
+  .compose h2,.label-row label { font:600 1.125rem/1.4 var(--sans); margin:0 }
+  .composer h2:not(:first-child) { margin-top:6px }
+  .composer:has(>h2) { gap:8px }
+  .composer:has(>h2)>textarea { min-height:6em; background:var(--card) }
+  .configuration { align-self:start }
+  @media(min-width:900px) and (max-height:800px) {
+    .compose .composer:has(>h2) { gap:5px }
+    .compose .composer:has(>h2)>textarea { min-height:5em }
+  }
+  .configuration .crew-row { grid-template-columns:minmax(0,1fr) }
+  .configuration :is(.crew-slot,.crew-source,.crew-none,.crew-more,.crew-spares-from) { grid-column:1/-1; line-height:1.5 }
+  .configuration .crew-backup { grid-template-columns:minmax(0,1fr) }
+  .objective-field { gap:12px }
+  textarea { field-sizing:content; min-height:7em; scroll-margin-block:88px }
+  .objective-field textarea { font:1rem/1.6 var(--sans); padding:18px; min-height:clamp(220px,35dvh,440px); border-color:var(--line-strong); background:var(--card); border-radius:12px }
+  .compose .foot { grid-column:1/-1; padding-right:64px }
+  .cancel { margin-right:auto }
+  .work-foot { align-items:center; justify-content:flex-end; padding-right:64px }
+  .work-foot :is(p,strong) { flex-basis:100% }
+  .work-foot button.primary { order:1 }
+  .work-foot button.quiet:last-child { margin-right:auto }
+  .work-side .sheet-row { grid-template-columns:minmax(0,1fr) }
+  .work-side .sheet-row:first-child { padding:0; border:0 }
+  .sheet-launch { display:grid; gap:12px }
+  @media(min-width:900px) {
+    .compose,.work-grid { grid-template-columns:minmax(0,1.85fr) minmax(360px,1fr) }
+    .compose { row-gap:16px }
+    .compose .foot { grid-template-columns:minmax(0,1fr) auto; align-items:center }
+    .compose .foot>*:not(.swap,.foot-actions) { grid-column:1/-1 }
+    .compose .foot-actions { grid-column:2 }
+
+    .compose .pair.full>.f-project { grid-column:1/-1 }
+    .configuration .pair { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 12px }
+    .configuration .pair>* { grid-column:span 1 }
+    .configuration .pair.full:has(.f-machine)>.f-machine { grid-column:1/-1 }
+  }
+  @media(max-width:899px) {
+    .compose .foot,.work-foot { padding-right:0 }
+    .configuration { padding:14px }
+    .label-row { flex-wrap:wrap; gap:4px }
+  }
+  @media(max-width:640px) {
+    .route-way { padding:8px 12px }
+    .route-way label { min-height:26px }
+    .route-way .hint { line-height:1.3 }
+    .foot-actions button,.work-foot button { width:100% }
+    .steps { gap:10px }
+    .steps li { gap:5px }
+    .objective-field textarea { min-height:11em }
+  }
 </style>

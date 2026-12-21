@@ -48,8 +48,8 @@ try {
   machine.capabilities.acpAgents = [{ ...codexChat, state: 'unverified', modes: undefined }]
   await page.goto(`${base}/sessions?agent=${A}`)
   await page.getByRole('button', { name: 'Start a new session', exact: true }).first().click()
-  await page.getByRole('dialog', { name: 'New session', exact: true }).getByRole('button', { name: 'Agent session', exact: true }).click()
-  const dark = page.getByRole('dialog', { name: 'Start an agent', exact: true })
+  await page.getByRole('region', { name: 'New session', exact: true }).getByRole('button', { name: 'Agent session', exact: true }).click()
+  const dark = page.getByRole('region', { name: 'Start an agent', exact: true })
   await dark.getByRole('combobox', { name: 'Agent', exact: true }).selectOption({ label: 'Codex' })
   await expect(dark.getByRole('combobox', { name: 'Session', exact: true })).toHaveCount(0)
   await dark.getByRole('button', { name: 'Close', exact: true }).click()
@@ -59,8 +59,8 @@ try {
   machine.capabilities.acpAgents = [{ ...codexChat, minimumVersion: '1.13.1', modes: ['read-only', 'agent'] }]
   await page.goto(`${base}/sessions?agent=${A}`)
   await page.getByRole('button', { name: 'Start a new session', exact: true }).first().click()
-  await page.getByRole('dialog', { name: 'New session', exact: true }).getByRole('button', { name: 'Agent session', exact: true }).click()
-  const older = page.getByRole('dialog', { name: 'Start an agent', exact: true })
+  await page.getByRole('region', { name: 'New session', exact: true }).getByRole('button', { name: 'Agent session', exact: true }).click()
+  const older = page.getByRole('region', { name: 'Start an agent', exact: true })
   await older.getByRole('combobox', { name: 'Agent', exact: true }).selectOption({ label: 'Codex' })
   await expect(older.getByText('Codex starts in the mode where it runs commands inside its sandbox and asks before one leaves it.', { exact: false })).toBeVisible()
   await expect(older.getByText('starts read only', { exact: false })).toHaveCount(0)
@@ -70,8 +70,8 @@ try {
   machine.capabilities.acpAgents = [{ ...codexChat, modes: [] }]
   await page.goto(`${base}/sessions?agent=${A}`)
   await page.getByRole('button', { name: 'Start a new session', exact: true }).first().click()
-  await page.getByRole('dialog', { name: 'New session', exact: true }).getByRole('button', { name: 'Agent session', exact: true }).click()
-  const unknown = page.getByRole('dialog', { name: 'Start an agent', exact: true })
+  await page.getByRole('region', { name: 'New session', exact: true }).getByRole('button', { name: 'Agent session', exact: true }).click()
+  const unknown = page.getByRole('region', { name: 'Start an agent', exact: true })
   await unknown.getByRole('combobox', { name: 'Agent', exact: true }).selectOption({ label: 'Codex' })
   await expect(unknown.getByText('Codex asks you according to its approvals mode', { exact: false })).toBeVisible()
   await expect(unknown.getByText('starts read only', { exact: false })).toHaveCount(0)
@@ -82,8 +82,8 @@ try {
   machine.capabilities.acpAgents = [codexChat]
   await page.goto(`${base}/sessions?agent=${A}`)
   await page.getByRole('button', { name: 'Start a new session', exact: true }).first().click()
-  await page.getByRole('dialog', { name: 'New session', exact: true }).getByRole('button', { name: 'Agent session', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'Start an agent', exact: true })
+  await page.getByRole('region', { name: 'New session', exact: true }).getByRole('button', { name: 'Agent session', exact: true }).click()
+  const dialog = page.getByRole('region', { name: 'Start an agent', exact: true })
   await dialog.getByRole('combobox', { name: 'Agent', exact: true }).selectOption({ label: 'Codex' })
   await expect(dialog.getByRole('combobox', { name: 'Session', exact: true })).toHaveValue('reet')
   await expect(dialog.getByText('Codex starts read only and asks before it changes a file.', { exact: false })).toBeVisible()

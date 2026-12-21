@@ -51,9 +51,9 @@ async function open({width, theme, extra, answers, routes = {}, known = [], vmEx
  const toggle = page.locator('.workspace-actions [aria-controls="terminal-sessions"]')
  await expect(async () => { if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click(); await expect(entry).toBeVisible({timeout:1000}) }).toPass()
  await entry.click()
- await page.getByRole('dialog', {name:'New session', exact:true}).getByRole('button', {name:terminal ? 'Terminal session' : 'Agent session', exact:true}).click()
- if (terminal) return {...opened, dialog:page.getByRole('dialog', {name:'New terminal session', exact:true}), seen}
- const dialog = page.getByRole('dialog', {name:'Start an agent', exact:true})
+ await page.getByRole('region', {name:'New session', exact:true}).getByRole('button', {name:terminal ? 'Terminal session' : 'Agent session', exact:true}).click()
+ if (terminal) return {...opened, dialog:page.getByRole('region', {name:'New terminal session', exact:true}), seen}
+ const dialog = page.getByRole('region', {name:'Start an agent', exact:true})
  await dialog.getByRole('combobox', {name:'Project', exact:true}).selectOption({label:'A repository from GitHub…'})
  return {...opened, dialog, seen}
 }
@@ -446,7 +446,7 @@ try {
    await page.goto(base)
    await page.getByRole('region', {name:'Your machines', exact:true}).getByRole('button', {name:'New on studio'}).click()
    await page.getByRole('menu', {name:'studio'}).getByRole('menuitem', {name:'New terminal'}).click()
-   const dialog = page.getByRole('dialog', {name:'New terminal session', exact:true})
+   const dialog = page.getByRole('region', {name:'New terminal session', exact:true})
    await expect(runs(dialog).getByRole('radio', {name:'On the machine', exact:true})).toBeChecked()
    await runs(dialog).getByRole('radio', {name:'In a reet microVM', exact:true}).check()
    await dialog.getByRole('button', {name:'New terminal', exact:true}).click()
@@ -496,8 +496,8 @@ try {
    await page.goto(base)
    const terminalIn = async () => {
     await page.getByRole('complementary', {name:'Projects'}).getByRole('listitem').filter({hasNotText:'vm-a41f'}).getByRole('button', {name:'New session in site'}).click()
-    await page.getByRole('dialog', {name:'New session in site', exact:true}).getByRole('button', {name:'Terminal session', exact:true}).click()
-    return page.getByRole('dialog', {name:'New terminal session', exact:true})
+    await page.getByRole('region', {name:'New session in site', exact:true}).getByRole('button', {name:'Terminal session', exact:true}).click()
+    return page.getByRole('region', {name:'New terminal session', exact:true})
    }
    let dialog = await terminalIn()
    await expect(runs(dialog).getByRole('radio', {name:'In a reet microVM', exact:true})).toBeChecked()

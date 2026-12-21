@@ -108,16 +108,16 @@ const open=async(width,theme,over={},extra={})=>{
 }
 const noOverflow=async page=>expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true)
 // The dialog's own content must not scroll sideways either.
-const dialogFits=async page=>{expect(await page.locator('dialog[open] [data-shell-body]').last().evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);expect(await page.locator('dialog[open]').last().evaluate(el=>{const r=el.getBoundingClientRect();return r.left>=0&&r.right<=document.documentElement.clientWidth})).toBe(true)}
-// The dialog's frame must not have been scrolled: its title and Close stay in view.
-const titleInView=async dialog=>expect(await dialog.evaluate(el=>{const h=el.querySelector('header'),r=h.getBoundingClientRect(),d=el.getBoundingClientRect();return el.scrollTop===0&&r.top>=d.top-1&&r.bottom<=innerHeight&&r.top>=0})).toBe(true)
+const dialogFits=async page=>{expect(await page.locator('.launch-page, dialog[open] [data-shell-body]').last().evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);expect(await page.locator('.launch-page, dialog[open]').last().evaluate(el=>{const r=el.getBoundingClientRect();return r.left>=0&&r.right<=document.documentElement.clientWidth})).toBe(true)}
+// Page headings move with the document and remain reachable.
+const checkHeading=async page=>expect(await page.locator('header').evaluate(el=>getComputedStyle(el).position)).toBe('static')
 // Every control in the open dialog is at least 44 px tall on a phone.
 async function targets(page){
-  const small=await page.evaluate(()=>[...document.querySelectorAll('dialog[open]:last-of-type :is(button,select,input:not([type=checkbox]):not([type=radio]),textarea,summary,a[href])')].filter(el=>{const r=el.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(el).visibility!=='hidden'&&!(el.matches('a')&&getComputedStyle(el).display==='inline')&&!el.closest('details:not([open]) > :not(summary)')}).map(el=>({name:(el.getAttribute('aria-label')||el.textContent||el.tagName).trim().slice(0,40),h:Math.round(el.getBoundingClientRect().height)})).filter(item=>item.h<44))
+  const small=await page.evaluate(()=>[...document.querySelectorAll(':is(.launch-page,dialog[open]:last-of-type) :is(button,select,input:not([type=checkbox]):not([type=radio]),textarea,summary,a[href])')].filter(el=>{const r=el.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(el).visibility!=='hidden'&&!(el.matches('a')&&getComputedStyle(el).display==='inline')&&!el.closest('details:not([open]) > :not(summary)')}).map(el=>({name:(el.getAttribute('aria-label')||el.textContent||el.tagName).trim().slice(0,40),h:Math.round(el.getBoundingClientRect().height)})).filter(item=>item.h<44))
   expect(small).toEqual([])
 }
 // Scrolls the open dialog's own body so a part of it is at the top, for a capture.
-const scrollTo=async(page,selector)=>page.locator('dialog[open]').last().locator('[data-shell-body]').evaluate((body,sel)=>{const t=body.querySelector(sel);body.scrollTop+=t.getBoundingClientRect().top-body.getBoundingClientRect().top-8},selector)
+const scrollTo=async(page,selector)=>page.locator('.launch-page, dialog[open]').last().locator(selector).first().evaluate(el=>el.scrollIntoView())
 const shot=async(page,name,width,theme)=>{await page.mouse.move(0,0);await page.screenshot({path:`${shots}/${name}-${width}-${theme}.png`})}
 const focused=page=>page.evaluate(()=>{const el=document.activeElement;return el?(el.getAttribute('aria-label')||el.textContent||el.tagName).trim().replace(/\s+/g,' '):''})
 async function tabTo(page,name,max=60){
@@ -126,9 +126,9 @@ async function tabTo(page,name,max=60){
   throw new Error(`Tab never reached “${name}”: ${seen.join(' | ')}`)
 }
 const FINISHED=`${base}/factory?pipeline=${oid}.a`
-const templatesDialog=page=>page.getByRole('dialog',{name:/^(Templates|CSV export|Renamed export)$/})
-const outcomeDialog=page=>page.getByRole('dialog',{name:'New Factory outcome',exact:true})
-const openTemplates=async page=>{await page.goto(base+'/factory');await page.getByRole('button',{name:'Templates',exact:true}).click();return page.locator('dialog[open]').first()}
+const templatesDialog=page=>page.getByRole('region',{name:/^(Templates|CSV export|Renamed export)$/})
+const outcomeDialog=page=>page.getByRole('region',{name:'New Factory outcome',exact:true})
+const openTemplates=async page=>{await page.goto(base+'/factory');await page.getByRole('button',{name:'Templates',exact:true}).click();return templatesDialog(page)}
 
 try{
   for(const [width,theme] of [[1280,'light'],[390,'dark']]){
@@ -241,7 +241,7 @@ try{
         await expect(dialog).toContainText('To change the plan, start from it, adjust, and save the finished outcome as a new version.')
         await shot(page,'template-page',width,theme)
         await scrollTo(page,'.limits');await shot(page,'template-page-plan',width,theme)
-        await dialog.locator('[data-shell-body]').evaluate(el=>{el.scrollTop=0})
+        await page.evaluate(()=>window.scrollTo(0,0))
         if(!wide)await targets(page)
         // Any two versions can be compared.
         await expect(dialog.getByRole('region',{name:'Compare versions'})).toContainText('Version 2 to version 3')
@@ -259,7 +259,7 @@ try{
         await dialog.getByRole('combobox',{name:'From',exact:true}).selectOption('2');await dialog.getByRole('combobox',{name:'To',exact:true}).selectOption('3')
         await expect.poll(()=>f.box.diffs.at(-1)).toBe('2-3')
         await scrollTo(page,'section.compare');await shot(page,'compare',width,theme)
-        await dialog.locator('[data-shell-body]').evaluate(el=>{el.scrollTop=0})
+        await page.evaluate(()=>window.scrollTo(0,0))
         // An older version is read as it was, and says it is not the latest.
         // Changing the version leaves the focus on the list of versions, and says so in the page's one status line.
         const statuses=await dialog.locator('[role=status]').count()
@@ -301,8 +301,8 @@ try{
         await expect(saved).toBeVisible()
         // The form is gone, so the focus is on the notice, which is in view inside the dialog with its title.
         await expect(saved).toBeFocused()
-        expect(await saved.evaluate(el=>{const r=el.getBoundingClientRect(),b=el.closest('[data-shell-body]').getBoundingClientRect();return r.top>=b.top&&r.bottom<=b.bottom})).toBe(true)
-        await titleInView(page.locator('dialog[open]').last())
+        expect(await saved.evaluate(el=>{const r=el.getBoundingClientRect(),b={top:0,bottom:innerHeight};return r.top>=b.top&&r.bottom<=b.bottom})).toBe(true)
+        await checkHeading(page.locator('.launch-page, dialog[open]').last())
         await expect(dialog.getByRole('heading',{name:'Renamed export',level:3})).toBeVisible()
         expect(f.box.edits.map(e=>e.baseVersion)).toEqual([3,4])
         expect(f.box.edits[1].requestId).toMatch(/^[0-9a-f]{32}$/)
@@ -376,9 +376,9 @@ try{
         await scrollTo(page,'.limits');await shot(page,'use-latest-plan-merge-limits',width,theme)
         await scrollTo(page,'.criteria');await shot(page,'use-latest-marks',width,theme)
         await scrollTo(page,'.access');await shot(page,'use-latest-access',width,theme)
-        await outcome.locator('[data-shell-body]').evaluate(el=>{el.scrollTop=0})
-        await outcome.locator('[data-shell-body]').evaluate(el=>{el.scrollTop=el.scrollHeight});await shot(page,'use-latest-end',width,theme)
-        await outcome.locator('[data-shell-body]').evaluate(el=>{el.scrollTop=0})
+        await page.evaluate(()=>window.scrollTo(0,0))
+        await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight));await shot(page,'use-latest-end',width,theme)
+        await page.evaluate(()=>window.scrollTo(0,0))
         if(!wide)await targets(page)
         // The crew is chosen here as for any plan: the editor and the effort are there.
         await expect(outcome.locator('details.crew summary')).toContainText('Choose who does what')
@@ -445,7 +445,7 @@ try{
         const outcome=outcomeDialog(page)
         await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill('Something typed first.')
         await outcome.getByRole('button',{name:'Start from a template',exact:true}).click()
-        const picker=page.getByRole('dialog',{name:'Templates',exact:true})
+        const picker=page.getByRole('region',{name:'Templates',exact:true})
         await expect(picker.getByText('Not used yet')).toBeVisible()
         await shot(page,'start-from-template',width,theme)
         await picker.getByRole('button',{name:'Use CSV export',exact:true}).click()
@@ -482,8 +482,8 @@ try{
         await outcome.getByRole('radio',{name:'Gaffer decides',exact:true}).check()
         await shot(page,'skill-gap',width,theme)
         await scrollTo(page,'.gap');await shot(page,'skill-gap-marks',width,theme)
-        await outcome.locator('[data-shell-body]').evaluate(el=>{el.scrollTop=0})
-        await outcome.locator('[data-shell-body]').evaluate(el=>{el.scrollTop=el.scrollHeight});await shot(page,'skill-gap-end',width,theme)
+        await page.evaluate(()=>window.scrollTo(0,0))
+        await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight));await shot(page,'skill-gap-end',width,theme)
         await outcome.getByRole('checkbox',{name:/Start without these skills/}).check()
         await expect(start).toBeEnabled()
         f.box.launchFail='skills'
@@ -622,7 +622,7 @@ try{
         f.box.codexGone=true
         await outcome.getByRole('button',{name:'Back',exact:true}).click()
         await outcome.getByRole('button',{name:'Start from a template',exact:true}).click()
-        await page.getByRole('dialog',{name:'Templates',exact:true}).getByRole('button',{name:'Use CSV export',exact:true}).click()
+        await page.getByRole('region',{name:'Templates',exact:true}).getByRole('button',{name:'Use CSV export',exact:true}).click()
         // The verify stage the template's criteria add runs on the Heavy crew too, so it is named with Review.
         await expect(causes.first()).toHaveText(/^✕ Cannot start · Heavy crew, used by Review and Verify\. Codex is not on workshop now\. Choose who does what\s?for the Heavy crew$/)
         await expect(start).toBeDisabled()
@@ -630,10 +630,10 @@ try{
         await shot(page,'crew-blocked',width,theme)
         await causes.first().getByRole('button',{name:'Choose who does what for the Heavy crew',exact:true}).click()
         await expect(outcome.locator('details.crew')).toHaveAttribute('open','')
-        await titleInView(page.locator('dialog[open]').last())
+        await checkHeading(page.locator('.launch-page, dialog[open]').last())
         const heavy=outcome.getByRole('combobox',{name:'Heavy agent',exact:true})
         await expect(heavy).toBeFocused()
-        await titleInView(page.locator('dialog[open]').last())
+        await checkHeading(page.locator('.launch-page, dialog[open]').last())
         await shot(page,'crew-title-in-view',width,theme)
         await heavy.selectOption('claude')
         await expect(start).toBeEnabled()
@@ -668,7 +668,7 @@ try{
       await page.getByRole('heading',{name:'Factory',level:1}).waitFor()
       await tabTo(page,'Templates')
       await page.keyboard.press('Enter')
-      const dialog=page.getByRole('dialog',{name:'Templates',exact:true})
+      const dialog=page.getByRole('region',{name:'Templates',exact:true})
       await expect(dialog).toBeVisible()
       await tabTo(page,'CSV export')
       await tabTo(page,'Use CSV export')
@@ -683,7 +683,7 @@ try{
     const {w,page}=await open(1280,'light')
     try{
       await page.goto(`${base}/factory?template=${tid}`)
-      await page.getByRole('dialog',{name:'Templates',exact:true}).getByRole('button',{name:'Use version 3',exact:true}).click()
+      await page.getByRole('region',{name:'Templates',exact:true}).getByRole('button',{name:'Use version 3',exact:true}).click()
       await expect(outcomeDialog(page)).toBeVisible()
       expect(page.url()).not.toContain('template=')
     }finally{await w.context.close()}
@@ -697,9 +697,10 @@ try{
       await page.getByRole('button',{name:'New Factory outcome',exact:true}).first().click()
       const outcome=outcomeDialog(page)
       await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'billing · workshop'})
+      await outcome.locator('details.advanced > summary').click()
       await expect(outcome.getByText(/microVM/).first()).toBeVisible()
       await outcome.getByRole('button',{name:'Start from a template',exact:true}).click()
-      await page.getByRole('dialog',{name:'Templates',exact:true}).getByRole('button',{name:'Use CSV export',exact:true}).click()
+      await page.getByRole('region',{name:'Templates',exact:true}).getByRole('button',{name:'Use CSV export',exact:true}).click()
       await expect(outcome.getByText('CSV export',{exact:true}).first()).toBeVisible()
       await expect(outcome.getByText(/microVM/)).toHaveCount(0)
       await expect(outcome.getByRole('radiogroup',{name:'Runs',exact:true})).toHaveCount(0)
@@ -717,7 +718,7 @@ try{
       const outcome=outcomeDialog(page)
       await expect(outcome.getByRole('list',{name:'Stages of Export API'})).toBeVisible()
       await noOverflow(page);await dialogFits(page)
-      const wide=await page.evaluate(()=>[...document.querySelectorAll('dialog[open]:last-of-type *')].filter(el=>el.getBoundingClientRect().right>document.documentElement.clientWidth+1).length)
+      const wide=await page.evaluate(()=>[...document.querySelectorAll(':is(.launch-page,dialog[open]:last-of-type) *')].filter(el=>el.getBoundingClientRect().right>document.documentElement.clientWidth+1).length)
       expect(wide).toBe(0)
       await targets(page)
     }finally{await w.context.close()}
@@ -733,7 +734,7 @@ try{
       await expect(outcomeDialog(page).locator('details.pipeline').nth(1)).toHaveAttribute('open','')
       await shot(page,'changes-other',width,theme)
       await changes.getByRole('button',{name:'Compare the versions',exact:true}).click()
-      const page2=page.getByRole('dialog',{name:'Templates',exact:true})
+      const page2=page.getByRole('region',{name:'Templates',exact:true})
       await expect(page2.getByRole('heading',{name:'CSV export',level:3})).toBeVisible()
       await expect(page2.getByRole('region',{name:'Compare versions'})).toBeVisible()
     }finally{await w.context.close()}

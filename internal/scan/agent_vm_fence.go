@@ -124,6 +124,9 @@ func (s *vmSettings) egressConfig(controller string, relays []string, kept map[s
 // the real sign-ins unfenced, the stand-ins, plain values and REET_EGRESS_CA fenced. A fenced start saves the
 // settings first, as their authority may have rolled. o carries a folder to copy into a new VM.
 func vmStart(ctx context.Context, config, version string, c agentConfig, h *vmhost.Host, name string, unfenced bool, o vmhost.StartOptions) (map[string]string, error) {
+	if err := vmFreshGHLogin(config, &c); err != nil {
+		return nil, err
+	}
 	_, values := c.VMs.signIns()
 	o.Fenceable = c.VMs != nil && c.VMs.TemplateFenceable
 	if unfenced || c.VMs == nil || !c.VMs.Fence {
@@ -155,6 +158,29 @@ func vmStart(ctx context.Context, config, version string, c agentConfig, h *vmho
 	o.Fence = &cfg
 	_, err = h.StartWith(name, o)
 	return values, err
+}
+
+// vmFreshGHLogin reads this machine's gh sign-in again when GH_TOKEN is it, and keeps a new one, so a VM is handed
+// the sign-in gh has now rather than the one it had when it was handed. Signed out, the one kept is handed still.
+func vmFreshGHLogin(config string, c *agentConfig) error {
+	if c.VMs == nil || !c.VMs.GHLogin {
+		return nil
+	}
+	token := vmGHToken()
+	if token == "" || token == c.VMs.SignIns["GH_TOKEN"] || vmhost.ValidSignIn("GH_TOKEN", token) != nil {
+		return nil
+	}
+	return editAgentConfig(config, func(s *agentConfig) error {
+		if s.VMs == nil {
+			return nil
+		}
+		if s.VMs.GHLogin && s.VMs.SignIns["GH_TOKEN"] != "" {
+			s.VMs.SignIns["GH_TOKEN"] = token
+		}
+		vms := *s.VMs
+		c.VMs = &vms
+		return nil
+	})
 }
 
 // vmSpliced is the controller's host:port from the enrolment, which a fenced VM's proxy splices unread. It never

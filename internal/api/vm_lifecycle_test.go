@@ -266,3 +266,142 @@ func TestRemovingAClonedVMProjectSaysItsVMStays(t *testing.T) {
 		t.Fatal(code, out)
 	}
 }
+
+// startOn reserves a session on agent in dir under the gate, as a start does.
+func (f *browseAPI) startOn(t *testing.T, agent, dir string) error {
+	t.Helper()
+	return f.srv.s.startUnlessRemoving(f.uid, agent, terminalproto.Create{Dir: dir}, func() {
+		f.openSession(t, agent, dir, terminalproto.Running, "")
+	})
+}
+
+// Its work came back once, someone started it again on its host, and what it holds now cannot come back while the
+// branch from the first time is there. No second try destroys it, and the first work is still there to merge.
+func TestAVMWithMoreWorkThanCameBackIsNeverDestroyedByTryingAgain(t *testing.T) {
+	const why = "The branch reet/vm-vm-1 is already in the folder. The VM is kept: start it again on Machines."
+	f, vm, like, _ := copiedVMOn(t, vmAgainCaps(), func(op terminalproto.VMEnd) terminalproto.VMEndResult {
+		return terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: why}
+	})
+	if err := f.st.PutProjectWorkFor(f.uid, store.WorkItem{ProjectID: like.ID, Host: f.agent, Dir: like.Dir, VM: "vm-1", Branch: "reet/vm-vm-1", Files: 1}); err != nil {
+		t.Fatal(err)
+	}
+	for try := 1; try <= 2; try++ {
+		if code, out := f.destroy(t, vm.ID); code != http.StatusConflict || out["code"] != "copy_bring_failed" {
+			t.Fatalf("try %d: %d %v", try, code, out)
+		}
+	}
+	for _, sent := range f.vmEndsSent() {
+		if sent.Bring == nil {
+			t.Fatalf("its host was asked to destroy it: %+v", sent)
+		}
+	}
+	if away, err := f.srv.s.copiesAway(f.uid, []string{f.agent}); err != nil || !strings.Contains(away, "vm-1") {
+		t.Fatalf("removing its machine warns of %q, %v", away, err)
+	}
+	if item := f.work(t); len(item) != 1 || item[0].Branch != "reet/vm-vm-1" || item[0].Files != 1 || item[0].Failure != why {
+		t.Fatalf("waiting: %+v", item)
+	}
+	// It may be started again, to get at what it holds, and the first work still waits.
+	f.answering(func(terminalproto.Body) terminalproto.Body { return terminalproto.VMMakeResult{} })
+	if code, out := f.control(t, vm.ID, "start"); code != http.StatusOK {
+		t.Fatal(code, out)
+	}
+	if item := f.work(t); len(item) != 1 || item[0].Branch != "reet/vm-vm-1" || item[0].Failure != "" {
+		t.Fatalf("waiting once it runs: %+v", item)
+	}
+}
+
+// A person took the VM up and is done with it for now: what it holds is theirs, and no look says what that is.
+func TestTheSweepLeavesAVMSomeoneHasUsed(t *testing.T) {
+	f := vmDestroyFixture(t, vmEndCaps())
+	f.answering(func(terminalproto.Body) terminalproto.Body { return terminalproto.VMEndResult{} })
+	vm := f.addVM(t, f.agent, "vm-left")
+	if err := f.st.VMMaking(f.uid, f.agent, "vm-left"); err != nil {
+		t.Fatal(err)
+	}
+	f.connect(t, vm.ID, cloneRemoveCaps())
+	f.openSession(t, vm.ID, "/home/ubuntu", terminalproto.Exited, "")
+	f.srv.s.sweepUnfinishedVMs(time.Now().Add(vmMakingWait + time.Minute))
+	if sent := f.vmEndsSent(); len(sent) != 0 {
+		t.Fatalf("its host was asked %+v", sent)
+	}
+	if making, _ := f.st.VMsMaking(); len(making) != 0 {
+		t.Fatalf("still looked for: %+v", making)
+	}
+}
+
+// Whichever way a VM is ended, no session starts on it meanwhile, and one may again when it stayed.
+func TestNoSessionStartsOnAVMWhileItIsEnded(t *testing.T) {
+	f := vmDestroyFixture(t, vmEndCaps())
+	vm := f.addVM(t, f.agent, "vm-1")
+	f.connect(t, vm.ID, cloneRemoveCaps())
+	f.answering(func(body terminalproto.Body) terminalproto.Body {
+		if _, ok := body.(terminalproto.VMEnd); !ok {
+			return nil
+		}
+		if err := f.startOn(t, vm.ID, "/home/ubuntu"); !errors.Is(err, errProjectRemoving) {
+			t.Errorf("a session while its host destroys it: %v", err)
+		}
+		return terminalproto.VMEndResult{Reason: terminalproto.VMMakeBusy}
+	})
+	if code, out := f.destroy(t, vm.ID); code != http.StatusConflict {
+		t.Fatal(code, out)
+	}
+	if err := f.startOn(t, vm.ID, "/home/ubuntu"); err != nil {
+		t.Fatalf("once it stayed: %v", err)
+	}
+}
+
+// Taken out by a person, a clone's folder is no place to start in either.
+func TestNoSessionStartsInACloneWhileItIsDeleted(t *testing.T) {
+	f := browseAPIFixture(t, cloneRemoveCaps())
+	p := f.clonedProject(t)
+	f.answering(func(body terminalproto.Body) terminalproto.Body {
+		if _, ok := body.(terminalproto.RepoCloneRemove); !ok {
+			return nil
+		}
+		if err := f.startOn(t, f.agent, p.Dir); !errors.Is(err, errProjectRemoving) {
+			t.Errorf("a session while it is deleted: %v", err)
+		}
+		return terminalproto.RepoCloneRemoved{Dir: p.Dir}
+	})
+	if code, out := f.remove(t, f.cookie, p.ID, deleteCloneBody(cloneFingerprint), ""); code != http.StatusOK {
+		t.Fatal(code, out)
+	}
+}
+
+// The look at a clone takes a while and removes nothing: a session may start during it, and then nothing is removed.
+func TestASessionStartsWhileTheSweepIsOnlyLooking(t *testing.T) {
+	f := browseAPIFixture(t, cloneRemoveCaps())
+	p := f.temporaryProject(t)
+	f.answering(func(body terminalproto.Body) terminalproto.Body {
+		if _, ok := body.(terminalproto.RepoCloneStatus); !ok {
+			return nil
+		}
+		if err := f.startOn(t, f.agent, p.Dir); err != nil {
+			t.Errorf("a session while the sweep looks: %v", err)
+		}
+		return cleanClone()
+	})
+	f.srv.s.sweepTemporaryProjects(later())
+	if sent := f.removesSent(); len(sent) != 0 {
+		t.Fatalf("the clone was deleted under it: %+v", sent)
+	}
+}
+
+func TestAKeptVMWaitsForItsTurnOnABusyHost(t *testing.T) {
+	wait, every := vmBusyWait, vmBusyEvery
+	vmBusyWait, vmBusyEvery = time.Minute, time.Millisecond
+	t.Cleanup(func() { vmBusyWait, vmBusyEvery = wait, every })
+	f, vm, _ := keptVM(t, vmAgainCaps())
+	var asked atomic.Int32
+	f.answering(func(terminalproto.Body) terminalproto.Body {
+		if asked.Add(1) < 3 {
+			return terminalproto.VMMakeResult{Reason: terminalproto.VMMakeBusy}
+		}
+		return terminalproto.VMMakeResult{}
+	})
+	if code, out := f.control(t, vm.ID, "start"); code != http.StatusOK || asked.Load() != 3 {
+		t.Fatal(asked.Load(), code, out)
+	}
+}

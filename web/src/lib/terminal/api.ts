@@ -400,8 +400,8 @@ export function startReadiness(machine?: TerminalMachine): string {
   const why = readiness(machine)
   return why === KEPT_SENTENCE ? '' : why
 }
-/** How long a start waits when its microVM has to start first: the controller gives the host and the VM about four minutes. */
-export const KEPT_START_MS = 300000
+/** How long a start waits when its microVM has to start first: the controller waits three minutes for a busy host and about five for the VM. */
+export const KEPT_START_MS = 510000
 
 /** A machine card's sentence: an enrolled machine the terminal list does not know yet has not connected for terminals. */
 export function cardReadiness(machine?: TerminalMachine): string {

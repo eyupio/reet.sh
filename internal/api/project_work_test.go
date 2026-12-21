@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/eyupio/reet.sh/internal/store"
@@ -139,6 +140,18 @@ func TestProjectWorkThatCannotBeAskedIsKept(t *testing.T) {
 	}
 	if len(f.work(t)) != 1 || len(older.work(t)) != 1 || len(older.sentRequests()) != 0 {
 		t.Fatal("the work was not kept")
+	}
+}
+
+// A machine that went after it was asked may have done it.
+func TestWorkWhoseMachineWentAfterItWasAskedMayBeDone(t *testing.T) {
+	f, item := workWaiting(t, terminalproto.ProjectWorkResult{})
+	f.answering(func(terminalproto.Body) terminalproto.Body {
+		go f.peers[f.agent].Close()
+		return nil
+	})
+	if code, out := f.actOn(t, item.ID, "merge"); code != http.StatusConflict || !strings.Contains(out["error"].(string), "the work may or may not be done") {
+		t.Fatal(code, out)
 	}
 }
 

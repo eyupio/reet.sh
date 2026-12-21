@@ -794,7 +794,7 @@ func (s *server) folderProjectDelete(w http.ResponseWriter, r *http.Request) {
 				writeErrCode(w, http.StatusConflict, "vm_not_destroyed", "", sentence, "")
 				return
 			}
-			_ = s.st.DeleteProjectWorkFor(uid, host.ID+"/"+name)
+			s.forgetBringFailure(uid, host.ID+"/"+name)
 			detail := folderAuditDetail(p, names)
 			detail["vm"], detail["lostWork"] = name, folder
 			s.event(uid, eventSource(r), "project-remove", "", detail)
@@ -827,6 +827,11 @@ func (s *server) folderProjectDelete(w http.ResponseWriter, r *http.Request) {
 			folderRefusal(store.ErrFolderProjectChanged, machine).write(w)
 			return
 		}
+		if !claimTemporary(uid, p) {
+			writeErrCode(w, http.StatusConflict, "project_removing", "", sentenceTemporaryRemoving, "")
+			return
+		}
+		defer releaseTemporary(uid, p.ID)
 		removed, refusal := s.removeProjectClone(uid, p, machine, in.Fingerprint)
 		if refusal != nil {
 			if refusal.code == "clone_unconfirmed" {

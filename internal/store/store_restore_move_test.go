@@ -258,3 +258,25 @@ func TestAPublicURLThatIsNotAPlainOriginIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// A restored copy may hold a start that was under way: its VM may be in use by now, and is not swept.
+func TestARestoreForgetsTheStartsUnderWay(t *testing.T) {
+	path := movingFixture(t)
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO vm_making(user_id,host,name,created_at) SELECT user_id,id,'vm-1',1 FROM sync_agents LIMIT 1`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if !strings.Contains(dump(t, path)["vm_making"], "vm-1") {
+		t.Fatal("the copy holds no start")
+	}
+	if _, err := AdaptDatabaseFile(context.Background(), path, AdaptOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if left := dump(t, path)["vm_making"]; strings.Contains(left, "vm-1") {
+		t.Fatalf("left: %s", left)
+	}
+}

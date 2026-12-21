@@ -29,12 +29,16 @@ Both reviews were then repeated on the result, and what they found is fixed too:
   one; the renewal token follows no redirect.
 - **The fence:** each stream has its own 256 KiB upload window; paths may hold spaces and letters of any script;
   LFS and release hosts are in the base list, which is copied only to a machine with no list of its own.
+- **The controller:** a VM that worked on after its work landed is never destroyed by trying again (its item keeps the
+  branch and says why the rest did not come back); no session starts on a VM while it is ended, whoever ends it, and one
+  may start while the sweep only looks; a VM someone used is not swept as unfinished, nor after a restore; a kept VM's
+  start waits for a busy host too.
 - **The template:** a timer sets the guest's clock by its hardware clock, and a checkout whose LFS files cannot be
   fetched keeps the pointers in place of failing.
 
 **Checked:** `go vet` for Linux and macOS; the Go suite; the web unit tests and `svelte-check`; the VM, machines, launch,
 projects and phone browser suites. Real Ubuntu guests were booted, stopped, started again and made into a template under
-QEMU's emulation (`TestDevice…` with `REET_VM_DEVICE_ACCEL=tcg`).
+QEMU's emulation (`TestDevice…` with `REET_VM_DEVICE_ACCEL=tcg`), where the timer also set a clock put back to 1970 right.
 
 **Not done:**
 

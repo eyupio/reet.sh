@@ -341,6 +341,10 @@ func AdaptDatabaseFile(ctx context.Context, path string, opts AdaptOptions) (Ada
 	if _, err = exec("fence_machines", `DELETE FROM fence_machines`); err != nil {
 		return out, err
 	}
+	// A start under way when the copy was taken ended long since, one way or the other, and its VM may be in use.
+	if _, err = exec("vm_making", `DELETE FROM vm_making`); err != nil {
+		return out, err
+	}
 	if opts.PublicURL != "" {
 		n, err := exec("mail_settings", `UPDATE mail_settings SET base_url=? WHERE base_url<>'' AND base_url<>?`, opts.PublicURL, opts.PublicURL)
 		if err != nil {

@@ -36,6 +36,7 @@
       <p class="said">{work.failure}</p>
     {:else}
       <p class="said">{line}</p>
+      {#if work.failure}<p class="said">{work.failure}</p>{/if}
       {#if work.names.length}<p class="where">{work.names.join(', ')}</p>{/if}
     {/if}
     {#if refusal}<p class="said bad" role="alert">{refusal}</p>{/if}

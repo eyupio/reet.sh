@@ -683,6 +683,9 @@ func vmSecret(name string, out io.Writer) (string, error) {
 	return strings.TrimSpace(string(b)), nil
 }
 
+// otherClaudeSignIn is, for each of the two ways Claude Code is signed in, the other one.
+var otherClaudeSignIn = map[string]string{"ANTHROPIC_API_KEY": "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN": "ANTHROPIC_API_KEY"}
+
 // misnamedAnthropic says what an Anthropic credential kept under the other one's name is, and the name Claude Code
 // reads it from: under the wrong name it is sent the wrong way, and Anthropic refuses it. It never returns the value.
 func misnamedAnthropic(name, value string) (what, want string) {
@@ -1456,6 +1459,15 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 					s.VMs.SignIns = map[string]string{}
 				}
 				s.VMs.SignIns[name] = value
+				// Claude Code is signed in one way at a time: the other way goes.
+				if other := otherClaudeSignIn[name]; other != "" {
+					if _, ok := s.VMs.SignIns[other]; ok {
+						delete(s.VMs.SignIns, other)
+						delete(s.VMs.Routes, other)
+						delete(s.VMs.Plain, other)
+						fmt.Fprintf(out, "%s is no longer handed to VMs: Claude Code in a VM is signed in one way at a time.\n", other)
+					}
+				}
 				if len(to) > 0 {
 					if s.VMs.Routes == nil {
 						s.VMs.Routes = map[string][]string{}

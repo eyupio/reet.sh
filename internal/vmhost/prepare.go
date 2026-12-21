@@ -57,6 +57,7 @@ step="installing %[1]s"
 export DEBIAN_FRONTEND=noninteractive
 apt-get -q update
 apt-get -q -y install %[1]s
+if command -v git-lfs > /dev/null; then git lfs install --system --skip-repo; fi
 say "installed %[1]s"
 `, list)
 	}
@@ -164,6 +165,9 @@ TimeoutStopSec=110
 WantedBy=multi-user.target
 UNIT
 systemctl enable reet-work.service
+# It gives the work back once everything of ubuntu's has stopped, and its host waits only so long for both.
+mkdir -p /etc/systemd/system/user@1000.service.d
+printf '[Service]\nTimeoutStopSec=20\n' > /etc/systemd/system/user@1000.service.d/reet.conf
 
 # Each VM made from this disk gets an identity of its own at its first start.
 step="finishing"

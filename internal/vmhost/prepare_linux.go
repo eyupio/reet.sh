@@ -68,6 +68,9 @@ func (h *Host) Prepare(ctx context.Context, o PrepareOptions) error {
 	if err := h.clearBuild(); err != nil {
 		return err
 	}
+	if err := errors.Join(enoughMemory(hostMemory()), enoughDisk(h.Dir)); err != nil {
+		return err
+	}
 	dir := filepath.Join(h.Dir, buildVM)
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return err
@@ -186,12 +189,20 @@ func (h *Host) Prepare(ctx context.Context, o PrepareOptions) error {
 	case strings.HasPrefix(last, "failed: "):
 		return notMade("the guest failed at " + strings.TrimPrefix(last, "failed: "))
 	default:
+		if h.Refuse != nil {
+			if err := h.Refuse(); err != nil { // locked meanwhile, which stops every VM
+				return notMade(strings.TrimSuffix(err.Error(), "."))
+			}
+		}
 		return notMade("the guest shut down before it was done")
 	}
 	end(r.PasstPid, r.PasstStart)
+	if err := syncFile(disk); err != nil { // the build ran without waiting for the disk
+		return notMade(err.Error())
+	}
 	unlock, err = h.lock()
 	if err != nil {
-		return notMade(err.Error())
+		return notMade(strings.TrimSuffix(err.Error(), "."))
 	}
 	defer unlock()
 	if err := h.setTemplate(disk); err != nil {

@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 )
 
 // Image is one stock cloud image reet may download for a template. reet
@@ -48,7 +50,15 @@ func FetchImage(ctx context.Context, dir string, image Image) (string, error) {
 	if image.matches(path) {
 		return path, nil
 	}
+	// A server that goes silent part way is given up on.
+	ctx, giveUp := context.WithCancelCause(ctx)
+	defer giveUp(nil)
+	silent := time.AfterFunc(imageSilence, func() { giveUp(errors.New("the server stopped answering")) })
+	defer silent.Stop()
 	failed := func(err error) (string, error) {
+		if why := context.Cause(ctx); why != nil {
+			err = why
+		}
 		return "", fmt.Errorf("the stock image could not be downloaded: %w", err)
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, image.URL, nil)
@@ -66,14 +76,14 @@ func FetchImage(ctx context.Context, dir string, image Image) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	part := path + ".part"
-	f, err := os.OpenFile(part, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	f, err := os.CreateTemp(dir, "image-*.part") // another download may be under way
 	if err != nil {
 		return "", err
 	}
+	part := f.Name()
 	defer os.Remove(part) // gone already once it has been moved into place
 	// One byte more than the image has, so that a longer answer is seen and not stored.
-	_, err = io.Copy(f, io.LimitReader(response.Body, image.Size+1))
+	_, err = io.Copy(f, putsOff{io.LimitReader(response.Body, image.Size+1), silent})
 	if closed := f.Close(); err == nil {
 		err = closed
 	}
@@ -83,6 +93,33 @@ func FetchImage(ctx context.Context, dir string, image Image) (string, error) {
 	if !image.matches(part) {
 		return "", errImageChecksum
 	}
-	os.Remove(path)
-	return path, os.Rename(part, path)
+	if err := os.Rename(part, path); err != nil {
+		return "", err
+	}
+	// Earlier images, which nothing reads again (a template is a copy), and downloads that were cut off.
+	old, _ := filepath.Glob(filepath.Join(dir, "image-*"))
+	for _, file := range old {
+		info, err := os.Lstat(file)
+		if file != path && err == nil && (strings.HasSuffix(file, ".img") || time.Since(info.ModTime()) > 24*time.Hour) {
+			os.Remove(file)
+		}
+	}
+	return path, nil
+}
+
+// imageSilence is how long a download may bring nothing. Tests shorten it.
+var imageSilence = time.Minute
+
+// putsOff puts off the giving up each time something comes.
+type putsOff struct {
+	io.Reader
+	silent *time.Timer
+}
+
+func (h putsOff) Read(b []byte) (int, error) {
+	n, err := h.Reader.Read(b)
+	if n > 0 {
+		h.silent.Reset(imageSilence)
+	}
+	return n, err
 }

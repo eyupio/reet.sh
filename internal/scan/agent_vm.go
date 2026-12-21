@@ -40,8 +40,8 @@ const agentVMUsage = "reet agent vm setup|status|on|off|only on|only off|limits|
 // ended as a power cut would end it.
 const vmStopGrace = 60 * time.Second
 
-// vmBringGrace is how long a copied VM's guest gets to give its work back (reet-work.service stops within 110 s).
-const vmBringGrace = 2 * time.Minute
+// vmBringGrace is how long a copied VM's guest gets to give its work back (what runs in it stops within 20 s, and then reet-work.service within 110 s).
+const vmBringGrace = 150 * time.Second
 
 // vmSettings is what this machine's owner decided about VMs here. Only a
 // command on the machine changes it. A limit of zero means the default.
@@ -619,6 +619,8 @@ func vmMake(config, version string) func(context.Context, terminalproto.VMMake) 
 		cancel()
 		var why string
 		switch {
+		case errors.Is(err, vmhost.ErrNoFolder):
+			why = name + " could not unpack the folder it was given."
 		case served.Refused != nil:
 			why = fmt.Sprintf("%s was not enrolled: %v", name, served.Refused)
 		case served.Unfinished:
@@ -1056,6 +1058,13 @@ func runVMTakeSignIns(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	// The folder is unpacked before this runs. A VM without it is not the one that was asked for.
+	if _, given := vmhost.GuestDisk("reet-in"); given {
+		if _, err := os.Stat(vmWorkState); err != nil {
+			vmhost.SayNoFolder(channel, 10*time.Second)
+			return errors.New("this guest could not unpack the folder it was given: journalctl -u reet-work says why")
+		}
+	}
 	if *enrolment == "" {
 		*enrolment = filepath.Join(u.HomeDir, ".config", "reet", "agent.json")
 	}
@@ -1128,7 +1137,7 @@ func runVMTakeSignIns(args []string, out io.Writer) error {
 
 // vmPackages is what every template has beside reet: what a session runs in
 // and what an agent needs to fetch and push work.
-var vmPackages = []string{"tmux", "git", "gh", "curl", "ca-certificates"}
+var vmPackages = []string{"tmux", "git", "git-lfs", "gh", "curl", "ca-certificates"}
 
 // vmSetupLimit is the largest --setup file: a script, not a payload.
 const vmSetupLimit = 1 << 20
@@ -1274,20 +1283,24 @@ func runVMWork(command string, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	const state = "/var/lib/reet/work.json"
 	if command == "give-work" {
 		disk, ok := vmhost.GuestDisk("reet-out")
 		if !ok {
 			return nil // a VM given no folder
 		}
-		return vmhost.GiveWork(state, disk, uid, gid)
+		return vmhost.GiveWork(vmWorkState, disk, uid, gid)
 	}
 	disk, ok := vmhost.GuestDisk("reet-in")
 	if !ok {
 		return nil // a VM given no folder
 	}
-	return vmhost.TakeWork(disk, terminalproto.VMGuestRepos, state, uid, gid)
+	return vmhost.TakeWork(disk, terminalproto.VMGuestRepos, vmWorkState, uid, gid)
 }
+
+var vmHostSize = vmhost.HostSize // tests give a machine of their own
+
+// vmWorkState is where a guest keeps that it has the folder it was given. Tests move it.
+var vmWorkState = "/var/lib/reet/work.json"
 
 // vmGuestIDs is a guest user's uid and gid; ids that are not numbers from 0 to 2^31-1 are refused, never read as
 // root's 0 or wrapped round. Signed 32-bit parsing keeps every id an int on any platform.
@@ -1592,6 +1605,13 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 			if err := next.Valid(); err != nil {
 				return err
 			}
+			cpus, memory := vmHostSize()
+			if set["cpus"] && next.CPUs > cpus {
+				return fmt.Errorf("this machine has %d CPUs, so a VM cannot have %d", cpus, next.CPUs)
+			}
+			if set["memory-mib"] && memory > 0 && next.MemoryMiB > memory {
+				return fmt.Errorf("this machine has %d MiB of memory, so a VM cannot have %d", memory, next.MemoryMiB)
+			}
 			if s.VMs == nil {
 				s.VMs = &vmSettings{}
 			}
@@ -1658,6 +1678,9 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 			}
 			fmt.Fprintf(out, "%s  %s  %d MiB\n", vm.Name, state, vm.DiskBytes>>20)
 			if vm.Running {
+				if h.Stuck(vm.Name) {
+					fmt.Fprintln(out, "  ! paused: this machine's disk could not take what it wrote. Free some room, then stop it and start it again.")
+				}
 				for _, k := range vmRefusedKeys(filepath.Join(h.Dir, vm.Name)) {
 					fmt.Fprintf(out, "  ! %s refused %s (%d, %s)\n", k.Host, k.Key, k.Status, k.At.Local().Format("2006-01-02 15:04"))
 				}

@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -59,6 +60,44 @@ func (h *Host) read(name string) (record, error) {
 		return r, err
 	}
 	return r, json.Unmarshal(b, &r)
+}
+
+// write keeps r as its VM's record, on the disk by the time it returns: one lost with the machine's power would leave
+// a VM that nothing knows the base of.
+func (h *Host) write(r record) error {
+	b, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(h.Dir, r.Name)
+	path := filepath.Join(dir, "vm.json")
+	f, err := os.OpenFile(path+".new", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	err = errors.Join(err, f.Sync(), f.Close())
+	if err == nil {
+		err = os.Rename(path+".new", path)
+	}
+	if err != nil {
+		return err
+	}
+	return syncFile(dir)
+}
+
+// syncFile puts a file, or a folder's names, on the disk.
+func syncFile(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.Sync(), f.Close())
+}
+
+// unreadable is a VM whose record is there and cannot be read.
+func unreadable(dir string) error {
+	return fmt.Errorf("The record of the VM in %s cannot be read, so reet leaves it alone. If it is not running and you do not need it, delete that folder.", dir)
 }
 
 // processStart is when the kernel says pid started, in its own ticks: field
@@ -113,13 +152,42 @@ func (h *Host) List() ([]VM, error) {
 		if sameProcess(r.QEMUPid, r.QEMUStart) && (!r.Fenced || sameProcess(r.EgressPid, r.EgressStart)) {
 			vm.Running, vm.PID, vm.StartedAt = true, r.QEMUPid, r.StartedAt
 		}
-		if info, err := os.Stat(filepath.Join(h.Dir, r.Name, "disk.qcow2")); err == nil {
-			vm.DiskBytes = info.Size()
+		vm.DiskBytes = takes(filepath.Join(h.Dir, r.Name))
+		// QEMU appends to the console, and the guest can write without end.
+		if console := filepath.Join(h.Dir, r.Name, "console.log"); tooLong(console) {
+			os.Truncate(console, 0)
 		}
 		vms = append(vms, vm)
 	}
 	sort.Slice(vms, func(i, j int) bool { return vms[i].Name < vms[j].Name })
 	return vms, nil
+}
+
+// takes is what a VM's files take of the disk: they are sparse, and shrink inside.
+func takes(dir string) (bytes int64) {
+	files, _ := os.ReadDir(dir)
+	for _, f := range files {
+		if info, err := f.Info(); err == nil && info.Mode().IsRegular() {
+			if st, ok := info.Sys().(*syscall.Stat_t); ok {
+				bytes += st.Blocks * 512
+			}
+		}
+	}
+	return bytes
+}
+
+// maxConsole is the most of a guest's console that is kept.
+const maxConsole = 8 << 20
+
+func tooLong(console string) bool {
+	info, err := os.Lstat(console)
+	return err == nil && info.Mode().IsRegular() && info.Size() > maxConsole
+}
+
+// Stuck is whether QEMU paused a running VM because this machine's disk could not take what it wrote.
+func (h *Host) Stuck(name string) bool {
+	status, err := qmpStatus(filepath.Join(h.Dir, name, "qmp.sock"))
+	return err == nil && status == "io-error"
 }
 
 // base is the file a new VM's disk is made on: what the template points to
@@ -154,6 +222,13 @@ var datedRE = regexp.MustCompile(`^template-\d+\.qcow2$`)
 // sweepBases removes each earlier template that no VM stands on any more.
 // The caller holds the lock.
 func (h *Host) sweepBases() {
+	entries, _ := os.ReadDir(h.Dir)
+	for _, e := range entries {
+		// A VM whose record cannot be read may stand on any of them.
+		if _, err := h.read(e.Name()); err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+			return
+		}
+	}
 	dated, _ := filepath.Glob(filepath.Join(h.Dir, "template-*.qcow2"))
 	used, current := h.inUse(), h.base()
 	for _, file := range dated {
@@ -229,7 +304,7 @@ func (h *Host) lock() (func(), error) {
 			return func() { f.Close() }, nil
 		}
 		if !errors.Is(err, filelock.ErrLocked) || time.Now().After(end) {
-			return nil, fmt.Errorf("another VM is being started on this machine: %w", err)
+			return nil, errors.New("this machine is busy with another VM. Try again in a moment.")
 		}
 	}
 }
@@ -254,6 +329,20 @@ func (h *Host) StartWith(name string, o StartOptions) (VM, error) {
 	if err := os.MkdirAll(h.Dir, 0o700); err != nil {
 		return VM{}, err
 	}
+	// Packed before the machine's VMs are held: a large folder takes minutes, and every other VM would wait for it.
+	packed := ""
+	if _, err := os.Lstat(filepath.Join(h.Dir, name)); o.CopyFrom != "" && errors.Is(err, os.ErrNotExist) {
+		if err := h.room(name, limits, false); err != nil { // the pack says itself what it needs of the disk
+			return VM{}, err
+		}
+		if packed, err = h.packing(); err != nil {
+			return VM{}, err
+		}
+		defer os.RemoveAll(packed)
+		if err := copyIn(packed, name, o); err != nil {
+			return VM{}, err
+		}
+	}
 	unlock, err := h.lock()
 	if err != nil {
 		return VM{}, err
@@ -264,27 +353,15 @@ func (h *Host) StartWith(name string, o StartOptions) (VM, error) {
 			return VM{}, err
 		}
 	}
-	vms, err := h.List()
-	if err != nil {
-		return VM{}, err
-	}
-	running := 0
-	for _, vm := range vms {
-		if vm.Running && vm.Name == name {
-			return VM{}, fmt.Errorf("%s is already running", name)
-		}
-		// A QEMU whose proxy has gone is not running, but holds its share of the machine until it is stopped.
-		if r, err := h.read(vm.Name); err == nil && vm.Name != name && sameProcess(r.QEMUPid, r.QEMUStart) {
-			running++
-		}
-	}
-	if running >= limits.MaxVMs {
-		return VM{}, fmt.Errorf("This machine runs at most %d VMs at once and %d are running.", limits.MaxVMs, running)
-	}
 	dir := filepath.Join(h.Dir, name)
 	disk := filepath.Join(dir, "disk.qcow2")
 	base, made := h.base(), false
-	switch info, err := os.Lstat(dir); {
+	info, err := os.Lstat(dir)
+	// A kept VM may start on a disk that is nearly full: it may be the way to get its work back.
+	if err := h.room(name, limits, errors.Is(err, os.ErrNotExist)); err != nil {
+		return VM{}, err
+	}
+	switch {
 	case errors.Is(err, os.ErrNotExist):
 		if o.Fence != nil && !o.Fenceable {
 			return VM{}, ErrTemplateNotFenceable
@@ -300,7 +377,9 @@ func (h *Host) StartWith(name string, o StartOptions) (VM, error) {
 		}
 		made = true
 		if o.CopyFrom != "" {
-			if err := copyIn(dir, name, o); err != nil {
+			err := errors.Join(os.Rename(filepath.Join(packed, "in.tar"), filepath.Join(dir, "in.tar")),
+				os.Rename(filepath.Join(packed, "out.raw"), filepath.Join(dir, "out.raw")))
+			if err != nil {
 				os.RemoveAll(dir)
 				return VM{}, err
 			}
@@ -321,7 +400,10 @@ func (h *Host) StartWith(name string, o StartOptions) (VM, error) {
 		}
 		// A kept disk stands on the base it was made from, whatever the
 		// template has become since.
-		earlier, _ := h.read(name)
+		earlier, err := h.read(name)
+		if err != nil {
+			return VM{}, unreadable(dir)
+		}
 		base, o.Fenceable = earlier.Base, earlier.Fenceable
 		if o.Fence != nil && !o.Fenceable {
 			return VM{}, ErrNotFenceable
@@ -336,6 +418,86 @@ func (h *Host) StartWith(name string, o StartOptions) (VM, error) {
 		os.RemoveAll(dir)
 	}
 	return vm, err
+}
+
+// room refuses one more VM than the machine may run, one that runs already, and one the machine has no memory for or,
+// for a new one, no disk.
+func (h *Host) room(name string, limits Limits, fresh bool) error {
+	vms, err := h.List()
+	if err != nil {
+		return err
+	}
+	running := 0
+	for _, vm := range vms {
+		if vm.Running && vm.Name == name {
+			return fmt.Errorf("%s is already running", name)
+		}
+		// A QEMU whose proxy has gone is not running, but holds its share of the machine until it is stopped.
+		if r, err := h.read(vm.Name); err == nil && vm.Name != name && sameProcess(r.QEMUPid, r.QEMUStart) {
+			running++
+		}
+	}
+	if running >= limits.MaxVMs {
+		return fmt.Errorf("This machine runs at most %d VMs at once and %d are running.", limits.MaxVMs, running)
+	}
+	if err := enoughMemory(hostMemory()); err != nil {
+		return err
+	}
+	if fresh {
+		return enoughDisk(h.Dir)
+	}
+	return nil
+}
+
+// hostMemory is what the kernel says of this machine's memory, and of what waits on it; a var so a test can say.
+var hostMemory = func() (meminfo, pressure []byte) {
+	meminfo, _ = os.ReadFile("/proc/meminfo")
+	pressure, _ = os.ReadFile("/proc/pressure/memory") // not every kernel has it
+	return meminfo, pressure
+}
+
+// enoughMemory refuses a start on a machine about to run out: at most a twentieth of its memory is left, or
+// everything waited on memory for a tenth of the last 10 seconds. The kernel would end some program for the VM's sake.
+func enoughMemory(meminfo, pressure []byte) error {
+	var total, available, stalled float64
+	for line := range strings.Lines(string(meminfo)) {
+		fmt.Sscanf(line, "MemTotal: %f", &total)
+		fmt.Sscanf(line, "MemAvailable: %f", &available)
+	}
+	for line := range strings.Lines(string(pressure)) {
+		fmt.Sscanf(line, "full avg10=%f", &stalled)
+	}
+	if total > 0 && (available <= total/20 || stalled >= 10) {
+		return fmt.Errorf("This machine is almost out of memory (%.1f of %.1f GB free), so no VM was started. Stop something on it first.",
+			available*1024/1e9, total*1024/1e9)
+	}
+	return nil
+}
+
+// enoughDisk refuses to make a disk where less than 5 GiB, or a twentieth of the whole where that is less, is free.
+// QEMU pauses a VM whose disk it cannot write.
+func enoughDisk(dir string) error {
+	var st syscall.Statfs_t
+	free, err := FreeBytes(dir)
+	if err != nil || syscall.Statfs(dir, &st) != nil {
+		return nil // it is not known: the start itself will say
+	}
+	if free < min(5<<30, int64(st.Blocks)*int64(st.Bsize)/20) {
+		return fmt.Errorf("This machine's disk has only %.1f GB free for VMs, in %s. Free some room first.", float64(free)/1e9, dir)
+	}
+	return nil
+}
+
+// packing is a new folder to pack a copy in, beside the VMs so that it moves into one at once. One left by an agent
+// that was stopped part way is removed a day later.
+func (h *Host) packing() (string, error) {
+	old, _ := filepath.Glob(filepath.Join(h.Dir, ".copy-*"))
+	for _, dir := range old {
+		if info, err := os.Lstat(dir); err == nil && time.Since(info.ModTime()) > 24*time.Hour {
+			os.RemoveAll(dir)
+		}
+	}
+	return os.MkdirTemp(h.Dir, ".copy-")
 }
 
 // copyIn packs o.CopyFrom into dir's in.tar, and makes the empty out.raw the guest writes its work to.
@@ -396,6 +558,17 @@ func (h *Host) boot(name, dir, disk, base string, limits Limits, o StartOptions,
 	in := func(file string) string { return filepath.Join(dir, file) }
 	for _, socket := range []string{"chan.sock", "qmp.sock", "egress.sock"} {
 		os.Remove(in(socket)) // left by an earlier run of this VM
+	}
+	os.Remove(in("console.log")) // QEMU appends to it
+	// What an earlier run gave back is older than what this one will hold: read after a run that gave nothing, it
+	// would pass for this run's work.
+	if out, err := os.OpenFile(in("out.raw"), os.O_WRONLY, 0); err == nil {
+		_, err = out.WriteAt(make([]byte, 512), 0)
+		if err = errors.Join(err, out.Sync(), out.Close()); err != nil {
+			return VM{}, fmt.Errorf("the VM's last work could not be cleared: %w", err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return VM{}, err
 	}
 	start := func(log string, end *os.File, program string, args ...string) (*exec.Cmd, chan struct{}, error) {
 		out, err := os.OpenFile(in(log), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
@@ -472,10 +645,16 @@ func (h *Host) boot(name, dir, disk, base string, limits Limits, o StartOptions,
 	if h.Accel != "kvm" {
 		cpu = "max"
 	}
-	args := []string{"-M", "q35", "-accel", h.Accel, "-cpu", cpu, "-smp", strconv.Itoa(limits.CPUs),
+	drive := "file=" + disk + ",if=none,id=d0,format=qcow2,discard=unmap,detect-zeroes=unmap"
+	if name == buildVM {
+		drive += ",cache=unsafe" // nothing keeps a build cut short, and its end puts the disk down (Prepare)
+	}
+	// -nodefaults keeps QEMU from adding a NIC of its own, which would be a fenced VM's way out. What it also drops (a
+	// display, a monitor, a parallel port, a CD drive) no VM uses.
+	args := []string{"-nodefaults", "-M", "q35", "-accel", h.Accel, "-cpu", cpu, "-smp", strconv.Itoa(min(limits.CPUs, runtime.NumCPU())),
 		"-m", strconv.Itoa(limits.MemoryMiB), "-display", "none", "-no-reboot",
-		"-serial", "file:" + in("console.log"),
-		"-drive", "file=" + disk + ",if=none,id=d0,format=qcow2", "-device", "virtio-blk-pci,drive=d0",
+		"-chardev", "file,id=con,path=" + in("console.log") + ",append=on", "-serial", "chardev:con",
+		"-drive", drive, "-device", "virtio-blk-pci,drive=d0",
 		"-device", "virtio-serial-pci", "-chardev", "socket,id=c0,path=" + in("chan.sock") + ",server=on,wait=off",
 		"-device", "virtserialport,chardev=c0,name=reet.0",
 		"-qmp", "unix:" + in("qmp.sock") + ",server=on,wait=off"}
@@ -489,9 +668,7 @@ func (h *Host) boot(name, dir, disk, base string, limits Limits, o StartOptions,
 			"-device", "virtio-blk-pci,drive=dout,serial=reet-out")
 	}
 	if o.Fence != nil {
-		// -nodefaults keeps QEMU from adding a NIC of its own. What it also
-		// drops (a display, a monitor, a parallel port, a CD drive) no VM uses.
-		args = append(args, "-nodefaults",
+		args = append(args,
 			// QEMU makes the socket before it changes user, in the VM's private directory, so only this user's proxy
 			// reaches it.
 			"-chardev", "socket,id=egress,path="+in("egress.sock")+",server=on,wait=off",
@@ -515,13 +692,7 @@ func (h *Host) boot(name, dir, disk, base string, limits Limits, o StartOptions,
 	// Recorded before the wait below. Both programs outlive this command, so
 	// one cut short while it waits (Ctrl-C, a closed terminal) must leave a
 	// VM that stop, destroy and the limit still know about.
-	b, err := json.Marshal(r)
-	if err == nil {
-		if err = os.WriteFile(in("vm.json.new"), b, 0o600); err == nil {
-			err = os.Rename(in("vm.json.new"), in("vm.json"))
-		}
-	}
-	if err != nil {
+	if err := h.write(r); err != nil {
 		h.stop(r, 0)
 		return VM{}, err
 	}
@@ -531,6 +702,7 @@ func (h *Host) boot(name, dir, disk, base string, limits Limits, o StartOptions,
 		return VM{}, fmt.Errorf("%s did not start: %s", program, said(out, errors.New("it exited at once and said nothing")))
 	}
 	select {
+	case <-ready(in("qmp.sock"), h.settle):
 	case <-qemuExited:
 		return failed("QEMU", "qemu.log")
 	case <-passtExited:
@@ -543,9 +715,22 @@ func (h *Host) boot(name, dir, disk, base string, limits Limits, o StartOptions,
 		}
 	case <-egressExited:
 		return failed("the VM's proxy", "egress.out")
-	case <-time.After(h.settle):
 	}
-	return VM{Name: name, Running: true, Fenced: r.Fenced, PID: r.QEMUPid, StartedAt: r.StartedAt}, nil
+	return VM{Name: name, Running: true, Fenced: r.Fenced, Fenceable: r.Fenceable, PID: r.QEMUPid, StartedAt: r.StartedAt}, nil
+}
+
+// ready is closed once QEMU says its guest runs, or after settle where it says nothing.
+func ready(qmpSocket string, settle time.Duration) <-chan struct{} {
+	up := make(chan struct{})
+	go func() {
+		defer close(up)
+		for end := time.Now().Add(settle); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+			if status, err := qmpStatus(qmpSocket); err == nil && status == "running" {
+				return
+			}
+		}
+	}()
+	return up
 }
 
 // startEgress starts a fenced VM's proxy as this user and hands it fence on
@@ -649,7 +834,12 @@ func (h *Host) Serve(ctx context.Context, name string, values map[string]string,
 		conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
 		if err == nil {
 			defer conn.Close()
-			return Serve(ctx, conn, values, enrol)
+			served, err := Serve(ctx, conn, values, enrol)
+			if err == nil {
+				// The guest has its folder before it asks for anything, so the copy of it here only takes room.
+				keepManifest(filepath.Join(h.Dir, name, "in.tar"))
+			}
+			return served, err
 		}
 		select { // QEMU has not made the socket yet
 		case <-ctx.Done():
@@ -744,11 +934,8 @@ func (h *Host) stop(r record, grace time.Duration) error {
 		wait(r.QEMUPid, r.QEMUStart, grace)
 	}
 	// QEMU first: passt or the proxy going first would cut a guest that is still writing.
-	err := errors.Join(end(r.QEMUPid, r.QEMUStart), end(r.PasstPid, r.PasstStart), end(r.EgressPid, r.EgressStart))
-	if r.Fenced && r.Name != "" {
-		os.Remove(filepath.Join(h.Dir, r.Name, "egress.sock")) // left by a proxy that was killed
-	}
-	return err
+	// Their sockets stay for the next start to clear: by now one may have made its own.
+	return errors.Join(end(r.QEMUPid, r.QEMUStart), end(r.PasstPid, r.PasstStart), end(r.EgressPid, r.EgressStart))
 }
 
 // Stop shuts a VM down and keeps its disk. The guest gets grace to shut
@@ -827,7 +1014,11 @@ func (h *Host) DestroyUnless(name string, refuse func() error) error {
 			return err
 		}
 	}
-	if r, err := h.read(name); err == nil && r.Name == name {
+	r, err := h.read(name)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return unreadable(dir) // it may be running
+	}
+	if err == nil && r.Name == name {
 		if err := h.stop(r, 0); err != nil {
 			return err
 		}

@@ -15,6 +15,7 @@ func (h *Host) StartWith(string, StartOptions) (VM, error) { return VM{}, errNot
 
 // A machine that is not Linux has no VMs, which is not a failure to list them.
 func (h *Host) List() ([]VM, error)                           { return nil, nil }
+func (h *Host) Stuck(string) bool                             { return false }
 func (h *Host) Fakes(string) map[string]string                { return nil }
 func (h *Host) Stop(string, time.Duration) error              { return errNotLinux }
 func (h *Host) StopAll(time.Duration) (int, error)            { return 0, nil }

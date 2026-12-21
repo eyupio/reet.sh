@@ -30,5 +30,6 @@ func TestMain(m *testing.M) {
 	// machine a test is about.
 	vmRebuildRun = func(string) error { return errors.New("no rebuild in tests") }
 	vmMachineAgents = func() []string { return nil }
+	vmHostSize = func() (int, int) { return 8, 16384 }
 	os.Exit(m.Run())
 }

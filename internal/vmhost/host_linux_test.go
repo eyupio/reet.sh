@@ -47,7 +47,7 @@ func standIns(t *testing.T) (*Host, string) {
 		// test of what such a start leaves would otherwise race the passt stand-in's own first lines.
 		QEMU: script("qemu", "if [ -n \"$STANDIN_QEMU_FAILS\" ]; then\nn=0; while [ ! -s \"$(dirname \"$0\")/passt.pid\" ] && [ $n -lt 200 ]; do sleep 0.01; n=$((n+1)); done\necho 'no KVM here' >&2; exit 1\nfi\n"+
 			// A guest that says STANDIN_CONSOLE on its console and powers off.
-			"if [ -n \"$STANDIN_CONSOLE\" ]; then\nfor a; do case \"$a\" in\nfile:*) printf '%s\\n' \"$STANDIN_CONSOLE\" > \"${a#file:}\" ;;\n"+
+			"if [ -n \"$STANDIN_CONSOLE\" ]; then\nfor a; do case \"$a\" in\nfile,id=con,*) f=${a#*path=}; printf '%s\\n' \"$STANDIN_CONSOLE\" > \"${f%%,*}\" ;;\n"+
 			// The first-boot disc is gone once a template is made: keep a copy for the test.
 			"file=*seed.iso,*) f=${a#file=}; cp \"${f%%,*}\" \"$(dirname \"$0\")/seed.iso\" ;;\nesac; done\nsleep 0.6\nexit 0\nfi\n"+wait),
 		// The VM's proxy: it keeps what it reads on file 3 beside the scripts. STANDIN_EGRESS_FAILS makes it exit at
@@ -900,7 +900,7 @@ func TestAFencedVMHasNoNetworkDevice(t *testing.T) {
 	}
 	dir := filepath.Join(h.Dir, "a")
 	qemu := args(t, bin, "qemu")
-	for _, want := range []string{"-nodefaults", "-serial file:" + filepath.Join(dir, "console.log"),
+	for _, want := range []string{"-nodefaults", "-chardev file,id=con,path=" + filepath.Join(dir, "console.log") + ",append=on -serial chardev:con",
 		"-device virtio-blk-pci,drive=d0", "-device virtio-serial-pci", "name=reet.0",
 		"-chardev socket,id=egress,path=" + filepath.Join(dir, "egress.sock") + ",server=on,wait=off",
 		"-device virtserialport,chardev=egress,name=reet.1"} {
@@ -963,8 +963,12 @@ func TestStoppingAFencedVMEndsItsEgressProcess(t *testing.T) {
 	if !gone(r.EgressPid, r.EgressStart) || !gone(r.QEMUPid, r.QEMUStart) {
 		t.Fatal("the VM's proxy or QEMU is still running")
 	}
+	// A stop leaves the socket: a start that began meanwhile may have made its own there. The next start clears it.
+	if _, err := h.StartWith("a", fenced()); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := os.Lstat(filepath.Join(h.Dir, "a", "egress.sock")); !os.IsNotExist(err) {
-		t.Fatalf("the proxy's socket is still there: %v", err)
+		t.Fatalf("the last run's socket is still there: %v", err)
 	}
 }
 

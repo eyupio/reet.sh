@@ -7,8 +7,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestFetchImageKeepsOnlyWhatMatches(t *testing.T) {
@@ -66,6 +68,48 @@ func TestFetchImageKeepsOnlyWhatMatches(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(path); string(b) != body {
 		t.Fatal("the changed file was kept")
+	}
+}
+
+// A server that goes silent is given up on, an image nothing uses any more goes, and so does an old cut-off download.
+func TestFetchImageGivesUpOnASilentServerAndClearsOldImages(t *testing.T) {
+	was := imageSilence
+	imageSilence = 200 * time.Millisecond
+	defer func() { imageSilence = was }()
+	silent, body := true, "the image"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(body[:3]))
+		w.(http.Flusher).Flush()
+		if silent {
+			<-r.Context().Done()
+			return
+		}
+		w.Write([]byte(body[3:]))
+	}))
+	defer server.Close()
+	sum := sha256.Sum256([]byte(body))
+	image := Image{URL: server.URL, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(body))}
+	dir := t.TempDir()
+	if _, err := FetchImage(context.Background(), dir, image); err == nil || !strings.HasSuffix(err.Error(), "the server stopped answering") {
+		t.Fatalf("a silent server: %v", err)
+	}
+	old, cut, now := filepath.Join(dir, "image-0123456789ab.img"), filepath.Join(dir, "image-1.part"), filepath.Join(dir, "image-2.part")
+	for _, file := range []string{old, cut, now} {
+		if err := os.WriteFile(file, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	then := time.Now().Add(-25 * time.Hour)
+	if err := os.Chtimes(cut, then, then); err != nil {
+		t.Fatal(err)
+	}
+	silent = false
+	path, err := FetchImage(context.Background(), dir, image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left := entries(t, dir); len(left) != 2 || left[0] != filepath.Base(now) || left[1] != filepath.Base(path) {
+		t.Fatalf("left: %v", left)
 	}
 }
 

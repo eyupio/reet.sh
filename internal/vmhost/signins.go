@@ -227,7 +227,21 @@ const (
 	enrolFailed = "reet-enrol failed"
 	// Enrolled, and a later step of setting itself up failed.
 	enrolUnfinished = "reet-enrol unfinished"
+	// The guest could not unpack the folder it was given, and asks for nothing. A host from before it hears nothing.
+	workFailed = "reet-work failed"
 )
+
+// ErrNoFolder is a guest that could not unpack the folder it was given.
+var ErrNoFolder = errors.New("the guest could not unpack the folder it was given")
+
+// SayNoFolder tells the host of it for a while: what is sent before the host listens is lost.
+func SayNoFolder(channel io.Writer, d time.Duration) {
+	for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(time.Second) {
+		if _, err := io.WriteString(channel, workFailed+"\n"); err != nil {
+			return
+		}
+	}
+}
 
 // GiveSignIns is Serve for a VM that is handed no enrolment.
 func GiveSignIns(ctx context.Context, channel io.ReadWriter, values map[string]string) error {
@@ -305,6 +319,8 @@ func Serve(ctx context.Context, channel io.ReadWriter, values map[string]string,
 				owe(signIns)
 			case text == signInHave:
 				return struct{}{}, nil
+			case text == workFailed:
+				return struct{}{}, ErrNoFolder
 			case text == enrolAsk:
 				if enrolled == "" {
 					var refused error

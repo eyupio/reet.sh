@@ -28,3 +28,7 @@ readiness and bulk edit; it fails without the change (the request has no verify 
 or a pathway places its own stages as before. Browser suites rerun against the built UI with the change: work-order,
 factory-templates (its readiness wording updated), gaffer-outcome, gaffer-factory, factory-delivery, factory-controller and
 workbench all pass. No microVM code changed.
+
+CI: the `native service (ubuntu-latest)` job stalled in its broker and PTY step until its 25-minute limit, with no log
+kept and no Go timeout fired. It was recorded in `docs/handoffs/flaky-tests.md`, then re-run once on the same commit and
+passed in the usual 1.5 minutes. Cause not found.

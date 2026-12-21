@@ -1311,9 +1311,10 @@
       </div>
       <aside class="work-side" aria-label="Launch readiness">
         {@render readinessPanel()}
-        {#if approveBlocker}<p role="alert" class="warning">{approveBlocker}</p>{/if}
       </aside>
       <div class="work-foot actions">
+        {#if approveBlocker}<p role="alert" class="warning">{approveBlocker}</p>{/if}
+        {#if startError && !manager}<p role="alert" class="warning">{startError}</p>{/if}
         <button type="button" class="btn primary" disabled={busy || !!approveBlocker || managerBlocked || (!template && !limitsOk)} onclick={launchReviewed}>{template ? busy ? 'Starting…' : 'Start template' : manager && !busy ? 'Approve and hand over to ' + manager.name : startLabel}</button>
         <button type="button" class="btn quiet" disabled={busy} onclick={editAgain}>Back to pipeline</button>
       </div>
@@ -1440,10 +1441,11 @@
           {@render readinessPanel()}
           {@render launchChoices()}
           {#if merging}<p class="merging" id={`${formId}-merging`}>{merging}</p>{/if}
+        </aside>
+        <div class="work-foot actions">
           <p class="status" class:warning={!!approveBlocker && !waitOnly} class:hint={!approveBlocker || waitOnly} id={`${formId}-blocker`} role="status"><Sentence text={approveBlocker || (blockerSeen ? 'Nothing is holding the plan now.' : '')} /></p>
           {#if startError}<p class="warning" role="alert">{startError}</p>{/if}
-        </aside>
-        <div class="work-foot actions"><button class="btn primary" type="button" disabled={busy || tplReading || !!approveBlocker} aria-describedby={[merging ? `${formId}-merging` : '', approveBlocker ? `${formId}-blocker` : ''].filter(Boolean).join(' ') || undefined} onclick={review}>{reviewLabel}</button><button class="btn quiet" type="button" disabled={busy} onclick={leaveTemplate}>Back</button></div>
+          <button class="btn primary" type="button" disabled={busy || tplReading || !!approveBlocker} aria-describedby={[merging ? `${formId}-merging` : '', approveBlocker ? `${formId}-blocker` : ''].filter(Boolean).join(' ') || undefined} onclick={review}>{reviewLabel}</button><button class="btn quiet" type="button" disabled={busy} onclick={leaveTemplate}>Back</button></div>
         </div>
       {/if}
     {:else if step === 'plan' && view === 'sheet' && order}
@@ -1588,12 +1590,14 @@
         {#if !declined}
         {#if !adding}{@render launchChoices()}{/if}
         {#if canCheckPlanSkills}<PlanSkills checked={planSkills} checking={planSkillsReading}/>{/if}
+        {/if}
+      </aside>
+      <div class="work-foot actions">
+        {#if !declined}
         <p class="status" class:warning={!!approveBlocker && !waitOnly} class:hint={!approveBlocker || waitOnly} id={`${formId}-blocker`} role="status"><Sentence text={approveBlocker || (blockerSeen ? 'Nothing is holding the plan now.' : '')} /></p>
         {#if !approveBlocker && !limitsOk}<p class="warning" role="status">Choose a whole number of reviews from 1 to 48 and hours from 1 to 168.</p>{/if}
         {#if closed || startError}<p class="warning" role="alert" tabindex="-1" bind:this={errorLine}>{closed || startError}</p>{/if}
         {/if}
-      </aside>
-      <div class="work-foot actions">
         {#if adding}<button class="btn primary" type="button" disabled={busy || !!approveBlocker || !!closed} aria-describedby={approveBlocker ? `${formId}-blocker` : undefined} onclick={() => void addToOutcome()}>{addLabel}</button><button class="btn quiet" type="button" disabled={busy} onclick={returnToSource}>Back</button>
         {:else if declined}<button class="btn" type="button" onclick={back}>Back to the outcome</button>
         {:else}<button class="btn primary" type="button" disabled={busy || planning || !!approveBlocker || !limitsOk} aria-describedby={approveBlocker ? `${formId}-blocker` : undefined} onclick={review}>{reviewLabel}</button>{#if !order}<button class="btn quiet" type="button" disabled={busy || planning} onclick={() => declining = true}>Decline proposal</button>{/if}<button class="btn quiet" type="button" disabled={busy || planning} onclick={returnToSource}>Back</button>{/if}
@@ -2081,7 +2085,7 @@
   :global(dialog):has(.outcome){overflow:clip}
   .outcome{display:grid;gap:14px;min-width:0;font-size:14px;line-height:1.5}p{margin:0;overflow-wrap:anywhere}.hint{color:var(--muted)}.warning{color:var(--bad)}
   .work-grid{display:grid;gap:14px;min-width:0;align-items:start}.work-main,.work-side{display:grid;gap:14px;min-width:0}
-  .work-foot{position:sticky;bottom:-20px;background:var(--card);border-top:1px solid var(--line);padding:10px 0;z-index:2}
+  .work-foot{position:sticky;bottom:-20px;background:var(--card);border-top:1px solid var(--line);padding:10px 0;z-index:2}.work-foot p{flex-basis:100%}
   @media(min-width:900px){.work-grid{grid-template-columns:minmax(0,1fr) minmax(280px,340px)}.work-side{position:sticky;top:8px;max-height:calc(100dvh - 170px);overflow-y:auto;overscroll-behavior:contain;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}.work-foot{grid-column:1/-1}}
   form{display:grid;gap:12px;min-width:0}label{font-weight:600;display:grid;gap:6px;min-width:0}
   form>.foot-actions,form>.foot{position:sticky;bottom:-20px;background:var(--card);border-top:1px solid var(--line);padding:10px 0;z-index:2}

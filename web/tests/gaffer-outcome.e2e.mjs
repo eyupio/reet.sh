@@ -1191,6 +1191,8 @@ try {
           await expect(row('code')).toContainText('Cannot start')
           await expect(row('code')).not.toContainText('is not on workshop')
           const blocker=outcome.locator('.status')
+          // It sits with the button, not in the side panel, which scrolls by itself and would hide it.
+          await expect(outcome.locator('.work-foot .status')).toHaveCount(1)
           await expect(blocker).toHaveText('Claude Code is not on workshop now. Change the agent of the Heavy and Standard crews under “Choose who does what”.')
           // Approve is described by its blocker, and by nothing once the blocker is gone.
           await expect(approve).toHaveAttribute('aria-describedby',await blocker.getAttribute('id'))

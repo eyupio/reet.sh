@@ -37,5 +37,9 @@ request open, an open pull request at another commit, no pull request yet with a
 cases that existed then (failing, failing by itself, running, named and not reported) failed before the change: the merge session started ("The merge stage is under
 way"). The waiting-list assertion in `gafferOutcome.test.mjs` failed before its one-line change.
 
+`TestAPipelineWithoutCriteriaNeverStopsForADeliveryReview` asserted that such a pipeline's machine is never asked,
+merge included; that is the behaviour this slice changes, so it now expects exactly one read, by the merge gate, and
+still none before the merge (no delivery review, no criteria fields).
+
 **Not done:** the 40-check cap (a required check past the machine's first 40 reads as not reported, so the merge
 waits), and the MCP tools for "check the machine" and "stop the worker", stay unscheduled. No microVM code changed.

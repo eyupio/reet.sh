@@ -222,15 +222,16 @@ func TestAPipelineWithoutCriteriaNeverStopsForADeliveryReview(t *testing.T) {
 	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(v, "accept", 1)); conflictCode(err) != "delivery_closed" {
 		t.Fatalf("a decision on a pipeline with no review: %v", err)
 	}
-	// Its merge is approved and started as it always was, with no machine asked about a delivery.
+	// Its merge is approved and started, the machine asked once, by the merge
+	// gate, for the project's required checks (MERGE-CHECKS-NO-CRITERIA-4C).
 	r.approveMerge(t, created.ID)
 	merge := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool {
 		return p.State == "following" && p.Stage == 2 && p.ConversationID != ""
 	})
 	r.s.stageHandedOver(r.p.UserID, merge.ConversationID, "Merged.", "gaffer")
 	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "done" })
-	if r.starter.worked != 0 {
-		t.Fatalf("a pipeline without criteria had its machine asked %d times", r.starter.worked)
+	if r.starter.worked != 1 {
+		t.Fatalf("a pipeline without criteria had its machine asked %d times, want once at its merge", r.starter.worked)
 	}
 }
 

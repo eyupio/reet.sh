@@ -1144,7 +1144,7 @@ try{
   transfer.items.add(image)
   const event = new Event('paste', {bubbles:true, cancelable:true})
   Object.defineProperty(event, 'clipboardData', {value: transfer})
-  document.querySelector('dialog textarea').dispatchEvent(event)
+  document.querySelector('.launch-page textarea').dispatchEvent(event)
  })
  await expect(d.getByRole('list',{name:'Images to attach'})).toBeVisible()
  await expect(d.getByText('shot.png',{exact:false})).toBeVisible()
@@ -1178,7 +1178,7 @@ try{
   transfer.items.add(image)
   const event = new Event('paste', {bubbles:true, cancelable:true})
   Object.defineProperty(event, 'clipboardData', {value: transfer})
-  document.querySelector('dialog textarea').dispatchEvent(event)
+  document.querySelector('.launch-page textarea').dispatchEvent(event)
  })
  const onlyPosts=posts.length
  await p.start.click()
@@ -1196,7 +1196,7 @@ try{
   transfer.items.add(image)
   const event = new Event('paste', {bubbles:true, cancelable:true})
   Object.defineProperty(event, 'clipboardData', {value: transfer})
-  document.querySelector('dialog textarea').dispatchEvent(event)
+  document.querySelector('.launch-page textarea').dispatchEvent(event)
  })
  const tooLongPosts=posts.length
  await p.start.click()

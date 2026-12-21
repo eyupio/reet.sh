@@ -104,6 +104,14 @@ func TestAStartIsRefusedWhereTheMachineHasNoMemoryLeft(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	// ZFS's own cache is given back when it is asked for, down to its least.
+	low := "MemTotal: 16000000 kB\nMemAvailable: 300000 kB\n"
+	for size, refused := range map[string]bool{"9000000000": false, "1000000000": true} {
+		arc := arcstats([]byte("5 1 0x01 147 39984\nname type data\nc_min 4 1000000000\nc_max 4 15000000000\nsize 4 " + size + "\n"))
+		if err := enoughMemory([]byte(low+arc), nil); (err != nil) != refused {
+			t.Errorf("a cache of %s: %v", size, err)
+		}
+	}
 	h, _ := standIns(t)
 	was := hostMemory
 	hostMemory = func() ([]byte, []byte) {

@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"unicode"
@@ -112,9 +113,15 @@ func workGit(ctx context.Context, dir string, env []string, args ...string) ([]b
 
 // gitAs is workGit with attr on git's process (another user), and its output written to w where w is given.
 func gitAs(ctx context.Context, attr *syscall.SysProcAttr, w io.Writer, dir string, env []string, args ...string) ([]byte, error) {
+	return gitFed(ctx, attr, nil, w, dir, env, args...)
+}
+
+// gitFed is gitAs with stdin for git to read.
+func gitFed(ctx context.Context, attr *syscall.SysProcAttr, stdin io.Reader, w io.Writer, dir string, env []string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C", dir}, args...)...)
 	cmd.Env = append(gitEnvironment(os.Environ()), env...)
 	cmd.SysProcAttr = attr
+	cmd.Stdin = stdin
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if w != nil {
@@ -124,6 +131,15 @@ func gitAs(ctx context.Context, attr *syscall.SysProcAttr, w io.Writer, dir stri
 		return nil, fmt.Errorf("git %s: %w: %s", args[0], err, bytes.TrimSpace(stderr.Bytes()))
 	}
 	return stdout.Bytes(), nil
+}
+
+// syncFile puts a file, or a folder's names, on the disk.
+func syncFile(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.Sync(), f.Close())
 }
 
 type packEntry struct {
@@ -472,6 +488,8 @@ type workState struct {
 	VM        string
 	// Refs are the branches and the stash the folder arrived with, each with its commit.
 	Refs map[string]string
+	// Inner are the commits its submodules arrived with, and those the folder's own commit names.
+	Inner []string
 }
 
 // TakeWork unpacks tarPath (or the device) into root/<manifest.Name>, owned by uid and gid, once: a marker
@@ -537,6 +555,12 @@ func TakeWork(src, root, state string, uid, gid int) (err error) {
 			if _, err := workGit(ctx, tmp, env, args...); err != nil {
 				return err
 			}
+			if args[len(args)-1] == "-q" { // the new repository, before anything is added to it
+				// The work comes back as a patch, which has to hold each file and not git LFS's pointer to it.
+				if err := errors.Join(r.MkdirAll(".git/info", 0o755), r.WriteFile(".git/info/attributes", []byte("* -filter\n"), 0o644)); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	head, err := workGit(ctx, tmp, env, "rev-parse", "--verify", "HEAD^{commit}")
@@ -549,6 +573,13 @@ func TakeWork(src, root, state string, uid, gid int) (err error) {
 		return err
 	}
 	s.Refs = refsOf(string(refs))
+	// Popping one stash makes the one below it the ref.
+	if stashes, err := workGit(ctx, tmp, env, "stash", "list", "--format=%H"); err == nil {
+		for i, commit := range strings.Fields(string(stashes)) {
+			s.Refs["stash "+strconv.Itoa(i)] = commit
+		}
+	}
+	s.Inner = innerCommits(ctx, tmp, env, s.Base)
 
 	if err := fs.WalkDir(r.FS(), ".", func(p string, _ fs.DirEntry, err error) error {
 		if err != nil {
@@ -584,6 +615,36 @@ func refsOf(listed string) map[string]string {
 		}
 	}
 	return refs
+}
+
+// innerCommits are the commits a folder's submodules hold on any ref, and those base names for them.
+func innerCommits(ctx context.Context, dir string, env []string, base string) []string {
+	var commits []string
+	if files, err := workGit(ctx, dir, env, "ls-tree", "-r", "-z", base); err == nil {
+		for entry := range strings.SplitSeq(string(files), "\x00") {
+			if commit, ok := strings.CutPrefix(entry, "160000 commit "); ok {
+				commit, _, _ = strings.Cut(commit, "\t")
+				commits = append(commits, commit)
+			}
+		}
+	}
+	_ = filepath.WalkDir(filepath.Join(dir, ".git", "modules"), func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return nil
+		}
+		if d.Name() == "objects" || d.Name() == "refs" {
+			return fs.SkipDir
+		}
+		if info, err := os.Lstat(filepath.Join(p, "HEAD")); err == nil && info.Mode().IsRegular() {
+			for _, args := range [][]string{{"for-each-ref", "--format=%(objectname)"}, {"rev-parse", "--verify", "-q", "HEAD"}} {
+				if out, err := workGit(ctx, dir, append(slices.Clone(env), "GIT_DIR="+p), args...); err == nil {
+					commits = append(commits, strings.Fields(string(out))...)
+				}
+			}
+		}
+		return nil
+	})
+	return commits
 }
 
 // keepManifest cuts a tar PackFolder wrote to its manifest, which is all that is read of it once the guest has the
@@ -815,7 +876,10 @@ func GiveWork(state, dst string, uid, gid int) error {
 	defer root.Close()
 	var large []string
 	if !s.Plain {
-		if large, err = largeFiles(in, root, s.Dir, tip, names); err != nil {
+		large, err = largeFiles(func(stdin io.Reader, args ...string) ([]byte, error) {
+			return gitFed(ctx, attr, stdin, nil, s.Dir, plain, args...)
+		}, root, s.Base, tip)
+		if err != nil {
 			return err
 		}
 	}
@@ -946,7 +1010,7 @@ func leftBehind(git func(dir string, args ...string) (string, error), s workStat
 			continue
 		}
 		dir := filepath.Join(s.Dir, name)
-		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil && (dirty(dir) || only(dir, nil, "HEAD", "--branches")) {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil && (dirty(dir) || only(dir, s.Inner, "HEAD", "--branches")) {
 			left = append(left, "the repository in "+name)
 		}
 	}
@@ -959,33 +1023,35 @@ var lfsOID = regexp.MustCompile(`(?m)^oid sha256:([0-9a-f]{64})$`)
 // lfsObject is where git LFS keeps that file, under a repository.
 func lfsObject(oid string) string { return path.Join(".git/lfs/objects", oid[:2], oid[2:4], oid) }
 
-// largeFiles are the git LFS files among the changed names whose contents are in the guest.
-func largeFiles(git func(dir string, args ...string) (string, error), root *os.Root, dir, tip string, names []string) ([]string, error) {
+// largeFiles are the git LFS files the commits from base to tip name whose contents are in the guest.
+func largeFiles(git func(stdin io.Reader, args ...string) ([]byte, error), root *os.Root, base, tip string) ([]string, error) {
 	if _, err := root.Lstat(".git/lfs/objects"); err != nil {
 		return nil, nil
 	}
-	found, err := git(dir, "grep", "-l", "-z", "-I", "-F", "version https://git-lfs.github.com/spec/v1", tip)
-	if exit := (*exec.ExitError)(nil); errors.As(err, &exit) && exit.ExitCode() == 1 {
-		return nil, nil // none
-	} else if err != nil {
+	// A pointer is a small file. Every version in the work counts, not only the last: each commit names its own.
+	small, err := git(nil, "rev-list", "--objects", "--no-object-names", "--filter=combine:object:type=blob+blob:limit=1024", base+".."+tip)
+	if err != nil || len(small) == 0 {
 		return nil, err
 	}
-	changed := map[string]bool{}
-	for _, name := range names {
-		changed[name] = true
+	held, err := git(bytes.NewReader(small), "cat-file", "--batch")
+	if err != nil {
+		return nil, err
 	}
 	var oids []string
-	for file := range strings.SplitSeq(found, "\x00") {
-		name := strings.TrimPrefix(file, tip+":")
-		if !changed[name] {
+	for len(held) > 0 {
+		header, rest, _ := bytes.Cut(held, []byte("\n"))
+		var name, kind string
+		var size int
+		if _, err := fmt.Sscan(string(header), &name, &kind, &size); err != nil || size < 0 || size >= len(rest) {
+			return nil, errors.New("git listed the work's files in a way reet cannot read")
+		}
+		held = rest[size+1:]
+		file := rest[:size]
+		if kind != "blob" || !bytes.HasPrefix(file, []byte("version https://git-lfs.github.com/spec/v1\n")) {
 			continue
 		}
-		pointer, err := git(dir, "cat-file", "blob", tip+":"+name)
-		if err != nil {
-			return nil, err
-		}
-		if m := lfsOID.FindStringSubmatch(pointer); m != nil && len(pointer) < 1024 && !slices.Contains(oids, m[1]) && regular(root, lfsObject(m[1])) {
-			oids = append(oids, m[1])
+		if m := lfsOID.FindSubmatch(file); m != nil && !slices.Contains(oids, string(m[1])) && regular(root, lfsObject(string(m[1]))) {
+			oids = append(oids, string(m[1]))
 		}
 	}
 	return oids, nil
@@ -1039,12 +1105,16 @@ func landLarge(ctx context.Context, tr *tar.Reader, dir string, limit int64) err
 		}
 		sum := sha256.New()
 		_, err = io.Copy(io.MultiWriter(tmp, sum), ctxReader{ctx, tr})
-		err = errors.Join(err, tmp.Chmod(0o644), tmp.Close())
+		err = errors.Join(err, tmp.Chmod(0o644), tmp.Sync(), tmp.Close())
 		if err == nil && hex.EncodeToString(sum.Sum(nil)) != oid {
 			err = errors.New("not the file it is named for")
 		}
 		if err == nil {
 			err = os.Rename(tmp.Name(), to)
+		}
+		// The VM goes next, and with it the only other copy: each folder that may be new is put on the disk too.
+		for i, folder := 0, filepath.Dir(to); err == nil && i < 4; i, folder = i+1, filepath.Dir(folder) {
+			err = syncFile(folder)
 		}
 		if err != nil {
 			os.Remove(tmp.Name())
@@ -1194,8 +1264,9 @@ func Land(ctx context.Context, out, dir, vm string) (Landed, error) {
 		if _, err = tmp.Seek(0, io.SeekStart); err == nil {
 			_, err = io.Copy(p, ctxReader{ctx, tmp})
 		}
-		if cerr := p.Close(); err == nil {
-			err = cerr
+		err = errors.Join(err, p.Sync(), p.Close()) // the VM goes next, and with it the only other copy
+		if err == nil {
+			err = syncFile(filepath.Dir(landed.Patch))
 		}
 		if err != nil {
 			os.Remove(landed.Patch)

@@ -86,15 +86,6 @@ func (h *Host) write(r record) error {
 	return syncFile(dir)
 }
 
-// syncFile puts a file, or a folder's names, on the disk.
-func syncFile(path string) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	return errors.Join(f.Sync(), f.Close())
-}
-
 // unreadable is a VM whose record is there and cannot be read.
 func unreadable(dir string) error {
 	return fmt.Errorf("The record of the VM in %s cannot be read, so reet leaves it alone. If it is not running and you do not need it, delete that folder.", dir)
@@ -453,17 +444,33 @@ func (h *Host) room(name string, limits Limits, fresh bool) error {
 var hostMemory = func() (meminfo, pressure []byte) {
 	meminfo, _ = os.ReadFile("/proc/meminfo")
 	pressure, _ = os.ReadFile("/proc/pressure/memory") // not every kernel has it
+	if arc, err := os.ReadFile("/proc/spl/kstat/zfs/arcstats"); err == nil {
+		meminfo = append(meminfo, arcstats(arc)...)
+	}
 	return meminfo, pressure
+}
+
+// arcstats is ZFS's own cache as a line of meminfo: the kernel does not count it as available, though ZFS gives back
+// what is over its minimum when memory is asked for, and by default it takes most of a machine.
+func arcstats(arc []byte) string {
+	var size, least int64
+	for line := range strings.Lines(string(arc)) {
+		fmt.Sscanf(line, "size %d %d", new(int), &size)
+		fmt.Sscanf(line, "c_min %d %d", new(int), &least)
+	}
+	return fmt.Sprintf("\nZFSCache: %d kB\n", max(0, size-least)/1024)
 }
 
 // enoughMemory refuses a start on a machine about to run out: at most a twentieth of its memory is left, or
 // everything waited on memory for a tenth of the last 10 seconds. The kernel would end some program for the VM's sake.
 func enoughMemory(meminfo, pressure []byte) error {
-	var total, available, stalled float64
+	var total, available, cache, stalled float64
 	for line := range strings.Lines(string(meminfo)) {
 		fmt.Sscanf(line, "MemTotal: %f", &total)
 		fmt.Sscanf(line, "MemAvailable: %f", &available)
+		fmt.Sscanf(line, "ZFSCache: %f", &cache)
 	}
+	available += cache
 	for line := range strings.Lines(string(pressure)) {
 		fmt.Sscanf(line, "full avg10=%f", &stalled)
 	}

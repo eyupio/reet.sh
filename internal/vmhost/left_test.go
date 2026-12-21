@@ -2,6 +2,8 @@ package vmhost
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -48,6 +50,9 @@ func TestLandRefusesWorkThatWouldBeLeftBehind(t *testing.T) {
 			runTestGit(t, work, "init", "-q", "inner")
 			commit(filepath.Join(work, "inner"), "inner.txt")
 		}, "the repository in inner"},
+		"an older stash, popped": {func(work string) {
+			runTestGit(t, work, "stash", "drop", "-q")
+		}, ""},
 		"branches that hold nothing new": {func(work string) {
 			runTestGit(t, work, "branch", "same")
 			runTestGit(t, work, "switch", "-q", "-c", "merged")
@@ -73,6 +78,8 @@ func TestLandRefusesWorkThatWouldBeLeftBehind(t *testing.T) {
 			commit(src, "earlier.txt")
 			runTestGit(t, src, "switch", "-q", "-")
 			writeFile(t, filepath.Join(src, "a.txt"), "its own stash\n")
+			runTestGit(t, src, "stash", "-q")
+			writeFile(t, filepath.Join(src, "a.txt"), "another stash\n")
 			runTestGit(t, src, "stash", "-q")
 			out, _ := giveBack(t, src, func(work string) {
 				c.change(work)
@@ -176,5 +183,99 @@ func TestPackRefusesARepositoryThatBorrowsItsHistory(t *testing.T) {
 	runTestGit(t, shared, "fsck", "--strict")
 	if err := PackFolder(context.Background(), shared, "site", "vm-ab12", filepath.Join(t.TempDir(), "in.tar")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// needLFS sets git LFS's filter up for this test alone, as the template does for its guests.
+func needLFS(t *testing.T) {
+	t.Helper()
+	needGit(t)
+	if _, err := exec.LookPath("git-lfs"); err != nil {
+		t.Skip("no git-lfs here")
+	}
+	config := filepath.Join(t.TempDir(), "gitconfig")
+	t.Setenv("GIT_CONFIG_SYSTEM", config)
+	t.Setenv("HOME", t.TempDir())
+	if out, err := exec.Command("git", "config", "-f", config, "filter.lfs.clean", "git-lfs clean -- %f").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if out, err := exec.Command("git", "config", "-f", config, "filter.lfs.smudge", "git-lfs smudge -- %f").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+}
+
+// Each commit names its own version of a large file, and one marked binary is as large as any.
+func TestLandBringsEveryVersionOfALargeFile(t *testing.T) {
+	needGit(t)
+	src := newWorkRepo(t)
+	writeFile(t, filepath.Join(src, ".gitattributes"), "*.zip filter=lfs diff=lfs merge=lfs binary\n")
+	runTestGit(t, src, "add", ".gitattributes")
+	runTestGit(t, src, "commit", "-q", "-m", "attributes")
+	versions := []string{"first", "second"}
+	oidOf := func(content string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(content))) }
+	out, _ := giveBack(t, src, func(work string) {
+		for _, content := range versions {
+			writeFile(t, filepath.Join(work, "a.zip"), fmt.Sprintf("version https://git-lfs.github.com/spec/v1\noid sha256:%s\nsize %d\n", oidOf(content), len(content)))
+			writeFile(t, filepath.Join(work, lfsObject(oidOf(content))), content)
+			runTestGit(t, work, "-c", "filter.lfs.clean=cat", "add", "a.zip")
+			runTestGit(t, work, "commit", "-q", "-m", content)
+		}
+	})
+	if _, err := Land(context.Background(), out, src, "vm-ab12"); err != nil {
+		t.Fatal(err)
+	}
+	for _, content := range versions {
+		if b, err := os.ReadFile(filepath.Join(src, lfsObject(oidOf(content)))); err != nil || string(b) != content {
+			t.Errorf("%s: %q, %v", content, b, err)
+		}
+	}
+}
+
+// A folder that is not a repository comes back as a patch, which has to hold what a large file says.
+func TestAPlainFoldersPatchHoldsItsLargeFiles(t *testing.T) {
+	needLFS(t)
+	src := filepath.Join(t.TempDir(), "site")
+	writeFile(t, filepath.Join(src, ".gitattributes"), "*.psd filter=lfs diff=lfs merge=lfs -text\n")
+	out, _ := giveBack(t, src, func(work string) { writeFile(t, filepath.Join(work, "new.psd"), "PRECIOUS\n") })
+	landed, err := Land(context.Background(), out, src, "vm-ab12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if patch, err := os.ReadFile(landed.Patch); err != nil || !strings.Contains(string(patch), "PRECIOUS") {
+		t.Fatalf("the patch: %v\n%s", err, patch)
+	}
+}
+
+// A submodule nobody changed holds nothing that would be lost, whatever its commits hang from.
+func TestLandDoesNotNameASubmoduleNobodyChanged(t *testing.T) {
+	needGit(t)
+	lib := newWorkRepo(t)
+	runTestGit(t, lib, "commit", "-q", "--allow-empty", "-m", "released")
+	runTestGit(t, lib, "tag", "v1")
+	runTestGit(t, lib, "reset", "-q", "--hard", "HEAD~1") // now only the tag has it
+	src := newWorkRepo(t)
+	runTestGit(t, src, "-c", "protocol.file.allow=always", "submodule", "add", "-q", lib, "lib")
+	runTestGit(t, filepath.Join(src, "lib"), "checkout", "-q", "v1")
+	runTestGit(t, src, "add", "lib")
+	runTestGit(t, src, "commit", "-q", "-m", "lib at v1")
+	// The owner has a branch of their own in it that is nowhere else.
+	runTestGit(t, filepath.Join(src, "lib"), "branch", "mine")
+	runTestGit(t, filepath.Join(src, "lib"), "commit", "-q", "--allow-empty", "-m", "more")
+	runTestGit(t, filepath.Join(src, "lib"), "branch", "-f", "mine", "HEAD")
+	runTestGit(t, filepath.Join(src, "lib"), "checkout", "-q", "v1")
+	out, _ := giveBack(t, src, func(work string) {
+		runTestGit(t, work, "-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init")
+		writeFile(t, filepath.Join(work, "new.txt"), "new\n")
+	})
+	if _, err := Land(context.Background(), out, src, "vm-ab12"); err != nil {
+		t.Fatal(err)
+	}
+	// Work done in it is still named.
+	out, _ = giveBack(t, src, func(work string) {
+		runTestGit(t, work, "-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init")
+		runTestGit(t, filepath.Join(work, "lib"), "commit", "-q", "--allow-empty", "-m", "the agent's")
+	})
+	if _, err := Land(context.Background(), out, src, "vm-ab12"); err == nil || !strings.Contains(err.Error(), "the repository in lib") {
+		t.Fatalf("Land = %v", err)
 	}
 }

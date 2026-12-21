@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"errors"
 	"os"
 	"testing"
 
@@ -25,5 +26,9 @@ func TestMain(m *testing.M) {
 	}
 	// Asking the test binary for its version would run the suite again.
 	vmReetVersion = func() string { return "test (abc123)" }
+	// Running the test binary as reet agent vm prepare would too; and the machine the suite runs on is not the
+	// machine a test is about.
+	vmRebuildRun = func(string) error { return errors.New("no rebuild in tests") }
+	vmMachineAgents = func() []string { return nil }
 	os.Exit(m.Run())
 }

@@ -62,7 +62,7 @@ func TestVMSetupWalksAFreshMachine(t *testing.T) {
 	if _, has := c.VMs.SignIns["GH_TOKEN"]; has {
 		t.Fatal("a sign-in that was declined was stored")
 	}
-	if len(*asked) != 1 || len((*asked)[0].Setup) != 1 {
+	if len(*asked) != 1 || len((*asked)[0].Setup) != 2 {
 		t.Fatalf("the template was built %d times, or without Claude Code", len(*asked))
 	}
 }
@@ -142,7 +142,7 @@ func TestVMSetupOffersToRebuildATemplateWithNoAgent(t *testing.T) {
 	}
 	// Enter keeps the template: building again is never the default.
 	out, err := vmSetupRun(t, config, "\nno\nno\n")
-	if err != nil || !strings.Contains(out, "reet installed no agent in it.\n") || len(*asked) != 1 {
+	if err != nil || !strings.Contains(out, "It lacks Claude Code.\n") || len(*asked) != 1 {
 		t.Fatalf("kept: %v, built %d times\n%s", err, len(*asked), out)
 	}
 	if strings.Contains(out, "Anthropic API key") {

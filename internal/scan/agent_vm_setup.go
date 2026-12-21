@@ -196,26 +196,34 @@ func vmSetup(config, version, prefix string, consented bool, in io.Reader, out i
 	if c.VMs != nil {
 		agent = c.VMs.TemplateAgent
 	}
+	// Claude Code, and every other agent this machine has that reet can install.
+	want := vmInOrder(append(vmMachineAgents(), "claude"))
+	names := vmAgentNames(want)
+	lacks := vmMissingAgents(c.VMs, want)
 	info, statErr := os.Stat(h.Template())
 	switch {
 	case statErr != nil:
 		fmt.Fprintln(out, "  Every VM starts as a copy of it. Building it downloads an image and takes several minutes.")
-		build, err = ask("Build it now, with Claude Code in it?", "yes")
-	case agent == "claude":
-		fmt.Fprintf(out, "  ✓ Made %s, with Claude Code in it\n", info.ModTime().Local().Format("2006-01-02 15:04"))
+		build, err = ask("Build it now, with "+names+" in it?", "yes")
+	case agent != "" && len(lacks) == 0:
+		fmt.Fprintf(out, "  ✓ Made %s, with %s in it\n", info.ModTime().Local().Format("2006-01-02 15:04"), vmAgentNames(vmTemplateAgents(c.VMs)))
 	default:
 		known := "It was made before reet kept which agents are in one."
-		if agent == "none" {
-			known = "reet installed no agent in it."
+		if agent != "" {
+			known = "It lacks " + vmAgentNames(lacks) + "."
 		}
 		fmt.Fprintf(out, "  ! Made %s. %s\n", info.ModTime().Local().Format("2006-01-02 15:04"), known)
-		build, err = ask("Build it again, with Claude Code in it? It takes several minutes.", "no")
+		build, err = ask("Build it again, with "+names+" in it? It takes several minutes.", "no")
 	}
 	if err != nil {
 		return err
 	}
 	if build {
-		if err := run("prepare", "--agent", "claude"); err != nil {
+		args := []string{"prepare"}
+		for _, a := range want {
+			args = append(args, "--agent", a)
+		}
+		if err := run(args...); err != nil {
 			return fmt.Errorf("%w. What was answered is kept; run %s to carry on", err, again)
 		}
 		agent = "claude"

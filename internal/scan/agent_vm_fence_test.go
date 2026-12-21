@@ -674,7 +674,7 @@ func TestFenceOnMakesANewTemplateWhenTheCurrentOneCannotRunFenced(t *testing.T) 
 	}
 	out := vmOK(t, config, "fence", "on")
 	if !strings.Contains(out, "This machine's template was made before VMs could be fenced, so reet is making a new one.") ||
-		!strings.Contains(out, "The template is ready.") || len(*asked) != 1 || len((*asked)[0].Setup) != 1 {
+		!strings.Contains(out, "The template is ready.") || len(*asked) != 1 || len((*asked)[0].Setup) != 2 {
 		t.Fatalf("out %q, prepared %+v", out, *asked)
 	}
 	if s := vmSettingsOf(t, config); !s.Fence || !s.TemplateFenceable || s.TemplateAgent != "claude" {

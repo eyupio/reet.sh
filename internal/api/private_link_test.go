@@ -31,6 +31,7 @@ func TestPrivateControlKeepsTheLinkForEveryMachineAnswer(t *testing.T) {
 		"setup_fleet_result":       terminalproto.SetupFleetResult{Op: terminalproto.SetupOpApply, State: terminalproto.SetupRefused, Reason: terminalproto.SetupReasonBusy},
 		"vm_make_result":           terminalproto.VMMakeResult{Reason: terminalproto.VMMakeFailed, Detail: "vm-a did not enrol."},
 		"vm_end_result":            terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: "vm-a could not be removed."},
+		"vm_template_result":       terminalproto.VMTemplateResult{Reason: terminalproto.VMMakeFailed, Detail: "It could not."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newGM6Harness(t)

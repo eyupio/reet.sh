@@ -65,6 +65,9 @@ type ManagerOptions struct {
 	// EndVM ends a VM on this machine: shut down with its disk kept, or
 	// destroyed. Nil where the machine's agent has no VMs.
 	EndVM func(ctx context.Context, req terminalproto.VMEnd) terminalproto.VMEndResult
+	// RebuildVMTemplate begins making the machine's template again, with its agents, and answers at once. Nil where
+	// the machine's agent has no VMs.
+	RebuildVMTemplate func() terminalproto.VMTemplateResult
 	// ProjectWork merges or discards work a VM left beside a folder. Nil where the machine has none.
 	ProjectWork func(ctx context.Context, req terminalproto.ProjectWork) terminalproto.ProjectWorkResult
 	// ApplyConsent re-reads the machine's local allow-apply opt-in

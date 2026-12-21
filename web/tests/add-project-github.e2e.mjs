@@ -1291,24 +1291,22 @@ try {
   await expect(bar.getByRole('button',{name:/^Start the session$/})).toBeEnabled()
   await context.close()
  }
- if (run('launch bar saved project in a VM asks again')) {
-  // A YOLO yes given for the machine is not one for its microVM: once the microVM exists the start is asked for again,
-  // naming it, and nothing starts until then.
+ if (run('launch bar saved project in a VM carries YOLO')) {
+  // The YOLO yes names the new microVM, so it carries into it: once the microVM exists the session starts there on
+  // YOLO without asking again.
   let {context,page,box,fleet} = await vmScene({projects:[notes(), site()]})
   let {bar} = await openSite(page)
   const made = extra => () => (fleet.vms = [theVM(extra)], box.projects = [notes(), site(), siteInVM()], {state:'done', project:siteInVM(), ...(extra?.withoutSkills ? {withoutSkills:true} : {})})
   await bar.getByRole('radiogroup',{name:'Approvals'}).getByRole('radio',{name:'YOLO'}).click()
-  await page.getByRole('alertdialog',{name:'Turn on YOLO for this launch?'}).getByRole('button',{name:'Turn on YOLO'}).click()
+  const turnOn = page.getByRole('alertdialog',{name:'Turn on YOLO for this launch?'})
+  await expect(turnOn).toContainText('a new reet microVM on studio')
+  await turnOn.getByRole('button',{name:'Turn on YOLO'}).click()
   box.outcome = made()
   box.finish = true
   await bar.getByRole('button',{name:/^Start the session$/}).click()
-  const again = page.getByRole('alertdialog',{name:'Start this session on YOLO?'})
-  await expect(again).toBeVisible({timeout:15000})
-  await expect(again).toContainText('changing files on studio · reet microVM.')
+  await expect.poll(() => box.posts.length, {timeout:15000}).toBe(1)
   expect(box.starts.length).toBe(1)
-  expect(box.posts).toEqual([])
-  await again.getByRole('button',{name:'Start with YOLO'}).click()
-  await expect.poll(() => box.posts.length).toBe(1)
+  expect(box.confirms).toBe(0)
   expect(box.posts[0]).toMatchObject({agentId:VMID, projectId:'fp9', yolo:true})
   await context.close()
   // A microVM whose reet does not have the agent picked (the template installs Claude Code only): the bar says the

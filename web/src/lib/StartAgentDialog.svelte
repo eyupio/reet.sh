@@ -372,7 +372,8 @@
   event.preventDefault(); addImages(files)
  }
  // YOLO: the account setting, the confirmation, and whether this start was confirmed. It is never remembered; changing the
- // machine or the agent drops it, because the confirmation named them.
+ // machine or the agent drops it, because the confirmation named them. A start in a new microVM is confirmed for that
+ // microVM, so the yes is kept as the machine becomes it.
  let yoloSetting = $state<YoloSetting | null>(null), yoloOpen = $state(false), yoloChosen = $state(false), yoloFailed = $state(false)
  let yoloRadio = $state<HTMLInputElement>()
  // Why YOLO cannot even be offered. A machine that refuses it is named here too, since this dialog has one machine in view.
@@ -736,12 +737,14 @@
     if (byHand.sessionTouched) { sessionTouched = true; structured = byHand.structured }
     await tick()
    }
+   // The yes named the new microVM: it stands, unless the agent changed or the microVM refuses YOLO.
+   if (vm && yolo && chosenTool === wanted && !yoloWhy) yoloChosen = true
    // A start in a VM that is not the one the person asked for stops and says so: one without the agent that was chosen, one without the skills its host's
-   // library gives it, or one whose YOLO confirmation, which named the machine, was dropped as the machine became its VM.
+   // library gives it, or one where YOLO, confirmed for it, cannot be used.
    const lacks = !!wanted && chosenTool !== wanted
    const pause = !vm ? '' : [lacks ? `The microVM is ready, but it has no ${toolName(wanted)}. ${chosenTool ? `Start again to start ${toolName(chosenTool)} there, or choose another agent.` : 'Choose another agent.'}` : '',
     ready.withoutSkills ? 'The microVM is ready, but its skills had not arrived. Start again to carry on without them.' : '',
-    yolo && !yoloChosen ? `${ready.withoutSkills || lacks ? 'YOLO' : 'The microVM is ready. YOLO'} was confirmed for ${name}, not for its microVM. Choose YOLO again, or start to be asked.` : ''].filter(Boolean).join(' ')
+    yolo && !yoloChosen && !lacks ? `${ready.withoutSkills ? 'YOLO' : 'The microVM is ready, but YOLO'} cannot be used there: ${yoloWhy.replace(/\.$/, '')}. Start to be asked.` : ''].filter(Boolean).join(' ')
    if (pause) { message = pause; void focusAfter(() => startButton); return }
    return start()
   }
@@ -1160,7 +1163,7 @@
   <BaseConfirm sentence={baseText} host={baseHost} oncancel={cancelBase} onstart={() => void confirmBase()} />
  {/if}
  {#if yoloOpen && machine}
-  <YoloDialog gates={yoloGateList} tool={chosenTool} {structured} machine={machine.host} oncancel={cancelYolo} onstart={startYolo} />
+  <YoloDialog gates={yoloGateList} tool={chosenTool} {structured} machine={inVM ? `a new reet microVM on ${machine.host}` : machine.host} oncancel={cancelYolo} onstart={startYolo} />
  {/if}
  {#if skillOpen}
   <SkillPromptPicker opener={skillButton ?? null} sheet={touch} missing={lacking} where={lackingWhere} oninsert={useSkill} onclose={() => { skillOpen = false }} />

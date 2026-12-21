@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import ts from 'typescript'
 
 const source = ts.transpileModule(readFileSync(new URL('./vmHost.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
-const { vmHostOff, vmHostLine, vmHostMissing, vmHostDetail, vmsOf, vmCount, sessionMachines, vmChoice } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
+const { vmHostOff, vmHostLine, vmHostMissing, vmHostDetail, vmAgentsLine, vmsOf, vmCount, sessionMachines, vmChoice } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
 
 const limits = { maxVMs: 2, cpus: 2, memoryMiB: 4096, diskGiB: 20 }
 const ago = at => `at ${at}`
@@ -157,4 +157,13 @@ test('vmChoice says why for every way it says no', () => {
     assert.deepEqual(Object.fromEntries(got.sources.filter(x => x.off).map(x => [x.id, x.off])), c.off, c.name)
     if (!got.offer) assert.notEqual(got.why, '', c.name)
   }
+})
+
+test('a template that lacks agents the machine has says which, and what the machine is doing about it', () => {
+  assert.equal(vmAgentsLine(undefined), '')
+  assert.equal(vmAgentsLine({ ...limits, agents: ['claude'] }), '')
+  assert.equal(vmAgentsLine({ ...limits, lacks: ['codex', 'opencode', 'copilot'] }), 'The template lacks Codex, OpenCode and GitHub Copilot, which this machine has.')
+  assert.equal(vmAgentsLine({ ...limits, lacks: ['codex'], rebuilding: true }), 'Adding Codex to the template now. A VM started before that is done does not have it.')
+  assert.equal(vmAgentsLine({ ...limits, rebuilding: true }), 'Making the template again.')
+  assert.equal(vmHostDetail({ ...limits, agents: ['claude', 'codex'] }), 'Up to 2 VMs at once, each with 2 CPUs, 4 GiB of memory and a disk of up to 20 GiB. Its template has Claude Code and Codex.')
 })

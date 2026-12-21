@@ -138,6 +138,12 @@ var vmStartAccessWords = accessWords{
 	readOnly:  "This account is read-only, so it can't start a VM.",
 }
 
+var vmTemplateAccessWords = accessWords{
+	accounts:  "Making a template again needs an account signed in through the browser.",
+	signedOut: "Sign in to make a template again.",
+	readOnly:  "This account is read-only, so it can't make a template again.",
+}
+
 func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		ID, Action  string
@@ -153,6 +159,10 @@ func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Action == "start" {
 		s.featureAccess(vmStartAccessWords, func(w http.ResponseWriter, r *http.Request) { s.startVMAgain(w, r, in.ID) })(w, r)
+		return
+	}
+	if in.Action == "template" {
+		s.featureAccess(vmTemplateAccessWords, func(w http.ResponseWriter, r *http.Request) { s.rebuildVMTemplate(w, r, in.ID) })(w, r)
 		return
 	}
 	// The host is read before the change, as a revoke deletes the row. An id that is not one of this
@@ -626,4 +636,50 @@ func (s *server) syncAgentProof(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"proof": syncproof.ComputeBound(hash, in.ID, in.Nonce, own)})
+}
+
+// rebuildVMTemplate has a machine make its VM template again, with the agents it has, in the background. Its report
+// says when that is done.
+func (s *server) rebuildVMTemplate(w http.ResponseWriter, r *http.Request, id string) {
+	uid := s.uid(r)
+	var host store.SyncAgent
+	agents, _ := s.st.SyncAgentsWithVMsFor(uid)
+	for _, a := range agents {
+		if a.ID == id && a.ParentID == "" && a.GoneAt == 0 {
+			host = a
+		}
+	}
+	if host.ID == "" {
+		writeErr(w, 400, "Only a machine that hosts VMs has a template to make again.")
+		return
+	}
+	byHand := " Run reet agent vm prepare on it."
+	if s.terminals == nil {
+		writeErr(w, 409, host.Host+" is not connected, so its template cannot be made again from here."+byHand)
+		return
+	}
+	ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.VMTemplateCallTimeout)
+	defer cancel()
+	result, err := s.terminals.RebuildVMTemplate(ctx, uid, host.ID)
+	sentence := ""
+	switch {
+	case errors.Is(err, terminalbroker.ErrLocked):
+		sentence = host.Host + " is locked. Unlock it on the machine first."
+	case errors.Is(err, terminalbroker.ErrVMTemplateUnsupported), err == nil && result.Reason == terminalproto.VMMakeDenied:
+		sentence = host.Host + " cannot make its template again from here: its reet is from before this, VMs are off on it, or terminal access is off." + byHand
+	case errors.Is(err, terminalbroker.ErrMachineTimeout), errors.Is(err, terminalbroker.ErrMachineAnswer), errors.Is(err, context.DeadlineExceeded):
+		sentence = host.Host + " did not answer in time. Try again."
+	case err != nil:
+		sentence = host.Host + " is not connected, so its template cannot be made again from here." + byHand
+	case result.Reason == terminalproto.VMMakeFailed:
+		sentence = result.Detail
+	case result.Reason != "":
+		sentence = host.Host + " did not answer in time. Try again."
+	}
+	if sentence != "" {
+		writeErr(w, 409, sentence)
+		return
+	}
+	s.eventRequest(r, "vm-template", "", map[string]string{"agent": id, "host": host.Host})
+	s.syncState(w, r)
 }

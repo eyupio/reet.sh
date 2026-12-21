@@ -800,13 +800,12 @@
       return
     }
     // A microVM is made first and the session starts in its clone, so nothing here is asked of the machine's folder, and
-    // a YOLO start is confirmed for the microVM once it exists.
+    // a YOLO yes is taken first, for the new microVM, and kept as the bar moves to it.
     if (!operation && vm && picked.length) {
       if (reason !== null) return
       if (imagesReason) { failed = true; message = imagesReason; return }
-      if (one) return startInVM(one)
-      // Several microVMs are made before anything could ask, so a YOLO yes is taken first.
       if (choice.approvals === 'yolo' && !yoloConfirmed) { yoloIntent = 'start'; yoloOpen = true; return }
+      if (one) return startInVM(one)
       return startEachInVM(picked)
     }
     if (!operation && choice.approvals === 'yolo' && !yoloConfirmed) {
@@ -947,13 +946,14 @@
     await tick()
     if (life.signal.aborted) return
     busy = false; message = ''
-    const byHand = { model: explicitModel, effort: explicitEffort }
+    const byHand = { model: explicitModel, effort: explicitEffort }, yes = yoloConfirmed
     choose(ready.project)
     if (!(choice?.projectIds.length === 1 && choice.projectIds[0] === ready.project.id)) return
     // What the sentence said is what starts: the agent, its model and thinking (a favourite never replaces one picked by
-    // hand), and the branch, where none is the repository's own default. YOLO is asked for again.
+    // hand), and the branch, where none is the repository's own default. A YOLO yes was given for this microVM.
     explicitModel = byHand.model; explicitEffort = byHand.effort
     choice = { ...choice, agent: was.agent, model: was.model, effort: was.effort, chat: was.chat, branch: was.branch, worktree: true, approvals: was.approvals }
+    yoloConfirmed = yes && was.approvals === 'yolo'
     made = { id: ready.project.id, host: ready.project.host, note: ready.withoutSkills ? 'The microVM is ready, but its skills had not arrived. Start to carry on without them.' : '' }
     // A microVM the page cannot read yet, one without that agent (`lacking` says so; never another agent), or one without
     // its skills: the bar says so and waits.
@@ -1443,7 +1443,7 @@
 {/if}
 
 {#if yoloOpen && choice}
-  <YoloDialog gates={yoloGateList} tool={choice.agent} structured={choice.chat === true} machine={hostOf(choice.projectIds.length === 0 ? (choice.homeMachine ?? '') : (picked[0]?.host ?? '')) || 'the machine'}
+  <YoloDialog gates={yoloGateList} tool={choice.agent} structured={choice.chat === true} machine={vm && picked.length > 1 ? 'the new reet microVM of each project' : vm && picked.length ? `a new reet microVM on ${hostOf(picked[0].host)}` : hostOf(choice.projectIds.length === 0 ? (choice.homeMachine ?? '') : (picked[0]?.host ?? '')) || 'the machine'}
     enabling={yoloIntent === 'enable'} oncancel={cancelYolo} onstart={() => void confirmYolo()} />
 {/if}
 

@@ -83,7 +83,7 @@
           else if (bootPanelMode === 'full' && innerWidth < 768 && bootPanel.pinned !== true) bootPanelMode = 'closed'
           else if (bootPanelMode === 'full' && innerWidth < 960 && bootPanel.pinned === false) bootPanelMode = 'closed'
           var bootGaffer = matchMedia('(min-width: 768px), (max-height: 500px) and (pointer: coarse) and (orientation: landscape)').matches
-          var bootBodyWidth = Math.max(0, innerWidth - (innerWidth <= 700 ? 16 : 24) - (bootGaffer ? 88 : 0) - 2)
+          var bootBodyWidth = Math.max(0, innerWidth - (innerWidth <= 700 ? 16 : 24) - (bootGaffer ? 88 : 0))
           var bootWidestPanel = bootBodyWidth > 0 ? Math.min(480, Math.floor((bootBodyWidth - 8) * 0.4)) : 480
           bootPanelWidth = Math.min(bootWidestPanel, Math.max(240, bootPanelWidth))
           document.documentElement.style.setProperty('--boot-ws-panel', bootPanelWidth + 'px')
@@ -95,8 +95,11 @@
           var bootWidestContext = bootAreaWidth > 0 ? Math.min(520, Math.floor((bootAreaWidth - 8) * 0.4)) : 520
           bootContextWidth = Math.min(bootWidestContext, Math.max(300, bootContextWidth))
           document.documentElement.style.setProperty('--boot-ws-context', bootContextWidth + 'px')
-          if (bootContext.open === false || bootQuery.get('theatre') === '1' || (!bootQuery.get('session') && !bootQuery.get('agent'))) document.documentElement.setAttribute('data-boot-context', 'off')
-        } catch (e) { /* first visit or storage blocked: the defaults below hold */ }
+          if (bootContext.open !== true || bootQuery.get('theatre') === '1' || (!bootQuery.get('session') && !bootQuery.get('agent'))) document.documentElement.setAttribute('data-boot-context', 'off')
+        } catch (e) {
+          // Storage blocked: the defaults below hold, and the details panel stays closed, as the real one starts.
+          document.documentElement.setAttribute('data-boot-context', 'off')
+        }
         // The signed-in workspace draws its pages full width while the bundle and the auth answer arrive, so the first paint
         // never jumps when the shell mounts. This is layout only; authentication still comes from the server.
         var bootPublic = bootPath === '/community' || bootPath.indexOf('/l/') === 0
@@ -332,8 +335,9 @@
         html[data-boot='app'] .boot-brand { width: 134px; }
       }
 
-      /* The terminal workspace's boot shape: the same card, toolbar, sessions panel, session screen and details panel
-         the real workspace draws, at the widths read above. A slow workspace therefore holds still. */
+      /* The terminal workspace's boot shape: the same frame, toolbar, sessions panel, session screen and details panel
+         the real workspace draws, at the widths read above. A slow workspace therefore holds still. Like the real one, it
+         has no border and takes the full width, with Gaffer floating over its corner. */
       html[data-boot='app'][data-boot-layout='workspace'] #boot .boot-main[data-boot='app'] { max-width:none; margin:0; padding:8px 12px; height:calc(100dvh - 61px); display:flex; flex-direction:column; }
       @media (max-width: 1099px) {
         html[data-boot='app'][data-boot-layout='workspace'] #boot .boot-main[data-boot='app'] { height: calc(100dvh - 65px); }
@@ -343,11 +347,7 @@
       html[data-boot='app'][data-boot-layout='workspace'][data-boot-focus] #boot .boot-main[data-boot='app'] { padding:0; height:100dvh; }
       .boot-workspace { display:none; }
       html[data-boot-layout='workspace'] .boot-workspace { display:flex; flex-direction:column; flex:1; min-height:0; }
-      @media (min-width:768px), (max-height:500px) and (pointer:coarse) and (orientation:landscape) {
-        html[data-boot-layout='workspace'] .boot-workspace { margin-right:88px; }
-        html[data-boot-layout='workspace'][data-gaffer-anchor='left'] .boot-workspace { margin-left:88px; margin-right:0; }
-      }
-      .boot-ws { display:flex; flex-direction:column; flex:1; min-height:0; overflow:hidden; border:1px solid var(--boot-line); border-radius:12px; background:var(--boot-card); }
+      .boot-ws { display:flex; flex-direction:column; flex:1; min-height:0; overflow:hidden; border:0; border-radius:0; background:var(--boot-bg); }
       .boot-ws-toolbar { display:flex; align-items:center; gap:12px; height:55px; padding:8px 12px; border-bottom:1px solid var(--boot-line); flex:none; }
       .boot-ws-toolbar .actions { display:flex; align-items:center; gap:8px; margin-left:auto; }
       .boot-ws i { display:block; background:var(--boot-line); border-radius:6px; }

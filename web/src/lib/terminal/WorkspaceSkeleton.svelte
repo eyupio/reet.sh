@@ -31,15 +31,16 @@
   const savedPanel = readLayout(stored('reet.workspace.panel'))
   const mode = panelMode(width, savedPanel.mode, savedPanel.pinned, phone)
   const panel: 'full' | 'mini' | 'closed' = mode === 'mini' ? 'mini' : !phone && mode === 'full' && panelDocks(width, savedPanel.pinned, phone) ? 'full' : 'closed'
-  // The same room the real card has: the window, less main's padding, Gaffer's corner and the card's border.
+  // The same room the real workspace has: the window, less main's padding and Gaffer's corner (it has no border).
   const gaffer = matchMedia('(min-width: 768px), (max-height: 500px) and (pointer: coarse) and (orientation: landscape)').matches
-  const bodyWidth = Math.max(0, width - (width <= 700 ? 16 : 24) - (gaffer ? 88 : 0) - 2)
+  const bodyWidth = Math.max(0, width - (width <= 700 ? 16 : 24) - (gaffer ? 88 : 0))
   const panelWidth = panel === 'mini' ? MINI_WIDTH : clampPanelWidth(savedPanel.width ?? defaultPanelWidth(width), Math.max(0, bodyWidth - 8))
   const areaWidth = Math.max(0, bodyWidth - (panel === 'closed' ? 0 : panelWidth + 8))
   // The details panel only docks in a wide session screen; the area below decides that with a container query, exactly as
-  // SessionScreen's 1100 px rule does. Its saved width is clamped to the same 40 % the real panel uses.
+  // SessionScreen's 1100 px rule does. Its saved width is clamped to the same 40 % the real panel uses, and like the real
+  // docked panel it stays closed until it has been opened in this browser.
   const savedContext = readContextLayout(stored('reet.workspace.context'))
-  const contextOpen = $derived(context && (savedContext.open ?? true))
+  const contextOpen = $derived(context && (savedContext.open ?? false))
   const contextWidth = clampContextWidth(savedContext.width ?? CONTEXT_DEFAULT, Math.max(0, areaWidth - 8))
 </script>
 
@@ -98,8 +99,9 @@
      workspace takes the window below the header and the main padding; match that. */
   .workspace-skeleton { display: flex; flex-direction: column; height: calc(100dvh - 73px); min-height: 220px; min-width: 0; }
   @media (max-width: 700px) { .workspace-skeleton { height: calc(100dvh - 63px); } }
-  /* The workspace uses its full width; Gaffer floats over the corner, as beside the real one. */
-  .workspace { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+  /* The workspace uses its full width; Gaffer floats over the corner, as beside the real one. Like TerminalWorkspace's
+     own frame, it has no border, so nothing inside it moves by a pixel when the live screen takes over. */
+  .workspace { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; border: 0; border-radius: 0; background: var(--bg); }
   .toolbar { display: flex; align-items: center; gap: 12px; flex-shrink: 0; height: 55px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
   .focus .toolbar { display: none; }
   /* The focused workspace has no card edge (TerminalWorkspace's own rule), and fills the screen's height. */

@@ -20,3 +20,26 @@ func TestSessionInspectionOnlyAdvertisedAfterNegotiationAndConsent(t *testing.T)
 		t.Fatal("inspection exposed without local consent")
 	}
 }
+
+// Naming required checks is claimed only where the controller offered it and
+// inspection itself was agreed, so an older controller never sees the field.
+func TestRequiredChecksAreClaimedOnlyWithInspection(t *testing.T) {
+	both := terminalproto.InspectFeature + "," + terminalproto.InspectRequiredFeature
+	for _, tc := range []struct {
+		advertised string
+		want       bool
+	}{{"", false}, {terminalproto.InspectFeature, false}, {terminalproto.InspectRequiredFeature, false}, {both, true}} {
+		cfg := AgentConfig{TerminalSession: testTerminalFactory}
+		negotiateFeatures(&cfg, tc.advertised)
+		caps := capabilitiesFor(cfg, true, terminalproto.Ready)
+		if caps.InspectRequired != tc.want || terminalproto.SupportsInspectRequired(terminalFeatures(cfg)) != tc.want {
+			t.Fatalf("%q: claimed %v, served %q", tc.advertised, caps.InspectRequired, terminalFeatures(cfg))
+		}
+		if err := caps.ValidateFor(terminalFeatures(cfg)); err != nil {
+			t.Fatal(tc.advertised, err)
+		}
+		if capabilitiesFor(cfg, false, terminalproto.DisabledLocally).InspectRequired {
+			t.Fatal("claimed without local consent")
+		}
+	}
+}

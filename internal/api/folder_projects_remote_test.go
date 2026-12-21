@@ -1,6 +1,7 @@
 package api
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -43,7 +44,7 @@ func TestFolderRepoLearnsItsGitHubRepository(t *testing.T) {
 		return terminalproto.InspectResult{Repo: true, Branch: "main", Remote: "acme/site"}
 	})
 	f.srv.s.learnFolderRemotes(time.Now())
-	if sent := f.inspectsSent(); len(sent) != 1 || sent[0] != (terminalproto.Inspect{Dir: p.Dir, View: "status"}) {
+	if sent := f.inspectsSent(); len(sent) != 1 || !reflect.DeepEqual(sent[0], terminalproto.Inspect{Dir: p.Dir, View: "status"}) {
 		t.Fatalf("asked %+v", sent)
 	}
 	got, _ := f.st.FolderProjectFor(f.uid, p.ID)
@@ -100,4 +101,42 @@ func TestFolderRepoRemoteWaitsForAnAnswer(t *testing.T) {
 			t.Fatalf("recorded %+v", got)
 		}
 	})
+}
+
+// A pipeline's GitHub read names the project's required checks only to a
+// machine that reported inspect-required-v1, so the machine reports them
+// before its cap on checks. An older machine is asked exactly as before: it
+// would refuse a request carrying them. A status read names none.
+func TestAPipelinesGitHubReadNamesRequiredChecksOnlyToAMachineThatKnowsThem(t *testing.T) {
+	required := []string{"deploy", "test"}
+	for _, tc := range []struct {
+		name     string
+		knows    bool
+		github   bool
+		required []string
+		want     []string
+	}{
+		{"older machine", false, true, required, nil},
+		{"newer machine", true, true, required, required},
+		{"newer machine, status view", true, false, required, nil},
+		{"newer machine, no required checks", true, true, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caps := inspectCaps()
+			caps.InspectRequired = tc.knows
+			f := browseAPIFixture(t, caps)
+			p := f.folderRepo(t)
+			f.answering(func(terminalproto.Body) terminalproto.Body {
+				return terminalproto.InspectResult{Repo: true, Branch: "main", Remote: "acme/site"}
+			})
+			if _, err := (outcomeStarter{s: f.srv.s}).OutcomeWorkState(t.Context(), f.uid, f.agent, p.Dir, tc.github, tc.required); err != nil {
+				t.Fatal(err)
+			}
+			view := map[bool]string{true: "github", false: "status"}[tc.github]
+			want := terminalproto.Inspect{Dir: p.Dir, View: view, Required: tc.want}
+			if sent := f.inspectsSent(); len(sent) != 1 || !reflect.DeepEqual(sent[0], want) {
+				t.Fatalf("asked %+v, want %+v", sent, want)
+			}
+		})
+	}
 }

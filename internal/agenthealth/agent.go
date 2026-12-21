@@ -129,6 +129,7 @@ type AgentConfig struct {
 	chatGate           bool
 	acpQuestion        bool
 	inspect            bool
+	inspectRequired    bool
 	terminalCommand    bool
 	shellDir           bool
 	with               bool
@@ -1329,6 +1330,7 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.chatReattachDetail = terminalproto.SupportsChatReattachDetail(advertised) && cfg.chatReattach
 	cfg.acpQuestion = terminalproto.SupportsACPQuestion(advertised)
 	cfg.inspect = terminalproto.SupportsInspect(advertised)
+	cfg.inspectRequired = cfg.inspect && terminalproto.SupportsInspectRequired(advertised)
 	cfg.terminalCommand = terminalproto.SupportsTerminalCommand(advertised)
 	cfg.shellDir = terminalproto.SupportsShellDir(advertised)
 	cfg.with = terminalproto.SupportsWith(advertised)
@@ -1551,6 +1553,9 @@ func terminalFeatures(cfg AgentConfig) string {
 	}
 	if cfg.inspect {
 		features = append(features, terminalproto.InspectFeature)
+	}
+	if cfg.inspectRequired {
+		features = append(features, terminalproto.InspectRequiredFeature)
 	}
 	if cfg.terminalCommand {
 		features = append(features, terminalproto.TerminalCommandFeature)
@@ -1846,6 +1851,7 @@ func capabilitiesFor(cfg AgentConfig, enabled bool, readiness terminalproto.Read
 		ChatReattach:    acp && cfg.acpHistory && cfg.chatReattach && reattachable,
 		ACPQuestions:    acp && cfg.acpQuestion,
 		Inspect:         cfg.inspect && control && enabled,
+		InspectRequired: cfg.inspectRequired && control && enabled,
 		TerminalCommand: cfg.terminalCommand && control && enabled,
 		ShellDir:        cfg.shellDir && control && enabled,
 		With:            cfg.with && control && enabled && launch,

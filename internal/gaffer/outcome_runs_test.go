@@ -58,15 +58,18 @@ type outcomeStarterFake struct {
 	// is a repository at one fixed commit with no pull request.
 	work   func(dir string, github bool) (terminalproto.InspectResult, error)
 	worked int
+	// required is the named checks the last read asked to have first.
+	required []string
 }
 
 // fixedHead is the commit a pipeline's folder is at unless a test says otherwise.
 var fixedHead = strings.Repeat("a", 40)
 
 // OutcomeWorkState reads a pipeline folder's Git state, as the machine would.
-func (f *outcomeStarterFake) OutcomeWorkState(_ context.Context, _ int64, _, dir string, github bool) (terminalproto.InspectResult, error) {
+func (f *outcomeStarterFake) OutcomeWorkState(_ context.Context, _ int64, _, dir string, github bool, required []string) (terminalproto.InspectResult, error) {
 	f.mu.Lock()
 	f.worked++
+	f.required = required
 	work := f.work
 	f.mu.Unlock()
 	if work != nil {

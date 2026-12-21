@@ -505,7 +505,7 @@ func bodyFeatureError(body terminalproto.Body, features terminalproto.FeatureSet
 			return terminalproto.ErrInvalid
 		}
 	case *terminalproto.Inspect:
-		if !has(terminalproto.InspectFeature) {
+		if !has(terminalproto.InspectFeature) || (len(b.Required) > 0 && !has(terminalproto.InspectRequiredFeature)) {
 			return terminalproto.ErrInvalid
 		}
 	case *terminalproto.Browse:

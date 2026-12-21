@@ -171,3 +171,46 @@ func TestAFullFortyCheckResultWithEveryNewFieldFitsTheFrame(t *testing.T) {
 		t.Fatalf("refused at %d bytes (limit %d)", len(b), MaxInspectBytes)
 	}
 }
+
+// Required checks travel only on the GitHub view, at most 20 plain names of
+// up to 100 bytes, and the capability stands only with inspection and its
+// negotiated feature.
+func TestInspectRequiredChecksBoundaries(t *testing.T) {
+	many := make([]string, MaxInspectRequired)
+	for i := range many {
+		many[i] = fmt.Sprintf("check %d", i)
+	}
+	ok := []Inspect{
+		{Dir: "/r", View: "github", Required: []string{"test", "deploy (ubuntu-latest)"}},
+		{Dir: "/r", View: "github", Required: many},
+		{Dir: "/r", View: "github", Required: []string{strings.Repeat("x", 100)}},
+	}
+	for _, r := range ok {
+		if err := r.Validate(); err != nil {
+			t.Errorf("refused %+v: %v", r, err)
+		}
+	}
+	bad := []Inspect{
+		{Dir: "/r", View: "status", Required: []string{"test"}},
+		{Dir: "/r", View: "github", Required: append(many, "one more")},
+		{Dir: "/r", View: "github", Required: []string{strings.Repeat("x", 101)}},
+		{Dir: "/r", View: "github", Required: []string{""}},
+		{Dir: "/r", View: "github", Required: []string{"a\nb"}},
+	}
+	for _, r := range bad {
+		if r.Validate() == nil {
+			t.Errorf("accepted %+v", r)
+		}
+	}
+	c := Capabilities{ProtocolVersion: Version, OS: "linux", OSUser: "a", HealthEnabled: true, TerminalEnabled: true, Readiness: Ready,
+		TerminalControl: true, Inspect: true, InspectRequired: true}
+	if c.ValidateFor(InspectFeature) == nil || c.ValidateFor(InspectFeature+","+InspectRequiredFeature) != nil || c.Validate() != nil {
+		t.Fatal("inspect-required-v1 capability not tied to its feature")
+	}
+	if c.Inspect = false; c.Validate() == nil {
+		t.Fatal("required checks accepted without inspection")
+	}
+	if !SupportsInspectRequired("a, inspect-required-v1") || SupportsInspectRequired(InspectFeature) {
+		t.Fatal("feature not parsed")
+	}
+}

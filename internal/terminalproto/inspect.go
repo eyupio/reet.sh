@@ -12,6 +12,28 @@ import (
 const InspectFeature = "session-inspect-v1"
 const MaxInspectBytes = 12 << 10
 
+// MaxInspectChecks is the most checks an answer carries; past it the machine
+// sets InspectPull.More.
+const MaxInspectChecks = 40
+
+// InspectRequiredFeature lets a controller name the checks a project requires
+// on a GitHub inspect, so the machine reports those first and the cap on checks
+// never hides one. A machine without it refuses a request that names any, so
+// the controller sends none there.
+const InspectRequiredFeature = "inspect-required-v1"
+
+// MaxInspectRequired and maxInspectRequiredBytes bound the named checks: a
+// project names at most 20, of up to 100 bytes each (store.MaxRequiredChecks).
+const (
+	MaxInspectRequired      = 20
+	maxInspectRequiredBytes = 100
+)
+
+// SupportsInspectRequired reports whether the peer negotiated inspect-required-v1.
+func SupportsInspectRequired(features string) bool {
+	return ParseFeatures(features).Has(InspectRequiredFeature)
+}
+
 func SupportsInspect(features string) bool {
 	for _, f := range strings.Split(features, ",") {
 		if strings.TrimSpace(f) == InspectFeature {
@@ -26,6 +48,9 @@ type Inspect struct {
 	Dir  string `json:"dir"`
 	View string `json:"view"`
 	Path string `json:"path,omitempty"`
+	// Required names the checks a project requires, on the GitHub view only.
+	// Sent only on a connection that negotiated inspect-required-v1.
+	Required []string `json:"required,omitempty"`
 }
 
 func (Inspect) kind() string { return "inspect" }
@@ -41,7 +66,10 @@ func ValidInspectPath(p string) bool {
 func (r Inspect) valid() bool {
 	validDirName := r.Dir != "" && validDir(r.Dir)
 	validPath := ValidInspectPath(r.Path)
-	if !validDirName || !validPath {
+	if !validDirName || !validPath || !validInspectRequired(r.Required) {
+		return false
+	}
+	if len(r.Required) > 0 && r.View != "github" {
 		return false
 	}
 	switch r.View {
@@ -53,6 +81,18 @@ func (r Inspect) valid() bool {
 		return r.Path != "" && r.Path != "."
 	}
 	return false
+}
+
+func validInspectRequired(names []string) bool {
+	if len(names) > MaxInspectRequired {
+		return false
+	}
+	for _, name := range names {
+		if name == "" || len(name) > maxInspectRequiredBytes || !plainText(name, maxInspectRequiredBytes) {
+			return false
+		}
+	}
+	return true
 }
 
 type InspectFile struct {
@@ -110,6 +150,10 @@ type InspectPull struct {
 	// is how the page tells a machine that has not updated (false) from a pull
 	// request that simply has none of them.
 	DetailKnown bool `json:"detailKnown,omitempty"`
+	// RequiredFirst means the machine put the checks the request named ahead
+	// of the rest, so the cap on Checks did not drop one of them. Set only in
+	// answer to a request that named some (inspect-required-v1).
+	RequiredFirst bool `json:"requiredFirst,omitempty"`
 }
 
 // InspectReviews counts reviewers by their latest review state.
@@ -227,7 +271,7 @@ func (r InspectResult) valid() bool {
 		validNumbers := p.Number > 0 && p.Added >= 0 && p.Removed >= 0
 		validText := plainText(p.Title, 400) && plainText(p.URL, 2048) && plainText(p.State, 40) &&
 			plainText(p.Review, 80) && plainText(p.Mergeable, 40)
-		valid := validNumbers && validText && len(p.Checks) <= 40 && p.validDetail()
+		valid := validNumbers && validText && len(p.Checks) <= MaxInspectChecks && p.validDetail()
 		if !valid {
 			return false
 		}

@@ -29,6 +29,8 @@ const (
 	deliveryChangedNote = "Delivery review. The work changed after you accepted it: a new commit arrived, the criteria were reworded, or the commit could not be read. Nothing merges until you accept what is there now."
 
 	deliveryMergedUnreviewedNote = "Delivery review. The pull request was merged on GitHub at a commit you had not accepted, so nothing was merged again. Review what was merged."
+	// The merge stage stopped without merging, at the commit that was accepted.
+	deliveryNotMergedNote = "Delivery review. The merge stage ended without merging the pull request; its last message says why. Accept the delivery to ask for the merge again, or send it back."
 
 	maxEvidenceTextBytes  = 1000
 	maxDeliveryNotesBytes = 2000
@@ -463,10 +465,10 @@ func (s *Service) mergedAsAccepted(ctx context.Context, o store.GafferOutcome, i
 		return deliveryMergedUnreviewedNote, true, ""
 	case merged:
 		return deliveryMergedUnreviewedNote + " It merged at " + commitShort(p.HeadOID) + ", which this pipeline's folder is not at, so it cannot be accepted here: send it back to have it put right, or stop following it to leave it as it is.", true, ""
-	case strings.EqualFold(p.State, "open") && (p.HeadOID != commit || head.commit != commit):
+	case p.HeadOID != commit || head.commit != commit:
 		return deliveryChangedNote, false, ""
 	}
-	return "", false, ""
+	return deliveryNotMergedNote, false, ""
 }
 
 // mergedPull is the pipeline's pull request when GitHub says it is already

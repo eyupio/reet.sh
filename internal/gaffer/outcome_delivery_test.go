@@ -1015,8 +1015,8 @@ func TestTheMergeStageIsToldTheAcceptedCommit(t *testing.T) {
 
 // A commit arrives after the merge was approved and its session started. When
 // that session hands over, what GitHub has is compared with what was accepted:
-// another commit, merged or still open, goes back to the person, and only the
-// accepted one finishes the pipeline. A merge that cannot be read says so.
+// another commit, or a pull request not merged at all, goes back to the person,
+// and only the accepted commit merged finishes the pipeline. A merge that cannot be read says so.
 func TestAMergeStageThatHandsOverAtAnotherCommitGoesBackForReview(t *testing.T) {
 	other := strings.Repeat("e", 40)
 	for name, c := range map[string]struct {
@@ -1030,6 +1030,7 @@ func TestAMergeStageThatHandsOverAtAnotherCommitGoesBackForReview(t *testing.T) 
 		"merged at a commit the session added": {other, other, true, false, "delivery_review", "had not accepted"},
 		"stopped at another commit":            {other, other, false, false, "delivery_review", "changed after you accepted"},
 		"stopped with others' commit":          {fixedHead, other, false, false, "delivery_review", "changed after you accepted"},
+		"stopped at the accepted commit":       {fixedHead, fixedHead, false, false, "delivery_review", "ended without merging"},
 		"GitHub could not be asked":            {fixedHead, "", false, true, "done", "could not check which commit"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1090,7 +1091,7 @@ func TestAMergeStageThatHandsOverAtAnotherCommitGoesBackForReview(t *testing.T) 
 			r.approveMerge(t, created.ID)
 			again := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 3 })
 			asked := r.starter.asked()
-			if again.SessionID == merge.SessionID || len(asked) != launches+1 || !strings.Contains(asked[launches].Prompt, "--match-head-commit "+other) {
+			if again.SessionID == merge.SessionID || len(asked) != launches+1 || !strings.Contains(asked[launches].Prompt, "--match-head-commit "+c.pull) {
 				t.Fatalf("the merge asked for again: %+v launches=%d", again, len(asked))
 			}
 		})

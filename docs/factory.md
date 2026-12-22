@@ -771,9 +771,9 @@ acceptance. The merge itself is never a stage you can send back to, so a pipelin
 
 A commit can also arrive after the merge stage has started. The merge agent is told the one commit you accepted and to merge
 with `--match-head-commit`, so GitHub refuses any other; if it has to push a change first, a conflict resolved say, it stops
-without merging. When the stage is done reet reads the pull request again. At another commit, the delivery comes back to
-**Delivery review**: not merged, it waits for you to accept what is there now and approve its merge; already merged, the note
-says so and nothing is merged again. If the pull request cannot be read then, the pipeline finishes and its note says that
+without merging. When the stage is done reet reads the pull request again. If it was not
+merged, or was merged at another commit, the delivery comes back to **Delivery review** and the note says which. Not merged, it
+waits for you to accept what is there now and approve its merge; already merged, nothing is merged again. If the pull request cannot be read then, the pipeline finishes and its note says that
 reet could not check which commit was merged. A pipeline with no acceptance criteria has no accepted commit, so none of this
 applies to it.
 

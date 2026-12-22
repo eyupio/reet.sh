@@ -151,6 +151,8 @@ test('the boot logo paints the same accent as the app logo', () => {
 // base with origin/main) every line this branch adds to a component is checked too.
 const LITERAL = /(?<![\w/])#[0-9a-fA-F]{3,8}\b|\b(rgba?|hsla?|oklch|lab|lch)\(|\b(white|black)\b(?=\s*[;}"'])/
 const ALWAYS = ['src/lib/Logo.svelte']
+// Every component. In a git path `*` crosses folders, and `**/` would need one: it left out src/App.svelte.
+const COMPONENTS = 'src/*.svelte'
 const git = args => execFileSync('git', args, { cwd: web, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
 const base = () => { try { return process.env.REET_THEME_BASE || git(['merge-base', 'HEAD', 'origin/main']).trim() } catch { return '' } }
 // Blanks <script> blocks (keeping line numbers) by scanning, not by pattern: no HTML is parsed with a regexp.
@@ -180,10 +182,11 @@ test('no literal colour in a component', () => {
   // A shallow checkout (or a fork with no origin/main) has no base: say so, so a passing run is not read as a full check.
   if (!from) console.log('# no literal colour: no git base (set REET_THEME_BASE or fetch origin/main), so only Logo.svelte was checked')
   if (from) {
+    assert.deepEqual(git(['ls-files', '--', COMPONENTS]).split('\n').filter(Boolean), git(['ls-files', '--', 'src']).split('\n').filter(f => f.endsWith('.svelte')))
     // A line this branch rewrites may carry a literal it already had; only literals the branch adds count.
     const added = new Map(), removed = new Map()
     let current = ''
-    for (const line of git(['diff', '-U0', from, '--', 'src/**/*.svelte']).split('\n')) {
+    for (const line of git(['diff', '-U0', from, '--', COMPONENTS]).split('\n')) {
       if (line.startsWith('+++ ')) { current = line.slice(6); continue }
       if (line.startsWith('--- ')) continue
       const into = line.startsWith('+') ? added : line.startsWith('-') ? removed : null

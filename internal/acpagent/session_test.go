@@ -489,7 +489,7 @@ func TestFakeACP(t *testing.T) {
 				update(session, "agent_message_chunk", map[string]any{"messageId": "msg_1", "content": map[string]string{"type": "text", "text": "hello "}})
 				update(session, "agent_message_chunk", map[string]any{"messageId": "msg_1", "content": map[string]string{"type": "text", "text": "there"}})
 				reply(promptID, map[string]any{"stopReason": "end_turn"})
-			case "permission", "timeout", "cancel":
+			case "permission", "timeout", "cancel", "permission-timeout-again":
 				update(session, "tool_call", map[string]any{"toolCallId": "call_1", "title": "write hello.txt", "kind": "edit", "status": "pending"})
 				update(session, "tool_call_update", map[string]any{"toolCallId": "call_1", "title": "write hello.txt", "kind": "edit", "status": "in_progress", "locations": []map[string]string{{"path": "/tmp/hello.txt"}}})
 				send(map[string]any{"jsonrpc": "2.0", "id": 0, "method": "session/request_permission", "params": map[string]any{
@@ -730,7 +730,7 @@ func TestFakeACP(t *testing.T) {
 			if scenario == "ignore-cancel" {
 				break
 			}
-			if scenario == "permission-on-cancel" {
+			if scenario == "permission-on-cancel" || scenario == "permission-timeout-again" {
 				// Winding down, the agent still asks for a permission before it finishes.
 				send(map[string]any{"jsonrpc": "2.0", "id": 0, "method": "session/request_permission", "params": map[string]any{
 					"sessionId": session,
@@ -757,6 +757,9 @@ func TestFakeACP(t *testing.T) {
 					} `json:"result"`
 				}
 				_ = json.Unmarshal(in.Bytes(), &answer)
+				if scenario == "permission-timeout-again" {
+					break // only session/cancel ends this turn
+				}
 				allowed := answer.Result.Outcome.OptionID == "once" || answer.Result.Outcome.OptionID == "allow_once"
 				rejected := answer.Result.Outcome.OptionID == "reject" || answer.Result.Outcome.OptionID == "reject_once"
 				if allowed || rejected {
@@ -1016,6 +1019,40 @@ func TestPermissionTimeout(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("timeout did not close the card")
+	}
+}
+
+// An agent stopped because a card timed out may still ask for one more thing as it winds down. The turn is over for the
+// person, so that request is refused, and the chat does not go on saying it waits for them until it times out as well.
+func TestAPermissionTimeoutRefusesWhatTheStoppingAgentAsksNext(t *testing.T) {
+	opts, got := options(t, "permission-timeout-again", testVersion)
+	opts.PermissionTimeout = time.Second
+	opts.TurnTimeout = time.Minute
+	session, err := Start(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	if err := session.Prompt(context.Background(), "write a file"); err != nil {
+		t.Fatal(err)
+	}
+	if session.Controls().Waiting {
+		t.Fatal("the stopped chat still waits for the person")
+	}
+	cards := 0
+	for {
+		select {
+		case event := <-got.wait:
+			if event.Kind == "permission" {
+				cards++
+			}
+			continue
+		default:
+		}
+		break
+	}
+	if cards != 1 {
+		t.Fatalf("%d cards were raised, want only the one that timed out", cards)
 	}
 }
 

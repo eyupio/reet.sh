@@ -103,7 +103,7 @@ func (s *Session) handleElicitation(rpcID json.RawMessage, raw json.RawMessage) 
 	pending.timer = time.AfterFunc(s.opts.permissionTimeout(), func() {
 		if s.resolveQuestion(id, QuestionResolution{Action: QuestionCancel}, "timeout") == nil {
 			s.emit(Event{Kind: "notice", Text: "The question timed out, so " + s.opts.Agent.displayName() + " was stopped.", Bad: true})
-			_ = s.sendCancel()
+			_ = s.stopTurn()
 		}
 	})
 	s.emit(Event{Kind: "status", State: "waiting", Detail: "Waiting for your answer."})

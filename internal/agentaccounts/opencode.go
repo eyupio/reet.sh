@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -62,7 +61,7 @@ func (r *Reader) OpenCodeKey(p OpenCodeProvider) string {
 	}
 	key := credential.token()
 	if key == "" {
-		key = r.env(p.Key)
+		key = r.openCodeEnv(p)
 	} else if credential.Type == "oauth" || !supportedOpenCodeOrigin(credential.Metadata.Server) {
 		return ""
 	}
@@ -72,8 +71,17 @@ func (r *Reader) OpenCodeKey(p OpenCodeProvider) string {
 // OpenCodeSignedIn is whether OpenCode has any sign-in for p, a browser one too. One that cannot be read may be there.
 func (r *Reader) OpenCodeSignedIn(p OpenCodeProvider) bool {
 	credential, err := r.openCodeCredential(p.IDs)
-	return err != nil || credential.token() != "" ||
-		slices.ContainsFunc(append([]string{p.Key}, p.Also...), func(name string) bool { return r.env(name) != "" })
+	return err != nil || credential.token() != "" || r.openCodeEnv(p) != ""
+}
+
+// openCodeEnv is p's key in the environment, under the first of its names that is set.
+func (r *Reader) openCodeEnv(p OpenCodeProvider) string {
+	for _, name := range append([]string{p.Key}, p.Also...) {
+		if key := r.env(name); key != "" {
+			return key
+		}
+	}
+	return ""
 }
 
 type openCodeCredential struct {

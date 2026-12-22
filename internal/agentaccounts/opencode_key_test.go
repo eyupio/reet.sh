@@ -19,8 +19,9 @@ func TestOpenCodeKeyIsTheAPIKeyItUses(t *testing.T) {
 		{"OLLAMA_API_KEY", "OLLAMA_API_KEY=env-key", "file-key"}, // its own sign-in comes before the environment
 		{"GROQ_API_KEY", "GROQ_API_KEY=env-key", "env-key"},
 		{"GROQ_API_KEY", "", ""},
-		{"XAI_API_KEY", "", ""},      // a browser sign-in is no key
-		{"OPENCODE_API_KEY", "", ""}, // nor is one for a server of the person's own
+		{"GOOGLE_GENERATIVE_AI_API_KEY", "GEMINI_API_KEY=env-key", "env-key"}, // another name it reads the same key from
+		{"XAI_API_KEY", "", ""},                                               // a browser sign-in is no key
+		{"OPENCODE_API_KEY", "", ""},                                          // nor is one for a server of the person's own
 	} {
 		if got := key(f.home, tc.name, tc.env); got != tc.want {
 			t.Errorf("%s with %q: %q, want %q", tc.name, tc.env, got, tc.want)

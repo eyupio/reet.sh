@@ -319,6 +319,25 @@ func heldLibraryStage(t *testing.T, f *launchAPI, outcome, revision string) (sto
 	return o, held
 }
 
+// writeOutcome makes one write to an outcome on its current revision. The outcome supervisor writes an outcome that waits
+// to start too (at start, on its tick, and when a request wakes it), which moves the revision: a writer that loses reads
+// the outcome again and tries again, as the message it is given says.
+func writeOutcome(t *testing.T, st *store.Store, uid int64, id string, write func(now store.GafferOutcome) error) {
+	t.Helper()
+	for try := 0; ; try++ {
+		now, err := st.GafferOutcomeFor(uid, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = write(now); err == nil {
+			return
+		}
+		if !errors.Is(err, store.ErrGafferOutcomeBusy) || try == 20 {
+			t.Fatal(err)
+		}
+	}
+}
+
 func archiveLibrarySkill(t *testing.T, f *launchAPI, id string) {
 	t.Helper()
 	it, err := f.st.LibraryItemFor(f.uid, strings.TrimPrefix(id, "library:"))
@@ -375,12 +394,13 @@ func TestInspectOfAHeldSkillWithNoReceiptSaysWhenItChanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Once the stage can no longer change, the held text is what it shows.
-	if _, err := f.st.UpdateGafferOutcomeFor(f.uid, o.ID, o.Revision, func(n *store.GafferOutcome) bool {
-		n.Sessions[0].Stages[1].State = "done"
-		return true
-	}); err != nil {
-		t.Fatal(err)
-	}
+	writeOutcome(t, f.st, f.uid, o.ID, func(now store.GafferOutcome) error {
+		_, err := f.st.UpdateGafferOutcomeFor(f.uid, now.ID, now.Revision, func(n *store.GafferOutcome) bool {
+			n.Sessions[0].Stages[1].State = "done"
+			return true
+		})
+		return err
+	})
 	code, got, raw = f.do(t, f.cookie, "POST", "/api/v2/skill-buddy/choose", inspect)
 	if _, given := got["changed"]; code != 200 || given || strings.Contains(raw, "A receipt's own words.") || !strings.Contains(got["text"].(string), "Check the tenant boundary.") {
 		t.Fatalf("inspect of a held skill on a stage that cannot change: %d %s", code, raw)
@@ -783,13 +803,14 @@ func TestAHeldSkillThatIsSwitchedOffIsMarked(t *testing.T) {
 		}
 	}
 	// A done stage has no Remove, so it is not told to remove its skill.
-	done, err := f.st.UpdateGafferOutcomeFor(f.uid, o.ID, o.Revision, func(next *store.GafferOutcome) bool {
-		next.Sessions[0].Stages[1].State = "done"
-		return true
+	var done store.GafferOutcome
+	writeOutcome(t, f.st, f.uid, o.ID, func(now store.GafferOutcome) (err error) {
+		done, err = f.st.UpdateGafferOutcomeFor(f.uid, now.ID, now.Revision, func(next *store.GafferOutcome) bool {
+			next.Sessions[0].Stages[1].State = "done"
+			return true
+		})
+		return err
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	if cannot, found := cannotLoadOf(t, read(done), "builtin:review"); !found || cannot != "" {
 		t.Fatalf("a done stage's held skill: found %v %q", found, cannot)
 	}

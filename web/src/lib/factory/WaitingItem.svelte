@@ -54,7 +54,7 @@
   // A worker that ran out of its plan has two ways on: the filled backup, and any other model. Both are offered here, so
   // neither needs the detail. With no backup the other model is the filled button already.
   // A worker nothing follows has the same two: follow it again (filled), or stop it.
-  const recover = $derived(!item.archived && filled?.id !== 'replace-worker' ? item.need?.choices.find(choice => (choice.id === 'replace-worker' || choice.id === 'stop-worker') && usable(choice)) : undefined)
+  const recover = $derived(!item.archived && filled?.id !== 'replace-worker' ? item.need?.choices.find(choice => (choice.id === 'replace-worker' || choice.id === 'stop-worker' || choice.id === 'stop-waiting') && usable(choice)) : undefined)
   // The session is a link on the card, not a button: it is a place to go. When opening it is the filled choice, that button does it.
   const session = $derived.by(() => {
     if (item.archived || !sessionHref) return ''

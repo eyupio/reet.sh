@@ -83,6 +83,9 @@ type OutcomeSession struct {
 	// Pathway, set only by a pathway launch, is the pathway the stages came
 	// from: the pipeline keeps their order and may have custom stages.
 	Pathway *store.GafferPathwayRef `json:"-"`
+	// After is the title of an earlier pipeline of the same outcome that must
+	// be done before this one starts. It is the person's own, as Criteria are.
+	After string `json:"after,omitempty"`
 }
 
 // OutcomeStageOverride changes the worker (agent, model, effort, Cline source)

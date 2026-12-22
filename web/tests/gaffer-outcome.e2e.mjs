@@ -326,6 +326,15 @@ try {
       await outcome.getByRole('textbox',{name:'Pipeline 3 title',exact:true}).fill('Export docs')
       // The person may add up to the five an outcome can start, whatever size they asked Gaffer to plan.
       await expect(outcome.getByRole('button',{name:'Add a pipeline',exact:true})).toBeVisible()
+      // A pipeline starts at once unless the person has it wait for one above it. The first has none to wait for, and a
+      // choice whose pipeline is removed is no longer one.
+      await expect(outcome.getByRole('combobox',{name:'When pipeline 1 starts',exact:true})).toHaveCount(0)
+      const starts=outcome.getByRole('combobox',{name:'When pipeline 3 starts',exact:true})
+      await expect(starts.getByRole('option')).toHaveText(['At once','After “Export API”','After “Export button, renamed”'])
+      await expect(starts).toHaveValue('');await starts.selectOption({label:'After “Export button, renamed”'})
+      await expect(outcome.getByText('It starts by itself once that one is done, and waits if that one stops short. It has that one’s work only once that is merged.',{exact:true})).toBeVisible()
+      if(width<1000)expect((await starts.boundingBox()).height).toBeGreaterThanOrEqual(44)
+      await starts.scrollIntoViewIfNeeded();await w.page.screenshot({path:`${shots}/gaffer-outcome-after-${width}-${theme}.png`})
       // A prompt the launch would refuse, and a limit that is not a whole number, are caught before anything starts.
       await outcome.getByRole('textbox',{name:'Pipeline 3 prompt',exact:true}).fill('- Document the export')
       await expect(outcome.getByText('Start the prompt for “Export docs” with a word, not a dash.',{exact:true})).toBeVisible();await expect(approve).toBeDisabled()
@@ -345,6 +354,7 @@ try {
       // No outcome, session, permission grant or follow-up exists until Approve.
       expect(f.box.writes).toEqual([`POST /api/v2/gaffer/providers/${pid}/plan`])
       await expect(approve).toHaveText('Review 3 pipelines');await approve.click()
+      await expect(outcome.getByText('Starts after “Export button, renamed” is done.',{exact:true})).toBeVisible()
       await expect(outcome.getByText('workshop itself',{exact:true})).toBeVisible()
       await outcome.getByRole('button',{name:/^Approve and start/}).click()
       // The browser hands the approved plan to the controller once, and from then on only reads its progress.
@@ -366,7 +376,7 @@ try {
       expect(f.box.approved).toEqual([{objective,projectId:'p-billing',tool:'claude',model:'',provider:'',trust:false,yolo:false,autoReport:false,automation:false,balanceBelow:35,autoMerge:false,maxReviews:8,hours:24,confirmed:true,requestId:expect.stringMatching(/^[0-9a-f]{32}$/),sessions:[
         {title:'Export API',prompt:proposed.sessions[0].prompt,stages:[(({backup,...rest})=>({...rest,tierWhy:'The export reads the billing ledger while it is being written.',backup}))(strong('code')),...usual.slice(1)]},
         {title:'Export button, renamed',prompt:proposed.sessions[1].prompt,stages:[strong('plan'),{...ship('code'),tierWhy:'Wiring only.',part:'Button',brief:'Add the button and wire it to the endpoint.'},{...cheap('code'),part:'Empty state',brief:'Draw the empty state, with the illustration.'},...usual.slice(1).filter(stage=>stage.kind!=='merge').map(stage=>stage.kind==='test'?ship('test'):stage)]},
-        {title:'Export docs',prompt:'Document the export in the README.    Raise a pull request. Do not merge.',stages:usual},
+        {title:'Export docs',prompt:'Document the export in the README.    Raise a pull request. Do not merge.',after:'Export button, renamed',stages:usual},
       ]}])
       expect(f.box.writes).toEqual([`POST /api/v2/gaffer/providers/${pid}/plan`,'POST /api/v2/gaffer/outcomes'])
       await outcome.screenshot({path:`${shots}/gaffer-outcome-results-${width}-${theme}.png`})

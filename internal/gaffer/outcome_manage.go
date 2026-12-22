@@ -326,6 +326,9 @@ func (s *Service) addPipelinesOnce(uid int64, id string, in AddPipelinesInput) (
 	for i := range pieces {
 		pieces[i].Key = keys[i]
 	}
+	if err = orderAfter(in.Sessions, pieces, current.Sessions); err != nil {
+		return current, err
+	}
 	if err = s.goalRoom(uid, len(pieces)); err != nil {
 		return current, err
 	}

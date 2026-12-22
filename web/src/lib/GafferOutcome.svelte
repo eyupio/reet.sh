@@ -26,7 +26,7 @@
   import WorkspaceDialog from './terminal/WorkspaceDialog.svelte'
   import { readFloorDefaults, writeFloorDefaults } from './gafferFloor'
   import { BUILT_IN_GOAL_PROMPTS } from './gafferPrompts'
-  import { CREW_TIERS, DEFAULT_STAGES, defaultTier, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, planBlocker, previousPlan, replyBlocker, stagePlan, withVerify, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanStageWorker, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, controllerPrompt, withTask, workOrderKind, workOrderSummary, privateHost, sheetSummary, tierReasons, steerLabel, steerOrder, continuesOf, headerValue, withContinues, stageInSentence, withStageWorker, withStageSkills, pathwayStageKey, withPathwayOverride, pathwayStageOverridesPayload, matchedStageSkills, checkedStage, startsOn, type CrewOptions, type CrewTier, type WorkOrder } from './gafferOutcome'
+  import { CREW_TIERS, DEFAULT_STAGES, defaultTier, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, afterChoices, afterTitle, carryAfter, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, planBlocker, previousPlan, replyBlocker, stagePlan, withVerify, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanStageWorker, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, controllerPrompt, withTask, workOrderKind, workOrderSummary, privateHost, sheetSummary, tierReasons, steerLabel, steerOrder, continuesOf, headerValue, withContinues, stageInSentence, withStageWorker, withStageSkills, pathwayStageKey, withPathwayOverride, pathwayStageOverridesPayload, matchedStageSkills, checkedStage, startsOn, type CrewOptions, type CrewTier, type WorkOrder } from './gafferOutcome'
   import { copyLater } from './clipboard'
   import StageParts from './factory/StageParts.svelte'
   import AssignmentBatch from './factory/AssignmentBatch.svelte'
@@ -806,7 +806,8 @@
       }
       const added = () => sessions.map((item, at) => {
         const overrides = pathway ? pathwayStageOverridesPayload(item.pathwayOverrides, pathway, machine?.capabilities?.acpProvider === true, machine?.capabilities ? efforts : null) : undefined
-        return { title: item.title.trim(), prompt: cleanPrompt(item.prompt), ...(cleanCriteria(item.criteria).length ? { criteria: cleanCriteria(item.criteria) } : {}), ...(pathway ? (overrides ? { stageOverrides: overrides } : {}) : { stages: sentStages[at] }) }
+        const after = afterTitle(sessions, at, adding?.sessions)
+        return { title: item.title.trim(), prompt: cleanPrompt(item.prompt), ...(after ? { after } : {}), ...(cleanCriteria(item.criteria).length ? { criteria: cleanCriteria(item.criteria) } : {}), ...(pathway ? (overrides ? { stageOverrides: overrides } : {}) : { stages: sentStages[at] }) }
       })
       if (ticked.length) { await applySteering(now, added()); return }
       record = await addGafferPipelines(now, added(), life.signal, pathway?.id)
@@ -906,7 +907,7 @@
       summary = plan.summary
       // Criteria the person typed are theirs, not Gaffer's: they stay with the pipeline of the same title, else the one in the same place.
       const typed = sessions.map(old => ({ title: old.title.trim(), criteria: old.criteria }))
-      sessions = plan.sessions.map((item, at) => ({ key: key(), title: item.title, prompt: item.prompt, stages: item.stages?.length ? orderStages([...new Set(item.stages.map(stage => stage.kind))]) : [...DEFAULT_STAGES], ...planRatings(item.stages), ...carryCriteria(typed, item.title, at) }))
+      sessions = carryAfter(sessions, plan.sessions.map((item, at) => ({ key: key(), title: item.title, prompt: item.prompt, stages: item.stages?.length ? orderStages([...new Set(item.stages.map(stage => stage.kind))]) : [...DEFAULT_STAGES], ...planRatings(item.stages), ...carryCriteria(typed, item.title, at) })))
       planThread = [...planThread, { from: 'gaffer', text: plan.summary }]
       // A reply's plan rarely repeats the pathway (the model is not told which it suggested): naming none changes nothing.
       rememberDraft()
@@ -1026,7 +1027,8 @@
       objective: objective.trim(), ...(pathway ? { pathway: pathway.id } : {}), projectId: project?.id ?? '', tool, model: model.trim(), ...(effort ? { effort } : {}), provider: sourceShown ? chosenSource : '', trust: trust && needsTrust, yolo: yolo && !yoloWhy, autoReport, automation, balanceBelow: balancePercent(balanceBelow), autoMerge: autoMerge && hasMerge, ...(inVM ? { eachInVm: true } : {}), maxReviews, hours, confirmed: true, ...(imagePaths.length ? { images: imagePaths } : {}),
       sessions: sessions.map((item, at) => {
         const overrides = pathway ? pathwayStageOverridesPayload(item.pathwayOverrides, pathway, machine?.capabilities?.acpProvider === true, machine?.capabilities ? efforts : null) : undefined
-        return { title: item.title.trim(), prompt: cleanPrompt(item.prompt), ...(cleanCriteria(item.criteria).length ? { criteria: cleanCriteria(item.criteria) } : {}), ...(pathway ? (overrides ? { stageOverrides: overrides } : {}) : { stages: sentStages[at] }) }
+        const after = afterTitle(sessions, at, adding?.sessions)
+        return { title: item.title.trim(), prompt: cleanPrompt(item.prompt), ...(after ? { after } : {}), ...(cleanCriteria(item.criteria).length ? { criteria: cleanCriteria(item.criteria) } : {}), ...(pathway ? (overrides ? { stageOverrides: overrides } : {}) : { stages: sentStages[at] }) }
       }),
       ...(latestOverride === null ? {} : { pullLatest: latestOverride ? 'yes' as const : 'no' as const }),
     }
@@ -1333,8 +1335,10 @@
           <TemplatePlan content={tpl.content} {gaps} diff={tplDiff} lines idPrefix={`${formId}-confirm-`}/>
         {:else}
           {#each sessions as item, index (item.key)}
+            {@const after = afterTitle(sessions, index, adding?.sessions)}
             <section class="check-pipeline">
               <h4>{item.title}</h4>
+              {#if after}<p class="hint">Starts after “{after}” is done.</p>{/if}
               {@render assignments(item, index, true)}
               <details><summary>Brief and acceptance criteria</summary><p>{item.prompt}</p>
                 <ul>{#each cleanCriteria(item.criteria) as criterion, at (at)}<li>{criterion}</li>{/each}</ul>
@@ -1509,7 +1513,7 @@
         <p class="declined" role="status">Proposal declined. Nothing was started. Reply below to tell Gaffer what you want instead, or go back to the outcome.</p>
       {:else}
       {#if adding}<p class="hint">In {adding.projectName}. Each row below is a pipeline: edit its brief{pathway ? '' : ', and tick the stages it runs through'}. The controller starts each added pipeline as a chat in this outcome’s project, {adding.yolo ? 'on YOLO like the rest of this outcome' : 'with ordinary approvals, never in YOLO'}, and Gaffer looks after it stage by stage. It joins the pipelines already running, which cannot see its work. None of them merges by itself: each stops at <strong>Ready to merge</strong> and waits for you.</p>
-      {:else}{#if order?.named}<p class="hint">Running in {project?.name}; the work order named “{order.named}”.</p>{/if}<p class="hint">In {project?.name}. Each row below is a pipeline: edit its brief{pathway ? '' : ', and tick the stages it runs through'}. The first stage starts with the prompt shown{project?.isRepo ? ', in its own worktree' : ''}; later stages take over in the same folder. Pipelines start together and cannot see each other’s work, so keep a design and the work that follows it in one pipeline.</p>{/if}
+      {:else}{#if order?.named}<p class="hint">Running in {project?.name}; the work order named “{order.named}”.</p>{/if}<p class="hint">In {project?.name}. Each row below is a pipeline: edit its brief{pathway ? '' : ', and tick the stages it runs through'}. The first stage starts with the prompt shown{project?.isRepo ? ', in its own worktree' : ''}; later stages take over in the same folder. Pipelines start together unless you choose otherwise, and cannot see each other’s work, so keep a design and the work that follows it in one pipeline.</p>{/if}
       {#if !adding}<ImageAttachment bind:files={images} max={MAX_ATTACHMENTS} label="Attach an image to the outcome" disabled={busy} busy={imageUploading} error={imageError} />{/if}
       {#if images.length && !adding}<p class="hint" role="status">{images.length === 1 ? 'The attached image travels' : `All ${images.length} attached images travel`} with every pipeline this outcome starts.</p>{/if}
       {#if order && !adding}{@render where()}{/if}
@@ -1610,6 +1614,7 @@
           {#if true}{@const sent = withVerify(item.stages ?? [], cleanCriteria(item.criteria).length > 0)}{@const count = sent.reduce((sum, kind) => sum + Math.max(1, stageParts(item, kind).length), 0)}{@const splits = sent.filter(kind => stageParts(item, kind).length > 1).length}<p class="hint">{sent.length} {sent.length === 1 ? 'stage' : 'stages'}{splits ? `, ${splits} split into parts: ${count} agent sessions in all, one after another.` : ', each in an agent session of its own.'}{sent.length > (item.stages?.length ?? 0) ? ' Your criteria add the Verify stage.' : ''}</p>{/if}
           {/if}
           <CriteriaEditor bind:items={item.criteria} who={`pipeline ${index + 1}`} disabled={busy}/>
+          {@render startsAfter(item, index)}
         </li>{/each}
       </ol>{/if}
       {#if sessions.length < cap}<button class="btn quiet add" type="button" onclick={addSession}>Add a pipeline</button>{/if}
@@ -1679,6 +1684,17 @@
     {/if}
     </div>
   </div>
+{/snippet}
+<!-- When a pipeline starts: at once, or once an earlier one is done. Nothing to choose for the first pipeline of an outcome. -->
+{#snippet startsAfter(item: PlanSession, index: number)}
+  {@const choices = afterChoices(sessions, index, adding?.sessions)}
+  {#if choices.length}
+    <label class="starts-after">Starts<select aria-label={`When pipeline ${index + 1} starts`} disabled={busy} value={choices.some(choice => choice.id === item.after) ? item.after : ''} onchange={event => { item.after = event.currentTarget.value || undefined }}>
+      <option value="">At once</option>
+      {#each choices as choice (choice.id)}<option value={choice.id}>After “{choice.title}”</option>{/each}
+    </select></label>
+    {#if afterTitle(sessions, index, adding?.sessions)}<p class="hint">It starts by itself once that one is done, and waits if that one stops short. It has that one’s work only once that is merged.</p>{/if}
+  {/if}
 {/snippet}
 {#if yoloOpen && machine}<YoloDialog gates={yoloGates} tool={tool} structured machine={machine.host} enabling oncancel={() => { yoloOpen = false }} onstart={() => { if (yoloCanStart(yoloGates)) yolo = true; yoloOpen = false }}/>{/if}
 {#if declining}<ConfirmDialog title="Decline this proposal?" body="Nothing has started. This plan will not be approved or started, and stays here so you can tell Gaffer what you want instead or go back to the outcome." confirmLabel="Decline proposal" oncancel={() => declining = false} onconfirm={() => { declined = true; declining = false }}/>{/if}
@@ -1877,6 +1893,7 @@
       {@render batchControls()}
       {#if sessions.length}<section class="sheet-row" aria-labelledby={`${formId}-sheet-plan`}><h4 id={`${formId}-sheet-plan`}>Plan</h4><ul class="sheet-pipes" aria-label="Pipelines">{#each sessions as item, index (item.key)}{@const criteria = cleanCriteria(item.criteria)}<li>
         <p class="sheet-title">{item.title}</p>
+        {@render startsAfter(item, index)}
         {#if pathway}<p class="hint">{pathway.name}</p>
         {:else}
           {#each tierReasons(item) as reason (reason.stage)}<p class="sheet-why">{reason.stage} on {tierLabel(reason.tier)}: {reason.why}</p>{/each}
@@ -2154,6 +2171,7 @@
   .said{display:grid;gap:2px;min-width:0}.said.you p:last-child{white-space:pre-wrap}.said.gaffer{padding-left:12px;border-left:2px solid var(--line-strong)}
   .declined{padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--tint);font-weight:600}
   .reply{display:grid;gap:8px;border-top:1px solid var(--line);padding-top:14px}
+  .starts-after{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}.starts-after select{min-width:0;max-width:100%}
   .plan{list-style:none;margin:0;padding:0;display:grid;gap:12px}.plan li{display:grid;gap:8px;padding:12px;border:1px solid var(--line);border-radius:12px;min-width:0}
   .plan-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.link{border:0;background:none;color:var(--accent-text);font:600 14px var(--sans);cursor:pointer;min-height:44px;padding:0 4px}
   .add{justify-self:start}.adding-head{margin:0;font:600 16px/1.4 var(--sans);overflow-wrap:anywhere}

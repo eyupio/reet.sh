@@ -10,13 +10,15 @@ fragment where a person would notice, merge when green and reviewed.
   [checkpoint C](checkpoint-c.md), stage 4's supervised trial. GitHub intake (5B) starts only after it.
 - **A place on the machine:** a pipeline holds its place only while a stage is starting or working. When it waits for the
   person, the next one starts; its own next stage waits for a place again.
+- **When the pipeline before it stops short** (22 December 2026): the one that starts after it keeps waiting, says it is
+  blocked, and starts by itself if the first is tried again and finishes. The person can start it anyway or stop it.
 
 ## Progress
 
 | Slice | Handoff entry | State |
 | --- | --- | --- |
 | 5A-1 A limit on the pipelines that work at once on a machine | QUEUE-LIMIT-5A | Merged in #1305 |
-| 5A-2 A pipeline starts after another is done | | Planned |
+| 5A-2 A pipeline starts after another is done | START-AFTER-5A | Merged in #PRNUM |
 | 5A-3 Start next: the person moves a waiting pipeline to the front | | Planned |
 | 5A-4 A machine that is away keeps its queue waiting, and the person can pause the queue | | Planned |
 | 5A-5 The queue's fixture: a backlog drains once through a restart, a failure and a cancellation | | Planned |
@@ -33,8 +35,8 @@ Factory's own pipelines, in the record they already have. There is no second sto
 
 1. **5A-1 Limit.** `GafferCrew.PipelinesAtOnce`, set in Your Factory crew, 0 (no limit) until the person sets one. See its
    entry for what counts as holding a place.
-2. **5A-2 After another.** A pipeline names one that must be done first. What happens to it when that one fails or is stopped
-   is the person's decision: ask before starting.
+2. **5A-2 After another.** `GafferOutcomeSession.After`: a pipeline of the same outcome that must be done first. Only one
+   planned before it, so no two can wait for each other.
 3. **5A-3 Start next.** One action on a waiting pipeline. Work that has begun still goes first.
 4. **5A-4 Away and paused.** Today a machine that is not connected fails each waiting pipeline in turn, as it did without a
    queue. Those should keep waiting. A visible pause starts nothing new and leaves work in hand alone.

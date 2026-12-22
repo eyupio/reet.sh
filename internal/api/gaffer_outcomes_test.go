@@ -261,7 +261,7 @@ func TestGafferOutcomeRoutesNeedTheOwningBrowserAndRemoteSessions(t *testing.T) 
 	}
 	// Trying again, adding pipelines and asking for a report are the owning browser's requests too.
 	base := "/api/v2/gaffer/outcomes/" + strings.Repeat("a", 32)
-	for path, body := range map[string]string{base + "/sessions/a/retry": `{"revision":1}`, base + "/sessions": `{"revision":1,"confirmed":true,"sessions":[{"title":"More","prompt":"Do it. Do not merge."}]}`, base + "/review": `{"revision":1}`} {
+	for path, body := range map[string]string{base + "/sessions/a/retry": `{"revision":1}`, base + "/sessions/a/queue": `{"revision":1,"choice":"stop"}`, base + "/sessions": `{"revision":1,"confirmed":true,"sessions":[{"title":"More","prompt":"Do it. Do not merge."}]}`, base + "/review": `{"revision":1}`} {
 		if code, _ := doClient(t, owner, srv, "POST", path, body, "Origin", "https://different.example"); code != 403 {
 			t.Fatalf("foreign origin %s: %d", path, code)
 		}
@@ -270,6 +270,12 @@ func TestGafferOutcomeRoutesNeedTheOwningBrowserAndRemoteSessions(t *testing.T) 
 		}
 		if code, _ := gafferClient(t, owner, srv, "POST", path, `{}`); code != 400 {
 			t.Fatalf("no revision %s: %d", path, code)
+		}
+	}
+	// A pipeline that waits for another is started, which needs remote sessions, or stopped, which does not.
+	for body, want := range map[string]int{`{"revision":1}`: 400, `{"revision":1,"choice":"later"}`: 400, `{"revision":1,"choice":"start"}`: 403, `{"revision":1,"choice":"stop"}`: 404} {
+		if code, _ := gafferClient(t, owner, srv, "POST", base+"/sessions/a/queue", body); code != want {
+			t.Fatalf("unblock %s: %d", body, code)
 		}
 	}
 	if code, _ := gafferClient(t, owner, srv, "POST", base+"/review", `{"revision":1}`); code != 404 {

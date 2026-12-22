@@ -554,6 +554,19 @@ starts on **No limit**. Set it to 1 and the Factory works through what you appro
 - Pipelines in microVMs count against the machine that hosts them.
 - **Stop starting sessions** takes an outcome's waiting pipelines out of the queue.
 
+### Start a pipeline after another
+
+Pipelines of an outcome start together. To have one wait, set **Starts** on its row of the plan to **After** a pipeline above
+it, or, when you add to a running outcome, after one it already has.
+
+- It starts by itself once that pipeline is done. Until then it is **Waiting its turn** and names what it waits for. One
+  that is at **Review delivery** or **Ready to merge** is not done yet.
+- If that pipeline fails, is stopped or is deleted, this one is **Blocked**, under Waiting for you. Try the other again and
+  this starts once it finishes. Or choose **Start it anyway**, or **Stop it**. Nothing starts on unfinished work without you.
+- It works from the project's own code, so it has the other pipeline's work only once that is merged. Start from GitHub's
+  latest code to have it.
+- A waiting pipeline takes no place under **Pipelines at once on a machine**. It joins the line when the other is done.
+
 ## Decisions that wait for you
 
 A pipeline that needs you is in **Waiting for you**. Its detail says why in one sentence and asks **What do you want

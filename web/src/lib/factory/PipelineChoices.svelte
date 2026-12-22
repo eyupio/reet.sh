@@ -27,7 +27,7 @@
   // what changed is said through `onchanged`, and what happened through `onnotice`. A choice that was carried out also
   // tells the app's attention read (the bell, the title), while `busy` is still set, so a page that listens and shares
   // `busy` can leave that signal to its own `onchanged`.
-  import { approveGafferMerge, checkGafferPipelineLaunch, controlGafferGoal, getGafferGoal, getGafferSettings, moveGafferPipelineOn, recoverGafferPipeline, restartGafferPipeline, retryGafferPipeline, setGafferOutcomeAutomation, setupGafferGoal, stopFollowingGafferOutcome, tellGafferPipelineAgent, type GafferGoalOverview, type GafferGoalView } from '../api'
+  import { approveGafferMerge, checkGafferPipelineLaunch, queueGafferPipeline, controlGafferGoal, getGafferGoal, getGafferSettings, moveGafferPipelineOn, recoverGafferPipeline, restartGafferPipeline, retryGafferPipeline, setGafferOutcomeAutomation, setupGafferGoal, stopFollowingGafferOutcome, tellGafferPipelineAgent, type GafferGoalOverview, type GafferGoalView } from '../api'
   import { controllerPrompt, heldStops, sessionLost, stageInSentence, stageKey, withTask } from '../gafferOutcome'
   import { copyText } from '../clipboard'
   import { toolName } from '../agentLaunch'
@@ -91,6 +91,7 @@
     else if (choice.id === 'restart' && piece.state === 'following' && piece.sessionId && !sessionLost(piece)) restarting = { record, piece }
     else if (choice.id === 'restart' || choice.id === 'backup') void retry(record, piece, choice.id === 'backup')
     else if (choice.id === 'check-launch') void checkLaunch(record, piece)
+    else if (choice.id === 'start-anyway' || choice.id === 'stop-waiting') void unblock(record, piece, choice.id === 'start-anyway')
     else if (choice.id === 'follow-again') void retry(record, piece, false, false, true)
     else if (choice.id === 'stop-worker') { if (piece.sessionId) stoppingWorker = { record, piece } }
     else if (choice.id === 'stop') releasing = record
@@ -148,6 +149,18 @@
       signalAttentionChanged()
       onnotice(after && (after.state === 'failed' || after.state === 'unfollowed') ? `“${piece.title}”: ${after.note}` : `“${piece.title}” did start. Gaffer is following it.`)
     } catch (e) { fail(e, 'The machine was not checked.') }
+    busy = false
+    await onchanged()
+  }
+  // A pipeline that waits for another: started without it, or stopped before it began. Try again undoes the stop.
+  async function unblock(record: Outcome, piece: GafferOutcomeSession, start: boolean) {
+    if (busy) return
+    busy = true; onnotice('')
+    try {
+      await queueGafferPipeline(latest(record), piece.key, start ? 'start' : 'stop')
+      signalAttentionChanged()
+      onnotice(start ? `“${piece.title}” no longer waits for another pipeline.` : `“${piece.title}” was stopped before it started.`)
+    } catch (e) { fail(e, start ? 'The pipeline was not started.' : 'The pipeline was not stopped.') }
     busy = false
     await onchanged()
   }

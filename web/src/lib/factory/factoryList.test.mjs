@@ -252,3 +252,16 @@ test('a pipeline nothing follows whose worker still runs waits for the person, w
   assert.equal(items[0].nodes[0].state, 'waiting')
   assert.equal(items[1].nodes[0].state, 'failed')
 })
+
+test('a pipeline is blocked only once the one it starts after has stopped short or gone', () => {
+  const after = { after: 'a', place: 'after', note: 'Why.' }
+  for (const [state, kind] of [['following', 'queued'], ['ready_to_merge', 'queued'], ['done', 'queued'], ['failed', 'blocked'], ['unfollowed', 'blocked'], ['cancelled', 'blocked']]) {
+    const [, item] = f.factoryItems([{ id: 'o1', objective: 'x', projectId: 'p', sessions: [piece('a', state), piece('b', 'waiting', after)] }], new Map())
+    assert.equal(item.kind, kind, state)
+    assert.equal(item.section, kind === 'blocked' ? 'waiting' : 'working')
+  }
+  const [gone] = f.factoryItems([{ id: 'o1', objective: 'x', projectId: 'p', sessions: [piece('b', 'waiting', after)] }], new Map())
+  assert.equal(gone.chip, 'Blocked')
+  assert.equal(gone.why, 'Why.')
+  assert.deepEqual(gone.need.choices.map(choice => choice.id), ['start-anyway', 'stop-waiting'])
+})

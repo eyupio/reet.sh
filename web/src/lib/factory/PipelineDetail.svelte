@@ -206,6 +206,11 @@
     // A launch reet could not confirm is checked first: Try again is offered once the machine has said what became of it.
     if (item.kind === 'uncertain') add({ key: 'check-launch', label: 'Check the machine', primary: true, run: () => actions.choose({ id: 'check-launch', label: 'Check the machine' }, record, piece, goal) })
     else if (item.kind !== 'unwatched' && item.kind !== 'unavailable' && ['failed', 'unfollowed', 'cancelled'].includes(piece.state)) add({ key: 'restart', label: 'Try again', primary: item.kind === 'failed', run: () => actions.retry(record, piece) })
+    // One that waits for another pipeline can be started without it, or stopped, whether or not that one has stopped short.
+    if (piece.state === 'waiting' && piece.place === 'after') {
+      add({ key: 'start-anyway', label: 'Start it anyway', run: () => actions.choose({ id: 'start-anyway', label: 'Start it anyway' }, record, piece, goal) })
+      add({ key: 'stop-waiting', label: 'Stop it', run: () => actions.choose({ id: 'stop-waiting', label: 'Stop it' }, record, piece, goal) })
+    }
     // A finished outcome needs nothing from the line, so the one thing to do next is to put it away. The account's
     // default comes first, and Delete asks first in its own dialog.
     if (finished) {

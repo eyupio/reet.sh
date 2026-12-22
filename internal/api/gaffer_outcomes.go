@@ -52,6 +52,7 @@ func (s *server) registerGafferOutcomeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/sessions/{key}/merge", access(s.gafferOutcomeMerge))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/sessions/{key}/retry", access(s.gafferOutcomeRetry))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/sessions/{key}/check", access(s.gafferOutcomeCheckLaunch))
+	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/sessions/{key}/queue", access(s.gafferOutcomeQueue))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/sessions/{key}/advance", access(s.gafferOutcomeAdvance))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/sessions/{key}/automerge", access(s.gafferOutcomeAutoMerge))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/sessions/{key}/back", access(s.gafferOutcomeBack))
@@ -838,6 +839,34 @@ func (s *server) gafferOutcomeCheckLaunch(w http.ResponseWriter, r *http.Request
 		return
 	}
 	s.eventRequest(r, "gaffer-pipeline-checked", "", map[string]any{"outcome": o.ID, "pipeline": r.PathValue("key")})
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, o)
+}
+
+// gafferOutcomeQueue settles a pipeline that waits for another one: it starts
+// without it, or is stopped before it began.
+func (s *server) gafferOutcomeQueue(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Revision int64  `json:"revision"`
+		Choice   string `json:"choice"`
+	}
+	if !decodeStrictJSON(w, r, 1024, &in, "That choice is invalid.") {
+		return
+	}
+	if in.Revision < 1 || in.Choice != "start" && in.Choice != "stop" {
+		writeErr(w, 400, "Reload this pipeline, then choose to start it or stop it.")
+		return
+	}
+	if in.Choice == "start" && !s.terminalEnabled() {
+		writeErr(w, 403, "Remote sessions are disabled on this controller, so Gaffer cannot start any.")
+		return
+	}
+	o, err := s.gafferProviders.QueuePipeline(s.uid(r), r.PathValue("id"), r.PathValue("key"), in.Revision, in.Choice)
+	if err != nil {
+		gafferOutcomeError(w, err)
+		return
+	}
+	s.eventRequest(r, "gaffer-pipeline-queue", "", map[string]any{"outcome": o.ID, "pipeline": r.PathValue("key"), "choice": in.Choice})
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, o)
 }

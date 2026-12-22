@@ -632,6 +632,35 @@ try{
   }finally{await w.context.close()}
  }
  console.log('ok - a launch reet could not confirm waits as Not sure it started and is checked, not tried again')
+// A pipeline that starts after one which stopped short: it waits as Blocked, says for which, and is started without it or
+ // stopped. One that starts after a pipeline still at work is not the person's to settle.
+ for(const [width,theme] of [[1440,'light'],[390,'dark']]){
+  const waits=f=>{
+   f.box.unblocks=[]
+   const row=(key,title,state,extra)=>({key,title,prompt:'p',state,note:'',updatedAt:now-70*MIN,stage:0,stages:[{kind:'code',tool:'opencode',model:'',state:'pending',requestId:key.repeat(32)}],...extra})
+   f.outcome.sessions.push(row('e','Import CSV','cancelled'),row('f','Import docs','waiting',{after:'e',place:'after',note:'Blocked: “Import CSV” stopped before it was done. This starts by itself if you try that one again and it finishes. You can also start this without it, or stop it.'}),row('g','Import help','waiting',{after:'f',place:'after',note:'Waiting for “Import docs” to be done. This starts by itself then.'}))
+   f.routes[`/api/v2/gaffer/outcomes/${oid}/sessions/f/queue`]=request=>{const sent=request.postDataJSON();f.box.unblocks.push(sent);const piece=f.outcome.sessions[5];Object.assign(piece,sent.choice==='start'?{after:undefined,place:undefined,note:'Waiting its turn.'}:{state:'cancelled',place:undefined});f.outcome.revision++;return f.outcome}
+  }
+  const w=await open(width,theme,waits),page=w.page
+  try{
+   const item=entries(page).filter({hasText:'Import docs'})
+   await expect(entries(page)).toHaveCount(6)
+   await expect(item).toContainText('Blocked');await expect(item).toContainText('“Import CSV” stopped before it was done')
+   await expect(entries(page).filter({hasText:'Import help'})).toHaveCount(0)
+   const start=item.getByRole('button',{name:'Start it anyway',exact:true}),stop=item.getByRole('button',{name:'Stop it',exact:true})
+   await expect(start).toBeVisible();await expect(stop).toBeVisible()
+   if(width<1000)for(const button of [start,stop])expect((await button.boundingBox()).height).toBeGreaterThanOrEqual(44)
+   expect(await noSideways(page)).toBe(true)
+   await page.screenshot({path:`${shots}/home-waiting-${width}-${theme}-blocked.png`,fullPage:true})
+   if(width>=1000){await start.click();await expect(page.getByText('“Import docs” no longer waits for another pipeline.')).toBeVisible()}
+   else{await stop.click();await expect(page.getByText('“Import docs” was stopped before it started.')).toBeVisible()}
+   expect(w.f.box.unblocks).toEqual([{revision:5,choice:width>=1000?'start':'stop'}])
+   // Stopped, it blocks the one that starts after it in turn.
+   await expect(entries(page).filter({hasText:'Import help'})).toHaveCount(width>=1000?0:1)
+   expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
+  }finally{await w.context.close()}
+ }
+ console.log('ok - a pipeline that starts after one which stopped short waits as Blocked, and is started anyway or stopped')
 // Supervision stopped, worker still running: it waits as Not followed, says the worker is still running, and offers
  // Follow again and Stop the worker as separate actions. Stopping asks first and ends only that session.
  for(const [width,theme,way] of [[1440,'light','follow'],[390,'dark','stop']]){

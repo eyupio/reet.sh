@@ -688,6 +688,9 @@ func (s *Service) planOutcome(uid int64, in OutcomeInput) (o store.GafferOutcome
 	if err != nil {
 		return o, false, err
 	}
+	if err = orderAfter(in.Sessions, sessions, nil); err != nil {
+		return o, false, err
+	}
 	if err = s.presetStages(uid, project.Host, sessions); err != nil {
 		return o, false, err
 	}
@@ -1848,6 +1851,9 @@ func (s *Service) endFinishedSession(ctx context.Context, o store.GafferOutcome,
 // the controller is stopping and the session must be picked up again later.
 func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, item store.GafferOutcomeSession) bool {
 	uid := o.OwnerID
+	if wait, proceed := s.waitsForAnother(ctx, o, item); wait {
+		return proceed
+	}
 	// A pipeline that works in a microVM of its own gets it before its first session starts.
 	if o.EachInVM && item.SessionID == "" && item.UnsureRequest == "" {
 		if item.VM == nil || item.VM.State != "ready" {

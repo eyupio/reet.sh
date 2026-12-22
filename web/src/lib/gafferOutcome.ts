@@ -12,7 +12,7 @@ const OUTCOME_PREFIX = 'Outcome: '
 export type PlanStageWorker = { tool: string; model: string; effort?: string; source?: string }
 /** A per-stage override for a chosen pathway, replacing that stage's agent/model/effort and/or skills for this pipeline only. */
 export type PathwayStageOverride = { worker?: PlanStageWorker; skills?: string[] }
-export type PlanSession = { key: string; title: string; prompt: string; stages?: string[]; /** The acceptance criteria the person agrees for this pipeline; empty rows are dropped when sent. */ criteria?: string[]; /** The tier of each stage that is not on its default, and Gaffer's reasons. */ tiers?: Record<string, 'heavy' | 'standard' | 'light'>; whys?: Record<string, string>; /** The parts a stage is split into, by stage kind, in the order they run. */ parts?: Record<string, StagePart[]>; /** Per-stage custom agent, model, effort and Cline source overrides, keyed by stage kind. */ workers?: Record<string, PlanStageWorker>; /** Per-stage explicit skill IDs, keyed by stage kind. Absent means automatic resolution; empty array means no skills. */ skills?: Record<string, string[]>; /** Per-stage overrides for a chosen pathway, keyed by pathwayStageKey(pathway.id, stage). */ pathwayOverrides?: Record<string, PathwayStageOverride>; /** The row came from a pasted work order, so a tier it set is the work order's, not Gaffer's. */ from?: 'order' }
+export type PlanSession = { key: string; title: string; prompt: string; stages?: string[]; /** The acceptance criteria the person agrees for this pipeline; empty rows are dropped when sent. */ criteria?: string[]; /** The tier of each stage that is not on its default, and Gaffer's reasons. */ tiers?: Record<string, 'heavy' | 'standard' | 'light'>; whys?: Record<string, string>; /** The parts a stage is split into, by stage kind, in the order they run. */ parts?: Record<string, StagePart[]>; /** Per-stage custom agent, model, effort and Cline source overrides, keyed by stage kind. */ workers?: Record<string, PlanStageWorker>; /** Per-stage explicit skill IDs, keyed by stage kind. Absent means automatic resolution; empty array means no skills. */ skills?: Record<string, string[]>; /** Per-stage overrides for a chosen pathway, keyed by pathwayStageKey(pathway.id, stage). */ pathwayOverrides?: Record<string, PathwayStageOverride>; /** The row came from a pasted work order, so a tier it set is the work order's, not Gaffer's. */ from?: 'order'; /** The id of the earlier pipeline this one starts after (`afterChoices`). Absent starts it at once. */ after?: string }
 /** One part of a split stage: a short name, what it does, and how demanding it is. `why` is Gaffer's reason for the tier. */
 export type StagePart = { title: string; brief: string; tier: 'heavy' | 'standard' | 'light'; why?: string; /** Per-part custom agent, model, effort and Cline source override, replacing the tier crew. */ worker?: PlanStageWorker; /** Per-part explicit skill IDs. Absent means automatic resolution; empty array means no skills. */ skills?: string[] }
 /** How many parts a stage can be split into. */
@@ -106,6 +106,21 @@ export const cleanCriteria = (list: readonly string[] | undefined): string[] => 
 export function carryCriteria(typed: readonly { title: string; criteria?: readonly string[] }[], title: string, at: number): { criteria?: string[] } {
   const own = typed.find(old => old.title === title.trim()) ?? typed[at]
   return own?.criteria ? { criteria: [...own.criteria] } : {}
+}
+/** The pipelines the one at `at` may start after: those the outcome already has, then the rows above it. */
+export function afterChoices(sessions: readonly PlanSession[], at: number, running: readonly { key: string; title: string }[] = []): { id: string; title: string }[] {
+  return [...running.map(piece => ({ id: `in:${piece.key}`, title: piece.title })), ...sessions.slice(0, at).map(row => ({ id: row.key, title: row.title.trim() }))].filter(choice => choice.title)
+}
+/** The title of the pipeline the one at `at` starts after, or '' when it starts at once: one since removed holds nothing back. */
+export const afterTitle = (sessions: readonly PlanSession[], at: number, running: readonly { key: string; title: string }[] = []): string =>
+  afterChoices(sessions, at, running).find(choice => choice.id === sessions[at].after)?.title ?? ''
+/** A new plan from Gaffer, with what the person chose to start after what kept where both titles are still there. */
+export function carryAfter(old: readonly PlanSession[], next: PlanSession[]): PlanSession[] {
+  return next.map((row, at) => {
+    const was = old.findIndex(item => item.title.trim() === row.title.trim()), title = was < 0 ? '' : afterTitle(old, was)
+    const after = title ? next.slice(0, at).find(item => item.title.trim() === title)?.key : undefined
+    return after ? { ...row, after } : row
+  })
 }
 /** Why a list of criteria cannot be sent, or ''. Empty rows are dropped, so they are never a problem. */
 export function criteriaBlocker(list: readonly string[] | undefined, who = ''): string {
@@ -835,7 +850,7 @@ export const deliveryAnchor = (outcomeId: string, key: string): string => `deliv
 /** The Factory page opened on one pipeline with its delivery review in view and focused. */
 export const deliveryHref = (outcomeId: string, key: string): string => `/factory?pipeline=${encodeURIComponent(`${outcomeId}.${key}`)}&review=1`
 
-export type NeedChoice = { id: 'review' | 'answer' | 'retry' | 'again' | 'tell' | 'move' | 'budget' | 'open' | 'backup' | 'replace-worker' | 'restart' | 'stop' | 'merge' | 'control' | 'controller-prompt' | 'check-launch' | 'follow-again' | 'stop-worker'; label: string; primary?: boolean; /** The choice to take unless the person knows better: Gaffer's, when its review advised, else the usual one. */ recommended?: boolean }
+export type NeedChoice = { id: 'review' | 'answer' | 'retry' | 'again' | 'tell' | 'move' | 'budget' | 'open' | 'backup' | 'replace-worker' | 'restart' | 'stop' | 'merge' | 'control' | 'controller-prompt' | 'check-launch' | 'follow-again' | 'stop-worker' | 'start-anyway' | 'stop-waiting'; label: string; primary?: boolean; /** The choice to take unless the person knows better: Gaffer's, when its review advised, else the usual one. */ recommended?: boolean }
 /** Who recommends the first choice and why. `text` is the instruction Gaffer would give the agent. */
 export type NeedRecommend = { by: 'gaffer' | 'default'; label: string; why: string; text?: string }
 /** `problem` is a need that came from something going wrong (a review that did not finish), so a card marks it as one. */

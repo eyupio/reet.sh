@@ -833,3 +833,21 @@ test('startsOn shows what a stage starts on and says when the check answers a ch
   assert.equal(o.startsOn({ tool: 'claude' }, { stage: 'code', skills: [] }).tool, 'claude')
   assert.equal(o.checkedStage({ pipelines: [{ title: 'A', stages: [checked] }] }, 0, 'code'), checked)
 })
+
+test('a pipeline starts after one above it, or one already in the outcome', () => {
+  const rows = [{ key: 'k1', title: ' Export ', prompt: '' }, { key: 'k2', title: 'Docs', prompt: '', after: 'k1' }, { key: 'k3', title: 'Help', prompt: '', after: 'k4' }, { key: 'k4', title: '', prompt: '' }]
+  assert.deepEqual(o.afterChoices(rows, 0), [])
+  assert.deepEqual(o.afterChoices(rows, 1, [{ key: 'a', title: 'Import' }]), [{ id: 'in:a', title: 'Import' }, { id: 'k1', title: 'Export' }])
+  assert.equal(o.afterTitle(rows, 1), 'Export')
+  // One below it, or one removed since, holds nothing back.
+  assert.equal(o.afterTitle(rows, 2), '')
+  assert.equal(o.afterTitle(rows.slice(1), 0), '')
+})
+
+test('a reply’s plan keeps what starts after what, where both titles are still there', () => {
+  const old = [{ key: 'k1', title: 'Export', prompt: '' }, { key: 'k2', title: 'Docs', prompt: '', after: 'k1' }]
+  const next = titles => titles.map((title, at) => ({ key: `n${at}`, title, prompt: '' }))
+  assert.deepEqual(o.carryAfter(old, next(['Export', 'New', 'Docs'])).map(row => row.after), [undefined, undefined, 'n0'])
+  assert.deepEqual(o.carryAfter(old, next(['Docs', 'Export'])).map(row => row.after), [undefined, undefined])
+  assert.deepEqual(o.carryAfter(old, next(['Docs'])).map(row => row.after), [undefined])
+})

@@ -60,6 +60,15 @@ var DefaultRoutes = map[string][]string{
 	"CLAUDE_CODE_OAUTH_TOKEN": {"api.anthropic.com", "claude.ai", "mcp-proxy.anthropic.com"},
 	"GH_TOKEN":                {"github.com", "api.github.com", "uploads.github.com"},
 	"OPENAI_API_KEY":          {"api.openai.com"},
+	// What OpenCode signs in to its other providers with (agentaccounts.OpenCodeProviders).
+	"OLLAMA_API_KEY":               {"ollama.com"},
+	"OPENCODE_API_KEY":             {"opencode.ai"},
+	"OPENROUTER_API_KEY":           {"openrouter.ai"},
+	"GOOGLE_GENERATIVE_AI_API_KEY": {"generativelanguage.googleapis.com?header=X-Goog-Api-Key"},
+	"GROQ_API_KEY":                 {"api.groq.com"},
+	"DEEPSEEK_API_KEY":             {"api.deepseek.com"},
+	"XAI_API_KEY":                  {"api.x.ai"},
+	"MISTRAL_API_KEY":              {"api.mistral.ai"},
 }
 
 // ParseHost normalises a host: lower case, no trailing dot, IDN as ASCII.

@@ -32,6 +32,58 @@ const (
 // Older OpenCode installs have a separate Go key and a Console key.
 var openCodeIntegrations = []string{"opencode-go", "opencode"}
 
+// OpenCodeProvider is a provider OpenCode is signed in to with an API key: the variable OpenCode reads the key from,
+// the provider as people know it, and as OpenCode does. Also are other variables it reads the same key from.
+type OpenCodeProvider struct {
+	Key, Name string
+	IDs, Also []string
+}
+
+// OpenCodeProviders are those whose key reet can take from OpenCode's own sign-in, named as OpenCode 1.19.5 has them.
+// Anthropic and OpenAI are not here: Claude Code and Codex are signed in with the same names.
+var OpenCodeProviders = []OpenCodeProvider{
+	{"OLLAMA_API_KEY", "Ollama Cloud", []string{"ollama-cloud"}, nil},
+	{"OPENCODE_API_KEY", "OpenCode", openCodeIntegrations, nil},
+	{"OPENROUTER_API_KEY", "OpenRouter", []string{"openrouter"}, nil},
+	{"GOOGLE_GENERATIVE_AI_API_KEY", "Google", []string{"google"}, []string{"GOOGLE_API_KEY", "GEMINI_API_KEY"}},
+	{"GROQ_API_KEY", "Groq", []string{"groq"}, nil},
+	{"DEEPSEEK_API_KEY", "DeepSeek", []string{"deepseek"}, nil},
+	{"XAI_API_KEY", "xAI", []string{"xai"}, nil},
+	{"MISTRAL_API_KEY", "Mistral", []string{"mistral"}, nil},
+}
+
+// OpenCodeKey is the API key this machine's OpenCode uses for p, or nothing. A browser sign-in is not one, nor is a
+// key for a server of the person's own.
+func (r *Reader) OpenCodeKey(p OpenCodeProvider) string {
+	credential, err := r.openCodeCredential(p.IDs)
+	if err != nil {
+		return ""
+	}
+	key := credential.token()
+	if key == "" {
+		key = r.openCodeEnv(p)
+	} else if credential.Type == "oauth" || !supportedOpenCodeOrigin(credential.Metadata.Server) {
+		return ""
+	}
+	return strings.TrimSpace(key)
+}
+
+// OpenCodeSignedIn is whether OpenCode has any sign-in for p, a browser one too. One that cannot be read may be there.
+func (r *Reader) OpenCodeSignedIn(p OpenCodeProvider) bool {
+	credential, err := r.openCodeCredential(p.IDs)
+	return err != nil || credential.token() != "" || r.openCodeEnv(p) != ""
+}
+
+// openCodeEnv is p's key in the environment, under the first of its names that is set.
+func (r *Reader) openCodeEnv(p OpenCodeProvider) string {
+	for _, name := range append([]string{p.Key}, p.Also...) {
+		if key := r.env(name); key != "" {
+			return key
+		}
+	}
+	return ""
+}
+
 type openCodeCredential struct {
 	Type     string `json:"type"`
 	Key      string `json:"key"`
@@ -71,31 +123,10 @@ func (c openCodeCredential) token() string {
 // no Go plan there is nothing to show.
 func (r *Reader) openCode() signIn {
 	out := signIn{account: terminalproto.AgentAccount{Tool: "opencode", State: terminalproto.AccountNone}, ask: askOpenCode}
-	dir, _, ok := r.folder("XDG_DATA_HOME", filepath.Join(".local", "share"))
-	if !ok {
-		out.account.State = terminalproto.AccountUnreadable
-		return out
-	}
-	dir = filepath.Join(dir, "opencode")
-	db := filepath.Join(dir, "opencode.db")
-	if named := r.env("OPENCODE_DB"); named != "" {
-		if !filepath.IsAbs(named) {
-			out.account.State = terminalproto.AccountUnreadable
-			return out
-		}
-		db = filepath.Clean(named)
-	}
-	credential, store, err := openCodeStoreCredential(db)
+	credential, err := r.openCodeCredential(openCodeIntegrations)
 	if err != nil {
 		out.account.State = terminalproto.AccountUnreadable
 		return out
-	}
-	if !store {
-		credential, err = openCodeAuthCredential(filepath.Join(dir, "auth.json"))
-		if err != nil {
-			out.account.State = terminalproto.AccountUnreadable
-			return out
-		}
 	}
 	if credential.token() == "" {
 		credential = openCodeCredential{Type: "key", Key: strings.TrimSpace(r.env("OPENCODE_API_KEY"))}
@@ -122,6 +153,28 @@ func (r *Reader) openCode() signIn {
 	return out
 }
 
+// openCodeCredential is what OpenCode keeps for the first of integrations it is signed in to: in OpenCode 2's store,
+// or in auth.json where there is none.
+func (r *Reader) openCodeCredential(integrations []string) (openCodeCredential, error) {
+	dir, _, ok := r.folder("XDG_DATA_HOME", filepath.Join(".local", "share"))
+	if !ok {
+		return openCodeCredential{}, errUnreadable
+	}
+	dir = filepath.Join(dir, "opencode")
+	db := filepath.Join(dir, "opencode.db")
+	if named := r.env("OPENCODE_DB"); named != "" {
+		if !filepath.IsAbs(named) {
+			return openCodeCredential{}, errUnreadable
+		}
+		db = filepath.Clean(named)
+	}
+	credential, store, err := openCodeStoreCredential(db, integrations)
+	if err != nil || store {
+		return credential, err
+	}
+	return openCodeAuthCredential(filepath.Join(dir, "auth.json"), integrations)
+}
+
 // Credentials for a custom Console server stay with that server.
 func supportedOpenCodeOrigin(server string) bool {
 	if server == "" {
@@ -135,7 +188,7 @@ func supportedOpenCodeOrigin(server string) bool {
 // false when there is no such store there: no file, or a database without
 // OpenCode 2's tables (an older OpenCode's). An error is a store that is
 // there but cannot be read.
-func openCodeStoreCredential(path string) (credential openCodeCredential, store bool, err error) {
+func openCodeStoreCredential(path string, integrations []string) (credential openCodeCredential, store bool, err error) {
 	info, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return credential, false, nil
@@ -170,7 +223,7 @@ func openCodeStoreCredential(path string) (credential openCodeCredential, store 
 	// Prefer a Console sign-in with an explicit workspace over an older
 	// unscoped Go key. Preserve the old Go-first ordering for plain keys.
 	var first openCodeCredential
-	for _, integration := range openCodeIntegrations {
+	for _, integration := range integrations {
 		var value sql.NullString
 		err := db.QueryRowContext(ctx, `select value from credential where integration_id = ? order by active desc, time_created desc, id desc limit 1`, integration).Scan(&value)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -200,7 +253,7 @@ func openCodeStoreCredential(path string) (credential openCodeCredential, store 
 }
 
 // openCodeAuthCredential reads the older OpenCode auth.json.
-func openCodeAuthCredential(path string) (openCodeCredential, error) {
+func openCodeAuthCredential(path string, integrations []string) (openCodeCredential, error) {
 	data, err := readFile(path, maxCredentialBytes)
 	if errors.Is(err, os.ErrNotExist) {
 		return openCodeCredential{}, nil
@@ -209,7 +262,7 @@ func openCodeAuthCredential(path string) (openCodeCredential, error) {
 	if err != nil || json.Unmarshal(data, &file) != nil {
 		return openCodeCredential{}, errUnreadable
 	}
-	for _, integration := range openCodeIntegrations {
+	for _, integration := range integrations {
 		var entry openCodeCredential
 		if raw, ok := file[integration]; ok && json.Unmarshal(raw, &entry) == nil && entry.token() != "" {
 			return entry, nil

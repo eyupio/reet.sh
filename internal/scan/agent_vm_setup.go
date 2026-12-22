@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/eyupio/reet.sh/internal/agentaccounts"
 	"github.com/eyupio/reet.sh/internal/clientconfig"
 	"github.com/eyupio/reet.sh/internal/vmegress"
 	"github.com/eyupio/reet.sh/internal/vmhost"
@@ -236,11 +237,19 @@ func vmSetup(config, version, prefix string, consented bool, in io.Reader, out i
 	_, handed := c.VMs.signIns()
 	has := func(name string) bool { _, ok := handed[name]; return ok }
 	agents := vmTemplateAgents(c.VMs)
-	for _, s := range []struct{ name, also, question string }{
+	signIns := []struct{ name, also, question string }{
 		{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "Hand each VM an Anthropic API key, so Claude Code is signed in inside it?"},
 		{codexKeyName, "", "Hand each VM an OpenAI API key, so Codex chats are signed in inside it?"},
 		{"GH_TOKEN", "", "Hand each VM a GitHub token, to clone private repositories and push?"},
-	} {
+	}
+	if slices.Contains(agents, "opencode") {
+		for _, p := range agentaccounts.OpenCodeProviders {
+			if vmOpenCodeKey(p) != "" {
+				signIns = append(signIns, struct{ name, also, question string }{p.Key, "", "Hand each VM an API key for " + p.Name + ", so OpenCode chats are signed in to it?"})
+			}
+		}
+	}
+	for _, s := range signIns {
 		switch {
 		case has(s.name):
 			fmt.Fprintf(out, "  ✓ %s is handed to each VM\n", s.name)

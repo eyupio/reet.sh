@@ -159,7 +159,7 @@ func vmStart(ctx context.Context, config, version string, c agentConfig, h *vmho
 		_, values := c.VMs.signIns()
 		values = maps.Clone(values)
 		_, err := h.StartWith(name, o)
-		return withGitIdentity(values), err
+		return withOpenCodeModels(withGitIdentity(values)), err
 	}
 	got := <-asked
 	if got.err != nil {
@@ -187,7 +187,7 @@ func vmStart(ctx context.Context, config, version string, c agentConfig, h *vmho
 	}
 	o.Fence = &cfg
 	_, err = h.StartWith(name, o)
-	return withGitIdentity(values), err
+	return withOpenCodeModels(withGitIdentity(values)), err
 }
 
 // withGitIdentity adds who this machine's git commits as to what a guest is handed.

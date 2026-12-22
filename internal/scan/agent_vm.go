@@ -27,6 +27,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/eyupio/reet.sh/internal/agentaccounts"
 	"github.com/eyupio/reet.sh/internal/clientconfig"
 	"github.com/eyupio/reet.sh/internal/terminalhost"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
@@ -691,6 +692,12 @@ func vmSecret(name string, out io.Writer) (value string, fromGH bool, err error)
 				}
 			}
 		}
+		if provider, key := vmOpenCodeKeyFor(name); key != "" {
+			yes, err := vmConfirm(vmSecretIn, out, "This machine's OpenCode is signed in to "+provider+". Hand each VM its key?", "yes")
+			if err != nil || yes {
+				return key, false, err
+			}
+		}
 		value, err := clientconfig.Require("", "Value for "+name, true, vmSecretIn, out)
 		// A terminal keeps at most 4095 bytes of a line, and drops the rest without saying so.
 		if err == nil && len(value) >= 4095 {
@@ -1094,6 +1101,10 @@ func runVMTakeSignIns(args []string, out io.Writer) error {
 		}
 	}
 	vmGuestIdentity(u, values[vmGitName], values[vmGitEmail])
+	if err := vmGuestModels(values); err != nil {
+		// A chat on a model its OpenCode does not know is refused, and says so; the rest of the VM is as it should be.
+		fmt.Fprintf(out, "REET-VM: OpenCode was not given this machine's models: %v\n", err)
+	}
 	// These are for this step alone. What is known of a Claude sign-in stays: each session's start reads it.
 	maps.DeleteFunc(values, func(name, _ string) bool {
 		return strings.HasPrefix(name, "REET_") && !strings.HasPrefix(name, "REET_CLAUDE_")
@@ -1205,6 +1216,13 @@ func vmNext(out io.Writer, config string, c agentConfig, missing []string) {
 	}
 	if slices.Contains(agents, "codex") && !has(codexKeyName) {
 		fmt.Fprintf(out, "Codex chats in a VM are not signed in. reet agent vm signin set %s hands it a key.\n", codexKeyName)
+	}
+	if slices.Contains(agents, "opencode") {
+		for _, p := range agentaccounts.OpenCodeProviders {
+			if !has(p.Key) && vmOpenCodeKey(p) != "" {
+				fmt.Fprintf(out, "OpenCode in a VM is not signed in to %s, which this machine's is. reet agent vm signin set %s hands it the key.\n", p.Name, p.Key)
+			}
+		}
 	}
 	if slices.Contains(agents, "claude") {
 		if !has("ANTHROPIC_API_KEY") && !has("CLAUDE_CODE_OAUTH_TOKEN") && !(c.VMs.Fence && vmClaudeSignedIn(config)) {

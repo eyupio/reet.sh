@@ -73,6 +73,11 @@ export function acceptConfirm(review: Pick<DeliveryReview, 'criteria' | 'commit'
   }
 }
 
+/** Whether Accept asks before it records anything: a criterion that is not Passed, a policy to override, or a merge that
+ *  then goes ahead by itself. With none of those, one press accepts. */
+export const acceptAsks = (review: Pick<DeliveryReview, 'criteria' | 'next' | 'policyAgainst'>): boolean =>
+  !review.criteria.length || statusCount(review).notPassed > 0 || !!policyHeld(review) || review.next === 'merge'
+
 /** What the project's delivery policy holds against accepting, as one phrase, or ''. */
 export function policyHeld(review: Pick<DeliveryReview, 'policyAgainst'>): string {
   const items = review.policyAgainst ?? []

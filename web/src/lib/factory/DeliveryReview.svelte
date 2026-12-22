@@ -4,16 +4,16 @@
   // several seconds, so it says so. Accepting the delivery is not approving the merge; the card says that wherever it
   // matters. Every write names the revisions and the commit it was shown, and carries a request ID that is kept for a
   // retry after a lost answer, so an interrupted request is recorded once.
-  import { onMount, tick, untrack } from 'svelte'
+  import { onMount, tick, untrack, type Snippet } from 'svelte'
   import { ApiError, addGafferDeliveryEvidence, decideGafferDelivery, getGafferDelivery, setGafferDeliveryCriteria, type DeliveryCriterion, type DeliveryEvidence, type DeliveryReview, type GafferOutcome, type GafferOutcomeSession } from '../api'
   import { changedAfterAccept, cleanCriteria, criteriaBlocker, deliveryAnchor, stageLabel } from '../gafferOutcome'
   import { signalAttentionChanged } from '../attentionSignal'
   import { checkLabel, checkTone, safeInsightURL } from '../sessionInsights'
   import CriteriaEditor from './CriteriaEditor.svelte'
   import { mergesByItself } from './PipelineChoices.svelte'
-  import { acceptBlocker, acceptConfirm, attemptIds, byGaffer, commitBlocker, commitStateWord, conflictAdvice, conflictWords, decisionLine, earlierLabel, EDITABLE_STATES, policyLine, evidenceKinds, KIND_WORD, mayHaveArrived, nextNow, nextWords, noChecksWords, noCommitWords, notPassedThen, sendBackBlocker, shortCommit, STATUS_MARK, STATUS_WORD, statusCount, statusMap, summaryLine, verifyStopped } from './delivery'
+  import { acceptAsks, acceptBlocker, acceptConfirm, attemptIds, byGaffer, commitBlocker, commitStateWord, conflictAdvice, conflictWords, decisionLine, earlierLabel, EDITABLE_STATES, policyLine, evidenceKinds, KIND_WORD, mayHaveArrived, nextNow, nextWords, noChecksWords, noCommitWords, notPassedThen, sendBackBlocker, shortCommit, STATUS_MARK, STATUS_WORD, statusCount, statusMap, summaryLine, verifyStopped } from './delivery'
 
-  let { record, piece, archived = false, reviewShown = false, when, onchanged }: {
+  let { record, piece, archived = false, reviewShown = false, when, onchanged, decision = $bindable() }: {
     record: GafferOutcome
     piece: GafferOutcomeSession
     /** An archived outcome is read, never changed. */
@@ -23,6 +23,8 @@
     when: (at: number) => string
     /** Something was recorded: the page reads the outcomes again. */
     onchanged?: () => void | Promise<void>
+    /** The two decisions, while one is waited for: the page keeps them in the bar that is always in view. */
+    decision?: Snippet
   } = $props()
   const uid = $props.id()
   const anchor = $derived(deliveryAnchor(record.id, piece.key))
@@ -70,6 +72,7 @@
   const blocker = $derived(review ? commitBlocker(review) : '')
   const edits = $derived(!archived && !!review && canEdit)
   const decides = $derived(!archived && !!review?.open)
+  $effect(() => { decision = decides ? decisions : undefined; return () => { decision = undefined } })
 
   // What a refusal said, kept above the controls it concerns. A conflict is not an error: the review is read again and
   // the person decides on what is now shown, with what they typed still in the fields.
@@ -89,7 +92,8 @@
     return false
   }
 
-  // Accepting asks first; sending back is a form of its own, so what is typed in it survives a conflict.
+  // Accepting asks first where there is something to weigh (acceptAsks). Sending back is a form of its own, so what is
+  // typed in it survives a conflict.
   let confirming = $state(false), sending = $state(false), deciding = $state(false)
   let notes = $state(''), stage = $state('')
   // The person's reason for accepting against the project's delivery policy, where the project lets them.
@@ -122,10 +126,14 @@
     }
     finally { deciding = false; confirming = false; settle() }
   }
-  // Accepting asks first, in the card itself rather than over it: the button that confirms stays where it was pressed and
-  // waits while the decision is in flight, so a second press lands on nothing.
+  // A question about accepting takes the place of the buttons: the one pressed waits while the decision is in flight, so a
+  // second press lands on nothing.
   let cancelAccept = $state<HTMLButtonElement>(), acceptButton = $state<HTMLButtonElement>(), sendToggle = $state<HTMLButtonElement>()
-  async function askToAccept() { clear(); confirming = true; await tick(); cancelAccept?.focus() }
+  // With the send back form open, accepting asks too: a stray press must not throw away the notes typed there.
+  async function askToAccept() {
+    if (review && !sending && !acceptAsks({ ...review, next })) return decide('accept')
+    clear(); confirming = true; await tick(); cancelAccept?.focus()
+  }
   const escapes = (event: KeyboardEvent) => { if (event.key === 'Escape' && !deciding) { event.stopPropagation(); closeConfirm() } }
   function closeConfirm() { confirming = false; void tick().then(() => acceptButton?.focus()) }
 
@@ -194,6 +202,44 @@
   const lastAccept = $derived(recorded.find(d => d.decision === 'accept'))
 </script>
 
+{#snippet refusal()}
+  {#if conflict}<p class="conflict" role="alert">{conflict}</p>{/if}
+  {#if problem}<p class="warning" role="alert">{problem}</p>{/if}
+{/snippet}
+
+{#snippet decisions()}
+  {#if review}
+    <div class="decide" role="group" aria-label="Your decision on this delivery">
+      {@render refusal()}
+      {#if count}<p class="sum">{summaryLine(count)}{#if review.commit}{' · '}<code title={review.commit}>{shortCommit(review.commit)}</code>{/if}</p>{/if}
+      {#if !confirming}<div class="buttons">
+        <button class="btn primary" type="button" bind:this={acceptButton} aria-describedby={acceptWhy ? `${uid}-accept-why` : undefined} disabled={deciding || reading || !!blocker || !!acceptWhy || saving || addingBusy} onclick={() => void askToAccept()}>{deciding && !sending ? 'Accepting…' : 'Accept delivery'}</button>
+        <button class="btn" type="button" bind:this={sendToggle} aria-expanded={sending} aria-controls={`${uid}-back`} disabled={deciding || reading || !!blocker || !(review.stages ?? []).length} onclick={() => { clear(); confirming = false; sending = !sending }}>Send back</button>
+      </div>{/if}
+      {#if acceptWhy}<p class="hint" id={`${uid}-accept-why`}>{acceptWhy}</p>{:else if overriding}<p class="hint held">{policyLine(review)}</p>{/if}
+      {#if !(review.stages ?? []).length}<p class="hint">Send back is not offered: this pipeline has no stage before its merge to do again.</p>{/if}
+      {#if next !== 'merge' && next !== 'done' && !confirming}<p class="hint">Accepting does not approve the merge.</p>{/if}
+      {#if confirming}{@const ask = acceptConfirm({ ...review, next })}
+        <div class="confirm" role="group" aria-labelledby={`${uid}-ask`}>
+          <h4 id={`${uid}-ask`}>{ask.title}</h4>
+          <p>{ask.body}</p>
+          {#if overriding}<label>Why you are overriding it<textarea bind:value={reason} rows="3" maxlength="2000" disabled={deciding} onkeydown={escapes}></textarea></label>{/if}
+          <div class="actions"><button class="btn quiet" type="button" bind:this={cancelAccept} disabled={deciding} onkeydown={escapes} onclick={closeConfirm}>Cancel</button><button class="btn primary" type="button" disabled={deciding || reading || overriding && !reason.trim()} onkeydown={escapes} onclick={() => void decide('accept')}>{deciding ? 'Accepting…' : ask.confirmLabel}</button></div>
+        </div>
+      {/if}
+      {#if sending}
+        <form class="back" id={`${uid}-back`} aria-label="Send this delivery back" onsubmit={event => { event.preventDefault(); if (!sendBlocker) void decide('send_back') }}>
+          <label>Stage to do again<select bind:value={stage} disabled={deciding}>{#each review.stages ?? [] as kind (kind)}<option value={kind}>{stageLabel(kind)}</option>{/each}</select></label>
+          <label>Notes for the agent<textarea bind:value={notes} rows="4" disabled={deciding} placeholder="The export leaks other tenants’ rows."></textarea></label>
+          <p class="hint">The agent is also told which criteria need work or are unverified. That stage and every stage after it is done again in a fresh session, in the same folder and branch.</p>
+          {#if sendBlocker}<p class="hint" role="status">{sendBlocker}</p>{/if}
+          <div class="actions"><button class="btn primary" type="submit" disabled={deciding || reading || !!sendBlocker}>{deciding ? 'Sending back…' : 'Send back'}</button><button class="btn quiet" type="button" disabled={deciding} onclick={() => { sending = false; void tick().then(() => sendToggle?.focus()) }}>Cancel</button></div>
+        </form>
+      {/if}
+    </div>
+  {/if}
+{/snippet}
+
 <section class="delivery" id={anchor} aria-labelledby={`${uid}-title`}>
   <header class="top">
     <h3 id={`${uid}-title`} tabindex="-1" bind:this={heading}>Delivery review</h3>
@@ -233,8 +279,7 @@
     {#if blocker && review.open}<p class="warning" role="note">{blocker}</p>{/if}
 
     {#if reading}<p role="status" class="loading"><span class="pulse" aria-hidden="true"></span>Reading the review again…</p>{/if}
-    {#if conflict}<p class="conflict" role="alert">{conflict}</p>{/if}
-    {#if problem}<p class="warning" role="alert">{problem}</p>{/if}
+    {#if !decides}{@render refusal()}{/if}
     {#if notice}<p class="done" role="status">{notice}</p>{/if}
 
     <div class="listhead"><h4>Criteria</h4><p class="hint">{count ? summaryLine(count) : ''}</p></div>
@@ -282,33 +327,7 @@
       </ol>
     {:else}<p class="hint">No criteria are agreed for this pipeline.</p>{/if}
 
-    {#if decides}
-      <div class="decide" role="group" aria-label="Your decision on this delivery">
-        <div class="buttons">
-          <button class="btn primary" type="button" bind:this={acceptButton} aria-expanded={confirming} aria-describedby={acceptWhy ? `${uid}-accept-why` : undefined} disabled={deciding || reading || !!blocker || !!acceptWhy || saving || addingBusy} onclick={() => void askToAccept()}>Accept delivery</button>
-          <button class="btn" type="button" bind:this={sendToggle} aria-expanded={sending} aria-controls={`${uid}-back`} disabled={deciding || reading || !!blocker || !(review.stages ?? []).length} onclick={() => { clear(); confirming = false; sending = !sending }}>Send back</button>
-        </div>
-        {#if acceptWhy}<p class="hint" id={`${uid}-accept-why`}>{acceptWhy}</p>{:else if overriding}<p class="hint held">{policyLine(review)}</p>{/if}
-        {#if !(review.stages ?? []).length}<p class="hint">Send back is not offered: this pipeline has no stage before its merge to do again.</p>{/if}
-        <p class="hint">{nextWords(next)}</p>
-        {#if confirming}{@const ask = acceptConfirm({ ...review, next })}
-          <div class="confirm" role="group" aria-labelledby={`${uid}-ask`}>
-            <h4 id={`${uid}-ask`}>{ask.title}</h4>
-            <p>{ask.body}</p>
-            {#if overriding}<label>Why you are overriding it<textarea bind:value={reason} rows="3" maxlength="2000" disabled={deciding} onkeydown={escapes}></textarea></label>{/if}
-            <div class="actions"><button class="btn quiet" type="button" bind:this={cancelAccept} disabled={deciding} onkeydown={escapes} onclick={closeConfirm}>Cancel</button><button class="btn primary" type="button" disabled={deciding || reading || overriding && !reason.trim()} onkeydown={escapes} onclick={() => void decide('accept')}>{deciding ? 'Accepting…' : ask.confirmLabel}</button></div>
-          </div>
-        {/if}
-        {#if sending}
-          <form class="back" id={`${uid}-back`} aria-label="Send this delivery back" onsubmit={event => { event.preventDefault(); if (!sendBlocker) void decide('send_back') }}>
-            <label>Stage to do again<select bind:value={stage} disabled={deciding}>{#each review.stages ?? [] as kind (kind)}<option value={kind}>{stageLabel(kind)}</option>{/each}</select></label>
-            <label>Notes for the agent<textarea bind:value={notes} rows="4" disabled={deciding} placeholder="The export leaks other tenants’ rows."></textarea></label>
-            <p class="hint">The agent is also told which criteria need work or are unverified. That stage and every stage after it is done again in a fresh session, in the same folder and branch.</p>
-            {#if sendBlocker}<p class="hint" role="status">{sendBlocker}</p>{/if}
-            <div class="actions"><button class="btn primary" type="submit" disabled={deciding || reading || !!sendBlocker}>{deciding ? 'Sending back…' : 'Send back'}</button><button class="btn quiet" type="button" disabled={deciding} onclick={() => { sending = false; void tick().then(() => sendToggle?.focus()) }}>Cancel</button></div>
-          </form>
-        {/if}
-      </div>
+    {#if decides}<p class="hint">{nextWords(next)}</p>
     {:else if review.open === false}
       <div class="closed">
         {#if review.accepted}<p>{review.acceptedCurrent ? `The delivery was accepted on the current commit${review.commit ? ` (${shortCommit(review.commit)})` : ''}.` : `The delivery was accepted on ${shortCommit(review.acceptedCommit) || 'an earlier commit'}, which is not the current commit${review.commit ? ` (${shortCommit(review.commit)})` : ''}.`}</p>
@@ -392,7 +411,9 @@
   .add,.back,.edit,.confirm{display:grid;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);min-width:0}
   label{font-weight:600;display:grid;gap:4px;min-width:0}
   textarea,select,input{font:inherit;font-weight:400;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-width:0;width:100%;min-height:44px;box-sizing:border-box}textarea{resize:vertical}
-  .decide{display:grid;gap:8px;padding:12px;border:1px solid var(--line-strong);border-radius:10px}
+  /* Drawn in the page's bar, which rests over the page: a long form scrolls inside it. */
+  .decide{display:grid;gap:8px;min-width:0;max-height:60vh;overflow-y:auto;overscroll-behavior:contain;font-size:14px;line-height:1.5}
+  .sum{font-weight:600}
   .buttons,.actions{display:flex;flex-wrap:wrap;gap:8px}
   .btn{min-height:44px}
   .mine{margin:4px 0 0;padding-left:18px;overflow-wrap:anywhere}
@@ -400,5 +421,5 @@
   .closed{display:grid;gap:4px}
   .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
   button:focus-visible,a:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-  @media (max-width:559px){.buttons .btn{flex:1 1 100%}.delivery{padding:12px}}
+  @media (max-width:559px){.buttons .btn{flex:1 1 0}.delivery{padding:12px}}
 </style>

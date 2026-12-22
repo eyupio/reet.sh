@@ -769,6 +769,14 @@ acceptance. The merge itself is never a stage you can send back to, so a pipelin
 **Send back** in its review. The plain **Send back…** is not offered while a pipeline is in delivery review; the card's
 **Send back** is the way.
 
+A commit can also arrive after the merge stage has started. The merge agent is told the one commit you accepted and to merge
+with `--match-head-commit`, so GitHub refuses any other; if it has to push a change first, a conflict resolved say, it stops
+without merging. When the stage is done reet reads the pull request again. At another commit, the delivery comes back to
+**Delivery review**: not merged, it waits for you to accept what is there now and approve its merge; already merged, the note
+says so and nothing is merged again. If the pull request cannot be read then, the pipeline finishes and its note says that
+reet could not check which commit was merged. A pipeline with no acceptance criteria has no accepted commit, so none of this
+applies to it.
+
 Criteria can be edited while a pipeline waits, runs, is in delivery review, has stopped following, or waits at **Ready
 to merge** (changing their words there withdraws your acceptance and the merge approval). They cannot be edited while
 the pipeline moves between stages, or once it has finished or failed, and a pipeline in delivery review cannot have

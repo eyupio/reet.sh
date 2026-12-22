@@ -424,6 +424,51 @@ func acceptedAt(item store.GafferOutcomeSession, commit string) bool {
 	return false
 }
 
+// acceptedCommit is the commit of the acceptance that stands, or empty when
+// nothing is accepted or the work is not in a Git repository.
+func acceptedCommit(item store.GafferOutcomeSession) string {
+	for i := len(item.Deliveries) - 1; item.DeliveryAccepted && i >= 0; i-- {
+		if d := item.Deliveries[i]; d.Decision == "accept" {
+			return d.Commit
+		}
+	}
+	return ""
+}
+
+// pinnedMerge holds a merge stage to the commit that was accepted. The gate
+// reads the pull request only before the stage starts, so GitHub is asked to
+// refuse any commit that arrives after it.
+func pinnedMerge(commit string) string {
+	return "\nOnly commit " + commit + " was accepted, so merge only that one: give `gh pr merge` the option `--match-head-commit " + commit + "`. If the pull request is at another commit, or needs a change pushed first (a conflict, say), do not merge it. This stage is then finished without a merge: say so and stop, and the delivery is reviewed again."
+}
+
+// mergedAsAccepted compares what GitHub has once the merge stage is done with
+// the commit that was accepted. back says why the delivery goes back to the
+// person, and merged whether another commit was already merged. unread is said
+// when the pull request could not be read; the pipeline then finishes.
+func (s *Service) mergedAsAccepted(ctx context.Context, o store.GafferOutcome, item store.GafferOutcomeSession, commit string) (back string, merged bool, unread string) {
+	head := s.readDeliveryHead(ctx, o, item, true)
+	p := head.pull
+	if p == nil || p.HeadOID == "" {
+		if head.state == commitVerified && !head.githubAsked && !head.githubUnread {
+			return "", false, "" // no GitHub repository, so no pull request to compare
+		}
+		return "", false, " reet could not check which commit was merged; you accepted " + commitShort(commit) + "."
+	}
+	merged = p.MergedAt > 0 || strings.EqualFold(p.State, "merged")
+	switch {
+	case merged && p.HeadOID == commit:
+		return "", true, ""
+	case merged && head.atHead():
+		return deliveryMergedUnreviewedNote, true, ""
+	case merged:
+		return deliveryMergedUnreviewedNote + " It merged at " + commitShort(p.HeadOID) + ", which this pipeline's folder is not at, so it cannot be accepted here: send it back to have it put right, or stop following it to leave it as it is.", true, ""
+	case strings.EqualFold(p.State, "open") && (p.HeadOID != commit || head.commit != commit):
+		return deliveryChangedNote, false, ""
+	}
+	return "", false, ""
+}
+
 // mergedPull is the pipeline's pull request when GitHub says it is already
 // merged at the commit the folder is at now, read from the machine; nil when
 // it is not, or cannot be read. A pull request merged at an earlier commit

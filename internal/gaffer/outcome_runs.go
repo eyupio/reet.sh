@@ -484,6 +484,8 @@ func stagePrompt(o store.GafferOutcome, item store.GafferOutcomeSession, n int) 
 	}
 	if stage.Kind != "merge" {
 		end += " Do not merge."
+	} else if commit := acceptedCommit(item); commit != "" {
+		end += pinnedMerge(commit)
 	}
 	// The launch appends the outcome's images after this prompt. Reserve room
 	// for that line now so the boundary is not lost to it and the combined
@@ -1745,13 +1747,37 @@ func (s *Service) advancePipeline(ctx context.Context, o store.GafferOutcome, it
 		}
 		return ok
 	}
+	// A commit can arrive after the gate let the merge start. What the merge
+	// stage leaves is compared with what was accepted before it is moved on.
+	unread := ""
+	if commit := acceptedCommit(item); commit != "" && next > item.Stage && item.Stage < len(item.Stages) && item.Stages[item.Stage].Kind == "merge" {
+		back, merged := "", false
+		if back, merged, unread = s.mergedAsAccepted(ctx, o, item, commit); back != "" {
+			fresh, err := newChatID()
+			if err != nil {
+				return false
+			}
+			return set("delivery_review", back, func(row *store.GafferOutcomeSession) {
+				row.DeliveryAccepted, row.MergeApproved = false, false
+				row.ReviewRevision++
+				if !merged && row.Stage < len(row.Stages) {
+					// Nothing merged: once accepted, the merge is asked for again in a session of its own.
+					stage := &row.Stages[row.Stage]
+					carryUsage(stage, *stage)
+					stage.AgentInputTokens, stage.AgentOutputTokens, stage.AgentCachedTokens = 0, 0, 0
+					stage.State, stage.RequestID, stage.SessionID, stage.ConversationID = "pending", fresh, "", ""
+					stage.Summary, stage.ClosedBy, stage.EndedAt = "", "", 0
+				}
+			})
+		}
+	}
 	if next >= len(item.Stages) {
 		// Work the person agreed criteria for is accepted before it is
 		// called finished.
 		if awaitsDelivery(item) {
 			return review(nil)
 		}
-		if !set("done", "Every stage is done. Check the result; only you mark the work complete.", nil) {
+		if !set("done", "Every stage is done. Check the result; only you mark the work complete."+unread, nil) {
 			return false
 		}
 		if wrote {
@@ -1930,6 +1956,9 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		// A custom stage's name can be long: the pipeline's title gives way so the whole stays a valid title.
 		launch.Title = clipBytes(item.Title, min(60, terminalproto.MaxTitleRunes-3-utf8.RuneCountInString(stage.Label()))) + " · " + stage.Label()
 		goal = StageGoal(o.Objective, item.Title, stage)
+		if commit := acceptedCommit(item); stage.Kind == "merge" && commit != "" {
+			goal += pinnedMerge(commit)
+		}
 		if stage.Part != "" {
 			// One part of a split stage: Gaffer follows it against the part's own brief.
 			launch.Title = partTitle(item.Title, stage.Label(), stage.Part)

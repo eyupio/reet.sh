@@ -1335,13 +1335,14 @@ func TestABusyProviderDoesNotUseUpAnAutomaticReport(t *testing.T) {
 	r.s.StartGoalSupervisor()
 	in := r.in
 	in.AutoReport = true
+	// Busy from the start: the supervisor also asks for the report, as soon as the outcome settles.
+	release := r.busyGate()
+	defer release()
 	created, err := r.s.CreateOutcome(r.p.UserID, in)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r.settle(t, created.ID)
-	release := r.busyGate()
-	defer release()
 	for i := 0; i < 3; i++ {
 		r.s.autoReports(context.Background())
 		time.Sleep(50 * time.Millisecond)

@@ -2176,11 +2176,12 @@ try {
     resetStates()
     await openStates()
     staleReopens = 1
+    const before = desks.get('desk-states').version
     await pane('pane-ended').getByRole('button', { name: 'Reopen in ~/PROD_reet' }).click()
     await expect(pane('pane-ended')).toHaveAttribute('data-state', 'live')
     // Pressing the card makes its pane the focused one, which is saved first: the version sent is the saved one.
-    expect(patches.map(p => p.expect)).toEqual([1])
-    expect(reopens.map(r => r.expect)).toEqual([2, 3])
+    expect(patches.map(p => p.expect)).toEqual([before])
+    expect(reopens.map(r => r.expect)).toEqual([before + 1, before + 2])
     // Twice stale: it gives up and says so in the card.
     staleReopens = 2
     await pane('pane-lost').getByRole('button', { name: 'Reopen in ~/PROD_reet' }).click()

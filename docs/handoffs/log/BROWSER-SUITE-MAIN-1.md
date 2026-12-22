@@ -12,6 +12,7 @@ next merge or by a re-run of an older commit, and three different tests failed o
   still on its way at that moment was made stale by the desk's own save, and had to be sent again. `paneAct` in
   `DeskScreen.svelte` now records the focus first, so `reopen` saves it before it sends the version. The controller binds
   the pane before the machine starts anything, so no second shell was started.
+  DESKS-STALE-REOPEN-1 (#1315) had settled the test alone, by expecting the old order; the test now expects the new one.
 - **`phone-zoom`, waiting for the machine's name on Home** (on `1930985`). The suite opened four phone pages at once, which
   starve each other on the pool's one and a half CPUs. It now runs two widths at a time.
 - **`desks`, the "deploy" tab** (after #1265 and #1310) was fixed by DESKS-LATE-SAVE-1; nothing more was needed.

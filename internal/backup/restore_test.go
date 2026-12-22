@@ -7,15 +7,16 @@ import (
 	"testing"
 
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/store/storetest"
 )
 
 func TestRestoreInstanceReplacesTheLiveDatabase(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	dir := t.TempDir()
-	st, err := store.Open(dir)
+	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}
+	dir := st.Dir()
 	cfg, err := FromEnv(func(key string) string {
 		if key == "REET_DATA_DIR" {
 			return dir

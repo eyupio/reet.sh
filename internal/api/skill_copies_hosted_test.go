@@ -11,6 +11,7 @@ import (
 
 	"github.com/eyupio/reet.sh/internal/ref"
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/store/storetest"
 )
 
 const hostedDemo = "---\nname: reet-demo\ndescription: A hosted skill.\n---\n\nFollow these instructions.\n"
@@ -137,11 +138,11 @@ func TestABuiltInSkillCanBeAddedFromItsPage(t *testing.T) {
 // Publishing here refuses a file reet will not hold, so the test writes one
 // into the page's row to stand for a page whose stored files include it.
 func TestASkillFromAPageHereCopiedWithoutARefusedFileUpdatesWithoutIt(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(dir)
+	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}
+	dir := st.Dir()
 	f := &stubFetcher{body: "v1"}
 	h := New(st, deadFetcher(t), "", WithSkillFetcher(f))
 	h.s.originalTTL = 0

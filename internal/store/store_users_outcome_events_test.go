@@ -11,7 +11,7 @@ import (
 )
 
 func TestOutcomeEventsAreThatOutcomesGafferRowsNewestFirst(t *testing.T) {
-	st, err := Open(t.TempDir())
+	st, err := openTemplateStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestOutcomeEventsAreThatOutcomesGafferRowsNewestFirst(t *testing.T) {
 }
 
 func TestARepeatedEventIsRecordedOnceAndEventsCanLeaveSourcesOut(t *testing.T) {
-	st, err := Open(t.TempDir())
+	st, err := openTemplateStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestARepeatedEventIsRecordedOnceAndEventsCanLeaveSourcesOut(t *testing.T) {
 // Past the retention limit only an outcome with nothing still moving is
 // dropped: one whose pipeline is still followed stays however old it is.
 func TestRetentionKeepsAnOutcomeWhosePipelinesAreStillMoving(t *testing.T) {
-	st, err := Open(t.TempDir())
+	st, err := openTemplateStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestRetentionKeepsAnOutcomeWhosePipelinesAreStillMoving(t *testing.T) {
 // outcome that was starting sessions is stopped, one that had settled is left
 // as it was, and both can still be read.
 func TestARestoredCopyStopsOutcomesThatWereStartingSessions(t *testing.T) {
-	st, err := Open(t.TempDir())
+	st, err := openTemplateStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}

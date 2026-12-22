@@ -12,11 +12,11 @@ import (
 	"github.com/eyupio/reet.sh/internal/meta"
 	"github.com/eyupio/reet.sh/internal/ref"
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/store/storetest"
 )
 
 func TestBackupAndProfileAPI(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.Open(dir)
+	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}

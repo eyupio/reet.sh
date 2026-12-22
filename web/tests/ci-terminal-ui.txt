@@ -5,7 +5,7 @@ session-board
 compact-work-items
 attention-contract
 terminal-question
-phone-layout
+vm-start
 navigation
 loading
 loading-width
@@ -67,5 +67,5 @@ machine-disk-cleanup
 machine-skill-review
 core-skills
 vm-session
-vm-start
+phone-layout
 home-results

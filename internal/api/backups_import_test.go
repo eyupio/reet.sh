@@ -18,6 +18,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/backup"
 	"github.com/eyupio/reet.sh/internal/meta"
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/store/storetest"
 )
 
 const importKey = "0123456789abcdef0123456789abcdef"
@@ -26,11 +27,11 @@ const importKey = "0123456789abcdef0123456789abcdef"
 // under a password.
 func source(t *testing.T, password string) []byte {
 	t.Helper()
-	dir := t.TempDir()
-	st, err := store.Open(dir)
+	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}
+	dir := st.Dir()
 	t.Cleanup(func() { st.Close() })
 	if _, err := st.EnsureLocalOwner(); err != nil {
 		t.Fatal(err)
@@ -63,11 +64,11 @@ type target struct {
 
 func newTarget(t *testing.T, populated bool) target {
 	t.Helper()
-	dir := t.TempDir()
-	st, err := store.Open(dir)
+	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}
+	dir := st.Dir()
 	t.Cleanup(func() { st.Close() })
 	owner, err := st.EnsureLocalOwner()
 	if err != nil {

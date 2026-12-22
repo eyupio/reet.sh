@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/eyupio/reet.sh/internal/meta"
-	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/store/storetest"
 )
 
 // A fault in the database is the operator's to read in the log. Someone who is
@@ -14,7 +14,7 @@ import (
 // gets a sentence, not "database is locked" or SQL that names tables.
 func TestAnonymousRoutesDoNotShowDatabaseErrors(t *testing.T) {
 	t.Parallel()
-	st, err := store.Open(t.TempDir())
+	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}

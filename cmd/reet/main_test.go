@@ -12,7 +12,7 @@ import (
 
 	"github.com/eyupio/reet.sh/internal/backup"
 	"github.com/eyupio/reet.sh/internal/scan"
-	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/store/storetest"
 )
 
 func TestHealthURLFromAddr(t *testing.T) {
@@ -28,7 +28,7 @@ func TestHealthURLFromAddr(t *testing.T) {
 }
 
 func TestServerRegistersOwnerEnvironment(t *testing.T) {
-	st, err := store.Open(t.TempDir())
+	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}

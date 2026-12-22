@@ -14,13 +14,14 @@ import (
 	"github.com/eyupio/reet.sh/internal/meta"
 	"github.com/eyupio/reet.sh/internal/sealed"
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/store/storetest"
 )
 
 // factoryMCPServer is a controller with remote sessions on and one owner,
 // signed in from a browser.
 func factoryMCPServer(t *testing.T) (*server, *httptest.Server, *http.Client, store.User) {
 	t.Helper()
-	st, err := store.Open(t.TempDir())
+	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,7 +3,7 @@ package store
 import "testing"
 
 func TestTerminalSessionUsageAddsTokensAndKeepsTheLastContextReport(t *testing.T) {
-	st, err := Open(t.TempDir())
+	st, err := openTemplateStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,7 +24,7 @@ func TestTerminalSessionUsageAddsTokensAndKeepsTheLastContextReport(t *testing.T
 }
 
 func TestClearingContextKeepsTheTokenTotals(t *testing.T) {
-	st, err := Open(t.TempDir())
+	st, err := openTemplateStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}

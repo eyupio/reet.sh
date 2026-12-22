@@ -12,11 +12,12 @@ import (
 	"github.com/eyupio/reet.sh/internal/meta"
 	"github.com/eyupio/reet.sh/internal/sealed"
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/store/storetest"
 )
 
 func TestGafferSettingsKeepCredentialsPrivateAndRequireTheOwningBrowserAccount(t *testing.T) {
 	t.Parallel()
-	st, err := store.Open(t.TempDir())
+	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +105,7 @@ func TestGafferSettingsKeepCredentialsPrivateAndRequireTheOwningBrowserAccount(t
 
 func TestGafferModelsReadUnsavedConfigurationWithoutPersistingOrSpendingALiveRequest(t *testing.T) {
 	t.Parallel()
-	st, err := store.Open(t.TempDir())
+	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +147,7 @@ func gafferClient(t *testing.T, client *http.Client, server *httptest.Server, me
 // refused, and what is saved is what the next read returns.
 func TestGafferCrewRoutesSaveAndReadTheAccountsTiers(t *testing.T) {
 	t.Parallel()
-	st, err := store.Open(t.TempDir())
+	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,11 +13,12 @@ import (
 
 	"github.com/eyupio/reet.sh/internal/sealed"
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/store/storetest"
 )
 
 func settingsFixture(t *testing.T) (*Service, *store.Store, Principal) {
 	t.Helper()
-	s, err := store.Open(t.TempDir())
+	s, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,7 +8,7 @@ import (
 // An outcome saved before images were stored is still read: the field is
 // absent from its JSON, so it comes back empty rather than failing the read.
 func TestGafferOutcomeWithoutStoredImagesStillReads(t *testing.T) {
-	s, err := Open(t.TempDir())
+	s, err := openTemplateStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/backup"
 	"github.com/eyupio/reet.sh/internal/meta"
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/store/storetest"
 )
 
 const cliKey = "0123456789abcdef0123456789abcdef"
@@ -21,11 +22,11 @@ const cliPassword = "a copy password for the command"
 
 func cliController(t *testing.T) (*store.Store, *backup.Service, string) {
 	t.Helper()
-	dir := t.TempDir()
-	st, err := store.Open(dir)
+	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}
+	dir := st.Dir()
 	t.Cleanup(func() { st.Close() })
 	sealer, _ := backup.NewSealer(cliKey, "test")
 	svc := backup.New(st, backup.Config{Dir: filepath.Join(dir, "backups"), Sealer: sealer, Usable: true, KeySource: "test", Key: cliKey})

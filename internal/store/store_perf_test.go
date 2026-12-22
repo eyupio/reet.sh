@@ -9,6 +9,8 @@ import (
 
 // benchStore opens a fresh store outside the testing.T-only template helper so
 // it can be used by benchmarks as well.
+// The benchmarks use b.Loop, which runs this setup once a sample; with b.N it ran again for every probe and took most
+// of the benchmark job.
 func benchStore(b *testing.B) *Store {
 	b.Helper()
 	s, err := Open(b.TempDir())
@@ -51,8 +53,7 @@ func BenchmarkListFor(b *testing.B) {
 			}
 		}
 	}
-	b.ResetTimer()
-	for range b.N {
+	for b.Loop() {
 		if _, _, err := s.ListFor(u.ID, Filter{}); err != nil {
 			b.Fatal(err)
 		}
@@ -66,9 +67,10 @@ func BenchmarkAppendTerminalChatEventFor(b *testing.B) {
 		b.Fatal(err)
 	}
 	event := []byte(`{"kind":"agent","text":"hello"}`)
-	b.ResetTimer()
-	for i := range b.N {
-		if err := s.AppendTerminalChatEventFor(u.ID, "bench-session-0001", int64(i+1), int64(i+1), event); err != nil {
+	seq := int64(0)
+	for b.Loop() {
+		seq++
+		if err := s.AppendTerminalChatEventFor(u.ID, "bench-session-0001", seq, seq, event); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -158,8 +160,7 @@ func BenchmarkListForCompact(b *testing.B) {
 			}
 		}
 	}
-	b.ResetTimer()
-	for range b.N {
+	for b.Loop() {
 		if _, _, err := s.ListFor(u.ID, Filter{Compact: true}); err != nil {
 			b.Fatal(err)
 		}
@@ -205,8 +206,7 @@ func BenchmarkAppendTerminalChatEventsFor32(b *testing.B) {
 		batch[i] = StoredChatEvent{At: int64(i + 1), Event: event}
 	}
 	base := int64(0)
-	b.ResetTimer()
-	for range b.N {
+	for b.Loop() {
 		for i := range batch {
 			base++
 			batch[i].Seq = base

@@ -9,7 +9,7 @@ import (
 )
 
 func TestSkillBuddyPreparedReceiptTracksRestartedStage(t *testing.T) {
-	s, err := Open(t.TempDir())
+	s, err := openTemplateStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestSkillBuddyProjectSkillsForListsWhatOtherSessionsOfTheProjectUsed(t *tes
 }
 
 func TestSkillBuddySentReceiptIsPreparedByTheNextStart(t *testing.T) {
-	s, err := Open(t.TempDir())
+	s, err := openTemplateStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}

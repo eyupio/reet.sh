@@ -264,6 +264,14 @@ func TestAnApprovalThatExpiredIsSaidToHaveExpiredAndAResumeCarriesOn(t *testing.
 	if expired.State != "needs_user" || expired.WaitingOnWorker || !strings.Contains(expired.Note, "until it expired") || calls.Load() != 0 {
 		t.Fatalf("an expired request must not read as answered: %+v calls=%d", expired, calls.Load())
 	}
+	// Nothing has happened since, so the next looks leave the goal, and the reason it gives, as they are.
+	for range 2 {
+		s.reviewStoppedGoal(context.Background(), expired)
+		s.reviewDueGoals(context.Background())
+		if again, _ := st.GafferGoalFor(p.UserID, g.ConversationID); again.State != "needs_user" || again.Note != expired.Note || again.UpdatedAt != expired.UpdatedAt {
+			t.Fatalf("the stop the goal already told of released it: %+v", again)
+		}
+	}
 	// The person resumes. The stop they resumed from is not asked about again: the goal is reviewed.
 	time.Sleep(5 * time.Millisecond)
 	v, err := s.Goal(p.UserID, g.ConversationID)

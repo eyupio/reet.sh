@@ -422,7 +422,7 @@ the pipeline on the Factory page.
 #### Let Gaffer take the decisions
 
 Each outcome has **You decide** and **Gaffer decides** in its **Settings for
-this outcome**, and **Decisions: Ask me / Gaffer decides** when you approve its plan. It
+this outcome**, and **When a stage stops: I decide / Gaffer decides** when you approve its plan. It
 is **You decide** unless you choose otherwise, and you can switch at any time.
 
 With **Gaffer decides**, when a stage stops Gaffer chooses one of that stage's
@@ -704,10 +704,10 @@ project, choose Gaffer's model. Each step links to where it is done and ticks of
    own, in the pipeline's folder and branch: it starts from that stage's
    instruction and the handover of the stage before, and the earlier stage's
    session is ended with its history kept.
-5. Decide the merge. **Merge by itself** lets each pipeline's agent merge once every
-   check passes, no review thread is open and there are no conflicts. Left off, a
+5. Decide the merge. **By itself when green** lets each pipeline's agent merge once every
+   check passes, no review thread is open and there are no conflicts. On **Wait for me** a
    pipeline stops at **Ready to merge** and waits for **Approve merge** on the
-   Factory page. The tick starts from your default in Gaffer settings.
+   Factory page. The choice starts from your default in Gaffer settings.
 6. For OpenCode and Google Antigravity, tick **I trust this folder** if the folder's
    plugins may run.
 7. Choose **Approve and start**. The controller starts each pipeline's first stage as

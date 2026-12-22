@@ -350,7 +350,7 @@ try {
       await outcome.getByRole('spinbutton',{name:'Review budget',exact:true}).fill('8')
       // Claude Code asks for no plugin trust, so none is offered.
       await expect(outcome.getByRole('checkbox',{name:/^I trust this folder/})).toHaveCount(0)
-      await expect(outcome.getByRole('checkbox',{name:/^Merge by itself once every check passes/})).not.toBeChecked()
+      await expect(outcome.getByRole('radiogroup',{name:'Merge',exact:true}).getByRole('radio',{name:'Wait for me',exact:true})).toBeChecked()
       await expect(outcome.getByText('whether or not this page stays open',{exact:false})).toBeVisible()
       expect(await outcome.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
       await outcome.screenshot({path:`${shots}/gaffer-outcome-plan-${width}-${theme}.png`})
@@ -446,8 +446,8 @@ try {
       await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click();await fullPlan(outcome)
       const trust=outcome.getByRole('checkbox',{name:/^I trust this folder: OpenCode may run the plugins/})
       await expect(trust).not.toBeChecked();await trust.check()
-      // Merging by itself is this outcome's own choice, off until ticked.
-      const auto=outcome.getByRole('checkbox',{name:/^Merge by itself once every check passes/})
+      // Merging by itself is this outcome's own choice, off until chosen.
+      const auto=outcome.getByRole('radiogroup',{name:'Merge',exact:true}).getByRole('radio',{name:'By itself when green',exact:true})
       await expect(auto).not.toBeChecked();await auto.check()
       // Reporting by itself spends Gaffer tokens unasked, so it is off until ticked.
       const reports=outcome.getByRole('checkbox',{name:/^Have Gaffer report across this outcome by itself/})
@@ -455,11 +455,11 @@ try {
       // YOLO is off until confirmed, and is this outcome's choice only.
       const approvals=outcome.getByRole('radiogroup',{name:'Approvals',exact:true})
       // Who decides when a stage stops is the person's choice too, and theirs unless they say otherwise.
-      const decisions=outcome.getByRole('radiogroup',{name:'Decisions',exact:true})
-      await expect(decisions.getByRole('radio',{name:'Ask me',exact:true})).toBeChecked()
+      const decisions=outcome.getByRole('radiogroup',{name:'When a stage stops',exact:true})
+      await expect(decisions.getByRole('radio',{name:'I decide',exact:true})).toBeChecked()
       await decisions.getByRole('radio',{name:'Gaffer decides',exact:true}).check()
       await expect(outcome).toContainText('at most three times for a stage');await expect(outcome).toContainText('It also answers an agent’s multiple-choice question.');await expect(outcome).toContainText('Merges, approvals and questions that need your own words still come to you.')
-      await decisions.getByRole('radio',{name:'Ask me',exact:true}).check()
+      await decisions.getByRole('radio',{name:'I decide',exact:true}).check()
       await expect(outcome).toContainText('shows you the choices with a recommendation first, and waits for you.')
       await expect(approvals.getByRole('radio',{name:'Ask me',exact:true})).toBeChecked()
       await approvals.getByRole('radio',{name:'YOLO',exact:true}).click()

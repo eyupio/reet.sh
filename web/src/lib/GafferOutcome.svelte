@@ -594,7 +594,7 @@
   // Something the sheet cannot change holds Approve: the sheet says so, and Edit the plan is its primary action. A crew
   // still being read, or a machine waiting to be unlocked, only waits. The limits can be changed on the sheet, so they do not count.
   const sheetHeld = $derived(!!approveBlocker && !waitOnly && crewRead !== 'reading')
-  // The sheet's launch choices are folded; limits that are not whole numbers in range open them, where they are fixed.
+  // The sheet's limits, reports and trust are folded; limits that are not whole numbers in range open them, where they are fixed.
   let launchOpen = $state(false)
   $effect(() => { if (!limitsOk) launchOpen = true })
   // The status by Approve is one element for good, so that a blocker clearing is announced as well as one appearing.
@@ -1326,7 +1326,7 @@
           </label>
           {#if manager}
             <p>{manager.name} can direct stages and send work back. You can take control in Factory.</p>
-            {#if managerConflict}<p class="warning">Go back to use Ask me for approvals and decisions, turn off automatic reports and merges, and remove extra trust and attachments before handing over.</p>
+            {#if managerConflict}<p class="warning">Go back to choose Ask me, I decide and Wait for me, turn off automatic reports, and remove extra trust and attachments before handing over.</p>
             {:else if managerIssue || startError}<p role="alert" class="warning">{managerIssue || startError}</p>
             {:else}<p role="status">{revision ? 'Contract checked. Nothing has started.' : 'Checking the contract and connection…'}</p>{/if}
           {/if}
@@ -1928,11 +1928,11 @@
       </div></section>{/if}
       {#if sessions.length}<section class="sheet-row" aria-labelledby={`${formId}-sheet-access`}><h4 id={`${formId}-sheet-access`}>Access</h4><div>
         <!-- A new outcome's access is the person's to choose, as when Gaffer plans. Adding to a running outcome keeps the outcome's own. -->
-        {#if adding}<p class="sheet-start">Approvals: {adding.yolo ? 'YOLO' : 'Ask me'} · Decisions: {adding.automation ? 'Gaffer decides' : 'Ask me'}</p>
-        {:else}{@render approvalsChoice()}
-          <p class="sheet-access"><span>Decisions: {automation ? 'Gaffer decides' : 'Ask me'}{#if autoMerge && hasMerge} · Merges by itself when green{/if} · {maxReviews} reviews · {hours} hours</span> <button class="link" type="button" disabled={busy} bind:this={accessToggle} aria-expanded={launchOpen} onclick={() => launchOpen = !launchOpen}>Change<span class="sr-only"> decisions, limits and trust</span></button></p>
-          {#if launchOpen}<section class="sheet-launch" aria-label="Decisions, limits and trust">
-            <div class="access-head"><h4>Decisions, limits and trust</h4><button class="btn" type="button" onclick={closeAccess}>Done</button></div>
+        {#if adding}<p class="sheet-start">Approvals: {adding.yolo ? 'YOLO' : 'Ask me'} · When a stage stops: {adding.automation ? 'Gaffer decides' : 'You decide'}</p>
+        {:else}{@render runChoices()}
+          <p class="sheet-access"><span>{maxReviews} reviews · {hours} hours{autoReport ? ' · Gaffer reports by itself' : ''}</span> <button class="link" type="button" disabled={busy} bind:this={accessToggle} aria-expanded={launchOpen} onclick={() => launchOpen = !launchOpen}>Change<span class="sr-only"> limits, reports and trust</span></button></p>
+          {#if launchOpen}<section class="sheet-launch" aria-label="Limits, reports and trust">
+            <div class="access-head"><h4>Limits, reports and trust</h4><button class="btn" type="button" onclick={closeAccess}>Done</button></div>
             {@render launchChoices(false)}
             {#if !limitsOk}<p class="warning" role="status">Choose a whole number of reviews from 1 to 48 and hours from 1 to 168.</p>{/if}
           </section>{/if}
@@ -2078,8 +2078,9 @@
         </li>{/each}</ul>{/if}{/if}
       </section>{/if}
 {/snippet}
-<!-- The person's own choice of approvals, folded into the full review and shown plainly on the short confirm sheet. -->
-{#snippet approvalsChoice()}
+<!-- What a start may do without asking: always open, on the full review and the short sheet, because saved settings can start
+     the last two on. A template carries its own merge choice. -->
+{#snippet runChoices()}
       <fieldset class="approvals"><legend>Approvals</legend>
         <div class="choice" role="radiogroup" aria-label="Approvals">
           <label class:on={!yolo}><input type="radio" name={`${formId}-approvals`} checked={!yolo} disabled={busy} onchange={() => yolo = false}/>Ask me</label>
@@ -2087,23 +2088,29 @@
         </div>
         <p class="hint" class:warn={yolo}>{yoloWhy || (yolo ? 'Every session of this outcome starts on YOLO: no agent waits for you to approve commands or file changes. Each start is checked and audited.' : 'Agents ask before running commands. A pipeline waits whenever one is asking, and carries on once you answer. YOLO needs a confirmation.')}</p>
       </fieldset>
-{/snippet}
-<!-- How the work is run: access, limits, approvals, decisions, reporting, merge and trust. -->
-{#snippet launchChoices(withApprovals = true)}
-      <div class="access" aria-label="Outcome access review"><p>{template ? 'Starting' : 'Approving'} has the controller start {sessions.length === 1 ? 'this pipeline' : `these ${sessions.length} pipelines`} on {project?.machine || 'the project’s machine'} {yolo ? 'on YOLO' : 'with ordinary approvals (no YOLO)'}, one after another, whether or not this page stays open.{#if yolo}{' '}<strong>On YOLO the agents do not wait for you before running commands or changing files, and that includes what Gaffer asks them to do.</strong>{/if}{' '} Gaffer may then read each one’s recent conversation, including code or logs in it, and queue instructions for its working model. If the provider does not yet allow session data, this enables it. {merging ? 'Gaffer cannot run commands or answer approvals.' : 'Gaffer cannot merge, run commands or answer approvals.'}</p></div>
-      {#if !template}<details class="limit-editor"><summary>{maxReviews} reviews · {hours} hours per session <span>Change limits</span></summary>
-         <div class="pair two"><label>Review budget<input aria-label="Review budget" type="number" min="1" max="48" step="1" bind:value={maxReviews}/></label><label>Follow for (hours)<input aria-label="Follow for (hours)" type="number" min="1" max="168" step="1" bind:value={hours}/></label></div>
-       </details>{/if}
-      {#if withApprovals}{@render approvalsChoice()}{/if}
-      <fieldset class="approvals"><legend>Decisions</legend>
-        <div class="choice" role="radiogroup" aria-label="Decisions">
-          <label class:on={!automation}><input type="radio" name={`${formId}-decisions`} checked={!automation} disabled={busy} onchange={() => automation = false}/>Ask me</label>
+      <fieldset class="approvals"><legend>When a stage stops</legend>
+        <div class="choice" role="radiogroup" aria-label="When a stage stops">
+          <label class:on={!automation}><input type="radio" name={`${formId}-decisions`} checked={!automation} disabled={busy} onchange={() => automation = false}/>I decide</label>
           <label class:on={automation}><input type="radio" name={`${formId}-decisions`} checked={automation} disabled={busy} onchange={() => automation = true}/>Gaffer decides</label>
         </div>
         <p class="hint">{automation ? 'When a stage stops, Gaffer chooses what happens next (review again, tell the agent, move on, a new budget or a new session) and the Factory records what it chose and why, at most three times for a stage. It also answers an agent’s multiple-choice question. Where you agree criteria, it also accepts a delivery or sends it back on its verify stage’s evidence. Each decision is one request to Gaffer’s model. Merges, approvals and questions that need your own words still come to you. You can take the decisions back on the outcome’s card.' : 'When a stage stops, the Factory shows you the choices with a recommendation first, and waits for you.'}</p>
       </fieldset>
+      {#if hasMerge && !template}<fieldset class="approvals"><legend>Merge</legend>
+        <div class="choice" role="radiogroup" aria-label="Merge">
+          <label class:on={!autoMerge}><input type="radio" name={`${formId}-merge`} checked={!autoMerge} disabled={busy} onchange={() => autoMerge = false}/>Wait for me</label>
+          <label class:on={autoMerge}><input type="radio" name={`${formId}-merge`} checked={autoMerge} disabled={busy} onchange={() => autoMerge = true}/>By itself when green</label>
+        </div>
+        <p class="hint">{#if autoMerge}Each pipeline merges once every check passes, no review thread is open and there are no conflicts.{#if yolo && !yoloWhy}{' '}<strong>On YOLO a pipeline still stops at Ready to merge</strong> until you confirm on the Factory page that it may merge by itself.{/if}{:else}Each pipeline stops at <strong>Ready to merge</strong> and waits for you.{/if}</p>
+      </fieldset>{/if}
+{/snippet}
+<!-- How the work is run: access, limits, approvals, decisions, reporting, merge and trust. -->
+{#snippet launchChoices(withRunChoices = true)}
+      <div class="access" aria-label="Outcome access review"><p>{template ? 'Starting' : 'Approving'} has the controller start {sessions.length === 1 ? 'this pipeline' : `these ${sessions.length} pipelines`} on {project?.machine || 'the project’s machine'} {yolo ? 'on YOLO' : 'with ordinary approvals (no YOLO)'}, one after another, whether or not this page stays open.{#if yolo}{' '}<strong>On YOLO the agents do not wait for you before running commands or changing files, and that includes what Gaffer asks them to do.</strong>{/if}{' '} Gaffer may then read each one’s recent conversation, including code or logs in it, and queue instructions for its working model. If the provider does not yet allow session data, this enables it. {merging ? 'Gaffer cannot run commands or answer approvals.' : 'Gaffer cannot merge, run commands or answer approvals.'}</p></div>
+      {#if !template}<details class="limit-editor"><summary>{maxReviews} reviews · {hours} hours per session <span>Change limits</span></summary>
+         <div class="pair two"><label>Review budget<input aria-label="Review budget" type="number" min="1" max="48" step="1" bind:value={maxReviews}/></label><label>Follow for (hours)<input aria-label="Follow for (hours)" type="number" min="1" max="168" step="1" bind:value={hours}/></label></div>
+       </details>{/if}
+      {#if withRunChoices}{@render runChoices()}{/if}
       <label class="trust"><input type="checkbox" bind:checked={autoReport} disabled={busy}/><span>Have Gaffer report across this outcome by itself when a pipeline finishes or stops, and propose what is missing. Each report is one request to Gaffer’s model, at most six for the outcome; nothing it proposes starts without you.</span></label>
-      {#if hasMerge && !template}<label class="trust"><input type="checkbox" bind:checked={autoMerge} disabled={busy}/><span>Merge by itself once every check passes, no review thread is open and there are no conflicts. Left off, each pipeline stops at <strong>Ready to merge</strong> and waits for you.{#if yolo && !yoloWhy}{' '}<strong>On YOLO a pipeline still stops there</strong> until you confirm on the Factory page that it may merge by itself.{/if}</span></label>{/if}
       {#if needsTrust}<label class="trust"><input type="checkbox" bind:checked={trust} disabled={busy}/><span>I trust this folder: {trustNames} may run the plugins and customisations it finds in {project?.dir || 'it'}. {runTools.includes('antigravity') ? 'Google Antigravity needs this to start at all; OpenCode needs it only in a folder that has plugins.' : 'Leave this off and a folder that has any is refused.'}</span></label>{/if}
 {/snippet}
 

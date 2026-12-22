@@ -32,6 +32,8 @@ const crewOptions={agents:[{tool:'claude',name:'Claude Code',models:['opus','cla
 const crewed=example.replace('crew: heavy=claude/opus/high, standard=codex','crew: heavy=claude/opus/high > codex > opencode, standard=codex')
 const crewedOrder={...order,crew:{heavy:{tool:'claude',model:'opus',effort:'high',backups:[{tool:'codex'},{tool:'opencode'}]},standard:{tool:'codex'}},sessions:[{...order.sessions[0],stages:order.sessions[0].stages.map(s=>s.part==='Streaming writer'?{...s,tierWhy:'streams rows from untrusted input'}:s.kind==='plan'?{...s,tier:'heavy',tierWhy:'the export format is a contract with other teams'}:s.kind==='test'?{...s,tier:'heavy',tierWhy:'parses untrusted input, twice'}:s)}]}
 // A work order that continues the running outcome.
+// The example with a merge stage, so that the sheet offers the merge choice.
+const merging=example.replace(/^(stages: .*)$/m,'$1, merge')
 const continuing=example.replace('objective: Add CSV export to the reports page\n',`continues: ${oid}\n`).replace('project: reports-api\n','').replace('crew: heavy=claude/opus/high, standard=codex\n','')
 const report=`---\nreet: work-report/1\noutcome: ${oid}\nobjective: Add CSV export to the reports page\n---\n\n## Pipeline: Export API\n\nstate: following\n`
 // A second pipeline of the running outcome, at its review stage, for the steering cases.
@@ -66,6 +68,7 @@ function fixture({machines=everyAgent,reportsProject=true,withOutcome=false,crew
       // A pathway the server found that this dialog's list does not hold.
       if(text.includes('pathway: Newer way'))return{...empty,order:{...order,pathway:'Newer way'},projectId:'p-reports',pathwayId:'pw9'}
       if(text.includes('> codex > opencode'))return{...empty,order:crewedOrder,projectId:'p-reports'}
+      if(text.includes(', merge'))return{...empty,order:{...order,sessions:[{...order.sessions[0],stages:[...order.sessions[0].stages,{kind:'merge'}]}]},projectId:'p-reports'}
       if(text.includes('crew: light=claude'))return{...empty,order:{...order,crew:{light:{tool:'claude'}}},projectId:'p-reports'}
       // The parser clears the objective of a continuation, and refuses crew with it.
       // A project: line is resolved as the server resolves it, for a continuation too.
@@ -510,7 +513,7 @@ try{
       await expect(dialog.locator('details.crew')).toHaveCount(0)
       await expect(dialog.getByRole('button',{name:/^Choose who does what/})).toHaveCount(0)
       await expect(dialog.getByRole('radiogroup',{name:'Approvals',exact:true})).toHaveCount(0)
-      await expect(dialog.getByRole('radiogroup',{name:'Decisions',exact:true})).toHaveCount(0)
+      for(const name of ['When a stage stops','Merge']) await expect(dialog.getByRole('radiogroup',{name,exact:true})).toHaveCount(0)
       await expect(dialog.getByRole('checkbox')).toHaveCount(0)
       await expect(dialog.getByText('Change limits')).toHaveCount(0)
       await expect(dialog.getByRole('region',{name:'Reply to Gaffer',exact:true})).toHaveCount(0)
@@ -867,8 +870,10 @@ try{
       const criteria=pipes.locator('details.sheet-criteria')
       await expect(criteria.locator('summary')).toHaveText('2 acceptance criteria')
       await expect(dialog.locator('p.launch')).toContainText('On workshop: 7 of 7 stages ready.')
-      await expect(dialog.locator('.sheet-access')).toContainText('Decisions: Ask me · 12 reviews · 24 hours')
-      await expect(dialog.getByRole('radiogroup',{name:'Approvals',exact:true})).toBeVisible()
+      await expect(dialog.locator('.sheet-access')).toContainText('12 reviews · 24 hours')
+      // What a start may do without asking is open on the sheet, with nothing to unfold first.
+      for(const [name,on] of [['Approvals','Ask me'],['When a stage stops','I decide']]) await expect(dialog.getByRole('radiogroup',{name,exact:true}).getByRole('radio',{name:on,exact:true})).toBeChecked()
+      await expect(dialog.getByRole('radiogroup',{name:'Merge',exact:true})).toHaveCount(0) // this order has no merge stage
       await expect(dialog.getByText('YOLO, folder trust and merging by itself are yours to choose. A work order cannot turn them on.',{exact:true})).toBeVisible()
       // Nothing of the full review is here: no rows to edit, no crew editor.
       await expect(dialog.getByRole('list',{name:'Planned sessions',exact:true})).toHaveCount(0)
@@ -945,10 +950,10 @@ try{
       await expect(first.locator('.issue')).toHaveText('Check · Starts on sonnet instead of opus.')
       // Changed back on the sheet, the plan is checked again, and that answer never comes.
       await dialog.getByRole('button',{name:'Back to pipeline'}).click()
-      await dialog.getByRole('button',{name:'Change decisions, limits and trust',exact:true}).click()
-      await dialog.getByRole('region',{name:'Decisions, limits and trust',exact:true}).locator('details.limit-editor > summary').click()
+      await dialog.getByRole('button',{name:'Change limits, reports and trust',exact:true}).click()
+      await dialog.getByRole('region',{name:'Limits, reports and trust',exact:true}).locator('details.limit-editor > summary').click()
       await dialog.getByRole('spinbutton',{name:'Review budget'}).fill('9')
-      await dialog.getByRole('region',{name:'Decisions, limits and trust',exact:true}).getByRole('button',{name:'Done',exact:true}).click()
+      await dialog.getByRole('region',{name:'Limits, reports and trust',exact:true}).getByRole('button',{name:'Done',exact:true}).click()
       await expect.poll(()=>checks).toBe(2)
       await dialog.getByRole('button',{name:'Review 1 pipeline',exact:true}).click()
       await expect(dialog.getByRole('heading',{name:'Confirm launch'})).toBeFocused()
@@ -1177,9 +1182,9 @@ try{
   // A work order from an outside agent starts with the choices a Gaffer plan starts with: YOLO (after its confirmation),
   // who decides, limits, reporting and merging are all on the sheet, and what is chosen there is what is sent.
   {
-    const {f,w,page,dialog}=await open(1440,'light')
+    const {f,w,page,dialog}=await open(1440,'light',{crew:{...savedCrew,gafferDecides:true}})
     try{
-      await paste(dialog,example)
+      await paste(dialog,merging)
       await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
       const approvals=dialog.getByRole('radiogroup',{name:'Approvals',exact:true})
       await expect(approvals.getByRole('radio',{name:'Ask me',exact:true})).toBeChecked()
@@ -1187,15 +1192,19 @@ try{
       const confirm=page.getByRole('alertdialog',{name:'Turn on YOLO for this launch?',exact:true})
       await confirm.getByRole('button',{name:'Turn on YOLO',exact:true}).click()
       await expect(approvals.getByRole('radio',{name:'YOLO',exact:true})).toBeChecked()
-      // Decisions, limits and trust open inline. Escape closes the section, not the plan.
-      const drawer=dialog.getByRole('region',{name:'Decisions, limits and trust',exact:true})
-      await dialog.getByRole('button',{name:'Change decisions, limits and trust',exact:true}).click()
-      await drawer.getByRole('radiogroup',{name:'Decisions',exact:true}).getByRole('radio',{name:'Gaffer decides',exact:true}).check()
+      // Decisions and the merge are open beside approvals. Limits, reports and trust open inline. Escape closes the section, not the plan.
+      const drawer=dialog.getByRole('region',{name:'Limits, reports and trust',exact:true})
+      // A saved “Gaffer decides” shows as chosen without opening anything.
+      await expect(dialog.getByRole('radiogroup',{name:'When a stage stops',exact:true}).getByRole('radio',{name:'Gaffer decides',exact:true})).toBeChecked()
+      const merge=dialog.getByRole('radiogroup',{name:'Merge',exact:true})
+      await expect(merge.getByRole('radio',{name:'Wait for me',exact:true})).toBeChecked()
+      await merge.getByRole('radio',{name:'By itself when green',exact:true}).check()
+      await dialog.getByRole('button',{name:'Change limits, reports and trust',exact:true}).click()
       await page.keyboard.press('Escape')
       await expect(drawer).toBeHidden()
       await expect(approvals).toBeVisible()
-      await expect(dialog.locator('.sheet-access')).toContainText('Decisions: Gaffer decides · 12 reviews · 24 hours')
-      await dialog.getByRole('button',{name:'Change decisions, limits and trust',exact:true}).click()
+      await expect(dialog.locator('.sheet-access')).toHaveText(/^12 reviews · 24 hours/)
+      await dialog.getByRole('button',{name:'Change limits, reports and trust',exact:true}).click()
       // A limit out of range holds Approve and says where to fix it; a good one is sent.
       const approve=dialog.getByRole('button',{name:'Review 1 pipeline',exact:true})
       await drawer.locator('details.limit-editor > summary').click()
@@ -1210,7 +1219,7 @@ try{
       await approve.click()
       await dialog.getByRole('button',{name:/^Approve and start/}).click()
       await expect.poll(()=>f.box.approved.length).toBe(1)
-      expect(f.box.approved[0]).toMatchObject({yolo:true,automation:true,trust:false,autoMerge:false,maxReviews:7})
+      expect(f.box.approved[0]).toMatchObject({yolo:true,automation:true,trust:false,autoMerge:true,maxReviews:7})
       expect(w.errors).toEqual([])
     }finally{await w.context.close()}
   }

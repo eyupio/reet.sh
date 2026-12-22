@@ -240,7 +240,12 @@ async function check(width) {
 
 try {
  const started = Date.now()
- const failures = [...new Set((await Promise.all(widths.map(check))).flat())]
+ // Two widths at a time: four pages on a runner with one and a half CPUs starve each other past the 5 s waits, and take no
+ // less time in all.
+ const left = [...widths], found = []
+ const worker = async () => { while (left.length) found.push(...await check(left.shift())) }
+ await Promise.all([worker(), worker()])
+ const failures = [...new Set(found)]
  if (failures.length) throw new Error(`${failures.length} phone zoom problems:\n${failures.join('\n')}`)
  console.log(`Phone zoom: ${only ? 'selected' : SCREENS.length} screens at ${widths.join(', ')}px keep the device width with every control reachable (${((Date.now() - started) / 1000).toFixed(1)}s).`)
 } finally { await browser.close() }

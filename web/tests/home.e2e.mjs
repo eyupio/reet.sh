@@ -606,6 +606,8 @@ try {
   const answers = []
   await page.route('**/api/v2/terminal/sessions/*/chat/permissions/*', route => {
    const request = route.request(), parts = new URL(request.url()).pathname.split('/')
+   // The card reads the rest of a long command; this one was cut short by the machine itself.
+   if (request.method() === 'GET') return route.fulfill({json:{command:'cat big',truncated:true}})
    answers.push({session:parts.at(-4), permission:parts.at(-1), body:request.postDataJSON()})
    const s = box.sessions.find(x => x.id === parts.at(-4))
    if (s) { s.attention = 'working'; delete s.pendingPermission; s.changedSinceSeen = false }

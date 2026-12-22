@@ -1333,6 +1333,22 @@ func (b *Broker) CancelChat(ctx context.Context, uid int64, session string) erro
 	return chatAck(reply, err)
 }
 
+// PermissionTextChat is the whole command of an approval that still waits, and whether the machine cut it short.
+func (b *Broker) PermissionTextChat(uid int64, s store.TerminalSession, permissionID string) (command string, truncated, ok bool) {
+	l := b.restoreChat(uid, s)
+	if l == nil {
+		return "", false, false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, event := range l.queue {
+		if event.PermissionID == permissionID {
+			return event.Command, event.Truncated, true
+		}
+	}
+	return "", false, false
+}
+
 func (b *Broker) PermissionChat(ctx context.Context, uid int64, session, permissionID string, allow, forSession bool) error {
 	s, err := b.structuredSession(uid, session)
 	if err != nil {

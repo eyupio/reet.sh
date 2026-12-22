@@ -15,7 +15,7 @@ fragment where a person would notice, merge when green and reviewed.
 
 | Slice | Handoff entry | State |
 | --- | --- | --- |
-| 5A-1 A limit on the pipelines that work at once on a machine | QUEUE-LIMIT-5A | Merged in #PRNUM |
+| 5A-1 A limit on the pipelines that work at once on a machine | QUEUE-LIMIT-5A | Merged in #1305 |
 | 5A-2 A pipeline starts after another is done | | Planned |
 | 5A-3 Start next: the person moves a waiting pipeline to the front | | Planned |
 | 5A-4 A machine that is away keeps its queue waiting, and the person can pause the queue | | Planned |

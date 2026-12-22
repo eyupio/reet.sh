@@ -192,13 +192,13 @@ func TestInspectGivesTheCurrentTextOfAChangedSkill(t *testing.T) {
 		t.Fatalf("the stage holds %+v", held)
 	}
 	// A stage that is not editable shows the stored text as before.
-	o, _ = f.st.GafferOutcomeFor(f.uid, o.ID)
-	if _, err := f.st.UpdateGafferOutcomeFor(f.uid, o.ID, o.Revision, func(n *store.GafferOutcome) bool {
-		n.Sessions[0].Stages[1].State = "done"
-		return true
-	}); err != nil {
-		t.Fatal(err)
-	}
+	writeOutcome(t, f.st, f.uid, o.ID, func(now store.GafferOutcome) error {
+		_, err := f.st.UpdateGafferOutcomeFor(f.uid, now.ID, now.Revision, func(n *store.GafferOutcome) bool {
+			n.Sessions[0].Stages[1].State = "done"
+			return true
+		})
+		return err
+	})
 	config, _ = json.Marshal(buddySystemConfig{Version: 2, Overrides: []skillbuddy.Skill{func() skillbuddy.Skill { c := changed; c.Revision = "3"; return c }()}})
 	if err := f.st.SetSetting(buddySystemKey, string(config)); err != nil {
 		t.Fatal(err)

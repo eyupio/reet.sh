@@ -27,6 +27,7 @@ func (s *server) registerTerminalChatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v2/terminal/sessions/{id}/chat/model", s.terminal(s.terminalChatModel))
 	mux.HandleFunc("POST /api/v2/terminal/sessions/{id}/chat/agent-mode", s.terminal(s.terminalChatAgentMode))
 	mux.HandleFunc("POST /api/v2/terminal/sessions/{id}/chat/cancel", s.terminal(s.terminalChatCancel))
+	mux.HandleFunc("GET /api/v2/terminal/sessions/{id}/chat/permissions/{permissionId}", s.terminal(s.terminalChatPermissionText))
 	mux.HandleFunc("POST /api/v2/terminal/sessions/{id}/chat/permissions/{permissionId}", s.terminal(s.terminalChatPermission))
 	mux.HandleFunc("POST /api/v2/terminal/sessions/{id}/chat/questions/{questionId}", s.terminal(s.terminalChatQuestion))
 	mux.HandleFunc("POST /api/v2/terminal/sessions/{id}/chat/approval-mode", s.terminal(s.terminalChatApprovalMode))
@@ -124,6 +125,21 @@ func (s *server) terminalChatCancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"cancelled": true})
+}
+
+// terminalChatPermissionText is the whole command an approval asks to run, for a card whose list row holds only its
+// start. truncated is whether the machine itself cut it, which can only be denied.
+func (s *server) terminalChatPermissionText(w http.ResponseWriter, r *http.Request) {
+	session, ok := s.terminalChatTarget(w, r)
+	if !ok {
+		return
+	}
+	command, truncated, ok := s.terminals.PermissionTextChat(s.uid(r), session, r.PathValue("permissionId"))
+	if !ok {
+		writeErr(w, 404, "that approval is no longer waiting")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"command": command, "truncated": truncated})
 }
 
 func (s *server) terminalChatPermission(w http.ResponseWriter, r *http.Request) {

@@ -162,6 +162,24 @@ func TestStructuredChatPermissionResolvedRestoresWorkingAttention(t *testing.T) 
 	if p := got.PendingPermission; p == nil || p.PermissionID != "permission-longcmd00001" || !p.Truncated || !strings.HasSuffix(p.Command, "…") {
 		t.Fatalf("shortened command must be marked Truncated: %+v", got.PendingPermission)
 	}
+	// The card reads the rest from here, so what it lets the person allow is all of it.
+	readFull := func(id string) (int, map[string]any) {
+		code, out, _ := f.do(t, f.cookie, "GET", "/api/v2/terminal/sessions/"+session+"/chat/permissions/"+id, nil)
+		return code, out
+	}
+	if code, out := readFull("permission-longcmd00001"); code != 200 || out["command"] != longCmd || out["truncated"] != false {
+		t.Fatalf("whole command: %d %v", code, out)
+	}
+	// One the machine itself cut short says so, and one that is not held is not there.
+	send(terminalproto.ACPEvent{Kind: "permission", PermissionID: "permission-cutshort001", Title: "cut", Command: "echo part", Truncated: true})
+	if code, out := readFull("permission-cutshort001"); code != 200 || out["truncated"] != true {
+		t.Fatalf("command cut by the machine: %d %v", code, out)
+	}
+	if code, _ := readFull("permission-notheld0001"); code != 404 {
+		t.Fatalf("a permission that is not held: %d", code)
+	}
+	refused := false
+	send(terminalproto.ACPEvent{Kind: "permission_resolved", PermissionID: "permission-cutshort001", Allow: &refused})
 	send(terminalproto.ACPEvent{Kind: "permission_resolved", PermissionID: "permission-longcmd00001", Allow: &allow})
 
 	got = readOne()

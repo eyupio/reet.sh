@@ -319,6 +319,16 @@ try{
   f.routes['/api/v2/terminal/sessions'].sessions[0].pendingPermission={permissionId:'perm-1',title:'Run a command',command:'npm run check',queued:0}
   f.routes[`/api/v2/terminal/sessions/${sid}/chat/permissions/perm-1`]=request=>{f.box.answers.push(request.postDataJSON());return {}}
  }
+ // A command longer than the list holds: the card reads the rest and shows it before it can be allowed. One the machine
+ // itself cut short stays deny only.
+ const longCommand=['git push -u origin HEAD','gh pr create --base main --body "$(cat <<EOF',...Array.from({length:30},(_,i)=>`line ${i+1} of the description`),'EOF',')" && echo the-very-end'].join('\n')
+ const longApproval=cut=>f=>{
+  approval(f)
+  f.routes['/api/v2/terminal/sessions'].sessions[0].pendingPermission={permissionId:'perm-1',title:'Run a command',command:longCommand.slice(0,240)+'…',truncated:true,queued:0}
+  const answer=f.routes[`/api/v2/terminal/sessions/${sid}/chat/permissions/perm-1`]
+  f.box.reads=0
+  f.routes[`/api/v2/terminal/sessions/${sid}/chat/permissions/perm-1`]=request=>{if(request.method()!=='GET')return answer(request);f.box.reads++;return cut?{command:'',truncated:true}:{command:longCommand,truncated:false}}
+ }
  // The floating Gaffer button, once it has settled where it rests, and what it would cover there: the topmost thing under
  // each of a grid of points across it that is text, a control, an item or the stage card.
  const settled=async page=>{
@@ -327,6 +337,35 @@ try{
  }
 
  // F1: an approval is answered from the narrow card and from the detail on every width, and posts what Home posts.
+ for(const width of [1280,390]){
+  await step(`a long command is read whole and allowed on the page at ${width} px`,async()=>{
+   const {f,w,page}=await open(width,{tweak:longApproval(false)})
+   try{
+    const place=width<1100?page.locator(`#pipeline-${oid}-a`):page.getByRole('group',{name:'What do you want to do?',exact:true})
+    const command=place.getByRole('region',{name:'What it asks to do'})
+    await expect(command).toHaveText(longCommand)
+    await expect(place).toContainText('This is all of it. Scroll to read to the end.')
+    await command.evaluate(el=>{el.scrollTop=el.scrollHeight})
+    expect(await command.evaluate(el=>el.scrollTop>0&&el.scrollTop+el.clientHeight>=el.scrollHeight-1)).toBe(true)
+    await page.screenshot({path:`${shots}/long-approval-${width}.png`})
+    expect(await sideways(page)).toBeLessThanOrEqual(width)
+    await place.getByRole('button',{name:'Allow once',exact:true}).click()
+    await expect.poll(()=>f.box.answers).toEqual([{allow:true}])
+    expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
+   }finally{await w.context.close()}
+  })
+ }
+ await step('a command the machine cut short can only be denied on the page',async()=>{
+  const {f,w,page}=await open(1280,{tweak:longApproval(true)})
+  try{
+   const bar=page.getByRole('group',{name:'What do you want to do?',exact:true})
+   await expect.poll(()=>f.box.reads).toBeGreaterThan(0)
+   await expect(bar).toContainText('Too long to show here. Open the chat to read it all.')
+   await expect(bar.getByRole('button',{name:'Allow once',exact:true})).toBeDisabled()
+   await expect(bar.getByRole('button',{name:'Deny',exact:true})).toBeEnabled()
+   expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
+  }finally{await w.context.close()}
+ })
  for(const width of [1280,834]){
   await step(`approval answered with Allow once at ${width} px`,async()=>{
    const {f,w,page}=await open(width,{tweak:approval})

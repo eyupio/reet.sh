@@ -591,8 +591,8 @@ item on a tablet or phone. Nothing happens until you choose.
 - **Move to next stage** (or **Finish this stage**) closes the stage as it stands.
 - **Open the session to answer** takes you to the agent while it waits for your answer or approval. When the session
   holds an approval, the pipeline is marked **Approval** and you can answer it on the page with **Allow once** or
-  **Deny**: on the item on a tablet or phone, and in the detail at every width. Gaffer carries on by itself once you
-  have answered.
+  **Deny**: on the item on a tablet or phone, and in the detail at every width. A long command is shown whole, in a box
+  that scrolls; one the machine itself cut short can only be denied. Gaffer carries on by itself once you have answered.
 - **Try the review again** appears when Gaffer's own review failed.
 - **Give it a new budget** appears when the stage used its reviews or its time.
 - **Run this stage again in a new session** appears when the stage's session was ended.

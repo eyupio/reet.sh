@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { chatAnswer } from '../terminal/api'
+  import { chatAnswer, chatApproval } from '../terminal/api'
   import { signalAttentionChanged } from '../attentionSignal'
   import type { NeedCard } from '../home'
 
   // One unanswered tool approval on a Needs you card (Home and the bell): what the agent wants to run, and Allow once /
-  // Deny without opening the chat. A card whose command was cut short cannot be allowed here: Open shows all of it.
+  // Deny without opening the chat. The list holds only the start of a long command, so the card reads the rest: until all
+  // of it is shown, and always when the machine itself cut it short, it cannot be allowed here.
   let { sessionId, approval, onanswered, onyolo, compact = false }: {
     sessionId: string
     approval: NonNullable<NeedCard['approval']>
@@ -30,17 +31,31 @@
     try { await onanswered?.() } finally { busy = false }
   }
 
-  const detail = $derived(approval.command || approval.path)
+  let whole = $state<{ id: string; command: string } | null>(null)
+  const cutId = $derived(approval.truncated ? approval.permissionId : '')
+  $effect(() => {
+    const id = cutId
+    if (!id) return
+    const stop = new AbortController()
+    chatApproval(sessionId, id, stop.signal)
+      .then(read => { if (!stop.signal.aborted && !read.truncated && read.command) whole = { id, command: read.command } })
+      .catch(() => { /* the note says to open the chat */ })
+    return () => stop.abort()
+  })
+  const full = $derived(whole && whole.id === cutId ? whole.command : '')
+  const partial = $derived(approval.truncated && !full)
+  const detail = $derived(full || approval.command || approval.path)
 </script>
 
 <div class="approval" class:compact data-floating-clearance="avoid">
   <span class="what">{approval.title}{approval.queued > 0 ? ` · ${approval.queued} more waiting` : ''}</span>
-  {#if detail}<code class="cmd">{detail}</code>{/if}
-  {#if approval.truncated}<span class="note">Too long to show here. Open the chat to read it all.</span>{/if}
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex (it scrolls, so the keyboard must reach it) -->
+  {#if detail}<code class="cmd" role="region" aria-label="What it asks to do" tabindex="0">{detail}</code>{/if}
+  {#if partial}<span class="note">Too long to show here. Open the chat to read it all.</span>{:else if full}<span class="note">This is all of it. Scroll to read to the end.</span>{/if}
   <div class="answers">
-    <button type="button" class="btn allow" disabled={busy || approval.truncated} onclick={() => void answer(true)}>Allow once</button>
+    <button type="button" class="btn allow" disabled={busy || partial} onclick={() => void answer(true)}>Allow once</button>
     <button type="button" class="btn deny" disabled={busy} onclick={() => void answer(false)}>Deny</button>
-    {#if onyolo}<button type="button" class="btn deny" disabled={busy || approval.truncated} onclick={onyolo}>Switch to YOLO…</button>{/if}
+    {#if onyolo}<button type="button" class="btn deny" disabled={busy || partial} onclick={onyolo}>Switch to YOLO…</button>{/if}
   </div>
   <span class="status" role="status">{failed ? 'That answer was not sent. Open the chat to try again.' : ''}</span>
 </div>
@@ -49,7 +64,7 @@
   .approval { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .what { font-size: 14px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
   .cmd {
-    display: block; max-height: 4.2em; overflow: hidden; padding: 4px 6px; border-radius: 6px;
+    display: block; max-height: min(30vh, 14em); overflow: auto; padding: 4px 6px; border-radius: 6px;
     background: var(--card-raised); border: 1px solid var(--line-soft, var(--line));
     font: 14px/1.4 var(--mono, monospace); color: var(--ink); overflow-wrap: anywhere; white-space: pre-wrap;
   }

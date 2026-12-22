@@ -372,7 +372,7 @@ func TestSetupOffersToFenceANewMachine(t *testing.T) {
 	config, _ := vmMachine(t)
 	preparing(t)
 	atATerminal(t)
-	typed(t, "a-hidden-value\n")
+	typed(t, "sk-ant-api03-hidden-value-0123456789\n")
 	// Enter answers the fence question, as it does the build and the API key.
 	out, err := vmSetupRun(t, config, "yes\n\nyes\nno\n\n")
 	if err != nil {
@@ -412,7 +412,7 @@ func TestSetupAsksForTheHostsOfASignInWithNoRoute(t *testing.T) {
 	preparing(t)
 	atATerminal(t)
 	if err := editAgentConfig(config, func(c *agentConfig) error {
-		c.VMs = &vmSettings{SignIns: map[string]string{"NPM_TOKEN": "x"}}
+		c.VMs = &vmSettings{SignIns: map[string]string{"NPM_TOKEN": "npm_hiddenValue0123456789abcdef"}}
 		return nil
 	}); err != nil {
 		t.Fatal(err)

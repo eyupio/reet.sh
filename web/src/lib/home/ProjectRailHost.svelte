@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick, untrack, type Snippet } from 'svelte'
+  import { onDestroy, tick, untrack, type Snippet } from 'svelte'
   import { SvelteSet } from 'svelte/reactivity'
   import { UnauthorizedError } from '../api'
   import ConfirmDialog from '../ConfirmDialog.svelte'
@@ -205,13 +205,16 @@
   }
   // After a remove the focus goes to the card now in its place (or the one before, or Add); a refused remove gives it back
   // to the control that opened the confirmation.
+  const leaving = new AbortController()
+  onDestroy(() => leaving.abort())
   async function remove(project: FolderProject, opener: HTMLElement | null, discardWork = false) {
     if (pending.has(project.id)) return
     pending.add(project.id)
-    onnotice(null)
+    onnotice(project.copiedFrom && !discardWork ? { text: `Bringing ${project.name}'s work back, then removing it. This can take a few minutes.` } : null)
     const at = (projects ?? []).findIndex(p => p.id === project.id)
     try {
-      const answer = await deleteFolderProject(project.id, project.version, signal(), discardWork ? { discardWork: true } : undefined)
+      // The page's own signal ends after seconds; bringing a VM's work back and destroying it take minutes.
+      const answer = await deleteFolderProject(project.id, project.version, discardWork || project.copiedFrom ? leaving.signal : signal(), discardWork ? { discardWork: true } : project.copiedFrom ? { bringsWork: true } : undefined)
       await removed(project, at, answer.message)
     } catch (e) {
       if (!discardWork && e instanceof TerminalError && e.code === 'copy_bring_failed' && e.folder) losing = { opener, project, folder: e.folder, sentence: e.message }

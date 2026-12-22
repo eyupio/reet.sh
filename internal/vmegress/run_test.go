@@ -36,7 +36,7 @@ func startHost(t *testing.T, cfg Config, log io.Writer, tune func(*Proxy)) (l ne
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- runHost(ctx, socket, bytes.NewReader(raw), log, tune) }()
+	go func() { done <- runHost(ctx, socket, bytes.NewReader(raw), log, Keys{}, tune) }()
 	var once bool
 	stop = func() error {
 		if !once {
@@ -95,7 +95,7 @@ func TestTheEgressProcessDialsUntilTheSocketIsThere(t *testing.T) {
 	socket := filepath.Join(t.TempDir(), "egress.sock")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- RunHost(ctx, socket, strings.NewReader(`{}`), io.Discard) }()
+	go func() { done <- RunHost(ctx, socket, strings.NewReader(`{}`), io.Discard, Keys{}) }()
 	time.Sleep(300 * time.Millisecond) // QEMU has not made its socket yet
 	l, err := net.Listen("unix", socket)
 	if err != nil {
@@ -121,7 +121,7 @@ func TestTheEgressProcessEndsOnceQEMUHasGone(t *testing.T) {
 			}
 			l.(*net.UnixListener).SetUnlinkOnClose(unlink)
 			done := make(chan error, 1)
-			go func() { done <- RunHost(t.Context(), socket, strings.NewReader(`{}`), io.Discard) }()
+			go func() { done <- RunHost(t.Context(), socket, strings.NewReader(`{}`), io.Discard, Keys{}) }()
 			cc := guestOn(t, l)
 			l.Close()
 			cc.Close()
@@ -168,11 +168,11 @@ func TestTheEgressProcessReachesAControllerOnThisHost(t *testing.T) {
 
 func TestAnUnreadableConfigIsReportedWithoutQuotingIt(t *testing.T) {
 	secret := "gho_NEVERQUOTEDNEVERQUOTEDNEVERQUOTED99"
-	err := RunHost(context.Background(), filepath.Join(t.TempDir(), "s"), strings.NewReader(`{"Rules": `+secret), io.Discard)
+	err := RunHost(context.Background(), filepath.Join(t.TempDir(), "s"), strings.NewReader(`{"Rules": `+secret), io.Discard, Keys{})
 	if err == nil || strings.Contains(err.Error(), secret) {
 		t.Errorf("error %v", err)
 	}
-	err = RunHost(context.Background(), filepath.Join(t.TempDir(), "s"), strings.NewReader(`{"Listed":["not-an-address"]}`), io.Discard)
+	err = RunHost(context.Background(), filepath.Join(t.TempDir(), "s"), strings.NewReader(`{"Listed":["not-an-address"]}`), io.Discard, Keys{})
 	if err == nil || !strings.Contains(err.Error(), "not-an-address") {
 		t.Errorf("error %v, want the bad entry named", err)
 	}
@@ -260,7 +260,7 @@ func TestNoRealValueReachesTheLogOrAnError(t *testing.T) {
 			t.Errorf("a real value reached the log, an error or the guest: %q", real)
 		}
 	}
-	if !strings.Contains(received.String(), "not routed") || !strings.Contains(received.String(), "not allowed") {
+	if !strings.Contains(received.String(), "only under /repos/") || !strings.Contains(received.String(), "not allowed") {
 		t.Errorf("the guest was not told why: %q", received.String())
 	}
 }

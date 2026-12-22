@@ -66,6 +66,8 @@ type VM struct {
 	Name    string
 	Running bool
 	Fenced  bool
+	// Fenceable is whether the VM's disk can run fenced.
+	Fenceable bool
 	// PID is QEMU's while the VM runs, and 0 otherwise.
 	PID       int
 	StartedAt time.Time

@@ -53,11 +53,12 @@ export function vmAgentsLine(report: VMHost | undefined): string {
 
 /**
  * A host's VMs, by name. A VM's record is named `<name>.<its host's name>`; the name has no dot. A VM that was shut
- * down with its disk because it holds work is `kept`: why, and the disk's size (0 when the host did not say).
+ * down with its disk because it holds work is `kept`: why, and the disk's size (0 when the host did not say). One that is
+ * not kept and has not been heard from since `quietSince` is `down`, as when its machine was restarted.
  */
-export function vmsOf(vms: readonly { id: string; host: string; parentId?: string; keptAt?: number; keptBecause?: string; keptBytes?: number }[] | undefined, hostId: string): { id: string; name: string; kept?: { because: string; bytes: number } }[] {
+export function vmsOf(vms: readonly { id: string; host: string; parentId?: string; keptAt?: number; keptBecause?: string; keptBytes?: number; lastSeen?: number }[] | undefined, hostId: string, quietSince = 0): { id: string; name: string; kept?: { because: string; bytes: number }; down?: true }[] {
   if (!hostId) return []
-  return (vms ?? []).filter(vm => vm.parentId === hostId).map(vm => ({ id: vm.id, name: vm.host.split('.')[0], ...(vm.keptAt ? { kept: { because: vm.keptBecause ?? '', bytes: vm.keptBytes ?? 0 } } : {}) })).sort((a, b) => a.name.localeCompare(b.name))
+  return (vms ?? []).filter(vm => vm.parentId === hostId).map(vm => ({ id: vm.id, name: vm.host.split('.')[0], ...(vm.keptAt ? { kept: { because: vm.keptBecause ?? '', bytes: vm.keptBytes ?? 0 } } : vm.lastSeen !== undefined && vm.lastSeen < quietSince ? { down: true as const } : {}) })).sort((a, b) => a.name.localeCompare(b.name))
 }
 
 export function vmCount(n: number): string {

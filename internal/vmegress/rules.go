@@ -46,7 +46,8 @@ const (
 
 var BaseList = []string{
 	"api.anthropic.com", "github.com", "api.github.com", "uploads.github.com", "codeload.github.com",
-	"objects.githubusercontent.com", "raw.githubusercontent.com",
+	"objects.githubusercontent.com", "raw.githubusercontent.com", "release-assets.githubusercontent.com",
+	"github-cloud.githubusercontent.com", "github-cloud.s3.amazonaws.com", // git LFS files
 	"registry.npmjs.org", "pypi.org", "files.pythonhosted.org",
 	"proxy.golang.org", "sum.golang.org", "crates.io", "index.crates.io", "static.crates.io",
 	"archive.ubuntu.com", "*.archive.ubuntu.com", "security.ubuntu.com",
@@ -58,6 +59,7 @@ var DefaultRoutes = map[string][]string{
 	// and the proxy Anthropic runs for claude.ai's connectors.
 	"CLAUDE_CODE_OAUTH_TOKEN": {"api.anthropic.com", "claude.ai", "mcp-proxy.anthropic.com"},
 	"GH_TOKEN":                {"github.com", "api.github.com", "uploads.github.com"},
+	"OPENAI_API_KEY":          {"api.openai.com"},
 }
 
 // ParseHost normalises a host: lower case, no trailing dot, IDN as ASCII.
@@ -81,13 +83,31 @@ func ParseHost(s string, project bool) (string, error) {
 		return "", fmt.Errorf("%s is too broad for a project", s)
 	}
 	ascii, err := idna.Lookup.ToASCII(name)
-	if err != nil || ascii == "" || strings.ContainsAny(ascii, "*:/ ") {
+	if err != nil && plainHost(name) {
+		ascii, err = name, nil
+	}
+	if err != nil || ascii == "" || len(ascii) > maxHost || strings.ContainsAny(ascii, "*:/ ") {
 		return "", fmt.Errorf("%q is not a host name", s)
 	}
 	if wild {
 		return "*." + ascii, nil
 	}
 	return ascii, nil
+}
+
+// plainHost is whether s is a name hosts have that the rules for international names refuse: one with an underscore,
+// or with -- as its third and fourth characters.
+func plainHost(s string) bool {
+	if len(s) > maxHost {
+		return false
+	}
+	for _, label := range strings.Split(s, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' || strings.HasPrefix(label, "xn--") ||
+			strings.Trim(label, "abcdefghijklmnopqrstuvwxyz0123456789-_") != "" {
+			return false
+		}
+	}
+	return true
 }
 
 // ParseRoute reads "host[:port][/path][?header=NAME&query=NAME]", where each header or query names one more place

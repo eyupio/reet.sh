@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,6 +32,32 @@ func vmClaudeLogin(config string) *claudesignin.Store {
 func vmClaudeSignedIn(config string) bool {
 	_, err := vmClaudeLogin(config).Load()
 	return err == nil
+}
+
+// vmClaudeRefused is whether Claude's sign-in service refused to renew that sign-in, which only signing in again mends.
+func vmClaudeRefused(config string) bool {
+	l, err := vmClaudeLogin(config).Load()
+	return err == nil && l.Refused != 0
+}
+
+// vmClaudeUnfenced is why an unfenced VM is not handed that sign-in.
+const vmClaudeUnfenced = "The Claude sign-in made on this machine is renewed by a fenced VM's proxy, so an unfenced VM is not handed it. reet agent vm fence on fences VMs, or reet agent vm signin set ANTHROPIC_API_KEY hands a key."
+
+// vmHandedNames are the names a VM started now is handed: those set by name, and a fenced one's Claude sign-in made
+// on this machine (withClaudeLogin).
+func vmHandedNames(config string, s *vmSettings) []string {
+	names, handed := s.signIns()
+	if s == nil || !s.Fence || !vmClaudeSignedIn(config) {
+		return names
+	}
+	for name := range otherClaudeSignIn {
+		if _, ok := handed[name]; ok {
+			return names
+		}
+	}
+	names = append(names, claudeLoginName)
+	slices.Sort(names)
+	return names
 }
 
 // vmClaudeSignIn signs in to Claude on this machine for its VMs. The machine keeps the renewal token and each fenced
@@ -100,7 +127,7 @@ func vmClaudeSignOut(config string, out io.Writer) error {
 	if err := vmClaudeLogin(config).Remove(); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	fmt.Fprintln(out, "The Claude sign-in made on this machine is signed out: Claude Code in a VM is signed in one way at a time.")
+	fmt.Fprintln(out, "The Claude sign-in made on this machine is signed out, and so is Claude Code in each VM that runs with it.")
 	return nil
 }
 

@@ -224,7 +224,7 @@ func TestKeepWhileTheCleanUpRemovesIsRefused(t *testing.T) {
 		t.Fatal("the clone went but the project stayed")
 	}
 	// Once the removal is over the gate is open again.
-	if !claimTemporary(f.uid, p.ID) {
+	if !claimTemporary(f.uid, p) {
 		t.Fatal("the mark was not released")
 	}
 	releaseTemporary(f.uid, p.ID)

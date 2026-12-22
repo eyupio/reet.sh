@@ -185,6 +185,57 @@ func TestAConnectToAnAllowedHostIsSplicedUnread(t *testing.T) {
 	}
 }
 
+// An upload to a server that stops reading waits alone: everything else in the VM shares its one channel.
+func TestAStuckUploadDoesNotHoldUpOtherHosts(t *testing.T) {
+	stuck, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stuck.Close() })
+	echo := echoServer(t)
+	p := &Proxy{Rules: Rules{Allow: []string{"stuck.example", "echo.example"}}, Log: &logBuf{},
+		Dial: func(ctx context.Context, host string, port int) (net.Conn, string) {
+			to := echo
+			if host == "stuck.example" {
+				to = stuck.Addr().String()
+			}
+			return (&dialTo{addr: to}).Dial(ctx, host, port)
+		}}
+	cc := guest(t, p)
+	_, up := connect(t, cc, "stuck.example:443")
+	var sent atomic.Int64
+	go func() {
+		for b := make([]byte, 64<<10); ; {
+			n, err := up.Write(b)
+			sent.Add(int64(n))
+			if err != nil {
+				return
+			}
+		}
+	}()
+	for last := int64(-1); last < 1<<20 || last != sent.Load(); time.Sleep(200 * time.Millisecond) {
+		last = sent.Load() // until nothing more goes
+	}
+	_, tun := connect(t, cc, "echo.example:443")
+	answered := make(chan error, 1)
+	go func() {
+		if _, err := tun.Write([]byte("hello")); err != nil {
+			answered <- err
+			return
+		}
+		_, err := io.ReadFull(tun, make([]byte, 5))
+		answered <- err
+	}()
+	select {
+	case err := <-answered:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("another host waited on the stuck upload")
+	}
+}
+
 func TestARefusedConnectGets403WithTheLine(t *testing.T) {
 	log := &logBuf{}
 	d := &dialTo{addr: echoServer(t)}
@@ -352,12 +403,15 @@ func TestAnOpenedConnectionServesOnlyItsHost(t *testing.T) {
 		body, _ := io.ReadAll(resp.Body)
 		return resp.StatusCode, string(body)
 	}
-	if code, body := send("https://evil.example/x"); code != 421 || body != "reet: this connection is for api.github.com.\n" {
+	if code, body := send("https://evil.example/x"); code != 421 || !strings.Contains(body, `"reet: this connection is for api.github.com."`) {
 		t.Errorf("another host: %d %q", code, body)
 	}
 	p.Rules.Keys[0].Routes[0].Path = "/repos/"
-	line := "reet: the key GH_TOKEN is not routed to api.github.com."
-	if code, body := send("https://api.github.com/user"); code != 403 || body != line+"\n" {
+	line := "reet: the key GH_TOKEN may be sent to api.github.com only under /repos/."
+	if code, body := send("https://api.github.com/user/info/refs"); code != 403 || body != line+"\n" { // git shows text only
+		t.Errorf("unrouted path: %d %q", code, body)
+	}
+	if code, body := send("https://api.github.com/user"); code != 403 || !strings.Contains(body, `"message":"`+line+`"`) {
 		t.Errorf("unrouted path: %d %q", code, body)
 	}
 	if n := hits.Load(); n != 0 {
@@ -390,7 +444,7 @@ func TestNoRealValueReachesAnUpstreamThatWouldKeepIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	body, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != 403 || string(body) != "reet: the key GH_TOKEN may only be sent to api.github.com where a sign-in goes.\n" {
+	if resp.StatusCode != 403 || !strings.Contains(string(body), `"reet: the key GH_TOKEN may only be sent to api.github.com where a sign-in goes."`) {
 		t.Fatalf("%d %q", resp.StatusCode, body)
 	}
 	if got, _ := seen.Load().(string); got != "" {
@@ -453,7 +507,7 @@ func TestAPlainRequestNeverCarriesARealKey(t *testing.T) {
 			t.Fatal(err)
 		}
 		body, _ := io.ReadAll(resp.Body)
-		if line := "reet: the key GH_TOKEN is not routed to api.github.com."; resp.StatusCode != 403 || string(body) != line+"\n" {
+		if line := "reet: the key GH_TOKEN is never sent over plain http. Use https."; resp.StatusCode != 403 || string(body) != line+"\n" {
 			t.Errorf("%s: %d %q", target, resp.StatusCode, body)
 		}
 	}
@@ -640,7 +694,7 @@ func TestAGuestsRequestsAreBounded(t *testing.T) {
 		if resp.StatusCode != http.StatusTooManyRequests || string(body) != line+"\n" {
 			t.Fatalf("tunnel %d: %d %q", maxInFlight+1, resp.StatusCode, body)
 		}
-		checkLine(t, log.lines(t, 1)[0], "example.org", 443, "refuse", nil, line)
+		checkLine(t, log.lines(t, maxInFlight+1)[maxInFlight], "example.org", 443, "refuse", nil, line)
 	})
 	t.Run("request headers", func(t *testing.T) {
 		var hits atomic.Int32
@@ -684,7 +738,7 @@ func TestAGuestsRequestsAreBounded(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if body, _ := io.ReadAll(resp.Body); resp.StatusCode != 502 || string(body) != "reet: api.github.com did not answer.\n" {
+		if body, _ := io.ReadAll(resp.Body); resp.StatusCode != 502 || !strings.Contains(string(body), `"reet: api.github.com did not answer."`) {
 			t.Fatalf("status %d body %q", resp.StatusCode, body)
 		}
 	})
@@ -707,7 +761,7 @@ func TestAGuestsRequestsAreBounded(t *testing.T) {
 		if string(body) != line+"\n" {
 			t.Fatalf("one too many: %d %q", resp.StatusCode, body)
 		}
-		checkLine(t, log.lines(t, 1)[0], "example.org", 443, "refuse", nil, line)
+		checkLine(t, log.lines(t, 2)[1], "example.org", 443, "refuse", nil, line)
 		held.Close()
 		for end := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 			resp, tun = connect(t, cc, "example.org:443")

@@ -222,11 +222,11 @@ func TestAKeptVMIsStartedAgain(t *testing.T) {
 	}
 }
 
-func TestOnlyAKeptVMIsStartedAgain(t *testing.T) {
+func TestAVMThatAnswersIsNotStartedAgain(t *testing.T) {
 	f, vm, _ := vmHoldingWork(t, vmAgainCaps(), terminalproto.VMEndResult{})
 	for _, id := range []string{vm.ID, f.agent, "no-such-machine"} {
 		code, out := f.control(t, id, "start")
-		if code != 400 || out["error"] != "Only a VM that was kept can be started again from here." {
+		if code != 400 || out["error"] != "Only a VM that is shut down can be started again from here." {
 			t.Fatal(id, code, out)
 		}
 	}

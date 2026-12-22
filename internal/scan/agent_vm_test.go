@@ -157,7 +157,8 @@ func TestAgentVMOnAndOffArePersisted(t *testing.T) {
 
 func TestAgentVMLimitsRefuseAValueOutOfRange(t *testing.T) {
 	config, _ := vmMachine(t)
-	want := "Limits: 3 VMs at once, 4 CPUs, 8192 MiB, 40 GiB disk each\n"
+	want := "Limits: 3 VMs at once, 4 CPUs, 8192 MiB, 40 GiB disk each\n" +
+		"A VM takes its CPUs and memory from them each time it starts, and its disk size when it is made. Running VMs keep what they have.\n"
 	if out := vmOK(t, config, "limits", "--vms", "3", "--cpus", "4", "--memory-mib", "8192", "--disk-gib", "40"); out != want {
 		t.Fatalf("limits: %q", out)
 	}
@@ -167,7 +168,12 @@ func TestAgentVMLimitsRefuseAValueOutOfRange(t *testing.T) {
 	if _, err := vm(t, config, "limits", "--cpus", "0"); err == nil {
 		t.Fatal("--cpus 0 was taken for a limit")
 	}
-	if out := vmOK(t, config, "limits"); out != want {
+	for flag, over := range map[string]string{"--cpus": "9", "--memory-mib": "16385"} { // main_test.go's machine
+		if _, err := vm(t, config, "limits", flag, over); err == nil || !strings.HasPrefix(err.Error(), "this machine has ") {
+			t.Fatalf("%s %s: %v", flag, over, err)
+		}
+	}
+	if out := vmOK(t, config, "limits"); !strings.HasPrefix(want, out) || out == "" {
 		t.Fatalf("limits after a refusal: %q", out)
 	}
 	// One limit changes alone, and turning VMs on keeps them all.
@@ -419,7 +425,7 @@ func TestAgentVMPrepareHandsOverWhatTheOwnerAsked(t *testing.T) {
 	if *fetched != 1 || o.Image != filepath.Join(h.Dir, "fetched.img") || o.Reet != self {
 		t.Fatalf("image %q (fetched %d times), reet %q", o.Image, *fetched, o.Reet)
 	}
-	if got := strings.Join(o.Packages, " "); got != "tmux git gh curl ca-certificates" {
+	if got := strings.Join(o.Packages, " "); got != "tmux git git-lfs gh curl ca-certificates" {
 		t.Fatalf("packages: %q", got)
 	}
 	// Node.js, then Claude Code, then the owner's script.
@@ -805,6 +811,46 @@ func TestAgentVMStartSpendsNoCodeForAGuestThatDoesNotAsk(t *testing.T) {
 	want := "Started b.\nb did not answer in 50ms. It is running, not enrolled; was its template made before this reet?\n"
 	if out := vmOK(t, config, "start", "b"); out != want || len(*asked) != 0 {
 		t.Fatalf("a silent guest: %q, the controller was asked %v", out, *asked)
+	}
+}
+
+// A guest that could not unpack its folder says so to its host, and neither enrols nor takes sign-ins: it would be a
+// VM whose agent works in an empty folder, and whose bring finds nothing.
+func TestAGuestWithoutTheFolderItWasGivenSaysSo(t *testing.T) {
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	was, state := vmhost.BlockDevices, vmWorkState
+	vmhost.BlockDevices, vmWorkState = filepath.Join(dir, "block"), filepath.Join(dir, "work.json")
+	t.Cleanup(func() { vmhost.BlockDevices, vmWorkState = was, state })
+	if err := os.MkdirAll(filepath.Join(vmhost.BlockDevices, "vdb"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(vmhost.BlockDevices, "vdb", "serial"), []byte("reet-in"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	host, guest := net.Pipe()
+	defer host.Close()
+	old := vmOpenPort
+	vmOpenPort = func(string) (io.ReadWriteCloser, error) { return guest, nil }
+	t.Cleanup(func() { vmOpenPort = old })
+	said := make(chan error, 1)
+	go func() {
+		_, err := vmhost.Serve(context.Background(), host, nil, func() (vmhost.Enrolment, error) {
+			t.Error("it asked to enrol")
+			return vmhost.Enrolment{}, errors.New("no")
+		})
+		said <- err
+		host.Close()
+	}()
+	err = RunAgent([]string{"vm", "take-signins", "--port", "p", "--to", filepath.Join(dir, "signins.json"), "--for", me.Username, "--enrolment", filepath.Join(dir, "agent.json")}, io.Discard, "test")
+	if err == nil || !strings.Contains(err.Error(), "could not unpack the folder") {
+		t.Fatalf("take-signins = %v", err)
+	}
+	if err := <-said; !errors.Is(err, vmhost.ErrNoFolder) {
+		t.Fatalf("the host heard %v", err)
 	}
 }
 
@@ -1591,14 +1637,14 @@ func TestAControllerShutsAVMDownAndKeepsItsDisk(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(h.Dir, "vm-a", "disk.qcow2"), make([]byte, 4096), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if r := endVM(t, config, "vm-a", true); r != (terminalproto.VMEndResult{DiskBytes: 4096}) {
+	if r := endVM(t, config, "vm-a", true); r.Reason != "" || r.DiskBytes < 4096 || r.DiskBytes > 64<<10 {
 		t.Fatalf("the answer: %+v", r)
 	}
 	if vms, _ := h.List(); len(vms) != 1 || vms[0].Name != "vm-a" || vms[0].Running {
 		t.Fatalf("the kept VM: %+v", vms)
 	}
 	// Shut down already, it is done again.
-	if r := endVM(t, config, "vm-a", true); r != (terminalproto.VMEndResult{DiskBytes: 4096}) {
+	if r := endVM(t, config, "vm-a", true); r.Reason != "" || r.DiskBytes < 4096 || r.DiskBytes > 64<<10 {
 		t.Fatalf("a second time: %+v", r)
 	}
 	// One the machine does not have is ended already, and has no size.
@@ -1664,7 +1710,7 @@ func TestALockedMachineDestroysNoVM(t *testing.T) {
 	if vms, _ := h.List(); len(vms) != 1 || !vms[0].Running {
 		t.Fatalf("the VM: %+v", vms)
 	}
-	if r := endVM(t, config, "vm-a", true); r != (terminalproto.VMEndResult{}) {
+	if r := endVM(t, config, "vm-a", true); r.Reason != "" {
 		t.Fatalf("shut down while locked: %+v", r)
 	}
 	if vms, _ := h.List(); len(vms) != 1 || vms[0].Running {

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/eyupio/reet.sh/internal/store"
@@ -23,6 +24,8 @@ func (p pipelineVMs) Free(uid int64, host string) (int, bool) {
 	if err != nil {
 		return 0, false
 	}
+	// A kept VM is shut down: it takes no place.
+	vms = slices.DeleteFunc(vms, func(vm store.SyncAgent) bool { return vm.KeptAt != 0 })
 	return max(0, caps.Capabilities.VMHost.MaxVMs-len(vms)), true
 }
 

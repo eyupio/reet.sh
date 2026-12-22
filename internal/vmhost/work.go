@@ -2,6 +2,7 @@ package vmhost
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -11,12 +12,15 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"math"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"unicode"
@@ -109,9 +113,15 @@ func workGit(ctx context.Context, dir string, env []string, args ...string) ([]b
 
 // gitAs is workGit with attr on git's process (another user), and its output written to w where w is given.
 func gitAs(ctx context.Context, attr *syscall.SysProcAttr, w io.Writer, dir string, env []string, args ...string) ([]byte, error) {
+	return gitFed(ctx, attr, nil, w, dir, env, args...)
+}
+
+// gitFed is gitAs with stdin for git to read.
+func gitFed(ctx context.Context, attr *syscall.SysProcAttr, stdin io.Reader, w io.Writer, dir string, env []string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C", dir}, args...)...)
 	cmd.Env = append(gitEnvironment(os.Environ()), env...)
 	cmd.SysProcAttr = attr
+	cmd.Stdin = stdin
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if w != nil {
@@ -121,6 +131,15 @@ func gitAs(ctx context.Context, attr *syscall.SysProcAttr, w io.Writer, dir stri
 		return nil, fmt.Errorf("git %s: %w: %s", args[0], err, bytes.TrimSpace(stderr.Bytes()))
 	}
 	return stdout.Bytes(), nil
+}
+
+// syncFile puts a file, or a folder's names, on the disk.
+func syncFile(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.Sync(), f.Close())
 }
 
 type packEntry struct {
@@ -170,6 +189,9 @@ func PackFolder(ctx context.Context, dir, name, vm, tarPath string) (err error) 
 		}
 		if _, err := workGit(ctx, dir, env, "rev-parse", "--verify", "-q", "HEAD^{commit}"); err == nil {
 			m.Repo = true
+			if from, err := root.ReadFile(".git/objects/info/alternates"); err == nil && len(bytes.TrimSpace(from)) > 0 {
+				return fmt.Errorf("%s borrows part of its history from another repository on this machine, which a reet microVM cannot read. In that folder run git repack -a -d, delete .git/objects/info/alternates, then start again", name)
+			}
 			gitEntries, err := walkEntries(root, ".git")
 			if err != nil {
 				return err
@@ -464,6 +486,10 @@ type workState struct {
 	Dir, Base string
 	Plain     bool
 	VM        string
+	// Refs are the branches and the stash the folder arrived with, each with its commit.
+	Refs map[string]string
+	// Inner are the commits its submodules arrived with, and those the folder's own commit names.
+	Inner []string
 }
 
 // TakeWork unpacks tarPath (or the device) into root/<manifest.Name>, owned by uid and gid, once: a marker
@@ -529,6 +555,12 @@ func TakeWork(src, root, state string, uid, gid int) (err error) {
 			if _, err := workGit(ctx, tmp, env, args...); err != nil {
 				return err
 			}
+			if args[len(args)-1] == "-q" { // the new repository, before anything is added to it
+				// The work comes back as a patch, which has to hold each file and not git LFS's pointer to it.
+				if err := errors.Join(r.MkdirAll(".git/info", 0o755), r.WriteFile(".git/info/attributes", []byte("* -filter\n"), 0o644)); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	head, err := workGit(ctx, tmp, env, "rev-parse", "--verify", "HEAD^{commit}")
@@ -536,6 +568,18 @@ func TakeWork(src, root, state string, uid, gid int) (err error) {
 		return err
 	}
 	s.Base = strings.TrimSpace(string(head))
+	refs, err := workGit(ctx, tmp, env, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads", "refs/stash")
+	if err != nil {
+		return err
+	}
+	s.Refs = refsOf(string(refs))
+	// Popping one stash makes the one below it the ref.
+	if stashes, err := workGit(ctx, tmp, env, "stash", "list", "--format=%H"); err == nil {
+		for i, commit := range strings.Fields(string(stashes)) {
+			s.Refs["stash "+strconv.Itoa(i)] = commit
+		}
+	}
+	s.Inner = innerCommits(ctx, tmp, env, s.Base)
 
 	if err := fs.WalkDir(r.FS(), ".", func(p string, _ fs.DirEntry, err error) error {
 		if err != nil {
@@ -560,6 +604,66 @@ func TakeWork(src, root, state string, uid, gid int) (err error) {
 		return err
 	}
 	return os.Rename(next, state)
+}
+
+// refsOf reads git for-each-ref's "commit ref" lines.
+func refsOf(listed string) map[string]string {
+	refs := map[string]string{}
+	for line := range strings.Lines(listed) {
+		if commit, ref, ok := strings.Cut(strings.TrimSpace(line), " "); ok {
+			refs[ref] = commit
+		}
+	}
+	return refs
+}
+
+// innerCommits are the commits a folder's submodules hold on any ref, and those base names for them.
+func innerCommits(ctx context.Context, dir string, env []string, base string) []string {
+	var commits []string
+	if files, err := workGit(ctx, dir, env, "ls-tree", "-r", "-z", base); err == nil {
+		for entry := range strings.SplitSeq(string(files), "\x00") {
+			if commit, ok := strings.CutPrefix(entry, "160000 commit "); ok {
+				commit, _, _ = strings.Cut(commit, "\t")
+				commits = append(commits, commit)
+			}
+		}
+	}
+	_ = filepath.WalkDir(filepath.Join(dir, ".git", "modules"), func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return nil
+		}
+		if d.Name() == "objects" || d.Name() == "refs" {
+			return fs.SkipDir
+		}
+		if info, err := os.Lstat(filepath.Join(p, "HEAD")); err == nil && info.Mode().IsRegular() {
+			for _, args := range [][]string{{"for-each-ref", "--format=%(objectname)"}, {"rev-parse", "--verify", "-q", "HEAD"}} {
+				if out, err := workGit(ctx, dir, append(slices.Clone(env), "GIT_DIR="+p), args...); err == nil {
+					commits = append(commits, strings.Fields(string(out))...)
+				}
+			}
+		}
+		return nil
+	})
+	return commits
+}
+
+// keepManifest cuts a tar PackFolder wrote to its manifest, which is all that is read of it once the guest has the
+// folder. One it cannot read is left as it is.
+func keepManifest(tarPath string) {
+	f, err := os.OpenFile(tarPath, os.O_RDWR, 0)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	tr := tar.NewReader(f)
+	h, err := tr.Next()
+	if err != nil || h.Name != workManifestName {
+		return
+	}
+	if f.Truncate(512+(h.Size+511)/512*512) == nil {
+		info, _ := f.Stat()
+		f.Truncate(info.Size() + 1024) // a tar ends with two empty blocks
+	}
 }
 
 // readWorkManifest reads the manifest that opens a tar PackFolder wrote.
@@ -649,6 +753,8 @@ type givenWork struct {
 	Names  []string
 	Size   int64
 	SHA256 string
+	// Left is what the VM holds and this does not bring: see leftBehind.
+	Left []string
 }
 
 // GiveWork reads the state file, and in the work's folder, as uid and gid: adds everything, commits what is
@@ -712,6 +818,7 @@ func GiveWork(state, dst string, uid, gid int) error {
 		return err
 	}
 	defer os.RemoveAll(filepath.Dir(index))
+	plain := slices.Clone(env)
 	env = append(env, "GIT_INDEX_FILE="+index)
 	// Plumbing rather than commit and switch, so a merge or a rebase left half done still gives its work back as it
 	// stands, conflict markers and all.
@@ -754,6 +861,28 @@ func GiveWork(state, dst string, uid, gid int) error {
 	}
 	names := strings.FieldsFunc(string(changed), func(r rune) bool { return r == 0 })
 	work := givenWork{Files: len(names), Names: names[:min(len(names), terminalproto.MaxVMWorkNames)]}
+	in := func(dir string, args ...string) (string, error) {
+		out, err := gitAs(ctx, attr, nil, dir, plain, args...)
+		return strings.TrimSpace(string(out)), err
+	}
+	if work.Left, err = leftBehind(in, s, tip); err != nil {
+		return err
+	}
+	// What git LFS holds beside the repository: a commit has only each file's name for it.
+	root, err := os.OpenRoot(s.Dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	var large []string
+	if !s.Plain {
+		large, err = largeFiles(func(stdin io.Reader, args ...string) ([]byte, error) {
+			return gitFed(ctx, attr, stdin, nil, s.Dir, plain, args...)
+		}, root, s.Base, tip)
+		if err != nil {
+			return err
+		}
+	}
 
 	var body *os.File
 	bodyName := "work.bundle"
@@ -800,6 +929,11 @@ func GiveWork(state, dst string, uid, gid int) error {
 		if _, err := io.CopyN(tw, body, work.Size); err != nil {
 			return err
 		}
+		for _, oid := range large {
+			if err := packLarge(tw, root, oid); err != nil {
+				return err
+			}
+		}
 	}
 	if err := tw.Close(); err != nil {
 		return err
@@ -808,6 +942,185 @@ func GiveWork(state, dst string, uid, gid int) error {
 		return err
 	}
 	return f.Close()
+}
+
+// leftBehind names what a guest's folder holds that tip, the work given back, does not: commits on another branch or
+// in the stash, work in a linked worktree, and work in a repository inside this one. What a remote has too is not
+// lost with the VM, and neither is what the folder arrived with. git runs in the folder it is given.
+func leftBehind(git func(dir string, args ...string) (string, error), s workState, tip string) ([]string, error) {
+	if s.Refs == nil {
+		return nil, nil // taken before this was recorded
+	}
+	var left []string
+	known := []string{tip, s.Base}
+	for _, commit := range s.Refs {
+		known = append(known, commit)
+	}
+	// only is whether a commit is in none of those, nor in a remote.
+	only := func(dir string, not []string, commits ...string) bool {
+		args := append(append([]string{"rev-list", "--ignore-missing", "-n", "1"}, commits...), "--not", "--remotes")
+		out, err := git(dir, append(args, not...)...)
+		return err != nil || out != ""
+	}
+	listed, err := git(s.Dir, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads", "refs/stash")
+	if err != nil {
+		return nil, err
+	}
+	refs := refsOf(listed)
+	for _, ref := range slices.Sorted(maps.Keys(refs)) {
+		if refs[ref] == s.Refs[ref] || !only(s.Dir, known, refs[ref]) {
+			continue
+		}
+		if branch, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
+			left = append(left, "the branch "+branch)
+		} else {
+			left = append(left, "a git stash")
+		}
+		known = append(known, refs[ref]) // named once, not again for the worktree it is checked out in
+	}
+	dirty := func(dir string) bool {
+		out, err := git(dir, "status", "--porcelain")
+		return err != nil || out != ""
+	}
+	trees, err := git(s.Dir, "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return nil, err
+	}
+	main := true
+	for field := range strings.SplitSeq(trees, "\x00") {
+		dir, ok := strings.CutPrefix(field, "worktree ")
+		if !ok {
+			continue
+		}
+		if main { // the first is the folder itself
+			main = false
+			continue
+		}
+		if _, err := os.Lstat(dir); err == nil && (dirty(dir) || only(dir, known, "HEAD")) {
+			left = append(left, "the worktree "+dir)
+		}
+	}
+	files, err := git(s.Dir, "ls-tree", "-r", "-z", tip)
+	if err != nil {
+		return nil, err
+	}
+	for entry := range strings.SplitSeq(files, "\x00") {
+		what, name, _ := strings.Cut(entry, "\t")
+		if !strings.HasPrefix(what, "160000 ") {
+			continue
+		}
+		dir := filepath.Join(s.Dir, name)
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil && (dirty(dir) || only(dir, s.Inner, "HEAD", "--branches")) {
+			left = append(left, "the repository in "+name)
+		}
+	}
+	return left[:min(len(left), terminalproto.MaxVMWorkNames)], nil
+}
+
+// lfsOID is a git LFS pointer's name for the file it stands for: its SHA-256.
+var lfsOID = regexp.MustCompile(`(?m)^oid sha256:([0-9a-f]{64})$`)
+
+// lfsObject is where git LFS keeps that file, under a repository.
+func lfsObject(oid string) string { return path.Join(".git/lfs/objects", oid[:2], oid[2:4], oid) }
+
+// largeFiles are the git LFS files the commits from base to tip name whose contents are in the guest.
+func largeFiles(git func(stdin io.Reader, args ...string) ([]byte, error), root *os.Root, base, tip string) ([]string, error) {
+	if _, err := root.Lstat(".git/lfs/objects"); err != nil {
+		return nil, nil
+	}
+	// A pointer is a small file. Every version in the work counts, not only the last: each commit names its own.
+	small, err := git(nil, "rev-list", "--objects", "--no-object-names", "--filter=combine:object:type=blob+blob:limit=1024", base+".."+tip)
+	if err != nil || len(small) == 0 {
+		return nil, err
+	}
+	held, err := git(bytes.NewReader(small), "cat-file", "--batch")
+	if err != nil {
+		return nil, err
+	}
+	var oids []string
+	for len(held) > 0 {
+		header, rest, _ := bytes.Cut(held, []byte("\n"))
+		var name, kind string
+		var size int
+		if _, err := fmt.Sscan(string(header), &name, &kind, &size); err != nil || size < 0 || size >= len(rest) {
+			return nil, errors.New("git listed the work's files in a way reet cannot read")
+		}
+		held = rest[size+1:]
+		file := rest[:size]
+		if kind != "blob" || !bytes.HasPrefix(file, []byte("version https://git-lfs.github.com/spec/v1\n")) {
+			continue
+		}
+		if m := lfsOID.FindSubmatch(file); m != nil && !slices.Contains(oids, string(m[1])) && regular(root, lfsObject(string(m[1]))) {
+			oids = append(oids, string(m[1]))
+		}
+	}
+	return oids, nil
+}
+
+// lfsPrefix is where the git LFS files are in what a guest gives back, after its bundle.
+const lfsPrefix = "lfs/"
+
+func packLarge(tw *tar.Writer, root *os.Root, oid string) error {
+	f, err := root.OpenFile(lfsObject(oid), os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return errors.New("a git LFS file changed while it was given back")
+	}
+	if err := tw.WriteHeader(&tar.Header{Name: lfsPrefix + oid, Mode: 0o644, Size: info.Size(), Typeflag: tar.TypeReg}); err != nil {
+		return err
+	}
+	_, err = io.CopyN(tw, f, info.Size())
+	return err
+}
+
+// landLarge puts the git LFS files that follow a guest's bundle where the folder's own git LFS looks for them. Each is
+// taken only when it is what its name says.
+func landLarge(ctx context.Context, tr *tar.Reader, dir string, limit int64) error {
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		oid := strings.TrimPrefix(h.Name, lfsPrefix)
+		if len(oid) != 64 || !lfsOID.MatchString("oid sha256:"+oid) || !plainEntry(h, lfsPrefix+oid, limit) {
+			return errors.New("not a git LFS file")
+		}
+		to := filepath.Join(dir, lfsObject(oid))
+		if _, err := os.Lstat(to); err == nil {
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+			return err
+		}
+		tmp, err := os.CreateTemp(filepath.Dir(to), ".reet-")
+		if err != nil {
+			return err
+		}
+		sum := sha256.New()
+		_, err = io.Copy(io.MultiWriter(tmp, sum), ctxReader{ctx, tr})
+		err = errors.Join(err, tmp.Chmod(0o644), tmp.Sync(), tmp.Close())
+		if err == nil && hex.EncodeToString(sum.Sum(nil)) != oid {
+			err = errors.New("not the file it is named for")
+		}
+		if err == nil {
+			err = os.Rename(tmp.Name(), to)
+		}
+		// The VM goes next, and with it the only other copy: each folder that may be new is put on the disk too.
+		for i, folder := 0, filepath.Dir(to); err == nil && i < 4; i, folder = i+1, filepath.Dir(folder) {
+			err = syncFile(folder)
+		}
+		if err != nil {
+			os.Remove(tmp.Name())
+			return err
+		}
+	}
 }
 
 // stagingIndex is a copy of the folder's index, at src, in a new folder of its own owned by uid and gid, where git
@@ -901,6 +1214,10 @@ func Land(ctx context.Context, out, dir, vm string) (Landed, error) {
 	if err := json.NewDecoder(io.LimitReader(tr, 64<<10)).Decode(&work); err != nil {
 		return Landed{}, unread
 	}
+	if left := cleanWorkNames(work.Left); len(left) > 0 {
+		return Landed{}, fmt.Errorf("reet microVM %s holds work that would not come back to %s and would be lost: %s. "+
+			"Start it again on Machines, and commit it to the branch checked out there or push it.", vm, dir, strings.Join(left, ", "))
+	}
 	if work.Files <= 0 {
 		return Landed{}, nil
 	}
@@ -947,8 +1264,9 @@ func Land(ctx context.Context, out, dir, vm string) (Landed, error) {
 		if _, err = tmp.Seek(0, io.SeekStart); err == nil {
 			_, err = io.Copy(p, ctxReader{ctx, tmp})
 		}
-		if cerr := p.Close(); err == nil {
-			err = cerr
+		err = errors.Join(err, p.Sync(), p.Close()) // the VM goes next, and with it the only other copy
+		if err == nil {
+			err = syncFile(filepath.Dir(landed.Patch))
 		}
 		if err != nil {
 			os.Remove(landed.Patch)
@@ -978,28 +1296,39 @@ func Land(ctx context.Context, out, dir, vm string) (Landed, error) {
 	if _, err := workGit(ctx, dir, env, "rev-parse", "--verify", "-q", ref); err == nil {
 		return Landed{}, exists()
 	}
-	if _, err := workGit(ctx, dir, env, "bundle", "list-heads", bundle); err != nil {
+	heads, err := workGit(ctx, dir, env, "bundle", "list-heads", bundle)
+	if err != nil {
+		return Landed{}, unread
+	}
+	tip := refsOf(string(heads))[workRef(vm)]
+	if !hexCommit.MatchString(tip) {
 		return Landed{}, unread
 	}
 	if _, err := workGit(ctx, dir, env, "bundle", "verify", "-q", bundle); err != nil {
 		return Landed{}, fmt.Errorf("%s no longer has the commit the work in reet microVM %s started from, so it was not brought back.", dir, vm)
 	}
-	// The bundle is fetched into a ref of reet's own, checking its objects and fetching nothing else; the branch is
-	// then made only if it still does not exist, so one made meanwhile is never moved.
-	failed := fmt.Errorf("The work in reet microVM %s could not be brought back to %s.", vm, dir)
-	scratch := "refs/reet/landing/vm-" + vm
-	defer workGit(context.WithoutCancel(ctx), dir, env, "update-ref", "-d", scratch)
-	if _, err := workGit(ctx, dir, env, "-c", "transfer.fsckObjects=true", "-c", "fetch.fsckObjects=true", "-c", "maintenance.auto=false", "-c", "gc.auto=0",
-		"fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", bundle, "+"+workRef(vm)+":"+scratch); err != nil {
-		return Landed{}, failed
+	// git fetch from a bundle checks none of its objects, whatever it is told, so they are checked here as they are
+	// added: a guest could make ones that harm whoever checks them out.
+	if err := indexBundle(ctx, dir, env, bundle); err != nil {
+		if ctx.Err() != nil {
+			return Landed{}, ctx.Err()
+		}
+		return Landed{}, fmt.Errorf("The work in reet microVM %s was not brought back to %s, as git found something wrong in it.", vm, dir)
 	}
-	tip, err := workGit(ctx, dir, env, "rev-parse", "--verify", scratch+"^{commit}")
-	if err != nil {
+	if err := landLarge(ctx, tr, dir, limit); err != nil {
+		if ctx.Err() != nil {
+			return Landed{}, ctx.Err()
+		}
+		return Landed{}, unread
+	}
+	// The branch is made only if it still does not exist, so one made meanwhile is never moved.
+	failed := fmt.Errorf("The work in reet microVM %s could not be brought back to %s.", vm, dir)
+	if kind, err := workGit(ctx, dir, env, "cat-file", "-t", tip); err != nil || strings.TrimSpace(string(kind)) != "commit" {
 		return Landed{}, failed
 	}
 	for _, branch := range []string{landed.Branch, "reet-vm-" + vm} {
 		landed.Branch, ref = branch, "refs/heads/"+branch
-		if _, err := workGit(ctx, dir, env, "update-ref", ref, strings.TrimSpace(string(tip)), ""); err == nil {
+		if _, err := workGit(ctx, dir, env, "update-ref", ref, tip, ""); err == nil {
 			return landed, nil
 		}
 		if _, err := workGit(ctx, dir, env, "rev-parse", "--verify", "-q", ref); err == nil {
@@ -1008,6 +1337,33 @@ func Land(ctx context.Context, out, dir, vm string) (Landed, error) {
 		// Not there, so another ref blocks the name, as a branch called reet blocks reet/vm-<vm>: the next is tried.
 	}
 	return Landed{}, failed
+}
+
+var hexCommit = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+
+// indexBundle adds the objects of a bundle to the repository in dir, each checked first.
+func indexBundle(ctx context.Context, dir string, env []string, bundle string) error {
+	f, err := os.Open(bundle)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	// A bundle is its header's lines, an empty line, and a pack.
+	r := bufio.NewReader(f)
+	for {
+		line, err := r.ReadString('\n')
+		if err != nil {
+			return err
+		}
+		if line == "\n" {
+			break
+		}
+	}
+	// The three it lets pass are old tools' harmless slips, found in the history of many public repositories.
+	cmd := exec.CommandContext(ctx, "git", "-C", dir, "index-pack", "--stdin", "--fix-thin",
+		"--strict=zeroPaddedFilemode=ignore,missingSpaceBeforeDate=ignore,badTimezone=ignore")
+	cmd.Env, cmd.Stdin = append(gitEnvironment(os.Environ()), env...), r
+	return cmd.Run()
 }
 
 // workRef is the ref a guest hands its work over under, in the bundle.

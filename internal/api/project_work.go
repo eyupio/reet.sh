@@ -130,7 +130,7 @@ func (s *server) askProjectWork(uid int64, item store.WorkItem, action, machine 
 		return machine + " is locked. Unlock it on the machine first."
 	case errors.Is(err, terminalbroker.ErrProjectWorkUnsupported), err == nil && result.Reason == terminalproto.VMMakeDenied:
 		return "Update reet on " + machine + " to merge or discard a reet microVM's work from here, and check terminal access is on there."
-	case errors.Is(err, terminalbroker.ErrMachineTimeout), errors.Is(err, terminalbroker.ErrMachineAnswer), errors.Is(err, context.DeadlineExceeded):
+	case terminalbroker.Unheard(err):
 		return unknown
 	case errors.Is(err, terminalbroker.ErrOffline):
 		return offline

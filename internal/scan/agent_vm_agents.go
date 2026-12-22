@@ -67,6 +67,9 @@ command -v copilot
 `},
 }
 
+// codexKeyName is the key Codex signs in with in a VM.
+const codexKeyName = "OPENAI_API_KEY"
+
 // vmInstallable is whether reet can put the agent id in a template.
 func vmInstallable(id string) bool {
 	return slices.ContainsFunc(vmAgentSetups, func(a struct{ id, script string }) bool { return a.id == id })

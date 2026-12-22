@@ -157,7 +157,7 @@ func (f *browseAPI) patchProject(t *testing.T, id string, body map[string]any) (
 // The project a running copy was made from is where its work comes back to: it is neither removed nor moved until
 // the work has come back. Anything else about it may change.
 func TestAProjectWithACopyAwayIsNeitherRemovedNorMoved(t *testing.T) {
-	f, _, like, _ := copiedVM(t, func(terminalproto.VMEnd) terminalproto.VMEndResult { return terminalproto.VMEndResult{} })
+	f, vm, like, _ := copiedVM(t, func(terminalproto.VMEnd) terminalproto.VMEndResult { return terminalproto.VMEndResult{} })
 	desk := f.addMachine(t, "desk", cloneRemoveCaps())
 	want := like.Name + " has a copy in a reet microVM. End its session first, so reet brings the work back here."
 	refused := func(what string, code int, out map[string]any) {
@@ -178,7 +178,10 @@ func TestAProjectWithACopyAwayIsNeitherRemovedNorMoved(t *testing.T) {
 	if code, out := f.patchProject(t, like.ID, map[string]any{"name": "Site"}); code != http.StatusOK {
 		t.Fatal("rename", code, out)
 	}
-	// Once the work has come back, the project is the person's to remove.
+	// Once the work has come back, the project is the person's to remove. A VM it came from that is still there is kept.
+	if err := f.st.MarkVMKept(f.uid, vm.ID, "studio could not destroy it", 0, time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
 	if err := f.st.PutProjectWorkFor(f.uid, store.WorkItem{ProjectID: like.ID, Host: f.agent, Dir: like.Dir, VM: "vm-1", Branch: "reet/vm-vm-1", Files: 1}); err != nil {
 		t.Fatal(err)
 	}
@@ -319,6 +322,9 @@ func TestTheSweepKeepsATemporaryProjectWhileACopyOfItIsAway(t *testing.T) {
 		t.Fatalf("its clone was removed: %+v", sent)
 	}
 	f.projectKept(t, like.ID)
+	if err := f.st.MarkVMKept(f.uid, vm.ID, "studio could not destroy it", 0, time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
 	if err := f.st.PutProjectWorkFor(f.uid, store.WorkItem{ProjectID: like.ID, Host: f.agent, Dir: like.Dir, VM: "vm-1", Branch: "reet/vm-vm-1", Files: 1}); err != nil {
 		t.Fatal(err)
 	}

@@ -419,6 +419,10 @@ func (s *server) runClone(id string, job cloneJob) {
 		failed(refusal.code, refusal.sentence)
 		return
 	}
+	if job.vm {
+		name, _, _ := strings.Cut(vm.Host, ".")
+		_ = s.st.VMMade(job.uid, job.host, name) // it has its project: from here the VM is the person's
+	}
 	// A plain terminal starts no agent, so it does not wait for the VM's skills.
 	if job.vm && !job.empty && s.vmAwaitSkills(id, job.uid, vm) {
 		s.clones.noSkills(id)

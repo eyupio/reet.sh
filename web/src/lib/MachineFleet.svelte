@@ -15,7 +15,7 @@
   import type { MachineHealth } from './terminal/api'
   import type { Machine, SyncAgent, SyncEnvironment, SyncJob, SyncSkills, SyncState } from './api'
   import { ApiError, getSyncState, controlSyncAgent, controlSyncJob, forgetEnvironment, forgetMachine, updateSyncAgent } from './api'
-  import { agentBuild, agentOnline, agentGroups, agentUpdateState, agentUpdateTarget, groupLabel, machineMatchesSearch, REMOVE_MACHINE_BODY, REMOVE_TOKEN_NOTE, updateJobFor } from './machines'
+  import { agentBuild, agentOnline, OFFLINE_AFTER_MS, agentGroups, agentUpdateState, agentUpdateTarget, groupLabel, machineMatchesSearch, REMOVE_MACHINE_BODY, REMOVE_TOKEN_NOTE, updateJobFor } from './machines'
   import { machineStatus, scanOnlyAgents, supportedAgents } from './machineSetup'
   import MachineCommands from './MachineCommands.svelte'
   import { reenrolCommand } from './machineJoin'
@@ -330,8 +330,20 @@
       body: agentFor(machine)?.legacyToken ? `${body} ${REMOVE_TOKEN_NOTE}` : body,
       confirmLabel: 'Remove machine',
       danger: true,
-      action: async () => { if (await run(`forget-${machine.host}`, () => forgetMachine(machine.host))) onnotice(`Removed ${machine.host}. Files on the machine are unchanged.`) },
+      action: async () => { if (await run(`forget-${machine.host}`, () => forgetMachine(machine.host), (error) => askLoseCopies(machine.host, error, () => forgetMachine(machine.host, true)))) onnotice(`Removed ${machine.host}. Files on the machine are unchanged.`) },
     }
+  }
+  // Removing a machine takes its VMs with it. The controller refuses while one holds a copy's work, and names it.
+  function askLoseCopies(host: string, error: unknown, removeAnyway: () => Promise<SyncState>): boolean {
+    if (!(error instanceof ApiError) || error.code !== 'copy_not_brought') return false
+    confirm = {
+      title: `Remove ${host} and lose its work?`,
+      body: `${error.message} It cannot be undone.`,
+      confirmLabel: 'Remove and lose its work',
+      danger: true,
+      action: async () => { if (await run(`forget-${host}`, removeAnyway)) onnotice(`Removed ${host}, and the work in its microVMs.`) },
+    }
+    return true
   }
   function askForgetGroup(group: SyncEnvironment, machine: Machine) {
     confirm = {
@@ -349,8 +361,14 @@
     if (await run(`start-${vm.id}`, () => controlSyncAgent(vm.id, 'start'))) onnotice(`Started ${vm.name} on ${host} again.`)
   }
   function askDestroyVM(vm: { id: string; name: string; kept?: { because: string } }, host: string) {
+    const title = `Destroy ${vm.name} on ${host}?`
+    // What still runs there is read while the question is up, and said in it.
+    if (!vm.kept) void terminalSessions(AbortSignal.timeout(10000)).then(list => {
+      const running = runningOnMachine(list, vm.id)
+      if (running && confirm?.title === title) confirm.body = `${running === 1 ? '1 session is' : `${running} sessions are`} running in it and will end. ${confirm.body}`
+    }).catch(() => { /* the question stands without the count */ })
     confirm = {
-      title: `Destroy ${vm.name} on ${host}?`,
+      title,
       body: `This deletes the VM's disk on ${host}. Work on it that was not pushed is lost, and it cannot be undone.${vm.kept?.because ? ` reet kept it because: ${vm.kept.because}` : ''}`,
       confirmLabel: 'Destroy VM',
       danger: true,
@@ -376,7 +394,7 @@
       body: 'This closes private access and prevents new terminal authorization and sync jobs. Independent local tmux shells keep running. A running sync operation may finish; installed files remain.',
       confirmLabel: 'Revoke enrolment',
       danger: true,
-      action: async () => { if (await run(`revoke-${agent.id}`, () => controlSyncAgent(agent.id, 'revoke'))) onnotice(`${agent.host} is no longer enrolled.`) },
+      action: async () => { if (await run(`revoke-${agent.id}`, () => controlSyncAgent(agent.id, 'revoke'), (error) => askLoseCopies(agent.host, error, () => controlSyncAgent(agent.id, 'revoke', true)))) onnotice(`${agent.host} is no longer enrolled.`) },
     }
   }
 </script>
@@ -517,10 +535,10 @@
           {/if}
         {/if}
         {#if enrolled}
-          {@const vms = vmsOf(snapshot.vms, enrolled.id)}
+          {@const vms = vmsOf(snapshot.vms, enrolled.id, Date.now() - OFFLINE_AFTER_MS)}
           {#if vms.length}
             <!-- A VM is not a machine of its own: it is named under its host, connected or not, and nowhere else. -->
-            <div class="vm-host vm-list"><p class="vm-line">{vmCount(vms.length)}</p><ul aria-label={`VMs on ${enrolled.host}`}>{#each vms as vm (vm.id)}<li><span class="vm-name">{vm.name}</span>{#if vm.kept}<span class="vm-kept">kept{vm.kept.bytes ? ` · ${bytes(vm.kept.bytes)}` : ''}</span>{/if}{#if canWrite}{#if vm.kept}<button type="button" class="btn vm-destroy" disabled={!!busy} aria-label={`Start ${vm.name} on ${enrolled.host} again`} onclick={() => startVM(vm, enrolled.host)}>{busy === `start-${vm.id}` ? 'Starting…' : 'Start it again'}</button>{/if}<button type="button" class="btn vm-destroy" disabled={!!busy} aria-label={`Destroy ${vm.name} on ${enrolled.host}`} onclick={() => askDestroyVM(vm, enrolled.host)}>{busy === `destroy-${vm.id}` ? 'Destroying…' : 'Destroy…'}</button>{/if}{#if vm.kept?.because}<p class="vm-why">{vm.kept.because}</p>{/if}</li>{/each}</ul></div>
+            <div class="vm-host vm-list"><p class="vm-line">{vmCount(vms.length)}</p><ul aria-label={`VMs on ${enrolled.host}`}>{#each vms as vm (vm.id)}<li><span class="vm-name">{vm.name}</span>{#if vm.kept}<span class="vm-kept">kept{vm.kept.bytes ? ` · ${bytes(vm.kept.bytes)}` : ''}</span>{:else if vm.down}<span class="vm-kept">not answering</span>{/if}{#if canWrite}{#if vm.kept || vm.down}<button type="button" class="btn vm-destroy" disabled={!!busy} aria-label={`Start ${vm.name} on ${enrolled.host} again`} onclick={() => startVM(vm, enrolled.host)}>{busy === `start-${vm.id}` ? 'Starting…' : 'Start it again'}</button>{/if}<button type="button" class="btn vm-destroy" disabled={!!busy} aria-label={`Destroy ${vm.name} on ${enrolled.host}`} onclick={() => askDestroyVM(vm, enrolled.host)}>{busy === `destroy-${vm.id}` ? 'Destroying…' : 'Destroy…'}</button>{/if}{#if vm.kept?.because}<p class="vm-why">{vm.kept.because}</p>{/if}</li>{/each}</ul></div>
           {/if}
         {/if}
 

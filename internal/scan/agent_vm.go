@@ -40,8 +40,8 @@ const agentVMUsage = "reet agent vm setup|status|on|off|only on|only off|limits|
 // ended as a power cut would end it.
 const vmStopGrace = 60 * time.Second
 
-// vmBringGrace is how long a copied VM's guest gets to give its work back (reet-work.service stops within 110 s).
-const vmBringGrace = 2 * time.Minute
+// vmBringGrace is how long a copied VM's guest gets to give its work back (what runs in it stops within 20 s, and then reet-work.service within 110 s).
+const vmBringGrace = 150 * time.Second
 
 // vmSettings is what this machine's owner decided about VMs here. Only a
 // command on the machine changes it. A limit of zero means the default.
@@ -253,7 +253,7 @@ func vmHostReport(config string) func() *terminalproto.VMHost {
 			found = []string{vmChecking}
 		}
 		limits := c.VMs.limits()
-		names, _ := c.VMs.signIns()
+		names := vmHandedNames(config, c.VMs)
 		// A machine that can host VMs puts the agents it has in its template by itself.
 		lacks := vmMissingAgents(c.VMs, vmMachineAgents())
 		if known && len(found) == 0 {
@@ -619,6 +619,8 @@ func vmMake(config, version string) func(context.Context, terminalproto.VMMake) 
 		cancel()
 		var why string
 		switch {
+		case errors.Is(err, vmhost.ErrNoFolder):
+			why = name + " could not unpack the folder it was given."
 		case served.Refused != nil:
 			why = fmt.Sprintf("%s was not enrolled: %v", name, served.Refused)
 		case served.Unfinished:
@@ -1056,6 +1058,13 @@ func runVMTakeSignIns(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	// The folder is unpacked before this runs. A VM without it is not the one that was asked for.
+	if _, given := vmhost.GuestDisk("reet-in"); given {
+		if _, err := os.Stat(vmWorkState); err != nil {
+			vmhost.SayNoFolder(channel, 10*time.Second)
+			return errors.New("this guest could not unpack the folder it was given: journalctl -u reet-work says why")
+		}
+	}
 	if *enrolment == "" {
 		*enrolment = filepath.Join(u.HomeDir, ".config", "reet", "agent.json")
 	}
@@ -1084,8 +1093,11 @@ func runVMTakeSignIns(args []string, out io.Writer) error {
 			return err
 		}
 	}
-	// reet's own values are for this step, never for a session.
-	maps.DeleteFunc(values, func(name, _ string) bool { return strings.HasPrefix(name, "REET_") })
+	vmGuestIdentity(u, values[vmGitName], values[vmGitEmail])
+	// These are for this step alone. What is known of a Claude sign-in stays: each session's start reads it.
+	maps.DeleteFunc(values, func(name, _ string) bool {
+		return strings.HasPrefix(name, "REET_") && !strings.HasPrefix(name, "REET_CLAUDE_")
+	})
 	b, err := json.Marshal(values)
 	if err != nil {
 		return err
@@ -1114,7 +1126,9 @@ func runVMTakeSignIns(args []string, out io.Writer) error {
 	}
 	names := make([]string, 0, len(values))
 	for name := range values {
-		names = append(names, name)
+		if !strings.HasPrefix(name, "REET_") {
+			names = append(names, name)
+		}
 	}
 	sort.Strings(names)
 	fmt.Fprintf(out, "REET-VM: sign-ins %s\n", strings.Join(names, " "))
@@ -1123,7 +1137,7 @@ func runVMTakeSignIns(args []string, out io.Writer) error {
 
 // vmPackages is what every template has beside reet: what a session runs in
 // and what an agent needs to fetch and push work.
-var vmPackages = []string{"tmux", "git", "gh", "curl", "ca-certificates"}
+var vmPackages = []string{"tmux", "git", "git-lfs", "gh", "curl", "ca-certificates"}
 
 // vmSetupLimit is the largest --setup file: a script, not a payload.
 const vmSetupLimit = 1 << 20
@@ -1180,17 +1194,22 @@ func vmNext(out io.Writer, config string, c agentConfig, missing []string) {
 	if len(lacks) > 0 {
 		fmt.Fprintf(out, "The template lacks %s, which this machine has. %s\n", vmAgentNames(lacks), vmPrepareAgain)
 	}
-	switch c.VMs.TemplateAgent {
-	case "none":
-		if len(lacks) == 0 {
-			fmt.Fprintln(out, "The template has no agent that reet installed. reet agent vm prepare --agent claude builds one with Claude Code.")
-		}
-	case "claude":
+	agents := vmTemplateAgents(c.VMs)
+	if c.VMs.TemplateAgent != "" && len(agents) == 0 && len(lacks) == 0 {
+		fmt.Fprintln(out, "The template has no agent that reet installed. reet agent vm prepare --agent claude builds one with Claude Code.")
+	}
+	if slices.Contains(agents, "codex") && !has(codexKeyName) {
+		fmt.Fprintf(out, "Codex chats in a VM are not signed in. reet agent vm signin set %s hands it a key.\n", codexKeyName)
+	}
+	if slices.Contains(agents, "claude") {
 		if !has("ANTHROPIC_API_KEY") && !has("CLAUDE_CODE_OAUTH_TOKEN") && !(c.VMs.Fence && vmClaudeSignedIn(config)) {
 			fmt.Fprintln(out, "Claude Code in a VM is not signed in. reet agent vm signin set ANTHROPIC_API_KEY hands it a key.")
 			if c.VMs.Fence {
 				fmt.Fprintln(out, "Or reet agent vm signin claude signs in to a Claude plan here, for every VM.")
 			}
+		}
+		if c.VMs.Fence && vmClaudeRefused(config) {
+			fmt.Fprintln(out, "Claude refused to renew the sign-in made on this machine, so Claude Code in its VMs is signed out, or soon will be. reet agent vm signin claude signs in again.")
 		}
 		for _, name := range []string{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"} {
 			if what, want := misnamedAnthropic(name, handed[name]); want != "" {
@@ -1264,20 +1283,24 @@ func runVMWork(command string, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	const state = "/var/lib/reet/work.json"
 	if command == "give-work" {
 		disk, ok := vmhost.GuestDisk("reet-out")
 		if !ok {
 			return nil // a VM given no folder
 		}
-		return vmhost.GiveWork(state, disk, uid, gid)
+		return vmhost.GiveWork(vmWorkState, disk, uid, gid)
 	}
 	disk, ok := vmhost.GuestDisk("reet-in")
 	if !ok {
 		return nil // a VM given no folder
 	}
-	return vmhost.TakeWork(disk, terminalproto.VMGuestRepos, state, uid, gid)
+	return vmhost.TakeWork(disk, terminalproto.VMGuestRepos, vmWorkState, uid, gid)
 }
+
+var vmHostSize = vmhost.HostSize // tests give a machine of their own
+
+// vmWorkState is where a guest keeps that it has the folder it was given. Tests move it.
+var vmWorkState = "/var/lib/reet/work.json"
 
 // vmGuestIDs is a guest user's uid and gid; ids that are not numbers from 0 to 2^31-1 are refused, never read as
 // root's 0 or wrapped round. Signed 32-bit parsing keeps every id an int on any platform.
@@ -1302,7 +1325,7 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 	}
 	if args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
 		fmt.Fprintln(out, agentVMUsage)
-		fmt.Fprintln(out, "Virtual machines on this machine, each a copy of its template that reet starts and stops. Off until reet agent vm on.\nsetup asks about each step in turn: turning VMs on, making the template with this machine's agents, and the sign-ins each VM is handed. The other commands are those steps one at a time.\nstart also enrols a new VM under this machine, with terminal access on, so it is listed under this machine in reet; a VM started again is enrolled already.\nstop keeps the VM's disk, so start boots it again as it was; destroy deletes the disk.\nprepare makes the template every VM starts as: a stock image with reet, tmux, git and gh, each agent this machine has that reet can install (or those --agent names: "+vmAgentIDs()+"), and whatever a --setup script installs.\nsignin set NAME asks for a value (an API key, a token; it is not shown, and may be piped in) that each VM is handed as NAME when it starts, in memory only; signin remove NAME stops that.\nsignin claude signs in to Claude here for every fenced VM: this machine keeps the sign-in and renews it, and each VM's proxy hands its Claude Code the current token.")
+		fmt.Fprintln(out, "Virtual machines on this machine, each a copy of its template that reet starts and stops. Off until reet agent vm on.\nsetup asks about each step in turn: turning VMs on, making the template with this machine's agents, and the sign-ins each VM is handed. The other commands are those steps one at a time.\nstart also enrols a new VM under this machine, with terminal access on, so it is listed under this machine in reet; a VM started again is enrolled already.\nstop keeps the VM's disk, so start boots it again as it was; destroy deletes the disk.\nprepare makes the template every VM starts as: a stock image with reet, tmux, git and gh, each agent this machine has that reet can install (or those --agent names: "+vmAgentIDs()+"), and whatever a --setup script installs.\nsignin set NAME asks for a value (an API key, a token; it is not shown, and may be piped in) that each VM is handed as NAME when it starts; signin remove NAME stops that.\nsignin claude signs in to Claude here for every fenced VM: this machine keeps the sign-in and renews it, and each VM's proxy hands its Claude Code the current token.")
 		return nil
 	}
 	switch args[0] {
@@ -1417,6 +1440,8 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 	if err != nil {
 		return err
 	}
+	live := false     // the Claude sign-in made here is what signin remove takes away
+	replaced := false // signin set changed a value VMs may be running with
 	switch mode {
 	case "signin":
 		if verb == "claude" {
@@ -1442,6 +1467,8 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 				return fmt.Errorf("%s has no route. Give it one with reet agent vm signin set %s --to HOST, or --plain.", name, name)
 			}
 		}
+		// Its proxy reads this one on each request, so unlike the others it goes from running VMs too.
+		live = verb == "remove" && otherClaudeSignIn[name] != "" && vmClaudeSignedIn(path)
 		value, fromGH := "", false
 		if verb == "set" {
 			if value, fromGH, err = vmSecret(name, out); err != nil {
@@ -1452,6 +1479,12 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 			}
 			if what, want := misnamedAnthropic(name, value); want != "" {
 				return fmt.Errorf("That value is %s, which Claude Code reads from %s. Hand it with reet agent vm signin set %s. Nothing was kept.", what, want, want)
+			}
+			// Kept, it would stop every VM on a fenced machine from starting.
+			if c, err := loadAgentConfig(path); err == nil && c.VMs != nil && c.VMs.Fence && !*plain && (len(to) > 0 || !c.VMs.isPlain(name)) {
+				if err := vmegress.CanFake(value); err != nil {
+					return fmt.Errorf("%s cannot be swapped for a stand-in, which a fenced VM needs: %v. Nothing was kept. reet agent vm signin set %s --plain hands it as it is.", name, err, name)
+				}
 			}
 		}
 		if err := editAgentConfig(path, func(s *agentConfig) error {
@@ -1475,6 +1508,8 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 				if s.VMs.SignIns == nil {
 					s.VMs.SignIns = map[string]string{}
 				}
+				was := s.VMs.routesOf(name)
+				replaced = s.VMs.SignIns[name] != "" && (len(to) == 0 || slices.Equal(to, was))
 				s.VMs.SignIns[name] = value
 				if name == "GH_TOKEN" {
 					s.VMs.GHLogin = fromGH
@@ -1571,6 +1606,13 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 			if err := next.Valid(); err != nil {
 				return err
 			}
+			cpus, memory := vmHostSize()
+			if set["cpus"] && next.CPUs > cpus {
+				return fmt.Errorf("this machine has %d CPUs, so a VM cannot have %d", cpus, next.CPUs)
+			}
+			if set["memory-mib"] && memory > 0 && next.MemoryMiB > memory {
+				return fmt.Errorf("this machine has %d MiB of memory, so a VM cannot have %d", memory, next.MemoryMiB)
+			}
 			if s.VMs == nil {
 				s.VMs = &vmSettings{}
 			}
@@ -1606,14 +1648,26 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 			fmt.Fprintf(out, "Template: made %s%s\n", info.ModTime().Local().Format("2006-01-02 15:04"), vmTemplateHas(c.VMs, vmReetVersion()))
 		}
 		handed := "none"
-		names, _ := c.VMs.signIns()
-		if vmClaudeSignedIn(path) {
-			names = append(names, claudeLoginName+" (signed in here)")
+		names := vmHandedNames(path, c.VMs)
+		for i, name := range names {
+			_, given := c.VMs.SignIns[name]
+			switch {
+			case !given:
+				names[i] += " (signed in here)"
+			case name == "GH_TOKEN" && c.VMs.GHLogin:
+				names[i] += " (this machine's gh sign-in)"
+			}
 		}
 		if len(names) > 0 {
 			handed = strings.Join(names, ", ")
 		}
 		fmt.Fprintf(out, "Sign-ins handed to each VM: %s\n", handed)
+		if c.VMs != nil && !c.VMs.Fence && vmClaudeSignedIn(path) {
+			fmt.Fprintln(out, vmClaudeUnfenced)
+		}
+		if c.VMs != nil && c.VMs.GHLogin && vmGHToken() == "" {
+			fmt.Fprintln(out, "gh gives no sign-in on this machine now, so each VM is handed the token it gave before. gh auth login signs in again.")
+		}
 		vms, err := h.List()
 		if err != nil {
 			return err
@@ -1624,6 +1678,14 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 				state = "running since " + vm.StartedAt.Local().Format("2006-01-02 15:04")
 			}
 			fmt.Fprintf(out, "%s  %s  %d MiB\n", vm.Name, state, vm.DiskBytes>>20)
+			if vm.Running {
+				if h.Stuck(vm.Name) {
+					fmt.Fprintln(out, "  ! paused: this machine's disk could not take what it wrote. Free some room, then stop it and start it again.")
+				}
+				for _, k := range vmRefusedKeys(filepath.Join(h.Dir, vm.Name)) {
+					fmt.Fprintf(out, "  ! %s refused %s (%d, %s)\n", k.Host, k.Key, k.Status, k.At.Local().Format("2006-01-02 15:04"))
+				}
+			}
 		}
 		if next {
 			vmNext(out, path, c, missing)
@@ -1650,13 +1712,31 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 		}
 	case "limits":
 		fmt.Fprintln(out, vmLimitsLine(c.VMs.limits()))
+		if limitGiven {
+			fmt.Fprintln(out, "A VM takes its CPUs and memory from them each time it starts, and its disk size when it is made. Running VMs keep what they have.")
+		}
+	case "allow":
+		switch {
+		case capGiven:
+			fmt.Fprintln(out, "Kept. Projects cannot add hosts of their own yet, so it changes nothing for now.")
+		case verb == "add":
+			fmt.Fprintf(out, "VMs started from now on may reach %s. Running VMs keep the list they started with.\n", name)
+		default:
+			fmt.Fprintf(out, "VMs started from now on may not reach %s. Running VMs keep the list they started with.\n", name)
+		}
+		if !c.VMs.Fence {
+			fmt.Fprintln(out, "VMs are unfenced on this machine, so they reach any host. reet agent vm fence on fences them.")
+		}
 	case "fence":
 		fmt.Fprintf(out, "%s\n", map[string]string{"on": "VMs will start fenced. Running VMs stay unfenced until they stop.", "off": "VMs will start unfenced. Running VMs keep the fence until they stop."}[verb])
+		if verb == "off" && vmClaudeSignedIn(path) {
+			fmt.Fprintln(out, vmClaudeUnfenced)
+		}
 		// A template that cannot run fenced would refuse every new VM, so a new one is made, as prepare makes it.
 		if _, err := os.Stat(h.Template()); verb == "on" && err == nil && !c.VMs.TemplateFenceable {
 			fmt.Fprintln(out, "This machine's template was made before VMs could be fenced, so reet is making a new one. A --setup script is not run again: run reet agent vm prepare --setup FILE afterwards if it had one.")
 			if err := agentVM([]string{"prepare", "--config", path}, out, version, false); err != nil {
-				return err
+				return fmt.Errorf("%w\nThe fence is on, but no new VM can start until a template is made: reet agent vm prepare. reet agent vm fence off starts them unfenced.", err)
 			}
 		}
 	case "signin":
@@ -1665,6 +1745,11 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 			if routes := c.VMs.routesOf(name); len(routes) > 0 && !c.VMs.isPlain(name) {
 				fmt.Fprintf(out, "%s goes to %s.\n", name, strings.Join(routes, ", "))
 			}
+			if replaced && c.VMs.Fence && !c.VMs.isPlain(name) {
+				fmt.Fprintln(out, "Fenced VMs that run with it take the new value from their next request. One started before reet was last upgraded takes it at its next start.")
+			}
+		} else if live {
+			fmt.Fprintf(out, "%s is no longer handed to VMs.\n", name)
 		} else {
 			fmt.Fprintf(out, "%s is no longer handed to VMs. VMs that are running keep it until they stop.\n", name)
 		}
@@ -1768,6 +1853,9 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 		}
 		if *unfencedOnce {
 			fmt.Fprintf(out, "Started %s unfenced, this once.\n", name)
+			if vmClaudeSignedIn(path) {
+				fmt.Fprintln(out, vmClaudeUnfenced)
+			}
 		} else {
 			fmt.Fprintf(out, "Started %s.\n", name)
 		}

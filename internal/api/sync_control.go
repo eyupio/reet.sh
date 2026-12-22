@@ -175,6 +175,9 @@ func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if in.Action == "revoke" && s.refuseLosingCopies(w, s.uid(r), []string{in.ID}, in.DiscardWork) {
+		return
+	}
 	// A host's VMs are removed with it; their connections are cut below, as its own are. The removal names
 	// them itself, so a VM enrolled a moment before it is cut too.
 	var removed []string
@@ -254,7 +257,7 @@ func (s *server) destroyVM(w http.ResponseWriter, r *http.Request, id string, di
 		}
 		running := "End its session first: reet brings the work back to " + folder + ", then removes the VM."
 		if discard {
-			if !claimTemporary(uid, p.ID) {
+			if !claimTemporary(uid, p) {
 				writeErr(w, 409, sentenceTemporaryRemoving)
 				return
 			}
@@ -283,7 +286,7 @@ func (s *server) destroyVM(w http.ResponseWriter, r *http.Request, id string, di
 	}
 	detail := map[string]string{"agent": id, "vm": name, "host": host.Host}
 	if lost != "" {
-		_ = s.st.DeleteProjectWorkFor(uid, host.ID+"/"+name)
+		s.forgetBringFailure(uid, host.ID+"/"+name)
 		detail["lostWork"] = lost
 	}
 	s.eventRequest(r, "vm-destroy", "", detail)
@@ -302,6 +305,9 @@ func (s *server) removeVM(uid int64, id, name string, host store.SyncAgent) stri
 	if s.terminals == nil {
 		return offline
 	}
+	if id != "" {
+		defer endingVM(id)()
+	}
 	// Not a request's: a browser that leaves does not stop the machine, and the record must follow the VM.
 	ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.VMEndCallTimeout)
 	defer cancel()
@@ -311,8 +317,7 @@ func (s *server) removeVM(uid int64, id, name string, host store.SyncAgent) stri
 		return host.Host + " is locked. Unlock it on the machine first."
 	case errors.Is(err, terminalbroker.ErrVMEndUnsupported):
 		return cannot
-	case errors.Is(err, terminalbroker.ErrMachineTimeout), errors.Is(err, terminalbroker.ErrMachineAnswer),
-		errors.Is(err, context.DeadlineExceeded):
+	case terminalbroker.Unheard(err):
 		// Asked, and not heard from: this call's own limit is the request's.
 		return unknown
 	case err != nil:
@@ -348,12 +353,18 @@ func (s *server) vmGone(uid int64, id string) string {
 func (s *server) startVMAgain(w http.ResponseWriter, r *http.Request, id string) {
 	uid := s.uid(r)
 	vm, host, ok := s.vmHostOf(uid, id)
-	if !ok || vm.KeptAt == 0 {
-		writeErr(w, 400, "Only a VM that was kept can be started again from here.")
+	// One that answers runs. One that does not may be down without being called kept: its machine was restarted, say.
+	// Its host answers at once for a VM that runs after all.
+	if !ok || vm.KeptAt == 0 && s.terminals.Ready(uid, id) {
+		writeErr(w, 400, "Only a VM that is shut down can be started again from here.")
 		return
 	}
 	name, _, _ := strings.Cut(vm.Host, ".")
-	if sentence := s.startKeptVM(uid, name, host); sentence != "" {
+	if sentence := s.workIsBack(uid, name, host); sentence != "" {
+		writeErr(w, 409, sentence)
+		return
+	}
+	if sentence := s.startKeptVM(r.Context(), uid, name, host); sentence != "" {
 		writeErr(w, 409, sentence)
 		return
 	}
@@ -380,7 +391,10 @@ func (s *server) wakeKeptVM(ctx context.Context, uid int64, id string) string {
 		return ""
 	}
 	name, _, _ := strings.Cut(vm.Host, ".")
-	if sentence := s.startKeptVM(uid, name, host); sentence != "" {
+	if sentence := s.workIsBack(uid, name, host); sentence != "" {
+		return sentence
+	}
+	if sentence := s.startKeptVM(ctx, uid, name, host); sentence != "" {
 		return sentence
 	}
 	// It is called kept until it is back: asking again then asks the host again, which answers at once for a VM
@@ -401,9 +415,22 @@ func (s *server) wakeKeptVM(ctx context.Context, uid int64, id string) string {
 	return ""
 }
 
-// startKeptVM asks host to start its VM name, which it kept. It returns nothing when the host says the VM runs,
+// workIsBack is why host's VM name is not started again: its work came back, and what is done there next would not
+// come back beside it.
+func (s *server) workIsBack(uid int64, name string, host store.SyncAgent) string {
+	at, err := s.workLanded(uid, host.ID, name)
+	if err != nil {
+		return "reet could not read its projects just now, so " + name + " was not started. Try again."
+	}
+	if at == "" {
+		return ""
+	}
+	return name + "'s work already came back as " + at + ", so it is not started again. Destroy it on Machines, and start another from that work."
+}
+
+// startKeptVM asks host to start its VM name, which it kept, and waits its turn on a busy one while ctx lasts. It returns nothing when the host says the VM runs,
 // and otherwise the sentence that says why it may not.
-func (s *server) startKeptVM(uid int64, name string, host store.SyncAgent) string {
+func (s *server) startKeptVM(asked context.Context, uid int64, name string, host store.SyncAgent) string {
 	byHand := "reet agent vm start " + name + " on it."
 	cannot := host.Host + " cannot start a VM from here: its reet is from before this, VMs are off on it, or terminal access is off. Run " + byHand
 	unknown := host.Host + " did not answer in time, so " + name + " may or may not be running. Try again."
@@ -411,17 +438,21 @@ func (s *server) startKeptVM(uid int64, name string, host store.SyncAgent) strin
 	if s.terminals == nil {
 		return offline
 	}
-	// Not a request's: a browser that leaves does not stop the machine.
-	ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.VMMakeCallTimeout)
-	defer cancel()
-	result, err := s.terminals.MakeVM(ctx, uid, host.ID, terminalproto.VMMake{Name: name, Again: true})
+	var result terminalproto.VMMakeResult
+	var err error
+	s.untilNotBusy(func() bool {
+		// Not a request's: a browser that leaves does not stop the machine.
+		ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.VMMakeCallTimeout)
+		defer cancel()
+		result, err = s.terminals.MakeVM(ctx, uid, host.ID, terminalproto.VMMake{Name: name, Again: true})
+		return err == nil && result.Reason == terminalproto.VMMakeBusy && asked.Err() == nil
+	})
 	switch {
 	case errors.Is(err, terminalbroker.ErrLocked):
 		return host.Host + " is locked. Unlock it on the machine first."
 	case errors.Is(err, terminalbroker.ErrVMMakeUnsupported):
 		return cannot
-	case errors.Is(err, terminalbroker.ErrMachineTimeout), errors.Is(err, terminalbroker.ErrMachineAnswer),
-		errors.Is(err, context.DeadlineExceeded):
+	case terminalbroker.Unheard(err):
 		return unknown
 	case err != nil:
 		return offline
@@ -667,7 +698,7 @@ func (s *server) rebuildVMTemplate(w http.ResponseWriter, r *http.Request, id st
 		sentence = host.Host + " is locked. Unlock it on the machine first."
 	case errors.Is(err, terminalbroker.ErrVMTemplateUnsupported), err == nil && result.Reason == terminalproto.VMMakeDenied:
 		sentence = host.Host + " cannot make its template again from here: its reet is from before this, VMs are off on it, or terminal access is off." + byHand
-	case errors.Is(err, terminalbroker.ErrMachineTimeout), errors.Is(err, terminalbroker.ErrMachineAnswer), errors.Is(err, context.DeadlineExceeded):
+	case terminalbroker.Unheard(err):
 		sentence = host.Host + " did not answer in time. Try again."
 	case err != nil:
 		sentence = host.Host + " is not connected, so its template cannot be made again from here." + byHand

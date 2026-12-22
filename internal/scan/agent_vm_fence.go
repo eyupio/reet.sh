@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/netip"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -52,6 +54,17 @@ func (s *vmSettings) routesOf(name string) []string {
 	return vmegress.DefaultRoutes[name]
 }
 
+func (s *vmSettings) parsedRoutes(name string) (routes []vmegress.Route, err error) {
+	for _, r := range s.routesOf(name) {
+		rt, err := vmegress.ParseRoute(r)
+		if err != nil {
+			return nil, fmt.Errorf("%s has a route that does not read: %v", name, err)
+		}
+		routes = append(routes, rt)
+	}
+	return routes, nil
+}
+
 // newestCA is the authority that expires last.
 func (s *vmSettings) newestCA() (vmegress.CA, bool) {
 	var best vmegress.CA
@@ -91,17 +104,13 @@ func (s *vmSettings) egressConfig(controller string, relays []string, kept map[s
 		}
 		fake, err := vmegress.Keep(value, kept[name])
 		if err != nil {
-			return vmegress.Config{}, nil, fmt.Errorf("%s cannot be swapped for a stand-in: %v. reet agent vm signin set %s sets it again.", name, err, name)
+			return vmegress.Config{}, nil, fmt.Errorf("%s cannot be swapped for a stand-in: %v. reet agent vm signin set %s sets it again, and with --plain hands it as it is.", name, err, name)
 		}
-		k := vmegress.Key{Name: name, Real: value, Fake: fake}
-		for _, r := range s.routesOf(name) {
-			rt, err := vmegress.ParseRoute(r)
-			if err != nil {
-				return vmegress.Config{}, nil, fmt.Errorf("%s has a route that does not read: %v", name, err)
-			}
-			k.Routes = append(k.Routes, rt)
+		routes, err := s.parsedRoutes(name)
+		if err != nil {
+			return vmegress.Config{}, nil, err
 		}
-		keys = append(keys, k)
+		keys = append(keys, vmegress.Key{Name: name, Real: value, Fake: fake, Routes: routes})
 		handed[name] = fake
 	}
 	handed["REET_EGRESS_CA"] = base64.StdEncoding.EncodeToString(vmegress.Anchors(s.CAs, now))
@@ -124,23 +133,40 @@ func (s *vmSettings) egressConfig(controller string, relays []string, kept map[s
 // the real sign-ins unfenced, the stand-ins, plain values and REET_EGRESS_CA fenced. A fenced start saves the
 // settings first, as their authority may have rolled. o carries a folder to copy into a new VM.
 func vmStart(ctx context.Context, config, version string, c agentConfig, h *vmhost.Host, name string, unfenced bool, o vmhost.StartOptions) (map[string]string, error) {
+	fenced := !unfenced && c.VMs != nil && c.VMs.Fence
+	// The controller is asked while gh is: each can take seconds.
+	type answer struct {
+		relays []string
+		err    error
+	}
+	asked := make(chan answer, 1)
+	var controller string
+	if fenced {
+		var err error
+		if controller, err = vmSpliced(c.Server); err != nil {
+			return nil, err
+		}
+		go func(c agentConfig) {
+			relays, err := vmRelays(ctx, c, version)
+			asked <- answer{relays, err}
+		}(c)
+	}
 	if err := vmFreshGHLogin(config, &c); err != nil {
 		return nil, err
 	}
-	_, values := c.VMs.signIns()
 	o.Fenceable = c.VMs != nil && c.VMs.TemplateFenceable
-	if unfenced || c.VMs == nil || !c.VMs.Fence {
+	if !fenced {
+		_, values := c.VMs.signIns()
+		values = maps.Clone(values)
 		_, err := h.StartWith(name, o)
-		return values, err
+		return withGitIdentity(values), err
 	}
-	controller, err := vmSpliced(c.Server)
-	if err != nil {
-		return nil, err
+	got := <-asked
+	if got.err != nil {
+		return nil, got.err
 	}
-	relays, err := vmRelays(ctx, c, version)
-	if err != nil {
-		return nil, err
-	}
+	relays := got.relays
+	var values map[string]string
 	var cfg vmegress.Config
 	kept := h.Fakes(name)
 	if err := editAgentConfig(config, func(s *agentConfig) error {
@@ -155,9 +181,28 @@ func vmStart(ctx context.Context, config, version string, c agentConfig, h *vmho
 	}); err != nil {
 		return nil, err
 	}
+	var err error
+	if cfg.Settings, err = filepath.Abs(config); err != nil {
+		return nil, err
+	}
 	o.Fence = &cfg
 	_, err = h.StartWith(name, o)
-	return values, err
+	return withGitIdentity(values), err
+}
+
+// withGitIdentity adds who this machine's git commits as to what a guest is handed.
+func withGitIdentity(values map[string]string) map[string]string {
+	name, email := vmGitIdentity()
+	for key, value := range map[string]string{vmGitName: name, vmGitEmail: email} {
+		if vmhost.ValidSignIn(key, value) != nil {
+			continue
+		}
+		if values == nil {
+			values = map[string]string{}
+		}
+		values[key] = value
+	}
+	return values
 }
 
 // vmFreshGHLogin reads this machine's gh sign-in again when GH_TOKEN is it, and keeps a new one, so a VM is handed
@@ -247,6 +292,15 @@ func vmFenceOn(config string, out io.Writer) error {
 		}
 		if len(names) > 0 {
 			return errors.New("VMs stay unfenced until every sign-in has a route.")
+		}
+		held, values := s.signIns()
+		for _, n := range held {
+			if s.isPlain(n) {
+				continue
+			}
+			if err := vmegress.CanFake(values[n]); err != nil {
+				return fmt.Errorf("VMs stay unfenced: %s cannot be swapped for a stand-in: %v. reet agent vm signin set %s sets it again, and with --plain hands it as it is.", n, err, n)
+			}
 		}
 		if len(s.Allow) == 0 {
 			s.Allow = slices.Clone(vmegress.BaseList)

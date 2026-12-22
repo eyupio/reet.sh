@@ -39,6 +39,16 @@ type Proxy struct {
 	// liveTokenURL is where a live sign-in is renewed; tests replace it.
 	liveTokenURL string
 
+	// Fresh gives the value a key has on the machine now, or "" when that is not known or is for other hosts. refused is the value a service
+	// just refused, or "". KeysFile is where the keys services refuse are kept for the machine's own status.
+	Fresh    func(k Key, refused string) string
+	KeysFile string
+
+	keysMu      sync.Mutex
+	refusedKeys map[string]RefusedKey
+	refusals    refusals // under logMu
+
+	held        atomic.Int64 // bytes of request bodies kept to be sent again
 	inFlight    atomic.Int64
 	inFlightCap int64 // maxInFlight unless a test lowers it
 }
@@ -50,6 +60,7 @@ type logLine struct {
 	Verdict string   `json:"verdict"`
 	Keys    []string `json:"keys"`
 	Refusal string   `json:"refusal"`
+	Times   int      `json:"times,omitempty"` // how many of the lines before it were left out
 }
 
 // Bounds on what a hostile guest can make the proxy hold. None limits how long a stream lives: the agent's own
@@ -58,6 +69,7 @@ const (
 	maxStreams             = 100              // streams at once on an opened HTTP/2 connection
 	maxLeaves              = 1024             // hosts whose certificates are kept at once for one VM
 	maxInFlight            = 256              // tunnels and requests at once for one VM, so its keys' rate limits are not all spent
+	uploadBuffer           = 256 << 10        // of one stream, held while its host does not take it
 	channelStreams         = maxInFlight + 16 // above maxInFlight: the bridge waits for a stream, so the one past the cap must reach take
 	maxHeaderBytes         = 64 << 10         // a request's headers; real ones are a few KiB
 	readHeaderTimeout      = 10 * time.Second // an opened HTTP/1.1 connection's next request's headers
@@ -65,7 +77,15 @@ const (
 	maxResponseHeaderBytes = 1 << 20          // an upstream's headers, as the guest may control the upstream
 	responseHeaderTimeout  = 10 * time.Minute // a model's answer that is not streamed can take minutes to start
 	tlsHandshakeTimeout    = 10 * time.Second // an upstream that never finishes its handshake
+	upstreamIdle           = 90 * time.Second // an upstream connection nothing uses
+	upstreamIdleConns      = 100              // how many of those are kept for one VM
+	maxHost                = 253              // the longest a host name can be: a guest may send any length
+	maxRefusals            = 100              // refusal lines a minute, so a guest cannot push older lines out of the log
 )
+
+// upstreamPing is how long an upstream may be silent before it is asked whether it is there, and has to answer: one
+// that is not, as after the machine slept, is dialled again. Tests shorten it.
+var upstreamPing = 15 * time.Second
 
 const tooMany = "reet: this VM has too many connections open at once."
 
@@ -100,16 +120,19 @@ var verdictNames = [...]string{Refuse: "refuse", Splice: "splice", Open: "open"}
 type stream struct {
 	mu   sync.Mutex
 	line logLine
+	told bool // its line is written
 }
 
-func (s *stream) addKeys(keys []Key) {
+// addKeys adds the names of keys, and gives whether any is new to the line.
+func (s *stream) addKeys(keys []Key) (added bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, k := range keys {
 		if !slices.Contains(s.line.Keys, k.Name) {
-			s.line.Keys = append(s.line.Keys, k.Name)
+			s.line.Keys, added = append(s.line.Keys, k.Name), true
 		}
 	}
+	return added
 }
 
 // dialError carries the dialler's line, which names only the host, to the guest.
@@ -129,21 +152,63 @@ func (p *Proxy) newStream(host string, port int, v Verdict, refusal string) *str
 		Verdict: verdictNames[v], Keys: []string{}, Refusal: refusal}}
 }
 
-func (p *Proxy) end(s *stream) {
+// tell writes s's line as it stands, and end writes it if nothing has: a tunnel can stay open for days, so what it
+// is shows in the log while it is.
+func (p *Proxy) tell(s *stream) {
 	s.mu.Lock()
 	l := s.line
 	l.Keys = slices.Clone(l.Keys)
+	s.told = true
 	s.mu.Unlock()
 	p.log(l)
+}
+
+func (p *Proxy) end(s *stream) {
+	s.mu.Lock()
+	told := s.told
+	s.mu.Unlock()
+	if !told {
+		p.tell(s)
+	}
+}
+
+// refusals is which refusals this minute has logged already.
+type refusals struct {
+	since time.Time
+	seen  map[string]bool
+	left  int
+}
+
+// keep is whether l is to be written: a refusal is written once a minute, and at most maxRefusals of them are.
+// Everything else is. It is called with logMu held.
+func (p *Proxy) keep(l *logLine) bool {
+	if l.Refusal == "" {
+		return true
+	}
+	r := &p.refusals
+	if now := p.now(); r.seen == nil || now.Sub(r.since) >= time.Minute {
+		l.Times = r.left
+		*r = refusals{since: now, seen: map[string]bool{}}
+	}
+	key := l.Host + ":" + strconv.Itoa(l.Port) + " " + l.Refusal
+	if r.seen[key] || len(r.seen) >= maxRefusals {
+		r.left++
+		return false
+	}
+	r.seen[key] = true
+	return true
 }
 
 func (p *Proxy) log(l logLine) {
 	if p.Log == nil {
 		return
 	}
-	b, _ := json.Marshal(l)
 	p.logMu.Lock()
 	defer p.logMu.Unlock()
+	if !p.keep(&l) {
+		return
+	}
+	b, _ := json.Marshal(l)
 	p.Log.Write(append(b, '\n'))
 }
 
@@ -171,9 +236,15 @@ func (p *Proxy) ServeConn(ctx context.Context, c net.Conn) {
 		TLSHandshakeTimeout:    tlsHandshakeTimeout,
 		ResponseHeaderTimeout:  responseHeaderTimeout,
 		MaxResponseHeaderBytes: maxResponseHeaderBytes,
+		IdleConnTimeout:        upstreamIdle,
+		MaxIdleConns:           upstreamIdleConns,
+		HTTP2:                  &http.HTTP2Config{SendPingTimeout: upstreamPing, PingTimeout: upstreamPing},
+		DisableCompression:     true, // what the guest did not ask for is not asked on its behalf
 	}
 	defer tr.CloseIdleConnections()
-	(&http2.Server{MaxConcurrentStreams: channelStreams}).ServeConn(c, &http2.ServeConnOpts{Context: ctx, BaseConfig: quiet, Handler: http.HandlerFunc(
+	// An upload its host does not read holds only its own stream's share: the channel has room for every stream's.
+	(&http2.Server{MaxConcurrentStreams: channelStreams, MaxUploadBufferPerStream: uploadBuffer,
+		MaxUploadBufferPerConnection: channelStreams * uploadBuffer}).ServeConn(c, &http2.ServeConnOpts{Context: ctx, BaseConfig: quiet, Handler: http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodConnect {
 				p.connect(w, r, tr)
@@ -205,6 +276,7 @@ func parseAuthority(a string, defPort int) (string, int, bool) {
 func (p *Proxy) decide(authority string, defPort int) (string, int, *stream) {
 	host, port, ok := parseAuthority(authority, defPort)
 	if !ok {
+		authority = authority[:min(len(authority), maxHost)]
 		return authority, port, p.newStream(authority, port, Refuse, refusal(authority))
 	}
 	v, line := p.Rules.Decide(host, port)
@@ -215,6 +287,20 @@ func text(w http.ResponseWriter, code int, line string) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(code)
 	io.WriteString(w, line+"\n")
+}
+
+// refuse answers a request of a program inside an opened connection. An API's client looks for its message in JSON,
+// and git shows only text.
+func refuse(w http.ResponseWriter, r *http.Request, code int, line string) {
+	if strings.HasSuffix(r.URL.Path, "/info/refs") {
+		text(w, code, line)
+		return
+	}
+	b, _ := json.Marshal(map[string]any{"type": "error", "message": line,
+		"error": map[string]string{"type": "reet_refused", "message": line}})
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	w.Write(append(b, '\n'))
 }
 
 func (p *Proxy) connect(w http.ResponseWriter, r *http.Request, tr http.RoundTripper) {
@@ -237,6 +323,8 @@ func (p *Proxy) connect(w http.ResponseWriter, r *http.Request, tr http.RoundTri
 			text(w, http.StatusBadGateway, line)
 			return
 		}
+		defer up.Close() // the copy to it may be stuck in a write, and only this ends that
+		p.tell(s)
 		w.WriteHeader(http.StatusOK)
 		http.NewResponseController(w).Flush()
 		serveStream(w, r, func(c net.Conn) {
@@ -297,16 +385,20 @@ func (p *Proxy) plain(w http.ResponseWriter, r *http.Request, tr http.RoundTripp
 // Over plain http no key is routed, whatever the port, so a fake there is refused and never swapped.
 func (p *Proxy) forward(scheme, host string, port int, s *stream, tr http.RoundTripper, refused func(string)) http.HandlerFunc {
 	hostport := net.JoinHostPort(host, strconv.Itoa(port))
+	refuse := refuse
+	if scheme == "http" {
+		refuse = func(w http.ResponseWriter, _ *http.Request, code int, line string) { text(w, code, line) }
+	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		if scheme == "https" {
 			if h, pt, ok := parseAuthority(r.Host, 443); !ok || h != host || pt != port {
-				text(w, http.StatusMisdirectedRequest, "reet: this connection is for "+host+".")
+				refuse(w, r, http.StatusMisdirectedRequest, "reet: this connection is for "+host+".")
 				return
 			}
 			// An opened connection's requests each take a place: its tunnel's own counts only once.
 			if !p.take() {
 				refused(tooMany)
-				text(w, http.StatusTooManyRequests, tooMany)
+				refuse(w, r, http.StatusTooManyRequests, tooMany)
 				return
 			}
 			defer p.release()
@@ -318,27 +410,41 @@ func (p *Proxy) forward(scheme, host string, port int, s *stream, tr http.RoundT
 				keys[i].Routes = nil
 			}
 		}
-		keys = p.resolve(r, keys)
+		keys, out := p.resolve(r, keys)
 		swapped, line := Swap(r, hostport, keys)
 		if line != "" {
+			if scheme == "http" {
+				line = strings.Replace(line, " is not routed to "+host+".", " is never sent over plain http. Use https.", 1)
+			}
 			refused(line)
-			text(w, http.StatusForbidden, line)
+			refuse(w, r, http.StatusForbidden, line)
 			return
 		}
 		for _, k := range swapped {
 			if k.Live != "" && k.Real == "" {
-				refused(signedOut)
-				text(w, http.StatusServiceUnavailable, signedOut)
+				refused(out)
+				if out == notRenewed {
+					w.Header().Set("Retry-After", "5")
+					w.Header().Set("X-Should-Retry", "true")
+				}
+				refuse(w, r, http.StatusServiceUnavailable, out)
 				return
 			}
 		}
-		s.addKeys(swapped)
+		if s.addKeys(swapped) {
+			p.tell(s)
+		}
 		tr := tr
-		if slices.ContainsFunc(swapped, func(k Key) bool { return k.Live != "" }) {
-			tr = &liveRetry{p: p, base: tr, host: host, swapped: swapped}
+		if len(swapped) > 0 {
+			keyed := &keyedTrip{p: p, base: tr, host: host, port: port, swapped: swapped}
+			defer keyed.release()
+			tr = keyed
 		}
 		(&httputil.ReverseProxy{
-			Rewrite:   func(pr *httputil.ProxyRequest) { pr.Out.URL.Scheme, pr.Out.URL.Host = scheme, hostport },
+			Rewrite: func(pr *httputil.ProxyRequest) {
+				pr.Out.URL.Scheme, pr.Out.URL.Host = scheme, hostport
+				pr.Out.URL.RawQuery = pr.In.URL.RawQuery // ReverseProxy drops the parameters it cannot parse
+			},
 			Transport: tr,
 			ModifyResponse: func(resp *http.Response) error {
 				Unswap(resp.Header, swapped)
@@ -349,13 +455,16 @@ func (p *Proxy) forward(scheme, host string, port int, s *stream, tr http.RoundT
 			},
 			ErrorLog: quiet.ErrorLog,
 			// Never the transport's error: it can quote the request, real key and all.
-			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 				line := "reet: " + host + " did not answer."
 				var d dialError
+				var cert *tls.CertificateVerificationError
 				if errors.As(err, &d) {
 					line = string(d)
+				} else if errors.As(err, &cert) {
+					line = "reet: the certificate of " + host + " could not be verified, so nothing was sent to it."
 				}
-				text(w, http.StatusBadGateway, line)
+				refuse(w, r, http.StatusBadGateway, line)
 			},
 		}).ServeHTTP(&unswap1xx{ResponseWriter: w, swapped: swapped}, r)
 	}

@@ -55,6 +55,14 @@ func (l Limits) Valid() error {
 	return nil
 }
 
+// HostSize is this machine's CPUs, and its memory where that is known.
+func HostSize() (cpus, memoryMiB int) {
+	b, _ := os.ReadFile("/proc/meminfo")
+	var kib int
+	fmt.Sscanf(string(b), "MemTotal: %d", &kib)
+	return runtime.NumCPU(), kib / 1024
+}
+
 var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
 
 // ValidName refuses a VM name that could be anything but one plain directory

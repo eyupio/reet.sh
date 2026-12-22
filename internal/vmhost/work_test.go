@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"syscall"
@@ -263,7 +264,8 @@ func TestTakeWorkUnpacksOnceAndRecordsTheBase(t *testing.T) {
 		t.Fatalf("HEAD = %s, want %s", got, head)
 	}
 	s := readWorkState(t, state)
-	if s != (workState{Dir: work, Base: head, VM: "vm-ab12"}) {
+	branch := runTestGit(t, work, "symbolic-ref", "HEAD")
+	if !reflect.DeepEqual(s, workState{Dir: work, Base: head, VM: "vm-ab12", Refs: map[string]string{branch: head}}) {
 		t.Fatalf("state = %+v", s)
 	}
 
@@ -274,7 +276,7 @@ func TestTakeWorkUnpacksOnceAndRecordsTheBase(t *testing.T) {
 	if got, _ := os.ReadFile(filepath.Join(work, "a.txt")); string(got) != "changed in the guest\n" {
 		t.Fatalf("a second take changed the folder: %q", got)
 	}
-	if again := readWorkState(t, state); again != s {
+	if again := readWorkState(t, state); !reflect.DeepEqual(again, s) {
 		t.Fatalf("a second take changed the state: %+v", again)
 	}
 }
@@ -1027,6 +1029,7 @@ func TestGiveWorkGivesAHalfDoneMergeAndWorkBehindItsBase(t *testing.T) {
 		if err := exec.Command("git", "-C", work, "-c", "user.name=T", "-c", "user.email=t@example.invalid", "merge", "-q", "other").Run(); err == nil {
 			t.Fatal("the merge did not conflict")
 		}
+		runTestGit(t, work, "branch", "-q", "-D", "other")
 	})
 	landed, err := Land(context.Background(), out, src, "vm-ab12")
 	if err != nil || landed.Files != 1 {
@@ -1169,7 +1172,7 @@ func TestGiveWorkLeavesASubmoduleAsItWas(t *testing.T) {
 }
 
 // The bundle's objects are checked as they are fetched, whatever the folder's own settings say: git is told on its
-// command line, and a git that checks a bundle's objects at all never lands a commit with no author.
+// command line: a commit with no author never lands.
 func TestLandChecksTheObjectsItFetchesWhateverTheFolderSays(t *testing.T) {
 	needGit(t)
 	src := newWorkRepo(t)
@@ -1188,37 +1191,14 @@ func TestLandChecksTheObjectsItFetchesWhateverTheFolderSays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Only a git that checks a bundle's objects when asked (newer than some) can be held to refusing it.
-	probe := filepath.Join(t.TempDir(), "probe")
-	runTestGit(t, t.TempDir(), "clone", "-q", src, probe)
-	checks := exec.Command("git", "-C", probe, "-c", "fetch.fsckObjects=true", "fetch", "-q", bundle, workRef("vm-ab12")+":refs/probe").Run() != nil
-
 	out, _ := giveBack(t, src, func(string) {})
 	writeOut(t, out, outEntry{"work.json", workJSON(1, []string{"a.txt"}, body)}, outEntry{"work.bundle", body})
-	// A git in front of the real one writes down what it was asked.
-	bin, log := t.TempDir(), filepath.Join(t.TempDir(), "asked")
-	real, _ := exec.LookPath("git")
-	writeFile(t, filepath.Join(bin, "git"), "#!/bin/sh\necho \"$*\" >> "+log+"\nexec "+real+" \"$@\"\n")
-	if err := os.Chmod(filepath.Join(bin, "git"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	_, err = Land(context.Background(), out, src, "vm-ab12")
-	asked, _ := os.ReadFile(log)
-	fetched := false
-	for _, line := range strings.Split(string(asked), "\n") {
-		if strings.Contains(line, " fetch ") {
-			fetched = strings.Contains(line, "-c transfer.fsckObjects=true") && strings.Contains(line, "-c fetch.fsckObjects=true")
-		}
-	}
-	if !fetched {
-		t.Fatalf("the fetch did not ask for its objects to be checked:\n%s", asked)
-	}
-	if checks && (err == nil || !strings.Contains(err.Error(), "could not be brought back")) {
+	if _, err = Land(context.Background(), out, src, "vm-ab12"); err == nil || !strings.Contains(err.Error(), "found something wrong") {
 		t.Fatalf("landed a commit with no author: %v", err)
 	}
-	if checks {
-		noWorkLanded(t, src, out)
+	noWorkLanded(t, src, out)
+	if exec.Command("git", "-C", src, "cat-file", "-e", bad).Run() == nil {
+		t.Fatal("the commit it refused is in the repository")
 	}
 }
 

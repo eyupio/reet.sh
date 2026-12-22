@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 var base64Encodings = []*base64.Encoding{
@@ -65,6 +66,18 @@ func swapInBase64(tok string, k Key) (string, bool) {
 // cleanPath reports whether u's path needs no resolving: an upstream may resolve
 // dot segments and encoded slashes differently from a prefix test.
 func cleanPath(u *url.URL) bool {
+	// What is left after one decoding, some servers decode again, and some end a segment at a semicolon.
+	if strings.ContainsFunc(u.Path, func(r rune) bool {
+		// Past ASCII only what names are written in: a look-alike of a dot or a slash is neither letter nor number.
+		return r < 0x20 || r == 0x7f || r > 0x7f && !unicode.In(r, unicode.L, unicode.M, unicode.N) || r == '%' || r == ';' || r == '\\'
+	}) {
+		return false
+	}
+	for _, seg := range strings.Split(u.Path, "/") {
+		if seg != "" && strings.Trim(seg, ".+ ") == "" {
+			return false
+		}
+	}
 	for _, seg := range strings.Split(u.EscapedPath(), "/") {
 		l := strings.ToLower(seg)
 		if l == "." || l == ".." || l == "%2e" || l == ".%2e" || l == "%2e." || l == "%2e%2e" ||
@@ -79,12 +92,18 @@ func cleanPath(u *url.URL) bool {
 	return u.Path == "" || c == u.Path
 }
 
+// under is whether path is route or beneath it. A repository's address may end in .git, and is the same repository.
+func under(path, route string) bool {
+	rest, ok := strings.CutPrefix(path, route)
+	return ok && (rest == "" || strings.HasSuffix(route, "/") || rest[0] == '/' || rest == ".git" || strings.HasPrefix(rest, ".git/"))
+}
+
 // credentialHeaders are where any key's fake is swapped on its route.
 var credentialHeaders = []string{"Authorization", "X-Api-Key"}
 
 // spots are the headers and query parameters where k's fake may be swapped on a request to host:port for u, and ok
-// is whether k is routed there at all.
-func spots(k Key, host string, port int, u *url.URL) (headers, query []string, ok bool) {
+// is whether k is routed there at all. elsewhere is the path a route of k names on host when u is not under it.
+func spots(k Key, host string, port int, u *url.URL) (headers, query []string, ok bool, elsewhere string) {
 	p := ""
 	if u != nil {
 		p = u.Path
@@ -94,12 +113,21 @@ func spots(k Key, host string, port int, u *url.URL) (headers, query []string, o
 		if rp == 0 {
 			rp = 443
 		}
-		if rp == port && hostMatches(rt.Host, host) && strings.HasPrefix(p, rt.Path) && (rt.Path == "" || cleanPath(u)) {
-			ok = true
-			headers, query = append(headers, rt.Headers...), append(query, rt.Query...)
+		if rp != port || !hostMatches(rt.Host, host) {
+			continue
 		}
+		if rt.Path != "" && !under(p, rt.Path) {
+			elsewhere = rt.Path
+			continue
+		}
+		if rt.Path != "" && !cleanPath(u) {
+			elsewhere = rt.Path + ", on a path no service could read as another"
+			continue
+		}
+		ok = true
+		headers, query = append(headers, rt.Headers...), append(query, rt.Query...)
 	}
-	return append(headers, credentialHeaders...), query, ok
+	return append(headers, credentialHeaders...), query, ok, elsewhere
 }
 
 type queryPair struct {
@@ -144,10 +172,13 @@ func Swap(req *http.Request, host string, keys []Key) (swapped []Key, refusal st
 		}
 	}
 	for _, k := range keys {
-		hs, qs, ok := spots(k, host, port, req.URL)
+		hs, qs, ok, elsewhere := spots(k, host, port, req.URL)
 		line := "reet: the key " + k.Name + " may only be sent to " + host + " where a sign-in goes."
 		if bad || !ok {
 			line = "reet: the key " + k.Name + " is not routed to " + host + "."
+			if elsewhere != "" && !bad {
+				line = "reet: the key " + k.Name + " may be sent to " + host + " only under " + elsewhere + "."
+			}
 		}
 		hit := false
 		for name, vals := range header {

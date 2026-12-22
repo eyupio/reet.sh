@@ -1,6 +1,6 @@
 import type { Profile, YoloSetting } from './api'
 import type { BranchesResult, Capabilities, FolderProject, LaunchRequest, TerminalMachine, TerminalSession } from './terminal/api'
-import { chatNeedsTrust, isChatTool, readiness, structuredAgent } from './terminal/api'
+import { chatNeedsTrust, isChatTool, startReadiness, structuredAgent } from './terminal/api'
 import { CATALOGUE, agentChoices } from './catalogue'
 import { launchEfforts, launchSource } from './terminal/launchOptions'
 import { effortChoices, resolveLaunchDefaults, type ModelFavourite } from './models'
@@ -41,7 +41,7 @@ export type LaunchChoice = {
  *  and `pullLatestByDefault`, which is false when absent). */
 export type LaunchDefaults = Partial<Pick<Profile, 'defaultBaseBranch' | 'worktreesByDefault' | 'pullLatestByDefault' | 'defaultTool' | 'defaultModel' | 'defaultEffort' | 'defaultClineSource'>>
 export type LaunchProject = Pick<FolderProject, 'id' | 'name' | 'host' | 'machine' | 'dir' | 'isRepo' | 'baseBranch' | 'worktreeDefault' | 'pullLatest' | 'defaultTool' | 'defaultModel' | 'defaultEffort' | 'defaultYolo' | 'origin' | 'remote' | 'copiedFrom'>
-export type LaunchMachine = Pick<TerminalMachine, 'agentId' | 'host' | 'ready' | 'capabilities'>
+export type LaunchMachine = Pick<TerminalMachine, 'agentId' | 'host' | 'ready' | 'kept' | 'capabilities'>
 /** One piece of the sentence: a named slot is a button; slot '' is a plain word between them. */
 export type SentencePart = { slot: '' | 'agent' | 'chat' | 'model' | 'project' | 'machine' | 'runs' | 'from' | 'branch' | 'worktree' | 'checkout' | 'effort'; text: string }
 /** What `createTerminal(agentId, requestId, title, cols, rows, signal, launch)` takes for one session. */
@@ -370,7 +370,7 @@ export function startable(choice: LaunchChoice, projects: LaunchProject[], machi
     const model = validateModel(choice.model)
     if (model) return model
     const target = machines.find(x => x.agentId === (picked[0]?.host ?? choice.homeMachine ?? ''))
-    if (readiness(target)) return readiness(target)!
+    if (startReadiness(target)) return startReadiness(target)
     if (!target?.capabilities || !structuredAgent(target.capabilities, choice.agent)) return 'This machine does not offer a chat for that agent.'
     if (choice.effort && !target.capabilities.acpStartOptions) return 'Update reet on this machine to choose Gaffer effort before starting.'
     if (choice.approvals === 'yolo' && !target.capabilities.yolo) return `${target.host} doesn't accept YOLO sessions.`
@@ -385,7 +385,7 @@ export function startable(choice: LaunchChoice, projects: LaunchProject[], machi
     : [{ agentId: choice.homeMachine ?? '', repo: false, base: false }]
   for (const target of targets) {
     const m = machines.find(x => x.agentId === target.agentId)
-    const ready = readiness(m as TerminalMachine | undefined)
+    const ready = startReadiness(m as TerminalMachine | undefined)
     if (ready) return ready
     const caps = m!.capabilities!
     const offer = agentChoices(m as TerminalMachine).find(c => c.agent.id === choice.agent)

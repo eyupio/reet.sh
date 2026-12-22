@@ -34,8 +34,8 @@ It asks about each step in turn and does nothing you did not say yes to:
    the set-up builds it with reet, tmux, git, gh and Claude Code in it.
 4. **Sign-ins handed to each VM.** An Anthropic API key, so Claude Code is signed in inside a VM, and a GitHub
    token, to clone private repositories and push. Each value is typed hidden.
-5. **Fence VMs.** Yes by default on a machine with no VMs yet, no on one that has VMs, since those were made
-   unfenced and cannot start fenced. A sign-in with no route is asked for the hosts it may be sent to first. See
+5. **Fence VMs.** Yes by default, but no where a VM was made from a template from before VMs could be fenced, since
+   it cannot start fenced. A sign-in with no route is asked for the hosts it may be sent to first. See
    [Fenced VMs](#fenced-vms).
 
 A step that is done already says so and asks nothing, so the set-up is safe to run again.
@@ -73,7 +73,12 @@ Each command ends with what is left to do.
 
 A sign-in is a name and a value, such as `GH_TOKEN` or `ANTHROPIC_API_KEY`. The machine keeps the value in its
 private enrolment file and hands it to each VM when the VM starts, over the VM's own channel. Inside the VM it is
-kept in memory only, never on the VM's disk. reet's pages show the names and never a value.
+kept in memory, with one exception: Claude Code reads its sign-in from its own files, so reet writes it there on the
+VM's disk before each session. In a fenced VM that is a stand-in. Once the machine no longer hands it, reet takes it
+out again before the next session. reet's pages show the names and never a value.
+
+Each VM's git also takes the name and email this machine's git commits with (`git config --global user.name` and
+`user.email`), where the VM has none of its own.
 
 Without `GH_TOKEN` a VM can clone public repositories only and cannot push. Without a sign-in for its agent, the
 agent in a VM starts signed out.
@@ -83,7 +88,7 @@ agent in a VM starts signed out.
 - **Machines.** Each connected machine's card says **Can run VMs**, **Cannot run VMs yet** with the machine's own
   reasons, or **VMs off** with **How to turn on**. A machine that is not on Linux says **No VMs: they need Linux**.
   A machine with terminal access off, or running a reet from before VMs, says nothing. The card also lists the
-  machine's VMs, each with **Destroy…**, and a kept one with **Start it again**.
+  machine's VMs, each with **Destroy…**, and one that is kept or not answering with **Start it again**.
 - **Start an agent**, Home's launch bar, the planning board and its composer, and the desks. On a machine that can run
   VMs, **Runs** offers **In a reet microVM** and **On the machine**, with the VM chosen first. A project with a GitHub
   remote, or a folder on the machine, can go in a VM. See [Start an agent session](start-agent-session.md).
@@ -137,6 +142,13 @@ The VM's work never goes onto your branches by itself:
 - In a folder that is not a repository, or has no commit, it comes back as a patch file beside the folder,
   `FOLDER.reet-vm-NAME.patch`.
 
+What comes back is the branch the VM's copy of the folder has checked out, with its uncommitted changes, and the
+[Git LFS](https://git-lfs.com) files it added. Work the VM has anywhere else in that repository is not in it: another
+branch, another worktree, a repository inside the folder. When there is some, the bring refuses and names it, and the
+VM stays: check it out or push it there, then end the session again. A folder that shares its objects with another
+repository (`git clone --shared` or `--reference`) is refused before it is copied: run `git repack -ad` in it and remove
+`.git/objects/info/alternates` first.
+
 Either way a **Changes ready** item appears under **Waiting for you** on Home, in the bell, and on the project's
 page, with:
 
@@ -159,6 +171,12 @@ bring has been tried and failed, and never while a session runs on the VM.
 While a copy is away in a VM, the project it was copied from stays where it is: **Remove from reet** and moving the
 project to another machine or folder are refused (`PROJECT has a copy in a reet microVM. End its session first, so
 reet brings the work back here.`) until the copy's work has come back.
+
+A VM whose work came back and that could not be destroyed is not started again from the web: what was done there next
+would have nowhere to go. Destroy it on Machines, and start another from the work that came back.
+
+Removing the machine itself, or revoking it, takes its VMs with it. While one holds a copy's work, reet refuses and
+names the VM and the folder: destroy the VM first, so its work comes back, or choose **Remove and lose its work**.
 
 A merge is undone by git itself when git fails on its own. If reet has to stop git because it took too long, the
 folder may be part-merged, and the sentence says so: look at `git status` there.
@@ -234,7 +252,11 @@ the machine is unavailable).
 a reet from before this starts none from the web, and the page says why.
 
 A VM you shut down yourself with `reet agent vm stop NAME`, or that stopped when its machine restarted, is not said
-to be kept and has no **Start it again**: start it on the machine.
+to be kept. Its row says **not answering** after about five minutes and offers **Start it again** all the same.
+
+A VM that a start made and never finished with, as when reet itself was restarted in the middle of it, is destroyed
+after about an hour. VMs made on the machine with `reet agent vm start` are never removed that way. **Remove from reet**
+on a project that was cloned in a VM leaves the VM where it is, and says so: destroy it on Machines.
 
 A restart of the reet agent, as an update does, leaves its VMs running where systemd can give each VM's programs a
 scope of their own: an agent run as root, or as a user with their own service manager. Elsewhere, as for an agent
@@ -291,7 +313,10 @@ takes in another header or a query parameter names it in its route: `--to 'api.e
 allowed host is passed through unread. Anything else is refused with `reet: <host> is not allowed for this VM. It is
 waiting for you in reet.` Until the controller side lands, a refused host is only in the VM's `egress.log`:
 `~/.reet/vms/NAME/egress.log` in the home of the user the agent runs as. `reet agent vm status` shows whether each VM
-is running.
+is running, and any key a service refused the last time it was sent there.
+
+An opened connection's refusal is JSON with the line as its `message`, so `gh` and agents show it; git gets the line as
+text. The log names each host a VM connects to when the connection opens, and lists a repeated refusal once a minute.
 
 | Step | Command |
 | --- | --- |
@@ -300,19 +325,22 @@ is running.
 | Allow a host | `reet agent vm allow add HOST` |
 | Stop allowing one | `reet agent vm allow remove HOST` |
 | See the allowed hosts | `reet agent vm allow list` |
-| Change how many hosts a project may add | `reet agent vm allow --project-cap N` |
-| Send a sign-in only to some hosts | `reet agent vm signin set NAME --to HOST` (repeat `--to`) |
+| Change how many hosts a project may add (projects cannot add any yet) | `reet agent vm allow --project-cap N` |
+| Send a sign-in only to some hosts | `reet agent vm signin set NAME --to HOST` (repeat `--to`; `HOST/PATH` for one path and what is beneath it) |
 | Hand a sign-in as it is, with no stand-in | `reet agent vm signin set NAME --plain` |
 | Start one kept VM unfenced, once | `reet agent vm start NAME --unfenced-once` |
 
 `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` go to `api.anthropic.com`, and `GH_TOKEN` to `github.com`, `api.github.com` and
-`uploads.github.com`. `ANTHROPIC_CUSTOM_HEADERS` is handed plain. Any other sign-in needs a route or `--plain` before
+`uploads.github.com`, and `OPENAI_API_KEY` to `api.openai.com`. `ANTHROPIC_CUSTOM_HEADERS` is handed plain. Any other sign-in needs a route or `--plain` before
 `fence on` will go ahead. A newly fenced machine allows the hosts Claude Code, GitHub, the usual package registries
-and Ubuntu's apt archive need. `sudo` keeps the proxy settings, and apt uses the proxy, so `sudo apt-get install`
+and Ubuntu's apt archive need, GitHub's release downloads and Git LFS files among them. A machine fenced before those
+two were in the list keeps the list it has: add `release-assets.githubusercontent.com`,
+`github-cloud.githubusercontent.com` and `github-cloud.s3.amazonaws.com` with `allow add`. `sudo` keeps the proxy settings, and apt uses the proxy, so `sudo apt-get install`
 works in a fenced VM.
 
 A kept VM is handed the same stand-in keys each time it starts, so a login it saved (`gh auth login`, a git credential
-store) still works after a restart, and after you change the real key. The stand-ins are kept in the VM's
+store) still works after a restart, and after you change the real key. A fenced VM that is running takes a new value
+from its next request, unless you also changed where the key goes: that takes effect at its next start. When GitHub refuses this machine's `gh` sign-in, reet asks `gh` for the one it has now. The stand-ins are kept in the VM's
 `~/.reet/vms/NAME/vm.json`; the real keys never are.
 
 A fenced VM reaches its controller unread, at the host and port the machine was enrolled with, even on your LAN, a
@@ -338,7 +366,13 @@ has the open network and real keys it had before.
 ## Limits
 
 A machine runs 2 VMs at once by default, each with 2 CPUs, 4 GiB of memory and a disk that can grow to 20 GiB.
-`reet agent vm limits --vms N --cpus N --memory-mib N --disk-gib N` changes them.
+`reet agent vm limits --vms N --cpus N --memory-mib N --disk-gib N` changes them, for VMs started from then on, up to
+the CPUs and memory the machine has.
+
+A machine makes and ends one VM at a time, so a start that finds it busy waits up to three minutes for its turn. No VM is
+started while the machine has less than about 5 % of its memory available or its programs are often held up waiting for
+memory, and no new VM or template is made with less than 5 GiB, or 5 % of a small disk, free. If the disk fills up all
+the same, the VMs on it are paused and `reet agent vm status` says so: free some space and stop, then start, each one.
 
 ## Turn it off
 

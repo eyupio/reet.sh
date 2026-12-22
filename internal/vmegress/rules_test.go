@@ -147,10 +147,11 @@ func TestARouteMayNameMoreHeadersAndQueryParameters(t *testing.T) {
 }
 
 // The base list is there so the usual installs work: apt from Ubuntu's archive and its country mirrors, and cargo,
-// whose index and downloads are on their own hosts.
-func TestTheBaseListLetsAptAndCargoWork(t *testing.T) {
+// whose index and downloads are on their own hosts, as GitHub's releases and git LFS files are.
+func TestTheBaseListLetsAptCargoAndGitHubDownloadsWork(t *testing.T) {
 	r := Rules{Allow: BaseList}
-	for _, h := range []string{"archive.ubuntu.com", "gb.archive.ubuntu.com", "security.ubuntu.com", "index.crates.io", "static.crates.io"} {
+	for _, h := range []string{"archive.ubuntu.com", "gb.archive.ubuntu.com", "security.ubuntu.com", "index.crates.io", "static.crates.io",
+		"release-assets.githubusercontent.com", "github-cloud.githubusercontent.com", "github-cloud.s3.amazonaws.com"} {
 		if v, line := r.Decide(h, 443); v != Splice {
 			t.Errorf("%s: got %v %q, want Splice", h, v, line)
 		}

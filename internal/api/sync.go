@@ -136,6 +136,9 @@ func (s *server) forgetMachine(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
+	if s.refuseLosingCopies(w, uid, ids, r.URL.Query().Get("discard_work") == "1") {
+		return
+	}
 	// A host's VMs are removed with it: their sessions are ended and their connections cut as its own are.
 	for _, id := range slices.Clone(ids) {
 		vms, _ := s.st.VMsOf(uid, id)

@@ -777,3 +777,13 @@ test('a project\'s VM choice is read from its machine and its own remote', () =>
   assert.equal(vmFor(vmList[0], vmMachines)?.offer, true)
   assert.equal(vmFor(vmList[0], [])?.offer, undefined)
 })
+
+test('a session can start in a kept microVM, which it starts again', () => {
+  const kept = { ...machine('m-studio', 'vm-1', {}, false), kept: true }
+  const all = [kept, machines[1]]
+  assert.equal(startable(choice(), projects, all, profile), null)
+  assert.equal(startable(choice({ projectIds: ['p-reet', 'p-site'] }), projects, all, profile), null)
+  // Offline without being kept is still only waited for.
+  assert.match(startable(choice(), projects, [{ ...kept, kept: false }], profile), /reconnecting/)
+  assert.match(startable(choice(), projects, [{ ...kept, capabilities: caps({ terminalEnabled: false }) }], profile), /Enable terminal access/)
+})

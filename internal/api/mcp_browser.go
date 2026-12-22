@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"net/http"
 
 	"github.com/eyupio/reet.sh/internal/store"
@@ -11,15 +10,7 @@ import (
 var mcpInputSchemas = func() map[string]*jsonschema.Resolved {
 	out := map[string]*jsonschema.Resolved{}
 	for _, tool := range mcpToolDefinitions {
-		raw, err := json.Marshal(tool.InputSchema)
-		if err != nil {
-			panic(err)
-		}
-		var schema jsonschema.Schema
-		if err = json.Unmarshal(raw, &schema); err != nil {
-			panic(err)
-		}
-		resolved, err := schema.Resolve(&jsonschema.ResolveOptions{ValidateDefaults: true})
+		resolved, err := tool.InputSchema.(*jsonschema.Schema).Resolve(&jsonschema.ResolveOptions{ValidateDefaults: true})
 		if err != nil {
 			panic(err)
 		}

@@ -4,9 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
-	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -28,15 +26,9 @@ func gafferToolDefinitions() []*mcp.Tool {
 		if tool.Name != startAgentSessionTool {
 			continue
 		}
-		schema, ok := tool.InputSchema.(map[string]any)
-		if !ok {
-			panic("reet_start_agent_session's schema is not an object")
-		}
-		clone := *tool
-		schema = maps.Clone(schema)
-		required, _ := schema["required"].([]any)
-		schema["required"] = slices.DeleteFunc(slices.Clone(required), func(v any) bool { return v == "request_id" })
-		clone.InputSchema = schema
+		clone, schema := *tool, *tool.InputSchema.(*jsonschema.Schema)
+		schema.Required = slices.DeleteFunc(slices.Clone(schema.Required), func(v string) bool { return v == "request_id" })
+		clone.InputSchema = &schema
 		out[i] = &clone
 	}
 	return out
@@ -53,12 +45,7 @@ func gafferToolSchema(name string) (*jsonschema.Resolved, bool) {
 var gafferStartSchema = func() *jsonschema.Resolved {
 	for _, tool := range gafferToolDefinitions() {
 		if tool.Name == startAgentSessionTool {
-			raw, _ := json.Marshal(tool.InputSchema)
-			var schema jsonschema.Schema
-			if err := json.Unmarshal(raw, &schema); err != nil {
-				panic(err)
-			}
-			resolved, err := schema.Resolve(&jsonschema.ResolveOptions{ValidateDefaults: true})
+			resolved, err := tool.InputSchema.(*jsonschema.Schema).Resolve(&jsonschema.ResolveOptions{ValidateDefaults: true})
 			if err != nil {
 				panic(err)
 			}

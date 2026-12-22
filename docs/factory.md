@@ -53,7 +53,8 @@ Adding to an existing outcome keeps its own decision and approval settings.
 4. Set **Approvals**, **When a stage stops**, **Merge** and the limits, described below, then choose **Review**. The first
    three are always open. On the sheet, **Change** beside the limits opens limits, reports and trust in place, and **Done**
    folds them away.
-   Check the project, machine, stage assignments and permissions on Confirm. **Approve and start** launches the plan.
+   Check the project, machine, stage assignments and permissions on Confirm. The three choices are open there as well, and
+   one changed there needs no step back. **Approve and start** launches the plan.
    With several pipelines, each one's stages are folded under **Who does each stage**. They open by themselves when a
    stage will start on something other than what you chose. The buttons of every step stay at the foot of the window.
 

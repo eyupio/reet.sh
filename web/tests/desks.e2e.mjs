@@ -3392,6 +3392,8 @@ try {
       await expect(page.getByRole('dialog', { name: 'New shell' })).toBeVisible()
       await expect(page.getByRole('dialog', { name: 'New shell' }).getByLabel('Machine').locator('option')).toHaveText(['studio'])
       await page.keyboard.press('Escape')
+      // The desk saves a moment after a change: a save still to come would land on the next part's fresh desk.
+      await expect.poll(() => lastDoc()?.tabs.length).toBe(4)
     } finally { for (const k of ['repoClone', 'vmMake', 'vmEnd', 'vmHost']) delete machines[0].capabilities[k] }
     console.log('ok - a VM session started from a desk is on the desk, named for its host')
   }

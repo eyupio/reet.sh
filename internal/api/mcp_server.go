@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/eyupio/reet.sh/internal/store"
@@ -30,8 +31,28 @@ var mcpToolDefinitions = func() []*mcp.Tool {
 	if err := json.Unmarshal(mcpToolJSON, &tools); err != nil {
 		panic(err)
 	}
+	for _, tool := range tools {
+		tool.InputSchema, tool.OutputSchema = mcpSchema(tool.InputSchema), mcpSchema(tool.OutputSchema)
+	}
 	return tools
 }()
+
+// mcpSchema parses a tool's schema once. The SDK's cache (hostedMCP) is keyed by *jsonschema.Schema: left as the map
+// it was read into, a schema is resolved again on every request.
+func mcpSchema(read any) any {
+	if read == nil {
+		return nil
+	}
+	raw, err := json.Marshal(read)
+	if err != nil {
+		panic(err)
+	}
+	schema := new(jsonschema.Schema)
+	if err := json.Unmarshal(raw, schema); err != nil {
+		panic(err)
+	}
+	return schema
+}
 
 const mcpServerInstructions = "reet.sh gives you this account’s skill library, its shared context and, with management scope, its Factory. " +
 	"Read before you change: list tools and read one record before acting on it. A refusal is a rule, not a failure to retry: " +

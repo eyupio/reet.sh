@@ -200,6 +200,9 @@ func TestMain(m *testing.M) {
 		if file := os.Getenv("REET_TEST_SIGNINS"); file != "" {
 			handedSignInsFile = file
 		}
+		if port := os.Getenv("REET_TEST_VMPORT"); port != "" {
+			vmGuestPort = port
+		}
 		fmt.Fprintln(os.Stderr, RunWithHandedEnv(os.Args[2:]))
 		os.Exit(1)
 	}

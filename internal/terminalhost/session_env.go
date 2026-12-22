@@ -33,6 +33,9 @@ func RunWithHandedEnv(args []string) error {
 		home, _ := os.UserHomeDir()
 		dir, _ := os.Getwd()
 		PrepareClaude(home, dir)
+		if slices.Contains(args[2:], launchPresets["claude"].yoloArgs[0]) {
+			acceptClaudeYolo(home, dir)
+		}
 		handed = slices.DeleteFunc(handed, func(e string) bool { return strings.HasPrefix(e, claudeKeyName+"=") })
 	}
 	if err := syscall.Exec(args[1], args[1:], append(env, handed...)); err != nil {

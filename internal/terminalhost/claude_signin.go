@@ -39,19 +39,9 @@ func PrepareClaude(home, dir string) {
 	}
 	handed := handedSignIns()
 	token, key := handed[claudeTokenName], handed[claudeKeyName]
-	folder, profile := filepath.Join(home, ".claude"), filepath.Join(home, ".claude.json")
-	if named := os.Getenv("CLAUDE_CONFIG_DIR"); named != "" {
-		// Claude Code keeps both files in the folder it names, which it resolves where it starts: in dir.
-		if !filepath.IsAbs(named) {
-			named = filepath.Join(dir, named)
-		}
-		if !filepath.IsAbs(named) {
-			return
-		}
-		folder, profile = named, filepath.Join(named, ".claude.json")
-		if os.MkdirAll(folder, 0o700) != nil {
-			return
-		}
+	folder, profile, ok := claudeFiles(home, dir)
+	if !ok {
+		return
 	}
 	// What reet wrote for a sign-in no longer handed goes: the key by the mark kept beside it, the subscription by its
 	// renewal token. A sign-in made in the VM stays.
@@ -117,6 +107,31 @@ func PrepareClaude(home, dir string) {
 			})
 		}
 	}
+}
+
+// acceptClaudeYolo answers, in a VM, the warning Claude Code shows before its first session that skips permissions:
+// the person said yes to YOLO for this session in reet. On an ordinary machine Claude Code still asks.
+func acceptClaudeYolo(home, dir string) {
+	if !inVM() || home == "" {
+		return
+	}
+	if folder, _, ok := claudeFiles(home, dir); ok && os.MkdirAll(folder, 0o700) == nil {
+		editClaudeJSON(filepath.Join(folder, "settings.json"), func(doc map[string]any) { doc["skipDangerousModePermissionPrompt"] = true })
+	}
+}
+
+// claudeFiles is the folder of Claude Code's files and the path of its .claude.json, for one started in dir. A folder
+// that CLAUDE_CONFIG_DIR names is made; ok is false when it cannot be.
+func claudeFiles(home, dir string) (folder, profile string, ok bool) {
+	named := os.Getenv("CLAUDE_CONFIG_DIR")
+	if named == "" {
+		return filepath.Join(home, ".claude"), filepath.Join(home, ".claude.json"), true
+	}
+	// Claude Code keeps both in the folder it names, which it resolves where it starts: in dir.
+	if !filepath.IsAbs(named) {
+		named = filepath.Join(dir, named)
+	}
+	return named, filepath.Join(named, ".claude.json"), filepath.IsAbs(named) && os.MkdirAll(named, 0o700) == nil
 }
 
 // editClaudeJSON applies edit to the JSON object at path, or to an empty one when there is no file, and writes it

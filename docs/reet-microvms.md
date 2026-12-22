@@ -80,6 +80,9 @@ out again before the next session. reet's pages show the names and never a value
 Each VM's git also takes the name and email this machine's git commits with (`git config --global user.name` and
 `user.email`), where the VM has none of its own.
 
+A session started with YOLO in a VM does not stop at Claude Code's own "Bypass Permissions" warning: you said yes in
+reet. On the machine itself Claude Code still shows it.
+
 Without `GH_TOKEN` a VM can clone public repositories only and cannot push. Without a sign-in for its agent, the
 agent in a VM starts signed out.
 

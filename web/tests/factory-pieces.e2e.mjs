@@ -749,6 +749,30 @@ try{
   }finally{await w.context.close()}
  }
  console.log('ok - a pipeline waiting for its turn starts next, or is stopped before it begins')
+ // The queue is paused and resumed for the whole Factory, and says so while it is.
+ for(const [width,theme] of [[1440,'light'],[390,'dark']]){
+  const sent=[];let paused=false
+  const {w,page}=await open(width,{theme,tweak:f=>{
+   f.routes['/api/v2/gaffer/outcomes']=()=>({outcomes:[f.outcome],queuePaused:paused})
+   f.routes['/api/v2/gaffer/queue']=request=>{const input=request.postDataJSON();sent.push(input);paused=input.paused;return{queuePaused:paused}}
+  }})
+  try{
+   const pause=page.getByRole('button',{name:'Pause queue',exact:true}),banner=page.getByRole('region',{name:'Queue paused',exact:true})
+   await expect(pause).toBeVisible();await expect(banner).toHaveCount(0)
+   await pause.click()
+   await expect(banner).toContainText('No new pipeline or stage starts until you resume it.');await expect(pause).toHaveCount(0)
+   const resume=banner.getByRole('button',{name:'Resume queue',exact:true})
+   if(width<1000)expect((await resume.boundingBox()).height).toBeGreaterThanOrEqual(44)
+   expect(await sideways(page)).toBeLessThanOrEqual(width)
+   await page.screenshot({path:`${shots}/paused-${width}-${theme}.png`})
+   await page.reload();await expect(banner).toBeVisible()
+   await resume.click()
+   await expect(banner).toHaveCount(0);await expect(pause).toBeVisible()
+   expect(sent).toEqual([{paused:true},{paused:false}])
+   expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
+  }finally{await w.context.close()}
+ }
+ console.log('ok - the queue is paused and resumed')
  // The five captures kept in docs/images/ui, at twice the pixel density and as the person sees the screen (not full page,
  // so the fixed bars sit where they are). Saved only when REET_UI_SCREENSHOTS names a folder.
  if(process.env.REET_UI_SCREENSHOTS){

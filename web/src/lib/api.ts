@@ -446,7 +446,10 @@ export async function reviewGafferOutcome(o: Pick<GafferOutcome, 'id' | 'revisio
 /** The person approving the merge of a pipeline that is ready. Nothing merges without this or the pipeline's own auto-merge. */
 /** Approves a pipeline's merge. The same `requestId` again, after a lost answer, returns the approval already recorded. */
 export async function approveGafferMerge(o: Pick<GafferOutcome, 'id' | 'revision'>, key: string, requestId?: string, signal?: AbortSignal): Promise<GafferOutcome> { return (await req(`/api/v2/gaffer/outcomes/${encodeURIComponent(o.id)}/sessions/${encodeURIComponent(key)}/merge`, { method: 'POST', body: json({ revision: o.revision, confirmed: true, ...(requestId ? { requestId } : {}) }), signal })).json() }
-export async function listGafferOutcomes(signal?: AbortSignal, quiet = false): Promise<GafferOutcome[]> { return (await (await req('/api/v2/gaffer/outcomes', { signal, cache: 'no-store' }, quiet)).json()).outcomes }
+export async function listGafferOutcomes(signal?: AbortSignal, quiet = false): Promise<GafferOutcome[]> { return (await readGafferFactory(signal, quiet)).outcomes }
+/** The account's outcomes, and whether its queue is paused: nothing new starts until it is resumed. */
+export async function readGafferFactory(signal?: AbortSignal, quiet = false): Promise<{ outcomes: GafferOutcome[]; queuePaused?: boolean }> { return (await req('/api/v2/gaffer/outcomes', { signal, cache: 'no-store' }, quiet)).json() }
+export async function pauseGafferQueue(paused: boolean): Promise<void> { await req('/api/v2/gaffer/queue', { method: 'PUT', body: json({ paused }) }) }
 /** What the person, Gaffer and the controller did to an outcome's pipelines, newest first, from the activity log. */
 export async function listGafferOutcomeHistory(id: string, signal?: AbortSignal): Promise<Event[]> { return (await (await req(`/api/v2/gaffer/outcomes/${encodeURIComponent(id)}/history`, { signal, cache: 'no-store' })).json()).events }
 export async function getGafferOutcome(id: string, signal?: AbortSignal): Promise<GafferOutcome> { return (await req(`/api/v2/gaffer/outcomes/${encodeURIComponent(id)}`, { signal, cache: 'no-store' })).json() }

@@ -555,6 +555,17 @@ starts on **No limit**. Set it to 1 and the Factory works through what you appro
 - Pipelines in microVMs count against the machine that hosts them.
 - **Stop starting sessions** takes an outcome's waiting pipelines out of the queue.
 
+### Pause the queue, and machines that are away
+
+**Pause queue**, at the top of the Factory, has nothing new start: no pipeline and no next stage, on any machine. Agents
+already at work go on, and what they finish waits for you or for its next stage. The Factory says it is paused, also after
+a restart, until you choose **Resume queue**. Then what waited starts by itself. A launch reet is **Not sure** started is
+still checked while the queue is paused, since its session may already be running.
+
+A pipeline whose machine is not connected waits for it, named on its card, and starts by itself when the machine is back,
+however long that takes. **Stop it** in its Details if you no longer want it. A machine that is locked, was removed or has
+remote sessions off is not waited for: the pipeline fails and says why.
+
 ### Start a pipeline after another
 
 Pipelines of an outcome start together. To have one wait, set **Starts** on its row of the plan to **After** a pipeline above

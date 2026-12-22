@@ -34,6 +34,7 @@ func (s *server) registerGafferOutcomeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/check", access(s.gafferOutcomeCheck))
 	mux.HandleFunc("GET /api/v2/gaffer/outcomes/{id}", access(s.gafferOutcome))
 	mux.HandleFunc("POST /api/v2/gaffer/work-orders/check", access(s.gafferWorkOrderCheck))
+	mux.HandleFunc("PUT /api/v2/gaffer/queue", access(s.gafferQueuePause))
 	mux.HandleFunc("GET /api/v2/gaffer/crew-options", access(s.gafferCrewOptions))
 	mux.HandleFunc("GET /api/v2/gaffer/outcomes/{id}/work-report", access(s.gafferWorkReport))
 	mux.HandleFunc("GET /api/v2/gaffer/outcomes/{id}/history", access(s.gafferOutcomeHistory))
@@ -88,8 +89,34 @@ func (s *server) gafferOutcomes(w http.ResponseWriter, r *http.Request) {
 		gafferOutcomeError(w, err)
 		return
 	}
+	paused, err := s.gafferProviders.QueuePaused(s.uid(r))
+	if err != nil {
+		gafferOutcomeError(w, err)
+		return
+	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, map[string]any{"outcomes": rows})
+	writeJSON(w, 200, map[string]any{"outcomes": rows, "queuePaused": paused})
+}
+
+// gafferQueuePause pauses the account's Factory queue, or resumes it.
+func (s *server) gafferQueuePause(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Paused *bool `json:"paused"`
+	}
+	if !decodeStrictJSON(w, r, 256, &in, "That choice is invalid.") {
+		return
+	}
+	if in.Paused == nil {
+		writeErr(w, 400, "Say whether the queue is paused.")
+		return
+	}
+	if err := s.gafferProviders.PauseQueue(s.uid(r), *in.Paused); err != nil {
+		gafferOutcomeError(w, err)
+		return
+	}
+	s.eventRequest(r, "gaffer-queue-paused", "", map[string]any{"paused": *in.Paused})
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, map[string]any{"queuePaused": *in.Paused})
 }
 
 func (s *server) gafferOutcome(w http.ResponseWriter, r *http.Request) {
@@ -956,6 +983,31 @@ func (o outcomeStarter) SetOutcomeSessionYolo(ctx context.Context, uid int64, se
 		return errors.New("Remote sessions are disabled on this controller.")
 	}
 	return o.s.terminals.SetChatYolo(ctx, uid, sessionID, on)
+}
+
+// OutcomeMachineAway names a machine of the account that is not connected now.
+// One that is locked, removed or has remote sessions off is not away: waiting
+// would not help, and the launch says what would.
+func (o outcomeStarter) OutcomeMachineAway(uid int64, agentID string) string {
+	s := o.s
+	if !s.terminalEnabled() || s.terminals == nil || s.terminals.Ready(uid, agentID) || s.terminals.Locked(uid, agentID) {
+		return ""
+	}
+	if status, ok := s.healthHub.Status(uid, agentID); ok && status.Connected {
+		if caps, err := s.st.RemoteCapabilitiesFor(uid, agentID); err == nil && !caps.Capabilities.TerminalEnabled {
+			return ""
+		}
+	}
+	agents, err := s.st.SyncAgentsToStartOnFor(uid)
+	if err != nil {
+		return ""
+	}
+	for _, a := range agents {
+		if a.ID == agentID {
+			return a.Host
+		}
+	}
+	return ""
 }
 
 // EndOutcomeSession ends a session a pipeline has finished with, the way the

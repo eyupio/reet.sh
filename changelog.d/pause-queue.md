@@ -1,0 +1,2 @@
+- **Pause the Factory queue**: **Pause queue** has no new pipeline or stage start until you resume it. Agents at work go on.
+- Work queued for a machine that is not connected now waits for it and starts when it is back, instead of failing.

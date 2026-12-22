@@ -3,7 +3,7 @@
   // and what is finished, beside the detail of the one chosen (on a narrow screen, the detail is a screen of its own).
   // Reading the page starts nothing; the only things that act are the buttons, and each says what it does.
   import { onMount, tick } from 'svelte'
-  import { addGafferPipelines, getWorkReport, listGafferOutcomeHistory, type Event as ActivityEvent, sendGafferPipelineBack, setGafferPipelineAutoMerge, getGafferSettings, getProfile, getYoloSetting, archiveGafferOutcome, restoreGafferOutcome, deleteGafferOutcome, archiveGafferPipeline, restoreGafferPipeline, deleteGafferPipeline, listGafferGoals, listGafferOutcomes, reviewGafferOutcome, setGafferOutcomeAutomation, setGafferOutcomeYolo, answerGafferApproval, stopGafferOutcome, type GafferGoalOverview, type GafferOutcome as Outcome, type GafferOutcomeSession, type YoloSetting } from '../api'
+  import { addGafferPipelines, pauseGafferQueue, readGafferFactory, getWorkReport, listGafferOutcomeHistory, type Event as ActivityEvent, sendGafferPipelineBack, setGafferPipelineAutoMerge, getGafferSettings, getProfile, getYoloSetting, archiveGafferOutcome, restoreGafferOutcome, deleteGafferOutcome, archiveGafferPipeline, restoreGafferPipeline, deleteGafferPipeline, listGafferGoals, reviewGafferOutcome, setGafferOutcomeAutomation, setGafferOutcomeYolo, answerGafferApproval, stopGafferOutcome, type GafferGoalOverview, type GafferOutcome as Outcome, type GafferOutcomeSession, type YoloSetting } from '../api'
   import { CATALOGUE } from '../catalogue'
   import { chatAnswer, chatToolName, folderProjectList, listFolderProjects, listProjectGroups, machineHealth, terminalMachines, terminalSessions, TerminalError, type FolderProject, type ProjectGroup, type TerminalSession } from '../terminal/api'
   import { UnauthorizedError } from '../api'
@@ -52,6 +52,7 @@
   let welcome = $state<FactoryWelcome>()
   // Carries out a pipeline's choice, and holds the dialogs those choices open.
   let choices = $state<PipelineChoices>()
+  let queuePaused = $state(false), pausing = $state(false)
   let busy = $state(false), notice = $state(''), bad = $state(false), floorKey = $state(0)
   // The template just saved, linked from its notice while that notice is the one shown.
   let savedTemplate = $state<{ id: string; notice: string } | null>(null)
@@ -178,12 +179,23 @@
     const current = controller, mine = ++epoch, startedAt = Date.now()
     reading = startedAt
     try {
-      const [owned, view] = await Promise.all([listGafferOutcomes(current.signal), listGafferGoals(current.signal)])
+      const [{ outcomes: owned, queuePaused: paused }, view] = await Promise.all([readGafferFactory(current.signal), listGafferGoals(current.signal)])
       if (mine !== epoch) return
-      records = owned; goals = view.goals; readAt = view.readAt; error = ''
+      records = owned; queuePaused = !!paused; goals = view.goals; readAt = view.readAt; error = ''
       onread?.(owned, view.goals, startedAt)
     } catch (e) { if (mine === epoch && !current.signal.aborted) error = e instanceof Error ? e.message : 'The factory could not be read.' }
     finally { if (mine === epoch) { loading = false; reading = 0 } }
+  }
+  // A pause starts no new session, not even a next stage; the sessions at work go on.
+  async function pauseQueue(paused: boolean) {
+    if (pausing) return
+    pausing = true; notice = ''; bad = false
+    try { await pauseGafferQueue(paused); queuePaused = paused; if (!paused) notice = 'The queue is resumed. Waiting work starts by itself.' }
+    catch (e) {
+      if (signedOut(e)) { life.abort(); onsignedout?.(new UnauthorizedError()); return }
+      notice = e instanceof Error ? e.message : paused ? 'The queue was not paused.' : 'The queue was not resumed.'; bad = true
+    } finally { pausing = false }
+    await load()
   }
   async function loadSetup() {
     try {
@@ -736,6 +748,7 @@
         <button class="btn quiet" type="button" bind:this={templatesButton} onclick={() => { templateWanted = ''; templatesOpen = true }}>Templates</button>
         <a class="btn quiet" href="/factory/pathways">Pathways</a>
         <a class="btn quiet" href="/account/gaffer">Your Gaffer settings</a>
+        {#if records.length && !queuePaused}<button class="btn quiet" type="button" disabled={pausing} onclick={() => void pauseQueue(true)}>Pause queue</button>{/if}
         {#if loading || error || records.length || (scope && (listed.length || scope.kind !== 'project'))}<button class="btn primary" type="button" bind:this={outcomeButton} onclick={() => openOutcome()}>New Factory outcome</button>{/if}
       </div>
     </header>
@@ -743,6 +756,7 @@
     {#if scope}<p class="scope"><span>Showing <strong>{scopeName}</strong>{scope.kind === 'project' ? '. A new outcome starts in this project.' : '.'}</span> <button type="button" class="btn quiet" onclick={() => (scope = null)}>Show all projects</button></p>{/if}
   {/if}
   {#if notice}<div class="notice" class:bad><p role={bad ? 'alert' : 'status'}>{notice}{#if savedTemplate?.notice === notice}{' '}<button class="inline" type="button" onclick={() => { templateWanted = savedTemplate!.id; templatesOpen = true }}>Open it in Templates</button>{/if}</p><button class="inline" type="button" aria-label="Dismiss this message" onclick={() => notice = ''}>Dismiss</button></div>{/if}
+  {#if queuePaused}<section class="notice" aria-label="Queue paused"><p><strong>The queue is paused.</strong> No new pipeline or stage starts until you resume it. Agents already at work go on.</p><button class="btn" type="button" disabled={pausing} onclick={() => void pauseQueue(false)}>Resume queue</button></section>{/if}
   {#if error && records.length}<p role="alert" class="warning">{error} Showing the last successful read.</p>{/if}
 
   {#if setup && !ready && !detailOpen}<section class="setup" aria-label="Set up your factory">
@@ -819,7 +833,7 @@
   .top{display:flex;align-items:center;justify-content:space-between;gap:12px 20px;flex-wrap:wrap}.identity{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 18px;min-width:0;flex:1 1 320px}.counts{font-size:0.9375rem}
   .top-actions{display:flex;gap:8px;flex-wrap:wrap}.top-actions .btn{min-height:44px;text-decoration:none;display:inline-flex;align-items:center}
   /* What an action did, in the flow under the head: it never covers what it is about. */
-  .notice{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);box-shadow:var(--shadow)}.notice.bad{border-color:var(--bad);color:var(--bad)}.notice p{min-width:0}.notice .inline{flex:none}
+  .notice{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);box-shadow:var(--shadow)}.notice.bad{border-color:var(--bad);color:var(--bad)}.notice p{min-width:0}.notice .inline,.notice .btn{flex:none}@media(pointer:coarse){.notice .btn{min-height:44px}}
   .setup{display:grid;grid-template-columns:auto 1fr;gap:16px;padding:16px;border:1px solid var(--line);border-radius:14px;background:var(--tint)}.setup-body{display:grid;gap:12px;min-width:0}.setup ol{list-style:none;margin:0;padding:0;display:grid;gap:10px}.setup li{display:grid;grid-template-columns:auto 1fr;gap:10px;align-items:start}.setup li p{color:var(--muted)}.tick{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;border:1px solid var(--line-strong);font-size:0.875rem;font-variant-numeric:tabular-nums}.setup li.done .tick{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}.setup a{color:var(--accent-text);font-weight:600}
   .empty{padding:28px 20px;border:1px dashed var(--line-strong);border-radius:14px;display:grid;gap:8px;text-align:center;justify-items:center}.empty p{color:var(--muted);max-width:56ch}
   /* The list, and beside it on a wide screen the chosen pipeline. Each scrolls by itself within the window, so the

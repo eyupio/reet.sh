@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 
 	"github.com/eyupio/reet.sh/internal/skillbuddy"
@@ -905,6 +906,27 @@ func (s *Store) SetGafferCrewFor(uid int64, crew GafferCrew) (GafferCrew, error)
 	}
 	_, err = s.db.Exec(`INSERT INTO gaffer_crew(user_id,updated_at,data) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET updated_at=excluded.updated_at,data=excluded.data`, uid, crew.UpdatedAt, string(raw))
 	return crew, err
+}
+
+// Kept apart from the crew, so saving the crew never resumes the queue and
+// pausing never counts as having saved a crew.
+func gafferQueuePausedKey(uid int64) string {
+	return "gaffer_queue_paused_" + strconv.FormatInt(uid, 10)
+}
+
+// GafferQueuePausedFor reports whether the account's Factory queue is paused.
+func (s *Store) GafferQueuePausedFor(uid int64) (bool, error) {
+	value, err := s.GetSetting(gafferQueuePausedKey(uid))
+	return value == "1", err
+}
+
+// SetGafferQueuePausedFor pauses the account's Factory queue, or resumes it.
+func (s *Store) SetGafferQueuePausedFor(uid int64, paused bool) error {
+	value := ""
+	if paused {
+		value = "1"
+	}
+	return s.SetSetting(gafferQueuePausedKey(uid), value)
 }
 
 // ValidGafferOutcomeID reports whether id has the form of an outcome's id.

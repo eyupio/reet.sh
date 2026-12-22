@@ -3,6 +3,7 @@ package terminalhost
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -178,5 +179,34 @@ func TestASignInNoLongerHandedIsTakenOutOfTheVM(t *testing.T) {
 	PrepareClaude(home, "/w")
 	if doc := readJSON(t, creds); doc["claudeAiOauth"] != nil {
 		t.Fatalf("the removed subscription is still there: %v", doc)
+	}
+}
+
+// A session started with YOLO in a VM has had its yes in reet: Claude Code does not ask for another. One started
+// without it still would, and so does an ordinary machine.
+func TestAYoloSessionInAVMAcceptsClaudeCodesOwnWarning(t *testing.T) {
+	const accepted = "skipDangerousModePermissionPrompt"
+	claude := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(claude, []byte("#!/bin/sh\ncat \"$CLAUDE_CONFIG_DIR/settings.json\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	run := func(port, folder string, args ...string) string {
+		cmd := exec.Command(os.Args[0], append([]string{SessionEnvCommand, "--", claude}, args...)...)
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + t.TempDir(), "CLAUDE_CONFIG_DIR=" + folder, "REET_TEST_VMPORT=" + port}
+		out, _ := cmd.CombinedOutput()
+		return string(out)
+	}
+	asVM(t)
+	vm, folder, yolo := vmGuestPort, t.TempDir(), launchPresets["claude"].yoloArgs
+	writeJSON(t, filepath.Join(folder, "settings.json"), `{"theme":"dark"}`)
+	if out := run(vm, folder, "--model", "m"); strings.Contains(out, accepted) {
+		t.Fatalf("without YOLO: %s", out)
+	}
+	if out := run("", folder, yolo...); strings.Contains(out, accepted) {
+		t.Fatalf("on an ordinary machine: %s", out)
+	}
+	run(vm, folder, yolo...)
+	if doc := readJSON(t, filepath.Join(folder, "settings.json")); doc[accepted] != true || doc["theme"] != "dark" {
+		t.Fatalf("settings %v", doc)
 	}
 }

@@ -265,3 +265,11 @@ test('a pipeline is blocked only once the one it starts after has stopped short 
   assert.equal(gone.why, 'Why.')
   assert.deepEqual(gone.need.choices.map(choice => choice.id), ['start-anyway', 'stop-waiting'])
 })
+
+test('a pipeline in line for a machine that is away names it, and asks nothing of the person', () => {
+  const record = { id: 'o1', objective: 'x', projectId: 'p', agentId: 'm1', sessions: [piece('a', 'waiting', { place: 'waiting' }), piece('b', 'waiting', { place: 'after', after: 'a' })] }
+  const items = f.factoryItems([record], new Map(), new Set(), new Map([['m1', 'Workshop']]))
+  assert.deepEqual(items.map(i => i.chip), ['Waiting for Workshop', 'Waiting its turn'])
+  assert.deepEqual(items.map(i => i.section), ['working', 'working'])
+  assert.equal(f.factoryItems([record], new Map())[0].chip, 'Waiting its turn')
+})

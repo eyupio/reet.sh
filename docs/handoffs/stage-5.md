@@ -20,7 +20,7 @@ fragment where a person would notice, merge when green and reviewed.
 | 5A-1 A limit on the pipelines that work at once on a machine | QUEUE-LIMIT-5A | Merged in #1305 |
 | 5A-2 A pipeline starts after another is done | START-AFTER-5A | Merged in #1309 |
 | 5A-3 Start next: the person moves a waiting pipeline to the front | START-NEXT-5A | Merged in #1311 |
-| 5A-4 A machine that is away keeps its queue waiting, and the person can pause the queue | | Planned |
+| 5A-4 A machine that is away keeps its queue waiting, and the person can pause the queue | PAUSE-AWAY-5A | Merged in #PRNUM |
 | 5A-5 The queue's fixture: a backlog drains once through a restart, a failure and a cancellation | | Planned |
 | Checkpoint C supervised trial | CHECKPOINT-C-PLAN | Not run. The person runs it, before 5B |
 | 5B GitHub issue intake for one repository | | After checkpoint C. Plan it with the person first |
@@ -38,8 +38,8 @@ Factory's own pipelines, in the record they already have. There is no second sto
 2. **5A-2 After another.** `GafferOutcomeSession.After`: a pipeline of the same outcome that must be done first. Only one
    planned before it, so no two can wait for each other.
 3. **5A-3 Start next.** One action on a waiting pipeline. Work that has begun still goes first.
-4. **5A-4 Away and paused.** Today a machine that is not connected fails each waiting pipeline in turn, as it did without a
-   queue. Those should keep waiting. A visible pause starts nothing new and leaves work in hand alone.
+4. **5A-4 Away and paused.** The person chose on 22 December 2026: queued work waits for a machine that is away and starts
+   by itself when it is back; a pause lets the stage at work finish and starts no new session, not even the next stage.
 5. **5A-5 Fixture.** The stage's ship gate for the queue, as SHIP-GATE-4A was for delivery.
 
 ## Boundaries

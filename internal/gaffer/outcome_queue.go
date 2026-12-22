@@ -23,12 +23,20 @@ func (s *Service) takePlace(ctx context.Context, o store.GafferOutcome, item sto
 	// One pipeline is placed at a time, so two outcomes never take the last place together.
 	s.placeMu.Lock()
 	defer s.placeMu.Unlock()
+	if held, proceed := s.queueHeld(ctx, o, item); held {
+		return false, proceed
+	}
 	crew, err := s.store.GafferCrewFor(uid)
 	if err != nil {
 		return false, false
 	}
-	limit := crew.PipelinesAtOnce
+	limit, waited := crew.PipelinesAtOnce, false
 	if limit < 1 {
+		// One that waited, for a machine that was away say, is no longer in line.
+		if item.Place == "waiting" {
+			_, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, item.State, item.Note, &waited, func(row *store.GafferOutcomeSession) { row.Place, row.Next = "", 0 }))
+			return err == nil && waited, err == nil
+		}
 		return true, true
 	}
 	// Counted by the outcome's machine: a pipeline in a microVM of its own works that machine too.
@@ -63,15 +71,7 @@ func (s *Service) takePlace(ctx context.Context, o store.GafferOutcome, item sto
 	if limit == 1 {
 		note = "Waiting for its turn: your Factory crew lets one pipeline work at a time on this machine. This starts by itself when that one finishes or waits for you."
 	}
-	if item.Next > 0 {
-		note = "You had this start next. " + note
-	}
-	if item.Place != "waiting" || item.Note != note {
-		if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, "waiting", note, &wrote, func(row *store.GafferOutcomeSession) { row.Place = "waiting" })); err != nil {
-			return false, false
-		}
-	}
-	return false, passOver(ctx, item.Key, placeRecheck*outcomeFollowEvery)
+	return false, s.waitInLine(ctx, o, item, note)
 }
 
 // holdsPlace reports whether a pipeline takes up one of its machine's places:
@@ -182,4 +182,77 @@ func passOver(ctx context.Context, key string, wait time.Duration) bool {
 	case <-time.After(wait):
 		return true
 	}
+}
+
+// MachineAway is implemented by a session starter that knows its machines: the
+// name of one that is not connected now, or "" when it is connected, is not the
+// account's, or needs something other than waiting.
+type MachineAway interface {
+	OutcomeMachineAway(uid int64, agentID string) string
+}
+
+// machineAway names the pipeline's machine when no session can start there
+// because it is not connected. A pipeline in a microVM needs either to answer:
+// the machine wakes a VM that was shut down.
+func (s *Service) machineAway(o store.GafferOutcome, item store.GafferOutcomeSession) string {
+	s.mu.Lock()
+	machines, ok := s.starter.(MachineAway)
+	s.mu.Unlock()
+	if !ok {
+		return ""
+	}
+	if agentID, _, _ := o.MachineFor(item); agentID != o.AgentID && machines.OutcomeMachineAway(o.OwnerID, agentID) == "" {
+		return ""
+	}
+	return machines.OutcomeMachineAway(o.OwnerID, o.AgentID)
+}
+
+// queueHeld reports whether nothing may start now, because the person paused
+// the queue or the machine is away, and records why. The pipeline keeps its
+// turn. proceed is then runOutcomeSession's answer.
+func (s *Service) queueHeld(ctx context.Context, o store.GafferOutcome, item store.GafferOutcomeSession) (held, proceed bool) {
+	paused, err := s.store.GafferQueuePausedFor(o.OwnerID)
+	if err != nil {
+		return true, false
+	}
+	note := "Paused: you paused the Factory queue. This starts by itself after you resume it."
+	if !paused {
+		host := s.machineAway(o, item)
+		if host == "" {
+			return false, true
+		}
+		note = "Waiting for " + host + ", which is not connected. This starts by itself when it is back."
+	}
+	return true, s.waitInLine(ctx, o, item, note)
+}
+
+// waitInLine records why a pipeline waits for its turn, and leaves it alone for a while.
+func (s *Service) waitInLine(ctx context.Context, o store.GafferOutcome, item store.GafferOutcomeSession, note string) bool {
+	if item.Next > 0 {
+		note = "You had this start next. " + note
+	}
+	if wrote := false; item.Place != "waiting" || item.Note != note {
+		if _, err := s.outcomeStep(o.OwnerID, o.ID, setOutcomeSession(item.Key, "waiting", note, &wrote, func(row *store.GafferOutcomeSession) { row.Place = "waiting" })); err != nil {
+			return false
+		}
+	}
+	return passOver(ctx, item.Key, placeRecheck*outcomeFollowEvery)
+}
+
+// QueuePaused reports whether the person has paused the account's queue.
+func (s *Service) QueuePaused(uid int64) (bool, error) {
+	return s.store.GafferQueuePausedFor(uid)
+}
+
+// PauseQueue has nothing new start in the account's Factory until the person
+// resumes it: no pipeline and no next stage. A session at work goes on.
+func (s *Service) PauseQueue(uid int64, paused bool) error {
+	if _, err := s.chatPrincipal(uid); err != nil {
+		return err
+	}
+	if err := s.store.SetGafferQueuePausedFor(uid, paused); err != nil {
+		return err
+	}
+	s.wakeOutcomes()
+	return nil
 }

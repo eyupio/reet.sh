@@ -104,7 +104,9 @@ export function factoryItems(records: ListRecord[], goals: ReadonlyMap<string, L
       if (kind === 'running' && piece.state === 'following' && inHand?.agentState === 'finished') kind = 'checking'
       const nodes = track(piece), at = stages.length ? Math.min(piece.stage ?? 0, stages.length - 1) : -1
       const controller = record.controllerId && (piece.controllerWait ?? 0) > 0 && (kind === 'controller' || kind === 'decision') ? record.controllerName || 'Your agent' : ''
-      const host = kind === 'unavailable' ? away.get(machineOf(record, piece)) || 'its machine' : ''
+      // One in line for a machine that is not connected waits for that machine too, but needs nothing from the person.
+      const forMachine = kind === 'unavailable' || kind === 'queued' && piece.place === 'waiting' && away.has(machineOf(record, piece))
+      const host = forMachine ? away.get(machineOf(record, piece)) || 'its machine' : ''
       const why = decision ? decision.need.why
         : kind === 'unwatched' ? UNWATCHED.why
         : kind === 'unavailable' ? `${host} is not connected, so nothing can start there. Try again is offered once it is back.${piece.note ? ` ${piece.note}` : ''}`
@@ -113,7 +115,7 @@ export function factoryItems(records: ListRecord[], goals: ReadonlyMap<string, L
         : piece.note ?? ''
       items.push({
         id: `${record.id}.${piece.key}`, sessionId: piece.sessionId ?? '', outcomeId: record.id, key: piece.key, title: piece.title, objective: record.objective, projectId: record.projectId,
-        index: index + 1, of: record.sessions.length, section: SECTIONS[kind], kind, chip: decision?.kind === 'usage_limit' ? 'Usage limit' : decision?.need.problem ? 'Review failed' : kind === 'unavailable' ? `Waiting for ${host}` : CHIPS[kind],
+        index: index + 1, of: record.sessions.length, section: SECTIONS[kind], kind, chip: decision?.kind === 'usage_limit' ? 'Usage limit' : decision?.need.problem ? 'Review failed' : forMachine ? `Waiting for ${host}` : CHIPS[kind],
         why,
         ...(decision ? { need: controller ? { why: decision.need.why, choices: QUIET_CHOICES } : decision.need } : kind === 'unwatched' ? { need: UNWATCHED } : kind === 'blocked' ? { need: { why, choices: BLOCKED } } : {}),
         ...(controller ? { controller } : {}),

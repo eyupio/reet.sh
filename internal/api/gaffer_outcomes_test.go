@@ -235,8 +235,27 @@ func TestGafferOutcomeRoutesNeedTheOwningBrowserAndRemoteSessions(t *testing.T) 
 		t.Fatalf("remote sessions off: %d %s", code, body)
 	}
 	code, body := gafferClient(t, owner, srv, "GET", "/api/v2/gaffer/outcomes", "")
-	if code != 200 || strings.TrimSpace(body) != `{"outcomes":[]}` {
+	if code != 200 || strings.TrimSpace(body) != `{"outcomes":[],"queuePaused":false}` {
 		t.Fatalf("list: %d %s", code, body)
+	}
+	// Pausing the queue is the owning browser's, and says which way.
+	queue := "/api/v2/gaffer/queue"
+	if code, _ := doClient(t, owner, srv, "PUT", queue, `{"paused":true}`, "Origin", "https://different.example"); code != 403 {
+		t.Fatalf("foreign-origin pause: %d", code)
+	}
+	if code, _ := gafferClient(t, &http.Client{}, srv, "PUT", queue, `{"paused":true}`, "Authorization", "Bearer synthetic-api-token"); code != 403 {
+		t.Fatalf("API token pause: %d", code)
+	}
+	if code, _ := gafferClient(t, owner, srv, "PUT", queue, `{}`); code != 400 {
+		t.Fatalf("pause without a choice: %d", code)
+	}
+	for _, paused := range []string{"true", "false"} {
+		if code, body := gafferClient(t, owner, srv, "PUT", queue, `{"paused":`+paused+`}`); code != 200 || !strings.Contains(body, `"queuePaused":`+paused) {
+			t.Fatalf("pause %s: %d %s", paused, code, body)
+		}
+		if _, body := gafferClient(t, owner, srv, "GET", "/api/v2/gaffer/outcomes", ""); !strings.Contains(body, `"queuePaused":`+paused) {
+			t.Fatalf("list after pause %s: %s", paused, body)
+		}
 	}
 	if code, _ := gafferClient(t, owner, srv, "GET", "/api/v2/gaffer/outcomes/"+strings.Repeat("a", 32), ""); code != 404 {
 		t.Fatalf("unknown outcome: %d", code)
@@ -353,5 +372,25 @@ func TestGafferOutcomeRoutesNeedTheOwningBrowserAndRemoteSessions(t *testing.T) 
 	}
 	if code, _ := gafferClient(t, owner, srv, "DELETE", base+"?revision=1", ""); code != 404 {
 		t.Fatalf("delete of an unknown outcome: %d", code)
+	}
+}
+
+// Queued work waits for a machine that is not connected, and for no other reason.
+func TestOnlyAMachineThatIsNotConnectedIsAway(t *testing.T) {
+	f := launchAPIFixture(t, startCaps())
+	away := func() string { return outcomeStarter{f.srv.s}.OutcomeMachineAway(f.uid, f.agent.ID) }
+	if host := away(); host != "" {
+		t.Fatalf("a connected machine is away: %q", host)
+	}
+	f.peer.Close()
+	if host := away(); host != f.agent.Host {
+		t.Fatalf("a machine that dropped is %q, want %q", host, f.agent.Host)
+	}
+	if host := (outcomeStarter{f.srv.s}).OutcomeMachineAway(f.uid, "not-a-machine"); host != "" {
+		t.Fatalf("an unknown machine is waited for: %q", host)
+	}
+	f.connect(t, f.agent, terminalproto.Capabilities{ProtocolVersion: terminalproto.Version, OS: "linux", OSUser: "dev", HealthEnabled: true, Readiness: terminalproto.DisabledLocally, Locked: true}).Close()
+	if host := away(); host != "" {
+		t.Fatalf("a locked machine is waited for: %q", host)
 	}
 }

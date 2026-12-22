@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -380,4 +381,101 @@ func TestThePersonStopsOneWaitingPipeline(t *testing.T) {
 	r.needsThePerson(t, row.ConversationID)
 	r.at(t, third.ID, 0, isFollowed)
 	r.startsNothingMore(t, 2)
+}
+
+// awayStarter is the fixture's machine, able to lose its connection.
+type awayStarter struct {
+	*outcomeStarterFake
+	away atomic.Bool
+}
+
+func (a *awayStarter) OutcomeMachineAway(int64, string) string {
+	if a.away.Load() {
+		return "Workshop"
+	}
+	return ""
+}
+
+func waitsFor(words string) func(store.GafferOutcomeSession) bool {
+	return func(p store.GafferOutcomeSession) bool { return hasNoTurn(p) && strings.Contains(p.Note, words) }
+}
+
+// Work queued for a machine that is away waits for it, through a restart, and
+// starts once when it is back, with a limit or without one.
+func TestQueuedWorkWaitsForAMachineThatIsAway(t *testing.T) {
+	for _, limit := range []int{0, 1} {
+		t.Run(strconv.Itoa(limit), func(t *testing.T) {
+			r := outcomeFixture(t)
+			r.atOnce(t, limit)
+			machine := &awayStarter{outcomeStarterFake: r.starter}
+			machine.away.Store(true)
+			r.s.SetSessionStarter(machine)
+			r.s.StartGoalSupervisor()
+			o := r.one(t, "Task")
+			r.at(t, o.ID, 0, waitsFor("Waiting for Workshop, which is not connected"))
+			r.startsNothingMore(t, 0)
+			r.restart(t)
+			r.s.SetSessionStarter(machine)
+			r.startsNothingMore(t, 0)
+			machine.away.Store(false)
+			if row := r.at(t, o.ID, 0, isFollowed); row.Place == "waiting" {
+				t.Fatalf("a started pipeline is still in line: %+v", row)
+			}
+			r.startsNothingMore(t, 1)
+		})
+	}
+}
+
+// A machine that goes away as a stage is about to start has not refused it.
+func TestALaunchThatFoundItsMachineGoneWaitsForIt(t *testing.T) {
+	r := outcomeFixture(t)
+	machine := &awayStarter{outcomeStarterFake: r.starter}
+	r.starter.refusal = func(n int, _ OutcomeLaunch) error {
+		if n > 0 {
+			return nil
+		}
+		machine.away.Store(true)
+		return LaunchUnknown("That machine is offline.")
+	}
+	r.s.SetSessionStarter(machine)
+	r.s.StartGoalSupervisor()
+	o := r.one(t, "Task")
+	r.at(t, o.ID, 0, waitsFor("Waiting for Workshop"))
+	machine.away.Store(false)
+	r.at(t, o.ID, 0, isFollowed)
+	r.startsNothingMore(t, 2)
+}
+
+// A pause starts nothing new, not even the next stage of work that has begun,
+// leaves the session at work alone and survives a restart.
+func TestAPausedQueueStartsNothingUntilItIsResumed(t *testing.T) {
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	in := r.in
+	in.Sessions = []OutcomeSession{{Title: "Long", Prompt: "Do the long one.", Stages: []OutcomeStageInput{{Kind: "code", Tool: "opencode"}, {Kind: "review", Tool: "opencode"}}}}
+	long, err := r.s.CreateOutcome(r.p.UserID, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := r.at(t, long.ID, 0, isFollowed)
+	if err := r.s.PauseQueue(r.p.UserID, true); err != nil {
+		t.Fatal(err)
+	}
+	next := r.one(t, "Next")
+	r.at(t, next.ID, 0, waitsFor("Paused:"))
+	if row := mustOutcome(t, r, long.ID).Sessions[0]; row.State != "following" || len(r.starter.ended) != 0 {
+		t.Fatalf("a pause touched the work in hand: %+v", row)
+	}
+	r.s.stageHandedOver(r.p.UserID, code.ConversationID, "Coded.", "gaffer")
+	if row := r.at(t, long.ID, 0, waitsFor("Paused:")); row.Stage != 1 {
+		t.Fatalf("the next stage is not the one held: %+v", row)
+	}
+	r.restart(t)
+	r.startsNothingMore(t, 1)
+	if err := r.s.PauseQueue(r.p.UserID, false); err != nil {
+		t.Fatal(err)
+	}
+	r.at(t, long.ID, 0, isFollowed)
+	r.at(t, next.ID, 0, isFollowed)
+	r.startsNothingMore(t, 3)
 }

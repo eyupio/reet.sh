@@ -1949,6 +1949,12 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		if stage.Kind == "merge" && !item.MergeApproved && !MergesByItself(o, item) {
 			return fail("ready_to_merge", mergeWaitNote(item))
 		}
+		// A merge that may not start now asks GitHub nothing meanwhile.
+		if stage.Kind == "merge" && item.SessionID == "" && item.UnsureRequest == "" {
+			if held, proceed := s.queueHeld(ctx, o, item); held {
+				return proceed
+			}
+		}
 		// A merge stage that already ran a session may have merged before it
 		// ended. A merge GitHub already has is not made again: the stage is
 		// recorded done and the pipeline moves on. A first merge asks nothing.
@@ -2236,6 +2242,10 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 				return false
 			case <-time.After(outcomeFollowEvery):
 			}
+			return true
+		}
+		if errors.Is(err, ErrLaunchUnknown) && unsure == "" && s.machineAway(o, item) != "" {
+			// The machine went away before this was sent: it waits for the machine, as it would have.
 			return true
 		}
 		if err != nil {

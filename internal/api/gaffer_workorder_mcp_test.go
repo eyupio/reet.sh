@@ -200,13 +200,14 @@ func TestMCPGivesAWorkReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows, _ := s.st.GafferOutcomesFor(user.ID)
-	if _, err := s.st.UpdateGafferOutcomeFor(user.ID, rows[0].ID, rows[0].Revision, func(o *store.GafferOutcome) bool {
-		o.Sessions[0].Stages[0].Summary = "HANDOVER_NOTE"
-		o.Sessions[0].Stages[0].State = "done"
-		return true
-	}); err != nil {
-		t.Fatal(err)
-	}
+	writeOutcome(t, s.st, user.ID, rows[0].ID, func(now store.GafferOutcome) error {
+		_, err := s.st.UpdateGafferOutcomeFor(user.ID, now.ID, now.Revision, func(o *store.GafferOutcome) bool {
+			o.Sessions[0].Stages[0].Summary = "HANDOVER_NOTE"
+			o.Sessions[0].Stages[0].State = "done"
+			return true
+		})
+		return err
+	})
 	out, err := s.executeMCPFactory(ctx, write, "reet_get_work_report", map[string]any{"outcome_id": rows[0].ID})
 	if err != nil || !strings.Contains(out["report"].(string), "Tidy the logs") {
 		t.Fatalf("report: %v %v", out, err)

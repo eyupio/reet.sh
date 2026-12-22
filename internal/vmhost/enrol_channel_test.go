@@ -63,7 +63,7 @@ func TestAVMIsHandedItsEnrolmentOnce(t *testing.T) {
 	if err := SayEnrolled(ctx, guest, true, true); err != nil {
 		t.Fatal(err)
 	}
-	if values, err := TakeSignIns(ctx, guest); err != nil || values["A_KEY"] != "hidden" {
+	if values, err := takeSignIns(ctx, guest); err != nil || values["A_KEY"] != "hidden" {
 		t.Fatalf("sign-ins after the enrolment: %d, %v", len(values), err)
 	}
 	if s := result(); !s.Asked || !s.Enrolled || s.Refused != nil {
@@ -90,7 +90,7 @@ func TestAHostWithNoEnrolmentSaysNo(t *testing.T) {
 			if got, err := TakeEnrolment(ctx, guest); got != nil || err != nil {
 				t.Fatalf("the guest took %+v, %v", got, err)
 			}
-			if values, err := TakeSignIns(ctx, guest); err != nil || values == nil || len(values) != 0 {
+			if values, err := takeSignIns(ctx, guest); err != nil || values == nil || len(values) != 0 {
 				t.Fatalf("sign-ins from a host with none: %v, %v", values, err)
 			}
 			s := result()
@@ -112,7 +112,7 @@ func TestAGuestThatNeverAsksToEnrolIsServedItsSignIns(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if values, err := TakeSignIns(ctx, guest); err != nil || values["A_KEY"] != "hidden" {
+	if values, err := takeSignIns(ctx, guest); err != nil || values["A_KEY"] != "hidden" {
 		t.Fatalf("sign-ins: %d, %v", len(values), err)
 	}
 	if s := result(); s != (Served{}) || asked.Load() != 0 {
@@ -216,7 +216,7 @@ func TestAGuestSaysItIsEnrolledAndNotSetUp(t *testing.T) {
 		if err := SayEnrolled(ctx, guest, c.enrolled, c.finished); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := TakeSignIns(ctx, guest); err != nil {
+		if _, err := takeSignIns(ctx, guest); err != nil {
 			t.Fatal(err)
 		}
 		if s := result(); s != c.want {

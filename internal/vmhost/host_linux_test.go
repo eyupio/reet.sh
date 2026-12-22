@@ -868,7 +868,7 @@ func TestSignInsAreGivenOverTheVMsOwnSocket(t *testing.T) {
 			return
 		}
 		defer conn.Close()
-		got, err := TakeSignIns(context.Background(), conn)
+		got, err := takeSignIns(context.Background(), conn)
 		guest <- taken{got, err}
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

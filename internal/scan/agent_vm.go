@@ -1124,6 +1124,11 @@ func runVMTakeSignIns(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	said, done := context.WithTimeout(context.Background(), 10*time.Second)
+	defer done()
+	if err := vmhost.SaySignInsKept(said, channel); err != nil {
+		return err
+	}
 	names := make([]string, 0, len(values))
 	for name := range values {
 		if !strings.HasPrefix(name, "REET_") {

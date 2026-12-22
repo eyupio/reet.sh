@@ -182,6 +182,17 @@ func TestGafferCrewRoutesSaveAndReadTheAccountsTiers(t *testing.T) {
 	if code != 200 || !strings.Contains(body, `"tool":"codex"`) || !strings.Contains(body, `"effort":"high"`) {
 		t.Fatalf("read back: %d %s", code, body)
 	}
+	// The limit on pipelines at once is kept by a save that does not name it, as
+	// an older page's does not, and lifted only by one that says so.
+	for _, step := range []struct{ field, want string }{{`,"pipelinesAtOnce":1`, `"pipelinesAtOnce":1`}, {"", `"pipelinesAtOnce":1`}, {`,"pipelinesAtOnce":0`, ""}} {
+		code, body := gafferClient(t, owner, srv, "PUT", "/api/v2/gaffer/crew", `{"light":{},"standard":{},"heavy":{}`+step.field+`}`)
+		if code != 200 || !strings.Contains(body, step.want) || step.want == "" && strings.Contains(body, "pipelinesAtOnce") {
+			t.Fatalf("%q: %d %s", step.field, code, body)
+		}
+	}
+	if code, _ := gafferClient(t, owner, srv, "PUT", "/api/v2/gaffer/crew", `{"light":{},"standard":{},"heavy":{},"pipelinesAtOnce":11}`); code != 422 {
+		t.Fatalf("a limit out of range: %d", code)
+	}
 	for name, bad := range map[string]string{
 		"an agent that cannot chat": `{"light":{"tool":"bash"},"standard":{},"heavy":{}}`,
 		"an unknown field":          `{"light":{},"standard":{},"heavy":{},"extra":{}}`,

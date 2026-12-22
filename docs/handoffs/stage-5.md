@@ -1,0 +1,47 @@
+# Stage 5: continuous work in small releases
+
+The live continuation note for [stage 5 of the roadmap](../roadmap.md#5-add-continuous-work-in-small-releases). Same process as
+stage 4: one slice per pull request, a regression test that fails without the change, a handoff entry in `log/`, a changelog
+fragment where a person would notice, merge when green and reviewed.
+
+## The person's decisions (21 December 2026)
+
+- **Order:** the local queue (5A) is built now, on fixtures and off by default. Then the person runs
+  [checkpoint C](checkpoint-c.md), stage 4's supervised trial. GitHub intake (5B) starts only after it.
+- **A place on the machine:** a pipeline holds its place only while a stage is starting or working. When it waits for the
+  person, the next one starts; its own next stage waits for a place again.
+
+## Progress
+
+| Slice | Handoff entry | State |
+| --- | --- | --- |
+| 5A-1 A limit on the pipelines that work at once on a machine | QUEUE-LIMIT-5A | Merged in #1305 |
+| 5A-2 A pipeline starts after another is done | | Planned |
+| 5A-3 Start next: the person moves a waiting pipeline to the front | | Planned |
+| 5A-4 A machine that is away keeps its queue waiting, and the person can pause the queue | | Planned |
+| 5A-5 The queue's fixture: a backlog drains once through a restart, a failure and a cancellation | | Planned |
+| Checkpoint C supervised trial | CHECKPOINT-C-PLAN | Not run. The person runs it, before 5B |
+| 5B GitHub issue intake for one repository | | After checkpoint C. Plan it with the person first |
+
+Update this table in the pull request that lands a slice.
+
+## 5A · Queue locally
+
+What the roadmap asks for and where it is met: **waiting** and **running** and **capacity** are 5A-1, cancellation is the
+outcome's own Stop (tested in 5A-1), **blocked** and **dependencies** are 5A-2, **priorities** are 5A-3. The queue is the
+Factory's own pipelines, in the record they already have. There is no second store of work to keep in step.
+
+1. **5A-1 Limit.** `GafferCrew.PipelinesAtOnce`, set in Your Factory crew, 0 (no limit) until the person sets one. See its
+   entry for what counts as holding a place.
+2. **5A-2 After another.** A pipeline names one that must be done first. What happens to it when that one fails or is stopped
+   is the person's decision: ask before starting.
+3. **5A-3 Start next.** One action on a waiting pipeline. Work that has begun still goes first.
+4. **5A-4 Away and paused.** Today a machine that is not connected fails each waiting pipeline in turn, as it did without a
+   queue. Those should keep waiting. A visible pause starts nothing new and leaves work in hand alone.
+5. **5A-5 Fixture.** The stage's ship gate for the queue, as SHIP-GATE-4A was for delivery.
+
+## Boundaries
+
+- Fixtures only. No real provider calls. Prompts are never sent automatically outside work the person approved.
+- Current limits stay: Gaffer follows at most ten sessions at once, and an account starts at most three outcomes at once.
+- No microVM changes beyond what a slice names in its entry.

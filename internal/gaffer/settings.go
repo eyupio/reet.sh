@@ -191,6 +191,7 @@ type Service struct {
 	starter         SessionStarter
 	vms             PipelineVMs
 	vmMake          sync.Mutex
+	placeMu         sync.Mutex
 	auditor         atomic.Pointer[AuditFunc]
 	toolHost        atomic.Pointer[ToolHost]
 	outcomeWake     chan struct{}

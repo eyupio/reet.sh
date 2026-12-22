@@ -178,5 +178,6 @@ the repository as it is until the findings are written down.
 ## After the trial
 
 Fill in the tables here, set the Checkpoint C row of stage-4.md's progress table to the result, and add one sentence to the
-roadmap. Each finding becomes its own slice with a regression test, as in stages 3 and 4. Stage 5 starts only when the targets
-are met and the person says so.
+roadmap. Each finding becomes its own slice with a regression test, as in stages 3 and 4. Stage 5's local queue was started
+before the trial at the person's word (21 December 2026, [stage-5.md](stage-5.md)); its GitHub intake starts only when the
+targets are met and the person says so.

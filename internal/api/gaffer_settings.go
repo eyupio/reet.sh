@@ -75,18 +75,25 @@ func (s *server) gafferCrewPut(w http.ResponseWriter, r *http.Request) {
 		VerifySkills []string `json:"verifySkills"`
 		// AcceptDeliveriesMyself stops Gaffer accepting a delivery for the person.
 		AcceptDeliveriesMyself bool `json:"acceptDeliveriesMyself"`
+		// PipelinesAtOnce is how many pipelines may work at once on a machine, 0
+		// for no limit. Absent keeps the saved one: a browser on an older page
+		// must not lift it.
+		PipelinesAtOnce *int `json:"pipelinesAtOnce"`
 	}
 	if !decodeStrictJSON(w, r, 8<<10, &in, "That crew is invalid.") {
 		return
 	}
+	saved, err := s.st.GafferCrewFor(s.uid(r))
+	if err != nil {
+		gafferError(w, err)
+		return
+	}
+	if in.PipelinesAtOnce == nil {
+		in.PipelinesAtOnce = &saved.PipelinesAtOnce
+	}
 	// Only a skill new to the crew is checked: one it already holds that has
 	// since gone does not stop its other settings being saved.
 	if gaffer.SkillsShapeOK(in.VerifySkills) {
-		saved, err := s.st.GafferCrewFor(s.uid(r))
-		if err != nil {
-			gafferError(w, err)
-			return
-		}
 		load := s.templateSkills(s.uid(r))
 		for _, id := range in.VerifySkills {
 			id = strings.TrimSpace(id)
@@ -99,7 +106,7 @@ func (s *server) gafferCrewPut(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	crew, err := s.gafferProviders.SaveCrew(s.uid(r), store.GafferCrew{Light: in.Light, Standard: in.Standard, Heavy: in.Heavy, BalanceBelow: in.BalanceBelow, GafferDecides: in.GafferDecides, VerifySkills: in.VerifySkills, AcceptDeliveriesMyself: in.AcceptDeliveriesMyself})
+	crew, err := s.gafferProviders.SaveCrew(s.uid(r), store.GafferCrew{Light: in.Light, Standard: in.Standard, Heavy: in.Heavy, BalanceBelow: in.BalanceBelow, GafferDecides: in.GafferDecides, VerifySkills: in.VerifySkills, AcceptDeliveriesMyself: in.AcceptDeliveriesMyself, PipelinesAtOnce: *in.PipelinesAtOnce})
 	if err != nil {
 		gafferError(w, err)
 		return

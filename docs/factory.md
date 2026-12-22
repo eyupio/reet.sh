@@ -539,6 +539,21 @@ In Gaffer settings the choices are those of every machine on your account, since
 
 Changing a row's agent clears its model and effort. If your machines cannot be read the form says so and still saves.
 
+### Pipelines at once on a machine
+
+**Pipelines at once on a machine**, in the same form, is how many pipelines may work on one machine at the same time. It
+starts on **No limit**. Set it to 1 and the Factory works through what you approved one pipeline at a time.
+
+- A pipeline past the limit is **Waiting its turn** under Working. It starts by itself, also after the controller restarts.
+- A pipeline has its place while a stage is starting or its agent is working, and keeps it from one stage to the next. When
+  it waits for you (a question, **Review delivery**, **Ready to merge**, a failure) the next one starts, and its own next
+  stage waits for a place again.
+- Work that has begun goes first, then the oldest outcome, then the order in the plan.
+- A launch reet is **Not sure** started keeps its place until you choose **Check the machine**.
+- Answering an agent's question lets it carry on at once, so for a while one more pipeline than your limit may work.
+- Pipelines in microVMs count against the machine that hosts them.
+- **Stop starting sessions** takes an outcome's waiting pipelines out of the queue.
+
 ## Decisions that wait for you
 
 A pipeline that needs you is in **Waiting for you**. Its detail says why in one sentence and asks **What do you want
@@ -1012,6 +1027,8 @@ the outcome, the approval is withdrawn: **Try again** brings the pipeline back t
 - A tier has at most three backups.
 - Gaffer takes at most three decisions on a stage.
 - Gaffer follows at most ten sessions at once, so a plan with more pipelines than it has room for is not approved.
+- At most three outcomes may be starting at once, and thirty open with pipelines still to start, those that only wait
+  their turn included.
 - With **Have Gaffer report across this outcome by itself** ticked, Gaffer reports at most six times for an outcome
   and never within ten minutes of the last.
 - An account keeps its thirty newest outcomes. An older one is dropped only when nothing in it is still moving.

@@ -72,7 +72,7 @@ func gafferOutcomeError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.As(err, &moved):
 		writeErr(w, 409, moved.Message)
-	case errors.Is(err, store.ErrGafferOutcomeLimit), errors.Is(err, store.ErrGafferOutcomeBusy), errors.Is(err, store.ErrGafferOutcomeActive):
+	case errors.Is(err, store.ErrGafferOutcomeLimit), errors.Is(err, store.ErrGafferQueueFull), errors.Is(err, store.ErrGafferOutcomeBusy), errors.Is(err, store.ErrGafferOutcomeActive):
 		writeErr(w, 409, err.Error())
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, 404, "That outcome is not available.")

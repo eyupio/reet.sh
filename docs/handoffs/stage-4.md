@@ -108,8 +108,9 @@ Written at the end of the session that landed 4A-2 to 4C-1b, and brought up to d
   that commit also does not report the folder's, and every gate already waits for that.
 
 **Still the person's:** the supervised trial (checkpoint C) needs their authorisation for a real machine, agent and repository.
-The real-user checks for 1A and 1B, stage 2's fourth item and checkpoint A stay open until there is real evidence. Do not start
-Stage 5. The parked branches `claude/great-mendel-qvee45-4a3` and `claude/great-mendel-qvee45-4a4` have landed. The session
+The real-user checks for 1A and 1B, stage 2's fourth item and checkpoint A stay open until there is real evidence. On
+21 December 2026 the person asked for Stage 5's local queue before the trial, and GitHub intake after it: continue in
+[stage-5.md](stage-5.md). The parked branches `claude/great-mendel-qvee45-4a3` and `claude/great-mendel-qvee45-4a4` have landed. The session
 could not delete them (the proxy refuses branch deletion), so the person deletes them.
 
 **What this session learned:**

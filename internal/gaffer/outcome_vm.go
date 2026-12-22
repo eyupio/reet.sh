@@ -72,8 +72,9 @@ func (s *Service) prepareVM(ctx context.Context, o store.GafferOutcome, item sto
 	if free, known := vms.Free(uid, o.AgentID); known && free < 1 && resume == "" {
 		s.vmMake.Unlock()
 		note := "Waiting for a microVM place: this machine holds no more. This starts when one is free."
-		if item.Note != note {
-			if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, item.State, note, &wrote, nil)); err != nil {
+		// Its turn on the machine is given back: the pipeline that frees a VM may be waiting for one.
+		if item.Note != note || item.Place != "" {
+			if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, item.State, note, &wrote, func(row *store.GafferOutcomeSession) { row.Place = "" })); err != nil {
 				return o, item, false, false
 			}
 		}

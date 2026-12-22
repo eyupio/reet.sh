@@ -22,6 +22,7 @@ const (
 
 var (
 	ErrGafferOutcomeLimit  = errors.New("Gaffer is still starting three outcomes for this account. Wait for one to settle, or stop it.")
+	ErrGafferQueueFull     = errors.New("Thirty outcomes are waiting for their turn. Let one start, or stop one.")
 	ErrGafferOutcomeBusy   = errors.New("That outcome changed. Reload it before trying again.")
 	ErrGafferOutcomeActive = errors.New("That outcome is still moving. Stop following it or let it finish first.")
 )
@@ -239,6 +240,10 @@ type GafferOutcomeSession struct {
 	// Its session may have started all the same, so the next attempt asks
 	// under this request first and takes that session up if it is there.
 	UnsureRequest string `json:"unsureRequest,omitempty"`
+	// Place is the pipeline's place among those the person lets work at once on
+	// a machine: "held" from when a stage takes one, "waiting" while it waits
+	// for one, empty otherwise. Only an account with such a limit has any.
+	Place string `json:"place,omitempty"`
 	// Applied is what a pipeline with no stages was read back to be running,
 	// against the outcome's own agent and model. A pipeline with stages keeps
 	// this on each stage instead.
@@ -686,12 +691,19 @@ func (s *Store) CreateGafferOutcomeFor(uid int64, o GafferOutcome) (GafferOutcom
 		return o, err
 	}
 	defer tx.Rollback()
-	var starting int
-	if err = tx.QueryRow(`SELECT COUNT(*) FROM gaffer_outcomes WHERE user_id=? AND json_extract(data,'$.state')='starting'`, uid).Scan(&starting); err != nil {
+	// An outcome whose pipelines only wait for their turn on the machine starts
+	// nothing yet: it is one of the queue, which has a limit of its own.
+	var starting, open int
+	if err = tx.QueryRow(`SELECT COUNT(*),COALESCE(SUM(NOT EXISTS(SELECT 1 FROM json_each(gaffer_outcomes.data,'$.sessions') WHERE json_extract(value,'$.place')='waiting')
+ OR EXISTS(SELECT 1 FROM json_each(gaffer_outcomes.data,'$.sessions') WHERE json_extract(value,'$.state') IN('starting','advancing','waiting') AND COALESCE(json_extract(value,'$.place'),'')<>'waiting')),0)
+ FROM gaffer_outcomes WHERE user_id=? AND json_extract(data,'$.state')='starting'`, uid).Scan(&open, &starting); err != nil {
 		return o, err
 	}
 	if starting >= 3 {
 		return o, ErrGafferOutcomeLimit
+	}
+	if open >= MaxGafferOutcomes {
+		return o, ErrGafferQueueFull
 	}
 	o.OwnerID, o.Revision, o.State, o.CreatedAt, o.UpdatedAt = uid, 1, "starting", now(), now()
 	for i := range o.Sessions {
@@ -751,11 +763,15 @@ func (s *Store) GafferOutcomesFor(uid int64) ([]GafferOutcome, error) {
 	if err != nil {
 		return nil, err
 	}
+	return scanOutcomes(uid, rows)
+}
+
+func scanOutcomes(uid int64, rows *sql.Rows) ([]GafferOutcome, error) {
 	defer rows.Close()
 	out := []GafferOutcome{}
 	for rows.Next() {
 		var raw string
-		if err = rows.Scan(&raw); err != nil {
+		if err := rows.Scan(&raw); err != nil {
 			return nil, err
 		}
 		o, err := scanOutcome(uid, raw)
@@ -765,6 +781,16 @@ func (s *Store) GafferOutcomesFor(uid int64) ([]GafferOutcome, error) {
 		out = append(out, o)
 	}
 	return out, rows.Err()
+}
+
+// GafferOutcomesOnFor reads every outcome of the account on one machine,
+// however old: what works there is counted from it.
+func (s *Store) GafferOutcomesOnFor(uid int64, agentID string) ([]GafferOutcome, error) {
+	rows, err := s.db.Query(`SELECT data FROM gaffer_outcomes WHERE user_id=? AND json_extract(data,'$.agentId')=?`, uid, agentID)
+	if err != nil {
+		return nil, err
+	}
+	return scanOutcomes(uid, rows)
 }
 
 // GafferCrewTier is the agent, model and effort that does stages of one tier.
@@ -821,8 +847,11 @@ type GafferCrew struct {
 	// AcceptDeliveriesMyself keeps every delivery's acceptance the person's:
 	// Gaffer still sends work its verify stage found wanting back, but never
 	// accepts a delivery for them.
-	AcceptDeliveriesMyself bool  `json:"acceptDeliveriesMyself,omitempty"`
-	UpdatedAt              int64 `json:"updatedAt,omitempty"`
+	AcceptDeliveriesMyself bool `json:"acceptDeliveriesMyself,omitempty"`
+	// PipelinesAtOnce is how many pipelines may work at once on one machine;
+	// zero is no limit. The others wait for their turn.
+	PipelinesAtOnce int   `json:"pipelinesAtOnce,omitempty"`
+	UpdatedAt       int64 `json:"updatedAt,omitempty"`
 }
 
 // Saved reports whether the person has ever saved a crew.
@@ -1078,6 +1107,14 @@ func (s *Store) updateGafferOutcomeFor(uid int64, id string, revision int64, cha
 		if o.Sessions[i].State != "following" {
 			o.Sessions[i].ControllerWait, o.Sessions[i].ControllerNote = 0, ""
 		}
+		// A place is held only by a pipeline the controller has in hand.
+		switch o.Sessions[i].State {
+		case "waiting", "starting", "advancing", "following":
+			if o.State != "stopped" {
+				continue
+			}
+		}
+		o.Sessions[i].Place = ""
 	}
 	next, err := json.Marshal(o)
 	if err != nil {

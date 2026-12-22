@@ -240,10 +240,13 @@ try {
       const accepts=crew.getByRole('radiogroup',{name:'Who accepts a delivery',exact:true})
       await expect(accepts.getByRole('radio',{name:'Gaffer accepts',exact:true})).toBeChecked()
       await accepts.getByRole('radio',{name:'I accept',exact:true}).check()
+      // No limit on the pipelines that work at once until the person sets one.
+      await expect(field('Pipelines at once on a machine')).toHaveValue('0')
+      await field('Pipelines at once on a machine').selectOption('1')
       await crew.getByRole('button',{name:'Save crew',exact:true}).click()
       await expect(crew.getByRole('status').filter({hasText:'Saved.'})).toHaveText('Saved. New outcomes start from this crew.')
       // What is sent is exactly what was chosen, the kept model and effort included.
-      expect(box.saves).toEqual([{heavy:{tool:'claude',model:'model-strong',effort:'max',backup:{tool:'opencode',model:'',effort:'high'},moreBackups:[{tool:'claude',model:'retired-model',effort:'ultra'}]},standard:{tool:'claude',model:'model-quick',effort:'low'},light:{tool:'codex',model:'model-typed',effort:''},balanceBelow:20,gafferDecides:false,verifySkills:['library:check'],acceptDeliveriesMyself:true}])
+      expect(box.saves).toEqual([{heavy:{tool:'claude',model:'model-strong',effort:'max',backup:{tool:'opencode',model:'',effort:'high'},moreBackups:[{tool:'claude',model:'retired-model',effort:'ultra'}]},standard:{tool:'claude',model:'model-quick',effort:'low'},light:{tool:'codex',model:'model-typed',effort:''},balanceBelow:20,gafferDecides:false,verifySkills:['library:check'],acceptDeliveriesMyself:true,pipelinesAtOnce:1}])
       expect([...new Set(box.modelReads)].sort()).toEqual(['claude','codex','opencode']);expect(box.modelReads.length).toBe(3)
       expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
     } finally { await w.context.close() }
@@ -261,7 +264,7 @@ try {
       await crew.getByRole('button',{name:'Save crew',exact:true}).click()
       await expect(crew.getByRole('status').filter({hasText:'Saved.'})).toHaveText('Saved. New outcomes start from this crew.')
       const {updatedAt,...loaded}=savedCrew
-      expect(box.saves).toEqual([loaded])
+      expect(box.saves).toEqual([{...loaded,pipelinesAtOnce:0}])
       expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
     } finally { await w.context.close() }
   }
@@ -281,7 +284,7 @@ try {
       await crew.getByRole('button',{name:'Save crew',exact:true}).click()
       await expect(crew.getByRole('status').filter({hasText:'Saved.'})).toHaveText('Saved. New outcomes start from this crew.')
       const {updatedAt,...loaded}=legacy
-      expect(box.saves).toEqual([loaded])
+      expect(box.saves).toEqual([{...loaded,pipelinesAtOnce:0}])
       expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
     } finally { await w.context.close() }
   }
@@ -361,7 +364,7 @@ try {
       await expect(crew).toContainText('Your machines’ models could not be read. If the agent does not offer this model, the stage stops when it starts.')
       await crew.getByRole('button',{name:'Save crew',exact:true}).click()
       await expect(crew.getByRole('status').filter({hasText:'Saved.'})).toHaveText('Saved. New outcomes start from this crew.')
-      expect(box.saves).toEqual([{heavy:{tool:'claude',model:'model-typed',effort:'high'},standard:{},light:{},balanceBelow:20,gafferDecides:false}])
+      expect(box.saves).toEqual([{heavy:{tool:'claude',model:'model-typed',effort:'high'},standard:{},light:{},balanceBelow:20,gafferDecides:false,pipelinesAtOnce:0}])
       expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
     } finally { await w.context.close() }
   }

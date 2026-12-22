@@ -50,8 +50,9 @@ Adding to an existing outcome keeps its own decision and approval settings.
    before it merges or finishes; one without them runs as before.
    Each stage also says what it will run on, and **Launch readiness** above **Approve and start** sums that up. See
    [Before you approve](#before-you-approve).
-4. Set the limits, **Approvals**, **Decisions** and the merge, described below, then choose **Review**. On the sheet,
-   **Change** beside Decisions expands the settings in place. **Done** folds them away.
+4. Set **Approvals**, **When a stage stops**, **Merge** and the limits, described below, then choose **Review**. The first
+   three are always open. On the sheet, **Change** beside the limits opens limits, reports and trust in place, and **Done**
+   folds them away.
    Check the project, machine, stage assignments and permissions on Confirm. **Approve and start** launches the plan.
    With several pipelines, each one's stages are folded under **Who does each stage**. They open by themselves when a
    stage will start on something other than what you chose. The buttons of every step stay at the foot of the window.
@@ -349,9 +350,9 @@ assignments and choose **Review**. At **Confirm**, choose the agent under **Who 
 option appears when a management connection can control Factory outcomes. The work order cannot choose its
 controller. The direct **Let your agent run it** route above still allows a start without this browser review.
 
-For the reviewed handoff, choose **Ask me** for approvals and decisions. Turn off automatic merging and automatic
-reports. Extra folder trust and image attachments are unavailable on this route. The machine must be able to run
-the chosen crew with those settings. Wait for the contract check, then choose **Approve and hand over**.
+For the reviewed handoff, choose **Ask me** for approvals, **I decide** for when a stage stops and **Wait for me** for
+the merge. Turn off automatic reports. Extra folder trust and image attachments are unavailable on this route. The
+machine must be able to run the chosen crew with those settings. Wait for the contract check, then choose **Approve and hand over**.
 If the plan or the connection changes, review it again. Choose **Copy controller prompt** and paste the prompt into
 the selected agent. It includes the outcome ID and tells the agent to carry on with that outcome.
 
@@ -641,8 +642,8 @@ line saying who decides and, when it is not Gaffer, how to hand it the decisions
 ### Gaffer decides
 
 Each outcome is set to **You decide** or **Gaffer decides**, under **Who decides when a stage stops** in **Settings for
-this outcome**, and under **Decisions** when you approve the plan. It is yours unless you choose otherwise, and you can
-switch at any time.
+this outcome**, and under **When a stage stops** (**I decide** or **Gaffer decides**) when
+you approve the plan. It is yours unless you choose otherwise, and you can switch at any time.
 
 - When a stage stops, Gaffer chooses one of that stage's own choices: review again, tell the agent, move on, a new
   budget or a new session. The controller then does it as your button would.
@@ -813,12 +814,12 @@ outcome** says which.
 - **Waits for you** is the default. The pipeline stops at **Ready to merge**. **Approve the merge** asks you to confirm,
   and **Approve merge** then tells its agent to merge the pull request once every check passes, no review thread is open
   and there are no conflicts. If any of those is not true the agent fixes that first or brings it back to you.
-- **Merge by itself**, ticked when you approve the plan, lets the agent merge under the same three conditions without
-  stopping. The tick starts from **Let new pipelines merge by themselves** in Gaffer settings, which is off by default.
+- **By itself when green**, chosen under **Merge** when you approve the plan, lets the agent merge under the same three
+  conditions without stopping. That choice starts from **Let new pipelines merge by themselves** in Gaffer settings, which is off by default.
 - **Let it merge by itself** and **Make it wait for me** on the Merge line change one pipeline, until it is ready to
   merge.
 - On a YOLO outcome, merging by itself takes a separate confirmation for each pipeline. Until you give it the Merge
-  line reads **Waits for you (YOLO)** and the pipeline stops at Ready to merge, whatever was ticked at approval.
+  line reads **Waits for you (YOLO)** and the pipeline stops at Ready to merge, whatever was chosen at approval.
   With approvals set to YOLO, merging by itself removes the last human gate before code lands.
 - Added pipelines and pipelines started over MCP always stop at Ready to merge.
 - A pipeline in [delivery review](#delivery-review) reaches Ready to merge only after you accept its delivery, and
@@ -826,7 +827,7 @@ outcome** says which.
 - A merge cannot be undone from reet.
 
 !!! note "Not yet available: the account default in Factory settings"
-    Today the starting tick comes from **Let new pipelines merge by themselves** in Gaffer settings. A planned change
+    Today the starting choice comes from **Let new pipelines merge by themselves** in Gaffer settings. A planned change
     moves the account default to **Factory settings**, not general account preferences, with two values: **Wait for
     approval** and **Merge by itself**. Each new pipeline will record the default when it is created, so changing the
     default later will not alter pipelines already in flight. Added pipelines and pipelines started over MCP will still

@@ -33,7 +33,7 @@ handoff entry in `log/`, a changelog fragment where a person would notice, merge
 | Follow-up: an overdue unstable test, the workspace's loading shape | LOADING-WORKSPACE-FIX | Merged in #1298 |
 | Follow-up: that test measures the workspace's own skeleton | LOADING-WORKSPACE-WAIT | Merged in #1300 |
 | Follow-up: `gaffer-widget-ux` waits for Gaffer to be on the session | GAFFER-WIDGET-SCOPE-WAIT | Merged in #1302 |
-| Follow-up: a commit pushed after the merge is approved is not merged unreviewed | MERGE-PIN-1 | #TBD |
+| Follow-up: a commit pushed after the merge is approved is not merged unreviewed | MERGE-PIN-1 | Open in #1324 |
 | Checkpoint C supervised trial | CHECKPOINT-C-PLAN | Planned in [checkpoint-c.md](checkpoint-c.md). Not run. Needs authorisation for a real machine, agent and repository |
 
 Update this table in the pull request that lands a slice.

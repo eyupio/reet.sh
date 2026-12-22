@@ -355,6 +355,22 @@ try{
    }finally{await w.context.close()}
   })
  }
+ // A request that arrives while the page is open: the 5 second read brings the buttons, whether or not Gaffer has noticed.
+ for(const noticed of [true,false]){
+  await step(`a new request can be allowed at the page's next read, ${noticed?'once':'before'} Gaffer has noticed it`,async()=>{
+   const {f,w,page}=await open(1280)
+   try{
+    await expect(page.getByRole('list',{name:'Stages of Export API',exact:true})).toBeVisible()
+    approval(f);f.row.goal.waitingOnWorker=noticed;if(!noticed){f.row.attention=false;f.row.goal.state='active'}
+    const bar=page.getByRole('group',{name:'What do you want to do?',exact:true})
+    await expect(bar.getByRole('button',{name:'Allow once',exact:true})).toBeVisible({timeout:9000})
+    await expect(bar.getByRole('button',{name:'Open the session to answer'})).toHaveCount(0)
+    await bar.getByRole('button',{name:'Allow once',exact:true}).click()
+    await expect.poll(()=>f.box.answers).toEqual([{allow:true}])
+    expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
+   }finally{await w.context.close()}
+  })
+ }
  await step('a command the machine cut short can only be denied on the page',async()=>{
   const {f,w,page}=await open(1280,{tweak:longApproval(true)})
   try{

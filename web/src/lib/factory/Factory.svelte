@@ -71,7 +71,8 @@
   const answered = async () => { if (!heard) await loadRail(true) }
   $effect(() => { if (!busy && missed) { missed = false; void loadRail(true) } })
 
-  const byConversation = $derived(new Map(goals.map(row => [row.goal.conversationId, row])))
+  // Gaffer marks a goal as waiting only when it next looks, up to half a minute later: a request the session holds is enough.
+  const byConversation = $derived(new Map(goals.map(row => [row.goal.conversationId, held.has(row.goal.sessionId) ? { ...row, attention: true, goal: { ...row.goal, waitingOnWorker: true } } : row])))
   // Outcomes put away leave the floor and the tallies; they stay in the record and can be shown and restored.
   const floor = $derived(records.filter(record => !record.archivedAt))
   const shelved = $derived(records.filter(record => record.archivedAt))
@@ -179,9 +180,11 @@
     const current = controller, mine = ++epoch, startedAt = Date.now()
     reading = startedAt
     try {
-      const [{ outcomes: owned, queuePaused: paused }, view] = await Promise.all([readGafferFactory(current.signal), listGafferGoals(current.signal)])
+      // The sessions hold the requests to allow, so they are read with the pipelines that wait on them. Without them the last ones stay.
+      const [{ outcomes: owned, queuePaused: paused }, view, live] = await Promise.all([readGafferFactory(current.signal), listGafferGoals(current.signal), terminalSessions(current.signal).catch(() => undefined)])
       if (mine !== epoch) return
       records = owned; queuePaused = !!paused; goals = view.goals; readAt = view.readAt; error = ''
+      if (live) { sessions = live; sessionsFailed = false }
       onread?.(owned, view.goals, startedAt)
     } catch (e) { if (mine === epoch && !current.signal.aborted) error = e instanceof Error ? e.message : 'The factory could not be read.' }
     finally { if (mine === epoch) { loading = false; reading = 0 } }

@@ -13,3 +13,7 @@ Tests: `internal/gaffer/outcome_queue_test.go` (`...StartNextGoesBeforeOlderOnes
 `go test -overlay`, and `...StopsOneWaitingPipeline`), the `factory-pieces` browser suite and the route's refusals.
 
 **Not done:** there are no priority levels, only what starts next. MCP cannot set it. No microVM code was changed.
+
+**Also here:** `phone-zoom` failed once on this pull request, in the `home` suite: the page stopped answering for 4.6 s. The
+cause is not found and it did not happen again locally ([flaky-tests.md](../flaky-tests.md)). `web/tests/home.e2e.mjs` now
+says, when it fails, whether its last page still answers and which script it is running if not. No wait or limit changed.

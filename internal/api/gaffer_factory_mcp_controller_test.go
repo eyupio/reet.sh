@@ -185,13 +185,14 @@ func TestControllerMoveOnLeavesAStoppedOutcomeStopped(t *testing.T) {
 	t.Parallel()
 	s, uid, write, o := controlledRecord(t)
 	// The page's Stop: nothing more starts, and the pipeline already running keeps following.
-	o, err := s.st.UpdateGafferOutcomeFor(uid, o.ID, o.Revision, func(o *store.GafferOutcome) bool { o.State = "starting"; return true })
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.gafferProviders.StopOutcome(uid, o.ID, o.Revision); err != nil {
-		t.Fatal(err)
-	}
+	writeOutcome(t, s.st, uid, o.ID, func(now store.GafferOutcome) (err error) {
+		o, err = s.st.UpdateGafferOutcomeFor(uid, now.ID, now.Revision, func(o *store.GafferOutcome) bool { o.State = "starting"; return true })
+		if err != nil {
+			return err
+		}
+		_, err = s.gafferProviders.StopOutcome(uid, o.ID, o.Revision)
+		return err
+	})
 	if now, _ := s.st.GafferOutcomeFor(uid, o.ID); now.State != "stopped" || now.Sessions[0].State != "following" {
 		t.Fatalf("after stop: %s %s", now.State, now.Sessions[0].State)
 	}

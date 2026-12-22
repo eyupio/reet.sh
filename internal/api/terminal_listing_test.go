@@ -147,12 +147,13 @@ func TestTerminalSessionsHidesArchivedAndDeletedFactorySessions(t *testing.T) {
 		}
 	}
 
-	if _, err = st.UpdateGafferOutcomeFor(uid, archivedOutcome.ID, archivedOutcome.Revision, func(o *store.GafferOutcome) bool {
-		o.ArchivedAt = 0
-		return true
-	}); err != nil {
-		t.Fatal(err)
-	}
+	writeOutcome(t, st, uid, archivedOutcome.ID, func(now store.GafferOutcome) error {
+		_, err := st.UpdateGafferOutcomeFor(uid, now.ID, now.Revision, func(o *store.GafferOutcome) bool {
+			o.ArchivedAt = 0
+			return true
+		})
+		return err
+	})
 	if !ids()[archived] {
 		t.Fatal("restored outcome session still hidden")
 	}

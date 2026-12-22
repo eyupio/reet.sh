@@ -28,6 +28,7 @@ function fixture(over={}){
     {id:'e3',criterionId:'c3',kind:'note',verdict:'passed',text:'Checked by hand on the old commit.',commit:HEAD0,criteriaRevision:1,byName:'Paul',at:now-3*3600000},
     {id:'e4',criterionId:'c3',kind:'check',name:'security',state:'EXPECTED',verdict:'',commit:HEAD1,criteriaRevision:1,unverified:true,byName:'Paul',at:now-10*60000},
   ]
+  if(over.allPassed)evidence.splice(0,evidence.length,...box.ids.map((criterionId,n)=>({id:`p${n}`,criterionId,kind:'note',verdict:'passed',text:'Checked by the verify stage.',commit:HEAD1,criteriaRevision:1,byName:'Gaffer',at:now-10*60000})))
   box.evidence=over.bare?evidence.filter(e=>!over.bare.includes(e.criterionId)):evidence
   const piece={key:'a',title:'Export API',prompt:'p',state:'delivery_review',note:'Waiting for your delivery review.',sessionId:'s-a',conversationId:'1'.repeat(32),sessionState:'running',updatedAt:now-5*60000,stage:3,
     stages:[st('code','done'),st('review','done'),st('test','done'),st('merge','pending')],criteria:Object.keys(TEXTS).map(id=>({id,text:over.long&&id==='c1'?'x'.repeat(240):TEXTS[id],revision:1})),criteriaRevision:1,reviewRevision:3,deliveries:[]}
@@ -118,6 +119,8 @@ const open=async(width,theme,over={},extra={})=>{
 }
 const REVIEW=`${base}/factory?pipeline=${oid}.a&review=1`
 const cardOf=page=>page.locator(`#delivery-${oid}-a`)
+// The two decisions, in the bar that is always in view at the foot of the pipeline's page.
+const decideOf=page=>page.getByRole('group',{name:'Your decision on this delivery',exact:true})
 const noOverflow=async(page,card)=>{expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);expect(await card.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)}
 const FIRST=HEAD1.slice(0,7),SECOND=HEAD2.slice(0,7)
 // What the keyboard is on, as the page names it.
@@ -193,7 +196,7 @@ try{
         const heading=card.getByRole('heading',{name:'Delivery review',level:3})
         await expect(heading).toBeFocused()
         await expect(card.getByRole('status').filter({hasText:'Reading the pipeline’s folder on its machine. This can take up to 15 seconds.'})).toBeVisible()
-        await expect(card.getByRole('button',{name:'Accept delivery',exact:true})).toHaveCount(0)
+        await expect(decideOf(page).getByRole('button',{name:'Accept delivery',exact:true})).toHaveCount(0)
         release()
         await expect(card.getByText('Waiting for your decision',{exact:true})).toBeVisible()
         // The reviewed commit: short in the page, the whole of it in the title and on the clipboard button's name.
@@ -220,7 +223,7 @@ try{
         await expect(e3.locator('li.historical')).toContainText('Earlier commit');await expect(e3.locator('li.historical')).toContainText('Checked by hand on the old commit.')
         await expect(e3.locator('li.unverified')).toContainText('Could not be verified')
         // The decisions sit with the findings, and the copy says accepting is not the merge approval.
-        await expect(card.getByRole('group',{name:'Your decision on this delivery',exact:true}).getByRole('button')).toHaveText(['Accept delivery','Send back'])
+        await expect(decideOf(page).getByRole('button')).toHaveText(['Accept delivery','Send back'])
         await expect(card).toContainText('It does not approve the GitHub merge: Approve the merge stays its own action.')
         await expect(card).toContainText('Accepting is not approving the merge: Approve the merge stays your separate decision.')
         await noOverflow(page,card)
@@ -274,7 +277,7 @@ try{
         await card.getByRole('form',{name:'Add evidence for criterion 1',exact:true}).getByRole('combobox',{name:'What kind',exact:true}).selectOption('check')
         await expect(card).toContainText('The pull request is not at the reviewed commit, so its checks are not offered.')
         // A decision is not offered while the commit cannot be verified.
-        await expect(card.getByRole('button',{name:'Accept delivery',exact:true})).toBeDisabled();await expect(card.getByRole('button',{name:'Send back',exact:true})).toBeDisabled()
+        await expect(decideOf(page).getByRole('button',{name:'Accept delivery',exact:true})).toBeDisabled();await expect(decideOf(page).getByRole('button',{name:'Send back',exact:true})).toBeDisabled()
         await expect(card.getByRole('note').filter({hasText:'A decision is not recorded until it can.'})).toBeVisible()
         await noOverflow(page,card);await card.screenshot({path:`${shots}/card-unverified-${width}-${theme}.png`})
         expect(f.box.reads).toBe(2);expect(f.box.decisions).toEqual([])
@@ -297,7 +300,7 @@ try{
         expect(adds).toEqual(['Add evidence for criterion 1','Add evidence for criterion 2','Add evidence for criterion 3'])
         expect(seen.indexOf('#12')).toBeGreaterThan(0)
         await page.keyboard.press('Enter')
-        const ask=card.getByRole('group',{name:'Accept with 2 not Passed?',exact:true})
+        const ask=decideOf(page).getByRole('group',{name:'Accept with 2 not Passed?',exact:true})
         await expect(ask).toContainText(`You are accepting commit ${FIRST} of “Export API”. 2 of 3 criteria are not Passed (1 needs work, 1 unverified).`)
         await expect(ask).toContainText('Accepting is not approving the merge: Approve the merge stays your separate decision.')
         await expect(ask.getByRole('button',{name:'Cancel',exact:true})).toBeFocused()
@@ -308,7 +311,7 @@ try{
         expect(f.box.decisions).toEqual([{requestId:expect.stringMatching(/^[0-9a-f]{32}$/),decision:'accept',criteriaRevision:1,reviewRevision:3,commit:HEAD1,statuses:{c1:'passed',c2:'needs_work',c3:'unverified'},confirmed:true}])
         // The keyboard stays in the card, on its heading, now that the buttons are gone.
         await expect(card.getByRole('heading',{name:'Delivery review',level:3})).toBeFocused()
-        await expect(card.getByRole('button',{name:'Accept delivery',exact:true})).toHaveCount(0)
+        await expect(decideOf(page).getByRole('button',{name:'Accept delivery',exact:true})).toHaveCount(0)
         await expect(card).toContainText(`The delivery was accepted on the current commit (${FIRST}).`)
         // The pipeline is advancing for a moment; the polled list then brings it to Ready to merge, with no new read of the machine.
         await expect(card).toContainText('Accepting the delivery did not approve the merge. This pipeline waits at Ready to merge: Approve the merge is its own action on this page.',{timeout:15000})
@@ -325,6 +328,40 @@ try{
       }finally{await w.context.close()}
     }
 
+    // 3a. Every criterion passed: Accept is on screen as soon as the review is, with no scrolling, and one press accepts.
+    //     The merge stays its own approval. With notes typed to send it back, Accept asks before it drops them.
+    {
+      const {f,w,page}=await open(width,theme,{allPassed:true})
+      try{
+        await page.goto(REVIEW)
+        const card=cardOf(page),decide=decideOf(page),accept=decide.getByRole('button',{name:'Accept delivery',exact:true})
+        await expect(card.getByRole('heading',{name:'Delivery review',level:3})).toBeFocused()
+        await expect(accept).toBeInViewport({ratio:1});await expect(decide.getByRole('button',{name:'Send back',exact:true})).toBeInViewport({ratio:1})
+        await expect(decide).toContainText(`3 of 3 criteria passed · ${FIRST}`)
+        await expect(decide).toContainText('Accepting does not approve the merge.')
+        await expect(page.getByRole('button',{name:/^Review delivery/})).toHaveCount(0)
+        // The bar's question is a label: drawn with a border it reads as a box to type in.
+        await expect(page.getByText('What do you want to do?',{exact:true})).toHaveCSS('border-top-width','0px')
+        await page.screenshot({path:`${shots}/bar-${width}-${theme}.png`})
+        await decide.getByRole('button',{name:'Send back',exact:true}).click()
+        await decide.getByRole('textbox',{name:'Notes for the agent',exact:true}).fill('Keep this text.')
+        await noOverflow(page,decide)
+        await page.screenshot({path:`${shots}/bar-back-${width}-${theme}.png`})
+        await accept.click()
+        const ask=decide.getByRole('group',{name:'Accept this delivery?',exact:true})
+        await ask.getByRole('button',{name:'Cancel',exact:true}).click()
+        await expect(decide.getByRole('textbox',{name:'Notes for the agent',exact:true})).toHaveValue('Keep this text.')
+        await decide.getByRole('form',{name:'Send this delivery back',exact:true}).getByRole('button',{name:'Cancel',exact:true}).click()
+        expect(f.box.decisions).toEqual([])
+        await accept.click()
+        await expect(card.getByRole('status').filter({hasText:'Delivery accepted'})).toContainText(`Delivery accepted on ${FIRST}.`)
+        expect(f.box.decisions).toEqual([expect.objectContaining({decision:'accept',commit:HEAD1,statuses:{c1:'passed',c2:'passed',c3:'passed'},confirmed:true})])
+        await expect(decide).toHaveCount(0)
+        expect(f.box.merges).toEqual([])
+        expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
+      }finally{await w.context.close()}
+    }
+
     // 3b. An acceptance of a commit that is no longer the current one says so.
     {
       const {f,w,page}=await open(width,theme,{state:'ready_to_merge',recorded:[{requestId:'f'.repeat(32),decision:'accept',commit:HEAD0,criteriaRevision:1,byName:'Paul',at:now-3600000,notes:'',stage:'',statuses:{},failed:[]}]})
@@ -333,7 +370,7 @@ try{
         await page.goto(REVIEW)
         const card=cardOf(page)
         await expect(card).toContainText(`The delivery was accepted on ${HEAD0.slice(0,7)}, which is not the current commit (${FIRST}).`)
-        await expect(card.getByRole('button',{name:'Accept delivery',exact:true})).toHaveCount(0)
+        await expect(decideOf(page).getByRole('button',{name:'Accept delivery',exact:true})).toHaveCount(0)
       }finally{await w.context.close()}
     }
 
@@ -343,8 +380,8 @@ try{
       try{
         await page.goto(REVIEW)
         const card=cardOf(page)
-        await card.getByRole('button',{name:'Send back',exact:true}).click()
-        const form=card.getByRole('form',{name:'Send this delivery back',exact:true})
+        await decideOf(page).getByRole('button',{name:'Send back',exact:true}).click()
+        const form=decideOf(page).getByRole('form',{name:'Send this delivery back',exact:true})
         await expect(form.getByRole('combobox',{name:'Stage to do again',exact:true}).getByRole('option')).toHaveText(['Code','Review','Test'])
         await expect(form.getByRole('combobox',{name:'Stage to do again',exact:true})).toHaveValue('code')
         // A criterion needs work, so the agent already has something to go on and notes are optional.
@@ -364,8 +401,8 @@ try{
       try{
         await page.goto(REVIEW)
         const card=cardOf(page)
-        await card.getByRole('button',{name:'Send back',exact:true}).click()
-        const form=card.getByRole('form',{name:'Send this delivery back',exact:true})
+        await decideOf(page).getByRole('button',{name:'Send back',exact:true}).click()
+        const form=decideOf(page).getByRole('form',{name:'Send this delivery back',exact:true})
         await expect(form.getByRole('button',{name:'Send back',exact:true})).toBeDisabled()
         await expect(form.getByRole('status')).toContainText('Say what is wrong. No criterion is marked Needs work')
         await form.getByRole('textbox',{name:'Notes for the agent',exact:true}).fill('Nothing proves the tenant filter.')
@@ -381,12 +418,12 @@ try{
       try{
         await page.goto(REVIEW)
         const card=cardOf(page)
-        await card.getByRole('button',{name:'Send back',exact:true}).click()
-        const form=card.getByRole('form',{name:'Send this delivery back',exact:true})
+        await decideOf(page).getByRole('button',{name:'Send back',exact:true}).click()
+        const form=decideOf(page).getByRole('form',{name:'Send this delivery back',exact:true})
         await form.getByRole('combobox',{name:'Stage to do again',exact:true}).selectOption('test')
         await form.getByRole('textbox',{name:'Notes for the agent',exact:true}).fill('Totals round down.')
         await form.getByRole('button',{name:'Send back',exact:true}).click()
-        await expect(card.getByRole('alert')).toContainText('A new commit arrived since you looked. The review below is as it is now. What you typed is kept.')
+        await expect(decideOf(page).getByRole('alert')).toContainText('A new commit arrived since you looked. The review below is as it is now. What you typed is kept.')
         // Reloaded: the new commit, and the evidence for the old one no longer counts.
         await expect(card.locator(`code[title="${HEAD2}"]`).first()).toHaveText(SECOND)
         await expect(card).toContainText('0 of 3 criteria passed · 3 unverified')
@@ -409,11 +446,11 @@ try{
       try{
         await page.goto(REVIEW)
         const card=cardOf(page)
-        await card.getByRole('button',{name:'Accept delivery',exact:true}).click()
-        await card.getByRole('button',{name:'Accept anyway',exact:true}).click()
+        await decideOf(page).getByRole('button',{name:'Accept delivery',exact:true}).click()
+        await decideOf(page).getByRole('button',{name:'Accept anyway',exact:true}).click()
         await expect(card.getByRole('alert')).toContainText('This delivery was already decided, or is no longer waiting for a decision.')
         await expect(card.getByRole('heading',{name:'Delivery review',level:3})).toBeFocused()
-        await expect(card.getByRole('button',{name:'Accept delivery',exact:true})).toHaveCount(0)
+        await expect(decideOf(page).getByRole('button',{name:'Accept delivery',exact:true})).toHaveCount(0)
         expect(f.box.decisions.length).toBe(1)
       }finally{await w.context.close()}
     }
@@ -424,13 +461,13 @@ try{
       try{
         await page.goto(REVIEW)
         const card=cardOf(page)
-        await card.getByRole('button',{name:'Accept delivery',exact:true}).click()
-        await card.getByRole('button',{name:'Accept anyway',exact:true}).click()
-        await expect(card.getByRole('alert')).toContainText('502 Bad Gateway')
-        await expect(card.getByRole('alert')).toContainText('Trying again is safe')
-        await expect(card.getByRole('button',{name:'Accept delivery',exact:true})).toBeFocused()
-        await card.getByRole('button',{name:'Accept delivery',exact:true}).click()
-        await card.getByRole('button',{name:'Accept anyway',exact:true}).click()
+        await decideOf(page).getByRole('button',{name:'Accept delivery',exact:true}).click()
+        await decideOf(page).getByRole('button',{name:'Accept anyway',exact:true}).click()
+        await expect(decideOf(page).getByRole('alert')).toContainText('502 Bad Gateway')
+        await expect(decideOf(page).getByRole('alert')).toContainText('Trying again is safe')
+        await expect(decideOf(page).getByRole('button',{name:'Accept delivery',exact:true})).toBeFocused()
+        await decideOf(page).getByRole('button',{name:'Accept delivery',exact:true}).click()
+        await decideOf(page).getByRole('button',{name:'Accept anyway',exact:true}).click()
         await expect(card.getByRole('status').filter({hasText:'Delivery accepted'})).toBeVisible()
         expect(f.box.decisions.length).toBe(2)
         expect(f.box.decisions[1].requestId).toBe(f.box.decisions[0].requestId)
@@ -444,11 +481,11 @@ try{
       try{
         await page.goto(REVIEW)
         const card=cardOf(page)
-        await card.getByRole('button',{name:'Send back',exact:true}).click()
-        const form=card.getByRole('form',{name:'Send this delivery back',exact:true})
+        await decideOf(page).getByRole('button',{name:'Send back',exact:true}).click()
+        const form=decideOf(page).getByRole('form',{name:'Send this delivery back',exact:true})
         await form.getByRole('textbox',{name:'Notes for the agent',exact:true}).fill('Again, please.')
         await form.getByRole('button',{name:'Send back',exact:true}).dblclick()
-        await expect(card.getByRole('button',{name:'Accept delivery',exact:true})).toBeDisabled()
+        await expect(decideOf(page).getByRole('button',{name:'Accept delivery',exact:true})).toBeDisabled()
         await expect(card.getByRole('status').filter({hasText:'Sent back to code.'})).toBeVisible()
         expect(f.box.decisions.length).toBe(1);expect(f.box.recorded.length).toBe(1)
       }finally{await w.context.close()}
@@ -458,8 +495,8 @@ try{
       try{
         await page.goto(REVIEW)
         const card=cardOf(page)
-        await card.getByRole('button',{name:'Accept delivery',exact:true}).click()
-        await card.getByRole('button',{name:'Accept anyway',exact:true}).dblclick()
+        await decideOf(page).getByRole('button',{name:'Accept delivery',exact:true}).click()
+        await decideOf(page).getByRole('button',{name:'Accept anyway',exact:true}).dblclick()
         await expect(card.getByRole('status').filter({hasText:'Delivery accepted'})).toBeVisible()
         expect(f.box.decisions.length).toBe(1)
       }finally{await w.context.close()}
@@ -480,7 +517,7 @@ try{
         await page.keyboard.type('The file opens in a spreadsheet.')
         await edit.getByRole('button',{name:'Add another criterion',exact:true}).click()
         await edit.getByRole('button',{name:'Save criteria',exact:true}).click()
-        await expect(card.getByRole('alert')).toContainText('The criteria were changed while you were looking at them. The review below is as it is now. What you typed is kept.')
+        await expect(decideOf(page).getByRole('alert')).toContainText('The criteria were changed while you were looking at them. The review below is as it is now. What you typed is kept.')
         await expect(edit.getByRole('textbox',{name:'Criterion 2 for Export API',exact:true})).toHaveValue(TEXTS.c2)
         await expect(card.getByRole('note').filter({hasText:'What you typed, to copy from:'})).toContainText('Totals match the ledger to the penny.')
         await expect(card.getByRole('note').filter({hasText:'What you typed, to copy from:'})).toContainText('The file opens in a spreadsheet.')
@@ -509,7 +546,7 @@ try{
         const card=cardOf(page)
         await expect(card.getByRole('note').filter({hasText:'The work changed after you accepted it'})).toContainText('Your acceptance and any merge approval you gave were withdrawn.')
         await expect(page.getByRole('region',{name:'What is waiting',exact:true})).toContainText('The work changed after you accepted it, so your acceptance and any merge approval were withdrawn.')
-        await expect(card.getByRole('button',{name:'Accept delivery',exact:true})).toBeEnabled()
+        await expect(decideOf(page).getByRole('button',{name:'Accept delivery',exact:true})).toBeEnabled()
         await noOverflow(page,card)
       }finally{await w.context.close()}
     }
@@ -523,7 +560,7 @@ try{
         await page.goto(REVIEW)
         const card=cardOf(page)
         await expect(card.getByRole('note').filter({hasText:'Gaffer left this decision to you.'})).toContainText('The verify stage could not check criterion 3. Nothing merges until you accept it.')
-        const accept=card.getByRole('button',{name:'Accept delivery',exact:true})
+        const accept=decideOf(page).getByRole('button',{name:'Accept delivery',exact:true})
         await expect(accept).toBeDisabled()
         await expect(accept).toHaveAccessibleDescription('Add evidence for criterion 3 before accepting: a note on what you checked is enough.')
         await card.getByRole('button',{name:'Add evidence for criterion 3',exact:true}).click()
@@ -545,13 +582,13 @@ try{
       try{
         await page.goto(REVIEW)
         const card=cardOf(page)
-        await card.getByRole('button',{name:'Send back',exact:true}).click()
-        const form=card.getByRole('form',{name:'Send this delivery back',exact:true})
+        await decideOf(page).getByRole('button',{name:'Send back',exact:true}).click()
+        const form=decideOf(page).getByRole('form',{name:'Send this delivery back',exact:true})
         await form.getByRole('textbox',{name:'Notes for the agent',exact:true}).fill('Keep this text.')
         await form.getByRole('button',{name:'Send back',exact:true}).click()
-        await expect(card.getByRole('alert')).toContainText('The criteria were changed while you were looking at them. The review below is as it is now. What you typed is kept.')
+        await expect(decideOf(page).getByRole('alert')).toContainText('The criteria were changed while you were looking at them. The review below is as it is now. What you typed is kept.')
         await expect(form.getByRole('textbox',{name:'Notes for the agent',exact:true})).toHaveValue('Keep this text.')
-        await expect(card.getByRole('button',{name:'Send back',exact:true}).first()).toBeFocused()
+        await expect(decideOf(page).getByRole('button',{name:'Send back',exact:true}).first()).toBeFocused()
         expect(f.box.reads).toBe(2)
         await form.getByRole('button',{name:'Send back',exact:true}).click()
         await expect.poll(()=>f.box.decisions.length).toBe(2)
@@ -569,7 +606,7 @@ try{
         await expect(card.getByText('Waiting for your decision',{exact:true})).toBeVisible()
         await tabTo(page,'Send back')
         await page.keyboard.press('Enter')
-        const form=card.getByRole('form',{name:'Send this delivery back',exact:true})
+        const form=decideOf(page).getByRole('form',{name:'Send this delivery back',exact:true})
         await expect(form).toBeVisible()
         await page.keyboard.press('Tab');await expect(form.getByRole('combobox',{name:'Stage to do again',exact:true})).toBeFocused()
         await expect(form.getByRole('combobox',{name:'Stage to do again',exact:true})).toHaveValue('code')
@@ -579,7 +616,7 @@ try{
         await page.keyboard.press('Tab');await expect(form.getByRole('button',{name:'Cancel',exact:true})).toBeFocused()
         await page.keyboard.press('Enter')
         await expect(form).toHaveCount(0)
-        await expect(card.getByRole('button',{name:'Send back',exact:true})).toBeFocused()
+        await expect(decideOf(page).getByRole('button',{name:'Send back',exact:true})).toBeFocused()
         expect(f.box.decisions).toEqual([])
         await page.keyboard.press('Enter')
         // The notes typed before Cancel are still there: Tab past the stage and them to the submit button.
@@ -599,8 +636,8 @@ try{
         await expect(card.getByText('Waiting for your decision',{exact:true})).toBeVisible()
         await expect(card).toContainText('x'.repeat(240))
         await expect(card).toContainText('n'.repeat(300))
-        await card.getByRole('button',{name:'Send back',exact:true}).click()
-        await card.getByRole('form',{name:'Send this delivery back',exact:true}).getByRole('textbox',{name:'Notes for the agent',exact:true}).fill('w'.repeat(400))
+        await decideOf(page).getByRole('button',{name:'Send back',exact:true}).click()
+        await decideOf(page).getByRole('form',{name:'Send this delivery back',exact:true}).getByRole('textbox',{name:'Notes for the agent',exact:true}).fill('w'.repeat(400))
         await noOverflow(page,card);await card.screenshot({path:`${shots}/card-long-${width}-${theme}.png`})
         // The history counts what was not Passed from the statuses it was shown, not from the failures alone.
         await expect(card.getByRole('list',{name:'Recorded decisions, newest first',exact:true})).toContainText('Not passed then: 2 criteria.')
@@ -615,13 +652,13 @@ try{
         await page.goto(REVIEW)
         const card=cardOf(page)
         await expect(card).toContainText('No commit: not a Git repository')
-        await expect(card.getByRole('button',{name:'Send back',exact:true})).toBeDisabled()
-        await expect(card).toContainText('Send back is not offered: this pipeline has no stage before its merge to do again.')
+        await expect(decideOf(page).getByRole('button',{name:'Send back',exact:true})).toBeDisabled()
+        await expect(decideOf(page)).toContainText('Send back is not offered: this pipeline has no stage before its merge to do again.')
         await card.getByRole('button',{name:'Add evidence for criterion 1',exact:true}).click()
         const kind=card.getByRole('form',{name:'Add evidence for criterion 1',exact:true}).getByRole('combobox',{name:'What kind',exact:true})
         await expect(kind).toBeDisabled();await expect(kind.getByRole('option')).toHaveText(['Reviewer note'])
-        await card.getByRole('button',{name:'Accept delivery',exact:true}).click()
-        await card.getByRole('button',{name:'Accept anyway',exact:true}).click()
+        await decideOf(page).getByRole('button',{name:'Accept delivery',exact:true}).click()
+        await decideOf(page).getByRole('button',{name:'Accept anyway',exact:true}).click()
         await expect(card.getByRole('status').filter({hasText:'Delivery accepted.'})).toBeVisible()
         expect(f.box.decisions[0].commit).toBe('')
       }finally{await w.context.close()}
@@ -638,11 +675,11 @@ try{
         expect(f.box.reads).toBe(1)
         // Letting the pipeline merge by itself changes what accepting leads to, and asks the machine nothing.
         f.piece.autoMerge=true
-        await expect(card.getByRole('group',{name:'Your decision on this delivery',exact:true})).toContainText('goes on to its merge stage and merges by itself once its checks pass',{timeout:15000})
+        await expect(card).toContainText('goes on to its merge stage and merges by itself once its checks pass',{timeout:15000})
         expect(f.box.reads).toBe(1)
         f.box.recorded.push({requestId:'c'.repeat(32),decision:'accept',commit:HEAD1,criteriaRevision:1,byName:'Paul',at:Date.now(),notes:'',stage:'',statuses:{c1:'passed',c2:'passed',c3:'passed'},failed:[]})
         Object.assign(f.piece,{state:'ready_to_merge',note:'Ready to merge.'});f.box.rev++;f.piece.reviewRevision=f.box.rev;f.outcome.revision++
-        await expect(card.getByRole('button',{name:'Accept delivery',exact:true})).toHaveCount(0,{timeout:20000})
+        await expect(decideOf(page).getByRole('button',{name:'Accept delivery',exact:true})).toHaveCount(0,{timeout:20000})
         await expect(card).toContainText('The delivery was accepted on the current commit')
         expect(f.box.reads).toBe(2)
       }finally{await w.context.close()}
@@ -717,14 +754,19 @@ try{
         await page.goto(base+'/factory')
         const item=page.locator(`#pipeline-${oid}-a`)
         await expect(item).toContainText('Delivery review')
-        // A wide screen has the item as one button beside the open detail, whose own bar has the filled Review delivery;
-        // a phone's item is a card with it.
-        if(wide){await expect(item.getByRole('button').first()).toHaveAttribute('aria-label','Delivery review: Export API');await page.getByRole('button',{name:/^Review delivery/}).click()}
-        else await item.getByRole('button',{name:'Review delivery',exact:true}).click()
+        // A wide screen has the item as one button beside the open detail, which reads the review at once and has the two
+        // decisions in its own bar; a phone's item is a card with Review delivery.
         const card=cardOf(page)
-        await expect(card.getByRole('heading',{name:'Delivery review',level:3})).toBeFocused()
+        if(wide){
+          await expect(item.getByRole('button').first()).toHaveAttribute('aria-label','Delivery review: Export API')
+          await expect(decideOf(page).getByRole('button',{name:'Accept delivery',exact:true})).toBeInViewport({ratio:1})
+          await page.screenshot({path:`${shots}/open-${width}-${theme}.png`})
+        }else{
+          await item.getByRole('button',{name:'Review delivery',exact:true}).click()
+          await expect(card.getByRole('heading',{name:'Delivery review',level:3})).toBeFocused()
+          await expect(page).toHaveURL(/review=1/)
+        }
         await expect(card.getByText('Waiting for your decision',{exact:true})).toBeVisible()
-        await expect(page).toHaveURL(/review=1/)
       }finally{await w.context.close()}
     }
 
@@ -737,9 +779,9 @@ try{
         await page.goto(REVIEW)
         const card=cardOf(page)
         await expect(card.getByText('Waiting for your decision',{exact:true})).toBeVisible()
-        await expect(card).toContainText('The project\'s delivery policy holds this delivery back: the check “lint” fails. This project lets you override it, giving a reason.')
-        await card.getByRole('button',{name:'Accept delivery',exact:true}).click()
-        const ask=card.getByRole('group',{name:'Override the delivery policy?',exact:true})
+        await expect(decideOf(page)).toContainText('The project\'s delivery policy holds this delivery back: the check “lint” fails. This project lets you override it, giving a reason.')
+        await decideOf(page).getByRole('button',{name:'Accept delivery',exact:true}).click()
+        const ask=decideOf(page).getByRole('group',{name:'Override the delivery policy?',exact:true})
         await expect(ask).toContainText(`You are accepting commit ${FIRST} of “Export API” although the check “lint” fails.`)
         const confirm=ask.getByRole('button',{name:'Override and accept',exact:true}),why=ask.getByRole('textbox',{name:'Why you are overriding it',exact:true})
         await expect(confirm).toBeDisabled()
@@ -762,9 +804,9 @@ try{
         await page.goto(REVIEW)
         const card=cardOf(page)
         await expect(card.getByText('Waiting for your decision',{exact:true})).toBeVisible()
-        await expect(card.getByRole('button',{name:'Accept delivery',exact:true})).toBeDisabled()
-        await expect(card).toContainText('The project\'s delivery policy holds this delivery back: the check “lint” fails and 1 review thread is open. Put that right, or send the delivery back.')
-        await expect(card.getByRole('button',{name:'Send back',exact:true})).toBeEnabled()
+        await expect(decideOf(page).getByRole('button',{name:'Accept delivery',exact:true})).toBeDisabled()
+        await expect(decideOf(page)).toContainText('The project\'s delivery policy holds this delivery back: the check “lint” fails and 1 review thread is open. Put that right, or send the delivery back.')
+        await expect(decideOf(page).getByRole('button',{name:'Send back',exact:true})).toBeEnabled()
         expect(f.box.decisions).toEqual([])
         expect(w.errors).toEqual([])
       }finally{await w.context.close()}

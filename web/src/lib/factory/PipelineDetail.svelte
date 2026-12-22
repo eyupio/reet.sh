@@ -62,6 +62,7 @@
 <script lang="ts">
   // One pipeline, all of it: where it stands, what waits on the person, the facts of the stage they pick, the rest in
   // rows that open, and one bar of what can be done. Every action is the page's own; this only draws and asks.
+  import type { Snippet } from 'svelte'
   import { changedAfterAccept, DEFAULT_STAGES, GOAL_ACCESS_NOTE, MAX_STAGE_DECISIONS, agentActivity, agentTokensText, ago, contextLeft, decisionText, outcomeAgentUsage, outcomeFinished, outcomeUsage, pipelineAgentUsage, pipelineFinished, pipelineStatus, pipelineUsage, runMode, runModeLabel, sessionLost, stageChoice, stageOnYolo, stageKey, stageLabel, timeLeft, tokensText } from '../gafferOutcome'
   import { chatToolName } from '../terminal/api'
   import { sourceLabel } from '../clineSource'
@@ -112,6 +113,8 @@
   } = $props()
 
   const uid = $props.id()
+  // The delivery's two decisions, given by its review while one is waited for.
+  let decision = $state<Snippet>()
   // A pipeline that has just had its last criterion removed keeps its card for this visit, so the notice and the focus have somewhere to be.
   let hadCriteria = $state(false)
   $effect(() => { if (piece.criteria?.length) hadCriteria = true })
@@ -192,6 +195,8 @@
       // choice to take (Gaffer advised it, or it is the only one); with an approval on record, Allow and Deny answer instead.
       // Running a stuck stage again is offered in the card above, with what it does: the bar keeps to one line of four.
       // The controller prompt is a link where the card says why the pipeline waits.
+      // The delivery's own decisions take the place of the way to its review.
+      if (choice.id === 'review' && decision) continue
       if (choice.id === 'stop' || choice.id === 'controller-prompt' || (choice.id === 'open' && !choice.primary) || (choice.id === 'restart' && !choice.primary) || (choice.id === 'answer' && asking)) continue
       if (lost ? choice.id === 'move' && !(nodes.length && piece.conversationId) : !helpers.usable(choice, piece)) continue
       does.add(choice.id)
@@ -340,7 +345,7 @@
     {#if lost}<p class="hint">A new session works in the same folder and branch. Moving on starts the next stage in a session of its own.</p>{/if}
   </section>{@render skills()}{/if}
 
-  {#if piece.criteria?.length || hadCriteria}<DeliveryReview {record} {piece} archived={locked} {reviewShown} when={helpers.when} onchanged={actions.changed}/>{/if}
+  {#if piece.criteria?.length || hadCriteria}<DeliveryReview {record} {piece} archived={locked} {reviewShown} when={helpers.when} onchanged={actions.changed} bind:decision/>{/if}
 
   <section class="stage" aria-label={node ? `${node.label} stage` : 'This pipeline'}>
     <p class="stage-head"><strong>{node ? `${node.label} stage` : 'This pipeline'}</strong>{#if nodes.length > 1}<span class="hint">Pick another stage above to see that one.</span>{/if}</p>
@@ -516,9 +521,10 @@
     <StagePanel {record} pipelineKey={piece.key} at={selected} inline={!narrow} onchanged={next => actions.changed(next)} onclose={() => (stagePanel = false)} onrestart={() => { stagePanel = false; actions.retry(record, piece) }} />
   {/if}
 
-  {#if bar.length || asking}<div class="bar" role="group" data-floating-clearance="controls" aria-labelledby={`${uid}-ask`}>
+  {#if bar.length || asking || decision}<div class="bar" role="group" data-floating-clearance="controls" aria-labelledby={`${uid}-ask`}>
     <p class="ask" id={`${uid}-ask`}>What do you want to do?</p>
     {#if asking && permission && piece.sessionId}<Approval sessionId={piece.sessionId} approval={permission} {onanswered} onyolo={record.yolo || finished || inHand?.stageMode ? undefined : () => actions.setYolo(record, true, { sessionId: piece.sessionId!, permissionId: permission.permissionId })} />{/if}
+    {@render decision?.()}
     {#if bar.length}<div class="choices">{#each bar as entry (entry.key)}
       {#snippet choice()}{#if entry.href}<a class="btn" class:primary={entry.primary} href={entry.href}>{entry.label}{#if entry.recommended}<span class="sr-only">{' '}Recommended</span>{/if}</a>
       {:else}<button class="btn" class:primary={entry.primary} type="button" disabled={busy} onclick={entry.run}>{entry.label}{#if entry.recommended}<span class="sr-only">{' '}Recommended</span>{/if}</button>{/if}{/snippet}
@@ -542,8 +548,8 @@
   .title{display:grid;gap:2px;min-width:0;flex:1 1 280px}
   .name{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;min-width:0}
   .live{font-weight:600}
-  .ask{border:1px solid var(--warn);border-radius:8px;padding:12px;margin:8px 0;display:grid;gap:6px}.ask p{margin:0;overflow-wrap:anywhere}.ask .row{display:flex;gap:8px;flex-wrap:wrap}
-  @media(pointer:coarse){.ask button{min-height:44px}}
+  div.ask{border:1px solid var(--warn);border-radius:8px;padding:12px;margin:8px 0;display:grid;gap:6px}div.ask p{margin:0;overflow-wrap:anywhere}div.ask .row{display:flex;gap:8px;flex-wrap:wrap}
+  @media(pointer:coarse){div.ask button{min-height:44px}}
   .controller{font-size:0.875rem;color:var(--muted)}.controller strong{color:var(--ink);font-weight:600}
   .chip{padding:2px 10px;border-radius:999px;border:1px solid var(--line-strong);font-size:0.875rem;font-weight:600;white-space:nowrap}
   .chip.you{border-color:var(--accent);color:var(--accent-text)}.chip.good{border-color:var(--good);color:var(--good)}

@@ -184,3 +184,13 @@ test('the delivery policy refuses accepting, or offers an override with a reason
   assert.equal(d.policyLine(review(['passed'])), '')
   assert.equal(d.decisionLine({ decision: 'accept', commit: COMMIT, byName: 'Ada', override: { reason: 'Flaky.' } }), 'Accepted over the delivery policy on 9f2c1ab by Ada')
 })
+
+test('accepting asks first only where there is something to weigh', () => {
+  assert.equal(d.acceptAsks(review(['passed', 'passed'])), false)
+  assert.equal(d.acceptAsks(review(['passed'], { next: 'done' })), false)
+  assert.equal(d.acceptAsks(review(['passed', 'needs_work'])), true)
+  assert.equal(d.acceptAsks(review(['passed', 'unverified'])), true)
+  assert.equal(d.acceptAsks(review([])), true)
+  assert.equal(d.acceptAsks(review(['passed'], { policyAgainst: ['the check “lint” fails'], canOverride: true })), true)
+  assert.equal(d.acceptAsks(review(['passed'], { next: 'merge' })), true)
+})

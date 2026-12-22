@@ -705,10 +705,13 @@ which can take up to about 15 seconds; **Retry** tries again if the read fails. 
   criterion's words last changed, is shown dimmed as **Earlier commit** or **Earlier criteria** and never counts.
   A criterion with no counting evidence, a check still running or missing, or a pull request on another commit is
   **Unverified**.
-- **Add evidence** on each criterion, **Accept delivery** and **Send back** side by side, and **Edit criteria**.
+- **Add evidence** on each criterion, and **Edit criteria**.
 
-**Accept delivery** asks you to confirm, and the confirmation says how many criteria are not **Passed** when any are.
-It records who accepted, when, and which commit. Accepting is refused while the project's delivery policy holds against the
+**Accept delivery** and **Send back** are in the bar that stays at the foot of the page, with how many criteria passed and
+the reviewed commit, so you can decide without scrolling. When every criterion is **Passed**, one press accepts.
+**Accept delivery** asks first when a criterion is not **Passed** (it says how many), when you are overriding the delivery
+policy, when accepting lets the pipeline merge by itself, and when you have **Send back** open.
+Accepting records who accepted, when, and which commit. Accepting is refused while the project's delivery policy holds against the
 merge: a check on the pull request fails, a review thread is open or a reviewer asked for changes. The refusal names each
 of them, and nothing is recorded; **Send back** stays open. A check still running does not refuse it, since the merge
 waits for that check. The same holds for an MCP connection allowed to decide deliveries, and for Gaffer.

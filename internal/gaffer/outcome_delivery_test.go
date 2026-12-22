@@ -990,6 +990,114 @@ func TestAMergeOfACommitNobodyAcceptedGoesBackForReview(t *testing.T) {
 	r.startsNothingMore(t, launches)
 }
 
+// The merge stage is told the one commit it may merge, and so is the goal its
+// work is reviewed against, or a stage that rightly stopped would be sent on.
+// With nothing accepted there is no commit to name.
+func TestTheMergeStageIsToldTheAcceptedCommit(t *testing.T) {
+	item := store.GafferOutcomeSession{Title: "Export API", Prompt: strings.Repeat("Build the export. ", 2000), DeliveryAccepted: true, Stages: []store.GafferOutcomeStage{{Kind: "code", State: "done"}, {Kind: "merge"}},
+		Deliveries: []store.GafferDeliveryDecision{{Decision: "accept", Commit: strings.Repeat("d", 40)}, {Decision: "accept", Commit: fixedHead}}}
+	want := "--match-head-commit " + fixedHead
+	if prompt, ok := stagePrompt(store.GafferOutcome{}, item, 1); !ok || len(prompt) > MaxOutcomePromptBytes || !strings.Contains(prompt, want) {
+		t.Fatalf("the merge stage's prompt: …%q", prompt[max(0, len(prompt)-600):])
+	}
+	if prompt, _ := stagePrompt(store.GafferOutcome{}, item, 0); strings.Contains(prompt, "--match-head-commit") {
+		t.Fatal("the code stage was told how to merge")
+	}
+	item.DeliveryAccepted = false
+	if prompt, _ := stagePrompt(store.GafferOutcome{}, item, 1); strings.Contains(prompt, "--match-head-commit") {
+		t.Fatal("a merge with nothing accepted was given a commit")
+	}
+	goal := StageGoal(strings.Repeat("o", 4000), strings.Repeat("t", 400), store.GafferOutcomeStage{Kind: "merge"}) + pinnedMerge(fixedHead)
+	if len(goal) > store.MaxGafferGoalBytes {
+		t.Fatalf("a merge goal of %d bytes is refused", len(goal))
+	}
+}
+
+// A commit arrives after the merge was approved and its session started. When
+// that session hands over, what GitHub has is compared with what was accepted:
+// another commit, or a pull request not merged at all, goes back to the person,
+// and only the accepted commit merged finishes the pipeline. A merge that cannot be read says so.
+func TestAMergeStageThatHandsOverAtAnotherCommitGoesBackForReview(t *testing.T) {
+	other := strings.Repeat("e", 40)
+	for name, c := range map[string]struct {
+		local, pull string
+		merged      bool
+		unread      bool
+		state, note string
+	}{
+		"merged as accepted":                   {fixedHead, fixedHead, true, false, "done", "Every stage is done."},
+		"merged at a commit pushed by others":  {fixedHead, other, true, false, "delivery_review", "cannot be accepted here"},
+		"merged at a commit the session added": {other, other, true, false, "delivery_review", "had not accepted"},
+		"stopped at another commit":            {other, other, false, false, "delivery_review", "changed after you accepted"},
+		"stopped with others' commit":          {fixedHead, other, false, false, "delivery_review", "changed after you accepted"},
+		"stopped at the accepted commit":       {fixedHead, fixedHead, false, false, "delivery_review", "ended without merging"},
+		"GitHub could not be asked":            {fixedHead, "", false, true, "done", "could not check which commit"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := outcomeFixture(t)
+			gh := &shipPull{local: fixedHead, pr: fixedHead, check: "SUCCESS"}
+			r.starter.mu.Lock()
+			r.starter.work = gh.read
+			r.starter.mu.Unlock()
+			r.s.StartGoalSupervisor()
+			created, err := r.s.CreateOutcome(r.p.UserID, deliveryInput(r, false))
+			if err != nil {
+				t.Fatal(err)
+			}
+			toReview(t, r, created.ID)
+			if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(r.evidenced(t, created.ID, r.review(t, created.ID), 200), "accept", 1)); err != nil {
+				t.Fatal(err)
+			}
+			r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
+			r.approveMerge(t, created.ID)
+			merge := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 3 })
+			launches := len(r.starter.asked())
+			gh.set(func(p *shipPull) { p.local, p.pr, p.merged = c.local, c.pull, c.merged })
+			if c.unread {
+				r.starter.mu.Lock()
+				r.starter.work = func(string, bool) (terminalproto.InspectResult, error) {
+					return terminalproto.InspectResult{Repo: true, Remote: "acme/billing", Head: fixedHead, Reason: "github_unavailable"}, nil
+				}
+				r.starter.mu.Unlock()
+			}
+			r.s.stageHandedOver(r.p.UserID, merge.ConversationID, "The merge stage is finished.", "gaffer")
+			got := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "done" || p.State == "delivery_review" })
+			r.startsNothingMore(t, launches)
+			if got.State != c.state || !strings.Contains(got.Note, c.note) {
+				t.Fatalf("the pipeline: %s %q", got.State, got.Note)
+			}
+			if got.State == "done" {
+				return
+			}
+			if got.DeliveryAccepted || got.MergeApproved {
+				t.Fatalf("the acceptance and the approval outlived the commit: %+v", got)
+			}
+			if c.local != c.pull {
+				return
+			}
+			// Accepted at the commit it is at now, what merged is finished with
+			// no merge made again, and what did not merge waits for its approval
+			// and gets a merge session of its own.
+			if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(r.evidenced(t, created.ID, r.review(t, created.ID), 210), "accept", 2)); err != nil {
+				t.Fatal(err)
+			}
+			if c.merged {
+				r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "done" })
+				r.startsNothingMore(t, launches)
+				return
+			}
+			r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
+			r.startsNothingMore(t, launches)
+			r.approveMerge(t, created.ID)
+			again := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 3 })
+			asked := r.starter.asked()
+			if again.SessionID == merge.SessionID || len(asked) != launches+1 || !strings.Contains(asked[launches].Prompt, "--match-head-commit "+c.pull) {
+				t.Fatalf("the merge asked for again: %+v launches=%d", again, len(asked))
+			}
+		})
+	}
+}
+
 // Just before an accepted delivery merges, GitHub is asked about its pull
 // request. One a check, a review thread or a reviewer holds back, one at
 // another commit, or one GitHub cannot be asked about, sends the delivery

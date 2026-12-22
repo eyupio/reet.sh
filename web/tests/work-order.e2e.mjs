@@ -1227,7 +1227,7 @@ try{
       await expect(merge.getByRole('radio',{name:'By itself when green',exact:true})).toBeChecked()
       await decides.getByRole('radio',{name:'I decide',exact:true}).check()
       await merge.getByRole('radio',{name:'Wait for me',exact:true}).check()
-      await expect(dialog.getByText('You decide when a stage stops.',{exact:true})).toBeVisible()
+      await expect(dialog.locator('.control-mode')).toContainText('You decide when a stage stops.')
       await dialog.getByRole('button',{name:'Back to pipeline',exact:true}).click()
       await expect(decides.getByRole('radio',{name:'I decide',exact:true})).toBeChecked()
       await expect(merge.getByRole('radio',{name:'Wait for me',exact:true})).toBeChecked()

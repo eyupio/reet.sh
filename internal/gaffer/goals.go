@@ -440,7 +440,8 @@ func (s *Service) reviewStoppedGoal(ctx context.Context, g store.GafferGoal) {
 		}
 		return
 	}
-	if status, err := s.store.GafferWorkerStatusFor(g.OwnerID, g.SessionID); err != nil || status.UsageLimited() {
+	status, err := s.store.GafferWorkerStatusFor(g.OwnerID, g.SessionID)
+	if err != nil || status.UsageLimited() {
 		// The failure itself can be newer than the last review. Wait for a
 		// new turn before treating any of that history as recovery.
 		lookAgain()
@@ -455,7 +456,9 @@ func (s *Service) reviewStoppedGoal(ctx context.Context, g store.GafferGoal) {
 	// its terminal as its machine reconnected): anything the person changed moves a revision the goal is
 	// pinned to, and the release refuses it.
 	note := "The working session has moved on since Gaffer stopped for you. Gaffer is following again."
-	moved := seq > g.LastSeq
+	// The agent's own stop is not progress once the goal has told the person of it: following again would only
+	// stop the goal once more, and lose the reason it gave.
+	moved := seq > g.LastSeq && !(status.Halted() && status.At <= g.UpdatedAt)
 	if g.Note == goalAccessNote {
 		moved, note = true, "Gaffer can reach the session again, with nothing you allowed changed. Gaffer is following again."
 	}

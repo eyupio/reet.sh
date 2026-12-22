@@ -21,8 +21,9 @@ jobs:
   # the real-binary steps, all side by side. The job named terminal-browser, below, is the one result that waits for them.
   terminal-ui:
     name: terminal ui (${{ matrix.shard }})
-    # Keep PR validation available when the self-hosted pool is offline.
-    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'zoomies-linux-x64' }}
+    # GitHub's runners on pushes too, as for the Go shards in image.yml. On the self-hosted pool every job here took about two
+    # to three times as long, and more of them failed (CI-FASTER-3). phone-zoom and phone-dialogs below do the same.
+    runs-on: ubuntu-latest
     strategy:
       # One failing shard must not hide the others' results.
       fail-fast: false
@@ -133,8 +134,7 @@ jobs:
   # dialog's later fixes run alongside the terminal job instead of adding to its time. (Local runs take roughly 45, 60, 5
   # and 10 s; CI's times differ, so read them from the job log, not from here.)
   phone-zoom:
-    # Keep PR validation available when the self-hosted pool is offline.
-    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'zoomies-linux-x64' }}
+    runs-on: ubuntu-latest
     # Setup alone has taken ten minutes on a slow host; the four fixtures then need about two. Do not let a slow download
     # cancel the tests before they start. The job has taken up to 16 minutes on the pool.
     timeout-minutes: 30
@@ -194,8 +194,7 @@ jobs:
   # named in the matrix below (the first keeps the name phone-dialogs, which docs and branch rules refer to).
   phone-dialogs:
     name: ${{ matrix.job }}
-    # Keep PR validation available when the self-hosted pool is offline.
-    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'zoomies-linux-x64' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       # One failing group must not hide the others' results.

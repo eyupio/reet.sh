@@ -63,12 +63,41 @@
     --gutter: clamp(16px, 3.2vw, 72px);
     padding-block: env(safe-area-inset-top, 0px) 16px;
     padding-inline: max(var(--gutter), env(safe-area-inset-left, 0px)) max(var(--gutter), env(safe-area-inset-right, 0px));
-    display: grid;
-    grid-template-columns: minmax(0,1fr);
+    display: flex;
+    flex-direction: column;
+    flex: 1;
     gap: clamp(14px, 2vh, 24px);
     overflow-wrap: anywhere;
   }
-  @media(max-width:899px) { .launch-page { padding-bottom:calc(80px + env(safe-area-inset-bottom, 0px)) } }
+  /* The page's own buttons stay in view while the form scrolls behind them, and sit at the foot of the window when the
+     form is short, so they do not move as choices come and go. The pages that use this wrap theirs in .launch-foot, with
+     the buttons in .launch-actions. WorkspaceDialog shows the same markup, where the bar sticks to the dialog's own scroll. */
+  :global(.launch-foot) { position:sticky; bottom:0; z-index:2; margin-top:auto; display:flex; flex-wrap:wrap; align-items:center; gap:8px 24px; padding:12px 0 max(12px,env(safe-area-inset-bottom,0px)); border-top:1px solid var(--line); background:var(--launch-bg,var(--card)) }
+  :global(.launch-say) { flex:1 1 320px; display:grid; gap:4px; min-width:0; font-size:0.875rem; line-height:1.5 }
+  :global(.launch-actions) { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px; min-width:0; margin-left:auto }
+  /* A reason or an error beside the buttons gets the room to be read. */
+  :global(.launch-actions:has(> :is(p,strong):not(:empty))) { flex:2 1 560px }
+  :global(.launch-actions > :is(p,strong)) { flex:1 1 240px; min-width:0; margin:0; font-size:0.875rem; line-height:1.5 }
+  :global(.launch-actions > :is(p,strong):empty) { position:absolute; width:0; height:0; overflow:hidden }
+  .launch-page { --launch-bg:var(--bg) }
+  .launch-page:has(:global(.launch-foot)) { padding-bottom:0 }
+  /* The launcher is hidden here (below), so the page keeps no room for it. */
+  :global(html[data-gaffer-anchor]:has(main > .launch-page)) { --gaffer-reserve:0px }
+  :global(html:has(.launch-foot)) { scroll-padding-bottom:calc(112px + var(--bottom-chrome,0px)) }
+  /* On a phone only the buttons are pinned, above the tab bar: what is said beside them on a desktop stays in the page. */
+  @media(max-width:767px) {
+    :global(.launch-foot) { display:contents }
+    :global(.launch-actions) { position:sticky; bottom:var(--bottom-chrome,0px); z-index:2; flex:none; margin:auto 0 0; padding:10px 0 max(10px,env(safe-area-inset-bottom,0px) - var(--bottom-chrome,0px)); border-top:1px solid var(--line); background:var(--launch-bg,var(--card)) }
+    :global(.launch-actions > .btn.primary) { flex:1 1 auto }
+    :global(.launch-actions:has(> :is(p,strong):not(:empty))) { flex:none }
+    :global(.launch-actions > :is(p,strong)) { flex-basis:100% }
+  }
+  /* A phone on its side, or a page zoomed far in: a pinned bar would take the room the form needs. */
+  :global(dialog .launch-actions) { bottom:0 }
+  @media(max-height:480px) {
+    :global(:is(.launch-foot,.launch-actions)) { position:static }
+    :global(html:has(.launch-foot)) { scroll-padding-bottom:0 }
+  }
   header { display:flex; align-items:center; gap:8px 16px; flex-wrap:wrap; padding:12px 0; border-bottom:1px solid var(--line) }
   button { min-height:44px; padding-inline:4px 14px }
   /* Keep chat available without floating over a field or an action. */
@@ -81,6 +110,7 @@
   @media(min-width:900px) and (max-height:800px) {
     header { padding-block:6px }
     .launch-page { gap:10px; padding-bottom:8px }
+    :global(.launch-foot) { padding-top:8px; padding-bottom:max(8px,env(safe-area-inset-bottom,0px)) }
   }
   @media(max-width:767px) {
     .launch-page :global(:is(select,textarea,input:not([type=checkbox],[type=radio]))) { font-size:16px }

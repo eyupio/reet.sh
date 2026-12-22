@@ -53,6 +53,8 @@ Adding to an existing outcome keeps its own decision and approval settings.
 4. Set the limits, **Approvals**, **Decisions** and the merge, described below, then choose **Review**. On the sheet,
    **Change** beside Decisions expands the settings in place. **Done** folds them away.
    Check the project, machine, stage assignments and permissions on Confirm. **Approve and start** launches the plan.
+   With several pipelines, each one's stages are folded under **Who does each stage**. They open by themselves when a
+   stage will start on something other than what you chose. The buttons of every step stay at the foot of the window.
 
 Nothing starts until you approve. After that the controller does the starting and the moving on, so you can close the
 browser.

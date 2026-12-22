@@ -253,6 +253,11 @@ try {
    expect(await dialog.getByRole('combobox', {name:'Project', exact:true}).getAttribute('aria-describedby')).toBeNull()
    await expect(dialog.getByRole('combobox', {name:'Repository', exact:true})).toHaveCount(0)
    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no sideways scroll').toBe(true)
+   // A laptop shows the whole page: nothing to scroll for before Start.
+   if (width === 1440) {
+    await page.setViewportSize({width, height:780})
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight), 'the page fits').toBeLessThanOrEqual(780)
+   }
    if (shots) await page.screenshot({path:`${shots}/vm-start-saved-${width}-${theme}.png`})
    await dialog.getByRole('textbox', {name:/Opening prompt/}).fill('tidy the readme')
    await dialog.getByRole('button', {name:'Start', exact:true}).click()

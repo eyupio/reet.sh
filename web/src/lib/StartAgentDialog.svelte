@@ -943,15 +943,11 @@
      <option value={GITHUB}>A repository from GitHub…</option>
      <option value={NO_PROJECT}>No project — start in a folder</option>
     </select>
-    {#if projectBlocked}
-     <p class="reason" class:hint={!projectSel} id={`${id}-project-error`}>{projectBlocked}</p>
-    {:else if usingProject && !savedInVM}
-     <p class="hint" id={`${id}-project-dir`}>Starts in {pickedProject!.dir}.</p>
-    {/if}
+    {#if projectBlocked}<p class="reason" class:hint={!projectSel} id={`${id}-project-error`}>{projectBlocked}</p>{/if}
    </div>
 
    <div class="field">
-    <label for={`${id}-machine`}>Machine</label>
+    <div class="label-row"><label for={`${id}-machine`}>Machine</label>{#if onaddmachine}<button type="button" class="linklike add-machine" onclick={addMachine}>Add a machine</button>{/if}</div>
     <select id={`${id}-machine`} bind:this={machineSelect} value={agentId} aria-required="true" aria-describedby={blocked ? `${id}-blocked` : undefined} onchange={(event) => pickMachine((event.currentTarget as HTMLSelectElement).value)}>
      {#if !machine}<option value="" disabled>Choose a machine</option>{/if}
      {#each machines as item (item.agentId)}<option value={item.agentId} disabled={!item.ready}>{item.host}{item.ready ? '' : ' · not ready'}</option>{/each}
@@ -959,9 +955,8 @@
     </select>
     {#if blocked}<p class="reason" class:hint={blocked === 'Choose a machine.'} id={`${id}-blocked`}><Sentence text={blocked} /></p>
     {/if}
-    {#if onaddmachine}<button type="button" class="linklike" onclick={addMachine}>Not listed? Add a machine</button>{/if}
    </div>
-
+   {#if !projectBlocked && usingProject && !savedInVM}<p class="hint" id={`${id}-project-dir`}>Starts in {pickedProject!.dir}.</p>{/if}
    </div>
    {#if launchesInWorktree && !savedInVM}
     <div class="field">
@@ -973,8 +968,9 @@
    {/if}
 
    {#if withOffered.length}
-    <div class="field with" role="group" aria-labelledby={`${id}-with-label`} aria-describedby={`${id}-with-why`}>
-     <span class="legend" id={`${id}-with-label`}>Also in this session <span class="optional">(optional)</span></span>
+    <details class="with" aria-labelledby={`${id}-with-label`} aria-describedby={`${id}-with-why`}>
+     <summary><span id={`${id}-with-label`}>Also in this session <span class="optional">(optional)</span></span>{#if withChosen.length}<span class="with-count">{withChosen.map(p => p.name).join(', ')}</span>{/if}</summary>
+     <div class="field">
      {#each withOffered as item (item.id)}
       {@const on = withChosen.some(p => p.id === item.id)}
       <div class="with-row" class:on>
@@ -988,7 +984,8 @@
       </div>
      {/each}
      <p class="hint" id={`${id}-with-why`}>{withChosen.length >= MAX_WITH ? `Up to ${MAX_WITH} projects. ` : ''}{launchesInWorktree ? 'Each repository gets its own worktree, like this one. ' : 'This session does not use a worktree, so these projects are used where they are. '}Reference tells the agent to leave a project as it is. It is a request, not a lock.</p>
-    </div>
+     </div>
+    </details>
    {/if}
 
    <RunsChoice {id} choice={blocked && !runs?.offer ? undefined : runs} describedby={savedInVM && from === 'github' ? `${id}-clone-hint` : ''} host={machine?.host ?? ''} {onMachine} {from} disabled={locked} onchange={next => { onMachine = next.onMachine; from = next.from; edited() }} />
@@ -1031,7 +1028,7 @@
     </div>
    {/if}
 
-   <div class="pair">
+   <div class="pair duo">
    <div class="field">
     <label for={`${id}-tool`}>Agent</label>
     <select id={`${id}-tool`} value={chosenTool} disabled={!choices.some(c => c.available)} onchange={(event) => selectTool((event.currentTarget as HTMLSelectElement).value)}>
@@ -1070,7 +1067,7 @@
     </div>
    {/if}
 
-   <div class="pair">
+   <div class="pair duo">
    <div class="field">
     <label for={`${id}-model`}>Model <span class="optional">optional</span></label>
     <button id={`${id}-model`} type="button" class="picker" bind:this={modelButton} disabled={!chosenTool}
@@ -1078,19 +1075,18 @@
      <span class="value">{modelLabel}</span><svg class="chev" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6" /></svg>
     </button>
     {#if modelChoice === OTHER && modelError}<p class="reason" id={`${id}-model-error`}>{modelError}</p>{/if}
-    {#if structured}<p class="hint">Gaffer uses this model. Leave it at {chatToolName(chosenTool)}’s configured model to keep {chatToolName(chosenTool)}’s own; choose effort below when this machine offers it.</p>{/if}
    </div>
 
    {#if structured || effortOptions.length > 1 || effort}
     <div class="field">
      <label for={`${id}-effort`}>{structured ? 'Effort' : 'Thinking'}</label>
-     <select id={`${id}-effort`} bind:this={effortSelect} bind:value={effort} onchange={() => { explicitEffort = true; heldEffort = ''; edited() }} disabled={!chosenTool || effortOptions.length < 2 && !effort}>
+     <select id={`${id}-effort`} aria-describedby={structured ? `${id}-effort-why` : undefined} bind:this={effortSelect} bind:value={effort} onchange={() => { explicitEffort = true; heldEffort = ''; edited() }} disabled={!chosenTool || effortOptions.length < 2 && !effort}>
       {#if effortError}<option value={effort} disabled>{effort} — unavailable</option>{/if}
       {#each effortOptions as value (value || 'default')}<option value={value}>{value || 'Agent default'}</option>{/each}
      </select>
      {#if effortError}<p class="reason" role="alert">{effortError}</p>{/if}
-     {#if structured}<p class="hint">{effortHint}</p>{/if}
     </div>
+    {#if structured}<p class="hint" id={`${id}-effort-why`}>{effortHint}</p>{/if}
    {/if}
 
    </div>
@@ -1110,6 +1106,7 @@
     {/if}
     <div class="prompt-tools">
      <label class="attach">Attach images<input type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple disabled={locked || !chosenTool} onchange={(event) => { addImages(Array.from(event.currentTarget.files ?? [])); event.currentTarget.value = '' }} /></label>
+     <p class="hint count" id={`${id}-prompt-count`} class:over={promptBytes > MAX_PROMPT_BYTES}>{promptBytes.toLocaleString('en-GB')} of {MAX_PROMPT_BYTES.toLocaleString('en-GB')} bytes. Secrets don't belong here.</p>
     </div>
     {#if attachments.length}
      <ul class="attachments" aria-label="Images to attach">
@@ -1119,7 +1116,6 @@
      </ul>
     {/if}
     {#if imageReason}<p class="reason" id={`${id}-image-error`}>{imageReason}</p>{/if}
-    <p class="hint count" id={`${id}-prompt-count`} class:over={promptBytes > MAX_PROMPT_BYTES}>{promptBytes.toLocaleString('en-GB')} of {MAX_PROMPT_BYTES.toLocaleString('en-GB')} bytes. Secrets don't belong here.</p>
     {#if promptError && !offerOrder}<p class="reason" id={`${id}-prompt-error`}>{promptError}</p>{/if}
     {#if lackingNamed.length && machine && chosenTool}<p class="hint missing-skills" role="status" data-missing-skills><span aria-hidden="true">!</span> {machine.host} does not have these skills for {toolName(chosenTool)} yet: {lackingNamed.join(', ')}. The agent will not find them.</p>{/if}
     {#if onhandoff && !attachments.length && !locked}
@@ -1165,13 +1161,14 @@
    </div>
   </fieldset>
 
-  {#if sentence}<p class="sentence">{sentence}</p>{/if}
   </div>
-  <footer>
+  <footer class="launch-foot">
+   <div class="launch-say">{#if sentence}<p class="sentence">{sentence}</p>{' '}{/if}<small>reet.sh never sends a command line. The machine starts the agent itself.</small></div>
+   <div class="launch-actions">
    <p class="status" class:bad={failed} role="status" aria-live="polite" aria-atomic="true">{message}</p>
    <button type="button" class="btn quiet" disabled={busy} onclick={close}>Cancel</button>
-   <small>reet.sh never sends a command line. The machine starts the agent itself.</small>
    <button class="btn primary" type="submit" disabled={busy || cloning || (!operation && (!!projectBlocked || !!blocked || !!imageReason))} aria-busy={busy || cloning} bind:this={startButton}>{cloning ? 'Cloning…' : busy ? 'Starting…' : operation ? 'Try the same request again' : 'Start'}</button>
+   </div>
   </footer>
  </form>
  {#if baseOpen}
@@ -1197,13 +1194,19 @@
 </LaunchPage>
 
 <style>
+ .sheet { flex:1; display:flex; flex-direction:column; gap:14px; min-width:0 }
  .body, .brief, .agent-config { display:grid; min-width:0; align-content:start; gap:14px }
- .agent-config { padding:18px; border-radius:12px; background:var(--card); gap:10px }
+ .agent-config { padding:12px 18px 16px; border-radius:12px; background:var(--card); gap:8px }
  .agent-config h2,.brief .label-row label { margin:0; font:600 1.125rem/1.4 var(--sans) }
  .agent-grid { margin:0; padding:0; border:0; min-width:0; display:grid; align-items:start; gap:20px; grid-template-columns:minmax(0,1fr) }
  .brief textarea { background:var(--card); padding:16px; min-height:clamp(180px,27dvh,400px); font:1rem/1.55 var(--sans); field-sizing:content }
  .pair { display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr)); align-items:start }
  .pair>.field { align-content:start }
+ .pair>.hint { grid-column:1/-1; margin-top:-4px }
+ .pair .label-row label { white-space:nowrap }
+ /* Beside the label, so it takes no row of its own; the press area reaches 44px without moving anything. */
+ .linklike.add-machine { position:relative; min-height:0; padding:0; line-height:inherit }
+ .add-machine::after { content:''; position:absolute; inset:-17px 0 -6px }
  .agent-config :is(select,button.picker) { min-height:44px }
  .brief .label-row { flex-wrap:wrap }
  .brief .label-row button { min-height:44px }
@@ -1223,22 +1226,27 @@
  .label-row .skill-add { min-height: 28px; padding: 0; }
  label.sub { font-weight: 500; margin-top: 4px; }
  .optional { color: var(--muted); font-weight: 400; font-size: 0.875rem; }
- select, input:not([type=radio]), textarea { min-width: 0; width: 100%; min-height: 42px; padding: 8px 12px; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+ select, input:not([type=radio],[type=checkbox]), textarea { min-width: 0; width: 100%; min-height: 42px; padding: 8px 12px; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
  .picker { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; width: 100%; min-height: 42px; padding: 8px 12px; font: inherit; color: var(--ink); text-align: left; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
  .picker:disabled { opacity: .55; cursor: default; }
  .picker .value { min-width: 0; overflow-wrap: anywhere; }
  .picker .chev { flex: none; color: var(--muted); }
  /* A phone zooms into a field under 16 px when it is focused; `font: inherit` above would otherwise beat app.css's rule. */
- @media (max-width: 560px) { select, input:not([type=radio]), textarea, .picker { font-size: 16px; } }
+ @media (max-width: 560px) { select, input:not([type=radio],[type=checkbox]), textarea, .picker { font-size: 16px; } }
  textarea { resize: vertical; min-height: 80px; }
  [aria-invalid='true'] { border-color: var(--bad); }
- .approvals .legend, .with .legend { font-size: 0.875rem; }
+ .approvals { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+ .approvals .legend { font-size: 0.875rem; font-weight: 600; }
+ .approvals .hint { flex: 1 1 260px; }
+ .with summary { min-height: 36px; align-content: center; cursor: pointer; font-size: 0.875rem; font-weight: 600; }
+ .with-count { margin-left: 8px; color: var(--accent-text); overflow-wrap: anywhere; }
+ .with input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--accent); }
  .with-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding: 4px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
  .with-row.on { border-color: var(--accent); background: var(--tint); }
  .with-row label { display: inline-flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; min-height: 36px; font-weight: 500; cursor: pointer; }
  .with-row select { flex: none; width: auto; min-height: 36px; padding: 4px 8px; }
  .with-row:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
- @media (pointer: coarse) { .with-row label, .with-row select { min-height: 44px; } }
+ @media (pointer: coarse) { .with summary, .with-row label, .with-row select, .approval-choices label { min-height: 44px; } }
  @media (pointer: coarse) { .handoff .linklike { min-height: 44px; } }
  .approval-choices { display: flex; gap: 8px; flex-wrap: wrap; }
  .approval-choices label { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); font-size: 0.875rem; cursor: pointer; }
@@ -1264,13 +1272,10 @@
  .reason.hint { color: var(--muted); }
  .missing-skills { color: var(--warn); }
  .brief code { font-size: max(0.875rem, .9em); }
- .sentence { margin: 0; padding: 12px 16px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 8px; background: var(--bg); font-size: 0.875rem; line-height: 1.5; }
- .status { flex: 1 0 100%; margin: 0; font-size: 0.875rem; line-height: 1.5; }
+ .launch-say { display: block; }
+ .sentence { display: inline; margin: 0; }
  .status.bad { color: var(--bad); }
  .linklike { justify-self: start; padding: 4px 0; min-height: 32px; font: inherit; font-size: 0.875rem; color: var(--accent-text); background: none; border: 0; text-decoration: underline; cursor: pointer; text-align: left; }
- footer { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; padding:12px 64px 8px 0; border-top:1px solid var(--line); margin-top:16px }
- footer small { margin-left:auto }
  footer .btn { min-height:44px }
- @media(max-width:899px) { footer { padding-right:0 } }
- @media(max-width:500px) { .pair { grid-template-columns:minmax(0,1fr) } footer .btn { width:100% } footer small { order:-1 } }
+ @media(max-width:500px) { .pair { grid-template-columns:minmax(0,1fr) } .pair.duo { grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr)) } }
 </style>

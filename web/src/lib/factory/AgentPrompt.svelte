@@ -35,9 +35,14 @@
 
 <style>
   label { font-weight:600 }
-  textarea { box-sizing:border-box; field-sizing:content; min-height:6em; width:100%; padding:14px; border:1px solid var(--line-strong); border-radius:10px; background:var(--bg); color:var(--ink); font:1rem/1.55 var(--sans); resize:vertical }
+  textarea { box-sizing:border-box; field-sizing:content; min-height:6em; width:100%; padding:14px; border:1px solid var(--line-strong); border-radius:10px; background:var(--bg); color:var(--ink); font:1rem/1.55 var(--sans); overflow-wrap:anywhere; resize:vertical }
   textarea[rows="8"] { min-height:15em }
   @media(min-width:900px) and (max-height:800px) { textarea[rows="3"] { min-height:4.5em } }
+  /* On a phone the button is in view from the start: it waits above the tabs until the page reaches its place. */
+  @media(max-width:767px) {
+    textarea[rows="8"] { min-height:8em }
+    .tools:not(:has(details[open])) { position:sticky; bottom:var(--bottom-chrome,0px); padding-block:8px; background:var(--launch-bg,var(--card)) }
+  }
   textarea[readonly] { font:0.875rem/1.5 var(--mono); margin-top:8px }
   .tools { display:flex; gap:8px 16px; flex-wrap:wrap; align-items:center }
   button,summary { min-height:44px }

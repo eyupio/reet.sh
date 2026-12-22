@@ -67,7 +67,7 @@
 
   // One line of plain fact under the choice, in words a person can act on.
   const line = $derived.by(() => {
-    if (!reading && !baseState && !unreachable) return `Ask where ${name} stands against GitHub, or just choose.`
+    if (!reading && !baseState && !unreachable) return `Not compared with ${name} on GitHub yet.`
     if (reading) return `Asking ${host || 'the machine'} where ${name} stands against GitHub…`
     if (unreachable || !worth(relation)) return 'This machine can’t check GitHub just now. Either choice still starts.'
     if (failed) return `Couldn’t reach GitHub from ${host || 'this machine'}, so its copy of ${name} may be out of date.`
@@ -85,11 +85,11 @@
   <div class="choice" role="group" aria-label="Where a fresh worktree starts from">
     <button type="button" class:on={value === 'github'} aria-pressed={value === 'github'} onclick={() => onchange('github')} disabled={disabled}>
       <strong>GitHub’s latest</strong>
-      <small>Start from what GitHub has now</small>
+      <small>What GitHub has now</small>
     </button>
     <button type="button" class:on={value === 'machine'} aria-pressed={value === 'machine'} onclick={() => onchange('machine')} disabled={disabled}>
       <strong>This machine’s copy</strong>
-      <small>Keep local commits if it has any</small>
+      <small>Keeps any local commits</small>
     </button>
   </div>
   <p class="fact {tone}" aria-live="polite">
@@ -104,16 +104,16 @@
 
 <style>
   .latest{border:0;margin:0;padding:0;min-width:0}
-  legend{padding:0;margin:0 0 8px;font-size:14px;font-weight:600;color:var(--ink)}
+  legend{padding:0;margin:0 0 6px;font-size:14px;font-weight:600;color:var(--ink)}
   .choice{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-  .choice button{display:grid;gap:2px;text-align:left;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);cursor:pointer;transition:border-color .15s ease,background .15s ease,box-shadow .15s ease}
+  .choice button{display:grid;gap:2px;text-align:left;padding:6px 12px 8px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);cursor:pointer;transition:border-color .15s ease,background .15s ease,box-shadow .15s ease}
   .choice button:hover:not(:disabled){border-color:var(--ink-soft)}
   .choice button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .choice button.on{border-color:var(--accent);background:color-mix(in oklab,var(--accent) 8%,var(--surface));box-shadow:inset 0 0 0 1px var(--accent)}
   .choice button:disabled{opacity:.6;cursor:not-allowed}
   .choice strong{font-size:14px;font-weight:600}
   .choice small{font-size:14px;color:var(--muted);line-height:1.35}
-  .fact{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin:9px 0 0;font-size:14px;line-height:1.45;color:var(--ink-soft)}
+  .fact{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin:6px 0 0;font-size:14px;line-height:1.45;color:var(--ink-soft)}
   .dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--muted);translate:0 -2px}
   .fact.good .dot{background:var(--good)}
   .fact.warn .dot{background:var(--warn)}

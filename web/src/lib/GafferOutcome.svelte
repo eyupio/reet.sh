@@ -1061,6 +1061,14 @@
   let planSkillsFor = $state('')
   let planSkillsReading = $state(false)
   let planSkillsFailed = $state(false)
+  const stageRows = (index: number) => (pathway ? pathwayRunsByPipeline[index] : sentStages[index]) ?? []
+  /** What one stage starts on, as the plan check answered for the plan on screen. */
+  const checkedOn = (item: PlanSession, index: number, at: number) => {
+    const entry = stageRows(index)[at], run = 'member' in entry ? entry : null, kind = 'kind' in entry ? entry.kind : ''
+    const parts = stageParts(item, kind), part = parts.length > 1 ? parts[at - sentStages[index].findIndex(one => one.kind === kind)] : undefined
+    const name = !run ? kind : run.stage.kind === 'custom' && run.stage.name ? run.stage.name : run.stage.kind
+    return startsOn('member' in entry ? entry.member : entry, planSkillsFor === plannedKey ? checkedStage(planSkills, index, name, part?.title.trim(), at) : undefined)
+  }
   $effect(() => {
     if (!canCheckPlanSkills) { planSkills = null; planSkillsReading = false; planSkillsFailed = false; return }
     const sent = checkBody, mine = plannedKey
@@ -1323,14 +1331,6 @@
             {:else}<p role="status">{revision ? 'Contract checked. Nothing has started.' : 'Checking the contract and connection…'}</p>{/if}
           {/if}
         {/if}
-        <dl class="permissions">
-          <div><dt>Approvals</dt><dd>{yolo && !yoloWhy ? 'YOLO · Agents can run commands and edit files without asking.' : 'Ask me'}</dd></div>
-          <div><dt>Folder trust</dt><dd>{trust && needsTrust ? 'Trusted for this run' : 'No extra trust'}</dd></div>
-          <div><dt>Merging</dt><dd>{merging || (!template && autoMerge && hasMerge ? 'Automatic when green' : 'No automatic merge')}</dd></div>
-          <div><dt>Reporting</dt><dd>{autoReport ? 'Automatic' : 'Manual'}</dd></div>
-          {#if machine}<div><dt>Runs on</dt><dd>{inVM ? `Each pipeline runs in a reet microVM of its own on ${machine.host}, made when its first stage starts.` : `${machine.host} itself${vmChoice(machine, { repo: 'github', folder: false })?.offer ? '. Pipelines run in a microVM only if you choose that before Gaffer plans.' : ''}`}</dd></div>{/if}
-          {#if !template}<div><dt>Limits</dt><dd>{maxReviews} reviews · {hours} hours</dd></div>{/if}
-        </dl>
         {#if template && tpl}
           <TemplatePlan content={tpl.content} {gaps} diff={tplDiff} lines idPrefix={`${formId}-confirm-`}/>
         {:else}
@@ -1339,7 +1339,7 @@
             <section class="check-pipeline">
               <h4>{item.title}</h4>
               {#if after}<p class="hint">Starts after “{after}” is done.</p>{/if}
-              {@render assignments(item, index, true)}
+              <details open={sessions.length === 1 || stageRows(index).some((_, at) => checkedOn(item, index, at).changed)}><summary>Who does each stage</summary>{@render assignments(item, index, true)}</details>
               <details><summary>Brief and acceptance criteria</summary><p>{item.prompt}</p>
                 <ul>{#each cleanCriteria(item.criteria) as criterion, at (at)}<li>{criterion}</li>{/each}</ul>
               </details>
@@ -1348,14 +1348,24 @@
         {/if}
       </div>
       <aside class="work-side" aria-label="Launch readiness">
+        <dl class="permissions">
+          <div><dt>Approvals</dt><dd>{yolo && !yoloWhy ? 'YOLO · Agents can run commands and edit files without asking.' : 'Ask me'}</dd></div>
+          <div><dt>Folder trust</dt><dd>{trust && needsTrust ? 'Trusted for this run' : 'No extra trust'}</dd></div>
+          <div><dt>Merging</dt><dd>{merging || (!template && autoMerge && hasMerge ? 'Automatic when green' : 'No automatic merge')}</dd></div>
+          <div><dt>Reporting</dt><dd>{autoReport ? 'Automatic' : 'Manual'}</dd></div>
+          {#if machine}<div><dt>Runs on</dt><dd>{inVM ? `Each pipeline runs in a reet microVM of its own on ${machine.host}, made when its first stage starts.` : `${machine.host} itself${vmChoice(machine, { repo: 'github', folder: false })?.offer ? '. Pipelines run in a microVM only if you choose that before Gaffer plans.' : ''}`}</dd></div>{/if}
+          {#if !template}<div><dt>Limits</dt><dd>{maxReviews} reviews · {hours} hours</dd></div>{/if}
+        </dl>
         {@render readinessPanel()}
       </aside>
-      <div class="work-foot actions">
+      </div>
+      <div class="work-foot launch-foot">
+        <div class="launch-actions">
         {#if approveBlocker}<p role="alert" class="warning">{approveBlocker}</p>{/if}
         {#if startError && !manager}<p role="alert" class="warning">{startError}</p>{/if}
         <button type="button" class="btn primary" disabled={busy || !!approveBlocker || managerBlocked || (!template && !limitsOk)} onclick={launchReviewed}>{template ? busy ? 'Starting…' : 'Start template' : manager && !busy ? 'Approve and hand over to ' + manager.name : startLabel}</button>
         <button type="button" class="btn quiet" disabled={busy} onclick={editAgain}>Back to pipeline</button>
-      </div>
+        </div>
       </div>
     {/if}
     <div class="draft" bind:this={draft} hidden={confirming && step === 'plan'}>
@@ -1372,14 +1382,15 @@
       {#if loading}<p role="status">Reading your projects…</p>
       {:else if loadError}<p class="warning" role="alert">{loadError}</p>
       {:else}
-        <form class:compose={!addTo} onsubmit={event => { event.preventDefault(); if (pastedOrder) void readOrder(); else if (!addTo && !bring && route !== 'controller') void ask() }}>
+        <form onsubmit={event => { event.preventDefault(); if (pastedOrder) void readOrder(); else if (!addTo && !bring && route !== 'controller') void ask() }}>
           {#if addTo}
             {@render box('Work order', '---\nreet: work-order/1\n…')}
             <p class="order-line" role="status"><strong>{objective.trim() && !pastedOrder ? 'This is not a work order. It starts with a --- line, then reet: work-order/1.' : workOrderKind(objective, addTo)}</strong></p>
             {#if orderBlocker}<p class="warning" role="status">{orderBlocker}{#if !provider}{' '}<a href="/account/gaffer">Open Gaffer settings</a>{/if}</p>{/if}
             {#if planError}<p class="warning" role="alert">{planError}</p>{/if}
-            <div class="actions foot-actions"><button class="btn primary" type="submit" disabled={reading || !pastedOrder || !!orderBlocker}>{reading ? 'Reading the work order…' : 'Read the work order'}</button></div>
+            <div class="launch-actions foot-actions"><button class="btn primary" type="submit" disabled={reading || !pastedOrder || !!orderBlocker}>{reading ? 'Reading the work order…' : 'Read the work order'}</button></div>
           {:else}
+          <div class="compose">
           <div class="composer">
             {#if route === 'gaffer'}
               <div class="objective-field">
@@ -1428,23 +1439,25 @@
           {#if project && !project.isRepo}<p class="hint">This folder is not a git repository, so several sessions would share the same files. One session is safest.</p>{/if}
           </aside>
           {/if}
-          <div class="foot">
+          </div>
+          <div class="foot launch-foot">
           {#if route !== 'controller'}
+          <div class="launch-say">
           {@render planProgress()}
-          {#if planError}<p class="warning" role="alert">{planError}</p>{/if}
-          <div class="swap">
-            {#if bring}
-              <p class="order-line" role="status"><strong>{workOrderKind(objective) || 'Paste the work order to continue.'}</strong></p>
-              <p class="hint">reet reads it itself: no model is asked, and nothing starts until you approve the plan.</p>
-              {#if orderBlocker}<p class="warning" role="status">{orderBlocker}{#if !provider}{' '}<a href="/account/gaffer">Open Gaffer settings</a>{/if}</p>{/if}
-            {:else}
-              {#if provider}<p class="hint">Gaffer plans with {provider.name} · {provider.model || 'model not chosen'}. It is sent only what you type here and the project’s name, and may use provider credits.</p>{/if}
-              {#if blocker}<p class={provider&&!objective.trim()?'hint':'warning'} role="status">{blocker}{#if !provider}{' '}<a href="/account/gaffer">Open Gaffer settings</a>{/if}</p>{/if}
-            {/if}
+          {#if bring}<p class="hint">reet reads it itself: no model is asked, and nothing starts until you approve the plan.</p>
+          {:else if provider}<p class="hint">Gaffer plans with {provider.name} · {provider.model || 'model not chosen'}. It is sent only what you type here and the project’s name, and may use provider credits.</p>{/if}
           </div>
           {/if}
-          <div class="actions foot-actions">
-            <button class="btn quiet cancel" type="button" onclick={closeWizard}>Cancel</button>
+          <!-- What holds the button is said with it, so it is in view wherever the page is scrolled. -->
+          <div class="launch-actions foot-actions">
+            {#if route !== 'controller'}
+              {#if planError}<p class="warning" role="alert">{planError}</p>{/if}
+              {#if bring}
+                <p class="order-line" role="status"><strong>{workOrderKind(objective) || 'Paste the work order to continue.'}</strong></p>
+                {#if orderBlocker}<p class="warning" role="status">{orderBlocker}{#if !provider}{' '}<a href="/account/gaffer">Open Gaffer settings</a>{/if}</p>{/if}
+              {:else if blocker}<p class={provider&&!objective.trim()?'hint':'warning'} role="status">{blocker}{#if !provider}{' '}<a href="/account/gaffer">Open Gaffer settings</a>{/if}</p>{/if}
+            {/if}
+            <button class="btn quiet" class:cancel={!planning && !reading} type="button" onclick={closeWizard}>Cancel</button>
             {#if route === 'controller'}
               {#if cloneLine}<p class="hint" role="status">{cloneLine}</p>{/if}
             {:else if bring}
@@ -1484,7 +1497,9 @@
           {@render launchChoices()}
           {#if merging}<p class="merging" id={`${formId}-merging`}>{merging}</p>{/if}
         </aside>
-        <div class="work-foot actions">
+        </div>
+        <div class="work-foot launch-foot">
+          <div class="launch-actions">
           <p class="status" class:warning={!!approveBlocker && !waitOnly} class:hint={!approveBlocker || waitOnly} id={`${formId}-blocker`} role="status"><Sentence text={approveBlocker || (blockerSeen ? 'Nothing is holding the plan now.' : '')} /></p>
           {#if startError}<p class="warning" role="alert">{startError}</p>{/if}
           <button class="btn primary" type="button" disabled={busy || tplReading || !!approveBlocker} aria-describedby={[merging ? `${formId}-merging` : '', approveBlocker ? `${formId}-blocker` : ''].filter(Boolean).join(' ') || undefined} onclick={review}>{reviewLabel}</button><button class="btn quiet" type="button" disabled={busy} onclick={leaveTemplate}>Back</button></div>
@@ -1635,7 +1650,9 @@
         {#if canCheckPlanSkills}<PlanSkills checked={planSkills} checking={planSkillsReading}/>{/if}
         {/if}
       </aside>
-      <div class="work-foot actions">
+      </div>
+      <div class="work-foot launch-foot">
+        <div class="launch-actions">
         {#if !declined}
         <p class="status" class:warning={!!approveBlocker && !waitOnly} class:hint={!approveBlocker || waitOnly} id={`${formId}-blocker`} role="status"><Sentence text={approveBlocker || (blockerSeen ? 'Nothing is holding the plan now.' : '')} /></p>
         {#if !approveBlocker && !limitsOk}<p class="warning" role="status">Choose a whole number of reviews from 1 to 48 and hours from 1 to 168.</p>{/if}
@@ -1831,7 +1848,7 @@
   <div class="assignments">
     <div class="columns" aria-hidden="true"><span>Stage</span><span>Agent</span><span>Model</span><span>Effort</span></div>
     <ol aria-label={`Stages of ${pathway?.name || item.title}`}>
-    {#each (pathway ? pathwayRunsByPipeline[index] : sentStages[index]) ?? [] as entry, at (at)}
+    {#each stageRows(index) as entry, at (at)}
       {@const run = 'member' in entry ? entry : null}
       {@const member = 'member' in entry ? entry.member : entry}
       {@const kind = 'kind' in entry ? entry.kind : ''}
@@ -1842,7 +1859,7 @@
       {@const label = run ? stageTitle(run.stage) : stageLabel(kind) + (part ? ' · ' + part.title : '')}
       {@const key = 'review:' + item.key + ':' + at}
       {@const open = !!openEditors[key]}
-      {@const shown = startsOn(member, readonly && planSkillsFor === plannedKey ? checkedStage(planSkills, index, run ? (run.stage.kind === 'custom' && run.stage.name ? run.stage.name : run.stage.kind) : kind, part ? part.title.trim() : undefined, at) : undefined)}
+      {@const shown = readonly ? checkedOn(item, index, at) : startsOn(member, undefined)}
       <li class="assignment" class:expanded={open}>
         <button type="button" class="row" aria-expanded={readonly ? undefined : open} disabled={busy || readonly} onclick={() => toggleEditor(key)}>
           <span class="stage"><span class="number">{at+1}</span><span><strong>{label}</strong><small>{entry.tier ? tierLabel(entry.tier) + ' · ' : ''}{ready.sourceFact.label}</small></span></span>
@@ -1923,7 +1940,9 @@
         {#if order}<p class="hint">YOLO, folder trust and merging by itself are yours to choose. A work order cannot turn them on.</p>{/if}
       </div></section>{/if}
       </aside>
-      <div class="actions review-actions work-foot">
+      </div>
+      <div class="work-foot launch-foot">
+        <div class="launch-actions">
         <p class="status" class:warning={sheetHeld || (!adding && !limitsOk)} class:hint={!sheetHeld && (adding || limitsOk)} id={`${formId}-blocker`} role="status"><Sentence text={approveBlocker || (!adding && !limitsOk ? 'Choose a whole number of reviews from 1 to 48 and hours from 1 to 168, under Access above.' : '')} /></p>
         {#if closed || startError}<p class="warning" role="alert" tabindex="-1" bind:this={errorLine}>{closed || startError}</p>{/if}
         {#if sessions.length && (adding ? adding.yolo : yolo)}<strong class="review-policy">YOLO · Agents can run commands and edit files without asking.</strong>{/if}
@@ -1948,7 +1967,7 @@
 <!-- Where the work runs and which agent starts it. A template's launch has no session count, and no repository to clone first. -->
 {#snippet planProgress()}
   {#if planPhase}
-    <div class="plan-progress">
+    <div class="plan-progress" {@attach node => node.scrollIntoView({ block: 'nearest' })}>
       <ol role="status" aria-label="Gaffer’s progress on the plan">
         {#each PLAN_STEPS as item, at (item)}
           {@const mark = planMark(at)}
@@ -2030,7 +2049,7 @@
 {#snippet savedCrewBlock()}
           {#if crewRead !== 'reading'}
             <section class="saved-crew" class:quiet={!savedSettings.length} aria-label="Your Gaffer settings">
-              {#if savedSettings.length}<h3>Your Gaffer settings</h3>{/if}
+              {#if savedSettings.length}<div class="saved-crew-head"><h3>Your Gaffer settings</h3><a href="/account/gaffer" aria-label="Edit Gaffer settings">Edit</a></div>{/if}
               {#if savedSettings.length}
                 <dl class="saved-crew-list">
                   {#each savedSettings as row (row.tier)}<div>
@@ -2038,7 +2057,6 @@
                     <dd><span class="saved-part">Agent</span> {chatToolName(row.tool)}<span class="saved-sep" aria-hidden="true">·</span><span class="saved-part">Model</span> {row.model || 'Agent’s default model'}</dd>
                   </div>{/each}
                 </dl>
-                <p class="hint">Change these for this outcome below or edit <a href="/account/gaffer">Gaffer settings</a>.</p>
                 {#if unavailableCrew.length}<p class="hint" role="status">{unavailableCrew.map(item => `${item.label} uses the outcome’s agent because ${chatToolName(item.tool)} is unavailable on this machine.`).join(' ')}</p>{/if}
               {:else if crewRead === 'failed'}
                 <p class="hint">Your Gaffer settings could not be read. Each stage will use the agent and model you choose below. <a href="/account/gaffer">Open Gaffer settings</a>.</p>
@@ -2147,20 +2165,20 @@
   }
   @keyframes reveal-review{from{opacity:.55;transform:translateY(5px)}}
   .review-heading{font:500 1.65rem/1.2 var(--serif);margin:0}
-  .permissions{margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr));padding:14px;background:var(--accent-wash);border-radius:12px;gap:12px}
-  .permissions dt{color:var(--ink-soft)}.permissions dd{margin:4px 0 0;font-weight:600}
+  .permissions{margin:0;display:grid;gap:6px}
+  .permissions>div{display:grid;grid-template-columns:6.5rem minmax(0,1fr);gap:12px}
+  .permissions dt{color:var(--ink-soft)}.permissions dd{margin:0;font-weight:600}
+  .permissions+:global(.readiness){padding-top:14px;border-top:1px solid var(--line)}
   .check-pipeline h4{margin:0;font-size:1rem}
   .check-pipeline summary{cursor:pointer;align-content:center;min-height:44px}
   .check-pipeline .row:disabled{opacity:1;cursor:default;background:none}
   /* The dialog's frame never scrolls, only its content (WorkspaceDialog). hidden still lets a scroll into view move it,
      as the low Start from a template on a phone did, pushing the title and Close out of view; clip does not. */
   :global(dialog):has(.outcome){overflow:clip}
-  .outcome{display:grid;gap:14px;min-width:0;font-size:14px;line-height:1.5}p{margin:0;overflow-wrap:anywhere}.hint{color:var(--muted)}.warning{color:var(--bad)}
-  .work-grid{display:grid;min-width:0;align-items:start}.work-main,.work-side{display:grid;gap:14px;min-width:0}
-  .work-foot{border-top:1px solid var(--line);padding:12px 0}
-  @media(min-width:900px){.work-side{padding:18px;border-radius:12px;background:var(--card)}.work-foot{grid-column:1/-1}}
-  form{display:grid;gap:12px;min-width:0}label{font-weight:600;display:grid;gap:6px;min-width:0}
-  form>.foot-actions,form>.foot{border-top:1px solid var(--line);padding:12px 0}
+  .outcome{display:flex;flex-direction:column;flex:1;gap:14px;min-width:0;font-size:14px;line-height:1.5}p{margin:0;overflow-wrap:anywhere}.hint{color:var(--muted)}.warning{color:var(--bad)}
+  .work-grid{min-width:0;align-items:start}.work-main,.work-side{display:grid;gap:14px;min-width:0}
+  @media(min-width:900px){.work-side{padding:14px 18px 18px;border-radius:12px;background:var(--card)}}
+  form{display:flex;flex-direction:column;flex:1;gap:12px;min-width:0}label{font-weight:600;display:grid;gap:6px;min-width:0}
   textarea,input,select{font:inherit;font-weight:400;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-width:0;width:100%;max-width:100%;min-height:44px;box-sizing:border-box}textarea{resize:vertical}
   .pathway-choice{display:contents}
   .repo-field{display:grid;gap:6px;min-width:0}
@@ -2171,13 +2189,12 @@
   .said{display:grid;gap:2px;min-width:0}.said.you p:last-child{white-space:pre-wrap}.said.gaffer{padding-left:12px;border-left:2px solid var(--line-strong)}
   .declined{padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--tint);font-weight:600}
   .reply{display:grid;gap:8px;border-top:1px solid var(--line);padding-top:14px}
-  .starts-after{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}.starts-after select{min-width:0;max-width:100%}
+  .starts-after{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}.starts-after select{flex:0 1 18rem;width:auto;min-width:0}
   .plan{list-style:none;margin:0;padding:0;display:grid;gap:12px}.plan li{display:grid;gap:8px;padding:12px;border:1px solid var(--line);border-radius:12px;min-width:0}
   .plan-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.link{border:0;background:none;color:var(--accent-text);font:600 14px var(--sans);cursor:pointer;min-height:44px;padding:0 4px}
   .add{justify-self:start}.adding-head{margin:0;font:600 16px/1.4 var(--sans);overflow-wrap:anywhere}
   .route{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}@media(max-width:640px){.route{grid-template-columns:1fr}}.route-way{position:relative;display:grid;gap:2px;align-content:start;padding:10px 14px 12px;border:1px solid var(--line);border-radius:10px;cursor:pointer}.route-way.on{background:var(--tint);border-color:var(--accent)}.route-way label{display:flex;align-items:center;gap:10px;min-height:28px;line-height:1.3;cursor:pointer}.route-way label::after{content:'';position:absolute;inset:0;border-radius:inherit}.route-way input{position:relative;z-index:1;width:18px;height:18px;min-height:0;margin:0;padding:0;flex:none;accent-color:var(--accent)}.route-way .hint{padding-left:28px;font-size:0.875rem;line-height:1.4}.route-way:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}.route-way:has(input:disabled){cursor:default;opacity:.6}@media(pointer:coarse){.route-way label{min-height:44px}}
-  .field{display:grid;gap:6px;min-width:0;align-content:start}.objective-field{display:grid;gap:6px;min-width:0}.label-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:28px}.label-row .link{min-height:28px;font-size:0.875rem}@media(pointer:coarse){.label-row .link{min-height:44px}}.foot{display:grid;gap:8px}.foot>.foot-actions{padding:0}.foot .hint,.foot .warning{font-size:0.875rem}
-  .swap{display:grid;min-width:0;gap:4px}
+  .field{display:grid;gap:6px;min-width:0;align-content:start}.objective-field{display:grid;gap:6px;min-width:0}.label-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:28px}.label-row .link{min-height:28px;font-size:0.875rem}@media(pointer:coarse){.label-row .link{min-height:44px}}
   .order-summary{padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--tint);color:var(--ink)}.order-summary .mark{color:var(--good);font-weight:700}.order-summary:focus-visible,.warning[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .order-line{color:var(--ink)}.order-problems{margin:0;padding-left:20px;display:grid;gap:4px;overflow-wrap:anywhere}.order-problems:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .order-notes{list-style:none;margin:0;padding:0;display:grid;gap:4px;color:var(--ink-soft)}.order-notes span{color:var(--warn);font-weight:700}
@@ -2188,7 +2205,8 @@
   .crew-more{grid-column:2/-1;justify-self:start;min-height:44px;font-size:0.875rem}.crew-spares-from{grid-column:2/-1;font-size:0.875rem;color:var(--muted)}.crew-reset{margin-left:auto}
   .saved-crew{display:grid;gap:8px;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
   .saved-crew h3{margin:0;font:600 14px var(--sans)}.saved-crew.quiet{padding:0;border:0;background:none}
-  .saved-crew-list{margin:0;display:grid;gap:4px}
+  .saved-crew-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+  .saved-crew-list{margin:0;display:grid;gap:2px}
   .saved-crew-list>div{display:grid;grid-template-columns:5.5rem minmax(0,1fr);gap:2px 10px;align-items:baseline}
   .saved-crew-list dt{font-weight:600}
   .saved-crew-list dd{margin:0;min-width:0;overflow-wrap:anywhere;color:var(--ink-soft)}
@@ -2283,9 +2301,8 @@
     .outcome .configuration { gap:6px; padding-block:12px }
     .outcome .compose { row-gap:10px }
     .outcome .route-way { padding-block:6px }
-    .outcome .compose .foot { padding-block:8px }
   }
-  .compose,.work-grid { gap:clamp(14px,2vw,32px); grid-template-columns:minmax(0,1fr) }
+  .compose,.work-grid { display:grid; gap:clamp(14px,2vw,32px); grid-template-columns:minmax(0,1fr) }
   .composer,.configuration { display:grid; align-content:start; gap:10px; min-width:0 }
   .configuration { padding:16px 20px; background:var(--card); border-radius:12px }
   .configuration .limit-editor { border-top:1px solid var(--line) }
@@ -2307,29 +2324,21 @@
   .objective-field { gap:12px }
   textarea { field-sizing:content; min-height:7em; scroll-margin-block:88px }
   .objective-field textarea { font:1rem/1.6 var(--sans); padding:18px; min-height:clamp(220px,35dvh,440px); border-color:var(--line-strong); background:var(--card); border-radius:12px }
-  .compose .foot { grid-column:1/-1; padding-right:64px }
-  .cancel { margin-right:auto }
-  .work-foot { align-items:center; justify-content:flex-end; padding-right:64px }
-  .work-foot :is(p,strong) { flex-basis:100% }
   .work-foot button.primary { order:1 }
-  .work-foot button.quiet:last-child { margin-right:auto }
   .work-side .sheet-row { grid-template-columns:minmax(0,1fr) }
+  .work-side .readiness li { grid-template-columns:1.5em minmax(0,1fr) }
+  .work-side .readiness li .btn { grid-column:2; justify-self:start; margin-top:4px }
   .work-side .sheet-row:first-child { padding:0; border:0 }
   .sheet-launch { display:grid; gap:12px }
   @media(min-width:900px) {
     .compose,.work-grid { grid-template-columns:minmax(0,1.85fr) minmax(360px,1fr) }
     .compose { row-gap:16px }
-    .compose .foot { grid-template-columns:minmax(0,1fr) auto; align-items:center }
-    .compose .foot>*:not(.swap,.foot-actions) { grid-column:1/-1 }
-    .compose .foot-actions { grid-column:2 }
-
     .compose .pair.full>.f-project { grid-column:1/-1 }
     .configuration .pair { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 12px }
     .configuration .pair>* { grid-column:span 1 }
     .configuration .pair.full:has(.f-machine)>.f-machine { grid-column:1/-1 }
   }
   @media(max-width:899px) {
-    .compose .foot,.work-foot { padding-right:0 }
     .configuration { padding:14px }
     .label-row { flex-wrap:wrap; gap:4px }
   }
@@ -2337,7 +2346,8 @@
     .route-way { padding:8px 12px }
     .route-way label { min-height:26px }
     .route-way .hint { line-height:1.3 }
-    .foot-actions button,.work-foot button { width:100% }
+    /* Back, at the top of the page, does the same unless a plan is being made or read: without it the bar keeps to one row. */
+    .foot-actions .cancel,.foot-actions:not(:has(> :not(.cancel))) { display:none }
     .steps { gap:10px }
     .steps li { gap:5px }
     .objective-field textarea { min-height:11em }

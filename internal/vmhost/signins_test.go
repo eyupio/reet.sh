@@ -60,7 +60,7 @@ func TestSignInsCrossTheChannel(t *testing.T) {
 	}
 	gave := make(chan error, 1)
 	go func() { gave <- GiveSignIns(context.Background(), host, values) }()
-	got, err := TakeSignIns(context.Background(), guest)
+	got, err := takeSignIns(context.Background(), guest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestTheGuestRefusesWhatIsNotSignIns(t *testing.T) {
 			said.listen(r)
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		got, err := TakeSignIns(ctx, guest)
+		got, err := takeSignIns(ctx, guest)
 		cancel()
 		if err == nil || got != nil || strings.Contains(err.Error(), "hidden-value") || errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("%s: %v, %d values", name, err, len(got))
@@ -195,7 +195,7 @@ func TestTheGuestGivesUpWhenNothingComes(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	began := time.Now()
-	got, err := TakeSignIns(ctx, guest)
+	got, err := takeSignIns(ctx, guest)
 	if !errors.Is(err, context.DeadlineExceeded) || got != nil || time.Since(began) > time.Second {
 		t.Fatalf("TakeSignIns: %v, %v, after %s", got, err, time.Since(began))
 	}
@@ -272,7 +272,7 @@ func TestTheGuestWaitsForAHostThatHasNotConnectedYet(t *testing.T) {
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	got, err := TakeSignIns(ctx, p)
+	got, err := takeSignIns(ctx, p)
 	if err != nil || len(got) != 1 || got["A_KEY"] != "a value" {
 		t.Fatalf("TakeSignIns before its host connected: %d values, %v", len(got), err)
 	}
@@ -287,7 +287,7 @@ func TestTheGuestGivesUpOnAHostThatNeverConnects(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	began := time.Now()
-	got, err := TakeSignIns(ctx, p)
+	got, err := takeSignIns(ctx, p)
 	if !errors.Is(err, context.DeadlineExceeded) || got != nil || time.Since(began) < 250*time.Millisecond || time.Since(began) > 2*time.Second {
 		t.Fatalf("TakeSignIns with no host: %v, %v, after %s", got, err, time.Since(began))
 	}
@@ -333,4 +333,13 @@ func TestTheAuthorityDoesNotCountAsASignIn(t *testing.T) {
 	if err := validSignIns(values); err == nil {
 		t.Fatal("one sign-in too many was taken")
 	}
+}
+
+// takeSignIns is a whole guest's end: it takes its sign-ins and says it has them.
+func takeSignIns(ctx context.Context, channel io.ReadWriter) (map[string]string, error) {
+	values, err := TakeSignIns(ctx, channel)
+	if err == nil {
+		err = SaySignInsKept(ctx, channel)
+	}
+	return values, err
 }

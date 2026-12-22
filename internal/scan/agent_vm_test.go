@@ -2884,3 +2884,41 @@ func TestAnAnthropicSignInUnderTheOtherNameIsRefusedAndNamed(t *testing.T) {
 		t.Fatalf("status: %q", out)
 	}
 }
+
+// The host answers for a VM once its guest says it has its sign-ins, and a clone starts there at once. A guest that
+// said so before it had written them cloned with no GitHub sign-in at all.
+func TestAGuestSaysItHasItsSignInsOnceTheyAreWritten(t *testing.T) {
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fencedGuest(t)
+	dir := t.TempDir()
+	to, enrolled := filepath.Join(dir, "signins.json"), filepath.Join(dir, "agent.json")
+	if err := os.WriteFile(enrolled, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ca, err := vmegress.NewCA(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, served := enrollingHost(t, map[string]string{"A_KEY": "hidden", "REET_EGRESS_CA": base64.StdEncoding.EncodeToString(ca.CertPEM)}, nil)
+	written := make(chan error, 1)
+	go func() {
+		served()
+		_, err := os.Stat(to)
+		written <- err
+	}()
+	vmGuestCommand = func(name string, _ ...string) error {
+		if name == "update-ca-certificates" { // it takes a second or two in a guest
+			time.Sleep(200 * time.Millisecond)
+		}
+		return nil
+	}
+	if err := RunAgent([]string{"vm", "take-signins", "--port", port, "--to", to, "--for", me.Username, "--enrolment", enrolled}, io.Discard, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-written; err != nil {
+		t.Fatalf("the host was told before they were written: %v", err)
+	}
+}

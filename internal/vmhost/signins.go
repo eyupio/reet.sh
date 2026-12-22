@@ -437,8 +437,8 @@ func SayEnrolled(ctx context.Context, channel io.Writer, enrolled, finished bool
 }
 
 // TakeSignIns is the guest's end. It asks once a second until the host
-// answers, checks what came as the host checks what it stores, and says it
-// has them.
+// answers, and checks what came as the host checks what it stores. The host
+// waits to hear that they are kept: SaySignInsKept.
 func TakeSignIns(ctx context.Context, channel io.ReadWriter) (map[string]string, error) {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -477,10 +477,18 @@ func TakeSignIns(ctx context.Context, channel io.ReadWriter) (map[string]string,
 			if err := validSignIns(values); err != nil {
 				return nil, err
 			}
-			if _, err := io.WriteString(channel, signInHave+"\n"); err != nil {
-				return nil, err
-			}
 			return values, nil
 		}
 	})
+}
+
+// SaySignInsKept tells the host that the guest has its sign-ins, once they are
+// where its sessions read them: its host answers for the VM on this word, and
+// a clone or a session may start in it at once. It is not waited for past ctx.
+func SaySignInsKept(ctx context.Context, channel io.Writer) error {
+	_, err := until(ctx, channel, func() (struct{}, error) {
+		_, err := io.WriteString(channel, signInHave+"\n")
+		return struct{}{}, err
+	})
+	return err
 }

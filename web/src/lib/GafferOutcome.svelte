@@ -1326,7 +1326,7 @@
           </label>
           {#if manager}
             <p>{manager.name} can direct stages and send work back. You can take control in Factory.</p>
-            {#if managerConflict}<p class="warning">Go back to choose Ask me, I decide and Wait for me, turn off automatic reports, and remove extra trust and attachments before handing over.</p>
+            {#if managerConflict}<p class="warning">Choose Ask me, I decide and Wait for me on this page. Automatic reports, extra trust and attachments are turned off on the page before.</p>
             {:else if managerIssue || startError}<p role="alert" class="warning">{managerIssue || startError}</p>
             {:else}<p role="status">{revision ? 'Contract checked. Nothing has started.' : 'Checking the contract and connection…'}</p>{/if}
           {/if}
@@ -1348,10 +1348,14 @@
         {/if}
       </div>
       <aside class="work-side" aria-label="Launch readiness">
+        <!-- Seen wrong here, they are put right here. The page before is still mounted, so these radios need names of their own. -->
+        {#if !adding}{@render runChoices('confirm-')}{/if}
         <dl class="permissions">
-          <div><dt>Approvals</dt><dd>{yolo && !yoloWhy ? 'YOLO · Agents can run commands and edit files without asking.' : 'Ask me'}</dd></div>
           <div><dt>Folder trust</dt><dd>{trust && needsTrust ? 'Trusted for this run' : 'No extra trust'}</dd></div>
-          <div><dt>Merging</dt><dd>{merging || (!template && autoMerge && hasMerge ? 'Automatic when green' : 'No automatic merge')}</dd></div>
+          {#if adding}
+            <div><dt>Approvals</dt><dd>{adding.yolo ? 'YOLO · Agents can run commands and edit files without asking.' : 'Ask me'}</dd></div>
+            <div><dt>Merging</dt><dd>{autoMerge && hasMerge ? 'Automatic when green' : 'No automatic merge'}</dd></div>
+          {:else if template}<div><dt>Merging</dt><dd>{merging || 'No automatic merge'}</dd></div>{/if}
           <div><dt>Reporting</dt><dd>{autoReport ? 'Automatic' : 'Manual'}</dd></div>
           {#if machine}<div><dt>Runs on</dt><dd>{inVM ? `Each pipeline runs in a reet microVM of its own on ${machine.host}, made when its first stage starts.` : `${machine.host} itself${vmChoice(machine, { repo: 'github', folder: false })?.offer ? '. Pipelines run in a microVM only if you choose that before Gaffer plans.' : ''}`}</dd></div>{/if}
           {#if !template}<div><dt>Limits</dt><dd>{maxReviews} reviews · {hours} hours</dd></div>{/if}
@@ -2080,25 +2084,25 @@
 {/snippet}
 <!-- What a start may do without asking: always open, on the full review and the short sheet, because saved settings can start
      the last two on. A template carries its own merge choice. -->
-{#snippet runChoices()}
+{#snippet runChoices(where = '')}
       <fieldset class="approvals"><legend>Approvals</legend>
         <div class="choice" role="radiogroup" aria-label="Approvals">
-          <label class:on={!yolo}><input type="radio" name={`${formId}-approvals`} checked={!yolo} disabled={busy} onchange={() => yolo = false}/>Ask me</label>
-          <label class:on={yolo} class:off={!!yoloWhy}><input type="radio" name={`${formId}-approvals`} checked={yolo} disabled={busy || !!yoloWhy} onclick={event => { if (!yolo) { event.preventDefault(); yoloOpen = true } }}/>YOLO</label>
+          <label class:on={!yolo}><input type="radio" name={`${formId}-${where}approvals`} checked={!yolo} disabled={busy} onchange={() => yolo = false}/>Ask me</label>
+          <label class:on={yolo} class:off={!!yoloWhy}><input type="radio" name={`${formId}-${where}approvals`} checked={yolo} disabled={busy || !!yoloWhy} onclick={event => { if (!yolo) { event.preventDefault(); yoloOpen = true } }}/>YOLO</label>
         </div>
         <p class="hint" class:warn={yolo}>{yoloWhy || (yolo ? 'Every session of this outcome starts on YOLO: no agent waits for you to approve commands or file changes. Each start is checked and audited.' : 'Agents ask before running commands. A pipeline waits whenever one is asking, and carries on once you answer. YOLO needs a confirmation.')}</p>
       </fieldset>
       <fieldset class="approvals"><legend>When a stage stops</legend>
         <div class="choice" role="radiogroup" aria-label="When a stage stops">
-          <label class:on={!automation}><input type="radio" name={`${formId}-decisions`} checked={!automation} disabled={busy} onchange={() => automation = false}/>I decide</label>
-          <label class:on={automation}><input type="radio" name={`${formId}-decisions`} checked={automation} disabled={busy} onchange={() => automation = true}/>Gaffer decides</label>
+          <label class:on={!automation}><input type="radio" name={`${formId}-${where}decisions`} checked={!automation} disabled={busy} onchange={() => automation = false}/>I decide</label>
+          <label class:on={automation}><input type="radio" name={`${formId}-${where}decisions`} checked={automation} disabled={busy} onchange={() => automation = true}/>Gaffer decides</label>
         </div>
         <p class="hint">{automation ? 'When a stage stops, Gaffer chooses what happens next (review again, tell the agent, move on, a new budget or a new session) and the Factory records what it chose and why, at most three times for a stage. It also answers an agent’s multiple-choice question. Where you agree criteria, it also accepts a delivery or sends it back on its verify stage’s evidence. Each decision is one request to Gaffer’s model. Merges, approvals and questions that need your own words still come to you. You can take the decisions back on the outcome’s card.' : 'When a stage stops, the Factory shows you the choices with a recommendation first, and waits for you.'}</p>
       </fieldset>
       {#if hasMerge && !template}<fieldset class="approvals"><legend>Merge</legend>
         <div class="choice" role="radiogroup" aria-label="Merge">
-          <label class:on={!autoMerge}><input type="radio" name={`${formId}-merge`} checked={!autoMerge} disabled={busy} onchange={() => autoMerge = false}/>Wait for me</label>
-          <label class:on={autoMerge}><input type="radio" name={`${formId}-merge`} checked={autoMerge} disabled={busy} onchange={() => autoMerge = true}/>By itself when green</label>
+          <label class:on={!autoMerge}><input type="radio" name={`${formId}-${where}merge`} checked={!autoMerge} disabled={busy} onchange={() => autoMerge = false}/>Wait for me</label>
+          <label class:on={autoMerge}><input type="radio" name={`${formId}-${where}merge`} checked={autoMerge} disabled={busy} onchange={() => autoMerge = true}/>By itself when green</label>
         </div>
         <p class="hint">{#if autoMerge}Each pipeline merges once every check passes, no review thread is open and there are no conflicts.{#if yolo && !yoloWhy}{' '}<strong>On YOLO a pipeline still stops at Ready to merge</strong> until you confirm on the Factory page that it may merge by itself.{/if}{:else}Each pipeline stops at <strong>Ready to merge</strong> and waits for you.{/if}</p>
       </fieldset>{/if}

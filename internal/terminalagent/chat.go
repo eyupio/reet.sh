@@ -630,6 +630,11 @@ func (h *chatHost) openChat(requestID, sessionID string, in terminalproto.Create
 	}
 	terminalhost.PrepareClaude(h.sup.opts.Home, dir) // in a VM, Claude Code's sign-in, first run and trust of dir
 	handedSpec, baseEnv := withHanded(spec, os.Environ(), terminalhost.HandedEnv(os.Environ()))
+	if in.ResumeACP == "" {
+		if err := unsignedOpenCode(in.Tool, in.Model, h.sup.opts.Home, baseEnv); err != nil {
+			return terminalproto.SessionChanged{}, err
+		}
+	}
 	process, err := h.sup.start(startCtx, acpagent.Options{
 		Agent: handedSpec, NativeTerminal: in.Tool == "opencode", Binary: binary, Dir: dir, Home: h.sup.opts.Home, Model: in.Model, Effort: in.Effort, Provider: in.Provider, Trust: in.Trust, Resume: in.ResumeACP,
 		// reet's own MCP server, held only in memory for this start: a
@@ -1718,6 +1723,8 @@ func chatResult(err error) terminalproto.Result {
 		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: acpagent.ErrClaudeLogin.Error()}
 	case errors.Is(err, acpagent.ErrClineLogin):
 		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: acpagent.ErrClineLogin.Error()}
+	case errors.Is(err, errOpenCodeUnsigned):
+		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: err.Error()}
 	case errors.Is(err, terminalhost.ErrVMOnly):
 		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: terminalhost.ErrVMOnly.Error()}
 	case errors.Is(err, acpagent.ErrNoStoredConversation):

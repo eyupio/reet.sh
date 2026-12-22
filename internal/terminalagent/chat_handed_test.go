@@ -82,3 +82,41 @@ func TestACodexChatOnAVMSignsInWithItsHandedKey(t *testing.T) {
 		t.Fatalf("environment %q, allowed %q", base, got.EnvAllowlist)
 	}
 }
+
+// OpenCode opens a chat on a provider it has no key for, and only its first reply fails: in a VM, where the key is the
+// host machine's to hand, the start is refused and says so.
+func TestAnOpenCodeChatInAVMNeedsItsProvidersKey(t *testing.T) {
+	old := inGuest
+	t.Cleanup(func() { inGuest = old })
+	home, signedIn := t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(signedIn, ".local/share/opencode"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(signedIn, ".local/share/opencode/auth.json"), []byte(`{"xai":{"type":"oauth","access":"a"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const refused = "OpenCode has no key for Ollama Cloud in this VM, so the chat was not started. Run reet agent vm signin set OLLAMA_API_KEY on the machine that hosts it, then start in a new VM."
+	for _, tc := range []struct {
+		what, tool, model, home, env, want string
+		machine                            bool
+	}{
+		{what: "no key", tool: "opencode", model: "ollama-cloud/flash:1214", want: refused},
+		{what: "its key handed", tool: "opencode", model: "ollama-cloud/flash:1214", env: "OLLAMA_API_KEY=k"},
+		{what: "another name for the key", tool: "opencode", model: "google/gemini", env: "GEMINI_API_KEY=k"},
+		{what: "signed in in the VM", tool: "opencode", model: "xai/grok", home: signedIn},
+		{what: "a model that needs no key", tool: "opencode", model: "opencode/big-pickle"},
+		{what: "a provider reet does not know", tool: "opencode", model: "local/model"},
+		{what: "no model chosen", tool: "opencode"},
+		{what: "another agent", tool: "cline", model: "ollama-cloud/flash:1214"},
+		{what: "an ordinary machine", tool: "opencode", model: "ollama-cloud/flash:1214", machine: true},
+	} {
+		inGuest = func() bool { return !tc.machine }
+		if tc.home == "" {
+			tc.home = home
+		}
+		err := unsignedOpenCode(tc.tool, tc.model, tc.home, []string{tc.env})
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || chatResult(err).Detail != tc.want) {
+			t.Errorf("%s: %v", tc.what, err)
+		}
+	}
+}

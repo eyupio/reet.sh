@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/acpagent"
+	"github.com/eyupio/reet.sh/internal/agentaccounts"
 	"github.com/eyupio/reet.sh/internal/filelock"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 	"github.com/eyupio/reet.sh/internal/vmegress"
@@ -40,9 +41,11 @@ func vmMachine(t *testing.T, missing ...string) (string, *vmhost.Host) {
 		t.Fatal(err)
 	}
 	// The agents of the machine the tests run on are not the machine's in a test.
-	old := vmMachineAgents
-	t.Cleanup(func() { vmMachineAgents = old })
+	old, oldKey, oldModels := vmMachineAgents, vmOpenCodeKey, vmOpenCodeModels
+	t.Cleanup(func() { vmMachineAgents, vmOpenCodeKey, vmOpenCodeModels = old, oldKey, oldModels })
 	vmMachineAgents = func() []string { return nil }
+	vmOpenCodeKey = func(agentaccounts.OpenCodeProvider) string { return "" }
+	vmOpenCodeModels = func() string { return "" }
 	return config, vmStubs(t, missing...)
 }
 

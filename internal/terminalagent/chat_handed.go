@@ -1,12 +1,40 @@
 package terminalagent
 
 import (
+	"errors"
+	"fmt"
+	"os"
 	"slices"
 	"strings"
 
 	"github.com/eyupio/reet.sh/internal/acpagent"
+	"github.com/eyupio/reet.sh/internal/agentaccounts"
 	"github.com/eyupio/reet.sh/internal/vmhost"
 )
+
+// inGuest is whether this machine is a VM that a reet machine hosts; tests replace it.
+var inGuest = func() bool {
+	_, err := os.Lstat(vmhost.GuestPort)
+	return err == nil
+}
+
+var errOpenCodeUnsigned = errors.New("OpenCode has no key for")
+
+// unsignedOpenCode refuses a chat in a VM on a model whose provider OpenCode has no key for there. OpenCode starts it
+// all the same, and its first reply is only "Unauthorized". OpenCode's own provider is not asked about: some of its
+// models need no key.
+func unsignedOpenCode(tool, model, home string, env []string) error {
+	provider, _, _ := strings.Cut(model, "/")
+	if tool != "opencode" || provider == "opencode" || !inGuest() {
+		return nil
+	}
+	for _, p := range agentaccounts.OpenCodeProviders {
+		if slices.Contains(p.IDs, provider) && !agentaccounts.New(agentaccounts.Options{Home: home, Env: env}).OpenCodeSignedIn(p) {
+			return fmt.Errorf("%w %s in this VM, so the chat was not started. Run reet agent vm signin set %s on the machine that hosts it, then start in a new VM.", errOpenCodeUnsigned, p.Name, p.Key)
+		}
+	}
+	return nil
+}
 
 // withHanded gives a chat agent what a VM's sessions are given
 // (terminalhost.HandedEnv): env with the additions, and spec allowing each of

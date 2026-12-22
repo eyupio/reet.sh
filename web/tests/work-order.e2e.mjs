@@ -696,6 +696,8 @@ try{
       expect(copiedText).toBe(whole)
       expect(f.box.options).toEqual(['p-reports'])
       if(width===1440)await writeFile(`${crewShots}/copied-prompt.txt`,copiedText)
+      // The whole prompt is open here, with an address too long for a phone's row.
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
       await page.mouse.move(0,0);await page.screenshot({path:`${shots}/copied-${width}-${theme}.png`})
       // Another project is another prompt, and the copy is said to be out of date.
       await dialog.getByRole('combobox',{name:'Project',exact:true}).selectOption('')
@@ -710,7 +712,7 @@ try{
       await expect(dialog.getByRole('button',{name:'Ask Gaffer for a plan',exact:true})).toHaveCount(0)
       await expect(done).toBeVisible()
       // Closed and opened again, the dialog is where the person left it: this way, this project, waiting.
-      await dialog.getByRole('button',{name:'Cancel',exact:true}).click()
+      await dialog.getByRole('button',{name:width===390?'← Back':'Cancel',exact:true}).click()
       await page.getByRole('button',{name:'New Factory outcome',exact:true}).first().click()
       await expect(dialog.getByRole('radio',{name:'Bring a plan from your agent',exact:true})).toBeChecked()
       await expect(dialog.getByRole('combobox',{name:'Project',exact:true})).toHaveValue('p-reports')
@@ -956,6 +958,28 @@ try{
     }finally{await w.context.close()}
   }
   console.log('ok - confirm launch ignores a check of an earlier plan')
+
+  // With several pipelines their stages are folded, but never over a stage that starts on something else.
+  {
+    const {w,page,dialog}=await open(1440,'light')
+    try{
+      await page.route('**/api/v2/gaffer/work-orders/check',route=>route.fulfill({json:{
+        order:{...order,sessions:[...order.sessions,{...order.sessions[0],title:'Export UI'}]},projectId:'p-reports',pathwayId:'',problems:[],notes:[]
+      }}))
+      const plan=(title,model)=>({title,stages:[{stage:'plan',skills:[],agent:'claude',model,effort:'high',backups:[]}]})
+      await page.route('**/api/v2/gaffer/outcomes/check',route=>route.fulfill({json:{pipelines:[plan('Export endpoint','opus'),plan('Export UI','sonnet')],
+        limits:{maxReviews:12,hours:24},environment:{project:'reports-api',folder:'/work/reports',inVm:false,yolo:false,trust:false}}}))
+      await paste(dialog,example)
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await dialog.getByRole('button',{name:'Review 2 pipelines',exact:true}).click()
+      await expect(dialog.getByRole('heading',{name:'Confirm launch'})).toBeFocused()
+      const pipes=dialog.locator('.check-pipeline')
+      await expect(pipes.nth(1).getByText('Check · Starts on sonnet instead of opus.',{exact:true})).toBeVisible()
+      await expect(pipes.nth(0).locator('.assignment').first()).toBeHidden()
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - confirm launch never folds away a stage that starts on something else')
 
   // A contract can be approved for a named MCP connection only after a dry run.
   {

@@ -37,13 +37,16 @@
 {/if}
 
 <style>
- .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
- .legend { font-size: 0.875rem; font-weight: 600; color: var(--ink); }
- .hint { margin: 0; color: var(--muted); font-size: 0.875rem; line-height: 1.5; }
+ /* The label sits beside its choices: two short groups then take two rows, not four. */
+ .field { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; }
+ .legend { min-width: 2.75rem; font-size: 0.875rem; font-weight: 600; color: var(--ink); }
+ .hint { flex: 1 0 100%; margin: 0; color: var(--muted); font-size: 0.875rem; line-height: 1.5; }
  .approval-choices { display: flex; gap: 8px; flex-wrap: wrap; }
  .approval-choices label { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); font-size: 0.875rem; cursor: pointer; }
  .approval-choices label.on { border-color: var(--accent); background: var(--tint); }
  .approval-choices label.off { opacity: .55; cursor: not-allowed; }
  .approval-choices label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
  @media (pointer: coarse) { .approval-choices label { min-height: 44px; } }
+ /* Both choices on one row of a phone. */
+ @media (max-width: 500px) { .approval-choices { gap: 6px; } .approval-choices label { padding-inline: 8px; } }
 </style>

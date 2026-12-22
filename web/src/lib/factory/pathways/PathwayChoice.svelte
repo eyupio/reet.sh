@@ -125,9 +125,9 @@
   .problem { font-size: 14px; color: var(--warn); overflow-wrap: anywhere; }
   .problem span { font-weight: 700; }
   .line { display: flex; flex-wrap: wrap; align-items: center; row-gap: 6px; min-width: 0; }
-  .step { display: flex; align-items: center; }
+  .step { display: flex; align-items: center; min-width: 0; }
   .sep { padding: 0 6px; color: var(--faint); }
-  .chip { padding: 1px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); color: var(--ink-soft); font-size: 14px; font-weight: 400; line-height: 20px; white-space: nowrap; }
+  .chip { padding: 1px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); color: var(--ink-soft); font-size: 14px; font-weight: 400; line-height: 20px; min-width: 0; overflow-wrap: anywhere; }
   .chip.own { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); background: var(--accent-wash); color: var(--accent-text); }
   /* In the chosen row, across from its name; on a touch screen it reaches 44 px without making the row taller. */
   .edit { display: inline-flex; align-items: center; min-height: 24px; margin: 10px 12px 0 0; padding: 0 2px; border-radius: 4px; font-size: 14px; font-weight: 600; white-space: nowrap; }

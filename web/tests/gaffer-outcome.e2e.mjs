@@ -122,10 +122,12 @@ const watch=(w,box)=>w.page.on('request',r=>{
 })
 
 try {
-  // Check the actual scroll owner, including the global navigation and bottom tabs.
-  for (const [width,height] of [[1920,1080],[1440,900],[1366,768],[1024,768],[768,1024],[390,844],[375,667]]) {
+  // Check the actual scroll owner, including the global navigation and bottom tabs. The account is a used one, with a saved
+  // crew: a step fits a laptop's window, and where it cannot its buttons are still in view at the top and at the end.
+  for (const [width,height] of [[1920,1080],[1440,900],[1440,780],[1366,768],[1024,768],[768,1024],[390,844],[375,667]]) {
     const theme=width===390||width===1366?'dark':'light'
-    const f=fixture(), w=await openWorkspace(browser,{width,height,theme,touch:width<=768,terminalMachines:machines,routes:f.routes})
+    const f=fixture({crew:{light:{tool:'claude',model:'claude-haiku-4-5',effort:'low'},standard:{tool:'claude',model:'claude-sonnet-4-5',effort:'high'},heavy:{tool:'claude',model:'claude-opus-4-5',effort:'high'}}})
+    const w=await openWorkspace(browser,{width,height,theme,touch:width<=768,terminalMachines:machines,routes:f.routes})
     const page=w.page
     try {
       const {outcome}=await openOutcome(w)
@@ -133,20 +135,23 @@ try {
       await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption('p-billing')
       await expect(outcome.locator('details.advanced')).not.toHaveAttribute('open','')
       await page.evaluate(()=>document.fonts.ready)
-      for(const [name,label] of [['describe','Describe it to Gaffer'],['import','Bring a plan from your agent'],['control','Let your agent run it']]){
+      for(const [name,label,primary] of [['describe','Describe it to Gaffer','Ask Gaffer for a plan'],['import','Bring a plan from your agent','Read the work order'],['control','Let your agent run it',/^Copy the prompt/]]){
         await outcome.getByRole('radio',{name:label}).check()
         if(name!=='describe')await expect(outcome.getByLabel('Prompt for your agent')).toBeHidden()
         await page.evaluate(()=>window.scrollTo(0,0))
         const size=await outcome.evaluate(el=>({
           width:document.documentElement.scrollWidth,height:document.documentElement.scrollHeight,
-          panels:[...el.querySelectorAll('*')].filter(n=>n.clientHeight&&n.scrollHeight>n.clientHeight+1&&['auto','scroll'].includes(getComputedStyle(n).overflowY)).map(n=>n.className),
-          sticky:[...el.querySelectorAll('footer,.work-foot,.foot')].some(n=>['sticky','fixed'].includes(getComputedStyle(n).position))
+          panels:[...el.querySelectorAll('*')].filter(n=>n.clientHeight&&n.scrollHeight>n.clientHeight+1&&['auto','scroll'].includes(getComputedStyle(n).overflowY)).map(n=>n.className)
         }))
         expect(size.width).toBeLessThanOrEqual(width)
         expect(size.panels).toEqual([])
-        expect(size.sticky).toBe(false)
-        if(width>=1440 || (width===1366 && name==='describe'))expect(size.height).toBeLessThanOrEqual(height)
-        if([1440,390,1366].includes(width))await page.screenshot({path:`${shots}/${name}-${width}.png`,fullPage:width>700})
+        if(width>=1440)expect(size.height).toBeLessThanOrEqual(height)
+        for(const y of [0,size.height]){
+          await page.evaluate(y=>window.scrollTo(0,y),y)
+          expect(await outcome.getByRole('button',{name:primary}).evaluate(el=>{const r=el.getBoundingClientRect();return r.bottom<=innerHeight&&document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)===el}),`${name} at ${width}x${height}: its button is out of view or covered`).toBe(true)
+        }
+        await page.evaluate(()=>window.scrollTo(0,0))
+        if([1440,390,1366].includes(width))await page.screenshot({path:`${shots}/${name}-${width}x${height}.png`,fullPage:width>700})
       }
       expect(w.errors).toEqual([])
     } finally { await w.context.close() }
@@ -252,7 +257,7 @@ try {
       await expect(outcome.locator('.summary')).toContainText(proposed.summary)
       await expect(outcome.getByRole('list',{name:'Pipelines',exact:true}).locator('.sheet-title')).toHaveText(proposed.sessions.map(one=>one.title))
       for(const name of [`Review ${proposed.sessions.length} pipelines`,'Edit the plan','Decline proposal','Back','Reply to Gaffer'])await expect(outcome.getByRole('button',{name,exact:true})).toBeVisible()
-      await expect(outcome.locator('.review-actions .status')).toHaveCount(1)
+      await expect(outcome.locator('.work-foot .status')).toHaveCount(1)
       await outcome.screenshot({path:`${shots}/gaffer-outcome-sheet-${width}-${theme}.png`})
       await fullPlan(outcome)
       // The plan is the typed objective and the project's name, nothing else.

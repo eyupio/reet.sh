@@ -304,12 +304,13 @@ machine and agent gates.
 ## The dialog
 
 It is one screen. The **Opening prompt** and **Approvals** can be set before the project, machine and agent on the
-right; **YOLO** asks for its confirmation once a machine and agent are named.
+right; **YOLO** asks for its confirmation once a machine and agent are named. **Cancel** and **Start** stay at the foot
+of the window however far the page is scrolled, with the line that says what Start will do beside them on a wide screen.
 
 | Field | What it offers |
 | --- | --- |
 | **Project** (required) | The folder projects this account can start in. A project on a machine that isn't ready is listed but can't be chosen. **No project — start in a folder** is an explicit choice which reveals the folder fields. |
-| **Machine** (required) | Every terminal machine. A machine that isn't ready is listed but can't be chosen. Only a machine an action named is preselected; otherwise nothing is chosen. A machine change leaves a project that belongs to another machine. **Not listed? Add a machine** opens the Add a machine dialog. |
+| **Machine** (required) | Every terminal machine. A machine that isn't ready is listed but can't be chosen. Only a machine an action named is preselected; otherwise nothing is chosen. A machine change leaves a project that belongs to another machine. **Add a machine**, beside the label, opens the Add a machine dialog. |
 | **Agent** | Claude Code, Codex, OpenCode and, on a machine with `agents-v2`, Cline, Google Antigravity (AGY) and GitHub Copilot. Only an agent the machine reports as installed can be chosen. Any other is listed but disabled, with the reason "Not installed on <machine>." |
 | **Model** (optional) | The shared picker: **Agent default**, the account's favourites for this agent, the machine's list by provider, reet's suggestions and **Other…** for any model name made of letters, digits and `. _ : / @ + -`, up to 100 characters. A star adds or removes a favourite. A list is only a hint; if a model name doesn't exist, the agent says so itself. Nothing is sent for Agent default. |
 | **Thinking** | Only for an agent that takes an effort level (Claude Code, Codex, Cline, Google Antigravity and GitHub Copilot): **Agent default**, low, medium or high. It opens on the project's effort for the agent, or else the agent's default effort, when there is one ([Agent models](agent-models.md#favourites-and-defaults)). Nothing is sent for Agent default. |

@@ -168,7 +168,7 @@ const parts=d=>({
  retry:d.getByRole('button',{name:'Try the same request again',exact:true}),
  starting:d.getByRole('button',{name:'Starting…',exact:true}),
  close:d.locator('header').getByRole('button',{name:'← Back',exact:true}),
- notListed:d.getByRole('button',{name:'Not listed? Add a machine',exact:true}),
+ notListed:d.getByRole('button',{name:'Add a machine',exact:true}),
 })
 const escapeRe=text=>text.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')
 // The shared picker's list, opened from the dialog's Model button.
@@ -616,7 +616,7 @@ try{
  await expect(p.machine).toHaveValue(B)
  await p.close.click()
  await expect(cardEntry('old-box')).toBeFocused()
- // Not listed? hands over to Add a machine, which gives focus back to the card's button.
+ // Add a machine beside the field hands over to the page's own, which gives focus back to the card's button.
  await cardEntry('dev-laptop').click()
  await parts(dialog()).notListed.click()
  const add=page.getByRole('dialog',{name:'Add a machine',exact:true})
@@ -649,7 +649,7 @@ try{
  const simple=body(-1)
  expect(posts.at(-1)).toBe(JSON.stringify({agentId:A,requestId:simple.requestId,title:'Codex',cols:100,rows:30,tool:'codex',titleOrigin:'fallback'}))
  await expect(page).toHaveURL(`${base}/sessions?agent=${A}&session=session-${simple.requestId.replaceAll('-','').slice(0,20)}`)
- // From Terminals, Not listed? goes to the Machines page with Add a machine open, and leaves no marker in the address.
+ // From Terminals, Add a machine goes to the Machines page with Add a machine open, and leaves no marker in the address.
  d=await openFromSidebar()
  await parts(d).notListed.click()
  await expect(add).toBeVisible()
@@ -895,6 +895,8 @@ try{
     })
     expect({...fit,surface:undefined},`${where}: the dialog does not fit`).toEqual({inside:true,dialog:true,body:true,spill:[],surface:undefined})
     surfaces[c.scheme]=fit.surface
+    // Start is in view at the top of the page and at its end, without scrolling to it.
+    for(const y of [0,1e6]){await page.evaluate(y=>scrollTo(0,y),y);await expect(dialog().locator('.launch-actions .btn.primary'),`${where}: the main button is out of view`).toBeInViewport({ratio:1})}
    }
    for(const locator of primary)expect(await reachable(locator),`${where}: an action is out of reach or covered`).toBe(true)
   }
@@ -925,6 +927,15 @@ try{
  // Open, as it first appears.
  d=await openAt(A);p=parts(d)
  await sweep('open default (OpenCode not installed)',[p.start,p.close,p.agent])
+ // On a phone with a home indicator the pinned bar keeps Start clear of it.
+ {
+  const cdp=await context.newCDPSession(page)
+  await setCombo(COMBOS.find(c=>c.width===390))
+  await cdp.send('Emulation.setSafeAreaInsetsOverride',{insets:{top:0,left:0,bottom:34,right:0}})
+  await expect.poll(()=>p.start.evaluate(el=>innerHeight-el.getBoundingClientRect().bottom)).toBeGreaterThanOrEqual(34)
+  await cdp.send('Emulation.setSafeAreaInsetsOverride',{insets:{top:0,left:0,bottom:0,right:0}})
+  await cdp.detach()
+ }
  // Long names, from the card: the select shows what fits and the whole value is in the option and in the sentence, which wraps.
  await page.keyboard.press('Escape')
  await page.goto(`${base}/machines`)
@@ -1411,7 +1422,7 @@ try{
  folderProjects=[projectFixture(),{...projectFixture(),id:'fp2',name:'Docs',dir:'/home/dev/work/docs'},{...projectFixture(),id:'fp3',name:'Elsewhere',host:B,machine:'old-box'}]
  d=await openAt(A);p=parts(d)
  await p.project.selectOption(PROJECT_ID)
- await expect(d.getByText('Also in this session (optional)')).toBeVisible()
+ await d.getByText('Also in this session (optional)').click()
  await expect(d.getByRole('checkbox',{name:'Elsewhere'})).toHaveCount(0)
  await d.getByRole('checkbox',{name:'Docs'}).check()
  await d.getByLabel('Docs: how this session uses it').selectOption('reference')

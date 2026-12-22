@@ -1022,7 +1022,7 @@
   main { width: 100%; max-width: var(--content-width); margin: 0 auto; padding: 36px 40px 56px; flex: 1; }
   main.auth-page { max-width: 1150px; padding-top: clamp(32px, 7vh, 88px); }
   @media (max-width: 760px) { main.auth-page { padding: 24px 20px 36px; } }
-  main#main-content:has(> :global(.launch-page)) { max-width:none; padding:0; }
+  main#main-content:has(> :global(.launch-page)) { max-width:none; padding:0; display:flex; flex-direction:column; }
   main:has(> :global(.launch-page)) > :global(:not(.launch-page,dialog)) { display:none !important; }
   main.home-layout { max-width: none; padding: 0; }
   main.desks-layout { max-width: none; padding: 0; display: flex; flex-direction: column; }

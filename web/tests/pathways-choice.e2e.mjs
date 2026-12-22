@@ -896,6 +896,8 @@ try{
     })
     expect(got.rows,'the stage line wraps').toBeGreaterThan(1)
     expect(got.hanging,'a row ends with a separator').toBe(0)
+    // A name too long for a row wraps in its chip: the page is never wider than the window.
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
     await bringUp(outcome.getByText('Long release',{exact:true}))
     await shot(page,'p3-final-choice-wrap',width,'light')
     expect(w.errors).toEqual([])

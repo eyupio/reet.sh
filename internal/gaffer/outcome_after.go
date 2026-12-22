@@ -4,7 +4,6 @@ import (
 	"context"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/eyupio/reet.sh/internal/store"
 )
@@ -64,43 +63,4 @@ func (s *Service) waitsForAnother(ctx context.Context, o store.GafferOutcome, it
 		}
 	}
 	return true, passOver(ctx, item.Key, placeRecheck*outcomeFollowEvery)
-}
-
-// QueuePipeline is the person deciding about a pipeline that waits for
-// another: it starts without waiting any longer, or is stopped before it began.
-func (s *Service) QueuePipeline(uid int64, id, key string, revision int64, choice string) (store.GafferOutcome, error) {
-	if _, err := s.chatPrincipal(uid); err != nil {
-		return store.GafferOutcome{}, err
-	}
-	start := choice == "start"
-	if start {
-		if err := s.outcomesReady(); err != nil {
-			return store.GafferOutcome{}, err
-		}
-	}
-	found := false
-	o, err := s.store.UpdateGafferOutcomeFor(uid, id, revision, func(o *store.GafferOutcome) bool {
-		for i := range o.Sessions {
-			row := &o.Sessions[i]
-			if row.Key != key || row.State != "waiting" || row.Place != "after" {
-				continue
-			}
-			row.UpdatedAt, found = time.Now().UnixMilli(), true
-			if start {
-				row.After, row.Place, row.Note = "", "", "Waiting its turn."
-			} else {
-				row.State, row.Note = "cancelled", "Not started: you stopped it while it waited for another pipeline."
-			}
-			return true
-		}
-		return false
-	})
-	if err != nil {
-		return s.outcomeView(o), err
-	}
-	if !found {
-		return s.outcomeView(o), invalid("after", "This pipeline is not waiting for another one any more.")
-	}
-	s.wakeOutcomes()
-	return s.outcomeView(o), nil
 }

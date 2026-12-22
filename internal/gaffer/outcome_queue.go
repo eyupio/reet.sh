@@ -56,12 +56,15 @@ func (s *Service) takePlace(ctx context.Context, o store.GafferOutcome, item sto
 		if item.Place == "held" {
 			return true, true
 		}
-		_, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, item.State, item.Note, &wrote, func(row *store.GafferOutcomeSession) { row.Place = "held" }))
+		_, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, item.State, item.Note, &wrote, func(row *store.GafferOutcomeSession) { row.Place, row.Next = "held", 0 }))
 		return err == nil && wrote, err == nil
 	}
 	note := "Waiting for its turn: your Factory crew lets " + strconv.Itoa(limit) + " pipelines work at once on this machine. This starts by itself when one finishes or waits for you."
 	if limit == 1 {
 		note = "Waiting for its turn: your Factory crew lets one pipeline work at a time on this machine. This starts by itself when that one finishes or waits for you."
+	}
+	if item.Next > 0 {
+		note = "You had this start next. " + note
 	}
 	if item.Place != "waiting" || item.Note != note {
 		if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, "waiting", note, &wrote, func(row *store.GafferOutcomeSession) { row.Place = "waiting" })); err != nil {
@@ -97,12 +100,14 @@ func (s *Service) holdsPlace(o store.GafferOutcome, row store.GafferOutcomeSessi
 }
 
 // queuedBefore reports whether the pipeline at index i of other goes before
-// item of o: work that has begun first, then the older outcome, then the order
-// in the plan.
+// item of o: work that has begun first, then what the person had start next, the
+// latest first, then the older outcome, then the order in the plan.
 func queuedBefore(other store.GafferOutcome, i int, o store.GafferOutcome, item store.GafferOutcomeSession) bool {
-	begun := func(row store.GafferOutcomeSession) bool { return row.Stage > 0 || row.WorkDir != "" }
 	if a, b := begun(other.Sessions[i]), begun(item); a != b {
 		return a
+	}
+	if a, b := other.Sessions[i].Next, item.Next; a != b {
+		return a > b
 	}
 	if other.ID != o.ID {
 		return other.CreatedAt < o.CreatedAt || other.CreatedAt == o.CreatedAt && other.ID < o.ID
@@ -113,6 +118,55 @@ func queuedBefore(other store.GafferOutcome, i int, o store.GafferOutcome, item 
 		}
 	}
 	return false
+}
+
+// begun reports whether any of a pipeline's work was started.
+func begun(row store.GafferOutcomeSession) bool { return row.Stage > 0 || row.WorkDir != "" }
+
+// QueuePipeline is the person deciding about a pipeline that waits. "start" has
+// one that waits for another pipeline wait no longer, "next" puts one that
+// waits for its turn at the front of the line, and "stop" stops either before
+// it begins.
+func (s *Service) QueuePipeline(uid int64, id, key string, revision int64, choice string) (store.GafferOutcome, error) {
+	if _, err := s.chatPrincipal(uid); err != nil {
+		return store.GafferOutcome{}, err
+	}
+	if choice != "stop" {
+		if err := s.outcomesReady(); err != nil {
+			return store.GafferOutcome{}, err
+		}
+	}
+	found := false
+	o, err := s.store.UpdateGafferOutcomeFor(uid, id, revision, func(o *store.GafferOutcome) bool {
+		for i := range o.Sessions {
+			row := &o.Sessions[i]
+			if row.Key != key || row.State != "waiting" {
+				continue
+			}
+			now := time.Now().UnixMilli()
+			switch {
+			case choice == "start" && row.Place == "after":
+				row.After, row.Place, row.Note = "", "", "Waiting its turn."
+			case choice == "next" && row.Place == "waiting":
+				row.Next = now
+			case choice == "stop" && (row.Place == "after" || row.Place == "waiting" && !begun(*row)):
+				row.State, row.Next, row.Note = "cancelled", 0, "Not started: you stopped it while it waited."
+			default:
+				return false
+			}
+			row.UpdatedAt, found = now, true
+			return true
+		}
+		return false
+	})
+	if err != nil {
+		return s.outcomeView(o), err
+	}
+	if !found {
+		return s.outcomeView(o), invalid("queue", "This pipeline no longer waits as it did when you chose that. Look at it again.")
+	}
+	s.wakeOutcomes()
+	return s.outcomeView(o), nil
 }
 
 // passOver leaves a pipeline alone for a while, so it holds back no other

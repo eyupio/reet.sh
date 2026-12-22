@@ -321,3 +321,63 @@ func TestAFreePlaceGoesToThePipelineFirstInLine(t *testing.T) {
 		t.Fatal("the last in line never got its turn")
 	}
 }
+
+// The person has a waiting pipeline start next: it goes before older ones, but
+// not before work that has begun, and the latest choice goes first.
+func TestAPipelineThePersonHasStartNextGoesBeforeOlderOnes(t *testing.T) {
+	r := outcomeFixture(t)
+	r.atOnce(t, 1)
+	r.s.StartGoalSupervisor()
+	var all []store.GafferOutcome
+	for i := range 4 {
+		all = append(all, r.one(t, "Task "+strconv.Itoa(i)))
+	}
+	r.at(t, all[0].ID, 0, isFollowed)
+	for _, i := range []int{2, 3} {
+		time.Sleep(3 * time.Millisecond)
+		if err := r.queue(t, all[i].ID, "a", "next"); err != nil {
+			t.Fatal(err)
+		}
+		r.at(t, all[i].ID, 0, func(p store.GafferOutcomeSession) bool { return strings.HasPrefix(p.Note, "You had this start next.") })
+	}
+	begun := store.GafferOutcomeSession{Place: "waiting", WorkDir: "/work"}
+	if next := mustOutcome(t, r, all[3].ID); !queuedBefore(store.GafferOutcome{ID: "x", Sessions: []store.GafferOutcomeSession{begun}}, 0, next, next.Sessions[0]) {
+		t.Fatal("a pipeline started next went before work that had begun")
+	}
+	r.startsNothingMore(t, 1)
+	for at, i := range []int{0, 3, 2, 1} {
+		row := r.at(t, all[i].ID, 0, isFollowed)
+		if row.Next != 0 {
+			t.Fatalf("a started pipeline is still to start next: %+v", row)
+		}
+		r.startsNothingMore(t, at+1)
+		r.needsThePerson(t, row.ConversationID)
+	}
+	if err := r.queue(t, all[1].ID, "a", "next"); err == nil {
+		t.Fatal("a pipeline that has started was moved in the line")
+	}
+}
+
+// One waiting pipeline can be stopped on its own, unless its work has begun.
+func TestThePersonStopsOneWaitingPipeline(t *testing.T) {
+	r := outcomeFixture(t)
+	r.atOnce(t, 1)
+	r.s.StartGoalSupervisor()
+	first, second, third := r.one(t, "First"), r.one(t, "Second"), r.one(t, "Third")
+	row := r.at(t, first.ID, 0, isFollowed)
+	if err := r.queue(t, second.ID, "a", "stop"); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustOutcome(t, r, second.ID).Sessions[0]; got.State != "cancelled" || got.Place != "" {
+		t.Fatalf("a stopped pipeline still waits: %+v", got)
+	}
+	if _, err := r.s.outcomeStep(r.p.UserID, third.ID, func(o *store.GafferOutcome) bool { o.Sessions[0].WorkDir = "/work"; return true }); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.queue(t, third.ID, "a", "stop"); err == nil {
+		t.Fatal("a pipeline whose work had begun was stopped as if it had not")
+	}
+	r.needsThePerson(t, row.ConversationID)
+	r.at(t, third.ID, 0, isFollowed)
+	r.startsNothingMore(t, 2)
+}

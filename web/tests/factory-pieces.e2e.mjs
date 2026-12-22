@@ -727,6 +727,28 @@ try{
    await expect(history()).toHaveJSProperty('open',false)
   }finally{await w.context.close()}
  })
+ // A pipeline waiting for its turn: its Details have it start next, or stop it while none of its work has begun.
+ for(const [width,theme] of [[1440,'light'],[390,'dark']]){
+  const sent=[]
+  const {w,page}=await open(width,{theme,hash:`?pipeline=${oid}.d`,tweak:f=>{
+   f.outcome.sessions.push({key:'d',title:'Export help',prompt:'p',state:'waiting',place:'waiting',note:'Waiting for its turn: your Factory crew lets one pipeline work at a time on this machine.',updatedAt:now,stage:0,stages:[{kind:'code',tool:'opencode',model:'',state:'pending',requestId:'r'}]})
+   f.routes[`/api/v2/gaffer/outcomes/${oid}/sessions/d/queue`]=request=>{const input=request.postDataJSON();sent.push(input.choice);const piece=f.outcome.sessions[3];if(input.choice==='next')piece.workDir='/work/begun';f.outcome.revision++;return f.outcome}
+  }})
+  try{
+   const bar=page.getByRole('group',{name:'What do you want to do?',exact:true}),next=bar.getByRole('button',{name:'Start next',exact:true}),stop=bar.getByRole('button',{name:'Stop it',exact:true})
+   await expect(next).toBeVisible();await expect(stop).toBeVisible()
+   await expect(bar.getByRole('button',{name:'Start it anyway',exact:true})).toHaveCount(0)
+   if(width<1000)for(const button of [next,stop])expect((await button.boundingBox()).height).toBeGreaterThanOrEqual(44)
+   expect(await sideways(page)).toBeLessThanOrEqual(width)
+   await page.screenshot({path:`${shots}/queue-${width}-${theme}.png`})
+   await next.click()
+   await expect(page.getByText('“Export help” starts next, after work that has already begun.',{exact:true})).toBeVisible()
+   expect(sent).toEqual(['next'])
+   await expect(stop).toHaveCount(0);await expect(next).toBeVisible()
+   expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
+  }finally{await w.context.close()}
+ }
+ console.log('ok - a pipeline waiting for its turn starts next, or is stopped before it begins')
  // The five captures kept in docs/images/ui, at twice the pixel density and as the person sees the screen (not full page,
  // so the fixed bars sit where they are). Saved only when REET_UI_SCREENSHOTS names a folder.
  if(process.env.REET_UI_SCREENSHOTS){

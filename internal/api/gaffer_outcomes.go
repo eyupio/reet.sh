@@ -843,8 +843,8 @@ func (s *server) gafferOutcomeCheckLaunch(w http.ResponseWriter, r *http.Request
 	writeJSON(w, 200, o)
 }
 
-// gafferOutcomeQueue settles a pipeline that waits for another one: it starts
-// without it, or is stopped before it began.
+// gafferOutcomeQueue settles a pipeline that waits: it starts without the one it
+// waits for, goes to the front of the line, or is stopped before it began.
 func (s *server) gafferOutcomeQueue(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Revision int64  `json:"revision"`
@@ -853,11 +853,11 @@ func (s *server) gafferOutcomeQueue(w http.ResponseWriter, r *http.Request) {
 	if !decodeStrictJSON(w, r, 1024, &in, "That choice is invalid.") {
 		return
 	}
-	if in.Revision < 1 || in.Choice != "start" && in.Choice != "stop" {
-		writeErr(w, 400, "Reload this pipeline, then choose to start it or stop it.")
+	if in.Revision < 1 || in.Choice != "start" && in.Choice != "next" && in.Choice != "stop" {
+		writeErr(w, 400, "Reload this pipeline, then choose to start it, move it to the front or stop it.")
 		return
 	}
-	if in.Choice == "start" && !s.terminalEnabled() {
+	if in.Choice != "stop" && !s.terminalEnabled() {
 		writeErr(w, 403, "Remote sessions are disabled on this controller, so Gaffer cannot start any.")
 		return
 	}

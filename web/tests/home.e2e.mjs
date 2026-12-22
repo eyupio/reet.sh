@@ -166,7 +166,25 @@ async function home(options={}) {
   if (kind === 'seen' && s) { s.changedSinceSeen = false; if (s.attention === 'waiting') s.attention = 'working' }
   return route.fulfill({json:{}})
  })
+ // Attached before anything can go wrong: a page that has stopped answering cannot be attached to any more.
+ const debug = await opened.context.newCDPSession(opened.page)
+ await debug.send('Debugger.enable')
+ latest = {page:opened.page, debug}
  return {...opened, reads, storage, box}
+}
+// Once, in CI, a page stopped answering for 4.6 s as Home drew what it had read, and the failure said only that the title
+// was wrong. When the suite fails, this says whether its last page still answers and, if not, what it is running.
+let latest
+async function sayWhetherItAnswers() {
+ if (!latest || latest.page.isClosed()) return
+ const within = (ms, answer) => Promise.race([answer.catch(e => `failed: ${e.message}`), new Promise(done => setTimeout(done, ms))])
+ if (await within(1000, latest.page.title()) !== undefined) return console.error('The page still answers.')
+ const paused = new Promise(done => latest.debug.once('Debugger.paused', ({callFrames}) => done(callFrames)))
+ latest.debug.send('Debugger.pause').catch(() => {})
+ const frames = await within(3000, paused)
+ console.error(Array.isArray(frames)
+  ? `The page does not answer. It is running:\n${frames.slice(0, 12).map(f => `  ${f.functionName || '(anonymous)'} ${f.url}:${f.location.lineNumber + 1}:${f.location.columnNumber + 1}`).join('\n')}`
+  : 'The page does not answer, and it is not running script: the browser itself is holding it.')
 }
 const strip = page => page.getByRole('region',{name:'Your machines',exact:true})
 const card = (page, host) => strip(page).getByRole('link',{name:new RegExp(`^${host}, `)})
@@ -1493,4 +1511,7 @@ try {
  }
 
  console.log('Home: fleet strip with sessions running, worktrees in use, CPU or No reading and the skills line, Add a machine, In flight grouped by folder project, Machine and State with offline sessions kept, Needs you empty with a quiet bell, the folder-project rail with its menu, Worktrees, Add with the folder browser, the migration note and the saved Projects waiting, the launch bar going straight to the new session (locked until Home leaves, refusals kept on Home, Back to the new row), the read-only Home, refresh errors keeping the last lists, storage limited to the Group by key, the desktop, tablet and phone layouts, paused machines in words, and the width, theme, target, focus and motion matrix.')
+} catch (error) {
+ await sayWhetherItAnswers()
+ throw error
 } finally { await browser.close() }

@@ -19,7 +19,7 @@ fragment where a person would notice, merge when green and reviewed.
 | --- | --- | --- |
 | 5A-1 A limit on the pipelines that work at once on a machine | QUEUE-LIMIT-5A | Merged in #1305 |
 | 5A-2 A pipeline starts after another is done | START-AFTER-5A | Merged in #1309 |
-| 5A-3 Start next: the person moves a waiting pipeline to the front | | Planned |
+| 5A-3 Start next: the person moves a waiting pipeline to the front | START-NEXT-5A | Merged in #PRNUM |
 | 5A-4 A machine that is away keeps its queue waiting, and the person can pause the queue | | Planned |
 | 5A-5 The queue's fixture: a backlog drains once through a restart, a failure and a cancellation | | Planned |
 | Checkpoint C supervised trial | CHECKPOINT-C-PLAN | Not run. The person runs it, before 5B |

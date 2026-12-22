@@ -1,0 +1,1 @@
+- **Choose what the Factory does next**: a pipeline waiting for its turn has **Start next** and **Stop it** in its Details.

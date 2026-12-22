@@ -91,7 +91,7 @@
     else if (choice.id === 'restart' && piece.state === 'following' && piece.sessionId && !sessionLost(piece)) restarting = { record, piece }
     else if (choice.id === 'restart' || choice.id === 'backup') void retry(record, piece, choice.id === 'backup')
     else if (choice.id === 'check-launch') void checkLaunch(record, piece)
-    else if (choice.id === 'start-anyway' || choice.id === 'stop-waiting') void unblock(record, piece, choice.id === 'start-anyway')
+    else if (choice.id === 'start-anyway' || choice.id === 'start-next' || choice.id === 'stop-waiting') void queue(record, piece, choice.id)
     else if (choice.id === 'follow-again') void retry(record, piece, false, false, true)
     else if (choice.id === 'stop-worker') { if (piece.sessionId) stoppingWorker = { record, piece } }
     else if (choice.id === 'stop') releasing = record
@@ -152,15 +152,21 @@
     busy = false
     await onchanged()
   }
-  // A pipeline that waits for another: started without it, or stopped before it began. Try again undoes the stop.
-  async function unblock(record: Outcome, piece: GafferOutcomeSession, start: boolean) {
+  // A pipeline that waits: started without the one it waits for, moved to the front of the line, or stopped before it
+  // began. Try again undoes the stop.
+  async function queue(record: Outcome, piece: GafferOutcomeSession, choice: 'start-anyway' | 'start-next' | 'stop-waiting') {
     if (busy) return
     busy = true; onnotice('')
+    const [send, done, failed] = ({
+      'start-anyway': ['start', 'no longer waits for another pipeline.', 'The pipeline was not started.'],
+      'start-next': ['next', 'starts next, after work that has already begun.', 'The pipeline was not moved.'],
+      'stop-waiting': ['stop', 'was stopped before it started.', 'The pipeline was not stopped.'],
+    } as const)[choice]
     try {
-      await queueGafferPipeline(latest(record), piece.key, start ? 'start' : 'stop')
+      await queueGafferPipeline(latest(record), piece.key, send)
       signalAttentionChanged()
-      onnotice(start ? `“${piece.title}” no longer waits for another pipeline.` : `“${piece.title}” was stopped before it started.`)
-    } catch (e) { fail(e, start ? 'The pipeline was not started.' : 'The pipeline was not stopped.') }
+      onnotice(`“${piece.title}” ${done}`)
+    } catch (e) { fail(e, failed) }
     busy = false
     await onchanged()
   }

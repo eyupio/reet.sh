@@ -850,7 +850,7 @@ export const deliveryAnchor = (outcomeId: string, key: string): string => `deliv
 /** The Factory page opened on one pipeline with its delivery review in view and focused. */
 export const deliveryHref = (outcomeId: string, key: string): string => `/factory?pipeline=${encodeURIComponent(`${outcomeId}.${key}`)}&review=1`
 
-export type NeedChoice = { id: 'review' | 'answer' | 'retry' | 'again' | 'tell' | 'move' | 'budget' | 'open' | 'backup' | 'replace-worker' | 'restart' | 'stop' | 'merge' | 'control' | 'controller-prompt' | 'check-launch' | 'follow-again' | 'stop-worker' | 'start-anyway' | 'stop-waiting'; label: string; primary?: boolean; /** The choice to take unless the person knows better: Gaffer's, when its review advised, else the usual one. */ recommended?: boolean }
+export type NeedChoice = { id: 'review' | 'answer' | 'retry' | 'again' | 'tell' | 'move' | 'budget' | 'open' | 'backup' | 'replace-worker' | 'restart' | 'stop' | 'merge' | 'control' | 'controller-prompt' | 'check-launch' | 'follow-again' | 'stop-worker' | 'start-anyway' | 'start-next' | 'stop-waiting'; label: string; primary?: boolean; /** The choice to take unless the person knows better: Gaffer's, when its review advised, else the usual one. */ recommended?: boolean }
 /** Who recommends the first choice and why. `text` is the instruction Gaffer would give the agent. */
 export type NeedRecommend = { by: 'gaffer' | 'default'; label: string; why: string; text?: string }
 /** `problem` is a need that came from something going wrong (a review that did not finish), so a card marks it as one. */

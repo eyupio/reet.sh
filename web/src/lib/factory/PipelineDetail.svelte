@@ -206,11 +206,12 @@
     // A launch reet could not confirm is checked first: Try again is offered once the machine has said what became of it.
     if (item.kind === 'uncertain') add({ key: 'check-launch', label: 'Check the machine', primary: true, run: () => actions.choose({ id: 'check-launch', label: 'Check the machine' }, record, piece, goal) })
     else if (item.kind !== 'unwatched' && item.kind !== 'unavailable' && ['failed', 'unfollowed', 'cancelled'].includes(piece.state)) add({ key: 'restart', label: 'Try again', primary: item.kind === 'failed', run: () => actions.retry(record, piece) })
-    // One that waits for another pipeline can be started without it, or stopped, whether or not that one has stopped short.
-    if (piece.state === 'waiting' && piece.place === 'after') {
-      add({ key: 'start-anyway', label: 'Start it anyway', run: () => actions.choose({ id: 'start-anyway', label: 'Start it anyway' }, record, piece, goal) })
-      add({ key: 'stop-waiting', label: 'Stop it', run: () => actions.choose({ id: 'stop-waiting', label: 'Stop it' }, record, piece, goal) })
-    }
+    // One that waits is the person's to settle: started without the pipeline it waits for, moved to the front of the line,
+    // or stopped, which is offered only while none of its work has begun.
+    const queue = (id: 'start-anyway' | 'start-next' | 'stop-waiting', label: string) => add({ key: id, label, run: () => actions.choose({ id, label }, record, piece, goal) })
+    if (piece.state === 'waiting' && piece.place === 'after') queue('start-anyway', 'Start it anyway')
+    if (piece.state === 'waiting' && piece.place === 'waiting') queue('start-next', 'Start next')
+    if (piece.state === 'waiting' && (piece.place === 'after' || piece.place === 'waiting' && !piece.workDir && !piece.stage)) queue('stop-waiting', 'Stop it')
     // A finished outcome needs nothing from the line, so the one thing to do next is to put it away. The account's
     // default comes first, and Delete asks first in its own dialog.
     if (finished) {

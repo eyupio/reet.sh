@@ -548,7 +548,8 @@ starts on **No limit**. Set it to 1 and the Factory works through what you appro
 - A pipeline has its place while a stage is starting or its agent is working, and keeps it from one stage to the next. When
   it waits for you (a question, **Review delivery**, **Ready to merge**, a failure) the next one starts, and its own next
   stage waits for a place again.
-- Work that has begun goes first, then the oldest outcome, then the order in the plan.
+- Work that has begun goes first, then the oldest outcome, then the order in the plan. **Start next** in a waiting
+  pipeline's Details puts it before the others whose work has not begun. **Stop it** there takes out that one pipeline.
 - A launch reet is **Not sure** started keeps its place until you choose **Check the machine**.
 - Answering an agent's question lets it carry on at once, so for a while one more pipeline than your limit may work.
 - Pipelines in microVMs count against the machine that hosts them.

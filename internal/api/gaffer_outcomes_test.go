@@ -273,7 +273,7 @@ func TestGafferOutcomeRoutesNeedTheOwningBrowserAndRemoteSessions(t *testing.T) 
 		}
 	}
 	// A pipeline that waits for another is started, which needs remote sessions, or stopped, which does not.
-	for body, want := range map[string]int{`{"revision":1}`: 400, `{"revision":1,"choice":"later"}`: 400, `{"revision":1,"choice":"start"}`: 403, `{"revision":1,"choice":"stop"}`: 404} {
+	for body, want := range map[string]int{`{"revision":1}`: 400, `{"revision":1,"choice":"later"}`: 400, `{"revision":1,"choice":"start"}`: 403, `{"revision":1,"choice":"next"}`: 403, `{"revision":1,"choice":"stop"}`: 404} {
 		if code, _ := gafferClient(t, owner, srv, "POST", base+"/sessions/a/queue", body); code != want {
 			t.Fatalf("unblock %s: %d", body, code)
 		}

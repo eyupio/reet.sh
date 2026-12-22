@@ -34,7 +34,7 @@ func (r *outcomeRig) becomes(t *testing.T, id string, i int, state string) {
 	}
 }
 
-func (r *outcomeRig) unblock(t *testing.T, id, key, choice string) error {
+func (r *outcomeRig) queue(t *testing.T, id, key, choice string) error {
 	t.Helper()
 	for {
 		o := mustOutcome(t, r, id)
@@ -61,7 +61,7 @@ func TestAPipelineStartsOnceTheOneBeforeItIsDone(t *testing.T) {
 	r.at(t, o.ID, 1, isFollowed)
 	r.restart(t)
 	r.startsNothingMore(t, 2)
-	if err := r.unblock(t, o.ID, "b", "start"); err == nil {
+	if err := r.queue(t, o.ID, "b", "start"); err == nil {
 		t.Fatal("a pipeline that has started was unblocked")
 	}
 }
@@ -92,7 +92,7 @@ func TestThePersonStartsOrStopsABlockedPipeline(t *testing.T) {
 		r.at(t, o.ID, 0, isFollowed)
 		r.becomes(t, o.ID, 0, "failed")
 		r.at(t, o.ID, 1, isBlocked)
-		if err := r.unblock(t, o.ID, "b", map[bool]string{true: "start", false: "stop"}[start]); err != nil {
+		if err := r.queue(t, o.ID, "b", map[bool]string{true: "start", false: "stop"}[start]); err != nil {
 			t.Fatal(err)
 		}
 		if start {

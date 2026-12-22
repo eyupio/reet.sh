@@ -248,6 +248,9 @@ type GafferOutcomeSession struct {
 	// After is the key of the pipeline of this outcome that must be done before
 	// this one starts, as the person planned it. Empty starts it at once.
 	After string `json:"after,omitempty"`
+	// Next is when, in epoch ms, the person had this waiting pipeline start
+	// next: the latest goes first. Zero keeps the queue's own order.
+	Next int64 `json:"next,omitempty"`
 	// Applied is what a pipeline with no stages was read back to be running,
 	// against the outcome's own agent and model. A pipeline with stages keeps
 	// this on each stage instead.

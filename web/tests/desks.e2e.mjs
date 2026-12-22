@@ -2179,14 +2179,27 @@ try {
     const before = desks.get('desk-states').version
     await pane('pane-ended').getByRole('button', { name: 'Reopen in ~/PROD_reet' }).click()
     await expect(pane('pane-ended')).toHaveAttribute('data-state', 'live')
-    // The press also focuses the pane, but only after its button has acted: that save comes later, at its own time.
-    expect(reopens.map(r => r.expect)).toEqual([before, before + 1])
+    // Pressing the card makes its pane the focused one, which is saved first: the version sent is the saved one.
+    expect(patches.map(p => p.expect)).toEqual([before])
+    expect(reopens.map(r => r.expect)).toEqual([before + 1, before + 2])
     // Twice stale: it gives up and says so in the card.
     staleReopens = 2
     await pane('pane-lost').getByRole('button', { name: 'Reopen in ~/PROD_reet' }).click()
     await expect(pane('pane-lost').getByRole('alert')).toHaveText('This desk changed in another window. Try again.')
     expect(reopens.length).toBe(4)
     console.log('ok - a stale reopen re-reads the desk and retries once')
+  }
+
+  // ── a reopen slower than the desk's save is asked for once: the press's own focus is saved before it, not during ──
+  {
+    resetStates()
+    await openStates()
+    reopenDelay = 600
+    await pane('pane-ended').getByRole('button', { name: 'Reopen in ~/PROD_reet' }).click()
+    await expect(pane('pane-ended')).toHaveAttribute('data-state', 'live')
+    expect(reopens).toEqual([{ pane: 'pane-ended', expect: 2 }])
+    reopenDelay = 0
+    console.log('ok - a slow reopen is asked for once')
   }
 
   // ── Reopen all reopens one at a time and reports the one that failed ──

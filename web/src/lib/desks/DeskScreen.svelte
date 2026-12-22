@@ -813,6 +813,9 @@
 
   /** A press on a pane's card. */
   function paneAct(pid: string, kind: PaneActionKind) {
+    // The press also focuses the pane. That is recorded first, so it is saved before a reopen sends the desk's version:
+    // saved while the reopen is on its way, it would make the desk's own request stale.
+    setActive(pid)
     // Start for a pane that has no folder opens in the home folder.
     if (kind === 'start') void reopen(pid, { home: !paneById(pid)?.pane.dir })
     else if (kind === 'reopen') void reopen(pid)

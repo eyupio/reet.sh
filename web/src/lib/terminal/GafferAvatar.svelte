@@ -1,13 +1,13 @@
 <script lang="ts">
   import { onDestroy, onMount, untrack } from 'svelte'
   import './gafferAvatar.css'
-  import grid from './gaffer-grid.webp'
-  import phosphor from './gaffer-phosphor.webp'
   import gestures from './gaffer-gestures.webp'
   import expressions from './gaffer-expressions.webp'
   import comfortSheet from './gaffer-comfort.webp'
   import quietSheet from './gaffer-quiet.webp'
-  import { GAFFER_TRANSITION_MS, gafferAnimations, gafferGestureMs } from '../gafferMotion'
+  import GafferRig from '../GafferRig.svelte'
+  import { gafferMood } from '../gafferFace'
+  import { GAFFER_TRANSITION_MS, gafferGestureMs, gafferStill } from '../gafferMotion'
   import type { GafferPhase } from '../gafferProgress'
   import type { GafferPose, GafferReaction } from '../gafferPersonality'
 
@@ -31,10 +31,11 @@
   const sheet = $derived(comfort ? comfortSheet : quiet ? quietSheet : expressive ? expressions : gestures)
   const play = $derived(sprite && (comfort || quiet || expressive || scene === 'greeting' || scene === 'tea' || reaction === 'scan'))
   const motion = $derived(scene === 'greeting' ? 'tip-cap' : scene === 'tea' ? 'sip' : scene === 'reading' ? 'scan' : expressive ? scene as GafferReaction : reaction)
-  const appearance = $derived({ key: `${sprite ? scene : phase}:${pose}:${reaction}:${reactionKey}:${variant}`, phase, pose, reaction, scene, expressive, sprite, row, sheet, play, concern, attention, duration: gafferGestureMs(motion) })
+  // The rig stays one element through every change of phase or gesture and eases between them; only the sheets are swapped.
+  const appearance = $derived({ key: sprite ? `${scene}:${pose}:${reaction}:${reactionKey}` : variant, phase, pose, reaction, scene, expressive, sprite, row, sheet, play, concern, attention, duration: gafferGestureMs(motion) })
   type Layer = typeof appearance & { entering: boolean; leaving: boolean; from: number; alternate: boolean }
-  let layers = $state<Layer[]>([]), mounted = $state(false), reduced = $state(false), hidden = $state(false)
-  const still = $derived(paused || !$gafferAnimations || reduced || hidden)
+  let layers = $state<Layer[]>([]), mounted = $state(false)
+  const still = $derived(paused || $gafferStill)
   const sceneNodes = new Map<string, SVGGElement>()
   let transitionTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -68,18 +69,7 @@
       }, GAFFER_TRANSITION_MS)
     })
   })
-  onMount(() => {
-    const media = matchMedia('(prefers-reduced-motion: reduce)')
-    const updateMotion = () => { reduced = media.matches }
-    const updateVisibility = () => { hidden = document.hidden }
-    updateMotion(); updateVisibility(); mounted = true
-    media.addEventListener('change', updateMotion)
-    document.addEventListener('visibilitychange', updateVisibility)
-    return () => {
-      media.removeEventListener('change', updateMotion)
-      document.removeEventListener('visibilitychange', updateVisibility)
-    }
-  })
+  onMount(() => { mounted = true })
   onDestroy(() => clearTimeout(transitionTimer))
 
   let warmed = false
@@ -122,24 +112,6 @@
       <feFlood flood-color="currentColor" result="ink" />
       <feComposite in="ink" in2="drawing" operator="in" />
     </filter>
-    <!-- The artwork is a lit face on a dark screen. On a light card the same drawing in dark ink would read as a negative, so the
-         light theme inks the *features* instead: close the drawing over its grid lines to find the figure, then keep what the
-         figure is not (outline, grid, eyes, mouth). A light face with dark line-work, as dark mode reads. The sprite sheet is
-         drawn at its own pixel size and the flat portrait is stretched, hence one radius for each. -->
-    {#each [['s', 6, 2], ['f', 1.6, .5]] as [kind, radius, weight] (kind)}
-      <filter id={`${id}-paper-${kind}`} color-interpolation-filters="sRGB" x="-5%" y="-5%" width="110%" height="110%">
-        <feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  .2445 .8225 .083 0 -.1" result="soft" />
-        <feComponentTransfer in="soft" result="drawing"><feFuncA type="linear" slope="4" intercept="-1.1" /></feComponentTransfer>
-        <feMorphology in="drawing" operator="dilate" {radius} result="grown" />
-        <feMorphology in="grown" operator="erode" {radius} result="figure" />
-        <feComposite in="figure" in2="drawing" operator="out" result="linework" />
-        <!-- Dark line-work on a pale card is thin; weight it so it still reads when the portrait is shrunk (the minimised card). -->
-        <feMorphology in="linework" operator="dilate" radius={weight} result="wide" />
-        <feComponentTransfer in="wide" result="bold"><feFuncA type="linear" slope="1.8" intercept="0" /></feComponentTransfer>
-        <feFlood flood-color="currentColor" result="ink" />
-        <feComposite in="ink" in2="bold" operator="in" />
-      </filter>
-    {/each}
   </defs>
   <g class="poke" bind:this={pokeEl} data-poke={pokeKind || undefined}>
   {#each layers as layer (layer.key)}
@@ -149,11 +121,11 @@
       {#if layer.sprite}
         <svg x={layer.expressive ? -9 : -7.6} y="2" width="76.8" height="68.266667" viewBox="0 0 384 341.333333" overflow="hidden">
           <g clip-path={`url(#${id}-frame)`}>
-            <image class="frames" class:play={layer.play} href={layer.sheet} style:--gaffer-ink-filter={`url(#${id}-ink)`} style:--gaffer-paper-filter={`url(#${id}-paper-s)`} width="1536" height="1024" y={-layer.row * 1024 / 3} />
+            <image class="frames" class:play={layer.play} class:browse={!layer.play} href={layer.sheet} style:--gaffer-ink-filter={`url(#${id}-ink)`} width="1536" height="1024" y={-layer.row * 1024 / 3} />
           </g>
         </svg>
       {:else}
-        <image href={layer.scene === 'portrait' ? grid : phosphor} style:--gaffer-ink-filter={`url(#${id}-ink)`} style:--gaffer-paper-filter={`url(#${id}-paper-f)`} x={layer.scene === 'portrait' ? 2 : 6} y={layer.scene === 'portrait' ? 2 : 6} width={layer.scene === 'portrait' ? 60 : 52} height={layer.scene === 'portrait' ? 60 : 52} preserveAspectRatio="xMidYMid meet" />
+        <g transform={variant === 'portrait' ? 'translate(3.67 2) scale(.1333)' : 'translate(8.2 4.6) scale(.0878)'}><GafferRig figure={variant === 'portrait' ? 'face' : 'bust'} mood={gafferMood(layer.phase, layer.pose)} act={(layer.concern || layer.attention) && !['shake', 'listen', 'watch'].includes(layer.reaction) ? '' : layer.reaction} actKey={reactionKey} {still} /></g>
       {/if}
     </g>
     <!-- The surrounding work card carries the semantic status colour and text. -->
@@ -162,10 +134,14 @@
     {:else if layer.attention}
       <g class="badge question"><path d="M45 41h17v15H52l-5 4v-4h-2z" /><path class="ink" d="M50 46v-1h7v5h-3v2m0 1v2" /></g>
     {:else if layer.pose === 'asleep'}
-      <path class="zzz" d="M50 10h6l-6 6h6M56 3h6l-6 5h6" />
+      <path class="zzz" d="M50 10h6l-6 6h6" /><path class="zzz late" d="M56 3h6l-6 5h6" />
     {:else if layer.reaction === 'handover'}
       <!-- A job ticket with a tick, handed out to the right: the job is started and on its way. -->
       <g class="badge ticket"><path d="M44 42h13l5 5v15H44z" /><path class="ink" d="m48 53 3 3 7-8" /></g>
+    {:else if layer.reaction === 'thumbs-up'}
+      <g class="badge thumb"><path d="M44 49h4v-3h2v-9h5v10h7v15H44z" /><path class="ink" d="M48 50v11M55 51.5h7M55 56.5h7" /></g>
+    {:else if layer.reaction === 'whistle'}
+      <g class="badge tune"><path d="M55 14V5l7-2v9" /><circle cx="53.5" cy="14" r="1.6" /><circle cx="60.5" cy="12" r="1.6" /></g>
     {:else if !layer.sprite && (layer.phase === 'searching' || layer.phase === 'fetching')}
       <g class="badge magnifier"><circle cx="52" cy="47" r="7" /><path d="m57 53 5 8" /></g>
     {:else if !layer.sprite && layer.phase === 'editing'}
@@ -185,7 +161,8 @@
 
 <style>
   .gaffer-avatar { display: block; width: 100%; height: 100%; overflow: visible; isolation: isolate; }
-  .poke { transform-origin: 32px 52px; }
+  /* Scenes blend with each other as they swap, never with the tile behind them. */
+  .poke { transform-origin: 32px 52px; isolation: isolate; }
   .scene { mix-blend-mode: plus-lighter; }
   .scene.entering { animation: scene-in var(--gaffer-transition-duration) ease-out; }
   .scene.leaving { animation: scene-out var(--gaffer-transition-duration) ease-out forwards; }
@@ -193,48 +170,69 @@
   .scene.leaving.alternate { animation-name: scene-out-alternate; }
   .body { transform-origin: 32px 52px; }
   .head { transform-origin: 32px 44px; }
-  .badge { fill: var(--gaffer-paper); stroke: var(--gaffer-paper); stroke-width: 1.5; stroke-linejoin: round; }
+  /* The shadows are a hard edge in the background's colour, so a badge stands clear of the shirt behind it. */
+  .badge { fill: var(--gaffer-paper); stroke: var(--gaffer-paper); stroke-width: 1.5; stroke-linejoin: round; filter: drop-shadow(1.3px 0 var(--gaffer-ink)) drop-shadow(-1.3px 0 var(--gaffer-ink)) drop-shadow(0 1.3px var(--gaffer-ink)) drop-shadow(0 -1.3px var(--gaffer-ink)); }
   .badge .ink { fill: none; stroke: var(--gaffer-ink); }
   .magnifier { fill: var(--gaffer-screen); stroke-width: 2.5; }
-  .zzz { stroke: var(--gaffer-paper); stroke-width: 1.5; }
+  .zzz { stroke: var(--gaffer-paper); stroke-width: 1.5; animation: snooze 3.6s ease-in-out infinite; }
+  .zzz.late { animation-delay: 600ms; }
   .thought { fill: var(--gaffer-paper); }
-  /* Anticipation, action, a held expression, then settling; the last frame is a still resting pose. */
+  .tune path { fill: none; }
+  /* Anticipation, action, a held expression, then settling; the last frame is a still resting pose. Each gesture keeps its own
+     time: a scratch goes back for more, a sip is held, a biscuit is dunked twice. */
   .frames { transform: translateX(-1152px); }
-  .frames.play { animation: gesture-frames var(--gaffer-gesture-duration) steps(1, end); }
-  .scene[data-reaction='rest-head'] .frames.play { animation-name: rest-frames; }
+  .frames.play { animation: tip-frames var(--gaffer-gesture-duration) steps(1, end); }
+  .scene[data-artwork='reading'] .frames.play { animation-name: read-frames; }
+  /* A long read is still a read: with no gesture playing he works down the page. */
+  .scene[data-artwork='reading'] .frames.browse { animation: read-frames 6s steps(1, end) infinite; }
+  .scene[data-artwork='tea'] .frames.play { animation-name: sip-frames; }
+  .scene[data-artwork='biscuit'] .frames.play { animation-name: dunk-frames; }
+  .scene[data-artwork='shrug'] .frames.play { animation-name: shrug-frames; }
+  .scene[data-artwork='huff'] .frames.play { animation-name: huff-frames; }
+  .scene:is([data-artwork='scratch-head'], [data-artwork='scratch-ear']) .frames.play { animation-name: scratch-frames; }
+  .scene[data-artwork='scratch-chin'] .frames.play { animation-name: rub-frames; }
+  .scene[data-artwork='look-around'] .frames.play { animation-name: glance-frames; }
+  .scene[data-artwork='nose-twitch'] .frames.play { animation-name: twitch-frames; }
+  .scene[data-artwork='rest-head'] .frames.play { animation-name: rest-frames; }
   .scene.performing .body { animation: bust-motion var(--gaffer-gesture-duration) cubic-bezier(.37, 0, .25, 1); }
-  /* The sprite is the whole bust, shoulders included, so nothing here rotates it: a person nods, leans and glances, they do not
-     tip over like a rigid board. Sleep is a slump. */
-  .scene[data-pose='asleep'] .head { transform: translateY(3px); }
-  .scene[data-reaction='ponder'] .head:not(.sprite) { animation: ponder var(--gaffer-gesture-duration) ease-in-out; }
-  .scene[data-reaction='scan'] .head:not(.sprite) { animation: scan var(--gaffer-gesture-duration) ease-in-out; }
+  .scene.performing[data-artwork='shrug'] .body { animation-name: shrug-motion; }
+  .scene.performing[data-artwork='huff'] .body { animation-name: huff-motion; }
+  .scene.performing[data-artwork='rest-head'] .body { animation-name: rest-motion; }
+  /* The sheets draw the whole bust, shoulders included, so nothing here rotates it: a person nods, leans and glances, they do
+     not tip over like a rigid board. A head that moves by itself belongs to the rig. */
+  .badge { transform-origin: 53px 51px; animation: badge-in 320ms cubic-bezier(.2, 1.4, .4, 1); }
   .scene[data-reaction='scribble'] .pencil { transform-origin: 51px 56px; animation: scribble var(--gaffer-gesture-duration) ease-in-out; }
   .scene[data-reaction='watch'] .watch-hand { transform-origin: 52px 51px; animation: clock-check var(--gaffer-gesture-duration) ease-in-out; }
-  .scene[data-reaction='nod'] .head:not(.sprite), .scene[data-reaction='watch'] .head { animation: nod var(--gaffer-gesture-duration) ease-in-out; }
-  .scene[data-reaction='listen'] .head { animation: listen var(--gaffer-gesture-duration) ease-in-out; }
-  .scene[data-reaction='shake'] .head { animation: shake var(--gaffer-gesture-duration) ease-in-out; }
-  .scene[data-reaction='startle'] .body { animation: startle var(--gaffer-gesture-duration) ease-out; }
-  .scene[data-reaction='stretch'] .head { animation: stretch var(--gaffer-gesture-duration) ease-in-out; }
-  .scene[data-reaction='handover'] .head { animation: nod var(--gaffer-gesture-duration) ease-in-out; }
   .ticket { transform-origin: 53px 52px; }
   .scene[data-reaction='handover'] .ticket { animation: handover var(--gaffer-gesture-duration) cubic-bezier(.16, 1, .3, 1) both; }
+  .scene[data-reaction='thumbs-up'] .thumb { transform-origin: 53px 62px; animation: thumb-up var(--gaffer-gesture-duration) cubic-bezier(.16, 1, .3, 1) both; }
+  .scene[data-reaction='whistle'] .tune { transform-origin: 57px 12px; animation: tune-drift 1.5s ease-in-out 2 both; }
   .paused * { animation: none !important; }
   @keyframes scene-in { from { opacity: var(--gaffer-fade-from); } to { opacity: 1; } }
   @keyframes scene-out { from { opacity: var(--gaffer-fade-from); } to { opacity: 0; } }
   @keyframes scene-out-alternate { from { opacity: var(--gaffer-fade-from); } to { opacity: 0; } }
-  @keyframes gesture-frames { 0%, 14% { transform: translateX(0); } 20% { transform: translateX(-384px); } 44% { transform: translateX(-768px); } 72%, 100% { transform: translateX(-1152px); } }
-  @keyframes rest-frames { 0%, 12% { transform: translateX(0); } 18% { transform: translateX(-384px); } 34%, 88% { transform: translateX(-768px); } 94%, 100% { transform: translateX(-1152px); } }
+  @keyframes tip-frames { 0% { transform: translateX(0); } 20% { transform: translateX(-384px); } 44% { transform: translateX(-768px); } 56% { transform: translateX(-384px); } 64% { transform: translateX(-768px); } 74%, 100% { transform: translateX(-1152px); } }
+  @keyframes read-frames { 0% { transform: translateX(0); } 20% { transform: translateX(-384px); } 34% { transform: translateX(-768px); } 42% { transform: translateX(-384px); } 48% { transform: translateX(-768px); } 60% { transform: translateX(-384px); } 67% { transform: translateX(-768px); } 76%, 100% { transform: translateX(-1152px); } }
+  @keyframes sip-frames { 0% { transform: translateX(0); } 18% { transform: translateX(-384px); } 32% { transform: translateX(-768px); } 60% { transform: translateX(-384px); } 70%, 100% { transform: translateX(-1152px); } }
+  @keyframes dunk-frames { 0% { transform: translateX(0); } 18% { transform: translateX(-384px); } 32% { transform: translateX(-768px); } 39% { transform: translateX(-384px); } 46% { transform: translateX(-768px); } 60% { transform: translateX(-384px); } 68%, 100% { transform: translateX(-1152px); } }
+  @keyframes shrug-frames { 0% { transform: translateX(0); } 16% { transform: translateX(-384px); } 30% { transform: translateX(-768px); } 38% { transform: translateX(-384px); } 45% { transform: translateX(-768px); } 62% { transform: translateX(-384px); } 74%, 100% { transform: translateX(-1152px); } }
+  @keyframes huff-frames { 0% { transform: translateX(0); } 16% { transform: translateX(-384px); } 40% { transform: translateX(-768px); } 76%, 100% { transform: translateX(-1152px); } }
+  @keyframes scratch-frames { 0% { transform: translateX(0); } 18% { transform: translateX(-384px); } 27% { transform: translateX(-768px); } 33% { transform: translateX(-384px); } 39% { transform: translateX(-768px); } 45% { transform: translateX(-384px); } 49% { transform: translateX(-768px); } 56% { transform: translateX(-384px); } 62% { transform: translateX(-768px); } 68% { transform: translateX(-384px); } 74%, 100% { transform: translateX(-1152px); } }
+  @keyframes rub-frames { 0% { transform: translateX(0); } 18% { transform: translateX(-384px); } 33% { transform: translateX(-768px); } 41% { transform: translateX(-384px); } 48% { transform: translateX(-768px); } 58% { transform: translateX(-384px); } 66% { transform: translateX(-768px); } 76%, 100% { transform: translateX(-1152px); } }
+  @keyframes glance-frames { 0% { transform: translateX(0); } 16% { transform: translateX(-384px); } 36% { transform: translateX(-1152px); } 42% { transform: translateX(-768px); } 72%, 100% { transform: translateX(-1152px); } }
+  @keyframes twitch-frames { 0% { transform: translateX(0); } 18% { transform: translateX(-384px); } 28% { transform: translateX(-768px); } 34% { transform: translateX(-384px); } 40% { transform: translateX(-768px); } 45% { transform: translateX(-384px); } 48% { transform: translateX(-768px); } 56% { transform: translateX(-384px); } 64%, 100% { transform: translateX(-1152px); } }
+  @keyframes rest-frames { 0% { transform: translateX(0); } 12% { transform: translateX(-384px); } 26% { transform: translateX(-768px); } 90% { transform: translateX(-384px); } 95%, 100% { transform: translateX(-1152px); } }
   @keyframes bust-motion { 0%, 100% { transform: none; } 12% { transform: translateY(.4px); } 38% { transform: translateY(-.4px); } 68% { transform: translateY(.3px); } 88% { transform: none; } }
-  @keyframes ponder { 35%, 65% { transform: translate(-.8px, -1px); } }
-  @keyframes scan { 25% { transform: translateX(-1px); } 65% { transform: translateX(1px); } }
-  @keyframes nod { 35%, 65% { transform: translateY(1.5px); } }
-  @keyframes listen { 40%, 70% { transform: translate(-1.2px, -.6px); } }
-  @keyframes shake { 20%, 60% { transform: translateX(-1.2px); } 40%, 80% { transform: translateX(1.2px); } }
+  @keyframes shrug-motion { 0%, 14%, 78%, 100% { transform: none; } 32%, 58% { transform: translateY(-1.2px); } }
+  @keyframes huff-motion { 0%, 14%, 100% { transform: none; } 30% { transform: translateY(-1.4px); } 46%, 74% { transform: translateY(.8px); } }
+  @keyframes rest-motion { 0%, 20%, 94%, 100% { transform: none; } 38%, 74% { transform: translateY(1px); } 56% { transform: translateY(-.3px); } }
+  @keyframes badge-in { from { opacity: 0; transform: translateY(3px) scale(.6); } }
+  @keyframes snooze { 0%, 100% { opacity: .35; transform: translate(-1px, 2px); } 50% { opacity: 1; transform: none; } }
   @keyframes scribble { 20%, 60% { transform: rotate(-8deg); } 40%, 80% { transform: rotate(5deg); } }
   @keyframes clock-check { 60% { transform: rotate(30deg); } }
-  @keyframes startle { 20% { transform: translateY(-3px); } 45% { transform: translateY(1px); } 70% { transform: translateY(-1px); } }
   /* Out from his chest, held long enough to read, then off to the right where the work goes. */
   @keyframes handover { 0% { opacity: 0; transform: translate(-10px, 6px) scale(.7); } 22% { opacity: 1; transform: none; } 78% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translate(6px, -3px); } }
-  @keyframes stretch { 0% { transform: translateY(3px); } 35% { transform: translateY(-2.5px); } 65% { transform: translateY(-1px); } }
+  @keyframes thumb-up { 0% { opacity: 0; transform: translateY(12px) scale(.7); } 18% { opacity: 1; transform: none; } 30%, 50% { transform: translateY(-2px); } 40%, 60% { transform: none; } 84% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateY(8px); } }
+  @keyframes tune-drift { 0% { opacity: 0; transform: translate(-1px, 7px) scale(.6) rotate(-8deg); } 25% { opacity: 1; } 60% { transform: translate(1px, 1px) rotate(8deg); } 75% { opacity: 1; } 100% { opacity: 0; transform: translate(3px, -6px) rotate(-6deg); } }
   @media (prefers-reduced-motion: reduce) { .gaffer-avatar * { animation: none !important; } }
 </style>

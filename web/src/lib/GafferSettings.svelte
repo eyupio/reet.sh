@@ -5,7 +5,8 @@
   import { gafferEfforts } from './gafferChat'
   import CollectionPanel from './CollectionPanel.svelte'
   import ConfirmDialog from './ConfirmDialog.svelte'
-  import GafferAvatar from './terminal/GafferAvatar.svelte'
+  import GafferChatPortrait from './GafferChatPortrait.svelte'
+  import GafferCompanionAvatar from './GafferCompanionAvatar.svelte'
   import GafferTools from './GafferTools.svelte'
   import GafferCrewSettings from './GafferCrewSettings.svelte'
   import { shell } from './dialogShell'
@@ -125,7 +126,7 @@
 
 <section class="gaffer-settings" aria-label="Gaffer AI settings">
   <header class="intro">
-    <div class="portrait" aria-hidden="true"><GafferAvatar phase="idle" pose="tea" /></div>
+    <div class="portrait" aria-hidden="true"><GafferChatPortrait /></div>
     <div><p class="eyebrow">Your critical buddy</p><h2>Your Gaffer setup</h2><p class="quip">Pick the brains. I’ll put the kettle on.</p>
       <p class="intro-copy">Choose who Gaffer talks to. His model is separate from the agent doing your work, and these providers belong to your account.</p></div>
   </header>
@@ -146,7 +147,7 @@
     {#snippet actions()}<button class="btn primary" disabled={loading || !data?.available || !!busy || (data?.providers.length ?? 0) >= (data?.maxProviders ?? 12)} onclick={() => openForm(null)}>Add provider</button>{/snippet}
     {#snippet toolbar()}<p class="note">Use a hosted API or a local model. Gaffer’s default provider stays separate from the agent working in each session.</p>{/snippet}
     {#if loading && !data}<div class="empty" role="status"><span class="loading-line"></span><p>Finding your usuals…</p></div>
-    {:else if data && !data.providers.length}<div class="empty"><span class="empty-mark" aria-hidden="true">G</span><h3>Nowt on the list yet.</h3><p>Add a provider, fetch its models and choose one for Gaffer.</p><p class="note">Keys stay on the controller. Saving a provider makes no model request.</p></div>
+    {:else if data && !data.providers.length}<div class="empty"><GafferCompanionAvatar size={56} /><h3>Nowt on the list yet.</h3><p>Add a provider, fetch its models and choose one for Gaffer.</p><p class="note">Keys stay on the controller. Saving a provider makes no model request.</p></div>
     {:else if data}
       <ul class="providers">
         {#each data.providers as p (p.id)}
@@ -238,7 +239,6 @@
   .empty { text-align: center; padding: 40px 16px 24px; color: var(--muted); }
   .empty h3 { color: var(--ink); margin-top: 14px; }
   .empty p { margin: 10px auto 0; max-width: 44ch; }
-  .empty-mark { display: inline-grid; place-items: center; width: 48px; height: 48px; border: 1px solid var(--line); border-radius: 12px; font: 600 1.7rem var(--serif); background: var(--bg-sunk); color: var(--accent-text); }
   .providers { margin: 0; padding: 0; list-style: none; display: grid; gap: 16px; }
   .providers li { margin-top: 16px; border: 1px solid var(--line); border-radius: 12px; padding: 20px; min-width: 0; background: var(--card-raised); }
   .providers li + li { margin-top: 0; }

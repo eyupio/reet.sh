@@ -9,6 +9,7 @@
   import GafferChatPortrait from './GafferChatPortrait.svelte'
   import GafferFloorReview from './GafferFloorReview.svelte'
   import { floorRoom, type FloorSession } from './gafferFloor'
+  import { gafferMood } from './gafferFace'
   import type { GafferPhase } from './gafferProgress'
   import {readGafferLayout,moveGafferPanel,type GafferPanelSize,type GafferPanelSide} from './gafferPanel'
   import {keepLauncherClear} from './floatingLauncher'
@@ -134,6 +135,16 @@
   const chatPhase = $derived<GafferPhase>(!lastTurn ? 'idle' : lastTurn.tools?.some(t => t.state === 'pending') ? 'approval' : lastTurn.state === 'running' ? (lastTurn.answer ? 'responding' : 'planning') : lastTurn.state === 'failed' ? 'error' : 'idle')
   // Work Gaffer started for the person. The portrait hands a ticket over only for a start seen arriving, not for one read back.
   const startedCount = $derived(current ? gafferStartedCount(current.turns) : -1)
+  // The launcher shows only what is going on now: a reply being written, or a call that waits for the person.
+  const awayMood = $derived(['planning', 'responding', 'approval'].includes(chatPhase) ? gafferMood(chatPhase) : '')
+  // The reply's stream closes with the panel, so while one is being written the launcher asks how it is getting on. An
+  // answer that cannot be read is not drawn as one still being written.
+  $effect(() => {
+    if (open || hideLauncher || !running) return
+    const key = scope, controller = new AbortController()
+    const timer = setInterval(() => void getGafferConversation(key, controller.signal).catch(() => null).then(next => { if (!controller.signal.aborted) view = next }), 5_000)
+    return () => { clearInterval(timer); controller.abort() }
+  })
   let handover = $state(0), poke = $state(0), seenStarts = { conversation: '', count: -1 }
   $effect(() => {
     const id = current?.conversation.id ?? '', count = startedCount
@@ -513,7 +524,7 @@
 {#if !hideLauncher}<div class="gaffer-anchor-space" data-gaffer-space aria-hidden="true"></div>{/if}
 {#if !hideLauncher&&!open&&!keyboardEditing&&!phoneChat}
   <button class="gaffer-launcher" data-side={panelSide} bind:this={launcher} use:keepLauncherClear={{avoid: true}} aria-label="Ask Gaffer" aria-haspopup="dialog" title="Ask Gaffer" onclick={() => open = true}>
-    <GafferCompanionAvatar size={56}/>
+    <GafferCompanionAvatar size={56} mood={awayMood}/>
   </button>
 {/if}
 {#if open}
@@ -540,7 +551,7 @@
       {/if}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (The scrolling history must be reachable with a keyboard.) -->
       <div class="transcript" bind:this={transcript} data-shell-body onscroll={() => {if (transcript) stickToBottom = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 90}} tabindex="0" role="region" aria-label="Gaffer conversation messages">
-        {#if loading}<p class="empty" role="status">Finding our place…</p>
+        {#if loading}<p class="empty finding" role="status"><GafferCompanionAvatar size={36} mood="reading"/>Finding our place…</p>
         {:else if loadedScope === scope && !error && !current?.turns.length}<div class="welcome"><button class="welcome-portrait" type="button" aria-label="Say ey up to Gaffer" title="Say ey up" onclick={() => poke++}><GafferChatPortrait {poke} /></button><div class="welcome-copy"><h3>Ey up. I’m Gaffer.</h3><p>Talk it through, question the plan, or ask for a second pair of eyes.</p>{#if scope}<p class="note">Choose “Look after this session” to review access and set a goal in one place.</p>{:else}<p class="note">Ask me to start an agent session on one of your machines or a Factory outcome, and I’ll look after it.</p>{#if showReady}<section class="ready" aria-labelledby={`${contextDescriptionId}-ready`}><h4 id={`${contextDescriptionId}-ready`}>Before I can start work for you</h4><ol>
             <li class:done={brainsReady}><span class="ready-mark" aria-hidden="true">{brainsReady ? '✓' : '1'}</span><div><p><strong>Choose my brains</strong>{brainsReady ? ` · ${provider?.name}` : ''}</p>{#if !brainsReady}<p class="note">A model provider and its key. Nothing is sent until you write to me.</p><a class="btn" href="/account/gaffer">Set up Gaffer</a>{/if}</div></li>
             <li class:done={toolsOn}><span class="ready-mark" aria-hidden="true">{toolsOn ? '✓' : '2'}</span><div><p><strong>Let me start work</strong>{toolsOn ? ' · I ask you first' : ''}</p>{#if toolsOn}{#if toolsJustOn}<p class="note" role="status">Done. I’ll show you each start before it runs. <a href="/account/gaffer">Change in Gaffer settings</a></p>{/if}{:else}<p class="note">Starting sessions and outcomes, each one asking you first, and reading your machines and Factory projects to fill them in.</p><div class="ready-actions"><button class="btn primary" type="button" disabled={toolsBusy} onclick={() => void turnOnStartTools()}>{toolsBusy ? 'Turning on…' : 'Turn it on'}</button><a class="quiet" href="/account/gaffer">Choose tools one by one</a></div>{#if toolsError}<p class="turn-error" role="alert">{toolsError}</p>{/if}{/if}</div></li>
@@ -548,7 +559,7 @@
         {#if loadedScope === scope}{#each current?.turns ?? [] as turn (turn.id)}
           <article class="turn">
             <div class="user-message"><p class="speaker">{turn.goalId?'Goal review':'You'}</p><p class="message-text">{turn.prompt}</p></div>
-            <div class="gaffer-message"><div class="reply-head"><p class="speaker"><GafferCompanionAvatar size={36} thinking={turn.state==='running'} seed={parseInt(turn.id.slice(-6),16)||0}/>Gaffer</p><span class="state" class:bad={turn.state === 'failed'}>{gafferTurnLabel(turn)}</span></div>
+            <div class="gaffer-message"><div class="reply-head"><p class="speaker"><GafferCompanionAvatar size={36} mood={turn.state==='running' ? turn.answer ? 'talking' : 'thinking' : turn.state==='failed' ? 'worried' : ''} lively={turn.id===lastTurn?.id}/>Gaffer</p><span class="state" class:bad={turn.state === 'failed'}>{gafferTurnLabel(turn)}</span></div>
               {#if turn.answer}<GafferProse text={turn.answer} />{:else if turn.state === 'running'}<p class="thinking" role="status">Putting the thinking cap on…</p>{/if}
               {#if turn.error}<p class="turn-error" role="status">{turn.error}</p>{/if}
               {#if turn.state==='failed'&&!turn.goalId&&turn.id===current?.turns.at(-1)?.id}<button class="btn" type="button" disabled={blocked} onclick={() => void send(undefined, turn.prompt)}>Try again</button>{/if}
@@ -750,6 +761,7 @@
   .tool-args,.tool-result pre { margin:0;padding:8px;border-radius:6px;background:var(--bg);font:14px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto; }.tool-actions { display:flex;gap:8px;flex-wrap:wrap; }.tool-actions button { min-height:44px; }.tool-result summary { cursor:pointer;font-size:14px;min-height:32px; }
   .turn-error { display:flex;gap:8px;font-size:14px;color:var(--ink-soft);line-height:1.5; }.turn-error::before { content:"!";flex:none;font-weight:700;color:var(--bad); }
   .thinking { font-size:14px;color:var(--muted); }
+  .finding { display:flex;align-items:center;gap:10px; }
   .feedback { flex:none;margin:8px 16px;padding:10px 12px;border:1px solid var(--line-strong);border-radius:8px;background:var(--bg-sunk);font-size:14px;overflow-wrap:anywhere; }
   .feedback p { margin:0 0 6px;line-height:1.4; }
   .bad,.attention { color:var(--bad); }

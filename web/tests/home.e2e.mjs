@@ -1070,8 +1070,8 @@ try {
   // reader enters is named with the title.
   const pane = page.locator('.pane')
   await expect(pane).toHaveAttribute('data-connection-state','connecting')
-  await expect(pane.locator('header .identity')).toContainText(s.title)
-  await expect(pane.locator('header .state')).toContainText('Connecting')
+  await expect(page.locator('.session-screen').getByRole('heading',{name:s.title,exact:true})).toBeVisible()
+  await expect(pane.locator('.connection-message')).toContainText('Connecting')
   await expect(page.getByRole('region',{name:`${s.title} · Terminal on studio`,exact:true})).toBeVisible()
   ready()
   await expect(pane).toHaveAttribute('data-connection-state','live')

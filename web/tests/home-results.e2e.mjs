@@ -31,8 +31,8 @@ try{
    const page=w.page
    for(const pass of ['first','reloaded']){
     if(pass==='first')await page.goto(base+'/');else await page.reload()
-    await expect(page.getByRole('button',{name:'Continue working',exact:true})).toBeVisible()
-    const view=page.getByRole('button',{name:'Continue working',exact:true})
+    await expect(page.getByRole('button',{name:'List',exact:true})).toBeVisible()
+    const view=page.getByRole('button',{name:'List',exact:true})
     if(await view.getAttribute('aria-pressed')!=='true')await view.click()
     const flight=page.getByRole('region',{name:'Continue working',exact:true})
     await expect(flight.locator('.summary')).toHaveCount(4)

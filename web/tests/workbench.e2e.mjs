@@ -92,7 +92,7 @@ try {
       const plan = page.getByRole('dialog', { name: 'A little planning. Proper progress.', exact: true })
       await expect(plan).toBeVisible()
       await plan.getByRole('button', { name: 'Close session composer', exact: true }).click()
-      const planning = page.getByRole('button', { name: 'Planning board', exact: true })
+      const planning = page.getByRole('button', { name: 'Board', exact: true })
       await expect(planning).toHaveAttribute('aria-pressed', 'true')
       await expect(planning).toBeFocused()
       await page.reload()
@@ -153,7 +153,7 @@ try {
       await expect(plan.getByText('Discard your unsaved changes?')).toBeVisible()
       await plan.getByRole('button', { name: 'Discard changes', exact: true }).click()
       await expect(plan).toHaveCount(0)
-      await page.getByRole('button', { name: 'Continue working', exact: true }).click()
+      await page.getByRole('button', { name: 'List', exact: true }).click()
 
       await fill('Fix the failing retry test and run the suite.')
       await agent.getByRole('button', { name: 'deliver it as a reviewed change', exact: true }).click()
@@ -203,7 +203,7 @@ try {
     const w = await open({ routes: { '/api/v2/session-backlog': { drafts: [{ id: 'd1', title: 'Saved idea', prompt: '', idea: true, agentId: 'm1', projectId: 'p1', dir: '/work/reet', tool: 'claude', model: '', effort: '', imageCount: 0, starting: false, version: 1, createdAt: now, updatedAt: now }] } } })
     try {
       await w.page.goto(base)
-      await expect(w.page.getByRole('button', { name: 'Planning board', exact: true })).toHaveAttribute('aria-pressed', 'true')
+      await expect(w.page.getByRole('button', { name: 'Board', exact: true })).toHaveAttribute('aria-pressed', 'true')
       await expect(w.page.getByText('Saved idea', { exact: true })).toBeVisible()
       await expect(workbench(w.page)).toHaveCount(0)
       expect(w.writes).toEqual([])

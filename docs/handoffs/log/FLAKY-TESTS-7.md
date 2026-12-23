@@ -13,6 +13,9 @@ not for 5 seconds. The page itself was alive: it went on asking for its machines
 **Checked:** the same code passed on the pull request (83 seconds) and on the next `main` run (`09917b5`). Here, on the
 merged code, the suite passed 4 times with all four at once, and the step that hung passed 800 times.
 
+**Seen elsewhere:** `compact-work-items` hung in a whole-page screenshot the same day, on the pull request for #1343. That
+also needs a drawn frame, the page was also still running, and that code did not have #1345 in it.
+
 **Not known:** why the browser did not answer. It is not the hang of SUITE-HANG-1, which was in closing a page's context
 and on another version of Chrome.
 

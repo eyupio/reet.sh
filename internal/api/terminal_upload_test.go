@@ -122,7 +122,12 @@ func newUploadAPIFixture(t *testing.T, caps terminalproto.Capabilities) *uploadA
 }
 
 func (f *uploadAPIFixture) serve(m terminalproto.Message, req terminalproto.Upload, result terminalproto.UploadResult) {
-	c, _, err := websocket.Dial(context.Background(), f.data.URL, nil)
+	serveUpload(f.data.URL, m, req, func([]byte) terminalproto.UploadResult { return result })
+}
+
+// serveUpload reads the image that m announces over the stream at address, as a machine does, and answers it.
+func serveUpload(address string, m terminalproto.Message, req terminalproto.Upload, answer func([]byte) terminalproto.UploadResult) {
+	c, _, err := websocket.Dial(context.Background(), address, nil)
 	if err != nil {
 		return
 	}
@@ -131,9 +136,9 @@ func (f *uploadAPIFixture) serve(m terminalproto.Message, req terminalproto.Uplo
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	_ = c.Write(ctx, websocket.MessageText, payload)
 	cancel()
-	var total int64
+	var image []byte
 	readCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
-	for total < req.Size {
+	for int64(len(image)) < req.Size {
 		kind, data, err := c.Read(readCtx)
 		if err != nil {
 			stop()
@@ -145,10 +150,10 @@ func (f *uploadAPIFixture) serve(m terminalproto.Message, req terminalproto.Uplo
 			c.CloseNow()
 			return
 		}
-		total += int64(len(data))
+		image = append(image, data...)
 	}
 	stop()
-	frame, _ := json.Marshal(result)
+	frame, _ := json.Marshal(answer(image))
 	ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
 	_ = c.Write(ctx, websocket.MessageText, frame)
 	cancel()

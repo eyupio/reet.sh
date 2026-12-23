@@ -74,11 +74,15 @@ func (l *uploadLimits) begin(uid int64) (release func(), reason string) {
 }
 
 // terminalUploadPath names the routes allowed to write a non-JSON body: one
-// session's images and a machine's launch images.
+// session's images, a machine's launch images and a start's.
 func terminalUploadPath(path string) bool {
 	if strings.HasPrefix(path, "/api/v2/machines/") && strings.HasSuffix(path, "/uploads") {
 		id := strings.TrimSuffix(strings.TrimPrefix(path, "/api/v2/machines/"), "/uploads")
 		return id != "" && !strings.Contains(id, "/")
+	}
+	if rest, ok := strings.CutPrefix(path, "/api/v2/terminal/starts/"); ok {
+		id, n, ok := strings.Cut(rest, "/images/")
+		return ok && id != "" && n != "" && !strings.Contains(id+n, "/")
 	}
 	const prefix = "/api/v2/terminal/sessions/"
 	if !strings.HasPrefix(path, prefix) || !strings.HasSuffix(path, "/uploads") {
@@ -118,21 +122,8 @@ func (s *server) terminalUpload(w http.ResponseWriter, r *http.Request) {
 	defer release()
 	// Refuse an old or switched-off machine before reading a five-megabyte
 	// body. The broker repeats this check against its live peer generation.
-	caps, err := s.st.RemoteCapabilitiesFor(uid, session.AgentID)
-	if err != nil {
-		uploadError(w, terminalbroker.ErrOffline)
-		return
-	}
-	if caps.Capabilities.Locked {
-		uploadError(w, terminalbroker.ErrLocked)
-		return
-	}
-	if !caps.Capabilities.Uploads {
-		if caps.Capabilities.UploadsOff {
-			uploadError(w, terminalbroker.ErrUploadsOff)
-		} else {
-			uploadError(w, terminalbroker.ErrUploadUnsupported)
-		}
+	if err := s.uploadsRefused(uid, session.AgentID); err != nil {
+		uploadError(w, err)
 		return
 	}
 	data, mime, ok := s.readUploadImage(w, r, declared)
@@ -160,44 +151,15 @@ func (s *server) terminalUpload(w http.ResponseWriter, r *http.Request) {
 // straight to the machine's private launch folder and the reply names the path
 // the opening prompt should carry.
 func (s *server) terminalLaunchUpload(w http.ResponseWriter, r *http.Request) {
-	if r.URL.RawQuery != "" || r.URL.ForceQuery {
-		terminalError(w, terminalproto.ErrInvalid)
-		return
-	}
-	declared := r.Header.Get("Content-Type")
-	switch declared {
-	case "image/png", "image/jpeg", "image/gif", "image/webp":
-	default:
-		uploadError(w, terminalbroker.ErrUploadType)
-		return
-	}
-	uid := s.uid(r)
-	agent := r.PathValue("agentId")
-	release, reason := s.uploadLimits.begin(uid)
-	if reason != "" {
-		if reason == "upload_busy" {
-			uploadError(w, terminalbroker.ErrUploadBusy)
-		} else {
-			writeErrCode(w, http.StatusTooManyRequests, reason, "", "Too many images at once. Slow down a moment, then try again.", "")
-		}
+	declared, release, ok := s.beginUpload(w, r)
+	if !ok {
 		return
 	}
 	defer release()
-	caps, err := s.st.RemoteCapabilitiesFor(uid, agent)
-	if err != nil {
-		uploadError(w, terminalbroker.ErrOffline)
-		return
-	}
-	if caps.Capabilities.Locked {
-		uploadError(w, terminalbroker.ErrLocked)
-		return
-	}
-	if !caps.Capabilities.Uploads {
-		if caps.Capabilities.UploadsOff {
-			uploadError(w, terminalbroker.ErrUploadsOff)
-		} else {
-			uploadError(w, terminalbroker.ErrUploadUnsupported)
-		}
+	uid := s.uid(r)
+	agent := r.PathValue("agentId")
+	if err := s.uploadsRefused(uid, agent); err != nil {
+		uploadError(w, err)
 		return
 	}
 	data, mime, ok := s.readUploadImage(w, r, declared)
@@ -215,6 +177,48 @@ func (s *server) terminalLaunchUpload(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Reet-Upload-Path", url.PathEscape(path))
 	w.Header().Set("X-Reet-Upload-Reference", url.PathEscape(uploadReference(path)))
 	writeJSON(w, http.StatusOK, map[string]string{"uploaded": "true"})
+}
+
+// uploadsRefused is why the machine agent takes no image, by what it last reported.
+func (s *server) uploadsRefused(uid int64, agent string) error {
+	caps, err := s.st.RemoteCapabilitiesFor(uid, agent)
+	switch {
+	case err != nil:
+		return terminalbroker.ErrOffline
+	case caps.Capabilities.Locked:
+		return terminalbroker.ErrLocked
+	case caps.Capabilities.Uploads:
+		return nil
+	case caps.Capabilities.UploadsOff:
+		return terminalbroker.ErrUploadsOff
+	}
+	return terminalbroker.ErrUploadUnsupported
+}
+
+// beginUpload checks how an image is declared and takes one of the account's places for uploads, which release gives
+// back. It writes the refusal itself and reports false when it did.
+func (s *server) beginUpload(w http.ResponseWriter, r *http.Request) (declared string, release func(), ok bool) {
+	if r.URL.RawQuery != "" || r.URL.ForceQuery {
+		terminalError(w, terminalproto.ErrInvalid)
+		return "", nil, false
+	}
+	declared = r.Header.Get("Content-Type")
+	switch declared {
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+	default:
+		uploadError(w, terminalbroker.ErrUploadType)
+		return "", nil, false
+	}
+	release, reason := s.uploadLimits.begin(s.uid(r))
+	if reason != "" {
+		if reason == "upload_busy" {
+			uploadError(w, terminalbroker.ErrUploadBusy)
+		} else {
+			writeErrCode(w, http.StatusTooManyRequests, reason, "", "Too many images at once. Slow down a moment, then try again.", "")
+		}
+		return "", nil, false
+	}
+	return declared, release, true
 }
 
 // readUploadImage reads, bounds and sniffs one image body. It writes the

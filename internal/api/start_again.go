@@ -14,7 +14,9 @@ import (
 var errRetryUnavailable = &projectRefusal{http.StatusConflict, "retry_unavailable", "", "This start can't be tried again.", ""}
 
 // canRetry reports whether the start h can be tried again. Any caller but the browser asks again by itself.
-func (h *heldStart) canRetry() bool { return h.phase == startFailed && h.in.By == "browser" }
+func (h *heldStart) canRetry() bool {
+	return h.phase == startFailed && h.in.By == "browser" && !h.imagesGone
+}
 
 // canCopy reports whether the start h, which could not get its project's code from GitHub into its VM, can be tried
 // again with a copy of the project's folder. It asks no machine.
@@ -47,6 +49,8 @@ func (s *server) retryStart(uid int64, id, requestID, from string) (startView, b
 	switch {
 	case !found:
 		return startView{}, false, errStartNotHeld
+	case old.imagesGone:
+		return startView{}, false, errImagesGone
 	case !old.canRetry() || from != "" && (from != "folder" || !s.canCopy(&old)):
 		return startView{}, false, errRetryUnavailable
 	}
@@ -122,12 +126,16 @@ func (s *server) createUnanswered(uid int64, launch *terminalLaunch) bool {
 	return open || err != nil
 }
 
-// takeOver has a new start take the place of the one it tries again, old: from here on there is only the new one. It is
-// held, and nothing can refuse it any more. old is empty for a start that tries none again.
-func (r *sessionStarts) takeOver(old string) {
+// takeOver has the new start under key take the place of the one it tries again, old, whose images become its own: from
+// here on there is only the new one. It is held, and nothing can refuse it any more.
+func (r *sessionStarts) takeOver(old, key string) {
+	r.images.move(old, key)
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	defer r.unlock()
 	delete(r.starts, old)
+	if h := r.starts[key]; h == nil || !h.keepsImages() {
+		r.done = append(r.done, key) // It was stopped before they came to it.
+	}
 }
 
 // dismissStart lets go of uid's start id, once it has ended. One that is not held has gone already. Whoever but the
@@ -135,14 +143,14 @@ func (r *sessionStarts) takeOver(old string) {
 func (s *server) dismissStart(uid int64, id string) error {
 	r, key := &s.sessionStarts, startKey(uid, id)
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	defer r.unlock()
 	h := r.starts[key]
 	switch {
 	case h == nil:
 	case startRunning(h.phase):
 		return &projectRefusal{http.StatusConflict, "start_running", "", "This start is still running. Stop it first.", ""}
 	case h.in.By == "browser":
-		delete(r.starts, key)
+		r.letGo(key)
 	default:
 		h.dismissed = true
 	}

@@ -53,7 +53,7 @@
         { label: 'Move to top', disabled: locked || at === 0, run: () => go(0) },
       )
     }
-    if (canEdit) edit.push({ label: skill.note ? 'Edit note' : 'Add note', run: () => void write() }, { label: 'Remove', danger: true, disabled: busy, run: onremove })
+    if (canEdit) edit.push({ label: skill.note ? 'Edit note' : 'Add note', disabled: busy, run: () => void write() }, { label: 'Remove', danger: true, disabled: busy, run: onremove })
     return [use, move, edit].filter((group) => group.length).flatMap((group, i): MenuItem[] => (i ? ['line', ...group] : group))
   })
 

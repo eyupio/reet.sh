@@ -46,10 +46,12 @@
   // What the bulk bar covers at the foot of the page, which the messages sit above.
   let clearance = $state(0)
 
-  // One message at a time. What is said while a refusal is still showing joins it, so nothing covers a failure or its way
-  // out. Asking for something new clears both.
+  // One message at a time. A refusal stays until it is dismissed, its button is pressed or something new is asked for. What
+  // was on its way by then joins it, so nothing covers a failure or its way out.
   let notice = $state.raw<{ text: string; undo?: () => void } | null>(null)
   let failed = $state.raw<{ text: string; retry: string } | null>(null)
+  // The refusal whose own button was pressed: it goes once the list has been read, so nothing joins it.
+  let spent: typeof failed = null
   let saidCount = $state(0)
   let byHand = $state.raw<{ title: string; text: string; opener: HTMLElement | null } | null>(null)
 
@@ -70,9 +72,10 @@
     const name = detail.name
     if (shared && link) items.push({ label: 'Copy link', run: () => void copy(link, `Link to ${name}`, `Copied the link to ${name}.`) })
     if (detail.canManage) {
-      items.push({ label: 'Settings', run: () => void openPart('settings') })
+      // A change on its way may be to what Settings would show.
+      items.push({ label: 'Settings', disabled: busy, run: () => void openPart('settings') })
       if (detail.visibility !== 'personal') items.push({ label: 'People', run: () => void openPart('people') })
-      items.push('line', { label: 'Delete list', danger: true, disabled: busy, run: () => (confirmDelete = true) })
+      items.push('line', { label: 'Delete list', danger: true, disabled: busy, run: () => { say(); confirmDelete = true } })
     }
     return items
   })
@@ -86,21 +89,21 @@
     }
   })
 
-  const joined = (text: string) => (failed ? `${failed.text.replace(/\.?$/, '.')} ${text}` : text)
+  const standing = () => (failed === spent ? null : failed)
+  const join = (before: string, text: string) => `${before.replace(/\.?$/, '.')} ${text}`
 
   function say(text = '', undo?: () => void) {
-    if (text && failed) failed = { ...failed, text: joined(text) }
-    else {
-      failed = null
-      notice = text ? { text, undo } : null
-    }
+    const before = text ? standing() : null
+    failed = before && { ...before, text: join(before.text, text) }
+    notice = text && !before ? { text, undo } : null
     saidCount++
   }
 
   /** `retry` names the button that reads the list again. It is offered too when somebody else changed the list first. */
   function fail(e: unknown, retry = e instanceof ApiError && e.code === 'list_changed' ? 'Reload the list' : '') {
+    const before = standing(), text = e instanceof Error ? e.message : String(e)
+    failed = before ? { text: join(before.text, text), retry: before.retry || retry } : { text, retry }
     notice = null
-    failed = { text: joined(e instanceof Error ? e.message : String(e)), retry: failed?.retry || retry }
     saidCount++
     onerror?.(e)
   }
@@ -113,10 +116,13 @@
     return turn
   }
 
-  /** Sends a change once those before it are answered, and says what it answers. False when it was refused. */
-  async function change(work: () => Promise<string | void>, undo?: () => void): Promise<boolean> {
+  /** Sends a change once those before it are answered, and says what it answers. False when it was refused. `work` can run
+   *  long after the press, so it is given what a form held then. `confirmed` when a dialog asked first: what opened the
+   *  dialog cleared the message, and a refusal that came behind it has not been seen. */
+  async function change(work: () => Promise<string | void>, undo?: () => void, confirmed = false): Promise<boolean> {
     waiting++
-    say()
+    if (confirmed) notice = null
+    else say()
     try {
       const done = await inTurn(work)
       if (done) say(done, undo)
@@ -184,10 +190,10 @@
   async function load() {
     loading = true
     error = ''
-    const told = saidCount
+    spent = failed
     try {
       // The message this answers goes. What a change on its way has said meanwhile stays.
-      const read = await inTurn(() => getList(id)).finally(() => { if (saidCount === told) say() })
+      const read = await inTurn(() => getList(id)).finally(() => { if (failed === spent) say() })
       apply(read)
       gone = false
       openAsked()
@@ -257,13 +263,16 @@
       if (some) await inBatches(some, async (part) => { added += (await addListToShelf(id, status, part)).added }, () => `Added ${skills(added)} to your library. The rest were not added`)
       else added = (await addListToShelf(id, status)).added
       return addedNotice(added, status)
-    })
+    }, undefined, true)
     await readLibrary()
     return done
   }
 
+  const draft = () => ({ ...form, audience: $state.snapshot(audience) })
+
   async function saveSettings(e: SubmitEvent) {
     e.preventDefault()
+    say()
     if (form.visibility === 'public' && detail?.visibility !== 'public') {
       reviewingPublication = true
       return
@@ -273,24 +282,27 @@
 
   async function persistSettings() {
     reviewingPublication = false
+    const sent = draft()
     const saved = await change(async () => {
-      apply(await updateList(id, { ...form, audience }))
+      apply(await updateList(id, sent))
       return 'Sorted. List settings saved.'
-    })
-    if (saved) await closePart()
+    }, undefined, true)
+    // Changed again since, or People is open by now: that stays.
+    if (saved && open === 'settings' && JSON.stringify(draft()) === JSON.stringify(sent)) await closePart()
   }
 
   async function removeList() {
     confirmDelete = false
-    if (await change(() => deleteList(id))) location.assign('/shared')
+    if (await change(() => deleteList(id), undefined, true)) location.assign('/shared')
   }
 
   async function addMember(e: SubmitEvent) {
     e.preventDefault()
-    if (!memberEmail.trim()) return
+    const email = memberEmail.trim(), role = memberRole
+    if (!email) return
     await change(async () => {
-      apply(await addListMember(id, memberEmail.trim(), memberRole))
-      memberEmail = ''
+      apply(await addListMember(id, email, role))
+      if (memberEmail.trim() === email) memberEmail = ''
       return 'Person added to the list.'
     })
   }
@@ -318,7 +330,7 @@
     const handed = await change(async () => {
       apply(await transferList(id, member.id))
       return `${member.name} now owns this list. You stay on as an editor.`
-    })
+    }, undefined, true)
     if (handed && !detail?.canManage) await closePart()
   }
 
@@ -426,7 +438,7 @@
           </select>
           <button
             type="button" class="btn quiet"
-            onclick={() => { const m = detail?.members?.find((x) => x.id === transferTo); if (m) confirmTransfer = m }}
+            onclick={() => { const m = detail?.members?.find((x) => x.id === transferTo); if (m) { say(); confirmTransfer = m } }}
             disabled={busy || !transferTo}
           >Hand over</button>
         </div>
@@ -436,12 +448,12 @@
 
   {#if install}<ListInstall {install} folded />{/if}
 
-  <ListSkills {detail} {userId} {canWrite} {library} {libraryFailed} {busy} bind:clearance {apply} {change} {inBatches} {copy} {addToLibrary} {readLibrary} />
+  <ListSkills {detail} {userId} {canWrite} {library} {libraryFailed} {busy} bind:clearance {apply} {say} {change} {inBatches} {copy} {addToLibrary} {readLibrary} />
 {/if}
 
 <!-- Said where it can be seen: what it is about can be far down the page. -->
 <div style:--sync-dock-clearance={clearance ? `calc(${clearance}px + var(--bottom-chrome, 0px))` : undefined}>
-  <FeedbackToast message={failed?.text ?? ''} resetKey={saidCount} tone="bad" actionLabel={failed?.retry} onaction={reload} ondismiss={() => (failed = null)} />
+  <FeedbackToast message={failed?.text ?? ''} resetKey={saidCount} tone="bad" duration={0} actionLabel={failed?.retry} onaction={reload} ondismiss={() => (failed = null)} />
   <FeedbackToast message={notice?.text ?? ''} resetKey={saidCount} actionLabel={notice?.undo ? 'Undo' : undefined} onaction={() => notice?.undo?.()} ondismiss={() => (notice = null)} />
 </div>
 

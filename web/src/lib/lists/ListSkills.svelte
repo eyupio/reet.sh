@@ -13,7 +13,7 @@
 
   // The skills of one list: finding them, choosing several, adding to them and putting them in order. The page around
   // this holds the list itself, and sends what is asked of it one change at a time.
-  let { detail, userId, canWrite, library, libraryFailed, busy, clearance = $bindable(0), apply, change, inBatches, copy, addToLibrary, readLibrary }: {
+  let { detail, userId, canWrite, library, libraryFailed, busy, clearance = $bindable(0), apply, say, change, inBatches, copy, addToLibrary, readLibrary }: {
     detail: ListDetail
     userId: number
     canWrite: boolean
@@ -24,8 +24,11 @@
     /** How much of the foot of the page the bar covers, in pixels. */
     clearance?: number
     apply: (detail: ListDetail) => void
-    /** Sends one change, after any on its way, and says what it answers; false when it was refused, which has been said. */
-    change: (work: () => Promise<string | void>, undo?: () => void) => Promise<boolean>
+    /** Clears the message, as something new is asked for. */
+    say: () => void
+    /** Sends one change, after any on its way, and says what it answers; false when it was refused, which has been said.
+     *  `confirmed` when a dialog asked first, which cleared the message as it opened. */
+    change: (work: () => Promise<string | void>, undo?: () => void, confirmed?: boolean) => Promise<boolean>
     inBatches: (ids: string[], send: (ids: string[]) => Promise<void>, unfinished: () => string, size?: number) => Promise<void>
     copy: (text: string, title: string, said: string) => Promise<void>
     addToLibrary: (ids: string[]) => Promise<boolean>
@@ -130,7 +133,7 @@
         done += part.length
       }, () => `Removed ${done} of ${counted(ids.length)}. The rest were not removed`, 50)
       return `Removed ${gone.length === 1 ? gone[0].name : counted(gone.length)} from the list.`
-    }, undoable ? () => void putBack(gone[0], before) : undefined)
+    }, undoable ? () => void putBack(gone[0], before) : undefined, !undoable)
     if (!removed) return
     if (!undoable) selecting = false
     await focusRow(focusAfterRemoval(rows, ids))
@@ -246,11 +249,13 @@
   // Notes being written, by skill, so what is typed outlives a search and other changes to the list.
   let notes = $state<Record<string, string | undefined>>({})
   async function saveNote(id: string) {
+    const note = notes[id] ?? ''
     const saved = await change(async () => {
-      apply(await updateListSkill(detail.id, id, notes[id] ?? ''))
+      apply(await updateListSkill(detail.id, id, note))
       return 'Sorted. Note saved.'
     })
-    if (saved) await closeNote(id)
+    // Typed on since, or cancelled: it is left as it is.
+    if (saved && notes[id] === note) await closeNote(id)
   }
   async function closeNote(id: string) {
     delete notes[id]
@@ -279,14 +284,18 @@
   }
   async function add(event: SubmitEvent) {
     event.preventDefault()
-    const input = address.trim()
-    if (!input && !fromLibrary) return
+    const input = address.trim(), id = fromLibrary, note = why
+    if (!input && !id) return
     const added = await change(async () => {
-      apply(await addListSkill(detail.id, input ? { input, note: why } : { id: fromLibrary, note: why }))
+      apply(await addListSkill(detail.id, input ? { input, note } : { id, note }))
       return input ? 'Added from the reference.' : 'Added to the list.'
     })
     if (!added) return
-    fromLibrary = address = why = ''
+    // What has been typed since is for the next skill.
+    if (address.trim() === input) address = ''
+    if (fromLibrary === id) fromLibrary = ''
+    if (why === note) why = ''
+    if (address || fromLibrary || why) return
     await tick()
     addForm?.querySelector<HTMLElement>(input ? '#list-input' : 'select, input')?.focus()
   }
@@ -370,7 +379,7 @@
     <div class="does">
       {#if canWrite}<button type="button" class="btn primary" disabled={!chosen.length} onclick={() => void addChosen()}>Add to my library</button>{/if}
       <button type="button" class="btn" disabled={!chosenCommands.length} onclick={() => void copy(chosenCommands.join('\n'), 'Install commands', `Copied ${chosenCommands.length} install ${chosenCommands.length === 1 ? 'command' : 'commands'}.`)}>Copy install commands</button>
-      {#if detail.canEdit}<button type="button" class="btn danger" disabled={!chosen.length} onclick={() => (removing = chosen)}>Remove</button>{/if}
+      {#if detail.canEdit}<button type="button" class="btn danger" disabled={!chosen.length} onclick={() => { say(); removing = chosen }}>Remove</button>{/if}
       {#if chosen.length < shown.length}<button type="button" class="btn" onclick={() => void chooseAll()}>Select all {shown.length}</button>{/if}
       <button type="button" class="btn quiet" onclick={() => void endChoosing()}>Done</button>
     </div>

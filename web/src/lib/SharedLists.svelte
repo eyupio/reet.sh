@@ -236,7 +236,7 @@
 <p class="community"><a href="/community">Explore community</a></p>
 
 <!-- Said where it can be seen: the list it is about can be far down the page. -->
-<FeedbackToast message={failed?.message ?? ''} tone="bad" actionLabel="Try again" onaction={() => { if (failed) void askAddAll(failed.list) }} ondismiss={() => (failed = null)} />
+<FeedbackToast message={failed?.message ?? ''} tone="bad" duration={0} actionLabel="Try again" onaction={() => { if (failed) void askAddAll(failed.list) }} ondismiss={() => (failed = null)} />
 <FeedbackToast message={notice} ondismiss={() => (notice = '')} />
 
 {#if creating}<NewList {linkEnabled} oncancel={() => (creating = false)} oncreated={list => location.assign(`/lists/${list.id}`)} />{/if}

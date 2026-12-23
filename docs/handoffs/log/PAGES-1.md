@@ -16,12 +16,13 @@ file.
   stands), `DELETE /api/v2/lists/{id}/skills` with several ids (all or none), `ids` on `add-to-shelf`, and `addedAt` on a
   list's skills, which the public answer leaves out.
 - One list, the page: `ListView.svelte` holds the list, its header, Settings and People, and sends one change at a
-  time: one confirmed while another is on its way waits for it. `lists/ListSkills.svelte` holds the toolbar, choosing,
-  moving and adding; `lists/ListSkillRow.svelte` is a row. Rows are dragged with pointer events, not the browser's own
-  drag, so a finger can do it too; only the handle drags, so the page still scrolls. A second move builds on the first
-  and is sent once the first is answered. Many chosen go in parts: 100 at a time to the library, 50 at a time off the
-  list, because those ids travel in the address. The sort is kept for the account (`reet.list.<id>`) and is in the
-  address; the search and filter are neither.
+  time: one confirmed while another is on its way waits for it, and sends what its form held when it was asked for.
+  `lists/ListSkills.svelte` holds the toolbar, choosing, moving and adding; `lists/ListSkillRow.svelte` is a row. Rows
+  are dragged with pointer events, not the browser's own drag, so a finger can do it too; only the handle drags, so
+  the page still scrolls. A second move builds on the first and is sent once the first is answered. Many chosen go in
+  parts: 100 at a time to the library, 50 at a time off the list, because those ids travel in the address. The sort is
+  kept for the account (`reet.list.<id>`) and is in the address; the search and filter are neither. On both pages a
+  failure stays until it is dismissed or answered (`duration={0}`); elsewhere it leaves by itself, as before.
 
 **Still to come**, as in the plan: renaming a saved setup, Setups and saving a setup from the browser; drafts without a
 username, the editor and publishing; the Usage rules and page with Cline; Skill insights, docs and the last look.

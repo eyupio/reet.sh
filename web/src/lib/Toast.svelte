@@ -6,6 +6,7 @@
     actionLabel?: string
     onaction?: () => void | Promise<void>
     ondismiss: () => void
+    /** Milliseconds until it leaves by itself. 0 keeps it until it is dismissed or acted on. */
     duration?: number
     /** Action feedback uses the right corner by default. */
     placement?: 'center' | 'right'
@@ -33,7 +34,7 @@
   }
 
   function resume() {
-    if (timer || leaving) return
+    if (!duration || timer || leaving) return
     if (remaining <= 0) {
       dismiss()
       return
@@ -62,7 +63,7 @@
 
   onMount(() => {
     remaining = duration
-    start()
+    if (duration) start()
   })
   onDestroy(() => { disposed = true; clearTimeout(timer); clearTimeout(dismissTimer) })
 </script>

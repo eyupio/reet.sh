@@ -63,14 +63,19 @@ const serve = (over = {}, answers = {}) => {
     POST: answer('add', ({ id, input, note }) => { list.skills = [...list.skills, entry((id ?? input).split('/').at(-1), { note })]; return say() }),
     PATCH: answer('note', ({ id, note }) => { list.skills = list.skills.map(s => (s.id === id ? { ...s, note } : s)); return say() }),
   }
+  const settings = answer('settings', body => { Object.assign(list, body); return say() })
   return { list, sent, routes: {
-    '/api/v2/lists/7': () => (answers.read?.() ?? say()),
+    '/api/v2/lists/7': async request => (request.method() === 'PATCH' ? settings(request) : (await answers.read?.()) ?? say()),
+    '/api/v2/lists/7/members': answer('member', ({ email, role }) => { list.members = [...list.members, { id: list.members.length + 1, name: email, email, role }]; return say() }),
     '/api/v2/lists/7/order': answer('order', ({ ids }) => { list.skills = ids.map(id => list.skills.find(s => s.id === id)); return say() }),
     '/api/v2/lists/7/skills': request => change[request.method()](request),
     '/api/v2/lists/7/add-to-shelf': answer('shelf', ({ ids }) => ({ added: (ids ?? list.skills).length })),
     ...answers.routes,
   } }
 }
+const conflict = { status: 409, json: { error: 'This list changed. Reload to see it as it is now.', code: 'list_changed' } }
+// Something a check holds back until it says so.
+const hold = () => { let release; const until = new Promise(resolve => { release = resolve }); return { until, release } }
 const demo = name => `demo/toolkit/${name}`
 const entries = page => page.locator('li[data-skill]')
 const order = async page => (await entries(page).evaluateAll(rows => rows.map(row => row.dataset.skill))).map(id => id.replace('demo/toolkit/', ''))
@@ -785,7 +790,7 @@ try {
   // Somebody else changed the list first: the row goes back, the server's sentence is shown, and the list as it is now is
   // one press away.
   if (run('reorder a list that changed')) {
-    const { routes: mocked, sent, list: mine } = serve({}, { order: n => (n === 1 ? { status: 409, json: { error: 'This list changed. Reload to see it as it is now.', code: 'list_changed' } } : undefined) })
+    const { routes: mocked, sent, list: mine } = serve({}, { order: n => (n === 1 ? conflict : undefined) })
     const { context, page } = await openWorkspace(browser, { width: 1440, routes: mocked })
     await page.goto(`${base}/lists/7`)
     await expect(entries(page)).toHaveCount(3)
@@ -1044,7 +1049,7 @@ try {
       await context.close()
     }
     {
-      const { page, context, release, asked } = await slow({ status: 409, json: { error: 'This list changed. Reload to see it as it is now.', code: 'list_changed' } })
+      const { page, context, release, asked } = await slow(conflict)
       await remove(page)
       release()
       const alert = page.getByRole('alert')
@@ -1072,6 +1077,235 @@ try {
       expect(errors).toEqual([])
       await context.close()
     }
+  }
+
+  // A change that waits, here for the list to be read again, sends what its form held when the button was pressed. What is
+  // typed after that is not sent, and is still there for the next press.
+  const afterThePress = {
+    'a note, then Cancel': async ({ page, sent, release }) => {
+      const mine = row(page, 'code-review')
+      await pickItem(page, 'code-review', 'Edit note')
+      await page.getByLabel('List note for code-review').fill('Run it first.')
+      await mine.getByRole('button', { name: 'Save note' }).click()
+      await mine.getByRole('button', { name: 'Cancel' }).click()
+      release()
+      await expect(page.getByText('Sorted. Note saved.')).toBeVisible()
+      expect(sent.slice(1)).toEqual([['note', { id: demo('code-review'), note: 'Run it first.' }]])
+      await expect(mine).toContainText('Run it first.')
+    },
+    'a note typed on': async ({ page, sent, release }) => {
+      await pickItem(page, 'code-review', 'Edit note')
+      const note = page.getByLabel('List note for code-review')
+      await note.fill('Run it first.')
+      await row(page, 'code-review').getByRole('button', { name: 'Save note' }).click()
+      await note.fill('Run it first. Then again.')
+      release()
+      await expect(page.getByText('Sorted. Note saved.')).toBeVisible()
+      expect(sent.slice(1)).toEqual([['note', { id: demo('code-review'), note: 'Run it first.' }]])
+      await expect(note).toHaveValue('Run it first. Then again.')
+      await expect(note).toBeFocused()
+    },
+    'settings, then Public community': async ({ page, sent, release }) => {
+      await pickItem(page, 'Team essentials', 'Settings')
+      await page.getByLabel('Name', { exact: true }).fill('Team basics')
+      await page.getByRole('button', { name: 'Save settings' }).click()
+      await page.getByLabel('Group access role').selectOption('editor')
+      await page.getByRole('radio', { name: /^Public community/ }).check()
+      release()
+      await expect(page.getByText('Sorted. List settings saved.')).toBeVisible()
+      expect(sent.slice(1)).toEqual([['settings', { name: 'Team basics', description: lists[0].description, visibility: 'team', audience: { groupId: 1, groupRole: 'viewer', people: [], excluded: [] } }]])
+      // The choice made since is still there, and is asked about like any other.
+      await expect(page.getByRole('radio', { name: /^Public community/ })).toBeChecked()
+      await page.getByRole('button', { name: 'Publish to public community' }).click()
+      await expect(page.getByRole('dialog', { name: 'Publish this list to everyone?' })).toBeVisible()
+      expect(sent).toHaveLength(2)
+    },
+    'settings, then People': async ({ page, sent, release }) => {
+      await pickItem(page, 'Team essentials', 'Settings')
+      await page.getByLabel('Name', { exact: true }).fill('Team basics')
+      await page.getByRole('button', { name: 'Save settings' }).click()
+      await pickItem(page, 'Team essentials', 'People')
+      release()
+      await expect(page.getByText('Sorted. List settings saved.')).toBeVisible()
+      expect(sent.slice(1).map(([name, body]) => [name, body.name])).toEqual([['settings', 'Team basics']])
+      await expect(page.getByRole('heading', { level: 1, name: 'Team basics' })).toBeVisible()
+      await expect(page.getByRole('heading', { name: 'People', exact: true }), 'what was opened since stays open').toBeVisible()
+    },
+    'a person': async ({ page, sent, release }) => {
+      await pickItem(page, 'Team essentials', 'People')
+      const email = page.getByLabel('Email of a person on this instance')
+      await email.fill('jo@e.test')
+      await page.getByLabel('Their role').selectOption('editor')
+      await page.getByRole('button', { name: 'Add person' }).click()
+      await email.fill('kim@e.test')
+      await page.getByLabel('Their role').selectOption('viewer')
+      release()
+      await expect(page.getByText('Person added to the list.')).toBeVisible()
+      expect(sent.slice(1)).toEqual([['member', { email: 'jo@e.test', role: 'editor' }]])
+      await expect(email).toHaveValue('kim@e.test')
+    },
+    'a skill': async ({ page, sent, release }) => {
+      await page.getByRole('button', { name: 'Add a skill' }).click()
+      const address = page.getByLabel(/^Skill install command/), why = page.getByLabel('Why it belongs on this list')
+      await address.fill('demo/toolkit/pdf')
+      await why.fill('For the reports.')
+      await page.getByRole('button', { name: 'Add to list' }).click()
+      await address.fill('demo/toolkit/xlsx')
+      release()
+      await expect(page.getByText('Added from the reference.')).toBeVisible()
+      expect(sent.slice(1)).toEqual([['add', { input: 'demo/toolkit/pdf', note: 'For the reports.' }]])
+      await expect(address).toHaveValue('demo/toolkit/xlsx')
+      await expect(address).toBeFocused()
+      await expect(why, 'the note went with its skill').toHaveValue('')
+    },
+    'a skill from the library': async ({ page, sent, release }) => {
+      await page.getByRole('button', { name: 'Add a skill' }).click()
+      const from = page.getByLabel('Skill from your library'), why = page.getByLabel('Why it belongs on this list')
+      await from.selectOption({ label: 'pdf' })
+      await why.fill('For the reports.')
+      await page.getByRole('button', { name: 'Add to list' }).click()
+      await from.selectOption({ label: 'docx' })
+      await why.fill('For the letters.')
+      release()
+      await expect(page.getByText('Added to the list.')).toBeVisible()
+      expect(sent.slice(1)).toEqual([['add', { id: demo('pdf'), note: 'For the reports.' }]])
+      await expect(from.locator('option:checked')).toHaveText('docx')
+      await expect(why).toHaveValue('For the letters.')
+    },
+  }
+  for (const [name, act] of Object.entries(afterThePress)) if (run(`after the press: ${name}`)) {
+    const { until, release } = hold()
+    let reads = 0
+    const { routes: mocked, sent } = serve({ audience: { groupId: 1, groupRole: 'viewer', people: [], excluded: [] } }, { order: () => conflict, read: () => (++reads === 2 ? until : undefined) })
+    const { context, page } = await openWorkspace(browser, { width: 1440, routes: { ...mocked, ...library('pdf', 'docx'), '/api/v2/groups': { groups: [{ id: 1, name: 'Core', kind: 'team' }] } } })
+    await page.goto(`${base}/lists/7`)
+    await pickItem(page, 'api-design', 'Move up')
+    await page.getByRole('button', { name: 'Reload the list' }).click()
+    await expect.poll(() => reads).toBe(2)
+    await act({ page, sent, release })
+    await context.close()
+  }
+
+  // A refusal that arrives behind a dialog has not been seen, so answering the dialog keeps it and its way out.
+  for (const width of [390, 1440]) if (run(`a refusal behind a dialog at ${width}`)) {
+    const { until, release } = hold()
+    const { routes: mocked, sent } = serve({}, { remove: () => until })
+    const { context, page } = await openWorkspace(browser, { width, touch: width < 500, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    if (width < 500) await page.getByRole('button', { name: 'Select', exact: true }).click()
+    await tick(page, 'release-notes').check()
+    await bar(page).getByRole('button', { name: 'Remove' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click()
+    await page.getByRole('button', { name: 'Add all to my library' }).click()
+    const ask = page.getByRole('dialog', { name: 'Add 3 skills to your library?' })
+    await expect(ask).toBeVisible()
+    release(conflict)
+    const alert = page.getByRole('alert')
+    await expect(alert).toContainText('This list changed.')
+    await ask.getByRole('button', { name: 'Add all', exact: true }).click()
+    await expect(alert).toContainText(/^\W*This list changed\. Reload to see it as it is now\. Added 3 skills to your library/)
+    await expect(alert.getByRole('button', { name: 'Reload the list' })).toBeVisible()
+    expect(sent.map(([name]) => name)).toEqual(['remove', 'shelf'])
+    await context.close()
+  }
+
+  // A refusal stays until it is dismissed, answered by its button or followed by another request. A success leaves by itself.
+  if (run('a refusal stays')) {
+    const { routes: mocked } = serve({}, { order: n => (n === 1 ? conflict : undefined) })
+    const { context, page } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.clock.install()
+    await page.goto(`${base}/lists/7`)
+    await pickItem(page, 'api-design', 'Move up')
+    const alert = page.getByRole('alert')
+    await expect(alert).toContainText('This list changed.')
+    await page.mouse.move(0, 0)
+    await page.clock.runFor(30_000)
+    await expect(alert).toContainText('This list changed.')
+    await alert.hover()
+    await page.mouse.move(0, 0)
+    await page.clock.runFor(30_000)
+    await expect(alert, 'nor once the mouse has been over it').toContainText('This list changed.')
+    await alert.getByRole('button', { name: 'Dismiss' }).click()
+    await page.clock.runFor(1000)
+    await expect(alert).toHaveCount(0)
+    await pickItem(page, 'code-review', 'Remove')
+    const removed = page.getByText('Removed code-review from the list.')
+    await expect(removed).toBeVisible()
+    await page.clock.runFor(9000)
+    await expect(removed).toHaveCount(0)
+    await context.close()
+  }
+  if (run('a failed add all stays')) {
+    const { context, page } = await open({ width: 1440, routes: { ...routes(), '/api/v2/lists/1': { status: 500, json: { error: 'could not read that list' } } } })
+    await page.clock.install()
+    await page.goto(`${base}/shared`)
+    await pickItem(page, 'Team essentials', 'Add all to my library')
+    const alert = page.getByRole('alert')
+    await expect(alert).toContainText('could not read that list')
+    await page.clock.runFor(30_000)
+    await expect(alert.getByRole('button', { name: 'Try again' })).toBeVisible()
+    await context.close()
+  }
+
+  // Joining is for what was already on its way. Something asked for later, with the refusal in sight, clears it, whether or
+  // not a dialog asks first.
+  if (run('a refusal does not pile up')) {
+    const { routes: mocked, list: mine } = serve({}, { order: () => conflict, routes: { '/api/v2/lists/7/transfer': () => ({ ...mine, skillCount: 2 }) } })
+    const { context, page } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    const alert = page.getByRole('alert')
+    const refused = async () => {
+      await pickItem(page, 'api-design', 'Move up')
+      await expect(alert).toHaveText(/^\W*This list changed\. Reload to see it as it is now\.\s*Reload the list\s*$/)
+    }
+    const says = async text => {
+      await expect(page.getByRole('status').filter({ hasText: text })).toBeVisible()
+      await expect(alert, text).toHaveCount(0)
+    }
+    await refused()
+    await refused()
+    await tick(page, 'release-notes').check()
+    await bar(page).getByRole('button', { name: 'Remove' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click()
+    await says('Removed release-notes from the list.')
+    await refused()
+    await page.getByRole('button', { name: 'Add all to my library' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Add all', exact: true }).click()
+    await says('Added 2 skills to your library')
+    await refused()
+    await pickItem(page, 'Team essentials', 'Settings')
+    await page.getByLabel('Name', { exact: true }).fill('Team basics')
+    await page.getByRole('radio', { name: /^Public community/ }).check()
+    await page.getByRole('button', { name: 'Publish to public community' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Publish to public community' }).click()
+    await says('Sorted. List settings saved.')
+    await refused()
+    await pickItem(page, 'Team basics', 'People')
+    await page.getByRole('button', { name: 'Hand over' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Hand over' }).click()
+    await says('Alex now owns this list.')
+    await context.close()
+  }
+
+  // Pressing a refusal's own button answers it. What was already on its way is said by itself, and stays said.
+  if (run('reload with a change on its way')) {
+    const move = hold(), removal = hold()
+    const { routes: mocked, sent, list: mine } = serve({}, { order: () => move.until, remove: () => removal.until })
+    const { context, page } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    await pickItem(page, 'api-design', 'Move up')
+    await tick(page, 'release-notes').check()
+    await bar(page).getByRole('button', { name: 'Remove' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click()
+    move.release(conflict)
+    await page.getByRole('button', { name: 'Reload the list' }).click()
+    await expect.poll(() => sent.length).toBe(2)
+    mine.name = 'Renamed elsewhere'
+    removal.release()
+    await expect(page.getByRole('heading', { level: 1, name: 'Renamed elsewhere' })).toBeVisible()
+    await expect(page.getByRole('status').filter({ hasText: 'Removed release-notes from the list.' })).toBeVisible()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    await context.close()
   }
 
   // A deleted list leaves the person on the page of their lists.

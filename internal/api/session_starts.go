@@ -75,8 +75,8 @@ const (
 	maxStartsRunning = 32
 	// maxStartsEnded is how many ended starts one account has held for it; the oldest go first.
 	maxStartsEnded = 50
-	// startFailedKept is how long a failed start can still be read, and tried again. Any other that ended is kept for
-	// cloneKept, as a clone job is.
+	// startFailedKept is how long a failed start can still be read, and tried again, and one whose chat's queue refused
+	// a message. Any other that ended is kept for cloneKept, as a clone job is.
 	startFailedKept = 24 * time.Hour
 )
 
@@ -131,6 +131,7 @@ type heldStart struct {
 	session  map[string]any // {id, agent_id, title, machine, agent, model, effort}
 	applied  []startApplied
 	already  bool
+	messages []startMessage // what its person wrote to it, in order; holdMessage adds to them
 
 	unanswered *terminalLaunch // of a failed one, the create it sent and cannot say what became of, as it was sent
 	replaces   string          // the key of the failed start it tries again
@@ -145,7 +146,7 @@ func startKey(uid int64, requestID string) string {
 
 func (h *heldStart) copied() heldStart {
 	c := *h
-	c.marks = slices.Clone(h.marks)
+	c.marks, c.messages = slices.Clone(h.marks), slices.Clone(h.messages)
 	return c
 }
 
@@ -252,7 +253,7 @@ func (r *sessionStarts) forget(now time.Time) {
 			continue
 		}
 		kept := cloneKept
-		if h.phase == startFailed && !h.dismissed {
+		if (h.phase == startFailed || h.lostMessage()) && !h.dismissed {
 			kept = startFailedKept
 		}
 		if now.Sub(h.ended) > kept {
@@ -968,9 +969,7 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 		failed(*out.failure)
 		return
 	}
-	s.sessionStarts.update(key, func(h *heldStart) {
-		h.phase, h.session, h.applied, h.already = startStarted, out.session, out.applied, out.already
-	})
+	s.sendMessages(ctx, uid, key, out)
 }
 
 // startOutcome is what became of the session a start asked for: the session, or why there is none.

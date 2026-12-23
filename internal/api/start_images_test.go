@@ -1631,12 +1631,16 @@ func TestAHeldStartIsNowhereOnDisk(t *testing.T) {
 	f := serverStarts(t, vmCloneHost{caps: vmReady, guest: takesUploads})
 	there, b := f.takesImages(t), f.browser()
 	logs := captureLog(t)
-	there.answers(terminalproto.UploadFailed, nil)
+	written := make(chan struct{})
+	there.answers(terminalproto.UploadFailed, func(int) { <-written })
 	ask := inVM()
-	ask["prompt"], ask["title"] = "count the zebrafinch nests", ""
+	ask["prompt"], ask["title"], ask["tool"], ask["structured"] = "count the zebrafinch nests", "", "opencode", true
 	id := b.startsWith(t, f.agent, ask, "a quokkaburra")
+	b.told(t, id, "then feed the pademelons")
+	close(written)
 	b.fails(t, id, "upload_failed")
 	f.keeps(t, id, "a quokkaburra")
+	b.mustHold(t, id, "then feed the pademelons")
 	const key = "0123456789abcdef0123456789abcdef"
 	sealer, err := backup.NewSealer(key, "test")
 	if err != nil {
@@ -1665,7 +1669,7 @@ func TestAHeldStartIsNowhereOnDisk(t *testing.T) {
 	if !bytes.Contains(copied["the server's copy"], []byte("SQLite format 3")) || !bytes.Contains(copied["the server's copy"], []byte(id)) {
 		t.Fatal("the server's copy is not one that can be read here")
 	}
-	for _, secret := range []string{"zebrafinch", "quokkaburra"} {
+	for _, secret := range []string{"zebrafinch", "quokkaburra", "pademelon"} {
 		for _, found := range filesContain(t, f.dir, secret) {
 			if !strings.HasPrefix(found, filepath.Join(f.dir, "start-images")+"/") {
 				t.Errorf("on disk in %s", found)

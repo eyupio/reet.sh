@@ -52,7 +52,8 @@ type startView struct {
 	CreatedAt int64           `json:"createdAt"` // Unix ms, as every time here
 	Now       int64           `json:"now"`       // the server's clock, which the steps' times are read against
 	Launch    *terminalLaunch `json:"launch,omitempty"`
-	Images    []startImage    `json:"images,omitempty"` // those it holds yet, with Launch
+	Images    []startImage    `json:"images,omitempty"`   // those it holds yet, with Launch
+	Messages  []startMessage  `json:"messages,omitempty"` // those its chat's queue does not have, with Launch
 }
 
 // startViewOf is h, a copy of a held start, as the browser reads it. whole adds what the start was asked with, its
@@ -85,7 +86,7 @@ func (s *server) startViewOf(h *heldStart, whole bool) startView {
 		view.Session = &startSession{id, agent, title}
 	}
 	if whole {
-		view.Launch = &launch
+		view.Launch, view.Messages = &launch, h.unsentMessages()
 	}
 	return view
 }

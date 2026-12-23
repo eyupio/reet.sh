@@ -66,7 +66,7 @@ func (s *server) retryStart(uid int64, id, requestID, from string) (startView, b
 }
 
 // planRetry is the start that tries old again under requestID, planned from as far as old got. It holds what old was
-// first asked with, so that a later try can still begin from nothing.
+// first asked with, so that a later try can still begin from nothing, and the messages that waited with it.
 func (s *server) planRetry(uid int64, old *heldStart, requestID, from string) (heldStart, error) {
 	in := old.in
 	in.RequestID, in.Launch.RequestID = requestID, requestID
@@ -75,7 +75,7 @@ func (s *server) planRetry(uid int64, old *heldStart, requestID, from string) (h
 	}
 	ask := in
 	ask.Launch.Yolo = old.plan.launch.Yolo // off once its person let go of it
-	h := heldStart{in: in, plan: old.plan, created: time.Now(), vm: old.vm, project: old.project, replaces: startKey(uid, old.in.RequestID)}
+	h := heldStart{in: in, plan: old.plan, created: time.Now(), vm: old.vm, project: old.project, messages: old.messages, replaces: startKey(uid, old.in.RequestID)}
 	h.plan.launch = ask.Launch
 	if old.unanswered != nil {
 		// Its agent may be running. The very create that was sent goes again, under its own id, and the broker answers it

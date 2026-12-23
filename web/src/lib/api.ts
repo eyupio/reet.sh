@@ -46,6 +46,8 @@ export type ListSkill = Skill & {
   note?: string
   addedBy?: number
   addedByName?: string
+  /** When it joined the list. The public answer leaves it out, as it does who added it. */
+  addedAt?: number
   useCount: number
   memberCount: number
   /** How many public lists hold it; only the Community answer carries it. */
@@ -1074,8 +1076,13 @@ export async function addListSkills(id: number, ids: string[]): Promise<{ result
 export async function updateListSkill(id: number, skillId: string, note: string): Promise<ListDetail> {
   return (await req(`/api/v2/lists/${id}/skills`, { method: 'PATCH', body: json({ id: skillId, note }) })).json()
 }
-export async function removeListSkill(id: number, skillId: string): Promise<ListDetail> {
-  return (await req(`/api/v2/lists/${id}/skills?id=${encodeURIComponent(skillId)}`, { method: 'DELETE' })).json()
+/** Takes skills off a list, 100 at most: all of them, or none when one is not on it. */
+export async function removeListSkill(id: number, ...skills: string[]): Promise<ListDetail> {
+  return (await req(`/api/v2/lists/${id}/skills?${new URLSearchParams(skills.map(skill => ['id', skill]))}`, { method: 'DELETE' })).json()
+}
+/** `ids` is every skill of the list, in the new order. A set that is not the list as it stands is a 409, `list_changed`. */
+export async function setListOrder(id: number, ids: string[]): Promise<ListDetail> {
+  return (await req(`/api/v2/lists/${id}/order`, { method: 'PUT', body: json({ ids }) })).json()
 }
 export async function addListMember(id: number, email: string, role: string): Promise<ListDetail> {
   return (await req(`/api/v2/lists/${id}/members`, { method: 'POST', body: json({ email, role }) })).json()
@@ -1089,8 +1096,9 @@ export async function removeListMember(id: number, userId: number): Promise<List
 export async function transferList(id: number, userId: number): Promise<ListDetail> {
   return (await req(`/api/v2/lists/${id}/transfer`, { method: 'POST', body: json({ userId }) })).json()
 }
-export async function addListToShelf(id: number, status: 'active' | 'archived' = 'active'): Promise<{ added: number }> {
-  return (await req(`/api/v2/lists/${id}/add-to-shelf`, { method: 'POST', body: json({ status }) })).json()
+/** Adds every skill of the list to the library, or the ones `ids` names (100 at most). */
+export async function addListToShelf(id: number, status: 'active' | 'archived' = 'active', ids?: string[]): Promise<{ added: number }> {
+  return (await req(`/api/v2/lists/${id}/add-to-shelf`, { method: 'POST', body: json({ status, ids }) })).json()
 }
 /** What adding the list at another reet's address would add; `kind` is where this reet will store each skill from. */
 export interface ListImportPreview { name: string; description: string; origin: string; skills: { name: string; kind: 'GitHub' | 'another reet' | 'web index' | 'this reet'; source: string; onShelf: boolean }[]; rejected: string[]; newCount: number; hash: string }

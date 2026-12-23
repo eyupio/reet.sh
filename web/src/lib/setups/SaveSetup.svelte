@@ -10,7 +10,7 @@
     /** Also called for a save that finishes after the dialog has closed, with `open` false. */
     onsaved: (saved: SavedFleetSetup, open: boolean) => void
     /** A save that was pressed and failed after the dialog closed. */
-    onfailed: (name: string, why: string) => void
+    onfailed: (sentence: string) => void
     oncopy: (savedId: string) => void
   } = $props()
 
@@ -113,7 +113,7 @@
     busy = true
     if (!replace) { error = ''; clash = false }
     const host = review?.source.host
-    const unsent = 'The dialog was closed before the machine had been read again.'
+    const unsent = `${called} was not saved. The dialog was closed before the machine had been read again.`
     try {
       const keys = kept.map(setupItemId)
       if (!held || held.keys.length !== keys.length || keys.some((key) => !held!.keys.includes(key))) {
@@ -121,17 +121,17 @@
           await read(kept)
         } catch (caught) {
           held = null
-          if (closed) return onfailed(called, unsent)
-          // The server's refusal of a list that matches nothing: every ticked file has gone.
+          if (closed) return onfailed(unsent)
+          // The server's refusal of a list that matches nothing: it sends none of the ticked files.
           const none = (caught as { code?: string })?.code === 'setup_request_invalid'
-          return go(0, none ? `The files you ticked are no longer on ${host}, so nothing was saved. Press Next to see what it has now.` : refusal(caught))
+          return go(0, none ? `reet can no longer read the files you ticked on ${host}, so nothing was saved. Press Next to see what it has now.` : refusal(caught))
         }
-        if (closed) return onfailed(called, unsent)
-        // A file can have gone since the first read, and a save must not hold less than was ticked.
+        if (closed) return onfailed(unsent)
+        // A file can have gone or turned unreadable since the first read, and a save must not hold less than was ticked.
         const gone = keys.filter((key) => !held!.keys.includes(key))
         if (gone.length) {
           items = items.filter((item) => !gone.includes(setupItemId(item)))
-          return go(1, `Some of those files are no longer on ${host}, so nothing was saved. Check what to keep.`)
+          return go(1, `reet can no longer read some of those files on ${host}, so nothing was saved. Check what to keep.`)
         }
       }
       const answer = await saveFleetSetup(held!.readId, called, replace)
@@ -142,8 +142,9 @@
     } catch (caught) {
       const code = (caught as { code?: string })?.code
       const problem = setupErrorMessage(caught, "That setup couldn't be saved.")
-      // The page has no Save over it to offer.
-      if (closed) return onfailed(called, code === 'setup_saved_exists' ? 'A saved setup with that name already exists.' : problem)
+      // The page has no Save over it to offer. With no code the answer was lost or was not the server's, and it may have saved.
+      if (closed) return onfailed(!code ? `reet couldn't tell whether ${called} was saved. Look for it under Saved setups.`
+        : `${called} was not saved. ${code === 'setup_saved_exists' ? 'A saved setup with that name already exists.' : problem}`)
       if (code === 'setup_read_expired') {
         held = null
         go(0, problem)

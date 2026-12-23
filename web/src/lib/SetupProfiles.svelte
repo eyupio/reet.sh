@@ -142,6 +142,11 @@
   // none for every machine; or the recent copy it opens on.
   let copying = $state.raw<{ saved?: string; to?: string[]; batch?: string } | null>(null)
   let copyRunning = $state(false)
+  // What a press said before may be untrue once something is saved or copied from the dialog.
+  function openCopy(what: NonNullable<typeof copying>) {
+    unsay()
+    copying = what
+  }
   // The saved setup being compared with every machine now, and what a screen reader is told of it.
   let comparing = $state('')
   let heard = $state('')
@@ -209,6 +214,7 @@
   let justSaved = ''
 
   function openSave() {
+    unsay()
     opener = document.activeElement as HTMLElement
     justSaved = ''
     saveOpen = true
@@ -218,7 +224,8 @@
   // `open` is false for a dialog that has closed, so it moves nothing for one opened since.
   function onsaved(answer: SavedFleetSetup, open: boolean) {
     owed.add(answer.id)
-    if (open) justSaved = answer.name
+    // Also a failure that landed under this dialog, from one closed before it.
+    if (open) { unsay(); justSaved = answer.name }
     changed((list) => (list.some((item) => item.id === answer.id) ? list.map((item) => (item.id === answer.id ? answer : item)) : [answer, ...list]))
     compareOwed()
   }
@@ -239,6 +246,12 @@
     saveOpen = false
     pick('saved')
     copying = { saved: savedId }
+  }
+
+  // A save whose dialog has closed. The list is read again, as the server may have kept it all the same.
+  function onfailed(sentence: string) {
+    fail(sentence)
+    void saved.load()
   }
 
   // The button that opened Rename or What's inside, which has the focus back when it closes.
@@ -348,13 +361,13 @@
 </script>
 
 <PageHeader title="Setups" lede="Your agents' settings, kept from one machine and ready for another.">
-  {#snippet actions()}{#if fleet}<button class="btn" type="button" onclick={() => (copying = {})}>Copy to other machines</button> <button class="btn primary" type="button" onclick={openSave}>Save a setup</button>{/if}{/snippet}
+  {#snippet actions()}{#if fleet}<button class="btn" type="button" onclick={() => openCopy({})}>Copy to other machines</button> <button class="btn primary" type="button" onclick={openSave}>Save a setup</button>{/if}{/snippet}
 </PageHeader>
 {#if canWrite && !accounts}<p class="muted">Copying a setup to other machines needs an account.</p>{/if}
-{#if copyRunning}<p class="notice"><span role="status">A setup copy is in progress.</span> <button class="btn" type="button" onclick={() => (copying = {})}>Open it</button></p>{/if}
-{#if offered && added.length}<p class="notice"><span role="status">{addedNames} {added.length === 1 ? 'is new and has' : 'are new and have'} not had {offered.name} yet.</span> <button class="btn" type="button" onclick={() => (copying = { saved: offered.id, to: added.map((machine) => machine.agentId) })}>Review<span class="vh"> {offered.name} on {addedNames}</span></button></p>{/if}
+{#if copyRunning}<p class="notice"><span role="status">A setup copy is in progress.</span> <button class="btn" type="button" onclick={() => openCopy({})}>Open it</button></p>{/if}
+{#if offered && added.length}<p class="notice"><span role="status">{addedNames} {added.length === 1 ? 'is new and has' : 'are new and have'} not had {offered.name} yet.</span> <button class="btn" type="button" onclick={() => openCopy({ saved: offered.id, to: added.map((machine) => machine.agentId) })}>Review<span class="vh"> {offered.name} on {addedNames}</span></button></p>{/if}
 {#if copying}<FleetSetup {timeZone} {dateFormat} saved={copying?.saved} to={copying?.to} open={copying?.batch} onclose={closedCopy} />{/if}
-{#if saveOpen}<SaveSetup onclose={closeSave} {onsaved} onfailed={(name, why) => fail(`${name} was not saved. ${why}`)} oncopy={copySaved} />{/if}
+{#if saveOpen}<SaveSetup onclose={closeSave} {onsaved} {onfailed} oncopy={copySaved} />{/if}
 
 {#snippet tabs()}
   <div class="tabs" role="tablist" aria-label="Setups" tabindex="-1" onkeydown={tabKeys}>
@@ -370,7 +383,7 @@
     <p>{sentence}</p>
     {#if machines === 0}<a class="btn" href="/machines#add-machine">Connect a machine</a>
     {:else if saves}<button class="btn" type="button" onclick={openSave}>Save a setup</button>
-    {:else}<button class="btn" type="button" onclick={() => (copying = {})}>Copy to other machines</button>{/if}
+    {:else}<button class="btn" type="button" onclick={() => openCopy({})}>Copy to other machines</button>{/if}
   </div>
 {/snippet}
 
@@ -388,11 +401,11 @@
     {:else if tab === 'command-line'}
       <CommandLineSetups records={records.list} {canWrite} {now} {timeZone} {dateFormat} />
     {:else if tab === 'copies'}
-      {#if copies.list.length}<RecentCopies copies={copies.list} {timeZone} {dateFormat} onopen={(batch) => (copying = { batch: batch.id })} />
+      {#if copies.list.length}<RecentCopies copies={copies.list} {timeZone} {dateFormat} onopen={(batch) => openCopy({ batch: batch.id })} />
       {:else}{@render empty('Each copy to other machines is listed here, to follow or undo.')}{/if}
     {:else if saved.list.length}
       <SavedSetups saved={saved.list} {comparing} {now} {timeZone} {dateFormat} {menu} oncompare={(item) => void compare(item.id)}
-        oncopy={(item, agentId) => (copying = { saved: item.id, to: agentId ? [agentId] : undefined })} />
+        oncopy={(item, agentId) => openCopy({ saved: item.id, to: agentId ? [agentId] : undefined })} />
     {:else}{@render empty("Save one machine's setup under a name, and it is kept here, with which of your machines match it.", true)}{/if}
   {/if}
 {/snippet}

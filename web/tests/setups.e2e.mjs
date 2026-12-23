@@ -92,6 +92,8 @@ const saveRoutes = world => {
       if (answer) return answer
       const made = savedSetup('s-new', body.name, { sourceHost: 'studio', readAt: now, updatedAt: now, machines: [] })
       world.saved = [made, ...world.saved.filter(item => item.name !== body.name)]
+      // Kept, and the answer lost on its way back.
+      if (world.lost) return { status: 502, json: { error: 'Bad gateway' } }
       return { status: 201, json: made }
     },
     '/api/v2/setup/fleet/source': async request => {
@@ -348,7 +350,7 @@ try {
       world.files = long.filter(file => file.name !== 'agent-5.md')
       const saves = world.saves.length
       await next(page, 'Save setup')
-      await expect(dialog.getByRole('alert')).toHaveText('Some of those files are no longer on host0, so nothing was saved. Check what to keep.')
+      await expect(dialog.getByRole('alert')).toHaveText('reet can no longer read some of those files on host0, so nothing was saved. Check what to keep.')
       await expect(currentStep(page)).toContainText('What to keep')
       await expect(dialog.getByRole('checkbox')).toHaveCount(39)
       expect(await reachable(dialog.getByRole('alert')), 'some gone').toBe(true)
@@ -359,7 +361,7 @@ try {
       await next(page, 'Next: name it')
       world.files = [{ ...files[1], name: 'other.json' }]
       await next(page, 'Save setup')
-      await expect(dialog.getByRole('alert')).toHaveText('The files you ticked are no longer on host0, so nothing was saved. Press Next to see what it has now.')
+      await expect(dialog.getByRole('alert')).toHaveText('reet can no longer read the files you ticked on host0, so nothing was saved. Press Next to see what it has now.')
       await expect(currentStep(page)).toContainText('Machine')
       expect(world.saves).toHaveLength(saves)
       await next(page, 'Next: what to keep')
@@ -455,14 +457,37 @@ try {
     await expect(page.getByRole('alert')).toHaveText(/Work was not saved\. A saved setup with that name already exists\./)
     await expect(page.getByRole('button', { name: 'Save over it' })).toHaveCount(0)
 
+    // A second try takes the message with it, so it cannot outlive the save it speaks of.
+    world.saving = null
+    await opener.click()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+
+    // The server kept it and the answer was lost: the list is read again, and nothing says it was not saved.
+    world.saving = gate()
+    world.lost = true
+    await saveAs('Kept')
+    await expect.poll(() => world.saves.length).toBe(2)
+    await page.keyboard.press('Escape')
+    world.saving.open()
+    await expect(page.getByRole('alert')).toContainText("reet couldn't tell whether Kept was saved. Look for it under Saved setups.")
+    await expect(page.getByRole('alert')).not.toContainText('not saved')
+    await expect(tab(page, 'Saved setups')).toHaveText('Saved setups 2')
+    world.lost = false
+    // So does opening the copy dialog, which can save too.
+    await page.getByRole('button', { name: 'Copy to other machines', exact: true }).first().click()
+    await expect(page.getByRole('dialog', { name: 'Copy a setup to other machines' })).toBeVisible()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Close copy a setup' }).click()
+
     world.saving = gate()
     await saveAs('First')
-    await expect.poll(() => world.saves.length).toBe(2)
+    await expect.poll(() => world.saves.length).toBe(3)
     await page.keyboard.press('Escape')
     await opener.click()
     await expect(dialog.getByRole('radio').first()).toBeVisible()
     world.saving.open()
-    await expect(tab(page, 'Saved setups')).toHaveText('Saved setups 2')
+    await expect(tab(page, 'Saved setups')).toHaveText('Saved setups 3')
     expect(world.compares).toEqual([])
     await page.keyboard.press('Escape')
     await expect(opener).toBeFocused()

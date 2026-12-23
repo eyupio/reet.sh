@@ -32,6 +32,20 @@ export function filterLists(lists: SharedList[], scope: string, ownerId: number,
   return lists.filter((list) => matchesListScope(list, scope, ownerId) && matchesListSearch(list, query))
 }
 
+export type ListSort = 'updated' | 'name' | 'skills'
+
+export const LIST_SORTS: { id: ListSort; label: string }[] = [
+  { id: 'updated', label: 'Recently updated' },
+  { id: 'name', label: 'Name' },
+  { id: 'skills', label: 'Most skills' },
+]
+
+/** The lists in the chosen order, as a new array. A tie goes by name. */
+export function sortLists(lists: SharedList[], sort: ListSort): SharedList[] {
+  const byName = (a: SharedList, b: SharedList) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true })
+  return [...lists].sort((a, b) => (sort === 'updated' ? b.updatedAt - a.updatedAt : sort === 'skills' ? b.skillCount - a.skillCount : 0) || byName(a, b))
+}
+
 /** How many lists each scope holds. Search first, so a chip never promises more than pressing it shows. */
 export function listScopeCounts(lists: SharedList[], ownerId: number): Record<ListScope, number> {
   const counts: Record<ListScope, number> = { all: 0, mine: 0, people: 0, team: 0, legacy: 0 }
@@ -45,9 +59,9 @@ export function listScopeCounts(lists: SharedList[], ownerId: number): Record<Li
 
 /** The one sentence that says whose list it is and what the person may do with it. */
 export function listAccessLabel(list: SharedList, ownerId: number): string {
-  const access = list.role === 'admin' ? 'Admin access' : list.role === 'editor' ? 'Can edit' : list.role === 'viewer' ? 'Can view' : ''
-  const owner = list.ownerId === ownerId ? 'Owned by you' : list.ownerName ? `By ${list.ownerName}` : 'Shared with you'
-  return [owner, access].filter(Boolean).join(' · ')
+  const access = list.role === 'admin' ? 'admin access' : list.role === 'editor' ? 'can edit' : list.role === 'viewer' ? 'can view' : ''
+  const owner = list.ownerId === ownerId ? 'Owned by you' : list.ownerName || 'Shared with you'
+  return [owner, access].filter(Boolean).join(', ')
 }
 
 /** "5 lists", or "2 of 5 lists" while a filter narrows the set. */

@@ -88,6 +88,7 @@ const DIALOGS = [
  // A field low in the form (Selected people), so the browser's own scroll leaves it on the bottom edge, under the pinned
  // (sticky) footer.
  {name:'new list (people)', path:'/shared', open:async p => { await press('Create a list')(p); await p.locator('dialog[open] input[name=audience][value=private]').check() }, field:'textarea', sheet:'full'},
+ {name:'add a list from an address', path:'/shared', open:press('Add from an address'), field:TEXT, sheet:'full'},
  {name:'manage tags', path:'/skills', open:async p => { await p.locator('button[aria-controls="tools-panel"]:visible').first().click(); await press('Manage tags')(p); await p.locator('dialog[open]').getByRole('button', {name:'Rename'}).last().click() }, field:TEXT, sheet:'full'},
  {name:'terminal workspace', launch:true, path:'/sessions?view=terminal', open:async p => { await press('New session', {exact:true})(p); await p.getByRole('button',{name:'Terminal session',exact:true}).click() }, field:'input[aria-describedby=terminal-folder-help]', sheet:'full'},
  // The terminal's drawers (placement="drawer"), opened from a live pane's toolbar. last: the dialog's last control must be

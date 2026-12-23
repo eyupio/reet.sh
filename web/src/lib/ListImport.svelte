@@ -1,10 +1,13 @@
 <script lang="ts">
-  import { tick } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import { ApiError, importList, loadSkillsPage, previewListImport, type ListImportPreview } from './api'
   import AddStatusDialog from './AddStatusDialog.svelte'
+  import WorkspaceDialog from './terminal/WorkspaceDialog.svelte'
   import { addAllTitle, importedNotice, importSummary, skills as skillCount, type AddStatus } from './addStatus'
 
   // Add a list from another reet's address: preview what it holds, then add it as Active or Archived, as Add all does.
+  let { onclose }: { onclose: () => void } = $props()
+
   const id = $props.id()
   let address = $state('')
   let preview = $state<ListImportPreview | null>(null)
@@ -14,8 +17,11 @@
   let failure = $state('') // beside Add: an add that failed, with the preview kept
   let result = $state('')
   let asking = $state<{ count: number; machines: number | null } | null>(null)
+  let field = $state<HTMLInputElement>()
   let previewButton = $state<HTMLButtonElement>()
   let addButton = $state<HTMLButtonElement>()
+
+  onMount(() => field?.focus())
 
   const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -74,21 +80,24 @@
   }
 </script>
 
-<section class="import">
+<!-- It stays open while an add is on its way, so what was added is always said. -->
+<WorkspaceDialog title="Add from an address" {onclose} closeDisabled={busy === 'add'}>
   <form onsubmit={read}>
-    <label for={id}>Add a list from an address</label>
+    <p class="lede" data-shell-aside>See what a list on another reet holds, then add its skills to your library.</p>
+    <label for={id}>Address of the list</label>
     <div class="entry">
-      <input {id} bind:value={address} oninput={() => (preview = null)} readonly={!!busy} type="text" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false"
+      <input {id} bind:this={field} bind:value={address} oninput={() => (preview = null)} readonly={!!busy} type="text" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false"
         placeholder="https://skills.example.org/l/design-ui-picks" aria-describedby={problem ? `${id}-problem` : undefined} />
       <button bind:this={previewButton} type="submit" class="btn" disabled={!!busy || !address.trim()} aria-busy={busy === 'preview'}>{busy === 'preview' ? 'Reading…' : 'Preview'}</button>
     </div>
     {#if problem}<p class="error" id="{id}-problem" role="alert">{problem}</p>{/if}
+    <p class="result" role="status">{result}</p>
   </form>
 
   {#if preview}
     <div class="preview">
       <div class="head">
-        <h2>{preview.name}</h2>
+        <h3>{preview.name}</h3>
         <span class="origin">from {preview.origin}</span>
       </div>
       {#if preview.description}<p class="about">{preview.description}</p>{/if}
@@ -97,9 +106,9 @@
         {#each preview.skills as skill}
           <li>
             <span class="name">{skill.name}</span>
-            <span class="badge">{skill.kind}</span>
-            <span class="source">{skill.source}</span>
             {#if skill.onShelf}<span class="have"><span aria-hidden="true">✓</span> In your library</span>{/if}
+            <span class="source">{skill.source}</span>
+            <span class="kind">{skill.kind}</span>
           </li>
         {/each}
       </ul>
@@ -107,15 +116,16 @@
         <p class="rejected"><span class="mark" aria-hidden="true">!</span> {preview.rejected.length} could not be added: {preview.rejected.join(', ')}</p>
       {/if}
       {#if preview.newCount > 0}
-        {#if failure}<p class="error" role="alert">{failure}</p>{/if}
-        <button bind:this={addButton} type="button" class="btn primary add" disabled={!!busy} aria-busy={busy === 'add'} onclick={ask}>{busy === 'add' ? 'Adding…' : `Add ${skillCount(preview.newCount)}`}</button>
+        <div class="foot" data-shell-foot>
+          {#if failure}<p class="error" role="alert">{failure}</p>{/if}
+          <button bind:this={addButton} type="button" class="btn primary" disabled={!!busy} aria-busy={busy === 'add'} onclick={ask}>{busy === 'add' ? 'Adding…' : `Add ${skillCount(preview.newCount)}`}</button>
+        </div>
       {:else}
         <p class="nothing">Nothing new to add.</p>
       {/if}
     </div>
   {/if}
-  <p class="result" role="status">{result}</p>
-</section>
+</WorkspaceDialog>
 
 {#if asking}
   <AddStatusDialog title={(status) => addAllTitle(asking?.count ?? 0, asking?.machines ?? null, status)} body="Active puts them on every machine. Archived keeps them in your library, off your machines." confirmLabel={`Add ${skillCount(asking.count)}`}
@@ -123,38 +133,32 @@
 {/if}
 
 <style>
-  .import { margin: 0 0 16px; padding: 16px 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+  .lede { margin: 0 0 16px; color: var(--muted); font-size: 0.875rem; }
   label { display: block; margin: 0 0 6px; font-size: 0.875rem; font-weight: 600; }
   .entry { display: flex; flex-wrap: wrap; gap: 8px; }
   .entry input { flex: 1 1 260px; }
   .error { margin: 8px 0 0; color: var(--bad); font-size: 0.875rem; overflow-wrap: anywhere; }
-
-  .preview { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line-soft); }
-  .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
-  h2 { margin: 0; font: 500 1.2rem/1.3 var(--serif); letter-spacing: -0.01em; overflow-wrap: anywhere; }
-  .origin, .about { color: var(--muted); font-size: 0.875rem; overflow-wrap: anywhere; }
-  .about { margin: 4px 0 0; }
-  .summary { margin: 8px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; }
-  .skills { list-style: none; margin: 10px 0 0; padding: 0; }
-  .skills li { display: grid; grid-template-columns: minmax(0, 1.2fr) 8em minmax(0, 1.6fr) 10em; align-items: center; gap: 4px 12px; padding: 8px 0; border-top: 1px solid var(--line-soft); }
-  .name { font-weight: 600; overflow-wrap: anywhere; }
-  .badge { justify-self: start; }
-  .source { color: var(--muted); font: 0.875rem var(--mono); overflow-wrap: anywhere; }
-  .have { color: var(--good); font-size: 0.875rem; white-space: nowrap; }
-  .rejected { margin: 10px 0 0; font-size: 0.875rem; overflow-wrap: anywhere; }
-  .mark { display: inline-block; min-width: 1em; color: var(--warn); font-weight: 700; text-align: center; }
-  .nothing { margin: 14px 0 0; color: var(--muted); }
-  .add { margin-top: 14px; }
   .result { margin: 0; font-weight: 600; }
   .result:not(:empty) { margin-top: 12px; }
 
-  @media (max-width: 650px) {
-    .import { padding: 12px 16px; }
-    .skills li { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: 'name name' 'kind source' 'have have'; justify-items: start; }
-    .name { grid-area: name; }
-    .badge { grid-area: kind; }
-    .source { grid-area: source; }
-    .have { grid-area: have; }
-  }
-  @media (max-width: 560px) { .add, .entry .btn { width: 100%; } }
+  .preview { padding-top: 20px; border-top: 1px solid var(--line-soft); }
+  .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
+  h3 { margin: 0; font: 500 1.2rem/1.3 var(--serif); letter-spacing: -0.01em; overflow-wrap: anywhere; }
+  .origin, .about { color: var(--muted); font-size: 0.875rem; overflow-wrap: anywhere; }
+  .about { margin: 4px 0 0; }
+  .summary { margin: 8px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .skills { list-style: none; margin: 12px 0 0; padding: 0; }
+  .skills li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; padding: 8px 0; border-top: 1px solid var(--line-soft); font-size: 0.875rem; }
+  .name { font-weight: 600; overflow-wrap: anywhere; }
+  .have { color: var(--good); white-space: nowrap; }
+  .source { grid-column: 1; color: var(--muted); font: 0.875rem/1.5 var(--mono); overflow-wrap: anywhere; }
+  .kind { grid-column: 2; justify-self: end; color: var(--muted); }
+  .rejected { margin: 12px 0 0; font-size: 0.875rem; overflow-wrap: anywhere; }
+  .mark { display: inline-block; min-width: 1em; color: var(--warn); font-weight: 700; text-align: center; }
+  .nothing { margin: 16px 0 0; color: var(--muted); }
+  /* A long list scrolls under its Add, which stays in view. The shadow covers the dialog's own padding below it, where
+     the list would otherwise show through. */
+  .foot { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px 12px; margin-top: 4px; padding-top: 12px; background: var(--card); border-top: 1px solid var(--line-soft); box-shadow: 0 20px 0 var(--card); }
+  .foot .error { flex: 1 1 200px; margin: 0; }
+  @media (max-width: 560px) { .foot .btn, .entry .btn { width: 100%; } }
 </style>

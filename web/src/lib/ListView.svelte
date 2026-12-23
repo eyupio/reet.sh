@@ -47,9 +47,11 @@
   let clearance = $state(0)
 
   // One message at a time. A refusal stays until it is dismissed, its button is pressed or something new is asked for. What
-  // was on its way by then joins it, so nothing covers a failure or its way out.
-  let notice = $state.raw<{ text: string; undo?: () => void } | null>(null)
-  let failed = $state.raw<{ text: string; retry: string } | null>(null)
+  // was on its way by then joins it, so nothing covers a failure or its way out. A success with an Undo is joined the same
+  // way: `back` is its Undo, with the words for it alone.
+  type Said = { text: string; back?: { text: string; undo: () => void } }
+  let notice = $state.raw<Said | null>(null)
+  let failed = $state.raw<(Said & { retry: string }) | null>(null)
   // The refusal whose own button was pressed: it goes once the list has been read, so nothing joins it.
   let spent: typeof failed = null
   let saidCount = $state(0)
@@ -59,7 +61,7 @@
   // The address opens, and installs, a list anyone can open: public, or link while the instance allows link sharing.
   const shared = $derived(!!detail && (detail.visibility === 'public' || (detail.visibility === 'link' && detail.linkEnabled)))
   const install = $derived(detail && shared ? listInstall(link, detail.installable ?? 0, detail.skillCount) : null)
-  const commands = $derived((detail?.skills ?? []).filter((skill) => !library?.some((s) => s.id === skill.id)).map(installCommand).filter((x): x is string => Boolean(x)))
+  const commands = $derived((detail?.skills ?? []).filter((skill) => libraryFailed || !library?.some((s) => s.id === skill.id)).map(installCommand).filter((x): x is string => Boolean(x)))
   const facts = $derived(detail ? [
     skills(detail.skillCount), audienceLabel(detail.visibility),
     detail.visibility !== 'personal' && `${detail.memberCount} ${detail.memberCount === 1 ? 'person' : 'people'}`,
@@ -90,19 +92,23 @@
   })
 
   const standing = () => (failed === spent ? null : failed)
-  const join = (before: string, text: string) => `${before.replace(/\.?$/, '.')} ${text}`
+  const join = (before: Said | null, text: string, undo?: () => void): Said =>
+    ({ text: before ? `${before.text.replace(/\.?$/, '.')} ${text}` : text, back: undo ? { text, undo } : before?.back })
+  // Beside other news it says what it undoes, which is only ever a removal.
+  const undoLabel = (said: Said | null) => said?.back && (said.text === said.back.text ? 'Undo' : 'Undo removal')
 
   function say(text = '', undo?: () => void) {
     const before = text ? standing() : null
-    failed = before && { ...before, text: join(before.text, text) }
-    notice = text && !before ? { text, undo } : null
+    failed = before && { ...join(before, text, undo), retry: before.retry }
+    // Of two removals in a row, the last keeps its Undo.
+    notice = text && !before ? join(notice?.back && !undo ? notice : null, text, undo) : null
     saidCount++
   }
 
   /** `retry` names the button that reads the list again. It is offered too when somebody else changed the list first. */
   function fail(e: unknown, retry = e instanceof ApiError && e.code === 'list_changed' ? 'Reload the list' : '') {
-    const before = standing(), text = e instanceof Error ? e.message : String(e)
-    failed = before ? { text: join(before.text, text), retry: before.retry || retry } : { text, retry }
+    const before = standing()
+    failed = { ...join(before ?? notice, e instanceof Error ? e.message : String(e)), retry: before?.retry || retry }
     notice = null
     saidCount++
     onerror?.(e)
@@ -118,21 +124,24 @@
 
   /** Sends a change once those before it are answered, and says what it answers. False when it was refused. `work` can run
    *  long after the press, so it is given what a form held then. `confirmed` when a dialog asked first: what opened the
-   *  dialog cleared the message, and a refusal that came behind it has not been seen. */
+   *  dialog cleared the message, and what came behind it since has not been seen. */
   async function change(work: () => Promise<string | void>, undo?: () => void, confirmed = false): Promise<boolean> {
+    const pressed = document.activeElement
     waiting++
-    if (confirmed) notice = null
-    else say()
+    if (!confirmed) say()
     try {
       const done = await inTurn(work)
       if (done) say(done, undo)
       return true
     } catch (e) {
       fail(e)
-      return false
     } finally {
       waiting--
     }
+    // The button was off while it waited, which lost it the focus.
+    await tick()
+    if (document.activeElement === document.body && pressed instanceof HTMLElement) pressed.focus({ preventScroll: true })
+    return false
   }
 
   /** The server takes a hundred at most. When some are refused, the list is read again and the refusal says how far it got. */
@@ -155,24 +164,28 @@
   }
 
   function apply(d: ListDetail) {
+    const untouched = !detail || draft() === clean
     detail = d
     document.title = `${d.name} · reet.sh`
-    // Another action re-reads the list; settings being changed are kept, not snapped back.
-    if (open !== 'settings') resetSettings()
+    // Settings follows the list until something is typed in it. That is kept, whatever else is read or opened.
+    if (untouched) resetSettings()
     if (!d.members?.some((m) => m.id === transferTo)) transferTo = d.members?.find((m) => m.role !== 'owner')?.id ?? 0
   }
+
+  const draft = () => JSON.stringify({ ...form, audience: $state.snapshot(audience) })
+  let clean = '' // what Settings held before anything was typed in it
 
   function resetSettings() {
     if (!detail) return
     form = { name: detail.name, description: detail.description, visibility: detail.visibility }
     // Keep the draft independent of the saved audience, including nested collaborators.
     audience = structuredClone($state.snapshot(detail.audience ?? { people: [], excluded: [], groupRole: 'viewer' }))
+    clean = draft()
     reviewingPublication = false
   }
 
   /** Opens Settings or People under the header, with the focus on its heading and the part in view. */
   async function openPart(part: 'settings' | 'people') {
-    resetSettings()
     open = part
     await tick()
     const heading = document.getElementById(`list-${part}`)
@@ -181,7 +194,7 @@
   }
 
   async function closePart() {
-    resetSettings()
+    if (open === 'settings') resetSettings()
     open = ''
     await tick()
     header?.querySelector<HTMLElement>('.more')?.focus()
@@ -192,8 +205,8 @@
     error = ''
     spent = failed
     try {
-      // The message this answers goes. What a change on its way has said meanwhile stays.
-      const read = await inTurn(() => getList(id)).finally(() => { if (failed === spent) say() })
+      // The message this answers goes, all but its Undo. What a change on its way has said meanwhile stays.
+      const read = await inTurn(() => getList(id)).finally(() => { if (failed === spent) say(spent?.back?.text, spent?.back?.undo) })
       apply(read)
       gone = false
       openAsked()
@@ -231,7 +244,7 @@
 
   async function readLibrary() {
     try {
-      library = (await listSkills({ tab: 'all', q: '', sort: 'name' })).skills
+      library = (await listSkills({ tab: 'all', q: '', sort: 'name', library: true })).skills
       libraryFailed = false
     } catch {
       libraryFailed = true
@@ -268,8 +281,6 @@
     return done
   }
 
-  const draft = () => ({ ...form, audience: $state.snapshot(audience) })
-
   async function saveSettings(e: SubmitEvent) {
     e.preventDefault()
     say()
@@ -283,12 +294,16 @@
   async function persistSettings() {
     reviewingPublication = false
     const sent = draft()
+    let typed = false
     const saved = await change(async () => {
-      apply(await updateList(id, sent))
-      return 'Sorted. List settings saved.'
+      const answer = await updateList(id, JSON.parse(sent))
+      typed = draft() !== sent
+      clean = sent
+      apply(answer)
+      return `Sorted. List settings saved.${typed ? ' What you typed since is not saved yet.' : ''}`
     }, undefined, true)
     // Changed again since, or People is open by now: that stays.
-    if (saved && open === 'settings' && JSON.stringify(draft()) === JSON.stringify(sent)) await closePart()
+    if (saved && open === 'settings' && !typed) await closePart()
   }
 
   async function removeList() {
@@ -453,8 +468,8 @@
 
 <!-- Said where it can be seen: what it is about can be far down the page. -->
 <div style:--sync-dock-clearance={clearance ? `calc(${clearance}px + var(--bottom-chrome, 0px))` : undefined}>
-  <FeedbackToast message={failed?.text ?? ''} resetKey={saidCount} tone="bad" duration={0} actionLabel={failed?.retry} onaction={reload} ondismiss={() => (failed = null)} />
-  <FeedbackToast message={notice?.text ?? ''} resetKey={saidCount} actionLabel={notice?.undo ? 'Undo' : undefined} onaction={() => notice?.undo?.()} ondismiss={() => (notice = null)} />
+  <FeedbackToast message={failed?.text ?? ''} resetKey={saidCount} tone="bad" duration={0} actionLabel={failed?.retry || undoLabel(failed)} onaction={() => (failed?.retry ? reload() : failed?.back?.undo())} ondismiss={() => (failed = null)} />
+  <FeedbackToast message={notice?.text ?? ''} resetKey={saidCount} actionLabel={undoLabel(notice)} onaction={() => notice?.back?.undo()} ondismiss={() => (notice = null)} />
 </div>
 
 {#if asking}

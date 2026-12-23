@@ -7,10 +7,12 @@
 
   // One skill of a list: what it is for, what the list says about it, how many use it and whether the person has it. What
   // can be done with it is in its ⋯ menu.
-  let { skill, owned, canWrite, canEdit, busy, place, selecting, chosen, shift = 0, held = false, note = $bindable(), onchoose, ongrab, onadd, oncopy, onremove, onsave, oncancel }: {
+  let { skill, owned, taken, canWrite, canEdit, busy, place, selecting, chosen, shift = 0, held = false, note = $bindable(), onchoose, ongrab, onadd, oncopy, onremove, onsave, oncancel }: {
     skill: ListSkill
     /** Whether it is in the person's library; undefined until that has been read. */
     owned?: boolean
+    /** Whether their library has it or another of its name, so it can't be added. */
+    taken: boolean
     canWrite: boolean
     canEdit: boolean
     busy: boolean
@@ -42,7 +44,7 @@
 
   const items = $derived.by(() => {
     const use: MenuItem[] = [], move: MenuItem[] = [], edit: MenuItem[] = []
-    if (canWrite && owned === false) use.push({ label: 'Add to my library', disabled: busy, run: onadd })
+    if (canWrite && owned === false && !taken) use.push({ label: 'Add to my library', disabled: busy, run: onadd })
     if (command) use.push({ label: 'Copy install command', run: () => oncopy(command, 'install command') })
     if (prompt) use.push({ label: 'Copy prompt', run: () => oncopy(prompt, 'prompt') })
     if (place) {
@@ -102,7 +104,7 @@
     <div class="facts">
       {#if shared}<span class="use" title={`${skill.useCount} of ${skill.memberCount} list members marked this in use`}>{skill.useCount} of {skill.memberCount} use this</span>{/if}
       <span class="mine">
-        {#if owned}<span class="have">✓ In your library</span>
+        {#if taken}<span class="have">✓ {owned ? 'In' : 'Same name in'} your library</span>
         {:else if canWrite && owned === false}<button type="button" class="btn" aria-label={`Add to my library: ${skill.name}`} onclick={onadd}>Add to my library</button>{/if}
       </span>
     </div>

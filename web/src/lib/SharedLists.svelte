@@ -278,6 +278,8 @@
 
   .rows li + li { border-top: 1px solid var(--line-soft); }
   .rows li:hover { background: var(--line-soft); }
+  /* The row's own hover is what ⋯ has elsewhere, so it goes one step further here. */
+  .rows li:hover :global(.more:hover) { background: var(--line); }
   .rows li:last-child { border-radius: 0 0 11px 11px; }
   .rows .list { padding: 12px 12px 12px 16px; }
   /* Set widths, so the columns hold still while a filter or a search changes the rows. */

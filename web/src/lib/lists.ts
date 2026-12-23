@@ -1,4 +1,4 @@
-import type { ListSkill, SharedList } from './api'
+import type { ListSkill, SharedList, Skill } from './api'
 
 /** The scopes a person can choose from above a list of lists, in the order they are offered. */
 export type ListScope = 'all' | 'mine' | 'people' | 'team' | 'legacy'
@@ -62,6 +62,14 @@ export function shownSkills(skills: ListSkill[], view: { query: string; only: 'a
   if (view.sort === 'used') return kept.sort((a, b) => b.useCount - a.useCount)
   if (view.sort === 'added') return kept.sort((a, b) => (b.addedAt ?? 0) - (a.addedAt ?? 0))
   return kept
+}
+
+/** Which of a list's skills the server leaves out when they are added to this library: one it has, and one whose name it
+ *  has from somewhere else. A name counts whatever its case. One only seen on a machine joins its namesake, so it is added. */
+export function heldBy(library: Skill[]): (skill: ListSkill) => boolean {
+  const key = (skill: Skill) => (skill.slug || skill.name).normalize('NFC').toLowerCase()
+  const ids = new Set(library.map((s) => s.id)), names = new Set(library.map(key))
+  return (skill) => ids.has(skill.id) || (skill.sourceType !== 'local' && names.has(key(skill)))
 }
 
 /** The ids with one of them moved to a place, or the same array when it is there already or the place is off either end. */

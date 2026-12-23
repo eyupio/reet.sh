@@ -65,7 +65,7 @@ const serve = (over = {}, answers = {}) => {
   }
   const settings = answer('settings', body => { Object.assign(list, body); return say() })
   return { list, sent, routes: {
-    '/api/v2/lists/7': async request => (request.method() === 'PATCH' ? settings(request) : (await answers.read?.()) ?? say()),
+    '/api/v2/lists/7': async request => (request.method() === 'PATCH' ? settings(request) : (await answers[request.method() === 'DELETE' ? 'delete' : 'read']?.()) ?? say()),
     '/api/v2/lists/7/members': answer('member', ({ email, role }) => { list.members = [...list.members, { id: list.members.length + 1, name: email, email, role }]; return say() }),
     '/api/v2/lists/7/order': answer('order', ({ ids }) => { list.skills = ids.map(id => list.skills.find(s => s.id === id)); return say() }),
     '/api/v2/lists/7/skills': request => change[request.method()](request),
@@ -1130,6 +1130,7 @@ try {
       expect(sent.slice(1).map(([name, body]) => [name, body.name])).toEqual([['settings', 'Team basics']])
       await expect(page.getByRole('heading', { level: 1, name: 'Team basics' })).toBeVisible()
       await expect(page.getByRole('heading', { name: 'People', exact: true }), 'what was opened since stays open').toBeVisible()
+      await expect(page.getByText(/not saved yet/), 'nothing was typed since').toHaveCount(0)
     },
     'a person': async ({ page, sent, release }) => {
       await pickItem(page, 'Team essentials', 'People')
@@ -1206,6 +1207,306 @@ try {
     await expect(alert).toContainText(/^\W*This list changed\. Reload to see it as it is now\. Added 3 skills to your library/)
     await expect(alert.getByRole('button', { name: 'Reload the list' })).toBeVisible()
     expect(sent.map(([name]) => name)).toEqual(['remove', 'shelf'])
+    await context.close()
+  }
+
+  // The same behind every other dialog. A reload that fails is what can be on its way while Settings, People and Delete can
+  // still be opened.
+  const behind = {
+    'the publish review': async page => {
+      await pickItem(page, 'Team essentials', 'Settings')
+      await page.getByRole('radio', { name: /^Public community/ }).check()
+      await page.getByRole('button', { name: 'Publish to public community' }).click()
+      return { ask: 'Publish this list to everyone?', confirm: 'Publish to public community', said: 'Sorted. List settings saved.', sends: 'settings' }
+    },
+    'the remove question': async (page, touch) => {
+      if (touch) await page.getByRole('button', { name: 'Select', exact: true }).click()
+      await tick(page, 'release-notes').check()
+      await bar(page).getByRole('button', { name: 'Remove' }).click()
+      return { ask: 'Remove 1 skill from this list?', confirm: 'Remove', said: 'Removed release-notes from the list.', sends: 'remove' }
+    },
+    'hand over': async page => {
+      await pickItem(page, 'Team essentials', 'People')
+      await page.getByRole('button', { name: 'Hand over' }).click()
+      return { ask: 'Hand this list to Alex?', confirm: 'Hand over', said: 'Alex now owns this list.', sends: 'transfer' }
+    },
+    'delete': async page => {
+      await pickItem(page, 'Team essentials', 'Delete list')
+      return { ask: 'Delete this list?', confirm: 'Delete list', said: 'could not delete the list', sends: 'delete' }
+    },
+  }
+  for (const width of [390, 1440]) for (const [name, openIt] of Object.entries(behind)) if (run(`a refusal behind ${name} at ${width}`)) {
+    const { until, release } = hold()
+    let reads = 0
+    const asked = []
+    const { routes: mocked, sent, list: mine } = serve({}, {
+      order: () => conflict, read: () => (++reads === 2 ? until : undefined),
+      delete: () => { asked.push('delete'); return { status: 500, json: { error: 'could not delete the list' } } },
+      routes: { '/api/v2/lists/7/transfer': () => { asked.push('transfer'); return { ...mine, skillCount: 3 } } },
+    })
+    const { context, page } = await openWorkspace(browser, { width, touch: width < 500, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    await pickItem(page, 'api-design', 'Move up')
+    await page.getByRole('button', { name: 'Reload the list' }).click()
+    await expect.poll(() => reads).toBe(2)
+    const { ask, confirm, said, sends } = await openIt(page, width < 500)
+    const dialog = page.getByRole('dialog', { name: ask })
+    await expect(dialog).toBeVisible()
+    release({ status: 500, json: { error: 'could not read that list' } })
+    const alert = page.getByRole('alert')
+    await expect(alert).toContainText('could not read that list')
+    await dialog.getByRole('button', { name: confirm, exact: true }).click()
+    await expect(alert).toContainText(`could not read that list. ${said}`)
+    await expect(alert.getByRole('button', { name: 'Try again' })).toBeVisible()
+    expect([...sent.map(([sentName]) => sentName), ...asked]).toEqual(['order', sends])
+    await context.close()
+  }
+
+  // Settings follows the list until something is typed in it, so saving never puts back what somebody else has changed.
+  if (run('settings follow a reload')) {
+    const { until, release } = hold()
+    let reads = 0
+    const { routes: mocked, sent, list: mine } = serve({ visibility: 'private' }, { order: () => conflict, read: () => (++reads === 2 ? until : undefined) })
+    const { context, page } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    const name = page.getByLabel('Name', { exact: true }), title = text => page.getByRole('heading', { level: 1, name: text })
+    await pickItem(page, 'api-design', 'Move up')
+    await page.getByRole('button', { name: 'Reload the list' }).click()
+    await expect.poll(() => reads).toBe(2)
+    await pickItem(page, 'Team essentials', 'Settings')
+    await expect(name).toHaveValue('Team essentials')
+    mine.name = 'Renamed elsewhere'
+    release()
+    await expect(title('Renamed elsewhere')).toBeVisible()
+    await expect(name).toHaveValue('Renamed elsewhere')
+    await page.getByLabel('Description', { exact: true }).fill('For new starters.')
+    await pickItem(page, 'api-design', 'Move up')
+    mine.name = 'Renamed again'
+    await page.getByRole('button', { name: 'Reload the list' }).click()
+    await expect(title('Renamed again')).toBeVisible()
+    await expect(page.getByLabel('Description', { exact: true }), 'what was typed is kept').toHaveValue('For new starters.')
+    await expect(name).toHaveValue('Renamed elsewhere')
+    await name.fill('Renamed again')
+    await page.getByRole('button', { name: 'Save settings' }).click()
+    await expect(page.getByText('Sorted. List settings saved.')).toBeVisible()
+    expect(sent.at(-1)).toMatchObject(['settings', { name: 'Renamed again', description: 'For new starters.' }])
+    await context.close()
+  }
+
+  // Settings refused once People is open: what was typed is still there to be saved again.
+  if (run('settings refused behind People')) {
+    const { until, release } = hold()
+    const { routes: mocked, sent } = serve({ visibility: 'private' }, { settings: n => (n === 1 ? until : undefined) })
+    const { context, page } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    await pickItem(page, 'Team essentials', 'Settings')
+    const name = page.getByLabel('Name', { exact: true })
+    await name.fill('Team basics')
+    await page.getByRole('button', { name: 'Save settings' }).click()
+    await pickItem(page, 'Team essentials', 'People')
+    release({ status: 500, json: { error: 'could not save the list' } })
+    await expect(page.getByRole('alert')).toContainText('could not save the list')
+    await page.getByRole('button', { name: 'Done', exact: true }).click()
+    await pickItem(page, 'Team essentials', 'Settings')
+    await expect(name).toHaveValue('Team basics')
+    await page.getByRole('button', { name: 'Save settings' }).click()
+    await expect(page.getByRole('heading', { level: 1, name: 'Team basics' })).toBeVisible()
+    expect(sent.map(([, body]) => body.name)).toEqual(['Team basics', 'Team basics'])
+    // Cancel is what lets go of it.
+    await pickItem(page, 'Team basics', 'Settings')
+    await name.fill('Never mind')
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await pickItem(page, 'Team basics', 'Settings')
+    await expect(name).toHaveValue('Team basics')
+    await context.close()
+  }
+
+  if (run('settings asked for twice')) {
+    const { routes: mocked } = serve()
+    const { context, page } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    await pickItem(page, 'Team essentials', 'Settings')
+    await page.getByLabel('Name', { exact: true }).fill('Team basics')
+    await pickItem(page, 'Team essentials', 'Settings')
+    await expect(page.getByRole('heading', { name: 'List settings' })).toBeFocused()
+    await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Team basics')
+    await context.close()
+  }
+
+  // Settings stays open when something was typed after Save, and the message says that part is not saved.
+  if (run('settings typed on')) {
+    const { until, release } = hold()
+    const { routes: mocked, sent } = serve({ visibility: 'private' }, { settings: n => (n === 1 ? until : undefined) })
+    const { context, page } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    await pickItem(page, 'Team essentials', 'Settings')
+    await page.getByLabel('Name', { exact: true }).fill('Team basics')
+    await page.getByRole('button', { name: 'Save settings' }).click()
+    const about = page.getByLabel('Description', { exact: true })
+    await about.fill('For new starters.')
+    release()
+    await expect(page.getByText('Sorted. List settings saved. What you typed since is not saved yet.')).toBeVisible()
+    await expect(about).toHaveValue('For new starters.')
+    await page.getByRole('button', { name: 'Save settings' }).click()
+    await expect(page.getByText('Sorted. List settings saved.', { exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'List settings' })).toHaveCount(0)
+    expect(sent.map(([, body]) => [body.name, body.description])).toEqual([['Team basics', lists[0].description], ['Team basics', 'For new starters.']])
+    await context.close()
+  }
+
+  // A button that is off while its request waits loses the focus. After a refusal it is back there, ready for another try.
+  const refusedForms = {
+    'note': async page => {
+      await pickItem(page, 'code-review', 'Edit note')
+      await page.getByLabel('List note for code-review').fill('Run it first.')
+      return page.getByRole('button', { name: 'Save note' })
+    },
+    'settings': async page => {
+      await pickItem(page, 'Team essentials', 'Settings')
+      await page.getByLabel('Name', { exact: true }).fill('Team basics')
+      return page.getByRole('button', { name: 'Save settings' })
+    },
+    'publish': async page => {
+      await pickItem(page, 'Team essentials', 'Settings')
+      await page.getByRole('radio', { name: /^Public community/ }).check()
+      return page.getByRole('button', { name: 'Publish to public community' })
+    },
+  }
+  for (const [name, fill] of Object.entries(refusedForms)) if (run(`the focus after a refused ${name}`)) {
+    const { until, release } = hold()
+    const { routes: mocked } = serve({ visibility: 'private' }, { note: () => until, settings: () => until })
+    const { context, page } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    const button = await fill(page)
+    await button.click()
+    if (name === 'publish') await page.getByRole('dialog').getByRole('button', { name: 'Publish to public community' }).click()
+    await page.waitForTimeout(200)
+    release({ status: 500, json: { error: 'could not save that' } })
+    await expect(page.getByRole('alert')).toContainText('could not save that')
+    await expect(button).toBeFocused()
+    await context.close()
+  }
+
+  // A removal that is answered while something else has the focus leaves it there: here a row's menu, which Escape closes.
+  if (run('a menu open when a removal is answered')) {
+    const { until, release } = hold()
+    const { routes: mocked } = serve({}, { remove: () => until })
+    const { context, page } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    await tick(page, 'release-notes').check()
+    await bar(page).getByRole('button', { name: 'Remove' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click()
+    const menu = await openMenu(page, 'code-review')
+    release()
+    await expect(entries(page)).toHaveCount(2)
+    await expect(page.getByText('Removed release-notes from the list.')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(menu).toHaveCount(0)
+    await expect(more(page, 'code-review')).toBeFocused()
+    await context.close()
+  }
+
+  // What was removed is still said, with its Undo, once a dialog that covered it is confirmed or a refusal follows it.
+  const undone = async (page, sent) => {
+    await expect(page.getByText('Put release-notes back.')).toBeVisible()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    expect(await order(page)).toEqual(['code-review', 'release-notes', 'api-design'])
+    expect(sent.slice(-2).map(([name]) => name)).toEqual(['add', 'order'])
+  }
+  if (run('an Undo behind a dialog')) {
+    const { until, release } = hold()
+    const { routes: mocked, sent } = serve({}, { remove: () => until })
+    const { context, page } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    await pickItem(page, 'release-notes', 'Remove')
+    await page.getByRole('button', { name: 'Add all to my library' }).click()
+    const ask = page.getByRole('dialog')
+    await expect(ask).toBeVisible()
+    release()
+    await expect(page.getByText('Removed release-notes from the list.')).toBeVisible()
+    await ask.getByRole('button', { name: 'Add all', exact: true }).click()
+    const toast = page.getByRole('status').filter({ hasText: 'Added 2 skills to your library' })
+    await expect(toast).toContainText('Removed release-notes from the list. Added 2 skills to your library')
+    await toast.getByRole('button', { name: 'Undo removal' }).click()
+    await undone(page, sent)
+    await context.close()
+  }
+  if (run('an Undo before a refusal')) {
+    const { until, release } = hold()
+    const { routes: mocked, sent } = serve({}, { remove: () => until, shelf: () => ({ status: 500, json: { error: 'could not add the list' } }) })
+    const { context, page } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    await pickItem(page, 'release-notes', 'Remove')
+    await page.getByRole('button', { name: 'Add all to my library' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Add all', exact: true }).click()
+    release()
+    const alert = page.getByRole('alert')
+    await expect(alert).toContainText('Removed release-notes from the list. could not add the list')
+    await alert.getByRole('button', { name: 'Undo removal' }).click()
+    await undone(page, sent)
+    await context.close()
+  }
+  // One button at a time: a list that changed is read again first, and the Undo is offered after that.
+  if (run('an Undo before a list that changed')) {
+    const { until, release } = hold()
+    const { routes: mocked, sent } = serve({}, { remove: n => (n === 1 ? until : conflict) })
+    const { context, page } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    await pickItem(page, 'release-notes', 'Remove')
+    await tick(page, 'api-design').check()
+    await bar(page).getByRole('button', { name: 'Remove' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click()
+    release()
+    const alert = page.getByRole('alert')
+    await expect(alert).toContainText('Removed release-notes from the list. This list changed.')
+    await alert.getByRole('button', { name: 'Reload the list' }).click()
+    await expect(alert).toHaveCount(0)
+    await page.getByRole('status').filter({ hasText: 'Removed release-notes from the list.' }).getByRole('button', { name: 'Undo', exact: true }).click()
+    await undone(page, sent)
+    await context.close()
+  }
+
+  // The server leaves a skill whose name the library has, whatever its source, a skill written here and never published
+  // included. So the row does not offer to add it, and it is not counted as missing.
+  if (run('a skill of the same name')) {
+    const other = { ...skill('release-notes'), id: 'other/repo/release-notes', source: 'other/repo', status: 'active' }
+    const written = { ...skill('api-design'), id: 'item-9', source: '', sourceType: 'written', url: '', status: 'active' }
+    const { routes: mocked } = serve({}, { routes: { '/api/skills': request => ({ skills: new URL(request.url()).searchParams.get('library') ? [other, written] : [other], counts: { all: 2, liked: 0, active: 2, archived: 0 } }) } })
+    const { context, page, errors } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    for (const name of ['release-notes', 'api-design']) {
+      await expect(row(page, name)).toContainText('✓ Same name in your library')
+      await expect(row(page, name).getByRole('button', { name: /^Add to my library/ })).toHaveCount(0)
+      const items = await inMenu(page, name)
+      expect(items).not.toContain('Add to my library')
+      expect(items, 'its own command stays: the one in the library is another skill').toContain('Copy install command')
+    }
+    await expect(row(page, 'code-review').getByRole('button', { name: 'Add to my library: code-review' })).toBeVisible()
+    const missing = page.getByRole('button', { name: /^Not in my library/ })
+    await expect(missing).toHaveText(/1$/)
+    await missing.click()
+    expect(await order(page)).toEqual(['code-review'])
+    await page.getByRole('button', { name: 'Add all to my library' }).click()
+    await page.getByRole('dialog', { name: 'Add 1 skill to your library?' }).getByRole('button', { name: 'Cancel' }).click()
+    await page.getByRole('button', { name: 'Add a skill' }).click()
+    await expect(page.getByLabel('Skill from your library').locator('option'), 'a skill with no source cannot go on a list').toHaveText(['From your library…', 'release-notes'])
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // Undo asks for the old place too. When the list has changed since, the skill stays last, and the message says so.
+  if (run('undo when the list has changed')) {
+    const { routes: mocked } = serve({}, { order: () => conflict })
+    const { context, page } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    await pickItem(page, 'code-review', 'Remove')
+    await page.getByRole('button', { name: 'Undo', exact: true }).click()
+    await expect(page.getByText('Put code-review back. It is now last on the list.', { exact: true })).toBeVisible()
+    expect(await order(page)).toEqual(['release-notes', 'api-design', 'code-review'])
+    // It was last this time, so that is its place.
+    await pickItem(page, 'code-review', 'Remove')
+    await page.getByRole('button', { name: 'Undo', exact: true }).click()
+    await expect(page.getByText('Put code-review back.', { exact: true })).toBeVisible()
     await context.close()
   }
 
@@ -1458,6 +1759,26 @@ try {
     await page.getByRole('button', { name: 'Try again' }).click()
     await expect(row(page, 'code-review')).toContainText('In your library')
     await expect(page.getByRole('button', { name: /^Not in my library/ })).toHaveText(/2$/)
+    await expect(page.getByText(/Your library could not be read/)).toHaveCount(0)
+    await context.close()
+  }
+
+  // Read once and then not again: the page makes no claim it can't check, and the strip and the rows say the same.
+  if (run('a library that is not read again')) {
+    let held = ['code-review']
+    const { routes: mocked } = serve({}, { shelf: () => { held = null }, routes: { '/api/skills': () => (held ? library(...held)['/api/skills'] : { status: 500, json: { error: 'could not read your library' } }) } })
+    const { context, page } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    await expect(row(page, 'code-review')).toContainText('In your library')
+    await row(page, 'release-notes').getByRole('button', { name: 'Add to my library: release-notes' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Add', exact: true }).click()
+    await expect(page.getByText("Your library could not be read, so this list can't say which skills you have.")).toBeVisible()
+    await expect(row(page, 'code-review')).not.toContainText('In your library')
+    await expect(page.getByRole('button', { name: /^Add to my library:/ })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /^Not in my library/ })).toBeDisabled()
+    held = ['code-review', 'release-notes']
+    await page.getByRole('button', { name: 'Try again' }).click()
+    for (const name of ['code-review', 'release-notes']) await expect(row(page, name)).toContainText('In your library')
     await expect(page.getByText(/Your library could not be read/)).toHaveCount(0)
     await context.close()
   }

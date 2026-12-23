@@ -27,7 +27,7 @@ The legacy audience preserves existing `members` lists. It is not renamed or mig
 
 ## Read and arrange one list
 
-A list opens on its skills: what each is for, the list's note about it, how many people use it and whether it is already in your library. Search it, show only the skills **Not in my library**, or sort it by name, use or when each joined. The sort you choose is remembered for your account in that browser and is in the address; the search and the filter start fresh.
+A list opens on its skills: what each is for, the list's note about it, how many people use it and whether it, or another skill of its name, is already in your library. Search it, show only the skills **Not in my library**, or sort it by name, use or when each joined. The sort you choose is remembered for your account in that browser and is in the address; the search and the filter start fresh.
 
 - **Prepare a machine** and **Add all to my library** are at the top. The **⋯** beside them has **Copy install commands**, **Copy link** (when anyone with the address can open the list), and, for those who manage the list, **Settings**, **People** and **Delete list**.
 - **⋯** on a skill adds it to your library, copies its install command (or a prompt, once it is in your library), moves it, edits its note or removes it. Removing one skill can be undone from the message that follows.

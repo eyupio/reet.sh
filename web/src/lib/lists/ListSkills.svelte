@@ -6,7 +6,7 @@
   import CollectionPanel from '../CollectionPanel.svelte'
   import ConfirmDialog from '../ConfirmDialog.svelte'
   import { installCommand } from '../install'
-  import { SKILL_SORTS, movedIds, shownSkills, stillChosen, type SkillSort } from '../lists'
+  import { SKILL_SORTS, heldBy, movedIds, shownSkills, stillChosen, type SkillSort } from '../lists'
   import { readKept, readView, showInAddress, viewKeeper } from '../listView'
   import { focusAfterRemoval } from '../skills/skillsPage'
   import ListSkillRow from './ListSkillRow.svelte'
@@ -51,8 +51,11 @@
   let searchField = $state<HTMLInputElement>()
   let listEl = $state<HTMLElement>()
 
-  const owned = $derived(library && new Set(library.map((s) => s.id)))
+  // Nothing is claimed about a library that could not be read just now. `has` is the skill itself, which reet holds a copy
+  // of. `taken` also counts one whose name the library has from somewhere else, which can't be added beside it.
+  const owned = $derived(library && !libraryFailed ? new Set(library.map((s) => s.id)) : null)
   const has = (skill: ListSkill) => !!owned?.has(skill.id)
+  const taken = $derived(library && !libraryFailed ? heldBy(library) : () => false)
   // Who uses a skill says something only on a list with more than one person.
   const sorts = $derived(SKILL_SORTS.filter((item) => item.id !== 'used' || detail.skills.some((s) => s.memberCount > 1)))
   const sort = $derived(sorts.find((item) => item.id === view.sort)?.id ?? 'list')
@@ -61,8 +64,8 @@
   let order = $state.raw<string[] | null>(null)
   const skills = $derived(order ? order.flatMap((id) => detail.skills.find((s) => s.id === id) ?? []) : detail.skills)
   // The search narrows what the filters count, so a filter never promises a skill that pressing it hides.
-  const searched = $derived(shownSkills(skills, { query, only: 'all', sort }, has))
-  const fresh = $derived(searched.filter((s) => !has(s)))
+  const searched = $derived(shownSkills(skills, { query, only: 'all', sort }, taken))
+  const fresh = $derived(searched.filter((s) => !taken(s)))
   const shown = $derived(onlyNew && owned ? fresh : searched)
   const countText = $derived(shown.length === skills.length ? counted(skills.length) : `${shown.length} of ${counted(skills.length)}`)
   const commandsOf = (list: ListSkill[]) => list.filter((s) => !has(s)).map(installCommand).filter((x) => x !== null)
@@ -136,15 +139,16 @@
     }, undoable ? () => void putBack(gone[0], before) : undefined, !undoable)
     if (!removed) return
     if (!undoable) selecting = false
-    await focusRow(focusAfterRemoval(rows, ids))
+    await focusRow(focusAfterRemoval(rows, ids), true)
   }
 
   async function putBack(skill: ListSkill, before: string[]) {
+    let last = false
     const back = await change(async () => {
       apply(await addListSkill(detail.id, { id: skill.id, note: skill.note ?? '' }))
       // It comes back last. Its old place is asked for too, and left at that when the list has changed since.
-      if (before.at(-1) !== skill.id) await setListOrder(detail.id, before).then(apply, () => {})
-      return `Put ${skill.name} back.`
+      if (before.at(-1) !== skill.id) await setListOrder(detail.id, before).then(apply, () => { last = true })
+      return `Put ${skill.name} back.${last ? ' It is now last on the list.' : ''}`
     })
     if (back) await focusRow(skill.id)
   }
@@ -269,7 +273,8 @@
   let fromLibrary = $state('')
   let address = $state('')
   let why = $state('')
-  const available = $derived((library ?? []).filter((s) => s.sourceType !== 'local' && !detail.skills.some((x) => x.id === s.id)))
+  // One with no source is only on a machine, or written here and not published: a list can't point at it.
+  const available = $derived((library ?? []).filter((s) => s.source && s.sourceType !== 'local' && !detail.skills.some((x) => x.id === s.id)))
 
   async function openAdd() {
     adding = true
@@ -360,7 +365,7 @@
       <ol class="entries" class:dragging={!!drag} bind:this={listEl}>
         {#each shown as skill, at (skill.id)}
           <ListSkillRow
-            {skill} owned={owned ? has(skill) : undefined} {canWrite} canEdit={detail.canEdit} {busy}
+            {skill} owned={owned ? has(skill) : undefined} taken={taken(skill)} {canWrite} canEdit={detail.canEdit} {busy}
             place={movable ? { at, last: shown.length - 1, locked, move: (to) => void move(skill.id, to) } : undefined}
             selecting={choosing} chosen={chosen.includes(skill.id)} shift={shiftOf(at)} held={drag?.at === at} bind:note={notes[skill.id]}
             onchoose={(on) => choose(skill.id, on)} ongrab={(event) => grab(event, at)} onadd={() => void addOne(skill.id)}

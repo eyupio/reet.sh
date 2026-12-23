@@ -5,7 +5,7 @@ import ts from 'typescript'
 
 const compile = name => ts.transpileModule(readFileSync(new URL(name, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
 const {
-  LIST_SCOPES, filterLists, listAccessLabel, listCountLabel, listScopeCounts, matchesListScope, matchesListSearch, movedIds, shownSkills, sortLists, stillChosen,
+  LIST_SCOPES, filterLists, heldBy, listAccessLabel, listCountLabel, listScopeCounts, matchesListScope, matchesListSearch, movedIds, shownSkills, sortLists, stillChosen,
 } = await import(`data:text/javascript;base64,${Buffer.from(compile('./lists.ts')).toString('base64')}`)
 
 const list = (over = {}) => ({
@@ -136,4 +136,18 @@ test('a list sorts by its own order, name, use or when each skill joined; a tie 
 test('a chosen skill that is no longer shown is let go', () => {
   assert.deepEqual(stillChosen(['a', 'b'], [{ id: 'b' }]), ['b'])
   assert.deepEqual(stillChosen(['a'], []), [])
+})
+
+// The server's rule (AddRefsToShelf): the skill itself, or another of its name, whatever the case and however an accent is
+// written. One only seen on a machine joins its namesake, so it can still be added.
+test('a library holds a skill, or its name', () => {
+  const of = (id, slug, over = {}) => ({ id, slug, name: slug, sourceType: 'github', ...over })
+  const held = heldBy([of('a/b/pdf', 'pdf', { name: 'PDF tools' }), of('item-1', '', { name: 'École', sourceType: 'written' })])
+  assert.equal(held(of('a/b/pdf', 'pdf')), true)
+  assert.equal(held(of('c/d/PDF', 'PDF')), true)
+  assert.equal(held(of('c/d/ecole', 'e\u0301cole')), true)
+  assert.equal(held(of('c/d/tools', 'pdf-tools', { name: 'pdf' })), false, 'the slug is the name that is compared')
+  assert.equal(held(of('c/d/pdf-tools', 'pdf tools')), false)
+  assert.equal(held(of('local/pdf', 'pdf', { sourceType: 'local' })), false)
+  assert.equal(heldBy([])(of('a/b/pdf', 'pdf')), false)
 })

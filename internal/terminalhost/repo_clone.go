@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -30,6 +31,10 @@ const (
 	// than any clone runs (repoCloneTimeout), so it is never one in progress.
 	leftoverAge = 15 * time.Minute
 )
+
+// cloneRetryAfter is how long a clone that did not reach GitHub, or was cut
+// off, waits before each further try. Tests replace it.
+var cloneRetryAfter = []time.Duration{2 * time.Second, 5 * time.Second}
 
 var errGHMissing = errors.New("gh is not installed")
 
@@ -94,7 +99,9 @@ func ExecCloneGit(ctx context.Context, dir string, args ...string) ([]byte, erro
 // made in a temporary folder next to it, the marker written into it, and the
 // folder renamed into place without replacing anything. A clone that fails
 // removes its temporary folder, and the owner folder when this call made it
-// and it is empty. Before cloning or adopting, and before refusing a
+// and it is empty. One that the network failed is tried again first
+// (cloneRetryAfter), and one that failed for no reason of its own says what
+// git did in Detail. Before cloning or adopting, and before refusing a
 // destination that is something else, the temporary folders earlier clones
 // of the same repository left behind when cut off are removed, under the
 // exact conditions removeLeftovers states; nothing else is ever removed.
@@ -193,6 +200,19 @@ func CloneRepo(ctx context.Context, home string, req terminalproto.RepoClone, gi
 	args := append(networkGitArgs(), cloneFilterArgs...)
 	args = append(args, "clone", "--origin", "origin", "https://github.com/"+req.Owner+"/"+req.Repo+".git", temp)
 	out, err := git(cloneCtx, ownerDir, args...)
+	for _, wait := range cloneRetryAfter {
+		if err == nil || ctx.Err() != nil || !networkFailed(out) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(wait):
+		}
+		if ctx.Err() != nil || os.RemoveAll(temp) != nil || os.Mkdir(temp, 0o700) != nil {
+			break
+		}
+		out, err = git(cloneCtx, ownerDir, args...)
+	}
 	if err != nil || ctx.Err() != nil {
 		discard()
 		switch {
@@ -208,7 +228,7 @@ func CloneRepo(ctx context.Context, home string, req terminalproto.RepoClone, gi
 		case noAccess(out):
 			return refuse(terminalproto.RepoCloneNoAccess)
 		}
-		return refuse(terminalproto.RepoCloneFailed)
+		return terminalproto.RepoCloneResult{Reason: terminalproto.RepoCloneFailed, Detail: cloneDetail(out)}
 	}
 	if err := writeCloneMarker(temp, req); err != nil {
 		discard()
@@ -241,6 +261,28 @@ var cloneFilterArgs = []string{"-c", "filter.lfs.process=", "-c", "filter.lfs.sm
 func noAccess(out []byte) bool {
 	return bytes.Contains(out, []byte("Repository not found")) || bytes.Contains(out, []byte("could not read Username"))
 }
+
+// networkFailed reports git's and curl's own words for a network, or a GitHub,
+// that did not answer or stopped part way: the same clone may work a moment
+// later. A full disk ends a download in some of the same words, and will not.
+func networkFailed(out []byte) bool {
+	return networkWords.Match(out) && !bytes.Contains(out, []byte("No space left on device"))
+}
+
+var networkWords = regexp.MustCompile(`(?i)could not resolve|failed to connect|couldn't connect|timed out|connection timeout|connection reset|connection refused|connect aborted|recv failure|send failure|empty reply|ssl_error_syscall|not properly closed|non-properly terminated|early eof|unexpected disconnect|hung up unexpectedly|(error:|response) (429|5\d\d)`)
+
+// cloneDetail is git's own line on why a clone failed, without the user name
+// and password a rewritten address may hold, or "" when it gave none.
+func cloneDetail(out []byte) string {
+	for _, prefix := range []string{"fatal: ", "error: "} {
+		if detail, ok := strings.CutPrefix(worktreeDetail(urlUser.ReplaceAll(out, []byte("://"))), prefix); ok {
+			return detail
+		}
+	}
+	return ""
+}
+
+var urlUser = regexp.MustCompile(`://[^/?#\s]*@`)
 
 // sshRefused reports git's own words for refusing the ssh transport: the
 // person's git settings rewrote the github.com URL to ssh (url.<base>.insteadOf),

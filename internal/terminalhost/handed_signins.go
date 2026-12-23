@@ -1,10 +1,17 @@
 package terminalhost
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
+	"os/exec"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/vmhost"
 )
@@ -23,14 +30,44 @@ func InVM() bool {
 	return err == nil
 }
 
+// A VM's agent answers its controller before the VM has written what its host
+// handed it, so the first session of a VM started by hand could begin without
+// its sign-ins. signInsAwaited is this process's one wait for them, which
+// signInsWait bounds. Tests replace all three.
+var (
+	signInsAwaited = new(sync.Once)
+	signInsWait    = 30 * time.Second
+	// signInsComing is whether the template's unit that takes them is still
+	// queued or at work: systemd has a job for it from the boot until it ends,
+	// however it ends.
+	signInsComing = func() bool {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		job, err := exec.CommandContext(ctx, "systemctl", "show", "--property=Job", "--value", "reet-signins.service").Output()
+		return err == nil && len(bytes.TrimSpace(job)) > 0
+	}
+)
+
+func awaitSignIns() {
+	for end := time.Now().Add(signInsWait); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+		if _, err := os.Lstat(handedSignInsFile); err == nil || !signInsComing() {
+			return
+		}
+	}
+}
+
 // handedSignIns is what a VM's host handed it, by name, or nothing, which is
 // every ordinary machine. The file is read on each call and kept nowhere: it
-// is in memory (/run), and may be written a moment after the agent starts.
+// is in memory (/run), and is waited for while the VM is still taking it.
 // Only this user's own private file is believed, and a value its host would
 // not have stored is not passed on. Nothing here reports why: an error must
 // never be able to repeat a value.
 func handedSignIns() map[string]string {
 	info, err := os.Lstat(handedSignInsFile)
+	if errors.Is(err, fs.ErrNotExist) && InVM() {
+		signInsAwaited.Do(awaitSignIns)
+		info, err = os.Lstat(handedSignInsFile)
+	}
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o177 != 0 || info.Size() > 512<<10 || ownedByCurrentUser(info) != nil {
 		return nil
 	}

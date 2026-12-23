@@ -40,6 +40,9 @@ type cloneFixture struct {
 
 func newCloneFixture(t *testing.T) *cloneFixture {
 	t.Helper()
+	waits := cloneRetryAfter
+	cloneRetryAfter = []time.Duration{0, 0}
+	t.Cleanup(func() { cloneRetryAfter = waits })
 	home := worktreeHome(t)
 	work := newRepo(t, home, "work")
 	remote := filepath.Join(home, "github.git")
@@ -123,7 +126,7 @@ func (f *cloneFixture) handClone(t *testing.T, dir, url string) {
 
 func wantReason(t *testing.T, r terminalproto.RepoCloneResult, reason terminalproto.RepoCloneReason) {
 	t.Helper()
-	if r != (terminalproto.RepoCloneResult{Reason: reason}) {
+	if r != (terminalproto.RepoCloneResult{Reason: reason, Detail: r.Detail}) {
 		t.Fatalf("result = %+v, want reason %s", r, reason)
 	}
 }
@@ -475,6 +478,47 @@ func TestCloneRepoLeavesNothingAfterAFailure(t *testing.T) {
 	}
 }
 
+// A network that fails a clone for a moment costs a wait, not the clone: each
+// try starts in an empty folder, and three are made at most.
+func TestCloneRepoTriesAgainWhenTheNetworkFails(t *testing.T) {
+	const reset = "Cloning into '/x'...\nerror: RPC failed; curl 56 Recv failure: Connection reset by peer\nfatal: early EOF\n"
+	for _, tc := range []struct {
+		what, output string
+		failures     int // before the clone works
+		tries        int
+		detail       string
+	}{
+		{"once", reset, 1, 2, ""},
+		{"twice", "fatal: unable to access 'https://github.com/o/r.git/': Could not resolve host: github.com\n", 2, 3, ""},
+		{"every time", reset, 9, 3, "RPC failed; curl 56 Recv failure: Connection reset by peer"},
+		{"a proxy that drops it", "fatal: unable to access 'https://github.com/o/r.git/': Proxy CONNECT aborted\n", 1, 2, ""},
+		{"GitHub unwell", "fatal: unable to access 'https://github.com/o/r.git/': The requested URL returned error: 503\n", 1, 2, ""},
+		{"a full disk", "fatal: write error: No space left on device\nfatal: early EOF\n", 9, 1, "write error: No space left on device"},
+		{"a host a fence refuses", "fatal: unable to access 'https://user:pass@github.com/o/r.git/': CONNECT tunnel failed, response 403\n", 9, 1,
+			"unable to access 'https://github.com/o/r.git/': CONNECT tunnel failed, response 403"},
+	} {
+		f, tries := newCloneFixture(t), 0
+		f.onClone = func(ctx context.Context, dir string, args []string, real GitRunner) ([]byte, error) {
+			tries++
+			if names := entries(t, args[len(args)-1]); len(names) != 0 {
+				t.Errorf("%s: try %d found %q", tc.what, tries, names)
+			}
+			if tries <= tc.failures {
+				return failClone(tc.output)(ctx, dir, args, real)
+			}
+			return real(ctx, dir, args...)
+		}
+		r := f.clone(t, "o", "r")
+		if worked := r.Reason == "" && r.Marked; tries != tc.tries || worked != (tc.detail == "") || r.Detail != tc.detail {
+			t.Errorf("%s: %d tries, %+v", tc.what, tries, r)
+		}
+		if tc.detail != "" {
+			wantReason(t, r, terminalproto.RepoCloneFailed)
+			wantMissing(t, filepath.Join(f.repos(), "o"))
+		}
+	}
+}
+
 func TestCloneRepoNoAccess(t *testing.T) {
 	for _, output := range []string{
 		"Cloning into '/x'...\nremote: Repository not found.\nfatal: repository 'https://github.com/o/r.git/' not found\n",
@@ -593,7 +637,7 @@ func TestCloneRepoRefusesACaseTwin(t *testing.T) {
 	}
 	f.onClone = failClone("fatal: early EOF\n")
 	wantReason(t, f.clone(t, "O", "R"), terminalproto.RepoCloneFailed)
-	if len(f.cloneCalls()) != 1 {
+	if len(f.cloneCalls()) == 0 {
 		t.Fatal("a folder of the same spelling blocked the clone")
 	}
 }

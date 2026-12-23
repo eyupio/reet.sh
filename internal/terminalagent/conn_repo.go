@@ -15,14 +15,18 @@ func (r *agentReq) handleRepoClone(op *terminalproto.RepoClone) error {
 		r.reply.Body = terminalproto.RepoCloneResult{Reason: terminalproto.RepoCloneDenied}
 		return r.send(callCtx, r.reply)
 	}
-	req, home, git := *op, opts.Home, opts.Git
+	req, home, git, detailed := *op, opts.Home, opts.Git, r.features.Has(terminalproto.RepoCloneDetailFeature)
 	if git == nil {
 		git = terminalhost.ExecCloneGit
 	}
 	return r.aside(callCtx, r.reply, cloneSlot, &clonesRunning, repoCloneAnswerAfter,
 		terminalproto.RepoCloneResult{Reason: terminalproto.RepoCloneBusy}, terminalproto.RepoCloneResult{Reason: terminalproto.RepoCloneTimedOut},
 		func(ctx context.Context) terminalproto.Body {
-			return cloneRepo(ctx, home, req, git, terminalhost.ExecGH)
+			result := cloneRepo(ctx, home, req, git, terminalhost.ExecGH)
+			if !detailed {
+				result.Detail = ""
+			}
+			return result
 		})
 }
 

@@ -410,7 +410,7 @@ func (s *server) runClone(id string, job cloneJob) {
 			machine = "that machine"
 		}
 		if err != nil || result.Reason != "" {
-			failed(cloneRefusal(err, result.Reason, machine, job.owner+"/"+job.repo))
+			failed(cloneRefusal(err, result, machine, job.owner+"/"+job.repo))
 			return
 		}
 	}
@@ -483,7 +483,7 @@ func (s *server) saveCloned(job cloneJob, result terminalproto.RepoCloneResult) 
 // cloneRefusal words a clone that left no project: the machine's reason, or
 // the broker's error. machine is the machine's current name; repo is
 // owner/name as the person wrote it.
-func cloneRefusal(err error, reason terminalproto.RepoCloneReason, machine, repo string) (code, sentence string) {
+func cloneRefusal(err error, result terminalproto.RepoCloneResult, machine, repo string) (code, sentence string) {
 	switch {
 	case errors.Is(err, terminalbroker.ErrRepoCloneUnsupported):
 		return "repo_clone_unsupported", sentenceRepoCloneOld(machine)
@@ -494,7 +494,7 @@ func cloneRefusal(err error, reason terminalproto.RepoCloneReason, machine, repo
 		// shutting down: whether anything was kept there is unknown.
 		return string(terminalproto.RepoCloneFailed), "Couldn't clone " + repo + " on " + machine + "."
 	}
-	switch reason {
+	switch reason := result.Reason; reason {
 	case terminalproto.RepoCloneNotSignedIn:
 		return string(reason), machine + " isn't signed in to GitHub. Run gh auth login there, then try again."
 	case terminalproto.RepoCloneNoAccess:
@@ -512,7 +512,11 @@ func cloneRefusal(err error, reason terminalproto.RepoCloneReason, machine, repo
 	case terminalproto.RepoCloneSSHRewrite:
 		return string(reason), machine + "'s git settings send github.com over ssh, which reet doesn't use for cloning. Clone " + repo + " there yourself and add the folder as a project."
 	}
-	return string(terminalproto.RepoCloneFailed), "Couldn't clone " + repo + " on " + machine + "."
+	said := ""
+	if result.Detail != "" {
+		said = " Git said: " + strings.TrimRight(result.Detail, ".") + "."
+	}
+	return string(terminalproto.RepoCloneFailed), "Couldn't clone " + repo + " on " + machine + "." + said
 }
 
 // folderProjectClone answers one of the account's clone jobs: cloning, done

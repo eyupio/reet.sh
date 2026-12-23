@@ -299,20 +299,24 @@ func TestAddFromGitHubNeverWritesToAFinishedRequestOnFailure(t *testing.T) {
 func TestAddFromGitHubReportsEachRefusal(t *testing.T) {
 	for _, c := range []struct {
 		reason   terminalproto.RepoCloneReason
+		detail   string
 		sentence string
 	}{
-		{terminalproto.RepoCloneNotSignedIn, "studio isn't signed in to GitHub. Run gh auth login there, then try again."},
-		{terminalproto.RepoCloneNoAccess, "GitHub has no Acme/Site that studio's sign-in can read."},
-		{terminalproto.RepoCloneExists, "~/reet/repos/Acme/Site on studio already holds something else. Move it, or add that folder as a project."},
-		{terminalproto.RepoCloneTimedOut, "Cloning Acme/Site took longer than 10 minutes and was stopped. Nothing was kept."},
-		{terminalproto.RepoCloneFailed, "Couldn't clone Acme/Site on studio."},
-		{terminalproto.RepoCloneBusy, "studio is already cloning a repository. Try again when it finishes."},
-		{terminalproto.RepoCloneDenied, "studio refused to clone: terminal access is off there, or git or the GitHub CLI is missing."},
-		{terminalproto.RepoCloneSSHRewrite, "studio's git settings send github.com over ssh, which reet doesn't use for cloning. Clone Acme/Site there yourself and add the folder as a project."},
+		{terminalproto.RepoCloneNotSignedIn, "", "studio isn't signed in to GitHub. Run gh auth login there, then try again."},
+		{terminalproto.RepoCloneNoAccess, "", "GitHub has no Acme/Site that studio's sign-in can read."},
+		{terminalproto.RepoCloneExists, "", "~/reet/repos/Acme/Site on studio already holds something else. Move it, or add that folder as a project."},
+		{terminalproto.RepoCloneTimedOut, "", "Cloning Acme/Site took longer than 10 minutes and was stopped. Nothing was kept."},
+		{terminalproto.RepoCloneFailed, "", "Couldn't clone Acme/Site on studio."},
+		{terminalproto.RepoCloneFailed, "Could not resolve host: github.com", "Couldn't clone Acme/Site on studio. Git said: Could not resolve host: github.com."},
+		{terminalproto.RepoCloneBusy, "", "studio is already cloning a repository. Try again when it finishes."},
+		{terminalproto.RepoCloneDenied, "", "studio refused to clone: terminal access is off there, or git or the GitHub CLI is missing."},
+		{terminalproto.RepoCloneSSHRewrite, "", "studio's git settings send github.com over ssh, which reet doesn't use for cloning. Clone Acme/Site there yourself and add the folder as a project."},
 	} {
 		t.Run(string(c.reason), func(t *testing.T) {
 			f := browseAPIFixture(t, repoCloneCaps())
-			f.answering(func(terminalproto.Body) terminalproto.Body { return terminalproto.RepoCloneResult{Reason: c.reason} })
+			f.answering(func(terminalproto.Body) terminalproto.Body {
+				return terminalproto.RepoCloneResult{Reason: c.reason, Detail: c.detail}
+			})
 			id, _ := f.startClone(t, "https://github.com/Acme/Site", "")
 			done := f.waitClone(t, id)
 			if done["state"] != "failed" || done["code"] != string(c.reason) || done["sentence"] != c.sentence || len(done) != 3 {

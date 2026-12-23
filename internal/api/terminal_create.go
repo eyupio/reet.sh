@@ -66,8 +66,8 @@ type terminalLaunch struct {
 	images []string
 }
 
-// resolveLaunch is the create a launch comes to, or why it cannot start. It asks no machine and wakes none.
-func (s *server) resolveLaunch(uid int64, in terminalLaunch) (terminalproto.Create, error) {
+// launchCreate is the create a launch asks for by itself, before its project and its worktree are looked up.
+func launchCreate(in terminalLaunch) (terminalproto.Create, error) {
 	if in.DeskPane != "" && !terminalproto.ValidID(in.DeskPane) {
 		return terminalproto.Create{}, &projectRefusal{http.StatusBadRequest, "desk_invalid", "deskPane", "That desk pane can't be used.", ""}
 	}
@@ -85,6 +85,15 @@ func (s *server) resolveLaunch(uid int64, in terminalLaunch) (terminalproto.Crea
 		if len(create.Prompt) > terminalproto.MaxPromptBytes {
 			return terminalproto.Create{}, &projectRefusal{http.StatusUnprocessableEntity, "prompt_too_long", "prompt", "The image paths push the opening prompt past 8,000 bytes. Shorten the prompt or remove an image.", ""}
 		}
+	}
+	return create, nil
+}
+
+// resolveLaunch is the create a launch comes to, or why it cannot start. It asks no machine and wakes none.
+func (s *server) resolveLaunch(uid int64, in terminalLaunch) (terminalproto.Create, error) {
+	create, err := launchCreate(in)
+	if err != nil {
+		return terminalproto.Create{}, err
 	}
 	// The machine, the project and the worktree resolve as on every session route. The project is checked before
 	// any machine is asked, so an unknown project is refused the same way whether the machine is online or not.

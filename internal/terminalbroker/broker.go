@@ -1144,7 +1144,8 @@ func checkLaunchShape(in terminalproto.Create) error {
 	return nil
 }
 
-// CheckLaunch refuses what can be refused of a launch before there is a machine to start it on.
+// CheckLaunch refuses what can be refused of a launch before there is a machine to start it on. checkCreate does not
+// call it: with no request id to look up, a request already recorded would be refused once YOLO is switched off.
 func (b *Broker) CheckLaunch(in terminalproto.Create) error {
 	if err := checkLaunchShape(in); err != nil {
 		return err
@@ -1159,7 +1160,8 @@ func (b *Broker) CheckLaunch(in terminalproto.Create) error {
 }
 
 // CheckCreate is the error CreateSession would refuse this create with before it reserves a session, or nil. It
-// reserves and sends nothing.
+// reserves and sends nothing. What is only found on reserving can still refuse a create that passed: a project or VM
+// that is being removed (the start gate), and the session limit.
 func (b *Broker) CheckCreate(uid int64, agent, request string, in terminalproto.Create) error {
 	_, _, err := b.checkCreate(uid, agent, request, in)
 	return err

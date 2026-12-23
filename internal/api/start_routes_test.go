@@ -1,0 +1,674 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"reflect"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
+)
+
+const startsPath = "/api/v2/terminal/starts"
+
+// browser is the signed-in browser of the fixture's account.
+func (f *browseAPI) browser() *launchAPI {
+	return &launchAPI{srv: f.srv, st: f.st, uid: f.uid, cookie: f.cookie}
+}
+
+// quickLooks has the controller look at its clones, VMs and launches quickly.
+func quickLooks(t *testing.T) {
+	t.Helper()
+	old := vmLookEvery
+	vmLookEvery = 5 * time.Millisecond
+	t.Cleanup(func() { vmLookEvery = old })
+}
+
+func takesYOLO(caps *terminalproto.Capabilities) { caps.AgentsV2, caps.Yolo = true, true }
+
+func (f *launchAPI) allowYOLO(t *testing.T) {
+	t.Helper()
+	if err := f.st.SetSetting("terminal_allow_yolo", "1"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// startBegins posts a start that must be taken, and returns its request id.
+func (f *launchAPI) startBegins(t *testing.T, agent string, extra map[string]any) string {
+	t.Helper()
+	id := cloneID()
+	if code, out, raw := f.do(t, f.cookie, "POST", startsPath, launchBody(agent, id, extra)); code != http.StatusAccepted || out["requestId"] != id || out["state"] != "starting" {
+		t.Fatalf("the start: %d %s", code, raw)
+	}
+	return id
+}
+
+// startEnds reads a start until it is no longer starting.
+func (f *launchAPI) startEnds(t *testing.T, id string) startView {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		code, _, raw := f.do(t, f.cookie, "GET", startsPath+"/"+id, "")
+		var view startView
+		if err := json.Unmarshal([]byte(raw), &view); code != 200 || err != nil {
+			t.Fatalf("the start: %d %s %v", code, raw, err)
+		}
+		if view.State != "starting" {
+			return view
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the start never ended: %s", raw)
+		}
+	}
+}
+
+// stepsOf is each step and its state, with "timed" for a step whose beginning and end are known.
+func stepsOf(view startView) string {
+	var out []string
+	for _, step := range view.Steps {
+		said := step.Name + " " + step.State
+		if step.Began != 0 && step.Ended != 0 {
+			said += " timed"
+		}
+		out = append(out, said)
+	}
+	return strings.Join(out, ", ")
+}
+
+// A browser that leaves as soon as it is answered does not stop its start.
+func TestABrowserStartOutlivesItsRequest(t *testing.T) {
+	// studio holds its answer to the VM make until the test gives it.
+	f := serverStarts(t, vmCloneHost{caps: vmReady, refuse: func(string) terminalproto.Body { return nil }})
+	like, id := f.savedLike(t, "acme/site"), cloneID()
+	ctx, leave := context.WithCancel(t.Context())
+	code, out, raw := f.browser().doCtx(t, ctx, f.cookie, "POST", startsPath, launchBody("", id, map[string]any{
+		"where": "vm", "projectId": like.ID, "tool": "opencode", "structured": true, "prompt": launchTestPrompt}))
+	leave()
+	if code != http.StatusAccepted || out["state"] != "starting" || out["launch"] != nil {
+		t.Fatal(code, raw)
+	}
+	f.waitHeld(t, 1)
+	guest := repoCloneCaps()
+	chatting(&guest)
+	vm := f.addVM(t, f.agent, f.vmAsked(t))
+	f.connect(t, vm.ID, guest)
+	f.release(t, terminalproto.VMMakeResult{})
+	got := f.browser().startEnds(t, id)
+	creates := f.createsSent()
+	if got.State != "started" || len(creates) != 1 || creates[0].Prompt != launchTestPrompt {
+		t.Fatalf("the start %+v, the creates %+v", got, creates)
+	}
+	if len(got.Steps) != 4 || strings.Count(stepsOf(got), " done") != 4 {
+		t.Fatalf("its steps: %s", stepsOf(got))
+	}
+	made, err := f.st.FolderProjectFor(f.uid, got.ProjectID)
+	if err != nil || made.Host != vm.ID || got.VM == nil || *got.VM != (startMachine{vm.ID, vm.Host}) || got.Machine != (startMachine{f.agent, "studio"}) {
+		t.Fatalf("where it is: %+v, its project %+v %v", got, made, err)
+	}
+	if got.Session == nil || got.Session.AgentID != vm.ID || got.Session.Title != "Agent" || got.Title != "Agent" ||
+		got.By != "browser" || got.Where != "vm" || got.From != "github" || got.Repo != "acme/site" || !got.Structured {
+		t.Fatalf("the view: %+v", got)
+	}
+	if got.Launch == nil || got.Launch.Prompt != launchTestPrompt || got.Launch.ProjectID != like.ID {
+		t.Fatalf("what it was asked with: %+v", got.Launch)
+	}
+}
+
+func TestTheSameStartTwiceAtOnceMakesOneVM(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{caps: vmReady})
+	like, id := f.savedLike(t, "acme/site"), cloneID()
+	body := launchBody(f.agent, id, map[string]any{"where": "vm", "projectId": like.ID, "tool": "opencode", "structured": true, "prompt": "Hi there"})
+	var codes [2]int
+	var views [2]map[string]any
+	var both sync.WaitGroup
+	for i := range codes {
+		both.Go(func() { codes[i], views[i], _ = f.browser().do(t, f.cookie, "POST", startsPath, body) })
+	}
+	both.Wait()
+	slices.Sort(codes[:])
+	if codes != [2]int{200, 202} || views[0]["requestId"] != id || views[1]["requestId"] != id || views[0]["createdAt"] == nil || views[0]["createdAt"] != views[1]["createdAt"] {
+		t.Fatalf("%v\n%v\n%v", codes, views[0], views[1])
+	}
+	if got := f.browser().startEnds(t, id); got.State != "started" {
+		t.Fatalf("the start: %+v", got)
+	}
+	if makes, creates := f.vmMakesSent(), f.createsSent(); len(makes) != 1 || len(creates) != 1 {
+		t.Fatalf("studio was asked for %d VMs and %d sessions", len(makes), len(creates))
+	}
+}
+
+func TestABrowserStartCarriesWhatItsFormSent(t *testing.T) {
+	started := func(t *testing.T, view startView) {
+		t.Helper()
+		if view.State != "started" || view.Session == nil {
+			t.Fatalf("the start: %+v", view)
+		}
+	}
+	t.Run("an agent in its terminal with YOLO in a VM", func(t *testing.T) {
+		f := serverStarts(t, vmCloneHost{caps: vmReady, guest: takesYOLO})
+		b := f.browser()
+		b.allowYOLO(t)
+		// A folder and a worktree of the machine's mean nothing in the VM.
+		id := b.startBegins(t, "", map[string]any{"where": "vm", "projectId": f.savedLike(t, "acme/site").ID, "dir": "/home/tester/site",
+			"worktree": worktreeTestRun, "project": worktreeTestProject, "tool": "claude", "model": "sonnet", "base": "main", "yolo": true, "prompt": launchTestPrompt})
+		view := b.startEnds(t, id)
+		started(t, view)
+		want := terminalproto.Create{Title: "Agent", TitleOrigin: terminalproto.TitleManual, Cols: 80, Rows: 24, Tool: "claude", Model: "sonnet", Yolo: true, Prompt: launchTestPrompt,
+			Dir: browseTestHome + "/reet/repos/acme/site", Worktree: worktreeRunToken(id), Project: "site-2", Base: "main"} // the saved project is called site
+		if creates := f.createsSent(); len(creates) != 1 || creates[0] != want {
+			t.Fatalf("sent %+v\nwant %+v", creates, want)
+		}
+	})
+	t.Run("chats on the machine", func(t *testing.T) {
+		quickLooks(t)
+		caps := clineProviderCaps(true)
+		caps.Tools = append(caps.Tools, "opencode")
+		*caps.ACPAgents = append(*caps.ACPAgents, terminalproto.ACPAgent{Tool: "opencode", Adapter: "opencode", State: "available", MinimumVersion: "1.19.5"})
+		f := launchAPIFixture(t, caps)
+		// No chat takes both a provider and an effort.
+		for _, extra := range []map[string]any{
+			{"tool": "cline", "provider": "cline-pass"},
+			{"tool": "opencode", "effort": "medium", "trust": true},
+		} {
+			extra["where"], extra["structured"], extra["dir"], extra["prompt"] = "machine", true, "/tmp", "hello there"
+			started(t, f.startEnds(t, f.startBegins(t, f.agent.ID, extra)))
+		}
+		want := terminalproto.Create{Title: "Agent", Cols: 80, Rows: 24, Structured: true, Dir: "/tmp", Prompt: "hello there"}
+		cline, opencode := want, want
+		cline.Tool, cline.Provider = "cline", "cline-pass"
+		opencode.Tool, opencode.Effort, opencode.Trust = "opencode", "medium", true
+		if sent := f.sent(); !reflect.DeepEqual(sent, []terminalproto.Create{cline, opencode}) {
+			t.Fatalf("sent %+v", sent)
+		}
+	})
+	t.Run("linked projects", func(t *testing.T) {
+		f := serverStarts(t, vmCloneHost{caps: func(caps *terminalproto.Capabilities) { caps.With = true }})
+		lib, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: f.agent, Dir: "/home/tester/lib"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := f.browser()
+		started(t, b.startEnds(t, b.startBegins(t, f.agent, map[string]any{"where": "machine", "tool": "claude", "dir": "/home/tester/app",
+			"with": []map[string]string{{"projectId": lib.ID, "label": "reference"}}})))
+		if creates := f.createsSent(); len(creates) != 1 || creates[0].With != terminalproto.EncodeWith([]terminalproto.WithDir{{Dir: lib.Dir, Label: "reference"}}) {
+			t.Fatalf("sent %+v", creates)
+		}
+	})
+	t.Run("a plain shell in an empty VM", func(t *testing.T) {
+		f := serverStarts(t, vmCloneHost{caps: vmReady, guest: func(caps *terminalproto.Capabilities) { caps.ShellDir = true }})
+		b := f.browser()
+		view := b.startEnds(t, b.startBegins(t, f.agent, map[string]any{"where": "vm", "empty": true}))
+		started(t, view)
+		if creates := f.createsSent(); len(creates) != 1 || creates[0].Tool != "" || creates[0].Dir != terminalproto.VMGuestHome || creates[0].Worktree != "" {
+			t.Fatalf("sent %+v", creates)
+		}
+		if got := stepsOf(view); !strings.HasPrefix(got, "machine done timed, shell done") || view.From != "" || view.Repo != "" {
+			t.Fatalf("its steps: %s, the view %+v", got, view)
+		}
+	})
+	t.Run("one of the person's own VMs", func(t *testing.T) {
+		f := serverStarts(t, vmCloneHost{})
+		vm := f.addVM(t, f.agent, "vm-1")
+		f.connect(t, vm.ID, repoCloneCaps())
+		b := f.browser()
+		view := b.startEnds(t, b.startBegins(t, vm.ID, map[string]any{"where": "machine", "tool": "claude", "dir": "/home/tester/site"}))
+		started(t, view)
+		if creates := f.createsSent(); len(creates) != 1 || view.Session.AgentID != vm.ID || view.Machine != (startMachine{vm.ID, vm.Host}) || view.VM != nil || len(f.vmMakesSent()) != 0 {
+			t.Fatalf("the start %+v, sent %+v", view, f.sentRequests())
+		}
+	})
+	t.Run("a repository on the machine itself", func(t *testing.T) {
+		f := serverStarts(t, vmCloneHost{caps: func(caps *terminalproto.Capabilities) { caps.RepoClone = true }})
+		b := f.browser()
+		view := b.startEnds(t, b.startBegins(t, f.agent, map[string]any{"where": "machine", "repo": "https://github.com/acme/site", "tool": "claude"}))
+		started(t, view)
+		p, err := f.st.FolderProjectFor(f.uid, view.ProjectID)
+		if err != nil || !p.Temporary || p.Host != f.agent || view.VM != nil || view.Repo != "acme/site" {
+			t.Fatalf("the project %+v %v, the start %+v", p, err, view)
+		}
+		if got := stepsOf(view); got != "machine done, code done timed, agent done timed" {
+			t.Fatalf("its steps: %s", got)
+		}
+	})
+}
+
+// What the create and clone routes refuse, a start refuses with the same status and the same bytes, and holds nothing.
+func TestABrowserStartIsRefusedAsTheRoutesRefuse(t *testing.T) {
+	f, vm, _, _ := destroyedVM(t)
+	b := f.browser()
+	project := func(host, dir string) map[string]string {
+		p, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: host, Dir: dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return map[string]string{"projectId": p.ID}
+	}
+	var five []map[string]string
+	for i := range 5 {
+		five = append(five, project(f.agent, fmt.Sprintf("/home/tester/lib-%d", i)))
+	}
+	before := len(f.sentRequests())
+	refused := func(name string, start map[string]any, status int, answer string) {
+		t.Helper()
+		code, _, raw := b.do(t, b.cookie, "POST", startsPath, start)
+		if code != status || raw != answer {
+			t.Errorf("%s: %d %s\nwant %d %s", name, code, raw, status, answer)
+		}
+		id, _ := start["requestId"].(string)
+		if reserved, err := f.st.SessionStartReservedFor(f.uid, id); reserved || err != nil || f.srv.s.startKnown(f.uid, id) {
+			t.Errorf("%s: the refused start is held (%v)", name, err)
+		}
+	}
+	asCreate := func(name, agent string, extra map[string]any) {
+		t.Helper()
+		ask := map[string]any{"tool": "claude", "dir": "/home/tester/site", "prompt": launchTestPrompt}
+		for k, v := range extra {
+			ask[k] = v
+		}
+		code, _, raw := b.create(t, launchBody(agent, cloneID(), ask))
+		if code < 400 {
+			t.Fatalf("%s: the create route took it: %s", name, raw)
+		}
+		ask["where"] = "machine"
+		refused(name, launchBody(agent, cloneID(), ask), code, raw)
+	}
+	asCreate("an invalid desk pane", f.agent, map[string]any{"deskPane": "no pane"})
+	asCreate("an unknown project", f.agent, map[string]any{"projectId": "nope"})
+	asCreate("a linked project on another machine", f.agent, map[string]any{"with": []map[string]string{project("server", "/srv/other")}})
+	asCreate("five linked projects", f.agent, map[string]any{"with": five})
+	asCreate("a destroyed VM", vm.ID, nil)
+	asCreate("YOLO switched off", f.agent, map[string]any{"yolo": true})
+	asCreate("an agent not installed", f.agent, map[string]any{"tool": "codex"})
+	asCreate("no title", f.agent, map[string]any{"title": strings.Repeat("x", 500)})
+	asCreate("a machine of nobody's", "nope", nil)
+
+	asClone := func(name string, clone, start map[string]any) {
+		t.Helper()
+		f.freshWrites()
+		raw, _ := json.Marshal(clone)
+		code, _, answer := b.do(t, b.cookie, "POST", fromGitHubPath, string(raw))
+		if code < 400 {
+			t.Fatalf("%s: the clone route took it: %s", name, answer)
+		}
+		start["tool"] = "claude"
+		agent, _ := clone["host"].(string)
+		refused(name, launchBody(agent, cloneID(), start), code, answer)
+	}
+	site := f.savedLike(t, "")
+	asClone("VMs off", map[string]any{"host": f.agent, "repo": "acme/site", "vm": true}, map[string]any{"where": "vm", "repo": "acme/site"})
+	asClone("an unknown repository form", map[string]any{"host": f.agent, "repo": "not a repository", "vm": true}, map[string]any{"where": "vm", "repo": "not a repository"})
+	asClone("nothing to clone", map[string]any{"host": f.agent, "vm": true}, map[string]any{"where": "vm"})
+	asClone("an unknown source", map[string]any{"host": f.agent, "vm": true, "from": "elsewhere"}, map[string]any{"where": "vm", "from": "elsewhere"})
+	asClone("a project with no repository", map[string]any{"vm": true, "like": site.ID}, map[string]any{"where": "vm", "projectId": site.ID})
+	asClone("an unknown project in a VM", map[string]any{"vm": true, "like": "nope"}, map[string]any{"where": "vm", "projectId": "nope"})
+	asClone("an empty machine", map[string]any{"host": f.agent, "empty": true}, map[string]any{"where": "machine", "empty": true})
+	asClone("a repository on a machine that cannot clone", map[string]any{"host": f.agent, "repo": "acme/site"}, map[string]any{"where": "machine", "repo": "acme/site"})
+
+	// Its own refusals, which the routes have no words for.
+	in := func(extra map[string]any) map[string]any { return launchBody(f.agent, cloneID(), extra) }
+	refused("no place", in(nil), 422, `{"code":"where_unknown","error":"Where is \"vm\" or \"machine\".","field":"where","message":"Where is \"vm\" or \"machine\"."}`)
+	refused("images", in(map[string]any{"where": "machine", "images": 1}), 400, `{"error":"invalid terminal request"}`)
+	refused("a request id of another form", launchBody(f.agent, strings.Repeat("Z", 32), map[string]any{"where": "machine"}), 400, `{"error":"invalid terminal request"}`)
+	for _, extra := range []map[string]any{{"resume": true}, {"resumeAcp": "ses_1"}, {"with": five[:1]}} {
+		extra["where"], extra["repo"], extra["tool"] = "vm", "acme/site", "claude"
+		code, out, raw := b.do(t, b.cookie, "POST", startsPath, in(extra))
+		if code != 422 || out["code"] != "not_in_a_new_place" {
+			t.Errorf("%v: %d %s", extra, code, raw)
+		}
+	}
+
+	f.peers[f.agent].Close()
+	asCreate("an offline machine", f.agent, nil)
+	asClone("an offline machine for a VM", map[string]any{"host": f.agent, "repo": "acme/site", "vm": true}, map[string]any{"where": "vm", "repo": "acme/site"})
+	if sent := f.sentRequests(); len(sent) != before {
+		t.Errorf("a refused start reached the machine: %+v", sent[before:])
+	}
+}
+
+// What needs no machine is refused before a VM is made, in the create route's words; a locked host as the clone route's.
+func TestABrowserStartIsRefusedBeforeItsVMIsMade(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{caps: copying})
+	b, like := f.browser(), f.savedLike(t, "acme/site")
+	refused := func(name string, extra map[string]any, status int, want string) {
+		t.Helper()
+		body := map[string]any{"where": "vm", "projectId": like.ID, "tool": "claude", "prompt": launchTestPrompt}
+		for k, v := range extra {
+			body[k] = v
+		}
+		if code, out, raw := b.do(t, b.cookie, "POST", startsPath, launchBody(f.agent, cloneID(), body)); code != status || out["error"] != want {
+			t.Errorf("%s: %d %s", name, code, raw)
+		}
+	}
+	refused("YOLO switched off", map[string]any{"yolo": true}, 403, "An owner or admin can allow YOLO for this account in Settings.")
+	refused("an unknown agent", map[string]any{"tool": "pi"}, 422, "reet doesn't start this agent yet.")
+	refused("one word to an agent that could take it for a command", map[string]any{"prompt": "update"}, 422, "Write the opening prompt as at least two words.")
+	refused("a prompt with no agent", map[string]any{"tool": ""}, 400, "invalid terminal request")
+	refused("a bad desk pane", map[string]any{"deskPane": "no pane"}, 400, "That desk pane can't be used.")
+	refused("a base for a copy, which has no worktree", map[string]any{"from": "folder", "base": "main"}, 400, "invalid terminal request")
+
+	rec, _ := f.st.RemoteCapabilitiesRawFor(f.uid, f.agent)
+	caps := browseCaps()
+	caps.TerminalEnabled, caps.Readiness, caps.Locked = false, terminalproto.DisabledLocally, true
+	if err := f.st.UpdateRemoteCapabilitiesFor(f.uid, f.agent, rec.InstanceID, rec.Generation, caps); err != nil {
+		t.Fatal(err)
+	}
+	f.peers[f.agent].Capabilities(false)
+	refused("a locked host", nil, 409, "studio is locked. Unlock it on the machine first.")
+	if sent := f.sentRequests(); len(sent) != 0 {
+		t.Fatalf("a refused start reached the machine: %+v", sent)
+	}
+}
+
+func TestOnlyTheBrowserCarriesYOLOOrTrust(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{caps: takesYOLO})
+	f.browser().allowYOLO(t)
+	like, vm := f.savedLike(t, "acme/site"), f.addVM(t, f.agent, "vm-1")
+	guest := repoCloneCaps()
+	chatting(&guest)
+	f.connect(t, vm.ID, guest)
+	for _, by := range []string{"mcp", "gaffer", "machine"} {
+		in := sessionStartInput{RequestID: cloneID(), Machine: f.agent, ProjectID: like.ID, Where: "machine", Tool: "opencode", Prompt: "Hi", By: by,
+			Launch: terminalLaunch{AgentID: vm.ID, Tool: "claude", Prompt: "Do more", Yolo: true, Trust: true}}
+		if got := f.startAndWait(t, in); got.State != "started" {
+			t.Fatalf("%s: %+v", by, got)
+		}
+		in.RequestID, in.Machine, in.ProjectID, in.Folder = cloneID(), vm.ID, "", "/home/ubuntu/site"
+		_, err := f.srv.s.startAgentSession(f.uid, in)
+		refusedWith(t, err, vm.Host+" is a reet microVM. Start on studio instead.")
+	}
+	creates := f.createsSent()
+	if len(creates) != 3 {
+		t.Fatalf("the creates: %+v", creates)
+	}
+	for _, c := range creates {
+		if c.Yolo || c.Trust || !c.Structured || c.Tool != "opencode" || c.Prompt != "Hi" {
+			t.Errorf("sent %+v", c)
+		}
+	}
+}
+
+func TestTheSessionListingCarriesStartsWithoutTheirPrompts(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{caps: vmReady, refuse: func(string) terminalproto.Body { return nil }})
+	b := f.browser()
+	id := b.startBegins(t, "", map[string]any{"where": "vm", "projectId": f.savedLike(t, "acme/site").ID, "tool": "opencode", "structured": true, "prompt": launchTestPrompt})
+	f.waitHeld(t, 1)
+	listed := func(cookie string) (starts []any, raw string) {
+		t.Helper()
+		code, out, raw := b.do(t, cookie, "GET", "/api/v2/terminal/sessions", "")
+		starts, ok := out["starts"].([]any)
+		if _, sessions := out["sessions"]; code != 200 || !ok || !sessions {
+			t.Fatal(code, raw)
+		}
+		return starts, raw
+	}
+	starts, raw := listed(b.cookie)
+	if len(starts) != 1 || starts[0].(map[string]any)["requestId"] != id || starts[0].(map[string]any)["launch"] != nil || strings.Contains(raw, launchTestPrompt) {
+		t.Fatalf("the listing: %s", raw)
+	}
+	other, err := f.st.CreateUser("starts-other@example.test", "Other", "member", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stranger := terminalLogin(t, f.st, other.ID)
+	if starts, raw := listed(stranger); len(starts) != 0 {
+		t.Fatalf("another account's listing: %s", raw)
+	}
+	if code, out, raw := b.do(t, stranger, "GET", startsPath+"/"+id, ""); code != 404 || out["code"] != "start_not_held" {
+		t.Fatal(code, raw)
+	}
+	// Later parts of the start's life are listed until there is a session, or a person stopped it.
+	f.srv.s.sessionStarts.mu.Lock()
+	held := f.srv.s.sessionStarts.starts[startKey(f.uid, id)]
+	f.srv.s.sessionStarts.mu.Unlock()
+	for phase, want := range map[string]int{startPaused: 1, startStopping: 1, startStarting: 1, startStopped: 0} {
+		f.srv.s.sessionStarts.mu.Lock()
+		held.phase = phase
+		f.srv.s.sessionStarts.mu.Unlock()
+		if starts, raw := listed(b.cookie); len(starts) != want {
+			t.Errorf("%s: %s", phase, raw)
+		}
+	}
+	f.srv.s.sessionStarts.mu.Lock()
+	held.phase = startStarting
+	f.srv.s.sessionStarts.mu.Unlock()
+	f.release(t, terminalproto.VMMakeResult{Reason: terminalproto.VMMakeFailed, Detail: "No space left."})
+	failed := b.startEnds(t, id)
+	if failed.State != "failed" || failed.Code != "vm_failed" || failed.Sentence != "studio could not start a VM. No space left." || !strings.HasPrefix(stepsOf(failed), "machine failed timed, code waiting") {
+		t.Fatalf("the failed start: %+v", failed)
+	}
+	if starts, raw := listed(b.cookie); len(starts) != 1 || starts[0].(map[string]any)["state"] != "failed" || strings.Contains(raw, launchTestPrompt) {
+		t.Fatalf("the listing: %s", raw)
+	}
+	// One that has its session is listed as that session, and no longer as a start.
+	b.startEnds(t, b.startBegins(t, f.agent, map[string]any{"where": "machine", "tool": "claude", "dir": "/home/tester/app"}))
+	if starts, raw := listed(b.cookie); len(starts) != 1 {
+		t.Fatalf("a started start is listed: %s", raw)
+	}
+}
+
+func TestAStartThatIsNotHeldSaysSo(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{})
+	b := f.browser()
+	const gone = "reet no longer holds this start. If its session began, it is under Sessions."
+	id := b.startBegins(t, f.agent, map[string]any{"where": "machine", "tool": "claude", "dir": "/home/tester/app"})
+	b.startEnds(t, id)
+	f.forgetStarts()
+	if code, out, raw := b.do(t, b.cookie, "GET", startsPath+"/"+id, ""); code != 404 || out["code"] != "start_not_held" || out["error"] != gone {
+		t.Fatal(code, raw)
+	}
+	before := len(f.sentRequests())
+	code, out, raw := b.do(t, b.cookie, "POST", startsPath, launchBody(f.agent, id, map[string]any{"where": "machine", "tool": "claude", "dir": "/home/tester/app"}))
+	if code != 409 || out["code"] != "start_restarted" || out["error"] != gone {
+		t.Fatal(code, raw)
+	}
+	if sent := f.sentRequests(); len(sent) != before {
+		t.Fatalf("asked again: %+v", sent[before:])
+	}
+}
+
+func TestAFailedStartIsHeldForADay(t *testing.T) {
+	r := &sessionStarts{}
+	end := func(id, phase string) time.Time {
+		t.Helper()
+		key := startKey(1, id)
+		if _, fresh, err := r.add(key, heldStart{phase: startStarting}); !fresh || err != nil {
+			t.Fatal(fresh, err)
+		}
+		r.active.Done()
+		r.update(key, func(h *heldStart) { h.phase = phase })
+		return time.Now()
+	}
+	held := func(id string) bool { _, ok := r.get(startKey(1, id)); return ok }
+	now := end("failed", startFailed)
+	end("stopped", startStopped)
+	end("started", startStarted)
+	end("paused", startPaused)
+	r.sweep(now.Add(9 * time.Minute))
+	if !held("stopped") || !held("started") {
+		t.Fatal("an ended start went before its ten minutes")
+	}
+	r.sweep(now.Add(11 * time.Minute))
+	if held("stopped") || held("started") || !held("failed") {
+		t.Fatal("after eleven minutes only the failed one is held")
+	}
+	r.sweep(now.Add(23 * time.Hour))
+	if !held("failed") {
+		t.Fatal("a failed start went before its day")
+	}
+	r.sweep(now.Add(25 * time.Hour))
+	if held("failed") || !held("paused") {
+		t.Fatal("after a day the failed one goes, and one that has not ended stays")
+	}
+	for i := range maxStartsEnded {
+		end(strconv.Itoa(i), startFailed)
+	}
+	if !held("0") {
+		t.Fatal("the fiftieth ended start dropped the first")
+	}
+	end("one more", startFailed)
+	if held("0") || !held("1") || !held("one more") || !held("paused") {
+		t.Fatal("the fifty-first ended start drops the oldest, and nothing else")
+	}
+}
+
+// Paused and stopping starts count towards the 32 an account may have at once; a start past them is a 429 here.
+func TestABrowserStartPastTheLimitIsRefused(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{})
+	for i := range maxStartsRunning {
+		key := startKey(f.uid, strconv.Itoa(i))
+		if _, fresh, err := f.srv.s.sessionStarts.add(key, heldStart{phase: []string{startStarting, startPaused, startStopping}[i%3]}); !fresh || err != nil {
+			t.Fatal(fresh, err)
+		}
+		t.Cleanup(func() { f.srv.s.sessionStarts.drop(key) })
+	}
+	code, out, raw := f.browser().do(t, f.cookie, "POST", startsPath, launchBody(f.agent, cloneID(), map[string]any{"where": "machine", "tool": "claude", "dir": "/home/tester/app"}))
+	if code != http.StatusTooManyRequests || out["code"] != "start_limit" || out["error"] != "32 sessions of yours are starting already. Ask again once one has started." {
+		t.Fatal(code, raw)
+	}
+	if sent := f.sentRequests(); len(sent) != 0 {
+		t.Fatalf("sent %+v", sent)
+	}
+}
+
+// On a machine that is there the steps are what its own stages say. Where it says none, a refused or lost create is
+// the last step's failure, and a session that started has steps without times.
+func TestTheStepsOfABrowserStartOnAMachineThatIsThere(t *testing.T) {
+	quickLooks(t)
+	f := launchAPIFixture(t, chatCaps())
+	const id = "0123456789abcdef0123456789abcdef"
+	const lostAgent = "That machine didn't start the agent. Check its terminal settings on that machine and try again."
+	const lostShell = "That machine didn't open the terminal. Check its terminal settings on that machine and try again."
+	agent := map[string]any{"tool": "opencode", "dir": "/tmp", "prompt": "hello there"}
+	running, lost := terminalproto.SessionChanged{State: terminalproto.Running}, terminalproto.SessionChanged{State: terminalproto.Lost}
+	for i, c := range []struct {
+		name           string
+		ask            map[string]any
+		stages         []terminalproto.LaunchStage
+		answer         terminalproto.Body
+		steps, timed   string // each step's state, and the step that must say when it began and ended ("" when none may)
+		code, sentence string
+	}{
+		{"started, no stages", agent, nil, running, "machine done, code done, agent done", "", "", ""},
+		{"started, with stages", agent, []terminalproto.LaunchStage{terminalproto.StageResolving, terminalproto.StageStarting}, running, "machine done, code done, agent done", "agent", "", ""},
+		{"refused, no stages", agent, nil, terminalproto.Result{Code: terminalproto.LaunchFailed}, "machine done, code done, agent failed", "agent", "folder_unavailable", "That folder isn't available on that machine."},
+		{"refused while it found the folder", agent, []terminalproto.LaunchStage{terminalproto.StageResolving}, terminalproto.Result{Code: terminalproto.LaunchFailed}, "machine done, code failed, agent waiting", "code", "folder_unavailable", "That folder isn't available on that machine."},
+		{"lost", agent, nil, lost, "machine done, code done, agent failed", "agent", "", lostAgent},
+		{"a lost shell", map[string]any{}, nil, lost, "machine done, shell failed", "shell", "", lostShell},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			request := strconv.Itoa(i) + id[1:]
+			f.mu.Lock()
+			f.reply = func(terminalproto.Create) terminalproto.Body {
+				for _, stage := range c.stages {
+					note := terminalproto.Message{Version: terminalproto.Version, Generation: f.peer.Generation, RequestID: request, Body: &terminalproto.LaunchProgress{Stage: stage}}
+					if err := f.peer.Receive(note); err != nil {
+						t.Error(err)
+					}
+				}
+				time.Sleep(5 * time.Millisecond) // so that a step's end is not its beginning
+				return c.answer
+			}
+			f.mu.Unlock()
+			body := launchBody(f.agent.ID, request, c.ask)
+			body["where"] = "machine"
+			if code, _, raw := f.do(t, f.cookie, "POST", startsPath, body); code != http.StatusAccepted {
+				t.Fatal(code, raw)
+			}
+			got := f.startEnds(t, request)
+			want := "started"
+			if c.sentence != "" {
+				want = "failed"
+			}
+			if got.State != want || got.Code != c.code || got.Sentence != c.sentence || (got.Session != nil) != (want == "started") {
+				t.Errorf("the start: %+v", got)
+			}
+			steps := stepsOf(got)
+			if strings.ReplaceAll(steps, " timed", "") != c.steps || c.timed == "" && strings.Contains(steps, "timed") || c.timed != "" && !regexp.MustCompile(c.timed+` \w+ timed`).MatchString(steps) {
+				t.Errorf("its steps: %s\nwant %s, timed %q", steps, c.steps, c.timed)
+			}
+		})
+	}
+}
+
+// The Machine step of a kept VM is the wait for it to be back.
+func TestABrowserStartInAKeptVMWakesItFirst(t *testing.T) {
+	quickLooks(t)
+	f, vm, _ := keptVM(t, vmAgainCaps())
+	b, asked := f.browser(), len(f.sentRequests())
+	refuse := true
+	f.answering(func(body terminalproto.Body) terminalproto.Body {
+		if _, ok := body.(terminalproto.VMMake); ok && refuse {
+			return terminalproto.VMMakeResult{Reason: terminalproto.VMMakeFailed, Detail: "No space left."}
+		}
+		time.Sleep(5 * time.Millisecond)
+		f.connect(t, vm.ID, cloneRemoveCaps())
+		return terminalproto.VMMakeResult{}
+	})
+	// Refused without booting it, as anything that needs no machine is.
+	if code, _, raw := b.do(t, b.cookie, "POST", startsPath, launchBody(vm.ID, cloneID(), map[string]any{"where": "machine", "tool": "claude", "yolo": true})); code != 403 || len(f.sentRequests()) != asked {
+		t.Fatal(code, raw, f.sentRequests()[asked:])
+	}
+	ask := map[string]any{"where": "machine", "tool": "claude", "dir": "/home/tester/app"}
+	got := b.startEnds(t, b.startBegins(t, vm.ID, ask))
+	if got.State != "failed" || got.Code != "vm_not_started" || got.Field != "agentId" || got.Sentence == "" || stepsOf(got) != "machine failed timed, code waiting, agent waiting" {
+		t.Fatalf("a VM that could not start: %+v", got)
+	}
+	refuse = false
+	got = b.startEnds(t, b.startBegins(t, vm.ID, ask))
+	if got.State != "started" || !strings.HasPrefix(stepsOf(got), "machine done timed, code done") || f.vmRecord(t, vm.ID).KeptAt != 0 {
+		t.Fatalf("the start: %+v", got)
+	}
+	if makes := f.vmMakesSent(); len(makes) != 2 || !makes[1].Again {
+		t.Fatalf("the host was asked %+v", makes)
+	}
+}
+
+// An agent goes on without skills that did not come, and its steps say so. A plain shell uses none and waits for none.
+func TestOnlyAnAgentWaitsForTheVMsSkills(t *testing.T) {
+	f := skillsVMFixture(t)
+	b := f.browser()
+	shell := b.startEnds(t, b.startBegins(t, f.agent, map[string]any{"where": "vm", "repo": "acme/site"}))
+	if shell.State != "failed" || shell.Code != "shell_dir_unsupported" || !strings.HasPrefix(stepsOf(shell), "machine done timed, code done") || !strings.Contains(stepsOf(shell), "shell failed") {
+		t.Fatalf("the shell: %+v", shell)
+	}
+	old := vmSkillsWait
+	vmSkillsWait = 50 * time.Millisecond
+	t.Cleanup(func() { vmSkillsWait = old })
+	agent := b.startEnds(t, b.startBegins(t, f.agent, map[string]any{"where": "vm", "repo": "acme/site", "tool": "claude", "prompt": launchTestPrompt}))
+	if agent.State != "started" || !strings.Contains(stepsOf(agent), "skills skipped timed, agent done") {
+		t.Fatalf("the agent: %+v", agent)
+	}
+}
+
+// A server that closes while the code arrives asks the machine for no session.
+func TestAStartWhoseServerClosesAsksForNoSession(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{})
+	s := f.srv.s
+	job := cloneJob{uid: f.uid, agent: f.agent, host: f.agent, owner: "acme", repo: "site"}
+	clone, _, _, err := s.clones.start(job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.clones.finish(clone, f.savedLike(t, "acme/site"), "", "")
+	s.clones.active.Done()
+	key := startKey(f.uid, cloneID())
+	h, _, err := s.sessionStarts.add(key, heldStart{in: sessionStartInput{By: "browser"}, phase: startStarting,
+		plan: sessionPlan{job: &job, launch: terminalLaunch{RequestID: cloneID(), Title: "Agent", Cols: 80, Rows: 24, Tool: "claude"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.cancel()
+	s.runSessionStart(f.uid, key, clone, h)
+	sessions, err := f.st.TerminalSessionsFor(f.uid)
+	if got, _ := s.sessionStarts.get(key); got.phase != startFailed || len(f.createsSent()) != 0 || len(sessions) != 0 || err != nil {
+		t.Fatalf("the start %+v, the creates %+v, the sessions %+v %v", got, f.createsSent(), sessions, err)
+	}
+}

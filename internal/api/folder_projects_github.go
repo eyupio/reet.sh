@@ -71,6 +71,8 @@ type cloneJob struct {
 	// empty: the VM gets no code at all, for a plain terminal in its home
 	// folder, and nothing comes back from it.
 	empty bool
+	// shell: a browser's plain terminal starts in the VM, which uses no skills, so none are waited for.
+	shell bool
 	// withoutSkills: the VM follows the library and had reported no skills
 	// when the wait for them ran out.
 	withoutSkills bool
@@ -235,6 +237,17 @@ func cloneID() string {
 // cloneDir is where the clone lands, as the person reads it.
 func cloneDir(owner, repo string) string { return "~/reet/repos/" + owner + "/" + repo }
 
+// dir is the folder the job's code lands in: its host puts a copy there, and an empty VM has only its home folder.
+func (j cloneJob) dir() string {
+	switch {
+	case j.empty:
+		return terminalproto.VMGuestHome
+	case j.copy:
+		return terminalproto.VMGuestRepos + "/" + terminalproto.VMWorkName(j.like.Dir)
+	}
+	return cloneDir(j.owner, j.repo)
+}
+
 // cloneAsk is a clone as it was asked for: the clone route's body.
 type cloneAsk struct {
 	Host string `json:"host"`
@@ -354,11 +367,8 @@ func (s *server) folderProjectFromGitHub(w http.ResponseWriter, r *http.Request)
 		cloneNotTaken(err).write(w)
 		return
 	}
-	if job.copy {
-		dir = terminalproto.VMGuestRepos + "/" + terminalproto.VMWorkName(job.like.Dir)
-	}
-	if job.empty {
-		dir = terminalproto.VMGuestHome
+	if job.copy || job.empty {
+		dir = job.dir()
 	}
 	if fresh {
 		// The job holds no part of the request: it reads only its own copy of
@@ -405,11 +415,8 @@ func (s *server) runClone(id string, job cloneJob) {
 			s.clones.finish(id, store.FolderProject{}, code, s.vmLeft(job.uid, vm.ID, name, host, sentence))
 		}
 	}
-	// A copy is in the VM once it runs, where its host put it; an empty VM has only its home folder.
-	result := terminalproto.RepoCloneResult{Dir: terminalproto.VMGuestRepos + "/" + terminalproto.VMWorkName(job.like.Dir), DefaultBranch: job.like.BaseBranch}
-	if job.empty {
-		result = terminalproto.RepoCloneResult{Dir: terminalproto.VMGuestHome}
-	}
+	// A copy is in the VM once it runs. An empty VM stands in for no project, so it has no branch.
+	result := terminalproto.RepoCloneResult{Dir: job.dir(), DefaultBranch: job.like.BaseBranch}
 	if !job.copy && !job.empty {
 		ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.RepoCloneCallTimeout)
 		defer cancel()
@@ -434,7 +441,7 @@ func (s *server) runClone(id string, job cloneJob) {
 		_ = s.st.VMMade(job.uid, job.host, name) // it has its project: from here the VM is the person's
 	}
 	// A plain terminal starts no agent, so it does not wait for the VM's skills.
-	if job.vm && !job.empty && s.vmAwaitSkills(id, job.uid, vm) {
+	if job.vm && !job.empty && !job.shell && s.vmAwaitSkills(id, job.uid, vm) {
 		s.clones.noSkills(id)
 	}
 	s.clones.finish(id, saved, "", "")

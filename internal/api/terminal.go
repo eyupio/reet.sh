@@ -42,6 +42,8 @@ func (s *server) registerTerminalRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v2/machines/{agentId}/base-check", s.terminal(s.sameOriginRead(s.machineBaseCheck)))
 	mux.HandleFunc("GET /api/v2/terminal/sessions", s.terminal(s.terminalSessions))
 	mux.HandleFunc("POST /api/v2/terminal/sessions", s.terminal(s.terminalCreate))
+	mux.HandleFunc("POST /api/v2/terminal/starts", s.terminal(s.terminalStart))
+	mux.HandleFunc("GET /api/v2/terminal/starts/{id}", s.terminalAccess(s.terminalStartRead, true))
 	mux.HandleFunc("PATCH /api/v2/terminal/sessions/{id}", s.terminal(s.terminalRename))
 	mux.HandleFunc("POST /api/v2/terminal/sessions/{id}/end", s.terminal(s.terminalEnd))
 	mux.HandleFunc("POST /api/v2/terminal/sessions/{id}/answer", s.terminal(s.terminalAnswer))
@@ -319,7 +321,7 @@ func (s *server) terminalSessions(w http.ResponseWriter, r *http.Request) {
 		s.terminals.ApplyChatAttention(uid, &sessions[i])
 		s.terminals.ApplyTerminalQuestion(uid, &sessions[i])
 	}
-	writeJSON(w, 200, map[string]any{"sessions": sessions})
+	writeJSON(w, 200, map[string]any{"sessions": sessions, "starts": s.startsListed(uid)})
 }
 func (s *server) terminalCreate(w http.ResponseWriter, r *http.Request) {
 	var in terminalLaunch

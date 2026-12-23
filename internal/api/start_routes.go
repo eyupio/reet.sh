@@ -1,0 +1,121 @@
+package api
+
+import (
+	"net/http"
+	"time"
+
+	"github.com/eyupio/reet.sh/internal/terminalproto"
+)
+
+// The browser's own routes to a session start the server runs (session_starts.go), and a start as the pages read it.
+
+type startMachine struct {
+	AgentID string `json:"agentId"`
+	Host    string `json:"host"`
+}
+
+type startSession struct {
+	ID      string `json:"id"`
+	AgentID string `json:"agentId"`
+	Title   string `json:"title"`
+}
+
+// startView is a start as the browser reads it. The prompt is in Launch and nowhere else.
+type startView struct {
+	RequestID  string        `json:"requestId"`
+	State      string        `json:"state"` // starting|paused|stopping|started|failed|stopped
+	By         string        `json:"by"`    // mcp|gaffer|machine|browser
+	Title      string        `json:"title"` // what the session will be called
+	Tool       string        `json:"tool"`  // "" for a plain shell
+	Where      string        `json:"where"` // vm|machine
+	From       string        `json:"from,omitempty"`
+	Repo       string        `json:"repo,omitempty"` // owner/name, when GitHub is where the code comes from
+	Structured bool          `json:"structured"`
+	Machine    startMachine  `json:"machine"`
+	VM         *startMachine `json:"vm,omitempty"`
+	ProjectID  string        `json:"projectId,omitempty"`
+	Steps      []startStep   `json:"steps"`
+	// Why it failed, as the create and clone routes say it. Code and Field are empty where they name none.
+	Code      string          `json:"code,omitempty"`
+	Field     string          `json:"field,omitempty"`
+	Sentence  string          `json:"sentence,omitempty"`
+	Detail    string          `json:"detail,omitempty"`
+	Session   *startSession   `json:"session,omitempty"`
+	CreatedAt int64           `json:"createdAt"` // Unix ms, as every time here
+	Now       int64           `json:"now"`       // the server's clock, which the steps' times are read against
+	Launch    *terminalLaunch `json:"launch,omitempty"`
+}
+
+// startViewOf is h, a copy of a held start, as the browser reads it. whole adds what the start was asked with, its
+// prompt included, which only its own page reads.
+func (s *server) startViewOf(h *heldStart, whole bool) startView {
+	launch, job := h.plan.launch, h.plan.job
+	view := startView{RequestID: h.in.RequestID, State: h.phase, By: h.in.By, Tool: launch.Tool, Where: h.plan.where, From: h.plan.from,
+		Structured: launch.Structured, Machine: startMachine{h.plan.agent, h.plan.host}, VM: h.vm, ProjectID: h.project,
+		Steps: startSteps(h.plan.shape(), h.created, h.marks, h.phase, h.ended),
+		Code:  h.failure.Code, Field: h.failure.Field, Sentence: h.failure.Sentence, Detail: h.failure.Detail,
+		CreatedAt: h.created.UnixMilli(), Now: time.Now().UnixMilli()}
+	dir := launch.Dir
+	if job != nil {
+		dir = job.dir()
+		if !job.copy && !job.empty {
+			view.Repo = job.owner + "/" + job.repo
+		}
+	}
+	view.Title, _ = terminalproto.ResolveTitle(launch.Title, launch.TitleOrigin, launch.Tool, launch.Prompt, dir)
+	if h.session != nil {
+		id, _ := h.session["id"].(string)
+		agent, _ := h.session["agent_id"].(string)
+		title, _ := h.session["title"].(string)
+		view.Session = &startSession{id, agent, title}
+	}
+	if whole {
+		view.Launch = &launch
+	}
+	return view
+}
+
+// startsListed is uid's starts for the session listing, without what they were asked with.
+func (s *server) startsListed(uid int64) []startView {
+	views := []startView{}
+	for _, h := range s.sessionStarts.listed(uid) {
+		views = append(views, s.startViewOf(&h, false))
+	}
+	return views
+}
+
+// terminalStart takes a whole start from the browser: 202 when this request began it, 200 when its id was held already.
+func (s *server) terminalStart(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		terminalLaunch
+		Where string `json:"where"`
+		From  string `json:"from"`
+		Repo  string `json:"repo"`
+		Empty bool   `json:"empty"`
+	}
+	if !terminalJSON(w, r, &in) {
+		return
+	}
+	uid := s.uid(r)
+	view, fresh, err := s.startFromBrowser(uid, sessionStartInput{RequestID: in.RequestID, Where: in.Where, From: in.From, Repo: in.Repo, Empty: in.Empty,
+		By: "browser", Launch: in.terminalLaunch})
+	if err != nil {
+		s.terminalCreateError(w, err, uid, in.AgentID, in.Tool)
+		return
+	}
+	status := http.StatusOK
+	if fresh {
+		status = http.StatusAccepted
+	}
+	writeJSON(w, status, view)
+}
+
+// terminalStartRead gives its owner a start back whole, prompt and choices included.
+func (s *server) terminalStartRead(w http.ResponseWriter, r *http.Request) {
+	h, held := s.sessionStarts.get(startKey(s.uid(r), r.PathValue("id")))
+	if !held {
+		writeErrCode(w, http.StatusNotFound, "start_not_held", "", sentenceStartNotHeld, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, s.startViewOf(&h, true))
+}

@@ -36,6 +36,7 @@ test('healthLine words every state', () => {
     [h('getting'), 'Getting the files', 'work', false],
     [h('fetch-failed'), "Couldn't fetch the files", 'bad', true],
     [h('fetch-failed', { reason: 'The skill is no longer at its original link' }), 'The skill is no longer at its original link', 'bad', true],
+    [h('fetch-failed', { reason: 'reet can\'t keep “notes.”: a name can\'t end in a dot or a space.', noRetry: true }), 'reet can\'t keep “notes.”: a name can\'t end in a dot or a space.', 'bad', false],
     [h('off'), 'Off every machine', 'off', false],
     [h('untouched', { hosts: ['Elitebook'] }), 'Saved in reet, not installed. Still on Elitebook.', 'off', false],
   ]
@@ -129,6 +130,10 @@ test('deleteConfirm says which of several skills come off the machines, and neve
   // None of them is on a machine: no backup is promised.
   const archived = deleteConfirm([row({ name: 'a', yours: true, published: true, status: 'archived', health: off }), row({ name: 'b', hasCopy: false, status: 'archived', health: off })])
   assert.equal(archived.body, "You wrote a. reet has no copy of b. Deleting removes them, along with your writing and the public links of a. They're already off your machines.")
+  // One whose newer text could not be copied, while the older one is still coming off.
+  const stuck = state => [row({ name: 'a', yours: true, status: 'archived', health: h('fetch-failed', { reason: 'no room', machines: [{ host: 'pi', state }] }) })]
+  assert.match(deleteConfirm(stuck('removing')).body, /each machine keeps a backup for 30 days\.$/)
+  assert.doesNotMatch(deleteConfirm(stuck('off')).body, /backup/)
   // One Archived skill reet has no copy of, off every machine.
   assert.equal(deleteConfirm([row({ hasCopy: false, status: 'archived', health: off })]).body, "reet has no copy of this skill. Deleting removes it. It's already off your machines.")
   // An Archived skill reet could not copy stays on its machine until it is deleted.

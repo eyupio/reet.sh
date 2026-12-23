@@ -224,9 +224,20 @@ func hostedFromHeadTx(tx *sql.Tx, uid int64, item, slug string, published bool) 
 	return err
 }
 
-// hostedTextKeptTx is ErrPrivateSkillConflict while the text Write a skill
-// holds for slug has no private copy (its save found no room, say). That text
-// is nowhere else, so nothing may take its place until it is copied.
+// ErrWrittenTextNewer is ErrPrivateSkillConflict for a skill whose text in
+// Write a skill has no private copy yet: reading the skill again cannot help.
+var ErrWrittenTextNewer error = writtenTextNewer{}
+
+type writtenTextNewer struct{}
+
+func (writtenTextNewer) Error() string {
+	return "Write a skill holds newer text for this skill that reet has no copy of yet. Save it there first, then try again."
+}
+func (writtenTextNewer) Unwrap() error { return ErrPrivateSkillConflict }
+
+// hostedTextKeptTx is ErrWrittenTextNewer while the text Write a skill holds
+// for slug has no private copy (its save found no room, say). That text is
+// nowhere else, so nothing may take its place until it is copied.
 func hostedTextKeptTx(tx *sql.Tx, uid int64, slug string) error {
 	written, err := scanHosted(tx.QueryRow(`SELECT `+hostedCols+` FROM hosted_skills h WHERE user_id=? AND slug=? AND `+hostedWritten, uid, slug))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -241,7 +252,7 @@ func hostedTextKeptTx(tx *sql.Tx, uid int64, slug string) error {
 		return err
 	}
 	if m, e := skillbundle.FromContents(hostedContentFiles(written)); e != nil || m.Digest != kept {
-		return ErrPrivateSkillConflict
+		return ErrWrittenTextNewer
 	}
 	return nil
 }

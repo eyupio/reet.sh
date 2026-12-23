@@ -260,6 +260,9 @@ func (s *server) useOwnCopyAsLibrary(w http.ResponseWriter, r *http.Request) {
 	case errors.As(err, &blocked):
 		writeErr(w, 400, store.RefusedFileSentence(blocked.Path, blocked.Reason))
 		return
+	case errors.Is(err, store.ErrWrittenTextNewer):
+		writeErr(w, 409, err.Error())
+		return
 	case errors.Is(err, store.ErrPrivateSkillConflict):
 		writeErr(w, 409, "The library skill changed since you compared it. Compare again.")
 		return

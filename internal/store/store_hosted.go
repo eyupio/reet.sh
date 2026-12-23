@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/eyupio/reet.sh/internal/ref"
+	"github.com/eyupio/reet.sh/internal/skillbundle"
 	"github.com/eyupio/reet.sh/internal/skillfetch"
 	"github.com/eyupio/reet.sh/internal/skillimport"
 	"gopkg.in/yaml.v3"
@@ -131,8 +132,17 @@ func ValidateHostedSkill(sk *HostedSkill) error {
 	if sk.Status != "" && !validLibraryStatus(sk.Status) {
 		return errors.New("status must be active or archived")
 	}
+	// The private copy's own check of the names, so a skill that is saved can be copied.
+	var name *skillbundle.PathError
+	_, uncopied := skillbundle.FromContents(hostedContentFiles(*sk))
+	if errors.As(uncopied, &name) {
+		return fmt.Errorf("reet can't keep “%s”: %s. Rename it, then save again.", name.Path, name.Problem)
+	}
 	if err := validateSkillContent(sk, func(md string) bool { return md == sk.Slug }); err != nil {
 		return err
+	}
+	if uncopied != nil { // the count of files and their size are within bounds here
+		return fmt.Errorf("a skill can have at most %d files and folders", skillbundle.MaxEntries)
 	}
 	var blocked *skillimport.BlockedError
 	if errors.As(refusedFile(hostedContentFiles(*sk)), &blocked) {
@@ -152,6 +162,8 @@ func ValidateLibrarySkillCopy(name string, skillMD []byte) error {
 	return validateSkillContent(&HostedSkill{Slug: name, Content: string(skillMD)},
 		func(md string) bool { return skillfetch.SameName(md, name) })
 }
+
+const hostedPathRefused = "invalid supporting file path %q: it must be under 240 bytes, with no #, %%, ? or two dots in a row, no name starting with a dot, and not called SKILL.md"
 
 // validateSkillContent checks a skill's SKILL.md and files; sameName says
 // whether the name in its front matter names this skill.
@@ -191,11 +203,11 @@ func validateSkillContent(sk *HostedSkill, sameName func(string) bool) error {
 		notReserved := !strings.EqualFold(name, "SKILL.md") && name != "." && !strings.HasPrefix(name, ".well-known/")
 		validName := utf8.ValidString(name) && len(name) <= 240 && cleanRelative && noSeparators && notReserved
 		if !validName {
-			return fmt.Errorf("invalid supporting file path %q", name)
+			return fmt.Errorf(hostedPathRefused, name)
 		}
 		for _, part := range strings.Split(name, "/") {
 			if part == "" || strings.HasPrefix(part, ".") {
-				return fmt.Errorf("invalid supporting file path %q", name)
+				return fmt.Errorf(hostedPathRefused, name)
 			}
 		}
 		size += len(content)

@@ -127,6 +127,17 @@ func (s *Store) RequestSkillUseVersionFor(uid int64, item, agentID string, now t
 	if err != nil {
 		return out, err
 	}
+	// Its files would be refused when they land; say so while the person is here.
+	err = s.withReadTx(func(tx *sql.Tx) error {
+		slug, hosted, err := itemHostedSlugTx(tx, uid, item)
+		if err != nil || !hosted {
+			return err
+		}
+		return hostedTextKeptTx(tx, uid, slug)
+	})
+	if err != nil {
+		return out, err
+	}
 	var running, asked int
 	if err = s.db.QueryRow(`SELECT COALESCE(SUM(state IN ('queued','previewing','reviewing','approved','uploading')),0),count(*) FROM machine_import_requests WHERE user_id=? AND agent_id=? AND json_extract(data,'$.useVersionItem')=? AND json_extract(data,'$.backupPath')=?`, uid, agentID, item, out.Backup).Scan(&running, &asked); err != nil {
 		return out, err

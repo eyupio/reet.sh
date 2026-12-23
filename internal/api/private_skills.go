@@ -84,6 +84,8 @@ func privateSkillError(w http.ResponseWriter, err error) {
 		writeErr(w, 400, "Invalid private content revision. Supply a request ID, explicit expected base, matching name, valid content for its item type and bounded portable file paths.")
 	case errors.Is(err, store.ErrPrivateSkillMissing):
 		writeErr(w, 404, "Private skill unavailable.")
+	case errors.Is(err, store.ErrWrittenTextNewer):
+		writeErr(w, 409, err.Error())
 	case errors.Is(err, store.ErrPrivateSkillConflict):
 		writeErr(w, 409, "The skill head changed or this request ID was used for a different write. Read the current head before submitting a new revision.")
 	case errors.Is(err, store.ErrSkillNameTaken):

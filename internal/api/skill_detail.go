@@ -92,6 +92,9 @@ func (s *server) skillContentSave(w http.ResponseWriter, r *http.Request) {
 	res, err := s.st.SetSkillContentFromFor(uid, item, in.Files, store.PrivateSkillOrigin{Kind: "edit"}, *in.Revision)
 	var blocked *skillimport.BlockedError
 	switch {
+	case errors.Is(err, store.ErrWrittenTextNewer):
+		writeErr(w, 409, err.Error())
+		return
 	case errors.Is(err, store.ErrPrivateSkillConflict):
 		writeErr(w, 409, "The skill changed since you opened it. Open it again to edit what is there now.")
 		return

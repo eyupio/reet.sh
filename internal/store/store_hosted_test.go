@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"errors"
 	"reflect"
 	"slices"
@@ -313,7 +314,7 @@ func TestPublishedHostedSummaryNamesFilesWithoutTheBundle(t *testing.T) {
 	if err := st.ClaimPublishingUsername(alice.ID, "alice"); err != nil {
 		t.Fatal(err)
 	}
-	files := map[string][]byte{"references/help.md": []byte("Help"), "assets/data.bin": {0, 255}, `notes/say "hi".md`: []byte("x"), "références.md": []byte("y")}
+	files := map[string][]byte{"references/help.md": []byte("Help"), "assets/data.bin": {0, 255}, "références.md": []byte("y")}
 	save := func(slug string, published bool, files map[string][]byte) {
 		t.Helper()
 		sk := HostedSkill{Slug: slug, Content: "---\nname: " + slug + "\ndescription: About " + slug + "\n---\n\nInstructions\n", Published: published, Files: files}
@@ -324,6 +325,15 @@ func TestPublishedHostedSummaryNamesFilesWithoutTheBundle(t *testing.T) {
 	save("demo", true, files)
 	save("bare", true, nil)
 	save("draft", false, files)
+	// A name reet refuses today, on a page saved before it did.
+	files[`notes/say "hi".md`] = []byte("x")
+	raw, err := json.Marshal(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.Exec(`UPDATE hosted_skills SET files=? WHERE slug='demo'`, string(raw)); err != nil {
+		t.Fatal(err)
+	}
 
 	full, err := st.PublishedHostedSkill("alice", "demo")
 	if err != nil {
@@ -373,6 +383,37 @@ func TestAPageRefusesTheFilesACopyRefuses(t *testing.T) {
 	want := "reet will not hold assets/credentials.json: files with that name usually carry settings or credentials. Rename it or take it out, then save again."
 	if err == nil || err.Error() != want {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// A name the private copy can't have is refused when the skill is saved, and the person is told which file and why.
+func TestASaveRefusesTheNamesACopyRefuses(t *testing.T) {
+	for _, c := range []struct {
+		files []string
+		says  string
+	}{
+		{[]string{"notes: draft.md"}, "“notes: draft.md”: a name can't have : in it"},
+		{[]string{"a|b.md"}, "“a|b.md”: a name can't have | in it"},
+		{[]string{`the "plan".md`}, `“the "plan".md”: a name can't have " in it`},
+		{[]string{"a*.md"}, "“a*.md”: a name can't have * in it"},
+		{[]string{"A.md", "a.md"}, "“a.md”: it clashes with A.md"},
+		{[]string{"docs", "docs/a.md"}, "“docs/a.md”: it clashes with docs"},
+		{[]string{"notes."}, "“notes.”: a name can't end in a dot or a space"},
+		{[]string{"refs /a.md"}, "“refs /a.md”: a name can't end in a dot or a space"},
+		{[]string{"nul.md"}, "“nul.md”: Windows keeps that name for itself"},
+		{[]string{"a\u200bb.md"}, "“a\u200bb.md”: it has a character in it that can't be seen"},
+		{[]string{strings.Repeat("a/", 33) + "b.md"}, "it is inside too many folders"},
+		{[]string{"a#b.md"}, "a#b.md"},
+		{[]string{".env"}, ".env"},
+	} {
+		sk := canonicalHostedFixture("demo", "body")
+		sk.Files = map[string][]byte{}
+		for _, name := range c.files {
+			sk.Files[name] = nil
+		}
+		if err := ValidateHostedSkill(&sk); err == nil || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%q: %v", c.files, err)
+		}
 	}
 }
 

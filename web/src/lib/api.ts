@@ -697,8 +697,8 @@ export async function tagSkills(ids: string[], add: string[], remove: number[]):
 // The Skills page: one API keyed by library item. Likes, notes, tags and lists keep their endpoints, keyed by each
 // row's shelfId.
 export type HealthState = 'ok' | 'installing' | 'removing' | 'failed' | 'offline' | 'blocked' | 'copying' | 'copy-failed' | 'getting' | 'fetch-failed' | 'off' | 'untouched'
-/** canSkipFile: a file reet will not hold stopped the copy, so it can be copied without it. */
-export type SkillHealth = { state: HealthState; pending: number; total: number; hosts: string[]; reason?: string; canSkipFile?: boolean; machines: { host: string; agentId?: string; state: string; detail?: string }[] }
+/** canSkipFile: a file reet will not hold stopped the copy, so it can be copied without it. noRetry: it has to change first. */
+export type SkillHealth = { state: HealthState; pending: number; total: number; hosts: string[]; reason?: string; canSkipFile?: boolean; noRetry?: boolean; machines: { host: string; agentId?: string; state: string; detail?: string }[] }
 export type SkillRow = {
   id: string
   shelfId: string

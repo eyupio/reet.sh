@@ -124,8 +124,8 @@ func TestAWrittenSkillIsNeverCopiedFromAMachine(t *testing.T) {
 			if item := seen(); item.id != saved.ItemID || item.revision != "" {
 				t.Fatalf("fixture: %+v, want %s with no copy", item, saved.ItemID)
 			}
-			if h := healthOf(t, s, uid, saved.ItemID, time.Now()); h.Reason != "" {
-				t.Errorf("a written skill waits for no machine: %+v", h)
+			if h := healthOf(t, s, uid, saved.ItemID, time.Now()); !strings.Contains(h.Reason, "no room") {
+				t.Errorf("a written skill waits for room, not for a machine: %+v", h)
 			}
 			// An earlier reet marked it; the next run of the copy worker takes that back, room or not.
 			if err := s.SetSkillCopyProblemFor(uid, saved.ItemID, SkillNoSourceProblem); err != nil {
@@ -134,7 +134,7 @@ func TestAWrittenSkillIsNeverCopiedFromAMachine(t *testing.T) {
 			if err := s.CopyWrittenSkillsFor(uid); err != nil {
 				t.Fatal(err)
 			}
-			if h := healthOf(t, s, uid, saved.ItemID, time.Now()); h.Reason != "" {
+			if h := healthOf(t, s, uid, saved.ItemID, time.Now()); !strings.Contains(h.Reason, "no room") {
 				t.Errorf("the earlier mark stays: %+v", h)
 			}
 			free()
@@ -273,9 +273,10 @@ func TestNothingReplacesWrittenTextReetHasNoCopyOf(t *testing.T) {
 		},
 		"a machine's edited copy": func(t *testing.T, s *Store, uid int64, agent SyncAgent, it skillStateRow) error {
 			reportOf(t, s, uid, agent.ID, time.Now(), SkillReportEntry{Folder: "~/.agents/skills", Name: "demo", State: "edited", Digest: "d1", Backup: "~/.agents/.reet-backups/2026-11-18/agents-demo"})
+			// Refused before the machine is asked: its answer would land long after, with nobody to tell.
 			asked, err := s.RequestSkillUseVersionFor(uid, it.id, agent.ID, time.Now())
 			if err != nil {
-				t.Fatal(err)
+				return err
 			}
 			r, err := s.RemoteImportFor(uid, asked.ID)
 			if err != nil {
@@ -300,7 +301,7 @@ func TestNothingReplacesWrittenTextReetHasNoCopyOf(t *testing.T) {
 			free := fullPrivateStorage(t)
 			mustSaveHosted(t, s, uid, draftFixture("demo", ownWords, ""))
 			free()
-			if err := replace(t, s, uid, agent, skillStateNamed(t, s, uid, "demo")); !errors.Is(err, ErrPrivateSkillConflict) {
+			if err := replace(t, s, uid, agent, skillStateNamed(t, s, uid, "demo")); !errors.Is(err, ErrWrittenTextNewer) || !errors.Is(err, ErrPrivateSkillConflict) {
 				t.Errorf("replaced text reet has no copy of: %v", err)
 			}
 			if text := writtenText(t, s, uid, "demo"); !strings.Contains(text, ownWords) {
@@ -316,5 +317,92 @@ func TestNothingReplacesWrittenTextReetHasNoCopyOf(t *testing.T) {
 				t.Fatalf("reet holds %q", kept)
 			}
 		})
+	}
+}
+
+// A machine asked for its edited copy before the newer words were written still cannot put it in their place.
+func TestAMachinesEditAskedForEarlierLeavesNewerTextAlone(t *testing.T) {
+	theirs := contentFiles("demo", "Somebody else's words.")
+	s, uid, agent, _ := machineSkillFixture(t)
+	saved := mustSaveHosted(t, s, uid, draftFixture("demo", "First words.", SkillActive))
+	reportOf(t, s, uid, agent.ID, time.Now(), SkillReportEntry{Folder: "~/.agents/skills", Name: "demo", State: "edited", Digest: "d1", Backup: "~/.agents/.reet-backups/2026-11-18/agents-demo"})
+	if _, err := s.RequestSkillUseVersionFor(uid, saved.ItemID, agent.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	r := reviewRemote(t, s, uid, agent, onlyImport(t, s, uid), theirs)
+	if _, err := s.ClaimRemoteImportFor(uid, agent.ID, r.Instance); err != nil {
+		t.Fatal(err)
+	}
+	free := fullPrivateStorage(t)
+	mustSaveHosted(t, s, uid, draftFixture("demo", ownWords, ""))
+	free()
+	if _, err := s.CommitRemoteImportFor(uid, agent.ID, r.ID, r.Instance, r.Preview.SourceDigest, theirs); !errors.Is(err, ErrWrittenTextNewer) {
+		t.Errorf("late files: %v", err)
+	}
+	if text := writtenText(t, s, uid, "demo"); !strings.Contains(text, ownWords) {
+		t.Errorf("Write a skill shows %q", text)
+	}
+}
+
+// A written skill reet could not copy says why, whatever its status and whether machines have an older version of it or
+// none. Retry is offered when trying again can help.
+func TestAWrittenSkillSaysWhyItCannotBeCopied(t *testing.T) {
+	at := time.Now().Add(time.Minute) // past the grace period
+	for _, status := range []string{SkillActive, SkillArchived} {
+		for _, earlier := range []bool{false, true} {
+			for _, removed := range []bool{false, true} {
+				if removed && status == SkillActive {
+					continue
+				}
+				s, uid, agent, _ := machineSkillFixture(t)
+				first := status
+				if removed {
+					first = SkillActive // archived below, so it is still coming off the machine
+				}
+				var saved HostedSkill
+				if earlier || removed {
+					saved = mustSaveHosted(t, s, uid, draftFixture("demo", "First words.", first))
+				}
+				if removed {
+					reportOf(t, s, uid, agent.ID, time.Now(), SkillReportEntry{Folder: "~/.agents/skills", Name: "demo", State: "installed", Digest: "d1"})
+					if err := s.SetSkillStatusFor(uid, []string{saved.ItemID}, SkillArchived, time.Now()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				free := fullPrivateStorage(t)
+				saved = mustSaveHosted(t, s, uid, draftFixture("demo", ownWords, status))
+				h := healthOf(t, s, uid, saved.ItemID, at)
+				if h.State != "fetch-failed" || !strings.Contains(h.Reason, "no room") || h.NoRetry {
+					t.Errorf("%s, earlier copy %v, coming off %v: %+v", status, earlier, removed, h)
+				}
+				free()
+				if n, err := s.RetrySkillCopiesFor(uid, []string{saved.ItemID}, false); err != nil || n != 1 {
+					t.Errorf("retried %d, %v", n, err)
+				}
+				if err := s.CopyWrittenSkillsFor(uid); err != nil {
+					t.Fatal(err)
+				}
+				if h = healthOf(t, s, uid, saved.ItemID, at); h.State == "fetch-failed" || h.Reason != "" {
+					t.Errorf("%s, once there is room: %+v", status, h)
+				}
+			}
+		}
+	}
+}
+
+// A file whose name a copy cannot have was saved before reet refused it. Trying again cannot help; renaming it can.
+func TestAWrittenSkillWithANameNoCopyCanHaveOffersNoRetry(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	saved := mustSaveHosted(t, s, uid, draftFixture("demo", "First words.", SkillActive))
+	if _, err := s.db.Exec(`UPDATE hosted_skills SET files='{"notes: draft.md":""}' WHERE slug='demo'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.materializeLibraryHosted(uid); err != nil {
+		t.Fatal(err)
+	}
+	h := healthOf(t, s, uid, saved.ItemID, time.Now())
+	if h.State != "fetch-failed" || !h.NoRetry || !strings.Contains(h.Reason, "notes: draft.md") || !strings.Contains(h.Reason, "Rename it") {
+		t.Errorf("%+v", h)
 	}
 }

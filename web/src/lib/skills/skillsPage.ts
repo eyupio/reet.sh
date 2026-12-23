@@ -35,7 +35,7 @@ export function healthLine(h: SkillHealth, status?: SkillRow['status']): { text:
     case 'getting':
       return line(hosts.length === 0 ? 'Getting the files' : `Getting a copy from ${where}`, 'work')
     case 'fetch-failed':
-      return line(h.reason || "Couldn't fetch the files", 'bad', true)
+      return line(h.reason || "Couldn't fetch the files", 'bad', !h.noRetry)
     case 'off':
       // An Active skill is off every machine only when no machine is following the library.
       return line(status === 'active' ? 'No machine is following your library yet' : 'Off every machine', 'off')
@@ -115,7 +115,9 @@ export function focusAfterRemoval(order: string[], removed: string[]): string | 
  * copying or could not copy, which stays on its machine until it is deleted.
  */
 export function onMachines(r: Pick<SkillRow, 'status' | 'health'>): boolean {
-  return r.status !== 'archived' || ['removing', 'offline', 'failed', 'blocked', 'copying', 'copy-failed', 'untouched'].includes(r.health?.state)
+  // A written skill whose newer text could not be copied says so before how the older one is coming off.
+  const stuck = r.health?.state === 'fetch-failed' && r.health.machines.some(m => m.state !== 'off')
+  return stuck || r.status !== 'archived' || ['removing', 'offline', 'failed', 'blocked', 'copying', 'copy-failed', 'untouched'].includes(r.health?.state)
 }
 
 function nameList(names: string[]): string {

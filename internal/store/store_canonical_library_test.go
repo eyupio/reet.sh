@@ -405,10 +405,9 @@ func TestCanonicalLibraryFailedAuthoredCaptureKeepsPreviousCompleteRevision(t *t
 		t.Fatal(err)
 	}
 	before := canonicalItems(t, s, uid)[0]
-	// The editor can retain a source file that the portable-content validator
-	// rejects. It must not publish that partial capture as a complete new head.
-	skill.Files["CON"] = []byte("unsupported portable file name")
-	if _, err := s.SaveHostedSkill(uid, skill); err != nil {
+	// A file the portable-content validator rejects, saved before the editor
+	// refused it. It must not publish that partial capture as a complete new head.
+	if _, err := s.db.Exec(`UPDATE hosted_skills SET files=json_set(files,'$.CON','') WHERE slug='demo'`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.SaveHostedSkill(uid, canonicalHostedFixture("healthy", "other item still captures")); err != nil {
@@ -430,7 +429,6 @@ func TestCanonicalLibraryFailedAuthoredCaptureKeepsPreviousCompleteRevision(t *t
 	if _, err := s.PrivateSkillRevisionFor(uid, before.BundleID, before.RevisionID); err != nil {
 		t.Fatal("previous complete bytes lost", err)
 	}
-	delete(skill.Files, "CON")
 	if _, err := s.SaveHostedSkill(uid, skill); err != nil {
 		t.Fatal(err)
 	}

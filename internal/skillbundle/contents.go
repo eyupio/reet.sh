@@ -16,6 +16,11 @@ type ContentFile struct {
 	Executable bool   `json:"executable"`
 }
 
+// PathError is a file whose path no bundle may hold, and what is wrong with it.
+type PathError struct{ Path, Problem string }
+
+func (e *PathError) Error() string { return "invalid skill file path " + e.Path + ": " + e.Problem }
+
 // FromContents computes the same canonical identity as Scan, without filesystem
 // access. It rejects ambiguous file/directory names and never normalizes bytes.
 func FromContents(files []ContentFile) (Manifest, error) {
@@ -38,8 +43,11 @@ func fromFiles(files []ContentFile, requireSkill bool) (Manifest, error) {
 	nodes := map[string]bool{}
 	found := false
 	for _, file := range files {
-		if !validPath(file.Path, MaxPathBytes) || strings.Count(file.Path, "/") > MaxDepth {
-			return m, invalid
+		if problem := pathProblem(file.Path, MaxPathBytes); problem != "" {
+			return m, &PathError{file.Path, problem}
+		}
+		if strings.Count(file.Path, "/") > MaxDepth {
+			return m, &PathError{file.Path, "it is inside too many folders"}
 		}
 		parts := strings.Split(file.Path, "/")
 		for i := range parts {
@@ -47,13 +55,13 @@ func fromFiles(files []ContentFile, requireSkill bool) (Manifest, error) {
 			directory := i < len(parts)-1
 			if wasDirectory, ok := nodes[name]; ok {
 				if !directory || !wasDirectory {
-					return m, invalid
+					return m, &PathError{file.Path, "it clashes with " + name}
 				}
 				continue
 			}
 			for seen := range nodes {
 				if strings.EqualFold(seen, name) {
-					return m, invalid
+					return m, &PathError{file.Path, "it clashes with " + seen + ", as some machines take the two names for one"}
 				}
 			}
 			nodes[name] = directory

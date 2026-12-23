@@ -76,6 +76,9 @@ type SkillHealth struct {
 	// CanSkipFile is set on a skill whose copy a file reet will not hold
 	// stopped: it may be copied without that file.
 	CanSkipFile bool `json:"canSkipFile,omitempty"`
+	// NoRetry is set on a written skill reet refuses to copy as it is: it has
+	// to change in Write a skill, and trying again would only fail again.
+	NoRetry bool `json:"noRetry,omitempty"`
 }
 
 type NewSkillCopy struct {
@@ -556,6 +559,10 @@ func skillHealth(q privateSkillQuery, uid int64, now time.Time) (map[string]Skil
 	for _, r := range removals {
 		removalNames[strings.ToLower(r.Name)] = true
 	}
+	written, err := uncopiedWritten(q, uid)
+	if err != nil {
+		return nil, work, err
+	}
 	items, err := q.Query(`SELECT id,name,status,prev_status,status_at,revision_id,origin,copy_problem,copy_skip FROM library_items WHERE user_id=? AND item_type=? AND deleted_at=0`, uid, LibrarySkill)
 	if err != nil {
 		return nil, work, err
@@ -668,7 +675,38 @@ func skillHealth(q privateSkillQuery, uid int64, now time.Time) (map[string]Skil
 		}
 		out[id] = h
 	}
+	// What a machine has of such a skill, if anything, is an older text, so its reason comes before how that is going.
+	for id, w := range written {
+		h := out[id]
+		h.State, h.Reason, h.NoRetry = "fetch-failed", w.Reason, w.NoRetry
+		out[id] = h
+	}
 	return out, work, items.Err()
+}
+
+// uncopiedWritten is why each written skill whose text reet could not copy
+// has no copy, by library item.
+func uncopiedWritten(q privateSkillQuery, uid int64) (map[string]SkillHealth, error) {
+	rows, err := q.Query(`SELECT `+hostedCols+`,(SELECT i.id FROM `+hostedItem+`),(SELECT i.problem FROM `+hostedItem+`) FROM hosted_skills h WHERE user_id=? AND EXISTS(SELECT 1 FROM `+hostedItem+` AND i.deleted_at=0 AND i.origin='written' AND i.problem<>'')`, uid)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]SkillHealth{}
+	for rows.Next() {
+		var id, problem string
+		sk, err := scanHosted(rows, &id, &problem)
+		if err != nil {
+			return nil, err
+		}
+		// A text reet refuses today was saved before it did.
+		refused := ValidateHostedSkill(&sk)
+		if refused != nil {
+			problem = refused.Error()
+		}
+		out[id] = SkillHealth{Reason: problem, NoRetry: refused != nil}
+	}
+	return out, rows.Err()
 }
 
 // machinesOffProtocol counts the unpaused machines below the skills protocol,

@@ -329,7 +329,7 @@ func (s *Store) SkillCopySkipFor(uid int64, item string) (int, error) {
 // tries again, and forgets their failed captures so a machine is asked afresh.
 // With withoutBlocked, a skill whose copy a refused file stopped is copied
 // from now on without the files reet will not hold. It returns how many
-// skills it cleared.
+// skills the next run tries again.
 func (s *Store) RetrySkillCopiesFor(uid int64, items []string, withoutBlocked bool) (int, error) {
 	cleared := 0
 	err := s.withTx(func(tx *sql.Tx) error {
@@ -348,6 +348,12 @@ func (s *Store) RetrySkillCopiesFor(uid int64, items []string, withoutBlocked bo
 			}
 			n, _ := res.RowsAffected()
 			cleared += int(n)
+			// A written skill keeps its problem, which is how CopyWrittenSkillsFor finds it.
+			var written int
+			if err = tx.QueryRow(`SELECT count(*) FROM library_items WHERE user_id=? AND id=? AND item_type=? AND deleted_at=0 AND origin='written' AND problem<>''`, uid, id, LibrarySkill).Scan(&written); err != nil {
+				return err
+			}
+			cleared += written
 			// A review waiting on reet's own capture goes too, so the machine is asked again at once; a
 			// person's own import of the skill stays in their review.
 			if _, err = tx.Exec(`DELETE FROM machine_import_requests WHERE user_id=? AND (state IN ('failed','expired','cancelled') OR (state='reviewing' AND substr(request_key,1,?)=?)) AND json_extract(data,'$.syncSkillId') IN (SELECT reference FROM library_aliases WHERE user_id=? AND item_id=? AND kind='shelf')`, uid, len(libraryCaptureKey), libraryCaptureKey, uid, id); err != nil {

@@ -140,7 +140,7 @@ func (s *Store) hostedPrivateSource(uid int64, sk HostedSkill) (string, error) {
 			// demand, so this means every slot holds a skill that is still in use.
 			// Deleting a written skill is the one thing a person can do about that, and
 			// it does free its slot.
-			return "", fmt.Errorf("%s cannot be synced privately: private skill storage is full of skills still in use (at most %d skills or %d MiB per account). Delete a written skill you no longer need, then sync again.", sk.Slug, privateSkillBundleLimit, privateSkillByteLimit>>20)
+			return "", fmt.Errorf("reet has no room for a copy of %s to give your machines: it keeps at most %d skills and %d MiB per account, and all of that is in use. Delete a written skill you no longer need, then try again.", sk.Slug, privateSkillBundleLimit, privateSkillByteLimit>>20)
 		}
 		return "", fmt.Errorf("%s cannot be synced privately: %w", sk.Slug, err)
 	}

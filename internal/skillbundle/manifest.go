@@ -428,35 +428,46 @@ func display(prefix string) string {
 
 // Paths are bounded relative UTF-8 paths with portable-name restrictions. Case-fold collisions are rejected
 // across both files and directories; no path or Unicode normalization rewrites bytes.
-func validPath(name string, limit int) bool {
-	valid := name != "" && len(name) <= limit && utf8.ValidString(name) &&
-		path.Clean(name) == name && !strings.HasPrefix(name, "/") &&
-		!strings.ContainsAny(name, `\:<>"|?*`)
-	if !valid {
-		return false
+func validPath(name string, limit int) bool { return pathProblem(name, limit) == "" }
+
+// pathProblem says what is wrong with a path no bundle may hold, or "".
+func pathProblem(name string, limit int) string {
+	if len(name) > limit {
+		return "its path is too long"
+	}
+	if i := strings.IndexAny(name, `\:<>"|?*`); i >= 0 {
+		return "a name can't have " + name[i:i+1] + " in it"
+	}
+	const notPlain = "it is not a plain path inside the skill"
+	if name == "" || !utf8.ValidString(name) || path.Clean(name) != name || strings.HasPrefix(name, "/") {
+		return notPlain
 	}
 	for _, c := range name {
 		isControl := unicode.IsControl(c) || unicode.Is(unicode.Cf, c)
 		isSeparator := unicode.Is(unicode.Zl, c) || unicode.Is(unicode.Zp, c)
 		if isControl || isSeparator {
-			return false
+			return "it has a character in it that can't be seen"
 		}
 	}
 	for _, part := range strings.Split(name, "/") {
-		valid := part != "" && part != "." && part != ".." && len(part) <= 255 &&
-			strings.TrimRight(part, ". ") == part
-		if !valid {
-			return false
+		if part == "" || part == "." || part == ".." {
+			return notPlain
+		}
+		if len(part) > 255 {
+			return "its name is too long"
+		}
+		if strings.TrimRight(part, ". ") != part {
+			return "a name can't end in a dot or a space"
 		}
 		stem := strings.ToUpper(strings.SplitN(part, ".", 2)[0])
 		reserved := stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL"
 		comLpt := len(stem) == 4 && (strings.HasPrefix(stem, "COM") || strings.HasPrefix(stem, "LPT")) &&
 			stem[3] >= '1' && stem[3] <= '9'
 		if reserved || comLpt {
-			return false
+			return "Windows keeps that name for itself"
 		}
 	}
-	return true
+	return ""
 }
 
 // Canonical v1 input is compact encoding/json of this fixed field-order struct,

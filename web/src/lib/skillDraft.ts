@@ -7,6 +7,18 @@ const HEADER = /^---\r?\n([^]*?)\r?\n---\r?\n/
 // A value all on its own line that reads the same to every YAML reader: quoted, or plain with no comment after it.
 const SIMPLE = /^(?:"(?:[^"\\]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))*"|'(?:[^']|'')*'|(?![-?:](?:\s|$)|[[\]{},#&*!|>%@`"'])(?:(?!:(?:\s|$)|\s#).)*)$/
 
+// Whether the value beside another key can be YAML, so the server reads the header too. goesOn: lines under it are part
+// of it, and may close its quote or bracket.
+function canBeYaml(value: string, goesOn: boolean): boolean {
+  if (/^["'[{]/.test(value)) {
+    if (goesOn) return true
+    const rest = value.replace(/"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'/g, '').replace(/(?:^|\s)#.*$/, '').trim()
+    const count = (bracket: RegExp) => rest.match(bracket)?.length
+    return /^(?:[[{].*[\]}])?$/.test(rest) && !/[[{,:]\s*["']/.test(rest) && count(/[[{]/g) === count(/[\]}]/g)
+  }
+  return /^[|>&!#]/.test(value) || !/^[\]},%@`*]|^[-?:](?:\s|$)|:(?:\s|$)/.test(value.replace(/\s#.*$/, ''))
+}
+
 /** A SKILL.md as the editor's fields. also is what else its header sets. Null when the header can't be read simply: the
  *  person edits the plain file then. */
 export function readDraft(content: string): { name: string; description: string; also: string[]; body: string } | null {
@@ -20,9 +32,10 @@ export function readDraft(content: string): { name: string; description: string;
       if (!index) return null
       continue // part of the value above
     }
-    const [, key, value] = /^([\w.-]+)[ \t]*:(?:[ \t]+(.*))?$/.exec(line) ?? []
+    const [, key, value = ''] = /^([\w.-]+)[ \t]*:(?:[ \t]+(.*))?$/.exec(line) ?? []
     if (!key || keys.includes(key)) return null
-    if ((key === 'name' || key === 'description') && (!SIMPLE.test((value ?? '').trim()) || /^(?:\s|-(?:\s|$))/.test(lines[index + 1] ?? ''))) return null
+    const goesOn = /^(?:\s|-(?:\s|$))/.test(lines[index + 1] ?? '')
+    if (key === 'name' || key === 'description' ? goesOn || !SIMPLE.test(value.trim()) : !canBeYaml(value.trim(), goesOn)) return null
     keys.push(key)
   }
   return {
@@ -62,7 +75,7 @@ export function missingFromDraft(d: Draft): { field: 'name' | 'description' | 'b
   if (!d.slug) return { field: 'name', says: 'Give it a name to save this' }
   if (sanitizeSkillName(d.slug) !== d.slug) return { field: 'name', says: 'Use lowercase letters, numbers and single hyphens in the name to save this' }
   if (!d.description.trim()) return { field: 'description', says: 'Say when an agent should use it to save this' }
-  if (new TextEncoder().encode(d.description.trim()).length > 1024) return { field: 'description', says: 'Shorten when an agent should use it to 1,024 bytes to save this' }
+  if (new TextEncoder().encode(d.description.trim()).length > 1024) return { field: 'description', says: 'Shorten “When should an agent use it?” to save this' }
   if (!d.body.trim()) return { field: 'body', says: 'Write some instructions to save this' }
   return null
 }

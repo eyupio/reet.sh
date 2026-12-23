@@ -681,3 +681,41 @@ func TestTextSavedJustAfterSwitchingOffIsNotSent(t *testing.T) {
 		}
 	}
 }
+
+// A machine's own skill that has the name of a draft that was never on is not that draft. Neither Keep nor Archive
+// takes it for the draft, which would send the half-written text to every machine or put the machine's files in it.
+// With the draft gone the machine's skill is new, and is kept as a skill of its own.
+func TestANewSkillIsNotKeptAsADraftOfItsName(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	agent := reportAgent(t, s, uid, "elitebook")
+	reportOf(t, s, uid, agent, time.Now(), unknownOn("Tidy", "d1"))
+	draft := mustSaveHosted(t, s, uid, draftFixture("tidy", "Half", SkillArchived))
+	before := skillStateNamed(t, s, uid, "tidy")
+	for _, status := range []string{SkillActive, SkillArchived} {
+		for _, from := range []string{"", agent} {
+			if kept, err := s.KeepNewSkillsFor(uid, []string{"tidy"}, status, from, time.Now()); !errors.Is(err, ErrSkillNotNew) {
+				t.Fatalf("%s from %q: %+v %v", status, from, kept, err)
+			}
+		}
+	}
+	if after := skillStateNamed(t, s, uid, "tidy"); !reflect.DeepEqual(after, before) {
+		t.Fatalf("the refused decision changed the draft: %+v, was %+v", after, before)
+	}
+	neverSent(t, s, uid, "tidy", "a refused Keep")
+	if found, err := s.NewOnMachinesFor(uid); err != nil || len(found) != 0 {
+		t.Fatalf("offered as new: %+v %v", found, err)
+	}
+
+	if err := s.DeleteHostedSkill(uid, "tidy", ""); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := s.NewOnMachinesFor(uid); err != nil || len(found) != 1 {
+		t.Fatalf("new once the draft is gone: %+v %v", found, err)
+	}
+	kept, err := s.KeepNewSkillsFor(uid, []string{"tidy"}, SkillActive, "", time.Now())
+	if err != nil || kept[0].Item == draft.ItemID {
+		t.Fatalf("kept: %+v %v", kept, err)
+	}
+	neverSent(t, s, uid, "tidy", "kept, with no copy of its files yet")
+}

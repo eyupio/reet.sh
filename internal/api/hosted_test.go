@@ -744,3 +744,38 @@ func TestHostedDraftNeedsNoUsernameAndStartsWithItsStatus(t *testing.T) {
 		t.Fatalf("switched on: %+v %v", d, err)
 	}
 }
+
+// A machine has its own skill by the name of a draft that is off. Nothing a machine sends, and neither decision about
+// a new skill, by the route or by an agent, touches the draft or sends it out.
+func TestKeepLeavesADraftOfTheNameAlone(t *testing.T) {
+	e := newReconcileEnv(t)
+	code, raw := e.owner(t, "PUT", "/api/v2/hosting/skills/reet-tidy", `{"content":"---\nname: reet-tidy\ndescription: A skill.\n---\n\nHalf written.\n","files":{},"status":"archived"}`)
+	var draft store.HostedSkill
+	if code != 200 || json.Unmarshal([]byte(raw), &draft) != nil {
+		t.Fatalf("save: %d %s", code, raw)
+	}
+	e.poll(t, "", true)
+	e.report(t, e.agent.ID, store.SkillReportEntry{Folder: "~/.agents/skills", Name: "reet-tidy", State: "unknown", Digest: strings.Repeat("a", 64)})
+	e.scanImport(t, []string{"reet-tidy"})
+	for _, action := range []string{"keep", "archive"} {
+		if code, raw = e.owner(t, "POST", "/api/v2/skills/new", `{"names":["reet-tidy"],"action":"`+action+`"}`); code != 409 || !strings.Contains(raw, `"code":"not-new"`) {
+			t.Fatalf("%s: %d %s", action, code, raw)
+		}
+	}
+	e.settle()
+	if requests, _, err := e.st.RemoteImportsFor(e.uid); err != nil || len(requests) != 0 {
+		t.Fatalf("the machine was asked for its files: %+v %v", requests, err)
+	}
+	if it := e.item(t, draft.ItemID); it.Status != "archived" {
+		t.Fatalf("the draft: %+v", it)
+	}
+	if code, raw = e.owner(t, "GET", "/api/v2/hosting", ""); code != 200 || !strings.Contains(raw, "Half written.") {
+		t.Fatalf("the draft's text: %d %s", code, raw)
+	}
+	if d, err := e.st.DesiredSkillsFor(e.uid, time.Now().Add(time.Minute)); err != nil || len(d.Active) != 0 || len(d.Remove) != 0 {
+		t.Fatalf("machines are told %+v %v", d, err)
+	}
+	if p := e.page(t, "archived"); len(p.NewOnMachines) != 0 || p.row(t, "reet-tidy").Status != "archived" {
+		t.Fatalf("page: %+v", p)
+	}
+}

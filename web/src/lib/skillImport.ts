@@ -117,7 +117,8 @@ function parseScalar(raw: string): string {
   if (value.startsWith("'") && value.endsWith("'")) {
     return value.slice(1, -1).replace(/''/g, "'")
   }
-  return value.replace(/\s+#.*$/, '').trim()
+  const plain = value.replace(/\s+#.*$/, '').trim()
+  return /^(?:~|null|Null|NULL)$/.test(plain) ? '' : plain
 }
 
 function parseYamlFields(yaml: string): Record<string, string> {

@@ -53,9 +53,26 @@ test('a header that cannot be read simply is edited as the plain file, and never
   }
 })
 
+test('a header another line of which cannot be YAML is edited as the plain file', () => {
+  const licence = value => md.replace('license: MIT', `license: ${value}`)
+  for (const bad of ['a: b', 'a:', '"MIT', "'MIT", '"MIT" or later', "'it's'", '[a, b', '{a: b', '[a]]', '["a]', '[a # b]', '- MIT', '@me', '% done', '`MIT`', '*.md']) {
+    assert.equal(readDraft(licence(bad)), null, bad)
+    assert.equal(writeDraft(licence(bad), { name: 'neat' }), licence(bad))
+  }
+  for (const good of ['', 'MIT # see: the file', '# see: the file', 'https://example.com', '12:30', "it's", '"a: b" # c', '"\\x41 \\" ["', "'it''s: ['", '[a, "]", b] # [', "[it's, that's]", '{a: [b, c]}', '&x a', '!!str a',
+    '\n  owner: sam', '\n- a\n- b', '|\n  a: b\n  "c', '>-\n  a: [', '"MIT\n  or later"', '[a,\n  b]'])
+    assert.deepEqual(readDraft(licence(good))?.also, ['license', 'metadata'], good)
+})
+
 test('a quoted value is read as it was written, here and on import', () => {
   assert.equal(parseFrontmatter(md.replace('Tidy things.', '"back\\\\new \\u00e9"')).fields.description, 'back\\new é')
   assert.equal(parseFrontmatter(md.replace('Tidy things.', '"\\x41 \\"b\\""')).fields.description, '\\x41 "b"')
+})
+
+test('a bare null is empty, as it is to the server', () => {
+  for (const value of ['null', '~', 'NULL', 'null # later']) assert.equal(parseFrontmatter(md.replace('Tidy things.', value)).fields.description, '', value)
+  for (const value of ['null', '~']) assert.equal(readDraft(md.replace('Tidy things.', value)).description, '', value)
+  assert.equal(readDraft(md.replace('Tidy things.', '"null"')).description, 'null')
 })
 
 test('what is missing is said field by field, in the order of the page', () => {
@@ -67,7 +84,7 @@ test('what is missing is said field by field, in the order of the page', () => {
   assert.equal(missingFromDraft({ ...whole, description: ' ' }).field, 'description')
   // The server counts bytes.
   assert.equal(missingFromDraft({ ...whole, description: 'é'.repeat(512) }), null)
-  assert.equal(missingFromDraft({ ...whole, description: 'é'.repeat(513) }).field, 'description')
+  assert.deepEqual(missingFromDraft({ ...whole, description: 'é'.repeat(513) }), { field: 'description', says: 'Shorten “When should an agent use it?” to save this' })
   assert.deepEqual(missingFromDraft({ ...whole, body: '\n ' }), { field: 'body', says: 'Write some instructions to save this' })
 })
 

@@ -219,6 +219,9 @@ func (s *server) runSkillCopies(uid int64) {
 	if err := s.st.PurgeDeletedSkillsFor(uid, time.Now()); err != nil {
 		log.Printf("skill copies: purge: %v", err)
 	}
+	if err := s.st.CopyWrittenSkillsFor(uid); err != nil {
+		log.Printf("skill copies: written skills: %v", err)
+	}
 	needs, unsourced, err := s.st.SkillCopyPlanFor(uid)
 	if err != nil {
 		log.Printf("skill copies: %v", err)

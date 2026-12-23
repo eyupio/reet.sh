@@ -128,8 +128,10 @@ func (s *Store) SkillSourceFor(uid int64, item string) (r ref.Ref, ok bool, err 
 // recorded (or only SkillNoSourceProblem, which it clears once a source appears): those reet can fetch, those a machine can send, and the Active
 // ones with neither. It walks every such skill, so a caller that needs both
 // lists takes them from one plan (MarkSkillsUnsourcedFor takes the second).
+// A skill the person wrote is in neither: its copy is made from its own text
+// (CopyWrittenSkillsFor), and other files would take that text's place.
 func (s *Store) SkillCopyPlanFor(uid int64) (needs []SkillCopyNeed, unsourced []string, err error) {
-	rows, err := s.db.Query(`SELECT id,name,status,copy_problem,copy_skip FROM library_items WHERE user_id=? AND item_type=? AND deleted_at=0 AND revision_id='' AND copy_problem IN ('',?) ORDER BY lower(name),id`, uid, LibrarySkill, SkillNoSourceProblem)
+	rows, err := s.db.Query(`SELECT id,name,status,copy_problem,copy_skip FROM library_items WHERE user_id=? AND item_type=? AND deleted_at=0 AND origin<>'written' AND revision_id='' AND copy_problem IN ('',?) ORDER BY lower(name),id`, uid, LibrarySkill, SkillNoSourceProblem)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -192,6 +192,9 @@ func hostedFromHeadTx(tx *sql.Tx, uid int64, item, slug string, published bool) 
 	if err == nil && published {
 		err = publishUsernameTx(tx, uid)
 	}
+	if err == nil {
+		err = hostedTextKeptTx(tx, uid, slug)
+	}
 	if err != nil {
 		return err
 	}
@@ -219,6 +222,28 @@ func hostedFromHeadTx(tx *sql.Tx, uid int64, item, slug string, published bool) 
 	}
 	_, err = tx.Exec(`INSERT INTO library_hosted_editor_digests VALUES(?,?,?) ON CONFLICT(user_id,slug) DO UPDATE SET digest=excluded.digest`, uid, slug, editor.Digest)
 	return err
+}
+
+// hostedTextKeptTx is ErrPrivateSkillConflict while the text Write a skill
+// holds for slug has no private copy (its save found no room, say). That text
+// is nowhere else, so nothing may take its place until it is copied.
+func hostedTextKeptTx(tx *sql.Tx, uid int64, slug string) error {
+	written, err := scanHosted(tx.QueryRow(`SELECT `+hostedCols+` FROM hosted_skills h WHERE user_id=? AND slug=? AND `+hostedWritten, uid, slug))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var kept string
+	err = tx.QueryRow(`SELECT COALESCE(e.digest,b.digest) FROM hosted_sync_sources b LEFT JOIN library_hosted_editor_digests e ON e.user_id=b.user_id AND e.slug=b.slug WHERE b.user_id=? AND b.slug=?`, uid, slug).Scan(&kept)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if m, e := skillbundle.FromContents(hostedContentFiles(written)); e != nil || m.Digest != kept {
+		return ErrPrivateSkillConflict
+	}
+	return nil
 }
 
 // HostedSkillImportedFrom is the original link of a published skill that was

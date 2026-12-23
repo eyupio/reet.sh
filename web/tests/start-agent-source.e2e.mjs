@@ -153,7 +153,7 @@ try {
   await expect(sourceOf(dialog)).toBeVisible()
   await expect(sourceOf(dialog)).toHaveValue('')
   await sourceOf(dialog).selectOption('cline-pass')
-  await expect(dialog.getByText('Starts Cline using ClinePass in', { exact: false })).toBeVisible()
+  await expect(dialog.getByRole('list', { name: 'What happens when you press Start', exact: true })).toContainText('Cline using ClinePass')
   await start(dialog)
   await page.waitForURL(new RegExp(`session=${S}`))
   expect(state.create).toMatchObject({ tool: 'cline', provider: 'cline-pass' })

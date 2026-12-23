@@ -29,15 +29,15 @@ Worth knowing.
 - "Starts in <folder>." is gone: the Code step names the folder.
 - A chat in a saved repository also gets a worktree of its own: the controller adds it (`isolateWorktree`). So the plan
   says "New worktree" for a chat too.
-
 - The Skills step says "As set for <host>", not that skills will arrive: a VM takes its host's skill mode, and a newly
   added machine starts on Scan only, which gives its VMs none. The form does not know the mode. Part 2 can.
-- Found, not changed: for a chat in a saved repository the form offers "GitHub's latest" or "This machine's copy", and
-  sends the choice only for a terminal (`launch.pullLatest`). It was so before.
+- For a chat in a saved repository the form offered "GitHub's latest" or "This machine's copy" and sent the choice only
+  for a terminal. It is sent for both now (`launch.pullLatest`); the controller already honoured it.
 
 A second reader checked the change against the code and found twelve points. Eleven were right and are settled here; the
 steps' untrue cases (the skills, the agent, the worktree, the base branch) were the ones that mattered.
 
-Not checked. A real phone or screen reader, or forced colours on Windows (the rule for them was looked at in Chromium). All pictures are from Chromium with made-up accounts.
+Not checked. A real phone or screen reader, or forced colours on Windows (the rule for them was looked at in Chromium).
+All pictures are from Chromium with made-up accounts.
 
 Next. Part 2: the server carries the start, so closing the page no longer loses it.

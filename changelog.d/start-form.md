@@ -4,3 +4,5 @@
   before it edits a file when you have chosen YOLO.
 - **You say you trust the folder**: an OpenCode or Google Antigravity chat runs what the folder brings with it, such as
   plugins, so Start an agent now asks you to tick **I trust this folder** first, as Home already does.
+- **Two choices in Start an agent now do what they say**: YOLO confirmed for a new microVM is asked for again if you
+  switch to **On the machine**, and **GitHub's latest** is now used for a chat, where it was offered and ignored.

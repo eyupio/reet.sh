@@ -830,16 +830,16 @@
    if (onProject) launch.projectId = chosenProject.id
    if (onProject && withChosen.length) launch.with = withChosen.map(p => ({ projectId: p.id, label: withPicks[p.id]! }))
    // A chosen project that is a repository always starts in a worktree of its own, from its own base branch: the
-   // controller isolates such a start whatever the project's worktree setting says, so the dialog asks for it too and
-   // the latest-code choice travels with it. A project that is not a repository, or a chat, keeps its own folder, and
-   // so does a copy of a project's folder in a VM: its work is the work that comes back.
+   // controller isolates such a start whatever the project's worktree setting says, so the dialog asks for it too. A
+   // chat leaves that to the controller, and the latest-code choice travels with either. A project that is not a
+   // repository keeps its own folder, and so does a copy of a project's folder in a VM: its work is what comes back.
    if (onProject && !structured && chosenProject?.isRepo && !chosenProject.copiedFrom && machine.capabilities?.worktree) {
     launch.worktree = crypto.randomUUID().replaceAll('-', '')
     launch.project = projectSlug(chosenProject.name)
     const base = chosenProject.baseBranch || accountDefaults?.defaultBaseBranch || ''
     if (base) launch.base = base
-    if (latestOverride !== null) launch.pullLatest = latestOverride
    }
+   if (launchesInWorktree && latestOverride !== null) launch.pullLatest = latestOverride
    const host = machine.host, agent = machine.agentId
    // Starting from GitHub's latest means the base check has nothing to warn about: the worktree is cut from GitHub's
    // commit, whatever the machine's own branch holds.

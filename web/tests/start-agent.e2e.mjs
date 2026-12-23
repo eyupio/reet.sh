@@ -1449,6 +1449,20 @@ try{
  const latestBody=JSON.parse(posts.at(-1))
  expect(latestBody).toMatchObject({agentId:A,dir:PROJECT_DIR,base:'main',pullLatest:true,projectId:PROJECT_ID})
  expect(latestBody.worktree).toMatch(/^[0-9a-f]{32}$/)
+ // A chat there gets a worktree too, made by the controller, so the choice it is offered goes with it.
+ Object.assign(tmachines[0].capabilities,{acp:true,acpAgents:[{tool:'codex',adapter:'codex-acp',state:'available',minimumVersion:'2.6.0'}]})
+ d=await openAt(A);p=parts(d)
+ await p.project.selectOption(PROJECT_ID)
+ await d.getByRole('button',{name:/GitHub’s latest/}).click()
+ await p.pick('Codex')
+ await expect(d.getByLabel('Session',{exact:true})).toHaveValue('reet')
+ await p.prompt.fill('update the readme')
+ await p.start.click()
+ await expect.poll(()=>posts.length).toBe(latestPosts+2)
+ const latestChat=JSON.parse(posts.at(-1))
+ expect(latestChat).toMatchObject({tool:'codex',structured:true,pullLatest:true,projectId:PROJECT_ID})
+ expect(latestChat).not.toHaveProperty('worktree')
+ delete tmachines[0].capabilities.acp;delete tmachines[0].capabilities.acpAgents
  // While the machine is asked where that worktree would start, the dialog is as locked as while it starts: nothing
  // can be changed that the start already under way would not carry.
  let releaseBase;baseHold=new Promise(resolve=>{releaseBase=resolve})

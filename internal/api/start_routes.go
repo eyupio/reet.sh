@@ -20,7 +20,8 @@ type startSession struct {
 	Title   string `json:"title"`
 }
 
-// startView is a start as the browser reads it. The prompt is in Launch and nowhere else.
+// startView is a start as the browser reads it. The prompt is in Launch. The title of a start nobody named is made from
+// its prompt, as a session's is.
 type startView struct {
 	RequestID  string        `json:"requestId"`
 	State      string        `json:"state"` // starting|paused|stopping|started|failed|stopped

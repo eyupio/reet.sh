@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"path"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalbroker"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
@@ -60,6 +62,7 @@ const (
 	// sentenceStartNotHeld is the browser's, which has no request_id to be told of.
 	sentenceStartNotHeld = "reet no longer holds this start. If its session began, it is under Sessions."
 	sentenceStartStopped = "This start was stopped."
+	sentenceShuttingDown = "reet is shutting down."
 	sentenceAgentLost    = "That machine didn't start the agent. Check its terminal settings on that machine and try again."
 	sentenceShellLost    = "That machine didn't open the terminal. Check its terminal settings on that machine and try again."
 )
@@ -365,7 +368,7 @@ func (s *server) startAgentSession(uid int64, in sessionStartInput) (sessionStar
 	case errors.Is(err, errStartUnsaved):
 		return refused("reet could not save the start just now. Try again.")
 	case err != nil:
-		return refused("reet is shutting down.")
+		return refused(sentenceShuttingDown)
 	case !fresh:
 		return answer(h)
 	}
@@ -408,14 +411,15 @@ func (s *server) holdStart(uid int64, in sessionStartInput, plan sessionPlan) (h
 	}
 	if err := s.st.ReserveSessionStartFor(uid, in.RequestID); err != nil {
 		s.sessionStarts.drop(key)
-		return heldStart{}, false, errStartUnsaved
+		return heldStart{}, false, fmt.Errorf("%w: %w", errStartUnsaved, err)
 	}
 	jobID := ""
 	if plan.job != nil {
 		id, _, freshClone, err := s.clones.start(*plan.job)
 		if err != nil {
-			s.sessionStarts.drop(key)
+			// In this order: an id reserved for a start that is not held reads as one a restart lost.
 			_ = s.st.ForgetSessionStartFor(uid, in.RequestID)
+			s.sessionStarts.drop(key)
 			return heldStart{}, false, err
 		}
 		if freshClone {
@@ -647,7 +651,14 @@ func (s *server) planBrowserStart(uid int64, in sessionStartInput) (sessionPlan,
 	if err != nil {
 		return plan, err
 	}
-	return plan, s.terminals.CheckLaunch(create)
+	if err := s.terminals.CheckLaunch(create); err != nil {
+		return plan, err
+	}
+	if create.Structured && s.st.ChatOffFor(uid, create.Tool) {
+		// The other thing that the account refuses, whatever the machine can do.
+		return plan, terminalbroker.ErrChatOff
+	}
+	return plan, nil
 }
 
 // runSessionStart brings the start h, held under key, to its session: it waits for its clone or wakes its VM, and then
@@ -670,6 +681,9 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 			why := createFailure{Code: job.code, Sentence: err.Error()}
 			switch {
 			case fromBrowser:
+				if errors.Is(err, context.Canceled) {
+					why.Sentence = sentenceShuttingDown
+				}
 			case job.code == "vm_unsupported":
 				// The machine refused the VM before making one, as when VMs were turned off since it last reported.
 				why.Sentence += plan.onMachine + " Nothing was started."
@@ -703,7 +717,7 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 		note("there", time.Now())
 	}
 	if ctx.Err() != nil {
-		failed(createFailure{Sentence: "reet is shutting down."})
+		failed(createFailure{Sentence: sentenceShuttingDown})
 		return
 	}
 	asked, stages := time.Now(), 0

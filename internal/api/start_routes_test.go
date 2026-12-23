@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -353,6 +354,10 @@ func TestABrowserStartIsRefusedBeforeItsVMIsMade(t *testing.T) {
 	refused("a prompt with no agent", map[string]any{"tool": ""}, 400, "invalid terminal request")
 	refused("a bad desk pane", map[string]any{"deskPane": "no pane"}, 400, "That desk pane can't be used.")
 	refused("a base for a copy, which has no worktree", map[string]any{"from": "folder", "base": "main"}, 400, "invalid terminal request")
+	refused("a chat the account has turned off", map[string]any{"structured": true}, 409, chatOffMessage)
+	if held := f.srv.s.sessionStarts.listed(f.uid); len(held) != 0 {
+		t.Errorf("a refused start is held: %+v", held)
+	}
 
 	rec, _ := f.st.RemoteCapabilitiesRawFor(f.uid, f.agent)
 	caps := browseCaps()
@@ -411,6 +416,17 @@ func TestTheSessionListingCarriesStartsWithoutTheirPrompts(t *testing.T) {
 	}
 	starts, raw := listed(b.cookie)
 	if len(starts) != 1 || starts[0].(map[string]any)["requestId"] != id || starts[0].(map[string]any)["launch"] != nil || strings.Contains(raw, launchTestPrompt) {
+		t.Fatalf("the listing: %s", raw)
+	}
+	// One that nobody named is called after its prompt, as its session will be, and the rest of the prompt is not told.
+	unnamed := heldStart{phase: startStarting, plan: sessionPlan{launch: terminalLaunch{Tool: "claude", Prompt: "Sort the invoices by the day they are due. " + launchTestPrompt}}}
+	key := startKey(f.uid, cloneID())
+	if _, _, err := f.srv.s.sessionStarts.add(key, unnamed); err != nil {
+		t.Fatal(err)
+	}
+	starts, raw = listed(b.cookie)
+	f.srv.s.sessionStarts.drop(key)
+	if len(starts) != 2 || starts[1].(map[string]any)["title"] != "Sort the invoices by the day they are due" || strings.Contains(raw, launchTestPrompt) {
 		t.Fatalf("the listing: %s", raw)
 	}
 	other, err := f.st.CreateUser("starts-other@example.test", "Other", "member", "hash")
@@ -670,5 +686,39 @@ func TestAStartWhoseServerClosesAsksForNoSession(t *testing.T) {
 	sessions, err := f.st.TerminalSessionsFor(f.uid)
 	if got, _ := s.sessionStarts.get(key); got.phase != startFailed || len(f.createsSent()) != 0 || len(sessions) != 0 || err != nil {
 		t.Fatalf("the start %+v, the creates %+v, the sessions %+v %v", got, f.createsSent(), sessions, err)
+	}
+}
+
+// A start still waiting for its clone when the server closes says so in words.
+func TestAStartWaitingForItsCloneWhenTheServerClosesSaysSo(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{})
+	s := f.srv.s
+	job := cloneJob{uid: f.uid, agent: f.agent, host: f.agent, owner: "acme", repo: "site"}
+	clone, _, _, err := s.clones.start(job) // and never run, so it cannot end first
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.clones.active.Done()
+	key := startKey(f.uid, cloneID())
+	h, _, err := s.sessionStarts.add(key, heldStart{in: sessionStartInput{By: "browser"}, phase: startStarting, plan: sessionPlan{job: &job}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.cancel()
+	s.runSessionStart(f.uid, key, clone, h)
+	if got, _ := s.sessionStarts.get(key); got.phase != startFailed || got.failure.Sentence != "reet is shutting down." {
+		t.Fatalf("the start: %+v", got.failure)
+	}
+}
+
+func TestAStartWhoseIDCannotBeSavedKeepsWhy(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{})
+	f.st.Close()
+	_, _, err := f.srv.s.holdStart(f.uid, sessionStartInput{RequestID: cloneID()}, sessionPlan{})
+	if !errors.Is(err, errStartUnsaved) || !strings.Contains(err.Error(), "closed") {
+		t.Fatalf("the error: %v", err)
+	}
+	if held := f.srv.s.sessionStarts.listed(f.uid); len(held) != 0 {
+		t.Fatalf("held all the same: %+v", held)
 	}
 }

@@ -40,18 +40,30 @@ try {
     } })
     await changed.page.goto(`${base}/lists/7`)
     await expect(changed.page.locator('li[data-skill]')).toHaveCount(2)
+    const alert = changed.page.getByRole('alert')
+    const again = alert.getByRole('button', { name: 'Try again' })
     const reload = async () => {
       await changed.page.getByRole('button', { name: 'More for two' }).click()
       await changed.page.getByRole('menuitem', { name: 'Move up' }).click()
-      await changed.page.getByRole('button', { name: 'Reload the list' }).click()
+      await alert.getByRole('button', { name: 'Reload the list' }).click()
     }
-    answer = { status: 500, json: { error: 'The server could not read that list.' } }
+    const refused = answer = { status: 500, json: { error: 'The server could not read that list.' } }
     await reload()
-    await expect(changed.page.getByRole('alert')).toContainText('The server could not read that list.')
+    await expect(alert).toContainText('The server could not read that list.')
+    await expect(alert).not.toContainText('This list changed')
     await expect(changed.page.getByRole('heading', { name: 'Team favourites' })).toBeVisible()
     await expect(changed.page.locator('li[data-skill]')).toHaveCount(2)
-    answer = { status: 404, json: { error: 'That list does not exist.' } }
+    // The message offers the read again, for as long as it fails.
+    answer = { ...detail, skills: [...skills, { ...skills[0], id: 'demo/toolkit/three', name: 'three' }], skillCount: 3 }
+    await again.click()
+    await expect(changed.page.locator('li[data-skill]')).toHaveCount(3)
+    await expect(alert).toHaveCount(0)
+    await expect(changed.page.getByRole('button', { name: 'More for Team favourites' })).toBeFocused()
+    answer = refused
     await reload()
+    await expect(again).toBeVisible()
+    answer = { status: 404, json: { error: 'That list does not exist.' } }
+    await again.click()
     await expect(changed.page.getByRole('heading', { name: 'That list is not here.' })).toBeVisible()
     await changed.context.close()
   }

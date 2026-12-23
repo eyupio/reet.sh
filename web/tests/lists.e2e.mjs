@@ -935,12 +935,12 @@ try {
     await context.close()
   }
 
-  // More than a hundred go a hundred at a time. When a hundred is refused the list is read again, and the page says how
-  // many went and why the rest did not. The whole list goes to the library as the whole list, without naming each skill.
+  // Many go in parts: a hundred at a time to the library, and fifty at a time off the list, whose ids travel in the
+  // address. When a part is refused the list is read again, and the page says how many went and why the rest did not.
   if (run('more than a hundred')) {
     const names = Array.from({ length: 150 }, (_, i) => `skill-${String(i).padStart(3, '0')}`)
     const refusal = { status: 404, json: { error: 'that skill is not on this list' } }
-    const { routes: mocked, sent } = serve({ skills: names.map(name => entry(name)), skillCount: 150 }, { remove: n => (n === 2 ? refusal : undefined), shelf: n => (n === 3 ? refusal : undefined) })
+    const { routes: mocked, sent } = serve({ skills: names.map(name => entry(name)), skillCount: 150 }, { remove: n => (n === 2 ? refusal : undefined), shelf: n => (n === 4 ? refusal : undefined) })
     const { context, page, errors } = await openWorkspace(browser, { width: 1440, routes: mocked })
     await page.goto(`${base}/lists/7`)
     const chooseAll = async () => { await tick(page, 'skill-149').check(); await bar(page).getByRole('button', { name: /^Select all/ }).click() }
@@ -948,25 +948,26 @@ try {
     await chooseAll()
     await add()
     await expect(page.getByText(/^Added 150 skills to your library/)).toBeVisible()
-    expect(sent).toEqual([['shelf', { status: 'active' }]])
+    expect(sent.map(([, body]) => body.ids), 'each one chosen is named').toEqual([names.slice(0, 100).map(demo), names.slice(100).map(demo)])
     await expect(bar(page)).toHaveCount(0)
     await chooseAll()
     await tick(page, 'skill-000').uncheck()
     await add()
     const alert = page.getByRole('alert')
     await expect(alert).toContainText('Added 100 skills to your library. The rest were not added: that skill is not on this list')
-    expect(sent.slice(1).map(([, body]) => body.ids.length)).toEqual([100, 49])
+    expect(sent.slice(2).map(([, body]) => body.ids.length)).toEqual([100, 49])
     await bar(page).getByRole('button', { name: 'Remove' }).click()
     await page.getByRole('dialog', { name: 'Remove 149 skills from this list?' }).getByRole('button', { name: 'Remove', exact: true }).click()
-    await expect(alert).toContainText('Removed 100 of 149 skills. The rest were not removed: that skill is not on this list')
-    expect(sent.slice(3).map(([, ids]) => ids.length)).toEqual([100, 49])
-    await expect(entries(page)).toHaveCount(50)
-    await expect(bar(page), 'what is left stays chosen').toContainText('49 selected')
+    await expect(alert).toContainText('Removed 50 of 149 skills. The rest were not removed: that skill is not on this list')
+    expect(sent.slice(4).map(([, ids]) => ids.length)).toEqual([50, 50])
+    await expect(entries(page)).toHaveCount(100)
+    await expect(bar(page), 'what is left stays chosen').toContainText('99 selected')
     expect(errors).toEqual([])
     await context.close()
   }
 
-  // Adding what is chosen, or one skill from its row, asks as Add all does and sends only those.
+  // Adding what is chosen, or one skill from its row, asks as Add all does and sends only those, even when they are every
+  // skill the page shows: the list may have gained others since. Only Add all takes the list as the server has it.
   if (run('add some to my library')) {
     let held = []
     const { routes: mocked, sent } = serve({}, { routes: { '/api/skills': () => library(...held)['/api/skills'], '/api/v2/skills': skillsPageOf([], 'active', { machines: 3 }) } })
@@ -992,6 +993,96 @@ try {
     expect(sent.slice(1)).toEqual([['shelf', { status: 'active', ids: [demo('release-notes')] }]])
     await expect(more(page, 'release-notes')).toBeFocused()
     expect(errors).toEqual([])
+    await context.close()
+
+    const only = serve({ skills: [entry('code-review')], skillCount: 1 })
+    const single = await openWorkspace(browser, { width: 1440, routes: only.routes })
+    await single.page.goto(`${base}/lists/7`)
+    await expect(entries(single.page)).toHaveCount(1)
+    only.list.skills = three()
+    await row(single.page, 'code-review').getByRole('button', { name: 'Add to my library: code-review' }).click()
+    await single.page.getByRole('dialog', { name: 'Add 1 skill to your library?' }).getByRole('button', { name: 'Add', exact: true }).click()
+    await expect(single.page.getByText(/^Added 1 skill to your library/)).toBeVisible()
+    await single.page.getByRole('button', { name: 'Add all to my library' }).click()
+    await single.page.getByRole('dialog').getByRole('button', { name: 'Add all', exact: true }).click()
+    await expect(single.page.getByText(/^Added 3 skills to your library/)).toBeVisible()
+    expect(only.sent).toEqual([['shelf', { status: 'active', ids: [demo('code-review')] }], ['shelf', { status: 'active' }]])
+    await single.context.close()
+  }
+
+  // What is confirmed while another change is on its way waits for it, then goes. When the first is refused the second
+  // still goes, and what it answers joins the refusal instead of covering it.
+  if (run('one change after another')) {
+    const slow = async answer => {
+      let release
+      const gate = new Promise(resolve => { release = () => resolve(answer) })
+      const { routes: mocked, sent } = serve({}, { order: () => gate })
+      const opened = await openWorkspace(browser, { width: 1440, routes: mocked })
+      await opened.page.goto(`${base}/lists/7`)
+      await pickItem(opened.page, 'api-design', 'Move up')
+      await expect.poll(() => sent.length).toBe(1)
+      return { ...opened, sent, release, asked: () => sent.map(([name]) => name) }
+    }
+    const remove = async page => {
+      await tick(page, 'release-notes').check()
+      await bar(page).getByRole('button', { name: 'Remove' }).click()
+      await page.getByRole('dialog', { name: 'Remove 1 skill from this list?' }).getByRole('button', { name: 'Remove', exact: true }).click()
+    }
+    {
+      const { page, context, errors, sent, release, asked } = await slow()
+      await remove(page)
+      await expect(bar(page).getByRole('button', { name: 'Remove' }), 'the focus waits where it was').toBeFocused()
+      await page.waitForTimeout(300)
+      expect(asked(), 'one at a time').toEqual(['order'])
+      release()
+      await expect(page.getByText('Removed release-notes from the list.')).toBeVisible()
+      expect(sent.at(-1)).toEqual(['remove', [demo('release-notes')]])
+      expect(await order(page)).toEqual(['code-review', 'api-design'])
+      await expect(bar(page)).toHaveCount(0)
+      await expect(more(page, 'api-design'), 'then goes to a skill beside it').toBeFocused()
+      expect(errors).toEqual([])
+      await context.close()
+    }
+    {
+      const { page, context, release, asked } = await slow({ status: 409, json: { error: 'This list changed. Reload to see it as it is now.', code: 'list_changed' } })
+      await remove(page)
+      release()
+      const alert = page.getByRole('alert')
+      await expect(alert).toContainText('This list changed. Reload to see it as it is now. Removed release-notes from the list.')
+      await expect(alert.getByRole('button', { name: 'Reload the list' })).toBeVisible()
+      expect(await order(page)).toEqual(['code-review', 'api-design'])
+      expect(asked()).toEqual(['order', 'remove'])
+      await context.close()
+    }
+    // Adding: one skill from its row, what is chosen, then the whole list.
+    {
+      const { page, context, errors, sent, release, asked } = await slow()
+      const confirm = async (button, name) => {
+        await button.click()
+        await page.getByRole('dialog').getByRole('button', { name, exact: true }).click()
+      }
+      await confirm(row(page, 'code-review').getByRole('button', { name: 'Add to my library: code-review' }), 'Add')
+      await tick(page, 'api-design').check()
+      await confirm(bar(page).getByRole('button', { name: 'Add to my library' }), 'Add')
+      await confirm(page.getByRole('button', { name: 'Add all to my library' }), 'Add all')
+      expect(asked()).toEqual(['order'])
+      release()
+      await expect(page.getByText(/^Added 3 skills to your library/)).toBeVisible()
+      expect(sent.slice(1).map(([, body]) => body)).toEqual([{ status: 'active', ids: [demo('code-review')] }, { status: 'active', ids: [demo('api-design')] }, { status: 'active' }])
+      expect(errors).toEqual([])
+      await context.close()
+    }
+  }
+
+  // A deleted list leaves the person on the page of their lists.
+  if (run('delete a list')) {
+    const { routes: mocked } = serve()
+    const { context, page } = await openWorkspace(browser, { width: 1440, routes: { ...routes(), ...mocked } })
+    await page.goto(`${base}/lists/7`)
+    await pickItem(page, 'Team essentials', 'Delete list')
+    await page.getByRole('dialog', { name: 'Delete this list?' }).getByRole('button', { name: 'Delete list' }).click()
+    await expect(page.getByRole('heading', { level: 1, name: 'Lists' })).toBeVisible()
+    expect(new URL(page.url()).pathname).toBe('/shared')
     await context.close()
   }
 

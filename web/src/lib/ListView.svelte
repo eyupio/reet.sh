@@ -27,7 +27,8 @@
   let error = $state('')
   // Only a refusal that says the list is absent or private reads as "not here"; a failed read can be tried again.
   let gone = $state(false)
-  let busy = $state(false)
+  let waiting = $state(0)
+  const busy = $derived(waiting > 0)
   // The person's library, null until it has been read. A list skill they have comes from reet's copy, so it offers Copy
   // prompt and is left out of the install commands, which name each original.
   let library = $state.raw<Skill[] | null>(null)
@@ -45,9 +46,10 @@
   // What the bulk bar covers at the foot of the page, which the messages sit above.
   let clearance = $state(0)
 
-  // One message at a time: a success must never cover a failure's way out.
+  // One message at a time. What is said while a refusal is still showing joins it, so nothing covers a failure or its way
+  // out. Asking for something new clears both.
   let notice = $state.raw<{ text: string; undo?: () => void } | null>(null)
-  let failed = $state.raw<{ text: string; changed: boolean } | null>(null)
+  let failed = $state.raw<{ text: string; retry: string } | null>(null)
   let saidCount = $state(0)
   let byHand = $state.raw<{ title: string; text: string; opener: HTMLElement | null } | null>(null)
 
@@ -84,40 +86,54 @@
     }
   })
 
+  const joined = (text: string) => (failed ? `${failed.text.replace(/\.?$/, '.')} ${text}` : text)
+
   function say(text = '', undo?: () => void) {
-    failed = null
-    notice = text ? { text, undo } : null
+    if (text && failed) failed = { ...failed, text: joined(text) }
+    else {
+      failed = null
+      notice = text ? { text, undo } : null
+    }
     saidCount++
   }
 
-  function fail(e: unknown) {
-    say()
-    // Somebody else changed the list first: the way out is to read it again.
-    failed = { text: e instanceof Error ? e.message : String(e), changed: e instanceof ApiError && e.code === 'list_changed' }
+  /** `retry` names the button that reads the list again. It is offered too when somebody else changed the list first. */
+  function fail(e: unknown, retry = e instanceof ApiError && e.code === 'list_changed' ? 'Reload the list' : '') {
+    notice = null
+    failed = { text: joined(e instanceof Error ? e.message : String(e)), retry: failed?.retry || retry }
+    saidCount++
     onerror?.(e)
   }
 
-  /** Sends one change at a time and says what it answers. False when it was refused, or another is on its way. */
+  // One at a time, in the order asked: what is confirmed while a change is on its way waits for it, then goes.
+  let last: Promise<unknown> = Promise.resolve()
+  function inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const turn = last.then(work)
+    last = turn.catch(() => {})
+    return turn
+  }
+
+  /** Sends a change once those before it are answered, and says what it answers. False when it was refused. */
   async function change(work: () => Promise<string | void>, undo?: () => void): Promise<boolean> {
-    if (busy) return false
-    busy = true
+    waiting++
     say()
     try {
-      say((await work()) || '', undo)
+      const done = await inTurn(work)
+      if (done) say(done, undo)
       return true
     } catch (e) {
       fail(e)
       return false
     } finally {
-      busy = false
+      waiting--
     }
   }
 
-  /** A hundred at a time is the most the server takes. When some are refused, the list is read again and the refusal says how far it got. */
-  async function inBatches(ids: string[], send: (ids: string[]) => Promise<void>, unfinished: () => string) {
+  /** The server takes a hundred at most. When some are refused, the list is read again and the refusal says how far it got. */
+  async function inBatches(ids: string[], send: (ids: string[]) => Promise<void>, unfinished: () => string, size = 100) {
     let sent = 0
     try {
-      for (; sent < ids.length; sent += 100) await send(ids.slice(sent, sent + 100))
+      for (; sent < ids.length; sent += size) await send(ids.slice(sent, sent + size))
     } catch (e) {
       await getList(id).then(apply, () => {})
       if (sent && e instanceof Error) e.message = `${unfinished()}: ${e.message}`
@@ -168,9 +184,10 @@
   async function load() {
     loading = true
     error = ''
+    const told = saidCount
     try {
-      const read = await getList(id)
-      say()
+      // The message this answers goes. What a change on its way has said meanwhile stays.
+      const read = await inTurn(() => getList(id)).finally(() => { if (saidCount === told) say() })
       apply(read)
       gone = false
       openAsked()
@@ -179,7 +196,7 @@
       error = e instanceof Error ? e.message : String(e)
       if (gone) detail = null
       // What was showing stays, and the message says it could not be read again.
-      if (detail) fail(e)
+      if (detail) fail(e, 'Try again')
       else onerror?.(e)
     } finally {
       loading = false
@@ -218,15 +235,16 @@
   // Adding to the library asks first: how many skills, on how many machines (null when that could not be read).
   let asking = $state.raw<{ count: number; machines: number | null; whole: boolean; answer: (status: AddStatus | null) => void } | null>(null)
 
-  /** Asks, then adds every skill of the list or the ones named. Answers whether they were added. */
+  let asks = 0
+
+  /** Asks, then adds the skills named, or without any the whole list as the server has it. Answers whether they were added. */
   async function addToLibrary(some?: string[]): Promise<boolean> {
-    if (!detail || busy) return false
-    // Every skill of the list is the list: it goes without naming each one.
-    const ids = some && some.length < detail.skills.length ? some : null
+    if (!detail) return false
     say()
-    busy = true
-    const question = await addAllQuestion(ids ? { ...detail, skills: detail.skills.filter((s) => ids.includes(s.id)) } : detail)
-    busy = false
+    const ask = ++asks
+    const question = await addAllQuestion(some ? { ...detail, skills: detail.skills.filter((s) => some.includes(s.id)) } : detail)
+    // Pressed again meanwhile: only the last press asks.
+    if (ask !== asks) return false
     if (question.count === 0) {
       say(addedNotice(0, 'active'))
       return false
@@ -236,7 +254,7 @@
     if (!status) return false
     let added = 0
     const done = await change(async () => {
-      if (ids) await inBatches(ids, async (part) => { added += (await addListToShelf(id, status, part)).added }, () => `Added ${skills(added)} to your library. The rest were not added`)
+      if (some) await inBatches(some, async (part) => { added += (await addListToShelf(id, status, part)).added }, () => `Added ${skills(added)} to your library. The rest were not added`)
       else added = (await addListToShelf(id, status)).added
       return addedNotice(added, status)
     })
@@ -264,7 +282,7 @@
 
   async function removeList() {
     confirmDelete = false
-    if (await change(() => deleteList(id))) location.assign('/')
+    if (await change(() => deleteList(id))) location.assign('/shared')
   }
 
   async function addMember(e: SubmitEvent) {
@@ -423,7 +441,7 @@
 
 <!-- Said where it can be seen: what it is about can be far down the page. -->
 <div style:--sync-dock-clearance={clearance ? `calc(${clearance}px + var(--bottom-chrome, 0px))` : undefined}>
-  <FeedbackToast message={failed?.text ?? ''} resetKey={saidCount} tone="bad" actionLabel={failed?.changed ? 'Reload the list' : undefined} onaction={reload} ondismiss={() => (failed = null)} />
+  <FeedbackToast message={failed?.text ?? ''} resetKey={saidCount} tone="bad" actionLabel={failed?.retry} onaction={reload} ondismiss={() => (failed = null)} />
   <FeedbackToast message={notice?.text ?? ''} resetKey={saidCount} actionLabel={notice?.undo ? 'Undo' : undefined} onaction={() => notice?.undo?.()} ondismiss={() => (notice = null)} />
 </div>
 

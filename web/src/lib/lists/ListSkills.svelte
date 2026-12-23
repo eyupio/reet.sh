@@ -24,9 +24,9 @@
     /** How much of the foot of the page the bar covers, in pixels. */
     clearance?: number
     apply: (detail: ListDetail) => void
-    /** Sends one change and says what it answers; false when it was refused, which has been said, or another is on its way. */
+    /** Sends one change, after any on its way, and says what it answers; false when it was refused, which has been said. */
     change: (work: () => Promise<string | void>, undo?: () => void) => Promise<boolean>
-    inBatches: (ids: string[], send: (ids: string[]) => Promise<void>, unfinished: () => string) => Promise<void>
+    inBatches: (ids: string[], send: (ids: string[]) => Promise<void>, unfinished: () => string, size?: number) => Promise<void>
     copy: (text: string, title: string, said: string) => Promise<void>
     addToLibrary: (ids: string[]) => Promise<boolean>
     readLibrary: () => void
@@ -124,10 +124,11 @@
     const gone = detail.skills.filter((s) => ids.includes(s.id))
     let done = 0
     const removed = await change(async () => {
+      // Fifty at a time: the ids travel in the address, and a proxy may refuse one over 8 KB.
       await inBatches(ids, async (part) => {
         apply(await removeListSkill(detail.id, ...part))
         done += part.length
-      }, () => `Removed ${done} of ${counted(ids.length)}. The rest were not removed`)
+      }, () => `Removed ${done} of ${counted(ids.length)}. The rest were not removed`, 50)
       return `Removed ${gone.length === 1 ? gone[0].name : counted(gone.length)} from the list.`
     }, undoable ? () => void putBack(gone[0], before) : undefined)
     if (!removed) return

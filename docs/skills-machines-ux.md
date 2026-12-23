@@ -24,7 +24,7 @@ Each machine is one row: its name, what its skills are doing, processor, memory 
 
 Both pages are a list with the opened row's detail. From 1200 px the detail is a panel beside the list; on a narrower screen it sits under its row. On Machines the panel starts on the first machine and stays shut once closed.
 
-The sort, grouping, filters and row height are kept in the browser and put in the address, so a link shows somebody else the same list. An address wins over what is kept. Search is in the address but is not kept.
+The sort, grouping, filters and row height are kept in the browser and put in the address, so a link shows somebody else the same list. An address wins over what is kept, and does not replace it until you change something. Search is in the address but is not kept.
 
 `/` goes to the page's search (on every other page it opens Jump, which stays in the top bar here), the up and down arrows move between rows, Enter opens one and Escape closes it.
 

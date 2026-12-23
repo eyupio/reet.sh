@@ -118,7 +118,7 @@
     <div class="acts" data-floating-clearance="avoid">
       {#if terminalAccess && agent}
         {#if locked}<button class="btn" type="button" disabled aria-describedby={`${uid}-locked`}>Open terminal</button>{:else}<a class="btn" href={openTerminalHref(agent.id)}>Open terminal</a>{/if}
-        <button class="btn" type="button" disabled={!!reason} aria-describedby={locked ? `${uid}-locked` : reason ? `${uid}-reason` : undefined} onclick={event => onstart(event.currentTarget)}>Start an agent</button>
+        <button class="btn" type="button" data-start={agent.id} disabled={!!reason} aria-describedby={locked ? `${uid}-locked` : reason ? `${uid}-reason` : undefined} onclick={event => onstart(event.currentTarget)}>Start an agent</button>
       {/if}
       {#if canWrite}<button class="btn quiet" type="button" onclick={onsettings}>Settings</button>{/if}
     </div>

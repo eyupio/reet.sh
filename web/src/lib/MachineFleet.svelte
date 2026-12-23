@@ -322,6 +322,15 @@
   }
   // The dialog stays Starting… until the Terminals page arrives, and lets go by itself if it never does.
   const sessionHref = (session: TerminalSession) => `/sessions?agent=${encodeURIComponent(session.agentId)}&session=${encodeURIComponent(session.id)}`
+  // The dialog gives focus back to the button that opened it. A window made wider or narrower meanwhile can have moved that
+  // button between the row and its panel, so then it goes to the one the machine has now.
+  async function startClosed() {
+    const from = startAgent
+    startAgent = null
+    if (!from || from.opener?.isConnected) return
+    await tick()
+    list?.querySelector<HTMLElement>(`[data-start="${CSS.escape(from.agent)}"]`)?.focus()
+  }
   function agentStarted(session: TerminalSession): 'leaving' {
     location.assign(sessionHref(session))
     return 'leaving'
@@ -621,7 +630,7 @@
                 <!-- One set of these per machine: an open one has them in its detail, with their names. -->
                 <div class="quick" data-floating-clearance="avoid">
                   {#if locked}<button class="btn" type="button" disabled aria-describedby={`${rowId}-why`} title="Open terminal"><Icon name="terminal" size={18} /><span class="vh">Open terminal</span></button>{:else}<a class="btn" href={openTerminalHref(enrolled.id)} title="Open terminal"><Icon name="terminal" size={18} /><span class="vh">Open terminal</span></a>{/if}
-                  <button class="btn" type="button" disabled={!!reason} aria-describedby={locked || reason ? `${rowId}-why` : undefined} title={reason && !locked ? reason : 'Start an agent'} onclick={(event) => void beginStart(enrolled.id, event.currentTarget)}><Icon name="agent" size={18} /><span class="vh">Start an agent</span></button>
+                  <button class="btn" type="button" data-start={enrolled.id} disabled={!!reason} aria-describedby={locked || reason ? `${rowId}-why` : undefined} title={reason && !locked ? reason : 'Start an agent'} onclick={(event) => void beginStart(enrolled.id, event.currentTarget)}><Icon name="agent" size={18} /><span class="vh">Start an agent</span></button>
                   {#if locked || reason}<span class="vh" id={`${rowId}-why`}><Sentence text={locked ? LOCKED_SENTENCE : reason} /></span>{/if}
                 </div>
               {/if}
@@ -678,7 +687,7 @@
 {/if}
 {#if cleanup}<DiskCleanupReview health={health.machines.find(item => item.agentId === cleanup?.agent)} now={health.serverNow + healthElapsed} agent={cleanup.agent} host={cleanup.host} {timeZone} {dateFormat} onclose={closeCleanup} />{/if}
 
-{#if startAgent && terminalAccess && terminals}<StartAgentDialog machines={terminals} snapshot={snapshot.machines ?? []} projects={folderProjects} initialAgent={startAgent.agent} opener={startAgent.opener} onstarted={agentStarted} onleavefailed={agentLeaveFailed} onaddmachine={addFromStart(startAgent)} {onsignedout} onclose={() => (startAgent = null)} />{/if}
+{#if startAgent && terminalAccess && terminals}<StartAgentDialog machines={terminals} snapshot={snapshot.machines ?? []} projects={folderProjects} initialAgent={startAgent.agent} opener={startAgent.opener} onstarted={agentStarted} onleavefailed={agentLeaveFailed} onaddmachine={addFromStart(startAgent)} {onsignedout} onclose={() => void startClosed()} />{/if}
 
 {#if commandsFor}
   <MachineCommands

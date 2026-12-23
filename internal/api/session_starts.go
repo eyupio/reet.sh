@@ -386,7 +386,8 @@ func (p sessionPlan) shape() startShape {
 	if j := p.job; j != nil {
 		return startShape{Code: !j.empty, Clone: !j.empty, Skills: j.vm && !j.empty && !shell || p.unskilled, Shell: shell}
 	}
-	return startShape{Code: p.launch.Dir != "" || p.launch.ProjectID != "", Skills: p.unskilled, Shell: shell}
+	// Images travel once the code is there: what the machine does after them is the agent's step, as after a clone.
+	return startShape{Code: p.launch.Dir != "" || p.launch.ProjectID != "", Clone: len(p.launch.images) > 0, Skills: p.unskilled, Shell: shell}
 }
 
 // there is what is noted once the machine a start names is there. Where it asks about skills next, its code is there too;

@@ -74,15 +74,11 @@ func (l *uploadLimits) begin(uid int64) (release func(), reason string) {
 }
 
 // terminalUploadPath names the routes allowed to write a non-JSON body: one
-// session's images, a machine's launch images and a start's.
+// session's images and a machine's launch images.
 func terminalUploadPath(path string) bool {
 	if strings.HasPrefix(path, "/api/v2/machines/") && strings.HasSuffix(path, "/uploads") {
 		id := strings.TrimSuffix(strings.TrimPrefix(path, "/api/v2/machines/"), "/uploads")
 		return id != "" && !strings.Contains(id, "/")
-	}
-	if rest, ok := strings.CutPrefix(path, "/api/v2/terminal/starts/"); ok {
-		id, n, ok := strings.Cut(rest, "/images/")
-		return ok && id != "" && n != "" && !strings.Contains(id+n, "/")
 	}
 	const prefix = "/api/v2/terminal/sessions/"
 	if !strings.HasPrefix(path, prefix) || !strings.HasSuffix(path, "/uploads") {

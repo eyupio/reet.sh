@@ -14,7 +14,7 @@ type stageMark struct {
 // startShape is what a start is made of, which decides the steps it has.
 type startShape struct {
 	Code   bool // has a Code step
-	Clone  bool // a clone or copy fills the Code step
+	Clone  bool // a clone or copy fills the Code step, or images come after it
 	Skills bool // has a Skills step
 	Shell  bool // ends at a plain shell, not an agent
 }

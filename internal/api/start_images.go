@@ -3,6 +3,8 @@ package api
 import (
 	"cmp"
 	"context"
+	"errors"
+	"io/fs"
 	"log"
 	"net/http"
 	"os"
@@ -12,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/terminalbroker"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
@@ -78,6 +81,15 @@ func (set imageSet) size() (n int) {
 func imageFolder(key string) string      { return strings.ReplaceAll(key, "/", "-") }
 func imageFile(key string, n int) string { return imageFolder(key) + "/" + strconv.Itoa(n) }
 
+// logImages says what went wrong with the images' files and the bare cause of it: the errors around that name the file,
+// and with it an account and a start.
+func logImages(what string, err error) {
+	for cause := err; cause != nil; cause = errors.Unwrap(cause) {
+		err = cause
+	}
+	log.Printf("start images: %s: %v", what, err)
+}
+
 // open makes the folder in dir afresh: what an earlier server left in it belongs to starts that went with that server.
 // When it cannot, no image is taken until the server starts again.
 func (im *startImages) open(dir string, starts *sessionStarts) {
@@ -94,7 +106,7 @@ func (im *startImages) open(dir string, starts *sessionStarts) {
 		im.folder, err = data.OpenRoot(startImagesFolder)
 	}
 	if err != nil {
-		log.Printf("start images: a start can be given none until reet starts again: %v", err)
+		logImages("a start can be given none until reet starts again", err)
 	}
 }
 
@@ -133,7 +145,19 @@ func (im *startImages) put(key string, n int, mime string, data []byte) error {
 	if im.folder == nil {
 		return errImagesUnkept
 	}
-	if over := all - maxAccountImageBytes; over > 0 {
+	// Under another name until it is whole and has its room: until then a failure leaves an earlier one, and other
+	// starts' images, as they were.
+	file := imageFile(key, n)
+	part := file + ".part"
+	defer func() { // Once the image is kept there is no such file, and the folder is not empty.
+		_ = im.folder.Remove(part)
+		_ = im.folder.Remove(imageFolder(key))
+	}()
+	err := im.folder.MkdirAll(imageFolder(key), 0o700)
+	if err == nil {
+		err = im.folder.WriteFile(part, data, 0o600)
+	}
+	if over := all - maxAccountImageBytes; err == nil && over > 0 {
 		gone := im.starts.giveUpImages(sizes, over)
 		if gone == nil {
 			return errImagesFull
@@ -142,18 +166,11 @@ func (im *startImages) put(key string, n int, mime string, data []byte) error {
 			im.remove(k)
 		}
 	}
-	// Under another name until it is whole, so that a failure leaves the earlier one as it was.
-	file := imageFile(key, n)
-	err := im.folder.MkdirAll(imageFolder(key), 0o700)
 	if err == nil {
-		err = im.folder.WriteFile(file+".part", data, 0o600)
-	}
-	if err == nil {
-		err = im.folder.Rename(file+".part", file)
+		err = im.folder.Rename(part, file)
 	}
 	if err != nil {
-		_ = im.folder.Remove(file + ".part")
-		_ = im.folder.Remove(imageFolder(key)) // which only goes when it is empty
+		logImages("one could not be kept", err)
 		return errImagesUnkept
 	}
 	set := im.sets[key]
@@ -213,7 +230,8 @@ func (im *startImages) list(key string) (images []startImage) {
 	return images
 }
 
-// read is image n of the start under key, and its type.
+// read is image n of the start under key, and its type. It is errImagesGone when that is there no more; any other error
+// may pass.
 func (im *startImages) read(key string, n int) ([]byte, string, error) {
 	im.mu.Lock()
 	defer im.mu.Unlock()
@@ -222,6 +240,12 @@ func (im *startImages) read(key string, n int) ([]byte, string, error) {
 		return nil, "", errImagesGone
 	}
 	data, err := im.folder.ReadFile(imageFile(key, n))
+	if err != nil {
+		logImages("one could not be read", err)
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		err = errImagesGone
+	}
 	return data, image.Mime, err
 }
 
@@ -234,7 +258,8 @@ func (im *startImages) move(from, to string) {
 	if !ok {
 		return
 	}
-	if im.folder.Rename(imageFolder(from), imageFolder(to)) != nil {
+	if err := im.folder.Rename(imageFolder(from), imageFolder(to)); err != nil {
+		logImages("a start's could not go to its retry", err)
 		im.remove(from) // The new start finds none, and says so.
 		return
 	}
@@ -266,8 +291,8 @@ func (im *startImages) remove(key string) {
 		return
 	}
 	delete(im.sets, key)
-	if im.folder.RemoveAll(imageFolder(key)) != nil {
-		log.Print("start images: some could not be deleted, and stay until reet starts again")
+	if err := im.folder.RemoveAll(imageFolder(key)); err != nil {
+		logImages("some could not be deleted, and stay until reet starts again", err)
 	}
 }
 
@@ -330,7 +355,8 @@ func (s *server) imagesRefused(uid int64, in sessionStartInput) error {
 }
 
 // sendImages puts the images of the start h, held under key, on the machine of launch, whose prompt names them. It
-// sends no more of them once h was stopped, and h fails when one does not arrive.
+// sends no more of them once h was stopped, and h fails when one does not arrive. The time that takes is the last
+// step's: all that is there before it is there.
 func (s *server) sendImages(ctx context.Context, uid int64, key string, h *heldStart, launch *terminalLaunch) {
 	if h.in.Images == 0 || h.launched {
 		return // A create that is sent again names those its machine was sent the first time.
@@ -344,13 +370,23 @@ func (s *server) sendImages(ctx context.Context, uid int64, key string, h *heldS
 	}
 	launch.images = nil
 	for n := range h.in.Images {
-		if now, _ := s.sessionStarts.get(key); now.phase != startStarting {
+		goesOn := false
+		s.sessionStarts.update(key, func(h *heldStart) {
+			if goesOn = h.phase == startStarting; goesOn && n == 0 {
+				h.reachLastStep(false)
+			}
+		})
+		if !goesOn {
 			return
 		}
 		data, mime, err := s.sessionStarts.images.read(key, n)
-		if err != nil {
+		if err == errImagesGone {
 			s.sessionStarts.update(key, func(h *heldStart) { h.imagesGone = true })
-			fail(errImagesGone)
+			fail(err)
+			return
+		}
+		if err != nil {
+			fail(uploadFailure{terminalbroker.ErrUploadFailed})
 			return
 		}
 		call, cancel := context.WithTimeout(ctx, uploadRequestTimeout)

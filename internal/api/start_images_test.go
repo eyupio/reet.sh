@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -111,10 +113,20 @@ func (s *sentImages) waitSent(t *testing.T, n int) {
 // putImage sends image n of start id as its page does, with whatever stands for n.
 func (f *launchAPI) putImage(t *testing.T, cookie, id, n string, image []byte, mime string) (int, map[string]any, string) {
 	t.Helper()
+	return f.putImageFrom(t, "https://reet.example", cookie, id, n, image, mime)
+}
+
+// putImageFrom is putImage from a page of origin, with no such header or no cookie where that is empty.
+func (f *launchAPI) putImageFrom(t *testing.T, origin, cookie, id, n string, image []byte, mime string) (int, map[string]any, string) {
+	t.Helper()
 	r := httptest.NewRequest("PUT", startsPath+"/"+id+"/images/"+n, bytes.NewReader(image))
 	r.Header.Set("Content-Type", mime)
-	r.Header.Set("Origin", "https://reet.example")
-	r.AddCookie(&http.Cookie{Name: sessionCookie, Value: cookie})
+	if origin != "" {
+		r.Header.Set("Origin", origin)
+	}
+	if cookie != "" {
+		r.AddCookie(&http.Cookie{Name: sessionCookie, Value: cookie})
+	}
 	w := httptest.NewRecorder()
 	f.srv.ServeHTTP(w, r)
 	out := map[string]any{}
@@ -733,6 +745,125 @@ func TestAMachineThatTakesNoImagesIsSaidSo(t *testing.T) {
 	})
 }
 
+// While images travel the machine and the code are there, and it is the agent that is waited for. So it stays for what the
+// machine then does, as after a clone.
+func TestImagesTravelInTheAgentsStep(t *testing.T) {
+	type start func(t *testing.T) (f *browseAPI, agent string, ask map[string]any)
+	studio := func(t *testing.T) (*browseAPI, string, map[string]any) {
+		f := serverStarts(t, vmCloneHost{caps: func(caps *terminalproto.Capabilities) { takesUploads(caps); caps.RepoClone = true }})
+		return f, f.agent, onStudio()
+	}
+	named := func(t *testing.T) (*browseAPI, string, map[string]any) {
+		f := serverStarts(t, vmCloneHost{caps: vmReady})
+		vm, caps := f.addVM(t, f.agent, "vm-1"), repoCloneCaps()
+		takesUploads(&caps)
+		f.connect(t, vm.ID, caps)
+		return f, vm.ID, onStudio()
+	}
+	isolated := func(in start) start {
+		return func(t *testing.T) (*browseAPI, string, map[string]any) {
+			f, agent, ask := in(t)
+			ask["worktree"], ask["project"] = worktreeTestRun, worktreeTestProject
+			return f, agent, ask
+		}
+	}
+	for name, c := range map[string]struct {
+		in       start
+		worktree bool
+		ready    string // the steps before the agent's
+	}{
+		"on the machine itself":              {studio, false, "machine done, code done"},
+		"on the machine itself, a worktree":  {isolated(studio), true, "machine done, code done"},
+		"in a VM its person named":           {named, false, "machine done, code done"},
+		"in a VM its person named, worktree": {isolated(named), true, "machine done, code done"},
+		"in a clone on the machine itself": {func(t *testing.T) (*browseAPI, string, map[string]any) {
+			f, agent, _ := studio(t)
+			return f, agent, map[string]any{"where": "machine", "repo": "acme/site", "tool": "claude", "prompt": launchTestPrompt}
+		}, true, "machine done, code done"},
+		"in a VM made for it": {func(t *testing.T) (*browseAPI, string, map[string]any) {
+			f := serverStarts(t, vmCloneHost{caps: vmReady, guest: takesUploads})
+			return f, f.agent, inVM()
+		}, true, "machine done, code done, skills done"},
+		"in a VM made for it, a copy": {func(t *testing.T) (*browseAPI, string, map[string]any) {
+			f := serverStarts(t, vmCloneHost{caps: copying, guest: takesUploads})
+			return f, f.agent, map[string]any{"where": "vm", "from": "folder", "projectId": f.savedLike(t, "").ID, "tool": "claude", "prompt": launchTestPrompt}
+		}, false, "machine done, code done, skills done"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, agent, ask := c.in(t)
+			there, b, arrive := f.takesImages(t), f.browser(), make(chan struct{})
+			arrives := sync.OnceFunc(func() { close(arrive) })
+			t.Cleanup(arrives)
+			there.answers("", func(int) { <-arrive })
+			id := b.attached(t, "a zebra")
+			f.creating(func(terminalproto.Create) terminalproto.Body {
+				// The machine says each stage, and the start shows it before the next.
+				stages := []terminalproto.LaunchStage{terminalproto.StageResolving, terminalproto.StageWorktree, terminalproto.StageStarting}
+				if !c.worktree {
+					stages = slices.Delete(stages, 1, 2)
+				}
+				peer := f.peers[there.sent()[0].Agent]
+				for _, stage := range stages {
+					if err := peer.Receive(terminalproto.Message{Version: terminalproto.Version, Generation: peer.Generation, RequestID: id, Body: &terminalproto.LaunchProgress{Stage: stage}}); err != nil {
+						t.Error(err)
+					}
+					for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+						h, _ := f.srv.s.sessionStarts.get(startKey(f.uid, id))
+						view := f.srv.s.startViewOf(&h, false)
+						if last := view.Steps[len(view.Steps)-1]; last.State == "running" && last.Stage == string(stage) {
+							break
+						}
+						if time.Now().After(deadline) {
+							t.Errorf("the agent's step never said %s: %+v", stage, view.Steps)
+							break
+						}
+					}
+				}
+				return terminalproto.SessionChanged{State: terminalproto.Running}
+			})
+			if code, _, raw := b.posts(t, id, agent, 1, ask); code != http.StatusAccepted {
+				t.Fatal(code, raw)
+			}
+			there.waitSent(t, 1)
+			sent := time.Now().UnixMilli()
+			_, _, raw := b.do(t, b.cookie, "GET", startsPath+"/"+id, "")
+			var view startView
+			if err := json.Unmarshal([]byte(raw), &view); err != nil {
+				t.Fatal(raw, err)
+			}
+			if steps := strings.ReplaceAll(stepsOf(view), " timed", ""); steps != c.ready+", agent running" || !view.CanStop {
+				t.Errorf("while its image travels: %s", steps)
+			}
+			time.Sleep(20 * time.Millisecond) // which is the agent's, and not the code's
+			arrives()
+			got := b.startEnds(t, id)
+			if steps := strings.ReplaceAll(stepsOf(got), " timed", ""); got.State != "started" || steps != c.ready+", agent done" {
+				t.Fatalf("the start: %+v", got)
+			}
+			if creates := f.createsSent(); len(creates) != 1 || (creates[0].Worktree != "") != c.worktree {
+				t.Errorf("asked for %+v", creates)
+			}
+			for i, step := range got.Steps {
+				if last := i == len(got.Steps)-1; !last && step.Ended > sent || last && (step.Began == 0 || step.Began > sent) {
+					t.Errorf("the image reached the machine at %d: %+v", sent, step)
+				}
+			}
+		})
+	}
+	// A stop, or whatever else ended it, may come just before.
+	for _, phase := range []string{startStopping, startStopped, startFailed} {
+		t.Run(phase+" as they were to go", func(t *testing.T) {
+			f := serverStarts(t, vmCloneHost{caps: takesUploads})
+			there, key := f.takesImages(t), startKey(f.uid, f.heldWith(t, phase, 20, func(h *heldStart) { h.marks = []stageMark{{"there", h.created}} }))
+			before, _ := f.srv.s.sessionStarts.get(key)
+			f.srv.s.sendImages(t.Context(), f.uid, key, &before, &terminalLaunch{AgentID: f.agent})
+			if after, _ := f.srv.s.sessionStarts.get(key); after.phase != phase || !reflect.DeepEqual(after.marks, before.marks) || len(there.sent()) != 0 {
+				t.Fatalf("it changed to %+v, sent %+v", after, there.sent())
+			}
+		})
+	}
+}
+
 // They are sent once nothing is left to ask, and an answer that never comes sends none.
 func TestImagesWaitForTheAnswer(t *testing.T) {
 	t.Run("and its VM takes none", func(t *testing.T) {
@@ -883,6 +1014,9 @@ func TestImagesKeepToTheirLimits(t *testing.T) {
 		if h, _ := f.srv.s.sessionStarts.get(startKey(f.uid, small)); !f.imageOf(small) || !f.imageOf(uncertain) || h.imagesGone {
 			t.Fatalf("one let go of its images for nothing: %+v", h)
 		}
+		if kept := f.imagesKept(t); len(kept) != 4 {
+			t.Fatalf("something of the refused one is left: %v", kept)
+		}
 		// Another account has its own room.
 		other, err := f.st.CreateUser("images-other@example.test", "Other", "member", "hash")
 		if err != nil {
@@ -957,6 +1091,28 @@ func TestImagesAtTheSameMoment(t *testing.T) {
 			if len(image) != 60 || strings.Trim(image, image[:1]) != "" {
 				t.Errorf("%s is no whole image: %q", name, image)
 			}
+		}
+	})
+	t.Run("two starts' images, with room for one", func(t *testing.T) {
+		imageLimits(t, 100, 100)
+		f := serverStarts(t, vmCloneHost{})
+		images := &f.srv.s.sessionStarts.images
+		var all sync.WaitGroup
+		var kept, full atomic.Int32
+		for range 20 {
+			key := startKey(f.uid, cloneID())
+			all.Go(func() {
+				switch err := images.put(key, 0, "image/png", make([]byte, 60)); err {
+				case nil:
+					kept.Add(1)
+				case errImagesFull:
+					full.Add(1)
+				}
+			})
+		}
+		all.Wait()
+		if files := f.imagesKept(t); kept.Load() != 1 || full.Load() != 19 || len(files) != 1 {
+			t.Fatalf("%d kept, %d refused: %q", kept.Load(), full.Load(), files)
 		}
 	})
 	t.Run("an image and the start it is not named in", func(t *testing.T) {
@@ -1177,6 +1333,20 @@ func TestAnImageIsReadBackOnlyByItsOwner(t *testing.T) {
 	if code, _, raw := b.putImage(t, viewer, id, "0", anImage("a viewer's"), "image/png"); code != http.StatusForbidden {
 		t.Fatal(code, raw)
 	}
+	// Nor does anything but reet's own page, signed in, send one.
+	for name, c := range map[string]struct {
+		origin, cookie string
+		status         int
+	}{
+		"another site's page": {"https://elsewhere.example", b.cookie, http.StatusForbidden},
+		"no page":             {"", b.cookie, http.StatusForbidden},
+		"signed out":          {"https://reet.example", "", http.StatusUnauthorized},
+	} {
+		if code, _, raw := b.putImageFrom(t, c.origin, c.cookie, id, "0", anImage("a stranger's"), "image/png"); code != c.status {
+			t.Errorf("%s: %d %s", name, code, raw)
+		}
+	}
+	f.keeps(t, id, "a zebra")
 	// The same id of another account's is another start.
 	if code, _, raw := b.putImage(t, other, id, "0", anImage("another's"), "image/png"); code != http.StatusNoContent {
 		t.Fatal(code, raw)
@@ -1223,18 +1393,6 @@ func TestAnImageIsNamedPlainly(t *testing.T) {
 	f.keepsNone(t)
 	if code, _, raw := b.putImage(t, b.cookie, id, "19", anImage(""), "image/png"); code != http.StatusNoContent {
 		t.Error(code, raw)
-	}
-	for path, want := range map[string]bool{
-		"/api/v2/terminal/starts/" + id + "/images/0":   true,
-		"/api/v2/terminal/starts/" + id + "/images/":    false,
-		"/api/v2/terminal/starts/" + id + "/images/0/1": false,
-		"/api/v2/terminal/starts//images/0":             false,
-		"/api/v2/terminal/starts/" + id:                 false,
-		"/api/v2/terminal/starts/" + id + "/retry":      false,
-	} {
-		if terminalUploadPath(path) != want {
-			t.Errorf("%s: %v", path, !want)
-		}
 	}
 	// It is one of the account's uploads, and counts with them.
 	f.srv.s.uploadLimits.rate = auth.NewLimiter(1, time.Minute)
@@ -1354,6 +1512,118 @@ func TestAStartWhoseImagesWereLostSaysSo(t *testing.T) {
 		t.Fatal(status, raw)
 	}
 	f.keepsNone(t)
+}
+
+// A file that cannot be read just now may be readable later. The start fails as for an image that did not arrive, and its
+// images are kept for Try again.
+func TestAnImageThatCannotBeReadJustNowIsKept(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{caps: takesUploads})
+	there, b := f.takesImages(t), f.browser()
+	id := b.attached(t, "a zebra", "a quokka")
+	file := filepath.Join(f.dir, "start-images", fmt.Sprintf("%d-%s", f.uid, id), "1")
+	aside := filepath.Join(t.TempDir(), "aside")
+	if os.Rename(file, aside) != nil || os.Mkdir(file, 0o700) != nil { // which reads as a fault and not as nothing there
+		t.Fatal("the file could not be put aside")
+	}
+	if code, _, raw := b.posts(t, id, f.agent, 2, onStudio()); code != http.StatusAccepted {
+		t.Fatal(code, raw)
+	}
+	got := b.fails(t, id, "upload_failed")
+	if got.Sentence != "The image could not be uploaded." || !got.CanRetry || got.Uncertain || len(got.Images) != 2 || len(f.createsSent()) != 0 {
+		t.Fatalf("the start: %+v, asked for %+v", got, f.createsSent())
+	}
+	if os.Remove(file) != nil || os.Rename(aside, file) != nil {
+		t.Fatal("the file could not be put back")
+	}
+	f.keeps(t, id, "a zebra", "a quokka")
+	b.starts(t, b.triedAgain(t, id, ""), f.agent)
+	if sent := there.sent(); len(sent) != 3 || sent[2].Shows != "a quokka" {
+		t.Fatalf("sent %+v", sent)
+	}
+	f.keepsNone(t)
+}
+
+// An image that could not be written costs no other start its own.
+func TestAnImageThatCannotBeWrittenMakesNoRoom(t *testing.T) {
+	imageLimits(t, 100, 100)
+	f := serverStarts(t, vmCloneHost{})
+	b, old, id := f.browser(), f.heldWith(t, startFailed, 100, nil), cloneID()
+	set := filepath.Join(f.dir, "start-images", fmt.Sprintf("%d-%s", f.uid, id))
+	if os.Mkdir(set, 0o700) != nil || os.Symlink(t.TempDir(), filepath.Join(set, "0.part")) != nil {
+		t.Fatal("no fault could be made")
+	}
+	if code, out, raw := b.putImage(t, b.cookie, id, "0", anImage(""), "image/png"); code != http.StatusInternalServerError || out["code"] != "images_unkept" {
+		t.Fatal(code, raw)
+	}
+	if h, _ := f.srv.s.sessionStarts.get(startKey(f.uid, old)); h.imagesGone || !f.imageOf(old) || len(f.imagesKept(t)) != 1 {
+		t.Fatalf("the failed start: %+v, kept %v", h, f.imagesKept(t))
+	}
+	if code, _, raw := b.putImage(t, b.cookie, id, "0", anImage("a zebra"), "image/png"); code != http.StatusNoContent {
+		t.Fatal(code, raw)
+	}
+	f.keeps(t, id, "a zebra")
+}
+
+// Whoever runs the server is told what is wrong with the images' files, and not whose or which they are.
+func TestAFaultOfTheImagesFilesIsLoggedWithoutAName(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{})
+	r, id, next := &f.srv.s.sessionStarts, f.browser().attached(t, "a zebra"), cloneID()
+	key, set := startKey(f.uid, id), filepath.Join(f.dir, "start-images", fmt.Sprintf("%d-%s", f.uid, id))
+	logs := captureLog(t)
+	for _, c := range []struct {
+		name, line string
+		fault      func() error
+	}{
+		{"written", "one could not be kept: path escapes from parent", func() error {
+			if err := os.Symlink(t.TempDir(), filepath.Join(set, "1.part")); err != nil {
+				return err
+			}
+			if err := r.images.put(key, 1, "image/png", anImage("")); err != errImagesUnkept {
+				t.Error(err)
+			}
+			return nil
+		}},
+		{"read", "one could not be read: is a directory", func() error {
+			if err := errors.Join(os.Remove(filepath.Join(set, "0")), os.Mkdir(filepath.Join(set, "0"), 0o700)); err != nil {
+				return err
+			}
+			if _, _, err := r.images.read(key, 0); err == nil {
+				t.Error("a folder was read")
+			}
+			return nil
+		}},
+		{"moved", "a start's could not go to its retry: no such file or directory", func() error {
+			err := os.RemoveAll(set)
+			r.images.move(key, startKey(f.uid, next))
+			return err
+		}},
+		{"deleted", "some could not be deleted, and stay until reet starts again: file already closed", func() error {
+			err := r.images.put(key, 0, "image/png", anImage(""))
+			r.images.folder.Close()
+			r.images.drop(key)
+			return err
+		}},
+		{"made", "a start can be given none until reet starts again: not a directory", func() error {
+			file := filepath.Join(t.TempDir(), "a file")
+			err := os.WriteFile(file, nil, 0o600)
+			(&startImages{}).open(file, r)
+			return err
+		}},
+	} {
+		before := logs.String()
+		if err := c.fault(); err != nil {
+			t.Fatal(c.name, err)
+		}
+		said := strings.TrimPrefix(logs.String(), before)
+		if !strings.HasSuffix(said, " start images: "+c.line+"\n") {
+			t.Errorf("%s: %q", c.name, said)
+		}
+	}
+	for _, name := range []string{f.dir, "start-images", id, next, ".part", "a file"} {
+		if strings.Contains(logs.String(), name) {
+			t.Errorf("the log names %q: %s", name, logs.String())
+		}
+	}
 }
 
 // What a start holds before its session is created is in memory and in the images' own folder, and nowhere else.

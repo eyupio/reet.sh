@@ -1,4 +1,4 @@
-import type { SharedList } from './api'
+import type { ListSkill, SharedList } from './api'
 
 /** The scopes a person can choose from above a list of lists, in the order they are offered. */
 export type ListScope = 'all' | 'mine' | 'people' | 'team' | 'legacy'
@@ -19,12 +19,12 @@ export function matchesListScope(list: SharedList, scope: string, ownerId: numbe
   return list.visibility === 'members'
 }
 
-/** A search reads names, descriptions and owners. Every word must appear, in any order. */
+/** Every word of the search must appear, in any order. */
+const hasEveryWord = (text: string, query: string) => query.trim().toLowerCase().split(/\s+/).every((word) => text.toLowerCase().includes(word))
+
+/** A search reads names, descriptions and owners. */
 export function matchesListSearch(list: SharedList, query: string): boolean {
-  const term = query.trim().toLowerCase()
-  if (!term) return true
-  const haystack = `${list.name} ${list.description} ${list.ownerName ?? ''}`.toLowerCase()
-  return term.split(/\s+/).every((word) => haystack.includes(word))
+  return hasEveryWord(`${list.name} ${list.description} ${list.ownerName ?? ''}`, query)
 }
 
 /** The lists a scope and a search leave, without changing the order the API sent. */
@@ -44,6 +44,37 @@ export const LIST_SORTS: { id: ListSort; label: string }[] = [
 export function sortLists(lists: SharedList[], sort: ListSort): SharedList[] {
   const byName = (a: SharedList, b: SharedList) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true })
   return [...lists].sort((a, b) => (sort === 'updated' ? b.updatedAt - a.updatedAt : sort === 'skills' ? b.skillCount - a.skillCount : 0) || byName(a, b))
+}
+
+export type SkillSort = 'list' | 'name' | 'used' | 'added'
+
+export const SKILL_SORTS: { id: SkillSort; label: string }[] = [
+  { id: 'list', label: 'List order' },
+  { id: 'name', label: 'Name' },
+  { id: 'used', label: 'Most used' },
+  { id: 'added', label: 'Recently added' },
+]
+
+/** The skills of one list that a search and the library filter leave, in the chosen order. A tie keeps the list's own. */
+export function shownSkills(skills: ListSkill[], view: { query: string; only: 'all' | 'new'; sort: SkillSort }, has: (skill: ListSkill) => boolean): ListSkill[] {
+  const kept = skills.filter((s) => (view.only === 'all' || !has(s)) && hasEveryWord(`${s.name} ${s.source} ${s.description} ${s.note ?? ''}`, view.query))
+  if (view.sort === 'name') return kept.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }))
+  if (view.sort === 'used') return kept.sort((a, b) => b.useCount - a.useCount)
+  if (view.sort === 'added') return kept.sort((a, b) => (b.addedAt ?? 0) - (a.addedAt ?? 0))
+  return kept
+}
+
+/** The ids with one of them moved to a place, or the same array when it is there already or the place is off either end. */
+export function movedIds(ids: string[], id: string, to: number): string[] {
+  const from = ids.indexOf(id)
+  if (from < 0 || to === from || to < 0 || to >= ids.length) return ids
+  const rest = ids.filter((other) => other !== id)
+  return [...rest.slice(0, to), id, ...rest.slice(to)]
+}
+
+/** What is still chosen once a search or a filter has hidden some: what a person can't see is let go. */
+export function stillChosen(chosen: string[], shown: ListSkill[]): string[] {
+  return chosen.filter((id) => shown.some((skill) => skill.id === id))
 }
 
 /** How many lists each scope holds. Search first, so a chip never promises more than pressing it shows. */

@@ -9,13 +9,20 @@ file.
 
 - The shared page header and the ⋯ menu (`MoreMenu`), already merged in
   [pull request 1335](https://github.com/eyupio/reet.sh/pull/1335).
-- Lists: the person's own lists first, one toolbar row, remembered choices for each account (`listPrefs.ts`), a ⋯ menu on
-  each list, and adding from an address in a dialog. Settings and People open the list with `?open=`. One message at a
-  time, so a success never covers a failure's Try again.
+- Lists: the person's own lists first, one toolbar row, remembered choices for each account, also in the address
+  (`listView.ts`), a ⋯ menu on each list, and adding from an address in a dialog. Settings and People open the list
+  with `?open=`. One message at a time, so a success never covers a failure's Try again.
+- One list, the server's part: `PUT /api/v2/lists/{id}/order` (409 `list_changed` when the ids are not the list as it
+  stands), `DELETE /api/v2/lists/{id}/skills` with several ids (all or none), `ids` on `add-to-shelf`, and `addedAt` on a
+  list's skills, which the public answer leaves out.
+- One list, the page: `ListView.svelte` holds the list, its header, Settings and People, and sends one change at a time.
+  `lists/ListSkills.svelte` holds the toolbar, choosing, moving and adding; `lists/ListSkillRow.svelte` is a row. Rows are
+  dragged with pointer events, not the browser's own drag, so a finger can do it too; only the handle drags, so the page
+  still scrolls. A second move builds on the first and is sent once the first is answered. More than 100 chosen go 100 at
+  a time. The sort is kept for the account (`reet.list.<id>`) and is in the address; the search and filter are neither.
 
-**Still to come**, as in the plan: list order, bulk remove and adding some (server); the single-list page; renaming a
-saved setup, Setups and saving a setup from the browser; drafts without a username, the editor and publishing; the Usage
-rules and page with Cline; Skill insights, docs and the last look.
+**Still to come**, as in the plan: renaming a saved setup, Setups and saving a setup from the browser; drafts without a
+username, the editor and publishing; the Usage rules and page with Cline; Skill insights, docs and the last look.
 
 **Found on the way:**
 
@@ -25,5 +32,9 @@ rules and page with Cline; Skill insights, docs and the last look.
 **Checked:** `npm run check`; the browser suites `lists`, `more-menu`, `list-load-error`, `work-order`, `empty-states`,
 `phone-dialogs` and `loading-width`, the last two in full. Lists was looked at at 1440 px and 390 px, light and dark.
 
-**Not checked:** the other browser suites on the final build, Safari, Firefox or a real phone. No Go code changed, so the
-Go suite was not run.
+One list, on its own build: `npm run check`; the suites `lists`, `list-load-error`, `community`, `supporting-nav`,
+`phone-dialogs`, `phone-zoom`, `more-menu`, `list-panel`, `empty-states`, `loading-width`, `navigation`, `skills-new` and
+`skills-prune` (the last two for the bar Skills shares). It was looked at from 320 px to 1440 px, light and dark, and
+each main job was done with the keyboard alone. The server's part ran `go test ./internal/store ./internal/api`.
+
+**Not checked:** the other browser suites on the final build, the whole Go suite, Safari, Firefox or a real phone.

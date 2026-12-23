@@ -5,7 +5,7 @@ import ts from 'typescript'
 
 const compile = name => ts.transpileModule(readFileSync(new URL(name, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
 const {
-  LIST_SCOPES, filterLists, listAccessLabel, listCountLabel, listScopeCounts, matchesListScope, matchesListSearch, sortLists,
+  LIST_SCOPES, filterLists, listAccessLabel, listCountLabel, listScopeCounts, matchesListScope, matchesListSearch, movedIds, shownSkills, sortLists, stillChosen,
 } = await import(`data:text/javascript;base64,${Buffer.from(compile('./lists.ts')).toString('base64')}`)
 
 const list = (over = {}) => ({
@@ -93,4 +93,47 @@ test('lists sort by when they changed, by name or by how many skills they hold',
   assert.deepEqual(sortLists(some, 'name').map((l) => l.name), ['alpha', 'Beta', 'gamma'], 'case is ignored')
   assert.deepEqual(sortLists(some, 'skills').map((l) => l.name), ['alpha', 'Beta', 'gamma'], 'ties go by name')
   assert.deepEqual(some.map((l) => l.id), [1, 2, 3], 'the answer the API sent is left as it was')
+})
+
+// The page of one list.
+const skills = [
+  { id: 'review', name: 'code-review', source: 'example/skills', description: 'Reviews a change for bugs, risk and missing tests.', note: 'Run before every pull request.', useCount: 1, addedAt: 10 },
+  { id: 'notes', name: 'Release notes', source: 'example/skills', description: 'Drafts notes from merged pull requests.', useCount: 3, addedAt: 30 },
+  { id: 'cron', name: 'cron', source: 'other/tools', description: '', useCount: 1, addedAt: 30 },
+]
+const has = skill => skill.id === 'review'
+const ids = view => shownSkills(skills, { query: '', only: 'all', sort: 'list', ...view }, has).map(s => s.id)
+
+test('a skill moves to a place on the list, and off either end changes nothing', () => {
+  assert.deepEqual(movedIds(['a', 'b', 'c'], 'c', 0), ['c', 'a', 'b'])
+  assert.deepEqual(movedIds(['a', 'b', 'c'], 'a', 2), ['b', 'c', 'a'])
+  assert.deepEqual(movedIds(['a', 'b', 'c'], 'b', 2), ['a', 'c', 'b'])
+  const same = ['a', 'b', 'c']
+  for (const [id, to] of [['a', -1], ['c', 3], ['b', 1], ['gone', 0]]) assert.equal(movedIds(same, id, to), same, `${id} to ${to}`)
+  assert.deepEqual(same, ['a', 'b', 'c'])
+})
+
+test('a search of a list reads names, sources, descriptions and notes, every word of it', () => {
+  assert.deepEqual(ids({ query: 'bug risk' }), ['review'])
+  assert.deepEqual(ids({ query: ' EXAMPLE pull ' }), ['review', 'notes'])
+  assert.deepEqual(ids({ query: 'before every' }), ['review'])
+  assert.deepEqual(ids({ query: 'nowt' }), [])
+})
+
+test('the library filter leaves the skills the library does not have, with the search', () => {
+  assert.deepEqual(ids({ only: 'new' }), ['notes', 'cron'])
+  assert.deepEqual(ids({ only: 'new', query: 'pull' }), ['notes'])
+})
+
+test('a list sorts by its own order, name, use or when each skill joined; a tie keeps the order of the list', () => {
+  assert.deepEqual(ids({}), ['review', 'notes', 'cron'])
+  assert.deepEqual(ids({ sort: 'name' }), ['review', 'cron', 'notes'])
+  assert.deepEqual(ids({ sort: 'used' }), ['notes', 'review', 'cron'])
+  assert.deepEqual(ids({ sort: 'added' }), ['notes', 'cron', 'review'])
+  assert.deepEqual(skills.map(s => s.id), ['review', 'notes', 'cron'], 'the answer the API sent is left as it was')
+})
+
+test('a chosen skill that is no longer shown is let go', () => {
+  assert.deepEqual(stillChosen(['a', 'b'], [{ id: 'b' }]), ['b'])
+  assert.deepEqual(stillChosen(['a'], []), [])
 })

@@ -4,9 +4,9 @@
   import { addListToShelf, audienceLabel, getList, listLists, type SharedList } from './api'
   import {
     LIST_SCOPES, LIST_SORTS, listAccessLabel, listCountLabel, listScopeCounts, matchesListScope, matchesListSearch, sortLists,
-    type ListSort,
+    type ListScope, type ListSort,
   } from './lists'
-  import { keepListPrefs, readListPrefs, type ListPrefs } from './listPrefs'
+  import { readKept, readView, showInAddress, viewKeeper } from './listView'
   import { elapsed } from './time'
   import { copyText } from './clipboard'
   import { addAllQuestion } from './addAll'
@@ -22,11 +22,21 @@
 
   let { userId, canWrite }: { userId: number; canWrite: boolean } = $props()
 
-  const storage = () => { try { return localStorage } catch { return undefined } }
+  // The filter, order and layout are in the address, so a view can be shared, and kept for the account, so they are there on
+  // return. The search is neither. Before each account had its own choice, the browser kept one layout for everybody: it is
+  // still where the layout starts.
+  type Prefs = { scope: ListScope; sort: ListSort; layout: 'rows' | 'cards' }
+  const FIRST: Prefs = { scope: 'all', sort: 'updated', layout: readKept('reet-lists-layout') === 'cards' ? 'cards' : 'rows' }
+  // svelte-ignore state_referenced_locally
+  const KEY = `reet.lists.${userId}`
+  let prefs = $state.raw(readView(FIRST, { scope: LIST_SCOPES.map((item) => item.id), sort: LIST_SORTS.map((item) => item.id), layout: ['rows', 'cards'] }, location.search, readKept(KEY)))
+  const keep = viewKeeper(KEY, FIRST)
+  $effect(() => {
+    keep(prefs)
+    showInAddress(FIRST, prefs)
+  })
 
   let lists = $state<SharedList[]>([])
-  // svelte-ignore state_referenced_locally
-  let prefs = $state<ListPrefs>(readListPrefs(storage(), userId))
   let search = $state('')
   let loading = $state(true)
   let error = $state('')
@@ -68,9 +78,8 @@
     }
   }
 
-  function choose(change: Partial<ListPrefs>) {
+  function choose(change: Partial<Prefs>) {
     prefs = { ...prefs, ...change }
-    keepListPrefs(storage(), userId, prefs)
   }
 
   function showAll() {

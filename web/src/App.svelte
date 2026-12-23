@@ -959,7 +959,7 @@
     {#await pages.ListView()}
       <RouteSkeleton variant="rows" />
     {:then { default: Page }}
-      <Page id={listId} {canWrite} userRole={role} onerror={fail} />
+      <Page id={listId} userId={currentUser?.id ?? 0} {canWrite} onerror={fail} />
     {:catch}
       <PageLoadError />
     {/await}

@@ -39,6 +39,48 @@ const inMenu = async (page, name) => {
 }
 const viewer = { user: { ...owner, id: 9, role: 'viewer' } }
 
+// The page of one list. `serve` answers its routes as the server does and keeps what was sent.
+const entry = (id, over = {}) => ({ ...skill(id), useCount: 0, memberCount: 3, note: '', addedByName: 'Sam', addedAt: now, ...over })
+const three = () => [
+  entry('code-review', { source: 'example/skills', description: 'Reviews a change for bugs, risk and missing tests.', note: 'Run before every pull request.', useCount: 2, addedAt: now - 3 }),
+  entry('release-notes', { description: 'Drafts release notes from merged pull requests.', addedAt: now - 1 }),
+  entry('api-design', { description: 'Shapes an endpoint before it is written.', useCount: 1, installs: 12300, addedAt: now - 2 }),
+]
+const one = over => ({
+  ...lists[0], id: 7, skills: three(), members: [{ id: 1, name: 'Sam', email: 's@e.test', role: 'owner' }, { id: 2, name: 'Alex', email: 'a@e.test', role: 'editor' }],
+  audience: { people: [], excluded: [] }, linkEnabled: true, canEdit: true, canManage: true, canTransfer: true, ...over,
+})
+const serve = (over = {}, answers = {}) => {
+  const list = one(over), sent = []
+  const say = () => ({ ...list, skillCount: list.skills.length })
+  const answer = (name, reply) => async request => {
+    const url = new URL(request.url())
+    sent.push([name, request.method() === 'DELETE' ? url.searchParams.getAll('id') : request.postDataJSON()])
+    return (await answers[name]?.(sent.filter(([sentName]) => sentName === name).length)) ?? reply(sent.at(-1)[1])
+  }
+  const change = {
+    DELETE: answer('remove', ids => { list.skills = list.skills.filter(s => !ids.includes(s.id)); return say() }),
+    POST: answer('add', ({ id, input, note }) => { list.skills = [...list.skills, entry((id ?? input).split('/').at(-1), { note })]; return say() }),
+    PATCH: answer('note', ({ id, note }) => { list.skills = list.skills.map(s => (s.id === id ? { ...s, note } : s)); return say() }),
+  }
+  return { list, sent, routes: {
+    '/api/v2/lists/7': () => (answers.read?.() ?? say()),
+    '/api/v2/lists/7/order': answer('order', ({ ids }) => { list.skills = ids.map(id => list.skills.find(s => s.id === id)); return say() }),
+    '/api/v2/lists/7/skills': request => change[request.method()](request),
+    '/api/v2/lists/7/add-to-shelf': answer('shelf', ({ ids }) => ({ added: (ids ?? list.skills).length })),
+    ...answers.routes,
+  } }
+}
+const demo = name => `demo/toolkit/${name}`
+const entries = page => page.locator('li[data-skill]')
+const order = async page => (await entries(page).evaluateAll(rows => rows.map(row => row.dataset.skill))).map(id => id.replace('demo/toolkit/', ''))
+const row = (page, name) => page.locator(`li[data-skill="${demo(name)}"]`)
+const more = (page, name) => page.getByRole('button', { name: `More for ${name}`, exact: true })
+const tick = (page, name) => page.getByRole('checkbox', { name: `Select ${name}`, exact: true })
+const bar = page => page.getByRole('toolbar', { name: 'Selected skills' })
+const pickItem = async (page, name, item) => (await openMenu(page, name)).getByRole('menuitem', { name: item, exact: true }).click()
+const library = (...ids) => ({ '/api/skills': { skills: ids.map(id => ({ ...skill(id), status: 'active' })), counts: { all: ids.length, liked: 0, active: ids.length, archived: 0 } } })
+
 try {
   // The panel holds one count from the API, and each scope chip says how many lists pressing it shows.
   if (run('counts and scopes')) {
@@ -151,6 +193,18 @@ try {
     await expect(page.getByLabel('Sort by')).toHaveValue('skills')
     await expect(page.getByRole('button', { name: 'Cards' })).toHaveAttribute('aria-pressed', 'true')
     expect(await names(page)).toEqual(['Team essentials', 'Unlisted: client kit', 'Writing and research'])
+    // They are in the address too, so the view can be shared; the search is not.
+    const inAddress = () => page.evaluate(() => Object.fromEntries(new URLSearchParams(location.search)))
+    await expect.poll(inAddress).toEqual({ scope: 'mine', sort: 'skills', layout: 'cards' })
+    await page.goto(`${base}/shared`)
+    await expect(count(page), 'and there on return to the plain address').toHaveText('3 of 5 lists')
+    await expect.poll(inAddress).toEqual({ scope: 'mine', sort: 'skills', layout: 'cards' })
+    // An address that names a choice is the whole view, and does not take the place of what was kept.
+    await page.goto(`${base}/shared?scope=team`)
+    await expect(count(page)).toHaveText('1 of 5 lists')
+    await expect(page.getByLabel('Sort by')).toHaveValue('updated')
+    await page.goto(`${base}/shared`)
+    await expect(count(page)).toHaveText('3 of 5 lists')
     expect(errors).toEqual([])
     await context.close()
   }
@@ -165,6 +219,12 @@ try {
     await page.reload()
     await expect(page.getByRole('button', { name: 'Rows' })).toHaveAttribute('aria-pressed', 'true')
     expect(await page.evaluate(() => localStorage.getItem('reet-lists-layout'))).toBe('cards')
+    // What an account kept before the address carried it still counts, over the older layout.
+    await page.evaluate(() => localStorage.setItem('reet.lists.1', '{"scope":"mine","sort":"name","layout":"rows"}'))
+    await page.goto(`${base}/shared`)
+    await expect(chip(page, /^Mine/)).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByLabel('Sort by')).toHaveValue('name')
+    await expect(page.getByRole('button', { name: 'Rows' })).toHaveAttribute('aria-pressed', 'true')
     await context.close()
   }
 
@@ -335,7 +395,8 @@ try {
   }
 
   // Settings and People in that menu open the list with that part showing, once: a reload is the plain page. A person who
-  // may not manage the list, or a list with no people, gets the plain page too.
+  // may not manage the list, or a list with no people, gets the plain page too. The part opened is in view, with the focus
+  // on its heading.
   if (run('open a part of a list')) {
     const detail = over => ({ ...lists[0], id: 7, skills: [], members: [{ id: 1, name: 'Sam', email: 's@e.test', role: 'owner' }], audience: { people: [], excluded: [] }, linkEnabled: true, canEdit: true, canManage: true, canTransfer: true, ...over })
     for (const [part, over, shown] of [
@@ -353,7 +414,7 @@ try {
       await expect(page).toHaveURL(`${base}/lists/7`)
       const panels = page.locator('section.panel')
       if (shown) {
-        await expect(panels.getByRole('heading', { name: shown, exact: true }), why).toBeVisible()
+        await expect(panels.getByRole('heading', { name: shown, exact: true }), why).toBeFocused()
         await page.reload()
         await expect(page.getByRole('heading', { level: 1, name: 'Team essentials' })).toBeVisible()
       }
@@ -361,6 +422,22 @@ try {
       expect(errors).toEqual([])
       await context.close()
     }
+    // On a phone, from the address and from ⋯; closing it gives the focus back to ⋯.
+    const long = detail({ skills: Array.from({ length: 12 }, (_, i) => entry(`skill-${i}`)), skillCount: 12, description: 'The baseline set every engineer gets on day one, with the notes that say when to reach for each. '.repeat(3) })
+    const { context, page } = await openWorkspace(browser, { width: 390, height: 600, touch: true, routes: { '/api/v2/lists/7': long } })
+    const heading = name => page.locator('section.panel').getByRole('heading', { name, exact: true })
+    await page.goto(`${base}/lists/7?open=people`)
+    await expect(heading('People')).toBeFocused()
+    await expect(heading('People')).toBeInViewport({ ratio: 1 })
+    await page.getByRole('button', { name: 'Done', exact: true }).click()
+    await expect(page.locator('section.panel')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'More for Team essentials' })).toBeFocused()
+    await (await openMenu(page, 'Team essentials')).getByRole('menuitem', { name: 'Settings' }).click()
+    await expect(heading('List settings')).toBeFocused()
+    await expect(heading('List settings')).toBeInViewport({ ratio: 1 })
+    await page.locator('section.panel').getByRole('button', { name: 'Cancel' }).click()
+    await expect(page.getByRole('button', { name: 'More for Team essentials' })).toBeFocused()
+    await context.close()
   }
 
   // With no lists at all there is one sentence and one way to start; a viewer is only told what will appear.
@@ -546,8 +623,10 @@ try {
       await expect(page.getByRole('heading', { name: 'Design UI picks' })).toBeVisible()
       if (shown) {
         await expect(install(page).getByText('2 of 3 install with one command'), why).toBeVisible()
+        await expect(install(page).locator('code').first(), 'folded until it is opened').toBeHidden()
+        await install(page).locator('summary').click()
+        await expect(install(page).locator('code').first()).toBeVisible()
         await expect(install(page).locator('code')).toHaveText([pick, every])
-        await expect(page.locator('.entries .command code'), why).toHaveCount(3)
       } else {
         await expect(install(page), why).toHaveCount(0)
       }
@@ -561,6 +640,536 @@ try {
       await page.goto(`${base}/lists/7`)
       await expect(page.getByRole('heading', { name: 'Design UI picks' })).toBeVisible()
       await expect(install(page)).toHaveCount(0)
+      await context.close()
+    }
+  }
+  // One list reads as its skills: what each is for, who uses it and whether the person has it, with no command in sight.
+  // The header keeps the two main actions and ⋯.
+  if (run('one list')) {
+    const { routes: mocked } = serve()
+    const { context, page, errors } = await openWorkspace(browser, { width: 1440, height: 900, routes: { ...mocked, ...library('code-review') } })
+    await page.goto(`${base}/lists/7`)
+    await expect(entries(page)).toHaveCount(3)
+    expect(await order(page)).toEqual(['code-review', 'release-notes', 'api-design'])
+    const head = page.locator('.page-heading')
+    await expect(head.locator('.actions').locator('a, button')).toHaveText(['Prepare a machine', 'Add all to my library', '⋯'])
+    await expect(head.getByRole('link', { name: 'Prepare a machine' })).toHaveAttribute('href', '/machines?view=compare&list=7')
+    for (const fact of ['3 skills', 'Team / organisation', '3 people', 'you own this list']) await expect(head.getByText(fact, { exact: true })).toBeVisible()
+    await expect(row(page, 'code-review')).toContainText('Reviews a change for bugs, risk and missing tests.')
+    await expect(row(page, 'code-review')).toContainText('Run before every pull request.')
+    await expect(row(page, 'code-review')).toContainText('example/skills')
+    await expect(row(page, 'code-review')).toContainText('2 of 3 use this')
+    await expect(row(page, 'code-review')).toContainText('In your library')
+    await expect(row(page, 'release-notes')).not.toContainText('In your library')
+    await expect(row(page, 'api-design')).toContainText('12.3K installs')
+    await expect(row(page, 'api-design')).toContainText('Added by Sam')
+    await expect(page.getByText('npx skills')).toHaveCount(0)
+    expect((await entries(page).first().boundingBox()).y, 'top of the first skill').toBeLessThanOrEqual(340)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+
+    const filter = name => page.getByRole('group', { name: 'Show skills' }).getByRole('button', { name })
+    await expect(filter(/^All/)).toHaveText(/All\s*3/)
+    await expect(filter(/^Not in my library/)).toHaveText(/Not in my library\s*2/)
+    await filter(/^Not in my library/).click()
+    expect(await order(page)).toEqual(['release-notes', 'api-design'])
+    await page.getByLabel('Search this list').fill('bugs risk')
+    await expect(page.getByText('No skills match.')).toBeVisible()
+    await page.getByRole('button', { name: 'Show all skills' }).click()
+    await expect(entries(page)).toHaveCount(3)
+    await expect(page.getByLabel('Search this list')).toHaveValue('')
+    await expect(page.getByLabel('Search this list')).toBeFocused()
+
+    // The order chosen is kept for the account and is in the address; the filter and the search start fresh.
+    await page.getByLabel('Sort by').selectOption({ label: 'Recently added' })
+    expect(await order(page)).toEqual(['release-notes', 'api-design', 'code-review'])
+    await filter(/^Not in my library/).click()
+    await page.getByLabel('Search this list').fill('notes')
+    await expect(page).toHaveURL(`${base}/lists/7?sort=added`)
+    await page.goto(`${base}/lists/7`)
+    await expect(entries(page)).toHaveCount(3)
+    await expect(page.getByLabel('Sort by')).toHaveValue('added')
+    await page.getByLabel('Sort by').selectOption({ label: 'Most used' })
+    expect(await order(page)).toEqual(['code-review', 'api-design', 'release-notes'])
+    expect(await page.evaluate(() => localStorage.getItem('reet.list.1'))).toBe('{"sort":"used"}')
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // Each person is offered what they may do with a list, and nothing else.
+  if (run('one list by role')) {
+    const items = async (page, name) => { const found = await inMenu(page, name); await expect(more(page, name)).toBeFocused(); return found }
+    const moves = ['Move up', 'Move down', 'Move to top']
+    const cases = [
+      ['owner', {}, {}, ['Copy install commands', 'Settings', 'People', 'Delete list'], ['Add to my library', 'Copy install command', ...moves, 'Edit note', 'Remove'], ['Add to my library', 'Copy install commands', 'Remove']],
+      ['owner of a personal list', { visibility: 'personal', skills: three().map(s => ({ ...s, memberCount: 1 })) }, {}, ['Copy install commands', 'Settings', 'Delete list'], ['Add to my library', 'Copy install command', ...moves, 'Edit note', 'Remove'], ['Add to my library', 'Copy install commands', 'Remove']],
+      ['owner of a public list', { visibility: 'public', slug: 'kit' }, {}, ['Copy install commands', 'Copy link', 'Settings', 'People', 'Delete list'], ['Add to my library', 'Copy install command', ...moves, 'Edit note', 'Remove'], ['Add to my library', 'Copy install commands', 'Remove']],
+      ['editor', { role: 'editor', canManage: false, canTransfer: false }, {}, ['Copy install commands'], ['Add to my library', 'Copy install command', ...moves, 'Edit note', 'Remove'], ['Add to my library', 'Copy install commands', 'Remove']],
+      ['viewer', { role: 'viewer', canEdit: false, canManage: false, canTransfer: false }, {}, ['Copy install commands'], ['Add to my library', 'Copy install command'], ['Add to my library', 'Copy install commands']],
+      ['a read-only account', { role: 'viewer', canEdit: false, canManage: false, canTransfer: false }, viewer, ['Copy install commands'], ['Copy install command'], ['Copy install commands']],
+    ]
+    for (const [who, over, status, head, line, bulk] of cases) {
+      const { context, page, errors } = await openWorkspace(browser, { width: 1440, status, routes: serve(over).routes })
+      await page.goto(`${base}/lists/7`)
+      expect(await items(page, 'Team essentials'), `${who}: the list's menu`).toEqual(head)
+      expect(await items(page, 'code-review'), `${who}: a skill's menu`).toEqual(line)
+      const edits = line.includes('Remove')
+      await expect(page.locator('.grip:not(.still)'), `${who}: handles`).toHaveCount(edits ? 3 : 0)
+      await expect(page.getByRole('button', { name: 'Add a skill' }), who).toHaveCount(edits ? 1 : 0)
+      await expect(page.getByRole('button', { name: 'Add all to my library' }), who).toHaveCount(line.includes('Add to my library') ? 1 : 0)
+      await expect(page.getByLabel('Sort by').locator('option', { hasText: 'Most used' }), who).toHaveCount(over.visibility === 'personal' ? 0 : 1)
+      await tick(page, 'code-review').check()
+      await expect(bar(page).getByRole('button'), who).toHaveText([...bulk, 'Select all 3', 'Done'])
+      expect(errors).toEqual([])
+      await context.close()
+    }
+  }
+
+  // Reordering by keyboard: ⋯, Move up. The move is said once the server has it, and the focus stays with the skill. Two
+  // quick moves are one after the other, the second on top of the first.
+  if (run('reorder by keyboard')) {
+    let release
+    const gate = new Promise(resolve => { release = resolve })
+    const { routes: mocked, sent } = serve({}, { order: n => (n === 2 ? gate : undefined) })
+    const { context, page, errors } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    const said = page.getByRole('status').filter({ hasText: /moved to/ })
+    await page.goto(`${base}/lists/7`)
+    await more(page, 'release-notes').focus()
+    await page.keyboard.press('Enter')
+    const menu = page.getByRole('menu', { name: 'More for release-notes' })
+    await expect(menu.getByRole('menuitem').first()).toBeFocused()
+    while (!(await menu.getByRole('menuitem', { name: 'Move up' }).evaluate(el => el === document.activeElement))) await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('Enter')
+    await expect(said).toHaveText('release-notes moved to 1 of 3.')
+    expect(await order(page)).toEqual(['release-notes', 'code-review', 'api-design'])
+    expect(sent).toEqual([['order', { ids: ['release-notes', 'code-review', 'api-design'].map(demo) }]])
+    await expect(more(page, 'release-notes')).toBeFocused()
+
+    // The first skill can't go up, the last can't go down.
+    const off = async name => (await openMenu(page, name)).locator('[role=menuitem]:disabled').allTextContents()
+    expect(await off('release-notes')).toEqual(['Move up', 'Move to top'])
+    await page.keyboard.press('Escape')
+    expect(await off('api-design')).toEqual(['Move down'])
+    await page.keyboard.press('Escape')
+
+    // The second move waits for the first, and starts from where it left the list.
+    await pickItem(page, 'api-design', 'Move up')
+    expect(await order(page), 'the row moves at once').toEqual(['release-notes', 'api-design', 'code-review'])
+    await expect(said, 'and is said when it is true').toHaveCount(0)
+    await pickItem(page, 'api-design', 'Move up')
+    expect(await order(page)).toEqual(['api-design', 'release-notes', 'code-review'])
+    await expect.poll(() => sent.length).toBe(2)
+    release()
+    await expect(said).toHaveText('api-design moved to 1 of 3.')
+    expect(sent.slice(1).map(([, { ids }]) => ids)).toEqual([['release-notes', 'api-design', 'code-review'].map(demo), ['api-design', 'release-notes', 'code-review'].map(demo)])
+    await expect(more(page, 'api-design')).toBeFocused()
+    await pickItem(page, 'code-review', 'Move to top')
+    await expect(said).toHaveText('code-review moved to 1 of 3.')
+
+    // Only in the list's own order, with nothing hidden.
+    const canMove = async () => (await inMenu(page, 'code-review')).includes('Move down')
+    expect(await canMove()).toBe(true)
+    await page.getByLabel('Sort by').selectOption({ label: 'Name' })
+    expect(await canMove()).toBe(false)
+    await expect(page.locator('.grip:not(.still)')).toHaveCount(0)
+    await page.getByLabel('Sort by').selectOption({ label: 'List order' })
+    await page.getByLabel('Search this list').fill('e')
+    expect(await canMove()).toBe(false)
+    await expect(page.locator('.grip:not(.still)')).toHaveCount(0)
+    await page.getByLabel('Search this list').fill('')
+    await page.getByRole('button', { name: /^Not in my library/ }).click()
+    expect(await canMove()).toBe(false)
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // Somebody else changed the list first: the row goes back, the server's sentence is shown, and the list as it is now is
+  // one press away.
+  if (run('reorder a list that changed')) {
+    const { routes: mocked, sent, list: mine } = serve({}, { order: n => (n === 1 ? { status: 409, json: { error: 'This list changed. Reload to see it as it is now.', code: 'list_changed' } } : undefined) })
+    const { context, page } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    await expect(entries(page)).toHaveCount(3)
+    mine.skills = [...mine.skills.slice(1), entry('added-by-alex')]
+    await pickItem(page, 'api-design', 'Move to top')
+    const alert = page.getByRole('alert')
+    await expect(alert).toContainText('This list changed. Reload to see it as it is now.')
+    expect(await order(page)).toEqual(['code-review', 'release-notes', 'api-design'])
+    await expect(page.getByText(/moved to/)).toHaveCount(0)
+    await expect(more(page, 'api-design')).toBeFocused()
+    await alert.getByRole('button', { name: 'Reload the list' }).click()
+    await expect(row(page, 'added-by-alex')).toBeVisible()
+    expect(await order(page)).toEqual(['release-notes', 'api-design', 'added-by-alex'])
+    await expect(alert).toHaveCount(0)
+    await pickItem(page, 'api-design', 'Move to top')
+    await expect(page.getByText('api-design moved to 1 of 3.')).toBeAttached()
+    expect(sent).toHaveLength(2)
+    await context.close()
+  }
+
+  // Dragging a row by its handle, with a mouse and with a finger. Escape puts it back, and a finger anywhere else still
+  // scrolls the page.
+  if (run('reorder by dragging')) {
+    const middle = async locator => { const box = await locator.boundingBox(); return { x: box.x + box.width / 2, y: box.y + box.height / 2 } }
+    const grip = (page, name) => row(page, name).locator('.grip')
+    {
+      const { routes: mocked, sent } = serve()
+      const { context, page, errors } = await openWorkspace(browser, { width: 1440, height: 900, routes: mocked })
+      await page.goto(`${base}/lists/7`)
+      const [from, to] = [await middle(grip(page, 'api-design')), await middle(row(page, 'code-review'))]
+      await page.mouse.move(from.x, from.y)
+      await page.mouse.down()
+      await page.mouse.move(from.x, to.y - 20, { steps: 6 })
+      await page.keyboard.press('Escape')
+      await page.mouse.up()
+      await expect(page.locator('li.held')).toHaveCount(0)
+      expect(await order(page)).toEqual(['code-review', 'release-notes', 'api-design'])
+      expect(sent, 'Escape sends nothing').toEqual([])
+      await page.mouse.move(from.x, from.y)
+      await page.mouse.down()
+      await page.mouse.move(from.x, to.y - 20, { steps: 6 })
+      await expect(page.locator('li.held')).toHaveCount(1)
+      await page.mouse.up()
+      await expect(page.getByText('api-design moved to 1 of 3.')).toBeAttached()
+      expect(await order(page)).toEqual(['api-design', 'code-review', 'release-notes'])
+      expect(sent).toEqual([['order', { ids: ['api-design', 'code-review', 'release-notes'].map(demo) }]])
+      await expect(more(page, 'api-design')).toBeFocused()
+      // A click on the handle, or a drag that ends where it began, is no move.
+      const back = await middle(grip(page, 'code-review'))
+      await page.mouse.move(back.x, back.y)
+      await page.mouse.down()
+      await page.mouse.move(back.x, back.y + 4)
+      await page.mouse.up()
+      expect(sent).toHaveLength(1)
+      expect(errors).toEqual([])
+      await context.close()
+    }
+    {
+      const names = Array.from({ length: 40 }, (_, i) => `skill-${String(i).padStart(2, '0')}`)
+      const { routes: mocked, sent } = serve({ skills: names.map(name => entry(name)), skillCount: 40 })
+      const { context, page, errors } = await openWorkspace(browser, { width: 390, touch: true, routes: mocked })
+      await page.goto(`${base}/lists/7`)
+      await expect(entries(page)).toHaveCount(40)
+      await page.evaluate(() => scrollTo(0, 300))
+      const box = await grip(page, 'skill-02').boundingBox()
+      expect(Math.min(box.width, box.height), 'a finger-sized handle').toBeGreaterThanOrEqual(44)
+      const finger = await context.newCDPSession(page)
+      const touch = (type, point) => finger.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [point] : [] })
+      const [from, to] = [await middle(grip(page, 'skill-02')), await middle(row(page, 'skill-00'))]
+      await touch('touchStart', from)
+      for (let step = 1; step <= 6; step++) await touch('touchMove', { x: from.x, y: from.y + (to.y - 16 - from.y) * step / 6 })
+      await touch('touchEnd')
+      await expect(page.getByText('skill-02 moved to 1 of 40.')).toBeAttached()
+      expect((await order(page)).slice(0, 3)).toEqual(['skill-02', 'skill-00', 'skill-01'])
+      expect(await page.evaluate(() => scrollY), 'the page held still under the drag').toBe(300)
+      // Held just above the tab bar, the page follows, so a long list can be crossed in one drag.
+      const start = await middle(grip(page, 'skill-00'))
+      await touch('touchStart', start)
+      await touch('touchMove', { x: start.x, y: start.y + 40 })
+      await touch('touchMove', { x: start.x, y: 730 })
+      await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(900)
+      await touch('touchEnd')
+      await expect.poll(() => sent.length).toBe(2)
+      expect((await order(page)).indexOf('skill-00')).toBeGreaterThan(9)
+      // A finger on the row itself scrolls.
+      await page.evaluate(() => scrollTo(0, 0))
+      const text = await middle(row(page, 'skill-05'))
+      await touch('touchStart', text)
+      for (let step = 1; step <= 8; step++) await touch('touchMove', { x: text.x, y: text.y - step * 25 })
+      await touch('touchEnd')
+      await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(100)
+      expect(sent).toHaveLength(2)
+      expect(errors).toEqual([])
+      await context.close()
+    }
+  }
+
+  // Removing acts on what the bar counts: a row that a search hides is let go of.
+  if (run('choose and remove')) {
+    const { routes: mocked, sent } = serve()
+    const { context, page, errors } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    await tick(page, 'code-review').check()
+    await tick(page, 'release-notes').check()
+    await expect(bar(page)).toContainText('2 selected')
+    await page.getByLabel('Search this list').fill('release')
+    await expect(bar(page)).toContainText('1 selected')
+    await bar(page).getByRole('button', { name: 'Remove' }).click()
+    const ask = page.getByRole('dialog', { name: 'Remove 1 skill from this list?' })
+    await ask.getByRole('button', { name: 'Cancel' }).click()
+    expect(sent).toEqual([])
+    await expect(bar(page).getByRole('button', { name: 'Remove' })).toBeFocused()
+    await page.getByLabel('Search this list').fill('')
+    await expect(bar(page), 'what the search hid is not chosen again').toContainText('1 selected')
+    await bar(page).getByRole('button', { name: 'Remove' }).click()
+    await ask.getByRole('button', { name: 'Remove', exact: true }).click()
+    await expect(page.getByText('Removed release-notes from the list.')).toBeVisible()
+    expect(sent).toEqual([['remove', [demo('release-notes')]]])
+    await expect(bar(page)).toHaveCount(0)
+    await expect(more(page, 'api-design'), 'focus goes to the next skill').toBeFocused()
+    await tick(page, 'code-review').check()
+    await bar(page).getByRole('button', { name: 'Select all 2' }).click()
+    await expect(bar(page)).toContainText('2 selected')
+    await expect(bar(page).getByRole('button', { name: /^Select all/ })).toHaveCount(0)
+    await bar(page).getByRole('button', { name: 'Done' }).click()
+    await expect(bar(page)).toHaveCount(0)
+    await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(0)
+    await expect(tick(page, 'code-review')).toBeFocused()
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // Undo after taking one skill off puts it back where it was, with its note.
+  if (run('undo a removal')) {
+    const { routes: mocked, sent } = serve()
+    const { context, page } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    await pickItem(page, 'code-review', 'Remove')
+    const toast = page.getByRole('status').filter({ hasText: 'Removed code-review from the list.' })
+    await expect(more(page, 'release-notes')).toBeFocused()
+    await toast.getByRole('button', { name: 'Undo' }).click()
+    await expect(page.getByText('Put code-review back.')).toBeVisible()
+    expect(await order(page)).toEqual(['code-review', 'release-notes', 'api-design'])
+    await expect(row(page, 'code-review')).toContainText('Run before every pull request.')
+    expect(sent.map(([name]) => name)).toEqual(['remove', 'add', 'order'])
+    await expect(more(page, 'code-review')).toBeFocused()
+    await context.close()
+  }
+
+  // More than a hundred go a hundred at a time. When a hundred is refused the list is read again, and the page says how
+  // many went and why the rest did not. The whole list goes to the library as the whole list, without naming each skill.
+  if (run('more than a hundred')) {
+    const names = Array.from({ length: 150 }, (_, i) => `skill-${String(i).padStart(3, '0')}`)
+    const refusal = { status: 404, json: { error: 'that skill is not on this list' } }
+    const { routes: mocked, sent } = serve({ skills: names.map(name => entry(name)), skillCount: 150 }, { remove: n => (n === 2 ? refusal : undefined), shelf: n => (n === 3 ? refusal : undefined) })
+    const { context, page, errors } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    const chooseAll = async () => { await tick(page, 'skill-149').check(); await bar(page).getByRole('button', { name: /^Select all/ }).click() }
+    const add = async () => { await bar(page).getByRole('button', { name: 'Add to my library' }).click(); await page.getByRole('dialog').getByRole('button', { name: /^Add/ }).click() }
+    await chooseAll()
+    await add()
+    await expect(page.getByText(/^Added 150 skills to your library/)).toBeVisible()
+    expect(sent).toEqual([['shelf', { status: 'active' }]])
+    await expect(bar(page)).toHaveCount(0)
+    await chooseAll()
+    await tick(page, 'skill-000').uncheck()
+    await add()
+    const alert = page.getByRole('alert')
+    await expect(alert).toContainText('Added 100 skills to your library. The rest were not added: that skill is not on this list')
+    expect(sent.slice(1).map(([, body]) => body.ids.length)).toEqual([100, 49])
+    await bar(page).getByRole('button', { name: 'Remove' }).click()
+    await page.getByRole('dialog', { name: 'Remove 149 skills from this list?' }).getByRole('button', { name: 'Remove', exact: true }).click()
+    await expect(alert).toContainText('Removed 100 of 149 skills. The rest were not removed: that skill is not on this list')
+    expect(sent.slice(3).map(([, ids]) => ids.length)).toEqual([100, 49])
+    await expect(entries(page)).toHaveCount(50)
+    await expect(bar(page), 'what is left stays chosen').toContainText('49 selected')
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // Adding what is chosen, or one skill from its row, asks as Add all does and sends only those.
+  if (run('add some to my library')) {
+    let held = []
+    const { routes: mocked, sent } = serve({}, { routes: { '/api/skills': () => library(...held)['/api/skills'], '/api/v2/skills': skillsPageOf([], 'active', { machines: 3 }) } })
+    const { context, page, errors } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    await tick(page, 'code-review').check()
+    await tick(page, 'api-design').check()
+    await bar(page).getByRole('button', { name: 'Add to my library' }).click()
+    held = ['code-review', 'api-design']
+    await page.getByRole('dialog', { name: 'Put 2 skills on all 3 machines?' }).getByRole('button', { name: 'Add', exact: true }).click()
+    await expect(page.getByText(/^Added 2 skills to your library as Active/)).toBeVisible()
+    expect(sent).toEqual([['shelf', { status: 'active', ids: ['code-review', 'api-design'].map(demo) }]])
+    await expect(bar(page)).toHaveCount(0)
+    await expect(row(page, 'code-review')).toContainText('In your library')
+    await expect(row(page, 'release-notes')).not.toContainText('In your library')
+
+    await row(page, 'release-notes').getByRole('button', { name: 'Add to my library: release-notes' }).click()
+    await page.getByRole('dialog', { name: 'Put 1 skill on all 3 machines?' }).getByRole('button', { name: 'Cancel' }).click()
+    await row(page, 'release-notes').getByRole('button', { name: 'Add to my library: release-notes' }).click()
+    held = ['code-review', 'api-design', 'release-notes']
+    await page.getByRole('dialog').getByRole('button', { name: 'Add', exact: true }).click()
+    await expect(row(page, 'release-notes')).toContainText('In your library')
+    expect(sent.slice(1)).toEqual([['shelf', { status: 'active', ids: [demo('release-notes')] }]])
+    await expect(more(page, 'release-notes')).toBeFocused()
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // Copying: a command for a skill the library lacks, a prompt for one it has, the chosen ones and the whole list; the
+  // list's link when it has one. A browser that refuses the clipboard shows the text instead.
+  if (run('copy from a list')) {
+    const command = name => `npx skills@1.7.4 add https://github.com/demo/toolkit --skill ${name}`
+    const { routes: mocked } = serve({ visibility: 'public', slug: 'kit', skills: three().map(s => ({ ...s, source: 'demo/toolkit' })) })
+    const scene = async refuse => {
+      const opened = await openWorkspace(browser, { width: 1440, routes: { ...mocked, ...library('code-review') } })
+      if (refuse) await opened.context.addInitScript(() => {
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('refused')) } })
+        document.execCommand = () => false
+      })
+      else await opened.context.grantPermissions(['clipboard-read', 'clipboard-write'])
+      await opened.page.goto(`${base}/lists/7`)
+      await expect(row(opened.page, 'code-review')).toContainText('In your library')
+      return opened
+    }
+    {
+      const { context, page, errors } = await scene(false)
+      const held = () => page.evaluate(() => navigator.clipboard.readText())
+      await pickItem(page, 'release-notes', 'Copy install command')
+      await expect(page.getByText('Copied the install command for release-notes.')).toBeVisible()
+      expect(await held()).toBe(command('release-notes'))
+      expect(await inMenu(page, 'code-review')).not.toContain('Copy install command')
+      await pickItem(page, 'code-review', 'Copy prompt')
+      await expect(page.getByText('Copied the prompt for code-review.')).toBeVisible()
+      expect(await held()).toMatch(/^Use the code-review skill: /)
+      await pickItem(page, 'Team essentials', 'Copy install commands')
+      await expect(page.getByText('Copied 2 install commands.')).toBeVisible()
+      expect(await held()).toBe([command('release-notes'), command('api-design')].join('\n'))
+      await pickItem(page, 'Team essentials', 'Copy link')
+      await expect(page.getByText('Copied the link to Team essentials.')).toBeVisible()
+      expect(await held()).toBe(`${base}/l/kit`)
+      await tick(page, 'code-review').check()
+      await expect(bar(page).getByRole('button', { name: 'Copy install commands' }), 'the library has it already').toBeDisabled()
+      await tick(page, 'api-design').check()
+      await bar(page).getByRole('button', { name: 'Copy install commands' }).click()
+      await expect(page.getByText('Copied 1 install command.')).toBeVisible()
+      expect(await held()).toBe(command('api-design'))
+      await expect(bar(page)).toContainText('2 selected')
+      // The message sits clear of the bar.
+      const [toast, foot] = [await page.locator('.toast').boundingBox(), await bar(page).boundingBox()]
+      expect(toast.y + toast.height).toBeLessThanOrEqual(foot.y)
+      expect(errors).toEqual([])
+      await context.close()
+    }
+    {
+      const { context, page } = await scene(true)
+      await pickItem(page, 'release-notes', 'Copy install command')
+      const byHand = page.getByRole('dialog', { name: 'Install command for release-notes' })
+      await expect(byHand.getByRole('textbox')).toHaveValue(command('release-notes'))
+      await byHand.getByRole('button', { name: 'Close', exact: true }).click()
+      await expect(more(page, 'release-notes')).toBeFocused()
+      await context.close()
+    }
+  }
+
+  // A note is written in its row, from ⋯. What is being typed survives a search, a change elsewhere and a refusal.
+  if (run('notes on a list')) {
+    let refuse = true
+    const { routes: mocked, sent } = serve({}, { note: () => (refuse ? { status: 500, json: { error: 'could not save that note' } } : undefined) })
+    const { context, page, errors } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    await pickItem(page, 'code-review', 'Edit note')
+    const note = page.getByLabel('List note for code-review')
+    await expect(note).toBeFocused()
+    await expect(note).toHaveValue('Run before every pull request.')
+    await note.fill('Run it twice.')
+    await page.getByLabel('Search this list').fill('release')
+    await page.getByLabel('Search this list').fill('')
+    await pickItem(page, 'api-design', 'Move up')
+    await expect(page.getByText('api-design moved to 2 of 3.')).toBeAttached()
+    await expect(note).toHaveValue('Run it twice.')
+    await row(page, 'code-review').getByRole('button', { name: 'Save note' }).click()
+    await expect(page.getByRole('alert')).toContainText('could not save that note')
+    await expect(note).toHaveValue('Run it twice.')
+    refuse = false
+    await row(page, 'code-review').getByRole('button', { name: 'Save note' }).click()
+    await expect(note).toHaveCount(0)
+    await expect(row(page, 'code-review')).toContainText('Run it twice.')
+    expect(sent.at(-1)).toEqual(['note', { id: demo('code-review'), note: 'Run it twice.' }])
+    await expect(more(page, 'code-review')).toBeFocused()
+    await pickItem(page, 'release-notes', 'Add note')
+    await page.keyboard.press('Escape')
+    await expect(page.getByLabel('List note for release-notes')).toHaveCount(0)
+    await expect(more(page, 'release-notes')).toBeFocused()
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // Add a skill opens in place and stays open for the next one. An empty list has one sentence and that one button.
+  if (run('add to a list')) {
+    const { routes: mocked, sent } = serve({ skills: [], skillCount: 0 })
+    const { context, page, errors } = await openWorkspace(browser, { width: 1440, routes: { ...mocked, ...library('pdf', 'docx') } })
+    await page.goto(`${base}/lists/7`)
+    await expect(page.getByText('Nowt here yet. Add the first skill.')).toBeVisible()
+    await expect(page.getByLabel('Search this list')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Add a skill' }).click()
+    const from = page.getByLabel('Skill from your library'), address = page.getByLabel(/^Skill install command/)
+    await expect(from).toBeFocused()
+    await from.selectOption({ label: 'pdf' })
+    await page.getByLabel('Why it belongs on this list').fill('For the reports.')
+    await page.getByRole('button', { name: 'Add to list' }).click()
+    await expect(page.getByText('Added to the list.')).toBeVisible()
+    await expect(row(page, 'pdf')).toContainText('For the reports.')
+    await expect(from, 'ready for the next one').toBeFocused()
+    await address.fill('demo/toolkit/xlsx')
+    await page.keyboard.press('Enter')
+    await expect(row(page, 'xlsx')).toBeVisible()
+    await expect(address, 'where it was typed').toBeFocused()
+    await expect(address).toHaveValue('')
+    expect(sent).toEqual([['add', { id: demo('pdf'), note: 'For the reports.' }], ['add', { input: 'demo/toolkit/xlsx', note: '' }]])
+    await page.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(address).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Add a skill' })).toBeFocused()
+    expect(errors).toEqual([])
+    await context.close()
+    const read = await openWorkspace(browser, { width: 1440, routes: serve({ skills: [], skillCount: 0, canEdit: false, canManage: false, role: 'viewer' }).routes })
+    await read.page.goto(`${base}/lists/7`)
+    await expect(read.page.getByText('This list is empty.')).toBeVisible()
+    await expect(read.page.getByRole('button', { name: 'Add a skill' })).toHaveCount(0)
+    await read.context.close()
+  }
+
+  // Until the library has been read, no row says what is in it; a failed read says so and can be tried again.
+  if (run('a library that is not read')) {
+    let fail = true
+    const { routes: mocked } = serve({}, { routes: { '/api/skills': () => (fail ? { status: 500, json: { error: 'could not read your library' } } : library('code-review')['/api/skills']) } })
+    const { context, page } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    await expect(entries(page)).toHaveCount(3)
+    await expect(page.getByText("Your library could not be read, so this list can't say which skills you have.")).toBeVisible()
+    await expect(page.getByRole('button', { name: /^Not in my library/ })).toBeDisabled()
+    await expect(page.getByRole('button', { name: /^Not in my library/ })).toHaveText('Not in my library')
+    await expect(page.getByRole('button', { name: 'Add to my library: release-notes' })).toHaveCount(0)
+    fail = false
+    await page.getByRole('button', { name: 'Try again' }).click()
+    await expect(row(page, 'code-review')).toContainText('In your library')
+    await expect(page.getByRole('button', { name: /^Not in my library/ })).toHaveText(/2$/)
+    await expect(page.getByText(/Your library could not be read/)).toHaveCount(0)
+    await context.close()
+  }
+
+  // On a phone, Select turns the checkboxes on; everything is a finger target and nothing runs off the side.
+  if (run('one list on a phone')) {
+    for (const width of [390, 320]) {
+      const { routes: mocked, sent } = serve({ skills: [...three(), entry('a-skill-with-a-name-long-enough-to-wrap-onto-a-second-line-of-a-phone', { source: 'a-long-organisation-name/an-even-longer-repository-name' })] })
+      const { context, page, errors } = await openWorkspace(browser, { width, touch: true, routes: { ...mocked, ...library('code-review') } })
+      const wide = why => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth).then(fits => expect(fits, `${why} at ${width}px`).toBe(true))
+      await page.goto(`${base}/lists/7`)
+      await expect(entries(page)).toHaveCount(4)
+      await wide('the page')
+      await expect(tick(page, 'code-review')).toBeHidden()
+      const select = page.getByRole('button', { name: 'Select', exact: true })
+      for (const control of [select, more(page, 'code-review'), more(page, 'Team essentials'), page.getByRole('button', { name: 'Add a skill' }), page.getByLabel('Sort by'), page.getByRole('button', { name: /^Not in my library/ })]) {
+        const box = await control.boundingBox()
+        expect(Math.min(box.width, box.height), `${control} at ${width}px`).toBeGreaterThanOrEqual(44)
+        expect(box.x + box.width).toBeLessThanOrEqual(width)
+      }
+      await select.click()
+      await expect(select).toHaveAttribute('aria-pressed', 'true')
+      await expect(bar(page)).toContainText('0 selected')
+      await expect(bar(page).getByRole('button', { name: 'Remove' })).toBeDisabled()
+      const box = await row(page, 'code-review').locator('.pick').boundingBox()
+      expect(Math.min(box.width, box.height), 'the checkbox target').toBeGreaterThanOrEqual(44)
+      await tick(page, 'code-review').check()
+      await tick(page, 'api-design').check()
+      await expect(bar(page)).toContainText('2 selected')
+      await wide('with the bar')
+      await bar(page).getByRole('button', { name: 'Remove' }).click()
+      await page.getByRole('dialog', { name: 'Remove 2 skills from this list?' }).getByRole('button', { name: 'Remove', exact: true }).click()
+      await expect(entries(page)).toHaveCount(2)
+      expect(sent).toEqual([['remove', ['code-review', 'api-design'].map(demo)]])
+      await expect(bar(page)).toHaveCount(0)
+      await expect(tick(page, 'release-notes')).toBeHidden()
+      expect(errors).toEqual([])
       await context.close()
     }
   }

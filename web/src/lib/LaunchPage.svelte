@@ -83,7 +83,7 @@
   .launch-page:has(:global(.launch-foot)) { padding-bottom:0 }
   /* The launcher is hidden here (below), so the page keeps no room for it. */
   :global(html[data-gaffer-anchor]:has(main > .launch-page)) { --gaffer-reserve:0px }
-  :global(html:has(.launch-foot)) { scroll-padding-bottom:calc(112px + var(--bottom-chrome,0px)) }
+  :global(html:has(.launch-foot)) { scroll-padding-bottom:calc(168px + var(--bottom-chrome,0px)) }
   /* On a phone only the buttons are pinned, above the tab bar: what is said beside them on a desktop stays in the page. */
   @media(max-width:767px) {
     :global(.launch-foot) { display:contents }

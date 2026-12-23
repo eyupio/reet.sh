@@ -7,7 +7,7 @@ const compile = name => ts.transpileModule(readFileSync(new URL(name, import.met
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 }).outputText
 const asURL = text => `data:text/javascript;base64,${Buffer.from(text).toString('base64')}`
-const { yoloChatSentence, yoloTerminalSentence, yoloSandboxOffNotice, yoloSwitchTitle, yoloModeMeaning, codexModesPredate2x } = await import(asURL(compile('./yoloWording.ts')))
+const { yoloChatSentence, yoloTerminalSentence, yoloSandboxOffNotice, yoloSwitchTitle, yoloModeMeaning, codexModesPredate2x, approvalsLine } = await import(asURL(compile('./yoloWording.ts')))
 
 test('a chat on most agents says YOLO answers every permission request, as before', () => {
   for (const tool of ['claude', 'opencode', 'cline']) {
@@ -72,4 +72,25 @@ test('the switch-to-terminal warning says the sandbox goes and where', () => {
   assert.match(text, /turns Codex’s sandbox off/)
   assert.match(text, /any file and the network on studio/)
   assert.match(text, /Let Codex decide/)
+})
+
+// The form shows one line for the choice made. With YOLO on it never says the agent asks first, whatever the agent.
+test('a start says what will happen about approvals, for the choice made', () => {
+  const names = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', cline: 'Cline', antigravity: 'Google Antigravity (AGY)', copilot: 'GitHub Copilot' }
+  for (const [tool, name] of Object.entries(names)) for (const chat of [true, false]) {
+    assert.doesNotMatch(approvalsLine(tool, name, chat, true, ['read-only', 'workspace-write', 'agent']), /asks before|own prompts|permission rules/)
+  }
+  assert.equal(approvalsLine('opencode', 'OpenCode', true, true), 'OpenCode edits files and runs commands without asking you.')
+  assert.match(approvalsLine('codex', 'Codex', true, true), /“Let Codex decide”.*left to you/)
+  assert.match(approvalsLine('codex', 'Codex', false, true), /sandbox is off/)
+
+  assert.equal(approvalsLine('opencode', 'OpenCode', true, false), 'OpenCode asks before it edits a file or runs a command.')
+  assert.equal(approvalsLine('cline', 'Cline', true, false), 'Cline asks before it reads a file, edits one or runs a command.')
+  assert.match(approvalsLine('antigravity', 'Google Antigravity (AGY)', true, false), /configured permission rules/)
+  assert.equal(approvalsLine('copilot', 'GitHub Copilot', false, false), "GitHub Copilot's own prompts apply.")
+  assert.equal(approvalsLine('', '', false, false), '')
+
+  assert.match(approvalsLine('codex', 'Codex', true, false, ['read-only', 'workspace-write', 'agent']), /^Codex starts read only and asks before it changes a file\./)
+  assert.match(approvalsLine('codex', 'Codex', true, false, ['read-only', 'agent']), /^Codex starts in the mode where it runs commands inside its sandbox/)
+  assert.match(approvalsLine('codex', 'Codex', true, false, []), /^Codex asks you according to its approvals mode/)
 })

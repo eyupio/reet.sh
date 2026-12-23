@@ -162,7 +162,9 @@ const parts=d=>({
  pick:name=>d.getByRole('combobox',{name:'Agent',exact:true}).selectOption({label:name}),
  chosen:name=>expect(d.getByRole('combobox',{name:'Agent',exact:true}).locator('option:checked')).toHaveText(new RegExp('^'+name+'( ·.*)?$')),
  status:d.getByRole('status'),
- sentence:d.locator('.sentence'),
+ plan:d.getByRole('list',{name:'What happens when you press Start',exact:true}).locator('.what'),
+ kept:d.getByText('The prompt is kept with the session record and is visible to other users of that machine in its process list.',{exact:true}),
+ trust:d.getByRole('checkbox',{name:/^I trust this folder/}),
  count:d.locator('.count'),
  start:d.getByRole('button',{name:'Start',exact:true}),
  retry:d.getByRole('button',{name:'Try the same request again',exact:true}),
@@ -302,10 +304,11 @@ try{
  await p.pick('Claude Code')
  // Folders: home first, each reported project once, never a relative path or another machine's.
  await expect(p.folder.locator('option')).toHaveText(['Home folder',SITE,'Type a path…'])
- // The line that says what will happen, without and then with a prompt.
- await expect(p.sentence).toHaveText('Starts Claude Code in the home folder on dev-laptop. Nothing runs until you press Start.')
+ // The steps a start will go through. Skills arrive by themselves only in a new VM, so this one has no such step.
+ await expect(p.plan).toHaveText(['dev-laptop','Home folder','Claude Code, in a terminal'])
+ await expect(p.kept).toHaveCount(0)
  await p.folder.selectOption(SITE)
- await expect(p.sentence).toHaveText(`Starts Claude Code in ${SITE} on dev-laptop. Nothing runs until you press Start.`)
+ await expect(p.plan).toHaveText(['dev-laptop',SITE,'Claude Code, in a terminal'])
 
  // A machine that can list its folders offers the live browser beside the typed path, and a folder picked there fills the choice.
  await expect(p.folder.locator('option')).toHaveText(['Home folder',SITE,'Type a path…'])
@@ -397,7 +400,8 @@ try{
  await p.folder.selectOption(SITE)
  await pickOtherModel(d,'  opus-4.1  ')
  await p.prompt.fill('fix the failing build please')
- await expect(p.sentence).toHaveText(`Starts Claude Code in ${SITE} on dev-laptop. Nothing runs until you press Start. The prompt is kept with the session record and is visible to other users of that machine in its process list.`)
+ await expect(p.plan).toHaveText(['dev-laptop',SITE,'Claude Code, in a terminal'])
+ await expect(p.kept).toBeVisible()
  await p.start.click()
  await expect(d).toHaveCount(0)
  expect(posts).toHaveLength(1)
@@ -463,14 +467,14 @@ try{
  await expect(p.retry).toBeFocused()
  await locked(p)
  // The machine list refreshes while the outcome is unknown and Codex is no longer reported: nothing shown or sent changes.
- const heldSentence=await p.sentence.textContent()
- expect(heldSentence).toContain('Starts Codex in the home folder on dev-laptop.')
+ const heldPlan=['dev-laptop','Home folder','Codex, in a terminal']
+ await expect(p.plan).toHaveText(heldPlan)
  const readsBefore=machineReads
  tmachines[0].capabilities.tools=['claude']
  await page.evaluate(()=>window.dispatchEvent(new Event('online')))
  await expect.poll(()=>machineReads).toBeGreaterThan(readsBefore)
  await settle()
- await expect(p.sentence).toHaveText(heldSentence)
+ await expect(p.plan).toHaveText(heldPlan)
  await p.chosen('Codex')
  await expect(p.model).toHaveAccessibleName('Model: gpt-5-codex')
  await expect(p.prompt).toHaveValue('tidy the readme')
@@ -564,7 +568,7 @@ try{
  await expect(p.opt('Pi')).toBeDisabled()
  await expect(p.opt('Cursor Agent')).toBeDisabled()
  await expect(p.start).toBeDisabled()
- await expect(p.sentence).toHaveCount(0)
+ await expect(p.plan.last()).toHaveText('Not chosen yet')
  const before=posts.length
  await submitAgain(d)
  await settle()
@@ -936,7 +940,7 @@ try{
   await cdp.send('Emulation.setSafeAreaInsetsOverride',{insets:{top:0,left:0,bottom:0,right:0}})
   await cdp.detach()
  }
- // Long names, from the card: the select shows what fits and the whole value is in the option and in the sentence, which wraps.
+ // Long names, from the card: the select shows what fits and the whole value is in the option and in the plan, which keeps to two lines.
  await page.keyboard.press('Escape')
  await page.goto(`${base}/machines`)
  d=await openFromCard(LONG_HOST);p=parts(d)
@@ -945,12 +949,16 @@ try{
  await expect(p.agentWhy).toContainText('Codex · Not installed on '+LONG_HOST)
  await p.folder.selectOption(LONG_DIR)
  await expect(p.folder.locator('option:checked')).toHaveText(LONG_DIR)
- await expect(p.sentence).toHaveText(`Starts Claude Code in ${LONG_DIR} on ${LONG_HOST}. Nothing runs until you press Start.`)
+ await expect(p.plan).toHaveText([LONG_HOST,LONG_DIR,'Claude Code, in a terminal'])
+ await expect(p.plan.nth(1)).toHaveAttribute('title',LONG_DIR)
+ const footHeight=()=>d.locator('.launch-foot').evaluate(el=>el.getBoundingClientRect().height)
+ await page.setViewportSize({width:1280,height:900})
+ expect(await footHeight(),'the pinned footer stays short').toBeLessThan(140)
  await sweep('long machine and folder names, three agents not installed',[p.start,p.machine,p.folder])
- // The sentence with a prompt, which adds the process-list line.
+ // With a prompt, which adds the process-list line.
  await p.prompt.fill('fix the failing build please')
- await expect(p.sentence).toContainText('visible to other users of that machine in its process list.')
- await sweep('sentence with a prompt',[p.start,p.sentence])
+ await expect(p.kept).toBeVisible()
+ await sweep('plan with a prompt',[p.start,p.kept])
  await p.close.click()
  await expect(cardEntry(LONG_HOST)).toBeFocused()
 
@@ -1251,15 +1259,30 @@ try{
  await d.getByRole('radio',{name:'YOLO',exact:true}).click()
  await page.getByRole('alertdialog').getByRole('button',{name:'Start with YOLO'}).click()
  await expect(d.getByRole('radio',{name:'YOLO',exact:true})).toBeChecked()
+ // One line, true for the choice: nothing beside it still promises to ask.
+ await expect(d.getByText('Cline edits files and runs commands without asking you.',{exact:true})).toBeVisible()
+ await expect(d.getByText(/asks before|own prompts apply/)).toHaveCount(0)
  // Changing the machine or the agent drops the confirmation: it named them.
  await p.pick('Codex')
  await expect(d.getByRole('radio',{name:'Ask me',exact:true})).toBeChecked()
  await p.pick('Cline')
  await d.getByRole('radio',{name:'YOLO',exact:true}).click()
  await page.getByRole('alertdialog').getByRole('button',{name:'Start with YOLO'}).click()
+ // A reply that never came: the form keeps saying what was asked for, though the machine has since stopped taking YOLO.
+ answers.push({status:502,json:{error:'Bad gateway'}})
  yoloPosts=posts.length
  await p.start.click()
- await expect.poll(()=>posts.length).toBe(yoloPosts+1)
+ await expect(p.retry).toBeVisible()
+ tmachines[0].capabilities.yolo=false
+ const yoloReads=machineReads
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')))
+ await expect.poll(()=>machineReads).toBeGreaterThan(yoloReads)
+ await settle()
+ await expect(d.getByRole('radio',{name:'YOLO',exact:true})).toBeChecked()
+ await expect(d.getByText('Cline edits files and runs commands without asking you.',{exact:true})).toBeVisible()
+ tmachines[0].capabilities.yolo=true
+ await p.retry.click()
+ await expect.poll(()=>posts.length).toBe(yoloPosts+2)
  expect(JSON.parse(posts.at(-1))).toMatchObject({yolo:true})
  // So does changing between a chat and the agent's own terminal: the confirmation's sentence was about one of them.
  Object.assign(tmachines[0].capabilities,{acp:true,acpAgents:[{tool:'codex',adapter:'codex-acp',state:'available',minimumVersion:'2.6.0'}]})
@@ -1269,6 +1292,8 @@ try{
  await d.getByRole('radio',{name:'YOLO',exact:true}).click()
  await page.getByRole('alertdialog').getByRole('button',{name:'Start with YOLO'}).click()
  await expect(d.getByRole('radio',{name:'YOLO',exact:true})).toBeChecked()
+ await expect(d.getByText('reet says yes wherever Codex asks you.',{exact:false})).toBeVisible()
+ await expect(d.getByText(/asks before|starts read only/)).toHaveCount(0)
  await d.getByLabel('Session',{exact:true}).selectOption('terminal')
  await expect(d.getByRole('radio',{name:'Ask me',exact:true})).toBeChecked()
  await page.keyboard.press('Escape')
@@ -1285,6 +1310,9 @@ try{
  await d.getByRole('radio',{name:'YOLO',exact:true}).click()
  await expect(d.getByRole('radio',{name:'YOLO',exact:true})).toBeChecked()
  await expect(page.getByRole('alertdialog')).toHaveCount(0)
+ // Not confirmed yet, so nothing says the agent will not ask.
+ await expect(d.getByText('Starts only after a confirmation.',{exact:true})).toBeVisible()
+ await expect(d.getByText(/without asking you/)).toHaveCount(0)
  await p.project.selectOption({label:'No project — start in a folder'})
  await p.machine.selectOption(A)
  await expect(page.getByRole('alertdialog')).toContainText('Start this session on YOLO?')
@@ -1341,7 +1369,8 @@ try{
  d=await openAt(A);p=parts(d)
  await p.pick('GitHub Copilot')
  await expect(d.getByLabel('Session',{exact:true})).toHaveCount(0)
- await expect(d.getByText('Starts GitHub Copilot in')).toBeVisible()
+ await expect(p.plan.last()).toHaveText('GitHub Copilot, in a terminal')
+ await expect(p.trust).toHaveCount(0)
  await expect(p.effort).toBeVisible()
  await p.effort.selectOption('medium')
  await pickOtherModel(d,'typed-model')
@@ -1372,6 +1401,25 @@ try{
  await chatEffort.selectOption('high')
  await p.prompt.fill('update the readme')
  const chatPosts=posts.length
+ // What the folder brings runs with this chat, so the person says they trust it: Start asks for the tick and sends nothing.
+ await p.start.click()
+ await expect(p.status).toHaveText('Tick “I trust this folder” to start the chat.')
+ await expect(p.trust).toBeFocused()
+ await expect(p.trust).toHaveAttribute('aria-invalid','true')
+ await settle()
+ expect(posts.length).toBe(chatPosts)
+ // The word is for the folder it was given for, and the agent.
+ await p.trust.check()
+ await p.folder.selectOption(SITE)
+ await expect(p.trust).not.toBeChecked()
+ await p.trust.check()
+ await p.pick('Claude Code')
+ await expect(p.trust).toHaveCount(0)
+ await p.folder.selectOption({label:'Home folder'})
+ await p.pick('OpenCode')
+ await expect(p.trust).not.toBeChecked()
+ await chatEffort.selectOption('high')
+ await p.trust.check()
  await p.start.click()
  await expect(d).toHaveCount(0)
  await expect.poll(()=>posts.length).toBe(chatPosts+1)
@@ -1466,10 +1514,16 @@ try{
  await p.project.selectOption({label:'A repository from GitHub…'})
  await d.getByRole('combobox',{name:'Repository',exact:true}).fill('acme/site')
  await expect(d.getByText('Starts in your project site, /home/dev/reet/repos/acme/site.',{exact:true})).toBeVisible()
+ // The agent works in a worktree of that project, not in its folder.
+ await expect(p.plan).toHaveText(['dev-laptop','New worktree of /home/dev/reet/repos/acme/site, from main','Claude Code, in a terminal'])
  await p.prompt.fill('tidy the readme again')
  const reusePosts=posts.length
+ const reuseHold=deferred();answers.push(reuseHold)
  await p.start.click()
  await expect.poll(()=>posts.length,{timeout:15000}).toBe(reusePosts+1)
+ // The project brought its own agent, and the plan says so.
+ await expect(p.plan).toHaveText(['dev-laptop','New worktree of /home/dev/reet/repos/acme/site, from main','Codex, in a terminal'])
+ reuseHold.resolve()
  const reuseBody=JSON.parse(posts.at(-1))
  expect(reuseBody.launch??reuseBody).toMatchObject({tool:'codex',projectId:'fp-gh',prompt:'tidy the readme again'})
  await expect(d).toHaveCount(0)

@@ -1,7 +1,7 @@
 # Starting a session: straight into it, with its steps shown
 
-Date: 2026-12-23. Status: the direction was picked by the person from mock-ups on 23 December 2026; the design around it
-is the author's and waits for their approval.
+Date: 2026-12-23. Status: approved by the person on 23 December 2026, who picked the direction from mock-ups. The design
+around it is the author's.
 
 Lines marked **(decided)** are the person's choices. Lines marked **(my call)** are the author's and can change without
 reopening the design.

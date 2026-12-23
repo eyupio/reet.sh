@@ -59,6 +59,8 @@ async function open({width, theme, extra, answers, routes = {}, known = [], vmEx
 }
 const able = {vmMake:true, vmEnd:true, vmHost:{...limits, signIns:['GH_TOKEN']}}
 const runs = dialog => dialog.getByRole('radiogroup', {name:'Runs', exact:true})
+// What the form says Start will do, one text a step.
+const plan = dialog => dialog.getByRole('list', {name:'What happens when you press Start', exact:true}).locator('.what')
 async function startOn(dialog, repo = 'acme/site') {
  await dialog.getByRole('combobox', {name:'Repository', exact:true}).fill(repo)
  await dialog.getByRole('textbox', {name:/Opening prompt/}).fill('tidy the readme')
@@ -75,7 +77,8 @@ try {
    await expect(runs(dialog).getByRole('radio', {name:'On the machine', exact:true})).not.toBeChecked()
    await expect(runs(dialog).getByText(FRESH, {exact:true})).toBeVisible()
    await dialog.getByRole('combobox', {name:'Repository', exact:true}).fill('acme/site')
-   await expect(dialog.getByText('reet starts a fresh microVM on studio, clones acme/site in it and starts the agent there. Once its sessions are done reet destroys the microVM, unless its clone holds work that isn\'t on GitHub.', {exact:true})).toBeVisible()
+   await expect(dialog.getByText("reet destroys the microVM once its sessions are done, unless its clone holds work that isn't on GitHub.", {exact:true})).toBeVisible()
+   await expect(plan(dialog)).toHaveText(['New reet microVM on studio', 'Clone acme/site', 'As set for studio', 'Claude Code, in a terminal'])
    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no sideways scroll').toBe(true)
    if (shots) await page.screenshot({path:`${shots}/vm-start-${width}-${theme}.png`})
    await startOn(dialog)
@@ -87,6 +90,69 @@ try {
    expect(seen.creates[0].launch ?? seen.creates[0]).toMatchObject({tool:'claude', dir:project.dir, projectId:'fp-vm', prompt:'tidy the readme'})
    await expect(dialog).toHaveCount(0)
    expect(errors).toEqual([])
+  } finally { await context.close() }
+ }
+ // An OpenCode chat runs what its folder brings, so the person says they trust it: once, before a VM is made. The word
+ // goes with the code into the VM, where the session starts without asking again.
+ {
+  const chat = {tools:['claude','opencode'], acp:true, acpStartOptions:true, acpAgents:[{tool:'opencode',adapter:'opencode',state:'available'}]}
+  const {page, context, dialog, seen, errors} = await open({width:1440, theme:'light', extra:{...able, ...chat}, answers:[{state:'cloning',stage:'vm'},{state:'done',project}]})
+  try {
+   await dialog.getByRole('combobox', {name:'Agent', exact:true}).selectOption('opencode')
+   // The most the form asks for in one start, and a laptop still shows the whole page.
+   await page.setViewportSize({width:1440, height:780})
+   await dialog.getByRole('combobox', {name:'Repository', exact:true}).fill('acme/site')
+   await dialog.getByRole('textbox', {name:/Opening prompt/}).click()
+   await expect(dialog.getByRole('listbox')).toHaveCount(0)
+   await expect(dialog.getByRole('combobox', {name:'Effort', exact:true})).toBeVisible()
+   await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight), 'the page fits').toBeLessThanOrEqual(780)
+   await startOn(dialog)
+   const trust = dialog.getByRole('checkbox', {name:/^I trust this folder/})
+   await expect(trust).toBeFocused()
+   expect(seen.clones).toEqual([])
+   await trust.check()
+   await dialog.getByRole('button', {name:'Start', exact:true}).click()
+   await expect.poll(() => seen.creates.length, {timeout:15000}).toBe(1)
+   expect(seen.clones).toHaveLength(1)
+   expect(seen.creates[0].agentId).toBe(VM)
+   expect(seen.creates[0].launch ?? seen.creates[0]).toMatchObject({tool:'opencode', structured:true, trust:true, prompt:'tidy the readme'})
+   expect(errors).toEqual([])
+  } finally { await context.close() }
+ }
+ // A yes is for where it was given. Trust in a clone in a microVM is not trust in the folder on the machine, and YOLO
+ // confirmed for a new microVM is not YOLO on the machine itself.
+ {
+  const chat = {tools:['claude','opencode'], yolo:true, acp:true, acpStartOptions:true, acpAgents:[{tool:'opencode',adapter:'opencode',state:'available'}]}
+  const {page, context, dialog, errors} = await open({width:1440, theme:'light', extra:{...able, ...chat}, answers:[]})
+  try {
+   await dialog.getByRole('combobox', {name:'Agent', exact:true}).selectOption('opencode')
+   const trust = dialog.getByRole('checkbox', {name:/^I trust this folder/}), yolo = dialog.getByRole('radio', {name:'YOLO', exact:true})
+   await trust.check()
+   await yolo.click()
+   await expect(page.getByRole('alertdialog')).toContainText('a new reet microVM on studio')
+   await page.getByRole('alertdialog').getByRole('button', {name:'Start with YOLO'}).click()
+   await expect(yolo).toBeChecked()
+   await expect(trust).toBeChecked()
+   await runs(dialog).getByRole('radio', {name:'On the machine', exact:true}).check()
+   await expect(dialog.getByRole('radio', {name:'Ask me', exact:true})).toBeChecked()
+   await expect(trust).not.toBeChecked()
+   expect(errors).toEqual([])
+  } finally { await context.close() }
+ }
+ // The microVM brings a chat the machine has no adapter for: the plan says what is started there, also once its reply is lost.
+ {
+  const chat = {acp:true, acpAgents:[{tool:'claude',adapter:'claude-agent-acp',state:'available',minimumVersion:'0.99.1',approval:true}]}
+  const creates = []
+  const {context, dialog} = await open({width:1440, theme:'light', extra:able, vmExtra:chat, answers:[{state:'done',project}], routes:{
+   '/api/v2/terminal/sessions': req => { if (req.method() !== 'POST') return {sessions:[]}; creates.push(req.postDataJSON()); return {status:502, json:{error:'Bad gateway'}} },
+  }})
+  try {
+   await dialog.getByRole('combobox', {name:'Repository', exact:true}).fill('acme/site')
+   await expect(plan(dialog)).toHaveText(['New reet microVM on studio', 'Clone acme/site', 'As set for studio', 'Claude Code, in a terminal'])
+   await startOn(dialog)
+   await expect(dialog.getByRole('button', {name:'Try the same request again', exact:true})).toBeVisible({timeout:15000})
+   expect(creates[0].launch ?? creates[0]).toMatchObject({tool:'claude', structured:true})
+   await expect(plan(dialog)).toHaveText(['New reet microVM on studio', 'Clone acme/site', 'As set for studio', 'Claude Code, in a chat'])
   } finally { await context.close() }
  }
  // On the machine: nothing about a VM is sent, and the line says where it runs.
@@ -237,7 +303,7 @@ try {
  const site = {...project, id:'fp-site', host:A, machine:'studio', dir:'/home/u/site', baseBranch:'develop', origin:undefined, cloned:undefined, temporary:undefined, remote:'acme/site'}
  const notes = {...site, id:'fp-notes', dir:'/home/u/notes', name:'notes', remote:undefined}
  const saved = {known:[site, notes], routes:{'/api/v2/folder-projects/fp-site': site, '/api/v2/folder-projects/fp-notes': notes}}
- const SAVED_LINE = "It clones acme/site from GitHub and the agent starts there, on a branch from develop. Work in /home/u/site that isn't on GitHub is not in it. Once its sessions are done reet destroys the microVM, unless its clone holds work that isn't on GitHub."
+ const SAVED_LINE = "The agent works on a branch from develop. Work in /home/u/site that isn't on GitHub is not in the clone. reet destroys the microVM once its sessions are done, unless the clone holds work that isn't on GitHub."
  const pick = (dialog, id) => dialog.getByRole('combobox', {name:'Project', exact:true}).selectOption(id)
  for (const [width, theme] of [[390,'dark'],[1440,'light']]) {
   const {page, context, dialog, seen, errors} = await open({width, theme, extra:able, answers:[{state:'cloning',stage:'vm'},{state:'done',project}], ...saved})
@@ -246,10 +312,8 @@ try {
    await expect(runs(dialog).getByRole('radio', {name:'In a reet microVM', exact:true})).toBeChecked()
    await expect(runs(dialog).getByText(FRESH, {exact:true})).toBeVisible()
    await expect(dialog.getByText(SAVED_LINE, {exact:true})).toBeVisible()
-   await expect(dialog.getByText('Starts in /home/u/site.', {exact:true})).toHaveCount(0)
    // Nothing says the agent starts in the folder on the machine, and the Project field is described by nothing that is gone.
-   await expect(dialog.getByText(/^Starts Claude Code in a clone of acme\/site on studio, in a new reet microVM\./)).toBeVisible()
-   await expect(dialog.getByText(/in \/home\/u\/site on studio/)).toHaveCount(0)
+   await expect(plan(dialog)).toHaveText(['New reet microVM on studio', 'Clone acme/site', 'As set for studio', 'Claude Code, in a terminal'])
    expect(await dialog.getByRole('combobox', {name:'Project', exact:true}).getAttribute('aria-describedby')).toBeNull()
    await expect(dialog.getByRole('combobox', {name:'Repository', exact:true})).toHaveCount(0)
    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no sideways scroll').toBe(true)
@@ -282,10 +346,9 @@ try {
    await expect(latest).toHaveCount(0)
    await runs(dialog).getByRole('radio', {name:'On the machine', exact:true}).check()
    await expect(runs(dialog).getByText('Runs on studio itself.', {exact:true})).toBeVisible()
-   await expect(dialog.getByText('Starts in /home/u/site.', {exact:true})).toBeVisible()
    await expect(others).toBeVisible()
    await expect(latest).toBeVisible()
-   await expect(dialog.getByText(/^Starts Claude Code in \/home\/u\/site on studio\./)).toBeVisible()
+   await expect(plan(dialog)).toHaveText(['studio', 'New worktree of /home/u/site, from develop', 'Claude Code, in a terminal'])
    await dialog.getByRole('textbox', {name:/Opening prompt/}).fill('tidy the readme')
    await dialog.getByRole('button', {name:'Start', exact:true}).click()
    await expect.poll(() => seen.creates.length, {timeout:15000}).toBe(1)
@@ -301,7 +364,7 @@ try {
    await pick(dialog, 'fp-notes')
    await expect(runs(dialog)).toHaveCount(0)
    await expect(dialog.getByText('Update reet on studio to copy folders into VMs.', {exact:true})).toBeVisible()
-   await expect(dialog.getByText('Starts in /home/u/notes.', {exact:true})).toBeVisible()
+   await expect(plan(dialog).nth(1)).toHaveText('New worktree of /home/u/notes, from develop')
   } finally { await context.close() }
  }
  {
@@ -360,7 +423,7 @@ try {
    await expect(code.getByRole('radio', {name:'Latest from GitHub', exact:true})).toBeChecked()
    await expect(code.getByRole('radio', {name:'Copy my folder', exact:true})).toBeDisabled()
    await expect(code.getByText('Update reet on studio to copy folders into VMs.', {exact:true})).toBeVisible()
-   await expect(dialog.getByText(/It clones acme\/site from GitHub/)).toBeVisible()
+   await expect(dialog.getByText(/that isn't on GitHub is not in the clone/)).toBeVisible()
   } finally { await context.close() }
  }
  // A project with no remote starts in a reet microVM from its folder, on a machine that copies: GitHub is there, off
@@ -378,7 +441,7 @@ try {
    await expect(code.getByRole('radio', {name:'Latest from GitHub', exact:true})).toBeDisabled()
    await expect(code.getByText('site has no GitHub remote.', {exact:true})).toBeVisible()
    await expect(code.getByRole('radio', {name:'Copy my folder', exact:true})).toBeChecked()
-   await expect(dialog.getByText(/^Starts Claude Code in a copy of \/home\/u\/site on studio, in a new reet microVM\./)).toBeVisible()
+   await expect(plan(dialog)).toHaveText(['New reet microVM on studio', 'Copy /home/u/site', 'As set for studio', 'Claude Code, in a terminal'])
    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no sideways scroll').toBe(true)
    if (shots) await page.screenshot({path:`${shots}/vm-start-copy-${width}-${theme}.png`})
    await dialog.getByRole('textbox', {name:/Opening prompt/}).fill('tidy the readme')

@@ -204,8 +204,8 @@ release-notes  Draft                                                            
 - **On my machines** is a switch, off for a new skill. Off, the skill is "Saved in reet, not on your machines". On, it
   is installed on every machine that follows the library, with the Skills page's own line saying how that is going. It
   is the library's Active and Archived under a plainer name, so the Skills page shows the same thing: a draft that is
-  off is in its Archived tab. On a draft with unsaved changes, turning it on saves first. On a published skill it only changes
-  where the skill is installed, and never publishes unsaved text.
+  off is in its Archived tab. On a draft with unsaved changes, turning it on saves first. On a published skill it only
+  changes where the skill is installed, and never publishes unsaved text.
 - **Import skills** starts them off too, with the same switch in the import step for the whole batch.
 - **Preview** uses the existing safe `Markdown` view. **Files** adds, renames and removes files, by choosing or
   dropping, with the present limits.

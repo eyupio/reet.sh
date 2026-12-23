@@ -1439,6 +1439,48 @@ try {
     await context.close()
   }
 
+  // What was changed here can't be, or is no longer needed, once the list has been read again. The page does not say it saved
+  // that. The list is read by the save itself, or by a reload that was on its way at the press.
+  const changedElsewhere = 'Nothing to save: the list was changed elsewhere, and it now shows here.'
+  for (const how of ['the save', 'a reload']) if (run(`somebody excluded in settings of a list made public, read by ${how}`)) {
+    let held
+    const { routes: mocked, sent, list: mine } = serve(crew, { order: () => conflict, read: () => held?.until })
+    const { context, page } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    await pickItem(page, 'Team essentials', 'Settings')
+    await page.getByLabel('People to exclude').fill('lee@e.test')
+    mine.visibility = 'public'
+    if (how === 'a reload') {
+      held = hold()
+      await pickItem(page, 'api-design', 'Move up')
+      await page.getByRole('button', { name: 'Reload the list' }).click()
+    }
+    await page.getByRole('button', { name: 'Save settings' }).click()
+    held?.release()
+    await expect(page.getByText(changedElsewhere, { exact: true })).toBeVisible()
+    await expect(page.getByText('Sorted. List settings saved.')).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: 'List settings' })).toHaveCount(0)
+    await expect(page.locator('.facts').first()).toContainText('Public community')
+    expect(sent.filter(([name]) => name === 'settings')).toEqual([])
+    await context.close()
+  }
+
+  // Another group is chosen here while the one before it is let in to edit. That role was never meant for the new group.
+  if (run('another group chosen in settings')) {
+    const { routes: mocked, sent, list: mine } = serve({ audience: { groupId: 1, groupRole: 'viewer', excluded: [] } })
+    const groups = [{ id: 1, name: 'Core', kind: 'team' }, { id: 2, name: 'Web', kind: 'team' }]
+    const { context, page } = await openWorkspace(browser, { width: 1440, routes: { ...mocked, '/api/v2/groups': { groups } } })
+    await page.goto(`${base}/lists/7`)
+    await pickItem(page, 'Team essentials', 'Settings')
+    await page.getByRole('combobox', { name: 'Team or organisation' }).selectOption('2')
+    await expect(page.getByLabel('Group access role')).toHaveValue('viewer')
+    mine.audience = { ...mine.audience, groupRole: 'editor' }
+    await page.getByRole('button', { name: 'Save settings' }).click()
+    await expect(page.getByText('Sorted. List settings saved.', { exact: true })).toBeVisible()
+    expect(sent).toEqual([['settings', { audience: { groupId: 2, groupRole: 'viewer', people: [alex], excluded: [] } }]])
+    await context.close()
+  }
+
   // Somebody else has changed who can open the list, or added the same person, and this page has not read it since. A
   // visibility that was not touched is never sent, so the save neither publishes the list nor takes it back.
   const unread = {
@@ -1456,7 +1498,7 @@ try {
     await page.getByLabel('People to include').fill('a@e.test\nk@e.test\njo@e.test')
     act(mine)
     await page.getByRole('button', { name: 'Save settings' }).click()
-    await expect(page.getByText('Sorted. List settings saved.', { exact: true })).toBeVisible()
+    await expect(page.getByText(people ? 'Sorted. List settings saved.' : changedElsewhere, { exact: true })).toBeVisible()
     expect(sent).toEqual(people ? [['settings', { audience: { groupId: 0, groupRole: 'viewer', people, excluded: [] } }]] : [])
     expect(mine.visibility).toBe(after)
     expect(named()).toEqual([alex, kim, jo])

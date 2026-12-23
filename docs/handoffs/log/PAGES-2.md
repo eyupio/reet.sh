@@ -25,8 +25,10 @@ be searched, sorted or put in order. It carries on from [PAGES-1](PAGES-1.md): t
 - One message at a time. What was already on its way joins a refusal, or a removal that can be undone, instead of covering
   it, and its Undo then names the skill. On Lists and on one list a failure stays until it is dismissed or answered (`duration={0}`); elsewhere it leaves by
   itself, as before.
-- Settings follows the list field by field, and person by person, in all but what was changed in it. That is kept through a
-  reload, a refusal and a visit to People, until it is saved or Cancel is pressed (`mergeSettings` in `lists.ts`).
+- Settings follows the list field by field, and person by person, in all but what was changed in it. A group and its role
+  are one field, so a role never moves to another group. What was changed is kept through a reload, a refusal and a visit
+  to People, until it is saved or Cancel is pressed (`mergeSettings` in `lists.ts`), as far as the list as it is now allows
+  it: a list made public elsewhere excludes nobody. When that leaves nothing to send, the page says so instead of "saved".
 - A save sends only what differs from the list as last read (`settingsChanges`), because an audience that is sent replaces
   the list's people: sending all of it gave access back to someone just taken off in People. A new visibility alone goes
   without the audience, and the server fits the one it has (`TestANewVisibilityAloneKeepsWhoIsOnTheListAsFarAsItAllows`).
@@ -46,9 +48,9 @@ be searched, sorted or put in order. It carries on from [PAGES-1](PAGES-1.md): t
 **Still to come**, as in the plan: renaming a saved setup, Setups and saving a setup from the browser; drafts without a
 username, the editor and publishing; the Usage rules and page with Cline; Skill insights, docs and the last look.
 
-**Checked:** `npm run check`, and on the last build the browser suites `lists`, `list-load-error`, `phone-dialogs`,
-`more-menu`, `community` and `list-panel`. On an earlier build of this page also `supporting-nav`, `phone-zoom`,
-`empty-states`, `loading-width`, `navigation`, `skills-new` and `skills-prune` (the last two for the bar Skills shares).
+**Checked:** `npm run check`, and on the last build the browser suites `lists` and `list-load-error`. On earlier builds of
+this page also `phone-dialogs`, `more-menu`, `community`, `list-panel`, `supporting-nav`, `phone-zoom`, `empty-states`,
+`loading-width`, `navigation`, `skills-new` and `skills-prune` (the last two for the bar Skills shares).
 It was looked at from 320 px to 1440 px, light and dark, and each main job was done with the keyboard alone. The server's
 part ran `go test ./internal/store ./internal/api`.
 

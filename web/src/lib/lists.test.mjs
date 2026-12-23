@@ -185,11 +185,20 @@ test('people and exclusions changed in a form are merged one by one with the lis
   assert.deepEqual(merged(out(), out('lee@e.test', 'sam@e.test')).excluded, ['sam@e.test'])
 })
 
-test('a merged audience fits its visibility, and the group goes like any other field', () => {
+// A role says what one group may do, so it never moves to another.
+test('a group and its role are one choice', () => {
   const team = (groupId, groupRole) => settings({ visibility: 'team' }, { groupId, groupRole })
-  assert.equal(merged(settings(), team(2, 'editor')).groupId, 2)
-  assert.equal(merged(settings(), team(2, 'editor')).groupRole, 'editor')
-  assert.equal(merged(team(1, 'viewer'), team(2, 'editor')).groupId, 1)
+  const group = (...args) => { const { groupId, groupRole } = merged(...args); return [groupId, groupRole] }
+  assert.deepEqual(group(settings(), team(2, 'editor')), [2, 'editor'], 'not touched')
+  assert.deepEqual(group(team(1, 'viewer'), team(2, 'editor'), team(1, 'viewer')), [2, 'editor'], 'not touched')
+  assert.deepEqual(group(team(2, 'viewer'), team(1, 'editor'), team(1, 'viewer')), [2, 'viewer'], 'another group chosen here, the role of the old one changed elsewhere')
+  assert.deepEqual(group(team(2, 'viewer'), team(1, 'editor')), [2, 'viewer'], 'a team chosen here, another one elsewhere')
+  assert.deepEqual(group(team(1, 'editor'), team(2, 'viewer'), team(1, 'viewer')), [2, 'viewer'], 'a role given here to a group the list has left')
+  assert.deepEqual(group(team(1, 'editor'), team(1, 'viewer'), team(1, 'viewer')), [1, 'editor'], 'a role given here')
+})
+
+test('a merged audience fits its visibility', () => {
+  const team = (groupId, groupRole) => settings({ visibility: 'team' }, { groupId, groupRole })
   assert.equal(merged(team(3, 'editor'), settings(), team(1, 'editor')).groupId, 0, 'no longer a team list')
   assert.deepEqual(merged(settings({ visibility: 'public' }, { excluded: [] }), settings({}, { excluded: ['lee@e.test', 'sam@e.test'] })).excluded, [])
   assert.deepEqual(merged(settings({ visibility: 'personal' }, { people: [], excluded: [] }), settings({}, { people: people('jo@e.test viewer') })).people, [])

@@ -112,13 +112,15 @@ export function mergeSettings(form: ListSettings, was: ListSettings, is: ListSet
     })
   const named = (emails: string[]) => emails.map((email) => ({ email, role: 'excluded' }))
   const [a, b, c] = [form, was, is].map(fitting)
+  // A group and its role are one choice. A role given here goes when the list has moved to another group.
+  const group = a.groupId === b.groupId && (a.groupRole === b.groupRole || c.groupId !== b.groupId) ? c : a
   const merged = {
     name: pick(form.name, was.name, is.name),
     description: pick(form.description, was.description, is.description),
     visibility: pick(form.visibility, was.visibility, is.visibility),
     audience: {
-      groupId: pick(a.groupId, b.groupId, c.groupId),
-      groupRole: pick(a.groupRole, b.groupRole, c.groupRole),
+      groupId: group.groupId,
+      groupRole: group.groupRole,
       people: merge(a.people, b.people, c.people),
       excluded: merge(named(a.excluded), named(b.excluded), named(c.excluded)).map((p) => p.email),
     },

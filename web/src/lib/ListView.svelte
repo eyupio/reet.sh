@@ -318,7 +318,9 @@
         clean = held
         apply(answer)
       }
-      return `Sorted. List settings saved.${typed ? ' What you typed since is not saved yet.' : ''}`
+      // What was changed here can be done already, or no longer possible, on the list as it is now.
+      const done = changes || !settingsChanges(pressed, was) ? 'Sorted. List settings saved.' : 'Nothing to save: the list was changed elsewhere, and it now shows here.'
+      return `${done}${typed ? ' What you typed since is not saved yet.' : ''}`
     }, undefined, true)
     // Changed again since, or People is open by now: that stays.
     if (saved && open === 'settings' && !typed) await closePart()

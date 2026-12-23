@@ -1,0 +1,14 @@
+/* Gaffer's drawing is a mask over the ink colour around him: white keeps the ink, black cuts it away. Neither is ever painted. */
+.gaffer-rig .ink { fill: white; }
+.gaffer-rig .cut { fill: black; }
+.gaffer-rig .mesh { fill: none; stroke: black; stroke-width: 1.8; }
+/* Keeps the dark line round his jaw when the head comes down over the collar. */
+.gaffer-rig .gap { fill: black; stroke: black; stroke-width: 30; stroke-linejoin: round; }
+.gaffer-rig .shirt { stroke-width: .8; }
+.gaffer-rig, .gaffer-rig .part { transition: transform 150ms cubic-bezier(.3, 0, .2, 1); }
+.gaffer-rig .lid { transition-duration: 70ms; }
+.gaffer-rig .brow { transform-origin: 133px 205px; }
+.gaffer-rig .brow.right { transform-origin: 261px 194px; }
+.gaffer-rig .skull { transform-origin: 196px 400px; transition-duration: 240ms; }
+.gaffer-rig .cap { transform-origin: 196px 150px; transition-duration: 200ms; }
+.gaffer-rig.still, .gaffer-rig.still .part { transition: none; }

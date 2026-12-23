@@ -12,6 +12,6 @@
    dark theme's cream ink. Thin dark line-work on pale paper was too faint at the minimised size. The theme switches follow
    app.css: an explicit data-theme wins, otherwise the device decides. */
 @media (prefers-color-scheme: light) {
-  :root:not([data-theme='dark']) .gaffer-avatar { color: #fffdf9; background: #6b5848; border-radius: 22%; }
+  :root:not([data-theme='dark']) .gaffer-avatar { --gaffer-screen: #6b5848; --gaffer-paper: #fffdf9; --gaffer-ink: #6b5848; color: #fffdf9; background: #6b5848; border-radius: 22%; }
 }
-:root[data-theme='light'] .gaffer-avatar { color: #fffdf9; background: #6b5848; border-radius: 22%; }
+:root[data-theme='light'] .gaffer-avatar { --gaffer-screen: #6b5848; --gaffer-paper: #fffdf9; --gaffer-ink: #6b5848; color: #fffdf9; background: #6b5848; border-radius: 22%; }

@@ -4,7 +4,12 @@
   // The bar at the foot of the page that acts on what is ticked. A toolbar: one Tab stop, the button last used in the bar
   // (at first its first one that works), and the arrow keys, Home and End to move along it. A step that is a small form
   // (`form`) keeps plain Tab order instead, and its field keeps its own keys.
-  let { count, label, form = false, children }: { count: number; label: string; form?: boolean; children: Snippet } = $props()
+  let { count, label, form = false, height = $bindable(0), children }: {
+    count: number; label: string; form?: boolean
+    /** How tall the bar is, for a page that keeps something clear of it. */
+    height?: number
+    children: Snippet
+  } = $props()
 
   let bar = $state<HTMLElement>()
   let current = $state<HTMLElement | null>(null)
@@ -40,7 +45,7 @@
   }
 </script>
 
-<div class="bulk" role="toolbar" aria-label={label} tabindex="-1" bind:this={bar} onkeydown={keys} onfocusin={focused}>
+<div class="bulk" role="toolbar" aria-label={label} tabindex="-1" bind:this={bar} bind:offsetHeight={height} onkeydown={keys} onfocusin={focused}>
   <strong>{count === 1 ? '1 selected' : `${count} selected`}</strong>
   {@render children()}
 </div>

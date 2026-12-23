@@ -4,9 +4,9 @@
   import { addListToShelf, audienceLabel, getList, listLists, type SharedList } from './api'
   import {
     LIST_SCOPES, LIST_SORTS, listAccessLabel, listCountLabel, listScopeCounts, matchesListScope, matchesListSearch, sortLists,
-    type ListSort,
+    type ListScope, type ListSort,
   } from './lists'
-  import { keepListPrefs, readListPrefs, type ListPrefs } from './listPrefs'
+  import { readKept, readView, showInAddress, viewKeeper } from './listView'
   import { elapsed } from './time'
   import { copyText } from './clipboard'
   import { addAllQuestion } from './addAll'
@@ -22,11 +22,21 @@
 
   let { userId, canWrite }: { userId: number; canWrite: boolean } = $props()
 
-  const storage = () => { try { return localStorage } catch { return undefined } }
+  // The filter, order and layout are in the address, so a view can be shared, and kept for the account, so they are there on
+  // return. The search is neither. Before each account had its own choice, the browser kept one layout for everybody: it is
+  // still where the layout starts.
+  type Prefs = { scope: ListScope; sort: ListSort; layout: 'rows' | 'cards' }
+  const FIRST: Prefs = { scope: 'all', sort: 'updated', layout: readKept('reet-lists-layout') === 'cards' ? 'cards' : 'rows' }
+  // svelte-ignore state_referenced_locally
+  const KEY = `reet.lists.${userId}`
+  let prefs = $state.raw(readView(FIRST, { scope: LIST_SCOPES.map((item) => item.id), sort: LIST_SORTS.map((item) => item.id), layout: ['rows', 'cards'] }, location.search, readKept(KEY)))
+  const keep = viewKeeper(KEY, FIRST)
+  $effect(() => {
+    keep(prefs)
+    showInAddress(FIRST, prefs)
+  })
 
   let lists = $state<SharedList[]>([])
-  // svelte-ignore state_referenced_locally
-  let prefs = $state<ListPrefs>(readListPrefs(storage(), userId))
   let search = $state('')
   let loading = $state(true)
   let error = $state('')
@@ -68,9 +78,8 @@
     }
   }
 
-  function choose(change: Partial<ListPrefs>) {
+  function choose(change: Partial<Prefs>) {
     prefs = { ...prefs, ...change }
-    keepListPrefs(storage(), userId, prefs)
   }
 
   function showAll() {
@@ -227,7 +236,7 @@
 <p class="community"><a href="/community">Explore community</a></p>
 
 <!-- Said where it can be seen: the list it is about can be far down the page. -->
-<FeedbackToast message={failed?.message ?? ''} tone="bad" actionLabel="Try again" onaction={() => { if (failed) void askAddAll(failed.list) }} ondismiss={() => (failed = null)} />
+<FeedbackToast message={failed?.message ?? ''} tone="bad" duration={0} actionLabel="Try again" onaction={() => { if (failed) void askAddAll(failed.list) }} ondismiss={() => (failed = null)} />
 <FeedbackToast message={notice} ondismiss={() => (notice = '')} />
 
 {#if creating}<NewList {linkEnabled} oncancel={() => (creating = false)} oncreated={list => location.assign(`/lists/${list.id}`)} />{/if}
@@ -269,6 +278,8 @@
 
   .rows li + li { border-top: 1px solid var(--line-soft); }
   .rows li:hover { background: var(--line-soft); }
+  /* The row's own hover is what ⋯ has elsewhere, so it goes one step further here. */
+  .rows li:hover :global(.more:hover) { background: var(--line); }
   .rows li:last-child { border-radius: 0 0 11px 11px; }
   .rows .list { padding: 12px 12px 12px 16px; }
   /* Set widths, so the columns hold still while a filter or a search changes the rows. */

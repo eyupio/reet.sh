@@ -1,4 +1,4 @@
-import type { SharedList } from './api'
+import type { Audience, ListSkill, SharedList, Skill } from './api'
 
 /** The scopes a person can choose from above a list of lists, in the order they are offered. */
 export type ListScope = 'all' | 'mine' | 'people' | 'team' | 'legacy'
@@ -19,12 +19,12 @@ export function matchesListScope(list: SharedList, scope: string, ownerId: numbe
   return list.visibility === 'members'
 }
 
-/** A search reads names, descriptions and owners. Every word must appear, in any order. */
+/** Every word of the search must appear, in any order. */
+const hasEveryWord = (text: string, query: string) => query.trim().toLowerCase().split(/\s+/).every((word) => text.toLowerCase().includes(word))
+
+/** A search reads names, descriptions and owners. */
 export function matchesListSearch(list: SharedList, query: string): boolean {
-  const term = query.trim().toLowerCase()
-  if (!term) return true
-  const haystack = `${list.name} ${list.description} ${list.ownerName ?? ''}`.toLowerCase()
-  return term.split(/\s+/).every((word) => haystack.includes(word))
+  return hasEveryWord(`${list.name} ${list.description} ${list.ownerName ?? ''}`, query)
 }
 
 /** The lists a scope and a search leave, without changing the order the API sent. */
@@ -44,6 +44,99 @@ export const LIST_SORTS: { id: ListSort; label: string }[] = [
 export function sortLists(lists: SharedList[], sort: ListSort): SharedList[] {
   const byName = (a: SharedList, b: SharedList) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true })
   return [...lists].sort((a, b) => (sort === 'updated' ? b.updatedAt - a.updatedAt : sort === 'skills' ? b.skillCount - a.skillCount : 0) || byName(a, b))
+}
+
+export type SkillSort = 'list' | 'name' | 'used' | 'added'
+
+export const SKILL_SORTS: { id: SkillSort; label: string }[] = [
+  { id: 'list', label: 'List order' },
+  { id: 'name', label: 'Name' },
+  { id: 'used', label: 'Most used' },
+  { id: 'added', label: 'Recently added' },
+]
+
+/** The skills of one list that a search and the library filter leave, in the chosen order. A tie keeps the list's own. */
+export function shownSkills(skills: ListSkill[], view: { query: string; only: 'all' | 'new'; sort: SkillSort }, has: (skill: ListSkill) => boolean): ListSkill[] {
+  const kept = skills.filter((s) => (view.only === 'all' || !has(s)) && hasEveryWord(`${s.name} ${s.source} ${s.description} ${s.note ?? ''}`, view.query))
+  if (view.sort === 'name') return kept.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }))
+  if (view.sort === 'used') return kept.sort((a, b) => b.useCount - a.useCount)
+  if (view.sort === 'added') return kept.sort((a, b) => (b.addedAt ?? 0) - (a.addedAt ?? 0))
+  return kept
+}
+
+/** Which of a list's skills the server leaves out when they are added to this library: one it has, and one whose name it
+ *  has from somewhere else. A name counts whatever its case. One only seen on a machine joins its namesake, so it is added. */
+export function heldBy(library: Skill[]): (skill: ListSkill) => boolean {
+  const key = (skill: Skill) => (skill.slug || skill.name).normalize('NFC').toLowerCase()
+  const ids = new Set(library.map((s) => s.id)), names = new Set(library.map(key))
+  return (skill) => ids.has(skill.id) || (skill.sourceType !== 'local' && names.has(key(skill)))
+}
+
+/** The ids with one of them moved to a place, or the same array when it is there already or the place is off either end. */
+export function movedIds(ids: string[], id: string, to: number): string[] {
+  const from = ids.indexOf(id)
+  if (from < 0 || to === from || to < 0 || to >= ids.length) return ids
+  const rest = ids.filter((other) => other !== id)
+  return [...rest.slice(0, to), id, ...rest.slice(to)]
+}
+
+/** What is still chosen once a search or a filter has hidden some: what a person can't see is let go. */
+export function stillChosen(chosen: string[], shown: ListSkill[]): string[] {
+  return chosen.filter((id) => shown.some((skill) => skill.id === id))
+}
+
+export type ListSettings = { name: string; description: string; visibility: string; audience: Audience }
+type People = Audience['people']
+
+/** The audience as far as its visibility uses it. The server drops the rest by the same rule. */
+function fitting({ visibility, audience }: ListSettings): Audience {
+  const team = visibility === 'team'
+  return {
+    groupId: (team && audience.groupId) || 0,
+    groupRole: (team && audience.groupRole) || 'viewer',
+    people: visibility === 'personal' ? [] : audience.people,
+    excluded: team || visibility === 'private' ? audience.excluded : [],
+  }
+}
+
+/** What a form holds once its list has gone from `was` to `is`: what was changed in the form stays, the rest follows. People
+ *  go one by one, by email, and nothing done to somebody in the form brings them back once they are off the list. */
+export function mergeSettings(form: ListSettings, was: ListSettings, is: ListSettings): ListSettings {
+  const pick = <T>(typed: T, before: T, now: T) => (typed === before ? now : typed)
+  const role = (people: People, email: string) => people.find((p) => p.email.toLowerCase() === email.toLowerCase())?.role
+  const merge = (typed: People, before: People, now: People) =>
+    [...typed, ...now.filter((p) => !role(typed, p.email))].flatMap(({ email }) => {
+      const gone = role(before, email) && !role(now, email)
+      const kept = !gone && pick(role(typed, email), role(before, email), role(now, email))
+      return kept ? [{ email, role: kept }] : []
+    })
+  const named = (emails: string[]) => emails.map((email) => ({ email, role: 'excluded' }))
+  const [a, b, c] = [form, was, is].map(fitting)
+  // A group and its role are one choice. A role given here goes when the list has moved to another group.
+  const group = a.groupId === b.groupId && (a.groupRole === b.groupRole || c.groupId !== b.groupId) ? c : a
+  const merged = {
+    name: pick(form.name, was.name, is.name),
+    description: pick(form.description, was.description, is.description),
+    visibility: pick(form.visibility, was.visibility, is.visibility),
+    audience: {
+      groupId: group.groupId,
+      groupRole: group.groupRole,
+      people: merge(a.people, b.people, c.people),
+      excluded: merge(named(a.excluded), named(b.excluded), named(c.excluded)).map((p) => p.email),
+    },
+  }
+  return { ...merged, audience: fitting(merged) }
+}
+
+/** What to send so that a list becomes what its form holds: only what differs, or null when nothing does. */
+export function settingsChanges(form: ListSettings, list: ListSettings): Partial<ListSettings> | null {
+  const changes: Partial<ListSettings> = {}
+  for (const key of ['name', 'description', 'visibility'] as const) if (form[key] !== list[key]) changes[key] = form[key]
+  const text = (a: Audience) => JSON.stringify([a.groupId, a.groupRole, a.people.map((p) => `${p.email} ${p.role}`).sort(), [...a.excluded].sort()])
+  // A new visibility alone goes without the audience: the server then fits the one it has, which may be newer than this.
+  const audience = fitting(form)
+  if (text(audience) !== text(fitting({ ...list, visibility: form.visibility }))) changes.audience = audience
+  return Object.keys(changes).length ? changes : null
 }
 
 /** How many lists each scope holds. Search first, so a chip never promises more than pressing it shows. */

@@ -235,58 +235,52 @@ func cloneID() string {
 // cloneDir is where the clone lands, as the person reads it.
 func cloneDir(owner, repo string) string { return "~/reet/repos/" + owner + "/" + repo }
 
-// folderProjectFromGitHub starts a clone of a GitHub repository on one of the
-// account's machines, to be saved as a project when it is done. Everything a
-// create checks without the folder is checked first and refused at once; the
-// clone then runs as a job (202 with its id), read with folderProjectClone.
-func (s *server) folderProjectFromGitHub(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Host string `json:"host"`
-		Repo string `json:"repo"`
-		Name string `json:"name"`
-		// Temporary: cloned for one start, removed once it is done with.
-		Temporary bool `json:"temporary"`
-		// VM: cloned into a new VM on the machine, for one start.
-		VM bool `json:"vm"`
-		// Like: a saved project to start in a VM. The machine and the
-		// repository are that project's own, whatever host and repo say, and
-		// the VM's project takes its settings.
-		Like string `json:"like"`
-		// From: where the VM's code comes from, "github" (the default) or
-		// "folder", a copy of like's folder made by its machine.
-		From string `json:"from"`
-		// Empty: a new VM with no code in it, for a plain terminal.
-		Empty bool `json:"empty"`
-	}
-	if !folderProjectBody(w, r, &in) {
-		return
+// cloneAsk is a clone as it was asked for: the clone route's body.
+type cloneAsk struct {
+	Host string `json:"host"`
+	Repo string `json:"repo"`
+	Name string `json:"name"`
+	// Temporary: cloned for one start, removed once it is done with.
+	Temporary bool `json:"temporary"`
+	// VM: cloned into a new VM on the machine, for one start.
+	VM bool `json:"vm"`
+	// Like: a saved project to start in a VM. The machine and the
+	// repository are that project's own, whatever host and repo say, and
+	// the VM's project takes its settings.
+	Like string `json:"like"`
+	// From: where the VM's code comes from, "github" (the default) or
+	// "folder", a copy of like's folder made by its machine.
+	From string `json:"from"`
+	// Empty: a new VM with no code in it, for a plain terminal.
+	Empty bool `json:"empty"`
+}
+
+// checkClone is the job in comes to, or why it is refused: everything a
+// create checks without the folder. It asks no machine.
+func (s *server) checkClone(uid int64, in cloneAsk) (cloneJob, *projectRefusal) {
+	no := func(status int, code, field, sentence string) (cloneJob, *projectRefusal) {
+		return cloneJob{}, &projectRefusal{status, code, field, sentence, ""}
 	}
 	if in.Empty && (!in.VM || in.Like != "" || in.Repo != "" || in.From != "") {
-		writeErrCode(w, http.StatusUnprocessableEntity, "empty_needs_vm", "", "Only a reet microVM can start empty, with no project or repository.", "")
-		return
+		return no(http.StatusUnprocessableEntity, "empty_needs_vm", "", "Only a reet microVM can start empty, with no project or repository.")
 	}
 	copied := in.From == "folder"
 	if in.From != "" && in.From != "github" && !copied {
-		writeErrCode(w, http.StatusUnprocessableEntity, "from_unknown", "from", "Choose where a reet microVM gets its code: github or folder.", "")
-		return
+		return no(http.StatusUnprocessableEntity, "from_unknown", "from", "Choose where a reet microVM gets its code: github or folder.")
 	}
 	if copied && (!in.VM || in.Like == "") {
-		writeErrCode(w, http.StatusUnprocessableEntity, "copy_needs_project", "like", "Only a saved project's folder can be copied, and only into a reet microVM.", "")
-		return
+		return no(http.StatusUnprocessableEntity, "copy_needs_project", "like", "Only a saved project's folder can be copied, and only into a reet microVM.")
 	}
 	var like store.FolderProject
 	if in.Like != "" {
-		p, err := s.st.FolderProjectFor(s.uid(r), in.Like)
+		p, err := s.st.FolderProjectFor(uid, in.Like)
 		switch {
 		case err != nil:
-			folderRefusal(err, "").write(w)
-			return
+			return cloneJob{}, folderRefusal(err, "")
 		case !in.VM:
-			writeErrCode(w, http.StatusUnprocessableEntity, "like_needs_vm", "like", "A saved project is only cloned afresh for a reet microVM.", "")
-			return
+			return no(http.StatusUnprocessableEntity, "like_needs_vm", "like", "A saved project is only cloned afresh for a reet microVM.")
 		case p.Origin == "" && p.Remote == "" && !copied:
-			writeErrCode(w, http.StatusUnprocessableEntity, "no_github", "like", "A reet microVM needs a repository on GitHub.", "")
-			return
+			return no(http.StatusUnprocessableEntity, "no_github", "like", "A reet microVM needs a repository on GitHub.")
 		}
 		like, in.Host, in.Repo = p, p.Host, p.Origin
 		if in.Repo == "" {
@@ -296,65 +290,74 @@ func (s *server) folderProjectFromGitHub(w http.ResponseWriter, r *http.Request)
 	// A copy needs no repository: the folder is the project's own.
 	owner, repo, ok := terminalproto.ParseGitHubRepo(in.Repo)
 	if !ok && !copied && !in.Empty {
-		writeErrCode(w, http.StatusUnprocessableEntity, "invalid_repo", "repo", sentenceInvalidRepo, "")
-		return
+		return no(http.StatusUnprocessableEntity, "invalid_repo", "repo", sentenceInvalidRepo)
 	}
-	uid := s.uid(r)
 	names, err := s.machineNames(uid)
 	if err != nil {
-		folderRefusal(err, "").write(w)
-		return
+		return cloneJob{}, folderRefusal(err, "")
 	}
 	if _, enrolled := names[in.Host]; !enrolled {
-		writeErrCode(w, http.StatusUnprocessableEntity, "unknown_machine", "host", sentenceFolderMachine, "")
-		return
+		return no(http.StatusUnprocessableEntity, "unknown_machine", "host", sentenceFolderMachine)
 	}
 	name := strings.TrimSpace(in.Name)
 	if name != "" && !folderNameShape(name) {
-		writeErrCode(w, http.StatusUnprocessableEntity, "invalid_name", "name", sentenceFolderName, "")
-		return
+		return no(http.StatusUnprocessableEntity, "invalid_name", "name", sentenceFolderName)
 	}
 	machine := machineLabel(names, in.Host)
 	if err := s.st.FolderProjectRoomFor(uid, name); err != nil {
-		folderRefusal(err, machine).write(w)
-		return
+		return cloneJob{}, folderRefusal(err, machine)
 	}
 	if in.VM && s.terminals.Locked(uid, in.Host) {
-		writeErrCode(w, http.StatusConflict, "vm_locked", "", machine+" is locked. Unlock it on the machine first.", "")
-		return
+		return no(http.StatusConflict, "vm_locked", "", machine+" is locked. Unlock it on the machine first.")
 	}
 	if !s.terminals.Ready(uid, in.Host) {
-		writeErrCode(w, http.StatusConflict, "machine_offline", "", machine+" is offline. Try again when it's back.", "")
-		return
+		return no(http.StatusConflict, "machine_offline", "", machine+" is offline. Try again when it's back.")
 	}
 	caps, err := s.st.RemoteCapabilitiesFor(uid, in.Host)
 	_, _, isVM := s.vmHostOf(uid, in.Host)
 	switch {
 	case in.VM && (err != nil || isVM || !caps.Capabilities.VMMake || !caps.Capabilities.VMEnd):
 		// It must be able to remove what it makes: a start that fails leaves no VM behind.
-		writeErrCode(w, http.StatusConflict, "vm_unsupported", "", sentenceNoVMs(machine), "")
-		return
+		return no(http.StatusConflict, "vm_unsupported", "", sentenceNoVMs(machine))
 	case !in.VM && (err != nil || !caps.Capabilities.RepoClone):
-		writeErrCode(w, http.StatusConflict, "repo_clone_unsupported", "", sentenceRepoCloneOld(machine), "")
-		return
+		return no(http.StatusConflict, "repo_clone_unsupported", "", sentenceRepoCloneOld(machine))
 	case copied && (caps.Capabilities.VMHost == nil || !caps.Capabilities.VMHost.Copy):
-		writeErrCode(w, http.StatusConflict, "vm_copy_unsupported", "", sentenceNoCopy(machine, caps.Capabilities.ProjectWork), "")
-		return
+		return no(http.StatusConflict, "vm_copy_unsupported", "", sentenceNoCopy(machine, caps.Capabilities.ProjectWork))
 	}
-	job := cloneJob{uid: uid, agent: in.Host, owner: owner, repo: repo, name: name, temporary: in.Temporary || in.VM, vm: in.VM, host: in.Host, like: like, copy: copied, empty: in.Empty}
-	id, dir, fresh, err := s.clones.start(job)
+	return cloneJob{uid: uid, agent: in.Host, owner: owner, repo: repo, name: name, temporary: in.Temporary || in.VM, vm: in.VM, host: in.Host, like: like, copy: copied, empty: in.Empty}, nil
+}
+
+// cloneNotTaken is why clones.start did not take a job.
+func cloneNotTaken(err error) *projectRefusal {
 	if errors.Is(err, errCloneLimit) {
-		writeErrCode(w, http.StatusTooManyRequests, "clone_limit", "", sentenceCloneLimit, "")
+		return &projectRefusal{http.StatusTooManyRequests, "clone_limit", "", sentenceCloneLimit, ""}
+	}
+	return &projectRefusal{http.StatusServiceUnavailable, "server_closing", "", "reet couldn't do that just now. Try again.", ""}
+}
+
+// folderProjectFromGitHub starts a clone of a GitHub repository on one of the
+// account's machines, to be saved as a project when it is done. Everything
+// checkClone checks is refused at once; the clone then runs as a job (202 with
+// its id), read with folderProjectClone.
+func (s *server) folderProjectFromGitHub(w http.ResponseWriter, r *http.Request) {
+	var in cloneAsk
+	if !folderProjectBody(w, r, &in) {
 		return
 	}
+	job, refusal := s.checkClone(s.uid(r), in)
+	if refusal != nil {
+		refusal.write(w)
+		return
+	}
+	id, dir, fresh, err := s.clones.start(job)
 	if err != nil {
-		writeErrCode(w, http.StatusServiceUnavailable, "server_closing", "", "reet couldn't do that just now. Try again.", "")
+		cloneNotTaken(err).write(w)
 		return
 	}
-	if copied {
-		dir = terminalproto.VMGuestRepos + "/" + terminalproto.VMWorkName(like.Dir)
+	if job.copy {
+		dir = terminalproto.VMGuestRepos + "/" + terminalproto.VMWorkName(job.like.Dir)
 	}
-	if in.Empty {
+	if job.empty {
 		dir = terminalproto.VMGuestHome
 	}
 	if fresh {

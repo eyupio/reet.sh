@@ -33,7 +33,7 @@
   const panel: 'full' | 'mini' | 'closed' = mode === 'mini' ? 'mini' : !phone && mode === 'full' && panelDocks(width, savedPanel.pinned, phone) ? 'full' : 'closed'
   // The same room the real workspace has: the window, less main's padding and Gaffer's corner (it has no border).
   const gaffer = matchMedia('(min-width: 768px), (max-height: 500px) and (pointer: coarse) and (orientation: landscape)').matches
-  const bodyWidth = Math.max(0, width - (width <= 700 ? 16 : 24) - (gaffer ? 88 : 0))
+  const bodyWidth = Math.max(0, width - (width <= 700 ? 16 : 0) - (gaffer ? 88 : 0))
   const panelWidth = panel === 'mini' ? MINI_WIDTH : clampPanelWidth(savedPanel.width ?? defaultPanelWidth(width), Math.max(0, bodyWidth - 8))
   const areaWidth = Math.max(0, bodyWidth - (panel === 'closed' ? 0 : panelWidth + 8))
   // The details panel only docks in a wide session screen; the area below decides that with a container query, exactly as
@@ -49,10 +49,6 @@
   data-session={session ? '' : undefined} role="status" aria-busy="true" aria-label={label}>
   <span class="vh">{label}</span>
   <div class="workspace" aria-hidden="true">
-    <div class="toolbar">
-      <div class="toolbar-left"><i class="back"></i><i class="name"></i><i class="find"></i></div>
-      <div class="toolbar-actions"><i class="button small"></i><i class="button primary"></i><i class="button"></i></div>
-    </div>
     <div class="body" class:no-panel={panel === 'closed'} class:mini={panel === 'mini'}>
       {#if panel !== 'closed'}
         <aside class="panel">
@@ -66,20 +62,13 @@
         </aside>
         <div class="separator"></div>
       {/if}
+      <div class="main">
+      <div class="toolbar"><i class="panel-button"></i><i class="name"></i><i class="button"></i></div>
       <div class="area">
         <div class="area-grid">
           <div class="stage">
-            <div class="identity">
-              <i class="avatar"></i>
-              <div class="identity-copy"><i class="heading"></i><i class="sub"></i></div>
-              <i class="status"></i>
-            </div>
-            <div class="tools"><i class="tool wide"></i><i class="tool"></i><i class="tool"></i><i class="tool"></i></div>
-            <div class="screen">
-              <div class="screen-head"><i class="title"></i><i class="meta"></i><i class="screen-action"></i></div>
-              <div class="screen-lines"><i class="w1"></i><i class="w2"></i><i class="w3"></i><i class="w1"></i></div>
-              <div class="composer"></div>
-            </div>
+            <div class="identity"><i class="state"></i><i class="heading"></i><i class="sub"></i><i class="tool"></i><i class="tool"></i><i class="tool"></i></div>
+            <div class="screen"><i class="w1"></i><i class="w2"></i><i class="w3"></i><i class="w1"></i></div>
           </div>
           <div class="area-separator"></div>
           <div class="details">
@@ -90,38 +79,37 @@
           </div>
         </div>
       </div>
+      </div>
     </div>
+    <div class="status-strip"><i></i><i></i></div>
   </div>
 </div>
 
 <style>
   /* main.terminal-layout is not a resolved-height flex box, so 100% would collapse to the skeleton's content. The real
      workspace takes the window below the header and the main padding; match that. */
-  .workspace-skeleton { display: flex; flex-direction: column; height: calc(100dvh - 61px); min-height: 220px; min-width: 0; }
+  .workspace-skeleton { display: flex; flex-direction: column; height: calc(100dvh - 49px); min-height: 220px; min-width: 0; }
   @media (max-width: 700px) { .workspace-skeleton { height: calc(100dvh - 55px); } }
   @media (max-width: 650px) { .workspace-skeleton { height: calc(100dvh - 63px); } }
   /* The workspace uses its full width; Gaffer floats over the corner, as beside the real one. Like TerminalWorkspace's
      own frame, it has no border, so nothing inside it moves by a pixel when the live screen takes over. */
   .workspace { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; border: 0; border-radius: 0; background: var(--bg); }
-  .toolbar { display: flex; align-items: center; gap: 12px; flex-shrink: 0; height: 55px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .toolbar { display: flex; align-items: center; gap: 12px; flex-shrink: 0; box-sizing: border-box; height: 45px; padding: 0 8px 0 6px; border-bottom: 1px solid var(--line-soft); }
   .focus .toolbar { display: none; }
   /* The focused workspace has no card edge (TerminalWorkspace's own rule), and fills the screen's height. */
   .workspace-skeleton.focus { height: 100dvh; }
   .focus .workspace { border: 0; border-radius: 0; background: var(--bg); }
-  .toolbar-left, .toolbar-actions { display: flex; align-items: center; gap: 8px; }
-  .toolbar-actions { margin-left: auto; }
   i { display: block; background: var(--line); border-radius: 6px; }
-  .back { width: 26px; height: 26px; border-radius: 7px; }
-  .name { width: 106px; height: 18px; border-radius: 7px; }
-  .find { width: 54px; height: 30px; border-radius: 8px; margin-left: 4px; }
-  .button { width: 40px; height: 32px; border-radius: 8px; }
-  .button.small { width: 34px; }
-  .button.primary { width: 92px; }
+  .panel-button { width: 28px; height: 28px; }
+  .name { width: 120px; height: 12px; }
+  .button { width: 92px; height: 30px; margin-left: auto; }
   .body { display: grid; grid-template-columns: var(--panel) 8px minmax(0, 1fr); flex: 1; min-height: 0; position: relative; }
   .body.mini { grid-template-columns: 64px 8px minmax(0, 1fr); }
   .body.no-panel { grid-template-columns: minmax(0, 1fr); }
   .body.no-panel .separator { display: none; }
-  .panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--card); }
+  .body:not(.no-panel) .main { border-left: 1px solid var(--line-soft); }
+  .panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
   .panel-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
   .panel-head .label { width: 90px; height: 13px; }
   .panel-tools { display: flex; gap: 8px; margin-left: auto; }
@@ -139,29 +127,21 @@
   .mini .panel-head { justify-content: center; padding: 12px 8px; }
   .mini .panel-head .label, .mini .panel-tools i:not(:first-child), .mini .session-copy, .mini .panel-foot { display: none; }
   .mini .session { justify-content: center; padding: 12px 8px; }
-  .area { min-width: 0; min-height: 0; container-type: inline-size; }
+  .area { flex: 1; min-width: 0; min-height: 0; container-type: inline-size; }
   .area-grid { display: grid; grid-template-columns: minmax(0, 1fr); height: 100%; min-width: 0; min-height: 0; }
   .stage { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--bg); }
-  .identity { display: flex; align-items: center; gap: 12px; min-height: 50px; padding: 8px 16px; }
-  .avatar { width: 32px; height: 32px; border-radius: 9px; flex: none; }
-  .identity-copy { display: grid; gap: 8px; flex: 1; min-width: 0; }
-  .identity-copy .heading { width: min(280px, 52%); height: 20px; border-radius: 7px; }
-  .identity-copy .sub { width: min(190px, 36%); height: 10px; }
-  .status { width: 96px; height: 28px; border-radius: 999px; flex: none; }
-  .tools { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 8px 16px; border-top: 1px solid var(--line); }
-  .tool { width: 72px; height: 29px; border-radius: 8px; }
-  .tool.wide { width: 104px; }
-  .screen { display: flex; flex-direction: column; flex: 1; min-height: 0; margin: 0 10px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--card); overflow: hidden; }
-  .screen-head { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 14px; border-bottom: 1px solid var(--line); }
-  .screen-head .title { width: 140px; height: 12px; }
-  .screen-head .meta { width: 92px; height: 9px; }
-  .screen-head .screen-action { width: 74px; height: 28px; margin-left: auto; border-radius: 8px; }
-  .screen-lines { display: grid; gap: 14px; align-content: start; flex: 1; padding: 22px 18px; }
-  .screen-lines i { height: 10px; }
-  .screen-lines .w1 { width: 44%; }
-  .screen-lines .w2 { width: 68%; }
-  .screen-lines .w3 { width: 56%; }
-  .composer { display: none; }
+  .identity { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 6px 0 14px; }
+  .state { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .heading { width: min(200px, 40%); height: 12px; }
+  .sub { width: min(240px, 24%); height: 10px; margin-right: auto; }
+  .tool { width: 28px; height: 28px; flex: none; }
+  .screen { display: grid; gap: 14px; align-content: start; flex: 1; min-height: 0; padding: 14px; overflow: hidden; }
+  .screen i { height: 10px; }
+  .screen .w1 { width: 44%; }
+  .screen .w2 { width: 68%; }
+  .screen .w3 { width: 56%; }
+  .status-strip { display: flex; align-items: center; justify-content: space-between; flex: none; box-sizing: border-box; height: 30px; padding: 0 12px; border-top: 1px solid var(--line-soft); }
+  .status-strip i { width: 120px; height: 10px; }
   .area-separator { display: none; min-width: 0; }
   .details { display: none; flex-direction: column; min-width: 0; min-height: 0; border-left: 1px solid var(--line); background: var(--card); }
   .details-head { display: flex; align-items: center; gap: 10px; padding: 14px; border-bottom: 1px solid var(--line); }
@@ -182,24 +162,13 @@
   }
   @keyframes workspace-shimmer { to { background-position: -200% 0; } }
   @media (prefers-reduced-motion: reduce) { .workspace-skeleton i { animation: none; } }
-  @media (max-width: 700px) {
-    .toolbar { padding: 6px 8px; gap: 6px; }
-    .name { width: 68px; }
-    .find, .button.small { display: none; }
-    .button.primary { width: 62px; }
-  }
   @media (max-width: 650px) {
-    .workspace { border-radius: 8px; }
-    .toolbar { padding: 5px 6px; }
-    .name { width: 54px; height: 15px; }
-    .button { height: 30px; }
     .body, .body.mini { grid-template-columns: minmax(0, 1fr); }
     .panel, .separator { display: none; }
-    .identity { padding: 7px 10px; }
-    .identity-copy .heading { width: 62%; }
-    .identity-copy .sub, .status, .tools { display: none; }
-    .screen { margin: 0 6px 6px; }
-    .screen-head { padding: 0 10px; }
-    .screen-head .title { width: 100px; }
+    .body:not(.no-panel) .main { border-left: 0; }
+    .button { width: 62px; }
+    .heading { width: 62%; }
+    .sub, .tool { display: none; }
   }
+  @media (max-width: 650px), (max-height: 500px) and (pointer: coarse) and (orientation: landscape) { .status-strip { display: none; } }
 </style>

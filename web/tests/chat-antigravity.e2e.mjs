@@ -57,7 +57,7 @@ try {
    })
    // An old/terminal-only connector never gains Gaffer through legacy flags.
    await page.goto(`${base}/sessions?agent=${A}`)
-   if (width < 600) await page.getByRole('button', { name: /Start a new agent session/ }).first().click()
+   if (width < 600) await page.getByRole('button', { name: /Start an agent…/ }).first().click()
    else {
     await page.getByRole('button', { name: 'Start a new session', exact: true }).first().click()
     await page.getByRole('region', { name: 'New session', exact: true }).getByRole('button', { name: 'Agent session', exact: true }).click()
@@ -69,7 +69,7 @@ try {
 
    machine.capabilities.acpAgents = [descriptor]
    await page.goto(`${base}/sessions?agent=${A}`)
-   if (width < 600) await page.getByRole('button', { name: /Start a new agent session/ }).first().click()
+   if (width < 600) await page.getByRole('button', { name: /Start an agent…/ }).first().click()
    else {
     await page.getByRole('button', { name: 'Start a new session', exact: true }).first().click()
     await page.getByRole('region', { name: 'New session', exact: true }).getByRole('button', { name: 'Agent session', exact: true }).click()

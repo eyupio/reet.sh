@@ -100,10 +100,21 @@ async function needs(n){
 const pane=page.locator('.pane')
 const selected=()=>new URL(page.url()).searchParams.get('session')
 async function live(){await expect(pane).toHaveAttribute('data-connection-state','live')}
-async function chooseMachine(id){const host=machines.find(m=>m.agentId===id)?.host||id;await page.getByRole('button',{name:'Find machine',exact:true}).click();await page.getByLabel('Machine or shell user').fill(host);await page.getByRole('navigation',{name:'Matching machines'}).getByRole('button',{name:new RegExp(`^${host.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}`)}).click()}
+const panelButton=page.getByRole('button',{name:'Sessions panel',exact:true}),sessionPanel=page.locator('#terminal-sessions')
+async function openPanel(){if(await panelButton.getAttribute('aria-expanded')!=='true')await panelButton.click()}
+// Back to the session last open on a machine, or its newest running one, from the panel's list.
+const lastOn=new Map()
+async function chooseMachine(id){
+ const here=new URL(page.url()).searchParams;lastOn.set(here.get('agent'),here.get('session'))
+ const open=item=>item.agentId===id&&!archived.has(item.id),item=sessions.find(s=>open(s)&&s.id===lastOn.get(id))??sessions.find(open)
+ await openPanel();await sessionPanel.getByRole('navigation',{name:'Terminal sessions'}).getByRole('button',{name:new RegExp(`^${item.title} on `)}).click()
+ await expect.poll(selected).toBe(item.id)
+}
+const title=page.locator('.session-screen .title')
+const actions=page.getByRole('dialog',{name:'Session actions',exact:true}),openActions=()=>page.getByRole('button',{name:'Session actions',exact:true}).click()
 async function create(name){await page.getByRole('button',{name:'New session',exact:true}).click();await page.getByRole('button',{name:'Terminal session',exact:true}).click();await page.getByLabel('New session name').fill(name);await page.getByRole('button',{name:'New terminal',exact:true}).click()}
-async function refresh(){const toggle=page.locator('.workspace-actions').getByRole('button',{name:/^(Sessions|Show sessions)/});if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();await page.getByRole('button',{name:'Refresh status',exact:true}).click()}
-async function manage(name){await page.locator('.session-menu summary').click();await page.getByRole('button',{name,exact:true}).click()}
+async function refresh(){await openPanel();await page.getByRole('button',{name:'Refresh status',exact:true}).click()}
+async function manage(name){await openActions();await actions.getByRole('button',{name:`${name}…`,exact:true}).click()}
 try{
  await page.goto(`${base}/sessions?agent=${agentA}&session=${sessionA}`);await live()
  await needs(0)
@@ -113,7 +124,7 @@ try{
  const originalOperation=operations[0]
  await page.getByRole('button',{name:'Cancel'}).click()
  await chooseMachine(agentB);await live()
- await create('Fresh B');await live();await expect(pane).toContainText('Fresh B')
+ await create('Fresh B');await live();await expect(title).toHaveText('Fresh B')
  expect(operations[1].agentId).toBe(agentB)
  expect(operations[1].requestId).not.toBe(originalOperation.requestId)
  await chooseMachine(agentA);await live()
@@ -121,27 +132,26 @@ try{
  await expect(page.getByLabel('New session name')).toHaveValue('Uncertain A')
  await expect(page.getByLabel('New session name')).toBeDisabled()
  await page.getByRole('button',{name:'Retry creation',exact:true}).click()
- await live();await expect(pane).toContainText('Uncertain A')
+ await live();await expect(title).toHaveText('Uncertain A')
  expect(operations[2]).toEqual(originalOperation)
  expect(receipts.size).toBe(2)
  const uncertain=selected()
  // A response captured before a successful write cannot erase its resulting session.
  const gate=holdNextList()
  await refresh();await gate.entered
- await create('During delayed poll');await live();await expect(pane).toContainText('During delayed poll')
+ await create('During delayed poll');await live();await expect(title).toHaveText('During delayed poll')
  const newest=selected()
  gate.release()
  await expect.poll(()=>listReads).toBeGreaterThan(gate.reads+1)
- await expect(pane).toContainText('During delayed poll')
+ await expect(title).toHaveText('During delayed poll')
  expect(selected()).toBe(newest)
- // Search keeps unavailable machines discoverable; selecting never creates a shell.
+ // Opening a session that is there never creates one, and a machine that is not reporting stays in view and says why.
  const writesBeforeSearch=operations.length
- await page.getByRole('button',{name:'Find machine',exact:true}).click()
- await expect(page.getByLabel('Machine or shell user')).toBeFocused()
- await page.getByLabel('Machine or shell user').fill('builder')
- const matches=page.getByRole('navigation',{name:'Matching machines'})
- await expect(matches.getByRole('button')).toHaveCount(1)
- await matches.getByRole('button',{name:/build-server/}).click();await live()
+ await chooseMachine(agentB);await live()
+ const offlineMachine=sessionPanel.getByRole('button',{name:'New shell on offline workstation',exact:true})
+ await expect(offlineMachine).toContainText('offline')
+ await offlineMachine.click()
+ await expect(page.getByRole('alert')).toContainText('offline workstation is not reporting')
  expect(operations.length).toBe(writesBeforeSearch)
  await page.setViewportSize({width:390,height:844})
  await expect(page.getByRole('complementary',{name:'Session navigation'})).toHaveCount(0)
@@ -149,10 +159,6 @@ try{
  await expect(pane.locator('.host')).toBeVisible();await expect(pane.locator('.host')).toContainText('builder@build-server')
  if(process.env.REET_UI_SCREENSHOTS){await mkdir(process.env.REET_UI_SCREENSHOTS,{recursive:true});await page.screenshot({path:`${process.env.REET_UI_SCREENSHOTS}/lifecycle-phone.png`})}
  await page.setViewportSize({width:1360,height:900})
- await page.getByRole('button',{name:'Find machine',exact:true}).click()
- await page.getByLabel('Machine or shell user').fill('offline')
- await expect(matches).toContainText('reconnecting')
- await page.getByRole('button',{name:'Close Find a machine'}).click()
  // Rename response arrives after switching machines; target and selection stay independent.
  await chooseMachine(agentA);await live()
  const renamedId=selected(),renameGate=holdNextMutation()
@@ -162,9 +168,9 @@ try{
  renameGate.release()
  await expect.poll(()=>mutations.length).toBe(1)
  expect(mutations[0].id).toBe(renamedId)
- await expect(pane).toContainText('Fresh B')
+ await expect(title).toHaveText('Fresh B')
  await chooseMachine(agentA);await live()
- await expect(pane).toContainText('Renamed A')
+ await expect(title).toHaveText('Renamed A')
  // Offline end stays pending. Retry reuses its ID; another shell is unaffected.
  machines[0].ready=false;await refresh()
  await manage('End session');await expect(page.getByRole('dialog')).toContainText('Renamed A')
@@ -172,8 +178,7 @@ try{
  await expect(page.getByText(/End requested. Waiting for this machine/)).toBeVisible()
  // A pending end holds the view and counts nothing.
  await needs(0)
- await page.locator('.session-menu summary').click()
- await page.getByRole('button',{name:'Remove from history',exact:true}).click()
+ await manage('Remove from history')
  await expect(page.getByRole('dialog')).toContainText('end request stays queued')
  await expect(page.getByRole('dialog')).toContainText('still counts towards its limit')
  await page.getByRole('button',{name:'Cancel',exact:true}).click()
@@ -215,9 +220,10 @@ try{
  await page.reload();await live()
  await chooseMachine(agentA);await live()
  await expect(closedRow).toHaveCount(0)
- await page.locator('.session-menu summary').click()
- await expect(page.getByRole('button',{name:'Remove from history',exact:true})).toHaveCount(0)
- await page.locator('.session-menu summary').click()
+ await openActions()
+ await expect(actions.getByRole('button',{name:'Rename…',exact:true})).toBeVisible()
+ await expect(actions.getByRole('button',{name:'Remove from history…',exact:true})).toHaveCount(0)
+ await page.keyboard.press('Escape')
  await chooseMachine(agentB);await live()
  // A stuck offline end can be removed without another stop or a replacement shell.
  const pending=makeSession(agentA,'Stuck offline shell');pending.state='end_requested';sessions.push(pending)
@@ -276,5 +282,5 @@ try{
  await expect(page.getByRole('heading',{name:'Terminal access unavailable'})).toBeVisible()
  await expect(pane).toHaveCount(0)
  expect(errors).toEqual([])
- console.log('Terminal lifecycle passed: machine search/context, per-machine immutable retries, stale-poll fencing, rename targeting, pending end/retry, explicit takeover, quota, revocation and persistent closed-history removal without affecting another selected shell; attention counts stayed 0 across pending and confirmed ends and history reopening, and a lost shell counted once until seen.')
+ console.log('Terminal lifecycle passed: machine context, per-machine immutable retries, stale-poll fencing, rename targeting, pending end/retry, explicit takeover, quota, revocation and persistent closed-history removal without affecting another selected shell; attention counts stayed 0 across pending and confirmed ends and history reopening, and a lost shell counted once until seen.')
 }catch(error){if(process.env.REET_UI_SCREENSHOTS){await mkdir(process.env.REET_UI_SCREENSHOTS,{recursive:true});await page.screenshot({path:`${process.env.REET_UI_SCREENSHOTS}/lifecycle-failure.png`,fullPage:true})}throw error}finally{await browser.close()}

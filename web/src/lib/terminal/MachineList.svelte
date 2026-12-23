@@ -7,13 +7,15 @@
   // Your machines, first in the side panel of Sessions and of a desk: a press opens a shell there, and a machine that
   // cannot take one says why instead. The plain shells left running on a machine stand under it. As a rail (`mini`) each
   // machine is its first two letters.
-  let { rows, starting, off = '', mini = false, onshell, onsplit, onfolder, onagent, onopen, onrefused }: {
+  let { rows, starting, off = '', mini = false, current = '', onshell, onsplit, onfolder, onagent, onopen, onrefused }: {
     rows: MachineRow[]
     /** Machines with a shell on its way: pressing again starts nothing. */
     starting: ReadonlySet<string>
     /** Why nothing can be started here at all (a template), or ''. */
     off?: string
     mini?: boolean
+    /** The shell on screen, marked in the list. */
+    current?: string
     onshell: (agentId: string) => void
     /** Splits the focused pane with a shell on the machine; absent where there is no pane to split. */
     onsplit?: (agentId: string) => void
@@ -65,7 +67,7 @@
         {#if !mini && row.shells.length}
           <ul class="shells" aria-label={`Shells on ${row.host}`}>
             {#each row.shells as shell (shell.id)}
-              <li><button type="button" class="go shell" disabled={!!off} aria-label={`Open ${shell.title}`} title={shell.title} onclick={() => onopen(shell)}><span class="name">{shell.title}</span></button></li>
+              <li><button type="button" class="go shell" disabled={!!off} aria-current={shell.id === current ? 'true' : undefined} aria-label={`Open ${shell.title}`} title={shell.title} onclick={() => onopen(shell)}><span class="name">{shell.title}</span></button></li>
             {/each}
           </ul>
         {/if}
@@ -102,6 +104,7 @@
   .acts { display: flex; padding-right: 2px; }
   .shells { padding: 0 0 4px 18px; }
   .shell { width: 100%; min-height: 28px; color: var(--ink-soft); border-radius: 6px; }
+  .shell[aria-current] { background: var(--tint); color: var(--ink); font-weight: 600; }
   .shell:hover:not(:disabled) { background: var(--line-soft); color: var(--ink); }
   .none { margin: 0; padding: 4px 10px; color: var(--muted); font-size: 14px; }
   .none a { color: var(--accent-text); }

@@ -1459,6 +1459,8 @@
   .desk-screen { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
   .frame { position: relative; flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
   .frame.docked { grid-template-columns: var(--panel-width) 8px minmax(0, 1fr); }
+  /* The line between the panel and the panes is this one, past the handle, so the rows' own lines meet it. */
+  .frame.docked .main { border-left: 1px solid var(--line-soft); }
   .frame.resizing { cursor: col-resize; user-select: none; }
   .main { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
   .scrim { position: absolute; inset: 0; z-index: 40; background: var(--scrim); }

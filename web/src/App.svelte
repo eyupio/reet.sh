@@ -1053,6 +1053,6 @@
     .site-nav a { flex: none; justify-content: center; border: 1px solid var(--line); }
   }
   @media (pointer: coarse) { .site-nav a, .entry-link { min-height: 44px; } }
-  main.terminal-layout { max-width: none; padding: 8px 12px; min-height: 0; flex: 1; }
+  main.terminal-layout { max-width: none; padding: 0; min-height: 0; flex: 1; }
   @media(max-width: 700px) { main.terminal-layout { padding: 4px 8px; } }
 </style>

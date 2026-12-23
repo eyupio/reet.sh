@@ -31,6 +31,9 @@
   import PanelResizer from '../shell/PanelResizer.svelte'
   import WorkspaceDialog from '../terminal/WorkspaceDialog.svelte'
   import SessionViewSwitch from './SessionViewSwitch.svelte'
+  import PaneToolButtons from '../terminal/PaneToolButtons.svelte'
+  import { paneTools, ROW_TOOLS, TIGHT_TOOLS } from '../terminal/paneTools'
+  import type { TerminalActions } from '../terminal/TerminalPane.svelte'
   import TerminalQuestionCard from '../terminal/TerminalQuestionCard.svelte'
   import { PHONE_SCREEN } from '../terminal/sizing'
   import { CONTEXT_DEFAULT, CONTEXT_MIN, clampContextWidth, contextLayoutRecord, readContextLayout, widestContext } from './contextLayout'
@@ -42,7 +45,7 @@
   // state word and where that word came from.
   let { factory = undefined, session, sessions, machines, health, projects, now, theatre = false, keyboard = false, busy = false, chatBusy, insightChat, insightProgress,
     onaction, ontheatre, onrefresh, onmode, onsignedout, oncontinue, continueChat = false, continueNewVM = false, onterminal, onside, side, showSide = false, contextKey = 'reet-session-context-panel', onresizing, children,
-    contextOpen = $bindable(false), contextId, oncontextclosed, contextControls, view, nativeAvailable = false, nativePending = false, nativeReason = '', onview }: {
+    contextOpen = $bindable(false), contextId, oncontextclosed, contextControls, tools, onhelp, view, nativeAvailable = false, nativePending = false, nativeReason = '', onview }: {
     /** Set when this session is part of a Factory pipeline. */
     factory?: FactoryMember
     view?: 'chat' | 'terminal'; nativeAvailable?: boolean; nativePending?: boolean; nativeReason?: string; onview?: (view: 'chat' | 'terminal') => void
@@ -57,6 +60,10 @@
     contextId?: string
     /** The workspace's Details toggle stays beside the session identity. */
     contextControls?: Snippet
+    /** The terminal on the stage: its tools are drawn in this row and in the session's menu. null: it draws its own (a phone). */
+    tools?: TerminalActions | null
+    /** Opens the page's Help & shortcuts. */
+    onhelp?: () => void
     /** Where focus goes when the panel is closed from inside it. */
     oncontextclosed?: () => void
     /** Whether the right panel's separator is being dragged, so the terminal holds its size until it ends. */
@@ -95,6 +102,14 @@
   const focusOn = $derived(phone && (focusWanted ?? true))
   // The terminal is what the stage shows: a terminal session, or a chat session switched to its agent's own TUI.
   const terminalShowing = $derived(view ? view === 'terminal' : !chatView)
+  // The terminal's tools: the four in the row, or two where the row is short, and the rest in words in Session actions.
+  let rowWidth = $state(Infinity)
+  const terminalTools = $derived(terminalShowing && tools !== null ? paneTools(tools) : [])
+  const inRow = $derived(rowWidth < 760 ? TIGHT_TOOLS : ROW_TOOLS)
+  const rowTools = $derived(terminalTools.filter(tool => inRow.includes(tool.id)))
+  const menuTools = $derived(terminalTools.filter(tool => !inRow.includes(tool.id) && (!!session.tool || tool.id !== 'skills' && tool.id !== 'suggested')))
+  // The sheet goes first: while it is open the terminal behind it can take no focus.
+  async function runTool(run: (opener?: HTMLElement) => void) { leaveActions(); await tick(); run(actionsButton) }
 
   // The skills line comes from the sync state, read once when the screen opens (undefined while reading, null if it failed).
   let sync = $state<SyncState | null | undefined>(undefined)
@@ -190,6 +205,9 @@
   const sessionWord = $derived(stateWord(session))
   const word = $derived(!terminalClosed(session.state) && DOWN[connection] ? { word: DOWN[connection], tone: 'warn' as const, source: "from this browser's connection" } : sessionWord)
   const statusKind = $derived(!terminalClosed(session.state) && DOWN[connection] ? (connection === 'reconnecting' ? 'starting' : 'failed') : sessionStatus(session))
+  // On a phone the state is in words. Elsewhere the mark before the name says it, but for one that needs the person or may
+  // be out of date.
+  const markOnly = $derived(!phone && !away && statusKind !== 'waiting' && statusKind !== 'failed')
   const source = $derived(word.source.charAt(0).toUpperCase() + word.source.slice(1))
   const target = $derived(worktreeTargetOf(session))
   const serverOff = $derived(machines.find(m => m.agentId === session.agentId)?.serverEnabled === false)
@@ -430,18 +448,20 @@
   <div class="body" class:context-docked={docked && effectiveOpen && !hasSide} class:context-sheet={!theatre && !docked && effectiveOpen && !hasSide} bind:clientWidth={bodyWidth}>
     <!-- Always in the page, so the lock is announced once when it arrives, not read as a notice that appeared with its text. -->
     <p class="lock-status" aria-live="polite" data-lock-status>{lockedHere ? SESSION_LOCKED : ''}</p>
-    <header class="head">
+    <header class="head" bind:clientWidth={rowWidth}>
       <div class="identity-row">
       <a class="back" href="/sessions" aria-label="Back to sessions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg></a>
       <div class="heading">
         <h2 class="title" title={session.title}>{session.title}</h2>
         {#if factory}<a class="factory-mark" href={factory.key ? `/factory#pipeline-${factory.outcomeId}-${factory.key}` : '/factory'} title={`Part of a Factory pipeline: ${factory.pipeline}. Outcome: ${factory.objective}`}>{factoryBadge(factory)}</a>{/if}{#if sessionAgent(factory, session)}{@const agent = sessionAgent(factory, session)!}<span class="control-mark"><AgentControl name={agent.name} client={agent.client} /></span>{/if}
-        <p class="sub">{headerMeta(view === 'terminal' && chatView ? { ...session, model: '' } : session, session.createdAt, now)}</p>
+        <p class="sub">{headerMeta(view === 'terminal' && chatView ? { ...session, model: '' } : session, session.createdAt, now, host)}</p>
         <p class="location">{[project, host].filter(Boolean).join(' · ')}</p>
         <p class="where-phone">{[word.word, project, host].filter(Boolean).join(' · ')}</p>
       </div>
-      <span class="pill" data-status={statusKind} data-stopped={stoppedWaiting(session) ? '' : undefined} title={source}>{#if statusKind === 'finished' && !stoppedWaiting(session)}<span class="status-tick" aria-hidden="true"></span>{:else if statusKind === 'working' && heldWork(session)}<span class="status-ring" aria-hidden="true"></span>{:else if stoppedWaiting(session)}<span class="status-mark" aria-hidden="true"></span>{:else}<span class="dot" aria-hidden="true"></span>{/if}{word.word}{#if away}{' '}<span class="lk">· last known</span>{/if}<span class="vh"> · {word.source}{statusKind === 'working' && heldWork(session) ? `. ${HELD_SENTENCE}` : stoppedWaiting(session) ? `. ${STOPPED_LINE}` : ''}</span></span>
+      <span class="pill" data-status={statusKind} data-stopped={stoppedWaiting(session) ? '' : undefined} title={source}>{#if statusKind === 'finished' && !stoppedWaiting(session)}<span class="status-tick" aria-hidden="true"></span>{:else if statusKind === 'working' && heldWork(session)}<span class="status-ring" aria-hidden="true"></span>{:else if stoppedWaiting(session)}<span class="status-mark" aria-hidden="true"></span>{:else}<span class="dot" aria-hidden="true"></span>{/if}<span class:unseen={markOnly}>{word.word}</span>{#if away}{' '}<span class="lk">· last known</span>{/if}<span class="vh"> · {word.source}{statusKind === 'working' && heldWork(session) ? `. ${HELD_SENTENCE}` : stoppedWaiting(session) ? `. ${STOPPED_LINE}` : ''}</span></span>
       <div class="header-actions">
+        {#if terminalTools.length}<div class="tools" role="toolbar" aria-label={`Terminal tools for ${session.title}`}><PaneToolButtons tools={rowTools} /></div>{/if}
+        {#if theatre && !phone}<button type="button" class="tool-action" onclick={() => { ontheatre(); actionsButton?.focus() }}>Exit theatre view</button>{/if}
         {#if onview}<SessionViewSwitch view={view ?? (chatView ? 'chat' : 'terminal')} chat={chatView} terminal={!chatView || nativeAvailable} pending={nativePending} reason={nativeReason && chatView && switchState.enabled ? `${nativeReason} Click to restart it in the ${terminalLabel}.` : nativeReason} chatReason={chatHow.way === 'restart' ? 'Click to restart this session in Gaffer.' : chatHow.reason} {onview} onunavailable={(text, button) => { if ((button === 'chat' ? chatHow : terminalHow).way === 'restart') openSwitch(document.activeElement as HTMLElement | null); else notice = { text } }} />{/if}
         {@render contextControls?.()}
         {#if (terminalShowing || focusOn) && $gafferChatEntry}<button type="button" class="gaffer-entry" aria-label="Ask Gaffer" aria-haspopup="dialog" title="Ask Gaffer about this session" onclick={event => $gafferChatEntry?.(event.currentTarget)}><GafferCompanionAvatar size={24} /></button>{/if}
@@ -457,6 +477,16 @@
       {#if actionsOpen}
       <WorkspaceDialog title="Session actions" subtitle={`${session.title} · ${host}`} onclose={closeActions}>
       <div class="session-tools" role="group" aria-label="Session controls" data-keeps-focus>
+        {#if terminalTools.length}
+          <section class="panel-section">
+            <div class="section-heading"><h3>Terminal</h3></div>
+            <div class="action-grid">
+              {#each menuTools as tool (tool.id)}<button type="button" class="tool-action action-tile" disabled={!!tool.off} aria-pressed={tool.pressed} title={tool.off || tool.hint} onclick={() => void runTool(tool.run)}>{tool.label}</button>{/each}
+              <button type="button" class="tool-action action-tile" title="Give the whole window to the terminal · Alt+Shift+M" disabled={!tools} onclick={() => void runTool(() => tools?.maximise())}>Maximise</button>
+              {#if tools?.state === 'live'}<button type="button" class="tool-action action-tile" title="Leave the shell running and stop showing it here" onclick={() => void runTool(() => tools?.disconnect())}>Disconnect</button>{/if}
+            </div>
+          </section>
+        {/if}
         {#if canSwitchApproval}
           <section class="panel-section">
             <div class="section-heading">
@@ -513,6 +543,7 @@
             {#if live && onterminal}<button type="button" class="tool-action action-tile" aria-label="Terminal here" disabled={busy || serverOff || lockedHere} title={lockedHere ? SESSION_LOCKED : undefined} onclick={openTerminal}><TerminalIcon name="screen" /><span class="here-label">Terminal here</span></button>{/if}
             {#if live && onside}<button type="button" class="tool-action action-tile secondary-action" disabled={busy || serverOff || showSide || lockedHere} title={lockedHere ? SESSION_LOCKED : undefined} onclick={openSideTerminal}><TerminalIcon name="panel" />{showSide ? 'Terminal open beside' : 'Terminal beside'}</button>{/if}
             {#if target}<button type="button" class="tool-action action-tile secondary-action" disabled={live || away} title={live ? 'End the session first: it is working in this worktree.' : away ? offlineSentence(host) : undefined} onclick={checkWorktree}><TerminalIcon name="delete" />Check and remove worktree…</button>{/if}
+            {#if onhelp}<button type="button" class="tool-action action-tile" onclick={() => { leaveActions(); onhelp() }}><TerminalIcon name="commands" />Help &amp; shortcuts</button>{/if}
             {#if oncontinue}<button type="button" class="tool-action action-tile" disabled={busy} onclick={continueSession}><TerminalIcon name="history" />{continueNewVM ? 'Continue in a new reet microVM' : continueChat ? 'Continue with history' : 'Continue session'}</button>{/if}
           </div>
         </section>
@@ -606,10 +637,12 @@
   .side-terminal { grid-column: 2; grid-row: 1 / -1; width: 340px; min-width: 0; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line-soft); background: var(--bg-sunk); }
   .side-terminal :global(.pane) { flex: 1; min-height: 0; }
   .side-terminal :global(.pane > header), .side-terminal :global(.pane > footer) { display: none; }
-  /* Identity stays separate from controls, so long session names never push frequent actions into a menu. */
-  .head { min-width: 0; padding: 0 20px 8px; box-sizing: border-box; }
-  .identity-row { display: flex; align-items: center; gap: 12px; min-height: 88px; min-width: 0; }
+  /* One row: the state's mark, the name, a line of facts, the terminal's tools and the session's own controls. The facts
+     are cut first, then the name, so a long one never pushes a tool into a menu. */
+  .head { container: session-head / inline-size; min-width: 0; padding: 0 6px 0 14px; box-sizing: border-box; }
+  .identity-row { display: flex; align-items: center; gap: 10px; min-height: 44px; min-width: 0; }
   .header-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+  .tools { display: flex; align-items: center; gap: 2px; margin-right: 4px; }
   /* The session actions sheet: grouped sections, one visual language for every control, and destructive work kept apart. */
   .session-tools { display: grid; gap: 18px; min-width: 0; }
   .panel-section { display: grid; gap: 10px; padding-top: 18px; border-top: 1px solid var(--line-soft); min-width: 0; }
@@ -641,17 +674,18 @@
   .danger-solid:hover:not(:disabled) { background: color-mix(in srgb, var(--bad) 88%, var(--ink)); border-color: color-mix(in srgb, var(--bad) 88%, var(--ink)); color: var(--bg); }
   .theatre-button[aria-pressed=true] { border-color: var(--accent-text); background: var(--line-soft); color: var(--ink); }
   .tool-action:focus-visible, .theatre-button:focus-visible, .focus-button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
-  .heading { flex-grow: 1; min-width: 0; }
+  .heading { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 10px; }
   /* Back to the Sessions screen: the phone's slim header has it (the workspace toolbar's arrow gives way there). */
   .back { display: none; flex: none; width: 44px; height: 44px; align-items: center; justify-content: center; color: var(--ink-soft); border-radius: 8px; }
   .back svg { width: 22px; height: 22px; }
   .back:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
-  .title { margin: 0; font: 500 20px/1.3 var(--sans); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .location { margin: 3px 0 0; color: var(--muted); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sub, .where-phone { margin: 0; font-size: 14px; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .where-phone { display: none; }
-  .pill { flex: none; display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px; border-radius: 6px; box-sizing: border-box;
-    background: none; border: 0; color: var(--muted); font-size: 14px; font-weight: 400; white-space: nowrap; }
+  .title { flex: 0 1 auto; min-width: 0; margin: 0; font: 600 14px/1.3 var(--sans); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .sub, .where-phone, .location { min-width: 0; margin: 0; font-size: 14px; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .sub { flex: 0 1000 auto; }
+  /* The machine is in the line of facts and in the status bar; a phone has neither. */
+  .where-phone, .location { display: none; }
+  .pill { order: -1; flex: none; display: inline-flex; align-items: center; gap: 8px; height: 30px; box-sizing: border-box; color: var(--status, var(--muted)); font-size: 14px; white-space: nowrap; }
+  .pill .lk { color: var(--muted); }
   .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--status); }
   .pill .status-ring { --ring: 8px; }
   .pill .status-mark { margin-inline: -3px; }
@@ -672,7 +706,7 @@
   .live p.bad { color: var(--bad); }
   .stage { min-height: 0; display: flex; flex-direction: column; overflow: hidden; border-top: 1px solid var(--line-soft); }
   .lock-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; margin: 0; }
-  .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .vh, .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   @media (pointer: coarse) { .tool-action, .theatre-button { min-width: 44px; min-height: 44px; } .tui-picker select, .approvals button { min-height: 44px; } }
   /* A narrow sheet stacks the action tiles and lets each control fill the width, so nothing is squeezed into a column
      too small for its name. */
@@ -681,19 +715,26 @@
     .control-row { align-items: stretch; }
     .control-row .tui-picker, .control-row .tui-picker select, .control-row .tui-pill, .control-row .theatre-button { flex: 1 1 100%; width: 100%; }
   }
-  @container session-screen (max-width: 1099px) {
-    .head { padding: 0 12px 8px; }
-    .heading { flex: 1 1 0; }
-  }
+  @container session-head (max-width: 760px) { .sub { display: none; } }
   /* A narrow stage that is not a phone (a tablet with the sessions panel docked): the name keeps the first row to itself
      and its state, and the controls take the next, so a session is never called "Refacto…" beside empty room. */
-  @container session-screen (max-width: 640px) {
-    .identity-row { flex-wrap: wrap; min-height: 64px; }
+  @container session-screen (max-width: 520px) {
+    .identity-row { flex-wrap: wrap; row-gap: 0; }
     .header-actions { width: 100%; }
+    .tools { margin-right: auto; }
+  }
+  /* Finger-sized controls need the second row sooner. */
+  @media (pointer: coarse) {
+    @container session-screen (max-width: 640px) {
+      .identity-row { flex-wrap: wrap; row-gap: 0; }
+      .header-actions { width: 100%; }
+      .tools { margin-right: auto; }
+    }
   }
   /* Phones retain every control. Layout actions use 44 px icons; the toolbar wraps instead of hiding choices. */
   @media (max-width: 650px), (max-height: 500px) and (pointer: coarse) and (orientation: landscape) {
-    .sub, .location, .identity-row > .pill { display: none; }
+    .sub, .identity-row > .pill { display: none; }
+    .heading { display: block; }
     .where-phone { display: block; font-size: 14px; }
     .back { display: flex; }
     .head { padding: 0 6px 4px; }
@@ -713,7 +754,8 @@
     .tool-action { min-height: 44px; padding: 0 10px; }
     .heading { flex: 1 1 0; }
     .title { font: 600 15px/1.3 var(--sans); }
-    .pill { height: 28px; padding: 0 10px; gap: 6px; font-size: 14px; }
+    /* On a phone the state follows the name, in words. */
+    .pill { order: 0; height: 28px; padding: 0 10px; gap: 6px; color: var(--muted); }
     .pill .lk { display: none; }
     .badge { font-size: 14px; line-height: 18px; padding: 0 6px; }
   }
@@ -778,11 +820,6 @@
     .session-screen.focus :global(.hint) { display: none; }
     .session-screen.focus :global(.tool-head) { min-height: 44px; }
   }
-  /* A very short viewport (a phone with the keyboard up, or held sideways): keep the controls on one scrolling row so
-     the terminal keeps the room it needs. */
-  @media (max-height: 500px) {
-    .identity-row { min-height: 54px; }
-  }
   /* In landscape keep the controls reachable and trim secondary metadata. */
   @media (max-height: 500px) and (pointer: coarse) and (orientation: landscape) {
     .head { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px 8px; padding: 0 4px 2px; }
@@ -809,13 +846,13 @@
   @media (pointer: coarse) and (min-width: 651px) and (min-height: 501px) {
     .keyboard .stage :global(.pane:not(.maximised)[data-connection-state=live] > header),
     .keyboard .stage :global(.pane:not(.maximised)[data-connection-state=live] > footer) { display: none; }
-    .keyboard .identity-row { min-height: 52px; flex-wrap: nowrap; }
+    .keyboard .identity-row { flex-wrap: nowrap; }
     .keyboard .header-actions { width: auto; }
     .keyboard .sub, .keyboard .location { display: none; }
     .keyboard .head { padding-bottom: 2px; }
   }
-  .factory-mark { justify-self: start; align-self: start; width: fit-content; font-size: 14px; font-weight: 600; color: var(--accent-text); border: 1px solid var(--accent); border-radius: 6px; padding: 1px 8px; text-decoration: none; white-space: nowrap; }
+  .factory-mark { flex: none; font-size: 14px; font-weight: 600; color: var(--accent-text); border: 1px solid var(--accent); border-radius: 6px; padding: 1px 8px; text-decoration: none; white-space: nowrap; }
   .factory-mark:hover { background: var(--tint); }
-  .control-mark { display: flex; justify-self: start; align-self: start; min-width: 0; max-width: 100%; }
+  .control-mark { display: flex; flex: none; min-width: 0; }
   .factory-mark:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 </style>

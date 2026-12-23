@@ -48,7 +48,7 @@ async function open({width, theme, extra, answers, routes = {}, known = [], vmEx
  await page.goto(`${base}/sessions?agent=${A}`)
  // The navigation, where a new session is started, is folded away on a phone.
  const entry = page.getByRole('button', {name:'Start a new session', exact:true}).first()
- const toggle = page.locator('.workspace-actions [aria-controls="terminal-sessions"]')
+ const toggle = page.locator('.workspace-toolbar [aria-controls="terminal-sessions"]')
  await expect(async () => { if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click(); await expect(entry).toBeVisible({timeout:1000}) }).toPass()
  await entry.click()
  await page.getByRole('region', {name:'New session', exact:true}).getByRole('button', {name:terminal ? 'Terminal session' : 'Agent session', exact:true}).click()

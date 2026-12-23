@@ -90,9 +90,9 @@
 </aside>
 
 <style>
-  aside { min-width: 0; min-height: 0; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; padding: 8px 6px 14px; overflow-x: hidden; overflow-y: auto; background: var(--bg); border-right: 1px solid var(--line-soft); }
+  aside { min-width: 0; min-height: 0; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; padding: 8px 6px 14px; overflow-x: hidden; overflow-y: auto; background: var(--bg); }
   .mini { gap: 6px; padding: 8px 4px; scrollbar-width: none; }
-  .drawer { position: absolute; z-index: 41; inset: 0 auto 0 0; width: min(calc(100% - 48px), 360px); padding: calc(8px + env(safe-area-inset-top, 0px)) 8px calc(14px + env(safe-area-inset-bottom, 0px)); box-shadow: var(--shadow); }
+  .drawer { position: absolute; z-index: 41; inset: 0 auto 0 0; width: min(calc(100% - 48px), 360px); border-right: 1px solid var(--line); padding: calc(8px + env(safe-area-inset-top, 0px)) 8px calc(14px + env(safe-area-inset-bottom, 0px)); box-shadow: var(--shadow); }
   @media (prefers-reduced-motion: no-preference) { .drawer { animation: desk-drawer-in 0.16s ease-out; } }
   @keyframes desk-drawer-in { from { transform: translateX(-24px); opacity: 0; } to { transform: none; opacity: 1; } }
   header { display: flex; align-items: center; justify-content: space-between; min-height: 30px; padding: 0 4px 0 10px; }

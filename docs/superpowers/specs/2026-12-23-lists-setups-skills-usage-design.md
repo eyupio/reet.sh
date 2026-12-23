@@ -1,6 +1,7 @@
 # Lists, Setups, Write a skill and Usage: design
 
-23 December 2026, code at `4138bb8`. Status: waiting for approval. Nothing is built.
+23 December 2026, code at `4138bb8`. Status: approved on 23 December 2026. Nothing is built yet.
+The plan is [2026-12-23-lists-setups-skills-usage.md](../plans/2026-12-23-lists-setups-skills-usage.md).
 
 A second reader went through this against the code before it was handed over. Its findings are in the text.
 

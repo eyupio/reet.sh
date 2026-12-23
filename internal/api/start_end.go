@@ -1,22 +1,45 @@
 package api
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalbroker"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
-// How a start ends before its session has begun: a person stops it, and the microVM made for it goes.
+// What a person decides about a start before its session has begun. They stop it, and the microVM made for it goes; or
+// they answer what it asks, when it cannot start in its VM as they chose.
 
 // startWasStopped is why a stopped start's VM was destroyed, in the record of it.
 const startWasStopped = "its start was stopped"
 
+// startPauseWait is how long a start waits for an answer.
+var startPauseWait = 2 * time.Hour
+
+// What a start asks about.
+const (
+	pauseSkills = "skills" // its VM had none of the library's
+	pauseYOLO   = "yolo"   // its VM, or the account by now, does not take it
+)
+
+// startPause is what a paused start asks its person, and until when.
+type startPause struct {
+	Kind     string        `json:"kind"`
+	Sentence string        `json:"sentence"`
+	Until    int64         `json:"until"` // Unix ms
+	over     chan struct{} // closed by update when the start is no longer paused, whatever ended that
+}
+
 var errStartNotHeld = &projectRefusal{http.StatusNotFound, "start_not_held", "", sentenceStartNotHeld, ""}
 
 // beginLaunch says that the session of the start under key is asked for now, and false when it must not be, because the
-// start was stopped. A stop and this are decided under one lock: once it is true, a stop is too late.
+// start was stopped or has failed. A stop and this are decided under one lock: once it is true, a stop is too late.
 func (r *sessionStarts) beginLaunch(key string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -51,7 +74,11 @@ func (s *server) stopStart(uid int64, id string) (startView, error) {
 	key := startKey(uid, id)
 	// A start on the machine may have joined a clone that somebody asked for as an ordinary project, which stays.
 	temporary := false
-	if h, _ := s.sessionStarts.get(key); h.clone != "" {
+	switch h, _ := s.sessionStarts.get(key); {
+	case h.project != "": // The clone is done, and may be let go of while the start waits for an answer.
+		p, _ := s.st.FolderProjectFor(uid, h.project)
+		temporary = p.Temporary
+	case h.clone != "":
 		job, _ := s.clones.lookup(uid, h.clone)
 		temporary = job.temporary
 	}
@@ -64,7 +91,11 @@ func (s *server) stopStart(uid int64, id string) (startView, error) {
 		default:
 			h.phase = startStopped
 			if job != nil {
-				h.failure.Sentence = "The clone of " + job.owner + "/" + job.repo + " finishes on " + h.plan.host + "."
+				what := " finishes on "
+				if h.project != "" {
+					what = " stays on "
+				}
+				h.failure.Sentence = "The clone of " + job.owner + "/" + job.repo + what + h.plan.host + "."
 				if temporary {
 					h.failure.Sentence += " reet removes it once it has been unused for a while."
 				}
@@ -82,6 +113,104 @@ func (s *server) stopStart(uid int64, id string) (startView, error) {
 	}
 	if h.clone != "" {
 		s.clones.stop(h.clone)
+	}
+	return s.startViewOf(&h, false), nil
+}
+
+// askFirst settles, before the agent of launch is started in its VM, what its person did not choose. An agent that the
+// VM does not have fails the start, before any question, as no answer would help. Then the person is asked whether it
+// goes on with no skills, when unskilled is true, and then without YOLO, when it cannot have that. A start that may not
+// go on is no longer starting afterwards.
+func (s *server) askFirst(ctx context.Context, uid int64, key string, launch *terminalLaunch, unskilled bool) {
+	caps, err := s.st.RemoteCapabilitiesFor(uid, launch.AgentID)
+	if err == nil && !slices.Contains(caps.Capabilities.Tools, launch.Tool) {
+		s.sessionStarts.update(key, func(h *heldStart) {
+			if h.phase != startStarting {
+				return // A stop came first.
+			}
+			now := time.Now()
+			if unskilled {
+				h.marks = append(h.marks, stageMark{"noskills", now})
+			}
+			h.marks = append(h.marks, stageMark{"ready", now})
+			h.phase, h.failure = startFailed, createFailure{Code: "tool_not_installed", Field: "tool",
+				Sentence: "The microVM is ready, but it has no " + terminalproto.ToolName(launch.Tool) + "."}
+		})
+		return
+	}
+	if unskilled && !s.pauseStart(ctx, key, pauseSkills, "Its skills had not arrived.") || !launch.Yolo {
+		return
+	}
+	create, err := s.resolveLaunch(uid, *launch)
+	if err == nil {
+		err = s.terminals.CheckCreate(uid, launch.AgentID, launch.RequestID, create)
+	}
+	// Whatever else is wrong, the create itself says.
+	if errors.Is(err, terminalbroker.ErrYoloNotAllowed) || errors.Is(err, terminalbroker.ErrYoloRefused) {
+		launch.Yolo = !s.pauseStart(ctx, key, pauseYOLO, s.createFailureOf(err, uid, launch.AgentID, launch.Tool).Sentence)
+	}
+}
+
+// pauseStart has the start under key ask its person about kind, and waits until something ends that: an answer, a stop,
+// the time running out or the server closing. It reports whether the start goes on, which only an answer has it do.
+func (s *server) pauseStart(ctx context.Context, key, kind, sentence string) bool {
+	now := time.Now()
+	pause := startPause{Kind: kind, Sentence: sentence, Until: now.Add(startPauseWait).UnixMilli(), over: make(chan struct{})}
+	paused := false
+	s.sessionStarts.update(key, func(h *heldStart) {
+		if h.phase != startStarting {
+			return // A stop came first.
+		}
+		paused = true
+		if kind == pauseYOLO {
+			h.marks = append(h.marks, stageMark{"ready", now}) // All that the last step needs is there but this.
+		}
+		h.phase, h.pause = startPaused, &pause
+	})
+	if !paused {
+		return false
+	}
+	var why createFailure
+	select {
+	case <-pause.over:
+	case <-time.After(startPauseWait):
+		why = createFailure{Code: "pause_expired", Sentence: "Nobody answered within two hours, so nothing was started."}
+	case <-ctx.Done():
+		why = createFailure{Sentence: sentenceShuttingDown}
+	}
+	answered := false
+	s.sessionStarts.update(key, func(h *heldStart) {
+		if h.phase == startPaused { // Neither an answer nor a stop came before this.
+			h.phase, h.failure = startFailed, why
+		}
+		answered = h.phase == startStarting
+	})
+	return answered
+}
+
+// answerStart has uid's start id go on without what it asks about, and answers it as it is then. pause is what the
+// person was asked: an answer that comes twice, or from a second tab, is no answer to the next question.
+func (s *server) answerStart(uid int64, id, pause string) (startView, error) {
+	key, answered := startKey(uid, id), false
+	s.sessionStarts.update(key, func(h *heldStart) {
+		if h.pause == nil || h.pause.Kind != pause {
+			return
+		}
+		answered, h.phase = true, startStarting
+		switch pause {
+		case pauseSkills:
+			now := time.Now()
+			h.marks = append(h.marks, stageMark{"noskills", now}, stageMark{"ready", now})
+		case pauseYOLO:
+			h.plan.launch.Yolo = false
+		}
+	})
+	h, held := s.sessionStarts.get(key)
+	switch {
+	case !held:
+		return startView{}, errStartNotHeld
+	case !answered:
+		return startView{}, &projectRefusal{http.StatusConflict, "pause_over", "", "That question has been answered or is no longer asked.", ""}
 	}
 	return s.startViewOf(&h, false), nil
 }

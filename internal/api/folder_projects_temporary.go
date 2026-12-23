@@ -365,9 +365,14 @@ func (s *server) temporaryInUse(uid int64, p store.FolderProject) bool {
 }
 
 // vmInUse reports whether anything but the temporary project p uses the VM p
-// is on: a session that has not stopped, anywhere on it, or another project.
+// is on: a session that has not stopped, anywhere on it, a start that has not
+// ended, as one that waits for its person's answer, or another project.
 // A list that cannot be read counts as in use.
 func (s *server) vmInUse(uid int64, p store.FolderProject) bool {
+	// Before the sessions: a start holds the VM until its session is there to be seen.
+	if s.sessionStarts.holdsVM(uid, p.Host, "") {
+		return true
+	}
 	// Not the account's own list of sessions, which leaves out a viewer's, the archived and all past the first hundred.
 	if live, err := s.st.LiveTerminalSessionIDsOn(uid, []string{p.Host}); err != nil || len(live) > 0 {
 		return true

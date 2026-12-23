@@ -647,7 +647,8 @@ func TestABrowserStartInAKeptVMWakesItFirst(t *testing.T) {
 	}
 }
 
-// An agent goes on without skills that did not come, and its steps say so. A plain shell uses none and waits for none.
+// An agent goes on without skills that did not come once its person says so, and its steps say so. A plain shell uses
+// none and waits for none.
 func TestOnlyAnAgentWaitsForTheVMsSkills(t *testing.T) {
 	f := skillsVMFixture(t)
 	b := f.browser()
@@ -658,7 +659,12 @@ func TestOnlyAnAgentWaitsForTheVMsSkills(t *testing.T) {
 	old := vmSkillsWait
 	vmSkillsWait = 50 * time.Millisecond
 	t.Cleanup(func() { vmSkillsWait = old })
-	agent := b.startEnds(t, b.startBegins(t, f.agent, map[string]any{"where": "vm", "repo": "acme/site", "tool": "claude", "prompt": launchTestPrompt}))
+	id := b.startBegins(t, f.agent, map[string]any{"where": "vm", "repo": "acme/site", "tool": "claude", "prompt": launchTestPrompt})
+	b.startEnds(t, id) // It asks first.
+	if status, _, raw := b.replies(t, id, "skills"); status != http.StatusOK {
+		t.Fatal(status, raw)
+	}
+	agent := b.startEnds(t, id)
 	if agent.State != "started" || !strings.Contains(stepsOf(agent), "skills skipped timed, agent done") {
 		t.Fatalf("the agent: %+v", agent)
 	}

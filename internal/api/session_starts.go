@@ -109,14 +109,16 @@ type sessionStarts struct {
 	active sync.WaitGroup
 }
 
-// heldStart is one start and how far it is. in, plan and created are as they were when it was held; the rest changes
-// under the registry's lock, through update, and is read from a copy.
+// heldStart is one start and how far it is. in, plan and created are as they were when it was held, but for YOLO, which
+// its person's answer turns off in plan.launch; the rest changes under the registry's lock, through update, and is read
+// from a copy.
 type heldStart struct {
 	in       sessionStartInput
 	plan     sessionPlan
 	created  time.Time
 	marks    []stageMark
 	phase    string
+	pause    *startPause    // what it asks, exactly while it is paused
 	clone    string         // its clone job's id, once there is one
 	launched bool           // its session is being asked for: too late to stop
 	ended    time.Time      // when the phase became one that has ended
@@ -262,7 +264,8 @@ func (r *sessionStarts) drop(key string) {
 }
 
 // update changes the start under key, if it is still held and has not ended: what its runner learns after that changes
-// nothing. It is the only way a held start's phase changes, and notes when that ended it.
+// nothing. It is the only way a held start's phase changes, and notes when that ended it, or tells its runner when that
+// ended a pause.
 func (r *sessionStarts) update(key string, change func(*heldStart)) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -271,6 +274,10 @@ func (r *sessionStarts) update(key string, change func(*heldStart)) {
 		return
 	}
 	change(h)
+	if h.pause != nil && h.phase != startPaused {
+		close(h.pause.over)
+		h.pause = nil
+	}
 	if !startRunning(h.phase) {
 		h.ended = time.Now()
 		r.forget(h.ended)
@@ -304,6 +311,8 @@ type sessionPlan struct {
 	from        string // a VM start's: github or folder
 	job         *cloneJob
 	asleep      bool // the machine is a VM shut down with its disk kept, to be woken first
+	asks        bool // a browser's start of an agent in a VM: it may stop and ask its person (askFirst)
+	unskilled   bool // the VM it names follows the library, and had reported no skills
 	launch      terminalLaunch
 	// onMachine is how to start on the machine itself, for a VM the start chose without being asked, so that a VM the
 	// machine then refuses says it as a refusal at planning would.
@@ -314,9 +323,18 @@ type sessionPlan struct {
 func (p sessionPlan) shape() startShape {
 	shell := p.launch.Tool == ""
 	if j := p.job; j != nil {
-		return startShape{Code: !j.empty, Clone: !j.empty, Skills: j.vm && !j.empty && !shell, Shell: shell}
+		return startShape{Code: !j.empty, Clone: !j.empty, Skills: j.vm && !j.empty && !shell || p.unskilled, Shell: shell}
 	}
-	return startShape{Code: p.launch.Dir != "" || p.launch.ProjectID != "", Shell: shell}
+	return startShape{Code: p.launch.Dir != "" || p.launch.ProjectID != "", Skills: p.unskilled, Shell: shell}
+}
+
+// there is what is noted once the machine a start names is there: where it asks about skills next, its code is too.
+func (p sessionPlan) there(at time.Time) []stageMark {
+	marks := []stageMark{{"there", at}}
+	if p.unskilled && p.job == nil {
+		marks = append(marks, stageMark{"cloned", at})
+	}
+	return marks
 }
 
 // onMachineHint is how the caller starts on host itself: the command's flag, or MCP's and Gaffer's where.
@@ -402,7 +420,7 @@ func (s *server) holdStart(uid int64, in sessionStartInput, plan sessionPlan) (h
 	key, now := startKey(uid, in.RequestID), time.Now()
 	h = heldStart{in: in, plan: plan, created: now, phase: startStarting}
 	if !plan.asleep && (plan.job == nil || !plan.job.vm) {
-		h.marks = []stageMark{{"there", now}}
+		h.marks = plan.there(now)
 	}
 	if plan.job == nil {
 		h.project = plan.launch.ProjectID
@@ -620,18 +638,33 @@ func (s *server) planBrowserStart(uid int64, in sessionStartInput) (sessionPlan,
 	if in.Where != "vm" && in.Where != "machine" {
 		return plan, &projectRefusal{http.StatusUnprocessableEntity, "where_unknown", "where", `Where is "vm" or "machine".`, ""}
 	}
+	var vm store.SyncAgent
+	named := false // it names a VM to start in
+	if in.Where == "machine" {
+		vm, _, named = s.vmHostOf(uid, launch.AgentID)
+	}
+	plan.asks = launch.Tool != "" && (named || in.Where == "vm")
+	if plan.asks && named && followsLibrary(vm) {
+		reported, err := s.st.SkillReportedFor(uid, vm.ID)
+		plan.unskilled = err == nil && !reported
+	}
 	if in.Where == "machine" && in.Repo == "" && in.From == "" && !in.Empty {
 		create, err := s.resolveLaunch(uid, launch)
 		if err != nil {
 			return plan, err
 		}
 		plan.host = s.machineHost(uid, launch.AgentID)
-		vm, _, isVM := s.vmHostOf(uid, launch.AgentID)
-		if plan.asleep = isVM && vm.KeptAt != 0; plan.asleep {
+		if plan.asleep = named && vm.KeptAt != 0; plan.asleep {
 			// What it can start is known once it is back.
 			return plan, s.terminals.CheckLaunch(create)
 		}
-		return plan, s.terminals.CheckCreate(uid, launch.AgentID, in.RequestID, create)
+		err = s.terminals.CheckCreate(uid, launch.AgentID, in.RequestID, create)
+		if named && errors.Is(err, terminalbroker.ErrYoloRefused) {
+			// Its person is asked about that once it is held. What else is wrong is refused now.
+			create.Yolo = false
+			err = s.terminals.CheckCreate(uid, launch.AgentID, in.RequestID, create)
+		}
+		return plan, err
 	}
 	if launch.Resume || launch.ResumeACP != "" || len(launch.With) > 0 {
 		return plan, &projectRefusal{http.StatusUnprocessableEntity, "not_in_a_new_place", "", "To continue an earlier session or link other projects, start on the machine itself.", ""}
@@ -688,6 +721,7 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 	}
 	ctx := s.baseContext()
 	plan, launch, host, fromBrowser := h.plan, h.plan.launch, h.plan.host, h.in.By == "browser"
+	unskilled := plan.unskilled // its person is asked before it goes on without skills
 	if cloneID != "" {
 		job, err := s.awaitClone(ctx, uid, cloneID, func(j cloneJob) {
 			s.sessionStarts.update(key, func(h *heldStart) { h.marks = j.marks })
@@ -718,11 +752,12 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 			h.vm = &startMachine{launch.AgentID, firstOf(s.machineHost(uid, launch.AgentID), job.vmName+"."+plan.host)}
 		}
 		host = firstOf(s.machineHost(uid, launch.AgentID), host)
+		unskilled = unskilled || plan.asks && job.withoutSkills
 		s.sessionStarts.update(key, func(held *heldStart) {
 			held.project, held.vm = h.project, h.vm
 			held.marks = append(held.marks, stageMark{"cloned", job.ended})
-			if held.phase == startStopping {
-				return // The stop cut the wait for its skills short: it came no further.
+			if held.phase == startStopping || unskilled {
+				return // It came no further: the stop cut the wait for its skills short, or its person is asked first.
 			}
 			if job.withoutSkills {
 				held.marks = append(held.marks, stageMark{"noskills", job.ended})
@@ -735,10 +770,20 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 			failed(createFailure{Code: "vm_not_started", Field: "agentId", Sentence: why})
 			return
 		}
-		note("there", time.Now())
+		s.sessionStarts.update(key, func(h *heldStart) { h.marks = append(h.marks, plan.there(time.Now())...) })
+	}
+	if plan.unskilled {
+		if reported, _ := s.st.SkillReportedFor(uid, launch.AgentID); reported {
+			unskilled = false
+			note("ready", time.Now())
+		}
+	}
+	if plan.asks {
+		s.askFirst(ctx, uid, key, &launch, unskilled)
 	}
 	if !s.sessionStarts.beginLaunch(key) {
-		if h.vm != nil {
+		// Only a stop removes the VM: one that failed, as when nobody answered, keeps it.
+		if now, _ := s.sessionStarts.get(key); now.phase == startStopping {
 			left = s.endStartVM(uid, &h)
 		}
 		failed(createFailure{})

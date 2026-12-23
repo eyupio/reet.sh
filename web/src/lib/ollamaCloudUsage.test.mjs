@@ -20,6 +20,8 @@ test('each period asks for its provider range, and an unknown one asks for the d
   assert.equal(o.rangeForPeriod('today'), '24h')
   assert.equal(o.rangeForPeriod('week'), '7d')
   assert.equal(o.rangeForPeriod('month'), '30d')
+  // 30 days is the most Ollama Cloud reports.
+  assert.equal(o.rangeForPeriod('quarter'), '30d')
   assert.equal(o.rangeForPeriod('nonsense'), '24h')
 })
 

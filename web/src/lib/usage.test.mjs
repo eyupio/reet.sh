@@ -3,11 +3,12 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import ts from 'typescript'
 
-// usage.ts takes its token formatter from gafferOutcome.ts and its plan wording from agentAccounts.ts; both are
-// self-contained, so each is compiled on its own and handed to usage.ts in place of its relative import.
+// usage.ts takes its token formatter from gafferOutcome.ts, its plan wording from agentAccounts.ts and its model names
+// from models.ts (which needs catalogue.ts alone), so each is compiled on its own and handed over in place of the import.
 const compile = file => ts.transpileModule(readFileSync(new URL(file, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
 const url = code => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`
-const source = compile('./usage.ts').replace(`'./gafferOutcome'`, `'${url(compile('./gafferOutcome.ts'))}'`).replace(`'./agentAccounts'`, `'${url(compile('./agentAccounts.ts'))}'`)
+const models = url(compile('./models.ts').replace(`'./catalogue'`, `'${url(compile('./catalogue.ts'))}'`))
+const source = compile('./usage.ts').replace(`'./models'`, `'${models}'`).replace(`'./gafferOutcome'`, `'${url(compile('./gafferOutcome.ts'))}'`).replace(`'./agentAccounts'`, `'${url(compile('./agentAccounts.ts'))}'`)
 const u = await import(url(source))
 
 const minute = 60_000, hour = 60 * minute, day = 24 * hour
@@ -45,7 +46,7 @@ test('a range across a change of clocks counts local days, not 24-hour blocks', 
   assert.equal(spring.from, Date.UTC(2026, 2, 8, 5))
   assert.equal(spring.to - spring.from, 23 * hour)
   // Every period stays inside what the controller accepts.
-  for (const period of ['today', 'week', 'month']) {
+  for (const period of ['today', 'week', 'month', 'quarter']) {
     const r = u.periodRange(period, 'Pacific/Chatham', at)
     assert.ok(r.to > r.from && r.to - r.from <= 92 * day, period)
   }
@@ -186,4 +187,112 @@ test('the period is remembered per account and read back safely', () => {
   u.keepPeriod({ setItem: (key, value) => { kept = `${key}=${value}` } }, 7, 'month')
   assert.equal(kept, 'reet.usage.period.7=month')
   assert.doesNotThrow(() => u.keepPeriod({ setItem: () => { throw new Error('full') } }, 7, 'month'))
+})
+
+test('the period before ends this time last week and starts at a local midnight', () => {
+  const week = u.periodBefore('week', 'UTC', now)
+  assert.deepEqual(week, { from: Date.UTC(2026, 10, 5), to: now - 7 * day })
+  assert.deepEqual(u.periodBefore('month', 'UTC', now), { from: Date.UTC(2026, 8, 20), to: now - 30 * day })
+  // London's clocks went back on 25 October 2026, between the two weeks.
+  const at = Date.UTC(2026, 9, 28, 12, 0, 0, 7)
+  assert.deepEqual(u.periodBefore('week', 'Europe/London', at), { from: Date.UTC(2026, 9, 14, 23), to: at - 7 * day })
+  // 00:30 the day after they went forward: seven days of hours ago is still the evening before, and the period before
+  // still starts seven dates before this one does.
+  const late = Date.UTC(2026, 2, 29, 23, 30)
+  assert.deepEqual(u.periodBefore('week', 'Europe/London', late), { from: Date.UTC(2026, 2, 17), to: late - 7 * day })
+  const loose = u.periodBefore('week', 'Not/AZone', now)
+  assert.ok(loose.to === now - 7 * day && loose.from < loose.to && loose.to - loose.from <= 7 * day + hour)
+  assert.equal(u.periodBefore('today', 'UTC', now), null)
+  assert.equal(u.periodBefore('quarter', 'UTC', now), null)
+})
+
+test('90 days is a period: 90 local days, kept, and within what the controller accepts', () => {
+  const range = u.periodRange('quarter', 'UTC', now)
+  assert.deepEqual(range, { from: Date.UTC(2026, 7, 21), to: Date.UTC(2026, 10, 19) })
+  assert.equal(u.readPeriod({ getItem: () => 'quarter' }, 7), 'quarter')
+  assert.equal(u.PERIODS.at(-1).label, '90 days')
+})
+
+const used = (input, over = {}) => ({ tool: 'claude', name: 'Claude Code', reports: 'chat', input, output: 0, cached: 0, sessions: 4, factoryStages: 0, ...over })
+const report = (agents, over = {}) => ({ from: now - 7 * day, to: now, since: 1, agents, gaffer: [], sessions: [], more: false, ...over })
+
+test('the change from the period before is said only when there is a whole period to compare with', () => {
+  const changed = (a, b, period = 'week', over = {}) => u.changeWords(report([used(a)]), report([used(b)], over), period)
+  assert.equal(changed(118, 100), 'up 18% on the 7 days before')
+  assert.equal(changed(82, 100), 'down 18% on the 7 days before')
+  assert.equal(changed(0, 100), 'down 100% on the 7 days before')
+  assert.equal(changed(100, 100), 'the same as the 7 days before')
+  assert.equal(changed(1001, 1000), 'the same as the 7 days before')
+  assert.equal(changed(118, 100, 'month'), 'up 18% on the 30 days before')
+  assert.equal(u.changeWords(report([used(100, { output: 18 })]), report([used(60, { output: 40 })]), 'week'), 'up 18% on the 7 days before')
+  assert.equal(u.changeWords(report([used(5)]), null, 'week'), '')
+  assert.equal(changed(5, 0), '')
+  // reet started recording part way through the earlier period, or has recorded nothing.
+  assert.equal(changed(118, 100, 'week', { since: now - 6 * day }), '')
+  assert.equal(changed(118, 100, 'week', { since: 0 }), '')
+  assert.equal(changed(118, 100, 'today'), '')
+  assert.equal(changed(118, 100, 'quarter'), '')
+})
+
+test('low plans are listed least left first, each once, and never from a stale reading or an expired window', () => {
+  const entry = (tool, limits, over = {}) => ({ key: tool, tool, host: 'studio', stale: false, plan: {}, account: { tool, state: 'signed_in', limitsState: 'read', limitsAt: now, limits }, ...over })
+  const week = used => ({ kind: 'week', usedPercent: used, resetsAt: now + day })
+  const rows = [
+    { tool: 'claude', name: 'Claude Code', entries: [entry('claude', [{ kind: 'session', usedPercent: 88 }, week(90)])] },
+    { tool: 'copilot', name: 'GitHub Copilot', entries: [entry('copilot', [{ kind: 'month', label: 'Completions', usedPercent: 95 }])] },
+    { tool: 'codex', name: 'Codex', entries: [entry('codex', [week(99)], { stale: true }), entry('codex', [{ kind: 'week', usedPercent: 99, resetsAt: now - 1 }]), entry('codex', [week(50)])] },
+  ]
+  assert.deepEqual(u.lowPlans(rows, now), [
+    { tool: 'copilot', name: 'GitHub Copilot', host: 'studio', words: '5% of Completions left this month', left: 5 },
+    { tool: 'claude', name: 'Claude Code', host: 'studio', words: '10% of the week left', left: 10 },
+  ])
+  assert.deepEqual(u.lowPlans([], now), [])
+})
+
+test('where it went: agents that used something, largest first, with the figures the page shows', () => {
+  const rows = u.usageRows(report([
+    used(100, { tool: 'codex', name: 'Codex' }),
+    used(250, { output: 50, factoryStages: 3, thought: 7, costs: [{ currency: 'USD', micros: 2_000_000 }] }),
+    used(0, { tool: 'copilot', name: 'GitHub Copilot', reports: 'terminal_only', sessions: 0 }),
+    used(0, { tool: 'opencode', name: 'OpenCode', sessions: 0 }),
+    used(0, { tool: 'old', name: 'Old Agent', reports: 'retired', sessions: 1, costs: [{ currency: 'USD', micros: 5_000 }] }),
+  ]), 'agent')
+  assert.deepEqual(rows.map(r => r.key), ['claude', 'codex', 'old'])
+  assert.deepEqual(rows[0], { key: 'claude', name: 'Claude Code', tokens: 300, share: 0.75, count: 4, counted: '4 sessions', detail: '3 Factory stages · Input 250 · Output 50 · Reasoning 7', cost: 'US$2.00', micros: 2_000_000 })
+  assert.equal(rows.reduce((sum, r) => sum + r.share, 0), 1)
+  assert.deepEqual([rows[1].cost, rows[1].micros], ['', null])
+  assert.deepEqual([rows[2].counted, rows[2].tokens, rows[2].share, rows[2].micros], ['1 session', 0, 0, 5_000])
+  assert.deepEqual(u.usageRows(report([]), 'agent'), [])
+  assert.equal(u.usageRows(report([used(0)]), 'agent')[0].share, 0)
+})
+
+test('where it went: models, machines and projects count reports, and two currencies turn cost sorting off', async () => {
+  const group = (key, name, input, over = {}) => ({ key, name, input, output: 0, cached: 0, turns: 4, ...over })
+  const answer = report([], { by: 'model', groups: [
+    group('', 'No model', 100),
+    group('claude-opus-4-1', 'claude-opus-4-1', 300, { cached: 9, costs: [{ currency: 'GBP', micros: 500_000 }, { currency: 'USD', micros: 1_250_000 }] }),
+    group('m', 'made-up', 0, { turns: 1, costs: [{ currency: 'USD', micros: 1 }] }),
+  ] })
+  const rows = u.usageRows(answer, 'model')
+  assert.deepEqual(rows.map(r => r.key), ['claude-opus-4-1', '', 'm'])
+  assert.equal(rows[1].name, 'No model')
+  assert.equal(rows[0].name, (await import(models)).modelLabel('claude-opus-4-1'))
+  assert.deepEqual([rows[0].counted, rows[0].detail, rows[0].cost], ['4 reports', 'Input 300 · Output 0 · Cached (read and written) 9', '£0.50 and US$1.25'])
+  assert.equal(rows[2].counted, '1 report')
+  assert.deepEqual(rows.map(r => r.micros), [null, null, null])
+  assert.equal(u.usageRows(report([], { by: 'machine', groups: [group('a', 'studio', 1, { costs: [{ currency: 'USD', micros: 3 }] })] }), 'machine')[0].micros, 3)
+  // An answer for another grouping, or none, has nothing to show under this one.
+  assert.deepEqual(u.usageRows(answer, 'project'), [])
+  assert.deepEqual(u.usageRows(report([]), 'machine'), [])
+})
+
+test('a chosen row lists the sessions whose latest agent, model, machine or project it is', () => {
+  const sessions = [{ id: '1', tool: 'claude', model: 'm', agentId: 'a1', projectId: 'p' }, { id: '2', tool: 'codex', model: '', agentId: 'a2', projectId: null }]
+  const ids = (by, key) => u.sessionsOf(sessions, by, key).map(s => s.id)
+  assert.deepEqual(ids('agent', 'codex'), ['2'])
+  assert.deepEqual(ids('model', 'm'), ['1'])
+  assert.deepEqual(ids('model', ''), ['2'])
+  assert.deepEqual(ids('machine', 'a1'), ['1'])
+  assert.deepEqual(ids('project', ''), ['2'])
+  assert.deepEqual(ids('project', 'gone'), [])
 })

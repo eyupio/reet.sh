@@ -23,7 +23,8 @@ const isAmount = (value: unknown): value is number => typeof value === 'number' 
 /** The provider range a Usage-page period asks for; an unknown period asks for the day, as the page's own default does. */
 export function rangeForPeriod(period: string): OllamaCloudRange {
   if (period === 'week') return '7d'
-  if (period === 'month') return '30d'
+  // 30 days is the most the provider reports, so 90 days asks for that.
+  if (period === 'month' || period === 'quarter') return '30d'
   return '24h'
 }
 

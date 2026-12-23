@@ -1,10 +1,11 @@
 // The Usage page's words and numbers: which range a period covers in the person's time zone, the totals in words, what
 // each agent used, and, for an agent with no plan figures, the one sentence that says why. Pure on purpose: the unit test
-// loads this file with the two self-contained modules it borrows from.
+// loads this file with the modules it borrows from.
 import { compactTokens } from './gafferOutcome'
 import { limitLines, planEntries, readAgo, type AgentAccount, type MachineAccounts, type PlanEntry } from './agentAccounts'
+import { modelLabel } from './models'
 
-export type UsagePeriod = 'today' | 'week' | 'month'
+export type UsagePeriod = 'today' | 'week' | 'month' | 'quarter'
 export type UsageView = 'plans' | 'activity' | 'sources'
 export type UsageRange = { from: number; to: number; tz: string }
 export const USAGE_VIEWS: { id: UsageView; label: string }[] = [
@@ -16,6 +17,8 @@ export function usageView(value: string | null): UsageView {
 }
 export const PERIODS: { id: UsagePeriod; label: string; days: number }[] = [
   { id: 'today', label: 'Today', days: 1 }, { id: 'week', label: '7 days', days: 7 }, { id: 'month', label: '30 days', days: 30 },
+  // As long as the controller keeps reports.
+  { id: 'quarter', label: '90 days', days: 90 },
 ]
 
 /** What reet can count for an agent: "chat" reports tokens in a chat; "terminal_only" has no chat here; "retired" is an
@@ -74,6 +77,15 @@ export function periodRange(period: string, timeZone: string, now: number): { fr
   }
 }
 
+/** The period of the same length before this one, up to this moment that many days ago, so a part day is compared with a
+ *  part day. Only 7 and 30 days have one: today is not compared, and reet keeps nothing before 90 days. */
+export function periodBefore(period: UsagePeriod, timeZone: string, now: number): { from: number; to: number } | null {
+  if (period !== 'week' && period !== 'month') return null
+  // The first date of the period that ends the day before this one starts.
+  const { from } = periodRange(period, timeZone, periodRange(period, timeZone, now).from - 1)
+  return { from, to: now - PERIODS.find(p => p.id === period)!.days * 24 * 60 * 60_000 }
+}
+
 export function sourceRangeQuery(range?: UsageRange): string {
   if (!range) return ''
   return `?${new URLSearchParams({ from: String(range.from), to: String(range.to), tz: range.tz })}`
@@ -94,12 +106,27 @@ export function costText(cost: UsageCost): string {
   const amount = cost.micros / 1_000_000
   try { return new Intl.NumberFormat('en-GB', { style: 'currency', currency: cost.currency, minimumFractionDigits: 2, maximumFractionDigits: amount > 0 && amount < 0.01 ? 6 : 2 }).format(amount) } catch { return `${amount.toFixed(2)} ${cost.currency}` }
 }
+const costList = (costs: UsageCost[]) => new Intl.ListFormat('en-GB', { style: 'long', type: 'conjunction' }).format(costs.map(costText))
 /** "Cost US$1.25 and £0.50 as reported by the agent": each currency on its own, and nothing at all when no agent reported one. */
 function costLine(costs?: UsageCost[]): string {
-  return costs?.length ? `Cost ${new Intl.ListFormat('en-GB', { style: 'long', type: 'conjunction' }).format(costs.map(costText))} as reported by the agent` : ''
+  return costs?.length ? `Cost ${costList(costs)} as reported by the agent` : ''
 }
 /** The figures of one row after its tokens: Reasoning where the agent reported it, and the cost where it reported one. */
-const reasoning = (thought?: number) => thought ? [`Reasoning ${tokens(thought)}`] : []
+const tokenDetail = (row: { input: number; output: number; cached: number; thought?: number }) =>
+  [`Input ${tokens(row.input || 0)}`, `Output ${tokens(row.output || 0)}`, ...(row.thought ? [`Reasoning ${tokens(row.thought)}`] : []), ...(row.cached ? [`Cached (read and written) ${tokens(row.cached)}`] : [])].join(' · ')
+const stages = (count: number) => count ? plural(count, 'Factory stage') : ''
+
+/** How the period's tokens compare with the period before's. '' when there is nothing fair to compare with: no earlier
+ *  read, reet not yet recording when it began, or no tokens then to take a percentage of. */
+export function changeWords(now: UsageAnswer, before: UsageAnswer | null, period: UsagePeriod): string {
+  if (!before || (period !== 'week' && period !== 'month') || !before.since || before.since > before.from) return ''
+  const total = (answer: UsageAnswer) => answer.agents.reduce((sum, a) => sum + spent(a), 0)
+  const then = total(before)
+  if (!then) return ''
+  const change = total(now) - then, percent = Math.round(Math.abs(change) / then * 100)
+  const earlier = `the ${PERIODS.find(p => p.id === period)!.label} before`
+  return percent ? `${change > 0 ? 'up' : 'down'} ${percent}% on ${earlier}` : `the same as ${earlier}`
+}
 
 /** The line under the page's title: the period's total, and since when reet has counted when the period starts before. */
 export function totalsLine(answer: UsageAnswer, timeZone: string, dateFormat = 'locale'): string {
@@ -125,8 +152,8 @@ export function agentTokens(agent: UsageAgent): { figure: string; line: string; 
   if (agent.reports === 'terminal_only') return { figure: '', line: `${agent.name} runs only in a terminal here, which reports no token counts.`, detail: '' }
   const total = spent(agent)
   if (!total && !agent.cached && !agent.thought && !agent.costs?.length && !agent.sessions) return { figure: '', line: 'No tokens reported in this period.', detail: '' }
-  const factory = agent.factoryStages ? ` · ${plural(agent.factoryStages, 'Factory stage')}` : ''
-  const detail = [`Input ${tokens(agent.input || 0)}`, `Output ${tokens(agent.output || 0)}`, ...reasoning(agent.thought), ...(agent.cached ? [`Cached (read and written) ${tokens(agent.cached)}`] : [])].join(' · ')
+  const factory = agent.factoryStages ? ` · ${stages(agent.factoryStages)}` : ''
+  const detail = tokenDetail(agent)
   const cost = costLine(agent.costs)
   const used = { figure: `${tokens(total)} ${total === 1 ? 'token' : 'tokens'}`, line: `${plural(agent.sessions, 'session')}${factory}`, detail, ...(cost ? { cost } : {}) }
   return agent.reports === 'retired' ? { ...used, note: `reet no longer starts ${agent.name}. These figures are from sessions it ran before.` } : used
@@ -134,9 +161,47 @@ export function agentTokens(agent: UsageAgent): { figure: string; line: string; 
 
 /** What a group (a model, machine or project) used, in the same words as an agent's row. */
 export function groupFigures(row: UsageGroup): { detail: string; cost?: string } {
-  const detail = [`${row.turns.toLocaleString('en-GB')} ${row.turns === 1 ? 'report' : 'reports'}`, `Input ${tokens(row.input)}`, `Output ${tokens(row.output)}`, ...reasoning(row.thought), ...(row.cached ? [`Cached (read and written) ${tokens(row.cached)}`] : [])].join(' · ')
+  const detail = `${plural(row.turns, 'report')} · ${tokenDetail(row)}`
   const cost = costLine(row.costs)
   return cost ? { detail, cost } : { detail }
+}
+
+export type UsageRow = { key: string; name: string; tokens: number; share: number; count: number; counted: string; detail: string; cost: string; micros: number | null }
+
+/** Where the period's tokens went, the largest first. By agent, only those with something to show: one that runs only in
+ *  a terminal, or used nothing, has no row. `micros` is what cost sorts by: null for a row with no cost, and for every
+ *  row when more than one currency was reported, since amounts of two can't be put in order. */
+export function usageRows(answer: UsageAnswer, by: UsageGroupBy): UsageRow[] {
+  const found = by === 'agent'
+    ? answer.agents.filter(agent => agentTokens(agent).figure).map(agent => ({ key: agent.tool, name: agent.name, from: agent, count: agent.sessions, counted: plural(agent.sessions, 'session'), detail: [stages(agent.factoryStages), tokenDetail(agent)].filter(Boolean).join(' · ') }))
+    // Groups for another grouping are the last answer's, still on screen while the new one is read.
+    : (answer.by === by ? answer.groups ?? [] : []).map(group => ({ key: group.key, name: by === 'model' && group.key ? modelLabel(group.name) : group.name, from: group, count: group.turns, counted: plural(group.turns, 'report'), detail: tokenDetail(group) }))
+  const total = found.reduce((sum, row) => sum + spent(row.from), 0)
+  const oneCurrency = new Set(found.flatMap(row => (row.from.costs ?? []).map(cost => cost.currency))).size === 1
+  return found.map(({ from, ...row }) => ({
+    ...row, tokens: spent(from), share: total ? spent(from) / total : 0,
+    cost: from.costs?.length ? costList(from.costs) : '',
+    micros: oneCurrency && from.costs?.length ? from.costs[0].micros : null,
+  })).sort((a, b) => b.tokens - a.tokens)
+}
+
+/** The sessions a row stands for: those whose latest agent, model, machine or project it is, which is all a session records. */
+export function sessionsOf(sessions: UsageSession[], by: UsageGroupBy, key: string): UsageSession[] {
+  return sessions.filter(s => ({ agent: s.tool, model: s.model, machine: s.agentId, project: s.projectId ?? '' })[by] === key)
+}
+
+const WINDOW_WORDS: Record<string, string> = { session: 'session', day: 'day', week: 'week', month: 'month' }
+
+/** The plans with a window marked low, the one with least left first, each named by its tightest window. A reading kept
+ *  from before is never called low, and neither is a window whose reset time has passed. */
+export function lowPlans(rows: { tool: string; name: string; entries: PlanEntry[] }[], now: number): { tool: string; name: string; host: string; words: string; left: number }[] {
+  return rows.flatMap(row => row.entries.filter(entry => !entry.stale).flatMap(entry => {
+    const low = limitLines(entry.account, now).map((line, at) => ({ ...line, limit: entry.account.limits![at] })).filter(line => line.low).sort((a, b) => a.left - b.left)[0]
+    if (!low) return []
+    const { kind, label } = low.limit, window = WINDOW_WORDS[kind] ?? 'allowance'
+    const words = label ? `${low.left}% of ${label} left this ${window}` : `${low.left}% of the ${window} left`
+    return [{ tool: row.tool, name: row.name, host: entry.host, words, left: low.left }]
+  })).sort((a, b) => a.left - b.left)
 }
 
 /** The plans signed in for an agent across the machines, one per account (the freshest read wins, as the chips do). */

@@ -340,7 +340,8 @@ func (s *server) vmGone(uid int64, id string) string {
 	if id == "" {
 		return ""
 	}
-	if err := s.st.MarkVMGone(uid, id); err != nil {
+	// With no record left, somebody else's destroy of it was recorded first.
+	if err := s.st.MarkVMGone(uid, id); err != nil && !errors.Is(err, store.ErrUnknownMachine) {
 		return err.Error()
 	}
 	vmUsed(id)
@@ -440,7 +441,7 @@ func (s *server) startKeptVM(asked context.Context, uid int64, name string, host
 	}
 	var result terminalproto.VMMakeResult
 	var err error
-	s.untilNotBusy(func() bool {
+	s.untilNotBusy(s.baseContext(), func() bool {
 		// Not a request's: a browser that leaves does not stop the machine.
 		ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.VMMakeCallTimeout)
 		defer cancel()

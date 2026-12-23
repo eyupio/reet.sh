@@ -557,6 +557,13 @@ func (s *Store) LiveTerminalSessionIDsOn(uid int64, agents []string) ([]string, 
 	return ids, nil
 }
 
+// TerminalSessionEverOn reports whether the account ever had a session on the enrolment. Unlike the listing it leaves
+// out none: not the ended, the archived, those past the first hundred, or those of an account that only views now.
+func (s *Store) TerminalSessionEverOn(uid int64, agent string) (ever bool, err error) {
+	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM terminal_sessions WHERE user_id=? AND agent_id=?)`, uid, agent).Scan(&ever)
+	return ever, err
+}
+
 // listingOutcomeRefs selects the ids of the sessions the account's outcomes name
 // in their pipelines or stages, each with whether its outcome is archived. It is
 // written to be read once for the whole list: a test per listed session read

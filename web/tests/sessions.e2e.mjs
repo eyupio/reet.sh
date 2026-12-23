@@ -1131,7 +1131,11 @@ try {
   await page.goto(`${base}/sessions?agent=a1&session=s2`)
   const row = sidebarRow(page,'Refactor the store layer'), name = row.locator('strong')
   expect(await name.evaluate(el => el.scrollWidth <= el.clientWidth), 'the title is not cut').toBe(true)
-  await expect(row.locator('small')).toContainText('studio · Running',{ignoreCase:true})
+  // Running is what the dot says; any other state is in words. The line is one line beside its Terminal mark.
+  await expect(row.locator('small')).toHaveText('studio',{ignoreCase:true})
+  await expect(row).toHaveAccessibleName(/Running/i)
+  await expect(sidebarRow(page,'Docs pass').locator('small')).toContainText('studio · exited',{ignoreCase:true})
+  expect((await row.locator('small').boundingBox()).height, 'one line').toBeLessThan(26)
   const [title,facts] = [await name.boundingBox(), await row.locator('small').boundingBox()]
   expect(facts.y, 'machine and state stand under the title').toBeGreaterThanOrEqual(title.y+title.height-1)
   // Its menu button waits for the pointer or the keyboard, and takes no room from the title.

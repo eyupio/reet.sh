@@ -1276,6 +1276,15 @@ try {
   await expect(page.getByRole('link', { name: 'prod deploy' })).toBeVisible()
   await expect(page.locator('.row').filter({ hasText: 'prod deploy' })).toContainText('3 tabs · 3 panes')
   await expect(page.locator('.row').filter({ hasText: 'prod deploy' })).toContainText('3 shells live')
+  // The whole card opens the desk, not only its name, and its ⋮ is still a button of its own.
+  await page.getByRole('button', { name: 'Actions for prod deploy' }).click()
+  await expect(page.getByRole('menuitem', { name: 'Duplicate' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  const whole = await page.locator('.row').filter({ hasText: 'prod deploy' }).boundingBox()
+  await page.mouse.click(whole.x + whole.width * 0.6, whole.y + whole.height - 6)
+  await expect(page).toHaveURL(/\/desks\/desk-prod$/)
+  await page.goBack()
+  await expect(page.getByRole('heading', { name: 'Desks', level: 1 })).toBeVisible()
   if (shots) await page.screenshot({ path: `${shots}/desks-list-light.png` })
   // A desk that has gone is forgotten: /desks shows the list.
   await page.evaluate(() => localStorage.setItem('reet.desks.last.1', 'desk-gone'))

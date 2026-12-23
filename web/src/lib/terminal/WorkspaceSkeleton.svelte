@@ -170,5 +170,6 @@
     .heading { width: 62%; }
     .sub, .tool { display: none; }
   }
+  @media (pointer: coarse) { .status-strip { height: 45px; } }
   @media (max-width: 650px), (max-height: 500px) and (pointer: coarse) and (orientation: landscape) { .status-strip { display: none; } }
 </style>

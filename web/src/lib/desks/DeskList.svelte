@@ -57,7 +57,7 @@
     const opener = event.currentTarget as HTMLElement, box = opener.getBoundingClientRect()
     menu = { kind, desk, opener, x: kind === 'templates' ? box.left : box.right - 220, y: box.bottom + 4 }
   }
-  /** A desk's name opens it in this tab; a modified click is left to the browser. */
+  /** A desk's row opens it in this tab; a modified click is left to the browser. */
   function follow(event: MouseEvent, id: string) {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return
     event.preventDefault()
@@ -172,21 +172,24 @@
   /* One bordered list, hairlines between rows: no card per desk. A row that waits for the person takes the product's
      waiting tint (the whole row, not an edge) and the Open button, so it reads first. */
   .rows { list-style: none; margin: 14px 0 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); }
-  .row { display: grid; grid-template-columns: 10px minmax(0, 1.3fr) minmax(0, 1fr) auto auto; grid-template-areas: 'sw name meta pills end'; align-items: center; gap: 4px 16px; padding: 10px 12px 10px 16px; min-height: 60px; min-width: 0; }
+  .row { position: relative; display: grid; grid-template-columns: 10px minmax(0, 1.3fr) minmax(0, 1fr) auto auto; grid-template-areas: 'sw name meta pills end'; align-items: center; gap: 4px 16px; padding: 10px 12px 10px 16px; min-height: 60px; min-width: 0; }
   .row + .row { border-top: 1px solid var(--line-soft); }
   .row:first-child { border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0; }
   .row:last-child { border-radius: 0 0 calc(var(--radius) - 1px) calc(var(--radius) - 1px); }
   .row:only-child { border-radius: calc(var(--radius) - 1px); }
+  .row:hover { background: var(--tint); }
   .row[data-status='waiting'] { background: var(--status-wash); }
   .sw { grid-area: sw; width: 10px; height: 10px; border-radius: 3px; background: var(--pc); }
   .name { grid-area: name; min-width: 0; color: var(--ink); font-weight: 600; font-size: 1rem; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .name:hover { text-decoration: underline; }
+  /* The name's link covers the row, so the whole of it opens the desk; the row's own buttons stand above it. */
+  .name::after { content: ''; position: absolute; inset: 0; }
+  .row:hover .name { text-decoration: underline; }
   .meta { grid-area: meta; min-width: 0; display: flex; flex-wrap: wrap; gap: 0 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .on { overflow-wrap: anywhere; }
   .pills { grid-area: pills; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
   .pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border: 1px solid var(--status-edge); border-radius: 6px; background: var(--status-wash); color: var(--status-ink); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .pill i { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--status); }
-  .end { grid-area: end; display: flex; align-items: center; gap: 4px; justify-self: end; }
+  .end { position: relative; grid-area: end; display: flex; align-items: center; gap: 4px; justify-self: end; }
   .more { width: 32px; height: 32px; flex: none; border: 0; border-radius: 6px; background: none; color: var(--faint); cursor: pointer; font-size: 16px; }
   .more:hover { color: var(--ink); background: var(--line-soft); }
   @media (max-width: 760px) {

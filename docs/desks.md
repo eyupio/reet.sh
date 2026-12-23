@@ -21,14 +21,23 @@ Machines, More). It is marked as the current page on `/desks` and on an open des
 - **The list** shows each desk as a card: its name and colour, its tab and pane counts, the machines it spans, and pills
   for shells that need you, live shells and panes to reopen. **New desk** makes an empty desk named "Desk" (then
   "Desk 2", and so on) and opens it. **From a template ▾** lists your templates. Each card's menu has Open, Rename,
-  Duplicate, Move to its own tab, Save as template, Delete and the colour swatches. With no desks the page says what a
+  Duplicate, Move to its own tab, Save as template, Delete and the colour swatches. The whole card opens the desk. With no desks the page says what a
   desk is and offers New desk. Your templates follow under a **Templates** heading, as cards of the same kind; a
-  template card's name opens the template's own page and its menu has Open, New desk from this template, Rename and
+  template's card opens the template's own page and its menu has Open, New desk from this template, Rename and
   Delete.
-- **A desk** has a header: the desk's name, which is the switcher (your other desks, All desks, New desk, and Move to
-  its own tab), a line with its tab and machine counts and the save state, **Reopen all** when it applies, **Layout**,
-  **Type in all panes** and the desk menu (Rename, Duplicate, Save as template, Keys, Delete, and the colour
-  swatches). Below are the tab bar, one terminal toolbar for the focused pane, and the tab's panes.
+- **A desk** is laid out as a terminal client, and Sessions shares the frame: a side panel, one row across the top, the
+  tab's panes, and a status bar.
+  - **The row** holds the side panel's button, the desk's name (the switcher: your other desks, All desks, New desk and
+    Move to its own tab), the tabs, the focused pane's tools, **Layout** and **⋯**, whose menu has everything else.
+  - **The side panel** lists your **Machines**, sessions **Running elsewhere** (press one to add it to the tab) and
+    **Saved commands** (press one to put it on the focused pane's line; it is not run). Pressing an online machine opens
+    a shell there in a new tab, in the folder last used on it on this desk; if that folder has gone the shell opens in
+    the home folder and the desk says so. **Split** beside it opens the shell in the current tab. Its menu has In a
+    folder…, Start an agent… and Open machine page. The panel can be resized, shrunk to a rail or closed, and is a
+    drawer under 960 px.
+  - **The status bar** says the focused pane's machine, its folder and the machine's readings, whether **Type in all
+    panes** is on, the save state, and the key that opens the [command palette](#the-command-palette).
+  - When two or more shells on the desk have stopped, a line under the row offers **Reopen all**.
 
 **Move to its own tab** opens a desk in a browser tab of its own, leaving the window you are in as it is. Reet keeps one
 desk to a window, so this is how two desks stay open side by side: each tab has its address and its own chosen tab, and
@@ -85,7 +94,7 @@ command…, Open in Sessions (when the pane has a session) and Close, with the c
 - **Split right** and **Split down** start a new plain shell on the focused pane's machine, in the folder its shell is
   in now, beside it. A tab holds at most nine panes. A split that would leave either half smaller than 20 columns by 8
   rows is refused: "There isn't room to split this pane."
-- **Split on another machine** opens a machine and folder picker from the same toolbar. Pick right or below when both fit.
+- **Split on another machine** opens a machine and folder picker from ⋯. Pick right or below when both fit.
   If the desk has used a folder on that machine before, you can select it. The normal home-folder rule still applies.
   A failed start keeps the picker open. The original shell stays where it is.
 - **Separators** sit between panes. Drag one, or focus it and use the arrow keys (2% a press), Home and End (to 10% and
@@ -106,8 +115,8 @@ command…, Open in Sessions (when the pane has a session) and Close, with the c
 - **Swap with…** exchanges two panes' places. **Move to tab…** moves the pane, with its shell, beside the focused pane
   of a tab that has room, in one saved step, so another window never sees it on neither tab. You can also drag a pane by its header onto an edge of another pane; a preview shows the half
   it will take.
-- **Theatre view** (the last toolbar button) folds the top bar and the desk header away, leaving the tab bar, the toolbar
-  and the panes. It is not saved.
+- **Theatre view** (in ⋯) folds the site's top bar, the side panel and the status bar away, leaving the row and the
+  panes. It is not saved, and is not offered on a phone.
 - **The command bar** runs a command in the focused shell. Focus it to see folders, recent commands and saved commands.
   The list updates as you type: `cd w` might offer `web/`, then offer the folders inside it. Use the arrows to choose
   and Tab or a tap to insert, or press Enter to take the row the arrows chose. With no row chosen, Enter or **Run**
@@ -154,51 +163,61 @@ itself in that browser and before the project's.
 
 ## Keys
 
-Every desk key is Alt+Shift and one more key, read by its place on the keyboard so the layout does not change it. They
+A desk's keys are Alt+Shift and one more key, read by its place on the keyboard so the layout does not change it. They
 work anywhere on a desk, in a terminal too, but not in a text field (a rename, a search), and not while a dialog is
-open. The letter and arrow chords are not keys a shell uses by default. The tab chords (Alt+Shift+1…9, Alt+Shift+[ and ]) are also bash's own Meta keys (`M-!`, `M-{` and so on), so the desk takes one only when there is a tab for it to go to: with one tab, or for a number past the last tab, the key goes to the shell. Held down, only the focus arrows repeat.
+open. The letter and arrow chords are not keys a shell uses by default. The tab chords (Alt+Shift+1…9, Alt+Shift+[ and ])
+are also bash's own Meta keys (`M-!`, `M-{` and so on), so the desk takes one only when there is a tab for it to go to:
+with one tab, or for a number past the last tab, the key goes to the shell. Held down, only the focus arrows repeat.
 
 | Keys | Does |
 | --- | --- |
+| Alt+Shift+P | Commands: the [command palette](#the-command-palette), from a text field too |
+| Alt+Shift+H | This list, where each key can be changed |
 | Alt+Shift+D | Split right |
 | Alt+Shift+E | Split down |
 | Alt+Shift+arrows | Move focus to the next pane |
 | Alt+Shift+Z | Zoom the pane, or show them all |
+| Alt+Shift+A | Type in all panes |
 | Alt+Shift+W | Close the pane |
 | Alt+Shift+T | New tab |
 | Alt+Shift+[ and ] | Previous and next tab |
 | Alt+Shift+1…9 | Tab by number |
 | Alt+Shift+K | Command bar |
 
-**Keys** in the desk menu lists them. Alt+Shift+M, the Sessions terminal's maximise, is not a desk key: a desk pane zooms
-instead.
+**Keyboard shortcuts** in ⋯, or in Appearance, lists them with the terminal's own (Copy, Search and Maximise) and has
+**Change** beside each. Press the keys you want and they work at once. One that is already used is refused and names what
+holds it; one the browser, the system or the shell needs is refused with the reason. **Reset** puts one back and **Reset
+all** the lot. The arrows, the digits and Paste cannot be changed. Your keys are saved in this browser. Maximise is a
+session's key: a desk pane zooms instead.
 
-## The shared toolbar
+## The command palette
 
-One terminal toolbar sits above the panes and acts on the focused pane, so nine panes do not carry nine toolbars: Earlier
-output, Compose, Search, Copy, Screen, Select text, Paste, Attach (where the machine takes images), Interrupt, Commands,
-Prompts, Skills (for an agent's pane), History and Appearance, then Split right, Split down, Zoom and Theatre view. The
-toolbar names the pane it acts on. A pane with no live terminal leaves the terminal's buttons off.
+**Alt+Shift+P**, or the box in the top bar, opens one list of what you can do from where you are, on a desk and in
+Sessions: the focused terminal's tools, the desk's actions, a shell on each machine, your sessions and desks, your saved
+commands and every page. Type part of a name, use the arrows, and press Enter. An action that does not apply is there
+with its reason. A saved command goes on the terminal's line and is never run. On other pages the box is still Jump.
 
-A machine badge leads each pane header and phone pane chip, independently of the pane name or colour.
-The target band under the toolbar shows the focused pane's machine and current or last reported folder, with CPU,
+## The tools
+
+The row's tools act on the focused pane, so nine panes do not carry nine toolbars: Search, Compose, Saved commands and
+Recent history, then Split right, Split down, Zoom and Layout. **⋯** holds the rest: Earlier output, Copy, Copy the
+screen, Select text, Paste, Attach, Interrupt, Prompts, Skills, Suggested skills, Appearance, Type in all panes, Theatre
+view, Keyboard shortcuts and what is done to the desk itself. A tool that does not apply to the pane is switched off,
+with the reason in its tooltip. A narrow row keeps Search and Saved commands and moves the others into ⋯.
+
+Each pane's header names the pane, its machine and its folder. The status bar shows the focused pane's machine and
+current or last reported folder, with CPU,
 memory and disk utilisation from the machine's resource report. CPU and memory are OS-visible utilisation; disk is
 the agent's home filesystem. A stale sample is marked **Last known**, missing readings are not counted as zero, and
 container-scoped readings are marked **Container view**. The visible desk checks for new values every 10 seconds; agents
 typically report every 30 seconds. Fresh readings are green below 80%, amber from 80%, and red from 95%, with
-text labels as well as colour. Stale readings are neutral and show their age. The band does not check the filesystem of the current
+text labels as well as colour. Stale readings are neutral and show their age. The bar does not check the filesystem of the current
 folder or the resources of an SSH host opened inside that shell.
-
-The toolbar holds still as the focus moves between panes. The pane's name has a column of a fixed width and is cut short
-with an ellipsis when it is longer (the whole name is in its tooltip and on the pane's own header). Attach and Skills
-keep their place on a pane they do not apply to, switched off, with the reason in their tooltip. How much of each
-button's label shows follows the toolbar's width alone: every label on a very wide window, the main ones on a wide one,
-icons only below that, where the buttons wrap onto a second line if they must. On a desktop it never scrolls sideways.
 
 ## Saving
 
-Every change shows at once and is saved after a short pause (400 ms), one save at a time. The header says **Saving…**,
-**Not saved yet** (a save failed; it is tried again, waiting 1 s at first and up to 15 s) or **saved**. Anything not
+Every change shows at once and is saved after a short pause (400 ms), one save at a time. The status bar says **Saving…**,
+**Not saved yet** (a save failed; it is tried again, waiting 1 s at first and up to 15 s) or **Saved**. Anything not
 yet saved is sent as the page goes away or is hidden, or when you switch to another desk.
 
 - **Another window.** Every save names the version it was made on. A save that lost to a newer copy (another window or
@@ -209,8 +228,8 @@ yet saved is sent as the page goes away or is hidden, or when you switch to anot
   finds the open desk at a newer version, the desk is read again, and any change still waiting here is applied on top
   of it. It also shows when this page is shown again (switching back to its browser tab).
 - **A refused save.** A save the controller refuses for good (any refusal but a sign-in, a timeout, a rate limit or a
-  newer copy) is not tried again: the waiting changes are dropped, the desk is shown as it is saved, the header says
-  **last change not saved** and the desk says "reet couldn't save your last change: `<the controller's reason>`.
+  newer copy) is not tried again: the waiting changes are dropped, the desk is shown as it is saved, the status bar says
+  **Last change not saved** and the desk says "reet couldn't save your last change: `<the controller's reason>`.
   Showing the desk as it is saved."
 - **Too large.** A change that would take the desk over 64 KiB is refused before it is made: "This desk is as large as
   it can be. Remove a tab or shorten a start-up command."
@@ -264,7 +283,7 @@ the place and the history.
 Before anything is sent the browser checks the session limits; at a limit the pane says so and offers Try again. If
 another window reopened the pane first, nothing is started and the pane shows that shell.
 
-**Reopen all (N)** appears in the desk header when two or more panes, on any tab, are ended or lost shells on a machine
+**Reopen all (N)** appears under the desk's row when two or more panes, on any tab, are ended or lost shells on a machine
 that is still enrolled. It reopens them one at a time and then says "Reopened N." or which could not be reopened and
 why. A pane that a try has already found a reason not to reopen (folder gone, at the limit) is left out until you try it
 again yourself.
@@ -386,7 +405,7 @@ and line-separator characters in a start-up command or a tab or pane name.
 
 ## Type in all panes
 
-**Type in all panes** in the desk header sends what you type in the focused pane to every other pane of the tab that is
+**Type in all panes** (in ⋯, or Alt+Shift+A) sends what you type in the focused pane to every other pane of the tab that is
 live, on screen and connected. It needs two or more such panes; a pane hidden by zoom or reading Earlier output does not
 receive.
 
@@ -464,7 +483,8 @@ and the pane says **Not continued**.
 
 A phone shows one pane at a time, edge to edge, with the tab bar (it scrolls) and the pane names as chips under it to
 switch panes. Each chip names its machine and distinguishes an offline machine from a lost shell.
-The back button opens **All desks**. If a layout change has not been saved, the warning stays visible on a phone.
+The side panel is a drawer there, and starts with the site's pages and **All desks**; the machine's readings are in it
+too. A pane has no header of its own. If a layout change has not been saved, the warning stays visible on a phone.
 Splits, separators, Layout, zoom, swap, move and Type in all panes are not offered, and the saved layout is
 left as it is for a larger screen. Alt+Shift+arrows step through the panes in order. Every target is at least 44 px.
 

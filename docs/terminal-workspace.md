@@ -7,7 +7,8 @@ left out or says so in words.
 
 **The tabs.** A desktop (1100 px and wider) shows Home, Sessions, Factory, Desks, Machines and Skills in the top bar
 (Factory and Desks for an accounts sign-in that can start sessions), with
-**Jump to a session, project, skill or machine**, the bell and the account menu. Activity is a section of the account page at
+**Jump to a session, project, skill or machine** (on a desk and in Sessions the same box opens the
+[command palette](desks.md#the-command-palette)), the bell and the account menu. Activity is a section of the account page at
 `/account/activity`; the old `/activity` address opens it. The account menu holds **More**:
 Setups, Sync, Lists, Community, Support, Teams & organisations and Host skills. An open instance has no
 account menu, so it keeps More in the top bar. A tablet (651–1099 px) keeps
@@ -74,7 +75,9 @@ existing sessions keep running.
 With no session open, the Sessions screen leads with what is running: **Pick up where you left off** lists up to eight
 running sessions, each with its machine and state, anything waiting for you first and then the most recently active.
 With no machine chosen (the Sessions tab on a phone) that is every machine's sessions; with one chosen, that machine's.
-The start buttons follow. With nothing running the screen is **Start a new session**, as before.
+**Open a shell on** follows, with a card for each machine: pressing an online one starts a shell there in one press.
+**Start an agent…** and **New Factory outcome** are under them, and a shell in a folder of your choice is in a machine's
+menu or behind **New session**. With nothing running the heading is **Start a new session**.
 
 The Sessions page polls every 15 seconds while visible, times out requests
 after 10 seconds, and labels observations older than 45 seconds as last known.
@@ -94,21 +97,27 @@ session's menu here and before it is put on a desk has **Add to a desk…**. Eve
 `/sessions?agent=…&session=…` opens one session on the session screen, inside the workspace (the sessions panel stays
 beside it). Its parts:
 
-- **Tabs** in the workspace's toolbar row: the sessions opened in this browser tab since it loaded (R20), at most eight in
-  the order opened (the ninth drops the oldest), each a link with its state dot and a close button. Choosing a tab switches
-  in place; middle-click or the close button closes the tab only, never the session (closing the current tab shows its
-  neighbour; closing the last goes back to the list). **+** goes to Home with the launch prompt focused (`/#launch`). Tabs
-  are held in memory: nothing is stored, and the address carries only the session's ids.
-- **Header**: the title, `agent · model · started …`, the state pill (Home's state words, with where the word came from in
-  its tooltip and read out; while this browser's connection to a live session is down it says that instead, such as
-  "Reconnecting" or "Disconnected", from the connection), a **YOLO** badge when on (or **Ask me | YOLO** for a live structured chat that can switch), **Gaffer | the agent TUI** — the agent TUI chosen for a shell or terminal
-  session, Gaffer chosen for a structured chat (the switch to the agent's own TUI is OpenCode's, so Cline and AGY chats show it disabled), and
-  Gaffer disabled with its reason for a shell. **Theatre view** is a direct header button that hides the panels without changing the session. Interface, approvals, **Terminal here** and (on larger screens) **Terminal beside** stay in a wrapping toolbar. The actions menu (More / ⋮, or Shift+F10 on it) contains Rename, Copy branch,
-  End session or Remove from history, Check and remove worktree. Tab from the open menu goes on to the control after ⋮
-  (Shift+Tab back to ⋮), and a reconnecting terminal never takes focus out of it. A terminal session shows no steps and no
+- **Tabs** in the workspace's toolbar row: the sessions opened in this browser tab, at most eight in the order opened (the
+  ninth drops the oldest), each a link with its state dot and a close button. Choosing a tab switches in place;
+  middle-click or the close button closes the tab only, never the session (closing the current tab shows its neighbour;
+  closing the last goes back to the list). **+** asks what to start. The tabs come back after a reload, in order, and
+  with no session in the address they stand beside the heading; no terminal connects until its tab is chosen. Only the
+  sessions' ids are kept, for this browser tab and account (`reet-session-tabs:<account>` in session storage), and one
+  that has gone is dropped.
+- **Header**, one row: a mark for the state (in words only when the session waits, failed or is last known; while this
+  browser's connection to a live session is down it says that instead, such as "Reconnecting" or "Disconnected"), the
+  title, `agent · model on machine · started …`, a **YOLO** badge when on, the terminal's tools (Search, Compose, Saved
+  commands, Recent history), the **Chat | Terminal** switch, **Details**, and **···** (**Session actions**), a dialog
+  with everything else: the other terminal tools, Maximise and Disconnect, approvals for an agent's session, Theatre
+  view, Rename, Copy branch, **Terminal here** and **Terminal beside**, Commands, Help & shortcuts, and End session or
+  Remove from history. **Chat** is disabled with its reason for a shell. A terminal session shows no steps and no
   progress bar (R10). A tab's close button says the session keeps running, or for a finished one that it stays in its
   history.
-- **The terminal pane**, unchanged. Its footer starts with **Approvals: Ask me** (or **Approvals: YOLO**). When the
+- **Status bar**: the machine, the folder and the machine's readings on the left as on a [desk](desks.md#the-tools),
+  the connection and the key that opens the [command palette](desks.md#the-command-palette) on the right. With no
+  session open it counts the machines online and the sessions running.
+- **The terminal pane** has no header or toolbar of its own from 700 px up; it says **Connecting…** over its corner when
+  that takes more than half a second. When the
   device asks for reduced motion the terminal's cursor does not blink.
 - **A session's actions menu** has **Open a terminal here…** for any agent session. It starts a plain shell in the same
   folder as a separate session; a machine that negotiated `shell-dir-v1` runs it there, otherwise the controller says to
@@ -188,7 +197,11 @@ The terminal route uses compact app navigation and the remaining usable viewport
 (see [Phones](#phones) for how that height is chosen while a keyboard is open).
 ### The sessions panel
 
-The panel opens with **Projects** above the session list: the same folder projects as Home's rail,
+The panel opens with **Machines**: each with its state and, under it, your plain shells there. Pressing an online machine
+starts a shell on it in one press, in the folder last used there; its menu has In a folder…, Start an agent…
+and Open machine page. Agent sessions are below, under **Your sessions**.
+
+**Projects** come above the session list: the same folder projects as Home's rail,
 one row each with its colour, name and live count. A row's **+** starts an agent in that project's
 folder and opens the new session; the row itself continues the project's live session (or its most
 recent one). Right-click, Shift+F10 or the row's menu opens New session here, Show on Home and the
@@ -214,7 +227,7 @@ live in `terminal/panelLayout.ts`, unit tested by
   on. The terminal's column is `minmax(0, 1fr)` of what
   remains, so the whole terminal stays visible with no horizontal scroll, and it
   refits to its new width. A first visit under 960 px starts the panel at 240 px
-  (280 px from 960 px), so a tablet's terminal keeps the most columns. At any
+  (248 px from 960 px), so a tablet's terminal keeps the most columns. At any
   width a project's header in the panel is one line: its name shortens with an
   ellipsis, and its count and buttons stay level with it.
 - **The drawer** (phones, and a tablet with Keep open off) is at least 360 px
@@ -237,7 +250,7 @@ live in `terminal/panelLayout.ts`, unit tested by
   least 60 %. A drag below 160 px snaps to the mini rail, and dragging the rail out
   past 160 px opens the docked panel again. Keyboard: Left/Right move 16 px (Left at
   240 px becomes the rail, Right from the rail opens the panel at 240 px), Home is the
-  rail, End the widest. Double-click resets it to 280 px.
+  rail, End the widest. Double-click resets it to 248 px.
 - **One size to the host per drag.** The grid column follows the drag and the
   terminal refits locally (at most one xterm fit per animation frame), but the size
   sent to the host is held for the whole drag, however long its pauses, and sent once
@@ -316,10 +329,12 @@ closes the browser attachment, with an access explanation; it does not end shell
 
 ## Appearance, commands and close defaults
 
-**Appearance** offers Midnight, Graphite, Ember and Paper palettes, follow-app
-mode, font size and cursor shape. These browser preferences leave the shell and
-attachment identity intact. The compact toolbar keeps clipboard, interrupt,
-search, history and maximise controls within reach.
+**Appearance** offers eight themes (Moss, Midnight, Dusk, Fjord, Graphite, Ember, Paper and High contrast) or following
+the app, for all machines or for the one the terminal is on, so a production machine can look different. Text size, line
+spacing (Tight, Normal, Roomy) and the cursor are for every terminal in this browser. A change shows at once in every
+open terminal, and none reconnects. Text keeps at least 4.5 to 1 against its background, and 7 to 1 in High contrast.
+These preferences are saved in this browser. **Keyboard shortcuts…** opens [the keys](desks.md#keys), where each can be
+changed.
 
 **Commands** opens a private account library, also reachable from **Saved commands** in the Sessions page header (no
 session needed; Insert is offered only from a pane). Search,
@@ -352,8 +367,8 @@ already requested stop. Files and operation receipts remain.
 ## Skills in a session
 
 **Skills** opens a picker for the session's machine and agent. It sits beside
-Attach image in Gaffer composer and next to Commands in the agent TUI
-toolbar, where it appears for agent sessions only. A skill row is insertable
+Attach image in Gaffer composer, and for an agent's terminal in Session actions (on a phone, next to
+Commands in the toolbar), where it appears for agent sessions only. A skill row is insertable
 only when the session's agent can load that skill, so the picker lists up to
 three groups:
 
@@ -477,8 +492,8 @@ execution is disabled. See [the archive contract](https://github.com/eyupio/reet
   in editable app fields. Terminal output cannot be cut.
 - Right-click opens the terminal Copy/Paste menu. Shift+right-click preserves the
   browser menu. Arrow keys, Home/End and Escape work in the local clipboard menu.
-- Copy without dragging: **Copy screen** (the visible rows) is in the toolbar and
-  the menu, beside **Copy last 50 lines**, **Copy last 200 lines** and **Copy all**.
+- Copy without dragging: **Copy screen** (the visible rows) is in ⋯ or Session actions and
+  the right-click menu, beside **Copy last 50 lines**, **Copy last 200 lines** and **Copy all**.
   These read xterm's local buffer, never the network; trailing spaces are trimmed
   and blank lines kept. They are disabled while the Scrollback snapshot is open,
   because that view shows different text. An empty range says
@@ -486,7 +501,7 @@ execution is disabled. See [the archive contract](https://github.com/eyupio/reet
 - **Copy when I select text** in Appearance is off unless chosen. It is saved in
   this browser as `reet-terminal-copy-on-select` and copies a settled, non-empty
   selection once, saying "Selection copied." Nothing is copied while it is off.
-- **Select text** in the toolbar and the menu opens a read-only bottom sheet filled
+- **Select text**, in the same places, opens a read-only bottom sheet filled
   from the local buffer (the last 2,000 lines, at most 256 KiB), so a phone's
   native long-press selection works without replacing xterm. **Copy selection**
   copies what you selected, **Copy all** copies the sheet's text, and closing
@@ -499,7 +514,11 @@ execution is disabled. See [the archive contract](https://github.com/eyupio/reet
   characters and large pastes still require confirmation. A paste that is empty
   after sanitising sends nothing. A reconnect invalidates pending paste approval;
   disconnected input is not replayed.
-- OSC 8 active hyperlinks remain disabled. An agent's OSC 52 clipboard write is
+- A web address (`http` or `https`) in the output is underlined while the pointer is on it with Ctrl (Cmd on a Mac) held.
+  A click with the key held asks first: the question shows the whole address and names the site it really opens, and
+  **Open link** opens it in a new tab that has no link back to reet. An address over more than two rows is not offered,
+  because it could be cut short. A plain click is the shell's, as before. A link a program hides under other text
+  (OSC 8) is ignored. An agent's OSC 52 clipboard write is
   accepted write-only, at most 1 MiB, and only after a recent pointer or key
   gesture in the pane or an explicit **Copy it** press; a read-back query is never
   answered and an empty write is ignored. Terminal text is not persisted to
@@ -626,17 +645,22 @@ Scroll directly in a terminal or agent TUI with a mouse wheel, trackpad, or a
 vertical one-finger swipe on a phone or tablet. Tmux forwards scrolling to a
 mouse-aware app so its own conversation history remains available when you
 return to the session. For shells and apps without mouse support, tmux opens its
-retained scrollback (up to 5,000 lines); scroll back to the bottom or press Escape
+retained scrollback (up to 10,000 lines for a shell started since the machine's reet was updated, 5,000 for an older
+one); scroll back to the bottom or press Escape
 to leave tmux's copy mode.
 Hold Shift while dragging to select terminal text when mouse reporting is active,
 or use Select text for native selection on touch devices. Taps, horizontal drags
 and two-finger pinch zoom are not converted into terminal scrolling. Scrolling
 while disconnected sends nothing and is never replayed.
 
-**Earlier output**, at the start of the toolbar (or Shift+PageUp while the terminal has focus), opens earlier output
+**Search** marks every match on the screen and says which one you are on, such as `1 / 3`. Its **.\*** button, off at
+first, reads what you type as a pattern (a regular expression), a line at a time; one that is not valid says so and
+changes nothing. Earlier output has the same button.
+
+**Earlier output** (in ⋯ or Session actions, at the start of the toolbar on a phone, or Shift+PageUp while the terminal has focus) opens earlier output
 inside the terminal panel. It reads the machine's most recent 2,000 lines / 256 KiB
 using the existing bounded output-history API. Scroll vertically/horizontally,
-select text, use Page Up/Down, or search and move between literal matches. It is a
+select text, use Page Up/Down, or search and move between matches. It is a
 read-only snapshot; Refresh obtains newer output, and Back to live returns input
 focus to the same running shell. Its header's **Copy all** copies the snapshot it
 is showing without saving it. Nothing is saved in browser storage. The live
@@ -649,8 +673,8 @@ history. Tmux's alternate-screen rendering means a browser-only xterm scrollbar
 cannot expose its machine-side history. Neither view reconstructs output the app
 has discarded.
 
-**Theatre view** hides the session panel and workspace toolbar while retaining the
-site navigation. Exit theatre restores the previous panel layout. **Maximise**
+**Theatre view** (in Session actions) hides the session panel, the workspace toolbar and the status bar
+while retaining the site navigation. Exit theatre restores the previous panel layout. **Maximise**
 remains the separate viewport-filling view (Alt+Shift+M). Both fit the existing
 terminal/PTY; neither disconnects, creates a shell or changes the saved panel layout
 (mode, width, Keep open).
@@ -658,8 +682,8 @@ terminal/PTY; neither disconnects, creates a shell or changes the saved panel la
 
 ### Quick terminal actions
 
-The + beside a machine starts a new Shell explicitly. Empty machines remain in
-the machine groups; unready/disabled or full machines disable creation. An
+Pressing a machine in the sessions panel starts a new shell on it. Every machine is listed there, with or
+without sessions; one that is offline, not ready or full is disabled and says why. An
 unconfirmed workspace creation reuses the same request when retried. The control
 page has the same + on machine and active-session cards and opens the returned
 session. Menus themselves never start or attach a shell.
@@ -670,10 +694,8 @@ and clipboard controls; Shift+right-click keeps the browser menu. The Sessions
 page's menus also rename or request a stop, with explicit confirmation and the
 same remove-after-closure/account preference as the workspace.
 
-When the panel is closed, **Show sessions** is visible in both the workspace
-header and the terminal toolbar (the mini rail has its own Expand instead). In theatre
-view the toolbar control exits theatre and restores the panel as it was. Its saved
-width and organisation remain intact.
+When the panel is closed, the panel button at the start of the workspace header opens it again; on a phone
+**Show sessions** is in the terminal toolbar too. Its saved width and organisation remain intact.
 
 ## Phones
 
@@ -725,7 +747,7 @@ where the keys show too. The keys themselves are described under
 ### Compose
 
 A terminal takes each key as it is pressed. A phone's autocorrect or a tapped suggestion replaces the word in the
-terminal. **Compose**, in the terminal toolbar beside Earlier output (in view on a phone without scrolling), opens an
+terminal. **Compose**, in the row's tools (on a phone in the terminal toolbar, in view without scrolling), opens an
 ordinary message field for dictation and longer text.
 
 - **Send** pastes the text into the terminal as one paste and presses Enter. **Insert** pastes it and leaves it on the

@@ -375,25 +375,12 @@
     <h2 class:vh={embedded} id={`${id}-heading`}>Your work, in good order.</h2>
     {#if !embedded}<button class="btn primary new-session" aria-label="New session" onclick={e => onstart(e.currentTarget)}><BoardIcon name="plus" />New session</button>{/if}
   </header>
-  <div class="viewbar">
+  <div class="toolbar">
     <div class="views" role="group" aria-label="Session view">
-      <button class:selected={view === 'board'} aria-pressed={view === 'board'} onclick={() => setView('board')}><BoardIcon name="board" />Board</button>
-      <span class="divider"></span>
-      {#each STAGES as stage}<button class:selected={view === stage.id} aria-pressed={view === stage.id} onclick={() => setView(stage.id)}><BoardIcon name={stage.id} /><span>{stage.label}</span><span class="view-count">{counts[stage.id] ?? 0}</span></button>{/each}
+      <button class:selected={view === 'board'} aria-pressed={view === 'board'} onclick={() => setView('board')}>All</button>
+      {#each STAGES as stage}<button class:selected={view === stage.id} aria-pressed={view === stage.id} onclick={() => setView(stage.id)}><span>{stage.label}</span><span class="view-count">{counts[stage.id] ?? 0}</span></button>{/each}
     </div>
-    <div class="display"><label><span class="vh">Sort sessions</span><select bind:value={sort} onchange={preferences}><option value="newest">Recently updated</option><option value="oldest">Oldest first</option><option value="title">Title A–Z</option></select></label><button class="density" class:on={compact} aria-label="Compact cards" aria-pressed={compact} onclick={() => { compact = !compact; preferences() }}><span></span><span></span><span></span></button></div>
-  </div>
-  {#if scopeIds !== undefined}
-    <div class="scope" role="status" aria-live="polite">
-      <span class="scope-mark"><BoardIcon name={scopeKind === 'group' ? 'folder' : 'board'} size={15} /></span>
-      <p><span class="scope-kind">{scopeKind === 'group' ? 'Group' : 'Project'}</span><strong>{scopeName}</strong><span class="scope-count">{scoped.length} {scoped.length === 1 ? 'session' : 'sessions'}</span></p>
-      <button type="button" class="scope-reset" onclick={resetScope} title="Show every project and clear filters">
-        <BoardIcon name="close" size={12} />Show everything
-      </button>
-    </div>
-  {/if}
-  <div class="filterbar">
-    <label class="search"><BoardIcon name="search" /><input type="search" bind:value={filters.query} placeholder="Find a session, prompt, folder…" aria-label="Search sessions" />{#if filters.query}<button aria-label="Clear search" onclick={() => filters.query = ''}><BoardIcon name="close" size={13}/></button>{/if}</label>
+    <label class="search"><BoardIcon name="search" /><input type="search" bind:value={filters.query} placeholder="Find a session…" aria-label="Search sessions" />{#if filters.query}<button aria-label="Clear search" onclick={() => filters.query = ''}><BoardIcon name="close" size={13}/></button>{/if}</label>
     <div class="filter-anchor">
       <button class="filter-button" class:applied={count > 0} bind:this={filterButton} aria-expanded={filtersOpen} aria-controls={`${id}-filters`} onclick={() => filtersOpen = !filtersOpen}><BoardIcon name="filter" />Filters{#if count}<span>{count}</span>{/if}</button>
       {#if filtersOpen}
@@ -406,9 +393,18 @@
         </div>
       {/if}
     </div>
-    <span class="result-count">{hasFilters || scopeIds !== undefined ? `${filtered.length} of ${scoped.length}` : all.length} sessions</span>
+    <div class="display"><label><span class="vh">Sort sessions</span><select bind:value={sort} onchange={preferences}><option value="newest">Recently updated</option><option value="oldest">Oldest first</option><option value="title">Title A–Z</option></select></label><button class="density" class:on={compact} aria-label="Compact cards" aria-pressed={compact} onclick={() => { compact = !compact; preferences() }}><span></span><span></span><span></span></button></div>
   </div>
-  {#if hasFilters}<div class="chips">{#each chips as chip}<button onclick={() => toggle(chip.key, chip.value)}>{chip.label}<BoardIcon name="close" size={11} /></button>{/each}{#if filters.attention}<button onclick={() => filters.attention = false}>Needs attention<BoardIcon name="close" size={11}/></button>{/if}{#if filters.images}<button onclick={() => filters.images = false}>Has images<BoardIcon name="close" size={11}/></button>{/if}<button class="clear" onclick={clear}>Clear all</button></div>{/if}
+  {#if scopeIds !== undefined}
+    <div class="scope" role="status" aria-live="polite">
+      <span class="scope-mark"><BoardIcon name={scopeKind === 'group' ? 'folder' : 'board'} size={15} /></span>
+      <p><span class="scope-kind">{scopeKind === 'group' ? 'Group' : 'Project'}</span><strong>{scopeName}</strong><span class="scope-count">{scoped.length} {scoped.length === 1 ? 'session' : 'sessions'}</span></p>
+      <button type="button" class="scope-reset" onclick={resetScope} title="Show every project and clear filters">
+        <BoardIcon name="close" size={12} />Show everything
+      </button>
+    </div>
+  {/if}
+  {#if hasFilters}<div class="chips">{#each chips as chip}<button onclick={() => toggle(chip.key, chip.value)}>{chip.label}<BoardIcon name="close" size={11} /></button>{/each}{#if filters.attention}<button onclick={() => filters.attention = false}>Needs attention<BoardIcon name="close" size={11}/></button>{/if}{#if filters.images}<button onclick={() => filters.images = false}>Has images<BoardIcon name="close" size={11}/></button>{/if}<button class="clear" onclick={clear}>Clear all</button><span class="result-count">{filtered.length} of {scoped.length} sessions</span></div>{/if}
   <div class="live" role="status">{#if notice}<p class="notice"><Sentence text={notice} /></p>{/if}</div>
   {#if problem}<p class="problem" role="alert">{problem} <button onclick={() => void load()}>Try again</button></p>{/if}
   <div class="board" class:focused={view !== 'board'} class:compact>
@@ -485,18 +481,17 @@
   .heading { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin: 0 0 16px; }
   h2 { font: 500 clamp(22px, 2vw, 28px)/1.15 var(--serif); letter-spacing: -.035em; margin: 0; }
   .new-session { flex-shrink: 0; font-size: 14px; box-shadow: 0 2px 4px color-mix(in srgb, var(--ink) 6%, transparent); }
-  .viewbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); padding-bottom: 12px; }
-  .views { display: flex; align-items: center; gap: 4px; }
-  .views button { display: flex; align-items: center; gap: 8px; border: 1px solid transparent; background: transparent; color: var(--muted); border-radius: 8px; padding: 8px 12px; cursor: pointer; font: 500 14px var(--sans); min-height: 36px; }
-  .views button.selected { color: var(--ink); background: var(--card); border-color: var(--line); box-shadow: 0 1px 3px color-mix(in srgb, var(--ink) 3%, transparent); }
-  .views button.selected :global(svg) { color: var(--accent-text); }
-  .views button:hover { background: var(--card); }.view-count { font-size: 14px; font-variant-numeric: tabular-nums; background: var(--bg-sunk); color: var(--muted); min-width: 18px; text-align: center; border-radius: 4px; padding: 1px 4px; }
-  .divider { height: 16px; width: 1px; background: var(--line); margin: 0 6px; }
-  .display { display: flex; align-items: center; gap: 8px; }
+  /* One line of tools where there is room: which stage, find, filter, sort. */
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-bottom: 12px; }
+  .views { display: flex; align-items: center; gap: 2px; }
+  .views button { display: flex; align-items: center; gap: 6px; border: 0; background: transparent; color: var(--muted); border-radius: 8px; padding: 4px 10px; cursor: pointer; font: 500 14px var(--sans); min-height: 30px; }
+  .views button.selected { color: var(--ink); font-weight: 600; }
+  .views button:hover { color: var(--ink); }.view-count { font-size: 14px; font-variant-numeric: tabular-nums; }
+  .display { display: flex; align-items: center; gap: 8px; margin-left: auto; }
   .display select { background: transparent; min-height: 34px; padding: 4px 20px 4px 8px; border-color: transparent; color: var(--muted); font-size: 14px; cursor: pointer; }
   .density { display: flex; flex-direction: column; justify-content: center; gap: 3px; width: 32px; height: 32px; border: 1px solid var(--line); background: transparent; border-radius: 6px; cursor: pointer; }
   .density span { height: 1px; width: 14px; margin: 0 auto; background: var(--muted); }.density.on { background: var(--card); }
-  .scope { display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line)); border-radius: 8px; background: var(--accent-wash); }
+  .scope { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line)); border-radius: 8px; background: var(--accent-wash); }
   .scope-mark { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: var(--card); color: var(--accent-text); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 7%, transparent); }
   .scope p { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin: 0; font-size: 14px; }
   .scope-kind { flex: none; font-size: 14px; font-weight: 600; color: var(--accent-text); }
@@ -504,14 +499,13 @@
   .scope-count { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
   .scope-reset { display: flex; align-items: center; gap: 6px; margin-left: auto; flex: none; min-height: 30px; padding: 4px 8px; border: 1px solid var(--line-mid); border-radius: 6px; background: var(--card); color: var(--ink-soft); font: 500 14px var(--sans); cursor: pointer; }
   .scope-reset:hover { border-color: var(--muted); color: var(--ink); }
-  .filterbar { display: flex; align-items: center; gap: 8px; padding: 12px 0; }
-  .search { display: flex; align-items: center; gap: 8px; color: var(--muted); flex: 1; max-width: 360px; border: 1px solid var(--line); background: var(--card); border-radius: 8px; padding: 0 12px; }
+  .search { display: flex; align-items: center; gap: 8px; color: var(--muted); flex: 1 1 130px; min-width: 0; max-width: 360px; border: 1px solid var(--line); background: var(--card); border-radius: 8px; padding: 0 12px; }
   .search input { border: 0; min-height: 35px; padding: 8px 0; width: 100%; outline: 0; font-size: 14px; background: transparent; }
   .search:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }.search button, .filter-head button { border: 0; padding: 4px; background: transparent; color: var(--muted); cursor: pointer; }
   .search input::-webkit-search-cancel-button { display: none; }
   .filter-anchor { position: relative; }.filter-button { display: flex; align-items: center; gap: 8px; min-height: 36px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--muted); font: 500 14px var(--sans); padding: 6px 12px; cursor: pointer; }
   .filter-button.applied { border-color: var(--accent-text); color: var(--accent-text); }.filter-button > span { background: var(--accent-wash); padding: 0 6px; border-radius: 4px; font-variant-numeric: tabular-nums; }
-  .result-count { margin-left: auto; font-size: 14px; font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
+  .result-count { margin-left: auto; align-self: center; font-size: 14px; font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
   .filter-panel { position: absolute; top: calc(100% + 8px); right: 0; width: min(540px, calc(100vw - 48px)); border: 1px solid var(--line-strong); border-radius: 12px; background: var(--card); box-shadow: 0 12px 50px color-mix(in srgb, var(--ink) 12%, transparent); padding: 16px; z-index: 25; max-height: min(580px, 72dvh); overflow-y: auto; }
   .filter-head { display: flex; align-items: center; justify-content: space-between; font-size: 14px; }.filter-panel > p { font-size: 14px; color: var(--muted); margin: 4px 0 16px; }
   .filter-groups { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }.filter-groups fieldset { border: 0; padding: 0; margin: 0; min-width: 0; max-height: 165px; overflow-y: auto; }
@@ -564,9 +558,21 @@
   .compact .session-card:not(.expanded) h4 a, .compact .session-card:not(.expanded) h4 button { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .compact .session-card:not(.expanded) .card-top { grid-column: 1; grid-row: 2; min-height: 24px; padding-right: 0; }
   .compact .session-card:not(.expanded) .card-tools { position: static; grid-column: 3; grid-row: 1 / 3; align-self: center; }
-  .compact .session-card:not(.expanded) .card-foot { grid-column: 2; grid-row: 2; flex-wrap: wrap; max-width: 150px; border: 0; padding: 0; gap: 8px; }
+  .compact .session-card:not(.expanded) .card-foot { grid-column: 2; grid-row: 2; flex-wrap: wrap; max-width: 260px; border: 0; padding: 0; gap: 8px; }
   .compact .session-card:not(.expanded) .item-metadata, .compact .session-card:not(.expanded) .details { display: none; }
   .compact .session-card:not(.expanded) .card-actions .edit, .compact .session-card:not(.expanded) .card-actions .delete, .compact .session-card:not(.expanded) .open-session { display: none; }
+  .compact .session-card:not(.expanded) .start-note { grid-column: 1 / -1; }
+  /* In a stage of the three (each stage is a container, in workspace.css), a card is a column of its own: the title, on two
+     lines where it needs them, then its state and age, then where it runs. */
+  @container (max-width: 480px) {
+    .compact .session-card:not(.expanded) { grid-template-columns: minmax(0, 1fr); row-gap: 2px; }
+    .compact .session-card:not(.expanded) h4, .compact .session-card:not(.expanded).retrying h4 { grid-column: 1; padding-right: 36px; min-height: 0; line-height: 1.3; white-space: normal; }
+    .compact .session-card:not(.expanded) h4 :is(a, button) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; }
+    .compact .session-card:not(.expanded) .card-foot, .compact .session-card:not(.expanded).retrying .card-foot { grid-column: 1; grid-row: 2; justify-content: flex-start; row-gap: 0; max-width: none; }
+    .compact .session-card:not(.expanded) .card-foot > .session-age { flex-basis: auto; }
+    .compact .session-card:not(.expanded) .card-top { grid-row: 3; }
+    .compact .session-card:not(.expanded) .card-tools { position: absolute; top: 0; right: 0; }
+  }
   .compact .disclosure-text { display: none; }
   .compact .disclosure, .compact .more { margin: 0; min-width: 44px; min-height: 44px; justify-content: center; }
   .compact .session-card.expanded { border: 1px solid var(--line); border-radius: 6px; margin-block: 4px; }
@@ -590,19 +596,19 @@
   .compact .session-card:not(.expanded) .card-top { flex-wrap: wrap; row-gap: 4px; min-width: 0; }
   .factory-badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   .compact .session-card:not(.expanded) .session-age { font-size: 14px; }
-  .empty { text-align: center; padding: 36px 12px; color: var(--muted); grid-column: 1/-1; }.empty-icon { width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; background: var(--card); border: 1px solid var(--line); border-radius: 12px; margin: 0 auto 16px; }.empty strong { font-size: 14px; color: var(--ink-soft); font-weight: 550; display: block; }.empty p { font-size: 14px; margin: 8px auto 16px; max-width: 240px; }.empty button { display: inline-flex; align-items: center; gap: 6px; color: var(--accent-text); font-size: 14px; border: 0; background: transparent; cursor: pointer; }
+  .empty { text-align: center; padding: 20px 12px; color: var(--muted); grid-column: 1/-1; }.empty-icon { width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; background: var(--card); border: 1px solid var(--line); border-radius: 12px; margin: 0 auto 16px; }.empty strong { font-size: 14px; color: var(--ink-soft); font-weight: 550; display: block; }.empty p { font-size: 14px; margin: 8px auto 16px; max-width: 240px; }.empty button { display: inline-flex; align-items: center; gap: 6px; color: var(--accent-text); font-size: 14px; border: 0; background: transparent; cursor: pointer; }
   .board-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 16px; font-size: 14px; color: var(--muted); }.board-foot span, .board-foot a { display: flex; gap: 6px; align-items: center; }.board-foot a { text-decoration: none; color: var(--muted); }.board-foot a:hover { color: var(--accent-text); }
   .live:empty { display: none; }.notice, .problem { padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); margin: 0 0 16px; font-size: 14px; }.problem { border-color: var(--warn); }.problem button { border: 0; background: none; color: var(--accent-text); cursor: pointer; text-decoration: underline; }.no-options { font-size: 14px; color: var(--muted); }
   @media (min-width: 1800px) { .session-card { padding: 16px; }h4 { font-size: 15px; }.prompt-preview { font-size: 14px; }.agent-meta, .machine-line, .age, .status { font-size: 14px; } }
   @media (max-width: 1400px) { .board { gap: 12px; }.stage { padding: 12px 8px 8px; }.session-card { padding: 12px; }.card-foot { flex-wrap: wrap; }.card-actions { gap: 8px; } }
-  @media (max-width: 850px) { .board { grid-template-columns: minmax(0, 1fr); gap: 16px; }.cards { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }.stage { min-height: 0; }.stage-hint { font-size: 14px; }.stage-head h3 { font-size: 14px; }.session-card h4 { font-size: 14px; }.agent-meta, .machine-line, .card-actions button, .status, .open-session, .age { font-size: 14px; }.card-actions button, .open-session { min-height: 30px; }.filter-panel { right: 0; width: min(480px, calc(100vw - 54px)); }.display select { max-width: 120px; }.viewbar { flex-wrap: wrap; }.views { flex: 1; }.display { margin-left: auto; } }
+  @media (max-width: 850px) { .board { grid-template-columns: minmax(0, 1fr); gap: 16px; }.cards { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }.stage { min-height: 0; }.stage-hint { font-size: 14px; }.stage-head h3 { font-size: 14px; }.session-card h4 { font-size: 14px; }.agent-meta, .machine-line, .card-actions button, .status, .open-session, .age { font-size: 14px; }.card-actions button, .open-session { min-height: 30px; }.filter-panel { right: 0; width: min(480px, calc(100vw - 54px)); }}
+  .embedded .stage { min-height: 200px; }
   .embedded .stage:not(.drop-ready) { background: transparent; border-radius: 8px; }
   .embedded .session-card { box-shadow: none; }
-  .embedded .session-card[data-status='waiting'], .embedded .session-card[data-status='failed'] { border-color: var(--status); }
+  .embedded .board:not(.compact) .session-card:is([data-status='waiting'], [data-status='failed']) { border-color: var(--status); }
   .embedded .status { padding: 2px 0; border: 0; background: transparent; }
-  .embedded .stage-count, .embedded .view-count { border: 0; background: transparent; }
-  @media (max-width: 650px) { .disclosure-text { display: none; }.disclosure { margin-right: -2px; }.scope { flex-wrap: wrap; padding: 8px 12px; } .scope p { flex-wrap: wrap; row-gap: 2px; } .scope-reset { margin-left: 0; width: 100%; justify-content: center; min-height: 40px; } .heading { margin: 0 0 16px; gap: 12px; align-items: center; }h2 { font-size: 22px; }.new-session { font-size: 14px; }.views { gap: 1px; justify-content: space-between; width: 100%; overflow-x: auto; scrollbar-width: none; }.views::-webkit-scrollbar { display: none; }.views button { flex: 0 0 auto; padding: 8px 6px; font-size: 14px; gap: 6px; min-height: 42px; }.views button :global(svg) { width: 14px; }.divider { margin: 0 2px; }.view-count { font-size: 14px; min-width: 14px; padding: 1px 2px; }.viewbar { gap: 8px; padding-bottom: 8px; }.display { width: 100%; justify-content: space-between; }.display select { max-width: none; padding-left: 0; font-size: 16px; }.filterbar { gap: 8px; padding: 12px 0; flex-wrap: wrap; }.search { max-width: none; min-width: 0; }.search input { min-height: 42px; font-size: 16px; }.filter-button { min-height: 44px; }.result-count { display: none; }.filter-panel { position: fixed; top: 15dvh; left: 16px; right: 16px; width: auto; max-height: 70dvh; box-sizing: border-box; }.filter-groups { gap: 16px; }.filter-groups label { padding: 8px 0; }.board-foot { align-items: start; font-size: 14px; }.board-foot span { max-width: 180px; }.board-foot span :global(svg) { flex-shrink: 0; }.focused .cards, .cards { grid-template-columns: minmax(0, 1fr); }.card-foot { flex-wrap: nowrap; }.empty { padding: 24px 12px; }.prompt-preview { font-size: 14px; } }
-  @media (max-width: 380px) { .views button:not(:first-child) :global(svg) { display: none; } }
+  .embedded .stage-count { border: 0; background: transparent; }
+  @media (max-width: 650px) { .disclosure-text { display: none; }.disclosure { margin-right: -2px; }.scope { flex-wrap: wrap; padding: 8px 12px; } .scope p { flex-wrap: wrap; row-gap: 2px; } .scope-reset { margin-left: 0; width: 100%; justify-content: center; min-height: 40px; } .heading { margin: 0 0 16px; gap: 12px; align-items: center; }h2 { font-size: 22px; }.new-session { font-size: 14px; }.views { flex: 1 0 100%; gap: 1px; justify-content: space-between; overflow-x: auto; scrollbar-width: none; }.views::-webkit-scrollbar { display: none; }.views button { flex: 0 0 auto; padding: 8px 6px; font-size: 14px; gap: 6px; min-height: 42px; }.display { width: 100%; justify-content: space-between; }.display select { max-width: none; padding-left: 0; font-size: 16px; }.search { max-width: none; min-width: 0; }.search input { min-height: 42px; font-size: 16px; }.filter-button { min-height: 44px; }.filter-panel { position: fixed; top: 15dvh; left: 16px; right: 16px; width: auto; max-height: 70dvh; box-sizing: border-box; }.filter-groups { gap: 16px; }.filter-groups label { padding: 8px 0; }.board-foot { align-items: start; font-size: 14px; }.board-foot span { max-width: 180px; }.board-foot span :global(svg) { flex-shrink: 0; }.focused .cards, .cards { grid-template-columns: minmax(0, 1fr); }.card-foot { flex-wrap: nowrap; }.empty { padding: 24px 12px; }.prompt-preview { font-size: 14px; } }
   @media (pointer: coarse) { .disclosure { min-height: 40px; padding: 8px; } }
   /* A finger needs 44 px: the stage's add button, the density toggle, the sort list and an empty stage's action. */
   @media (pointer: coarse) {

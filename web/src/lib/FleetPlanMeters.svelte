@@ -6,7 +6,7 @@
   import { machinePlans, PLAN_REFRESH } from './planLimits'
   import PlanMeters from './PlanMeters.svelte'
 
-  let { machines, max = 3, caption = '' }: { machines: { agentId: string; host: string; capabilities?: { agentAccounts?: boolean } }[] | undefined; max?: number; caption?: string } = $props()
+  let { machines, max = 3, caption = '', count = $bindable(0) }: { machines: { agentId: string; host: string; capabilities?: { agentAccounts?: boolean } }[] | undefined; max?: number; caption?: string; /** How many plans have a figure, for a page that draws a heading only then. */ count?: number } = $props()
   const asked = $derived((machines ?? []).filter(machine => machine.capabilities?.agentAccounts === true))
   const askedKey = $derived(asked.map(machine => machine.agentId).sort().join(','))
   let answers = $state<Record<string, MachineAccounts>>({}), now = $state(Date.now())
@@ -20,6 +20,7 @@
     return () => { live = false; clearInterval(timer) }
   })
   const entries = $derived(planEntries(asked.map(machine => ({ host: machine.host, answer: answers[machine.agentId] })), now))
+  $effect(() => { count = entries.length })
 </script>
 
 <PlanMeters {entries} {now} {max} {caption} />

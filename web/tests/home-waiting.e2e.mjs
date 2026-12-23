@@ -137,11 +137,8 @@ try{
    // Details is a real link to the pipeline on the Factory page.
    const details=entries(page).filter({hasText:'Export docs'}).getByRole('link',{name:'Details and other actions for Export docs'})
    await expect(details).toHaveAttribute('href',`/factory?pipeline=${oid}.c`)
-   // Factory, working without you: closed the first time, naming the working pipeline; opened, it stays open after a reload.
+   // Factory, working without you: a side panel, open the first time.
    const working=head(page,'Factory, working without you')
-   await expect(working).toHaveAttribute('aria-expanded','false')
-   await expect(working).toContainText('Export button')
-   await working.click()
    await expect(working).toHaveAttribute('aria-expanded','true')
    const line=section(page,'Factory, working without you').getByRole('link',{name:/Export button/})
    await expect(line).toHaveAttribute('href',`/factory?pipeline=${oid}.b`)
@@ -150,23 +147,31 @@ try{
    // The line's own accessible label names the agent too, so a screen reader hears it.
    await expect(line).toHaveAttribute('aria-label',/run by Night agent/)
    await expect(section(page,'Factory, working without you').getByRole('link',{name:'Open the Factory',exact:true})).toHaveAttribute('href','/factory')
+   // Closed, it still names the pipeline, and it stays closed after a reload.
+   await working.click()
+   await expect(working).toHaveAttribute('aria-expanded','false')
+   await expect(working).toContainText('Export button')
    await page.reload()
-   await expect(head(page,'Factory, working without you')).toHaveAttribute('aria-expanded','true')
-   expect(JSON.parse(await page.evaluate(k=>localStorage.getItem(k),sessionsKey))).toMatchObject({waiting:true,working:true})
-   // Your machines is closed the first time.
-   await expect(head(page,'Your machines')).toHaveAttribute('aria-expanded','false')
+   await expect(head(page,'Factory, working without you')).toHaveAttribute('aria-expanded','false')
+   expect(JSON.parse(await page.evaluate(k=>localStorage.getItem(k),sessionsKey))).toMatchObject({waiting:true,working:false})
+   // Your machines is open the first time, beside the list, and only the item at the top of the list has a filled button.
+   await expect(head(page,'Your machines')).toHaveAttribute('aria-expanded','true')
+   const [listBox,sideBox]=[await section(page,'Waiting for you').boundingBox(),await page.locator('aside.side').boundingBox()]
+   expect(sideBox.x).toBeGreaterThanOrEqual(listBox.x+listBox.width);expect(Math.abs(sideBox.y-listBox.y)).toBeLessThanOrEqual(24)
+   const fills=await entries(page).locator('.btn.primary,.btn.allow').evaluateAll(all=>all.map(b=>getComputedStyle(b).backgroundColor!=='rgba(0, 0, 0, 0)'))
+   expect(fills).toEqual([true,...fills.slice(1).map(()=>false)]);expect(fills.length).toBeGreaterThan(2)
    // Both views still switch, and the choice survives a reload; Continue working marks the finished session not seen yet.
    const views=page.getByRole('group',{name:'Home view',exact:true})
-   await views.getByRole('button',{name:'Continue working',exact:true}).click()
+   await views.getByRole('button',{name:'List',exact:true}).click()
    const resume=page.getByRole('region',{name:'Continue working',exact:true})
    await expect(resume.locator('li',{hasText:'Rename tunlx hosts'})).toContainText('not seen yet')
    await page.screenshot({path:`${shots}/home-waiting-1440-continue.png`,fullPage:true})
    await page.reload()
-   await expect(views.getByRole('button',{name:'Continue working',exact:true})).toHaveAttribute('aria-pressed','true')
-   await views.getByRole('button',{name:'Planning board',exact:true}).click()
+   await expect(views.getByRole('button',{name:'List',exact:true})).toHaveAttribute('aria-pressed','true')
+   await views.getByRole('button',{name:'Board',exact:true}).click()
    await expect(page.locator('.session-card',{hasText:'Rename tunlx hosts'}).locator('.unseen')).toHaveText('Not seen yet')
    await page.reload()
-   await expect(views.getByRole('button',{name:'Planning board',exact:true})).toHaveAttribute('aria-pressed','true')
+   await expect(views.getByRole('button',{name:'Board',exact:true})).toHaveAttribute('aria-pressed','true')
    await details.click()
    await expect(page).toHaveURL(new RegExp(`/factory\\?pipeline=${oid}\\.c$`))
    expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
@@ -176,7 +181,7 @@ try{
  for(const theme of ['light','dark']){
   const w=await open(1440,theme,f=>{f.routes[`/api/v2/terminal/sessions/${sid}/chat/usage`]=()=>({reported:true,inputTokens:1300,outputTokens:250,cachedTokens:5000,contextUsed:180000,contextSize:200000,updatedAt:now})}),page=w.page
   try{
-   await page.getByRole('group',{name:'Home view',exact:true}).getByRole('button',{name:'Continue working',exact:true}).click()
+   await page.getByRole('group',{name:'Home view',exact:true}).getByRole('button',{name:'List',exact:true}).click()
    const resume=page.getByRole('region',{name:'Continue working',exact:true}),card=page.locator('.glance .session-card')
    await resume.getByRole('link',{name:/Export API · code/}).hover()
    await expect(card).toContainText('Export API · code')
@@ -252,7 +257,7 @@ try{
    await expect(section(page,'Waiting for you')).toContainText('Nothing is waiting for you.')
    await expect(head(page,'Waiting for you')).toHaveAttribute('aria-expanded','true')
    await expect(section(page,'Factory, working without you')).toHaveCount(0)
-   await expect(page.locator('.workspace-heading')).toContainText('0 waiting for you · 1 session open')
+   await expect(page.locator('.workspace-heading .counts')).toHaveText('1 session open')
    await expect.poll(()=>page.title()).toBe('Home · reet.sh')
    expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
   }finally{await w.context.close()}
@@ -430,7 +435,7 @@ try{
    await expect(page.locator('aside.rail')).not.toContainText('5 running')
    // Continue working names the desk and how many shells run there, not each shell; the lists and the board leave them out.
    const views=page.getByRole('group',{name:'Home view',exact:true})
-   await views.getByRole('button',{name:'Continue working',exact:true}).click()
+   await views.getByRole('button',{name:'List',exact:true}).click()
    const strip=page.getByRole('region',{name:'On your Desks',exact:true})
    await expect(strip.getByRole('link',{name:'Front',exact:true})).toHaveAttribute('href','/desks/desk1')
    await expect(strip).toContainText('4 shells running')
@@ -438,11 +443,11 @@ try{
    const resume=page.getByRole('region',{name:'Continue working',exact:true})
    await expect(resume.locator('li',{hasText:'Rename tunlx hosts'})).toBeVisible()
    for(const title of ['Desk idle shell','Desk deploy check','Desk finished run','Export button'])await expect(resume).not.toContainText(title)
-   await views.getByRole('button',{name:'Planning board',exact:true}).click()
+   await views.getByRole('button',{name:'Board',exact:true}).click()
    await expect(page.locator('.session-card',{hasText:'Rename tunlx hosts'})).toBeVisible()
    for(const title of ['Desk idle shell','Desk deploy check','Desk finished run','Export button'])await expect(page.locator('.session-card',{hasText:title})).toHaveCount(0)
    // The working Factory pipeline still shows as a Factory item, and the desk still holds its session.
-   await expect(head(page,'Factory, working without you')).toContainText('Export button')
+   await expect(section(page,'Factory, working without you')).toContainText('Export button')
    await page.screenshot({path:`${shots}/home-desk-1440.png`,fullPage:true})
    // The link opens the desk at the pane holding that shell, and the address loses the fragment.
    await page.goto(`${base}/desks/desk1#desk-ask`)
@@ -479,17 +484,74 @@ try{
    expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
   }finally{await w.context.close()}
  }
+ // Customise: each side panel can be hidden, moved and brought back, the rows can sit closer, and the choices are kept in
+ // this browser for the account. Waiting for you is never offered, so it always leads.
+ for(const width of [1440,834,390]){
+  const w=await open(width,'light',f=>onDesk(f)),page=w.page
+  try{
+   const PANELS=['Your machines','Factory, working without you','On your Desks']
+   const shown=()=>page.locator('aside.side').evaluate((side,names)=>[...side.querySelectorAll('button[aria-expanded]')].map(b=>names.find(n=>b.textContent.trim().startsWith(n))).filter(Boolean),PANELS)
+   await expect(entries(page)).not.toHaveCount(0)
+   await expect.poll(shown).toEqual(PANELS)
+   const button=page.getByRole('button',{name:'Customise',exact:true}),menu=page.getByRole('dialog',{name:'Customise Home',exact:true})
+   expect((await button.boundingBox()).height).toBeGreaterThanOrEqual(44)
+   await button.click()
+   await expect(menu).toBeVisible();await expect(button).toHaveAttribute('aria-expanded','true')
+   // It opens with the focus inside and fits the window.
+   await expect(menu.getByRole('checkbox',{name:'Machines',exact:true})).toBeFocused()
+   const box=await menu.boundingBox();expect(box.x).toBeGreaterThanOrEqual(0);expect(box.x+box.width).toBeLessThanOrEqual(width);expect(box.y+box.height).toBeLessThanOrEqual(900)
+   await expect(menu.getByRole('checkbox')).toHaveCount(4)
+   await expect(menu.getByRole('checkbox',{name:/Waiting/})).toHaveCount(0)
+   const reset=menu.getByRole('button',{name:'Reset to standard',exact:true})
+   await expect(reset).toBeDisabled()
+   // Moved by the keyboard: the page follows at once, the move is announced, and the focus stays on that panel.
+   await menu.getByRole('button',{name:'Move Desks up',exact:true}).focus()
+   for(let i=0;i<3;i++)await page.keyboard.press('Enter')
+   await expect(menu.getByRole('status')).toHaveText('Desks moved to 1 of 4.')
+   await expect(menu.getByRole('button',{name:'Move Desks up',exact:true})).toBeDisabled()
+   await expect(menu.getByRole('button',{name:'Move Desks down',exact:true})).toBeFocused()
+   await expect.poll(shown).toEqual([PANELS[2],PANELS[0],PANELS[1]])
+   await menu.getByRole('checkbox',{name:'Factory working',exact:true}).uncheck()
+   await expect.poll(shown).toEqual([PANELS[2],PANELS[0]])
+   const tall=(await entries(page).last().boundingBox()).height
+   await menu.getByRole('radio',{name:'Compact',exact:true}).check()
+   await expect.poll(async()=>(await entries(page).last().boundingBox()).height).toBeLessThan(tall)
+   expect(await noSideways(page)).toBe(true)
+   await page.screenshot({path:`${shots}/home-customise-${width}.png`})
+   // Escape closes it and gives the focus back; a reload keeps every choice.
+   await page.keyboard.press('Escape')
+   await expect(menu).toBeHidden();await expect(button).toBeFocused();await expect(button).toHaveAttribute('aria-expanded','false')
+   await page.reload()
+   await expect.poll(shown).toEqual([PANELS[2],PANELS[0]])
+   expect(JSON.parse(await page.evaluate(()=>localStorage.getItem('reet.home.layout.1')))).toEqual({order:['desks','machines','working','plans'],hidden:['working'],compact:true})
+   // With every panel hidden the work takes the whole width.
+   await button.click()
+   for(const name of ['Machines','Plans','Desks'])await menu.getByRole('checkbox',{name,exact:true}).uncheck()
+   await expect(page.locator('aside.side')).toBeHidden()
+   await reset.click()
+   await expect(menu.getByRole('button',{name:'Done',exact:true})).toBeFocused()
+   await expect(reset).toBeDisabled()
+   await expect.poll(shown).toEqual(PANELS)
+   await menu.getByRole('button',{name:'Done',exact:true}).click()
+   await expect(menu).toBeHidden();await expect(button).toBeFocused()
+   // Beside the list on a desktop, under it on a tablet and a phone.
+   const [main,side]=[await page.locator('.body > .main').boundingBox(),await page.locator('aside.side').boundingBox()]
+   if(width===1440)expect(side.x).toBeGreaterThanOrEqual(main.x+main.width)
+   else expect(side.y).toBeGreaterThanOrEqual(main.y+main.height)
+   expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
+  }finally{await w.context.close()}
+ }
  // Only desk sessions, none needing the person: nothing waits, but Home does not say nothing is running.
  {
   const w=await open(1440,'light',f=>onDesk(f,{only:true})),page=w.page
   try{
    await expect(section(page,'Waiting for you')).toContainText('Nothing is waiting for you.')
-   await page.getByRole('group',{name:'Home view',exact:true}).getByRole('button',{name:'Continue working',exact:true}).click()
+   await page.getByRole('group',{name:'Home view',exact:true}).getByRole('button',{name:'List',exact:true}).click()
    const start=section(page,'Start work')
    await expect(start.getByText('Nothing running outside your Desks.',{exact:true})).toBeVisible()
    await expect(start).not.toContainText('No sessions running.')
    await expect(page.getByRole('region',{name:'On your Desks',exact:true})).toContainText('2 shells running')
-   await expect(page.locator('.workspace-heading .counts')).toHaveText('0 waiting for you · 2 shells on Desks')
+   await expect(page.locator('.workspace-heading .counts')).toHaveText('2 shells on Desks')
    await expect(page.getByRole('main')).not.toContainText('Desk idle shell')
    await page.screenshot({path:`${shots}/home-desk-only-1440.png`,fullPage:true})
    expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
@@ -505,7 +567,7 @@ try{
    await expect(page.locator('.workspace-heading .counts')).toHaveText('5 waiting for you · 1 pipeline working · 4 sessions open')
    await expect(page.locator('.workspace-heading').getByRole('link',{name:'Open Desks'})).toBeVisible()
    await expect(page.locator('aside.rail')).not.toContainText('5 running')
-   await page.getByRole('group',{name:'Home view',exact:true}).getByRole('button',{name:'Continue working',exact:true}).click()
+   await page.getByRole('group',{name:'Home view',exact:true}).getByRole('button',{name:'List',exact:true}).click()
    await expect(page.getByRole('region',{name:'On your Desks',exact:true})).toContainText('could not be read just now')
    await expect(page.getByRole('region',{name:'Continue working',exact:true})).not.toContainText('Desk idle shell')
    expect(w.f.desks.read).toBeGreaterThan(0)
@@ -751,8 +813,8 @@ try{
    }finally{await w.context.close()}
   }
   const view=(page,name)=>page.getByRole('group',{name:'Home view',exact:true}).getByRole('button',{name,exact:true}).click()
-  await shoot(1440,'light','1440-light',async page=>{await view(page,'Continue working')},1000)
-  await shoot(1440,'dark','1440-dark',async page=>{await view(page,'Planning board');await head(page,'Waiting for you').click();await expect(head(page,'Waiting for you')).toHaveAttribute('aria-expanded','false')},1000)
+  await shoot(1440,'light','1440-light',async page=>{await view(page,'List')},1000)
+  await shoot(1440,'dark','1440-dark',async page=>{await view(page,'Board');await head(page,'Waiting for you').click();await expect(head(page,'Waiting for you')).toHaveAttribute('aria-expanded','false')},1000)
   await shoot(834,'light','834-light',async()=>{})
   await shoot(390,'dark','390-dark',async()=>{},812)
   console.log('ok - Home captures saved')

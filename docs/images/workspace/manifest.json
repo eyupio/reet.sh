@@ -1,13 +1,13 @@
 {
   "application": "standalone Reet workspace",
-  "sourceCommit": "58fbcdf019d89f6f3d20982c04d18645f700731f",
+  "sourceCommit": "da7ef33e6267bbf467f463f923ad72e8fcb18d51",
   "data": "Synthetic example data; no account, machine or provider connection.",
   "screenshots": {
     "home-desktop-light": {
-      "file": "home-desktop-light-fcbc5529e109.png",
+      "file": "home-desktop-light-303d0831900f.png",
       "width": 1440,
       "height": 1000,
-      "sha256": "fcbc5529e1095a1e50dbacac56d5825e0523bdb83e0c71ea7a7d06b5478606da"
+      "sha256": "303d0831900f1cde18c536b39df4e4e91e88049c55d317fb70be1cdc86a23527"
     },
     "machines-desktop-light": {
       "file": "machines-desktop-light-811518861955.png",
@@ -22,10 +22,10 @@
       "sha256": "0d1e2f1704108a5b9dab784811e2328a4a290da61106d4b4d163fbbdefae1ae6"
     },
     "home-phone-light": {
-      "file": "home-phone-light-b6e0e0d6d5b1.png",
+      "file": "home-phone-light-99c15db056ff.png",
       "width": 390,
       "height": 844,
-      "sha256": "b6e0e0d6d5b178e29b40541bfc02fd9c590f07a322bd059da5a80593e39a1853"
+      "sha256": "99c15db056ff29c2baa57e2f243bae050f31f9a2f95cf6326a8b3c5150e188e9"
     },
     "machines-phone-light": {
       "file": "machines-phone-light-5865a05e5c32.png",
@@ -40,10 +40,10 @@
       "sha256": "1b8111dd9878f819d69dd8ca621c45649928c2da1badd2026749bb7fd2d3251c"
     },
     "home-desktop-dark": {
-      "file": "home-desktop-dark-5a1ac3708354.png",
+      "file": "home-desktop-dark-0e43f467f52c.png",
       "width": 1440,
       "height": 1000,
-      "sha256": "5a1ac3708354831e4060203ca1c0de74f514be8fb0101b2274defb1594e1cb63"
+      "sha256": "0e43f467f52c17e09fa8ed97a8ccc4b426992a7bc50d1eceb8a5c05377268476"
     },
     "machines-desktop-dark": {
       "file": "machines-desktop-dark-4eb0c3f8a037.png",
@@ -58,10 +58,10 @@
       "sha256": "0f289a8cc13ea3bf777a01f96c73c905806d09ead96c2201e163218466f15218"
     },
     "home-phone-dark": {
-      "file": "home-phone-dark-e6ab2f1d11e6.png",
+      "file": "home-phone-dark-55ee9b8c00e5.png",
       "width": 390,
       "height": 844,
-      "sha256": "e6ab2f1d11e69def273311b60c9a8168db72e260d5dc697c2bdbafa3fc5550d5"
+      "sha256": "55ee9b8c00e535bfb0b3bff5baf047874f3c4cc20980970f0193b1874397fd9b"
     },
     "machines-phone-dark": {
       "file": "machines-phone-dark-8e65f0e4f64a.png",

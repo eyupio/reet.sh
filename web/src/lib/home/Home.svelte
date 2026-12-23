@@ -48,6 +48,9 @@
   import LaunchDialog from './LaunchDialog.svelte'
   import StartWorkbench from './StartWorkbench.svelte'
   import FirstRun from './FirstRun.svelte'
+  import HomeCustomise from './HomeCustomise.svelte'
+  import { readLayout, standardLayout, writeLayout, type HomeLayout, type PanelId } from './homeLayout'
+  import { t } from '../copy'
   import RouteSkeleton from '../RouteSkeleton.svelte'
   import PageLoadError from '../PageLoadError.svelte'
   import { homeFirstRead } from './homeFirstRead'
@@ -56,11 +59,12 @@
   // the launch bar opens in a modal for Select and an address that hands over projects.
   // SessionBoard owns backlog reads; these loaders supply sessions and the fleet.
   // Both refresh every 15 seconds and retain the last successful read on failure.
-  let { userId, writer, canAdd, accounts, moved = false, legacyProject = '', timeZone = '', dateFormat = 'locale', onsignedout, onattention, onstartoutcome, onoutcomes }: {
+  let { userId, name = '', writer, canAdd, accounts, moved = false, legacyProject = '', timeZone = '', dateFormat = 'locale', onsignedout, onattention, onstartoutcome, onoutcomes }: {
     userId: number
     /** The person's time zone and date format, for the dates in a pipeline's Goal and limits dialog. */
     timeZone?: string
     dateFormat?: string
+    /** The person's name, for the greeting. */
     name?: string
     /** A writer in accounts mode: the full Home. Otherwise the read-only Home. */
     writer: boolean
@@ -217,12 +221,14 @@
   const resumeDesk = $derived(desks?.find(d => !d.template && d.id === lastDesk))
   const anyDesk = $derived(!!desks?.some(d => !d.template))
   const countsLine = $derived([
-    `${waiting.length} waiting for you`,
+    // With nothing waiting the section below says so; the head says what else is going on.
+    waiting.length ? `${waiting.length} waiting for you` : '',
     working.length ? `${working.length} ${working.length === 1 ? 'pipeline' : 'pipelines'} working` : '',
     openSessions ? `${openSessions} ${openSessions === 1 ? 'session' : 'sessions'} open` : '',
     // Shells on a desk are running even though Home's lists leave them out; a failed read says its count is last known.
     deskShells ? `${deskShells} ${deskShells === 1 ? 'shell' : 'shells'} on Desks${desksFailed ? ' (last known)' : ''}` : '',
-  ].filter(Boolean).join(' · '))
+  ].filter(Boolean).join(' · ') || (factoryFailed || sessions === undefined ? '' : 'All quiet'))
+  const greeting = $derived([t('microcopy.greeting'), name.trim().split(/\s+/)[0]].filter(Boolean).join(', '))
   const connected = $derived(cards.filter(reporting))
   // The first connected machine, as the terminal list reports it: the one the first-session guide is about.
   let guideShowing = $state(false), guideBack = $state(false)
@@ -230,8 +236,8 @@
   const firstMachine = $derived(terminals?.find(t => connected.some(card => card.agentId === t.agentId)))
   const firstRead = $derived(homeFirstRead({ settled: firstReadSettled, failed: firstReadFailed, writer, hasSessions: sessions !== undefined, hasHealth: health !== undefined || sync !== undefined }))
 
-  // Which sections are open, remembered in this browser for this person. The first time, only Waiting for you is.
-  const SECTIONS_FIRST = { waiting: true }
+  // Which sections are open, remembered in this browser for this person. The first time, all of them are.
+  const SECTIONS_FIRST = { waiting: true, machines: true, working: true, desks: true }
   const storage = () => { try { return localStorage } catch { return undefined } }
   const sectionsKey = $derived(`reet.home.sections.${userId}`)
   let opened = $state<Record<string, boolean>>({ ...SECTIONS_FIRST }), openedFor = ''
@@ -248,6 +254,16 @@
     else { waitingShut = false; toggleSection('waiting') }
   }
 
+  // How the person has arranged the side panels, kept in this browser for each account (HomeCustomise). A panel they show
+  // is still left out while it has nothing in it.
+  const layoutKey = $derived(`reet.home.layout.${userId}`)
+  let layout = $state<HomeLayout>(standardLayout()), layoutFor = ''
+  $effect.pre(() => { if (layoutFor !== layoutKey) { layoutFor = layoutKey; layout = readLayout(storage(), layoutKey) } })
+  function setLayout(next: HomeLayout) { layout = next; writeLayout(storage(), layoutKey, next) }
+  let planCount = $state(0)
+  const panels = $derived(layout.order.filter(id => !layout.hidden.includes(id)))
+  const filled = $derived<Record<PanelId, boolean>>({ machines: true, working: working.length > 0, plans: planCount > 0, desks: liveDesks.length > 0 || (desksFailed && desks === undefined) })
+  const anyPanel = $derived(panels.some(id => filled[id]))
   // A pipeline's choices are carried out as on the Factory page, with the same dialogs; Details opens it there.
   let choices = $state<PipelineChoices>(), busy = $state(false)
   const latest = (record: Outcome) => factoryRecords.find(item => item.id === record.id) ?? record
@@ -421,6 +437,10 @@
     homeView = view
     try { localStorage.setItem(`reet.home.view.${userId}`, view) } catch { /* The view still works for this visit. */ }
   }
+  // The panels sit beside the work where both have room, and under it where they do not. The room is the column's own, as
+  // the project rail can be dragged or folded; the board's three stages need more of it than the list does.
+  let columnWidth = $state(0)
+  const beside = $derived(anyPanel && !narrow && columnWidth >= (homeView === 'board' ? 1088 : 948))
   const continueSessions = $derived((listed ?? []).filter(s => scopedIds === undefined || scopedIds.includes(s.projectId ?? '')))
   const continueGroups = $derived(inFlight(continueSessions, owners, named, continueGroup, now))
   const continueOffline = $derived((health ?? []).filter(m => m.state !== 'connected' && continueSessions.some(s => s.agentId === m.agentId)).map(m => ({agentId: m.agentId, host: m.host})))
@@ -709,7 +729,49 @@
   {:else}<SessionWaitingItem goal={entry.goal} layout={narrow ? 'card' : 'row'}/>{/if}
 {/snippet}
 
-<div class="home" class:writer class:rail-collapsed={railCollapsed} style:--rail-width={`${railWidth}px`}>
+<!-- One side panel. Each keeps the open or closed state it had; Plans is a single line, so it has nothing to close. -->
+{#snippet sidePanel(id: PanelId)}
+  {#if id === 'machines'}
+    <ListSection size="panel" name="Your machines" region={false} count={`${connected.length} of ${cards.length} connected`} summary={opened.machines ? '' : connected.map(card => card.name).join(', ')} open={!!opened.machines} ontoggle={() => toggleSection('machines')}>
+      <FleetStrip stacked {cards} sessions={sessions !== undefined} addHref={canAdd ? machinesAt(accounts ? 'add-machine' : 'connect-machine') : null} loaded={health !== undefined}
+        onnew={newSessionOn} onproject={newProjectOn} onterminal={(card, opener) => void startTerminalOn(card.agentId, opener)} />
+    </ListSection>
+  {:else if id === 'working'}
+    {#if filled.working}
+      <ListSection size="panel" name="Factory, working without you" count={working.length} summary={opened.working ? '' : workingSummary(working)} open={!!opened.working} ontoggle={() => toggleSection('working')}>
+        <ul class="working-list">
+          {#each working as item (item.id)}{@const caption = stageCaption(item.nodes, item.at, 'dots')}{@const pair = pairs.get(item.id)}
+            <li onmouseleave={event => hideGlance(event.currentTarget)} onfocusout={event => { if (event.relatedTarget) hideGlance(event.currentTarget) }}>
+              <a class="working-row" href={pipelineHref(item)} aria-label={`${item.title}, ${item.chip.toLowerCase()}${item.orchestrator ? `, run by ${item.orchestrator}` : ''}${caption ? `: ${caption}` : ''}. For: ${item.objective}. Open it on the Factory page`}
+                onmouseenter={event => showGlance(event.currentTarget, item.id, true)} onfocus={event => showGlance(event.currentTarget, item.id)}>
+                <strong class="title">{item.title}</strong><span class="chip" class:good={item.kind === 'running'}>{item.chip}</span>
+                <span class="where" title={item.objective}>{short(item.objective)}</span>{#if item.orchestrator}<span class="orch"><AgentControl name={item.orchestrator} client={item.orchestratorClient} /></span>{/if}
+                <span class="stagecell"><StagePipeline nodes={item.nodes} at={item.at} size="dots" label={`Stages of ${item.title}`}/></span>
+              </a>
+              {#if pair && workingGlance?.id === item.id}
+                <Glance anchor={workingGlance.anchor} onkeep={keepGlance} onclose={() => (workingGlance = null)}>
+                  <StageGlance item={item} record={pair.record} piece={pair.piece} machines={terminals} now={now} onchanged={outcomeChanged}/>
+                </Glance>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+        <p class="factory-foot"><a href="/factory">Open the Factory</a></p>
+      </ListSection>
+    {/if}
+  {:else if id === 'plans'}
+    <section class="plan-panel" aria-label="Plans" hidden={!filled.plans}><h2>Plans</h2><FleetPlanMeters machines={terminals} max={3} bind:count={planCount}/></section>
+  {:else if filled.desks}
+    <ListSection size="panel" name="On your Desks" count={liveDesks.length} summary={opened.desks ? '' : liveDesks.map(d => d.name).join(', ')} open={!!opened.desks} ontoggle={() => toggleSection('desks')}>
+      {#if liveDesks.length}
+        <ul class="desk-list">{#each liveDesks.slice(0, 3) as d (d.id)}<li><a href={`/desks/${encodeURIComponent(d.id)}`}>{d.name}</a> <span>{d.live} {d.live === 1 ? 'shell' : 'shells'} running{desksFailed ? ', last known' : ''}</span></li>{/each}</ul>
+        {#if liveDesks.length > 3}<p class="factory-foot"><a href="/desks">All {liveDesks.length} desks</a></p>{/if}
+      {:else}<p class="none">Your Desks could not be read just now.</p>{/if}
+    </ListSection>
+  {/if}
+{/snippet}
+
+<div class="home" class:writer class:tight={writer && layout.compact} class:rail-collapsed={railCollapsed} style:--rail-width={`${railWidth}px`}>
 
   <!-- On a desktop the project list is Home's left column. On a tablet or phone it lives on the Sessions screen, and Home
        keeps only what adds a project from the launch sentence. -->
@@ -726,21 +788,22 @@
       {/snippet}
     </ProjectRailHost>
   {/if}
-  <div class="column">
+  <div class="column" bind:clientWidth={columnWidth}>
     <header class="workspace-heading" class:writer>
-      <h1>Home</h1>
       {#if writer}
+        <h1 class="vh">Home</h1>
+        <p class="greeting">{greeting}.</p>
         <p class="counts">{countsLine}</p>
-        <!-- Back to the desk last opened here, above everything that waits, so a phone reaches it without scrolling. -->
-        {#if resumeDesk}<a class="resume-desk" href={`/desks/${encodeURIComponent(resumeDesk.id)}`}>Resume desk {resumeDesk.name}</a>
-        {:else if anyDesk || desksFailed}<a class="resume-desk" href="/desks">Open Desks</a>{/if}
-        <span class="break" aria-hidden="true"></span>
-        {#if narrow && (projects ?? []).length}<span class="picker"><ProjectPicker projects={projects ?? []} counts={projectCounts} chosen={scope?.kind === 'project' ? scope.id : ''} group={scope?.kind === 'group' ? scopeName : ''} onchoose={id => (scope = id ? { kind: 'project', id } : null)}/></span>{/if}
-        <span class="plan-slot"><FleetPlanMeters machines={terminals} caption="Plans" max={3}/></span>
-        {#if !workbenchVisible}<div class="home-controls">
-          <button type="button" class="btn primary home-start" onclick={event => { notice = null; projectStart = { opener: event.currentTarget } }}>New session</button>
-        </div>{/if}
+        <div class="home-tools">
+          {#if narrow && (projects ?? []).length}<span class="picker"><ProjectPicker projects={projects ?? []} counts={projectCounts} chosen={scope?.kind === 'project' ? scope.id : ''} group={scope?.kind === 'group' ? scopeName : ''} onchoose={id => (scope = id ? { kind: 'project', id } : null)}/></span>{/if}
+          <!-- Back to the desk last opened here, above everything that waits, so a phone reaches it without scrolling. -->
+          {#if resumeDesk}<a class="btn resume-desk" href={`/desks/${encodeURIComponent(resumeDesk.id)}`}>Resume desk {resumeDesk.name}</a>
+          {:else if anyDesk || desksFailed}<a class="btn resume-desk" href="/desks">Open Desks</a>{/if}
+          <HomeCustomise {layout} onchange={setLayout} />
+        </div>
+        {#if !workbenchVisible}<button type="button" class="btn primary home-start" onclick={event => { notice = null; projectStart = { opener: event.currentTarget } }}>New session</button>{/if}
       {:else}
+        <h1>Home</h1>
         <p class="welcome-note">Your sessions and plans.</p>
         <div class="workspace-summary"><span>{connected.length} {connected.length === 1 ? 'machine' : 'machines'} connected</span></div>
       {/if}
@@ -748,7 +811,9 @@
     <div class="live" role="status" aria-live="polite">{#if movedShown}<p class="notice">{writer ? (narrow ? 'Projects now live on the Sessions screen.' : 'Projects now live in the rail on Home.') : 'Projects are on Home for accounts that can start sessions.'}</p>{/if}{#if problem}<p class="problem">{problem}</p>{/if}</div>
     {#if writer}
       <div class="live" role="status" aria-live="polite">{#if notice}<p class="notice" class:bad={notice.bad}><Sentence text={notice.text} />{#if notice.href}{' '}<a href={notice.href}>Open it</a>{/if}</p>{/if}{#if waitingNotice}<p class="vh">{waitingNotice}</p>{/if}</div>
-      <ListSection name="Waiting for you" count={waiting.length} summary={waitingSummary(waiting, now)} open={waitingOpen} ontoggle={toggleWaiting}>
+      <div class="body" class:beside>
+      <div class="main">
+      <ListSection size="lead" name="Waiting for you" count={waiting.length} summary={waitingSummary(waiting, now)} open={waitingOpen} ontoggle={toggleWaiting}>
         <MarkAllSeen entries={waiting} onseen={markAllSeen} />
         {#if waiting.length}
           <ul class="waiting-list" class:rows={!narrow} class:cards={narrow} bind:this={waitingList}>
@@ -760,42 +825,14 @@
       <FirstRun bind:this={firstRun} machine={firstMachine} {sessions} projects={projects ?? []} {userId} bind:showing={guideShowing} bind:back={guideBack} onterminal={opener => startFromWorkbench('terminal', opener)} onstart={(prompt, opener, projectId) => { notice = null; agentStart = { opener, agentId: firstMachine?.agentId, project: projects?.find(p => p.id === projectId), prompt } }} onchanged={() => void load(true)} onsignedout={() => { life.abort(); onsignedout(new UnauthorizedError()) }} />
       <!-- The guide's own running session hides the workbench, where this link otherwise lives. -->
       {#if guideBack && !showWorkbench}<div class="guide-back"><button type="button" class="btn quiet" onclick={() => void firstRun?.restore()}>Show the first-session guide</button></div>{/if}
-      {#if working.length}
-        <ListSection name="Factory, working without you" count={working.length} summary={workingSummary(working)} open={!!opened.working} ontoggle={() => toggleSection('working')}>
-          <ul class="working-list" class:rows={!narrow}>
-            {#each working as item (item.id)}{@const caption = stageCaption(item.nodes, item.at, 'dots')}{@const pair = pairs.get(item.id)}
-              <li onmouseleave={event => hideGlance(event.currentTarget)} onfocusout={event => { if (event.relatedTarget) hideGlance(event.currentTarget) }}>
-                <a class="working-row" href={pipelineHref(item)} aria-label={`${item.title}, ${item.chip.toLowerCase()}${item.orchestrator ? `, run by ${item.orchestrator}` : ''}${caption ? `: ${caption}` : ''}. For: ${item.objective}. Open it on the Factory page`}
-                  onmouseenter={event => showGlance(event.currentTarget, item.id, true)} onfocus={event => showGlance(event.currentTarget, item.id)}>
-                  <span class="chipcell"><span class="chip" class:good={item.kind === 'running'}>{item.chip}</span></span>
-                  <span class="text"><strong class="title">{item.title}</strong>{' '}<span class="where" title={item.objective}>· {short(item.objective)}</span>{#if item.orchestrator}<span class="orch"><AgentControl name={item.orchestrator} client={item.orchestratorClient} /></span>{/if}</span>
-                  <span class="stagecell"><StagePipeline nodes={item.nodes} at={item.at} size="dots" label={`Stages of ${item.title}`}/></span>
-                </a>
-                {#if pair && workingGlance?.id === item.id}
-                  <Glance anchor={workingGlance.anchor} onkeep={keepGlance} onclose={() => (workingGlance = null)}>
-                    <StageGlance item={item} record={pair.record} piece={pair.piece} machines={terminals} now={now} onchanged={outcomeChanged}/>
-                  </Glance>
-                {/if}
-              </li>
-            {/each}
-          </ul>
-          <p class="factory-foot"><a href="/factory">Open the Factory</a></p>
-        </ListSection>
-      {/if}
-      <div class="home-views" role="group" aria-label="Home view">
-        <button type="button" aria-pressed={homeView === 'continue'} onclick={() => chooseHomeView('continue')}>Continue working</button>
-        <button type="button" bind:this={planningButton} aria-pressed={homeView === 'board'} onclick={() => chooseHomeView('board')}>Planning board</button>
+      <div class="work-head">
+        <h2>Your work</h2>
+        <div class="home-views" role="group" aria-label="Home view">
+          <button type="button" aria-pressed={homeView === 'continue'} onclick={() => chooseHomeView('continue')}>List</button>
+          <button type="button" bind:this={planningButton} aria-pressed={homeView === 'board'} onclick={() => chooseHomeView('board')}>Board</button>
+        </div>
       </div>
-      {#if homeView === 'continue'}<div>
-        {#if liveDesks.length || (desksFailed && desks === undefined)}
-          <section class="desk-strip" aria-labelledby="home-desks-heading">
-            <h2 id="home-desks-heading">On your Desks</h2>
-            {#if liveDesks.length}
-              <ul>{#each liveDesks.slice(0, 3) as d (d.id)}<li><a href={`/desks/${encodeURIComponent(d.id)}`}>{d.name}</a> <span>{d.live} {d.live === 1 ? 'shell' : 'shells'} running{desksFailed ? ', last known' : ''}</span></li>{/each}</ul>
-              {#if liveDesks.length > 3}<a class="all-desks" href="/desks">All {liveDesks.length} desks</a>{/if}
-            {:else}<p>Your Desks could not be read just now.</p>{/if}
-          </section>
-        {/if}
+      {#if homeView === 'continue'}<div class="work-list">
         {#if scope}<p class="continue-scope">{scopeName} <button type="button" class="btn" onclick={() => (scope = null)}>Show all projects</button></p>{/if}
         {#if showWorkbench}<StartWorkbench factory={accounts} onDesks={deskShells} machines={health === undefined ? undefined : { total: cards.length, connected: connected.length }} {canAdd} quiet={guideShowing} onguide={guideBack ? () => void firstRun?.restore() : undefined}
           machinesHref="/machines" addHref={machinesAt(accounts ? 'add-machine' : 'connect-machine')} onchoose={startFromWorkbench} onplan={() => void planFromWorkbench()} />{:else}<InFlight heading="Continue working" onDesks={deskShells} {factory} groups={continueGroups} {owners} machines={health ?? []} names={named} offline={continueOffline} {now} loaded={sessions !== undefined} failed={sessionsFailed}
@@ -808,10 +845,11 @@
         scopeIds={scopedIds} scopeKind={scope?.kind} scopeName={scopeName} onclearscope={() => (scope = null)}
         onchanged={() => load(true)} onstart={(opener) => startNewSession(opener)} onsignedout={() => { life.abort(); onsignedout(new UnauthorizedError()) }} />
       </div>
-      <ListSection name="Your machines" region={false} count={`${connected.length} of ${cards.length} connected`} summary={connected.map(card => card.name).join(', ')} open={!!opened.machines} ontoggle={() => toggleSection('machines')}>
-        <FleetStrip {cards} sessions={sessions !== undefined} addHref={canAdd ? machinesAt(accounts ? 'add-machine' : 'connect-machine') : null} loaded={health !== undefined}
-          onnew={newSessionOn} onproject={newProjectOn} onterminal={(card, opener) => void startTerminalOn(card.agentId, opener)} />
-      </ListSection>
+      </div>
+      <aside class="side" aria-label="Side panels" hidden={!anyPanel}>
+        {#each panels as id (id)}{@render sidePanel(id)}{/each}
+      </aside>
+      </div>
       <PipelineChoices bind:this={choices} bind:busy {userId} {timeZone} {dateFormat} goals={byConversation} {latest} onchanged={async () => { await load(true); await keepWaitingFocus() }} onnotice={(text, bad = false) => { notice = text ? { text, bad } : null }} onsignedout={() => { life.abort(); onsignedout(new UnauthorizedError()) }}/>
       {#if projectStart}
         <NewSessionChoice project={projectStart.project?.name ?? ''} machine={projectStart.project ? projectStart.project.machine || terminals?.find(m => m.agentId === projectStart?.project?.host)?.host || '' : projectStart.machine ?? ''} factory={accounts}
@@ -888,43 +926,46 @@
   .new-skills-kind { flex: none; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--accent); color: var(--accent-text); font-size: 0.875rem; font-weight: 600; white-space: nowrap; }
   .new-skills-text { min-width: 0; font-weight: 700; }
   .new-skills-ask { min-width: 0; color: var(--muted); font-size: 0.875rem; }
-  /* The head: the title and one line of counts, then the plans and the two ways to start something. On a narrow screen
-     the title and the buttons share the first line and the Projects button, the plans and the counts the second. */
+  /* The head: a greeting over one line of counts, then what changes the page and the way to start something. On a phone
+     the greeting and New session share the first line, and the counts and the rest take one each. */
   .workspace-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 16px; padding: 8px 0 12px; }
-  .workspace-heading.writer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
-  .workspace-heading h1 { font: 500 2rem/1.2 var(--serif); margin: 0; }
+  .workspace-heading.writer { grid-template: 'hello tools start' 'counts tools start' / minmax(0, 1fr) auto auto; gap: 2px 0; }
   .workspace-heading:not(.writer) h1 { grid-column: 1; }
-  .counts { flex: 1 1 240px; min-width: 0; margin: 0; color: var(--muted); font-size: 0.9375rem; font-variant-numeric: tabular-nums; }
-  .break { display: none; }
+  .workspace-heading:not(.writer) h1, .greeting { font: 500 2rem/1.2 var(--serif); margin: 0; }
+  .greeting { grid-area: hello; min-width: 0; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+  .counts { grid-area: counts; min-width: 0; margin: 0; color: var(--muted); font-size: 0.9375rem; font-variant-numeric: tabular-nums; }
+  .home-tools { grid-area: tools; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
+  .home-start { grid-area: start; margin-left: 8px; }
+  .home-tools :global(.btn), .home-start { min-height: 44px; padding: 8px 14px; border-radius: 8px; font: 500 14px var(--sans); white-space: nowrap; }
   .picker { display: inline-flex; }
-  .resume-desk { display: inline-flex; align-items: center; min-height: 32px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--accent-text); font-size: 14px; font-weight: 600; text-decoration: none; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-  .resume-desk:hover { border-color: var(--accent-text); background: var(--tint); }
-  @media (pointer: coarse) { .resume-desk, .desk-strip a { min-height: 44px; } }
-  .desk-strip { margin: 0 0 16px; }
-  .desk-strip h2 { margin: 0 0 6px; font: 600 1rem/1.3 var(--sans); }
-  .desk-strip ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 20px; }
-  .desk-strip li { display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .desk-strip a { display: inline-flex; align-items: center; color: var(--ink); font-weight: 600; }
-  .desk-strip span, .desk-strip p { color: var(--muted); font-size: 14px; margin: 0; }
+  .home-tools .resume-desk { display: block; max-width: 260px; padding-block: 12px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; }
   .welcome-note { grid-column: 1 / -1; color: var(--muted); font-size: 14px; margin: 0; }
-  .home-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  .home-controls .btn { min-height: 44px; padding: 8px 14px; border-radius: 8px; font: 500 14px var(--sans); white-space: nowrap; }
-  @media (max-width: 1099px) {
-    .workspace-heading.writer > h1 { order: 0; flex: 1 1 auto; }
-    .workspace-heading.writer > .home-controls { order: 1; }
-    .workspace-heading.writer > .break { order: 2; display: block; flex: 0 0 100%; height: 0; }
-    .workspace-heading.writer > .picker { order: 3; }
-    .workspace-heading.writer > .plan-slot { order: 4; }
-    /* Beside the Projects button, wrapping within its own room rather than taking a line of its own. */
-    .workspace-heading.writer > .counts { order: 5; flex: 1 1 160px; }
+  @media (max-width: 1099px) { .home-tools .resume-desk { max-width: 160px; } }
+  @media (max-width: 767px) {
+    .workspace-heading.writer { grid-template: 'hello start' 'counts counts' 'tools tools' / minmax(0, 1fr) auto; gap: 4px 12px; }
+    .home-tools { justify-content: flex-start; margin-top: 8px; }
   }
+  /* What leads and what keeps it company. The panels stay in view beside a long list, scrolling on their own when they
+     are taller than the window (with room under the last for the Gaffer button), and what a panel opens is drawn over the
+     list; under it they share its width, one column on a phone. */
+  .body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; }
+  .main { min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+  .side { min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); align-items: start; gap: 18px 32px; padding-top: 20px; border-top: 1px solid var(--line); }
+  .side[hidden], .plan-panel[hidden] { display: none; }
+  .body.beside { grid-template-columns: minmax(0, 1fr) clamp(288px, 22%, 340px); gap: 24px; }
+  .beside .side { grid-template-columns: minmax(0, 1fr); align-content: start; align-self: start; position: sticky; top: calc(var(--top) + 16px); max-height: calc(100dvh - var(--top) - 32px); overflow-y: auto; scrollbar-width: thin; z-index: 2; padding: 0 4px var(--gaffer-reserve, 0px) 24px; border: 0; border-left: 1px solid var(--line); }
+  .plan-panel { display: grid; gap: 8px; }
+  .plan-panel h2 { margin: 0; padding: 6px 4px 9px; border-bottom: 1px solid var(--line-soft); font: 700 14px/1.4 var(--sans); }
+  .desk-list { list-style: none; margin: 0; padding: 0; }
+  .desk-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-height: 36px; padding: 0 4px; }
+  .desk-list li + li { border-top: 1px solid var(--line-soft); }
+  .desk-list a { display: inline-flex; align-items: center; min-width: 0; color: var(--ink); font-weight: 600; overflow-wrap: anywhere; }
+  .desk-list span { margin-left: auto; color: var(--muted); font-size: 14px; }
+  @media (pointer: coarse) { .desk-list a { min-height: 44px; } }
   .attention-window { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; font-size: 14px; color: var(--muted); }
   .attention-window button { min-height: 44px; padding: 4px 0; background: transparent; border: 0; color: var(--ink); font: inherit; text-decoration: underline; cursor: pointer; }
   .attention-window button:focus-visible { outline: 2px solid var(--accent); }
   .workspace-summary { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
-  /* What is left of each agent's plan; nothing is drawn, and no gap kept, where there are no figures. */
-  .plan-slot { display: inline-flex; align-items: center; }
-  .plan-slot:empty, .plan-slot:not(:has(*)) { display: none; }
   /* The header is 61 px on a desktop, 65 px on a tablet and 57 px on a phone (measured at each breakpoint). These only set the
      column's minimum height; if the header changes, the cost is a small gap or a little extra scroll, never an overlap. */
   .home { line-height: 1.3; --top: 61px; display: grid; grid-template-columns: minmax(0, 1fr); }
@@ -961,37 +1002,53 @@
   .problem { border-color: var(--warn); }
   .notice { border-color: var(--good); }
   .notice.bad { border-color: var(--bad); }
-  .home-views { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: 4px; }
-  .home-views button { min-height: 44px; padding: 8px 14px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--muted); font: 500 14px var(--sans); cursor: pointer; }
-  .home-views button[aria-pressed=true] { border-color: var(--line); background: var(--card); color: var(--ink); }
-  .home-views button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+  .work-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-top: 16px; }
+  .work-head h2 { margin: 0; padding-left: 4px; font: 700 17px/1.4 var(--sans); }
+  .home-views { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .home-views button { min-height: 36px; padding: 6px 16px; border: 0; background: none; color: var(--muted); font: 500 14px var(--sans); cursor: pointer; }
+  .home-views button + button { border-left: 1px solid var(--line); }
+  .home-views button:hover { color: var(--ink); }
+  .home-views button[aria-pressed=true] { background: var(--line-soft); color: var(--ink); font-weight: 600; }
+  .home-views button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
+  @media (pointer: coarse) { .home-views button { min-height: 44px; } }
+  /* The list's Group by starts where the board's stages start, so the two views share one toolbar line. */
+  .work-list { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+  .work-list :global(.group-by) { margin-left: 0; }
   .continue-scope button { min-height: 44px; }
   .continue-scope { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; color: var(--muted); }
-  /* What waits and what works, in one frame each on a wide screen: rows share their columns (chip, text, stages, buttons)
-     across Factory and session rows and across both lists, and the frame draws the lines between them. On a narrow
-     screen each item is a card of its own. */
+  /* What waits, in one frame on a wide screen: rows share their columns (chip, text, stages, buttons) across Factory and
+     session rows, and the frame draws the lines between them. On a narrow screen each item is a card of its own. */
   .column { --col-chip: 124px; --col-stages: 180px; --col-actions: 248px; }
   .waiting-list, .working-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
-  .waiting-list.rows, .working-list.rows { border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+  .waiting-list.rows { border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
   .waiting-list.rows > li + li, .working-list > li + li { border-top: 1px solid var(--line-soft); }
   .waiting-list.cards { gap: 10px; }
+  /* One next step: only the item at the top, the oldest, has a filled button. The rest keep theirs, in outline. */
+  .waiting-list > li:not(:first-child) :global(:is(.btn.primary, .btn.allow):not(:disabled)) { border-color: var(--accent); background: transparent; color: var(--accent-text); }
+  .waiting-list > li:not(:first-child) :global(:is(.btn.primary, .btn.allow):hover:not(:disabled)) { background: var(--tint); }
   .none { margin: 0; padding: 4px 4px 8px; color: var(--muted); }
-  .working-list:not(.rows) { border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
-  .working-row { display: grid; grid-template-columns: var(--col-chip) minmax(0, 1fr) var(--col-stages) var(--col-actions); column-gap: 16px; align-items: start; padding: 12px 16px; color: var(--ink); text-decoration: none; border-radius: 12px; }
+  .working-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: start; padding: 12px 4px; color: var(--ink); text-decoration: none; border-radius: 8px; line-height: 1.4; }
   .working-row:hover .title { text-decoration: underline; }
   .working-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-  .working-row .chipcell { align-self: start; }
-  .working-row .text { min-width: 0; overflow-wrap: anywhere; line-height: 1.4; }
-  .working-row .where { color: var(--muted); font-size: 0.875rem; }
-  .working-row .orch { display: flex; margin-top: 6px; }
-  .working-row .stagecell { min-width: 0; }
-  .chip { display: inline-block; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--line-strong); font-size: 0.875rem; font-weight: 600; white-space: nowrap; }
+  .working-row .title { min-width: 0; overflow-wrap: anywhere; }
+  .working-row .where, .working-row .orch, .working-row .stagecell { grid-column: 1 / -1; min-width: 0; }
+  .working-row .where { color: var(--muted); font-size: 0.875rem; overflow-wrap: anywhere; }
+  .working-row .orch { display: flex; }
+  .working-row .stagecell { margin-top: 4px; }
+  .chip { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line-strong); font-size: 0.875rem; font-weight: 600; white-space: nowrap; }
   .chip.good { border-color: var(--good); color: var(--good); }
-  .working-list:not(.rows) .working-row { grid-template-columns: minmax(0, 1fr); row-gap: 6px; }
-  .working-list:not(.rows) .working-row .chipcell { justify-self: start; }
   .factory-foot { margin: 0; padding: 0 4px; font-size: 14px; }
-  .factory-foot a { display: inline-flex; align-items: center; min-height: 36px; color: var(--accent-text); font-weight: 600; }
+  .factory-foot a { display: inline-flex; align-items: center; min-height: 28px; color: var(--accent-text); font-weight: 600; }
   @media (pointer: coarse) { .factory-foot a { min-height: 44px; } }
+  /* Compact rows, from Customise: the same words closer together. A finger keeps its 44 px (the rows' own rules). */
+  .tight .waiting-list :global(:is(.row, .item)) { padding-block: 8px; row-gap: 4px; }
+  .tight .waiting-list.cards { gap: 6px; }
+  .tight .working-row { padding-block: 6px; gap: 2px 12px; }
+  .tight .side { row-gap: 14px; }
+  .tight .side :global(.fleet .card) { padding-block: 5px; gap: 2px; }
+  .tight .side :global(.fleet :is(.quick, .more)) { top: 5px; }
+  .tight .side :global(.fleet .bar) { display: none; }
+  @media (pointer: fine) { .tight .work-list :global(:is(.row, .more)) { min-height: 34px; padding-block: 4px; } }
   .start-chosen { min-height: 34px; padding: 4px 12px; border: 1px solid var(--accent); border-radius: 8px; background: var(--accent); color: var(--accent-ink); font: 600 14px var(--sans); cursor: pointer; }
   /* The live regions are always present, so a sentence put into one is announced; empty, they take no room. */
   .live:empty { position: absolute; width: 1px; height: 1px; overflow: hidden; }
@@ -1002,7 +1059,7 @@
   @media (max-width: 1099px) {
     .home.writer > .column { grid-column: 1; }
   }
-  /* Tablet: machines, Needs you, then In flight, one column; the project rail is on the Sessions screen. */
+  /* Tablet: one column, the panels under the work; the project rail is on the Sessions screen. */
   @media (max-width: 1099px) {
     .home { font-size: 15px; --top: 65px; }
     .home.writer, .home.writer.rail-collapsed { grid-template-columns: minmax(0, 1fr); }

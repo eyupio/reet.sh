@@ -207,7 +207,7 @@ try{
    expect(w.box.posts).toEqual([])
    await expect(standing).toContainText('Tap again to confirm')
    await expect(standing).toContainText("2. Yes, and don't ask again for go test commands")
-   await expect(w.page.locator('.vh[role=status]').first()).toContainText('Tap again to confirm: 2. Yes')
+   await expect(w.page.locator('.vh[role=status]').filter({hasText:'Tap again to confirm: 2. Yes'})).toHaveCount(1)
    await w.card.screenshot({path:`${shots}/confirm-step-${where}.png`})
    await standing.click()
    await expect.poll(()=>w.box.posts.length).toBe(1)

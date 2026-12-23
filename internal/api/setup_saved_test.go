@@ -289,6 +289,31 @@ func TestSavedSetupRemembersWhichMachinesDiffer(t *testing.T) {
 	}
 }
 
+// The page's Compare remembers how the machines stand without taking the place of
+// the review the person has open, which would make its Copy and Save answer 410.
+func TestSetupFleetComparisonLeavesTheOpenReviewAlone(t *testing.T) {
+	f := setupFleetFixture(t, 2)
+	f.connect(t, 0, machine(unchangedPlan()))
+	f.connect(t, 1, machine(planFor(false)))
+	saved := saveReview(t, f, f.review(t, 0, 1), "work")
+	open := f.review(t, 0, 1)
+	w := f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/fleet/source", fmt.Sprintf(`{"savedId":%q,"compare":true}`, saved.ID))
+	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "readId") {
+		t.Fatalf("compare: %d %s", w.Code, w.Body.String())
+	}
+	if got := savedMachines(t, f, saved.ID); got["machine1"].State != "differs" || got["machine0"].State != "same" {
+		t.Fatalf("after the comparison: %+v", got)
+	}
+	saveReview(t, f, open, "writing")
+	if code, _, body := f.start(t, "setup_request_00130", open.ReadID, "", 1); code != http.StatusCreated {
+		t.Fatalf("copy after a comparison: %d %s", code, body)
+	}
+	// A comparison is of a saved setup.
+	if w := f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/fleet/source", fmt.Sprintf(`{"agentId":%q,"compare":true}`, f.agents[0].ID)); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"setup_request_invalid"`) {
+		t.Fatalf("compare without a saved setup: %d %s", w.Code, w.Body.String())
+	}
+}
+
 // What a machine answered about the files a setup used to hold must not pass for how it stands against the new ones, so a
 // comparison is dated from before the setup was read.
 func TestAComparisonIsOlderThanASetupSavedOverWhileItRan(t *testing.T) {

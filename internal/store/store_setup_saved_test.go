@@ -488,6 +488,14 @@ func TestALateComparisonDoesNotReplaceANewerAnswer(t *testing.T) {
 		t.Errorf("a comparison as new as the answer kept: %+v", m)
 	}
 
+	// A clock that stepped back leaves answers dated later than now. They give way, or nothing would be remembered until
+	// the clock caught up.
+	answer("same", now()+3_600_000)
+	answer("differs", 0)
+	if m := kept(); m.State != "differs" || m.CheckedAt > now() {
+		t.Errorf("an answer dated later than now was kept over a new one: %+v", m)
+	}
+
 	// One that began before a copy finished cannot say how the machine is now.
 	began := now()
 	batch := setupBatch(t, s, uid, "setup_request_0200", setupMember(0, a), setupMember(1, b))

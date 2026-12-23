@@ -2,7 +2,7 @@
   import { onMount, tick } from 'svelte'
   import { listSetupProfiles, type SetupProfileSummary } from './api'
   import {
-    activeFleetSetupBatch, deleteSavedFleetSetup, fleetSetupBatches, offerSavedFleetSetup, renameSavedFleetSetup, reviewSavedFleetSetup,
+    activeFleetSetupBatch, compareSavedFleetSetup, deleteSavedFleetSetup, fleetSetupBatches, offerSavedFleetSetup, renameSavedFleetSetup,
     savedFleetSetups, terminalMachines, type FleetSetupBatch, type SavedFleetSetup,
   } from './terminal/api'
   import { deleteSavedQuestion, firstSetupTab, offeredSavedSetup, savedSetupReviewRequest, setupErrorMessage, setupItemName, sizeLabel } from './fleetSetup'
@@ -154,7 +154,7 @@
 
   // A copy made from a saved setup changes how machines stand against it, so that setup is owed a comparison: when the
   // dialog closes, after a later look at the copy when it was still running then, or once another comparison is done. Not
-  // under an open dialog: the controller holds one review for each person, and a comparison would take its place.
+  // under an open dialog, as what the machines say may be about to change.
   let owed = ''
   function compareOwed() {
     if (owed && !copyRunning && !copying) void compare(owed, false)
@@ -171,7 +171,7 @@
     void keepFocus(() => (comparing = id))
     heard = `Comparing ${item.name}…`
     try {
-      await reviewSavedFleetSetup(id)
+      await compareSavedFleetSetup(id)
       await saved.load()
       heard = saved.error ? '' : `Compared ${item.name}.`
     } catch (e) {

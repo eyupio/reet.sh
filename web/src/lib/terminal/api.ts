@@ -258,6 +258,11 @@ export async function readFleetSetup(agentId: string, targets?: string[], signal
 export async function reviewSavedFleetSetup(savedId: string, targets?: string[], signal?: AbortSignal, items?: { agent: string; kind: string; name: string }[]): Promise<FleetSetupReview> {
   return (await terminalRequest('/api/v2/setup/fleet/source', { method: 'POST', body: JSON.stringify({ savedId, ...(targets ? { targets } : {}), ...(items ? { items } : {}) }), signal })).json()
 }
+/** Asks every machine how it stands against a saved setup, which the controller remembers. No review is held, so the one a
+ *  person has open in the copy dialog stays good. */
+export async function compareSavedFleetSetup(savedId: string): Promise<void> {
+  await terminalRequest('/api/v2/setup/fleet/source', { method: 'POST', body: JSON.stringify({ savedId, compare: true }) })
+}
 /** Start a batch from the review, machines in the order given. `confirm` is sent only when a machine would widen what agents may do. */
 export async function createFleetSetupBatch(requestId: string, readId: string, agents: string[], confirm?: string, signal?: AbortSignal): Promise<FleetSetupBatch> {
   return (await terminalRequest('/api/v2/setup/fleet/batches', { method: 'POST', body: JSON.stringify({ requestId, readId, agents, ...(confirm ? { confirm } : {}) }), signal })).json()

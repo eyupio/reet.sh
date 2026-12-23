@@ -318,7 +318,7 @@ try {
       world.comparing.open()
       await expect(item.locator('[data-machine]')).toHaveText([/build\s*matches/, /laptop\s*matches/, /pi\s*matches/])
       await expect(item.locator('.facts')).toContainText('compared just now')
-      expect(world.source).toEqual([{ savedId: 's1' }])
+      expect(world.source).toEqual([{ savedId: 's1', compare: true }])
       await expect(button).toBeFocused()
       await expect(panel(page).getByRole('status').first()).toHaveText('Compared Work.')
       expect(errors).toEqual([])
@@ -354,7 +354,7 @@ try {
     world.source.length = 0
     await dialog.getByRole('button', { name: 'Close copy a setup' }).click()
     await expect(setup(page, 'Work').locator('[data-machine="build"]')).toContainText('matches')
-    expect(world.source).toEqual([{ savedId: 's1' }])
+    expect(world.source).toEqual([{ savedId: 's1', compare: true }])
     await expect(tab(page, 'Recent copies')).toHaveText('Recent copies 1')
     expect(errors).toEqual([])
     await context.close()

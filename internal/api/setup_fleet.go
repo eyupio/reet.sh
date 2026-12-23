@@ -86,7 +86,8 @@ type setupReads struct {
 	reads map[string]setupRead
 }
 
-// put keeps one read per person: a new read replaces the last.
+// put keeps one read per person: a new read replaces the last. A comparison
+// holds none, so it never takes the place of a review a person has open.
 func (r *setupReads) put(id string, read setupRead) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -255,7 +256,8 @@ func filterSetupItems(items []terminalproto.SetupItem, keep []setupItemKey) []te
 }
 
 // setupFleetSource reads the source machine and reviews a plan for each
-// target. Nothing is written anywhere.
+// target. Nothing is written anywhere. With compare set, a saved setup's
+// machines are only compared and remembered: no read is held or answered.
 func (s *server) setupFleetSource(w http.ResponseWriter, r *http.Request) {
 	uid := s.uid(r)
 	var in struct {
@@ -264,10 +266,12 @@ func (s *server) setupFleetSource(w http.ResponseWriter, r *http.Request) {
 		Targets []string `json:"targets"`
 		// Items, when present, names the files to copy; absent means every file read.
 		Items *[]setupItemKey `json:"items"`
+		// Compare asks only how the machines stand against a saved setup.
+		Compare bool `json:"compare"`
 	}
 	decoder := json.NewDecoder(io.LimitReader(r.Body, 16<<10))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&in); err != nil || (in.AgentID == "") == (in.SavedID == "") {
+	if err := decoder.Decode(&in); err != nil || (in.AgentID == "") == (in.SavedID == "") || (in.Compare && in.SavedID == "") {
 		writeErrCode(w, http.StatusBadRequest, "setup_request_invalid", "", "Choose the machine to copy from.", "")
 		return
 	}
@@ -398,8 +402,6 @@ func (s *server) setupFleetSource(w http.ResponseWriter, r *http.Request) {
 			log.Printf("saved setup %s: remember machines: %v", saved.ID, err)
 		}
 	}
-	readID := terminalbroker.ID()
-	s.setupReads.put(readID, read)
 	views := make([]setupItemView, 0, len(items))
 	for _, item := range items {
 		views = append(views, setupItemView{Agent: item.Agent, Kind: item.Kind, Name: item.Name, Format: item.Format, Label: item.Label, Bytes: len(item.Content)})
@@ -413,14 +415,13 @@ func (s *server) setupFleetSource(w http.ResponseWriter, r *http.Request) {
 		event["saved"] = saved.Name
 	}
 	s.event(uid, eventSource(r), "setup-read", "", event)
-	writeJSON(w, http.StatusOK, map[string]any{
-		"readId":    readID,
-		"source":    sourceView,
-		"expiresAt": read.expires.UnixMilli(),
-		"items":     views,
-		"leftOut":   leftOut,
-		"machines":  machines,
-	})
+	answer := map[string]any{"source": sourceView, "items": views, "leftOut": leftOut, "machines": machines}
+	if !in.Compare {
+		readID := terminalbroker.ID()
+		s.setupReads.put(readID, read)
+		answer["readId"], answer["expiresAt"] = readID, read.expires.UnixMilli()
+	}
+	writeJSON(w, http.StatusOK, answer)
 }
 
 // reviewSetup asks each target for its plan, eight at a time, and returns one

@@ -50,6 +50,10 @@ type browseAPI struct {
 	asked  []terminalproto.Body
 	answer func(terminalproto.Body) terminalproto.Body
 	held   []terminalproto.Message
+	// create answers a create in place of running it at once; the reply is lost when it answers nil. alive is what a
+	// machine says runs on it when it is asked what does.
+	create func(terminalproto.Create) terminalproto.Body
+	alive  []terminalproto.SessionSnapshot
 }
 
 func browseCaps() terminalproto.Capabilities {
@@ -106,7 +110,9 @@ func (f *browseAPI) connect(t *testing.T, agent string, caps terminalproto.Capab
 		reply := m
 		switch op := m.Body.(type) {
 		case terminalproto.Reconcile:
-			reply.Body = terminalproto.Reconcile{Complete: true, Sessions: []terminalproto.SessionSnapshot{}}
+			f.mu.Lock()
+			reply.Body = terminalproto.Reconcile{Complete: true, Sessions: append([]terminalproto.SessionSnapshot{}, f.alive...)}
+			f.mu.Unlock()
 		case terminalproto.Browse, terminalproto.Branches, terminalproto.BranchPrunePlan, terminalproto.BranchPrune, terminalproto.BaseCheck, terminalproto.Inspect, terminalproto.RepoClone,
 			terminalproto.RepoCloneStatus, terminalproto.RepoCloneRemove, terminalproto.RepoList, terminalproto.VMEnd, terminalproto.VMMake, terminalproto.VMTemplate, terminalproto.ProjectWork:
 			f.mu.Lock()
@@ -123,11 +129,17 @@ func (f *browseAPI) connect(t *testing.T, agent string, caps terminalproto.Capab
 				return nil
 			}
 		case terminalproto.Create:
-			// Recorded, and running at once.
+			// Recorded, and running at once unless the test says otherwise.
 			f.mu.Lock()
 			f.asked = append(f.asked, op)
+			create := f.create
 			f.mu.Unlock()
 			reply.Body = terminalproto.SessionChanged{State: terminalproto.Running}
+			if create != nil {
+				if reply.Body = create(op); reply.Body == nil {
+					return nil
+				}
+			}
 		default:
 			reply.Body = terminalproto.Result{Code: terminalproto.OK}
 		}

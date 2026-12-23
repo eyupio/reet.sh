@@ -152,7 +152,8 @@ the machines of the review it was saved from, and the machine it was read from a
 again from that review. Every review of a saved setup updates the machines it reviewed. Nothing compares on a timer.
 `checkedAt` is when that review began. One from before the setup's `updatedAt` was made against files it no longer
 holds, so the Setups page shows that machine as not checked. A machine keeps its newest answer: a review that began
-before the one remembered, and answers after it, changes nothing.
+before the one remembered, and answers after it, changes nothing. An answer dated later than now (the
+server's clock stepped back) gives way to a new one.
 
 A copy or an undo that may have changed a machine ends what every saved setup of that person remembered of it: each
 answer becomes `left_out` with the code `files_changed`, and its `checkedAt` is when the copy or the undo ended. That
@@ -197,11 +198,16 @@ The page itself has three tabs, and the address keeps the open one (`?tab=copies
 **Saved setups**, unless you have none and the command line has some. Without accounts, and for a viewer, it is only what
 came from the command line.
 
+**Save a setup**, at the top of the page, keeps one machine's setup without starting a copy, in three steps: the machine
+(one that can't be read is listed with why), what to keep (each file with its size, all ticked), and a name. Only that
+machine is read. Saving under a name already in use is refused until you press **Save over it**. The last step offers
+**Copy to other machines**, and the page compares the new setup with your machines when the dialog closes.
+
 - **Saved setups**: each with where and when it was read, its number of files and how each machine stood when it was last
   compared, with how long ago that was. A machine that `matches` or `differs` did so then; one that is `not checked` says
   why. **Compare again** asks every machine. **Review** beside a machine opens the dialog on that machine alone. A copy
   made from a saved setup compares that setup again when its dialog is closed; every other setup says of the machine
-  that its files have changed since, and so does every setup after an undo, until you compare it. The ⋯ menu shows what
+  that its files may have changed since, and so does every setup after an undo, until you compare it. The ⋯ menu shows what
   is inside (file names and sizes, never the text), renames the setup, offers it to new machines, one setup at a time,
   and deletes it, which asks first and changes no machine. A setup that is offered lists each new machine until it has
   been compared or copied to, and a line above the tabs names those machines on every tab, with a **Review** of them all.
@@ -225,6 +231,10 @@ source, so the machine the setup came from is reviewed like any other; `source` 
 and an empty `agentId`. A saved setup is checked again as a read is: a `422 setup_saved_invalid` says it holds
 something this version of reet won't copy, and `404 setup_saved_not_found` that it is gone. `targets` is optional;
 without it every enrolled machine except the source is reviewed (at most 100).
+
+`"compare": true`, only with `savedId` (`400 setup_request_invalid` otherwise), asks how the machines stand against the
+saved setup and remembers it. No review is held, so the one a person has open stays good, and the answer has no
+`readId` or `expiresAt`. The page's **Compare** sends it.
 
 Response `200`:
 

@@ -16,6 +16,7 @@
   import Skeleton from './Skeleton.svelte'
   import CommandLineSetups from './setups/CommandLineSetups.svelte'
   import RecentCopies from './setups/RecentCopies.svelte'
+  import SaveSetup from './setups/SaveSetup.svelte'
   import SavedSetups from './setups/SavedSetups.svelte'
   import { andList } from './sync/syncPage'
   import WorkspaceDialog from './terminal/WorkspaceDialog.svelte'
@@ -153,11 +154,13 @@
   const addedNames = $derived(added.length > 3 ? `${added.length} machines` : andList(added.map((machine) => machine.host)))
 
   // A copy made from a saved setup changes how machines stand against it, so that setup is owed a comparison: when the
-  // dialog closes, after a later look at the copy when it was still running then, or once another comparison is done. Not
-  // under an open dialog, as what the machines say may be about to change.
-  let owed = ''
+  // dialog closes, after a later look at the copy when it was still running then, or once another comparison is done. A
+  // setup just saved is owed one too. Not under an open dialog, as what the machines say may be about to change.
+  const owed = new Set<string>()
   function compareOwed() {
-    if (owed && !copyRunning && !copying) void compare(owed, false)
+    if (copyRunning || copying || saveOpen) return
+    const next = [...owed].find((id) => named(id))
+    if (next) void compare(next, false)
   }
 
   // Asking each machine for its plan writes nothing; the controller remembers how each stood. One that nobody pressed for
@@ -166,7 +169,7 @@
     const item = named(id)
     if (comparing || !item) return
     if (pressed) unsay()
-    if (owed === id && !copyRunning) owed = ''
+    if (!copyRunning) owed.delete(id)
     // The other setups' Compare is off until this one is done.
     void keepFocus(() => (comparing = id))
     heard = `Comparing ${item.name}…`
@@ -197,8 +200,41 @@
     if (document.activeElement === document.body) openTab()?.focus({ preventScroll: true })
     void copies.load()
     await Promise.all([readRunning(), saved.load()])
-    owed = from || owed
+    if (from) owed.add(from)
     compareOwed()
+  }
+
+  // Saving a setup, and what the open dialog has saved.
+  let saveOpen = $state(false)
+  let justSaved = ''
+
+  function openSave() {
+    opener = document.activeElement as HTMLElement
+    justSaved = ''
+    saveOpen = true
+  }
+
+  // Also for a save that finishes after the dialog has closed: it is listed and compared, and nothing else moves.
+  function onsaved(answer: SavedFleetSetup) {
+    owed.add(answer.id)
+    if (saveOpen) justSaved = answer.name
+    changed((list) => (list.some((item) => item.id === answer.id) ? list.map((item) => (item.id === answer.id ? answer : item)) : [answer, ...list]))
+    compareOwed()
+  }
+
+  async function closeSave() {
+    saveOpen = false
+    if (!justSaved) return closeDialog()
+    pick('saved')
+    await tick()
+    panel?.querySelector<HTMLElement>(`[data-saved="${CSS.escape(justSaved)}"] button`)?.focus()
+    compareOwed()
+  }
+
+  function copySaved(savedId: string) {
+    saveOpen = false
+    pick('saved')
+    copying = { saved: savedId }
   }
 
   // The button that opened Rename or What's inside, which has the focus back when it closes.
@@ -308,12 +344,13 @@
 </script>
 
 <PageHeader title="Setups" lede="Your agents' settings, kept from one machine and ready for another.">
-  {#snippet actions()}{#if fleet}<button class="btn" type="button" onclick={() => (copying = {})}>Copy to other machines</button>{/if}{/snippet}
+  {#snippet actions()}{#if fleet}<button class="btn" type="button" onclick={() => (copying = {})}>Copy to other machines</button> <button class="btn primary" type="button" onclick={openSave}>Save a setup</button>{/if}{/snippet}
 </PageHeader>
 {#if canWrite && !accounts}<p class="muted">Copying a setup to other machines needs an account.</p>{/if}
 {#if copyRunning}<p class="notice"><span role="status">A setup copy is in progress.</span> <button class="btn" type="button" onclick={() => (copying = {})}>Open it</button></p>{/if}
 {#if offered && added.length}<p class="notice"><span role="status">{addedNames} {added.length === 1 ? 'is new and has' : 'are new and have'} not had {offered.name} yet.</span> <button class="btn" type="button" onclick={() => (copying = { saved: offered.id, to: added.map((machine) => machine.agentId) })}>Review<span class="vh"> {offered.name} on {addedNames}</span></button></p>{/if}
 {#if copying}<FleetSetup {timeZone} {dateFormat} saved={copying?.saved} to={copying?.to} open={copying?.batch} onclose={closedCopy} />{/if}
+{#if saveOpen}<SaveSetup onclose={closeSave} {onsaved} oncopy={copySaved} />{/if}
 
 {#snippet tabs()}
   <div class="tabs" role="tablist" aria-label="Setups" tabindex="-1" onkeydown={tabKeys}>
@@ -324,10 +361,11 @@
   </div>
 {/snippet}
 
-{#snippet empty(sentence: string)}
+{#snippet empty(sentence: string, saves = false)}
   <div class="empty">
     <p>{sentence}</p>
     {#if machines === 0}<a class="btn" href="/machines#add-machine">Connect a machine</a>
+    {:else if saves}<button class="btn" type="button" onclick={openSave}>Save a setup</button>
     {:else}<button class="btn" type="button" onclick={() => (copying = {})}>Copy to other machines</button>{/if}
   </div>
 {/snippet}
@@ -351,7 +389,7 @@
     {:else if saved.list.length}
       <SavedSetups saved={saved.list} {comparing} {now} {timeZone} {dateFormat} {menu} oncompare={(item) => void compare(item.id)}
         oncopy={(item, agentId) => (copying = { saved: item.id, to: agentId ? [agentId] : undefined })} />
-    {:else}{@render empty('Give a setup a name as you copy it, and it is kept here, with which of your machines match it.')}{/if}
+    {:else}{@render empty("Save one machine's setup under a name, and it is kept here, with which of your machines match it.", true)}{/if}
   {/if}
 {/snippet}
 

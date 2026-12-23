@@ -17,10 +17,16 @@ Setups part of the [plan](../../superpowers/plans/2026-12-23-lists-setups-skills
 - The command line's setups are a table. One opens at full width at `?tab=command-line&profile=NAME`, with everything the
   old detail had.
 - `SetupProfiles.svelte` keeps the reads, the dialogs and the messages; `lib/setups/` has a component for each tab.
+- **Save a setup** (`lib/setups/SaveSetup.svelte`), in the header and on the empty Saved setups tab: Machine, What to
+  keep, Name. It reads with `targets: [that machine]`, reads again with `items` only when files were unticked, and the
+  page compares the new setup once the dialog closes.
+- The page's Compare sends `compare: true` to `POST /api/v2/setup/fleet/source`. It holds no read, so it cannot expire
+  the review a person has open.
 
 **What keeps "matches" honest:**
 
 - The server dates a comparison from before it read the setup, so one that a save overtook is older than the setup.
+- An answer dated later than now, after a server clock stepped back, gives way to a new one.
 - A machine keeps its newest answer: a comparison that began earlier and answers later is let go.
 - When a copy or an undo may have changed a machine, the server turns every remembered answer of that person's saved
   setups for it into `left_out` with the code `files_changed`, in the transaction that records the outcome
@@ -39,8 +45,6 @@ copies does not compare again, as a copy does not record which saved setup it ca
 until someone does. Saving a setup dates its machines from the save, though its review can be up to 15 minutes older: an
 undo or a retried copy from another tab in between is not seen. Nor is a copy that ends while a machine is being compared
 with a setup for the first time: there is no answer yet for the copy to take away.
-
-**Still to come:** saving a setup from the browser, which adds "Save a setup" to the header and to the empty page.
 
 **Checked:** `npm run check`; the browser suites `setups`, `fleet-setup`, `add-machine`, `empty-states`, `supporting-nav`,
 `more-menu`, `navigation`, `phone-zoom` and `phone-dialogs`; the Go tests of `internal/store` and `internal/api`. The page

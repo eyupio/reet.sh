@@ -1,4 +1,4 @@
-import type { FleetSetupBatch, FleetSetupFile, FleetSetupItem, FleetSetupMachine, FleetSetupMember, SavedFleetSetup } from './terminal/api'
+import type { FleetSetupBatch, FleetSetupFile, FleetSetupItem, FleetSetupMachine, FleetSetupMember, SavedFleetSetup, TerminalMachine } from './terminal/api'
 
 const AGENTS: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi' }
 
@@ -56,9 +56,12 @@ export const MERGE_NOTE = "Merge keeps the file's other settings and their order
 export const KEPT_ONLY_WHILE_COPYING = 'The controller holds the copied text only until the copy finishes, and for 24 hours at most.'
 /** Said under a saved setup, in the review and on the Setups page. */
 export const SAVED_KEPT = 'A saved setup stays on the controller, and in its backups, until you delete it.'
+export function savedLaterLine(host: string): string {
+  return `You can copy it later without ${host} being online.`
+}
 /** What a person is told once a setup is saved. */
 export function savedAsLine(name: string, host: string): string {
-  return `Saved as ${name}. You can copy it later without ${host} being online.`
+  return `Saved as ${name}. ${savedLaterLine(host)}`
 }
 /** Said under "Copy from" when a saved setup is chosen. */
 export function savedSourceHint(host: string): string {
@@ -201,10 +204,20 @@ export function machineExcluded(machine: Pick<FleetSetupMachine, 'code' | 'reaso
     case 'offline': return "That machine isn't connected."
     case 'busy': return 'That machine is already reading or writing its setup. Read again in a moment.'
     case 'plan_failed': return "reet couldn't get a plan from that machine."
-    case 'files_changed': return 'Its files have changed since.'
+    case 'files_changed': return 'Its files may have changed since.'
     case 'unchanged': return 'Nothing to change: it already has this setup.'
     default: return machine.reason || ''
   }
+}
+
+/** Why a machine's setup can't be asked for, to be saved; '' when it can. */
+export function saveBlockedReason(machine: Pick<TerminalMachine, 'ready' | 'locked' | 'capabilities'>): string {
+  const caps = machine.capabilities
+  const code = caps?.os === 'windows' ? 'platform'
+    : machine.locked || caps?.locked ? 'locked'
+    : caps && !caps.terminalEnabled ? 'terminal_off'
+    : machine.ready ? '' : 'offline'
+  return code && machineExcluded({ code })
 }
 
 export function machineStateLabel(machine: Pick<FleetSetupMachine, 'state'>): string {

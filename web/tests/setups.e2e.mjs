@@ -72,7 +72,245 @@ const member = (host, over = {}) => ({ position: 0, agentId: `a-${host}`, host, 
 const batchOf = (...members) => ({ id: 'b1', sourceAgentId: '', sourceHost: 'studio', readAt: now, state: 'done', widens: false, contentHeld: false, createdAt: now, updatedAt: now, members })
 const reviewOf = (savedId, savedName, ...hosts) => ({ readId: 'read-1', expiresAt: now + 900_000, source: { agentId: '', host: 'studio', readAt: now, savedId, savedName }, items: files, machines: hosts.map(host => ({ agentId: `a-${host}`, host, state: 'ready', widens: false, fingerprint: 'f'.repeat(64), files: [{ agent: 'claude', kind: 'instructions', name: 'CLAUDE.md', state: 'merge' }] })) })
 
+// Saving a setup: the machines there are to read, the routes that read one and keep it, and what each was asked.
+const saveMachines = () => [
+  terminalMachine('a-studio', 'studio', true), terminalMachine('a-laptop', 'laptop', true), terminalMachine('a-pi', 'pi', false, true), terminalMachine('a-off', 'mini', false),
+  { ...terminalMachine('a-win', 'gamer', true), capabilities: { ...terminalMachine('a-win', 'gamer', true).capabilities, os: 'windows' } },
+]
+const readFiles = [{ ...files[0], label: '/home/dev/.claude/CLAUDE.md' }, { ...files[1], label: '/home/dev/.claude/settings.json' }]
+const saveRoutes = world => {
+  const routes = savedRoutes(world)
+  const list = routes['/api/v2/setup/saved']
+  return {
+    ...routes,
+    '/api/v2/setup/saved': async request => {
+      if (request.method() === 'GET') return list()
+      const body = request.postDataJSON()
+      world.saves.push(body)
+      await world.saving?.wait
+      const answer = world.answers.shift()
+      if (answer) return answer
+      const made = savedSetup('s-new', body.name, { sourceHost: 'studio', readAt: now, updatedAt: now, machines: [] })
+      world.saved = [made, ...world.saved.filter(item => item.name !== body.name)]
+      return { status: 201, json: made }
+    },
+    '/api/v2/setup/fleet/source': async request => {
+      const body = request.postDataJSON()
+      if (body.compare) { world.compares.push(body); return { json: {} } }
+      // The copy dialog, opened on the setup just saved.
+      if (body.savedId) return { json: reviewOf(body.savedId, 'Saved') }
+      world.reads.push(body)
+      await world.reading?.wait
+      if (world.refused?.[body.agentId]) return world.refused[body.agentId]
+      const kept = body.items ? readFiles.filter(file => body.items.some(item => item.name === file.name)) : readFiles
+      return { json: { readId: `read-${world.reads.length}`, expiresAt: now + 900_000, source: { agentId: body.agentId, host: body.agentId.slice(2), readAt: now }, items: kept, leftOut: [{ agent: 'codex', kind: 'instructions', name: 'AGENTS.md', reason: 'symlink' }], machines: [] } }
+    },
+  }
+}
+const saveWorld = (...saved) => ({ ...worldOf(...saved), reads: [], saves: [], compares: [], answers: [] })
+const saveDialog = page => page.getByRole('dialog', { name: 'Save a setup' })
+const next = (page, name) => saveDialog(page).getByRole('button', { name, exact: true }).click()
+const currentStep = page => saveDialog(page).locator('[aria-current="step"]')
+const taken = { status: 409, json: { error: 'A saved setup called Work already exists. Save over it, or choose another name.', code: 'setup_saved_exists' } }
+// Nothing under 14 px anywhere in the dialog.
+const tiny = area => area.evaluate(root => [...root.querySelectorAll('*')].filter(node => node.getClientRects().length && !node.closest('.vh') && [...node.childNodes].some(child => child.nodeType === 3 && child.textContent.trim()) && parseFloat(getComputedStyle(node).fontSize) < 14).map(node => node.textContent.trim()))
+
 try {
+  if (run('save a setup')) {
+    for (const shape of [phone, { width: 1440 }]) {
+      const world = saveWorld(savedSetup('s1', 'Old'))
+      const { context, page, errors } = await open({ ...shape, terminalMachines: saveMachines(), routes: saveRoutes(world) })
+      await page.goto(`${base}/setups?tab=copies`)
+      const opener = page.getByRole('button', { name: 'Save a setup', exact: true }).first()
+      await expect(opener).toHaveClass(/primary/)
+      await opener.click()
+      const dialog = saveDialog(page)
+
+      // Machines that can be read are choices; the others say why not.
+      await expect(dialog.getByRole('radio')).toHaveCount(2)
+      await expect(dialog.getByRole('radio', { name: 'studio' })).toBeChecked()
+      await expect(dialog.getByRole('radio', { name: 'studio' })).toBeFocused()
+      await expect(dialog.locator('li.cannot')).toHaveText([/pi\s*That machine isn't connected\./, /mini\s*Terminal access is off on that machine\./, /gamer\s*Setup copies work on Linux and macOS/])
+      await expect(currentStep(page)).toContainText('Machine')
+      await next(page, 'Next: what to keep')
+
+      // The machine itself is the only one asked, and every file it sent starts ticked.
+      expect(world.reads).toEqual([{ agentId: 'a-studio', targets: ['a-studio'] }])
+      await expect(currentStep(page)).toContainText('What to keep')
+      await expect(dialog.getByRole('status').filter({ hasText: 'Step 2 of 3' })).toHaveText('Step 2 of 3: What to keep')
+      const boxes = dialog.getByRole('checkbox')
+      await expect(boxes).toHaveCount(2)
+      await expect(boxes.first()).toBeFocused()
+      for (const box of await boxes.all()) await expect(box).toBeChecked()
+      await expect(dialog.locator('li.file')).toHaveText([/Claude Code instructions \(CLAUDE\.md\)\s*\/home\/dev\/\.claude\/CLAUDE\.md\s*812 bytes/, /1\.5 KB/])
+      await expect(dialog).toContainText('Codex instructions (AGENTS.md): it is a link')
+      await expect(dialog).toContainText('A file that looks like it holds a credential is refused.')
+      await boxes.first().uncheck()
+      await boxes.last().uncheck()
+      await expect(dialog.getByRole('button', { name: 'Next: name it' })).toBeDisabled()
+      await boxes.first().check()
+      await next(page, 'Next: name it')
+
+      const name = dialog.getByRole('textbox', { name: 'Name' })
+      await expect(name).toBeFocused()
+      await expect(currentStep(page)).toContainText('Name')
+      await expect(dialog.getByRole('button', { name: 'Save setup' })).toBeDisabled()
+      await name.fill('Work')
+
+      // Back keeps what was typed and unticked, and does not read again.
+      await next(page, 'Back')
+      await expect(boxes.last()).not.toBeChecked()
+      await next(page, 'Back')
+      await expect(dialog.getByRole('radio', { name: 'studio' })).toBeChecked()
+      await next(page, 'Next: what to keep')
+      await expect(boxes.last()).not.toBeChecked()
+      await next(page, 'Next: name it')
+      await expect(name).toHaveValue('Work')
+      expect(world.reads).toHaveLength(1)
+      expect(await fits(page)).toBe(true)
+      if (shape === phone) expect(await small(dialog)).toEqual([])
+      expect(await tiny(dialog)).toEqual([])
+
+      // Unticked files make it read again with what is left, then save that read. Pressed twice, it is sent once.
+      world.saving = gate()
+      world.answers.push(taken)
+      await name.press('Enter')
+      await expect.poll(() => world.saves.length).toBe(1)
+      await dialog.getByRole('button', { name: /^Saving/ }).click({ force: true })
+      await name.press('Enter')
+      world.saving.open()
+      await expect(dialog.getByRole('alert')).toContainText('A saved setup called Work already exists.')
+      expect(world.reads[1]).toEqual({ agentId: 'a-studio', targets: ['a-studio'], items: [{ agent: 'claude', kind: 'instructions', name: 'CLAUDE.md' }] })
+      expect(world.saves).toEqual([{ readId: 'read-2', name: 'Work' }])
+      await expect(name).toHaveValue('Work')
+
+      // Another name takes the offer away.
+      await name.fill('Works')
+      await expect(dialog.getByRole('button', { name: 'Save over it' })).toHaveCount(0)
+      await name.fill('Work')
+      world.answers.push(taken)
+      await next(page, 'Save setup')
+      await expect(dialog.getByRole('button', { name: 'Save over it' })).toBeVisible()
+      // A save that fails keeps the name and offers the press again.
+      world.answers.push({ status: 500, json: { error: 'The setup could not be saved.' } })
+      await next(page, 'Save setup')
+      await expect(dialog.getByRole('alert')).toHaveText('The setup could not be saved.')
+      await expect(name).toHaveValue('Work')
+      world.answers.push(taken)
+      await next(page, 'Save setup')
+      expect(world.saves.every(body => !body.replace)).toBe(true)
+      await next(page, 'Save over it')
+
+      const done = dialog.getByRole('heading', { name: 'Saved as Work.' })
+      await expect(done).toBeFocused()
+      await expect(dialog).toContainText('You can copy it later without studio being online.')
+      await expect(dialog).toContainText('A saved setup stays on the controller, and in its backups, until you delete it.')
+      expect(world.saves.at(-1)).toEqual({ readId: 'read-2', name: 'Work', replace: true })
+      expect(world.reads).toHaveLength(2)
+      expect(world.compares).toEqual([])
+      if (shape === phone) expect(await small(dialog)).toEqual([])
+      expect(await fits(page)).toBe(true)
+
+      // The new setup is what is seen next, and it is compared.
+      await next(page, 'Done')
+      await expect(dialog).toHaveCount(0)
+      await expect(tab(page, 'Saved setups')).toHaveAttribute('aria-selected', 'true')
+      await expect(setup(page, 'Work').locator('button').first()).toBeFocused()
+      await expect.poll(() => world.compares).toEqual([{ savedId: 's-new', compare: true }])
+      expect(errors).toEqual([])
+      await context.close()
+    }
+  }
+
+  // A refusal is shown where another machine can be chosen, an expired read goes back there, and a saved setup can be
+  // copied from the last step.
+  if (run('save a setup refused')) {
+    const world = saveWorld()
+    world.refused = { 'a-studio': { status: 422, json: { error: "reet won't copy settings.json (claude): it looks like it holds a credential.", code: 'setup_credential' } } }
+    const { context, page, errors } = await open({ width: 320, height: 700, touch: true, terminalMachines: saveMachines(), routes: saveRoutes(world) })
+    await page.goto(`${base}/setups`)
+    await shown(page, 'Saved setups').getByRole('button', { name: 'Save a setup' }).click()
+    const dialog = saveDialog(page)
+    await next(page, 'Next: what to keep')
+    await expect(dialog.getByRole('alert')).toContainText('it looks like it holds a credential')
+    await expect(currentStep(page)).toContainText('Machine')
+    await dialog.getByRole('radio', { name: 'laptop' }).check()
+    await expect(dialog.getByRole('alert')).toHaveCount(0)
+    await next(page, 'Next: what to keep')
+    await dialog.getByRole('checkbox').last().uncheck()
+
+    // Another machine starts What to keep afresh.
+    world.refused = null
+    await next(page, 'Back')
+    await dialog.getByRole('radio', { name: 'studio' }).check()
+    await next(page, 'Next: what to keep')
+    await expect(dialog.getByRole('checkbox').last()).toBeChecked()
+    await next(page, 'Next: name it')
+    const long = 'A-setup-with-a-very-long-name-that-has-no-spaces-in-it-at-all-64'
+    await dialog.getByRole('textbox', { name: 'Name' }).fill(long)
+    world.answers.push({ status: 410, json: { error: 'raw', code: 'setup_read_expired' } })
+    await next(page, 'Save setup')
+    await expect(currentStep(page)).toContainText('Machine')
+    await expect(dialog.getByRole('alert')).toHaveText('That review has expired. Read the source machine again.')
+    const reads = world.reads.length
+    await next(page, 'Next: what to keep')
+    expect(world.reads).toHaveLength(reads + 1)
+    await next(page, 'Next: name it')
+    await expect(dialog.getByRole('textbox', { name: 'Name' })).toHaveValue(long)
+    await next(page, 'Save setup')
+    await expect(dialog.getByRole('heading', { name: `Saved as ${long}.` })).toBeVisible()
+    expect(await fits(page)).toBe(true)
+    expect(await dialog.evaluate(node => [...node.querySelectorAll('*')].every(child => child.scrollWidth <= node.clientWidth))).toBe(true)
+    expect(await small(dialog)).toEqual([])
+    await next(page, 'Copy to other machines')
+    await expect(dialog).toHaveCount(0)
+    const copy = page.getByRole('dialog', { name: 'Copy a setup to other machines' })
+    await expect(copy.getByLabel('Copy from')).toHaveValue('saved:s-new')
+    expect(world.compares).toEqual([])
+    await copy.getByRole('button', { name: 'Close copy a setup' }).click()
+    await expect.poll(() => world.compares).toEqual([{ savedId: 's-new', compare: true }])
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // Closed while it reads or saves, nothing late reopens it or takes the focus. A save that finished anyway is listed.
+  if (run('save a setup closed early')) {
+    const world = saveWorld(savedSetup('s1', 'Old'))
+    const { context, page, errors } = await open({ terminalMachines: saveMachines(), routes: saveRoutes(world) })
+    await page.goto(`${base}/setups`)
+    const opener = page.getByRole('button', { name: 'Save a setup', exact: true })
+    const dialog = saveDialog(page)
+    world.reading = gate()
+    await opener.click()
+    await next(page, 'Next: what to keep')
+    await expect.poll(() => world.reads.length).toBe(1)
+    await next(page, 'Close Save a setup')
+    await expect(opener).toBeFocused()
+    await tab(page, 'Recent copies').focus()
+    world.reading.open()
+    await page.waitForTimeout(300)
+    await expect(dialog).toHaveCount(0)
+    await expect(tab(page, 'Recent copies')).toBeFocused()
+
+    world.reading = null
+    world.saving = gate()
+    await opener.click()
+    await next(page, 'Next: what to keep')
+    await next(page, 'Next: name it')
+    await dialog.getByRole('textbox', { name: 'Name' }).fill('Work')
+    await next(page, 'Save setup')
+    await expect.poll(() => world.saves.length).toBe(1)
+    await page.keyboard.press('Escape')
+    await expect(opener).toBeFocused()
+    world.saving.open()
+    await expect(setup(page, 'Work')).toBeVisible()
+    await expect(dialog).toHaveCount(0)
+    await expect(opener).toBeFocused()
+    await expect.poll(() => world.compares).toEqual([{ savedId: 's-new', compare: true }])
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
   // The command line's setups are a table under their own tab, with the command that makes one at the top.
   if (run('count and search')) {
     const { context, page, errors } = await open({})
@@ -208,7 +446,11 @@ try {
       await expect(tab(page, opens), what).toHaveAttribute('aria-selected', 'true')
       if (what === 'only the command line') await expect(row(page, 'laptop-claude')).toBeVisible()
       if (what === 'nothing yet') {
-        await shown(page, opens).getByRole('button', { name: 'Copy to other machines' }).click()
+        await shown(page, opens).getByRole('button', { name: 'Save a setup' }).click()
+        await expect(page.getByRole('dialog', { name: 'Save a setup' })).toBeVisible()
+        await page.keyboard.press('Escape')
+        await tab(page, 'Recent copies').click()
+        await shown(page, 'Recent copies').getByRole('button', { name: 'Copy to other machines' }).click()
         await expect(page.getByRole('dialog', { name: 'Copy a setup to other machines' })).toBeVisible()
       }
       if (what === 'no machine') await expect(shown(page, opens).getByRole('link', { name: 'Connect a machine' })).toHaveAttribute('href', '/machines#add-machine')
@@ -226,6 +468,7 @@ try {
       await expect(panel(page).getByRole('link', { name: 'laptop-claude' }), what).toBeVisible()
       await expect(page.getByRole('tab'), what).toHaveCount(what === 'accounts' ? 3 : 0)
       await expect(page.getByRole('button', { name: 'Copy to other machines' }), what).toHaveCount(button)
+      await expect(page.getByRole('button', { name: 'Save a setup' }), what).toHaveCount(button)
       await expect(page.getByText('Copying a setup to other machines needs an account.'), what).toHaveCount(line)
       await expect(panel(page).getByRole('button', { name: 'Copy wizard command' }), what).toHaveCount(what === 'viewer' ? 0 : 1)
       await panel(page).getByRole('link', { name: 'laptop-claude' }).click()
@@ -403,7 +646,7 @@ try {
     await expect(on('Work', 'laptop')).toContainText('matches')
     await copyWriting()
     await expect(on('Writing', 'laptop')).toContainText('matches')
-    await expect(on('Work', 'laptop')).toHaveText(/·\s*laptop\s*not checked, its files have changed since/)
+    await expect(on('Work', 'laptop')).toHaveText(/·\s*laptop\s*not checked, its files may have changed since/)
     // When the files changed is not when anything was compared.
     await expect(setup(page, 'Work').locator('.facts')).toContainText('not compared since a change')
     await expect(setup(page, 'Work').getByRole('button', { name: 'Compare Work', exact: true })).toBeVisible()
@@ -418,7 +661,7 @@ try {
     world.source.length = 0
     await dialog.getByRole('button', { name: 'Close copy a setup' }).click()
     await tab(page, 'Saved setups').click()
-    await expect(on('Writing', 'laptop')).toContainText('not checked, its files have changed since')
+    await expect(on('Writing', 'laptop')).toContainText('not checked, its files may have changed since')
     await expect(on('Writing', 'pi')).toContainText('matches')
     await expect(setup(page, 'Writing').locator('.facts')).toContainText('compared just now')
     expect(world.source).toEqual([])

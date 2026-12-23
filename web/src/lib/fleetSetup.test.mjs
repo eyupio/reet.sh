@@ -210,7 +210,7 @@ test('a machine that was not checked says why, as machineExcluded does', () => {
   const words = code => f.savedMachines(savedSetup([compared('a', 'left_out', { code })]))[0].words
   assert.equal(words('unsupported'), 'not checked, update reet on that machine to copy a setup to it')
   assert.equal(words('plan_failed'), "not checked, reet couldn't get a plan from that machine")
-  assert.equal(words('files_changed'), 'not checked, its files have changed since')
+  assert.equal(words('files_changed'), 'not checked, its files may have changed since')
   // Two sentences keep their full stops.
   assert.equal(words('platform'), 'not checked, setup copies work on Linux and macOS machines. That one runs Windows.')
   assert.equal(words('brand_new'), 'not checked')
@@ -268,4 +268,14 @@ test('a file the source left out says why in plain words', () => {
   assert.match(f.leftOutReason('unreadable'), /reet could not read it; check that it is valid/)
   assert.match(f.leftOutReason('too_large'), /too large to send \(a copy carries about 60 KB in all\)/)
   assert.equal(f.leftOutReason('brand_new'), 'reet left it out')
+})
+
+test('a machine whose setup cannot be asked for says why', () => {
+  const caps = { os: 'linux', terminalEnabled: true }
+  assert.equal(f.saveBlockedReason({ ready: true, capabilities: caps }), '')
+  assert.equal(f.saveBlockedReason({ ready: false, capabilities: caps }), "That machine isn't connected.")
+  assert.equal(f.saveBlockedReason({ ready: false }), "That machine isn't connected.")
+  assert.equal(f.saveBlockedReason({ ready: false, capabilities: { ...caps, terminalEnabled: false } }), 'Terminal access is off on that machine.')
+  assert.equal(f.saveBlockedReason({ ready: false, locked: true, capabilities: caps }), 'That machine is locked.')
+  assert.match(f.saveBlockedReason({ ready: true, capabilities: { ...caps, os: 'windows' } }), /Linux and macOS/)
 })

@@ -12,11 +12,11 @@ try {
   const bust = page.getByRole('region', { name: 'Phosphor bust' }).locator('.gaffer-avatar')
   await expect(portrait).toHaveAttribute('data-artwork', 'portrait')
   await expect(bust).toHaveAttribute('data-artwork', 'bust')
+  // His face is a drawing of parts, cut out of the ink colour: no picture to load, and nothing beside him loses its clicks.
   for (const avatar of [portrait, bust]) {
-    expect(await avatar.locator('.head image').evaluate(async el => {
-      const image = new Image(); image.src = el.href.baseVal; await image.decode()
-      return image.naturalWidth
-    })).toBeGreaterThan(400)
+    await expect(avatar.locator('image')).toHaveCount(0)
+    await expect(avatar.locator('.gaffer-rig .part.brow')).toHaveCount(2)
+    expect(await avatar.locator('rect[mask]').getAttribute('pointer-events')).toBe('none')
   }
   for (const [button, scene, row] of [['Greeting', 'greeting', 0], ['Reading', 'reading', 1], ['Tea', 'tea', 2], ['Biscuit', 'biscuit', 0], ['Shrug', 'shrug', 1], ['Steady on', 'huff', 2]]) {
     await page.getByRole('button', { name: button, exact: true }).click()
@@ -34,12 +34,24 @@ try {
       }, duration * fraction)).toBe(x)
     }
   }
-  // A click's nod/ponder must take over from the static reading sheet, with the right lifecycle duration.
-  for (const [button, reaction, milliseconds] of [['Reading nod', 'nod', 1_500], ['Reading ponder', 'ponder', 2_600]]) {
+  // A nod or a ponder takes over from the reading sheet and is played by the face itself.
+  for (const [button, reaction] of [['Reading nod', 'nod'], ['Reading ponder', 'ponder']]) {
     await page.getByRole('button', { name: button, exact: true }).click()
     await expect(bust).toHaveAttribute('data-artwork', 'bust')
-    expect(await bust.locator('.scene:not(.leaving) .head').evaluate(el => getComputedStyle(el).animationName)).toContain(reaction)
-    expect(await bust.locator('.scene:not(.leaving) .head').evaluate(el => parseFloat(getComputedStyle(el).animationDuration) * 1000)).toBe(milliseconds)
+    await expect(bust.locator('.scene:not(.leaving) .gaffer-rig')).toHaveAttribute('data-act', reaction)
+  }
+  // Every performance of the face moves him, on the bust and on the face alone, and leaves him as it found him.
+  await page.getByRole('button', { name: 'Rest', exact: true }).click()
+  await page.clock.install()
+  for (const [button, act] of [['Wink', 'wink'], ['Eyebrow', 'eyebrow'], ['Whistle', 'whistle'], ['Yawn', 'yawn'], ['Chuckle', 'chuckle'], ['Straighten cap', 'straighten-cap'], ['Doze', 'doze'], ['Thumbs up', 'thumbs-up']]) {
+    await page.getByRole('button', { name: button, exact: true }).click()
+    for (const avatar of [portrait, bust]) {
+      const rig = avatar.locator('.scene:not(.leaving) .gaffer-rig')
+      await expect(rig).toHaveAttribute('data-act', act)
+      expect(await rig.locator('.part').evaluateAll(parts => parts.some(part => !/^translate\(0px(, 0px)?\)$/.test(part.style.transform))), `${act} moves him`).toBe(true)
+    }
+    await page.clock.runFor(5_000)
+    for (const avatar of [portrait, bust]) await expect(avatar.locator('.scene:not(.leaving) .gaffer-rig')).not.toHaveAttribute('data-act', act)
   }
   await page.getByRole('button', { name: 'Reading', exact: true }).click()
   await page.getByRole('button', { name: 'Pause', exact: true }).click()
@@ -57,12 +69,12 @@ try {
   }
   const reduced = await browser.newPage({ reducedMotion: 'reduce' })
   await reduced.goto(`${harness.url}/tests/fixtures/gaffer-artwork.html`)
-  for (const scene of ['Greeting', 'Reading', 'Tea', 'Biscuit', 'Shrug', 'Steady on']) {
+  for (const scene of ['Greeting', 'Reading', 'Tea', 'Biscuit', 'Shrug', 'Steady on', 'Yawn', 'Whistle', 'Thumbs up']) {
     await reduced.getByRole('button', { name: scene, exact: true }).click()
     expect(await reduced.locator('.gaffer-avatar').evaluateAll(avatars => avatars.every(el => el.getAnimations({ subtree: true }).length === 0))).toBe(true)
   }
   expect(errors).toEqual([])
-  console.log('Gaffer artwork: both portraits, all six performances, frame bounds, resting frames, pause, preference, reduced motion and status priority passed.')
+  console.log('Gaffer artwork: both portraits, all six sheets, the eight performances of the face, frame bounds, resting frames, pause, preference, reduced motion and status priority passed.')
 } finally {
   await browser.close()
   await harness.close()

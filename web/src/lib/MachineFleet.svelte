@@ -1,32 +1,36 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
   import Sentence from './Sentence.svelte'
-  import CopyButton from './CopyButton.svelte'
+  import { MediaQuery } from 'svelte/reactivity'
   import { lockedStatus, runningLine, runningOnMachine } from './machineLock'
-  import { vmAgentsLine, vmCount, vmHostDetail, vmHostLine, vmHostMissing, vmHostOff, vmsOf } from './vmHost'
+  import { vmsOf } from './vmHost'
   import { LOCKED_SENTENCE, cardReadiness, folderProjectList, terminalMachines, terminalSessions, type FolderProject, type HealthResponse, type TerminalMachine, type TerminalSession } from './terminal/api'
   import { openTerminalHref } from './terminal/openTerminal'
   import StartAgentDialog from './StartAgentDialog.svelte'
   import { getMachineHealth as machineHealth } from './api'
-  import MachineHealthStrip from './terminal/MachineHealthStrip.svelte'
   import FilesystemHealth from './terminal/FilesystemHealth.svelte'
   import DiskCleanupReview from './terminal/DiskCleanupReview.svelte'
-  import { bytes, fresh as healthFresh, percent, value } from './terminal/health'
-  import type { MachineHealth } from './terminal/api'
+  import { diskPressure, fresh as healthFresh, percent, value } from './terminal/health'
   import type { Machine, SyncAgent, SyncEnvironment, SyncJob, SyncSkills, SyncState } from './api'
   import { ApiError, getSyncState, controlSyncAgent, controlSyncJob, forgetEnvironment, forgetMachine, updateSyncAgent } from './api'
-  import { agentBuild, agentOnline, OFFLINE_AFTER_MS, agentGroups, agentUpdateState, agentUpdateTarget, groupLabel, machineMatchesSearch, REMOVE_MACHINE_BODY, REMOVE_TOKEN_NOTE, updateJobFor } from './machines'
-  import { machineStatus, scanOnlyAgents, supportedAgents } from './machineSetup'
+  import { agentBuild, agentOnline, OFFLINE_AFTER_MS, agentGroups, agentUpdateState, agentUpdateTarget, fleetOrder, groupLabel, machineMatchesSearch, OS_NAMES, REMOVE_MACHINE_BODY, REMOVE_TOKEN_NOTE, updateAvailable, updateJobFor, updateStateLabel, type FleetSort } from './machines'
+  import { machineStatus } from './machineSetup'
   import MachineCommands from './MachineCommands.svelte'
   import { reenrolCommand } from './machineJoin'
-  import AgentUpdate from './AgentUpdate.svelte'
+  import MachineDetail, { type DetailTab } from './MachineDetail.svelte'
+  import SplitDetail from './SplitDetail.svelte'
+  import ToolMenu from './ToolMenu.svelte'
+  import ToolChoice from './ToolChoice.svelte'
+  import BulkBar from './BulkBar.svelte'
+  import { closeKey, rowKey, slashKey } from './listKeys'
+  import { readKept, readView, showInAddress, viewKeeper } from './listView'
+  import { andList } from './sync/syncPage'
   import MachineSettings from './MachineSettings.svelte'
   import UpdateReview from './UpdateReview.svelte'
   import ConfirmDialog from './ConfirmDialog.svelte'
   import Icon from './Icon.svelte'
   import { agoLabel } from './time'
   import { machineSkillStatus } from './sync/machineStatus'
-  import MachineSkillsReview from './sync/MachineSkillsReview.svelte'
   import { formatWhen } from './time'
 
   let {
@@ -43,6 +47,7 @@
     onjoin,
     oncopy,
     highlight = '',
+    updated = '',
     onupdate,
     onerror,
     onnotice,
@@ -63,6 +68,8 @@
     /** The machine just brought in by that dialog: its card is marked for a few seconds. */
     oncopy?: (environmentId: string) => void
     highlight?: string
+    /** When the page last read its machines, in words. */
+    updated?: string
     onupdate: (state: SyncState) => void
     onerror: (error: unknown) => void
     onnotice: (message: string, href?: string, action?: { label: string; run: () => void | Promise<void> }) => void
@@ -79,12 +86,33 @@
     await tick()
     opener?.focus()
   }
-  let fleetQuery = $state('')
-  let fleetFilter = $state<'all' | 'attention' | 'working' | 'synced' | 'policy'>('all')
+
+  // The choices the list is seen with: in the address, so a view can be shared, and kept in this browser, so it is there on
+  // return (all but the search text). A list of one machine has no toolbar, so none of them applies to it.
+  type Group = 'attention' | 'working' | 'synced' | 'policy'
+  const VIEW_KEY = 'reet-machines-view'
+  const FIRST_VIEW = { q: '', show: 'all', sort: 'look', rows: 'comfortable', panel: 'open' }
+  const SHOWS: readonly (readonly [Group, string])[] = [['attention', 'Needs a look'], ['working', 'Working'], ['synced', 'In sync'], ['policy', 'Not auto-syncing']]
+  const SORTS = [['look', 'Needs a look first'], ['name', 'Name'], ['seen', 'Last report'], ['disk', 'Least disk free']] as const
+  const ROWS = [['comfortable', 'Comfortable'], ['compact', 'Compact']] as const
+  const view = $state(readView(FIRST_VIEW, {
+    show: ['all', ...SHOWS.map(([key]) => key)], sort: SORTS.map(([key]) => key), rows: ROWS.map(([key]) => key), panel: ['open', 'closed'],
+  }, location.search, readKept(VIEW_KEY)))
+  const keep = viewKeeper(VIEW_KEY, FIRST_VIEW, ['q'])
+  $effect(() => {
+    if (machines.length < 2) return
+    const now = { ...view }
+    keep(now)
+    const timer = setTimeout(() => showInAddress(FIRST_VIEW, now), 250)
+    return () => clearTimeout(timer)
+  })
   let confirm = $state<Pending | null>(null)
   let busy = $state('')
 
   async function showUpdateProgress(agentId: string) {
+    const host = snapshot.agents?.find(agent => agent.id === agentId)?.host
+    if (host) openMachine(host)
+    tab = 'overview'
     await tick()
     const panel = document.querySelector<HTMLElement>(`[data-agent-update="${CSS.escape(agentId)}"]`)
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -97,43 +125,163 @@
   let settingsLine = $state<{ text: string; bad: boolean } | null>(null)
   let review = $state<{ agentId: string; initial: 'dev' | 'latest' } | null>(null)
   const settingsMachine = $derived(machines.find((machine) => sameHost(machine.host, settingsHost)))
-  const toneRank: Record<string, number> = { action: 0, review: 1, working: 2, attention: 3, setup: 4, synced: 5 }
-  function fleetGroup(machine: Machine): 'attention' | 'working' | 'synced' | 'policy' {
+  // A machine that is only offline waits behind one with something wrong on it.
+  const LOOK: Record<Group, number> = { attention: 1, working: 2, policy: 3, synced: 4 }
+  function fleetGroup(machine: Machine): Group {
     const agent = agentFor(machine)
+    if (pressure(agent)) return 'attention'
     if (agent?.skillPolicy && agent.skillPolicy !== 'legacy') return 'policy'
     const tone = machineSkillStatus(machine, skills, '', agent?.id ?? null).tone
     return tone === 'working' ? 'working' : tone === 'synced' ? 'synced' : 'attention'
   }
-  // A just-added machine stays visible even while a search or status filter that does not name it is active.
-  const filteredMachines = $derived(machines.filter((machine) =>
-    (!fleetQuery.trim() || machineMatchesSearch(machine, fleetQuery) || sameHost(machine.host, highlight)) &&
-    (fleetFilter === 'all' || fleetGroup(machine) === fleetFilter)))
-  const shownMachines = $derived([...filteredMachines].sort((a, b) =>
-    (toneRank[machineSkillStatus(a, skills, '', agentFor(a)?.id ?? null, agentFor(a)?.skillPolicy).tone] ?? 9) - (toneRank[machineSkillStatus(b, skills, '', agentFor(b)?.id ?? null, agentFor(b)?.skillPolicy).tone] ?? 9) ||
-    a.host.localeCompare(b.host, undefined, { sensitivity: 'base' })))
-  const fleetCounts = $derived({
-    attention: machines.filter((machine) => fleetGroup(machine) === 'attention').length,
-    working: machines.filter((machine) => fleetGroup(machine) === 'working').length,
-    synced: machines.filter((machine) => fleetGroup(machine) === 'synced').length,
-    policy: machines.filter((machine) => fleetGroup(machine) === 'policy').length,
-  })
-  const fleetCount = $derived(fleetQuery.trim() || fleetFilter !== 'all' ? `${shownMachines.length} of ${machines.length} machines` : `${machines.length} ${machines.length === 1 ? 'machine' : 'machines'}`)
-  // Machines enrolled with a personal API token. More than one is said once, above the list, and each row only marks itself.
-  // Above this many machines on the page, each card's health is one line that opens.
-  const DENSE_FROM = 9
-  const dense = $derived(shownMachines.length >= DENSE_FROM)
-  function healthLine(reading: MachineHealth | undefined, at: number): string {
-    const report = reading?.connection?.report
-    if (!reading?.connection?.connected) return 'Awaiting connection'
-    if (!report) return 'Private connection · no health reported yet'
-    const cpu = value(report.cpuPercent), memory = percent(report.memory.totalBytes, report.memory.availableBytes), disk = value(report.disk.availableBytes)
-    const parts = [cpu == null ? '' : `CPU ${Math.round(cpu)}%`, memory == null ? '' : `memory ${Math.round(memory)}%`, disk == null ? '' : `${bytes(disk)} disk free`].filter(Boolean)
-    return `Private connection${healthFresh(reading, at) ? '' : ' · last known'}${parts.length ? ' · ' + parts.join(' · ') : ''}`
+  function place(machine: Machine) {
+    const agent = agentFor(machine), group = fleetGroup(machine)
+    const wrong = group === 'attention' && (!!pressure(agent) || !!skills?.machines.find(report => report.agentId === agent?.id)?.failed.length)
+    return { host: machine.host, look: wrong ? 0 : LOOK[group], seen: lastReport(machine), disk: value(readingFor(agent)?.connection?.report?.disk.availableBytes) }
   }
+  // A just-added machine stays visible even while a search or status filter that does not name it is active.
+  const shownMachines = $derived.by(() => {
+    if (machines.length < 2) return machines
+    const order = fleetOrder(view.sort as FleetSort)
+    return machines
+      .filter(machine => sameHost(machine.host, highlight) || (machineMatchesSearch(machine, view.q) && (view.show === 'all' || fleetGroup(machine) === view.show)))
+      .map(machine => ({ machine, at: place(machine) }))
+      .sort((a, b) => order(a.at, b.at))
+      .map(item => item.machine)
+  })
+  const fleetCounts = $derived.by(() => {
+    const counts: Record<Group, number> = { attention: 0, working: 0, synced: 0, policy: 0 }
+    for (const machine of machines) counts[fleetGroup(machine)]++
+    return counts
+  })
+  const narrowed = $derived(!!view.q.trim() || view.show !== 'all')
+  const fleetCount = $derived(narrowed && machines.length > 1 ? `${shownMachines.length} of ${machines.length} machines` : `${machines.length} ${machines.length === 1 ? 'machine' : 'machines'}`)
+  function clearFilters() {
+    view.q = ''
+    view.show = 'all'
+  }
+
+  // The open machine. A wide screen keeps its panel filled: with the one the person opened, else the first, until they
+  // close it. The one opened for them is held, so a poll that reorders the list does not change what they are reading.
+  const wide = new MediaQuery('min-width: 1200px')
+  let chosen = $state('')
+  let soloShut = $state(false)
+  let tab = $state<DetailTab>('overview')
+  const openHost = $derived.by(() => {
+    if (machines.length === 1) return soloShut ? '' : machines[0].host
+    if (chosen && shownMachines.some(machine => sameHost(machine.host, chosen))) return chosen
+    return wide.current && view.panel === 'open' ? shownMachines[0]?.host ?? '' : ''
+  })
+  $effect(() => { if (!chosen && openHost && machines.length > 1) chosen = openHost })
+  $effect(() => { if (highlight) openMachine(highlight) })
+  // Beside the list the panel always shows one machine, so pressing the open one leaves it; under its row it shuts.
+  const press = (host: string, open: boolean) => (open && !wide.current ? closeMachine() : openMachine(host))
+  function openMachine(host: string) {
+    chosen = host
+    soloShut = false
+    if (wide.current) view.panel = 'open'
+  }
+  function closeMachine() {
+    const host = openHost
+    chosen = ''
+    soloShut = true
+    if (wide.current) view.panel = 'closed'
+    void tick().then(() => list?.querySelector<HTMLElement>(`[data-row="${CSS.escape(host)}"]`)?.focus({ preventScroll: true }))
+  }
+
+  let list = $state<HTMLElement>()
+  let search = $state<HTMLInputElement>()
+  function pageKeys(event: KeyboardEvent) {
+    if (closeKey(event)) {
+      const menu = document.querySelector<HTMLElement>('details.sync-menu[open] > summary')
+      if (menu) {
+        closeMenus()
+        menu.focus()
+      } else if (openHost && (event.target === document.body || list?.contains(event.target as Node))) closeMachine()
+      return
+    }
+    const row = rowKey(event, list, search)
+    if (row && wide.current && openHost) openMachine(row.dataset.row!)
+  }
+
+  // Ticked machines, and what can be done to them. A machine that is locked, or that only reports, is left out and counted.
+  let selecting = $state(false)
+  let selected = $state<string[]>([])
+  const ticked = $derived(shownMachines.filter(machine => selected.includes(machine.host)))
+  const able = $derived(ticked.map(agentFor).filter((agent): agent is SyncAgent => !!agent && !isLocked(agent)))
+  const updatable = $derived(able.filter(agent => !agent.paused && updateAvailable(agent, snapshot.releases) && !['queued', 'running'].includes(updateJobFor(snapshot.updateJobs ?? snapshot.jobs, agent.id)?.status ?? '')))
+  const pausable = $derived(able.filter(agent => !agent.paused))
+  const resumable = $derived(able.filter(agent => agent.paused))
+  const manual = $derived(able.filter(agent => !agent.autoUpdate))
+  function endSelecting() {
+    selecting = false
+    selected = []
+  }
+  // One machine at a time, each through its own call: one that refuses does not stop the rest, and is named with its reason.
+  async function each(agents: SyncAgent[], done: (where: string) => string, change: (agent: SyncAgent) => Promise<SyncState>) {
+    if (busy || !agents.length) return
+    busy = 'bulk'
+    const left = ticked.length - able.length
+    const names: string[] = [], refused: string[] = []
+    try {
+      for (const agent of agents) {
+        try {
+          onupdate(await change(agent))
+          names.push(agent.host)
+        } catch (error) {
+          refused.push(`${agent.host}: ${(error instanceof Error ? error.message : String(error)).replace(/\.$/, '')}.`)
+        }
+      }
+    } finally {
+      busy = ''
+    }
+    if (!names.length) return onerror(new Error(refused.join(' ')))
+    endSelecting()
+    onnotice([done(names.length === 1 ? names[0] : `${names.length} machines`), refused.length ? `Not changed: ${refused.join(' ')}` : '', left ? `Left out ${left} that ${left === 1 ? 'is' : 'are'} locked or not enrolled.` : ''].filter(Boolean).join(' '))
+  }
+  function askUpdateAll() {
+    const agents = updatable
+    confirm = {
+      title: `Update reet on ${agents.length === 1 ? agents[0].host : `${agents.length} machines`}?`,
+      body: `${andList(agents.map(agent => agent.host))} ${agents.length === 1 ? 'downloads the newest build on its channel, checks it and restarts into it. If the new build cannot reach the controller, the previous one is put back.' : 'each download the newest build on their channel, check it and restart into it. If a new build cannot reach the controller, the previous one is put back.'}`,
+      confirmLabel: 'Update reet',
+      action: () => each(agents, where => `Update queued for ${where}.`, agent => updateSyncAgent(agent.id, agentUpdateTarget(agent))),
+    }
+  }
+
+  const system = (machine: Machine) => {
+    const os = agentGroups(machine).find(group => group.os)?.os ?? ''
+    return OS_NAMES[os] ?? os
+  }
+  // What else is worth saying on the row, in a few words each: an old scan, an update, a disk, a personal token.
+  function rowNotes(machine: Machine, agent: SyncAgent | undefined): string[] {
+    const update = agent ? agentUpdateState(agent, snapshot.releases, lastUpdate(machine)) : 'unknown'
+    const disk = pressure(agent)
+    return [
+      disk === 'critical' ? 'Disk nearly full' : disk === 'low' ? 'Low disk space' : '',
+      machineStatus(machine) === 'current' ? '' : stateLabel(machine),
+      ['current', 'unknown', 'cancelled'].includes(update) ? '' : updateStateLabel(update),
+      agent?.legacyToken ? 'Personal token' : '',
+    ].filter(Boolean)
+  }
+  // Its three figures, or nothing for a machine that has never sent any.
+  function figures(agent: SyncAgent | undefined): { label: string; name: string; used: number; high: boolean }[] {
+    const report = readingFor(agent)?.connection?.report
+    if (!report) return []
+    const disk = pressure(agent)
+    return ([['CPU', 'CPU', value(report.cpuPercent)], ['Mem', 'Memory', percent(report.memory.totalBytes, report.memory.availableBytes)], ['Disk', 'Disk', percent(report.disk.totalBytes, report.disk.availableBytes)]] as const)
+      .flatMap(([label, name, used]) => used === null ? [] : [{ label, name, used: Math.round(used), high: name === 'Disk' && !!disk || used >= 90 }])
+  }
+  // Machines enrolled with a personal API token. More than one is said once, above the list, and each row only marks itself.
   const legacyCount = $derived(shownMachines.filter((machine) => agentFor(machine)?.legacyToken).length)
   const reviewAgent = $derived(review ? snapshot.agents?.find((agent) => agent.id === review?.agentId) : undefined)
   let health=$state<HealthResponse>({serverNow:Date.now(),machines:[]}), healthElapsed=$state(0),healthReceived=performance.now()
   onMount(()=>{if(!monitorAccess)return;const abort=new AbortController();let busy=false;async function refreshHealth(){if(busy||document.visibilityState!=='visible')return;busy=true;try{const next=await machineHealth(abort.signal);if(!abort.signal.aborted){health=next;healthReceived=performance.now();healthElapsed=0}}catch{/* inventory remains usable when health is unavailable */}finally{busy=false}}void refreshHealth();const wake=()=>void refreshHealth();document.addEventListener('visibilitychange',wake);window.addEventListener('online',wake);const timer=setInterval(wake,15000),clock=setInterval(()=>healthElapsed=performance.now()-healthReceived,1000);return()=>{abort.abort();clearInterval(timer);clearInterval(clock);document.removeEventListener('visibilitychange',wake);window.removeEventListener('online',wake)}})
+
+  const storagePressed = $derived(!!health.controllerStorage?.filesystems.some(row => row.pressure !== 'normal'))
+  const healthNow = $derived(health.serverNow + healthElapsed)
+  const readingFor = (agent?: SyncAgent) => agent ? health.machines.find(item => item.agentId === agent.id) : undefined
+  const pressure = (agent?: SyncAgent) => diskPressure(readingFor(agent), healthNow)
 
   // Terminal readiness for Start an agent, read only for a writer in accounts mode (the people terminalAccess is given to).
   // Undefined until the first read; a failed read keeps what was last known.
@@ -174,6 +322,15 @@
   }
   // The dialog stays Starting… until the Terminals page arrives, and lets go by itself if it never does.
   const sessionHref = (session: TerminalSession) => `/sessions?agent=${encodeURIComponent(session.agentId)}&session=${encodeURIComponent(session.id)}`
+  // The dialog gives focus back to the button that opened it. A window made wider or narrower meanwhile can have moved that
+  // button between the row and its panel, so then it goes to the one the machine has now.
+  async function startClosed() {
+    const from = startAgent
+    startAgent = null
+    if (!from || from.opener?.isConnected) return
+    await tick()
+    list?.querySelector<HTMLElement>(`[data-start="${CSS.escape(from.agent)}"]`)?.focus()
+  }
   function agentStarted(session: TerminalSession): 'leaving' {
     location.assign(sessionHref(session))
     return 'leaving'
@@ -190,9 +347,6 @@
   }
 
   const sameHost = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
-  function fresh(group: SyncEnvironment): boolean {
-    return group.scannedAt > Date.now() - 14 * 86400000
-  }
   function agentFor(machine: Machine): SyncAgent | undefined {
     return snapshot.agents?.find((agent) => agent.host.toLowerCase() === machine.host.toLowerCase())
   }
@@ -222,11 +376,6 @@
     if (!agent) return
     return updateJobFor(snapshot.updateJobs ?? snapshot.jobs, agent.id)
   }
-  function groupState(group: SyncEnvironment): string {
-    if (!group.complete) return 'Incomplete'
-    if (!fresh(group)) return 'Out of date'
-    return 'Current'
-  }
   // refused, when given, takes a refusal it can answer itself (true) instead of it being shown as an error.
   async function run(key: string, fn: () => Promise<SyncState>, refused?: (error: unknown) => boolean): Promise<boolean> {
     if (busy) return false
@@ -253,8 +402,7 @@
   function closeMenus() {
     document.querySelectorAll<HTMLDetailsElement>('details.sync-menu[open]').forEach((menu) => menu.removeAttribute('open'))
   }
-  // A right-click anywhere on a machine card opens the same options menu as its ⋮ button, so the card itself offers
-  // Sync now's neighbours, Commands, Settings and Review sync activity.
+  // A right-click anywhere on a machine's row opens the same options menu as its ⋯ button.
   function cardContextMenu(event: MouseEvent) {
     if ((event.target as HTMLElement).closest('details.sync-menu, dialog')) return
     const menu = (event.currentTarget as HTMLElement).querySelector<HTMLDetailsElement>('details.sync-menu')
@@ -263,13 +411,6 @@
     closeMenus()
     menu.open = true
     void tick().then(() => menu.querySelector<HTMLElement>('[role=menuitem]:not([disabled])')?.focus())
-  }
-  function menusKey(event: KeyboardEvent) {
-    if (event.key !== 'Escape') return
-    const opener = document.querySelector<HTMLElement>('details.sync-menu[open] > summary')
-    if (!opener) return
-    closeMenus()
-    opener.focus()
   }
   async function updateAgent(agent: SyncAgent, version: string = agentUpdateTarget(agent)) {
     if (await run(`update-${agent.id}`, () => updateSyncAgent(agent.id, version))) {
@@ -399,36 +540,47 @@
   }
 </script>
 
-<svelte:window onclick={(event) => { if (!(event.target as Element | null)?.closest('.sync-menu')) closeMenus() }} onkeydown={menusKey} />
+<svelte:window onclick={(event) => { if (!(event.target as Element | null)?.closest('.sync-menu')) closeMenus() }} onkeydowncapture={(event) => slashKey(event, search)} onkeydown={pageKeys} />
 
-<section class="fleet" aria-label="Machines">
+{#snippet controllerStorage()}
   {#if health.controllerStorage}
     {@const storage = health.controllerStorage}
     <FilesystemHealth title="Reet controller storage" rows={storage.filesystems} scope={storage.scope}
-      seenAt={storage.at} current={health.serverNow+healthElapsed-storage.at<=90000} now={health.serverNow+healthElapsed} />
+      seenAt={storage.at} current={healthNow-storage.at<=90000} now={healthNow} />
+  {/if}
+{/snippet}
+
+<section class="fleet" aria-label="Machines">
+  <!-- The controller's own disk is said first only when it is running out; otherwise it waits below the machines. -->
+  {#if storagePressed}{@render controllerStorage()}{/if}
+  {#if machines.length}
+    <p class="summary"><span class="fleet-count" role="status">{fleetCount}</span>{#if fleetCounts.attention}<span class="look">{fleetCounts.attention} {fleetCounts.attention === 1 ? 'needs' : 'need'} a look</span>{/if}{#if fleetCounts.working}<span>{fleetCounts.working} working</span>{/if}{#if updated}<span class="updated" title="This page refreshes itself">Updated {updated}</span>{/if}</p>
   {/if}
   {#if machines.length > 1}
     <div class="fleet-tools">
-      <label class="fleet-search"><span class="vh">Search machines</span>
-        <input type="search" bind:value={fleetQuery} placeholder="Search machines or skills" aria-label="Search machines" />
+      <label class="fleet-search"><Icon name="search" size={18} />
+        <input type="search" bind:this={search} bind:value={view.q} placeholder="Search machines or skills" aria-label="Search machines" />
       </label>
-      {#if machines.length > 6 || fleetFilter !== 'all'}
-        <label class="fleet-status">Status
-          <select bind:value={fleetFilter}>
-            <option value="all">All machines</option>
-            <option value="attention">Needs attention ({fleetCounts.attention})</option>
-            <option value="working">Working ({fleetCounts.working})</option>
-            <option value="synced">Up to date ({fleetCounts.synced})</option>
-            {#if fleetCounts.policy || fleetFilter === 'policy'}<option value="policy">Not auto-syncing ({fleetCounts.policy})</option>{/if}
-          </select>
-        </label>
-      {/if}
-      {#if fleetCounts.attention}<p class="fleet-attention">{fleetCounts.attention} {fleetCounts.attention === 1 ? "needs" : "need"} attention</p>{/if}
-      <p class="fleet-count" role="status">{fleetCount}</p>
+      <div class="chips" role="group" aria-label="Show" data-floating-clearance="avoid">
+        <button type="button" class="chip" aria-pressed={view.show === 'all'} onclick={() => (view.show = 'all')}>All <small>{machines.length}</small></button>
+        {#each SHOWS as [key, text] (key)}
+          {#if fleetCounts[key] || view.show === key}<button type="button" class="chip" aria-pressed={view.show === key} onclick={() => (view.show = view.show === key ? 'all' : key)}>{text} <small>{fleetCounts[key]}</small></button>{/if}
+        {/each}
+      </div>
+      <div class="tools-end" data-floating-clearance="avoid">
+        <ToolMenu label="View" icon="sliders" count={Number(view.sort !== FIRST_VIEW.sort) + Number(view.rows !== FIRST_VIEW.rows)}>
+          <ToolChoice label="Sort by" options={SORTS} bind:value={view.sort} />
+          <ToolChoice label="Rows" options={ROWS} bind:value={view.rows} />
+          <p class="keys"><kbd>/</kbd> search, <kbd>↑</kbd> <kbd>↓</kbd> move, <kbd>Enter</kbd> open, <kbd>Esc</kbd> close</p>
+        </ToolMenu>
+        {#if canWrite}<button type="button" class="btn pick-mode" aria-pressed={selecting} onclick={() => (selecting ? endSelecting() : (selecting = true))}>Select</button>{/if}
+      </div>
     </div>
   {/if}
+  {#if selecting}<label class="pick-all"><input type="checkbox" checked={ticked.length > 0 && ticked.length === shownMachines.length} indeterminate={ticked.length > 0 && ticked.length < shownMachines.length}
+    onchange={(event) => (selected = event.currentTarget.checked ? shownMachines.map(machine => machine.host) : [])} />Select all {shownMachines.length}</label>{/if}
   {#if legacyCount > 1}
-    <div class="legacy legacy-note" data-legacy-note>
+    <div class="legacy-note" data-legacy-note>
       <p class="legacy-line"><span class="mark" aria-hidden="true">!</span><span>{legacyCount} machines were enrolled with a personal API token.</span></p>
       <p class="legacy-why">A personal API token can do most of what your account can and never expires.</p>
       <details class="legacy-how">
@@ -439,216 +591,103 @@
       </details>
     </div>
   {/if}
-  <div class="machine-grid">
-    {#each shownMachines as machine, m (machine.host)}
-      {@const enrolled = agentFor(machine)}
-      {@const groups = agentGroups(machine)}
-      {@const supported = supportedAgents(machine)}
-      {@const scanOnly = scanOnlyAgents(machine)}
-      {@const state = machineStatus(machine)}
-      {@const locked = isLocked(enrolled)}
-      {@const skillReport = enrolled ? skills?.machines.find(report => report.agentId === enrolled.id) : undefined}
-      {@const sync = machineSkillStatus(machine, skills, locked ? 'Skills wait until it is unlocked there.' : '', enrolled?.id ?? null, enrolled?.skillPolicy)}
-      {@const running = locked && enrolled ? runningLine(runningOnMachine(liveSessions, enrolled.id)) : ''}
-      <article class="machine" class:just-added={sameHost(highlight, machine.host)} aria-labelledby={`machine-${encodeURIComponent(machine.host)}`} oncontextmenu={cardContextMenu}>
-        <header class="machine-head">
-          <div class="identity">
-            {#if locked}<span class="mark head-mark" aria-hidden="true">!</span>{:else}<span class="dot {enrolled ? (agentTone(enrolled) === 'online' ? 'current' : agentTone(enrolled)) : 'empty'}" aria-hidden="true"></span>{/if}
-            <div>
-              <h3 id={`machine-${encodeURIComponent(machine.host)}`} title={machine.host}>{machine.host}</h3>
-              {#if sameHost(highlight, machine.host)}<p class="added-note">Just added. Review its skill settings below.</p>{/if}
-              {#if machine.aliases?.length}<p class="alias">Also known as {machine.aliases.join(', ')}</p>{/if}
-            </div>
-          </div>
-          <div class="status {sync.tone}">
-            <p class="status-line"><span class="sync-pulse" class:live={sync.tone === 'working'} aria-hidden="true"></span><strong>{sync.label}</strong>
-              {#if locked && enrolled}<span class="badge locked-badge" title={lockedAt(enrolled) ? formatWhen(lockedAt(enrolled)! * 1000, timeZone, dateFormat) : undefined}>{lockedStatus(lockedAt(enrolled), (at) => agoLabel(at))}</span>{:else if state !== 'current'}<span class="badge {state}">{stateLabel(machine)}</span>{/if}
-            </p>
-            <p class="status-detail">{sync.label === 'Skill sync failed' && skillReport?.failed.length ? 'Open the skill review below for names and reasons.' : sync.detail} <a class="sync-link" href="/sync">View sync status</a></p>
-          </div>
-          <div class="head-actions" data-floating-clearance="avoid">
-            {#if terminalAccess && enrolled}
-              {#if locked}<button class="btn" type="button" disabled aria-describedby={`locked-${m}`}>Open terminal</button>{:else}<a class="btn" href={openTerminalHref(enrolled.id)}>Open terminal</a>{/if}
-              <button class="btn" type="button" disabled={!!agentReadiness(enrolled.id)} aria-describedby={locked ? `locked-${m}` : agentReadiness(enrolled.id) ? `start-agent-${m}` : undefined} onclick={(event) => void beginStart(enrolled.id, event.currentTarget)}>Start an agent</button>
-            {/if}
-            <details class="sync-menu">
-              <summary aria-label={`More options for ${machine.host}`} title="More options"><Icon name="more" size={18} /></summary>
-              <div class="sync-menu-panel" role="menu">
-                <a role="menuitem" href="/skills">Manage library skills</a>
-                <button type="button" role="menuitem" onclick={(event) => { closeMenu(event); commandsFor = machine }}>Commands…</button>
-                {#if canWrite}<button type="button" role="menuitem" onclick={(event) => { closeMenu(event); settingsHost = machine.host }}>Settings…</button>{/if}
+  {#if shownMachines.length}
+    <div class="split">
+      <div class="machine-list" class:compact={view.rows === 'compact' && machines.length > 1} class:no-terminals={!terminalAccess} bind:this={list}>
+        {#each shownMachines as machine (machine.host)}
+          {@const enrolled = agentFor(machine)}
+          {@const locked = isLocked(enrolled)}
+          {@const open = sameHost(openHost, machine.host)}
+          {@const rowId = `machine-${encodeURIComponent(machine.host)}`}
+          {@const skillReport = enrolled ? skills?.machines.find(report => report.agentId === enrolled.id) : undefined}
+          {@const sync = machineSkillStatus(machine, skills, locked ? 'Skills wait until it is unlocked there.' : '', enrolled?.id ?? null, enrolled?.skillPolicy)}
+          {@const reason = enrolled ? agentReadiness(enrolled.id) : ''}
+          {@const notes = rowNotes(machine, enrolled)}
+          {@const meters = figures(enrolled)}
+          {@const lastKnown = !healthFresh(readingFor(enrolled), healthNow)}
+          <article class="machine" class:open class:ticked={selected.includes(machine.host)} class:just-added={sameHost(highlight, machine.host)} aria-labelledby={rowId} oncontextmenu={cardContextMenu}>
+            <header class="machine-head" class:picking={selecting}>
+              {#if selecting}<label class="pick"><input type="checkbox" bind:group={selected} value={machine.host} aria-label={`Select ${machine.host}`} /></label>{/if}
+              {#if locked}<span class="mark head-mark" aria-hidden="true">!</span>{:else}<span class="dot {enrolled ? agentTone(enrolled) : 'empty'}" aria-hidden="true"></span>{/if}
+              <div class="who">
+                <h3 id={rowId} title={machine.host}><button type="button" class="name" data-row={machine.host} aria-expanded={open} aria-controls={open ? `${rowId}-detail` : undefined} onclick={() => press(machine.host, open)}>{machine.host}</button></h3>
+                {#if sameHost(highlight, machine.host)}<p class="added-note">Just added. Review its skill settings under Skills.</p>
+                {:else}<p class="sub">{[system(machine), `${machine.skillCount} ${machine.skillCount === 1 ? 'skill' : 'skills'}`, view.sort === 'seen' ? lastSeen(machine) : ''].filter(Boolean).join(' · ')}</p>{/if}
               </div>
-            </details>
-          </div>
-        </header>
-        {#if terminalAccess&&enrolled&&!locked&&agentReadiness(enrolled.id)}<p class="start-reason" id={`start-agent-${m}`}><Sentence text={agentReadiness(enrolled.id)} /></p>{/if}
-        {#if enrolled&&health.machines.some(item=>item.agentId===enrolled.id)}
-          {@const reading = health.machines.find(item=>item.agentId===enrolled.id)}
-          <!-- A long fleet folds each machine's health to one line, so a screen holds more than two machines. -->
-          {#if dense}<details class="health-fold"><summary><span class="dot {reading?.connection?.connected ? 'current' : 'empty'}" aria-hidden="true"></span><span>{healthLine(reading, health.serverNow+healthElapsed)}</span></summary><MachineHealthStrip compact health={reading} serverNow={health.serverNow+healthElapsed} /></details>
-          {:else}<MachineHealthStrip compact health={reading} serverNow={health.serverNow+healthElapsed} />{/if}
-          {#if reading?.connection?.report}
-            <FilesystemHealth title="Filesystems" rows={reading.storage ?? []} scope={reading.connection.report.scope}
-              seenAt={reading.connection.reportAt} current={healthFresh(reading, health.serverNow+healthElapsed)} now={health.serverNow+healthElapsed} />
-          {/if}
-          {#if terminalAccess && reading?.capabilities?.diskCleanup}
-            <button type="button" class="btn disk-review" disabled={locked || !reading.connection?.connected}
-              onclick={event => (cleanup = {agent: enrolled.id, host: machine.host, opener: event.currentTarget})}>Review disk space</button>
-          {/if}
-          {#if reading?.connection?.connected && reading.capabilities?.vmHost}
-            {@const vm = reading.capabilities.vmHost}
-            {@const missing = vmHostMissing(vm)}
-            <!-- What the machine itself says about hosting VMs, while it is connected to say it; its reasons are its own words, shown as text. -->
-            <div class="vm-host">
-              <p class="vm-line"><span class="dot {missing.length ? 'paused' : 'current'}" aria-hidden="true"></span><span title={vm.templateAt ? `Template made ${formatWhen(vm.templateAt * 1000, timeZone, dateFormat)}` : undefined}>{vmHostLine(vm, at => agoLabel(at))}</span></p>
-              {#if missing.length}
-                <ul>{#each missing as reason}<li>{reason}</li>{/each}</ul>
-                <p>Run <code>reet agent vm setup</code> on the machine to go through these a step at a time.</p>
-              {:else}
-                <p>{vmHostDetail(vm)}</p>
-                {#if vmAgentsLine(vm)}
-                  <!-- The machine puts its agents in the template by itself; this says what is missing, and offers it now. -->
-                  <p class="vm-line"><span class="dot {vm.rebuilding ? 'current' : 'paused'}" aria-hidden="true"></span><span>{vmAgentsLine(vm)}</span></p>
-                  {#if vm.rebuildFailed}<p class="vm-why">{vm.rebuildFailed}</p>{/if}
-                  {#if vm.lacks?.length && !vm.rebuilding}
-                    {#if canWrite && reading.capabilities.vmTemplate}<button type="button" class="btn" disabled={!!busy} onclick={() => rebuildTemplate(enrolled.id, enrolled.host)}>{busy === `template-${enrolled.id}` ? 'Asking…' : `Add ${vm.lacks.length === 1 ? 'it' : 'them'} now`}</button>{/if}
-                    <p>Or on {enrolled.host}: <code>reet agent vm prepare</code></p>
-                  {/if}
-                {/if}
+              <div class="status {sync.tone}">
+                <p class="status-line">{#if sync.tone === 'working'}<span class="sync-pulse" aria-hidden="true"></span>{/if}<strong>{sync.label}</strong>
+                  {#if locked && enrolled}<span class="badge" title={lockedAt(enrolled) ? formatWhen(lockedAt(enrolled)! * 1000, timeZone, dateFormat) : undefined}>{lockedStatus(lockedAt(enrolled), (at) => agoLabel(at))}</span>{/if}
+                </p>
+                {#if notes.length}<p class="notes" class:warn={!!pressure(enrolled)}>{#each notes as note (note)}<span>{note}</span>{/each}</p>
+                {:else if sync.tone === 'attention' || sync.tone === 'setup' && !locked}<p class="notes">{sync.label === 'Skill sync failed' && skillReport?.failed.length ? skillReport.failed.map(item => item.name).join(', ') : sync.detail}</p>{/if}
+              </div>
+              {#if meters.length}
+                <dl class="meters" class:last-known={lastKnown} title={lastKnown ? 'Last known' : undefined}>
+                  {#each meters as figure (figure.name)}<div class:high={figure.high}><dt aria-label={figure.name}>{figure.label}</dt><dd>{figure.used}%</dd><span class="bar" aria-hidden="true"><i style:width={`${figure.used}%`}></i></span></div>{/each}
+                </dl>
               {/if}
-            </div>
-          {:else if reading?.connection?.connected && vmHostOff(reading.capabilities) === 'off'}
-            <!-- No report from a machine that could send one: VMs are off there, and only its owner, on it, turns them on. -->
-            <div class="vm-host">
-              <p class="vm-line"><span class="dot empty" aria-hidden="true"></span><span>VMs off</span></p>
-              <p>Agent sessions here run on the machine itself. Its owner can let them run in VMs, on the machine.</p>
-              <details class="legacy-how">
-                <summary>How to turn on</summary>
-                <p>In a terminal on {machine.host}, run:</p>
-                <pre class="legacy-cmd">reet agent vm setup</pre>
-                <p>It checks that the machine can run VMs (Linux with KVM, qemu and passt), turns them on, builds the template with Claude Code and this machine's other agents in it, and asks which sign-ins each VM is handed. Nothing is turned on until you say yes there.</p>
-                <p>The same by hand: <code>reet agent vm on</code>, then <code>reet agent vm prepare --agent claude</code>, then <code>reet agent vm signin set GH_TOKEN</code>. <code>reet agent vm status</code> says what is still missing.</p>
-              </details>
-            </div>
-          {:else if reading?.connection?.connected && vmHostOff(reading.capabilities) === 'not-linux'}
-            <div class="vm-host"><p class="vm-line"><span class="dot empty" aria-hidden="true"></span><span>No VMs: they need Linux</span></p></div>
-          {/if}
-        {/if}
-        {#if enrolled}
-          {@const vms = vmsOf(snapshot.vms, enrolled.id, Date.now() - OFFLINE_AFTER_MS)}
-          {#if vms.length}
-            <!-- A VM is not a machine of its own: it is named under its host, connected or not, and nowhere else. -->
-            <div class="vm-host vm-list"><p class="vm-line">{vmCount(vms.length)}</p><ul aria-label={`VMs on ${enrolled.host}`}>{#each vms as vm (vm.id)}<li><span class="vm-name">{vm.name}</span>{#if vm.kept}<span class="vm-kept">kept{vm.kept.bytes ? ` · ${bytes(vm.kept.bytes)}` : ''}</span>{:else if vm.down}<span class="vm-kept">not answering</span>{/if}{#if canWrite}{#if vm.kept || vm.down}<button type="button" class="btn vm-destroy" disabled={!!busy} aria-label={`Start ${vm.name} on ${enrolled.host} again`} onclick={() => startVM(vm, enrolled.host)}>{busy === `start-${vm.id}` ? 'Starting…' : 'Start it again'}</button>{/if}<button type="button" class="btn vm-destroy" disabled={!!busy} aria-label={`Destroy ${vm.name} on ${enrolled.host}`} onclick={() => askDestroyVM(vm, enrolled.host)}>{busy === `destroy-${vm.id}` ? 'Destroying…' : 'Destroy…'}</button>{/if}{#if vm.kept?.because}<p class="vm-why">{vm.kept.because}</p>{/if}</li>{/each}</ul></div>
-          {/if}
-        {/if}
-
-        <p class="meta">
-          <span><strong>{machine.skillCount}</strong> unique {machine.skillCount === 1 ? 'skill' : 'skills'}</span>
-          <span>Last report <strong title={lastReport(machine) ? formatWhen(lastReport(machine), timeZone, dateFormat) : undefined}>{lastSeen(machine)}</strong></span>
-          {#if enrolled && !locked}{#if agentTone(enrolled) !== 'paused'}<span class="live {agentTone(enrolled)}">{agentState(enrolled)}</span>{/if}<span class="build" title={enrolled.commit ? `commit ${enrolled.commit}` : undefined}>reet {agentBuild(enrolled)}</span>{/if}
-        </p>
-        <MachineSkillsReview {groups} agentId={enrolled?.id} host={machine.host}
-          policy={enrolled?.skillPolicy} {canWrite} {accounts}
-          onpolicy={() => { void getSyncState().then(onupdate).catch(onerror) }}
-          report={skillReport}
-          {timeZone} {dateFormat}
-          oncopy={oncopy && enrolled && !locked ? group => {
-            if (sameHost(group.host, enrolled.host)) oncopy?.(group.id)
-          } : undefined} />
-
-        {#snippet updater()}
-          {#if enrolled}
-            <div data-agent-update={enrolled.id}>
-              <AgentUpdate
-                agent={enrolled}
-                job={lastUpdate(machine)}
-                releases={snapshot.releases}
-                {canWrite}
-                busy={!!busy}
-                onreview={() => openReview(enrolled, enrolled.version === 'dev' ? 'dev' : 'latest')}
-                oncancel={() => { const update = lastUpdate(machine); if (update) void cancelUpdate(update) }}
-              />
-            </div>
-          {/if}
-        {/snippet}
-        <!-- An update that is waiting, running or failed is said on the row; "Not checked" and "Up to date" wait in the details. -->
-        {#if enrolled && !['current', 'unknown'].includes(agentUpdateState(enrolled, snapshot.releases, lastUpdate(machine)))}{@render updater()}{/if}
-
-        {#if locked && enrolled}
-          <div class="legacy locked" data-locked={enrolled.id}>
-            <p class="legacy-line" id={`locked-${m}`}><span class="mark" aria-hidden="true">!</span><span><Sentence text={LOCKED_SENTENCE} /></span></p>
-            {#if running}<p class="running"><Sentence text={running} /></p>{/if}
-            <details class="legacy-how">
-              <summary>What this means</summary>
-              <p>Locked on the machine: reet cannot start, attach to or change anything there. It still reports its health and inventory.</p>
-              <p>To unlock, run <code>reet agent unlock</code> on it. <CopyButton compact text="reet agent unlock" label="Copy unlock command" /></p>
-            </details>
-          </div>
-        {/if}
-
-        {#if enrolled?.legacyToken}
-          <div class="legacy" data-legacy-token={enrolled.id}>
-            {#if legacyCount === 1}
-              <p class="legacy-line"><span class="mark" aria-hidden="true">!</span><span>Enrolled with a personal API token, which can do most of what your account can and never expires.</span></p>
-              <details class="legacy-how">
-                <summary>How to change this</summary>
-                <p>On that machine run this with a new enrolment code, then revoke the token that machine used, under Account.</p>
-                <pre class="legacy-cmd">{reenrolCommand()}</pre>
-                <p class="legacy-hint">It keeps the machine's settings and asks for the code.</p>
-              </details>
-            {:else}
-              <p class="legacy-line"><span class="mark" aria-hidden="true">!</span><span>Personal token</span></p>
-            {/if}
-            {#if onjoin && accounts && canWrite}<div><button type="button" class="btn" aria-label={`Enrol again: ${machine.host}`} onclick={(event) => onjoin(event.currentTarget, machine.host)}>Enrol again</button></div>{/if}
-          </div>
-        {/if}
-
-        <details class="agent-list">
-          <summary>
-            <span>Agents on this machine</span>
-            <span>{groups.length} install {groups.length === 1 ? 'location' : 'locations'}</span>
-          </summary>
-          {#if enrolled && ['current', 'unknown'].includes(agentUpdateState(enrolled, snapshot.releases, lastUpdate(machine)))}{@render updater()}{/if}
-          <ul>
-            {#each supported as group, i (group.id)}
-              <li>
-                <span class="dot {group.complete && fresh(group) ? 'current' : group.complete ? 'stale' : 'partial'}" aria-hidden="true"></span>
-                <div class="agent-copy">
-                  <strong>{groupLabel(group)}</strong>
-                  <small>{group.skillCount ?? 0} {group.skillCount === 1 ? 'skill' : 'skills'} · {group.complete ? 'Last full report' : 'Incomplete report'} <span title={formatWhen(group.scannedAt || group.lastSeen, timeZone, dateFormat)}>{agoLabel(group.scannedAt || group.lastSeen)}</span></small>
-
-
+              {#if terminalAccess && enrolled && !open}
+                <!-- One set of these per machine: an open one has them in its detail, with their names. -->
+                <div class="quick" data-floating-clearance="avoid">
+                  {#if locked}<button class="btn" type="button" disabled aria-describedby={`${rowId}-why`} title="Open terminal"><Icon name="terminal" size={18} /><span class="vh">Open terminal</span></button>{:else}<a class="btn" href={openTerminalHref(enrolled.id)} title="Open terminal"><Icon name="terminal" size={18} /><span class="vh">Open terminal</span></a>{/if}
+                  <button class="btn" type="button" data-start={enrolled.id} disabled={!!reason} aria-describedby={locked || reason ? `${rowId}-why` : undefined} title={reason && !locked ? reason : 'Start an agent'} onclick={(event) => void beginStart(enrolled.id, event.currentTarget)}><Icon name="agent" size={18} /><span class="vh">Start an agent</span></button>
+                  {#if locked || reason}<span class="vh" id={`${rowId}-why`}><Sentence text={locked ? LOCKED_SENTENCE : reason} /></span>{/if}
                 </div>
-                <span class="scope-state">{groupState(group)}</span>
-              </li>
-            {/each}
-            {#each scanOnly as group, i (group.id)}
-              <li class="scan-only">
-                <span class="dot empty" aria-hidden="true"></span>
-                <div class="agent-copy"><strong>{groupLabel(group)}</strong><small>Scan only. Library sync manages supported home folders.</small></div>
-                <span class="scope-state">Scan only</span>
-              </li>
-            {/each}
-            {#if groups.length === 0}<li class="empty-row">No agent inventory yet. Run a scan, then refresh.</li>{/if}
-          </ul>
-          {#if canWrite && groups.length}
-            <div class="agent-links">
-              <button type="button" class="btn quiet" onclick={() => (commandsFor = machine)}>Copy rescan command</button>
-            </div>
-          {/if}
-        </details>
-      </article>
-    {:else}
-      <div class="fleet-empty">
-        <p>{fleetQuery.trim() ? `No machine here matches “${fleetQuery}”.` : 'No machine matches that status.'}</p>
-        <button type="button" class="btn" onclick={() => { fleetQuery = ''; fleetFilter = 'all' }}>Clear filters</button>
+              {/if}
+              <details class="sync-menu" data-floating-clearance="avoid">
+                <summary aria-label={`More options for ${machine.host}`} title="More options"><Icon name="more" size={18} /></summary>
+                <div class="sync-menu-panel" role="menu">
+                  <a role="menuitem" href="/skills">Manage library skills</a>
+                  <button type="button" role="menuitem" onclick={(event) => { closeMenu(event); commandsFor = machine }}>Commands…</button>
+                  {#if canWrite}<button type="button" role="menuitem" onclick={(event) => { closeMenu(event); settingsHost = machine.host }}>Settings…</button>{/if}
+                </div>
+              </details>
+            </header>
+            {#if open}
+              <SplitDetail id={`${rowId}-detail`} title={machine.host} onclose={closeMachine}>
+                <MachineDetail {machine} agent={enrolled} status={sync} report={skillReport} reading={readingFor(enrolled)} now={healthNow}
+                  vms={enrolled ? vmsOf(snapshot.vms, enrolled.id, Date.now() - OFFLINE_AFTER_MS) : []} releases={snapshot.releases} job={lastUpdate(machine)}
+                  {locked} running={locked && enrolled ? runningLine(runningOnMachine(liveSessions, enrolled.id)) : ''} {reason} {legacyCount}
+                  {canWrite} {accounts} {terminalAccess} {busy} {timeZone} {dateFormat} bind:tab
+                  onstart={(opener) => { if (enrolled) void beginStart(enrolled.id, opener) }}
+                  onsettings={() => (settingsHost = machine.host)}
+                  oncommands={() => (commandsFor = machine)}
+                  oncleanup={(opener) => { if (enrolled) cleanup = { agent: enrolled.id, host: machine.host, opener } }}
+                  onrebuild={() => { if (enrolled) void rebuildTemplate(enrolled.id, enrolled.host) }}
+                  onstartvm={(vm) => void startVM(vm, machine.host)}
+                  ondestroyvm={(vm) => askDestroyVM(vm, machine.host)}
+                  onreview={() => { if (enrolled) openReview(enrolled, enrolled.version === 'dev' ? 'dev' : 'latest') }}
+                  oncancel={() => { const update = lastUpdate(machine); if (update) void cancelUpdate(update) }}
+                  onjoin={onjoin && accounts && canWrite ? (opener) => onjoin(opener, machine.host) : undefined}
+                  onpolicy={() => { void getSyncState().then(onupdate).catch(onerror) }}
+                  oncopy={oncopy && enrolled && !locked ? group => { if (sameHost(group.host, enrolled.host)) oncopy?.(group.id) } : undefined} />
+              </SplitDetail>
+            {/if}
+          </article>
+        {/each}
       </div>
-    {/each}
-  </div>
+    </div>
+  {:else if machines.length}
+    <div class="fleet-empty">
+      <p>{view.q.trim() ? `No machine here matches “${view.q}”.` : 'No machine matches that status.'}</p>
+      <button type="button" class="btn" onclick={clearFilters}>Clear filters</button>
+    </div>
+  {/if}
+  {#if !storagePressed}{@render controllerStorage()}{/if}
 </section>
+
+{#if selecting && canWrite}
+  <BulkBar count={ticked.length} label="Selected machines">
+    <button type="button" class="btn" disabled={!updatable.length || !!busy} title={ticked.length && !updatable.length ? 'No update is waiting for these machines' : undefined} onclick={askUpdateAll}>Update reet</button>
+    {#if pausable.length || !resumable.length}<button type="button" class="btn" disabled={!pausable.length || !!busy} onclick={() => each(pausable, where => `Sync paused on ${where}.`, agent => controlSyncAgent(agent.id, 'pause'))}>Pause sync</button>{/if}
+    {#if resumable.length}<button type="button" class="btn" disabled={!!busy} onclick={() => each(resumable, where => `Sync resumed on ${where}.`, agent => controlSyncAgent(agent.id, 'resume'))}>Resume sync</button>{/if}
+    <button type="button" class="btn" disabled={!manual.length || !!busy} onclick={() => each(manual, where => `Automatic updates are on for ${where}.`, agent => controlSyncAgent(agent.id, 'auto-update-on'))}>Turn on automatic updates</button>
+    <button type="button" class="btn quiet" onclick={endSelecting}>Cancel</button>
+  </BulkBar>
+{/if}
 {#if cleanup}<DiskCleanupReview health={health.machines.find(item => item.agentId === cleanup?.agent)} now={health.serverNow + healthElapsed} agent={cleanup.agent} host={cleanup.host} {timeZone} {dateFormat} onclose={closeCleanup} />{/if}
 
-{#if startAgent && terminalAccess && terminals}<StartAgentDialog machines={terminals} snapshot={snapshot.machines ?? []} projects={folderProjects} initialAgent={startAgent.agent} opener={startAgent.opener} onstarted={agentStarted} onleavefailed={agentLeaveFailed} onaddmachine={addFromStart(startAgent)} {onsignedout} onclose={() => (startAgent = null)} />{/if}
+{#if startAgent && terminalAccess && terminals}<StartAgentDialog machines={terminals} snapshot={snapshot.machines ?? []} projects={folderProjects} initialAgent={startAgent.agent} opener={startAgent.opener} onstarted={agentStarted} onleavefailed={agentLeaveFailed} onaddmachine={addFromStart(startAgent)} {onsignedout} onclose={() => void startClosed()} />{/if}
 
 {#if commandsFor}
   <MachineCommands
@@ -696,140 +735,160 @@
 {/if}
 
 <style>
-  .disk-review { min-height: 44px; }
-  .vm-host { margin: 0 16px; color: var(--muted); font-size: 0.875rem; overflow-wrap: anywhere; }
-  .vm-host p, .vm-host ul { margin: 0; padding-left: 17px; }
-  .vm-host .vm-line { display: flex; gap: 8px; padding-left: 0; color: var(--ink); }
-  .vm-host ul { list-style: disc inside; }
-  .vm-host li + li, .vm-host ul + p, .vm-host .vm-line + p, .vm-host .vm-line + ul { margin-top: 4px; }
-  .vm-list ul { list-style: none; }
-  .vm-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
-  /* A kept VM's reason sits under its row, the width of the list. */
-  .vm-list .vm-why { flex-basis: 100%; padding-left: 0; }
-  .vm-destroy { min-height: 36px; padding: 4px 10px; font-size: 0.875rem; }
-  @media (pointer: coarse) { .vm-destroy { min-height: 44px; } }
-  .fleet { margin: 14px 0 0; }
-  .fleet-tools { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 14px; margin-bottom: 10px; }
-  .fleet-search { flex: 1 1 240px; display: grid; }
-  .fleet-search input { width: 100%; }
-  .fleet-attention { margin: 0 0 0 auto; color: var(--bad); font-size: 0.875rem; font-weight: 600; font-variant-numeric: tabular-nums; }
-  .fleet-attention + .fleet-count { margin: 0; }
-  .fleet-count { margin: 0; color: var(--muted); font-size: 0.875rem; font-variant-numeric: tabular-nums; }
-  .fleet-status { flex: 0 1 auto; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 0.875rem; }
-  .fleet-status select { min-width: 170px; }
-  .fleet-empty { grid-column: 1 / -1; padding: 24px; border: 1px dashed var(--line); border-radius: 12px; background: var(--card); }
+  .fleet { display: grid; gap: 12px; margin: 0; }
+  .fleet > :global(*) { min-width: 0; }
+  .summary { display: flex; flex-wrap: wrap; align-items: baseline; margin: 0; color: var(--muted); font-size: 0.9375rem; font-variant-numeric: tabular-nums; }
+  .summary span + span:not(.updated)::before { content: '·'; margin: 0 8px; color: var(--muted); font-weight: 400; }
+  .fleet-count { color: var(--ink); font-weight: 600; }
+  .look { color: var(--bad); font-weight: 600; }
+  .updated { margin-left: auto; font-size: 0.875rem; }
+
+  .fleet-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 12px; }
+  .fleet-search { position: relative; flex: 1 1 240px; max-width: 420px; display: grid; }
+  .fleet-search :global(svg) { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+  .fleet-search input { width: 100%; padding-left: 38px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .chip { min-height: 40px; padding: 0 12px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--muted); font-size: 0.875rem; font-weight: 500; cursor: pointer; }
+  .chip small { font: 400 0.875rem var(--mono); font-variant-numeric: tabular-nums; }
+  .chip:hover { color: var(--ink); background: var(--bg-sunk); }
+  .chip[aria-pressed='true'] { color: var(--accent-text); background: var(--tint); font-weight: 600; }
+  .tools-end { display: flex; gap: 8px; margin-left: auto; }
+  .pick-mode { padding: 0 12px; color: var(--muted); font-size: 0.875rem; }
+  .pick-mode[aria-pressed='true'] { color: var(--ink); border-color: var(--accent); background: var(--tint); }
+  .pick-all { display: flex; align-items: center; gap: 12px; min-height: 40px; padding-left: 17px; font-size: 0.875rem; font-weight: 500; cursor: pointer; }
+  .pick-all input { width: 18px; height: 18px; margin: 0; }
+  .keys { margin: 0; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.875rem; line-height: 1.7; }
+  .keys kbd { padding: 1px 5px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--bg); color: var(--ink); font-size: 0.875rem; }
+  @media (pointer: coarse), (max-width: 650px) { .keys { display: none; } }
+  .fleet-empty { padding: 32px 24px; border: 1px dashed var(--line-strong); border-radius: 12px; text-align: center; }
   .fleet-empty p { margin: 0 0 12px; color: var(--muted); }
-  .machine-grid { display: grid; gap: 10px; }
-  .added-note { margin: 2px 0 0; color: var(--good); font-size: 0.875rem; font-weight: 600; }
-  .machine.just-added { border-color: var(--good); animation: just-added 6s ease-out; }
-  @keyframes just-added { from { background: color-mix(in srgb, var(--good) 22%, var(--card)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 45%, transparent); } to { background: var(--card); box-shadow: var(--shadow); } }
-  @media (prefers-reduced-motion: reduce) { .machine.just-added { animation: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 45%, transparent); } }
-  .machine { display: grid; gap: 8px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); min-width: 0; }
-  .machine-head { display: grid; grid-template-columns: minmax(0, 13rem) minmax(0, 1fr) auto; align-items: center; gap: 8px 16px; }
-  .identity { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
-  .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; margin-top: 5px; background: var(--muted); }
-  .dot.offline { background: transparent; border: 2px solid var(--muted); }
+
+  .machine-list { border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+  .machine { min-width: 0; scroll-margin: 24px 0 120px; }
+  .machine + .machine { border-top: 1px solid var(--line-soft); }
+  .machine:first-child, .machine:first-child .machine-head { border-top-left-radius: 11px; border-top-right-radius: 11px; }
+  .machine:last-child { border-bottom-left-radius: 11px; border-bottom-right-radius: 11px; }
+  .machine.open { background: var(--bg-sunk); }
+  .machine.ticked { background: var(--accent-wash); }
+  .machine.just-added { animation: just-added 6s ease-out; }
+  @keyframes just-added { from { background: color-mix(in srgb, var(--good) 22%, var(--card)); } }
+
+  /* The whole row opens the machine: its name's button covers it, and the row's own controls sit above that. */
+  .machine-head {
+    position: relative; display: grid; align-items: center; gap: 0 14px; min-height: 68px; padding: 10px 12px 10px 16px;
+    grid-template-columns: 20px minmax(0, 1fr) minmax(0, 1.15fr) 186px 84px 40px;
+    grid-template-areas: 'dot who status meters quick menu';
+  }
+  .no-terminals .machine-head { grid-template-columns: 20px minmax(0, 1fr) minmax(0, 1.15fr) 186px 40px; grid-template-areas: 'dot who status meters menu'; }
+  .machine-head.picking { padding-left: 52px; }
+  .machine-head:has(.name:hover) { background: color-mix(in srgb, var(--bg-sunk) 60%, transparent); }
+  .pick { position: absolute; left: 4px; top: 50%; transform: translateY(-50%); z-index: 1; display: grid; place-items: center; width: 44px; height: 44px; cursor: pointer; }
+  .pick input { width: 18px; height: 18px; margin: 0; }
+  .dot { grid-area: dot; justify-self: center; width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+  .dot.online { background: var(--good); }
   .dot.paused { background: var(--warn); }
-  .dot.current { background: var(--good); }
-  .dot.stale { background: var(--warn, #b45309); }
-  .dot.partial { background: var(--bad); }
-  .dot.empty { background: var(--line); }
-  h3 { margin: 0; font: 500 1.2rem/1.15 var(--serif); letter-spacing: -0.02em; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .alias { margin: 3px 0 0; color: var(--muted); font-size: 0.875rem; overflow-wrap: anywhere; }
-  .badge { flex: none; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); font-size: 0.875rem; font-variant-numeric: tabular-nums; }
-  .badge.current { color: var(--good); border-color: color-mix(in srgb, var(--good) 35%, var(--line)); }
-  .badge.stale { color: var(--accent-text); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
-  .badge.partial { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 35%, var(--line)); }
-  .meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; padding-left: 19px; color: var(--muted); font-size: 0.875rem; }
-  .meta strong { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
-  .live.online { color: var(--good); }
-  .live.paused { color: var(--warn); }
-  .live.offline { color: var(--muted); }
-  .build { color: var(--ink); }
-  /* One status, said once: the label carries the colour only when something needs a person. Healthy rows stay calm. */
-  .status { display: grid; gap: 2px; min-width: 0; }
-  .status p { margin: 0; overflow-wrap: anywhere; }
-  .status-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 0.875rem; }
-  .status-detail { color: var(--muted); font-size: 0.875rem; line-height: 1.45; }
-  .sync-link { color: inherit; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
-  .sync-link:hover { color: var(--ink); }
-  .status.attention .status-line strong { color: var(--bad); }
-  .status.review .status-line strong { color: var(--warn); }
-  .status.action .status-line strong { color: var(--accent-text); }
-  .status.setup .status-line strong { color: var(--muted); }
-  .sync-pulse { display: none; width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--accent); }
-  .sync-pulse.live { display: inline-block; animation: sync-pulse 1.4s ease-in-out infinite; }
-  @keyframes sync-pulse { 50% { opacity: 0.35; transform: scale(0.8); } }
-  .head-actions { display: flex; align-items: center; gap: 6px; justify-self: end; }
-  .head-actions .btn { min-height: 36px; padding: 6px 12px; font-size: 0.875rem; }
-  .sync-menu { position: relative; }
-  .sync-menu > summary { list-style: none; display: grid; place-items: center; width: 38px; height: 38px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--card); color: var(--muted); cursor: pointer; }
+  .dot.offline { background: transparent; border: 2px solid var(--muted); }
+  .dot.empty { background: var(--line-strong); }
+  .mark { flex: none; width: 20px; height: 20px; display: grid; place-items: center; border: 1px solid currentColor; border-radius: 50%; font-size: 0.875rem; font-weight: 700; }
+  .head-mark { grid-area: dot; color: var(--muted); }
+  .who { grid-area: who; min-width: 0; }
+  h3 { margin: 0; font: 600 1.125rem/1.25 var(--serif); letter-spacing: -0.01em; }
+  .name { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+  .name::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+  .name:focus-visible { outline: none; }
+  .name:focus-visible::after { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 8px; }
+  .open .name { color: var(--accent-text); }
+  .sub, .notes { margin: 0; color: var(--muted); font-size: 0.875rem; line-height: 1.4; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .added-note { margin: 0; color: var(--good); font-size: 0.875rem; font-weight: 600; }
+
+  /* One status, said once: the label carries colour only when something needs a person. Healthy rows stay calm. */
+  .status { grid-area: status; min-width: 0; }
+  .status-line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin: 0; font-size: 0.9375rem; line-height: 1.4; overflow-wrap: anywhere; }
+  .status-line strong { font-weight: 500; }
+  .status.attention strong { color: var(--bad); font-weight: 600; }
+  .status.synced strong, .status.setup strong { color: var(--muted); }
+  .notes { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .notes span + span::before { content: '·'; margin: 0 6px; }
+  .notes.warn { color: var(--warn); font-weight: 500; }
+  .badge { padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); font-size: 0.875rem; }
+  .sync-pulse { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--info); animation: sync-pulse 1.4s ease-in-out infinite; }
+  @keyframes sync-pulse { 50% { opacity: 0.35; } }
+
+  .meters { grid-area: meters; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0; font-size: 0.875rem; line-height: 1.35; font-variant-numeric: tabular-nums; }
+  .meters dt { color: var(--muted); }
+  .meters dd { margin: 0; color: var(--ink); font-weight: 500; }
+  .bar { display: block; height: 3px; margin-top: 4px; border-radius: 999px; background: var(--line); overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--muted); }
+  .high dd { color: var(--warn); font-weight: 600; }
+  .high .bar i { background: var(--warn); }
+  .last-known dd { color: var(--muted); }
+
+  .quick { grid-area: quick; position: relative; z-index: 1; display: flex; gap: 4px; }
+  .quick .btn { width: 40px; min-height: 40px; padding: 0; border-color: transparent; background: none; color: var(--muted); }
+  .quick .btn:hover:not(:disabled) { color: var(--ink); border-color: var(--line-strong); background: var(--card); }
+  .sync-menu { grid-area: menu; position: relative; z-index: 1; }
+  .sync-menu[open] { z-index: 21; }
+  .sync-menu > summary { list-style: none; display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid transparent; border-radius: 8px; color: var(--muted); cursor: pointer; }
   .sync-menu > summary::-webkit-details-marker { display: none; }
-  .sync-menu > summary:hover, .sync-menu[open] > summary { color: var(--ink); border-color: var(--muted); }
-  .sync-menu > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .sync-menu > summary:hover, .sync-menu[open] > summary { color: var(--ink); border-color: var(--line-strong); background: var(--card); }
   .sync-menu-panel { position: absolute; z-index: 20; right: 0; top: calc(100% + 6px); display: grid; min-width: 214px; padding: 6px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--card-raised); box-shadow: var(--shadow); }
-  .sync-menu-panel a, .sync-menu-panel button { display: block; width: 100%; padding: 8px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); font: inherit; font-size: 0.875rem; text-align: left; text-decoration: none; cursor: pointer; }
-  .sync-menu-panel a:hover, .sync-menu-panel button:hover:not(:disabled) { background: var(--tint); }
-  .sync-menu-panel button:disabled { color: var(--muted); cursor: default; }
-  .legacy { display: grid; gap: 6px; color: var(--ink); font-size: 0.875rem; line-height: 1.5; }
+  .sync-menu-panel a, .sync-menu-panel button { display: block; width: 100%; padding: 8px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--ink); font: inherit; font-size: 0.875rem; text-align: left; text-decoration: none; cursor: pointer; }
+  .sync-menu-panel a:hover, .sync-menu-panel button:hover { background: var(--tint); }
+
+  .compact .machine-head { min-height: 48px; padding-block: 4px; }
+  .compact .sub, .compact .bar { display: none; }
+  .compact .status { display: flex; flex-wrap: wrap; gap: 0 10px; align-items: baseline; }
+  .compact .notes { -webkit-line-clamp: 1; line-clamp: 1; }
+
+  .legacy-note { display: grid; gap: 6px; font-size: 0.875rem; line-height: 1.5; }
   .legacy-line { margin: 0; display: flex; gap: 8px; align-items: flex-start; color: var(--warn); font-weight: 500; }
-  .legacy .mark { flex: none; width: 20px; height: 20px; display: grid; place-items: center; border: 1px solid currentColor; border-radius: 50%; font-size: 0.875rem; font-weight: 700; }
-  /* Locked is a fact, not a warning: the same mark and disclosure as the legacy note, in the quiet colour. */
-  .locked .legacy-line, .locked .running { color: var(--muted); }
-  .locked .running { margin: 0; }
-  .locked code { font: 0.875rem var(--mono); color: var(--ink); }
-  .head-mark { flex: none; width: 20px; height: 20px; display: grid; place-items: center; border: 1px solid var(--muted); border-radius: 50%; color: var(--muted); font-size: 0.875rem; font-weight: 700; }
-  .badge.locked-badge { color: var(--muted); }
   .legacy-cmd { margin: 0 0 10px; padding: 10px 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; font: 0.875rem/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
   .legacy-hint { margin: -4px 0 10px; color: var(--muted); }
-  .legacy-note { margin: 0 0 14px; }
   .legacy-why { margin: 0; color: var(--muted); }
   .legacy-how > summary { cursor: pointer; display: list-item; padding: 6px 0; color: var(--muted); }
   .legacy-how > p { margin: 6px 0 10px; color: var(--muted); overflow-wrap: anywhere; }
-  @media (pointer: coarse) { .legacy-how > summary { padding: 12px 0; } .legacy .btn { min-height: 44px; } }
-  .start-reason { margin: 0 0 0 19px; color: var(--muted); font-size: 0.875rem; line-height: 1.5; overflow-wrap: anywhere; }
-  .agent-list { margin-left: 19px; }
-  .agent-list > summary { display: flex; align-items: center; gap: 12px; min-height: 34px; cursor: pointer; font-size: 0.875rem; font-weight: 500; color: var(--muted); }
-  .agent-list > summary::after { content: ''; width: 7px; height: 7px; flex: none; margin-right: 4px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); transition: transform 160ms ease; }
-  .agent-list[open] > summary::after { transform: rotate(-135deg); }
-  .agent-list ul { list-style: none; display: grid; gap: 0; padding: 0; margin: 8px 0 0; }
-  .agent-list li { display: flex; align-items: flex-start; gap: 9px; padding: 10px 0; border-top: 1px solid var(--line); }
-  .agent-copy { display: grid; gap: 2px; min-width: 0; flex: 1; }
-  .agent-copy strong { font-size: 0.875rem; overflow-wrap: anywhere; }
-  .agent-copy small { color: var(--muted); font-size: 0.875rem; line-height: 1.45; overflow-wrap: anywhere; }
-  .scope-state { flex: none; color: var(--muted); font-size: 0.875rem; }
-  .scan-only { opacity: 0.82; }
-  .empty-row { color: var(--muted); font-size: 0.875rem; }
-  .agent-links { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 8px; }
-    @media (max-width: 650px) {
-    .fleet-tools { gap: 10px; }
-    .fleet-search, .fleet-status { flex-basis: 100%; }
+
+  /* Beside its panel on a laptop the list is about 700 px: the figures stand closer and the status has the room. */
+  @media (min-width: 1200px) and (max-width: 1360px) {
+    .split:has(:global(.split-detail)) .machine-head { grid-template-columns: 20px minmax(0, 1fr) minmax(0, 1.1fr) 150px 84px 40px; gap: 0 10px; }
+    .split:has(:global(.split-detail)) .meters { gap: 8px; }
   }
-  @media (pointer: coarse) { .fleet-status select { min-height: 44px; } }
+  /* A tablet or phone: a row's buttons share its first line, which leaves the launcher a gap between rows to rest in. */
   @media (max-width: 860px) {
-    .machine-head { grid-template-columns: minmax(0, 1fr); }
-    .head-actions { justify-self: stretch; }
-    .head-actions .btn { flex: 1 1 auto; }
+    .machine-head, .no-terminals .machine-head { grid-template-columns: 20px minmax(0, 1fr) auto 44px; grid-template-areas: 'dot who quick menu' '. status status status' '. meters meters meters'; gap: 2px 10px; padding: 8px 8px 10px 12px; }
+    .no-terminals .machine-head { grid-template-areas: 'dot who who menu' '. status status status' '. meters meters meters'; }
+    .machine-head.picking { padding-left: 48px; }
+    .pick { top: 30px; }
+    .meters { max-width: 260px; margin-top: 4px; }
+    .quick { justify-self: end; align-self: center; }
+    .compact .meters { margin-top: 0; }
   }
-  @media (max-width: 560px) {
-    .machine { padding: 12px; }
-    .meta, .start-reason, .agent-list, .vm-host { margin-left: 0; padding-left: 0; }
+  @media (max-width: 760px) {
+    .fleet-tools { gap: 8px; }
+    .fleet-search { flex: 1 1 140px; max-width: none; }
+    .chips { order: 3; flex-basis: 100%; }
+    .chip { padding: 0 10px; }
   }
-  /* Touch: every control on a card is a finger-sized (44 px) target. */
+  @media (max-width: 650px) {
+    .machine-head, .no-terminals .machine-head { column-gap: 6px; }
+    .updated { flex-basis: 100%; margin-left: 0; }
+  }
+  /* Touch: every control on a row is a finger-sized (44 px) target. */
+  @media (pointer: coarse), (max-width: 650px) { .fleet-search input, .chip, .pick-mode { min-height: 44px; } }
   @media (pointer: coarse) {
-    .fleet-search input { min-height: 44px; }
-    .head-actions .btn { min-height: 44px; }
+    .name { margin-block: -11px; border: solid transparent; border-width: 11px 0; }
+    .quick .btn { width: 44px; min-height: 44px; }
     .sync-menu > summary { width: 44px; height: 44px; }
     .sync-menu-panel a, .sync-menu-panel button { min-height: 44px; }
-    .agent-list > summary { min-height: 44px; }
-    .machine :global(.updater .btn) { min-height: 44px; }
-    .sync-link { display: inline-block; padding: 12px 0; }
+    .legacy-how > summary { padding: 12px 0; }
+    .machine-head { grid-template-columns: 20px minmax(0, 1fr) minmax(0, 1.15fr) 186px 92px 44px; }
+    .no-terminals .machine-head { grid-template-columns: 20px minmax(0, 1fr) minmax(0, 1.15fr) 186px 44px; }
+  }
+  @media (pointer: coarse) and (max-width: 860px) {
+    .machine-head, .no-terminals .machine-head { grid-template-columns: 20px minmax(0, 1fr) auto 44px; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .sync-pulse.live { animation: none; }
-    }
-  .health-fold{margin:0 16px}.health-fold>summary{display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer;color:var(--muted);font-size:0.875rem;font-variant-numeric:tabular-nums;list-style:none}.health-fold>summary::-webkit-details-marker{display:none}
-  .health-fold>summary::after{content:'';width:7px;height:7px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg);margin-left:4px;flex:none;transition:transform 160ms ease}.health-fold[open]>summary::after{transform:rotate(-135deg)}
-  .health-fold>summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
-  @media(pointer:coarse){.agent-list>summary{min-height:44px}}
+    .sync-pulse { animation: none; }
+    .machine.just-added { animation: none; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--good) 45%, transparent); }
+  }
 </style>

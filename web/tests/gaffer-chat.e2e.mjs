@@ -405,6 +405,25 @@ try{
   await w.page.reload();await w.page.getByRole('button',{name:'Ask Gaffer',exact:true}).click();await expect(panel(w.page).getByRole('region',{name:'Before I can start work for you'})).toHaveCount(0)
   expect(w.errors).toEqual([]);await w.context.close()
  }
+ // With the panel closed the launcher's face goes on thinking until the reply is written, then stops asking after it.
+ {
+  const w=await open({seed:true});let reads=0;w.page.on('request',r=>{if(/\/gaffer\/conversations(\?|\/|$)/.test(r.url()))reads++})
+  const face=w.page.locator('.gaffer-launcher .companion-face')
+  await w.page.clock.install()
+  await show(w)
+  await panel(w.page).getByLabel('Message Gaffer').fill('Carry on without me');await panel(w.page).getByLabel('Message Gaffer').press('Enter')
+  await expect(panel(w.page).getByRole('button',{name:'Cancel answer',exact:true})).toBeVisible()
+  // Only the newest reply's face is alive; the ones above it sit still.
+  await expect(panel(w.page).locator('.companion-face')).toHaveCount(2)
+  expect(await panel(w.page).locator('.companion-face').evaluateAll(faces=>faces.map(f=>f.dataset.mood))).toEqual(['','thinking'])
+  await panel(w.page).getByRole('button',{name:'Close Gaffer',exact:true}).click()
+  await expect(face).toHaveAttribute('data-mood','thinking')
+  await w.page.clock.runFor(5_100);await expect(face).toHaveAttribute('data-mood','thinking')
+  const view=[...w.box.conversations.values()][0];Object.assign(view.turns.at(-1),{state:'completed',answer:'Done while you were away.',finishedAt:now+1000});view.conversation.revision++
+  await w.page.clock.runFor(5_100);await expect(face).toHaveAttribute('data-mood','')
+  const after=reads;expect(after).toBeGreaterThan(0);await w.page.clock.runFor(16_000);expect(reads).toBe(after)
+  expect(w.errors).toEqual([]);await w.context.close()
+ }
  for(const status of [{user:{id:2,name:'Reader',email:'reader@example.test',role:'viewer'}},{mode:'none',user:null},{mode:'accounts',user:null}]){
   const w=await open({status});await w.page.goto(base+'/');await expect(w.page.getByRole('button',{name:'Ask Gaffer',exact:true})).toHaveCount(0);await w.context.close()
  }

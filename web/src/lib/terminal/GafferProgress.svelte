@@ -104,6 +104,8 @@
   })
   $effect(() => {
     const phase = view.phase, turn = view.turnKey, visible = view.visible
+    // A turn that ends with nothing to look at earns a thumbs up; anything else keeps the plain greeting.
+    const clean = phase === 'idle' && !!summary && !!summary.handover && verdict === 'Over to you'
     const confirmed = replayed && chat.connection === 'open', returning = pendingReturn, isHidden = hidden
     untrack(() => {
       // Stream replay can briefly remove the prompt. Only a confirmed new prompt restarts the timer.
@@ -118,8 +120,9 @@
         const continuePerformance = keepWelcomeBrew || (ambient && gafferMayPerform(phase) && !waking)
         if (waking) nextGestureAt = Date.now() + gafferPerformanceGap(phase)
         if (!continuePerformance) stopGesture()
+        const finished = clean && confirmed && !!lastPhase && gafferMayPerform(lastPhase)
         quote = gafferQuote(phase, agent, quote); lastPhase = phase; quoteAt = Date.now()
-        if (!continuePerformance && visible && (needsYou || phase === 'error' || Date.now() - lastGestureAt >= 5_000)) gesture(gafferGesture(phase))
+        if (!continuePerformance && visible && (needsYou || finished || phase === 'error' || Date.now() - lastGestureAt >= 5_000)) gesture(finished ? 'thumbs-up' : gafferGesture(phase))
       }
       if (visible && view.active && !observedAt) observedAt = Date.now()
       // Never infer completion or a tea break while history is still replaying.

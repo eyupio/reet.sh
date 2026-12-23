@@ -53,6 +53,22 @@ try {
   await page.getByRole('button', { name: 'Editing', exact: true }).click()
   await page.clock.fastForward(100)
   await expect(card).toHaveAttribute('data-phase', 'editing')
+  // A turn that ends with a handover and nothing to look at earns a thumbs up, however short the reply; one with a failed step does not.
+  const finish = (seq, status) => page.evaluate(({ seq, status }) => {
+    window.__gaffer.emit({ seq, kind: 'user', text: 'One more change.' })
+    window.__gaffer.emit({ seq: seq + 1, kind: 'status', state: 'working' })
+    window.__gaffer.emit({ seq: seq + 2, kind: 'tool', toolCallId: `edit-${seq}`, toolKind: 'edit', path: '/project/last.ts', status })
+    window.__gaffer.emit({ seq: seq + 3, kind: 'agent', messageId: `done-${seq}`, text: 'The change is ready to review.' })
+  }, { seq, status })
+  for (const [seq, status, reaction] of [[2000, 'completed', 'thumbs-up'], [2100, 'failed', 'tip-cap']]) {
+    await finish(seq, status)
+    await expect(card).toHaveAttribute('data-phase', 'responding')
+    if (reaction === 'tip-cap') await page.clock.fastForward(6_000)
+    await page.evaluate(seq => window.__gaffer.emit({ seq: seq + 4, kind: 'status', state: 'idle' }), seq)
+    await expect(card).toHaveAttribute('data-phase', 'idle')
+    await expect(avatar).toHaveAttribute('data-reaction', reaction)
+    await page.clock.fastForward(4_000)
+  }
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.clock.fastForward(35_000)
   await expect(avatar).toHaveAttribute('data-reaction', '')

@@ -5,6 +5,8 @@
   import type { Snippet } from 'svelte'
   import { getBuildInfo, getSyncState, loadSyncSkills, mergeMachines, forgetMachine, listSetupProfiles, type SyncSkills, type SetupProfileSummary, type SyncState, type SyncEnvironment } from './api'
   import CopyButton from './CopyButton.svelte'
+  import Icon from './Icon.svelte'
+  import ToolMenu from './ToolMenu.svelte'
   import MachineSetup from './MachineSetup.svelte'
   import MachineFleet from './MachineFleet.svelte'
   import AddMachineDialog from './AddMachineDialog.svelte'
@@ -16,7 +18,7 @@
   import { agoLabel } from './time'
   import { formatWhen } from './time'
 
-  let { canWrite, accounts=false, terminalAccess=false, monitorAccess=false, timeZone = '', dateFormat = 'locale', tokenSetup, startConnect = false, onsignedout }: { canWrite: boolean; accounts?: boolean; terminalAccess?:boolean;monitorAccess?:boolean;timeZone?: string; dateFormat?: string; tokenSetup?: Snippet; startConnect?: boolean; onsignedout?: (e: unknown) => void } = $props()
+  let { canWrite, accounts=false, terminalAccess=false, monitorAccess=false, timeZone = '', dateFormat = 'locale', tokenSetup, header, startConnect = false, onsignedout }: { canWrite: boolean; accounts?: boolean; terminalAccess?:boolean;monitorAccess?:boolean;timeZone?: string; dateFormat?: string; tokenSetup?: Snippet; /** The page's own header, given this page's buttons to put in it; without one they sit above the machines. */ header?: Snippet<[Snippet]>; startConnect?: boolean; onsignedout?: (e: unknown) => void } = $props()
 
   let skills = $state<SyncSkills | null>(null)
   let syncState = $state<SyncState>({ environments: [] })
@@ -229,17 +231,25 @@
   })
 </script>
 
+{#snippet tools()}
+  {#if canAdd}<button class="btn primary" type="button" data-add-machine onclick={(event) => openJoin(event.currentTarget)}><Icon name="plus" size={16} />Add a machine</button>
+  {:else if canWrite}<button class="btn" type="button" onclick={() => openSetup()}>Connect a machine</button>{/if}
+  <ToolMenu label="More for machines" icon="more" iconOnly>
+    {#snippet children(close)}
+      <div class="menu">
+        {#if canAdd && visibleMachines.length}<button type="button" onclick={() => { close(); importSource = { environmentId: '', name: '' } }}>Import a machine skill…</button>{/if}
+        <button type="button" onclick={() => { close(); void load() }} disabled={loading || busy}>{loading ? 'Refreshing…' : 'Refresh status'}</button>
+        {#if canWrite && !canAdd && visibleMachines.length}<p class="hint">Importing a skill from a machine needs an account.</p>{/if}
+      </div>
+    {/snippet}
+  </ToolMenu>
+{/snippet}
+
+{@render header?.(tools)}
 <section class="sync" aria-labelledby="sync-title">
   <h2 class="vh" id="sync-title">Machines</h2>
-  <div class="page-tools">
-    {#if canAdd}<button class="btn primary" type="button" data-add-machine onclick={(event) => openJoin(event.currentTarget)}>Add a machine</button>{/if}
-    {#if canWrite && !canAdd}<button class="btn" type="button" onclick={() => openSetup()}>Connect a machine</button>{/if}
-    {#if !canWrite}<p class="hint viewer-note">Your account can look but not add machines. Ask an owner or editor to add one.</p>{/if}
-    {#if canAdd && visibleMachines.length}<button class="btn quiet" type="button" onclick={() => (importSource = { environmentId: '', name: '' })}>Import a machine skill…</button>{/if}
-    {#if canWrite && !canAdd && visibleMachines.length}<p class="hint">Importing a skill from a machine needs an account.</p>{/if}
-    <button class="btn quiet" type="button" onclick={() => load()} disabled={loading || busy}>{loading ? 'Refreshing…' : 'Refresh status'}</button>
-    <p class="hint tools-status">{#if loading && !loaded}Reading your machines…{:else if lastRefresh}Updated {agoLabel(lastRefresh)}. This page refreshes itself.{/if}</p>
-  </div>
+  {#if !header}<div class="page-tools">{@render tools()}</div>{/if}
+  {#if !canWrite}<p class="hint viewer-note">Your account can look but not add machines. Ask an owner or editor to add one.</p>{/if}
   {#if focusedMachine}<p class="hint machine-focus"><a href="/machines">All machines</a> / <strong>{focusedMachine.host}</strong></p>{:else if focusHost && !loading}<p class="hint">No machine named {focusHost} is connected. <a href="/machines">Show all machines</a>.</p>{/if}
   <div class="banners">
     {#if error}<p class="error" role="alert">{error}</p>{/if}
@@ -248,7 +258,7 @@
     {#if loading && !loaded}
       <Skeleton label="Reading your machines…" shape="cards" count={2} height="150px" />
     {:else if visibleMachines.length || (loaded && monitorAccess)}
-      <MachineFleet machines={visibleMachines} snapshot={syncState} {skills} {site} {canWrite} {accounts} {timeZone} {dateFormat} {terminalAccess} {monitorAccess} onjoin={canAdd ? openJoin : undefined} oncopy={canAdd ? environmentId => (importSource = { environmentId, name: '' }) : undefined} highlight={justAdded} onupdate={updateState} onerror={actionFailed} {onsignedout} onnotice={notify} />
+      <MachineFleet machines={visibleMachines} snapshot={syncState} {skills} {site} {canWrite} {accounts} {timeZone} {dateFormat} {terminalAccess} {monitorAccess} onjoin={canAdd ? openJoin : undefined} oncopy={canAdd ? environmentId => (importSource = { environmentId, name: '' }) : undefined} highlight={justAdded} updated={lastRefresh ? agoLabel(lastRefresh) : ''} onupdate={updateState} onerror={actionFailed} {onsignedout} onnotice={notify} />
     {/if}
     {#if loaded && !visibleMachines.length}
       <section class="sync-empty" aria-labelledby="machines-empty-title">
@@ -324,9 +334,12 @@
   .sync-empty h3 { margin: 0 0 12px; font: 500 1.3rem/1.2 var(--serif); letter-spacing: -0.02em; }
   .sync-empty p { margin: 12px 0 0; max-width: 60ch; color: var(--muted); font-size: 0.875rem; line-height: 1.6; }
   /* No frame of its own: the rows are the cards, and a card around cards is a second layer with nothing to say. */
-  .sync { margin-top: 20px; }
-  .page-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-  .tools-status { flex: 1 1 240px; margin: 0; text-align: right; font-size: 0.875rem; }
+  .sync { margin-top: 0; }
+  .page-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .menu { display: grid; margin: -8px; }
+  .menu button { min-height: 40px; padding: 0 10px; border: 0; border-radius: 6px; background: none; font-size: 0.9375rem; text-align: left; cursor: pointer; }
+  .menu button:hover:not(:disabled) { background: var(--tint); }
+  .menu .hint { margin: 4px 10px 6px; }
   .hint { color: var(--muted); font-size: 0.875rem; margin: 6px 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
   .machine-focus a { color: var(--accent-text); }
   .machine-focus strong { color: var(--ink); }
@@ -340,13 +353,11 @@
   pre { flex: 1 1 260px; min-width: 0; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 0.875rem/1.6 var(--mono); }
   .advanced-fleet { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 12px; }
   .advanced-fleet > summary { cursor: pointer; min-height: 32px; color: var(--muted); font-weight: 600; font-size: 0.875rem; }
-  @media (pointer: coarse) { .advanced-fleet > summary, .maintenance > summary { padding: 12px 0; } }
+  @media (pointer: coarse) { .advanced-fleet > summary, .maintenance > summary { padding: 12px 0; } .menu button { min-height: 44px; } }
   .banners { display: contents; }
   .error { padding: 12px; border: 1px solid var(--bad); border-radius: 8px; overflow-wrap: anywhere; }
   @media (max-width: 560px) {
     .command { align-items: stretch; }
     .command :global(button) { width: 100%; }
-    .page-tools .btn { flex: 1 1 auto; }
-    .tools-status { text-align: left; }
   }
 </style>

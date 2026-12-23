@@ -879,7 +879,8 @@ try{
    await locator.evaluate(el=>el.scrollIntoView({block:'center'}))
    return locator.evaluate(el=>el.scrollHeight<=el.clientHeight+1 && document.elementFromPoint(el.getBoundingClientRect().left+20,innerHeight/2)===el)
   }
-  await locator.evaluate(el=>el.scrollIntoView({block:'center'}))
+  // Two frames after the scroll: the floating launcher moves off a row's buttons in the frame that follows it.
+  await locator.evaluate(el=>{el.scrollIntoView({block:'center'});return new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r())))})
   return locator.evaluate(el=>{const r=el.getBoundingClientRect(),top=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return r.width>0&&r.left>=-1&&r.right<=innerWidth+1&&r.top>=-1&&r.bottom<=innerHeight+1&&(top===el||el.contains(top))||`${el.tagName}#${el.id} at ${Math.round(r.left)},${Math.round(r.top)}-${Math.round(r.right)},${Math.round(r.bottom)} in ${innerWidth}x${innerHeight}, under ${top?.tagName}.${top?.className}`})
  }
  const surfaces={}

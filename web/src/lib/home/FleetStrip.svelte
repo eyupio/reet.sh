@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte'
   import { reporting, worktreesInUse, type FleetCard } from '../home'
+  import { OS_NAMES } from '../machines'
   import { bytes } from '../terminal/health'
 
   // One card per enrolled machine in the person's machine order, then Add a machine. Every figure is labelled with what it
@@ -44,8 +45,7 @@
     if (c.os) parts.push(osLabel(c))
     return parts.join(', ')
   }
-  const osNames: Record<string, string> = { linux: 'Linux', darwin: 'macOS', windows: 'Windows' }
-  const osName = (os: string) => osNames[os] ?? os
+  const osName = (os: string) => OS_NAMES[os] ?? os
   const osLabel = (c: FleetCard) => osName(c.os) + (c.osVersion ? ` ${c.osVersion}` : '')
   const load = (r: { percent: number | null }) => r.percent === null ? 'muted' : r.percent >= 80 ? 'warn' : 'good'
   const diskText = (c: FleetCard) => c.disk.availableBytes === null ? 'No reading' : `${bytes(c.disk.availableBytes)} free`

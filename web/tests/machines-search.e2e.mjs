@@ -1,6 +1,6 @@
 // Machines can be found by host, saved alias or a skill any scope reported, without leaving the page.
 import { chromium, expect } from '@playwright/test'
-import { openWorkspace } from './helpers/workspace.mjs'
+import { openMachine, openWorkspace } from './helpers/workspace.mjs'
 
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] })
@@ -79,6 +79,7 @@ try {
       const queued = { ...upgradeSync, updateJobs: [{ id: 'upgrade-a', agentId: 'a', kind: 'update', status: 'queued', revision: 'latest', createdAt: now, updatedAt: now }] }
       const { context, page, errors } = await open({ width, sync: upgradeSync, routes: { '/api/v2/sync/agents/update': queued } })
       await page.goto(`${base}/machines`)
+      await openMachine(page.getByRole('article', { name: 'dev-laptop' }), 'Overview')
       const panel = page.locator('[data-agent-update="a"]')
       await panel.getByRole('button', { name: /Review update/ }).click()
       await page.getByRole('dialog').getByRole('button', { name: /Update to/ }).click()

@@ -1,4 +1,5 @@
 import { chromium, expect } from '@playwright/test'
+import { openMachine } from './helpers/workspace.mjs'
 const base=process.env.REET_UI_URL||'http://127.0.0.1:4173'
 const SITE=new URL(base).origin
 const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||'/usr/bin/chromium',args:['--no-sandbox']})
@@ -511,7 +512,7 @@ try{
   await expect(card('lathe')).toHaveClass(/just-added/)
   await expect(card('lathe')).toContainText('Just added')
   // The next step is named, and its button is the card's main action while it is highlighted.
-  await expect(card('lathe')).toContainText('Review its skill settings below.')
+  await expect(card('lathe')).toContainText('Review its skill settings under Skills.')
   await expect(card('lathe').getByRole('link',{name:'View sync status',exact:true})).toHaveAttribute('href','/sync')
   await expect(card('lathe').getByRole('button',{name:'Skills on this machine',exact:true})).toHaveCount(0)
   await expect(card('workstation')).not.toHaveClass(/just-added/)
@@ -684,6 +685,7 @@ try{
  {
   agents=agents.map(a=>a.id==='agent-ws'?{...a,legacyToken:true}:a)
   await page.goto(`${base}/machines`)
+  await openMachine(card('workstation'))
   await expect(card('workstation').locator('[data-legacy-token]')).toBeVisible()
   await card('workstation').getByRole('button',{name:'Enrol again: workstation'}).click()
   const reenrol='reet agent enroll --again'

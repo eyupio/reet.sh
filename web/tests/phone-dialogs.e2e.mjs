@@ -61,7 +61,7 @@ const switchTui = async page => { await page.getByRole('button',{name:'Session a
 const DIALOGS = [
  {name:'start agent', launch:true, path:'/machines', open:p => card(p, 'Start an agent').click(), field:'textarea', sheet:'full', both:true},
  {name:'add machine', path:'/machines#add-machine', field:TEXT, sheet:'full'},
- {name:'skill imports', path:'/machines', open:press('Import a machine skill…'), sheet:'full'},
+ {name:'skill imports', path:'/machines', open:async p => { await press('More for machines')(p); await press('Import a machine skill…')(p) }, sheet:'full'},
  {name:'machine commands', path:'/machines', open:cardMenu('Commands…'), primary:'Open compare & sync', sheet:'full'},
  {name:'machine settings', path:'/machines', open:cardMenu('Settings…'), primary:'Remove machine…', sheet:'full', check:async page => {
   const d=page.locator('dialog[open]').last()

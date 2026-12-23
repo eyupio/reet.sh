@@ -777,9 +777,9 @@
 
   {#if loading}<p role="status">Reading the factory…</p>
   {:else if error && !records.length}<div class="empty"><h2>The factory could not be read.</h2><p>Nothing is shown because nothing was read, not because there is nothing. The page tries again by itself every few seconds.</p><button class="btn" type="button" onclick={() => { loading = true; void load() }}>Try again now</button></div>
-  {:else if scope && !listed.length}<div class="empty"><h2>Nothing in {scopeName} yet.</h2><p>{scope.kind === 'project' ? 'Create an outcome to plan and track work for this project.' : 'No outcome has been started in this group’s projects.'}</p>{#if scope.kind === 'project'}<button class="btn primary" type="button" onclick={() => openOutcome()}>New Factory outcome in {scopeName}</button>{/if}</div>
-  {:else if !listed.length && shelved.length}<div class="empty"><h2>Nothing on the floor.</h2><p>Every outcome is archived. Show archived to look at them or bring one back.</p></div>
-  {:else if !records.length}<FactoryWelcome bind:this={welcome} onstart={() => openOutcome()} />
+  {:else if scope && !listed.length}<div class="empty"><GafferCompanionAvatar size={56}/><h2>Nothing in {scopeName} yet.</h2><p>{scope.kind === 'project' ? 'Create an outcome to plan and track work for this project.' : 'No outcome has been started in this group’s projects.'}</p>{#if scope.kind === 'project'}<button class="btn primary" type="button" onclick={() => openOutcome()}>New Factory outcome in {scopeName}</button>{/if}</div>
+  {:else if !listed.length && shelved.length}<div class="empty"><GafferCompanionAvatar size={56} mood="asleep"/><h2>Nothing on the floor.</h2><p>Every outcome is archived. Show archived to look at them or bring one back.</p></div>
+  {:else if !records.length}<FactoryWelcome bind:this={welcome} face={ready} onstart={() => openOutcome()} />
   {:else}
     <div class="board">
       {#if !detailOpen}<div class="list">

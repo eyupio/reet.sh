@@ -8,7 +8,7 @@ import { compileModule } from 'svelte/compiler'
 // newer one. The state is compiled as the app builds it (a .svelte.ts module); its imports are stood in for.
 const dataUrl = code => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`
 const api = dataUrl(`export class UnauthorizedError extends Error {}\nexport const loadSkillsPage = status => globalThis.__skillsRead(status)`)
-const skillsPage = dataUrl('export const healthLine = () => ({ tone: "ok" }); export const matchesSearch = () => true')
+const skillsPage = dataUrl('export const healthLine = () => ({ tone: "ok" }); export const matchesSearch = () => true; export const sourceLabel = () => ""')
 const source = ts.transpileModule(readFileSync(new URL('./skillsState.svelte.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
 const compiled = compileModule(source, { generate: 'client', filename: 'skillsState.svelte.js' }).js.code
   .replace("'svelte/internal/client'", JSON.stringify(import.meta.resolve('svelte/internal/client')))

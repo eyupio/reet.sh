@@ -1,7 +1,7 @@
 import type { GafferPhase } from './gafferProgress'
 
 export type GafferPose = 'duty' | 'tea' | 'asleep' | 'attention' | 'concerned'
-export type GafferReaction = '' | 'ponder' | 'scan' | 'scribble' | 'watch' | 'nod' | 'tip-cap' | 'sip' | 'startle' | 'stretch' | 'shake' | 'listen' | 'biscuit' | 'shrug' | 'huff' | 'scratch-head' | 'scratch-chin' | 'scratch-ear' | 'look-around' | 'nose-twitch' | 'rest-head' | 'handover'
+export type GafferReaction = '' | 'ponder' | 'scan' | 'scribble' | 'watch' | 'nod' | 'tip-cap' | 'sip' | 'startle' | 'stretch' | 'shake' | 'listen' | 'biscuit' | 'shrug' | 'huff' | 'scratch-head' | 'scratch-chin' | 'scratch-ear' | 'look-around' | 'nose-twitch' | 'rest-head' | 'handover' | 'wink' | 'eyebrow' | 'whistle' | 'yawn' | 'chuckle' | 'straighten-cap' | 'doze' | 'thumbs-up'
 export const GAFFER_AWAY_AFTER = 15_000
 export const GAFFER_CLICK_GAP = 650
 export const GAFFER_CLICK_WINDOW = 20_000
@@ -61,8 +61,8 @@ export function gafferPerformance(phase: GafferPhase, recent: readonly GafferRea
   if ((recent.length > 0 && tea < 0) || tea >= 5) return 'sip'
   const resting = phase === 'idle' || phase === 'ended'
   const repertoire: GafferReaction[] = resting
-    ? ['rest-head', 'look-around', 'nose-twitch', 'sip', 'biscuit', 'scratch-chin']
-    : ['look-around', 'scratch-head', 'scratch-chin', 'scratch-ear', 'nose-twitch', 'sip', 'biscuit', 'shrug', ...(['waiting', 'running'].includes(phase) ? ['huff' as const] : [])]
+    ? ['rest-head', 'look-around', 'nose-twitch', 'sip', 'biscuit', 'scratch-chin', 'doze', 'yawn', 'whistle', 'wink', 'straighten-cap']
+    : ['look-around', 'scratch-head', 'scratch-chin', 'scratch-ear', 'nose-twitch', 'sip', 'biscuit', 'shrug', 'eyebrow', 'whistle', 'chuckle', 'straighten-cap', ...(['waiting', 'running'].includes(phase) ? ['huff' as const] : [])]
   const options = repertoire.filter(next => !recent.slice(0, 3).includes(next))
   return options[Math.floor(sample(random) * options.length)]
 }

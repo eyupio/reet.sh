@@ -1,7 +1,7 @@
 ## LIST-PANEL-1: Machines and Skills are each a list with a panel beside it, remembered views, bulk actions and keys (23 December 2026)
 
 The two pages a person opens most to look after their setup were tall and forgot everything. With five machines and 24
-skills, Machines was 4,484 px tall at 1440 px wide and is now 1,789; on a phone it was 6,080 and is now 1,875. The owner
+skills, Machines was 4,484 px tall at 1440 px wide and is now 1,789; on a phone it was 6,080 and is now 1,831. The owner
 chose the layout and the options from previews; the design is in
 `docs/superpowers/specs/2026-12-23-machines-skills-list-panel-design.md`. No server, API or database change.
 
@@ -32,6 +32,8 @@ Decided here, worth knowing.
 - On a wide screen Machines opens the machine that most needs a look, and a machine that is only offline comes after one
   with something wrong on it. Pressing the open row leaves it open there; Escape or its ✕ closes it, and that is kept.
 - Bulk changes to machines go one at a time through the calls that exist. A fleet of hundreds would want one call.
+- On a phone or tablet a machine row keeps its buttons on its first line, so the floating launcher has a gap between rows to
+  rest in. With them on two lines it climbed over the filters (`list-panel.e2e.mjs` checks this at 390 and 320 px).
 - A window made wider or narrower while Start an agent is open moves its button between the row and the panel, so focus
   goes back to the one the machine has now (`startClosed` in `MachineFleet.svelte`).
 - A row's name button covers its line, so the whole line opens it. On a touch screen the button itself is 44 px tall.

@@ -561,7 +561,7 @@
       <label class="fleet-search"><Icon name="search" size={18} />
         <input type="search" bind:this={search} bind:value={view.q} placeholder="Search machines or skills" aria-label="Search machines" />
       </label>
-      <div class="chips" role="group" aria-label="Show">
+      <div class="chips" role="group" aria-label="Show" data-floating-clearance="avoid">
         <button type="button" class="chip" aria-pressed={view.show === 'all'} onclick={() => (view.show = 'all')}>All <small>{machines.length}</small></button>
         {#each SHOWS as [key, text] (key)}
           {#if fleetCounts[key] || view.show === key}<button type="button" class="chip" aria-pressed={view.show === key} onclick={() => (view.show = view.show === key ? 'all' : key)}>{text} <small>{fleetCounts[key]}</small></button>{/if}
@@ -853,18 +853,15 @@
     .split:has(:global(.split-detail)) .machine-head { grid-template-columns: 20px minmax(0, 1fr) minmax(0, 1.1fr) 150px 84px 40px; gap: 0 10px; }
     .split:has(:global(.split-detail)) .meters { gap: 8px; }
   }
+  /* A tablet or phone: a row's buttons share its first line, which leaves the launcher a gap between rows to rest in. */
   @media (max-width: 860px) {
-    .machine-head, .no-terminals .machine-head { grid-template-columns: 20px minmax(0, 1fr) auto 44px; grid-template-areas: 'dot who who menu' '. status status status' '. meters quick quick'; gap: 2px 10px; padding: 8px 8px 10px 12px; }
+    .machine-head, .no-terminals .machine-head { grid-template-columns: 20px minmax(0, 1fr) auto 44px; grid-template-areas: 'dot who quick menu' '. status status status' '. meters meters meters'; gap: 2px 10px; padding: 8px 8px 10px 12px; }
     .no-terminals .machine-head { grid-template-areas: 'dot who who menu' '. status status status' '. meters meters meters'; }
     .machine-head.picking { padding-left: 48px; }
     .pick { top: 30px; }
     .meters { max-width: 260px; margin-top: 4px; }
     .quick { justify-self: end; align-self: center; }
     .compact .meters { margin-top: 0; }
-  }
-  /* A tablet: the row's buttons share its first line, which leaves the launcher a gap between rows to rest in. */
-  @media (min-width: 651px) and (max-width: 860px) {
-    .machine-head { grid-template-areas: 'dot who quick menu' '. status status status' '. meters meters meters'; }
   }
   @media (max-width: 760px) {
     .fleet-tools { gap: 8px; }
@@ -873,6 +870,7 @@
     .chip { padding: 0 10px; }
   }
   @media (max-width: 650px) {
+    .machine-head, .no-terminals .machine-head { column-gap: 6px; }
     .updated { flex-basis: 100%; margin-left: 0; }
   }
   /* Touch: every control on a row is a finger-sized (44 px) target. */

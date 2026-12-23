@@ -63,6 +63,25 @@ async function skillsPage(options = {}) {
 try {
   // The detail sits beside the list on a wide screen and under its row on a narrower one.
   if (run('panel')) {
+    // On a phone the floating launcher rests between the rows, wherever the page is scrolled: never over a filter or a row's button.
+    for (const width of [390, 320]) {
+      const { page, context } = await machinesPage({ width, height: 700, touch: true })
+      await page.goto(`${base}/machines`)
+      await expect(page.locator('.gaffer-launcher')).toBeVisible()
+      for (let y = 0; y <= 600; y += 60) {
+        const hidden = await page.evaluate(async y => {
+          scrollTo(0, y)
+          await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+          const helper = document.querySelector('.gaffer-launcher').getBoundingClientRect()
+          return [...document.querySelectorAll('.fleet-tools button, article button:not(.name), article a.btn, article summary')].filter(el => {
+            const r = el.getBoundingClientRect()
+            return r.width && el.checkVisibility() && r.left < helper.right && r.right > helper.left && r.top < helper.bottom && r.bottom > helper.top
+          }).map(el => el.getAttribute('aria-label') || el.textContent.trim())
+        }, y)
+        expect(hidden, `covered at ${width} px, scrolled ${y}`).toEqual([])
+      }
+      await context.close()
+    }
     for (const [width, touch] of [[1440, false], [1200, false], [1100, false], [390, true]]) {
       const beside = width >= 1200
       {

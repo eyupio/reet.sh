@@ -44,9 +44,10 @@ func TestStartSteps(t *testing.T) {
 		return strings.Join(out, ", ")
 	}
 
-	agentVM := startShape{VM: true, Code: true, Clone: true, Skills: true}
+	agentVM := startShape{Code: true, Clone: true, Skills: true}
 	onMachine := startShape{Code: true}
-	emptyShell := startShape{VM: true, Shell: true}
+	emptyShell := startShape{Shell: true}
+	codeShell := startShape{Code: true, Clone: true, Shell: true}
 	const whole = "vm 0, connect 9, clone 14, cloned 41, skills 41, resolving 45, starting 46"
 	for _, c := range []struct {
 		name  string
@@ -66,6 +67,12 @@ func TestStartSteps(t *testing.T) {
 		{"a later stage for an earlier step", onMachine, "there 0, starting 3, worktree 4", "starting", 0, "machine done, code done 0-3, agent running 3- (starting)"},
 		{"empty VM, shell", emptyShell, "vm 0, cloned 14, starting 14", "started", 16, "machine done 0-14, shell done 14-16"},
 		{"stopped while making the VM", agentVM, "vm 0", "stopped", 20, "machine stopped 0-20 (vm), code waiting, skills waiting, agent waiting"},
+		{"a skills stage for a shell", codeShell, "vm 0, connect 9, clone 14, skills 41", "starting", 0, "machine done 0-14, code running 14- (clone), shell waiting"},
+		{"a shell with code", codeShell, "vm 0, connect 9, clone 14, skills 41, cloned 86, starting 87", "started", 88, "machine done 0-14, code done 14-86, shell done 86-88"},
+		{"failed after its skills", agentVM, "vm 0, connect 9, clone 14, skills 41, ready 45", "failed", 46, "machine done 0-14, code done 14-41, skills done 41-45, agent failed 45-46"},
+		{"paused after its skills", agentVM, "vm 0, connect 9, clone 14, skills 41, ready 45", "paused", 0, "machine done 0-14, code done 14-41, skills done 41-45, agent paused 45-"},
+		{"paused for its skills", agentVM, "vm 0, connect 9, clone 14, skills 41", "paused", 0, "machine done 0-14, code done 14-41, skills paused 41- (skills), agent waiting"},
+		{"refused on the machine", onMachine, "there 0, ready 0", "failed", 3, "machine done, code done, agent failed 0-3"},
 		{"stopping", agentVM, "vm 0", "stopping", 0, "machine running 0- (vm), code waiting, skills waiting, agent waiting"},
 	} {
 		var ended time.Time

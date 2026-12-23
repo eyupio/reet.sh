@@ -4,8 +4,8 @@ import "time"
 
 // stageMark is one stage of a start and when the server noted it. The stages
 // are the clone's, the machine's, and the server's own "there" (the machine
-// is ready), "cloned" (the code is in place) and "noskills" (carried on
-// without them).
+// is ready), "cloned" (the code is in place), "noskills" (carried on without
+// them) and "ready" (everything the last step needs is there).
 type stageMark struct {
 	Stage string
 	At    time.Time
@@ -13,7 +13,6 @@ type stageMark struct {
 
 // startShape is what a start is made of, which decides the steps it has.
 type startShape struct {
-	VM     bool // makes a VM
 	Code   bool // has a Code step
 	Clone  bool // a clone or copy fills the Code step
 	Skills bool // has a Skills step
@@ -52,7 +51,7 @@ func startSteps(shape startShape, began time.Time, marks []stageMark, state stri
 			step, stage = code, ""
 		case "cloned":
 			step, stage = skills, ""
-		case "noskills":
+		case "noskills", "ready":
 			step, stage = last, ""
 		case stageClone:
 			step = code
@@ -65,13 +64,15 @@ func startSteps(shape startShape, began time.Time, marks []stageMark, state stri
 		case "starting", "confirming":
 			step = last
 		}
-		for !has[step] {
+		// A step the shape lacks: the server's own marks move on past it, and
+		// any other stage belongs to no step here.
+		for stage == "" && !has[step] {
 			step++
 		}
-		if step < at {
+		if !has[step] || step < at {
 			continue
 		}
-		if step > at && m.Stage == "noskills" && at <= skills {
+		if step > at && m.Stage == "noskills" {
 			skipped = true
 		}
 		for ; at < step; at++ {
@@ -105,7 +106,7 @@ func startSteps(shape startShape, began time.Time, marks []stageMark, state stri
 		if !has[i] {
 			continue
 		}
-		if !from[i].IsZero() && !from[i].Equal(to[i]) {
+		if !from[i].IsZero() && from[i].UnixMilli() != to[i].UnixMilli() {
 			step.Began = from[i].UnixMilli()
 			if !to[i].IsZero() {
 				step.Ended = to[i].UnixMilli()

@@ -20,7 +20,7 @@
   import FleetPlanMeters from '../FleetPlanMeters.svelte'
   import { onAttentionChanged } from '../attentionSignal'
   import CopyButton from '../CopyButton.svelte'
-  import { createTerminal, folderProjectList, machineHealth, readiness, terminalFleet, terminalSessions, updateFolderProject, type FolderProject, type HealthResponse, type LaunchRequest, type TerminalMachine, type TerminalSession } from './api'
+  import { createTerminal, folderProjectList, machineHealth, readiness, sessionHref, terminalFleet, terminalSessions, updateFolderProject, type FolderProject, type HealthResponse, type LaunchRequest, type TerminalMachine, type TerminalSession } from './api'
   import type { ProjectColour } from '../projectColour'
   import { projectRunning, sessionTabTitle } from '../home'
   import { offDesks, type DeskRef } from '../home/deskSessions'
@@ -30,6 +30,11 @@
   import MachineList from './MachineList.svelte'
   import StartPage from './StartPage.svelte'
   import StatusBar from './StatusBar.svelte'
+  import CommandPalette from './CommandPalette.svelte'
+  import { TOOL_KEYS, toolItems, type PaletteItem } from './palette'
+  import { paneTools } from './paneTools'
+  import { paletteHost } from '../shell/paletteHost.svelte'
+  import type { JumpItem } from '../shell/tabs'
   import { needCount, needLabel } from './panelState'
   import { machineRows } from './machineRows'
   import { CONNECTION_WORDS } from './connection'
@@ -444,6 +449,43 @@
     openTerminalStart()
   }
   function submitCreate(){void create()}
+  // The command palette: what this page and the open session can do, with the code their buttons run.
+  let palette=$state(false)
+  $effect(()=>{paletteHost.open=()=>{palette=true};return()=>{paletteHost.open=null}})
+  function paletteKey(event:KeyboardEvent){
+    if(!event.altKey||!event.shiftKey||event.ctrlKey||event.metaKey||event.code!=='KeyP'||palette||document.querySelector('dialog[open]'))return
+    event.preventDefault();event.stopPropagation();if(!event.repeat)palette=true
+  }
+  const openTerminalPane=$derived(session&&presentation==='terminal'?terminal:undefined)
+  const NO_TERMINAL='No terminal is open here.'
+  const paletteItems=$derived.by<PaletteItem[]>(()=>{
+    if(!palette)return []
+    const opener=workspace?.querySelector<HTMLElement>('[aria-label="Session actions"]')??null,machineOff=accessDenied?'Your access to terminals has ended.':machines.length?'':'Connect a machine first.'
+    const act=(id:string,label:string,run:()=>void,over:Partial<PaletteItem>={}):PaletteItem=>({id,group:'Actions',label,run,...over})
+    const open=session,closed=!!open&&terminalClosed(open.state),manageOff=actionBusy?'Wait for the last change to finish.':machine?.serverEnabled===false?'Terminals are off on this server.':''
+    return [
+      ...machineList.map((row):PaletteItem=>({id:`shell ${row.agentId}`,group:'Machines',label:`New shell on ${row.host}`,icon:'screen',off:machineOff||row.why,run:()=>void quickShell(row.agentId)})),
+      ...toolItems(paneTools(openTerminalPane).filter(tool=>!!open?.tool||tool.id!=='skills'&&tool.id!=='suggested'),TOOL_KEYS).map(item=>openTerminalPane?item:{...item,off:NO_TERMINAL}),
+      act('maximise','Maximise the terminal',()=>openTerminalPane?.maximise(),{icon:'expand',key:'Alt+Shift+M',off:openTerminalPane?'':NO_TERMINAL}),
+      act('new','New session…',()=>newSession(),{off:machineOff}),
+      act('folder','New shell in a folder…',()=>openTerminalStart(),{off:machineOff}),
+      act('agent','Start an agent…',()=>openAgentStart(selectedAgent,opener),{off:machineOff}),
+      ...(open?[
+        act('rename','Rename this session…',()=>openAction('rename'),{icon:'compose',detail:open.title,off:manageOff}),
+        closed?act('archive','Remove this session from history…',()=>openAction('archive'),{detail:open.title,off:actionBusy?manageOff:''}):act('end','End this session…',()=>openAction('end'),{detail:open.title,off:manageOff}),
+      ]:[]),
+      act('side','Show or hide the side panel',toggleSidebar,{icon:'panel'}),
+      ...(open&&!phone?[act('details','Show or hide session details',()=>sessionScreen?.toggleContext?.(),{icon:'panelRight',off:sideSession?'Close the terminal beside the session to use details.':''}),
+        act('theatre',theatre?'Exit theatre view':'Theatre view',()=>{theatre=!theatre},{icon:'theatre'})]:[]),
+      act('help','Help and shortcuts',()=>{detailsOpen=true}),
+    ]
+  })
+  /** A session Jump finds opens here, without reading the page again. */
+  function openPlace(row:JumpItem){
+    const to=row.kind==='session'?sessions.find(item=>sessionHref(item)===row.href):undefined
+    if(to)chooseSession(to)
+    return !!to
+  }
   async function create() {
     if(busy||accessDenied||!createMachine?.ready||createMachine.serverEnabled===false||!validTerminalTitle(title.trim()||autoName)||dirError||createAtQuota&&!requestId)return
     busy=true;error=''
@@ -868,6 +910,7 @@
 {/snippet}
 
 
+<svelte:window onkeydowncapture={paletteKey} />
 {#if loading}
   <WorkspaceSkeleton label="Loading your sessions" context={!theatre && (!!selectedSession || !!selectedAgent)} session={!!selectedSession} />
 {:else}
@@ -912,7 +955,7 @@
         {/if}
         <SessionScreen bind:this={sessionScreen} factory={factory.get(session.id)} {session} {sessions} machines={known} health={health.machines} {projects} now={serverNow} {theatre} {keyboard} busy={actionBusy}
           view={presentation} onview={choosePresentation} nativeAvailable={nativeInfo.key === nativeKey && nativeInfo.info.available} nativePending={nativeInfo.pending} nativeReason={nativeInfo.info.reason} contextControls={sessionDetailsControl} contextKey={`${preferenceKey}:context`} contextId="session-details-panel" bind:contextOpen oncontextclosed={() => contextButton?.focus()} onresizing={active => contextResizing = active}
-          onaction={kind => openAction(kind)} ontheatre={() => theatre = !theatre} tools={phone ? null : terminal} onhelp={() => detailsOpen = true} onrefresh={() => void refresh()} onsignedout={() => { accessDenied = true }}
+          onaction={kind => openAction(kind)} ontheatre={() => theatre = !theatre} tools={phone ? null : terminal} oncommands={() => palette = true} onhelp={() => detailsOpen = true} onrefresh={() => void refresh()} onsignedout={() => { accessDenied = true }}
           insightChat={insightChat?.id === session.id ? insightChat.state : undefined}
           insightProgress={insightChat?.id === session.id ? insightChat.progress : undefined}
           chatBusy={session.structured && chatBusy?.id === session.id ? chatBusy.busy : undefined} onmode={modeSwitched}
@@ -977,6 +1020,7 @@
 {/if}
 
 {#if viewportDebug}<pre class="viewport-debug" aria-hidden="true">{debugReading}</pre>{/if}
+{#if palette}<CommandPalette actions={paletteItems} oninsert={command=>openTerminalPane?.insert(command)} insertOff={openTerminalPane?.live?'':NO_TERMINAL} own={openPlace} onclose={()=>{palette=false}} />{/if}
 {#if newSessionOpen}<NewSessionChoice project={newSessionProject?.name ?? ''} machine={newSessionProject ? newSessionProject.machine || startMachine?.host || '' : startMachine?.host || ''} factory={!!$gafferChatEntry}
   onchoose={kind => void chooseNewSession(kind)} onclose={() => { newSessionOpen = false; newSessionProject = null; newSessionOpener = null }} />{/if}
 {#if showCreate}<LaunchPage title="New terminal session" onback={() => showCreate = false}>{#if error}<p class="dialog-copy" role="alert">{error}</p>{/if}{@render createForm()}</LaunchPage>{/if}

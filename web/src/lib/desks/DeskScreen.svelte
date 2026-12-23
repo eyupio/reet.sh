@@ -32,6 +32,10 @@
   import DeskTabs from './DeskTabs.svelte'
   import PaneToolButtons from '../terminal/PaneToolButtons.svelte'
   import StatusBar from '../terminal/StatusBar.svelte'
+  import CommandPalette from '../terminal/CommandPalette.svelte'
+  import { TOOL_KEYS, toolItems, type PaletteItem } from '../terminal/palette'
+  import { paletteHost } from '../shell/paletteHost.svelte'
+  import type { JumpItem } from '../shell/tabs'
   import { deskHolding } from './addSession'
   import DeskPanel from './DeskPanel.svelte'
   import PanelResizer from '../shell/PanelResizer.svelte'
@@ -1081,6 +1085,7 @@
       .map(session => ({ session, host: machineById.get(session.agentId)?.host ?? 'Unknown machine', desk: others.find(d => d.sessions.includes(session.id))?.name }))
   })
   let panelButton = $state<HTMLButtonElement>()
+  function toggleSide() { if (theatre) { theatre = false; side.expand() } else if (side.view === 'mini') { side.setMode('closed'); side.save() } else side.toggle() }
   async function closePanel() { side.closeDrawer(); await tick(); panelButton?.focus() }
   // On a phone the panel is a drawer over the desk: it goes as soon as something is picked in it.
   const afterDrawer = async () => { if (side.view === 'drawer') { side.closeDrawer(); await tick() } }
@@ -1116,6 +1121,49 @@
   }
   async function insertCommand(command: string) { await afterDrawer(); actionsFor[activePaneId]?.insert(command) }
 
+  // The command palette: everything the desk can do, with the code its buttons and menus run.
+  let palette = $state(false)
+  $effect(() => { paletteHost.open = () => (palette = true); return () => { paletteHost.open = null } })
+  const NO_PANE = 'This desk has no pane yet.'
+  const paletteItems = $derived.by<PaletteItem[]>(() => {
+    if (!palette || !desk) return []
+    const current = desk, name = activePane ? paneName(activePane) : '', moreButton = () => section?.querySelector<HTMLElement>('.tools [aria-label="More actions"]') ?? section!
+    const act = (id: string, label: string, run: () => void, over: Partial<PaletteItem> = {}): PaletteItem => ({ id, group: 'Actions', label, run, ...over })
+    const panes = toolItems(paneButtons, { splitRight: 'Alt+Shift+D', splitDown: 'Alt+Shift+E', zoom: 'Alt+Shift+Z' }).map(i => ({ ...i, detail: name, off: activePane ? i.off : NO_PANE }))
+    const offPhone = (items: PaletteItem[]) => phone ? [] : items
+    const newTabOff = template ? TEMPLATE : tabs.length >= MAX_TABS ? 'A desk holds at most 20 tabs.' : ''
+    return [
+      ...offPhone(panes.filter(i => i.id !== 'zoom')),
+      ...rows.map((r): PaletteItem => ({ id: `shell ${r.agentId}`, group: 'Machines', label: `New shell on ${r.host}`, icon: 'screen', off: template ? TEMPLATE : r.why, run: () => void quickShell(r.agentId) })),
+      ...toolItems(tools.filter(t => !!activeSession?.tool || t.id !== 'skills' && t.id !== 'suggested'), TOOL_KEYS),
+      ...offPhone(panes.filter(i => i.id === 'zoom')),
+      ...offPhone(template ? [] : [
+        act('split-machine', 'Split on another machine…', () => chooseRemoteSplit(moreButton()), { icon: 'screen', off: !activePane ? NO_PANE : remoteMachines.length ? '' : 'No other machine can take a shell now.' }),
+        act('type-all', typeAll ? 'Stop typing in all panes' : 'Type in all panes', () => toggleAll(moreButton()), { icon: 'keyboard', off: allOff }),
+      ]),
+      ...offPhone(ids.length >= 2 ? PRESETS.map(p => act(`layout ${p.name}`, `Layout: ${p.label.toLowerCase()}`, () => applyPreset(p.name))) : gatherable ? GATHER.map(g => act(`gather ${g.name}`, g.label, () => gather(g.name))) : []),
+      ...offPhone(gatherable ? [act('combine', 'Combine tabs…', () => { combining = moreButton() })] : []),
+      act('new-shell', 'New shell…', () => { adding = moreButton() }, { key: 'Alt+Shift+T', off: newTabOff }),
+      act('agent', 'Start an agent…', () => void openAgent(moreButton()), { off: newTabOff }),
+      act('running', 'Add a running session…', () => { addingRunning = moreButton() }, { off: newTabOff }),
+      act('close-pane', 'Close the pane…', () => { if (activeTab && activePaneId) askClose(activeTab.id, activePaneId) }, { key: 'Alt+Shift+W', detail: name, off: activePane ? '' : NO_PANE }),
+      act('side', 'Show or hide the side panel', () => toggleSide(), { icon: 'panel' }),
+      ...offPhone([act('theatre', theatre ? 'Exit theatre view' : 'Theatre view', () => { theatre = !theatre }, { icon: 'theatre' })]),
+      act('keys', 'Keyboard shortcuts', () => { keysOpen = true }, { icon: 'keyboard' }),
+      act('rename', 'Rename this desk', () => ondesk('rename', current), { detail: current.name }),
+      act('duplicate', 'Duplicate this desk', () => ondesk('duplicate', current), { detail: current.name }),
+      act('template', 'Save this desk as a template', () => ondesk('template', current), { detail: current.name }),
+      act('all', 'All desks', onlist),
+      act('new', 'New desk', onnew),
+    ]
+  })
+  /** A desk Jump finds opens here, without reading the page again. */
+  function openPlace(row: JumpItem) {
+    const to = row.kind === 'desk' ? desks.find(d => row.href === `/desks/${encodeURIComponent(d.id)}`) : undefined
+    if (to) onopen(to.id)
+    return !!to
+  }
+
   // The Keys list.
   let keysOpen = $state(false), keysDialog = $state<HTMLDialogElement>()
   $effect(() => { if (keysOpen) keysDialog?.showModal() })
@@ -1130,12 +1178,13 @@
   }
   function onKey(event: KeyboardEvent) {
     const k = deskKey(event)
-    if (!k || !desk || typingIn(event.target)) return
+    // The palette opens from a field too: that is where a chat or a rename leaves the keyboard.
+    if (!k || !desk || k !== 'palette' && typingIn(event.target)) return
     // A tab chord with no tab to go to is left to the shell: Alt+Shift+digit and [ ] are readline's M-! … M-* and M-{ M-}.
     if (typeof k === 'object' ? !tabs[k.tab - 1] : (k === 'prevTab' || k === 'nextTab') && tabs.length < 2) return
     // Held down, only the focus arrows repeat: a held Alt+Shift+D must not start shell after shell.
     if (event.repeat && !(typeof k === 'string' && k.startsWith('focus'))) { event.preventDefault(); event.stopPropagation(); return }
-    if (closing || adding || keysOpen || document.querySelector('dialog[open]')) return
+    if (closing || adding || keysOpen || palette || document.querySelector('dialog[open]')) return
     event.preventDefault()
     event.stopPropagation()
     if (typeof k === 'object') { const t = tabs[k.tab - 1]; if (t) void selectTabAndFocus(t.id); return }
@@ -1149,6 +1198,7 @@
       case 'prevTab': if (tabs.length > 1) void selectTabAndFocus(tabs[(at - 1 + tabs.length) % tabs.length].id); break
       case 'nextTab': if (tabs.length > 1) void selectTabAndFocus(tabs[(at + 1) % tabs.length].id); break
       case 'commandBar': commandBar?.focus(); break
+      case 'palette': palette = true; break
       default: {
         if (!activeTab?.root || !activePaneId || zoomed) return
         const dir = k === 'focusLeft' ? 'left' : k === 'focusRight' ? 'right' : k === 'focusUp' ? 'up' : 'down'
@@ -1204,7 +1254,7 @@
     <div class="main" inert={shownPanel === 'drawer'}>
     <header class="drow" bind:clientWidth={rowWidth}>
       <button type="button" class="more side" bind:this={panelButton} data-keeps-focus aria-label="Side panel" title={side.open || side.view === 'mini' ? 'Hide machines, sessions and commands' : 'Show machines, sessions and commands'} aria-controls="desk-panel" aria-expanded={shownPanel !== 'closed'}
-        onclick={() => { if (theatre) { theatre = false; side.expand() } else if (side.view === 'mini') { side.setMode('closed'); side.save() } else side.toggle() }}><TerminalIcon name="panel" /></button>
+        onclick={toggleSide}><TerminalIcon name="panel" /></button>
       <button type="button" class="dname" bind:offsetWidth={nameWidth} data-keeps-focus aria-haspopup="menu" aria-expanded={menu?.kind === 'switch'} aria-label={`${desk.name}, switch desk`} title={`${desk.name} · ${plural(tabs.length, 'tab')} · ${plural(hosts.size, 'machine')}`} onclick={event => openMenu('switch', event)}>
         <span class="sw" style={`--swatch:${projectColourHex(desk.colour)}`} aria-hidden="true"></span>
         <h1>{desk.name}</h1><span class="chev" aria-hidden="true">▾</span>
@@ -1378,6 +1428,7 @@
     {/if}
     <div role="group" aria-label="View">
       <span class="label" aria-hidden="true">View</span>
+      <button type="button" role="menuitem" aria-haspopup="dialog" onclick={() => pickMore(() => (palette = true))}>Commands</button>
       {#if !phone && !template}
         {#if activePane && remoteMachines.length}<button type="button" role="menuitem" aria-haspopup="dialog" onclick={() => pickMore(opener => { if (opener) chooseRemoteSplit(opener) })}>Split on another machine…</button>{/if}
         {#if activeTab}<button type="button" role="menuitemcheckbox" aria-checked={!!typeAll} disabled={!!allOff} title={allOff || undefined} onclick={() => pickMore(toggleAll)}>{#if typeAll}<span aria-hidden="true">✓</span>{/if}Type in all panes</button>{/if}
@@ -1394,6 +1445,11 @@
       <button type="button" role="menuitem" class="danger" onclick={() => { closeMenu(false); ondesk('delete', current) }}>Delete</button>
     </div>
   </DeskMenu>
+{/if}
+
+{#if palette}
+  <CommandPalette actions={paletteItems} oninsert={command => void insertCommand(command)} insertOff={template ? TEMPLATE : actionsFor[activePaneId]?.live ? '' : 'This pane has no terminal running.'}
+    own={openPlace} onclose={() => (palette = false)} />
 {/if}
 
 {#if keysOpen}

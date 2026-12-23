@@ -6,6 +6,7 @@
   import BottomTabs from './BottomTabs.svelte'
   import { chromeFocus } from './chrome.svelte'
   import JumpSearch from './JumpSearch.svelte'
+  import { paletteHost, PALETTE_KEYS } from './paletteHost.svelte'
   import MoreNavigation from './MoreNavigation.svelte'
   import TopTabs from './TopTabs.svelte'
   import type { JumpItem, Tab } from './tabs'
@@ -78,14 +79,15 @@
     searchButton?.focus()
   }
 
-  // `/` focuses Jump from anywhere but a field or an open dialog.
+  // `/` focuses Jump, or opens the palette of a page that has one, from anywhere but a field or an open dialog.
   function shortcut(event: KeyboardEvent) {
     if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return
     const target = event.target
     if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, [contenteditable], dialog[open]'))) return
     if (document.querySelector('dialog[open]')) return
     event.preventDefault()
-    if (matchMedia('(max-width: 1099.98px)').matches) void openSearch()
+    if (paletteHost.open) paletteHost.open()
+    else if (matchMedia('(max-width: 1099.98px)').matches) void openSearch()
     else input?.focus()
   }
 
@@ -144,10 +146,13 @@
   <a class="home" href="/" aria-label="reet.sh home"><Logo /></a>
   <TopTabs {tabs} {bar} {moreId} {moreCurrent} {moreOpen} onmore={openMore} />
   <span class="grow"></span>
-  <JumpSearch load={jump} live={jumpLive} open={searchOpen} bind:input onclose={closeSearch}
-    onfocuschange={(focused) => { searchFocused = focused; measureKeyboard() }} />
+  {#if paletteHost.open}<button type="button" class="run" onclick={paletteHost.open}>
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
+    <span>Jump or run anything</span> <kbd>{PALETTE_KEYS}</kbd>
+  </button>{:else}<JumpSearch load={jump} live={jumpLive} open={searchOpen} bind:input onclose={closeSearch}
+    onfocuschange={(focused) => { searchFocused = focused; measureKeyboard() }} />{/if}
   <button type="button" class="icon search-button" bind:this={searchButton} aria-label="Jump to a session, project, skill or machine" aria-expanded={searchOpen}
-    onclick={() => (searchOpen ? closeSearch() : void openSearch())}>
+    onclick={() => (paletteHost.open ? paletteHost.open() : searchOpen ? closeSearch() : void openSearch())}>
     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
   </button>
   {#if bell}<Bell entries={waiting} {onseen} {onanswered} />{/if}
@@ -177,6 +182,16 @@
   /* A finger-sized target on touch screens; the bar is taller than this at every width. */
   @media (pointer: coarse) { .home { min-height: 44px; } }
   .grow { flex: 1; min-width: 0; }
+  /* In Jump's place, where the page has a command palette: the same box, which opens it. */
+  .run {
+    display: flex; align-items: center; gap: 8px; width: clamp(200px, 25vw, 326px); height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px;
+    background: var(--card); color: var(--muted); font: 400 0.88rem var(--sans); white-space: nowrap; cursor: pointer;
+  }
+  .run:hover { border-color: var(--line-strong); color: var(--ink); }
+  .run svg { flex: none; width: 16px; height: 16px; }
+  .run span { flex: 1; min-width: 0; overflow: hidden; text-align: left; text-overflow: ellipsis; }
+  .run kbd { flex: none; font: 14px var(--mono); }
+  @media (pointer: coarse) { .run { height: 44px; } .run kbd { display: none; } }
   .icon {
     display: none; place-items: center; flex: none; width: 44px; height: 44px; padding: 0;
     border: 1px solid var(--line); border-radius: 10px; background: none; color: var(--muted); cursor: pointer;
@@ -188,6 +203,7 @@
     .shell-bar { height: 64px; gap: 20px; font-size: 15px; }
     .shell-bar > :global(.top-tabs) { margin-left: 0; }
     .search-button { display: grid; }
+    .run { display: none; }
   }
   /* Keep all destinations and search reachable on narrow tablets. */
   @media (min-width: 651px) and (max-width: 799px) { .shell-bar { gap: 8px; padding: 0 16px; } }

@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
   import type { MachineHealth } from './api'
+  import { paletteHost, PALETTE_KEYS } from '../shell/paletteHost.svelte'
   import { age, bytes, fresh, percent, value } from './health'
 
   // The bar at the foot of a desk and of a session: the machine and folder input goes to, that machine's readings, and
@@ -56,7 +57,10 @@
     {#if report?.scope === 'container'}<span class="scope" title="OS-visible readings, not container quotas">Container view</span>{/if}
   </section>
   {/key}{/if}
-  {#if children}<div class="own">{@render children()}</div>{/if}
+  {#if children || paletteHost.open && !stacked}<div class="own">
+    {@render children?.()}
+    {#if paletteHost.open && !stacked}<button type="button" class="run" onclick={paletteHost.open}>Commands <kbd>{PALETTE_KEYS}</kbd></button>{/if}
+  </div>{/if}
 </div>
 
 <style>
@@ -81,6 +85,9 @@
   .pressure.critical { color: var(--bad); }
   .scope { flex: none; }
   .own { flex: none; display: flex; align-items: center; gap: 14px; height: 100%; margin-left: auto; }
+  .run { display: inline-flex; align-items: center; gap: 6px; height: 100%; margin-right: -6px; padding: 0 6px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+  .run:hover { color: var(--ink); }
+  kbd { font: 14px var(--mono); }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   @media (prefers-reduced-motion: no-preference) {
     .meter > span { transition: transform 320ms cubic-bezier(.16, 1, .3, 1), background-color 160ms ease-out; }

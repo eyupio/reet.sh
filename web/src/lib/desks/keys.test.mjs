@@ -11,7 +11,7 @@ const chord = (code, over = {}) => ({ altKey: true, shiftKey: true, ctrlKey: fal
 test('each Alt+Shift chord names its action', () => {
   const want = {
     KeyD: 'splitRight', KeyE: 'splitDown', ArrowLeft: 'focusLeft', ArrowRight: 'focusRight', ArrowUp: 'focusUp', ArrowDown: 'focusDown',
-    KeyZ: 'zoom', KeyW: 'closePane', KeyT: 'newTab', BracketLeft: 'prevTab', BracketRight: 'nextTab',
+    KeyZ: 'zoom', KeyW: 'closePane', KeyT: 'newTab', BracketLeft: 'prevTab', BracketRight: 'nextTab', KeyK: 'commandBar', KeyP: 'palette',
   }
   for (const [code, action] of Object.entries(want)) assert.equal(k.deskKey(chord(code)), action, code)
 })

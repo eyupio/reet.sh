@@ -7,6 +7,7 @@
   import { listDesks, type DeskSummary } from './lib/desks/api'
   import { syncRedirect } from './lib/sync/legacyRoutes'
   import { PAGE_GROUP } from './lib/shell/pageNav'
+  import { paletteHost } from './lib/shell/paletteHost.svelte'
   import { onAttentionChanged, signalAttentionChanged } from './lib/attentionSignal'
   import { listFolderProjects, markSessionSeen, sessionHref, terminalMachines, terminalSessions, listProjectWork, type FolderProject, type ProjectWork } from './lib/terminal/api'
   import { sessionOwners, titleWithAttention } from './lib/home'
@@ -304,6 +305,8 @@
     for (const host of new Set(shelfMachines.map(machine => machine.host))) items.push({ kind: 'machine', label: host, detail: 'Machine', href: `/machines?machine=${encodeURIComponent(host)}` })
     return items
   })
+  paletteHost.jump = jumpItems
+  $effect(() => { paletteHost.live = jumpLive })
 
   function fail(e: unknown) {
     if (e instanceof UnauthorizedError) {

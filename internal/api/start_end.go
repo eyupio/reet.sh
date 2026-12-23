@@ -36,7 +36,10 @@ type startPause struct {
 	over     chan struct{} // closed by update when the start is no longer paused, whatever ended that
 }
 
-var errStartNotHeld = &projectRefusal{http.StatusNotFound, "start_not_held", "", sentenceStartNotHeld, ""}
+var (
+	errStartNotHeld = &projectRefusal{http.StatusNotFound, "start_not_held", "", sentenceStartNotHeld, ""}
+	errStartEnded   = &projectRefusal{http.StatusConflict, "start_ended", "", "This start has already ended.", ""}
+)
 
 // beginLaunch says that the session of the start under key is asked for now, and false when it must not be, because the
 // start was stopped or has failed. A stop and this are decided under one lock: once it is true, a stop is too late.
@@ -107,7 +110,7 @@ func (s *server) stopStart(uid int64, id string) (startView, error) {
 	case !held:
 		return startView{}, errStartNotHeld
 	case h.phase == startStarted || h.phase == startFailed:
-		return startView{}, &projectRefusal{http.StatusConflict, "start_ended", "", "This start has already ended.", ""}
+		return startView{}, errStartEnded
 	case h.launched:
 		return startView{}, &projectRefusal{http.StatusConflict, "start_too_late", "", "The session is already starting, so it is too late to stop it here. End it once it is open.", ""}
 	}

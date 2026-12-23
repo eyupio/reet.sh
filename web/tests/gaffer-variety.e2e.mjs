@@ -73,6 +73,11 @@ try {
   await page.clock.fastForward(35_000)
   await expect(avatar).toHaveAttribute('data-reaction', '')
   expect(await avatar.evaluate(node => node.getAnimations({ subtree: true }).length)).toBe(0)
+  // The stylesheet alone stops the face: the script hears of the preference a moment later on a busy machine.
+  expect(await avatar.locator('.gaffer-rig').evaluate(node => {
+    node.classList.remove('still')
+    return [node, ...node.querySelectorAll('.part')].filter(part => getComputedStyle(part).transitionProperty !== 'none').length
+  })).toBe(0)
   expect(errors).toEqual([])
   console.log('Gaffer variety: foreground rotation, a brew without leaving, uninterrupted tool updates, idle rest, immediate wake and approval, reduced motion.')
 } finally { await browser.close(); await harness.close() }

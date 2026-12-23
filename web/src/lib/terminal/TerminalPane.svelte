@@ -1,4 +1,5 @@
 <script lang="ts" module>
+  import type { ConnectionState } from './connection'
   /** The toolbar's actions and the state its buttons show, for a screen that draws one toolbar for several panes
    *  (chrome={false}). The fields are read live: a toolbar that reads them follows the pane. */
   export type TerminalActions = {
@@ -8,8 +9,16 @@
     readonly canSuggest: boolean
     suggestSkills(): void
     earlierOutput(): void; compose(): void; search(): void; copy(): void; copyScreen(): void; selectText(): void; paste(): void
-    attach(): void; interrupt(): void; commands(): void; prompts(opener: HTMLButtonElement): void; openSkills(): void
+    attach(): void; interrupt(): void; commands(): void; prompts(opener?: HTMLElement): void; openSkills(): void
     appearance(): void; history(): void; focus(): void
+    /** Compose holds a message that has not been sent. */
+    readonly draft: boolean
+    /** Puts a saved command on the shell's line. It is not run. */
+    insert(command: string): void
+    readonly state: ConnectionState
+    disconnect(): void; reconnect(): void; retryNow(): void; takeOver(): void
+    readonly maximised: boolean
+    maximise(): void
     /** Whether the program here takes a paste as one block (bracketed paste). */
     readonly bracketed: boolean
     /** Bytes handed over now would be sent now: live, with its socket open (not closing). */
@@ -28,7 +37,7 @@
   import { SearchAddon } from '@xterm/addon-search'
   import ConfirmDialog from '../ConfirmDialog.svelte'
   import '@xterm/xterm/css/xterm.css'
-  import { TerminalConnection, type ConnectionState } from './connection'
+  import { TerminalConnection } from './connection'
   import { terminalArchivable, terminalClosed, terminalUpload, refusalSentence, getSessionSkills, skillUsed, savedCommands, commandHistory, type TerminalSession } from './api'
   import { terminalShortcut } from './keyboard'
   import { activeModifiers, afterKey, arrowKeys, barKeys, BAR_KEYS_BEFORE_MODIFIERS, keyGroups, modifiers, noModifiers, repeats, REPEAT_AFTER, REPEAT_EVERY, tapModifier, withModifiers, type Held, type Modifier, type VirtualKey } from './virtualKeys'
@@ -58,7 +67,6 @@
   import {parseOsc52,formatCopySize} from './osc52'
   import {copyText} from '../clipboard'
   import {paletteFor,terminalPalettes,searchDecorations,themeIsDark,type CursorShape} from './themes'
-  import type {TerminalCommand} from './api'
   import {keepDraft,restoreDraft} from './drafts'
 
   let { nativeView=false, visible=true, session, host, user = '', onrename, onend, onarchive, archiveDisabled=false, historySupported=false, actionDisabled = false, theatre=$bindable(false),sessionsVisible=false,onsessions,keyboard=false,holdSize=false,footnote='',uploadsSupported=false,uploadsOff=false,headerTheatre=false,onconnection,chrome=true,actions=$bindable(),oninput }: { nativeView?:boolean; visible?:boolean; session: TerminalSession; host: string; user?: string; onrename?: () => void; onend?: () => void; onarchive?:()=>void; archiveDisabled?:boolean;historySupported?:boolean; actionDisabled?: boolean; theatre?:boolean;sessionsVisible?:boolean;onsessions?:()=>void;keyboard?:boolean;holdSize?:boolean;footnote?:string;uploadsSupported?:boolean;uploadsOff?:boolean;headerTheatre?:boolean;
@@ -84,11 +92,11 @@
   let query = $state(''), searching = $state(false), searchResults = $state({resultIndex:-1,resultCount:0}), searchStatus = $derived(!query?'':searchResults.resultCount>0?(searchResults.resultIndex>=0?`${searchResults.resultIndex+1} / ${searchResults.resultCount}`:`${searchResults.resultCount} matches`):'No matches'), fontSize = $state(14), maximised = $state(false), darkTheme=$state(true)
   let contextMenu = $state<{x:number;y:number}|null>(null), menu = $state<HTMLElement>(), hasSelection = $state(false)
   const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform)
-  let feedback = $state(''), terminalBackground=$state('#101820'),terminalForeground=$state('#dce5ef')
+  let feedback = $state(''), terminalBackground=$state(paletteFor('system',true).background!),terminalForeground=$state(paletteFor('system',true).foreground!)
   let pendingPaste = $state<{text:string;generation:number;execute?:boolean;share?:boolean;at?:number}|null>(null), generation=0, alive=true
   let fileInput=$state<HTMLInputElement>(), uploads=$state<{id:number;name:string;size:number;controller:AbortController}[]>([])
   let draggingFiles=$state(false), staleUploads=$state<string[]|null>(null), staleReason=$state<'connection'|'scrollback'>('connection'), uploadSeq=0
-  let historyOpen=$state(false),appearanceOpen=$state(false),commandsOpen=$state(false),promptsOpen=$state(false),promptButton=$state<HTMLButtonElement>(),palette=$state('system'),cursor=$state<CursorShape>('bar')
+  let historyOpen=$state(false),appearanceOpen=$state(false),commandsOpen=$state(false),promptsOpen=$state(false),promptButton=$state<HTMLElement>(),palette=$state('system'),cursor=$state<CursorShape>('bar')
   let scrollbackOpen=$state(false)
   let selectOpen=$state(false), selectModel=$state('')
   let copyOnSelect=$state(false)
@@ -97,6 +105,7 @@
   let landscape=$state(false)
   let touch=$state(false)
   function toggleSessions(){if(maximised){maximised=false;if(!sessionsVisible)onsessions?.()}else onsessions?.()}
+  function toggleMaximised(){maximised=!maximised;fitTerminal?.()}
   function openScrollback(){historyOpen=false;scrollbackOpen=true}
   async function closeScrollback(){scrollbackOpen=false;await tick();if(!scrollbackOpen)terminal?.focus()}
   // The Earlier output control is a toggle: a press opens the read-only snapshot, a second press puts the live screen
@@ -141,10 +150,10 @@
   function choosePalette(id:string){palette=id;try{localStorage.setItem('reet-terminal-palette',id)}catch{/* optional preference */}applyTheme?.()}
   function chooseCursor(shape:CursorShape){cursor=shape;if(terminal)terminal.options.cursorStyle=shape;try{localStorage.setItem('reet-terminal-cursor',shape)}catch{/* optional preference */}}
   function chooseCopyOnSelect(on:boolean){copyOnSelect=on;if(!on){clearTimeout(selectionTimer);selectionTimer=undefined}try{localStorage.setItem('reet-terminal-copy-on-select',on?'1':'0')}catch{/* optional preference */}}
-  async function insertSaved(item:TerminalCommand){
+  async function insertSaved(command:string){
     resetSuggestions();const intended=generation;scrollbackOpen=false;commandsOpen=false;await tick()
     if(!alive||intended!==generation||!live){feedback='Connection changed. Open Commands again after reconnecting; nothing was inserted.';return}
-    paste(item.command,/[\t\r\n]/.test(item.command));restoreFocus()
+    paste(command,/[\t\r\n]/.test(command));restoreFocus()
   }
   // The compose box: text written in an ordinary field goes to the live shell as one paste, with Enter after it for
   // Send. The person wrote it here to send it, so it is not held for paste review; the draft stays until it is sent.
@@ -479,7 +488,7 @@
     const viewport=()=>{const usable=pageViewport.read(browserViewport());viewportHeight=usable.height;viewportTop=usable.top;fitTerminal?.()}
     const keyboard=(event:KeyboardEvent)=>{
       if(document.querySelector('dialog[open]'))return
-      if(chrome&&event.altKey&&event.shiftKey&&event.key.toLowerCase()==='m'){event.preventDefault();maximised=!maximised;fitTerminal?.();return}
+      if(chrome&&event.altKey&&event.shiftKey&&event.key.toLowerCase()==='m'){event.preventDefault();toggleMaximised();return}
       if(!maximised||event.key!=='Tab'||event.ctrlKey||event.altKey||(event.target instanceof Element&&event.target.closest('.xterm')))return
       const buttons=Array.from(pane?.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),[tabindex="0"]')||[]).filter(item=>item.getClientRects().length)
       const first=buttons[0],last=buttons.at(-1)
@@ -597,6 +606,9 @@
       copy:()=>void copy(),copyScreen:()=>void copyBuffer('screen'),selectText:openSelect,paste:()=>void readClipboard(),attach:chooseImages,interrupt,
       commands:()=>commandsOpen=true,prompts:opener=>{promptButton=opener;promptsOpen=true},openSkills,
       appearance:()=>appearanceOpen=true,history:()=>historyOpen=true,focus:()=>terminal?.focus(),
+      get draft(){return !!composeDraft},insert:command=>void insertSaved(command),
+      get state(){return connectionState},disconnect,reconnect:()=>void connection?.connect(),retryNow,takeOver,
+      get maximised(){return maximised},maximise:toggleMaximised,
       get bracketed(){return terminal?.modes.bracketedPasteMode===true},
       canSend:()=>live&&!!connection?.canSend(),
       send:(data,paste=false)=>{
@@ -678,8 +690,8 @@
       const colors:ITheme=paletteFor(palette,dark)
       darkTheme=themeIsDark(colors)
       term.options.theme = colors
-      terminalBackground=colors.background||'#101820'
-      terminalForeground=colors.foreground||'#dce5ef'
+      terminalBackground=colors.background!
+      terminalForeground=colors.foreground!
       if(element)element.style.backgroundColor=colors.background||''
       if(screenFrame)screenFrame.style.backgroundColor=colors.background||''
     }
@@ -751,7 +763,7 @@
       <button onclick={()=>appearanceOpen=true} aria-label="Appearance" title="Theme, text size and cursor"><TerminalIcon name="appearance"/><span class="tool-label">Appearance</span></button>
       <button onclick={()=>historyOpen=true} aria-label="Recent history" title="Find saved shell commands or read terminal output"><TerminalIcon name="history"/><span class="tool-label">History</span></button>
       {#if !headerTheatre}<button onclick={()=>theatre=!theatre} aria-pressed={theatre} aria-label={theatre?'Exit theatre view':'Theatre view'} title={theatre?'Restore session panel':'Wide terminal · theatre view'}><TerminalIcon name="theatre"/></button>{/if}
-      <button onclick={()=>{maximised=!maximised;fitTerminal?.()}} aria-pressed={maximised} aria-label={maximised?'Restore size':'Maximise'} title={maximised?'Restore size':'Maximise terminal'}><TerminalIcon name="expand"/></button>
+      <button onclick={toggleMaximised} aria-pressed={maximised} aria-label={maximised?'Restore size':'Maximise'} title={maximised?'Restore size':'Maximise terminal'}><TerminalIcon name="expand"/></button>
     </div>
   {/if}{/snippet}
   {#snippet keycap(item:VirtualKey)}
@@ -803,7 +815,7 @@
 
 {#if buddyOpen}<WorkspaceDialog title="Suggested skills" onclose={()=>buddyOpen=false}><label class="buddy-task"><span>What are you working on?</span><input type="text" maxlength="200" bind:value={buddyTask} placeholder="For example: review the login form" autocomplete="off"/></label><SkillBuddy context={{sessionId:session.id,task:buddyTask}} disabled={!live} oninsert={insertPrompt}/></WorkspaceDialog>{/if}
 {#if appearanceOpen}<WorkspaceDialog title="Terminal appearance" placement="drawer" onclose={()=>appearanceOpen=false}><TerminalAppearance {palette} {fontSize} {cursor} {copyOnSelect} suggest={suggestOn} onpalette={choosePalette} onfont={changeFont} oncursor={chooseCursor} oncopyselect={chooseCopyOnSelect} onsuggest={chooseSuggest}/></WorkspaceDialog>{/if}
-{#if commandsOpen}<CommandLibrary onclose={()=>commandsOpen=false} oninsert={item=>void insertSaved(item)} canInsert={live} context={`${user?user+'@':''}${host} · ${session.title}`}/>{/if}
+{#if commandsOpen}<CommandLibrary onclose={()=>commandsOpen=false} oninsert={item=>void insertSaved(item.command)} canInsert={live} context={`${user?user+'@':''}${host} · ${session.title}`}/>{/if}
 {#if skillsOpen}<SkillPicker data={skillData} loading={skillsLoading} error={skillsError} tool={toolName(session.tool)} onrefresh={()=>void loadSkills()} onpick={skill=>void pickSkill(skill)} onclose={()=>void closeSkills()} onretry={()=>void loadSkills()}/>{/if}
 {#if historyOpen}<CommandHistory session={session.id} context={`${user?user+'@':''}${host} · ${session.title}`} supported={historySupported} canInsert={live} onclose={()=>historyOpen=false} oninsert={(text,run)=>void insertHistory(text,run)} onoutput={openScrollback}/>{/if}
 {#if composeOpen}<TerminalCompose bind:draft={composeDraft} {live} bracketed={composeBracketed} target={session.tool ? toolName(session.tool) : 'the shell'} onsend={(text,enter)=>void sendComposed(text,enter)} onclose={()=>{composeOpen=false;if(touch)composeButton?.focus({preventScroll:true});else restoreFocus()}} />{/if}

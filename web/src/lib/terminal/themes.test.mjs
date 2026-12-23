@@ -12,3 +12,11 @@ test('search highlights follow the terminal palette, not the application theme',
   assert.equal(t.themeIsDark(t.paletteFor('nope', true)), true)
   assert.equal(t.themeIsDark(t.paletteFor('nope', false)), false)
 })
+
+test('following the app gives Moss in the dark and Paper in the light, and Ember is still there for who chose it', () => {
+  const moss = t.paletteFor('system', true)
+  assert.equal(moss.background, '#191c18')
+  assert.equal(moss.foreground, '#e6e8dd')
+  assert.equal(t.paletteFor('system', false).background, '#fbf9f5')
+  assert.equal(t.paletteFor('ember', true).background, '#211b17')
+})

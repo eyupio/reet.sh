@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
-  import { saveHostedSkill, type HostedSkill } from '../api'
+  import { ApiError, saveHostedSkill, type HostedSkill } from '../api'
   import { MAX_BUNDLE_BYTES, prepareImports, renameSkillContent, uniqueSkillName, type ImportInput, type PreparedImport } from '../skillImport'
   import OnMachines from './OnMachines.svelte'
+  import { reason } from './written'
   import { chosenFiles, droppedFiles, formatSize, importablePath, readText, toBase64, type Dropped } from './files'
 
   let { skills, prefix, unsaved = $bindable(false), onsaved, ondone }: {
@@ -23,6 +24,8 @@
   let dropActive = $state(false)
   let filePicker = $state<HTMLInputElement>()
   let folderPicker = $state<HTMLInputElement>()
+  // Names found in use since the list was read.
+  const alsoTaken: string[] = []
   const chosen = $derived(bundles.filter(skill => skill.selected && !skill.problem))
   const skillsWord = (count: number) => (count === 1 ? 'skill' : 'skills')
   $effect(() => { unsaved = bundles.length > 0 })
@@ -70,18 +73,19 @@
     error = notice = ''
     const succeeded = new Set<string>()
     const failures: string[] = []
-    const names = new Set(skills.map(skill => skill.slug))
+    const names = new Set([...skills.map(skill => skill.slug), ...alsoTaken])
     for (const [index, skill] of wanted.entries()) {
       if (!here) return
       progress = `Importing ${index + 1} of ${wanted.length}…`
       const name = uniqueSkillName(skill.name, names)
       try {
-        const saved = await saveHostedSkill({ slug: name, description: skill.description, content: renameSkillContent(skill.content, name), files: skill.files, published: false, status: on ? 'active' : 'archived', createdAt: 0, updatedAt: 0 })
+        const saved = await saveHostedSkill({ slug: name, description: skill.description, content: renameSkillContent(skill.content, name), files: skill.files, published: false, status: on ? 'active' : 'archived', createdAt: 0, updatedAt: 0, new: true })
         onsaved(saved)
         names.add(saved.slug)
         succeeded.add(skill.key)
       } catch (e) {
-        failures.push(`${name}: ${e instanceof Error ? e.message : String(e)}`)
+        if (e instanceof ApiError && e.code === 'hosted_name_taken') alsoTaken.push(name)
+        failures.push(`${name}: ${reason(e)}`)
       }
     }
     if (!here) return

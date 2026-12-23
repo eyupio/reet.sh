@@ -103,6 +103,13 @@ test('the save bar says where the text stands', () => {
   row({ saved: false }, 'Unsaved changes', ['save', 'publish'])
   row({ published: true, dirty: true, missing: 'Write some instructions to save this' }, 'Write some instructions to save this', ['update'])
   row({ dirty: true, busy: true }, 'Saving…', ['save', 'publish'])
+  // Changed somewhere else: the one thing to press is the save that replaces that version, and it says what goes with it.
+  const over = page => `This skill was changed somewhere else since you opened it. Saving replaces that version${page}. To read it first, open this skill in another tab.`
+  row({ dirty: true, elsewhere: true }, over(''), ['save'])
+  row({ published: true, dirty: true, elsewhere: true }, over(' and the public page'), ['update'])
+  row({ dirty: true, elsewhere: true, failed: 'No connection' }, 'No connection', ['save'])
+  row({ dirty: true, elsewhere: true, missing: 'Write some instructions to save this' }, 'Write some instructions to save this', ['save'])
+  row({ elsewhere: true }, 'Saved', ['publish'])
 })
 
 test('a template is ready to publish once its prompts are replaced', () => {

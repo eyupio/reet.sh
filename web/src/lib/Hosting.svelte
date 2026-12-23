@@ -23,7 +23,7 @@
   import SkillEditor, { blankSkill, type Start } from './writing/SkillEditor.svelte'
   import WrittenSkills from './writing/WrittenSkills.svelte'
   import { readText, toBase64 } from './writing/files'
-  import { machineLine } from './writing/written'
+  import { inTurn, machineLine, reason } from './writing/written'
 
   let { userId, canWrite, timeZone, dateFormat }: { userId: number; canWrite: boolean; timeZone: string; dateFormat: string } = $props()
 
@@ -50,7 +50,7 @@
     skills = data.skills
   }
   // The skill as it is now: a save on its way may have changed it, and its name.
-  const current = (skill: HostedSkill) => skills.find(other => !!skill.itemId && other.itemId === skill.itemId) ?? skill
+  const latest = (skill: HostedSkill) => skills.find(other => (skill.itemId ? other.itemId === skill.itemId : other.slug === skill.slug))
   const put = (skill: HostedSkill, was = skill.slug) => (skills = [...skills.filter(other => other.slug !== skill.slug && other.slug !== was), skill])
 
   async function load() {
@@ -59,11 +59,23 @@
     try {
       take(await getHosting())
       openAddress()
+      address = here() // the list may have written its order in it meanwhile
     } catch (e) {
       if (!signInEnded(e)) error = e instanceof Error ? e.message : String(e)
     } finally {
       loading = false
     }
+  }
+
+  // A page restored from the browser's cache shows the skills as they were. Words not saved stay: their save sees to it.
+  async function restored(event: PageTransitionEvent) {
+    if (!event.persisted || itemId || !ready || unsaved) return
+    void readMachines()
+    const before = skills, was = open
+    const data = await getHosting().catch(() => null)
+    if (!data || unsaved || skills !== before) return
+    take(data)
+    if (was && latest(was)?.updatedAt !== was.updatedAt) { openAddress(); void moved() }
   }
 
   // Where each skill stands on the machines, from the Skills page's own reads. It is extra: without it the page works.
@@ -163,14 +175,13 @@
   let said = $state.raw<{ text: string; bad: boolean } | null>(null)
   let saidCount = $state(0)
   function say(text: string, bad = false) { said = { text, bad }; saidCount++ }
-  const reason = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
   async function startFromFile(file: File) {
     if (file.size > MAX_BUNDLE_BYTES) { say(`${file.name} is over 2 MiB, the most a skill can be.`, true); return }
     const content = readText(new Uint8Array(await file.arrayBuffer()))
     if (content === null) { say(`${file.name} is not text, so it can't be a SKILL.md.`, true); return }
     const name = addPrefix(sanitizeSkillName(parseFrontmatter(content)?.fields.name ?? ''), prefix)
-    start({ slug: name, content: name ? writeDraft(content, { name }) : content, typed: true })
+    leave(() => start({ slug: name, content: name ? writeDraft(content, { name }) : content, typed: true }))
   }
 
   const publicPage = (skill: HostedSkill) => `${location.origin}/${username}/${skill.slug}`
@@ -198,12 +209,12 @@
     address = here()
     void readMachines()
   }
-  async function setStatus(skill: HostedSkill, status: 'active' | 'archived') {
+  const setStatus = (skill: HostedSkill, status: 'active' | 'archived') => inTurn(async () => {
     const page = await setSkillStatus([skill.itemId ?? ''], status)
     reads++ // a read that began before this one knows less
     machines = new Map([...machines, ...page.skills.map(row => [row.id, row] as const)])
-    put({ ...current(skill), status: machines.get(skill.itemId ?? '')?.status ?? status })
-  }
+    put({ ...(latest(skill) ?? skill), status: machines.get(skill.itemId ?? '')?.status ?? status })
+  })
   async function retry(skill: HostedSkill) {
     await retrySkill(skill.itemId ?? '')
     await readMachines()
@@ -212,11 +223,14 @@
     const skill = unpublishing!
     unpublishing = null
     try {
-      await editor?.settled()
-      await publishSkill(skill.itemId ?? '', false)
-      const now = current(skill)
-      put({ ...now, published: false })
-      say(`Unpublished ${now.slug}. It is a draft again.`)
+      await inTurn(async () => {
+        const { before, updatedAt } = await publishSkill(skill.itemId ?? '', false)
+        editor?.rebase(before, updatedAt)
+        // Its text is the one here only if this page had the version before.
+        const held = latest(skill) ?? skill
+        put({ ...held, published: false, updatedAt: held.updatedAt === before ? updatedAt : held.updatedAt })
+      })
+      say(`Unpublished ${(latest(skill) ?? skill).slug}. It is a draft again.`)
     } catch (e) {
       say(`${skill.slug} is still published: ${reason(e)}`, true)
     }
@@ -225,16 +239,19 @@
     let skill = deleting!
     deleting = null
     try {
-      await editor?.settled()
-      skill = current(skill)
-      await deleteHostedSkill(skill.slug)
-      skills = skills.filter(other => other.slug !== skill.slug)
+      await inTurn(async () => {
+        skill = latest(skill) ?? skill
+        await deleteHostedSkill(skill.slug)
+        skills = skills.filter(other => other.slug !== skill.slug)
+      })
       say(`Deleted ${skill.slug}.`)
-      if (view.kind === 'edit') {
+      // The person may be writing something else by now.
+      if (view.kind === 'edit' && slug === skill.slug) {
         history.replaceState(history.state, '', '/hosting')
         openAddress()
       }
-      await moved()
+      await tick()
+      if (view.kind === 'list' && document.activeElement === document.body) await moved()
     } catch (e) {
       say(`${skill.slug} was not deleted: ${reason(e)}`, true)
     }
@@ -249,7 +266,7 @@
     if (claiming) return
     claiming = true
     claimError = ''
-    try { take(await claimPublishingUsername(wantedName)) } catch (e) { claimError = reason(e) } finally { claiming = false }
+    try { take(await inTurn(() => claimPublishingUsername(wantedName))) } catch (e) { claimError = reason(e) } finally { claiming = false }
   }
 
   // A library skill edited by its item (imported, or kept from a machine): its SKILL.md as reet holds it, saved as the
@@ -304,7 +321,7 @@
   }
 </script>
 
-<svelte:window onclickcapture={followed} onpopstate={stepped} onbeforeunload={unload}
+<svelte:window onclickcapture={followed} onpopstate={stepped} onbeforeunload={unload} onpageshow={restored}
   ondragover={keepPage} ondrop={keepPage} />
 
 {#if itemId}
@@ -346,7 +363,7 @@
 {:else if view.kind === 'edit'}
   {#key view}
     <SkillEditor bind:this={editor} skill={open} start={view.start} row={machines.get(open?.itemId ?? '')} {username} {prefix} taken={skills.map(skill => skill.slug)} {canWrite} titleId={TITLE} menu={open && canWrite ? menuFor(open) : []}
-      bind:unsaved bind:clearance onsaved={saved} onstatus={setStatus} onretry={retry} onpublish={name => { opened(); wantedName = claimError = ''; publishing = { slug: name } }} />
+      bind:unsaved bind:clearance {latest} onsaved={saved} onstatus={setStatus} onretry={retry} onpublish={name => { opened(); wantedName = claimError = ''; publishing = { slug: name } }} />
   {/key}
 {:else if view.kind === 'import'}
   <PageHeader group="Write a skill" groupHref="/hosting" titleId={TITLE} title="Import skills" lede="Bring in skills you already have as files." />
@@ -388,6 +405,7 @@
   <WorkspaceDialog title="Choose your publishing username" onclose={() => { publishing = null; closed() }} closeDisabled={claiming}>
     <form class="claim" onsubmit={claim}>
       <p>Your skills will live at <code>{location.host}/username/skill-name</code>. This username is permanent, so shared install links keep their owner.</p>
+      <p>Anyone can then install one with a single command: <code>npx {SKILLS_CLI} add {location.origin}/your-username/{publishing.slug}</code></p>
       <label for="publisher-name">Username</label>
       <input id="publisher-name" bind:value={wantedName} required pattern="[a-z0-9]+(-[a-z0-9]+)*" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="your-username" readonly={claiming} aria-describedby="publisher-hint" />
       <p class="hint" id="publisher-hint">Lowercase letters, numbers and single hyphens.</p>

@@ -31,6 +31,17 @@ export function writtenCounts(skills: HostedSkill[], query: string): Record<Writ
   return { all: all.length, published, draft: all.length - published }
 }
 
+let last: Promise<unknown> = Promise.resolve()
+/** The page's changes go to reet one at a time, so each is made with what the one before it was answered. */
+export function inTurn<T>(change: () => Promise<T>): Promise<T> {
+  const turn = last.then(change)
+  last = turn.catch(() => {})
+  return turn
+}
+
+/** Why something was refused. By name, as the class is in a module this one only takes types from. */
+export const reason = (e: unknown) => (!(e instanceof Error) ? String(e) : e.name === 'UnauthorizedError' ? "You've been signed out. Sign in again in another tab, then try again." : e.message)
+
 export const MARKS: Record<Tone, string> = { ok: '✓', work: '…', bad: '!', off: '·' }
 
 /** Where a skill stands on the person's machines, as the Skills page says it, or null when that is not known: `row` was not

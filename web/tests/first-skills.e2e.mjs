@@ -222,6 +222,10 @@ try {
   const claim = page.getByRole('dialog',{name:'Choose your publishing username'})
   await expect(claim).toContainText(`${new URL(base).host}/username/skill-name`)
   await expect(claim.getByText(/This username is permanent/)).toBeVisible()
+  const gives = claim.getByText(`npx skills@1.7.4 add ${base}/your-username/reet-first`)
+  await expect(gives).toBeVisible()
+  const [example, asks] = [await gives.boundingBox(), await claim.getByRole('textbox',{name:'Username'}).boundingBox()]
+  expect(example.y, 'what publishing gives stands above the username form').toBeLessThan(asks.y)
   expect(errors).toEqual([])
   await context.close()
  }

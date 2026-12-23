@@ -6,7 +6,7 @@
 
 <script lang="ts">
   import { onDestroy, tick } from 'svelte'
-  import { renameHostedSkill, saveHostedSkill, type HostedSkill, type SkillRow } from '../api'
+  import { ApiError, getHosting, renameHostedSkill, saveHostedSkill, type HostedSkill, type SkillRow } from '../api'
   import ConfirmDialog from '../ConfirmDialog.svelte'
   import Markdown from '../Markdown.svelte'
   import MoreMenu, { type MenuItem } from '../MoreMenu.svelte'
@@ -16,11 +16,11 @@
   import { elapsed } from '../time'
   import OnMachines from './OnMachines.svelte'
   import { chosenFiles, droppedFiles, formatSize, importablePath, readText, sizeOf, textSize, toBase64, type Dropped } from './files'
-  import { MARKS, machineLine } from './written'
+  import { MARKS, inTurn, machineLine, reason } from './written'
 
   type Draft = { slug: string; content: string; files: Record<string, string> }
 
-  let { skill, start, row, username, prefix, taken, canWrite, titleId, menu, unsaved = $bindable(false), clearance = $bindable(0), onsaved, onstatus, onretry, onpublish }: {
+  let { skill, start, row, username, prefix, taken, canWrite, titleId, menu, unsaved = $bindable(false), clearance = $bindable(0), latest, onsaved, onstatus, onretry, onpublish }: {
     /** The skill as reet holds it, or null until a new one is saved. */
     skill: HostedSkill | null
     start: Start
@@ -35,6 +35,8 @@
     unsaved?: boolean
     /** How far up the screen the save bar reaches, for what floats above it. */
     clearance?: number
+    /** The page's copy of a skill as it is now, or undefined once it was deleted here. */
+    latest: (skill: HostedSkill) => HostedSkill | undefined
     /** `was` is the name it had, or '' for a new skill. `here`: this editor is still the one on the page. */
     onsaved: (skill: HostedSkill, was: string, here: boolean) => void
     onstatus: (skill: HostedSkill, status: 'active' | 'archived') => Promise<void>
@@ -49,6 +51,11 @@
   // What reet holds, as far as this page knows: a draft that differs from it is unsaved.
   // svelte-ignore state_referenced_locally
   let kept = $state.raw<Draft>(!skill && start.typed ? { slug: '', content: '', files: {} } : draft)
+  // The version the draft is based on. It is the draft's own: the page's copy of the skill may be read again under it.
+  // svelte-ignore state_referenced_locally
+  let base = skill?.updatedAt ?? 0
+  /** This page made the version `now`, with the text of `before`. */
+  export function rebase(before: number, now: number) { if (base === before) base = now }
   const change = (to: Partial<Draft>) => (draft = { ...draft, ...to })
   const sameFiles = (a: Draft['files'], b: Draft['files']) => a === b || (Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([name, data]) => b[name] === data))
   const dirty = $derived(draft.slug !== kept.slug || draft.content !== kept.content || !sameFiles(draft.files, kept.files))
@@ -86,6 +93,8 @@
   }
 
   let failed = $state('')
+  // reet holds a version made somewhere else, and `kept` is that one.
+  let elsewhere = $state(false)
   // What it resolves to is the skill as saved, or null when it was not.
   let saving = $state.raw<Promise<HostedSkill | null> | null>(null)
   // A save can answer after the person has gone to another skill, when the props are that skill's.
@@ -96,7 +105,7 @@
   let minutes = $state(0)
   $effect(() => { const timer = setInterval(() => minutes++, 30_000); return () => clearInterval(timer) })
   const ago = $derived.by(() => { void minutes; const age = elapsed(savedAt); return age === 'just now' ? age : `${age} ago` })
-  const saveState = $derived(saveBar({ published, saved: !!skill, dirty, busy: !!saving, failed, missing: missing?.says ?? '' }))
+  const saveState = $derived(saveBar({ published, saved: !!skill, dirty, busy: !!saving, failed, missing: missing?.says ?? '', elsewhere }))
   const LABELS = { save: 'Save draft', publish: 'Publish…', update: 'Save and update public page', view: 'View public page' }
 
   const id = $props.id()
@@ -104,13 +113,14 @@
   let barHeight = $state(0)
   $effect(() => { clearance = canWrite ? barHeight + 28 : 0 })
 
+  const TAKEN = 'You already have a skill with this name. Give this one another name, or open that one from your skills.'
   /** Whether it can be sent. If not, the bar says why and the field to change has the focus. */
   function sendable(): boolean {
     failed = ''
     if (missing) { void focusOn(missing.field); return false }
     if (nameDiffers) failed = `SKILL.md says name: ${contentName}, but this skill is ${draft.slug}. Make them match to save: use the Match name button under the name, or edit the header.`
     else if (prefix && !draft.slug.startsWith(prefix) && draft.slug !== skill?.slug) failed = `Skill names must start with ${prefix}. Add the prefix or change it in Account → Profile.`
-    else if (!skill && taken.includes(draft.slug)) failed = 'You already have a skill with this name. Give this one another name, or open that one from your skills.'
+    else if (!skill && taken.includes(draft.slug)) failed = TAKEN
     if (failed) void focusOn('name')
     return !failed
   }
@@ -120,11 +130,14 @@
     document.getElementById(`${id}-${field}`)?.focus()
   }
 
+  type Sent = { draft: Draft; description: string; status: 'active' | 'archived'; publish: boolean; /** The name the page has it under. */ was: string }
   /** Saves the draft as it is now, after a save already on its way; publish puts it on the public page too. */
   export async function save(publish = false): Promise<HostedSkill | null> {
-    await settled()
+    while (saving) await saving
     if (!sendable()) return null
-    saving = send(publish)
+    // Always said: were the skill gone by now, it would be written again, and that is off the machines.
+    const sent: Sent = { draft, description, status: !skill && wanted ? 'active' : 'archived', publish, was: skill?.slug ?? '' }, from = skill
+    saving = inTurn(() => send(sent, from))
     try { return await saving } finally {
       saving = null
       await tick()
@@ -132,31 +145,64 @@
       if (document.activeElement === document.body) bar?.focus()
     }
   }
-  /** Once nothing is on its way to reet. */
-  export async function settled() { while (saving) await saving }
-  async function send(publish: boolean): Promise<HostedSkill | null> {
-    const sent = draft, was = skill?.slug ?? ''
-    const facts = { description, published: publish || published, createdAt: 0, updatedAt: 0, ...(was ? {} : { status: wanted ? 'active' as const : 'archived' as const }) }
+  async function send(sent: Sent, from: HostedSkill | null, again = false): Promise<HostedSkill | null> {
+    const was = from && latest(from)
+    if (was === undefined) return null // deleted here while this waited its turn
+    const text = sent.draft
     try {
       let saved: HostedSkill | null = null
-      if (was && was !== sent.slug) {
-        const renamed = await renameHostedSkill(was, sent.slug)
+      if (was && was.slug !== text.slug) {
+        const renamed = await renameHostedSkill(was.slug, text.slug, base)
         kept = textOf(renamed)
-        onsaved(renamed, was, here)
+        base = renamed.updatedAt
+        onsaved(renamed, sent.was, here)
+        sent.was = renamed.slug
         // The new name was the whole change.
-        if (!publish && renamed.content === sent.content && sameFiles(renamed.files, sent.files)) saved = renamed
+        if (!sent.publish && renamed.content === text.content && sameFiles(renamed.files, text.files)) saved = renamed
       }
-      saved ??= await saveHostedSkill({ ...sent, ...facts })
+      saved ??= await saveHostedSkill({ ...text, description: sent.description, status: sent.status, published: sent.publish || !!was?.published, createdAt: 0, updatedAt: base, ...(was ? {} : { new: true }) })
       // What was typed since the press stays, and is unsaved.
-      if (draft === sent) kept = draft = textOf(saved)
-      else kept = { ...sent, slug: saved.slug }
+      if (draft === text) kept = draft = textOf(saved)
+      else kept = { ...text, slug: saved.slug }
+      base = saved.updatedAt
+      elsewhere = false
       savedAt = Date.now()
-      onsaved(saved, was ? sent.slug : '', here)
+      onsaved(saved, sent.was, here)
       return saved
     } catch (e) {
-      failed = e instanceof Error ? e.message : String(e)
+      const { code, status } = e instanceof ApiError ? e : { code: '', status: 0 }
+      if (code === 'hosted_skill_changed' || status === 404 || (code === 'hosted_name_taken' && !from)) {
+        const found = await newest(from, text.slug).catch(() => undefined)
+        const mine = !!found && isMine(found, from)
+        if (found) {
+          if (from || mine) { kept = textOf(found); base = found.updatedAt }
+          onsaved(found, sent.was, here && (!!from || mine))
+          if (from || mine) sent.was = found.slug
+        }
+        // Mine: only the answer was lost. Gone: it was deleted somewhere else, and is written again.
+        if (!again && (mine || (found === null && from))) return send(sent, found, true)
+        if (found && !mine) {
+          if (from) elsewhere = true
+          else { failed = TAKEN; if (here) void focusOn('name') }
+          return null
+        }
+      }
+      failed = reason(e)
+      lost = text
       return null
     }
+  }
+  // The text of a save that failed. reet may have it even so.
+  let lost: Draft | null = null
+  /** The skill as reet has it now, whatever its name, or for a new one the skill that has its name. */
+  async function newest(from: HostedSkill | null, name: string): Promise<HostedSkill | null> {
+    const { skills } = await getHosting()
+    return skills.find(other => (from?.itemId ? other.itemId === from.itemId : other.slug === (from?.slug ?? name))) ?? null
+  }
+  // Whether a version of the skill holds only what this page had or sent. A rename writes its line, and its line ends.
+  function isMine(found: HostedSkill, from: HostedSkill | null) {
+    const nameless = (content: string) => content.replaceAll('\r\n', '\n').replace(/^name[ \t]*:.*$/m, '')
+    return found.published === !!from?.published && [lost, kept].some(text => !!text && nameless(text.content) === nameless(found.content) && sameFiles(text.files, found.files))
   }
   async function press(action: 'save' | 'publish' | 'update') {
     if (saving) return
@@ -190,10 +236,10 @@
       }
       // A new skill starts as the switch says. With nothing missing it is saved now, as turning on any draft does.
       if (!target) { if (to && !missing) wanted = !!(await save()); return }
-      if (to && !target.published && dirty && here) target = await save()
+      if (to && !target.published && dirty && !elsewhere && here) target = await save()
       if (target) await onstatus(target, to ? 'active' : 'archived')
     } catch (e) {
-      refused = `${to ? 'Not switched on' : 'Not switched off'}: ${e instanceof Error ? e.message : String(e)}`
+      refused = `${to ? 'Not switched on' : 'Not switched off'}: ${reason(e)}`
     } finally {
       turning = false
     }
@@ -203,7 +249,7 @@
     if (!skill || retrying) return
     retrying = true
     refused = ''
-    try { await onretry(skill) } catch (e) { refused = e instanceof Error ? e.message : String(e) } finally { retrying = false }
+    try { await onretry(skill) } catch (e) { refused = reason(e) } finally { retrying = false }
   }
 
   type Tab = 'write' | 'preview' | 'files'
@@ -229,7 +275,8 @@
     if (file.size > MAX_BUNDLE_BYTES) { failed = `${file.name} is over 2 MiB, the most a skill can be.`; return }
     const text = readText(new Uint8Array(await file.arrayBuffer()))
     if (text === null) failed = `${file.name} is not text, so it can't be a SKILL.md. Nothing here has changed.`
-    else if (dirty && body.trim()) replacing = text
+    // The name and the use are in the text; a new skill takes the file's name as well.
+    else if (draft.content !== kept.content || (!skill && draft.slug !== kept.slug)) replacing = text
     else replace(text)
   }
   function replace(content: string) {
@@ -399,13 +446,13 @@
 
   {#if canWrite}
     <div class="bar" data-floating-clearance role="region" aria-label="Save your skill" tabindex="-1" bind:this={bar} bind:offsetHeight={barHeight}>
-      {#if failed && !saving}<p class="bad" role="alert">{saveState.says}</p>
+      {#if (failed || (elsewhere && dirty)) && !saving}<p class={failed ? 'bad' : 'warn'} role="alert">{saveState.says}</p>
       {:else}<p><span role="status">{saveState.says}</span>{#if saveState.says === 'Saved'}{' '}<span>{ago}</span>{/if}</p>{/if}
       <div class="buttons">
         {#each saveState.actions as action (action)}
           {#if action === 'view'}<a class="btn" href={`/${username}/${skill?.slug}`} target="_blank" rel="noopener noreferrer">{LABELS.view}</a>
           {:else}
-            <button type="button" class="btn" class:primary={action !== 'save'} aria-disabled={!!saving} aria-busy={!!saving && action !== 'publish'} onclick={() => press(action)}>{renaming && action !== 'publish' ? 'Rename and save' : LABELS[action]}</button>
+            <button type="button" class="btn" class:primary={action !== 'save'} aria-disabled={!!saving} aria-busy={!!saving && action !== 'publish'} onclick={() => press(action)}>{action === 'publish' ? LABELS.publish : elsewhere ? 'Save over it' : renaming ? 'Rename and save' : LABELS[action]}</button>
           {/if}
         {/each}
       </div>
@@ -414,7 +461,7 @@
 </div>
 
 {#if replacing !== null}
-  <ConfirmDialog title="Replace what you have written?" body="The file takes the place of the text here, which is not saved. Your supporting files stay." confirmLabel="Replace it" danger oncancel={() => (replacing = null)} onconfirm={() => replace(replacing!)} />
+  <ConfirmDialog title="Replace what you have written?" body="The file takes the place of everything written here, which is not saved. Your supporting files stay." confirmLabel="Replace it" danger oncancel={() => (replacing = null)} onconfirm={() => replace(replacing!)} />
 {/if}
 
 <style>
@@ -475,6 +522,7 @@
   .bar:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .bar p { min-width: 0; color: var(--muted); font-size: 0.875rem; }
   .bar p.bad { color: var(--bad); }
+  .bar p.warn { color: var(--warn); }
   .buttons { flex: none; display: flex; gap: 8px; }
   .buttons [aria-disabled='true'] { opacity: 0.7; cursor: progress; }
   /* The launcher rests above the bar, so nothing keeps room for it under the bar. */

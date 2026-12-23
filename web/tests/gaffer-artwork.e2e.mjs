@@ -73,6 +73,11 @@ try {
     await reduced.getByRole('button', { name: scene, exact: true }).click()
     expect(await reduced.locator('.gaffer-avatar').evaluateAll(avatars => avatars.every(el => el.getAnimations({ subtree: true }).length === 0))).toBe(true)
   }
+  // The stylesheet holds his face still by itself: the page hears of a changed setting a few frames after the browser does.
+  expect(await reduced.locator('.gaffer-rig').evaluateAll(rigs => rigs.length > 0 && rigs.every(rig => {
+    rig.classList.remove('still')
+    return [rig, ...rig.querySelectorAll('.part')].every(part => getComputedStyle(part).transitionProperty === 'none')
+  }))).toBe(true)
   expect(errors).toEqual([])
   console.log('Gaffer artwork: both portraits, all six sheets, the eight performances of the face, frame bounds, resting frames, pause, preference, reduced motion and status priority passed.')
 } finally {

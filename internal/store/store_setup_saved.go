@@ -46,6 +46,15 @@ type SavedSetup struct {
 	NewMachines []SavedSetupMachine `json:"newMachines"`
 }
 
+// SavedSetupFilesChanged is the code of a machine left out because a copy or an
+// undo may have changed its files since it was compared. CheckedAt is then when
+// that was, not a comparison.
+const SavedSetupFilesChanged = "files_changed"
+
+// SavedSetupSavedOver is the code of a machine whose answer was about what the
+// setup held before it was saved over. Its CheckedAt is 0: there is none.
+const SavedSetupSavedOver = "saved_over"
+
 // SavedSetupMachine is how one machine stood the last time it was compared with
 // a saved setup: same, differs, or left_out (Code says why it was not checked).
 type SavedSetupMachine struct {
@@ -53,7 +62,7 @@ type SavedSetupMachine struct {
 	Host      string `json:"host"`
 	State     string `json:"state"`
 	Code      string `json:"code"`
-	CheckedAt int64  `json:"checkedAt"`
+	CheckedAt int64  `json:"checkedAt,omitempty"`
 }
 
 func (s *Store) migrateSetupSaved() error {
@@ -187,9 +196,12 @@ func (s *Store) savedSetupMachines(q interface {
 }
 
 // SetSavedSetupMachinesFor records how machines stood against a saved setup.
-// A row for a machine already recorded is replaced; with replace set, the
-// setup's other rows are dropped first, so a setup saved over starts from its
-// own review. A row's CheckedAt of 0 means now.
+// A machine keeps its newest answer: one dated before the row already there is
+// let go, whether that row is a later comparison or a copy's. A row dated later
+// than now is from a clock that has since stepped back, and gives way. With
+// replace set, the setup was saved over: what its machines answered no longer
+// holds, so they are left out as saved_over, with no date, until rows says more.
+// A machine with no row stays new. A CheckedAt of 0 in rows means now.
 //
 // shortcut: compared on request and after a copy only; add a timer when people ask for unattended drift alerts
 func (s *Store) SetSavedSetupMachinesFor(uid int64, savedID string, rows []SavedSetupMachine, replace bool) error {
@@ -201,7 +213,7 @@ func (s *Store) SetSavedSetupMachinesFor(uid int64, savedID string, rows []Saved
 			return err
 		}
 		if replace {
-			if _, err := tx.Exec(`DELETE FROM setup_saved_machines WHERE user_id=? AND saved_id=?`, uid, savedID); err != nil {
+			if _, err := tx.Exec(`UPDATE setup_saved_machines SET state='left_out',code='`+SavedSetupSavedOver+`',checked_at=0 WHERE user_id=? AND saved_id=?`, uid, savedID); err != nil {
 				return err
 			}
 		}
@@ -211,13 +223,24 @@ func (s *Store) SetSavedSetupMachinesFor(uid int64, savedID string, rows []Saved
 				m.CheckedAt = t
 			}
 			if _, err := tx.Exec(`INSERT INTO setup_saved_machines(user_id,saved_id,agent_id,state,code,checked_at) VALUES(?,?,?,?,?,?)
-				ON CONFLICT(user_id,saved_id,agent_id) DO UPDATE SET state=excluded.state,code=excluded.code,checked_at=excluded.checked_at`,
-				uid, savedID, m.AgentID, m.State, m.Code, m.CheckedAt); err != nil {
+				ON CONFLICT(user_id,saved_id,agent_id) DO UPDATE SET state=excluded.state,code=excluded.code,checked_at=excluded.checked_at
+				WHERE excluded.checked_at>=setup_saved_machines.checked_at OR setup_saved_machines.checked_at>?`,
+				uid, savedID, m.AgentID, m.State, m.Code, m.CheckedAt, t); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+// setupMachinesChangedTx ends what every saved setup remembers of the machines
+// behind some batch members: a copy or an undo may have changed their files.
+// members is a condition on setup_batch_members. A setup with no answer for a
+// machine keeps having none, so the machine stays new to it.
+func setupMachinesChangedTx(tx *sql.Tx, members string, args ...any) error {
+	_, err := tx.Exec(`UPDATE setup_saved_machines SET state='left_out',code='`+SavedSetupFilesChanged+`',checked_at=?
+		WHERE (user_id,agent_id) IN (SELECT user_id,agent_id FROM setup_batch_members WHERE `+members+`)`, append([]any{now()}, args...)...)
+	return err
 }
 
 const savedSetupColumns = `id,name,source_host,read_at,summary,for_new_machines,created_at,updated_at`
@@ -278,6 +301,28 @@ func (s *Store) SaveSetupFor(uid int64, name string, source SetupBatchSource, it
 		return s.fillNewMachines(tx, uid, []*SavedSetup{&out})
 	})
 	return out, err
+}
+
+// RenameSavedSetupFor gives a saved setup another name, under the rules saving
+// uses. updated_at stays, so the setup keeps its place in the list. One
+// statement, so the unique index on the name settles two requests that arrive
+// together.
+func (s *Store) RenameSavedSetupFor(uid int64, id, name string) error {
+	name, ok := cleanSavedSetupName(name)
+	if !ok {
+		return ErrSavedSetupName
+	}
+	res, err := s.db.Exec(`UPDATE setup_saved SET name=? WHERE id=? AND user_id=?`, name, id, uid)
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			return ErrSavedSetupExists
+		}
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrSavedSetupNotFound
+	}
+	return nil
 }
 
 // SavedSetupsFor lists uid's saved setups, newest first, without their text.

@@ -195,11 +195,13 @@ func TestRestoringAbandonsUnfinishedSetupBatches(t *testing.T) {
 	}
 	for _, q := range []string{
 		`INSERT INTO setup_batches(id,user_id,source_agent_id,source_host,read_at,state,created_at,updated_at) VALUES('setup1',?,'s','studio',1,'stopped',1,1)`,
-		`INSERT INTO setup_batch_members(batch_id,user_id,position,agent_id,host,state,updated_at) VALUES('setup1',?,0,'a','laptop','applied',1),('setup1',?,1,'b','desk','failed',1),('setup1',?,2,'c','den','pending',1)`,
+		`INSERT INTO setup_batch_members(batch_id,user_id,position,agent_id,host,state,updated_at) VALUES('setup1',?,0,'a','laptop','applied',1),('setup1',?,1,'b','desk','failed',1),('setup1',?,2,'c','den','pending',1),('setup1',?,3,'d','attic','running',1)`,
+		`INSERT INTO setup_saved(id,user_id,name,source_host,read_at,items,summary,created_at,updated_at) VALUES('saved1',?,'work','studio',1,'[]','[]',1,1)`,
+		`INSERT INTO setup_saved_machines(user_id,saved_id,agent_id,state,checked_at) VALUES(?,'saved1','b','same',5),(?,'saved1','c','same',5),(?,'saved1','d','same',5)`,
 	} {
-		args := []any{owner}
-		if strings.Count(q, "?") == 3 {
-			args = []any{owner, owner, owner}
+		args := []any{}
+		for range strings.Count(q, "?") {
+			args = append(args, owner)
 		}
 		if _, err := db.Exec(q, args...); err != nil {
 			t.Fatal(err)
@@ -213,10 +215,14 @@ func TestRestoringAbandonsUnfinishedSetupBatches(t *testing.T) {
 	if got := scalar(t, path, `SELECT state FROM setup_batches`); got != "abandoned" {
 		t.Fatalf("batch: %s", got)
 	}
-	if got := scalar(t, path, `SELECT group_concat(state||'/'||code,',') FROM (SELECT * FROM setup_batch_members ORDER BY position)`); got != "applied/,skipped/paused_by_restore,skipped/paused_by_restore" {
+	if got := scalar(t, path, `SELECT group_concat(state||'/'||code,',') FROM (SELECT * FROM setup_batch_members ORDER BY position)`); got != "applied/,skipped/paused_by_restore,skipped/paused_by_restore,skipped/paused_by_restore" {
 		t.Fatalf("members: %s", got)
 	}
-	if !strings.Contains(strings.Join(ad.Paused, "\n"), "setup batch setup1 (from studio): abandoned with 2 machine(s)") {
+	// The backup was made while a copy was out: that machine's files may have changed.
+	if got := scalar(t, path, `SELECT group_concat(agent_id||'/'||state||'/'||code,',') FROM (SELECT * FROM setup_saved_machines ORDER BY agent_id)`); got != "b/same/,c/same/,d/left_out/files_changed" {
+		t.Fatalf("saved setup's machines: %s", got)
+	}
+	if !strings.Contains(strings.Join(ad.Paused, "\n"), "setup batch setup1 (from studio): abandoned with 3 machine(s)") {
 		t.Fatalf("report: %v", ad.Paused)
 	}
 }

@@ -191,16 +191,71 @@ test('a saved setup is named, kept and deleted in plain words', () => {
   assert.equal(f.setupErrorMessage({ code: 'setup_saved_not_found', message: 'raw' }, ''), "That saved setup doesn't exist any more.")
 })
 
-test('a saved setup says which machines are the same, differ or were not checked', () => {
-  const m = (host, state) => ({ agentId: host, host, state, code: state === 'left_out' ? 'offline' : '', checkedAt: 1 })
-  const saved = machines => ({ id: 's1', name: 'work', sourceHost: 'Studio', readAt: 1, items: [], forNewMachines: false, createdAt: 1, updatedAt: 1, machines })
-  assert.equal(f.savedSetupLine(saved([])), 'Not compared with any machine yet.')
-  assert.equal(f.savedSetupLine(saved([m('a', 'same')])), 'Same on 1 machine.')
-  assert.equal(f.savedSetupLine(saved([m('a', 'same'), m('b', 'same')])), 'Same on 2 machines.')
-  assert.equal(f.savedSetupLine(saved([m('a', 'same'), m('b', 'differs'), m('c', 'differs'), m('d', 'left_out')])), 'Same on 1 machine. Differs on b, c. Not checked: d.')
-  assert.equal(f.savedSetupLine(saved([m('b', 'differs')])), 'Differs on b.')
-  assert.equal(f.savedSetupLine(saved([m('d', 'left_out')])), 'Not checked: d.')
-  assert.equal(f.savedSetupLine({ ...saved([]), machines: undefined }), 'Not compared with any machine yet.')
+const savedSetup = (machines, extra = {}) => ({ id: 's1', name: 'work', sourceHost: 'Studio', readAt: 1, items: [], forNewMachines: false, createdAt: 1, updatedAt: 1, machines, ...extra })
+const compared = (host, state, extra = {}) => ({ agentId: `a-${host}`, host, state, code: '', checkedAt: 10, ...extra })
+
+test('each machine is named with how it stood, the ones to act on first', () => {
+  const list = f.savedMachines(savedSetup([compared('a', 'same'), compared('b', 'left_out', { code: 'offline' }), compared('c', 'differs'), compared('d', 'same')], { forNewMachines: true, newMachines: [{ agentId: 'a-e', host: 'e' }] }))
+  assert.deepEqual(list, [
+    { agentId: 'a-e', host: 'e', state: 'new', words: 'new, not copied yet' },
+    { agentId: 'a-c', host: 'c', state: 'differs', words: 'differs' },
+    { agentId: 'a-a', host: 'a', state: 'same', words: 'matches' },
+    { agentId: 'a-d', host: 'd', state: 'same', words: 'matches' },
+    { agentId: 'a-b', host: 'b', state: 'unchecked', words: "not checked, that machine isn't connected" },
+  ])
+  assert.deepEqual(f.savedMachines({ ...savedSetup([]), machines: undefined }), [])
+})
+
+test('a machine that was not checked says why, as machineExcluded does', () => {
+  const words = code => f.savedMachines(savedSetup([compared('a', 'left_out', { code })]))[0].words
+  assert.equal(words('unsupported'), 'not checked, update reet on that machine to copy a setup to it')
+  assert.equal(words('plan_failed'), "not checked, reet couldn't get a plan from that machine")
+  assert.equal(words('files_changed'), 'not checked, its files may have changed since')
+  // Two sentences keep their full stops.
+  assert.equal(words('platform'), 'not checked, setup copies work on Linux and macOS machines. That one runs Windows.')
+  assert.equal(words('brand_new'), 'not checked')
+})
+
+test('a new machine is listed only while the setup is offered to new machines', () => {
+  const newMachines = [{ agentId: 'a-e', host: 'e' }]
+  assert.deepEqual(f.savedMachines(savedSetup([], { newMachines })), [])
+  assert.equal(f.savedMachines(savedSetup([], { newMachines, forNewMachines: true })).length, 1)
+})
+
+test('a comparison older than the setup is not shown as how a machine stands', () => {
+  const saved = savedSetup([compared('a', 'same', { checkedAt: 9 }), compared('b', 'differs', { checkedAt: 10 })], { updatedAt: 10 })
+  assert.deepEqual(f.savedMachines(saved).map(({ host, state, words }) => [host, state, words]), [
+    ['b', 'differs', 'differs'], ['a', 'unchecked', 'not checked, the setup has changed since'],
+  ])
+  assert.equal(f.comparedAt(saved), 10)
+  assert.equal(f.comparedAt(savedSetup([compared('a', 'same', { checkedAt: 9 })], { updatedAt: 10 })), 0)
+})
+
+test('a machine left by a save over the setup has no comparison date', () => {
+  const left = { agentId: 'a-a', host: 'a', state: 'left_out', code: 'saved_over' }
+  const saved = savedSetup([left, compared('b', 'same', { checkedAt: 20 })], { updatedAt: 10 })
+  assert.equal(f.savedMachines(saved).find(({ host }) => host === 'a').words, 'not checked, the setup has changed since')
+  assert.equal(f.comparedAt(saved), 20)
+  assert.equal(f.comparedAt(savedSetup([left], { updatedAt: 10 })), 0)
+})
+
+test('the comparison is as old as its oldest answer', () => {
+  // Reviewing one machine again does not make the others' answers newer.
+  assert.equal(f.comparedAt(savedSetup([compared('a', 'same', { checkedAt: 500 }), compared('b', 'differs', { checkedAt: 20 })])), 20)
+  assert.equal(f.comparedAt(savedSetup([])), 0)
+})
+
+test('a copy or an undo that changed a machine is not a comparison', () => {
+  const changed = compared('a', 'left_out', { code: 'files_changed', checkedAt: 900 })
+  assert.equal(f.comparedAt(savedSetup([changed])), 0)
+  assert.equal(f.comparedAt(savedSetup([{ ...changed, checkedAt: 5 }, compared('b', 'same', { checkedAt: 20 }), compared('c', 'left_out', { code: 'offline', checkedAt: 30 })])), 20)
+})
+
+test('Setups opens on the saved ones, unless only the command line has any', () => {
+  assert.equal(f.firstSetupTab(true, 0, 2), 'command-line')
+  assert.equal(f.firstSetupTab(true, 0, 0), 'saved')
+  assert.equal(f.firstSetupTab(true, 1, 2), 'saved')
+  assert.equal(f.firstSetupTab(false, 0, 0), 'command-line')
 })
 
 test('a saved setup is offered to a new machine through one address', () => {
@@ -213,8 +268,6 @@ test('a saved setup is offered to a new machine through one address', () => {
   assert.deepEqual(f.savedSetupReviewRequest('?saved=s1'), { saved: 's1', to: undefined })
   assert.equal(f.savedSetupReviewRequest('?to=a-build'), undefined)
   assert.equal(f.savedSetupReviewRequest(''), undefined)
-  assert.equal(f.OFFER_TO_NEW_MACHINES, 'Offer this setup when a machine is added')
-  assert.equal(f.newMachineLine('Pi box'), 'Pi box has not had this setup yet.')
   assert.equal(f.readyForMachineLine('work'), 'Your saved setup work is ready for this machine.')
 })
 
@@ -223,4 +276,22 @@ test('a file the source left out says why in plain words', () => {
   assert.match(f.leftOutReason('unreadable'), /reet could not read it; check that it is valid/)
   assert.match(f.leftOutReason('too_large'), /too large to send \(a copy carries about 60 KB in all\)/)
   assert.equal(f.leftOutReason('brand_new'), 'reet left it out')
+})
+
+test('a machine whose setup cannot be asked for says why', () => {
+  const caps = { os: 'linux', terminalEnabled: true, terminalControl: true, readiness: 'ready', setupRead: true }
+  const why = (machine, tells = true) => f.saveBlockedReason(machine, 'what to do', tells)
+  assert.equal(why({ ready: true, capabilities: caps }), '')
+  assert.equal(why({ ready: false, capabilities: caps }), "That machine isn't connected.")
+  assert.equal(why({ ready: false, capabilities: { ...caps, terminalEnabled: false } }), 'Terminal access is off on that machine.')
+  assert.equal(why({ ready: false, locked: true, capabilities: caps }), 'That machine is locked.')
+  assert.match(why({ ready: true, capabilities: { ...caps, os: 'windows' } }), /Linux and macOS/)
+  // Connected or not, "isn't connected" would be untrue of these.
+  for (const machine of [{}, { capabilities: { ...caps, readiness: 'tmux_unavailable' } }, { capabilities: { ...caps, readiness: 'supervisor_unavailable' } }, { capabilities: { ...caps, terminalControl: false } }, { serverEnabled: false, capabilities: caps }, { kept: true, capabilities: caps }]) {
+    assert.equal(why({ ready: false, ...machine }), 'what to do', JSON.stringify(machine))
+  }
+  const old = { ready: true, capabilities: { ...caps, setupRead: undefined } }
+  assert.equal(why(old), 'Update reet on that machine to read its setup.')
+  // No machine in the list says it can: the server may not send the field, so none is held back for lack of it.
+  assert.equal(why(old, false), '')
 })

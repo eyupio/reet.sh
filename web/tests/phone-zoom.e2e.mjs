@@ -90,6 +90,7 @@ const SCREENS = [
  {name:'sync', path:'/sync'},
  {name:'skills', path:'/skills'},
  {name:'setups', path:'/profiles'},
+ {name:'setup record', path:'/profiles?tab=command-line&profile=laptop-claude'},
  {name:'lists (shared)', path:'/shared'},
  {name:'list page', path:'/lists/7'},
  // The project rail is on the Sessions screen on a phone: a card's menu, and the Edit sheet over the long-named project.

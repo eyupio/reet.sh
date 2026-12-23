@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/eyupio/reet.sh/internal/terminalproto"
+	"github.com/eyupio/reet.sh/internal/vmhost"
 )
 
 func inspectRepo(t *testing.T) (string, string) {
@@ -267,6 +268,39 @@ func fakeGH(t *testing.T, view, graphql string, graphqlFails bool) (repo, log st
 	os.WriteFile(filepath.Join(bin, "gh"), []byte(script), 0700)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return repo, log
+}
+
+// In a VM gh has no sign-in of its own, only the one the VM was handed: without it no pull request shows there.
+func TestThePullIsReadWithTheHandedSignIn(t *testing.T) {
+	_, repo := inspectRepo(t)
+	bin := shortTempDir(t)
+	seen := filepath.Join(bin, "env")
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\nenv > "+seen+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	t.Setenv("GH_TOKEN", "ambient")
+	read := func() []string {
+		t.Helper()
+		inspectGitHub(t.Context(), repo, inspectOriginRepo(t, repo), terminalproto.InspectResult{Branch: "feature"}, nil)
+		out, err := os.ReadFile(seen)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Split(string(out), "\n")
+	}
+	handedAt(t, filepath.Join(bin, "none"))
+	if env := read(); !slices.Contains(env, "GH_TOKEN=ambient") {
+		t.Fatalf("an ordinary machine's gh lost its own sign-in: %q", env)
+	}
+	handed(t, `{"GH_TOKEN":"handed"}`, 0o600)
+	fenced(t)
+	env := read()
+	for _, want := range append([]string{"GH_TOKEN=handed", "GH_PROMPT_DISABLED=1"}, vmhost.FenceEnv...) {
+		if !slices.Contains(env, want) {
+			t.Errorf("gh was run without %s", want)
+		}
+	}
 }
 
 func ghCalls(t *testing.T, log string) []string {

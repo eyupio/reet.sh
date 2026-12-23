@@ -1,14 +1,17 @@
 <script lang="ts">
   import type { ListRef, SkillRow } from '../api'
+  import SplitDetail from '../SplitDetail.svelte'
   import SkillDetail from './SkillDetail.svelte'
-  import { canCopyWithout, healthLine } from './skillsPage'
+  import { canCopyWithout, healthLine, sourceLabel } from './skillsPage'
 
   // One skill on the Skills page, collapsed: its name, where it came from, its tags, where it stands on the machines,
   // and Archive or Restore beside Delete. Each action button carries data-act, which the page moves focus to when a row
-  // leaves the list. Pressing the name opens the row (`open`); the opened detail (SkillDetail) is drawn below the row's
-  // line. `busy` names the action on its way, so its button says so and neither action is sent twice.
-  let { row, selecting, selected, open, machines, canWrite, accounts = false, busy = '', tagNames = [], onarchive, onrestore, ondelete, onselect, onopen, onretry, onlike, onnotes, ontag, onlist, onpublish, onuseversion, onoriginal, onputback, onerror }: {
+  // leaves the list. Pressing the row opens it (`open`): its detail is beside the list on a wide screen, else under the
+  // row. `busy` names the action on its way, so its button says so and neither action is sent twice.
+  let { row, place = row.id, selecting, selected, open, machines, canWrite, accounts = false, busy = '', tagNames = [], onarchive, onrestore, ondelete, onselect, onopen, onretry, onlike, onnotes, ontag, onlist, onpublish, onuseversion, onoriginal, onputback, onerror }: {
     row: SkillRow
+    /** Names this row in the list: a skill grouped under two tags has two. */
+    place?: string
     selecting: boolean
     selected: boolean
     open: boolean
@@ -39,12 +42,7 @@
 
   const line = $derived(healthLine(row.health, row.status))
   const detailId = $derived(`skill-detail-${row.id}`)
-  // Where it came from, in a few words. A link is a reference only; reet installs its own copy.
-  const source = $derived.by(() => {
-    if (row.originKind === 'written') return 'written by you'
-    if (row.originKind === 'kept') return row.origin ? `kept from ${row.origin}` : 'kept from a machine'
-    try { return new URL(row.origin).hostname.replace(/^www\./, '') } catch { return row.origin }
-  })
+  const source = $derived(sourceLabel(row))
   const note = $derived(row.upgradedFrom === 'parked' ? 'was Parked' : row.upgradedFrom === 'removed' ? 'removed before the upgrade' : '')
   const machinesWord = $derived(machines === 1 ? 'your machine' : `your ${machines} machines`)
 </script>
@@ -57,7 +55,7 @@
           <!-- The label is the target a finger presses: 44 px around the box. -->
           <label class="pick"><input type="checkbox" class="check" checked={selected} aria-label={`Select ${row.name}`} onchange={e => onselect(row, e.currentTarget.checked)} /></label>
         {/if}
-        <button type="button" class="name" aria-expanded={open} aria-controls={open ? detailId : undefined} onclick={() => onopen(row)}>{row.name}</button>
+        <button type="button" class="name" data-row={place} aria-expanded={open} aria-controls={open ? detailId : undefined} onclick={() => onopen(row)}>{row.name}</button>
         {#if source}<span class="src">{source}</span>{/if}
         {#if note}<span class="note">{note}</span>{/if}
       </div>
@@ -102,34 +100,51 @@
     {/if}
   </div>
   {#if open}
-    <SkillDetail {row} id={detailId} {canWrite} {accounts} {machines} {tagNames} {onlike} {onnotes} {ontag} {onlist} {onpublish} {onuseversion} {onoriginal} {onputback} {onerror} />
+    <SplitDetail id={detailId} title={row.name} onclose={() => onopen(row)}>
+    {#if canWrite}
+      <!-- Only beside the list: under its row a detail has the row's own two buttons right above it. -->
+      <div class="panel-acts" data-floating-clearance="avoid">
+        {#if row.status === 'active'}<button type="button" class="btn" aria-busy={busy === 'archive'} aria-disabled={!!busy} onclick={() => busy || onarchive(row)}>Archive</button>
+        {:else}<button type="button" class="btn" aria-busy={busy === 'restore'} aria-disabled={!!busy} onclick={() => busy || onrestore(row)}>Restore</button>{/if}
+        <button type="button" class="btn danger" aria-busy={busy === 'delete'} aria-disabled={!!busy} onclick={() => busy || ondelete(row)}>Delete</button>
+      </div>
+    {/if}
+    <SkillDetail {row} {canWrite} {accounts} {machines} {tagNames} {onlike} {onnotes} {ontag} {onlist} {onpublish} {onuseversion} {onoriginal} {onputback} {onerror} />
+    </SplitDetail>
   {/if}
 </li>
 
 <style>
   .row { border-top: 1px solid var(--line-soft); scroll-margin: 96px 0 120px; }
-  .row:first-child { border-top: 0; }
+  .row:first-child { border-top: 0; border-top-left-radius: 11px; border-top-right-radius: 11px; }
+  .row:last-child { border-bottom-left-radius: 11px; border-bottom-right-radius: 11px; }
   .row.sel { background: var(--accent-wash); }
-  .row.open { background: color-mix(in srgb, var(--bg) 45%, var(--card)); }
+  .row.open { background: var(--bg-sunk); }
+  /* The whole line opens the skill: its name's button covers it, and the line's own controls sit above that. */
   .line {
-    display: grid; align-items: center; gap: 8px 14px; padding: 14px 16px 14px 20px;
-    grid-template-columns: minmax(0, 1fr) 110px minmax(180px, 236px) 44px auto;
+    position: relative; display: grid; align-items: center; gap: 8px 14px; min-height: 64px; padding: 9px 10px 9px 18px; border-radius: inherit;
+    grid-template-columns: minmax(0, 1fr) 150px minmax(170px, 220px) auto auto;
     grid-template-areas: 'who tags where heart acts';
   }
+  .line:has(.name:hover) { background: color-mix(in srgb, var(--bg-sunk) 60%, transparent); }
   .who { grid-area: who; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-  .title { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; min-width: 0; }
-  .pick { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 44px; min-height: 44px; margin: 0 -8px 0 -12px; cursor: pointer; }
-  .check { width: 20px; height: 20px; margin: 0; }
+  .title { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+  .pick { position: relative; z-index: 1; align-self: center; display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 44px; min-height: 44px; margin: -10px -8px -10px -12px; cursor: pointer; }
+  .check { width: 18px; height: 18px; margin: 0; }
   .name {
-    min-height: 44px; padding: 0; border: 0; background: transparent; color: var(--ink); cursor: pointer; text-align: left;
-    font: 600 1.25rem/1.2 var(--serif); letter-spacing: -0.01em; overflow-wrap: anywhere; min-width: 44px;
+    padding: 0; border: 0; background: transparent; color: var(--ink); cursor: pointer; text-align: left;
+    font: 600 1.125rem/1.3 var(--serif); letter-spacing: -0.01em; overflow-wrap: anywhere; min-width: 44px;
   }
-  .name:hover { color: var(--accent-text); }
-  .src { color: var(--muted); font: 0.875rem/1.4 var(--mono); overflow-wrap: anywhere; }
-  .note { padding: 2px 8px; border-radius: 999px; background: var(--tint); color: var(--warn); font-size: 0.875rem; }
-  .desc { margin: 0; color: var(--muted); font-size: 0.9375rem; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+  .name::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+  .name:focus-visible { outline: none; }
+  .name:focus-visible::after { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 8px; }
+  .open .name { color: var(--accent-text); }
+  .src { flex: 0 1000 auto; min-width: 0; overflow: hidden; color: var(--muted); font: 0.875rem/1.4 var(--mono); text-overflow: ellipsis; white-space: nowrap; }
+  .note { flex: none; padding: 2px 8px; border-radius: 999px; background: var(--tint); color: var(--warn); font-size: 0.875rem; }
+  .desc { margin: 0; color: var(--muted); font-size: 0.875rem; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 1; line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
   .tags { grid-area: tags; display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; min-width: 0; }
-  .tags li { padding: 4px 9px; border-radius: 999px; background: var(--bg-sunk); color: var(--ink-soft); font: 0.875rem/1.3 var(--mono); overflow-wrap: anywhere; }
+  .tags li { padding: 3px 8px; border-radius: 6px; background: var(--bg-sunk); color: var(--ink-soft); font: 0.875rem/1.3 var(--mono); overflow-wrap: anywhere; }
+  .open .tags li { background: var(--card); }
   .where { grid-area: where; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0; }
   .health { margin: 0; display: inline-flex; align-items: center; gap: 8px; font-size: 0.875rem; font-weight: 500; line-height: 1.35; min-width: 0; overflow-wrap: anywhere; }
   /* Healthy is the usual state, so it reads quietly and only a green dot marks it; colour is kept for what needs a look. */
@@ -140,40 +155,58 @@
   .health[data-tone='off'] { color: var(--muted); }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
   .retry {
-    min-height: 44px; min-width: 44px; padding: 0 6px; border: 0; background: transparent; cursor: pointer;
+    position: relative; z-index: 1; min-height: 40px; min-width: 44px; padding: 0 6px; border: 0; background: transparent; cursor: pointer;
     color: var(--accent-text); font-weight: 600; font-size: 0.875rem; text-decoration: underline; text-underline-offset: 3px;
   }
-  .heart { grid-area: heart; width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 10px; background: transparent; color: var(--muted); cursor: pointer; }
+  .heart { grid-area: heart; position: relative; z-index: 1; width: 40px; height: 40px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; }
   .heart svg { width: 20px; height: 20px; }
   span.heart { cursor: default; }
   .heart.on { color: var(--heart); }
   .heart.on svg { fill: currentColor; }
-  button.heart:hover { background: var(--tint); }
-  .acts { grid-area: acts; display: flex; gap: 8px; }
-  .acts .btn { min-height: 44px; padding: 0 14px; border-radius: 10px; white-space: nowrap; font-weight: 500; }
+  button.heart:hover { background: var(--card); }
+  /* The two actions are icons on the row, named by their tooltip and for screen readers; the panel has them in words. */
+  .acts { grid-area: acts; position: relative; z-index: 1; display: flex; gap: 2px; }
+  .acts .btn { min-width: 40px; min-height: 40px; padding: 0; justify-content: center; border-color: transparent; background: none; color: var(--muted); }
+  .acts .btn:hover { border-color: var(--line-strong); background: var(--card); color: var(--ink); }
   .acts .btn svg { width: 18px; height: 18px; flex: none; }
-  .acts .danger:focus-visible { color: var(--bad); }
-  .acts .btn[aria-disabled='true'] { opacity: 0.6; cursor: progress; }
+  .acts .danger:hover, .acts .danger:focus-visible { color: var(--bad); }
+  .lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .btn[aria-disabled='true'] { opacity: 0.6; cursor: progress; }
   /* The ring that says a change is on its way takes the icon's place. */
   .acts .btn[aria-busy='true'] svg { display: none; }
+  .panel-acts { display: none; }
   @media (prefers-reduced-motion: no-preference) {
     .row { transition: background-color 0.15s; }
     .health[data-tone='work'] .dot { animation: pulse 1.3s ease-in-out infinite; }
     @keyframes pulse { 50% { opacity: 0.25; } }
   }
-  /* A narrower screen drops the tags column; they are in the opened skill. */
+  :global(.compact) .line { min-height: 48px; padding-block: 3px; }
+  :global(.compact) .desc { display: none; }
+  @media (min-width: 1200px) {
+    .panel-acts { display: flex; gap: 8px; padding: 4px 20px 16px; }
+    .panel-acts .btn { min-height: 44px; padding: 0 14px; }
+    .panel-acts .danger { color: var(--bad); }
+  }
+  /* Beside its panel on a laptop, and on a narrower screen, the tags leave the row; they are in the opened skill. */
+  @media (min-width: 1200px) and (max-width: 1360px) {
+    :global(.split:has(.split-detail)) .line { grid-template-columns: minmax(0, 1fr) minmax(150px, 180px) auto auto; grid-template-areas: 'who where heart acts'; }
+    :global(.split:has(.split-detail)) .tags { display: none; }
+  }
   @media (max-width: 1000px) {
-    .line { grid-template-columns: minmax(0, 1fr) minmax(150px, 200px) 44px auto; grid-template-areas: 'who where heart acts'; }
+    .line { grid-template-columns: minmax(0, 1fr) minmax(150px, 200px) auto auto; grid-template-areas: 'who where heart acts'; }
     .tags { display: none; }
   }
-  /* A phone: the name, the heart and the two actions on one line (the actions as icons, named for screen readers), then
-     where it stands. Two full-width buttons per skill used to fill the screen after four. */
+  @media (pointer: coarse) {
+    .name { margin-block: -11px; padding-block: 11px; }
+    .heart { width: 44px; height: 44px; }
+    .acts .btn { min-width: 44px; min-height: 44px; }
+    .retry { min-height: 44px; }
+  }
+  /* A phone: the name, the heart and the two actions on one line, then where it stands. */
   @media (max-width: 700px) {
-    .line { grid-template-columns: minmax(0, 1fr) 44px auto; grid-template-areas: 'who heart acts' 'where where where'; gap: 0 4px; padding: 6px 8px 10px 16px; }
-    .name { font-size: 1.1875rem; }
+    .line { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: 'who heart acts' 'where where where'; gap: 0 4px; padding: 6px 6px 8px 16px; }
     .src, .desc { display: none; }
-    .acts { gap: 4px; }
-    .acts .btn { min-width: 44px; padding: 0; justify-content: center; }
-    .lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    .where { margin-top: -4px; }
+    :global(.compact) .line { padding-block: 2px 4px; }
   }
 </style>

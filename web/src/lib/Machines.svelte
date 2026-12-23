@@ -2,10 +2,9 @@
   import EnvironmentSync from './EnvironmentSync.svelte'
   import WorkspaceSkeleton from './terminal/WorkspaceSkeleton.svelte'
   import PageHeader from './PageHeader.svelte'
-  import type { SectionItem } from './SectionNav.svelte'
   import ProjectsBar from './ProjectsBar.svelte'
   import FleetSoftware from './FleetSoftware.svelte'
-  import { onMount, type Component } from 'svelte'
+  import { onMount, type Component, type Snippet } from 'svelte'
   let { canWrite, accounts, monitoring=false, userId=0, timeZone = '', dateFormat = 'locale', onsignedout, ontitle }: { canWrite: boolean; accounts: boolean; monitoring?:boolean;userId?:number; timeZone?: string; dateFormat?: string; onsignedout?: (e: unknown) => void; ontitle?: (title: string) => void } = $props()
   let error = $state(''), softwareOpen = $state(false)
   // A session address (?session=, ?agent= or view=terminal) opens the workspace. A bare /sessions reaches this page only for
@@ -20,20 +19,17 @@
   let TerminalView = $state<Component<{userId?:number; ontitle?: (title: string) => void}>>()
   onMount(()=>{let disposed=false;if(terminals&&accounts&&canWrite)void import('./terminal/TerminalWorkspace.svelte').then(module=>{if(!disposed)TerminalView=module.default}).catch(()=>{if(!disposed)error='Could not load the terminal workspace. Refresh this page to retry.'});return()=>{disposed=true}})
 </script>
-{#if !terminals}
-  {@const sections: SectionItem[] = [
-    { label: 'Inventory & connection', href: '/machines', current: true },
-    { label: 'Sync', href: '/sync', current: false }
-  ]}
-  <PageHeader group="Machines" groupHref={focus ? '/machines' : undefined} title={focus || "Machines"} lede={focus ? "Inspect this machine's install locations and health, or continue in its terminal." : "The computers and servers your agents run on. Reet keeps their skills in sync."} {sections} sectionsLabel="Machines">
+{#snippet header(tools: Snippet)}
+  <PageHeader group="Machines" groupHref={focus ? '/machines' : undefined} title={focus || "Machines"} lede={focus ? "Inspect this machine's install locations and health, or continue in its terminal." : "The computers and servers your agents run on. Reet keeps their skills in sync."}
+    sections={[{ label: 'Inventory & connection', href: '/machines', current: true }, { label: 'Sync', href: '/sync', current: false }]} sectionsLabel="Machines">
     <!-- Software is an action, not a place: beside the title at every width, so a phone does not open the folded menu first. -->
-    {#snippet actions()}{#if accounts && canWrite}<button type="button" class="btn software" onclick={() => (softwareOpen = true)}>Software</button>{/if}{/snippet}
+    {#snippet actions()}{#if accounts && canWrite}<button type="button" class="btn software" onclick={() => (softwareOpen = true)}>Software</button>{/if}{@render tools()}{/snippet}
   </PageHeader>
-{/if}
+{/snippet}
 {#if terminals && accounts && canWrite}{#if TerminalView}<TerminalView {userId} {ontitle} />{:else if error}<p class="notice bad" role="alert">{error}</p>{:else}
   <WorkspaceSkeleton label="Loading the terminal workspace" context={workspaceContext} />
   {/if}{:else}
-<EnvironmentSync {canWrite} {accounts} {timeZone} {dateFormat} monitorAccess={monitoring} terminalAccess={accounts&&canWrite} {onsignedout} startConnect={location.hash === '#connect-machine'}>
+<EnvironmentSync {header} {canWrite} {accounts} {timeZone} {dateFormat} monitorAccess={monitoring} terminalAccess={accounts&&canWrite} {onsignedout} startConnect={location.hash === '#connect-machine'}>
   {#snippet tokenSetup()}<p>Use the token configured for this instance when the CLI asks. Instances without authentication do not require one.</p>{/snippet}
 </EnvironmentSync>
 {/if}
@@ -46,8 +42,9 @@
 {/if}
 <style>
  p {font-size:0.875rem;color:var(--muted)}
- .software {min-height:44px}
+ .software {min-height:40px}
  .projects-drawer {margin:20px 0 0;border-top:1px solid var(--line);padding-top:12px}
  .projects-drawer > summary {cursor:pointer;color:var(--muted);font-size:0.875rem;font-weight:600;min-height:32px}
+ @media(pointer:coarse),(max-width:650px){.software{min-height:44px}}
  @media(pointer:coarse){.projects-drawer > summary{padding:12px 0}}
 </style>

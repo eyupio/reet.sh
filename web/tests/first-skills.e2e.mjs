@@ -105,8 +105,10 @@ try {
   await page.goto(`${base}/skills`)
   await page.getByRole('tab',{name:/^Archived/}).click()
   await page.getByRole('searchbox',{name:'Search skills'}).fill('seo')
-  await page.getByRole('button',{name:'Liked'}).click()
+  await page.getByRole('button',{name:/^Filters/}).click()
+  await page.getByRole('button',{name:'Liked',exact:true}).click()
   await page.getByRole('combobox',{name:'Tag'}).selectOption('seo')
+  await page.keyboard.press('Escape')
   await expect(page.locator('[data-skill="item-seo-sxo"]')).toBeVisible()
   await page.getByRole('button',{name:/Show bookmarklets and tools/}).click()
   await page.getByLabel('Format').selectOption('csv')
@@ -213,8 +215,8 @@ try {
   await expect(page.getByText(/This username is permanent/)).toBeVisible()
   await context.close()
  }
- // On a phone Liked, Tag, List and Sort sit behind Filters, which counts the ones that are on; Search and Select stay in
- // view, and a wide screen shows everything as before.
+ // Liked, Tag, List and where a skill came from sit in Filters, which counts the ones that are on; sorting and grouping sit
+ // in View. Search and Select stay in view. A filter that is on is named under the toolbar, with a way to let go of it.
  if (run('filters')) {
   const world = [skillRow('a-skill',{tags:[{id:1,name:'seo'}]})]
   const routes = {'/api/v2/skills': req => skillsPageOf(world, new URL(req.url()).searchParams.get('status') || 'active')}
@@ -225,23 +227,24 @@ try {
    const liked = page.getByRole('button',{name:'Liked',exact:true})
    await expect(page.getByRole('searchbox',{name:'Search skills'})).toBeVisible()
    await expect(page.getByRole('button',{name:'Select',exact:true})).toBeVisible()
-   if (width === 1440) {
-    await expect(filters).toBeHidden()
-    await expect(liked).toBeVisible()
-    await expect(page.getByLabel('Sort by')).toBeVisible()
-   } else {
-    await expect(filters).toHaveAttribute('aria-expanded','false')
-    await expect(liked).toBeHidden()
-    expect((await filters.boundingBox()).height).toBeGreaterThanOrEqual(44)
-    await filters.click()
-    await expect(filters).toHaveAttribute('aria-expanded','true')
-    await expect(liked).toBeVisible()
-    await liked.click()
-    await filters.click()
-    await expect(liked).toBeHidden()
-    await expect(filters).toHaveText('Filters 1')
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll').toBe(true)
-   }
+   await expect(filters).toHaveAttribute('aria-expanded','false')
+   await expect(liked).toBeHidden()
+   if (width === 390) expect((await filters.boundingBox()).height).toBeGreaterThanOrEqual(44)
+   await filters.click()
+   await expect(filters).toHaveAttribute('aria-expanded','true')
+   await liked.click()
+   // Escape shuts the menu and gives focus back to its button, and leaves the list as it was.
+   await page.keyboard.press('Escape')
+   await expect(liked).toBeHidden()
+   await expect(filters).toBeFocused()
+   await expect(filters).toHaveText('Filters 1')
+   await expect(page.getByText('Nowt matches these filters.')).toBeVisible()
+   await page.getByRole('button',{name:'Stop filtering by Liked'}).click()
+   await expect(page.locator('[data-skill="item-a-skill"]')).toBeVisible()
+   await expect(filters).toHaveText('Filters')
+   await page.getByRole('button',{name:/^View/}).click()
+   await expect(page.getByRole('group',{name:'Sort by'}).getByRole('radio',{name:'Name',exact:true})).toBeChecked()
+   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll').toBe(true)
    expect(errors).toEqual([])
    await context.close()
   }

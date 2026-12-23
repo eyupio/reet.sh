@@ -126,7 +126,7 @@ const posts = (w, kind) => w.posts.filter(p => p[0] === kind).map(p => p[1])
 async function openRow(page, name) {
  await nameButton(page, name).click()
  await expect(nameButton(page, name)).toHaveAttribute('aria-expanded', 'true')
- return row(page, name).locator('.detail')
+ return row(page, name).locator('.split-detail')
 }
 // Visible text under 14 px inside every element matching selector.
 const under14 = (page, selector) => page.evaluate(sel => [...document.querySelectorAll(sel)].flatMap(root => [root, ...root.querySelectorAll('*')])

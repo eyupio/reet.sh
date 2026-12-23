@@ -7,3 +7,9 @@ export function uptime(seconds: number | null): string { if (seconds == null) re
 export function fresh(health: MachineHealth | undefined, serverNow: number): boolean { const c = health?.connection; return !!(c?.connected && c.reportFresh && c.reportAt && serverNow - c.reportAt <= 90000) }
 export function age(at: number | undefined, now: number): string { if (!at) return 'not yet observed'; const seconds = Math.max(0, Math.floor((now - at) / 1000)); return seconds < 60 ? `${seconds}s ago` : seconds < 3600 ? `${Math.floor(seconds / 60)}m ago` : `${Math.floor(seconds / 3600)}h ago` }
 export function missing(reading?: Reading): string { return reading?.reason ? `Unavailable: ${reading.reason.replaceAll('_', ' ')}` : 'Not yet observed' }
+/** The worst a machine now says of its filesystems. An old reading is not a reason to look at a machine today. */
+export function diskPressure(health: MachineHealth | undefined, serverNow: number): 'critical' | 'low' | '' {
+  if (!fresh(health, serverNow)) return ''
+  const levels = (health?.storage ?? []).map(row => row.pressure)
+  return levels.includes('critical') ? 'critical' : levels.includes('low') ? 'low' : ''
+}

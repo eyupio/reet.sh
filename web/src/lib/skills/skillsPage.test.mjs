@@ -252,3 +252,18 @@ test('versionDay: the day, with the time when another version shares it', () => 
 test('an Archived skill reet left on a machine counts as on that machine', () => {
   assert.equal(onMachines({ status: 'archived', health: h('untouched') }), true)
 })
+
+test('a skill is grouped under each of its tags or lists, and the ones with none come last', () => {
+  const row = (name, more = {}) => ({ id: name, name, tags: [], lists: [], originKind: 'imported', origin: 'https://www.skills.sh/a/b', ...more })
+  const rows = [
+    row('one', { tags: [{ id: 1, name: 'seo' }, { id: 2, name: 'Design' }], originKind: 'written', origin: '' }),
+    row('two', { lists: [{ id: 7, name: 'Ship it' }] }),
+    row('three', { tags: [{ id: 1, name: 'seo' }], originKind: 'kept', origin: 'studio' }),
+  ]
+  const by = grouping => page.groupRows(rows, grouping).map(group => [group.title, group.rows.map(r => r.name)])
+  assert.deepEqual(by('none'), [['', ['one', 'two', 'three']]])
+  assert.deepEqual(by('tag'), [['Design', ['one']], ['seo', ['one', 'three']], ['No tag', ['two']]])
+  assert.deepEqual(by('list'), [['Ship it', ['two']], ['On no list', ['one', 'three']]])
+  assert.deepEqual(by('source'), [['Kept from studio', ['three']], ['skills.sh', ['two']], ['Written by you', ['one']]])
+  assert.deepEqual(page.groupRows([], 'none'), [])
+})

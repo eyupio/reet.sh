@@ -1067,6 +1067,10 @@ export async function deleteList(id: number): Promise<void> {
 export async function addListSkill(id: number, data: { id?: string; input?: string; note?: string }): Promise<ListDetail> {
   return (await req(`/api/v2/lists/${id}/skills`, { method: 'POST', body: json(data) })).json()
 }
+/** Several skills at once (100 at most); each is answered for, so one that is refused does not stop the rest. */
+export async function addListSkills(id: number, ids: string[]): Promise<{ results: { ok: boolean; id: string; name?: string; message?: string }[] }> {
+  return (await req(`/api/v2/lists/${id}/skills/bulk`, { method: 'POST', body: json({ inputs: ids.map(id => ({ id })) }) })).json()
+}
 export async function updateListSkill(id: number, skillId: string, note: string): Promise<ListDetail> {
   return (await req(`/api/v2/lists/${id}/skills`, { method: 'PATCH', body: json({ id: skillId, note }) })).json()
 }

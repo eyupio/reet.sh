@@ -151,3 +151,10 @@ export async function fullPlan(outcome) {
   if (await edit.isVisible()) await edit.click()
   await expect(full).toBeVisible()
 }
+
+/** Opens a machine's row on the Machines page, unless it is the open one, and shows the tab whose name starts with `tab`. */
+export async function openMachine(card, tab) {
+  const name = card.locator('[data-row]')
+  if (await name.getAttribute('aria-expanded') !== 'true') await name.click()
+  if (tab) await card.getByRole('tab', { name: new RegExp(`^${tab}`) }).click()
+}

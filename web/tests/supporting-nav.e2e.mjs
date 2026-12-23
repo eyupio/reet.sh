@@ -1,5 +1,5 @@
-// The supporting pages share one quiet header: a group label, the menu name as the one h1, and a row of the
-// other pages in the same group with the current one marked.
+// The supporting pages share one quiet header: a row of the other pages in the same group with the current one marked,
+// then the menu name as the one h1. A page with no such row, or one that links back to its parent, has a label instead.
 import { chromium, expect } from '@playwright/test'
 import { openWorkspace } from './helpers/workspace.mjs'
 
@@ -8,16 +8,25 @@ const browser = await chromium.launch({ headless: true, executablePath: process.
 const only = process.env.REET_E2E_ONLY
 const run = name => !only || only === name
 
+// A page with a row of its siblings draws it first and drops the group label: the row is already named for the group.
+const rowFirst = async (page, group) => {
+  await expect(page.locator('.page-head > .row + .page-heading')).toHaveCount(1)
+  await expect(page.locator('.page-head > .row').getByRole('navigation', { name: group, exact: true })).toHaveCount(1)
+  await expect(page.locator('.page-head .eyebrow')).toHaveCount(0)
+}
+
 const open = options => openWorkspace(browser, { width: 1440, routes: { '/api/v2/lists': { lists: [], userId: 1, linkEnabled: false } }, ...options })
 
 try {
-  // Lists sits in Skills & tools: the label names the group, the title is the menu name, and the row holds its siblings.
+  // Lists sits in Skills & tools: the row holds its siblings and comes first, and the title is the menu name, near the top.
   if (run('lists')) {
     const { context, page, errors } = await open({})
     await page.goto(`${base}/shared`)
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1)
     await expect(page.getByRole('heading', { level: 1, name: 'Lists' })).toBeVisible()
-    await expect(page.locator('.page-heading').getByText('Skills & tools', { exact: true })).toBeVisible()
+    await rowFirst(page, 'Skills & tools')
+    const drop = (await page.getByRole('heading', { level: 1 }).boundingBox()).y - (await page.locator('.page-head').boundingBox()).y
+    expect(drop, 'h1 below the top of the header').toBeLessThan(130)
     const row = page.getByRole('navigation', { name: 'Skills & tools' })
     await expect(row.getByRole('link', { name: 'Setups' })).toHaveAttribute('href', '/profiles')
     await expect(row.getByRole('link', { name: 'Lists' })).toHaveAttribute('aria-current', 'page')
@@ -26,19 +35,18 @@ try {
     await context.close()
   }
 
-  // Community: the label names its group, the title is the menu name, and the row holds Support beside it when the support desk is on.
+  // Community: the title is the menu name, and the row holds Support beside it when the support desk is on.
   if (run('community')) {
     const { context, page, errors } = await open({ routes: { '/api/community': { lists: [], skills: [] } } })
     await page.goto(`${base}/community`)
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1)
     await expect(page.getByRole('heading', { level: 1, name: 'Community' })).toBeVisible()
-    await expect(page.locator('.page-heading').getByText('Help & community', { exact: true })).toBeVisible()
+    await rowFirst(page, 'Help & community')
     const row = page.getByRole('navigation', { name: 'Help & community' })
     await expect(row.getByRole('link', { name: 'Community' })).toHaveAttribute('aria-current', 'page')
     await expect(row.getByRole('link', { name: 'Support' })).toHaveAttribute('href', '/support')
     // The row is a sibling of the header inside .page-head, never inside the header element.
     await expect(page.locator('.page-heading').getByRole('navigation')).toHaveCount(0)
-    await expect(page.locator('.page-head > .row').getByRole('navigation', { name: 'Help & community' })).toHaveCount(1)
     expect(errors).toEqual([])
     await context.close()
   }
@@ -119,7 +127,7 @@ try {
     await page.goto(`${base}/machines`)
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1)
     await expect(page.getByRole('heading', { level: 1, name: 'Machines', exact: true })).toBeVisible()
-    await expect(page.locator('.page-heading').getByText('Machines', { exact: true }).first()).toBeVisible()
+    await rowFirst(page, 'Machines')
     const row = page.getByRole('navigation', { name: 'Machines', exact: true })
     await expect(row).toHaveCount(1)
     await expect(row.getByRole('link', { name: 'Inventory & connection' })).toHaveAttribute('aria-current', 'page')
@@ -128,6 +136,11 @@ try {
     await expect(software).toBeVisible()
     await expect(row.getByRole('button', { name: 'Software', exact: true })).toHaveCount(0)
     await expect(page.locator('.page-head').getByRole('navigation', { name: 'Machines', exact: true })).toHaveCount(1)
+    // Actions sit level with the title on a desktop.
+    const title = await page.getByRole('heading', { level: 1 }).boundingBox()
+    const action = await software.boundingBox()
+    const middle = action.y + action.height / 2
+    expect(middle > title.y && middle < title.y + title.height, `action middle ${middle} within the title's line`).toBe(true)
     // Software is an action: it opens its dialog and does not navigate.
     await software.click()
     const dialog = page.getByRole('dialog', { name: 'Fleet software' })
@@ -181,7 +194,7 @@ try {
     } })
     await page.goto(`${base}/admin/users`)
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1)
-    await expect(page.locator('.page-heading').getByText('Instance administration', { exact: true })).toBeVisible()
+    await rowFirst(page, 'Instance administration')
     await expect(page.locator('.page-head').getByRole('navigation')).toHaveCount(1)
     const row = page.getByRole('navigation', { name: 'Instance administration', exact: true })
     await expect(row.getByRole('link', { name: 'Users' })).toHaveAttribute('aria-current', 'page')
@@ -190,13 +203,13 @@ try {
     await context.close()
   }
 
-  // Account: the label, the person as the one h1, and Account's own section row.
+  // Account: the section as the one h1, its own section row under the avatar, and no label (the row is named for it).
   if (run('account')) {
     const { context, page, errors } = await open({})
     await page.goto(`${base}/account/profile`)
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1)
     await expect(page.getByRole('heading', { level: 1, name: 'Profile', exact: true })).toBeVisible()
-    await expect(page.locator('.page-heading').getByText('Personal settings', { exact: true })).toBeVisible()
+    await expect(page.locator('.page-head .eyebrow')).toHaveCount(0)
     const row = page.getByRole('navigation', { name: 'Personal settings', exact: true })
     await expect(row).toHaveCount(1)
     await expect(row.getByRole('link', { name: 'Profile' })).toHaveAttribute('aria-current', 'page')
@@ -262,7 +275,7 @@ try {
     await context.close()
   }
 
-  // The other pages: one h1 that is the menu name, the group label, and the row with the current page marked.
+  // The other pages: one h1 that is the menu name, and the row, first, with the current page marked.
   const pages = [
     { name: 'setups', path: '/profiles', title: 'Setups', group: 'Skills & tools', current: 'Setups', others: ['Lists', 'Write a skill'] },
     { name: 'write a skill', path: '/hosting', title: 'Write a skill', group: 'Skills & tools', current: 'Write a skill', others: ['Setups', 'Lists'] },
@@ -274,7 +287,7 @@ try {
     await page.goto(`${base}${item.path}`)
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1)
     await expect(page.getByRole('heading', { level: 1, name: item.title, exact: true })).toBeVisible()
-    await expect(page.locator('.page-heading').getByText(item.group, { exact: true })).toBeVisible()
+    await rowFirst(page, item.group)
     const row = page.locator('.page-head').getByRole('navigation', { name: item.group, exact: true })
     await expect(row).toHaveCount(1)
     await expect(row.getByRole('link', { name: item.current, exact: true })).toHaveAttribute('aria-current', 'page')
@@ -336,7 +349,7 @@ try {
     const noDesk = await open({ status: { supportDesk: false }, routes: { '/api/community': { lists: [], skills: [] } } })
     await noDesk.page.goto(`${base}/community`)
     await expect(noDesk.page.getByRole('heading', { level: 1, name: 'Community', exact: true })).toBeVisible()
-    await expect(noDesk.page.locator('.page-heading').getByText('Help & community', { exact: true })).toBeVisible()
+    await rowFirst(noDesk.page, 'Help & community')
     const noDeskRow = noDesk.page.getByRole('navigation', { name: 'Help & community' })
     await expect(noDeskRow.getByRole('link', { name: 'Community' })).toHaveAttribute('aria-current', 'page')
     await expect(noDeskRow.getByRole('link', { name: 'Documentation' })).toHaveAttribute('href', 'https://reet.sh/documentation/')
@@ -348,7 +361,7 @@ try {
     const writer = await open({ status: { user: { id: 3, name: 'Wren', email: 'wren@example.test', role: 'writer' } }, routes: { '/api/v2/groups': { groups: [] } } })
     await writer.page.goto(`${base}/spaces`)
     await expect(writer.page.getByRole('heading', { level: 1, name: 'Teams & organisations', exact: true })).toBeVisible()
-    await expect(writer.page.locator('.page-heading').getByText('Workspace', { exact: true })).toBeVisible()
+    await rowFirst(writer.page, 'Workspace')
     await expect(writer.page.locator('.page-head').getByRole('navigation', { name: 'Workspace' }).getByRole('link')).toHaveText(['Usage', 'Cline usage', 'Teams & organisations'])
     expect(writer.errors).toEqual([])
     await writer.context.close()
@@ -387,6 +400,8 @@ try {
     const software = page.locator('.page-heading').getByRole('button', { name: 'Software', exact: true })
     await expect(software).toBeVisible()
     expect((await software.boundingBox()).height).toBeGreaterThanOrEqual(44)
+    const title = await page.getByRole('heading', { level: 1 }).boundingBox()
+    expect((await software.boundingBox()).y, 'action below the title on a phone').toBeGreaterThanOrEqual(title.y + title.height)
     await software.click()
     await expect(page.getByRole('dialog', { name: 'Fleet software' })).toBeVisible()
     await expect(fold).not.toHaveAttribute('open', '')
@@ -410,4 +425,4 @@ try {
 } finally {
   await browser.close()
 }
-console.log('Supporting navigation: the supporting pages have the group label, one h1 and the section row where there is one.')
+console.log('Supporting navigation: the supporting pages have one h1, and the section row first or the group label where there is none.')

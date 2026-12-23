@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -57,6 +58,8 @@ type cloneJob struct {
 	vm    bool
 	host  string
 	stage string
+	// marks: every stage the job has been at, with when.
+	marks []stageMark
 	// vmName: the name of the VM the host said it made, once it has.
 	vmName string
 	// like: the saved project this VM's clone stands in for, as it was when
@@ -159,7 +162,9 @@ func (c *repoClones) start(j cloneJob) (id, dir string, fresh bool, err error) {
 func (c *repoClones) stage(id, stage string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.jobs[id].stage = stage
+	j := c.jobs[id]
+	j.stage = stage
+	j.marks = append(j.marks, stageMark{stage, c.clock()})
 }
 
 // named records the name of the VM a clone made.
@@ -198,7 +203,9 @@ func (c *repoClones) lookup(uid int64, id string) (cloneJob, bool) {
 	if j == nil || j.uid != uid {
 		return cloneJob{}, false
 	}
-	return *j, true
+	found := *j
+	found.marks = slices.Clone(j.marks)
+	return found, true
 }
 
 // running reports how many of uid's clones are running (tests).

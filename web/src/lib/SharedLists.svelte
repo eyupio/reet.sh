@@ -10,7 +10,7 @@
   import { elapsed } from './time'
   import { copyText } from './clipboard'
   import { addAllQuestion } from './addAll'
-  import { addAllTitle, addedNotice, type AddStatus } from './addStatus'
+  import { addAllBody, addAllTitle, addedNotice, type AddStatus } from './addStatus'
   import AddStatusDialog from './AddStatusDialog.svelte'
   import CollectionPanel from './CollectionPanel.svelte'
   import CopyByHand from './CopyByHand.svelte'
@@ -90,7 +90,7 @@
     const page = `/lists/${list.id}`
     const items: MenuItem[] = [{ label: 'Open', href: page }]
     if (hasAddress(list)) items.push({ label: 'Copy link', run: () => void copyLink(list) })
-    if (canWrite) items.push({ label: 'Add all to my library', disabled: list.skillCount === 0, run: () => void askAddAll(list) })
+    if (canWrite) items.push({ label: 'Add all to my library', disabled: list.skillCount === 0 || !!working, run: () => void askAddAll(list) })
     if (canWrite && (list.role === 'owner' || list.role === 'admin')) {
       items.push('line', { label: 'Settings', href: `${page}?open=settings` })
       if (list.visibility !== 'personal') items.push({ label: 'People', href: `${page}?open=people` })
@@ -98,22 +98,27 @@
     return items
   }
 
+  // One message at a time: a success must never cover a failure's Try again.
+  function say(message = '') {
+    failed = null
+    notice = message
+  }
+
   async function copyLink(list: SharedList) {
     const opener = document.activeElement as HTMLElement | null
     const text = `${location.origin}/l/${list.slug}`
-    notice = ''
-    if (await copyText(text)) notice = `Copied the link to ${list.name}.`
+    say()
+    if (await copyText(text)) say(`Copied the link to ${list.name}.`)
     else byHand = { title: `Link to ${list.name}`, text, opener }
   }
 
   async function askAddAll(list: SharedList) {
     if (working) return
-    notice = ''
-    failed = null
+    say()
     working = { id: list.id, doing: 'Reading…' }
     try {
       const question = await addAllQuestion(await getList(list.id))
-      if (question.count === 0) notice = addedNotice(0, 'active')
+      if (question.count === 0) say(addedNotice(0, 'active'))
       else adding = { list, ...question }
     } catch (e) {
       fail(list, e)
@@ -126,9 +131,10 @@
     const list = adding?.list
     adding = null
     if (!list) return
+    say()
     working = { id: list.id, doing: 'Adding…' }
     try {
-      notice = addedNotice((await addListToShelf(list.id, status)).added, status)
+      say(addedNotice((await addListToShelf(list.id, status)).added, status))
     } catch (e) {
       fail(list, e)
     } finally {
@@ -137,6 +143,7 @@
   }
 
   function fail(list: SharedList, e: unknown) {
+    say()
     failed = { list, message: `Could not add ${list.name} to your library: ${e instanceof Error ? e.message : String(e)}` }
   }
 
@@ -226,7 +233,7 @@
 {#if creating}<NewList {linkEnabled} oncancel={() => (creating = false)} oncreated={list => location.assign(`/lists/${list.id}`)} />{/if}
 {#if importing}<ListImport onclose={() => { importing = false; void tick().then(() => importButton?.focus()) }} />{/if}
 {#if adding}
-  <AddStatusDialog title={(status) => addAllTitle(adding?.count ?? 0, adding?.machines ?? null, status)} body="Active puts them on every machine. Archived keeps them in your library, off your machines." confirmLabel="Add all"
+  <AddStatusDialog title={(status) => addAllTitle(adding?.count ?? 0, adding?.machines ?? null, status)} body={addAllBody} confirmLabel="Add all"
     onconfirm={(status) => void addAll(status)} oncancel={() => (adding = null)} />
 {/if}
 {#if byHand}<CopyByHand {...byHand} onclose={() => (byHand = null)} />{/if}
@@ -261,7 +268,7 @@
   .owner { overflow-wrap: anywhere; }
 
   .rows li + li { border-top: 1px solid var(--line-soft); }
-  .rows li:hover { background: var(--card-raised); }
+  .rows li:hover { background: var(--line-soft); }
   .rows li:last-child { border-radius: 0 0 11px 11px; }
   .rows .list { padding: 12px 12px 12px 16px; }
   /* Set widths, so the columns hold still while a filter or a search changes the rows. */

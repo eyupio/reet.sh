@@ -17,7 +17,7 @@
   import ListInstall from './ListInstall.svelte'
   import { fmt } from './shelf'
   import AddStatusDialog from './AddStatusDialog.svelte'
-  import { addAllTitle, addedNotice, type AddStatus } from './addStatus'
+  import { addAllBody, addAllTitle, addedNotice, type AddStatus } from './addStatus'
   import { addAllQuestion } from './addAll'
 
   let {
@@ -548,7 +548,7 @@
 {/if}
 
 {#if adding}
-  <AddStatusDialog title={(status) => addAllTitle(adding?.count ?? 0, adding?.machines ?? null, status)} body="Active puts them on every machine. Archived keeps them in your library, off your machines." confirmLabel="Add all"
+  <AddStatusDialog title={(status) => addAllTitle(adding?.count ?? 0, adding?.machines ?? null, status)} body={addAllBody} confirmLabel="Add all"
     onconfirm={(status) => void addAll(status)} oncancel={() => (adding = null)} />
 {/if}
 

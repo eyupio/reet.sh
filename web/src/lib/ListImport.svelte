@@ -3,7 +3,7 @@
   import { ApiError, importList, loadSkillsPage, previewListImport, type ListImportPreview } from './api'
   import AddStatusDialog from './AddStatusDialog.svelte'
   import WorkspaceDialog from './terminal/WorkspaceDialog.svelte'
-  import { addAllTitle, importedNotice, importSummary, skills as skillCount, type AddStatus } from './addStatus'
+  import { addAllBody, addAllTitle, importedNotice, importSummary, skills as skillCount, type AddStatus } from './addStatus'
 
   // Add a list from another reet's address: preview what it holds, then add it as Active or Archived, as Add all does.
   let { onclose }: { onclose: () => void } = $props()
@@ -128,7 +128,7 @@
 </WorkspaceDialog>
 
 {#if asking}
-  <AddStatusDialog title={(status) => addAllTitle(asking?.count ?? 0, asking?.machines ?? null, status)} body="Active puts them on every machine. Archived keeps them in your library, off your machines." confirmLabel={`Add ${skillCount(asking.count)}`}
+  <AddStatusDialog title={(status) => addAllTitle(asking?.count ?? 0, asking?.machines ?? null, status)} body={addAllBody} confirmLabel={`Add ${skillCount(asking.count)}`}
     onconfirm={(status) => void add(status)} oncancel={() => (asking = null)} />
 {/if}
 

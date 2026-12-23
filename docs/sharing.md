@@ -5,21 +5,21 @@ Reet keeps your personal shelf separate from lists. Adding a skill to a list doe
 ## Find the right collection
 
 - **Personal shelf** contains your own skills and private notes.
-- **Lists → My lists** shows collections you own, with an audience badge on each.
+- **Lists → Mine** shows collections you own, with an audience badge on each.
 - **Lists → Shared with me** shows lists shared directly with your account.
-- **Lists → Teams & organisations** shows accessible group collections.
+- **Lists → Teams** shows accessible group collections.
 - **Community** is a public directory of deliberately published lists and their unique skills. It can be browsed without signing in. It covers this reet site, not a federated search across other installations.
 
 New lists default to **Personal**. The creation form and list settings include an audience preview before you save. Signed-in writers can save a community skill directly to their personal shelf, or open a public list in their account to add all its skills.
 
 | Audience | Who can read | Discovery |
 | --- | --- | --- |
-| Personal | The list owner | My lists |
+| Personal | The list owner | Mine |
 | Selected people | Individually invited accounts, minus exclusions | Their shared lists |
 | Team or organisation | Current group members plus individually invited accounts, minus exclusions | Their group lists |
 | Public community | Anyone, including signed-out visitors | Community lists and skills, plus a public URL |
 | Unlisted link | Anyone who has the URL | Hidden from community discovery |
-| Legacy instance audience | Signed-in accounts on this server | Legacy audience tab |
+| Legacy instance audience | Signed-in accounts on this server | The Legacy filter |
 
 Instance owners and admins retain administrative access, including to personal/private lists. They do not count as invited participants merely because they are administrators. An account's viewer role stays read-only even when a group or individual grant asks for editor access.
 
@@ -49,7 +49,7 @@ Public publication is separate from unlisted links. The existing owner-controlle
 
 A published list's address (`https://your-reet/l/<slug>`, shown on the list's page) also installs with the skills command-line tool. `npx skills@1.7.4 add <address>` asks which of the list's skills and which agents to use, and `npx skills@1.7.4 add <address> --skill '*'` installs every skill the address offers. An unlisted link list answers the same way while link sharing is on. Only skills published on this reet are offered: one for each name (the first on the list wins), and only the first 200 skills on a list are looked at. Every other skill on the list, such as one from GitHub or published on another reet, keeps its own install command on the list's page, which says how many of the list install with one command. A list with nothing to offer answers 404, not an empty list. Unpublishing a skill's page takes it out of the address and stops its files being served at once; publishing it again puts it back.
 
-To add a list from another reet's address, open **Lists**, paste the address into **Add a list from an address** and choose **Preview**. The preview shows the list's name, which reet it comes from and each skill with where it lives (GitHub, this reet, another reet or a web index), marks the ones already in your library and says how many are new. Choose **Add N skills**, where N is how many are new, then **Active** (put them on every machine) or **Archived** (keep them in your library only). The skills are added to your library by reference, as **Add all to my library** does, and each is fetched from its own source; this does not create a copy of the list. If the list changed after you previewed it, the add is refused with "This list changed. Review it again." and nothing is added. A skill your library already has from the same source is simply not added again, and the preview marks it as already in your library. A skill whose name your library already has under another source is left alone, and the result says how many were. Read-only accounts cannot use it.
+To add a list from another reet's address, open **Lists**, choose **Add from an address**, paste the address into **Address of the list** and choose **Preview**. The preview shows the list's name, which reet it comes from and each skill with where it lives (GitHub, this reet, another reet or a web index), marks the ones already in your library and says how many are new. Choose **Add N skills**, where N is how many are new, then **Active** (put them on every machine) or **Archived** (keep them in your library only). The skills are added to your library by reference, as **Add all to my library** does, and each is fetched from its own source; this does not create a copy of the list. If the list changed after you previewed it, the add is refused with "This list changed. Review it again." and nothing is added. A skill your library already has from the same source is simply not added again, and the preview marks it as already in your library. A skill whose name your library already has under another source is left alone, and the result says how many were. Read-only accounts cannot use it.
 
 Only public addresses are reached. Reet fetches over https only, will not connect to an address on a private network and does not follow a redirect to another host, so a reet that can be reached only on a private network cannot be added this way. One import is at most 200 skills; a list with more is refused, not cut short. An address on this reet is read here, with your own access, instead of being fetched. Any skill of this reet that a list names must be published here, or it is shown as one that cannot be added; a skill from anywhere else is added as it is.
 

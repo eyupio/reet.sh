@@ -303,6 +303,37 @@ try {
     }
   }
 
+  // One message at a time: a success never covers a failure's Try again, whichever of the two comes last. While one Add all
+  // runs, no other list offers it.
+  for (const name of ['one message at a time', 'one add all at a time']) if (run(name)) {
+    let release
+    const gate = new Promise(resolve => { release = resolve })
+    const { context, page } = await openWorkspace(browser, { width: 1440, gates: { '/api/v2/lists/1': gate },
+      routes: { ...routes({ lists: lists.map(l => ({ ...l, slug: `list-${l.id}` })) }), '/api/v2/lists/1': () => ({ status: 500, json: { error: 'could not read that list' } }) } })
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    await page.goto(`${base}/shared`)
+    const item = async (list, label) => (await openMenu(page, list)).getByRole('menuitem', { name: label })
+    await (await item('Team essentials', 'Add all to my library')).click()
+    if (name === 'one add all at a time') {
+      await expect(await item('Launch checklist', 'Add all to my library')).toBeDisabled()
+      release()
+      await expect(page.getByRole('alert')).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(await item('Launch checklist', 'Add all to my library')).toBeEnabled()
+    } else {
+      const copied = page.getByText('Copied the link to Launch checklist.')
+      await (await item('Launch checklist', 'Copy link')).click()
+      await expect(copied).toBeVisible()
+      release()
+      await expect(page.getByRole('alert')).toBeVisible()
+      await expect(copied, 'a later failure takes the success away').toHaveCount(0, { timeout: 1000 })
+      await (await item('Launch checklist', 'Copy link')).click()
+      await expect(copied).toBeVisible()
+      await expect(page.getByRole('alert'), 'a new action takes the failure away').toHaveCount(0, { timeout: 1000 })
+    }
+    await context.close()
+  }
+
   // Settings and People in that menu open the list with that part showing, once: a reload is the plain page. A person who
   // may not manage the list, or a list with no people, gets the plain page too.
   if (run('open a part of a list')) {

@@ -42,6 +42,7 @@ type startView struct {
 	Field     string          `json:"field,omitempty"`
 	Sentence  string          `json:"sentence,omitempty"`
 	Detail    string          `json:"detail,omitempty"`
+	Pause     *startPause     `json:"pause,omitempty"` // what it asks while it is paused
 	CanStop   bool            `json:"canStop"`
 	Session   *startSession   `json:"session,omitempty"`
 	CreatedAt int64           `json:"createdAt"` // Unix ms, as every time here
@@ -57,6 +58,7 @@ func (s *server) startViewOf(h *heldStart, whole bool) startView {
 		Structured: launch.Structured, Machine: startMachine{h.plan.agent, h.plan.host}, VM: h.vm, ProjectID: h.project,
 		Steps: startSteps(h.plan.shape(), h.created, h.marks, h.phase, h.ended),
 		Code:  h.failure.Code, Field: h.failure.Field, Sentence: h.failure.Sentence, Detail: h.failure.Detail,
+		Pause:     h.pause,
 		CanStop:   (h.phase == startStarting || h.phase == startPaused) && !h.launched,
 		CreatedAt: h.created.UnixMilli(), Now: time.Now().UnixMilli()}
 	dir := launch.Dir
@@ -128,6 +130,24 @@ func (s *server) terminalStartRead(w http.ResponseWriter, r *http.Request) {
 func (s *server) terminalStartStop(w http.ResponseWriter, r *http.Request) {
 	uid := s.uid(r)
 	view, err := s.stopStart(uid, r.PathValue("id"))
+	if err != nil {
+		s.terminalCreateError(w, err, uid, "", "")
+		return
+	}
+	writeJSON(w, http.StatusOK, view)
+}
+
+// terminalStartAnswer answers what one of the account's starts asks: that it goes on without the skills that had not
+// arrived, or without YOLO.
+func (s *server) terminalStartAnswer(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Pause string `json:"pause"`
+	}
+	if !terminalJSON(w, r, &in) {
+		return
+	}
+	uid := s.uid(r)
+	view, err := s.answerStart(uid, r.PathValue("id"), in.Pause)
 	if err != nil {
 		s.terminalCreateError(w, err, uid, "", "")
 		return

@@ -355,6 +355,12 @@ func TestABrowserStartIsRefusedBeforeItsVMIsMade(t *testing.T) {
 	refused("a bad desk pane", map[string]any{"deskPane": "no pane"}, 400, "That desk pane can't be used.")
 	refused("a base for a copy, which has no worktree", map[string]any{"from": "folder", "base": "main"}, 400, "invalid terminal request")
 	refused("a chat the account has turned off", map[string]any{"structured": true}, 409, chatOffMessage)
+	// It would start without the skills that only a VM with code in it is waited for.
+	empty := map[string]any{"where": "vm", "empty": true, "tool": "claude", "prompt": launchTestPrompt}
+	if code, out, raw := b.do(t, b.cookie, "POST", startsPath, launchBody(f.agent, cloneID(), empty)); code != 422 || out["code"] != "empty_for_terminal" || out["field"] != "empty" ||
+		out["error"] != "An empty microVM is for a plain terminal. Choose a repository for the agent to work in." {
+		t.Errorf("an agent in an empty VM: %d %s", code, raw)
+	}
 	if held := f.srv.s.sessionStarts.listed(f.uid); len(held) != 0 {
 		t.Errorf("a refused start is held: %+v", held)
 	}
@@ -647,7 +653,8 @@ func TestABrowserStartInAKeptVMWakesItFirst(t *testing.T) {
 	}
 }
 
-// An agent goes on without skills that did not come, and its steps say so. A plain shell uses none and waits for none.
+// An agent goes on without skills that did not come once its person says so, and its steps say so. A plain shell uses
+// none and waits for none.
 func TestOnlyAnAgentWaitsForTheVMsSkills(t *testing.T) {
 	f := skillsVMFixture(t)
 	b := f.browser()
@@ -658,7 +665,12 @@ func TestOnlyAnAgentWaitsForTheVMsSkills(t *testing.T) {
 	old := vmSkillsWait
 	vmSkillsWait = 50 * time.Millisecond
 	t.Cleanup(func() { vmSkillsWait = old })
-	agent := b.startEnds(t, b.startBegins(t, f.agent, map[string]any{"where": "vm", "repo": "acme/site", "tool": "claude", "prompt": launchTestPrompt}))
+	id := b.startBegins(t, f.agent, map[string]any{"where": "vm", "repo": "acme/site", "tool": "claude", "prompt": launchTestPrompt})
+	b.startEnds(t, id) // It asks first.
+	if status, _, raw := b.replies(t, id, "skills"); status != http.StatusOK {
+		t.Fatal(status, raw)
+	}
+	agent := b.startEnds(t, id)
 	if agent.State != "started" || !strings.Contains(stepsOf(agent), "skills skipped timed, agent done") {
 		t.Fatalf("the agent: %+v", agent)
 	}

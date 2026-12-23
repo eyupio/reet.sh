@@ -1,10 +1,10 @@
 <script lang="ts">
   import TerminalIcon from './TerminalIcon.svelte'
-  import type { PaneTool } from './paneTools'
+  import type { Tool } from './paneTools'
 
   // Tools of the focused terminal, drawn as icons in a page's row. Each says what it is on hover and to a screen reader,
   // and one that is off says why.
-  let { tools }: { tools: PaneTool[] } = $props()
+  let { tools }: { tools: Tool[] } = $props()
 </script>
 
 {#each tools as tool (tool.id)}

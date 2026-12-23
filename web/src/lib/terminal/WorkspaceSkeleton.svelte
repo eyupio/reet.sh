@@ -97,8 +97,9 @@
 <style>
   /* main.terminal-layout is not a resolved-height flex box, so 100% would collapse to the skeleton's content. The real
      workspace takes the window below the header and the main padding; match that. */
-  .workspace-skeleton { display: flex; flex-direction: column; height: calc(100dvh - 73px); min-height: 220px; min-width: 0; }
-  @media (max-width: 700px) { .workspace-skeleton { height: calc(100dvh - 63px); } }
+  .workspace-skeleton { display: flex; flex-direction: column; height: calc(100dvh - 61px); min-height: 220px; min-width: 0; }
+  @media (max-width: 700px) { .workspace-skeleton { height: calc(100dvh - 55px); } }
+  @media (max-width: 650px) { .workspace-skeleton { height: calc(100dvh - 63px); } }
   /* The workspace uses its full width; Gaffer floats over the corner, as beside the real one. Like TerminalWorkspace's
      own frame, it has no border, so nothing inside it moves by a pixel when the live screen takes over. */
   .workspace { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; border: 0; border-radius: 0; background: var(--bg); }

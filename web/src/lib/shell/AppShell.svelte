@@ -195,6 +195,8 @@
     .shell-bar { height: 56px; padding: 0 16px; gap: 8px; }
     .compact-more { display: grid; }
   }
-  /* The compact bar (an open session or desk) keeps this bar's height and padding at every width, so the logo does not
-     move when a page opens there. It differs only by the More button it adds on a phone and the bottom bar it drops. */
+  /* The compact bar (an open session or desk) is 48 px high above a phone's width, to give the terminal the rows. Its
+     logo and padding stay as they are, so nothing moves sideways when a page opens there. On a phone it differs only by
+     the More button it adds and the bottom bar it drops. index.html draws the same heights before the app loads. */
+  @media (min-width: 651px) and (min-height: 500.02px), (min-width: 651px) and (pointer: fine), (min-width: 651px) and (orientation: portrait) { .shell-bar.compact { height: 48px; } }
 </style>

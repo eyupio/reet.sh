@@ -53,6 +53,8 @@
           : ((bootPath === '/sessions' || bootPath === '/terminals') && bootQuery.get('view') !== 'list')
             || (['/machines', '/account/machines', '/account/sync'].indexOf(bootPath) !== -1 && bootQuery.get('view') === 'terminal') ? 'workspace'
           : 'content'
+        // An open session or desk has the slimmer bar (shell/AppShell.svelte).
+        if (document.documentElement.dataset.bootLayout === 'workspace' || /^\/desks\/[^/]+\/?$/.test(bootPath)) document.documentElement.dataset.bootCompact = ''
         // A phone opens a session in focus mode unless Exit focus was chosen in this browser: the shell then draws no
         // top bar or toolbar, as the session screen will not (terminal/WorkspaceSkeleton.svelte holds the same rule).
         try {
@@ -314,6 +316,9 @@
         html[data-boot='app'] .boot-bar-inner { height: 56px; padding-inline: 16px; }
         html[data-boot='app'][data-boot-layout='home'] .boot-main { padding: 14px 16px; }
       }
+      @media (min-width: 651px) and (min-height: 500.02px), (min-width: 651px) and (pointer: fine), (min-width: 651px) and (orientation: portrait) {
+        html[data-boot='app'][data-boot-compact] .boot-bar-inner { height: 48px; }
+      }
 
       /* The bar keeps the real header's padding at each breakpoint, so the logo does not shift when the shell hands over. */
       @media (max-width: 1000px) { .boot-bar-inner { padding: 16px 24px; } }
@@ -338,9 +343,9 @@
       /* The terminal workspace's boot shape: the same frame, toolbar, sessions panel, session screen and details panel
          the real workspace draws, at the widths read above. A slow workspace therefore holds still. Like the real one, it
          has no border and takes the full width, with Gaffer floating over its corner. */
-      html[data-boot='app'][data-boot-layout='workspace'] #boot .boot-main[data-boot='app'] { max-width:none; margin:0; padding:8px 12px; height:calc(100dvh - 61px); display:flex; flex-direction:column; }
-      @media (max-width: 1099px) {
-        html[data-boot='app'][data-boot-layout='workspace'] #boot .boot-main[data-boot='app'] { height: calc(100dvh - 65px); }
+      html[data-boot='app'][data-boot-layout='workspace'] #boot .boot-main[data-boot='app'] { max-width:none; margin:0; padding:8px 12px; height:calc(100dvh - 49px); display:flex; flex-direction:column; }
+      @media (max-width: 650px) {
+        html[data-boot='app'][data-boot-layout='workspace'] #boot .boot-main[data-boot='app'] { height: calc(100dvh - 57px); }
       }
       html[data-boot-layout='workspace'] .boot-main .boot-page { display:none; }
       html[data-boot-focus] #boot .boot-bar, html[data-boot-focus] #boot .boot-ws-toolbar { display:none; }

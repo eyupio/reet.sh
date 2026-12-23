@@ -25,8 +25,13 @@ export type PaneTool = {
   run: (opener?: HTMLElement) => void
 }
 
+/** What a row or a menu draws: a tool of the terminal, or a page's own (a split, Zoom). */
+export type Tool = Omit<PaneTool, 'id'> & { id: string }
+
 /** Drawn as buttons in the row. */
 export const ROW_TOOLS: ToolId[] = ['search', 'compose', 'commands', 'history']
+/** Those that stay when the row is short of room, and on a phone. The rest go to the ⋯ menu. */
+export const TIGHT_TOOLS: ToolId[] = ['search', 'commands']
 /** In words in the ⋯ menu. Appearance is there too, under View. */
 export const MENU_TOOLS: ToolId[] = ['earlier', 'copy', 'copyScreen', 'select', 'paste', 'attach', 'interrupt', 'prompts', 'skills', 'suggested']
 

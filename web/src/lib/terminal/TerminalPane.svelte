@@ -740,7 +740,7 @@
 <svelte:window onclick={event=>{if(contextMenu&&event.target instanceof Node&&!menu?.contains(event.target))contextMenu=null;if(suggestionVisible&&event.target instanceof Element&&!event.target.closest('.suggestions'))dismissSuggestions()}} onblur={()=>contextMenu=null} onkeydown={escapeFrom} />
 <section class="pane" class:maximised class:keyboard class:bare={!chrome} bind:this={pane} onpointerdown={noteGesture} role={maximised?'dialog':'region'} aria-modal={maximised?true:undefined} tabindex="-1" aria-label={`${session.title} · Terminal on ${host}`} style={`--terminal-viewport:${viewportHeight}px;--terminal-top:${viewportTop}px;--terminal-font-size:${fontSize}px;--terminal-bg:${terminalBackground};--terminal-fg:${terminalForeground}`} data-connection-state={connectionState}>
   {#if chrome}<header><div class="identity"><span class="terminal-icon" aria-hidden="true">›_</span><strong>{session.title}</strong><span class="host" title={`${user ? user+'@' : ''}${host}`}>{user ? `${user}@` : ''}{host}</span></div><div class="controls"><span class="state" class:live><span aria-hidden="true">●</span> {stateLabel}</span>{#if live}<button type="button" onclick={()=>connection?.detach()}>Disconnect</button>{:else if connectionState==='taken_over'}<button type="button" class="continue" onclick={()=>void connection?.connect(true)}>Continue here</button>{:else if connectionState==='detached'}<button type="button" onclick={()=>void connection?.connect()}>Reconnect</button>{:else if connectionState==='reconnecting'}<button type="button" onclick={()=>connection?.recover()}>Retry now</button>{/if}{#if onrename||onend||onarchive&&terminalArchivable(session.state)}<details class="session-menu"><summary>Manage</summary><div>{#if onrename}<button disabled={actionDisabled} onclick={event=>{event.currentTarget.closest('details')?.removeAttribute('open');onrename?.()}}>Rename</button>{/if}{#if onend}<button class="end" disabled={actionDisabled||!['creating','running','end_requested'].includes(session.state)} onclick={event=>{event.currentTarget.closest('details')?.removeAttribute('open');onend?.()}}>{session.state==='end_requested'?'Retry end request':'End session'}</button>{/if}{#if onarchive&&terminalArchivable(session.state)}<button disabled={archiveDisabled} onclick={event=>{event.currentTarget.closest('details')?.removeAttribute('open');onarchive?.()}}>Remove from history</button>{/if}</div></details>{/if}</div></header>{/if}
-  {#if message&&(chrome||connectionState!=='taken_over')}<p class="connection-message" role="status">{message}</p>{/if}
+  {#if message&&(chrome||connectionState!=='taken_over')}<p class="connection-message" class:settling={!chrome&&(connectionState==='connecting'||connectionState==='resynchronising')} role="status">{message}</p>{/if}
   {#if maximised}<p class="connection-message maximise-hint">Alt+Shift+M restores the workspace. Tab inside the terminal remains a shell key.</p>{/if}
   {#snippet toolbar()}{#if chrome}
     <div class="tools terminal-toolbar" aria-label="Terminal tools" use:edges>
@@ -801,7 +801,7 @@
   {/snippet}
   <!-- A phone held sideways puts the tools and the extra keys side by side, so the screen keeps the rows. -->
   {#if landscape}<div class="tool-rows">{@render toolbar()}{@render keys()}</div>{:else}{@render toolbar()}{/if}
-  {#if searching}<form class="tools" onsubmit={e=>e.preventDefault()}><label>Find in terminal <input bind:this={searchInput} bind:value={query} maxlength="200" autocomplete="off" spellcheck="false" oninput={e=>{query=e.currentTarget.value;find()}} onkeydown={e=>{if(e.key==='Enter'){e.preventDefault();const next=!e.shiftKey;setTimeout(()=>find(next),0) /* let the key's default finish so xterm keeps the selection to advance from */}}} /></label><button type="button" disabled={!query||searchResults.resultCount<=0} onclick={()=>find()}>Next match</button><button type="button" disabled={!query||searchResults.resultCount<=0} onclick={()=>find(false)}>Previous match</button><button type="button" onclick={closeSearch}>Close search</button>{#if searchStatus}<span role="status">{searchStatus}</span>{/if}</form>{/if}
+  {#if searching}<form class="find" onsubmit={e=>e.preventDefault()}><input aria-label="Find in terminal" placeholder="Find in terminal" bind:this={searchInput} bind:value={query} maxlength="200" autocomplete="off" spellcheck="false" oninput={e=>{query=e.currentTarget.value;find()}} onkeydown={e=>{if(e.key==='Enter'){e.preventDefault();const next=!e.shiftKey;setTimeout(()=>find(next),0) /* let the key's default finish so xterm keeps the selection to advance from */}}} /><span class="found" role="status">{searchStatus}</span><button type="button" aria-label="Previous match" title="Previous match (Shift+Enter)" disabled={!query||searchResults.resultCount<=0} onclick={()=>find(false)}><TerminalIcon name="arrowUp"/></button><button type="button" aria-label="Next match" title="Next match (Enter)" disabled={!query||searchResults.resultCount<=0} onclick={()=>find()}><TerminalIcon name="arrowDown"/></button><button type="button" aria-label="Close search" title="Close search (Esc)" onclick={closeSearch}>✕</button></form>{/if}
   {#if feedback}<p class="connection-message" role="status">{feedback}</p>{/if}
   {#if staleUploads}<div class="agent-copy" role="status"><span>{staleReason==='scrollback'?'Uploaded. Return to live output before inserting. Paste the path:':'Uploaded, but the connection changed; nothing was inserted. Paste the path:'} <code>{staleUploads.join(' ')}</code></span><button type="button" onclick={()=>void copyStaleUpload()}>Copy path</button><button type="button" onclick={()=>staleUploads=null}>Dismiss</button></div>{/if}
   {#if pendingCopy}<div class="agent-copy" role="status"><span>The agent copied {formatCopySize(pendingCopy.bytes)}.</span><button type="button" onclick={()=>void copyPending()}>Copy it</button><button type="button" onclick={()=>pendingCopy=null}>Dismiss</button></div>{/if}
@@ -839,12 +839,17 @@
   button:disabled {opacity:.45;cursor:default}
   button.continue {background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
   .tools {display:flex;gap:6px;align-items:center;flex-wrap:nowrap;overflow-x:auto;min-width:0;scrollbar-width:thin;padding:6px 10px;border-bottom:1px solid var(--line);font-size:0.875rem}
-  .tools>button,.tools label {flex-shrink:0}
+  .tools>button {flex-shrink:0}
   .upload-off {font-size:0.875rem;color:var(--muted);white-space:nowrap;align-self:center}
   .terminal-toolbar button[data-kept]{position:relative}.terminal-toolbar button[data-kept]::after{content:'';position:absolute;top:5px;right:5px;width:8px;height:8px;border-radius:50%;background:var(--accent-text)}
   .terminal-toolbar{background:var(--bg);padding:4px 8px;gap:2px}.terminal-toolbar button{display:flex;align-items:center;gap:6px;border-color:transparent;background:transparent;font-size:0.875rem;padding:6px 8px;min-height:32px}.terminal-toolbar button:hover:not(:disabled){background:var(--card);border-color:var(--line)}.tool-space{flex:1}.tool-divider{height:16px;width:1px;background:var(--line);margin:0 4px;flex-shrink:0}
-  .tools label {display:flex;gap:8px;align-items:center;min-width:0}
-  .tools input {min-width:0;max-width:180px;font-size:0.875rem}
+  /* One line at any width, so finding never changes the terminal's height (a resize would start the search again). */
+  .find {display:flex;gap:4px;align-items:center;min-width:0;padding:5px 8px;border-bottom:1px solid var(--line)}
+  .find input {flex:0 1 320px;min-width:0;height:30px;min-height:0;box-sizing:border-box;padding:0 10px;font-size:0.875rem}
+  .found {flex:none;min-width:76px;margin-right:auto;padding:0 6px;color:var(--ink-soft);font-size:0.875rem;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .find button {flex:none;display:grid;place-items:center;width:30px;height:30px;min-height:0;padding:0;border:0;border-radius:6px;background:none;color:var(--ink-soft);cursor:pointer}
+  .find button:hover:not(:disabled) {color:var(--ink);background:var(--tint)}
+  .find button:disabled {opacity:0.45;cursor:default}
   .tools button:hover:not(:disabled) {border-color:var(--accent);background:var(--tint)}
   .tools button[aria-pressed=true] {border-color:var(--accent);color:var(--accent-text)}
   /* The on-screen keys: one row that stays, and a second row above it when it is open. Each row is a part that scrolls
@@ -888,6 +893,10 @@
   /* xterm's own sheet paints this layer black: in the light theme it showed as a dark band under the last row. */
   .screen :global(.xterm .xterm-viewport) {background-color:transparent}
   .screen :global(.xterm-screen) {touch-action:pinch-zoom}
+  /* A desk's pane coming up says so over its corner, and only if it takes a while: a line of its own would move the text down
+     and back, and resize the shell twice. */
+  .connection-message.settling {position:absolute;z-index:2;top:6px;right:8px;max-width:calc(100% - 16px);box-sizing:border-box;padding:4px 10px;border:1px solid var(--line);border-radius:6px;pointer-events:none;animation:settling 0.15s 0.5s both}
+  @keyframes settling {from {opacity:0} to {opacity:1}}
   .connection-message {max-height:72px;overflow:auto;padding:6px 12px;margin:0;font-size:0.875rem;background:var(--tint);border-bottom:1px solid var(--line)}
   .agent-copy {display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:6px 12px;font-size:0.875rem;background:var(--tint);border-bottom:1px solid var(--line)}
   .agent-copy span {flex:1;min-width:0;overflow-wrap:anywhere}
@@ -937,7 +946,7 @@
     .pane.maximised {inset:0;top:var(--terminal-top,0px);height:var(--terminal-viewport,100dvh);border-radius:0}
     .pane.maximised footer {padding-bottom:max(2px,env(safe-area-inset-bottom))}
   }
-  @media(pointer:coarse) {.tools button,.controls>button,.session-menu>summary,.session-menu button,.clipboard-menu button,.key-tray button,footer button {min-width:44px;min-height:44px}.key-tray {display:block}}
+  @media(pointer:coarse) {.find input {height:44px;font-size:1rem}.find button,.tools button,.controls>button,.session-menu>summary,.session-menu button,.clipboard-menu button,.key-tray button,footer button {min-width:44px;min-height:44px}.key-tray {display:block}}
   /* Every touch target is 44 × 44 px, and on phones the rows lose their padding instead. A phone held upright keeps its header,
      toolbar and key rows at 40 × 40 px: terminal-phone.e2e.mjs holds each of those rows to 42 px (a 44 px target would make
      them 45), and the menus and footer, which are not rows of that cap, are 44. */

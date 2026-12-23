@@ -37,11 +37,11 @@
 </script>
 
 <div class="status-bar" class:stacked>
-  {#if facts}<div class="target facts">{@render facts()}</div>{:else}
+  {#if facts}<div class="target facts">{@render facts()}</div>{:else}{#key host}
   <section class="target" data-state={state} aria-label={`Terminal target and resources for ${host}`}>
     <span class="host" title={`Machine: ${host}`}><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="9" rx="1.5"/><path d="M5.5 14h5M8 11.5V14"/></svg><b>{host}</b></span>
     <span class="folder" title={dir}>{dir}</span>
-    <dl aria-label="Resource utilisation">
+    {#if any}<dl aria-label="Resource utilisation">
       {#each samples as sample (sample.label)}
         {@const reading = level(sample.used)}
         <div class="reading" data-level={reading} title={`${sample.detail} · ${reading}`}>
@@ -50,12 +50,12 @@
           <span class="meter" aria-hidden="true"><span style:transform={`scaleX(${Math.min(100, Math.max(0, sample.used ?? 0)) / 100})`}></span></span>
         </div>
       {/each}
-    </dl>
+    </dl>{/if}
     <span class="state" class:sr={state === 'Normal usage'} title={any ? `Sample ${sampleAge}` : unavailable ? 'No current resource readings' : 'No resource readings'}>{state}</span>
     {#if pressure}<a class="pressure" class:critical={pressure.pressure === 'critical'} href={`/machines?machine=${encodeURIComponent(host)}`}>Check disk space{#if remaining} · {remaining}{/if}</a>{/if}
     {#if report?.scope === 'container'}<span class="scope" title="OS-visible readings, not container quotas">Container view</span>{/if}
   </section>
-  {/if}
+  {/key}{/if}
   {#if children}<div class="own">{@render children()}</div>{/if}
 </div>
 

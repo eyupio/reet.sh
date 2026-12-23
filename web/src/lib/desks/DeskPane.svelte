@@ -8,14 +8,14 @@
   import { middleEllipsis } from '../sessions/middleEllipsis'
   import { visiblePoll } from '../visiblePoll'
   import DeskMenu from './DeskMenu.svelte'
-  import DeskHost from './DeskHost.svelte'
   import { agentName, dirLabel, isRunning, paneCard, paneNote, paneState, startupInput, type PaneActionKind, type PaneFailure, type PaneState } from './paneState'
   import PaneStateCard from './PaneStateCard.svelte'
   import StartupBar from './StartupBar.svelte'
   import { shell } from '../dialogShell'
   import { leaves, MAX_PANES, MAX_TABS, type Pane, type Tab } from './tree'
 
-  // One pane of a desk tab: a one-line header washed in the pane's colour (name, machine, folder, state and a menu) over
+  // One pane of a desk tab: a one-line header tinted with the pane's colour (name, machine, folder, a state that is not
+  // Running, and a menu) over
   // either the terminal or a card that says what happened and offers its actions (PaneStateCard). A pane never shows a
   // blank terminal. Reopening is the desk's to do (it owns the desk's version); the pane only asks.
   // The terminal draws no chrome of its own: the desk draws one toolbar for the focused pane from its `actions`.
@@ -50,7 +50,7 @@
     layout?: boolean
     /** The desk is a template: nothing starts a shell from it, so the card offers no Start or Reopen and there is no Split. */
     template?: boolean
-    /** A phone shows this one pane edge to edge, without the machine's name in its header. */
+    /** A phone shows this one pane edge to edge, with a header only while it has something to say. */
     phone?: boolean
     zoomed?: boolean
     /** The desk's tabs, for Move to tab. */
@@ -130,6 +130,7 @@
   // The folder the shell is in now, as its machine last reported it; the folder the pane was opened in until then.
   const folder = $derived(session?.liveDir || pane.dir)
   const host = $derived(machine?.host ?? '')
+  const hostName = $derived(host || (ready ? 'Unknown machine' : 'Finding machine…'))
   const name = $derived(pane.name || session?.title || dirLabel(folder).split('/').pop() || 'Shell')
   const colour = $derived(pane.colour || tab.colour)
   const dir = $derived(dirLabel(pane.dir))
@@ -157,8 +158,9 @@
 
   // The pane menu, and its two lists: the panes to swap with and the tabs to move to.
   let menu = $state<{ x: number; y: number; opener: HTMLElement; list?: 'swap' | 'move' } | null>(null)
-  function openMenu(event: MouseEvent) {
-    const opener = event.currentTarget as HTMLElement, box = opener.getBoundingClientRect()
+  /** The pane's menu under `opener`: its own ⋮, or the desk's ⋯ on a phone, where the pane has no header. */
+  export function openActions(opener: HTMLElement) {
+    const box = opener.getBoundingClientRect()
     menu = { x: box.right - 220, y: box.bottom + 4, opener }
   }
   function closeMenu(focus: boolean) { const opener = menu?.opener; menu = null; if (focus) opener?.focus() }
@@ -254,18 +256,21 @@
 <svelte:window onpointerup={event => { if (event.pointerType === 'mouse') pressing = false }} onpointercancel={() => (pressing = false)} />
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (a press anywhere in a pane focuses it, after any button in it has acted; a keyboard focus focuses it at once) -->
 <section class="desk-pane" class:focused class:phone class:arrived data-pane={pane.id} data-state={shown} bind:this={section} aria-current={focused ? 'true' : undefined} style={`--pc:${colour ? projectColourHex(colour) : 'transparent'}`} aria-label={`${name} on ${host || 'a removed machine'}`} onpointerdown={() => (pressing = true)} onfocusin={() => { if (!pressing) onfocus?.() }} onclick={() => { pressing = false; onfocus?.() }}>
+  {#if !phone || editing || log?.on || log?.full || (status === 'waiting' && swappable.length === 0)}
   <header class="ph" class:tinted={!!colour} draggable={layout && !editing && swappable.length > 0 ? 'true' : undefined} data-drag-pane={pane.id}>
-    <DeskHost name={host || (ready ? 'Unknown machine' : 'Finding machine…')} />
+    <span class="cb" aria-hidden="true"></span>
     {#if editing}
       <input class="rename" aria-label="Pane name" maxlength="80" bind:this={input} bind:value={draft} oninput={() => { const clean = stripHiddenChars(draft); if (clean !== draft) draft = clean }} onkeydown={event => { if (event.key === 'Enter') { event.preventDefault(); finishRename(true) } else if (event.key === 'Escape') { event.preventDefault(); finishRename(false) } }} onblur={() => finishRename(true)} />
     {:else}
       <span class="nm" title={name}>{name}</span>
     {/if}
+    <span class="machine" title={`Machine: ${hostName}`}>{hostName}</span>
     {#if folder}<span class="dir" title={folder}>{middleEllipsis(dirLabel(folder), 48)}</span>{/if}
-    <span class="st">{#if receiving}<span class="rcv">Receiving</span>{/if}{#if log?.on}<span class="rcv log" title={log.path}>Logging</span>{:else if log?.full}<span class="rcv log" title={log.path}>Log full</span>{/if}<span class={`word ${tone}`} data-status={shown === 'live' ? status : undefined} data-held={held ? '' : undefined}>{#if held}<span class="status-ring" aria-hidden="true"></span>{/if}{word}{#if held}<span class="vh">. {HELD_SENTENCE}</span>{:else if stopped}<span class="vh">. {STOPPED_LINE}</span>{/if}</span>
-      <button type="button" class="more" aria-label={`Actions for ${name}`} aria-haspopup="menu" aria-expanded={!!menu} onclick={openMenu}>⋮</button>
+    <span class="st">{#if receiving}<span class="rcv">Receiving</span>{/if}{#if log?.on}<span class="rcv log" title={log.path}>Logging</span>{:else if log?.full}<span class="rcv log" title={log.path}>Log full</span>{/if}<span class={`word ${tone}`} class:vh={word === 'Running'} data-status={shown === 'live' ? status : undefined} data-held={held ? '' : undefined}>{#if held}<span class="status-ring" aria-hidden="true"></span>{/if}{word}{#if held}<span class="vh">. {HELD_SENTENCE}</span>{:else if stopped}<span class="vh">. {STOPPED_LINE}</span>{/if}</span>
+      <button type="button" class="more" aria-label={`Actions for ${name}`} aria-haspopup="menu" aria-expanded={!!menu} onclick={event => openActions(event.currentTarget)}>⋮</button>
     </span>
   </header>
+  {/if}
   <div class="body">
     {#if !ready}
       <p class="waiting" role="status">Looking for this pane’s shell…</p>
@@ -380,10 +385,13 @@
   }
   /* A phone shows one pane at a time, edge to edge: no frame, no focus ring. */
   .desk-pane.phone, .desk-pane.phone.focused { border: 0; border-radius: 0; box-shadow: none; }
-  /* The header carries the pane's colour as a wash (the mock-up's tinted bar); with no colour it is the plain card. */
+  /* The header carries the pane's colour as a bar and a faint tint; with no colour it is the plain card. */
   .ph[draggable='true'] { cursor: grab; }
-  .ph { flex: none; display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 0 4px 0 12px; font-size: 14px; color: var(--muted); white-space: nowrap; overflow: hidden; background: var(--card); border-bottom: 1px solid var(--line-soft); }
-  .ph.tinted { background: color-mix(in srgb, var(--pc) 24%, var(--card)); border-bottom-color: color-mix(in srgb, var(--pc) 55%, var(--line)); }
+  .ph { flex: none; display: flex; align-items: center; gap: 9px; height: 32px; box-sizing: border-box; padding: 0 2px 0 10px; font-size: 14px; color: var(--muted); white-space: nowrap; overflow: hidden; background: var(--card); border-bottom: 1px solid var(--line-soft); }
+  .ph.tinted { background: color-mix(in srgb, var(--pc) 9%, var(--card)); border-bottom-color: color-mix(in srgb, var(--pc) 35%, var(--line)); }
+  .cb { flex: none; width: 3px; height: 14px; border-radius: 2px; background: var(--line-strong); }
+  .tinted .cb { background: var(--pc); }
+  .machine { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-soft); }
   .nm { flex: 0 2 auto; color: var(--ink-soft); font-weight: 600; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .focused .nm { color: var(--ink); }
   .dir { flex: 0 3 auto; font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -395,7 +403,7 @@
   .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .word .status-ring { margin-right: 5px; vertical-align: -1px; }
   .rcv { color: var(--warn); font-weight: 600; margin-right: 6px; }
-  .more { width: 32px; height: 32px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 16px; cursor: pointer; }
+  .more { width: 30px; height: 28px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 16px; cursor: pointer; }
   .more:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 8%, transparent); }
   .rename { min-height: 28px; padding: 2px 8px; font-weight: 600; width: min(260px, 50%); }
   .body { position: relative; container-type: size; flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -405,5 +413,5 @@
   .waiting { margin: auto; color: var(--muted); }
   /* An older machine: one line under the header, the terminal still in reach. */
   .note { flex: none; order: -1; margin: 0; padding: 4px 12px; font-size: 14px; color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, var(--card)); border-bottom: 1px solid var(--line-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  @media (pointer: coarse) { .more { width: 44px; height: 44px; } }
+  @media (pointer: coarse) { .ph { height: 44px; } .more { width: 44px; height: 44px; } }
 </style>

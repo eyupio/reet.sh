@@ -832,7 +832,7 @@
     {#await pages.Desks()}
       <RouteSkeleton variant={deskOpen ? 'workspace' : 'cards'} />
     {:then { default: Page }}
-      <Page userId={currentUser?.id ?? 0} onsignedout={fail} onscreen={open => (deskOpen = open)} />
+      <Page nav={barTabs} userId={currentUser?.id ?? 0} onsignedout={fail} onscreen={open => (deskOpen = open)} />
     {:catch}
       <PageLoadError />
     {/await}

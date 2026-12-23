@@ -561,6 +561,51 @@ try {
     await context.close()
   }
 
+  // A notice that leaves takes its focused button with it, and a save that failed meanwhile has one message with it.
+  if (run('a notice and a late save')) {
+    const world = saveWorld(savedSetup('s1', 'Work'))
+    const routes = saveRoutes(world), patch = routes['/api/v2/setup/saved/s1']
+    routes['/api/v2/setup/saved/s1'] = async request => { await world.patching?.wait; return patch(request) }
+    const { context, page, errors } = await open({ terminalMachines: saveMachines(), routes })
+    await page.goto(`${base}/setups`)
+    const notice = page.locator('.toast[role="status"]')
+    const dismiss = notice.getByRole('button', { name: 'Dismiss' })
+    await more(page, 'Work', /^Offer to new machines/)
+    await dismiss.press('Enter')
+    await expect(notice).toHaveCount(0)
+    await expect(tab(page, 'Saved setups')).toBeFocused()
+
+    // It leaves by itself once the pointer has been over it and gone, also with the focus on its button.
+    await more(page, 'Work', 'Stop offering to new machines')
+    await dismiss.focus()
+    await notice.dispatchEvent('mousemove')
+    await notice.dispatchEvent('mouseleave')
+    await page.waitForTimeout(8500)
+    await expect(notice).toHaveCount(0)
+    await expect(tab(page, 'Saved setups')).toBeFocused()
+
+    // The change is answered after the save has failed: what came of both is one message.
+    world.saving = gate()
+    world.answers.push(taken)
+    await page.getByRole('button', { name: 'Save a setup', exact: true }).click()
+    await next(page, 'Next: what to keep')
+    await next(page, 'Next: name it')
+    await saveDialog(page).getByRole('textbox', { name: 'Name' }).fill('Alpha')
+    await next(page, 'Save setup')
+    await expect.poll(() => world.saves.length).toBe(1)
+    await page.keyboard.press('Escape')
+    world.patching = gate()
+    await more(page, 'Work', /^Offer to new machines/)
+    world.saving.open()
+    await expect(page.getByRole('alert')).toContainText('Alpha was not saved.')
+    world.patching.open()
+    await expect(page.getByRole('alert')).toContainText('Work is offered to new machines.')
+    await expect(page.getByRole('alert')).toContainText('Alpha was not saved.')
+    await expect(notice).toHaveCount(0)
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
   // An old reet and a machine without tmux are listed with what to do, and Save over it is in reach on the smallest screen.
   if (run('save a setup cannot')) {
     const world = saveWorld()

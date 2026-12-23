@@ -125,14 +125,14 @@
   // back while it is there is added to it, not put over it.
   let notice = $state('')
   let failed = $state.raw<{ text: string; retry?: () => void } | null>(null)
-  // Its buttons can hold the focus when it goes.
   // Saves that failed after their dialog closed, by setup name (one name whatever its case). Saving that name ends it.
   let unsaved = $state.raw<Record<string, string>>({})
+  // Its buttons can hold the focus when it goes.
   function unsay() {
     void keepFocus(() => { failed = null; notice = ''; unsaved = {} })
   }
   function say(text: string) {
-    if (failed) failed = { ...failed, text: `${failed.text} ${text}` }
+    if (failed || Object.keys(unsaved).length) failed = { ...failed, text: failed ? `${failed.text} ${text}` : text }
     else notice = text
   }
   function fail(text: string, retry?: () => void) {
@@ -425,7 +425,7 @@
 </div>
 
 <FeedbackToast message={[failed?.text, ...Object.values(unsaved)].filter(Boolean).join(' ')} tone="bad" duration={0} actionLabel={failed?.retry && 'Try again'} onaction={() => failed?.retry?.()} ondismiss={unsay} />
-<FeedbackToast message={notice} ondismiss={() => (notice = '')} />
+<FeedbackToast message={notice} ondismiss={() => void keepFocus(() => (notice = ''))} />
 
 {#if inside}
   <WorkspaceDialog title={`What's inside ${inside.name}`} onclose={closeDialog}>

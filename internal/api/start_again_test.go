@@ -323,7 +323,7 @@ func (f *browseAPI) waitCreates(t *testing.T, n int) {
 // Whatever became of the create, there is one agent in the end: the machine is asked about the create it was sent, and
 // for another only once it has said that the first came to nothing.
 func TestTryAgainAfterALostReplyKeepsOneAgent(t *testing.T) {
-	const lostAgent = "That machine didn't start the agent. Check its terminal settings on that machine and try again."
+	const over = "The session that was asked for before is not running. Try again starts a new one."
 	for _, place := range []struct {
 		name string
 		ask  func() map[string]any
@@ -404,7 +404,7 @@ func TestTryAgainAfterALostReplyKeepsOneAgent(t *testing.T) {
 			f, b, id, agent := lost(t)
 			back(t, f, agent)
 			id = b.triedAgain(t, id, "")
-			if got := b.fails(t, id, ""); got.Uncertain || got.Sentence != lostAgent || !strings.HasSuffix(strings.ReplaceAll(stepsOf(got), " timed", ""), "code done, agent failed") && !place.vm {
+			if got := b.fails(t, id, ""); got.Uncertain || got.Sentence != over || !strings.HasSuffix(strings.ReplaceAll(stepsOf(got), " timed", ""), "code done, agent failed") && !place.vm {
 				t.Fatalf("the start: %+v", got)
 			}
 			if sent := f.createsSent(); len(sent) != 1 {
@@ -530,6 +530,159 @@ func (f *browseAPI) losesTheReply(t *testing.T, ask map[string]any) string {
 	return id
 }
 
+// The listing shows a session from the moment that it is asked for, so its start names it from then on, for a reader to
+// tell that the two are one.
+func TestAStartNamesItsSessionOnceItIsAskedFor(t *testing.T) {
+	listed := func(t *testing.T, b *launchAPI) startView {
+		t.Helper()
+		var all struct{ Starts []startView }
+		if code, _, raw := b.do(t, b.cookie, "GET", "/api/v2/terminal/sessions", ""); code != 200 || json.Unmarshal([]byte(raw), &all) != nil || len(all.Starts) != 1 {
+			t.Fatalf("the listing: %d %s", code, raw)
+		}
+		return all.Starts[0]
+	}
+	only := func(t *testing.T, f *browseAPI) store.TerminalSession {
+		t.Helper()
+		sessions, err := f.st.TerminalSessionsFor(f.uid)
+		if err != nil || len(sessions) != 1 {
+			t.Fatal(sessions, err)
+		}
+		return sessions[0]
+	}
+	named := func(t *testing.T, f *browseAPI, got startView, agent string) {
+		t.Helper()
+		if one := only(t, f); got.Session == nil || *got.Session != (startSession{one.ID, agent, one.Title}) {
+			t.Errorf("%s, it names %+v, and its session is %+v", got.State, got.Session, one)
+		}
+	}
+	for name, c := range map[string]struct {
+		ask func() map[string]any
+		vm  bool
+	}{
+		"on the machine itself": {onStudio, false},
+		"in a VM made for it":   {inVM, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := serverStarts(t, vmCloneHost{caps: vmReady})
+			b, agent := f.browser(), f.agent
+			goOn := f.createsWait(t, func(terminalproto.Create) terminalproto.Body { return nil })
+			id := b.startBegins(t, f.agent, c.ask())
+			f.waitCreates(t, 1)
+			if c.vm {
+				agent = f.onlyVM(t).ID
+			}
+			if got := listed(t, b); got.State != "starting" {
+				t.Fatalf("the start: %+v", got)
+			} else {
+				named(t, f, got, agent)
+			}
+			goOn()
+			f.peers[agent].Close()
+			if got := b.startEnds(t, id); !got.Uncertain {
+				t.Fatalf("the start: %+v", got)
+			}
+			named(t, f, listed(t, b), agent)
+			// The machine is back with its agent before anybody pressed Try again, whose start names it from the first.
+			f.reports(t, terminalproto.Running)
+			f.connect(t, agent, repoCloneCaps())
+			named(t, f, listed(t, b), agent)
+			next := cloneID()
+			if status, view, raw := b.again(t, id, next, ""); status != http.StatusAccepted {
+				t.Fatal(status, raw)
+			} else {
+				named(t, f, view, agent)
+			}
+			named(t, f, b.starts(t, next, agent), agent)
+		})
+	}
+	t.Run("one that came to nothing", func(t *testing.T) {
+		f := serverStarts(t, vmCloneHost{})
+		b := f.browser()
+		id := f.losesTheReply(t, onStudio())
+		f.reports(t, "")
+		f.connect(t, f.agent, repoCloneCaps())
+		for deadline := time.Now().Add(5 * time.Second); only(t, f).State != terminalproto.Lost; time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("its machine never said that it has no such session")
+			}
+		}
+		if got := listed(t, b); got.RequestID != id || got.Session != nil {
+			t.Fatalf("the start: %+v", got)
+		}
+	})
+	t.Run("one that its machine refused", func(t *testing.T) {
+		f := serverStarts(t, vmCloneHost{})
+		b := f.browser()
+		f.creating(refusesTheLaunch)
+		if got := b.fails(t, b.startBegins(t, f.agent, onStudio()), "folder_unavailable"); got.Session != nil {
+			t.Fatalf("the start: %+v", got)
+		}
+	})
+}
+
+// The create that was sent before was answered: its session is not there any more, or never was. Which of the two is not
+// always known, so what is said is true of both.
+func TestTryAgainSaysThatTheSessionBeforeIsNotRunning(t *testing.T) {
+	const over = "The session that was asked for before is not running. Try again starts a new one."
+	shell := func() map[string]any { return map[string]any{"where": "machine"} }
+	for name, c := range map[string]struct {
+		ask     func() map[string]any
+		became  terminalproto.SessionState
+		removed bool // and its person removed it from history, with its prompt
+	}{
+		"it never ran":                    {onStudio, "", false},
+		"it ran, and has ended":           {onStudio, terminalproto.Running, false},
+		"it ran, and is gone altogether":  {onStudio, terminalproto.Running, true},
+		"a terminal that was never there": {shell, "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := serverStarts(t, vmCloneHost{})
+			b := f.browser()
+			id := f.losesTheReply(t, c.ask())
+			f.reports(t, c.became)
+			f.connect(t, f.agent, repoCloneCaps())
+			if c.became != "" {
+				sessions, err := f.st.TerminalSessionsFor(f.uid)
+				if err != nil || len(sessions) != 1 {
+					t.Fatal(sessions, err)
+				}
+				if code, _, raw := b.do(t, b.cookie, "POST", "/api/v2/terminal/sessions/"+sessions[0].ID+"/end", map[string]any{"requestId": cloneID(), "removeHistory": c.removed}); code != http.StatusOK {
+					t.Fatal(code, raw)
+				}
+				if err := f.st.ObserveTerminalStateFor(f.uid, f.agent, sessions[0].ID, f.peers[f.agent].Generation, terminalproto.Ended, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			id = b.triedAgain(t, id, "")
+			if got := b.fails(t, id, ""); got.Uncertain || got.Session != nil || got.Sentence != over || len(f.createsSent()) != 1 {
+				t.Fatalf("the start: %+v, asked for %+v", got, f.createsSent())
+			}
+			b.starts(t, b.triedAgain(t, id, ""), f.agent)
+			if sent := f.createsSent(); len(sent) != 2 {
+				t.Fatalf("asked for %+v", sent)
+			}
+		})
+	}
+	// Its person ended it and removed it from history, and its machine has not said yet that it is over.
+	t.Run("not while it may be running", func(t *testing.T) {
+		f := serverStarts(t, vmCloneHost{})
+		b := f.browser()
+		id := f.losesTheReply(t, onStudio())
+		f.reports(t, terminalproto.Running)
+		session := f.alive[0].ID
+		f.connect(t, f.agent, repoCloneCaps())
+		if code, _, raw := b.do(t, b.cookie, "POST", "/api/v2/terminal/sessions/"+session+"/end", map[string]any{"requestId": cloneID()}); code != http.StatusOK {
+			t.Fatal(code, raw)
+		}
+		if code, _, raw := b.do(t, b.cookie, "POST", "/api/v2/terminal/sessions/"+session+"/archive", map[string]any{}); code != http.StatusOK {
+			t.Fatal(code, raw)
+		}
+		if got := b.fails(t, b.triedAgain(t, id, ""), ""); !got.Uncertain || got.Sentence == over {
+			t.Fatalf("the start: %+v", got)
+		}
+	})
+}
+
 // A machine that has the create and is still busy with it has not said what became of it: the start is not started, and
 // can be tried again, until it has.
 func TestTryAgainIsNotStartedWhileItsSessionIsStarting(t *testing.T) {
@@ -562,7 +715,7 @@ func TestTryAgainIsNotStartedWhileItsSessionIsStarting(t *testing.T) {
 		f, b, id := chat(t)
 		f.reports(t, "")
 		id = b.triedAgain(t, id, "")
-		if got := b.fails(t, id, ""); got.Uncertain || got.Sentence != sentenceAgentLost || len(f.createsSent()) != 1 {
+		if got := b.fails(t, id, ""); got.Uncertain || got.Sentence != sentenceSessionOver || len(f.createsSent()) != 1 {
 			t.Fatalf("the start: %+v, asked for %+v", got, f.createsSent())
 		}
 		b.starts(t, b.triedAgain(t, id, ""), f.agent)
@@ -597,7 +750,7 @@ func TestTryAgainIsNotStartedWhileItsSessionIsStarting(t *testing.T) {
 			id = b.triedAgain(t, id, "")
 			got = b.fails(t, id, "")
 		}
-		if got.Uncertain || got.Sentence != sentenceAgentLost || len(f.createsSent()) != 1 {
+		if got.Uncertain || got.Sentence != sentenceSessionOver || len(f.createsSent()) != 1 {
 			t.Fatalf("the start: %+v, asked for %+v", got, f.createsSent())
 		}
 		b.starts(t, b.triedAgain(t, id, ""), vm.ID)

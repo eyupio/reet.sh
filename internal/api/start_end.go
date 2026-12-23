@@ -117,7 +117,7 @@ func (s *server) stopStart(uid int64, id string) (startView, error) {
 	if h.clone != "" {
 		s.clones.stop(h.clone)
 	}
-	return s.startViewOf(&h, false), nil
+	return s.startViewOf(uid, &h, false), nil
 }
 
 // askFirst settles, before the agent of launch is started in its VM, what its person did not choose: whether it goes on
@@ -251,7 +251,7 @@ func (s *server) answerStart(uid int64, id, pause string) (startView, error) {
 	case !answered:
 		return startView{}, &projectRefusal{http.StatusConflict, "pause_over", "", "That question has been answered or is no longer asked.", ""}
 	}
-	return s.startViewOf(&h, false), nil
+	return s.startViewOf(uid, &h, false), nil
 }
 
 // endStartVM is endStoppedVM for the stopped start h once its code is in its VM.

@@ -66,6 +66,8 @@ const (
 	sentenceShuttingDown = "reet is shutting down."
 	sentenceAgentLost    = "That machine didn't start the agent. Check its terminal settings on that machine and try again."
 	sentenceShellLost    = "That machine didn't open the terminal. Check its terminal settings on that machine and try again."
+	// sentenceSessionOver answers a create that is sent again. Whether its session ever ran is not always known.
+	sentenceSessionOver = "The session that was asked for before is not running. Try again starts a new one."
 )
 
 var startRequestID = regexp.MustCompile(`^[a-f0-9]{32}$`)
@@ -142,6 +144,14 @@ type heldStart struct {
 
 func startKey(uid int64, requestID string) string {
 	return strconv.FormatInt(uid, 10) + "/" + requestID
+}
+
+// agent is the machine that h's session is on: the VM that it made, or the machine it named.
+func (h *heldStart) agent() string {
+	if h.vm != nil {
+		return h.vm.AgentID
+	}
+	return h.plan.agent
 }
 
 func (h *heldStart) copied() heldStart {
@@ -289,8 +299,10 @@ func (r *sessionStarts) get(key string) (heldStart, bool) {
 	return heldStart{}, false
 }
 
-// listed is uid's starts that have no session to list in their place, newest first: those still to end, and those
-// that failed and were not dismissed.
+// listed is uid's starts that the listing shows beside its sessions, newest first: those still to end, and those that
+// failed and were not dismissed. The session of one may be listed too, from the moment that it is asked for: they are
+// one, and the start's view names it. The listing reads its sessions before its starts, so a session that comes
+// meanwhile is only in the next listing.
 func (r *sessionStarts) listed(uid int64) []heldStart {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -702,7 +714,7 @@ func (s *server) startFromBrowser(uid int64, in sessionStartInput) (view startVi
 	if fresh {
 		images.trim(key, in.Images)
 	}
-	return s.startViewOf(&h, false), fresh, nil
+	return s.startViewOf(uid, &h, false), fresh, nil
 }
 
 // browserStartHeld is startHeld for the browser, with the start as the page reads it.
@@ -717,7 +729,7 @@ func (s *server) browserStartHeld(uid int64, requestID string) (view startView, 
 	case err != nil:
 		return startView{}, false, folderRefusal(err, "")
 	case held:
-		return s.startViewOf(&h, false), true, nil
+		return s.startViewOf(uid, &h, false), true, nil
 	}
 	return startView{}, false, nil
 }
@@ -942,7 +954,7 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 	go func() {
 		defer close(done)
 		if fromBrowser {
-			out = s.browserSession(ctx, uid, host, launch)
+			out = s.browserSession(ctx, uid, host, launch, h.launched)
 		} else {
 			out = s.reviewedSession(ctx, uid, host, launch, plan.where == "vm")
 		}
@@ -980,9 +992,14 @@ type startOutcome struct {
 	failure *createFailure
 }
 
-// browserSession starts a browser's session exactly as the create route does, and fails in its words.
-func (s *server) browserSession(ctx context.Context, uid int64, host string, launch terminalLaunch) startOutcome {
+// browserSession starts a browser's session exactly as the create route does, and fails in its words. again says that
+// its create was sent before.
+func (s *server) browserSession(ctx context.Context, uid int64, host string, launch terminalLaunch, again bool) startOutcome {
 	session, err := s.createFromLaunch(ctx, uid, launch)
+	// The create of a session that has closed and was removed from history matches none any more.
+	if again && (session.State == terminalproto.Lost || session.State == terminalproto.Ended || errors.Is(err, store.ErrTerminalConflict) && !s.createUnanswered(uid, &launch)) {
+		return startOutcome{failure: &createFailure{Sentence: sentenceSessionOver}}
+	}
 	if err != nil {
 		why := s.createFailureOf(err, uid, launch.AgentID, launch.Tool)
 		return startOutcome{failure: &why}

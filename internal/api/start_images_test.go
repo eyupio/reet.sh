@@ -809,7 +809,7 @@ func TestImagesTravelInTheAgentsStep(t *testing.T) {
 					}
 					for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
 						h, _ := f.srv.s.sessionStarts.get(startKey(f.uid, id))
-						view := f.srv.s.startViewOf(&h, false)
+						view := f.srv.s.startViewOf(f.uid, &h, false)
 						if last := view.Steps[len(view.Steps)-1]; last.State == "running" && last.Stage == string(stage) {
 							break
 						}

@@ -38,7 +38,7 @@ func (s *server) messageStart(uid int64, id string, m startMessage) (startView, 
 	if err != nil && err != errStartEnded {
 		return startView{}, err
 	}
-	return s.startViewOf(&h, false), err
+	return s.startViewOf(uid, &h, false), err
 }
 
 // holdMessage is messageStart for the start under key. Whether m is in time is decided under the lock that sendMessages

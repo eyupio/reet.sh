@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalbroker"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
@@ -264,6 +265,24 @@ func TestTryAgainWhenTheProjectWasRemoved(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.creating(nil)
+	// While the account's machines cannot be read, the VM is not called gone.
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(f.st.Path(), "reet.db")+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	keptBytes := func(to string) {
+		t.Helper()
+		if _, err := db.Exec(`UPDATE sync_agents SET kept_bytes=? WHERE id=?`, to, first.VM.AgentID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keptBytes("torn")
+	old, _ := f.srv.s.sessionStarts.get(startKey(f.uid, id))
+	if h, err := f.srv.s.planRetry(f.uid, &old, cloneID(), ""); err == nil || h.vmRemade {
+		t.Fatalf("it is planned as %+v %v", h, err)
+	}
+	keptBytes("0")
 	got := b.startEnds(t, b.triedAgain(t, id, ""))
 	if got.State != "started" || got.VMRemade || got.Session.AgentID == first.VM.AgentID || len(f.vmMakesSent()) != 2 {
 		t.Fatalf("the start: %+v, studio was asked for %+v", got, f.vmMakesSent())
@@ -481,6 +500,181 @@ func TestTryAgainAfterALostReplyKeepsOneAgent(t *testing.T) {
 	})
 }
 
+// reports has every machine say, from the next time it is asked, that the account's one session is there in state, or
+// that no session is when state is empty.
+func (f *browseAPI) reports(t *testing.T, state terminalproto.SessionState) {
+	t.Helper()
+	sessions, err := f.st.TerminalSessionsFor(f.uid)
+	if err != nil || len(sessions) != 1 {
+		t.Fatal(sessions, err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.alive = nil
+	if state != "" {
+		f.alive = []terminalproto.SessionSnapshot{{ID: sessions[0].ID, Title: "Agent", State: state}}
+	}
+}
+
+// losesTheReply begins what ask says on studio, whose connection goes once it has the create, and returns its id.
+func (f *browseAPI) losesTheReply(t *testing.T, ask map[string]any) string {
+	t.Helper()
+	f.creating(func(terminalproto.Create) terminalproto.Body { return nil })
+	id := f.browser().startBegins(t, f.agent, ask)
+	f.waitCreates(t, 1)
+	f.peers[f.agent].Close()
+	if got := f.browser().fails(t, id, ""); !got.Uncertain {
+		t.Fatalf("the start: %+v", got)
+	}
+	f.creating(nil)
+	return id
+}
+
+// A machine that has the create and is still busy with it has not said what became of it: the start is not started, and
+// can be tried again, until it has.
+func TestTryAgainIsNotStartedWhileItsSessionIsStarting(t *testing.T) {
+	chat := func(t *testing.T) (f *browseAPI, b *launchAPI, id string) {
+		t.Helper()
+		f = serverStarts(t, vmCloneHost{})
+		id = f.losesTheReply(t, map[string]any{"where": "machine", "tool": "opencode", "structured": true, "dir": "/home/tester/site", "prompt": launchTestPrompt})
+		f.reports(t, terminalproto.Creating)
+		caps := repoCloneCaps()
+		chatting(&caps)
+		f.connect(t, f.agent, caps)
+		b = f.browser()
+		for range 2 {
+			id = b.triedAgain(t, id, "")
+			if got := b.fails(t, id, ""); !got.Uncertain || got.Sentence != noReply {
+				t.Fatalf("the start: %+v", got)
+			}
+		}
+		return f, b, id
+	}
+	t.Run("a chat that then runs", func(t *testing.T) {
+		f, b, id := chat(t)
+		f.reports(t, terminalproto.Running)
+		got := b.starts(t, b.triedAgain(t, id, ""), f.agent)
+		if sessions, err := f.st.TerminalSessionsFor(f.uid); err != nil || len(sessions) != 1 || sessions[0].ID != got.Session.ID || len(f.createsSent()) != 1 {
+			t.Fatalf("the sessions %+v %v, asked for %+v", sessions, err, f.createsSent())
+		}
+	})
+	t.Run("a chat that comes to nothing", func(t *testing.T) {
+		f, b, id := chat(t)
+		f.reports(t, "")
+		id = b.triedAgain(t, id, "")
+		if got := b.fails(t, id, ""); got.Uncertain || got.Sentence != sentenceAgentLost || len(f.createsSent()) != 1 {
+			t.Fatalf("the start: %+v, asked for %+v", got, f.createsSent())
+		}
+		b.starts(t, b.triedAgain(t, id, ""), f.agent)
+	})
+	// The call for it gave up first, on a connection that holds, so its refusal answers nobody.
+	t.Run("an agent that is refused late", func(t *testing.T) {
+		f := serverStarts(t, vmCloneHost{caps: vmReady})
+		b, ordinary := f.browser(), terminalbroker.WorktreeCallTimeout
+		t.Cleanup(func() { terminalbroker.WorktreeCallTimeout = ordinary })
+		terminalbroker.WorktreeCallTimeout = 50 * time.Millisecond
+		f.creating(func(terminalproto.Create) terminalproto.Body { return nil })
+		id := b.startBegins(t, f.agent, inVM())
+		if got := b.fails(t, id, ""); !got.Uncertain || len(f.createsSent()) != 1 {
+			t.Fatalf("the start: %+v", got)
+		}
+		terminalbroker.WorktreeCallTimeout = ordinary
+		f.creating(nil)
+		vm, create := f.onlyVM(t), id
+		id = b.triedAgain(t, id, "")
+		time.Sleep(50 * time.Millisecond) // It waits for the answer to the create by now, or is about to.
+		sessions, err := f.st.TerminalSessionsFor(f.uid)
+		if err != nil || len(sessions) != 1 {
+			t.Fatal(sessions, err)
+		}
+		p := f.peers[vm.ID]
+		if err := p.Receive(terminalproto.Message{Version: terminalproto.Version, Generation: p.Generation, RequestID: create, SessionID: sessions[0].ID, Body: &terminalproto.Result{Code: terminalproto.LaunchFailed}}); err != nil {
+			t.Fatal(err)
+		}
+		// The broker keeps no late refusal. That the agent is not there is what the machine says when it is asked next.
+		got := b.fails(t, id, "")
+		if got.Uncertain {
+			id = b.triedAgain(t, id, "")
+			got = b.fails(t, id, "")
+		}
+		if got.Uncertain || got.Sentence != sentenceAgentLost || len(f.createsSent()) != 1 {
+			t.Fatalf("the start: %+v, asked for %+v", got, f.createsSent())
+		}
+		b.starts(t, b.triedAgain(t, id, ""), vm.ID)
+	})
+}
+
+// An account that is switched off, or may only view, while its create is out reads no sessions meanwhile. Its machine
+// may have started the agent all the same.
+func TestAStartIsUncertainWhenItsAccountWasSwitchedOff(t *testing.T) {
+	for name, off := range map[string]func(*browseAPI, bool) error{
+		"disabled": func(f *browseAPI, off bool) error { return f.st.SetUserDisabled(f.uid, off) },
+		"a viewer": func(f *browseAPI, off bool) error {
+			return f.st.UpdateUserRole(f.uid, map[bool]string{true: "viewer", false: "owner"}[off])
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := serverStarts(t, vmCloneHost{})
+			b := f.browser()
+			switched := func(to bool) {
+				t.Helper()
+				if err := off(f, to); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.creating(func(terminalproto.Create) terminalproto.Body { return nil })
+			id := b.startBegins(t, f.agent, inNamedVM())
+			f.waitCreates(t, 1)
+			switched(true)
+			f.peers[f.agent].Close()
+			f.srv.s.sessionStarts.active.Wait()
+			// It cannot be tried again meanwhile, and one that was pressed just before asks for nothing and learns nothing.
+			if code, _, raw := b.do(t, b.cookie, "POST", startsPath+"/"+id+"/retry", map[string]any{"requestId": cloneID()}); code != http.StatusForbidden && code != http.StatusUnauthorized || !f.srv.s.startKnown(f.uid, id) {
+				t.Fatal(code, raw)
+			}
+			old, _ := f.srv.s.sessionStarts.get(startKey(f.uid, id))
+			h, err := f.srv.s.planRetry(f.uid, &old, cloneID(), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if h, _, err = f.srv.s.hold(f.uid, h); err != nil {
+				t.Fatal(err)
+			}
+			f.srv.s.sessionStarts.active.Wait()
+			switched(false)
+			id = h.in.RequestID
+			if got := b.fails(t, id, ""); !got.Uncertain {
+				t.Fatalf("the start: %+v", got)
+			}
+			f.creating(nil)
+			f.reports(t, terminalproto.Running)
+			f.connect(t, f.agent, repoCloneCaps())
+			got := b.starts(t, b.triedAgain(t, id, ""), f.agent)
+			if sessions, err := f.st.TerminalSessionsFor(f.uid); err != nil || len(sessions) != 1 || sessions[0].ID != got.Session.ID || len(f.createsSent()) != 1 {
+				t.Fatalf("the sessions %+v %v, asked for %+v", sessions, err, f.createsSent())
+			}
+		})
+	}
+}
+
+// A desk pane's terminal is asked for again as it was, whatever its machine can do with a desk pane by now.
+func TestTryAgainKeepsTheDeskPaneThatWasSent(t *testing.T) {
+	for name, had := range map[string]bool{"its machine learnt desk panes since": false, "its machine lost them since": true} {
+		t.Run(name, func(t *testing.T) {
+			f := serverStarts(t, vmCloneHost{caps: func(caps *terminalproto.Capabilities) { caps.DeskShell = had }})
+			id := f.losesTheReply(t, map[string]any{"where": "machine", "deskPane": cloneID()})
+			f.reports(t, terminalproto.Running)
+			caps := repoCloneCaps()
+			caps.DeskShell = !had
+			f.connect(t, f.agent, caps)
+			got := f.browser().starts(t, f.browser().triedAgain(t, id, ""), f.agent)
+			if creates := f.createsSent(); len(creates) != 1 || (creates[0].Desk.Pane != "") != had || got.Session.ID != f.alive[0].ID {
+				t.Fatalf("the start: %+v, asked for %+v", got, creates)
+			}
+		})
+	}
+}
+
 // A start whose create was sent once has nothing left to stop, and dismissing it asks its machine nothing.
 func TestAnUncertainStartIsLetGoOf(t *testing.T) {
 	f := serverStarts(t, vmCloneHost{})
@@ -568,11 +762,7 @@ func TestTryAgainAsksAboutSkillsAgain(t *testing.T) {
 		vm := f.onlyVM(t)
 		f.peers[vm.ID].Close()
 		b.fails(t, id, "")
-		sessions, err := f.st.TerminalSessionsFor(f.uid)
-		if err != nil || len(sessions) != 1 {
-			t.Fatal(sessions, err)
-		}
-		f.alive = []terminalproto.SessionSnapshot{{ID: sessions[0].ID, Title: "Agent", State: terminalproto.Running}}
+		f.reports(t, terminalproto.Running)
 		f.connect(t, vm.ID, repoCloneCaps())
 		got := b.starts(t, b.triedAgain(t, id, ""), vm.ID)
 		if !strings.HasPrefix(stepsOf(got), "machine done, code done, skills skipped, agent done") || len(f.createsSent()) != 1 {
@@ -957,6 +1147,56 @@ func TestOnlyABrowsersStartIsTriedAgain(t *testing.T) {
 	if status, _, raw := b.again(t, started, "not an id", ""); status != http.StatusBadRequest {
 		t.Error(status, raw)
 	}
+}
+
+// The VM made for a start may be asleep when it is tried again. A stop while it is woken removes it like any other, also
+// when it will not wake, or says that it is still there.
+func TestStopWhileTryAgainWakesTheVM(t *testing.T) {
+	const machine = "machine stopped, code waiting, skills waiting, agent waiting"
+	wakes := func(t *testing.T) (f *browseAPI, vm store.SyncAgent, id string) {
+		t.Helper()
+		answersWithin(t, 20*time.Millisecond)
+		f, id = pausedOnYOLO(t)
+		f.srv.s.sessionStarts.active.Wait()
+		vm = f.onlyVM(t)
+		f.peers[vm.ID].Close()
+		if err := f.st.MarkVMKept(f.uid, vm.ID, vmKeptBecause, 1<<30, time.Now().UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+		caps := vmCloneCaps()
+		vmReady(&caps)
+		caps.VMAgain = true
+		f.connect(t, f.agent, caps)
+		f.answering(func(body terminalproto.Body) terminalproto.Body {
+			if _, ok := body.(terminalproto.VMEnd); ok {
+				return terminalproto.VMEndResult{}
+			}
+			return nil
+		})
+		id = f.browser().triedAgain(t, id, "")
+		f.waitHeld(t, 1)
+		f.browser().stopBegins(t, id)
+		return f, vm, id
+	}
+	t.Run("and it will not wake", func(t *testing.T) {
+		f, _, id := wakes(t)
+		f.release(t, terminalproto.VMMakeResult{Reason: terminalproto.VMMakeFailed, Detail: "No space left."})
+		f.stoppedWithNothingLeft(t, id, machine)
+	})
+	t.Run("and it wakes", func(t *testing.T) {
+		f, vm, id := wakes(t)
+		f.connect(t, vm.ID, repoCloneCaps())
+		f.release(t, terminalproto.VMMakeResult{})
+		f.stoppedWithNothingLeft(t, id, "machine done, code done, skills done, agent stopped")
+	})
+	t.Run("and its machine goes", func(t *testing.T) {
+		f, vm, id := wakes(t)
+		f.peers[f.agent].Close()
+		name, _, _ := strings.Cut(vm.Host, ".")
+		if got := f.browser().stopEnds(t, id); got.State != "stopped" || got.Sentence != sentenceVMLeft(name, "studio") {
+			t.Fatalf("the start: %+v", got)
+		}
+	})
 }
 
 // The VM made for a start is its own in every try, and goes when the last of them is stopped.

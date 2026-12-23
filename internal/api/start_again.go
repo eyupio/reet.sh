@@ -24,8 +24,11 @@ func (s *server) canCopy(h *heldStart) bool {
 		return false
 	}
 	p, err := s.st.FolderProjectFor(job.uid, h.plan.launch.ProjectID)
-	caps, unread := s.st.RemoteCapabilitiesFor(job.uid, p.Host)
-	if err != nil || unread != nil {
+	if err != nil {
+		return false
+	}
+	caps, err := s.st.RemoteCapabilitiesFor(job.uid, p.Host)
+	if err != nil {
 		return false
 	}
 	choice := vmChoiceFor(h.plan.host, &caps.Capabilities, firstOf(p.Origin, p.Remote), true, false, false, p.Name)
@@ -73,7 +76,11 @@ func (s *server) planRetry(uid int64, old *heldStart, requestID, from string) (h
 	if old.unanswered != nil {
 		// Its agent may be running. The very create that was sent goes again, under its own id, and the broker answers it
 		// from its record: nothing is planned or asked about, or it would be another create and make a second agent.
-		h.plan.again, h.plan.asks, h.plan.asleep = old.unanswered, false, false
+		sent := *old.unanswered
+		if op, err := s.st.TerminalOperationFor(uid, sent.AgentID, "create", sent.RequestID); err == nil && op.Create != nil {
+			sent.desk = &op.Create.Desk // What its machine can do with a desk pane may have changed since.
+		}
+		h.plan.again, h.plan.asks, h.plan.asleep = &sent, false, false
 		h.launched = true // too late to stop, as it was the first time
 		h.marks = []stageMark{{"there", h.created}, {"cloned", h.created}}
 		if slices.ContainsFunc(old.marks, func(m stageMark) bool { return m.Stage == "noskills" }) {
@@ -97,11 +104,11 @@ func (s *server) planRetry(uid int64, old *heldStart, requestID, from string) (h
 			return h, folderRefusal(err, "") // It may be there yet, and a second VM is not made on a guess.
 		}
 	}
-	if old.vm != nil {
-		_, _, there := s.vmHostOf(uid, old.vm.AgentID)
-		h.vmRemade = !there
+	agents, err := s.st.SyncAgentsWithVMsFor(uid)
+	if err != nil {
+		return h, folderRefusal(err, "") // Its VM may be there yet, and is not said to have gone.
 	}
-	var err error
+	h.vmRemade = old.vm != nil && !slices.ContainsFunc(agents, func(a store.SyncAgent) bool { return a.ID == old.vm.AgentID && a.GoneAt == 0 })
 	h.vm, h.project = nil, ""
 	h.plan, err = s.planBrowserStart(uid, ask)
 	return h, err
@@ -111,12 +118,8 @@ func (s *server) planRetry(uid int64, old *heldStart, requestID, from string) (h
 // and its machine has not said that no agent runs for it. That is more than the errors terminalbroker.Unheard knows:
 // a machine may also answer that it cannot say, or be out of reach when it is asked again.
 func (s *server) createUnanswered(uid int64, launch *terminalLaunch) bool {
-	op, err := s.st.TerminalOperationFor(uid, launch.AgentID, "create", launch.RequestID)
-	if err != nil {
-		return !errors.Is(err, store.ErrRemoteNotFound)
-	}
-	session, err := s.st.TerminalSessionFor(uid, op.SessionID)
-	return err != nil || !session.State.Closed()
+	open, err := s.st.TerminalCreateOpenFor(uid, launch.AgentID, launch.RequestID)
+	return open || err != nil
 }
 
 // takeOver has a new start take the place of the one it tries again, old: from here on there is only the new one. It is

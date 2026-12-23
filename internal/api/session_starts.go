@@ -823,9 +823,22 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 			held.marks = append(held.marks, stageMark{"ready", job.ended})
 		})
 	}
+	// mayNotStart ends a start that is no longer starting. Only a stop removes the VM: one that failed, as when nobody
+	// answered, keeps it.
+	mayNotStart := func() {
+		if now, _ := s.sessionStarts.get(key); now.phase == startStopping {
+			left = s.endStartVM(uid, &h)
+		}
+		failed(createFailure{})
+	}
 	if plan.asleep {
 		if why := s.wakeKeptVM(ctx, uid, launch.AgentID); why != "" {
-			failed(createFailure{Code: "vm_not_started", Field: "agentId", Sentence: why})
+			s.sessionStarts.update(key, func(h *heldStart) {
+				if h.phase == startStarting { // or a stop came first, and the VM has still to go
+					h.phase, h.failure = startFailed, createFailure{Code: "vm_not_started", Field: "agentId", Sentence: why}
+				}
+			})
+			mayNotStart()
 			return
 		}
 		s.sessionStarts.update(key, func(h *heldStart) { h.marks = append(h.marks, plan.there(time.Now())...) })
@@ -840,11 +853,7 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 		s.askFirst(ctx, uid, key, &launch, unskilled)
 	}
 	if !s.sessionStarts.beginLaunch(key) {
-		// Only a stop removes the VM: one that failed, as when nobody answered, keeps it.
-		if now, _ := s.sessionStarts.get(key); now.phase == startStopping {
-			left = s.endStartVM(uid, &h)
-		}
-		failed(createFailure{})
+		mayNotStart()
 		return
 	}
 	if ctx.Err() != nil {
@@ -905,6 +914,12 @@ func (s *server) browserSession(ctx context.Context, uid int64, host string, lau
 	session, err := s.createFromLaunch(ctx, uid, launch)
 	if err != nil {
 		why := s.createFailureOf(err, uid, launch.AgentID, launch.Tool)
+		return startOutcome{failure: &why}
+	}
+	if session.State == terminalproto.Creating {
+		// Its machine has the create and has not said what became of it. The route's page waits for that; a start says
+		// what is known.
+		why := s.createFailureOf(terminalbroker.ErrOffline, uid, launch.AgentID, launch.Tool)
 		return startOutcome{failure: &why}
 	}
 	// As the browser reads that route's answer: the machine took the request, and nothing runs there.

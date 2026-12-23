@@ -48,7 +48,7 @@ func RunWithHandedEnv(args []string) error {
 // ordinary machine, and through reet on a VM. A reet that cannot find its
 // own binary starts the agent as it is, without its sign-ins.
 func handedArgv(argv []string) []string {
-	if len(argv) == 0 || !inVM() {
+	if len(argv) == 0 || !InVM() {
 		return argv
 	}
 	binary, err := paneLogBinary()

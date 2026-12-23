@@ -34,7 +34,7 @@ const claudeNoRefresh = "renewed-by-the-reet-host"
 // start puts them back. Every other field of the files is kept, and a VM handed no Claude sign-in keeps only one made
 // in it. On an ordinary machine it does nothing. It reports nothing, so no error can repeat a value.
 func PrepareClaude(home, dir string) {
-	if !inVM() || home == "" {
+	if !InVM() || home == "" {
 		return
 	}
 	handed := handedSignIns()
@@ -112,7 +112,7 @@ func PrepareClaude(home, dir string) {
 // acceptClaudeYolo answers, in a VM, the warning Claude Code shows before its first session that skips permissions:
 // the person said yes to YOLO for this session in reet. On an ordinary machine Claude Code still asks.
 func acceptClaudeYolo(home, dir string) {
-	if !inVM() || home == "" {
+	if !InVM() || home == "" {
 		return
 	}
 	if folder, _, ok := claudeFiles(home, dir); ok && os.MkdirAll(folder, 0o700) == nil {

@@ -1,6 +1,7 @@
 package agentaccounts
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -68,10 +69,29 @@ func (r *Reader) OpenCodeKey(p OpenCodeProvider) string {
 	return strings.TrimSpace(key)
 }
 
-// OpenCodeSignedIn is whether OpenCode has any sign-in for p, a browser one too. One that cannot be read may be there.
+// OpenCodeSignedIn is whether OpenCode has any sign-in for p, a browser one or a key in its settings too. One that
+// cannot be read may be there.
 func (r *Reader) OpenCodeSignedIn(p OpenCodeProvider) bool {
 	credential, err := r.openCodeCredential(p.IDs)
-	return err != nil || credential.token() != "" || r.openCodeEnv(p) != ""
+	return err != nil || credential.token() != "" || r.openCodeEnv(p) != "" || r.openCodeSettingsKey()
+}
+
+// openCodeSettingsKey is whether OpenCode's settings, the user's or the machine's, hold an API key.
+// shortcut: it does not say which provider's, as the files may hold comments; parse them if that lets too much by.
+func (r *Reader) openCodeSettingsKey() bool {
+	dir, _, ok := r.folder("XDG_CONFIG_HOME", ".config")
+	if !ok {
+		return true
+	}
+	dir = filepath.Join(dir, "opencode")
+	for _, path := range []string{filepath.Join(dir, "config.json"), filepath.Join(dir, "opencode.json"), filepath.Join(dir, "opencode.jsonc"),
+		"/etc/opencode/opencode.json", "/etc/opencode/opencode.jsonc"} {
+		b, err := readFile(path, 1<<20)
+		if err != nil && !errors.Is(err, os.ErrNotExist) || bytes.Contains(b, []byte(`"apiKey"`)) {
+			return true
+		}
+	}
+	return false
 }
 
 // openCodeEnv is p's key in the environment, under the first of its names that is set.

@@ -3,20 +3,17 @@ package terminalagent
 import (
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 
 	"github.com/eyupio/reet.sh/internal/acpagent"
 	"github.com/eyupio/reet.sh/internal/agentaccounts"
+	"github.com/eyupio/reet.sh/internal/terminalhost"
 	"github.com/eyupio/reet.sh/internal/vmhost"
 )
 
 // inGuest is whether this machine is a VM that a reet machine hosts; tests replace it.
-var inGuest = func() bool {
-	_, err := os.Lstat(vmhost.GuestPort)
-	return err == nil
-}
+var inGuest = terminalhost.InVM
 
 var errOpenCodeUnsigned = errors.New("OpenCode has no key for")
 

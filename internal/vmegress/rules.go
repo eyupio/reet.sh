@@ -62,7 +62,7 @@ var DefaultRoutes = map[string][]string{
 	"OPENAI_API_KEY":          {"api.openai.com"},
 	// What OpenCode signs in to its other providers with (agentaccounts.OpenCodeProviders).
 	"OLLAMA_API_KEY":               {"ollama.com"},
-	"OPENCODE_API_KEY":             {"opencode.ai"},
+	"OPENCODE_API_KEY":             {"opencode.ai?header=X-Goog-Api-Key"}, // sent so for Google's models
 	"OPENROUTER_API_KEY":           {"openrouter.ai"},
 	"GOOGLE_GENERATIVE_AI_API_KEY": {"generativelanguage.googleapis.com?header=X-Goog-Api-Key"},
 	"GROQ_API_KEY":                 {"api.groq.com"},

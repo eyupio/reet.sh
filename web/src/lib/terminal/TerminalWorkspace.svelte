@@ -51,70 +51,34 @@
   import TerminalCommandReference from './TerminalCommandReference.svelte'
   import { pageViewport, browserViewport, keyboardLikelyOpen, resizeForKeyboard, PHONE_SCREEN, TOUCH_TABLET } from './sizing'
   import { chromeFocus } from '../shell/chrome.svelte'
-  import { ALWAYS_DOCKED, MINI_WIDTH, PANEL_MIN, SNAP_TO_MINI, keepOpen, PANEL_DEFAULT, changeMode, chevronNext, clampPanelWidth, defaultLayout, defaultPanelWidth, isPhone, layoutRecord, panelDocks, panelMode, readLayout, screenShortSide, widestPanel, type PanelMode } from './panelLayout'
+  import { ALWAYS_DOCKED, MINI_WIDTH, PANEL_DEFAULT, PANEL_MIN, SNAP_TO_MINI } from './panelLayout'
+  import { SidePanel } from './sidePanel.svelte'
   import { clearOpenTerminalRequestId, openTerminalRequestId, reusableSessionFor, wantsOpenTerminal } from './openTerminal'
 
   let {userId=0,ontitle}:{userId?:number;ontitle?:(title:string)=>void}=$props()
   // svelte-ignore state_referenced_locally
   const preferenceKey=`reet-terminal-layout:${userId}`
-  // The saved layout is read before the first paint, so the waiting skeleton and the real workspace agree on every width.
-  let layoutLoaded=true
   // A session's menu on the Sessions page opens it in theatre view (?theatre=1); the address then forgets it.
   let theatre=$state(new URLSearchParams(location.search).get('theatre')==='1')
   let terminalPane=$state<{disconnect:()=>void}>()
   let sessionPanel=$state<{openFind?:()=>void}>()
-  // The sessions panel (see panelLayout.ts): full, the 64 px mini rail, or closed. Full is a docked column beside the
-  // terminal from 600 px (below 960 px while Keep open is on, by default from 768 px); on a phone, or a tablet whose person turned
-  // Keep open off, it is a drawer over the terminal. A phone is told by its screen's shorter side, not the window's height.
-  const readScreen=()=>screenShortSide(window.screen,innerWidth,innerHeight)
-  let viewportWidth=$state(innerWidth),screenSide=$state(readScreen()),bodyWidth=$state(0),resizing=$state(false),contextResizing=$state(false)
+  // The sessions panel: full, the 64 px mini rail, or closed (sidePanel.svelte.ts).
+  const sidePanel=new SidePanel(preferenceKey)
+  let contextResizing=$state(false)
   // The right-hand session details panel, toggled from the same toolbar row as the sessions panel.
   let contextOpen=$state(false),contextButton=$state<HTMLButtonElement>(),sessionScreen=$state<{toggleContext?:()=>void;showTerminal?:()=>void;getTerminalWay?:()=>{way:'open'|'restart'|'none';reason:string}}>()
-  const savedLayout=(()=>{try{return readLayout(localStorage.getItem(preferenceKey))}catch{return readLayout(null)}})()
-  const initialMode=panelMode(innerWidth,savedLayout.mode,savedLayout.pinned,isPhone(innerWidth,readScreen())),initialWidth=savedLayout.width??defaultPanelWidth(innerWidth)
-  // The waiting skeleton reads the same record, so the panel never changes width as the real workspace takes over.
-  try{localStorage.setItem('reet.workspace.panel',JSON.stringify(layoutRecord(initialMode,initialWidth,savedLayout.pinned)))}catch{/* optional browser preference */}
-  let mode=$state<PanelMode>(initialMode),pinned=$state<boolean|undefined>(savedLayout.pinned),sidebarWidth=$state(initialWidth)
-  const phone=$derived(isPhone(viewportWidth,screenSide))
-  // Keep open as shown: the person's choice, or on by default from 768 px.
-  const keptOpen=$derived(keepOpen(pinned,viewportWidth))
-  const panelView=$derived<'docked'|'drawer'|'mini'|'closed'>(phone?(mode==='full'?'drawer':'closed'):mode==='full'?(panelDocks(viewportWidth,pinned)?'docked':'drawer'):mode)
-  const panelOpen=$derived(panelView==='docked'||panelView==='drawer')
+  const phone=$derived(sidePanel.phone)
   // Theatre view hides the panel without changing it.
-  const shown=$derived(theatre?'closed':panelView)
-  // The separator's 8 px track sits between the panel and the terminal; the panel takes at most 40 % of what is left.
-  const SEPARATOR_TRACK=8
-  const panelRoom=$derived(Math.max(0,bodyWidth-SEPARATOR_TRACK))
-  const panelWidth=$derived(clampPanelWidth(sidebarWidth,panelRoom)),panelMax=$derived(widestPanel(panelRoom))
-  // Saved only when a person changes the layout on a tablet or desktop: never on load, never the untouched defaults, never
-  // a phone's drawer opening and closing (so a phone visit leaves the wider screen's choice as it was).
-  function saveLayout(){
-    if(!layoutLoaded||phone)return
-    const record=JSON.stringify(layoutRecord(mode,sidebarWidth,pinned))
-    try{localStorage.setItem('reet.workspace.panel',record);const stored=localStorage.getItem(preferenceKey);if(stored===record||stored===null&&record===JSON.stringify(defaultLayout(viewportWidth)))return;localStorage.setItem(preferenceKey,record)}catch{/* optional browser preference */}
-  }
-  // Every change of mode goes through here: expanding the rail on a tablet or desktop turns Keep open on, so it docks.
-  function setMode(next:PanelMode){const changed=changeMode(mode,next,pinned,phone);mode=changed.mode;pinned=changed.pinned}
+  const shown=$derived(theatre?'closed':sidePanel.view)
   // Focus moves to the control that undoes the change, never to the page.
   async function focusPanel(selector:string){await tick();workspace?.querySelector<HTMLElement>(selector)?.focus()}
   const TOOLBAR_SESSIONS='.workspace-actions [aria-controls="terminal-sessions"]'
-  function toggleSidebar(){if(theatre){theatre=false;setMode('full')}else setMode(panelOpen?'closed':'full');saveLayout()}
+  function toggleSidebar(){if(theatre){theatre=false;sidePanel.expand()}else sidePanel.toggle()}
   // The terminal's own Show/Hide sessions: shows the panel as it was (the rail stays a rail), or hides it.
-  function paneSessions(){if(theatre){theatre=false;if(panelView==='closed')setMode('full')}else setMode(panelView==='closed'?'full':'closed');saveLayout()}
-  function chevron(){const next=chevronNext(mode,phone);setMode(next);saveLayout();void focusPanel(next==='mini'?'#terminal-sessions .rail-expand':next==='full'?'#terminal-sessions .collapse':TOOLBAR_SESSIONS)}
-  function expand(){setMode('full');saveLayout();void focusPanel('#terminal-sessions .collapse')}
-  function findSessions(){setMode('full');saveLayout();void tick().then(()=>sessionPanel?.openFind?.())}
-  function togglePin(){pinned=!keptOpen;saveLayout()}
-  function closeDrawer(){if(panelView==='drawer')mode='closed'}
-  // The separator is the shared PanelResizer: it captures the pointer, so leaving the handle keeps the drag. The grid column
-  // changes with it and the terminal refits locally once per frame; the host's size is held (holdSize) and sent when the drag ends.
-  // A requested width below SNAP_TO_MINI is the mini rail; widening a key from there restores the full panel at PANEL_MIN.
-  function setPanelWidth(width:number){
-    if(width<SNAP_TO_MINI){setMode('mini');return}
-    setMode('full');sidebarWidth=clampPanelWidth(width,panelRoom)
-  }
-  function commitPanelWidth(width:number){setPanelWidth(width);saveLayout()}
-  function setPanelResizing(active:boolean){resizing=active}
+  function paneSessions(){if(theatre){theatre=false;if(sidePanel.view==='closed')sidePanel.setMode('full')}else sidePanel.setMode(sidePanel.view==='closed'?'full':'closed');sidePanel.save()}
+  function chevron(){const next=sidePanel.chevron();void focusPanel(next==='mini'?'#terminal-sessions .rail-expand':next==='full'?'#terminal-sessions .collapse':TOOLBAR_SESSIONS)}
+  function expand(){sidePanel.expand();void focusPanel('#terminal-sessions .collapse')}
+  function findSessions(){sidePanel.expand();void tick().then(()=>sessionPanel?.openFind?.())}
   let machines = $state<TerminalMachine[]>([]), sessions = $state<TerminalSession[]>([])
   // A session may be on a VM, which is never one of the machines to start on: `known` is where the machine of a
   // session that exists is looked up, and `machines` stays what is offered.
@@ -363,7 +327,7 @@
     if(sessionLive(selectedSession)){followSeen=selectedSession;return}
     if(followOn&&follow&&followSeen===selectedSession)goFollow()
   })
-  function chooseSession(item: TerminalSession) { openingTerminal='';if(selectedAgent&&selectedSession)rememberedSessions.set(selectedAgent,selectedSession);selectedAgent=item.agentId;selectedSession=item.id;title=creations[selectedAgent]?.title||'Shell';error='';remember();closeDrawer() }
+  function chooseSession(item: TerminalSession) { openingTerminal='';if(selectedAgent&&selectedSession)rememberedSessions.set(selectedAgent,selectedSession);selectedAgent=item.agentId;selectedSession=item.id;title=creations[selectedAgent]?.title||'Shell';error='';remember();sidePanel.closeDrawer() }
   // Open terminal on a machine (?open=1) is one action: join a usable session, or start one plain shell. It runs once,
   // after the first listing read, and never on a deep link that already names a session.
   function openTerminalFromCard(){
@@ -444,7 +408,7 @@
   }
   function openTerminalStart(agent=selectedAgent){
     if(accessDenied||!machines.length||busy)return
-    selectTerminalMachine(agent);showCreate=true;closeDrawer()
+    selectTerminalMachine(agent);showCreate=true;sidePanel.closeDrawer()
   }
   function quickCreate(agent:string){openTerminalStart(agent)}
   function newSession(opener?:HTMLElement){
@@ -468,7 +432,7 @@
       if(project){openAgentStart(project.host,opener);agentStart={agent:project.host,opener,projectId:project.id};return}
       openAgentStart(selectedAgent,opener);return
     }
-    if(project){selectTerminalMachine(project.host);terminalDir=project.dir||'';terminalProjectId=project.id;showCreate=true;closeDrawer();return}
+    if(project){selectTerminalMachine(project.host);terminalDir=project.dir||'';terminalProjectId=project.id;showCreate=true;sidePanel.closeDrawer();return}
     openTerminalStart()
   }
   function submitCreate(){void create()}
@@ -806,8 +770,7 @@
     // whenever it does, so the height is never one taken while the top bar was aside.
     const chrome=new MutationObserver(measure)
     chrome.observe(document.documentElement,{attributes:true,attributeFilter:['data-chrome-aside','data-bottom-tabs','data-session-focus','data-gaffer-anchor','data-gaffer-editing']})
-    // A docked panel that would become a drawer (a narrower window, a phone) closes rather than cover the terminal.
-    const viewportChanged=()=>{const wasDocked=panelView==='docked';viewportWidth=innerWidth;screenSide=readScreen();if(wasDocked&&!panelDocks(viewportWidth,pinned,phone))mode='closed'}
+    const viewportChanged=()=>sidePanel.measure()
     window.addEventListener('resize',viewportChanged)
     measure();window.addEventListener('resize',measure);window.visualViewport?.addEventListener('resize',measure);window.visualViewport?.addEventListener('scroll',measure);document.addEventListener('focusin',measure);document.addEventListener('focusout',measure)
     return()=>{restoreViewport();cancelAnimationFrame(frame);observer.disconnect();chrome.disconnect();window.removeEventListener('resize',viewportChanged);window.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('scroll',measure);document.removeEventListener('focusin',measure);document.removeEventListener('focusout',measure)}
@@ -891,29 +854,29 @@
   <WorkspaceSkeleton label="Loading your sessions" context={!theatre && (!!selectedSession || !!selectedAgent)} session={!!selectedSession} />
 {:else}
 <i class="safe-probe" bind:this={safeProbe} aria-hidden="true"></i>
-<section class="workspace" class:theatre class:keyboard class:resizing bind:this={workspace} style={`--workspace-height:${workspaceHeight}px;--sidebar-width:${sidebarWidth}px;--panel-width:${shown==='mini'?MINI_WIDTH:panelWidth}px`} aria-label="Remote terminal workspace">
+<section class="workspace" class:theatre class:keyboard class:resizing={sidePanel.resizing} bind:this={workspace} style={`--workspace-height:${workspaceHeight}px;--sidebar-width:${sidePanel.wanted}px;--panel-width:${shown==='mini'?MINI_WIDTH:sidePanel.width}px`} aria-label="Remote terminal workspace">
   <header class="workspace-toolbar">
     <div class="workspace-title"><a href="/sessions" aria-label="Back to sessions">←</a>{#if !session}<h1>Sessions</h1>{/if}</div>
-    {#if panelView==='closed'}<button class="btn quick-machine" aria-label={selectedAgent ? `New terminal on ${startMachine?.host || 'selected machine'}` : 'Choose a machine for a new terminal'} title={selectedAgent ? 'Start a terminal on this machine' : 'Choose a machine for a new terminal'} disabled={selectedAgent ? !canCreateFor(selectedAgent) : !machines.length} onclick={()=>openTerminalStart()}>+</button>{/if}
+    {#if sidePanel.view==='closed'}<button class="btn quick-machine" aria-label={selectedAgent ? `New terminal on ${startMachine?.host || 'selected machine'}` : 'Choose a machine for a new terminal'} title={selectedAgent ? 'Start a terminal on this machine' : 'Choose a machine for a new terminal'} disabled={selectedAgent ? !canCreateFor(selectedAgent) : !machines.length} onclick={()=>openTerminalStart()}>+</button>{/if}
     <button class="btn find-machine" onclick={()=>{machineSearch='';machineSearchOpen=true}} aria-label="Find machine">Find</button>
     <!-- The session screen's tabs share this row, so the terminal keeps its height. -->
     {#if session && !loading && !accessDenied && !phone}<SessionTabs tabs={tabSessions} current={session.id} onselect={chooseSession} onclose={closeSessionTab} onnew={newSession} />{/if}
-    <div class="workspace-actions"><span class="plan-slot"><FleetPlanMeters {machines} max={2}/></span><button class="btn panel-toggle" aria-expanded={panelOpen} aria-controls="terminal-sessions" aria-label="Sessions panel" title={panelOpen?'Hide sessions panel':'Show sessions panel'} onclick={toggleSidebar}><TerminalIcon name="panel"/><span class="count" aria-hidden="true">{listedActive.length}</span></button><button class="btn primary new-button" disabled={!machines.length} onclick={()=>newSession()} aria-label="New session"><span class="wide-label">New session</span><span class="mobile-label">New</span></button><button class="btn" aria-label="Help & shortcuts" onclick={() => detailsOpen = true}><span class="wide-label">Help</span><span class="mobile-label">Help</span></button></div>
+    <div class="workspace-actions"><span class="plan-slot"><FleetPlanMeters {machines} max={2}/></span><button class="btn panel-toggle" aria-expanded={sidePanel.open} aria-controls="terminal-sessions" aria-label="Sessions panel" title={sidePanel.open?'Hide sessions panel':'Show sessions panel'} onclick={toggleSidebar}><TerminalIcon name="panel"/><span class="count" aria-hidden="true">{listedActive.length}</span></button><button class="btn primary new-button" disabled={!machines.length} onclick={()=>newSession()} aria-label="New session"><span class="wide-label">New session</span><span class="mobile-label">New</span></button><button class="btn" aria-label="Help & shortcuts" onclick={() => detailsOpen = true}><span class="wide-label">Help</span><span class="mobile-label">Help</span></button></div>
   </header>
   {#if preferenceError}<p class="workspace-notice bad" role="status">{preferenceError}</p>{/if}
   {#if statusError && listingLoaded}<p class="workspace-notice bad" role="status">{statusError} <button onclick={()=>void refresh()}>Retry status</button></p>{/if}
   {#if pendingCreation && !showCreate && session}<p class="workspace-notice" role="status">A creation on this machine is unconfirmed. <button onclick={()=>openTerminalStart()}>Review creation</button></p>{/if}
   {#if error && !showCreate}<p class="workspace-notice bad" role="alert"><Sentence text={error} /> <button onclick={() => void refresh()}>Retry status</button></p>{/if}
-  <div class="workspace-body" class:docked={shown==='docked'||shown==='mini'} bind:clientWidth={bodyWidth}>
-    {#if shown!=='closed' && !unread}<SessionSidebar bind:this={sessionPanel} {factory} {machines} {known} sessions={listed} {reconnecting} {projects} projectRunning={runningByProject} currentProject={currentProjectId} onprojectstart={startInProject} onprojectnew={newSessionInProject} onprojectadd={openAddProject} onprojectcolour={saveProjectColour} {serverNow} {selectedAgent} {selectedSession} layout={shown} collapseLabel={phone?'Close session navigation':'Shrink sessions to a mini rail'} pinnable={!phone&&viewportWidth<ALWAYS_DOCKED} pinned={keptOpen} onpin={togglePin} onexpand={expand} onfind={findSessions} onnewsession={newSession} preferenceKey={`${preferenceKey}:sessions`} onnew={quickCreate} cancreate={canCreateFor} onselect={chooseSession} onclose={chevron} onrefresh={()=>void refresh()} onagent={openAgentStart} onaction={openAction} ondisconnect={()=>terminalPane?.disconnect()} busy={actionBusy} />{/if}
-    {#if shown==='drawer'}<div class="drawer-scrim" aria-hidden="true" onclick={()=>{closeDrawer();saveLayout()}}></div>{/if}
+  <div class="workspace-body" class:docked={shown==='docked'||shown==='mini'} bind:clientWidth={sidePanel.bodyWidth}>
+    {#if shown!=='closed' && !unread}<SessionSidebar bind:this={sessionPanel} {factory} {machines} {known} sessions={listed} {reconnecting} {projects} projectRunning={runningByProject} currentProject={currentProjectId} onprojectstart={startInProject} onprojectnew={newSessionInProject} onprojectadd={openAddProject} onprojectcolour={saveProjectColour} {serverNow} {selectedAgent} {selectedSession} layout={shown} collapseLabel={phone?'Close session navigation':'Shrink sessions to a mini rail'} pinnable={!phone&&sidePanel.viewport<ALWAYS_DOCKED} pinned={sidePanel.keptOpen} onpin={()=>sidePanel.togglePin()} onexpand={expand} onfind={findSessions} onnewsession={newSession} preferenceKey={`${preferenceKey}:sessions`} onnew={quickCreate} cancreate={canCreateFor} onselect={chooseSession} onclose={chevron} onrefresh={()=>void refresh()} onagent={openAgentStart} onaction={openAction} ondisconnect={()=>terminalPane?.disconnect()} busy={actionBusy} />{/if}
+    {#if shown==='drawer'}<div class="drawer-scrim" aria-hidden="true" onclick={()=>{sidePanel.closeDrawer();sidePanel.save()}}></div>{/if}
     {#if (shown==='docked'||shown==='mini')&&!unread}
-      <!-- A focusable window splitter: drag (pointer capture), Left/Right 16 px, Home the mini rail, End the widest, double-click 280 px. -->
-      <PanelResizer value={shown==='mini'?MINI_WIDTH:panelWidth} min={MINI_WIDTH} max={panelMax} resetValue={PANEL_DEFAULT}
+      <!-- A focusable window splitter: drag (pointer capture), Left/Right 16 px, Home the mini rail, End the widest, double-click 248 px. -->
+      <PanelResizer value={shown==='mini'?MINI_WIDTH:sidePanel.width} min={MINI_WIDTH} max={sidePanel.max} resetValue={PANEL_DEFAULT}
         label="Resize session navigation" controls="terminal-sessions" extraClass="panel-separator" mode="inline"
         position="grid-column: 2; grid-row: 1 / -1" minText="Mini rail"
         snap={{ value: MINI_WIDTH, below: SNAP_TO_MINI, restore: PANEL_MIN }}
-        onchange={setPanelWidth} oncommit={commitPanelWidth} onresizing={setPanelResizing} />
+        onchange={width=>sidePanel.setWidth(width)} oncommit={width=>sidePanel.commitWidth(width)} onresizing={active=>sidePanel.resizing=active} />
     {/if}
     <div class="terminal-stage" class:unread>
       {#if accessDenied}<div class="empty"><h2>Terminal access unavailable</h2><p>Your account no longer has terminal access. Sign in again or ask the owner to check your permissions. Existing shells were not ended.</p><button class="btn" onclick={()=>void refresh()}>Check access again</button></div>
@@ -960,12 +923,12 @@
               </div>
               {#if terminalMounted[session.id]}
                 <div class="session-presentation" data-session-presentation="terminal" hidden={presentation !== 'terminal'} inert={presentation !== 'terminal'}>
-                  <TerminalPane nativeView visible={presentation === 'terminal'} {keyboard} headerTheatre historySupported={false} uploadsSupported={false} holdSize={resizing || contextResizing} sessionsVisible={shown!=='closed'} onsessions={paneSessions} bind:theatre {session} host={machine?.host || 'Unavailable machine'} user={machine?.capabilities?.osUser || ''} />
+                  <TerminalPane nativeView visible={presentation === 'terminal'} {keyboard} headerTheatre historySupported={false} uploadsSupported={false} holdSize={sidePanel.resizing || contextResizing} sessionsVisible={shown!=='closed'} onsessions={paneSessions} bind:theatre {session} host={machine?.host || 'Unavailable machine'} user={machine?.capabilities?.osUser || ''} />
                 </div>
               {/if}
 
             {:else}
-              <TerminalPane {keyboard} headerTheatre footnote={phone ? '' : `Approvals: ${session.yolo ? 'YOLO' : 'Ask me'}`} holdSize={resizing || contextResizing} sessionsVisible={shown!=='closed'} onsessions={paneSessions} bind:theatre bind:this={terminalPane} {session} historySupported={machine?.capabilities?.commandHistory??false} uploadsSupported={machine?.capabilities?.uploads??false} uploadsOff={machine?.capabilities?.uploadsOff??false} host={machine?.host || 'Unavailable machine'} user={machine?.capabilities?.osUser || ''} onrename={() => openAction('rename')} onend={() => openAction('end')} onarchive={() => openAction('archive')} archiveDisabled={actionBusy} actionDisabled={actionBusy || machine?.serverEnabled === false} />
+              <TerminalPane {keyboard} headerTheatre footnote={phone ? '' : `Approvals: ${session.yolo ? 'YOLO' : 'Ask me'}`} holdSize={sidePanel.resizing || contextResizing} sessionsVisible={shown!=='closed'} onsessions={paneSessions} bind:theatre bind:this={terminalPane} {session} historySupported={machine?.capabilities?.commandHistory??false} uploadsSupported={machine?.capabilities?.uploads??false} uploadsOff={machine?.capabilities?.uploadsOff??false} host={machine?.host || 'Unavailable machine'} user={machine?.capabilities?.osUser || ''} onrename={() => openAction('rename')} onend={() => openAction('end')} onarchive={() => openAction('archive')} archiveDisabled={actionBusy} actionDisabled={actionBusy || machine?.serverEnabled === false} />
             {/if}
           {/key}
         </SessionScreen>

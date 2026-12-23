@@ -110,7 +110,7 @@ try{
  await expect(sidebar.locator('.session-row strong').first()).toHaveText('Zulu shell')
  const separator=page.getByRole('separator',{name:'Resize session navigation'}),box=await separator.boundingBox()
  await page.mouse.move(box.x+box.width/2,box.y+70);await page.mouse.down();await page.mouse.move(box.x+110,box.y+70,{steps:10});await page.mouse.up()
- await expect.poll(async()=>Math.round((await sidebar.boundingBox()).width)).toBeGreaterThan(360)
+ await expect.poll(async()=>Math.round((await sidebar.boundingBox()).width)).toBeGreaterThan(330)
  await separator.focus();await separator.press('End');await expect(separator).toHaveAttribute('aria-valuenow','480')
  await page.reload();await live()
  await viewOptions();await expect(sidebar.getByLabel('Sort sessions')).toHaveValue('custom')

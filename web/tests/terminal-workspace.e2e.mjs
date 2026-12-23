@@ -133,10 +133,10 @@ async function dockedPanel(){
  await expect(separator).toHaveAttribute('aria-valuemax',String(Math.min(480,Math.floor((body.width-8)*.4))))
  await expect(separator).toHaveAttribute('aria-valuemin','64')
  await expect(separator).toHaveAttribute('aria-orientation','vertical')
- // keyboard resize: arrows move 16 px, End is the widest, double-click resets to 280
- await separator.dblclick();await expect(separator).toHaveAttribute('aria-valuenow','280')
- await separator.focus();await separator.press('ArrowRight');await expect(separator).toHaveAttribute('aria-valuenow','296')
- await separator.press('ArrowLeft');await separator.press('ArrowLeft');await expect(separator).toHaveAttribute('aria-valuenow','264')
+ // keyboard resize: arrows move 16 px, End is the widest, double-click resets to 248
+ await separator.dblclick();await expect(separator).toHaveAttribute('aria-valuenow','248')
+ await separator.focus();await separator.press('ArrowRight');await expect(separator).toHaveAttribute('aria-valuenow','264')
+ await separator.press('ArrowRight');await separator.press('ArrowLeft');await expect(separator).toHaveAttribute('aria-valuenow','264')
  expect(Math.round((await panel.boundingBox()).width)).toBe(264)
  await separator.press('End');await expect(separator).toHaveAttribute('aria-valuenow','480')
  // Home is the smallest: the mini rail; Right from the rail opens the panel at its 240 px minimum.
@@ -185,7 +185,7 @@ async function dockedPanel(){
  await page.evaluate(k=>localStorage.setItem(k,JSON.stringify({open:true,width:220})),key)
  await page.reload();await live();await expect(panel).toBeVisible();await expect(separator).toHaveAttribute('aria-valuenow','240')
  await page.evaluate(k=>localStorage.setItem(k,'{broken'),key)
- await page.reload();await live();await expect(panel).toBeVisible();await expect(separator).toHaveAttribute('aria-valuenow','280')
+ await page.reload();await live();await expect(panel).toBeVisible();await expect(separator).toHaveAttribute('aria-valuenow','248')
  // A window between 600 and 767 px keeps the drawer by default (closed on arrival, over the terminal, no separator);
  // Keep open, in the drawer, docks it, and that choice is saved.
  await page.evaluate(k=>localStorage.removeItem(k),key)
@@ -222,7 +222,7 @@ async function dockedPanel(){
  await page.mouse.move(tabletGrip.x+tabletGrip.width/2,tabletGrip.y+100);await page.mouse.down();await page.mouse.move(tabletGrip.x+400,tabletGrip.y+100,{steps:6});await page.mouse.up()
  await expect(separator).toHaveAttribute('aria-valuenow',tabletMax);await expect(separator).toHaveAttribute('aria-valuemax',tabletMax)
  expect((await pane.boundingBox()).width).toBeGreaterThanOrEqual((tabletBody.width-8)*.6-1);await besideTerminal(panel)
- await separator.dblclick();await expect(separator).toHaveAttribute('aria-valuenow','280')
+ await separator.dblclick();await expect(separator).toHaveAttribute('aria-valuenow','248')
  // With Keep open off, the rail docks, and expanding it (Expand, or dragging it out) docks the panel and turns Keep open on.
  await keep.click();await expect(keep).toHaveAttribute('aria-pressed','false')
  await panel.getByRole('button',{name:'Shrink sessions to a mini rail',exact:true}).click();await expect(rail).toBeVisible();await besideTerminal(rail)

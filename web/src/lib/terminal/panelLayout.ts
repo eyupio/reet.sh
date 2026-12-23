@@ -8,7 +8,7 @@ export type PanelMode = 'full' | 'mini' | 'closed'
 export type SavedLayout = { mode: PanelMode | undefined; width: number | undefined; pinned: boolean | undefined }
 
 export const MINI_WIDTH = 64
-export const PANEL_MIN = 240, PANEL_MAX = 480, PANEL_DEFAULT = 280
+export const PANEL_MIN = 240, PANEL_MAX = 480, PANEL_DEFAULT = 248
 /** A drag that asks for less than this becomes the mini rail. */
 export const SNAP_TO_MINI = 160
 /** The panel never takes more than this share of the workspace, so the terminal keeps at least 60 %. */
@@ -97,7 +97,7 @@ export function keyWidth(key: string, mode: PanelMode, width: number, containerW
   return null
 }
 
-/** The width a first visit starts at: 240 px under 960 px, 280 px from there. */
+/** The width a first visit starts at: 240 px under 960 px, 248 px from there. */
 export function defaultPanelWidth(width: number): number {
   return width < ALWAYS_DOCKED ? TABLET_DEFAULT : PANEL_DEFAULT
 }

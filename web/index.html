@@ -76,7 +76,7 @@
           if (legacyPanel && !localStorage.getItem('reet.workspace.panel')) localStorage.setItem('reet.workspace.panel', legacyPanel)
           if (legacyContext && !localStorage.getItem('reet.workspace.context')) localStorage.setItem('reet.workspace.context', legacyContext)
           var bootPanel = JSON.parse(localStorage.getItem('reet.workspace.panel') || '{}')
-          var bootPanelWidth = typeof bootPanel.width === 'number' ? Math.min(480, Math.max(240, Math.round(bootPanel.width))) : (innerWidth < 960 ? 240 : 280)
+          var bootPanelWidth = typeof bootPanel.width === 'number' ? Math.min(480, Math.max(240, Math.round(bootPanel.width))) : (innerWidth < 960 ? 240 : 248)
           var bootPanelMode = bootPanel.mode === 'mini' || bootPanel.mode === 'closed' ? bootPanel.mode : 'full'
           var shortScreen = Math.min(window.screen && window.screen.width || innerWidth, window.screen && window.screen.height || innerHeight)
           if (innerWidth < 600 || shortScreen < 600) bootPanelMode = 'closed'
@@ -357,7 +357,7 @@
       .boot-ws .button { width:40px; height:32px; border-radius:8px; }
       .boot-ws .button.small { width:34px; }
       .boot-ws .button.primary { width:92px; }
-      .boot-ws-body { display:grid; grid-template-columns:var(--boot-ws-panel, 280px) 8px minmax(0,1fr); flex:1; min-height:0; }
+      .boot-ws-body { display:grid; grid-template-columns:var(--boot-ws-panel, 248px) 8px minmax(0,1fr); flex:1; min-height:0; }
       html[data-boot-panel='mini'] .boot-ws-body { grid-template-columns:64px 8px minmax(0,1fr); }
       html[data-boot-panel='closed'] .boot-ws-body { grid-template-columns:minmax(0,1fr); }
       html[data-boot-panel='closed'] .boot-ws-panel, html[data-boot-panel='closed'] .boot-ws-separator { display:none; }

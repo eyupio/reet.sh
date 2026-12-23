@@ -6,6 +6,7 @@
     actionLabel?: string
     onaction?: () => void | Promise<void>
     ondismiss: () => void
+    /** Milliseconds until it leaves by itself. 0 keeps it until it is dismissed or acted on. */
     duration?: number
     /** Action feedback uses the right corner by default. */
     placement?: 'center' | 'right'
@@ -34,7 +35,7 @@
   }
 
   function resume() {
-    if (timer || leaving) return
+    if (!duration || timer || leaving) return
     if (remaining <= 0) {
       dismiss()
       return
@@ -63,7 +64,7 @@
 
   onMount(() => {
     remaining = duration
-    start()
+    if (duration) start()
   })
   onDestroy(() => { disposed = true; clearTimeout(timer); clearTimeout(dismissTimer) })
 </script>
@@ -110,7 +111,7 @@
   .mark svg { width: 12px; height: 12px; }
   .msg { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .action {
-    flex: none; background: none; border: 0; padding: 6px 8px; min-height: 36px;
+    flex: none; max-width: 50%; overflow-wrap: anywhere; background: none; border: 0; padding: 6px 8px; min-height: 36px;
     color: var(--accent-text); font-weight: 600; cursor: pointer; border-radius: 6px;
   }
   .action:hover:not(:disabled) { background: var(--tint); }

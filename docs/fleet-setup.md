@@ -150,6 +150,8 @@ The controller also remembers how each enrolled machine stood the last time it w
 `setup_saved_machines`: `same`, `differs`, or `left_out` with the code that says why it was not checked). Saving writes
 the machines of the review it was saved from, and the machine it was read from as `same`; saving over a name starts
 again from that review. Every review of a saved setup updates the machines it reviewed. Nothing compares on a timer.
+`checkedAt` is when that review began. One from before the setup's `updatedAt` was made against files it no longer
+holds, so the Setups page shows that machine as not checked.
 
 A machine's read must fit in one control message: about 60 KB of instruction and settings
 text in all. When it does not, the largest file is left out (reason `too_large`) until the rest fits, so one large file
@@ -167,26 +169,35 @@ Open **Setups** and press **Copy to other machines**. You need a signed-in accou
 1. Choose the machine under **Copy from** and press **Read setup**. Nothing is written. With one machine and no other
    to copy to, its setup can still be read and saved. A saved setup is chosen from the
    same list (under **Saved setups**, above **Machines**) and reviewed with **Review setup**; the machine it came from
-   does not need to be online. **Copy to machines** on a saved setup on the Setups page opens the dialog on it.
+   does not need to be online. **Copy to…** beside a saved setup on the Setups page opens the dialog on it.
 2. Check what would be copied (each file by its plain name and size), then each other machine: **Ready** machines list every
    file as Create, Merge, Unchanged or Blocked, the settings fields that change and the instruction lines added and
    removed. **Already the same** and **Left out** machines say why. A machine where the copy would let agents do more
    without asking carries a warning that names what widens. What counts: Claude Code permissions; Codex approval_policy,
    sandbox_mode and tools; OpenCode permission, share, instructions, default_agent, autoupdate and its provider lists.
    To keep the setup, type a name under **Save this setup on the controller** and press **Save setup**. The review stays
-   open, so you can still start a copy. The Setups page lists saved setups above the profiles, each with where and when
-   it was read, its number of files and **Delete**, which asks first. Deleting one does not change any machine. Under each
-   it says on how many machines it is the same, which differ and which were not checked. **Compare with machines**
-   reviews it against every machine and updates that line; **Review and copy** beside a differing machine opens the dialog
-   on that machine alone. A copy made from a saved setup compares again when its dialog is closed.
+   open, so you can still start a copy.
 3. Tick the machines (ready ones start ticked) and put them in order with the arrows, or **Leave out** the ones you don't
    want. Press **Copy to N machines**.
 4. The question names the source machine and when it was read, and each machine in order with what happens to it. It asks
    you to type `copy` only when a chosen machine would widen what agents may do.
 5. Follow the copy. On a failure it stops: **Retry**, **Skip and continue** or **Abandon copy**. Each finished machine has
    **Undo copy**, which puts back the files from the machine's rollback copy, or says that a file changed since and leaves
-   everything as it is. If you reload the page the copy in progress is offered again. Past copies are listed on the
-   Setups page under **Recent copies**, newest first, from any browser: **Open** one to follow it or undo a machine.
+   everything as it is. If you reload the page the copy in progress is offered again.
+
+The page itself has three tabs, and the address keeps the open one (`?tab=copies`, `?tab=command-line`). It opens on
+**Saved setups**, unless you have none and the command line has some. Without accounts, and for a viewer, it is only what
+came from the command line.
+
+- **Saved setups**: each with where and when it was read, its number of files and how each machine stood when it was last
+  compared, with how long ago that was. A machine that `matches` or `differs` did so then; one that is `not checked` says
+  why. **Compare again** asks every machine. **Review** beside a machine opens the dialog on that machine alone. A copy
+  made from a saved setup compares again when its dialog is closed. The ⋯ menu shows what is inside (file names and
+  sizes, never the text), renames the setup, offers it to new machines, one setup at a time, and deletes it, which asks
+  first and changes no machine. A setup that is offered lists each new machine until it has been compared or copied to.
+- **Recent copies**: past copies, newest first, from any browser. **Open** one to follow it or undo a machine.
+- **From the command line**: what `reet setup profile push` keeps, as a table, with the command that makes one. Choose a
+  name for its contents, restore commands, revisions and exclusions.
 
 ## HTTP API
 

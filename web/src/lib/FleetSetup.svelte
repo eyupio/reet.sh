@@ -57,7 +57,7 @@
     setupItemId,
   } from './fleetSetup'
 
-  let { onclose, timeZone = '', dateFormat = 'locale', saved = '', to = undefined, open = '' }: { onclose: (copied?: boolean) => void; timeZone?: string; dateFormat?: string; saved?: string; to?: string[]; open?: string } = $props()
+  let { onclose, timeZone = '', dateFormat = 'locale', saved = '', to = undefined, open = '' }: { /** Given the saved setup that a copy was started from here, or ''. */ onclose: (copiedFrom: string) => void; timeZone?: string; dateFormat?: string; saved?: string; to?: string[]; open?: string } = $props()
   const id = $props.id()
   // The copy this dialog was opened on; Start another copy lets go of it.
   // svelte-ignore state_referenced_locally
@@ -87,8 +87,8 @@
   let allItems = $state<FleetSetupItem[]>([])
   let ticked = $state<string[]>([])
   let batch = $state<FleetSetupBatch | null>(null)
-  // A copy was started from this dialog, so what the machines now hold has changed.
-  let startedHere = false
+  // The saved setup that a copy was started from here: how machines stand against it has changed.
+  let copiedFrom = ''
   let busy = $state(false)
   let batchError = $state('')
   let pollError = ''
@@ -235,9 +235,10 @@
     if (busy || !review || !confirming.length || !confirmed(typedWord, needsWord)) return
     busy = true
     batchError = ''
+    const from = review.source.savedId ?? ''
     try {
       batch = await createFleetSetupBatch(crypto.randomUUID(), review.readId, confirming, confirmToSend(typedWord, needsWord))
-      startedHere = true
+      copiedFrom = from
       review = null
       selection = []
       confirmDialog?.close()
@@ -375,7 +376,7 @@
   </ul>
 {/snippet}
 
-<dialog bind:this={dialog} use:shell onclose={() => onclose(startedHere)} aria-labelledby={`${id}-title`}>
+<dialog bind:this={dialog} use:shell onclose={() => onclose(copiedFrom)} aria-labelledby={`${id}-title`}>
   <div class="sheet" data-shell-body>
     <div class="stack">
     <header>

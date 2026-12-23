@@ -67,21 +67,39 @@ export function savedSourceHint(host: string): string {
 export function deleteSavedQuestion(name: string): string {
   return `Delete the saved setup ${name}? Machines keep the files they already have.`
 }
-/** Under a saved setup on the Setups page: which machines match it, differ from it, or could not be checked. */
-export function savedSetupLine(saved: SavedFleetSetup): string {
-  const machines = saved.machines ?? []
-  const hosts = (state: string) => machines.filter((machine) => machine.state === state).map((machine) => machine.host)
-  const same = hosts('same').length, differs = hosts('differs'), left = hosts('left_out')
-  const parts: string[] = []
-  if (same > 0) parts.push(`Same on ${machinesLabel(same)}.`)
-  if (differs.length > 0) parts.push(`Differs on ${differs.join(', ')}.`)
-  if (left.length > 0) parts.push(`Not checked: ${left.join(', ')}.`)
-  return parts.length > 0 ? parts.join(' ') : 'Not compared with any machine yet.'
+/** A machine on a saved setup's row: how it stood when it was last compared, or that it is new and has not had the setup. */
+export type SavedMachine = { agentId: string; host: string; state: 'same' | 'differs' | 'unchecked' | 'new'; words: string }
+
+const MACHINE_ORDER: SavedMachine['state'][] = ['new', 'differs', 'same', 'unchecked']
+
+// An answer from before the setup was last saved over says nothing about what it holds now.
+const current = (saved: SavedFleetSetup, machine: { checkedAt: number }) => machine.checkedAt >= saved.updatedAt
+
+/** The machines of a saved setup, those with something to do first. */
+export function savedMachines(saved: SavedFleetSetup): SavedMachine[] {
+  const compared = (saved.machines ?? []).map((machine): SavedMachine => {
+    const { agentId, host } = machine
+    if (!current(saved, machine)) return { agentId, host, state: 'unchecked', words: 'not checked, the setup has changed since' }
+    if (machine.state === 'same') return { agentId, host, state: 'same', words: 'matches' }
+    if (machine.state === 'differs') return { agentId, host, state: 'differs', words: 'differs' }
+    // The reason is a sentence of its own elsewhere; here it ends one, so a single sentence loses its capital and full stop.
+    const reason = machineExcluded(machine).replace(/^[A-Z]/, (letter) => letter.toLowerCase()).replace(/^([^.]*)\.$/, '$1')
+    return { agentId, host, state: 'unchecked', words: reason ? `not checked, ${reason}` : 'not checked' }
+  })
+  const added = saved.forNewMachines ? (saved.newMachines ?? []) : []
+  return [...added.map(({ agentId, host }): SavedMachine => ({ agentId, host, state: 'new', words: 'new, not copied yet' })), ...compared]
+    .sort((a, b) => MACHINE_ORDER.indexOf(a.state) - MACHINE_ORDER.indexOf(b.state))
 }
-/** The tick box on a saved setup: it is offered to each machine as it is added. */
-export const OFFER_TO_NEW_MACHINES = 'Offer this setup when a machine is added'
-export function newMachineLine(host: string): string {
-  return `${host} has not had this setup yet.`
+
+/** When the machines shown were compared: the oldest answer among them, as reviewing one machine renews only its own. 0 for never. */
+export function comparedAt(saved: SavedFleetSetup): number {
+  const times = (saved.machines ?? []).filter((machine) => current(saved, machine)).map((machine) => machine.checkedAt)
+  return times.length ? Math.min(...times) : 0
+}
+
+/** The tab Setups opens on: a person whose only setups came from the command line sees those. */
+export function firstSetupTab(accounts: boolean, saved: number, records: number): 'saved' | 'command-line' {
+  return !accounts || (saved === 0 && records > 0) ? 'command-line' : 'saved'
 }
 /** Said in the Add a machine dialog once the new machine is ready. */
 export function readyForMachineLine(name: string): string {

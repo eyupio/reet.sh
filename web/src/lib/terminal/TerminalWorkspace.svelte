@@ -33,6 +33,7 @@
   import CommandPalette from './CommandPalette.svelte'
   import { toolItems, toolKeys, type PaletteItem } from './palette'
   import { isMac, keyLabels, shortcutFor, shortcuts } from './shortcuts'
+  import { readTabs, tabsKey } from './tabs'
   import ShortcutsDialog from './ShortcutsDialog.svelte'
   import { paneTools } from './paneTools'
   import { paletteHost } from '../shell/paletteHost.svelte'
@@ -276,9 +277,12 @@
   })
   // A saved default that arrives after the dialog opened shows in the toggle until the user changes it themselves.
   $effect(()=>{if(!defaultEdited)defaultOn=removeDefault})
-  // The session screen's tabs (R20): the sessions opened in this browser tab since it loaded, in memory only, at most eight.
+  // The session screen's tabs (R20): the sessions opened in this browser tab, at most eight, kept for a reload (tabs.ts).
   // A session that leaves the listing (removed from history) leaves the strip.
-  let openTabs=$state<string[]>([])
+  let openTabs=$state<string[]>(readKept())
+  function readKept(){try{return readTabs(sessionStorage.getItem(tabsKey(userId)))}catch{return []}}
+  // Written only while the account may use terminals, and once the list says which of the kept sessions are still there.
+  $effect(()=>{const kept=JSON.stringify(openTabs);if(!accessDenied&&listingLoaded)try{sessionStorage.setItem(tabsKey(userId),kept)}catch{/* only a convenience */}})
   $effect(()=>{const id=session?.id;if(id)untrack(()=>{openTabs=openTab(openTabs,id)})})
   // A session that left the listing leaves the tabs too, so it never counts towards the eight nor comes back on a close.
   // Only a listing that was read successfully and lists something prunes: an empty or failed read never drops open tabs.
@@ -936,7 +940,7 @@
     <header class="workspace-toolbar">
       {#if phone && !session}<a class="home-link" href="/sessions" aria-label="Back to sessions">←</a>{/if}
       <button class="panel-toggle" aria-expanded={sidePanel.open} aria-controls="terminal-sessions" aria-label="Sessions panel" title={sidePanel.open?'Hide machines and sessions':'Show machines and sessions'} onclick={toggleSidebar}><TerminalIcon name="panel"/></button>
-      {#if !session}<h1>Sessions</h1>{:else if !accessDenied && !phone}<SessionTabs tabs={tabSessions} current={session.id} onselect={chooseSession} onclose={closeSessionTab} onnew={newSession} />{/if}
+      {#if !session}<h1>Sessions</h1>{/if}{#if (session || tabSessions.length) && !accessDenied && !phone}<SessionTabs tabs={tabSessions} current={session?.id ?? ''} onselect={chooseSession} onclose={closeSessionTab} onnew={newSession} />{/if}
       <div class="workspace-actions"><span class="plan-slot"><FleetPlanMeters {machines} max={2}/></span>{#if !session}<button class="btn quiet" aria-label="Help & shortcuts" onclick={() => detailsOpen = true}>Help</button>{/if}<button class="btn primary new-button" disabled={!machines.length} onclick={()=>newSession()} aria-label="New session"><span class="wide-label">New session</span><span class="mobile-label">New</span></button></div>
     </header>
     {#if preferenceError}<p class="workspace-notice bad" role="status">{preferenceError}</p>{/if}

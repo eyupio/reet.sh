@@ -23,9 +23,7 @@ try {
     await page.goto(`${harness.url}/tests/fixtures/gaffer-progress.html?theme=${theme}&scene=Reading`)
     const panel = page.getByRole('region', { name: 'Gaffer’s work update' })
     await expect(panel).toHaveAttribute('data-phase', 'reading')
-    await panel.locator('.head image').evaluate(async el => {
-      const image = new Image(); image.src = el.href.baseVal; await image.decode()
-    })
+    await expect(panel.locator('.gaffer-avatar')).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await panel.getByRole('button', { name: 'Say ey up to Gaffer' }).click()
     await page.screenshot({ path: `${directory}gaffer-theme-${width === 390 ? 'phone' : 'desktop'}-${theme}.png`, fullPage: true })

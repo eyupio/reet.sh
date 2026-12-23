@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
-  import GafferAvatar from './terminal/GafferAvatar.svelte'
+  import GafferCompanionAvatar from './GafferCompanionAvatar.svelte'
 
   let { title, lede, eyebrow = 'Your own corner of Reet', children }: { title: string; lede: string; eyebrow?: string; children: Snippet } = $props()
   const instance = location.host
@@ -11,7 +11,7 @@
     <p class="eyebrow">{eyebrow}</p>
     <p class="headline">Your work.<br />All reet.</p>
     <p class="intro-copy">Your sessions, projects and machines.<br />Right where you left them.</p>
-    <div class="gaffer-welcome"><GafferAvatar paused /><div><strong>“Go on, make yourself at home.”</strong><span>Gaffer · Ready when you are</span></div></div>
+    <div class="gaffer-welcome"><GafferCompanionAvatar size={52} /><div><strong>“Go on, make yourself at home.”</strong><span>Gaffer · Ready when you are</span></div></div>
   </aside>
   <div class="form-panel">
     <div class="instance"><span class="instance-mark" aria-hidden="true">{instance[0]?.toUpperCase() || 'R'}</span><div><strong>{instance}</strong><span>Your Reet installation</span></div><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></div>
@@ -28,9 +28,8 @@
   .headline { margin: 0; font: 600 clamp(44px, 5vw, 64px)/1.05 var(--serif); letter-spacing: -0.04em; }
   .intro-copy { margin: 24px 0 0; color: var(--muted); font-size: 15px; line-height: 1.75; }
   .gaffer-welcome { display: flex; align-items: center; gap: 16px; margin-top: 32px; }
-  .gaffer-welcome :global(.gaffer-avatar) { width: 52px; height: 52px; flex: none; }
   .gaffer-welcome strong { display: block; font: 600 17px/1.4 var(--serif); }
-  .gaffer-welcome span { display: block; font: 14px var(--mono); color: var(--muted); letter-spacing: 0.01em; margin-top: 8px; }
+  .gaffer-welcome div > span { display: block; font: 14px var(--mono); color: var(--muted); letter-spacing: 0.01em; margin-top: 8px; }
   .form-panel { min-width: 0; align-self: center; padding: 28px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
   /* Leave room around focused controls when a short viewport scrolls the form. */
   .form-panel :global(:is(button, a, input, select, summary)) { scroll-margin-block: 16px; }

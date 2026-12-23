@@ -1,8 +1,19 @@
-import { writable } from 'svelte/store'
+import { derived, readable, writable } from 'svelte/store'
 import type { GafferReaction } from './gafferPersonality'
 
 // Account preference only: pausing the portrait must never pause progress or banter.
 export const gafferAnimations = writable(true)
+
+// The device asks for less motion, or nobody can see the page.
+const deviceStill = readable(false, set => {
+  const media = matchMedia('(prefers-reduced-motion: reduce)')
+  const update = () => set(media.matches || document.hidden)
+  update()
+  media.addEventListener('change', update); document.addEventListener('visibilitychange', update)
+  return () => { media.removeEventListener('change', update); document.removeEventListener('visibilitychange', update) }
+})
+/** Whether Gaffer holds still: the person's preference, the device's, or a hidden page. */
+export const gafferStill = derived([gafferAnimations, deviceStill], ([on, still]) => !on || still)
 
 // Account preference: how each Gaffer card starts. A card's own toggle overrides it for that card only.
 export const gafferCompact = writable(true)
@@ -35,6 +46,12 @@ export function gafferGestureMs(reaction: GafferReaction): number {
     case 'stretch': return 2_000
     // Gaffer hands a job over: a nod as the job ticket leaves his hand.
     case 'handover': return 1_900
+    case 'wink': return 1_600
+    case 'eyebrow': case 'straighten-cap': return 2_200
+    case 'chuckle': case 'thumbs-up': return 2_300
+    case 'whistle': return 3_000
+    case 'yawn': return 3_200
+    case 'doze': return 4_800
     default: return GAFFER_GESTURE_MS
   }
 }

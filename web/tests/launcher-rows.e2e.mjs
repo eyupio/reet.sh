@@ -15,7 +15,7 @@ const sync={environments:hosts.map(scope),machines,agents,targets:[],jobs:[],run
 const covered=page=>page.evaluate(()=>{
   const launcher=document.querySelector('.gaffer-launcher');if(!launcher)return ['no launcher']
   const b=launcher.getBoundingClientRect()
-  return [...document.querySelectorAll('.head-actions :is(button, a[href], summary)')].filter(e=>e.checkVisibility())
+  return [...document.querySelectorAll('.machine :is(.quick, .sync-menu, .acts) :is(button, a[href], summary)')].filter(e=>e.checkVisibility())
     .filter(e=>{const r=e.getBoundingClientRect();return r.width&&r.height&&r.left<b.right&&r.right>b.left&&r.top<b.bottom&&r.bottom>b.top})
     .map(e=>(e.getAttribute('aria-label')||e.textContent).trim())
 })

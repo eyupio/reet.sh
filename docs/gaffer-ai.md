@@ -331,7 +331,7 @@ folder trust or approval mode.
 **Try again** after a failed start does not move it.
 
 A session that is part of a pipeline is marked **Factory · stage n of m** on
-Home, in Continue working and on the planning board, and on the Sessions page,
+Home, in the list and on the board, and on the Sessions page,
 in its list and the session's header, with a link to the Factory.
 
 You run the line. On any pipeline with a stage in hand, **Move to next stage**

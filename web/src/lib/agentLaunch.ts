@@ -99,17 +99,24 @@ export function folderChoices(machine: { host: string } | undefined, snapshot: M
   return out
 }
 
-/** One text for the dialog: what will start, on which billing source when one is chosen, that nothing runs until
- *  Start, and (with a prompt) where the prompt can be seen. */
-export function launchSentence(tool: string, dir: string, machine: string, hasPrompt: boolean, structured = false, source = ''): string {
-  const onSource = source ? ` using ${sourceLabel(source)}` : ''
-  if (structured) {
-    const permissions = tool === 'antigravity' ? 'AGY’s configured permission rules apply and approval requests appear here.' : `${nameOf(tool)} asks before it edits a file or runs a command.`
-    const start = `Starts ${nameOf(tool)} in a chat${onSource} in ${dir ? dir : 'the home folder'} on ${machine}. Nothing runs until you press Start; ${permissions}`
-    return hasPrompt ? `${start} The opening prompt is the first message. Its transcript is kept with the session.` : start
-  }
-  const start = `Starts ${nameOf(tool)}${onSource} in ${dir ? dir : 'the home folder'} on ${machine}. Nothing runs until you press Start.`
-  return hasPrompt ? `${start} The prompt is kept with the session record and is visible to other users of that machine in its process list.` : start
+/** What Start will do, in the steps the setup then goes through. A fact nobody has chosen yet says so. A new VM takes its
+ *  host's skill mode, which may be to get none, so that step names the setting and promises nothing. */
+export type PlanStep = { name: 'Machine' | 'Code' | 'Skills' | 'Agent'; text: string }
+export function startPlan({ host, newVM, code, tool, chat, source = '' }: { host: string; newVM: boolean; code: string; tool: string; chat: boolean; source?: string }): PlanStep[] {
+  const open = 'Not chosen yet'
+  return [
+    { name: 'Machine', text: !host ? open : newVM ? `New reet microVM on ${host}` : host },
+    { name: 'Code', text: code || open },
+    ...(newVM ? [{ name: 'Skills' as const, text: `As set for ${host}` }] : []),
+    { name: 'Agent', text: tool ? `${nameOf(tool)}${source ? ` using ${sourceLabel(source)}` : ''}, in a ${chat ? 'chat' : 'terminal'}` : open },
+  ]
+}
+
+/** What is kept of a start, whose settings apply in its chat, and who else can see a terminal's prompt. */
+export function keptLine(tool: string, chat: boolean, hasPrompt: boolean): string {
+  if (!chat) return hasPrompt ? 'The prompt is kept with the session record and is visible to other users of that machine in its process list.' : ''
+  const own = tool === 'claude' ? "Only your own Claude settings apply; this folder's repository settings and hooks are ignored. " : tool === 'cline' ? 'Its own settings and hooks apply. ' : ''
+  return `${own}The transcript is kept with the session${tool === 'cline' || tool === 'opencode' ? ', which can be restored after reet restarts on the machine' : ''}.`
 }
 
 // Automatic session names. The controller names a session that was started without a title

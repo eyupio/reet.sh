@@ -96,8 +96,8 @@ OpenCode settings hold an `apiKey`, as a `--setup` script may write, is not refu
 An agent session opened while its VM is still taking its sign-ins waits for them, for up to 30 seconds. That matters for
 a VM started with `reet agent vm start`, which reet lists before they are there.
 
-Without `GH_TOKEN` a VM can clone public repositories only and cannot push. Without a sign-in for its agent, the
-agent in a VM starts signed out.
+Without `GH_TOKEN` a VM can clone public repositories only and cannot push, and the GitHub panel of its sessions shows no
+pull request. Without a sign-in for its agent, the agent in a VM starts signed out.
 
 ## Where it shows in reet
 

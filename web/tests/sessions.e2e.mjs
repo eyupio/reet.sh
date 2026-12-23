@@ -291,10 +291,10 @@ try {
    // Home's Continue working and Planning board leave the same sessions out.
    await page.goto(`${base}/`)
    const views = page.getByRole('group',{name:'Home view',exact:true})
-   await views.getByRole('button',{name:'Continue working',exact:true}).click()
+   await views.getByRole('button',{name:'List',exact:true}).click()
    await stays(page.getByRole('region',{name:'Continue working',exact:true}))
    await leaves(page.getByRole('region',{name:'Continue working',exact:true}))
-   await views.getByRole('button',{name:'Planning board',exact:true}).click()
+   await views.getByRole('button',{name:'Board',exact:true}).click()
    for (const title of ['Ship the API · code','Unrelated tidy-up']) await expect(page.locator('.session-card',{hasText:title})).toBeVisible()
    await expect(page.locator('.session-card',{hasText:'Unrelated tidy-up'}).locator('.agent-control')).toContainText('Day agent')
    for (const title of ['Ship the API · plan','Ship the docs']) await expect(page.locator('.session-card',{hasText:title})).toHaveCount(0)
@@ -308,7 +308,7 @@ try {
      await page.screenshot({path:`${shots}/agents-list-${width}-${scheme}.png`})
      await page.goto(`${base}/sessions?agent=a1&session=${live.id}`); await expect(page.locator('.pane')).toHaveAttribute('data-connection-state','live')
      await page.screenshot({path:`${shots}/agents-workspace-${width}-${scheme}.png`})
-     await page.goto(`${base}/`); await page.getByRole('group',{name:'Home view',exact:true}).getByRole('button',{name:'Planning board',exact:true}).click()
+     await page.goto(`${base}/`); await page.getByRole('group',{name:'Home view',exact:true}).getByRole('button',{name:'Board',exact:true}).click()
      await page.screenshot({path:`${shots}/agents-board-${width}-${scheme}.png`,fullPage:true})
     }
    }
@@ -656,7 +656,7 @@ try {
    }
    // Home's Continue working row says it the same way, with the ring.
    await page.goto(`${base}/`)
-   await page.getByRole('group',{name:'Home view',exact:true}).getByRole('button',{name:'Continue working',exact:true}).click()
+   await page.getByRole('group',{name:'Home view',exact:true}).getByRole('button',{name:'List',exact:true}).click()
    const flight = page.getByRole('region',{name:'Continue working',exact:true}).locator('li[data-status]').filter({hasText:'Run the test suite'})
    await expect(flight.locator('.status-ring')).toBeVisible()
    await expect(flight.locator('.dot')).toHaveCount(0)
@@ -771,7 +771,7 @@ try {
    await page.keyboard.press('Escape')
    // Home: the Continue working row.
    await page.goto(`${base}/`)
-   await page.getByRole('group',{name:'Home view',exact:true}).getByRole('button',{name:'Continue working',exact:true}).click()
+   await page.getByRole('group',{name:'Home view',exact:true}).getByRole('button',{name:'List',exact:true}).click()
    const region = page.getByRole('region',{name:'Continue working',exact:true})
    const more = region.getByRole('button',{name:/^Show \d+ more$/})
    if (await more.count()) await more.click()
@@ -783,7 +783,7 @@ try {
    await expect(flight.locator('.word .vh')).toHaveText(`. ${line}`)
    await shot(flight.locator('xpath=ancestor::div[contains(@class,"group")][1]'),'home-rows')
    // Home's planning board: the pill carries the mark in its ink, which keeps 3:1 on its wash.
-   await page.getByRole('group',{name:'Home view',exact:true}).getByRole('button',{name:'Planning board',exact:true}).click()
+   await page.getByRole('group',{name:'Home view',exact:true}).getByRole('button',{name:'Board',exact:true}).click()
    const card = page.locator('article.session-card').filter({hasText:'Watch the deploy'})
    const pill = card.locator('.status')
    await expect(pill.locator('.status-mark')).toBeVisible()
@@ -1670,7 +1670,7 @@ try {
    await noSideways('Sessions list')
    // Home's list.
    await page.goto(`${base}/`)
-   await page.getByRole('group',{name:'Home view',exact:true}).getByRole('button',{name:'Continue working',exact:true}).click()
+   await page.getByRole('group',{name:'Home view',exact:true}).getByRole('button',{name:'List',exact:true}).click()
    const flight = page.getByRole('region',{name:'Continue working',exact:true})
    const more = flight.getByRole('button',{name:/^Show \d+ more/})
    if (await more.count()) await more.click()

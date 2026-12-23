@@ -19,7 +19,7 @@ Start with one developer, one machine and one task. A session lets the developer
 Self-hosted, no telemetry, you own your fleet: one Go binary and one SQLite file, working with the agents already installed on your machines, with nothing leaving your control.
 
 ## Operating Context
-Signed-out landing and entry pages (sign in, request invite, create account, set up instance), then a signed-in workspace: Home (Waiting for you, Continue working, Planning board), Sessions, Machines, Skills, Sync, Factory, Desks, and More. Public docs and showcase live at reet.sh; private entry and workspace pages are not indexed. Light, dark, or match-device appearance.
+Signed-out landing and entry pages (sign in, request invite, create account, set up instance), then a signed-in workspace: Home (Waiting for you, Your work as a list or a board, side panels), Sessions, Machines, Skills, Sync, Factory, Desks, and More. Public docs and showcase live at reet.sh; private entry and workspace pages are not indexed. Light, dark, or match-device appearance.
 
 ## Capabilities and Constraints
 - Single Go binary, SQLite storage, AGPL-3.0, container image on ghcr.io.

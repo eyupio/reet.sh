@@ -52,7 +52,7 @@
     return card.where ? `${files} · ${card.where}` : files
   })
 
-  const ROW_MIN = 720
+  const ROW_MIN = 600
   let holderWidth = $state(0)
   const wide = $derived(holderWidth === 0 || holderWidth >= ROW_MIN)
 </script>
@@ -114,9 +114,9 @@
   .text{grid-area:text;display:grid;gap:4px;min-width:0}
   .row .buttons{grid-area:actions}
   .buttons.end{justify-content:flex-end;align-items:flex-start}
+  /* Narrower, the chip sits over the title, as in WaitingItem. */
   @container (max-width:899px){
-    .row{grid-template-columns:var(--col-chip,124px) minmax(0,1fr) var(--col-actions,248px);grid-template-areas:'chip text actions'}
-    .row.asks{grid-template-areas:'chip text actions'}
+    .row,.row.asks{grid-template-columns:minmax(0,1fr) var(--col-actions,248px);grid-template-areas:'chip actions' 'text actions';grid-template-rows:auto 1fr;row-gap:6px}
   }
   .line{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;min-width:0}
   .chip{flex:none;padding:2px 10px;border-radius:999px;border:1px solid var(--line-strong);font-size:0.875rem;font-weight:600;white-space:nowrap}

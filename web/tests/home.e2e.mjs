@@ -208,7 +208,7 @@ try {
   for (const theme of ['light','dark']) for (const [width,height] of [[1440,1000],[390,844],[320,568],[844,390]]) {
    const {context,page,errors,box}=await home({width,height,theme,touch:width<1000,railExpanded:false})
    await page.goto(base)
-   const views=page.getByRole('group',{name:'Home view',exact:true}),board=views.getByRole('button',{name:'Planning board',exact:true}),resume=views.getByRole('button',{name:'Continue working',exact:true})
+   const views=page.getByRole('group',{name:'Home view',exact:true}),board=views.getByRole('button',{name:'Board',exact:true}),resume=views.getByRole('button',{name:'List',exact:true})
    await expect(board).toHaveAttribute('aria-pressed','true')
    await expect(page.getByRole('heading',{name:'Home',exact:true,level:1})).toBeVisible()
    await expect(page.getByRole('button',{name:'New session',exact:true})).toHaveCount(1)

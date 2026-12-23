@@ -1,16 +1,21 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
-  import { SvelteMap } from 'svelte/reactivity'
+  import { MediaQuery, SvelteMap } from 'svelte/reactivity'
   import ConfirmDialog from '../ConfirmDialog.svelte'
+  import Icon from '../Icon.svelte'
   import Skeleton from '../Skeleton.svelte'
+  import ToolChoice from '../ToolChoice.svelte'
+  import ToolMenu from '../ToolMenu.svelte'
+  import { closeKey, rowKey, slashKey } from '../listKeys'
+  import { readKept, readView, showInAddress, viewKeeper } from '../listView'
   import SkillRowView from './SkillRow.svelte'
   import CoreSkills from './CoreSkills.svelte'
   import NewOnMachineDialog from './NewOnMachineDialog.svelte'
   import SkillsBulkBar from './SkillsBulkBar.svelte'
   import UndoToast, { type UndoMessage } from './UndoToast.svelte'
-  import { addListSkill, addSkill, addSkillTags, ApiError, deleteSkills, patchSkill, publishSkill, retryMachineSkills, retrySkill, setSkillStatus, skillNotice, tagSkills, undeleteSkills, UnauthorizedError, updateFromOriginal, useMachineVersion, type ListRef, type SkillRow } from '../api'
-  import { deleteConfirm, focusAfterRemoval, onMachines, pausedSentence, retryText, syncSentence, toastText } from './skillsPage'
-  import { other, SkillsPageState, TABS, type Tab } from './skillsState.svelte'
+  import { addListSkill, addListSkills, addSkill, addSkillTags, ApiError, deleteSkills, patchSkill, publishSkill, retryMachineSkills, retrySkill, setSkillStatus, skillNotice, tagSkills, undeleteSkills, UnauthorizedError, updateFromOriginal, useMachineVersion, type ListRef, type SkillRow } from '../api'
+  import { deleteConfirm, focusAfterRemoval, groupRows, onMachines, pausedSentence, retryText, sourceTitle, syncSentence, toastText, type SkillGrouping } from './skillsPage'
+  import { other, SkillsPageState, TABS, type Sort, type Tab } from './skillsState.svelte'
   import { skillsExport } from './exportFilters.svelte'
 
   // The Skills page: Active and Archived, one list, pruning in place. Archive, Delete and Restore never switch the tab,
@@ -37,12 +42,70 @@
 
   const page = new SkillsPageState()
 
+  // The choices the list is seen with: in the address, so a view can be shared, and kept in this browser, so it is there on
+  // return. The search and the tab are only in the address: the page opens on Active, with nothing hidden by an old search.
+  const VIEW_KEY = 'reet-skills-view'
+  const SORTS = [['name', 'Name'], ['attention', 'Needs a look first'], ['liked', 'Liked first'], ['new', 'Recently added']] as const
+  const GROUPS = [['none', 'No groups'], ['tag', 'Tag'], ['list', 'List'], ['source', 'Where from']] as const
+  const ROWS = [['comfortable', 'Comfortable'], ['compact', 'Compact']] as const
+  const STANDS = [['bad', 'Needs a look'], ['work', 'On its way'], ['ok', 'In place'], ['off', 'Off your machines']] as const
+  const FIRST_VIEW = { q: '', tab: 'active', liked: '', stand: '', tag: '', list: '', from: '', sort: 'name', group: 'none', rows: 'comfortable' }
+  const keys = (pairs: readonly (readonly [string, string])[]) => pairs.map(([key]) => key)
+  const begin = readView(FIRST_VIEW, { tab: ['active', 'archived'], liked: ['', 'yes'], stand: ['', ...keys(STANDS)], sort: keys(SORTS), group: keys(GROUPS), rows: keys(ROWS) }, location.search, readKept(VIEW_KEY))
+  page.q = begin.q
+  page.tab = begin.tab as Tab
+  page.onlyLiked = begin.liked === 'yes'
+  page.standFilter = begin.stand as typeof page.standFilter
+  page.tagFilter = begin.tag
+  page.listFilter = begin.list
+  page.sourceFilter = begin.from
+  page.sort = begin.sort as Sort
+  let grouping = $state(begin.group as SkillGrouping)
+  let rowSize = $state(begin.rows)
+  const view = $derived({
+    q: page.q, tab: page.tab as string, liked: page.onlyLiked ? 'yes' : '', stand: page.standFilter as string, tag: page.tagFilter, list: page.listFilter, from: page.sourceFilter,
+    sort: page.sort as string, group: grouping as string, rows: rowSize,
+  })
+  const keep = viewKeeper(VIEW_KEY, FIRST_VIEW, ['q', 'tab'])
+  $effect(() => {
+    const now = view
+    keep(now)
+    const timer = setTimeout(() => showInAddress(FIRST_VIEW, now), 250)
+    return () => clearTimeout(timer)
+  })
+  // The filters that are on, each with what lets go of it.
+  const using = $derived([
+    page.onlyLiked && { text: 'Liked', off: () => (page.onlyLiked = false) },
+    page.standFilter && { text: STANDS.find(([key]) => key === page.standFilter)?.[1] ?? '', off: () => (page.standFilter = '') },
+    page.tagFilter && { text: `Tag: ${page.tagFilter}`, off: () => (page.tagFilter = '') },
+    page.listFilter && { text: `List: ${page.lists.find(l => String(l.id) === page.listFilter)?.name ?? 'unknown'}`, off: () => (page.listFilter = '') },
+    page.sourceFilter && { text: sourceTitle(page.sourceFilter), off: () => (page.sourceFilter = '') },
+  ].filter(item => !!item))
+  const groups = $derived(groupRows(page.shown, grouping))
+  // Each skill once, in the order the page lists it: where focus goes when a row leaves.
+  const shownOrder = () => [...new Set(groups.flatMap(group => group.rows.map(row => row.id)))]
+
   let selecting = $state(false)
-  // On a phone Liked, Tag, List and Sort sit behind Filters; the button counts those that are not at their default.
-  let filtersOpen = $state(false)
-  const filterCount = $derived([page.onlyLiked, page.tagFilter, page.listFilter, page.sort !== 'name'].filter(Boolean).length)
   let selected = $state<string[]>([])
-  let openId = $state('')
+  // The open row, by its place in the list: a skill under two headings has two rows.
+  let openAt = $state('')
+  const placeOf = (group: string, id: string) => (grouping === 'none' ? id : `${group} ${id}`)
+  const openRow = $derived(groups.flatMap(group => group.rows.map(row => ({ row, at: placeOf(group.key, row.id) }))).find(item => item.at === openAt)?.row)
+  const wide = new MediaQuery('min-width: 1200px')
+  let searchEl = $state<HTMLInputElement>()
+  function pageKeys(event: KeyboardEvent) {
+    if (closeKey(event)) {
+      if (openRow && (event.target === document.body || listEl?.contains(event.target as Node))) closeRow()
+      return
+    }
+    const to = rowKey(event, listEl, searchEl)
+    if (to && wide.current && openRow) openAt = to.dataset.row!
+  }
+  function closeRow() {
+    const at = openAt
+    openAt = ''
+    void tick().then(() => focusQuietly(listEl?.querySelector<HTMLElement>(`[data-row="${CSS.escape(at)}"]`)))
+  }
 
   let addInput = $state('')
   let adding = $state(false)
@@ -158,7 +221,7 @@
   async function changeStatus(targets: SkillRow[], to: Tab, act: 'archive' | 'restore') {
     const ids = targets.map(r => r.id)
     if (!ids.length || !claim(ids, act)) return
-    const names = targets.map(r => r.name), from = page.tab, order = page.shown.map(r => r.id)
+    const names = targets.map(r => r.name), from = page.tab, order = shownOrder()
     try {
       await page.writePage(() => setSkillStatus(ids, to, from), from, ids)
     } catch (e) {
@@ -168,7 +231,7 @@
       release(ids)
     }
     endSelecting()
-    if (ids.includes(openId)) openId = ''
+    if (openRow && ids.includes(openRow.id)) openAt = ''
     void read(other(from), true)
     readAfterGrace()
     await refocus(order, ids, act)
@@ -186,7 +249,7 @@
   // Delete asks first only when deleteConfirm says so: a skill you wrote, or one reet has no copy of.
   function askDelete(targets: SkillRow[]) {
     if (!targets.length) return
-    const order = page.shown.map(r => r.id)
+    const order = shownOrder()
     const dialog = deleteConfirm(targets)
     if (!dialog) {
       void remove(targets, { written: false, noCopy: false }, order)
@@ -226,7 +289,7 @@
     void read(from, true)
     readAfterGrace()
     endSelecting()
-    if (ids.includes(openId)) openId = ''
+    if (openRow && ids.includes(openRow.id)) openAt = ''
     await refocus(order, ids, keepAct())
     say(pruneText('deleted', names, targets.some(onMachines)), async () => {
       // The undelete answers with no page: its tab is read again once no write is on its way, and focus waits for that,
@@ -407,6 +470,25 @@
     }
   }
 
+  // A hundred at a time is the server's limit. A skill it refuses is named with its reason and the rest still go on.
+  async function bulkList(list: ListRef) {
+    const targets = selectedRows().filter(r => r.shelfId)
+    if (!targets.length) return
+    try {
+      const results: Awaited<ReturnType<typeof addListSkills>>['results'] = []
+      for (let i = 0; i < targets.length; i += 100) results.push(...(await write(() => addListSkills(list.id, targets.slice(i, i + 100).map(r => r.shelfId)))).results)
+      const refused = targets.flatMap((r, i) => results[i]?.ok ? [] : [`${r.name}: ${results[i]?.message ?? 'no answer'}`])
+      const added = targets.filter((_, i) => results[i]?.ok)
+      for (const r of added) page.setRow(r.id, { lists: [...r.lists.filter(l => l.id !== list.id), list] })
+      const failed = refused.length ? `Not added: ${refused.join('. ')}.` : ''
+      if (!added.length) return fail(new Error(failed))
+      say([`Sorted. Added ${added.length === 1 ? added[0].name : `${added.length} skills`} to ${list.name}.`, failed].filter(Boolean).join(' '))
+      endSelecting()
+    } catch (err) {
+      fail(err)
+    }
+  }
+
   function friendlyAddError(e: unknown): string {
     const text = e instanceof Error ? e.message : String(e)
     if (text.toLowerCase().includes('expected a skills.sh')) {
@@ -481,7 +563,7 @@
     if (next === page.tab) return
     page.tab = next
     selected = []
-    openId = ''
+    openAt = ''
     void read(next)
   }
   // The tabs follow the arrow keys, Home and End, as tabs do.
@@ -507,7 +589,7 @@
 
   // A filter that hides rows lets go of them.
   $effect(() => {
-    void [page.q, page.onlyLiked, page.tagFilter, page.listFilter]
+    void [page.q, page.onlyLiked, page.tagFilter, page.listFilter, page.standFilter, page.sourceFilter]
     selected = []
   })
   // So does a read that no longer lists a selected row (deleted on another device, say): the bar counts and sends only
@@ -540,18 +622,23 @@
       const rest = params.toString()
       history.replaceState(history.state, '', `${location.pathname}${rest ? `?${rest}` : ''}${location.hash}`)
     }
-    await read('active')
+    const first = page.tab
+    await read(first)
     page.loaded = true
-    const archived = read('archived', true)
+    const rest = read(other(first), true)
     if (jump) {
       const match = (list: SkillRow[] | null) => list?.find(r => r.id === jump || r.shelfId === jump)
-      let found = match(page.held.active)
+      let found = match(page.held[first])
       if (!found) {
-        await archived
-        found = match(page.held.archived)
-        if (found) page.tab = 'archived'
+        await rest
+        found = match(page.held[other(first)])
+        if (found) page.tab = other(first)
       }
-      if (found) await flash(found.id)
+      if (found) {
+        // The person asked for this skill, so filters that hide it are let go of.
+        if (!page.shown.some(r => r.id === found.id)) page.clearFilters()
+        await flash(found.id)
+      }
     }
     // Home's Waiting for you links to ?review=new.
     if (params.get('review') === 'new') {
@@ -581,6 +668,8 @@
   })
 </script>
 
+<svelte:window onkeydowncapture={(event) => slashKey(event, searchEl)} onkeydown={pageKeys} />
+
 <div class="skills-page" class:selecting>
   <header class="head">
     <div class="copy">
@@ -588,20 +677,21 @@
       <h1>Skills<span aria-hidden="true">.</span></h1>
       <p class="lede">{lede}</p>
     </div>
-    <!-- The Sync page reads the machines as this line does: one row each, with what failed and a Retry. -->
-    {#if page.readOk}<a class="sync-chip" href="/sync" data-tone={sync.tone}><span class="dot" aria-hidden="true"></span>{sync.text}</a>{/if}
+    <div class="side">
+      <!-- The Sync page reads the machines as this line does: one row each, with what failed and a Retry. -->
+      {#if page.readOk}<a class="sync-chip" href="/sync" data-tone={sync.tone}><span class="dot" aria-hidden="true"></span>{sync.text}</a>{/if}
+      {#if canWrite}
+        <form class="add" onsubmit={add} aria-busy={adding}>
+          <label class="vh" for="add-skill">Add a skill</label>
+          <input id="add-skill" bind:this={addEl} bind:value={addInput} type="text" autocomplete="off" placeholder="Paste a skills.sh link or npx command"
+            aria-invalid={addError ? 'true' : undefined} aria-describedby={addError ? 'add-skill-error' : undefined} />
+          <button type="submit" class="btn primary" disabled={adding || !addInput.trim()} aria-busy={adding}>{adding ? 'Adding…' : 'Add'}</button>
+          <a class="btn" href="/hosting">Write a skill</a>
+        </form>
+        {#if addError}<p class="add-error" id="add-skill-error" role="alert">{addError}</p>{/if}
+      {/if}
+    </div>
   </header>
-
-  {#if canWrite}
-    <form class="add" onsubmit={add} aria-busy={adding}>
-      <label class="vh" for="add-skill">Add a skill</label>
-      <input id="add-skill" bind:this={addEl} bind:value={addInput} type="text" autocomplete="off" placeholder="Paste a skills.sh link or npx command"
-        aria-invalid={addError ? 'true' : undefined} aria-describedby={addError ? 'add-skill-error' : undefined} />
-      <button type="submit" class="btn primary" disabled={adding || !addInput.trim()} aria-busy={adding}>{adding ? 'Adding…' : 'Add'}</button>
-      <a class="btn" href="/hosting">Write a skill</a>
-    </form>
-    {#if addError}<p class="add-error" id="add-skill-error" role="alert">{addError}</p>{/if}
-  {/if}
 
   {#if page.error}<p class="problem" role="alert">{page.error}</p>{/if}
 
@@ -616,45 +706,67 @@
     </section>
   {/if}
 
-  <CoreSkills {canWrite} />
-
-  <div class="toolbar">
-    <div class="tabs" role="tablist" aria-label="Skill state">
-      {#each TABS as t (t.id)}
-        <button type="button" role="tab" id={`skills-tab-${t.id}`} class="tab" aria-selected={page.tab === t.id} aria-controls="skills-panel" tabindex={page.tab === t.id ? 0 : -1}
-          bind:this={tabEls[t.id]} onclick={() => choose(t.id)} onkeydown={tabKeys}>{t.label}{#if page.readOk}{' '}<small>{page.counts[t.id]}</small>{/if}</button>
-      {/each}
-    </div>
-    <div class="find" role="group" aria-label="Find skills">
-      <div class="search">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
-        <input type="search" aria-label="Search skills" placeholder="Search" bind:value={page.q} />
+  <div class="tools">
+    <div class="toolbar">
+      <div class="tabs" role="tablist" aria-label="Skill state">
+        {#each TABS as t (t.id)}
+          <button type="button" role="tab" id={`skills-tab-${t.id}`} class="tab" aria-selected={page.tab === t.id} aria-controls="skills-panel" tabindex={page.tab === t.id ? 0 : -1}
+            bind:this={tabEls[t.id]} onclick={() => choose(t.id)} onkeydown={tabKeys}>{t.label}{#if page.readOk}{' '}<small>{page.counts[t.id]}</small>{/if}</button>
+        {/each}
       </div>
-      <button type="button" class="toggle filters-toggle" aria-expanded={filtersOpen} aria-controls="skills-filters" onclick={() => (filtersOpen = !filtersOpen)}>Filters{#if filterCount}{' '}<small>{filterCount}</small>{/if}</button>
-      <div class="filters" id="skills-filters" class:open={filtersOpen}>
-      <button type="button" class="toggle liked" aria-pressed={page.onlyLiked} onclick={() => (page.onlyLiked = !page.onlyLiked)}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"></path></svg>Liked
-      </button>
-      {#if page.tagNames.length || page.tagFilter}
-        <select aria-label="Tag" bind:value={page.tagFilter}>
-          <option value="">All tags</option>
-          {#each page.tagNames as name (name)}<option value={name}>{name}</option>{/each}
-        </select>
-      {/if}
-      {#if page.lists.length || page.listFilter}
-        <select aria-label="List" bind:value={page.listFilter}>
-          <option value="">All lists</option>
-          {#each page.lists as list (list.id)}<option value={String(list.id)}>{list.name}</option>{/each}
-        </select>
-      {/if}
-      <select aria-label="Sort by" bind:value={page.sort}>
-        <option value="name">Name</option>
-        <option value="attention">Needs a look first</option>
-        <option value="liked">Liked first</option>
-      </select>
+      <div class="find" role="group" aria-label="Find skills">
+        <div class="search">
+          <Icon name="search" size={18} />
+          <input type="search" aria-label="Search skills" placeholder="Search" bind:this={searchEl} bind:value={page.q} />
+        </div>
+        <ToolMenu label="Filters" icon="filter" count={page.filterCount}>
+          <button type="button" class="btn liked" aria-pressed={page.onlyLiked} onclick={() => (page.onlyLiked = !page.onlyLiked)}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"></path></svg>Liked
+          </button>
+          <label class="choice">On your machines<select bind:value={page.standFilter}>
+            <option value="">Any</option>
+            {#each STANDS as [key, text] (key)}<option value={key}>{text}</option>{/each}
+          </select></label>
+          {#if page.tagNames.length || page.tagFilter}
+            <label class="choice">Tag<select bind:value={page.tagFilter}>
+              <option value="">All tags</option>
+              {#each page.tagNames as name (name)}<option value={name}>{name}</option>{/each}
+            </select></label>
+          {/if}
+          {#if page.lists.length || page.listFilter}
+            <label class="choice">List<select bind:value={page.listFilter}>
+              <option value="">All lists</option>
+              {#each page.lists as list (list.id)}<option value={String(list.id)}>{list.name}</option>{/each}
+            </select></label>
+          {/if}
+          {#if page.sources.length > 1 || page.sourceFilter}
+            <label class="choice">Where from<select bind:value={page.sourceFilter}>
+              <option value="">Anywhere</option>
+              {#each page.sources as source (source)}<option value={source}>{sourceTitle(source)}</option>{/each}
+            </select></label>
+          {/if}
+        </ToolMenu>
+        <ToolMenu label="View" icon="sliders" count={Number(page.sort !== 'name') + Number(grouping !== 'none') + Number(rowSize !== 'comfortable')}>
+          <div class="view-choices">
+            <ToolChoice label="Sort by" options={SORTS} bind:value={() => page.sort, value => (page.sort = value as Sort)} />
+            <ToolChoice label="Group by" options={GROUPS} bind:value={() => grouping, value => (grouping = value as SkillGrouping)} />
+          </div>
+          <ToolChoice label="Rows" options={ROWS} bind:value={rowSize} />
+          <p class="keys"><kbd>/</kbd> search, <kbd>↑</kbd> <kbd>↓</kbd> move, <kbd>Enter</kbd> open, <kbd>Esc</kbd> close</p>
+        </ToolMenu>
+        {#if canWrite}<button type="button" class="btn pick-mode" aria-pressed={selecting} onclick={toggleSelecting}>Select</button>{/if}
       </div>
-      {#if canWrite}<button type="button" class="toggle pick-mode" aria-pressed={selecting} onclick={toggleSelecting}>Select</button>{/if}
     </div>
+    {#if using.length}
+      <div class="using" role="group" aria-label="Filters in use">
+        {#each using as item (item.text)}<button type="button" class="chip" aria-label={`Stop filtering by ${item.text}`} onclick={item.off}>{item.text}<Icon name="x" size={14} /></button>{/each}
+        {#if using.length > 1}<button type="button" class="clear" onclick={() => page.clearFilters()}>Clear all</button>{/if}
+      </div>
+    {/if}
+    {#if selecting && page.shown.length}
+      <label class="pick-all"><input type="checkbox" checked={selected.length === page.shown.length} indeterminate={selected.length > 0 && selected.length < page.shown.length}
+        onchange={e => (selected = e.currentTarget.checked ? page.shown.map(r => r.id) : [])} />Select all {page.shown.length}</label>
+    {/if}
   </div>
 
   {#if page.tab === 'archived' && page.notice && noticeText && canWrite}
@@ -665,38 +777,46 @@
     </section>
   {/if}
 
-  <div class="panel" id="skills-panel" role="tabpanel" aria-labelledby={`skills-tab-${page.tab}`}>
+  <div class="panel split" id="skills-panel" role="tabpanel" aria-labelledby={`skills-tab-${page.tab}`}>
     {#if page.held[page.tab] === null}
-      {#if !page.error}<Skeleton label="Loading your skills" shape="rows" count={4} />{/if}
+      {#if !page.error}<div class="card"><Skeleton label="Loading your skills" shape="rows" count={4} /></div>{/if}
     {:else if page.shown.length}
-      <ul class="list" bind:this={listEl} aria-label={page.tab === 'active' ? 'Active skills' : 'Archived skills'}>
-        {#each page.shown as row (row.id)}
-          <SkillRowView {row} {selecting} selected={selected.includes(row.id)} open={openId === row.id} machines={page.machines} {canWrite} {accounts} busy={pending.get(row.id) ?? ''}
-            onarchive={r => changeStatus([r], 'archived', 'archive')}
-            onrestore={r => changeStatus([r], 'active', 'restore')}
-            ondelete={r => askDelete([r])}
-            onselect={pick}
-            onopen={r => (openId = openId === r.id ? '' : r.id)}
-            onretry={retry}
-            onlike={like}
-            onnotes={saveNotes}
-            tagNames={page.tagNames}
-            ontag={tag}
-            onlist={addToList}
-            onpublish={publish}
-            onuseversion={useVersion}
-            onoriginal={updateOriginal}
-            onputback={(row, publicProblem) => page.setRow(row.id, { publicProblem })}
-            onerror={fail} />
+      <div class="lists" class:compact={rowSize === 'compact'} bind:this={listEl}>
+        {#each groups as group (group.key)}
+          {#if grouping !== 'none'}<h2 class="group">{group.title} <small>{group.rows.length}</small></h2>{/if}
+          <ul class="card" aria-label={grouping !== 'none' ? group.title : page.tab === 'active' ? 'Active skills' : 'Archived skills'}>
+            {#each group.rows as row (row.id)}
+              {@const place = placeOf(group.key, row.id)}
+              <SkillRowView {row} {place} {selecting} selected={selected.includes(row.id)} open={openAt === place} machines={page.machines} {canWrite} {accounts} busy={pending.get(row.id) ?? ''}
+                onarchive={r => changeStatus([r], 'archived', 'archive')}
+                onrestore={r => changeStatus([r], 'active', 'restore')}
+                ondelete={r => askDelete([r])}
+                onselect={pick}
+                onopen={() => (openAt === place ? closeRow() : (openAt = place))}
+                onretry={retry}
+                onlike={like}
+                onnotes={saveNotes}
+                tagNames={page.tagNames}
+                ontag={tag}
+                onlist={addToList}
+                onpublish={publish}
+                onuseversion={useVersion}
+                onoriginal={updateOriginal}
+                onputback={(row, publicProblem) => page.setRow(row.id, { publicProblem })}
+                onerror={fail} />
+            {/each}
+          </ul>
         {/each}
-      </ul>
+      </div>
     {:else}
-      <div class="empty">
+      <div class="card empty">
         <p>{emptyText}</p>
         {#if page.filtering}<button type="button" class="btn" onclick={() => page.clearFilters()}>Clear filters</button>{/if}
       </div>
     {/if}
   </div>
+
+  <CoreSkills {canWrite} />
 </div>
 
 {#if selecting && canWrite}
@@ -706,6 +826,8 @@
       onrestore={() => changeStatus(selectedRows(), 'active', 'restore')}
       ondelete={() => askDelete(selectedRows())}
       ontag={bulkTag}
+      onlist={bulkList}
+      onerror={fail}
       oncancel={endSelecting} />
   {/key}
 {/if}
@@ -725,93 +847,101 @@
 {/if}
 
 <style>
-  .skills-page { display: flex; flex-direction: column; gap: 24px; }
+  .skills-page { display: flex; flex-direction: column; gap: 20px; }
+  .skills-page > :global(*) { min-width: 0; }
   .skills-page.selecting { padding-bottom: 88px; }
-  .head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px 24px; flex-wrap: wrap; }
-  .copy { display: flex; flex-direction: column; gap: 10px; max-width: 640px; min-width: 0; }
+  .head { display: grid; gap: 16px 40px; align-items: end; }
+  .copy { display: flex; flex-direction: column; gap: 6px; max-width: 66ch; min-width: 0; }
   .eyebrow { margin: 0; color: var(--accent-text); font: 500 0.875rem/1.4 var(--mono); letter-spacing: 0.14em; }
-  h1 { margin: 0; font: 600 clamp(2.5rem, 5vw, 3.5rem)/1 var(--serif); letter-spacing: -0.02em; }
-  .lede { margin: 0; color: var(--ink-soft); font-size: 1.0625rem; line-height: 1.5; }
+  h1 { margin: 0; font: 600 2.25rem/1.05 var(--serif); letter-spacing: -0.02em; }
+  .lede { margin: 0; color: var(--ink-soft); font-size: 1rem; line-height: 1.5; }
+  .side { display: grid; gap: 12px; min-width: 0; }
   .sync-chip {
-    display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; padding: 0 16px; border-radius: 999px; text-decoration: none;
-    font-weight: 600; font-size: 0.9375rem; border: 1px solid var(--line); background: var(--card); color: var(--muted);
+    justify-self: start; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; padding: 0 14px; border-radius: 999px; text-decoration: none;
+    font-weight: 600; font-size: 0.875rem; border: 1px solid var(--line); background: var(--card); color: var(--muted);
   }
   .sync-chip[data-tone='ok'] { color: var(--good); border-color: color-mix(in srgb, var(--good) 35%, var(--line)); background: color-mix(in srgb, var(--good) 8%, var(--card)); }
   .sync-chip[data-tone='work'] { color: var(--info); border-color: color-mix(in srgb, var(--info) 35%, var(--line)); background: color-mix(in srgb, var(--info) 8%, var(--card)); }
   .sync-chip[data-tone='bad'] { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 35%, var(--line)); background: color-mix(in srgb, var(--bad) 8%, var(--card)); }
   .sync-chip:hover { text-decoration: underline; text-underline-offset: 3px; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
+  @media (min-width: 1100px) {
+    .head { grid-template-columns: minmax(0, 1fr) minmax(480px, 600px); }
+    .sync-chip { justify-self: end; }
+  }
 
-  .add { display: flex; gap: 10px; flex-wrap: wrap; }
-  .add input { flex: 1 1 360px; min-height: 48px; border-radius: 10px; padding: 0 14px; font-size: 1rem; }
-  .add .btn { min-height: 48px; border-radius: 10px; padding: 0 20px; }
-  .add-error { margin: -14px 0 0; color: var(--bad); font-size: 0.875rem; }
+  .add { display: flex; gap: 8px; flex-wrap: wrap; }
+  .add input { flex: 1 1 220px; min-height: 44px; padding: 0 14px; font-size: 1rem; }
+  .add .btn { min-height: 44px; padding: 0 18px; }
+  .add-error { margin: 0; color: var(--bad); font-size: 0.875rem; }
   .problem { margin: 0; padding: 10px 14px; border: 1px solid var(--bad); border-radius: 10px; background: var(--card); color: var(--ink); }
 
-  .new { display: flex; align-items: center; gap: 16px; padding: 16px 16px 16px 20px; border-radius: 12px; background: var(--tint); border: 1px solid color-mix(in srgb, var(--accent) 25%, var(--tint)); flex-wrap: wrap; }
-  .new .mark { width: 24px; height: 24px; color: var(--accent-text); flex: none; }
-  .new-copy { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
-  .new-copy strong { font-size: 1rem; }
-  .new-copy span { font-size: 0.9375rem; color: var(--ink-soft); overflow-wrap: anywhere; }
-  .new .btn { min-height: 44px; border-radius: 10px; }
+  .new { display: flex; align-items: center; gap: 12px 14px; padding: 10px 10px 10px 16px; border-radius: 12px; background: var(--tint); border: 1px solid color-mix(in srgb, var(--accent) 25%, var(--tint)); flex-wrap: wrap; }
+  .new .mark { width: 22px; height: 22px; color: var(--accent-text); flex: none; }
+  .new-copy { flex: 1 1 320px; min-width: 0; display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 0.9375rem; line-height: 1.45; overflow-wrap: anywhere; }
+  .new-copy span { color: var(--ink-soft); }
+  .new .btn { min-height: 40px; }
 
-  .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding-top: 4px; }
-  .tabs { display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: var(--bg-sunk); }
-  .tab { min-height: 44px; padding: 0 16px; border: 0; border-radius: 10px; background: transparent; color: var(--muted); font-size: 0.9375rem; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+  .tools { display: grid; gap: 10px; }
+  .toolbar { display: flex; align-items: center; gap: 10px 12px; flex-wrap: wrap; }
+  .tabs { display: flex; gap: 4px; padding: 3px; border-radius: 10px; background: var(--bg-sunk); }
+  .tab { min-height: 36px; padding: 0 14px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: 0.875rem; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
   .tab small { font: 400 0.875rem var(--mono); font-variant-numeric: tabular-nums; }
   .tab:hover { color: var(--ink); }
-  .tab[aria-selected='true'] { background: var(--tint); color: var(--accent-text); }
-  .find { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  .search { position: relative; display: flex; }
-  .search svg { position: absolute; left: 12px; top: 50%; width: 18px; height: 18px; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
-  .search input { min-height: 44px; width: 220px; border-radius: 10px; padding-left: 38px; }
-  .find select { min-height: 44px; border-radius: 10px; }
-  .toggle { min-height: 44px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--card); color: var(--muted); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: 0.9375rem; }
-  .toggle svg { width: 18px; height: 18px; }
-  .toggle:hover { color: var(--ink); }
-  .filters { display: contents; }
-  .filters-toggle { display: none; }
-  .filters-toggle small { font: 400 0.875rem var(--mono); font-variant-numeric: tabular-nums; }
-  .toggle[aria-pressed='true'], .toggle[aria-expanded='true'] { background: var(--tint); color: var(--ink); border-color: var(--accent); font-weight: 600; }
-  .toggle.liked[aria-pressed='true'] { background: var(--tint); color: var(--ink); border-color: var(--heart); }
-  .toggle.liked[aria-pressed='true'] svg { color: var(--heart); fill: currentColor; }
+  .tab[aria-selected='true'] { background: var(--card); color: var(--accent-text); box-shadow: 0 0 0 1px var(--line); }
+  .find { display: flex; flex: 1 1 420px; gap: 8px; align-items: center; min-width: 0; }
+  .search { position: relative; display: flex; flex: 1 1 140px; min-width: 0; max-width: 420px; margin-right: auto; }
+  .search :global(svg) { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+  .search input { width: 100%; min-width: 0; padding-left: 38px; }
+  .pick-mode { padding: 0 12px; color: var(--muted); font-size: 0.875rem; }
+  .pick-mode[aria-pressed='true'] { color: var(--ink); border-color: var(--accent); background: var(--tint); }
+  .choice { display: grid; gap: 4px; color: var(--muted); font-size: 0.875rem; font-weight: 600; min-width: 220px; }
+  .choice select { width: 100%; font-weight: 400; color: var(--ink); }
+  .liked { justify-content: flex-start; gap: 8px; padding: 0 12px; font-weight: 500; }
+  .liked svg { width: 18px; height: 18px; color: var(--muted); }
+  .liked[aria-pressed='true'] { background: var(--tint); color: var(--ink); border-color: var(--heart); }
+  .liked[aria-pressed='true'] svg { color: var(--heart); fill: currentColor; }
+  .view-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .keys { margin: 0; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.875rem; line-height: 1.7; }
+  .keys kbd { padding: 1px 5px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--bg); color: var(--ink); font-size: 0.875rem; }
+  .using { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .using .chip { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 8px 0 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--card); color: var(--ink); font-size: 0.875rem; cursor: pointer; }
+  .using .chip:hover { border-color: var(--muted); }
+  .using .clear { min-height: 32px; padding: 0 8px; border: 0; background: none; color: var(--accent-text); font-size: 0.875rem; font-weight: 600; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+  .pick-all { display: flex; align-items: center; gap: 12px; min-height: 40px; padding-left: 19px; font-size: 0.875rem; font-weight: 500; cursor: pointer; }
+  .pick-all input { width: 18px; height: 18px; margin: 0; }
 
   .notice { display: flex; align-items: center; gap: 12px 16px; padding: 14px 16px 14px 20px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); flex-wrap: wrap; }
   .notice p { margin: 0; flex: 1 1 320px; font-size: 0.9375rem; line-height: 1.5; }
   .notice .btn { min-height: 44px; border-radius: 10px; }
 
-  .panel { border: 1px solid var(--line); border-radius: 14px; background: var(--card); overflow: hidden; }
-  .panel :global(.skeleton) { padding: 16px 20px; }
-  .list { list-style: none; margin: 0; padding: 0; }
-  .list :global([data-skill].flash) { background: var(--tint); }
+  .card { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+  .card :global(.skeleton) { padding: 16px 20px; }
+  .group { margin: 24px 0 8px; font: 600 1.125rem/1.3 var(--serif); letter-spacing: -0.01em; }
+  .group:first-child { margin-top: 4px; }
+  .group small { color: var(--muted); font: 400 0.875rem var(--mono); }
+  .lists :global([data-skill].flash) { background: var(--tint); }
   @media (prefers-reduced-motion: no-preference) {
-    .list :global([data-skill].flash) { animation: flash 2s var(--ease-out); }
+    .lists :global([data-skill].flash) { animation: flash 2s var(--ease-out); }
     @keyframes flash { 0%, 60% { background: var(--tint); } 100% { background: transparent; } }
   }
   .empty { padding: 40px 20px; text-align: center; color: var(--muted); display: grid; justify-items: center; gap: 12px; }
   .empty p { margin: 0; font-size: 1rem; }
 
+  @media (pointer: coarse), (max-width: 650px) {
+    .keys { display: none; }
+    .tab, .new .btn, .search input, .pick-mode, .liked, .choice select, .using .chip, .using .clear, .pick-all { min-height: 44px; }
+  }
   @media (max-width: 760px) {
-    .toolbar { align-items: stretch; }
-    .tabs { width: 100%; }
+    .tabs, .find { width: 100%; flex-basis: 100%; }
     .tab { flex: 1; }
-    .find { width: 100%; }
-    .search { flex: 1 1 140px; order: 1; }
-    .search input { width: 100%; }
-    .filters-toggle { display: inline-flex; order: 2; }
-    .pick-mode { order: 3; }
-    .filters { display: none; order: 4; flex: 1 1 100%; grid-template-columns: 1fr 1fr; gap: 8px; }
-    .filters.open { display: grid; }
-    .filters select, .filters .toggle { min-width: 0; }
   }
   @media (max-width: 560px) {
     .skills-page { gap: 16px; }
-    .copy { gap: 6px; }
     .lede { display: none; }
     .add input { flex: 1 1 100%; }
     .add .btn { flex: 1; }
-    .add-error { margin-top: -8px; }
-    .new { padding: 12px 12px 12px 14px; gap: 12px; }
+    .new { padding: 12px 12px 12px 14px; }
     .new .mark { display: none; }
     .new .btn { width: 100%; }
   }

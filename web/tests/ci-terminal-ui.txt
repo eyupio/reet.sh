@@ -21,6 +21,7 @@ supporting-nav
 spaces
 machines-search
 machines-fleet
+list-panel
 machine-vm-host
 written-skill-record
 setups

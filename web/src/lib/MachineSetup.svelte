@@ -551,7 +551,7 @@
 </details>
 
 <style>
-  .setup { border: 1px solid var(--line); border-radius: 16px; background: var(--card); box-shadow: var(--shadow); margin: 18px 0 26px; }
+  .setup { border: 1px solid var(--line); border-radius: 12px; background: var(--card); margin: 18px 0 20px; }
   .setup > summary { list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 16px; cursor: pointer; min-height: 56px; }
   .setup > summary::-webkit-details-marker { display: none; }
   .setup > summary > span:first-child { display: grid; gap: 3px; }

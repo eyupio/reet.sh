@@ -13,7 +13,7 @@ try {
       await page.goto(base)
       await expect(page.locator('[data-loading-page="home"]')).toBeVisible()
       await expect(page.getByText('Nothing is waiting for you.', { exact: true })).toHaveCount(0)
-      await expect(page.getByText(/0 waiting for you/)).toHaveCount(0)
+      await expect(page.getByText(/0 waiting for you|All quiet/)).toHaveCount(0)
       release()
       await expect(page.locator('[data-loading-page="home"]')).toHaveCount(0)
       await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible()
@@ -35,7 +35,7 @@ try {
       await expect(page.getByRole('button', { name: 'Reload page' })).toBeVisible()
       await expect(page.locator('[data-loading-page="home"]')).toHaveCount(0)
       await expect(page.getByText('Nothing is waiting for you.', { exact: true })).toHaveCount(0)
-      await expect(page.getByText(/0 waiting for you/)).toHaveCount(0)
+      await expect(page.getByText(/0 waiting for you|All quiet/)).toHaveCount(0)
       expect(errors).toEqual([])
     } finally {
       await context.close()

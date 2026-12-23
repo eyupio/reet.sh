@@ -381,7 +381,7 @@ func inspectPlain(s string, n int) string {
 }
 
 // Only an explicit github.com origin is eligible. Remote helpers and URLs carrying
-// credentials are never passed to gh. gh uses credentials configured on the machine.
+// credentials are never passed to gh. gh uses credentials configured on the machine, or handed to the VM.
 func inspectGitHub(ctx context.Context, dir string, git func(...string) ([]byte, error), r terminalproto.InspectResult, required []string) terminalproto.InspectResult {
 	remote, err := git("config", "--get", "remote.origin.url")
 	if err != nil {
@@ -503,7 +503,8 @@ func inspectGitHub(ctx context.Context, dir string, git func(...string) ([]byte,
 func inspectRunGH(ctx context.Context, gh, dir string, args ...string) ([]byte, []byte, error) {
 	cmd := exec.CommandContext(ctx, gh, args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1", "GH_HOST=github.com", "NO_COLOR=1")
+	// A VM's gh has no sign-in of its own: it is given the handed one.
+	cmd.Env = append(append(append(os.Environ(), handedGitHubEnv()...), guestFenceEnv()...), "GH_PROMPT_DISABLED=1", "GH_HOST=github.com", "NO_COLOR=1")
 	cmd.WaitDelay = 2 * time.Second
 	killGroupOnCancel(cmd)
 	out := &truncatingBuffer{limit: 128 << 10}

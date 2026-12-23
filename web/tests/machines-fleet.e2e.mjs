@@ -1,7 +1,7 @@
-// Machines: a large fleet sorts by attention, and a compact status filter appears
+// Machines: a large fleet sorts by attention, and a status filter appears
 // only when the fleet is big enough to need it.
 import { chromium, expect } from '@playwright/test'
-import { active, openWorkspace, terminalMachine } from './helpers/workspace.mjs'
+import { active, openWorkspace, terminalMachine, openMachine } from './helpers/workspace.mjs'
 
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] })
@@ -37,28 +37,28 @@ const sync = {
 const skillHealth = {active:2,work:{},activity:[],machines:hosts.filter(h=>h!=='setup-1').map(host=>({agentId:`${host}-agent`,host,state:host==='work-1'?'installing':host.startsWith('att')?'paused':'ok',waiting:[],failed:[]}))}
 const open = options => openWorkspace(browser, { width: 1440, sync, routes:{'/api/v2/sync/skills':skillHealth}, ...options })
 const order = async page => (await page.locator('article.machine h3').allTextContents()).map((name) => name.trim())
-const status = page => page.getByLabel('Status')
+const show = (page, name) => page.getByRole('group', { name: 'Show' }).getByRole('button', { name: new RegExp(`^${name}`) })
 
 try {
   if (run('sort and filter')) {
     const { context, page, errors } = await open({})
     await page.goto(`${base}/machines`)
     await expect(page.getByText('7 machines', { exact: true })).toBeVisible()
-    expect(await order(page)).toEqual(['work-1', 'att-1', 'att-2', 'setup-1', 'sync-1', 'sync-2', 'sync-3'])
+    expect(await order(page)).toEqual(['att-1', 'att-2', 'setup-1', 'work-1', 'sync-1', 'sync-2', 'sync-3'])
     // Open terminal asks the workspace for a new shell on this machine, never an existing agent session.
     await expect(page.getByRole('article', { name: 'work-1' }).getByRole('link', { name: 'Open terminal' }))
       .toHaveAttribute('href', `/machines?view=terminal&agent=${encodeURIComponent('work-1-agent')}&new=shell`)
 
-    await status(page).selectOption('attention')
+    await show(page, 'Needs a look').click()
     await expect(page.locator('.fleet-count')).toHaveText('3 of 7 machines')
     expect(await order(page)).toEqual(['att-1', 'att-2', 'setup-1'])
     await expect(page.getByRole('article', { name: 'work-1' })).toHaveCount(0)
 
-    await status(page).selectOption('working')
+    await show(page, 'Working').click()
     await expect(page.locator('.fleet-count')).toHaveText('1 of 7 machines')
     expect(await order(page)).toEqual(['work-1'])
 
-    await status(page).selectOption('synced')
+    await show(page, 'In sync').click()
     await expect(page.locator('.fleet-count')).toHaveText('3 of 7 machines')
     expect(await order(page)).toEqual(['sync-1', 'sync-2', 'sync-3'])
 
@@ -71,7 +71,7 @@ try {
   }
 
   // A machine enrolled with a personal API token carries a quiet warning, and a how-to on demand. No other machine does.
-  // One such machine says it in full on its row; several say it once above the list and each row only marks itself.
+  // Its row marks it without being opened. One such machine says it in full in its detail; several say it once above the list.
   if (run('legacy')) {
     const WHY = 'Enrolled with a personal API token, which can do most of what your account can and never expires.'
     const HOW = 'On that machine run this with a new enrolment code, then revoke the token that machine used, under Account.'
@@ -83,6 +83,9 @@ try {
       {
         const { context, page, errors } = await open({ width, height: 900, theme, touch, scale: 2, sync: withLegacy(['work-1']) })
         await page.goto(`${base}/machines`)
+        await expect(card(page, 'work-1').getByText('Personal token', { exact: true })).toBeVisible()
+        await expect(page.getByText('Personal token', { exact: true })).toHaveCount(1)
+        await openMachine(card(page, 'work-1'))
         await expect(card(page, 'work-1').getByText(WHY)).toBeVisible()
         await expect(page.getByText(/Enrolled with a personal API token/)).toHaveCount(1)
         await expect(page.locator('[data-legacy-note]')).toHaveCount(0)
@@ -118,10 +121,14 @@ try {
         await expect(note).toContainText('5 machines were enrolled with a personal API token.')
         await expect(note).toContainText('A personal API token can do most of what your account can and never expires.')
         await expect(page.getByText(/Enrolled with a personal API token/)).toHaveCount(0)
-        await expect(page.locator('[data-legacy-token]')).toHaveCount(5)
         await expect(page.getByText('Personal token', { exact: true })).toHaveCount(5)
-        await expect(page.getByRole('button', { name: /^Enrol again: / })).toHaveCount(5)
-        await expect(card(page, 'sync-3').locator('[data-legacy-token]')).toHaveCount(0)
+        for (const host of five) {
+          await openMachine(card(page, host))
+          await expect(card(page, host).locator('[data-legacy-token]')).toBeVisible()
+          await expect(card(page, host).getByRole('button', { name: `Enrol again: ${host}` })).toBeVisible()
+        }
+        await openMachine(card(page, 'sync-3'))
+        await expect(page.locator('[data-legacy-token]')).toHaveCount(0)
         await note.locator('summary').click()
         await expect(note.getByText('On each machine run this with a new enrolment code, then revoke the token that machine used, under Account.')).toBeVisible()
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `document width at ${width}px`).toBe(true)
@@ -160,7 +167,17 @@ try {
         await expect(locked).not.toContainText(/Inventory current|Sync agent online|Installing skills/)
         await expect(locked.locator('.status-line strong')).toHaveText('Skills wait until it is unlocked there.')
         await expect(other.locator('[data-locked]')).toHaveCount(0)
-        await expect(other.locator('.machine-head .badge')).not.toContainText('Locked')
+        await expect(other.locator('.machine-head')).not.toContainText('Locked')
+        // What the lock refuses is off on the row, with why; the machine beside it is not.
+        for (const name of ['Start an agent', 'Open terminal']) {
+          const b = locked.getByRole('button', { name })
+          await expect(b).toBeDisabled()
+          await expect(b).toHaveAccessibleDescription(SENTENCE)
+        }
+        await openMachine(other)
+        await expect(other.getByRole('button', { name: 'Start an agent' })).toBeEnabled()
+        await expect(other.getByRole('link', { name: 'Open terminal' })).toBeVisible()
+        await openMachine(locked)
         // The lock is said once as a line, in code, and it is what the disabled actions point at.
         const line = locked.locator('[data-locked] .legacy-line')
         await expect(line).toHaveText('!' + SENTENCE)
@@ -174,8 +191,9 @@ try {
         await expect(locked.locator('.start-reason')).toHaveCount(0)
         await expect(other.getByRole('button', { name: 'Start an agent' })).toBeEnabled()
         await expect(other.getByRole('link', { name: 'Open terminal' })).toBeVisible()
-        await locked.getByText('Agents on this machine', { exact: true }).click()
+        await openMachine(locked, 'Agents')
         await expect(locked.locator('[data-agent-update]').getByRole('button', { name: /^Update reet/ })).toBeDisabled()
+        await openMachine(locked, 'Overview')
         // The sessions the lock leaves running are counted, in the singular for one.
         const running = locked.locator('[data-locked] .running')
         if (sessions === 0) await expect(running).toHaveCount(0)
@@ -241,8 +259,11 @@ try {
       const { context, page, errors } = await open({ width, height: 812, touch: true })
       await page.goto(`${base}/machines`)
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `document width at ${width}px`).toBe(true)
-      const box = await status(page).boundingBox()
-      expect(box.height, `status height at ${width}px`).toBeGreaterThanOrEqual(44)
+      for (const name of ['All', 'Needs a look', 'Working', 'In sync']) {
+        const box = await show(page, name).boundingBox()
+        expect(box.height, `${name} height at ${width}px`).toBeGreaterThanOrEqual(44)
+        expect(box.x + box.width, `${name} right edge at ${width}px`).toBeLessThanOrEqual(width)
+      }
       expect(errors).toEqual([])
       await context.close()
     }
@@ -250,4 +271,4 @@ try {
 } finally {
   await browser.close()
 }
-console.log('Machines fleet: attention order, compact status filter, empty recovery and a phone layout.')
+console.log('Machines fleet: attention order, status filter, empty recovery and a phone layout.')

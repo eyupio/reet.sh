@@ -461,8 +461,8 @@ Templates count towards the 50 desks.
   terminal first, from its header in Sessions, then add it." A session already on a desk that is switched back to its
   chat stays there, and its pane says **“`<agent>` is a chat now.”** with **Open the chat** (to Sessions) and **Close
   pane**; it attaches nothing, and the pane is a terminal again once the session is switched back.
-- **Home and Sessions leave desk sessions out, in every state.** A session on a desk is not in Home's Continue working,
-  its planning board, its count of open sessions, **Waiting for you**, the bell or the tab title, and not in the Sessions
+- **Home and Sessions leave desk sessions out, in every state.** A session on a desk is not in Home's list of work,
+  its board, its count of open sessions, **Waiting for you**, the bell or the tab title, and not in the Sessions
   page or its session panel; the desk is where you see it and recover it, even when it needs you (an approval, a
   question, a failure, work to review). A template's sessions do not count, and a Factory pipeline's session shows as
   its pipeline. The session listing marks a desk session, so a desk list that cannot be read does not let one back on

@@ -120,8 +120,8 @@ try {
     await expect(page.locator('.machine-line').filter({hasText:IN_VM}).locator('visible=true')).toHaveCount(1)
     await page.getByRole('button', {name:'Show details for Tidy the docs'}).click()
     await expect(page.locator('.machine-line').filter({hasText:DESTROYED}).locator('visible=true')).toHaveCount(1)
-    // Continue working groups a session with no project under its machine.
-    await page.getByText('Continue working').first().click()
+    // The list groups a session with no project under its machine.
+    await page.getByRole('button', {name:'List', exact:true}).click()
     await expect(page.getByText(`No project · ${IN_VM}`).locator('visible=true').first()).toBeVisible()
     await expect(page.getByText(`No project · ${DESTROYED}`).locator('visible=true').first()).toBeVisible()
     await noRawNames(page)

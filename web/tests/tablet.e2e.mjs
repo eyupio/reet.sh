@@ -6,7 +6,7 @@
 // REET_E2E_ONLY=<section> runs one section, so each can be watched failing before its fix.
 import { chromium, expect } from '@playwright/test'
 import { installApi, LONGHOST } from './helpers/longtext.mjs'
-import { active, openWorkspace, terminalMachine } from './helpers/workspace.mjs'
+import { openMachine, active, openWorkspace, terminalMachine } from './helpers/workspace.mjs'
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] })
 const only = process.env.REET_E2E_ONLY
@@ -65,6 +65,7 @@ try {
     expect(await fontSize(machines), `${what}: the Machines search`).toBeGreaterThanOrEqual(16)
     // The folds on the Machines page open under a finger: a failed update's steps, the Projects fold and maintenance.
     const card = page.getByRole('article', { name: LONGHOST })
+    await openMachine(card, 'Overview')
     for (const [name, fold] of [['Show the steps', card.locator('summary', { hasText: 'Show the steps' })], ['Projects', page.locator('summary', { hasText: /^Projects$/ })], ['Advanced machine maintenance', page.locator('summary', { hasText: 'Advanced machine maintenance' })]])
       expect(await height(fold), `${what}: ${name}`).toBeGreaterThanOrEqual(44)
     expect(await fits(page), what).toEqual([true, 1])

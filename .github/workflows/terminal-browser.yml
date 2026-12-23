@@ -216,7 +216,7 @@ jobs:
           # Chat sessions for each agent: controls, the usage line, previews, recovery, launch options and the question card,
           # the Usage page that gathers every agent's plan and tokens, and the Sessions page that lists the sessions.
           - job: phone-chat
-            scripts: chat chat-controls chat-default-effort chat-usage plan-meters usage chat-previews launch-options chat-recovery chat-stream-reopen chat-claude chat-codex chat-cline chat-cline-source chat-antigravity question-card phone-drafts sessions
+            scripts: chat chat-controls chat-default-effort chat-usage plan-meters usage chat-previews launch-options chat-recovery chat-stream-reopen chat-claude chat-codex chat-cline chat-cline-source chat-antigravity question-card more-menu phone-drafts sessions
           # Home and Factory's Workbench, then Gaffer's artwork, theme, variety, return, interaction, minimise, progress and layout, the end of a session
           # with Gaffer, and the Account page.
           - job: phone-gaffer

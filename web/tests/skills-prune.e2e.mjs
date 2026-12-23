@@ -649,7 +649,7 @@ try {
    await page.goto(`${base}/skills`)
    await expect(row(page, 'ui-ux-pro-max')).toBeVisible()
    // Every value the Like button shows from now on.
-   await page.locator('ul.list').evaluate(list => {
+   await page.getByRole('list', {name:'Active skills'}).evaluate(list => {
     window.__pressed = []
     new MutationObserver(records => {
      for (const m of records) if (m.target.getAttribute('aria-label') === 'Like ui-ux-pro-max') window.__pressed.push(m.target.getAttribute('aria-pressed'))
@@ -698,7 +698,7 @@ try {
    await page.goto(`${base}/skills`)
    await expect(row(page, 'svg-animations')).toBeVisible()
    // Whether the deleted row is in the list, after every change to it.
-   await page.locator('ul.list').evaluate(list => {
+   await page.getByRole('list', {name:'Active skills'}).evaluate(list => {
     window.__there = [true]
     new MutationObserver(() => window.__there.push(!!list.querySelector('[data-skill="item-svg-animations"]'))).observe(list, {childList:true, subtree:true})
    })

@@ -24,9 +24,9 @@ test('stays inside a narrow viewport', () => {
   assert.ok(within(p, 320, 280, 380, 720))
 })
 
-test('drops under a row that spans the width', () => {
+test('drops under a row that spans the width, clear of the names below it', () => {
   const p = g.glancePosition({ top: 100, bottom: 140, left: 24, right: 1256 }, 372, 320, 1280, 900)
-  assert.deepEqual(p, { x: 24, y: 150 })
+  assert.deepEqual(p, { x: 900, y: 150 })
 })
 
 test('clamps a tall card above the bottom edge and below the top', () => {

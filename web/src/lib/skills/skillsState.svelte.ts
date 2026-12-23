@@ -1,8 +1,8 @@
 import { loadSkillsPage, UnauthorizedError, type NewSkill, type SkillRow, type SkillsPageData, type SkillWork } from '../api'
-import { healthLine, matchesSearch } from './skillsPage'
+import { healthLine, matchesSearch, sourceLabel, type Tone } from './skillsPage'
 
 export type Tab = 'active' | 'archived'
-export type Sort = 'name' | 'attention' | 'liked'
+export type Sort = 'name' | 'attention' | 'liked' | 'new'
 export const TABS: { id: Tab; label: string }[] = [{ id: 'active', label: 'Active' }, { id: 'archived', label: 'Archived' }]
 export const other = (t: Tab): Tab => (t === 'active' ? 'archived' : 'active')
 
@@ -40,6 +40,9 @@ export class SkillsPageState {
   onlyLiked = $state(false)
   tagFilter = $state('')
   listFilter = $state('')
+  /** Where its skills stand: the tone of their line, or '' for any. */
+  standFilter = $state<Tone | ''>('')
+  sourceFilter = $state('')
   sort = $state<Sort>('name')
 
   writing = 0
@@ -73,15 +76,20 @@ export class SkillsPageState {
   everyRow = $derived([...(this.held.active ?? []), ...(this.held.archived ?? [])])
   tagNames = $derived([...new Set(this.everyRow.flatMap(r => r.tags.map(t => t.name)))].sort((a, b) => a.localeCompare(b)))
   lists = $derived([...new Map(this.everyRow.flatMap(r => r.lists).map(l => [l.id, l])).values()].sort((a, b) => a.name.localeCompare(b.name)))
-  filtering = $derived(this.q.trim() !== '' || this.onlyLiked || this.tagFilter !== '' || this.listFilter !== '')
+  sources = $derived([...new Set(this.everyRow.map(sourceLabel))].filter(Boolean).sort((a, b) => a.localeCompare(b)))
+  filterCount = $derived([this.onlyLiked, this.tagFilter, this.listFilter, this.standFilter, this.sourceFilter].filter(Boolean).length)
+  filtering = $derived(this.q.trim() !== '' || this.filterCount > 0)
   shown = $derived.by(() => {
     // Search as the export searches, so Markdown and CSV hold the rows shown.
     const found = this.rows.filter(r => (!this.onlyLiked || r.liked)
       && (!this.tagFilter || r.tags.some(t => t.name === this.tagFilter))
       && (!this.listFilter || r.lists.some(l => String(l.id) === this.listFilter))
+      && (!this.standFilter || healthLine(r.health, r.status).tone === this.standFilter)
+      && (!this.sourceFilter || sourceLabel(r) === this.sourceFilter)
       && matchesSearch(r, this.q))
     const order = this.sort === 'attention' ? (a: SkillRow, b: SkillRow) => rank(a) - rank(b) || byName(a, b)
       : this.sort === 'liked' ? (a: SkillRow, b: SkillRow) => Number(b.liked) - Number(a.liked) || byName(a, b)
+      : this.sort === 'new' ? (a: SkillRow, b: SkillRow) => (b.createdAt ?? 0) - (a.createdAt ?? 0) || byName(a, b)
       : byName
     return [...found].sort(order)
   })
@@ -284,5 +292,7 @@ export class SkillsPageState {
     this.onlyLiked = false
     this.tagFilter = ''
     this.listFilter = ''
+    this.standFilter = ''
+    this.sourceFilter = ''
   }
 }

@@ -16,10 +16,7 @@ try {
   await expect(panel.locator('.byline')).not.toContainText('worker')
   await expect(panel).toContainText('2 done')
   await expect(panel).toContainText('web/src/lib/terminal/GafferProgress.svelte')
-  expect(await panel.locator('.scene:not(.leaving) .head image').evaluate(async el => {
-    const portrait = new Image(); portrait.src = el.href.baseVal; await portrait.decode()
-    return portrait.naturalWidth
-  })).toBeGreaterThan(0)
+  await expect(panel.locator('.scene:not(.leaving) .gaffer-rig')).toHaveCount(1)
   expect(await panel.locator('.gaffer-avatar').evaluate(el => el.getAnimations({ subtree: true }).length)).toBeGreaterThanOrEqual(1)
   await expect(panel.getByRole('region', { name: 'Gaffer’s job sheet' })).toHaveCount(0)
   await expect(panel.locator('.handover')).toHaveCount(0)
@@ -125,7 +122,7 @@ try {
     await expect(card).toHaveAttribute('data-phase', 'editing')
     expect(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
-    expect(await card.locator('.head').evaluate(el => getComputedStyle(el).animationName)).toBe('none')
+    expect(await card.locator('.gaffer-rig .skull').evaluate(el => getComputedStyle(el).animationName)).toBe('none')
     const pause = card.getByRole('button', { name: 'Pause Gaffer animation' })
     expect((await pause.boundingBox()).height).toBeGreaterThanOrEqual(40)
     await card.getByRole('button', { name: /Tool activity/ }).focus()

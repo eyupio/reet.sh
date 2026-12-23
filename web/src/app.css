@@ -137,6 +137,18 @@ textarea { width: 100%; resize: vertical; }
 .btn.danger:not(.primary):hover:not(:disabled) { color: var(--bad); }
 .btn.primary.danger:not(:disabled), .btn.primary.danger[aria-busy="true"] { background: var(--bad); border-color: var(--bad); color: var(--bg); }
 .btn.primary.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--bad) 90%, var(--ink)); border-color: var(--bad); }
+/* A choice of a few words, one of them chosen: radio buttons drawn as one track. The inputs cover their labels, so the
+   whole of each is pressed and focused. */
+.segmented { display: flex; min-width: 0; padding: 3px; gap: 2px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-sunk); }
+.segmented label { position: relative; flex: 1 1 0; min-width: min-content; display: flex; align-items: center; justify-content: center; min-height: 36px; padding: 4px 10px; border: 1px solid transparent; border-radius: 8px; color: var(--muted); font-size: 0.875rem; line-height: 1.3; text-align: center; cursor: pointer; }
+.segmented label:not(.on) { font-weight: 500; }
+.segmented label.on { border-color: var(--line-deep); background: var(--card); color: var(--ink); font-weight: 600; }
+.segmented label.off { opacity: .55; cursor: not-allowed; }
+.segmented input[type='radio'] { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
+.segmented label:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
+@media (pointer: coarse) { .segmented label { min-height: 44px; } }
+/* Forced colours drop the fill that marks the choice, so the radio button itself is shown again. */
+@media (forced-colors: active) { .segmented input[type='radio'] { position: static; width: auto; height: auto; margin: 0 8px 0 0; opacity: 1; } }
 .badge { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; color: var(--muted); font-size: 0.875rem; font-variant-numeric: tabular-nums; }
 .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 @media (prefers-reduced-motion: no-preference) {

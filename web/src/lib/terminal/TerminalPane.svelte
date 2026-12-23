@@ -31,7 +31,8 @@
 </script>
 
 <script lang="ts">
-  import { onMount, tick } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
+  import { get } from 'svelte/store'
   import { Terminal, type ITheme } from '@xterm/xterm'
   import { FitAddon } from '@xterm/addon-fit'
   import { SearchAddon } from '@xterm/addon-search'
@@ -66,7 +67,8 @@
   import {imageFiles,joinReferences,uploadInsertionAllowed,validateImage} from './upload'
   import {parseOsc52,formatCopySize} from './osc52'
   import {copyText} from '../clipboard'
-  import {paletteFor,terminalPalettes,searchDecorations,themeIsDark,type CursorShape} from './themes'
+  import {paletteFor,searchDecorations,themeIsDark} from './themes'
+  import {fontFor,LINE_HEIGHT,look,paletteOn} from './appearance'
   import {keepDraft,restoreDraft} from './drafts'
 
   let { nativeView=false, visible=true, session, host, user = '', onrename, onend, onarchive, archiveDisabled=false, historySupported=false, actionDisabled = false, theatre=$bindable(false),sessionsVisible=false,onsessions,keyboard=false,holdSize=false,footnote='',uploadsSupported=false,uploadsOff=false,headerTheatre=false,onconnection,chrome=true,actions=$bindable(),oninput }: { nativeView?:boolean; visible?:boolean; session: TerminalSession; host: string; user?: string; onrename?: () => void; onend?: () => void; onarchive?:()=>void; archiveDisabled?:boolean;historySupported?:boolean; actionDisabled?: boolean; theatre?:boolean;sessionsVisible?:boolean;onsessions?:()=>void;keyboard?:boolean;holdSize?:boolean;footnote?:string;uploadsSupported?:boolean;uploadsOff?:boolean;headerTheatre?:boolean;
@@ -90,17 +92,19 @@
   // size, once the drag ends (holdSize).
   let sizeSender: ResizeSender | undefined
   $effect(()=>{const held=holdSize;sizeSender?.hold(held)})
-  let query = $state(''), searching = $state(false), searchResults = $state({resultIndex:-1,resultCount:0}), searchStatus = $derived(!query?'':searchResults.resultCount>0?(searchResults.resultIndex>=0?`${searchResults.resultIndex+1} / ${searchResults.resultCount}`:`${searchResults.resultCount} matches`):'No matches'), fontSize = $state(14), maximised = $state(false), darkTheme=$state(true)
+  let query = $state(''), searching = $state(false), searchResults = $state({resultIndex:-1,resultCount:0}), searchStatus = $derived(!query?'':searchResults.resultCount>0?(searchResults.resultIndex>=0?`${searchResults.resultIndex+1} / ${searchResults.resultCount}`:`${searchResults.resultCount} matches`):'No matches'), maximised = $state(false), darkTheme=$state(true)
   let contextMenu = $state<{x:number;y:number}|null>(null), menu = $state<HTMLElement>(), hasSelection = $state(false)
   const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform)
   let feedback = $state(''), terminalBackground=$state(paletteFor('system',true).background!),terminalForeground=$state(paletteFor('system',true).foreground!)
   let pendingPaste = $state<{text:string;generation:number;execute?:boolean;share?:boolean;at?:number}|null>(null), generation=0, alive=true
   let fileInput=$state<HTMLInputElement>(), uploads=$state<{id:number;name:string;size:number;controller:AbortController}[]>([])
   let draggingFiles=$state(false), staleUploads=$state<string[]|null>(null), staleReason=$state<'connection'|'scrollback'>('connection'), uploadSeq=0
-  let historyOpen=$state(false),appearanceOpen=$state(false),commandsOpen=$state(false),promptsOpen=$state(false),promptButton=$state<HTMLElement>(),palette=$state('system'),cursor=$state<CursorShape>('bar')
+  let historyOpen=$state(false),appearanceOpen=$state(false),commandsOpen=$state(false),promptsOpen=$state(false),promptButton=$state<HTMLElement>()
+  // How terminals look here is one set of choices for every pane on the page (appearance.ts), so a change in one shows in all.
+  // Phones (portrait or landscape) start at 11 px so agent layouts get about 54 columns at 390 px; a chosen size always wins.
+  const defaultFont=initialFontSize(null,matchMedia(PHONE_TOUCH).matches), fontSize=$derived($look.font??defaultFont), copyOnSelect=$derived($look.copyOnSelect), suggestOn=$derived($look.suggest)
   let scrollbackOpen=$state(false)
   let selectOpen=$state(false), selectModel=$state('')
-  let copyOnSelect=$state(false)
   let pendingCopy=$state<{text:string;bytes:number}|null>(null),lastGestureAt=-Infinity
   let selectionTimer: ReturnType<typeof setTimeout> | undefined
   let landscape=$state(false)
@@ -121,6 +125,14 @@
   }
   async function closeSelect(){selectOpen=false;selectModel='';await tick();restoreFocus()}
   let applyTheme:(()=>void)|undefined
+  /** The page's choices, on this terminal. */
+  function dress(term:Terminal){
+    const {spacing,cursor}=get(look),family=fontFor(spacing)
+    term.options.fontSize=fontSize;term.options.cursorStyle=cursor;term.options.lineHeight=LINE_HEIGHT[spacing]
+    // Measured before the browser has it, the taller cut of the border characters would keep the wrong width.
+    void document.fonts.load(`14px ${family}`,'─').catch(()=>{}).then(()=>{if(alive&&get(look).spacing===spacing)term.options.fontFamily=family})
+  }
+  $effect(()=>{void $look;untrack(()=>{if(!terminal)return;dress(terminal);applyTheme?.();fitTerminal?.()})})
   // The on-screen keys: which modifiers are on, whether the second row is open and which of its groups shows. The row
   // and its group are remembered in this browser, as the font and palette are.
   let held = $state<Held>(noModifiers())
@@ -148,9 +160,6 @@
   /** Types text into the live shell through the same path as the keyboard; false when it is not live (nothing sent). */
   export function type(text:string):boolean{if(!live||scrollbackOpen)return false;held=afterKey(held);return !!connection?.text(text)}
   $effect(()=>{onconnection?.(connectionState)})
-  function choosePalette(id:string){palette=id;try{localStorage.setItem('reet-terminal-palette',id)}catch{/* optional preference */}applyTheme?.()}
-  function chooseCursor(shape:CursorShape){cursor=shape;if(terminal)terminal.options.cursorStyle=shape;try{localStorage.setItem('reet-terminal-cursor',shape)}catch{/* optional preference */}}
-  function chooseCopyOnSelect(on:boolean){copyOnSelect=on;if(!on){clearTimeout(selectionTimer);selectionTimer=undefined}try{localStorage.setItem('reet-terminal-copy-on-select',on?'1':'0')}catch{/* optional preference */}}
   async function insertSaved(command:string){
     resetSuggestions();const intended=generation;scrollbackOpen=false;commandsOpen=false;await tick()
     if(!alive||intended!==generation||!live){feedback='Connection changed. Open Commands again after reconnecting; nothing was inserted.';return}
@@ -223,7 +232,6 @@
     if(!scrollbackOpen||(active instanceof Element&&active.closest('.pane')&&!pane?.contains(active)))return
     event.preventDefault();void closeScrollback()
   }
-  function changeFont(delta:number) { fontSize=Math.min(FONT_MAX,Math.max(FONT_MIN,fontSize+delta));if(terminal)terminal.options.fontSize=fontSize;try{localStorage.setItem('reet-terminal-font',String(fontSize))}catch{/* preferences are optional */}fitTerminal?.() }
   // A panel above the pane that holds the person's focus (the session screen's context panel, [data-keeps-focus]) keeps it:
   // the terminal never takes focus from it on its own.
   const focusHeldElsewhere=()=>!!document.activeElement?.closest('[data-keeps-focus]')
@@ -501,7 +509,7 @@
   const live = $derived(connectionState === 'live')
   // Inline command suggestions while typing at an ordinary shell prompt. The list is read from what was typed here,
   // the account's saved commands, the shell's saved history and the controller reference; nothing is sent by itself.
-  let suggestOn = $state(true), typedLine = $state(''), suggestionVisible = $state(false), suggestionDismissed = $state(false), outputTick = $state(0)
+  let typedLine = $state(''), suggestionVisible = $state(false), suggestionDismissed = $state(false), outputTick = $state(0)
   let activeSuggestion = $state(-1), suggestPosition = $state<{left:number;top?:number;bottom?:number;maxWidth:number}>({left:8,top:8,maxWidth:320})
   let suggestGhost = $state<SuggestionGhost|null>(null), suggestFont = $state(''), suggestEdge = $state<'top'|'bottom'>('top')
   let suggestTimer: ReturnType<typeof setTimeout> | undefined
@@ -590,7 +598,8 @@
     if(event.key==='Enter'){if(activeSuggestion>=0){event.preventDefault();acceptSuggestion(activeSuggestion);return true}dismissSuggestions()}
     return false
   }
-  function chooseSuggest(on:boolean){suggestOn=on;if(!on)dismissSuggestions();try{localStorage.setItem('reet-terminal-suggest',on?'1':'0')}catch{/* optional preference */}}
+  $effect(()=>{if(!suggestOn)untrack(dismissSuggestions)})
+  $effect(()=>{if(!copyOnSelect){clearTimeout(selectionTimer);selectionTimer=undefined}})
   $effect(()=>{void session.id;syncSources()})
   $effect(()=>{if(suggestionsOpen)positionSuggestions(sourceSuggestions,activeSuggestion)})
   $effect(()=>{if(activeSuggestion>=sourceSuggestions.length)activeSuggestion=-1})
@@ -633,13 +642,9 @@
   onMount(() => {
     if (!element) return
     const fit = new FitAddon()
-    // Phones (portrait or landscape) start at 11 px so agent layouts get about 54 columns at 390 px; a stored size always wins.
-    const phone=matchMedia(PHONE_TOUCH).matches
-    try{fontSize=initialFontSize(localStorage.getItem('reet-terminal-font'),phone)}catch{fontSize=initialFontSize(null,phone)/* optional preference */}
-    try{const saved=localStorage.getItem('reet-terminal-palette');if(saved==='system'||terminalPalettes.some(item=>item.id===saved))palette=saved!;const shape=localStorage.getItem('reet-terminal-cursor');if(shape==='bar'||shape==='block'||shape==='underline')cursor=shape;copyOnSelect=localStorage.getItem('reet-terminal-copy-on-select')==='1';suggestOn=localStorage.getItem('reet-terminal-suggest')!=='0'}catch{/* optional preferences */}
     // Search decorations (highlight every match) are a proposed xterm API, so it is enabled here and nowhere else.
-    const term = new Terminal({ cursorStyle:cursor,cursorBlink:!matchMedia('(prefers-reduced-motion: reduce)').matches,fontSize:14,fontFamily:'"DejaVu Sans Mono", "SFMono-Regular", Consolas, monospace',scrollback:5000,screenReaderMode:true,allowProposedApi:true,windowOptions:{},minimumContrastRatio:4.5 })
-    terminal = term;term.options.fontSize=fontSize;term.loadAddon(fit);search=new SearchAddon();term.loadAddon(search);searchResultsSub=search.onDidChangeResults(({resultIndex,resultCount})=>{searchResults={resultIndex,resultCount}});term.open(element)
+    const term = new Terminal({ cursorBlink:!matchMedia('(prefers-reduced-motion: reduce)').matches,fontFamily:fontFor('tight'),scrollback:5000,screenReaderMode:true,allowProposedApi:true,windowOptions:{},minimumContrastRatio:4.5 })
+    terminal = term;dress(term);term.loadAddon(fit);search=new SearchAddon();term.loadAddon(search);searchResultsSub=search.onDidChangeResults(({resultIndex,resultCount})=>{searchResults={resultIndex,resultCount}});term.open(element)
     // A phone's autocorrect and suggestions replace text in xterm's hidden textarea without xterm forwarding the
     // replacement. Send the same bytes as typing, so every pane and Type in all panes see one corrected word.
     const helper=element.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea')
@@ -695,7 +700,7 @@
       if (!alive) return
       const choice = document.documentElement.dataset.theme
       const dark = choice === 'dark' || !choice && matchMedia('(prefers-color-scheme: dark)').matches
-      const colors:ITheme=paletteFor(palette,dark)
+      const colors:ITheme=paletteFor(paletteOn(get(look),session.agentId),dark)
       darkTheme=themeIsDark(colors)
       term.options.theme = colors
       terminalBackground=colors.background!
@@ -823,7 +828,7 @@
 </section>
 
 {#if buddyOpen}<WorkspaceDialog title="Suggested skills" onclose={()=>buddyOpen=false}><label class="buddy-task"><span>What are you working on?</span><input type="text" maxlength="200" bind:value={buddyTask} placeholder="For example: review the login form" autocomplete="off"/></label><SkillBuddy context={{sessionId:session.id,task:buddyTask}} disabled={!live} oninsert={insertPrompt}/></WorkspaceDialog>{/if}
-{#if appearanceOpen}<WorkspaceDialog title="Terminal appearance" placement="drawer" onclose={()=>appearanceOpen=false}><TerminalAppearance {palette} {fontSize} {cursor} {copyOnSelect} suggest={suggestOn} onpalette={choosePalette} onfont={changeFont} oncursor={chooseCursor} oncopyselect={chooseCopyOnSelect} onsuggest={chooseSuggest}/></WorkspaceDialog>{/if}
+{#if appearanceOpen}<WorkspaceDialog title="Terminal appearance" placement="drawer" onclose={()=>appearanceOpen=false}><TerminalAppearance agentId={session.agentId} {host}/></WorkspaceDialog>{/if}
 {#if commandsOpen}<CommandLibrary onclose={()=>commandsOpen=false} oninsert={item=>void insertSaved(item.command)} canInsert={live} context={`${user?user+'@':''}${host} · ${session.title}`}/>{/if}
 {#if skillsOpen}<SkillPicker data={skillData} loading={skillsLoading} error={skillsError} tool={toolName(session.tool)} onrefresh={()=>void loadSkills()} onpick={skill=>void pickSkill(skill)} onclose={()=>void closeSkills()} onretry={()=>void loadSkills()}/>{/if}
 {#if historyOpen}<CommandHistory session={session.id} context={`${user?user+'@':''}${host} · ${session.title}`} supported={historySupported} canInsert={live} onclose={()=>historyOpen=false} oninsert={(text,run)=>void insertHistory(text,run)} onoutput={openScrollback}/>{/if}

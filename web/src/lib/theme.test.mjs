@@ -104,7 +104,10 @@ test('fonts are self-hosted WOFF2 with swap, under their licence', () => {
   assert.match(css, /--serif: 'Fraunces', /)
   assert.match(css, /--sans: 'IBM Plex Sans', /)
   assert.match(css, /--mono: 'IBM Plex Mono', /)
-  const faces = [...css.matchAll(/@font-face\s*\{([^}]*)\}/g)].map(m => m[1])
+  const every = [...css.matchAll(/@font-face\s*\{([^}]*)\}/g)].map(m => m[1])
+  // The terminal's border characters come from the computer's own font: nothing to serve (terminal/appearance.ts).
+  const faces = every.filter(f => !f.includes("font-family: 'reet box "))
+  for (const face of every) if (!faces.includes(face)) assert.doesNotMatch(face, /url\(/)
   const want = [['Fraunces', 600], ['IBM Plex Sans', 400], ['IBM Plex Sans', 500], ['IBM Plex Sans', 600], ['IBM Plex Mono', 400]]
   assert.equal(faces.length, want.length)
   let total = 0

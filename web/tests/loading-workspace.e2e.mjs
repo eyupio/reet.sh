@@ -63,7 +63,7 @@ try {
         details: await boxOf(skeleton.locator('.details')),
       }
       release()
-      if (bare) await expect(page.locator('.workspace .empty').first()).toBeVisible()
+      if (bare) await expect(page.locator('.workspace .start')).toBeVisible()
       else await expect(page.locator('.session-screen')).toBeVisible()
       const card = await page.locator('.workspace').boundingBox()
       const toolbar = await boxOf(page.locator('.workspace-toolbar'))

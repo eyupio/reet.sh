@@ -117,6 +117,25 @@ func TestRepoCloneAnswersTheResult(t *testing.T) {
 	}
 }
 
+// Git's own words go only to a controller that knows the field: an older one
+// refuses a body with a field it does not know, and the clone would only time out.
+func TestRepoCloneSaysWhyOnlyToAControllerThatAsks(t *testing.T) {
+	failed := terminalproto.RepoCloneResult{Reason: terminalproto.RepoCloneFailed, Detail: "early EOF"}
+	for features, want := range map[string]terminalproto.RepoCloneResult{
+		cloneFeatures: {Reason: terminalproto.RepoCloneFailed},
+		cloneFeatures + "," + terminalproto.RepoCloneDetailFeature: failed,
+	} {
+		handle, got, _ := browseConnector(t, features, nil)
+		holdClone(t, failed).open()
+		if err := handle(t.Context(), message("clone-request-00001", &terminalproto.RepoClone{Owner: "o", Repo: "r"})); err != nil {
+			t.Fatal(err)
+		}
+		if reply := next(t, got, "clone-request-00001"); reply.Body != want {
+			t.Fatalf("%s: %+v", features, reply.Body)
+		}
+	}
+}
+
 // One clone runs at a time: a second is answered busy at once. The clone
 // has a slot of its own, so a base check (which shares its slot with prune
 // and sync) still runs beside it, and a clone runs beside a held base check.

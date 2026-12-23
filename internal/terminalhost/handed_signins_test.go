@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/vmhost"
 )
@@ -147,6 +149,48 @@ func TestHandedEnvLeavesGitSettingsThatAreThere(t *testing.T) {
 	// A GH_TOKEN the session has is its own: nothing is added for it.
 	if got := HandedEnv([]string{"GH_TOKEN=own"}); len(got) != 0 {
 		t.Fatalf("got %q", got)
+	}
+}
+
+// A VM's agent is connected before the VM has written its sign-ins: the first
+// session waits for them while the unit that takes them is at work, and no
+// later one does.
+func TestASessionWaitsWhileItsVMIsTakingItsSignIns(t *testing.T) {
+	awaited, wait, coming := signInsAwaited, signInsWait, signInsComing
+	t.Cleanup(func() { signInsAwaited, signInsWait, signInsComing = awaited, wait, coming })
+	path := filepath.Join(t.TempDir(), "signins.json")
+	handedAt(t, path)
+	asks := 0
+	start := func(limit time.Duration, answer func() bool) {
+		signInsAwaited, signInsWait, asks = new(sync.Once), limit, 0
+		signInsComing = func() bool { asks++; return answer() }
+	}
+	still, over := func() bool { return true }, func() bool { return false }
+
+	start(time.Minute, still)
+	if got := HandedEnv(nil); len(got) != 0 || asks != 0 {
+		t.Fatalf("an ordinary machine: %d entries after %d asks", len(got), asks)
+	}
+	asVM(t)
+	start(time.Minute, over)
+	if got := HandedEnv(nil); len(got) != 0 || asks != 1 {
+		t.Fatalf("a VM that was handed nothing: %d entries after %d asks", len(got), asks)
+	}
+	start(time.Millisecond, still)
+	HandedEnv(nil)
+	if HandedEnv(nil); asks != 1 {
+		t.Fatalf("a VM that never takes them was waited for again: %d asks", asks)
+	}
+	start(time.Minute, func() bool {
+		if asks == 2 {
+			if err := os.WriteFile(path, []byte(`{"EXAMPLE_API_KEY":"k"}`), 0o600); err != nil {
+				t.Error(err)
+			}
+		}
+		return true
+	})
+	if got := HandedEnv(nil); !slices.Equal(got, []string{"EXAMPLE_API_KEY=k"}) {
+		t.Fatalf("the first session has %d entries", len(got))
 	}
 }
 

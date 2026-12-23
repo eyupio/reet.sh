@@ -85,6 +85,7 @@ try {
    await dialog.getByRole('textbox', { name: /Opening prompt/ }).fill('hello')
    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
    await dialog.getByRole('combobox', { name: 'Project', exact: true }).selectOption({ label: 'No project — start in a folder' })
+   await dialog.getByRole('checkbox', { name: 'I trust this folder; AGY workspace hooks and customizations may run.', exact: true }).check()
    state.failLogin = true
    await dialog.getByRole('button', { name: 'Start', exact: true }).click()
    await expect(dialog.getByRole('status')).toContainText(login)

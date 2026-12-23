@@ -1,6 +1,6 @@
 # Desks and Sessions as a terminal client: design
 
-23 December 2026. Status: awaiting the owner's approval. Nothing here is built.
+23 December 2026. Status: approved by the owner on 23 December 2026.
 
 Mock-ups: [docs/design/terminal-client](../../design/terminal-client/index.html), with
 `?screen=desk|session|start|palette|themes|phone` and `&theme=dark|light`.
@@ -219,7 +219,8 @@ value that cannot be read gives the default.
    strength, because full strength in every pane competes with the accent on the focused one.
 3. **Dark terminals change from brown to green-black** for everyone who follows the app.
 4. **Line spacing of 1.1 by default.** On a desk at 1440×900 a full-height pane goes from about 35 lines to about 40;
-   at today's 1.0 it would be 43.
+   at today's 1.0 it would be 43. Spacing above 1.0 pulls apart the borders that programs draw round their
+   tables, so those characters alone are drawn taller to join up as they do today.
 5. **A phone's desk has no site bar.** The drawer has the way out.
 6. **Plain shells are listed under their machine,** and not in the session list.
 7. **One draft pull request,** a commit for each part, in this order: the row, status bar and Moss; the side panel;

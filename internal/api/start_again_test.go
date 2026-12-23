@@ -535,11 +535,11 @@ func (f *browseAPI) losesTheReply(t *testing.T, ask map[string]any) string {
 func TestAStartNamesItsSessionOnceItIsAskedFor(t *testing.T) {
 	listed := func(t *testing.T, b *launchAPI) startView {
 		t.Helper()
-		var all struct{ Starts []startView }
-		if code, _, raw := b.do(t, b.cookie, "GET", "/api/v2/terminal/sessions", ""); code != 200 || json.Unmarshal([]byte(raw), &all) != nil || len(all.Starts) != 1 {
-			t.Fatalf("the listing: %d %s", code, raw)
+		starts := b.listed(t)
+		if len(starts) != 1 {
+			t.Fatalf("the starts listed: %+v", starts)
 		}
-		return all.Starts[0]
+		return starts[0]
 	}
 	only := func(t *testing.T, f *browseAPI) store.TerminalSession {
 		t.Helper()

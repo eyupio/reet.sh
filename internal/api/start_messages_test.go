@@ -411,11 +411,66 @@ func TestAMessageTheQueueRefusesStays(t *testing.T) {
 		}
 		f.srv.s.sessionStarts.sweep(time.Now().Add(23 * time.Hour))
 		b.mustHold(t, id, "first!")
+		if starts := b.listed(t); len(starts) != 1 || starts[0].RequestID != id || starts[0].State != "started" || starts[0].Messages != nil {
+			t.Fatalf("the starts listed: %+v", starts)
+		}
 		f.srv.s.sessionStarts.sweep(time.Now().Add(25 * time.Hour))
 		if f.srv.s.startKnown(f.uid, id) {
 			t.Fatal("it is held after a day")
 		}
 	})
+}
+
+// What its person wrote is all there is to see of it, so it is listed until they have seen that.
+func TestAStartedStartIsListedOnlyForAMessage(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{})
+	b, goOn := f.browser(), f.createsWait(t, nil)
+	id := b.startBegins(t, f.agent, aChat())
+	b.told(t, id, "first")
+	goOn()
+	b.starts(t, id, f.agent)
+	b.starts(t, b.startBegins(t, f.agent, aChat()), f.agent) // which has none
+	if starts := b.listed(t); len(starts) != 1 || starts[0].RequestID != id {
+		t.Fatalf("the starts listed: %+v", starts)
+	}
+	b.dismissed(t, id)
+	if starts := b.listed(t); len(starts) != 0 {
+		t.Fatalf("listed once it was dismissed: %+v", starts)
+	}
+}
+
+// The time that its messages take is the chat's, whose queue hands them over, and not the start's.
+func TestAStartEndsOnceItsSessionIsThere(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{caps: takesMessages})
+	b, goOn := f.browser(), f.createsWait(t, nil)
+	asked, answered := make(chan struct{}, 100), make(chan struct{})
+	end := sync.OnceFunc(func() { close(answered) })
+	t.Cleanup(end)
+	f.controlled(func() terminalproto.Body {
+		asked <- struct{}{}
+		<-answered
+		return terminalproto.Result{Code: terminalproto.Conflict}
+	})
+	ask := aChat()
+	ask["structured"] = true
+	id := b.startBegins(t, f.agent, ask)
+	b.told(t, id, "first")
+	if starts := b.listed(t); len(starts) != 1 || starts[0].EndedAt != 0 {
+		t.Fatalf("before it has ended: %+v", starts)
+	}
+	goOn()
+	isAsked(t, asked)
+	there := time.Now().UnixMilli()
+	time.Sleep(20 * time.Millisecond)
+	end()
+	got := b.starts(t, id, f.agent)
+	if last := got.Steps[len(got.Steps)-1]; got.EndedAt < got.CreatedAt || got.EndedAt > there || last.Ended != 0 && last.Ended != got.EndedAt {
+		t.Fatalf("its session was there by %d: %+v", there, got)
+	}
+	f.creating(refusesTheLaunch)
+	if got := b.fails(t, b.startBegins(t, f.agent, ask), "folder_unavailable"); got.EndedAt < got.CreatedAt || got.EndedAt > got.Now {
+		t.Fatalf("a failed one: %+v", got)
+	}
 }
 
 func TestMessagesGoWithARetry(t *testing.T) {

@@ -49,8 +49,9 @@ type startView struct {
 	Uncertain bool            `json:"uncertain,omitempty"` // its machine was asked for the session and never said what became of it
 	VMRemade  bool            `json:"vmRemade,omitempty"`  // the VM of the start it tries again had gone, so it makes another
 	Session   *startSession   `json:"session,omitempty"`
-	CreatedAt int64           `json:"createdAt"` // Unix ms, as every time here
-	Now       int64           `json:"now"`       // the server's clock, which the steps' times are read against
+	CreatedAt int64           `json:"createdAt"`         // Unix ms, as every time here
+	EndedAt   int64           `json:"endedAt,omitempty"` // of a started one, when its session was there; the messages that waited went after that
+	Now       int64           `json:"now"`               // the server's clock, which the steps' times are read against
 	Launch    *terminalLaunch `json:"launch,omitempty"`
 	Images    []startImage    `json:"images,omitempty"`   // those it holds yet, with Launch
 	Messages  []startMessage  `json:"messages,omitempty"` // those its chat's queue does not have, with Launch
@@ -71,6 +72,9 @@ func (s *server) startViewOf(uid int64, h *heldStart, whole bool) startView {
 		Uncertain: h.unanswered != nil,
 		VMRemade:  h.vmRemade,
 		CreatedAt: h.created.UnixMilli(), Now: time.Now().UnixMilli()}
+	if !h.ended.IsZero() {
+		view.EndedAt = h.ended.UnixMilli()
+	}
 	dir := launch.Dir
 	if job != nil {
 		dir = job.dir()

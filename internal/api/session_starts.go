@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -75,7 +76,8 @@ var startRequestID = regexp.MustCompile(`^[a-f0-9]{32}$`)
 const (
 	// maxStartsRunning is how many starts one account may have that have not ended, on machines and in VMs alike.
 	maxStartsRunning = 32
-	// maxStartsEnded is how many ended starts one account has held for it; the oldest go first.
+	// maxStartsEnded is how many ended starts one account has held for it. Of more the oldest go, those that no browser
+	// started first.
 	maxStartsEnded = 50
 	// startFailedKept is how long a failed start can still be read, and tried again, and one whose chat's queue refused
 	// a message. Any other that ended is kept for cloneKept, as a clone job is.
@@ -111,7 +113,8 @@ type sessionStarts struct {
 	closed bool
 	active sync.WaitGroup
 	images startImages
-	done   []string // the starts whose images unlock deletes
+	done   []string        // the starts whose images unlock deletes
+	gone   map[string]bool // the accounts that were deleted, whose ids no other account gets
 }
 
 // heldStart is one start and how far it is. in, plan and created are as they were when it was held, but for YOLO, which
@@ -126,7 +129,7 @@ type heldStart struct {
 	pause    *startPause    // what it asks, exactly while it is paused
 	clone    string         // its clone job's id, once there is one
 	launched bool           // its session is being asked for: too late to stop
-	ended    time.Time      // when the phase became one that has ended
+	ended    time.Time      // when the phase became one that has ended; of a started one, when its session was there
 	vm       *startMachine  // the VM it made, once its code is in it
 	project  string         // the project it starts in, once that is there
 	failure  createFailure  // why it failed; of a stopped one only the sentence, which says what it left behind
@@ -254,8 +257,14 @@ func (r *sessionStarts) unlock() {
 	}
 }
 
-// forget drops the ended starts whose time is up at now, and the oldest of an account that has too many. Callers hold
-// mu, and give it back with unlock.
+// waits reports whether the start h has ended with something that its person has still to see: that it failed, or a
+// message that is nowhere else.
+func (h *heldStart) waits() bool {
+	return (h.phase == startFailed || h.lostMessage()) && !h.dismissed
+}
+
+// forget drops the ended starts whose time is up at now, and the oldest of an account that has too many, a browser's
+// own last. Callers hold mu, and give it back with unlock.
 func (r *sessionStarts) forget(now time.Time) {
 	ended := map[string][]string{}
 	for k, h := range r.starts {
@@ -263,20 +272,49 @@ func (r *sessionStarts) forget(now time.Time) {
 			continue
 		}
 		kept := cloneKept
-		if (h.phase == startFailed || h.lostMessage()) && !h.dismissed {
+		if h.waits() {
 			kept = startFailedKept
 		}
-		if now.Sub(h.ended) > kept {
+		account, _, _ := strings.Cut(k, "/")
+		if now.Sub(h.ended) > kept || r.gone[account] {
 			r.letGo(k)
 			continue
 		}
-		account, _, _ := strings.Cut(k, "/")
 		ended[account] = append(ended[account], k)
 	}
 	for _, keys := range ended {
-		slices.SortFunc(keys, func(a, b string) int { return r.starts[a].ended.Compare(r.starts[b].ended) })
+		mine := func(k string) int {
+			if r.starts[k].in.By == "browser" {
+				return 1
+			}
+			return 0
+		}
+		slices.SortFunc(keys, func(a, b string) int {
+			return cmp.Or(mine(a)-mine(b), r.starts[a].ended.Compare(r.starts[b].ended))
+		})
 		for _, k := range keys[:max(0, len(keys)-maxStartsEnded)] {
 			r.letGo(k)
+		}
+	}
+}
+
+// forgetAccount lets go of all that uid, whose account was deleted, has here: its images, its ended starts, and each of
+// the others once it has ended.
+func (r *sessionStarts) forgetAccount(uid int64) {
+	account := strconv.FormatInt(uid, 10)
+	r.mu.Lock()
+	if r.gone == nil {
+		r.gone = map[string]bool{}
+	}
+	r.gone[account] = true
+	r.forget(time.Now())
+	r.unlock()
+	// After that, as an image that came before it may be about to be kept.
+	r.images.mu.Lock()
+	defer r.images.mu.Unlock()
+	for key := range r.images.sets {
+		if strings.HasPrefix(key, account+"/") {
+			r.images.remove(key)
 		}
 	}
 }
@@ -300,7 +338,7 @@ func (r *sessionStarts) get(key string) (heldStart, bool) {
 }
 
 // listed is uid's starts that the listing shows beside its sessions, newest first: those still to end, and those that
-// failed and were not dismissed. The session of one may be listed too, from the moment that it is asked for: they are
+// ended with something to see yet. The session of one may be listed too, from the moment that it is asked for: they are
 // one, and the start's view names it. The listing reads its sessions before its starts, so a session that comes
 // meanwhile is only in the next listing.
 func (r *sessionStarts) listed(uid int64) []heldStart {
@@ -308,7 +346,7 @@ func (r *sessionStarts) listed(uid int64) []heldStart {
 	defer r.mu.Unlock()
 	var out []heldStart
 	for k, h := range r.starts {
-		if strings.HasPrefix(k, startKey(uid, "")) && (startRunning(h.phase) || h.phase == startFailed && !h.dismissed) {
+		if strings.HasPrefix(k, startKey(uid, "")) && (startRunning(h.phase) || h.waits()) {
 			out = append(out, h.copied())
 		}
 	}
@@ -346,11 +384,14 @@ func (r *sessionStarts) update(key string, change func(*heldStart)) {
 		h.pause = nil
 	}
 	if !startRunning(h.phase) {
-		h.ended = time.Now()
+		now := time.Now()
+		if h.ended.IsZero() {
+			h.ended = now
+		}
 		if !h.keepsImages() {
 			r.done = append(r.done, key)
 		}
-		r.forget(h.ended)
+		r.forget(now)
 	}
 }
 
@@ -930,7 +971,7 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 	if plan.unskilled {
 		if reported, _ := s.st.SkillReportedFor(uid, launch.AgentID); reported {
 			unskilled = false
-			note("ready", time.Now())
+			s.sessionStarts.update(key, func(h *heldStart) { h.reachLastStep(false) })
 		}
 	}
 	if plan.asks {

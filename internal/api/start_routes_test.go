@@ -71,6 +71,16 @@ func (f *launchAPI) startEnds(t *testing.T, id string) startView {
 	}
 }
 
+// listed is the account's starts as the session listing has them.
+func (f *launchAPI) listed(t *testing.T) []startView {
+	t.Helper()
+	var all struct{ Starts []startView }
+	if code, _, raw := f.do(t, f.cookie, "GET", "/api/v2/terminal/sessions", ""); code != 200 || json.Unmarshal([]byte(raw), &all) != nil {
+		t.Fatalf("the listing: %d %s", code, raw)
+	}
+	return all.Starts
+}
+
 // stepsOf is each step and its state, with "timed" for a step whose beginning and end are known.
 func stepsOf(view startView) string {
 	var out []string
@@ -541,6 +551,40 @@ func TestAFailedStartIsHeldForADay(t *testing.T) {
 	}
 }
 
+// The starts of other callers, which are only read, do not push out what a person may still try again.
+func TestTheStartsOfABrowserAreLetGoOfLast(t *testing.T) {
+	r := &sessionStarts{}
+	end := func(id, by string) {
+		t.Helper()
+		key := startKey(1, id)
+		if _, fresh, err := r.add(key, heldStart{in: sessionStartInput{By: by}, phase: startStarting}); !fresh || err != nil {
+			t.Fatal(fresh, err)
+		}
+		r.active.Done()
+		r.update(key, func(h *heldStart) { h.phase = startFailed })
+		time.Sleep(time.Millisecond) // so that each ended after the one before
+	}
+	held := func(id string) bool { _, ok := r.get(startKey(1, id)); return ok }
+	end("mine", "browser")
+	end("mine too", "browser")
+	for i := range maxStartsEnded {
+		end(strconv.Itoa(i), []string{"mcp", "gaffer", "machine"}[i%3])
+	}
+	if !held("mine") || !held("mine too") || held("0") || held("1") || !held("2") {
+		t.Fatal("the two oldest that no browser started go first")
+	}
+	for i := range maxStartsEnded - 2 {
+		end("browser "+strconv.Itoa(i), "browser")
+	}
+	if !held("mine") || held(strconv.Itoa(maxStartsEnded-1)) {
+		t.Fatal("every other goes before the browser's do")
+	}
+	end("one more", "browser")
+	if held("mine") || !held("mine too") || !held("one more") {
+		t.Fatal("of the browser's own the oldest goes first")
+	}
+}
+
 // Paused and stopping starts count towards the 32 an account may have at once; a start past them is a 429 here.
 func TestABrowserStartPastTheLimitIsRefused(t *testing.T) {
 	f := serverStarts(t, vmCloneHost{})
@@ -627,10 +671,10 @@ func TestABrowserStartInAKeptVMWakesItFirst(t *testing.T) {
 	b, asked := f.browser(), len(f.sentRequests())
 	refuse := true
 	f.answering(func(body terminalproto.Body) terminalproto.Body {
+		time.Sleep(5 * time.Millisecond) // so that the Machine step's end is not its beginning
 		if _, ok := body.(terminalproto.VMMake); ok && refuse {
 			return terminalproto.VMMakeResult{Reason: terminalproto.VMMakeFailed, Detail: "No space left."}
 		}
-		time.Sleep(5 * time.Millisecond)
 		f.connect(t, vm.ID, cloneRemoveCaps())
 		return terminalproto.VMMakeResult{}
 	})

@@ -48,6 +48,9 @@ func (s *server) registerTerminalRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v2/terminal/starts/{id}/answer", s.terminal(s.terminalStartAnswer))
 	mux.HandleFunc("POST /api/v2/terminal/starts/{id}/retry", s.terminal(s.terminalStartRetry))
 	mux.HandleFunc("POST /api/v2/terminal/starts/{id}/dismiss", s.terminalAccess(s.terminalStartDismiss, true))
+	mux.HandleFunc("POST /api/v2/terminal/starts/{id}/messages", s.terminal(s.terminalStartMessage))
+	mux.HandleFunc("PUT /api/v2/terminal/starts/{id}/images/{n}", s.terminal(s.terminalStartImagePut))
+	mux.HandleFunc("GET /api/v2/terminal/starts/{id}/images/{n}", s.terminalAccess(s.terminalStartImage, true))
 	mux.HandleFunc("PATCH /api/v2/terminal/sessions/{id}", s.terminal(s.terminalRename))
 	mux.HandleFunc("POST /api/v2/terminal/sessions/{id}/end", s.terminal(s.terminalEnd))
 	mux.HandleFunc("POST /api/v2/terminal/sessions/{id}/answer", s.terminal(s.terminalAnswer))
@@ -411,6 +414,11 @@ func (s *server) terminalCreateError(w http.ResponseWriter, err error, uid int64
 	var refused *projectRefusal
 	if errors.As(err, &refused) {
 		refused.write(w)
+		return
+	}
+	var upload uploadFailure
+	if errors.As(err, &upload) {
+		uploadError(w, upload.error)
 		return
 	}
 	var trust *terminalbroker.ACPTrustError

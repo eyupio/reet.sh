@@ -36,7 +36,10 @@ type startPause struct {
 	over     chan struct{} // closed by update when the start is no longer paused, whatever ended that
 }
 
-var errStartNotHeld = &projectRefusal{http.StatusNotFound, "start_not_held", "", sentenceStartNotHeld, ""}
+var (
+	errStartNotHeld = &projectRefusal{http.StatusNotFound, "start_not_held", "", sentenceStartNotHeld, ""}
+	errStartEnded   = &projectRefusal{http.StatusConflict, "start_ended", "", "This start has already ended.", ""}
+)
 
 // beginLaunch says that the session of the start under key is asked for now, and false when it must not be, because the
 // start was stopped or has failed. A stop and this are decided under one lock: once it is true, a stop is too late.
@@ -107,7 +110,7 @@ func (s *server) stopStart(uid int64, id string) (startView, error) {
 	case !held:
 		return startView{}, errStartNotHeld
 	case h.phase == startStarted || h.phase == startFailed:
-		return startView{}, &projectRefusal{http.StatusConflict, "start_ended", "", "This start has already ended.", ""}
+		return startView{}, errStartEnded
 	case h.launched:
 		return startView{}, &projectRefusal{http.StatusConflict, "start_too_late", "", "The session is already starting, so it is too late to stop it here. End it once it is open.", ""}
 	}
@@ -122,15 +125,7 @@ func (s *server) stopStart(uid int64, id string) (startView, error) {
 // case, such as an agent that it does not have, fails the start instead of a question, as no answer would help. A start
 // that may not go on is no longer starting afterwards.
 func (s *server) askFirst(ctx context.Context, uid int64, key string, launch *terminalLaunch, unskilled bool) {
-	fail := func(why createFailure) {
-		s.sessionStarts.update(key, func(h *heldStart) {
-			if h.phase != startStarting {
-				return // A stop came first.
-			}
-			h.reachLastStep(unskilled)
-			h.phase, h.failure = startFailed, why
-		})
-	}
+	fail := func(why createFailure) { s.sessionStarts.failBeforeLaunch(key, unskilled, why) }
 	caps, err := s.st.RemoteCapabilitiesFor(uid, launch.AgentID)
 	if err == nil && !slices.Contains(caps.Capabilities.Tools, launch.Tool) {
 		fail(createFailure{Code: "tool_not_installed", Field: "tool",
@@ -168,6 +163,18 @@ func (s *server) askFirst(ctx context.Context, uid int64, key string, launch *te
 			launch.Yolo = false
 		}
 	}
+}
+
+// failBeforeLaunch fails the start under key at its last step, whose session has not been asked for, unless a stop came
+// first.
+func (r *sessionStarts) failBeforeLaunch(key string, unskilled bool, why createFailure) {
+	r.update(key, func(h *heldStart) {
+		if h.phase != startStarting {
+			return
+		}
+		h.reachLastStep(unskilled)
+		h.phase, h.failure = startFailed, why
+	})
 }
 
 // reachLastStep notes that all the last step needs is there, without skills when unskilled is true. That is so since

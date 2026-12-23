@@ -52,6 +52,8 @@ type startView struct {
 	CreatedAt int64           `json:"createdAt"` // Unix ms, as every time here
 	Now       int64           `json:"now"`       // the server's clock, which the steps' times are read against
 	Launch    *terminalLaunch `json:"launch,omitempty"`
+	Images    []startImage    `json:"images,omitempty"`   // those it holds yet, with Launch
+	Messages  []startMessage  `json:"messages,omitempty"` // those its chat's queue does not have, with Launch
 }
 
 // startViewOf is h, a copy of a held start, as the browser reads it. whole adds what the start was asked with, its
@@ -84,7 +86,7 @@ func (s *server) startViewOf(h *heldStart, whole bool) startView {
 		view.Session = &startSession{id, agent, title}
 	}
 	if whole {
-		view.Launch = &launch
+		view.Launch, view.Messages = &launch, h.unsentMessages()
 	}
 	return view
 }
@@ -102,16 +104,17 @@ func (s *server) startsListed(uid int64) []startView {
 func (s *server) terminalStart(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		terminalLaunch
-		Where string `json:"where"`
-		From  string `json:"from"`
-		Repo  string `json:"repo"`
-		Empty bool   `json:"empty"`
+		Where  string `json:"where"`
+		From   string `json:"from"`
+		Repo   string `json:"repo"`
+		Empty  bool   `json:"empty"`
+		Images int    `json:"images"`
 	}
 	if !terminalJSON(w, r, &in) {
 		return
 	}
 	uid := s.uid(r)
-	view, fresh, err := s.startFromBrowser(uid, sessionStartInput{RequestID: in.RequestID, Where: in.Where, From: in.From, Repo: in.Repo, Empty: in.Empty,
+	view, fresh, err := s.startFromBrowser(uid, sessionStartInput{RequestID: in.RequestID, Where: in.Where, From: in.From, Repo: in.Repo, Empty: in.Empty, Images: in.Images,
 		By: "browser", Launch: in.terminalLaunch})
 	if err != nil {
 		s.terminalCreateError(w, err, uid, in.AgentID, in.Tool)
@@ -131,12 +134,15 @@ func writeStart(w http.ResponseWriter, view startView, fresh bool) {
 
 // terminalStartRead gives its owner a start back whole, prompt and choices included.
 func (s *server) terminalStartRead(w http.ResponseWriter, r *http.Request) {
-	h, held := s.sessionStarts.get(startKey(s.uid(r), r.PathValue("id")))
+	key := startKey(s.uid(r), r.PathValue("id"))
+	h, held := s.sessionStarts.get(key)
 	if !held {
 		errStartNotHeld.write(w)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.startViewOf(&h, true))
+	view := s.startViewOf(&h, true)
+	view.Images = s.sessionStarts.images.list(key)
+	writeJSON(w, http.StatusOK, view)
 }
 
 // terminalStartStop stops one of the account's starts, whoever asked for it.

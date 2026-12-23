@@ -2004,6 +2004,8 @@ try {
 
   // ── the toolbar stays where it is whichever pane is focused ──
   // A long pane name is not in the row, so nothing shifts as the focus moves from pane to pane.
+  // The page before this one saves the pane it was last in; a save that lands after the reset would undo the name below.
+  await expect(page.locator('.save')).toHaveText('Saved')
   reset()
   desks.get('desk-split').doc.tabs[0].panes['pane-b'].name = 'a pane with a long name of forty characters'
   for (const width of [1024, 1360, 1920]) {
@@ -2212,14 +2214,10 @@ try {
   // Keyboard shortcuts in ⋯ lists them, and the terminal's own keys after them.
   await pickMore('Keyboard shortcuts')
   {
-    const keys = page.getByRole('dialog', { name: 'Keys' })
-    await expect(keys).toContainText('Alt+Shift+D')
-    await expect(keys).toContainText('Split right')
+    const keys = page.getByRole('dialog', { name: 'Keyboard shortcuts' })
+    for (const words of ['Alt+Shift+D', 'Split right', 'Ctrl+Shift+F', 'Shift+PageUp', 'Shift+F10']) await expect(keys).toContainText(words)
     await expect(keys.getByRole('heading', { name: 'Terminal' })).toBeVisible()
-    await expect(keys).toContainText('Ctrl+Shift+F')
-    await expect(keys).toContainText('Shift+PageUp')
-    await expect(keys).toContainText('ContextMenu')
-    await keys.getByRole('button', { name: 'Done' }).click()
+    await keys.getByRole('button', { name: 'Close Keyboard shortcuts' }).click()
     await expect(keys).toHaveCount(0)
   }
   console.log('ok - Alt+Shift+arrow moves focus')

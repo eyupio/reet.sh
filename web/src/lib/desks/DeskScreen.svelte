@@ -22,7 +22,9 @@
   import { browserViewport, fittedHeight, pageViewport, resizeForKeyboard } from '../terminal/sizing'
   import { shell } from '../dialogShell'
   import { layout as treeLayout, leaves, MAX_PANES, MAX_TABS, neighbour, newId, type Pane, type Split, type Tab } from './tree'
-  import { DESK_KEYS, TERMINAL_KEYS, deskKey } from './keys'
+  import { deskKey } from './keys'
+  import { isMac, keyLabels, shortcuts } from '../terminal/shortcuts'
+  import ShortcutsDialog from '../terminal/ShortcutsDialog.svelte'
   import { pasteNeedsReview } from '../terminal/paste'
   import { sendToAll, stopReason, STOP_CHANGED, type Mode, type Now } from './typeInAll'
   import ClosePaneDialog from './ClosePaneDialog.svelte'
@@ -33,7 +35,7 @@
   import PaneToolButtons from '../terminal/PaneToolButtons.svelte'
   import StatusBar from '../terminal/StatusBar.svelte'
   import CommandPalette from '../terminal/CommandPalette.svelte'
-  import { TOOL_KEYS, toolItems, type PaletteItem } from '../terminal/palette'
+  import { toolItems, toolKeys, type PaletteItem } from '../terminal/palette'
   import { paletteHost } from '../shell/paletteHost.svelte'
   import type { JumpItem } from '../shell/tabs'
   import { deskHolding } from './addSession'
@@ -57,7 +59,7 @@
   // in all panes and the save state). A phone keeps the row and puts the tabs under it. Every edit goes through autosave at
   // once and is saved after a short pause; a save that lost to another window is merged onto the newer copy. Opening a
   // desk starts nothing: a shell starts only from New tab, a split or a press on a pane's card (Reopen, Start, Reopen
-  // all). The desk's keys are Alt+Shift chords, caught
+  // all). The desk's keys (keys.ts) are caught
   // before the terminal sees them.
   let { id, userId, nav = [], desks, sessions, machines, vms = [], ready, health, healthNow = 0, healthUnavailable = false, removeOnClose = false, onopen, onlist, onnew, ondesk, onfromtemplate, onrefresh, onsignedout }: {
     id: string
@@ -1060,10 +1062,10 @@
   const appearance = $derived(tools.find(t => t.id === 'appearance')!)
   const paneButtons = $derived<Tool[]>([
     ...(template ? [] : [
-      { id: 'splitRight', name: 'Split right', label: 'Split right', icon: 'splitRight', hint: 'Alt+Shift+D', off: '', run: () => void splitPane('right') },
-      { id: 'splitDown', name: 'Split down', label: 'Split down', icon: 'splitDown', hint: 'Alt+Shift+E', off: '', run: () => void splitPane('down') },
+      { id: 'splitRight', name: 'Split right', label: 'Split right', icon: 'splitRight', hint: $keyLabels.splitRight, off: '', run: () => void splitPane('right') },
+      { id: 'splitDown', name: 'Split down', label: 'Split down', icon: 'splitDown', hint: $keyLabels.splitDown, off: '', run: () => void splitPane('down') },
     ] satisfies Tool[]),
-    { id: 'zoom', name: zoomed ? 'Show all panes' : 'Zoom', label: 'Zoom', icon: zoomed ? 'contract' : 'expand', hint: 'Alt+Shift+Z', off: ids.length > 1 ? '' : 'This tab has one pane.', pressed: !!zoomed, run: () => zoom() },
+    { id: 'zoom', name: zoomed ? 'Show all panes' : 'Zoom', label: 'Zoom', icon: zoomed ? 'contract' : 'expand', hint: $keyLabels.zoom, off: ids.length > 1 ? '' : 'This tab has one pane.', pressed: !!zoomed, run: () => zoom() },
   ])
   /** Picks from ⋯: the menu goes and focus is back on its button before the tool runs, so what the tool opens returns it there. */
   function pickMore(run: (opener?: HTMLElement) => void) { const opener = menu?.opener; closeMenu(true); run(opener) }
@@ -1129,27 +1131,27 @@
     if (!palette || !desk) return []
     const current = desk, name = activePane ? paneName(activePane) : '', moreButton = () => section?.querySelector<HTMLElement>('.tools [aria-label="More actions"]') ?? section!
     const act = (id: string, label: string, run: () => void, over: Partial<PaletteItem> = {}): PaletteItem => ({ id, group: 'Actions', label, run, ...over })
-    const panes = toolItems(paneButtons, { splitRight: 'Alt+Shift+D', splitDown: 'Alt+Shift+E', zoom: 'Alt+Shift+Z' }).map(i => ({ ...i, detail: name, off: activePane ? i.off : NO_PANE }))
+    const panes = toolItems(paneButtons, $keyLabels).map(i => ({ ...i, detail: name, off: activePane ? i.off : NO_PANE }))
     const offPhone = (items: PaletteItem[]) => phone ? [] : items
     const newTabOff = template ? TEMPLATE : tabs.length >= MAX_TABS ? 'A desk holds at most 20 tabs.' : ''
     return [
       ...offPhone(panes.filter(i => i.id !== 'zoom')),
       ...rows.map((r): PaletteItem => ({ id: `shell ${r.agentId}`, group: 'Machines', label: `New shell on ${r.host}`, icon: 'screen', off: template ? TEMPLATE : r.why, run: () => void quickShell(r.agentId) })),
-      ...toolItems(tools.filter(t => !!activeSession?.tool || t.id !== 'skills' && t.id !== 'suggested'), TOOL_KEYS),
+      ...toolItems(tools.filter(t => !!activeSession?.tool || t.id !== 'skills' && t.id !== 'suggested'), toolKeys($keyLabels, isMac)),
       ...offPhone(panes.filter(i => i.id === 'zoom')),
       ...offPhone(template ? [] : [
         act('split-machine', 'Split on another machine…', () => chooseRemoteSplit(moreButton()), { icon: 'screen', off: !activePane ? NO_PANE : remoteMachines.length ? '' : 'No other machine can take a shell now.' }),
-        act('type-all', typeAll ? 'Stop typing in all panes' : 'Type in all panes', () => toggleAll(moreButton()), { icon: 'keyboard', off: allOff }),
+        act('type-all', typeAll ? 'Stop typing in all panes' : 'Type in all panes', () => toggleAll(moreButton()), { icon: 'keyboard', key: $keyLabels.typeAll, off: allOff }),
       ]),
       ...offPhone(ids.length >= 2 ? PRESETS.map(p => act(`layout ${p.name}`, `Layout: ${p.label.toLowerCase()}`, () => applyPreset(p.name))) : gatherable ? GATHER.map(g => act(`gather ${g.name}`, g.label, () => gather(g.name))) : []),
       ...offPhone(gatherable ? [act('combine', 'Combine tabs…', () => { combining = moreButton() })] : []),
-      act('new-shell', 'New shell…', () => { adding = moreButton() }, { key: 'Alt+Shift+T', off: newTabOff }),
+      act('new-shell', 'New shell…', () => { adding = moreButton() }, { key: $keyLabels.newTab, off: newTabOff }),
       act('agent', 'Start an agent…', () => void openAgent(moreButton()), { off: newTabOff }),
       act('running', 'Add a running session…', () => { addingRunning = moreButton() }, { off: newTabOff }),
-      act('close-pane', 'Close the pane…', () => { if (activeTab && activePaneId) askClose(activeTab.id, activePaneId) }, { key: 'Alt+Shift+W', detail: name, off: activePane ? '' : NO_PANE }),
+      act('close-pane', 'Close the pane…', () => { if (activeTab && activePaneId) askClose(activeTab.id, activePaneId) }, { key: $keyLabels.closePane, detail: name, off: activePane ? '' : NO_PANE }),
       act('side', 'Show or hide the side panel', () => toggleSide(), { icon: 'panel' }),
       ...offPhone([act('theatre', theatre ? 'Exit theatre view' : 'Theatre view', () => { theatre = !theatre }, { icon: 'theatre' })]),
-      act('keys', 'Keyboard shortcuts', () => { keysOpen = true }, { icon: 'keyboard' }),
+      act('keys', 'Keyboard shortcuts', () => { keysOpen = true }, { icon: 'keyboard', key: $keyLabels.keys }),
       act('rename', 'Rename this desk', () => ondesk('rename', current), { detail: current.name }),
       act('duplicate', 'Duplicate this desk', () => ondesk('duplicate', current), { detail: current.name }),
       act('template', 'Save this desk as a template', () => ondesk('template', current), { detail: current.name }),
@@ -1164,9 +1166,7 @@
     return !!to
   }
 
-  // The Keys list.
-  let keysOpen = $state(false), keysDialog = $state<HTMLDialogElement>()
-  $effect(() => { if (keysOpen) keysDialog?.showModal() })
+  let keysOpen = $state(false)
 
   // The desk's keys, caught in the capture phase so the terminal never sees them. None is a plain shell key.
   // A text field keeps its keys (a rename, a search, the top bar): there Alt+Shift selects by word or types a letter on a
@@ -1177,7 +1177,7 @@
     return target instanceof HTMLInputElement || target instanceof HTMLSelectElement || !!target.closest('[contenteditable]:not([contenteditable="false"])')
   }
   function onKey(event: KeyboardEvent) {
-    const k = deskKey(event)
+    const k = deskKey(event, $shortcuts)
     // The palette opens from a field too: that is where a chat or a rename leaves the keyboard.
     if (!k || !desk || k !== 'palette' && typingIn(event.target)) return
     // A tab chord with no tab to go to is left to the shell: Alt+Shift+digit and [ ] are readline's M-! … M-* and M-{ M-}.
@@ -1198,6 +1198,8 @@
       case 'prevTab': if (tabs.length > 1) void selectTabAndFocus(tabs[(at - 1 + tabs.length) % tabs.length].id); break
       case 'nextTab': if (tabs.length > 1) void selectTabAndFocus(tabs[(at + 1) % tabs.length].id); break
       case 'commandBar': commandBar?.focus(); break
+      case 'typeAll': if (!phone && !template && !allOff) toggleAll(document.activeElement as HTMLElement); break
+      case 'keys': keysOpen = true; break
       case 'palette': palette = true; break
       default: {
         if (!activeTab?.root || !activePaneId || zoomed) return
@@ -1346,7 +1348,7 @@
         <div class="empty">
           <h2>{tabs.length ? 'This tab is empty.' : 'Nowt on this desk yet.'}</h2>
           <p>{tabs.length ? 'A tab holds a shell on one of your machines, in the folder you choose.' : 'A desk is saved to your account, so it shows in another browser.'}</p>
-          {#if !template}<button type="button" class="btn primary" disabled={tabs.length >= MAX_TABS} title="New tab · Alt+Shift+T" onclick={event => (adding = event.currentTarget as HTMLElement)}>New shell…</button>{/if}
+          {#if !template}<button type="button" class="btn primary" disabled={tabs.length >= MAX_TABS} title={`New tab · ${$keyLabels.newTab}`} onclick={event => (adding = event.currentTarget as HTMLElement)}>New shell…</button>{/if}
         </div>
       {/if}
     </div>
@@ -1452,19 +1454,7 @@
     own={openPlace} onclose={() => (palette = false)} />
 {/if}
 
-{#if keysOpen}
-  <dialog bind:this={keysDialog} class="keys" use:shell={{ sheet: 'bottom' }} aria-labelledby={`${panelId}-keys`} onclose={() => (keysOpen = false)}>
-    <div class="box" data-shell-card>
-      <h2 id={`${panelId}-keys`}>Keys</h2>
-      <p>They work anywhere on a desk, in a terminal too. None of them is a key your shell uses.</p>
-      <dl>{#each DESK_KEYS as item (item.keys)}<dt><kbd>{item.keys}</kbd></dt><dd>{item.label}</dd>{/each}</dl>
-      <h3>Terminal</h3>
-      <dl>{#each TERMINAL_KEYS as item (item.keys)}<dt><kbd>{item.keys}</kbd></dt><dd>{item.label}</dd>{/each}</dl>
-      <p>Type in all panes sends what you type, paste or send from Compose to every live pane on the tab. Run, Commands, Prompts, Attach and Interrupt stay with the focused pane.</p>
-      <div class="actions" data-shell-foot><button type="button" class="btn primary" onclick={() => keysDialog?.close()}>Done</button></div>
-    </div>
-  </dialog>
-{/if}
+{#if keysOpen}<ShortcutsDialog onclose={() => (keysOpen = false)} />{/if}
 
 {#if combining && activeTab}
   <CombineTabsDialog name={activeTab.name || 'Untitled'} room={MAX_PANES - ids.length} limit={MAX_PANES} tabs={otherTabs}
@@ -1573,16 +1563,6 @@
   /* Typing with an on-screen keyboard open: only the tabs stay above the panes, until the keyboard closes. */
   .typing .drow > :global(:not(.bar)) { display: none; }
   .typing.phone .drow { display: none; }
-  .keys { max-width: min(460px, calc(100vw - 32px)); padding: 0; border: 0; background: transparent; color: var(--ink); }
-  .keys::backdrop { background: var(--scrim); }
-  .keys .box { padding: 24px; background: var(--card-raised); border: 1px solid var(--line-strong); border-radius: 16px; box-shadow: var(--shadow); }
-  .keys h2 { margin: 0; font: 600 1.5rem/1.15 var(--serif); }
-  .keys h3 { margin: 20px 0 0; font: 600 1rem/1.15 var(--serif); }
-  .keys p { margin: 8px 0 0; color: var(--muted); }
-  .keys dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 16px 0 0; }
-  .keys dt, .keys dd { margin: 0; }
-  .keys kbd { font: 14px var(--mono); color: var(--ink-soft); white-space: nowrap; }
-  .keys .actions { display: flex; justify-content: flex-end; margin-top: 20px; }
   .empty { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; padding: 24px; }
   .empty h2 { margin: 0; font: 600 1.375rem/1.2 var(--serif); }
   .empty p { margin: 0; color: var(--muted); max-width: 44ch; }

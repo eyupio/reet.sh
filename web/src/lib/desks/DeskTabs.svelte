@@ -2,6 +2,7 @@
   import { tick } from 'svelte'
   import { projectColourHex, type ProjectColour } from '../projectColour'
   import { stripHiddenChars } from '../terminal/api'
+  import { keyLabels } from '../terminal/shortcuts'
   import DeskMenu from './DeskMenu.svelte'
   import type { Tab } from './tree'
 
@@ -158,7 +159,7 @@
       </div>
     {/each}
   </div>
-  {#if adding}<button type="button" class="add" aria-label="New tab" aria-haspopup="menu" aria-expanded={menuOpen} title={full ? 'A desk holds at most 20 tabs.' : 'New tab · Alt+Shift+T'} disabled={full} onclick={event => onnew(event.currentTarget as HTMLElement)}>+</button>{/if}
+  {#if adding}<button type="button" class="add" aria-label="New tab" aria-haspopup="menu" aria-expanded={menuOpen} title={full ? 'A desk holds at most 20 tabs.' : `New tab · ${$keyLabels.newTab}`} disabled={full} onclick={event => onnew(event.currentTarget as HTMLElement)}>+</button>{/if}
 </div>
 
 {#if menu && menuTab}

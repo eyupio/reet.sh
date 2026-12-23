@@ -3,7 +3,9 @@
   import { initialFontSize, FONT_MAX, FONT_MIN, PHONE_TOUCH } from './sizing'
   import { look, paletteOn, setLook, type Spacing } from './appearance'
   // Opened from one terminal: a theme can be kept for that terminal's machine. Everything else is for this browser.
+  import ShortcutsDialog from './ShortcutsDialog.svelte'
   let { agentId, host }: { agentId: string; host: string } = $props()
+  let keys = $state(false)
   const own = $derived(Object.hasOwn($look.machines, agentId)), chosen = $derived(paletteOn($look, agentId))
   const size = $derived($look.font ?? initialFontSize(null, matchMedia(PHONE_TOUCH).matches))
   const cursors: [CursorShape, string][] = [['bar', 'Bar'], ['block', 'Block'], ['underline', 'Underline']]
@@ -46,15 +48,17 @@
   </div>
   <label class="check"><input type="checkbox" aria-label="Copy when I select text" checked={$look.copyOnSelect} onchange={e => setLook({ copyOnSelect: e.currentTarget.checked })}/><span>Copy when I select text<span class="hint">Off unless you choose it.</span></span></label>
   <label class="check"><input type="checkbox" aria-label="Suggest commands as I type" checked={$look.suggest} onchange={e => setLook({ suggest: e.currentTarget.checked })}/><span>Suggest commands as I type<span class="hint">From this shell, your saved commands and history. On unless you turn it off.</span></span></label>
+  <div class="setting">Keyboard<button type="button" class="btn" aria-haspopup="dialog" onclick={() => (keys = true)}>Keyboard shortcuts…</button></div>
   <p class="hint footnote">Saved in this browser and shown in every open terminal at once; your shells keep running. Programs choose which text is coloured. In <code>top</code>, press <kbd>z</kbd> to turn its colours on.</p>
 </section>
+{#if keys}<ShortcutsDialog onclose={() => (keys = false)} />{/if}
 <style>
   .appearance { display: grid; font-size: 0.875rem; }
   h3 { margin: 0; font-size: 0.875rem; }
   .hint { display: block; margin: 0; color: var(--muted); line-height: 1.5; }
   .block { display: grid; gap: 10px; padding: 4px 0 16px; }
   .setting { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; min-height: 56px; }
-  .block + .setting, .setting + .setting, .check { border-top: 1px solid var(--line); }
+  .block + .setting, .setting + .setting, .check, .check + .setting { border-top: 1px solid var(--line); }
   select { max-width: 62%; }
   .palettes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .palette { display: grid; padding: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--card); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }

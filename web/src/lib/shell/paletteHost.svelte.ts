@@ -4,5 +4,3 @@
 import type { JumpItem } from './tabs'
 
 export const paletteHost = $state<{ open: (() => void) | null; jump: () => Promise<JumpItem[]>; live: JumpItem[] }>({ open: null, jump: async () => [], live: [] })
-/** As the Keys list writes it. */
-export const PALETTE_KEYS = 'Alt+Shift+P'

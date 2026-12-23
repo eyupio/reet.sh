@@ -36,6 +36,7 @@
   import type { TerminalActions } from '../terminal/TerminalPane.svelte'
   import TerminalQuestionCard from '../terminal/TerminalQuestionCard.svelte'
   import { PHONE_SCREEN } from '../terminal/sizing'
+  import { keyLabels } from '../terminal/shortcuts'
   import { CONTEXT_DEFAULT, CONTEXT_MIN, clampContextWidth, contextLayoutRecord, readContextLayout, widestContext } from './contextLayout'
   import { SWITCH_LIVE_CHAT_HINT } from '../chatAgents'
 
@@ -484,7 +485,7 @@
             <div class="section-heading"><h3>Terminal</h3></div>
             <div class="action-grid">
               {#each menuTools as tool (tool.id)}<button type="button" class="tool-action action-tile" disabled={!!tool.off} aria-pressed={tool.pressed} title={tool.off || tool.hint} onclick={() => void runTool(tool.run)}>{tool.label}</button>{/each}
-              <button type="button" class="tool-action action-tile" title="Give the whole window to the terminal · Alt+Shift+M" disabled={!tools} onclick={() => void runTool(() => tools?.maximise())}>Maximise</button>
+              <button type="button" class="tool-action action-tile" title={`Give the whole window to the terminal · ${$keyLabels.maximise}`} disabled={!tools} onclick={() => void runTool(() => tools?.maximise())}>Maximise</button>
               {#if tools?.state === 'live'}<button type="button" class="tool-action action-tile" title="Leave the shell running and stop showing it here" onclick={() => void runTool(() => tools?.disconnect())}>Disconnect</button>{/if}
             </div>
           </section>
@@ -545,7 +546,7 @@
             {#if live && onterminal}<button type="button" class="tool-action action-tile" aria-label="Terminal here" disabled={busy || serverOff || lockedHere} title={lockedHere ? SESSION_LOCKED : undefined} onclick={openTerminal}><TerminalIcon name="screen" /><span class="here-label">Terminal here</span></button>{/if}
             {#if live && onside}<button type="button" class="tool-action action-tile secondary-action" disabled={busy || serverOff || showSide || lockedHere} title={lockedHere ? SESSION_LOCKED : undefined} onclick={openSideTerminal}><TerminalIcon name="panel" />{showSide ? 'Terminal open beside' : 'Terminal beside'}</button>{/if}
             {#if target}<button type="button" class="tool-action action-tile secondary-action" disabled={live || away} title={live ? 'End the session first: it is working in this worktree.' : away ? offlineSentence(host) : undefined} onclick={checkWorktree}><TerminalIcon name="delete" />Check and remove worktree…</button>{/if}
-            {#if oncommands}<button type="button" class="tool-action action-tile" title="Find and run anything · Alt+Shift+P" onclick={() => void runTool(oncommands)}><TerminalIcon name="search" />Commands</button>{/if}
+            {#if oncommands}<button type="button" class="tool-action action-tile" title={`Find and run anything · ${$keyLabels.palette}`} onclick={() => void runTool(oncommands)}><TerminalIcon name="search" />Commands</button>{/if}
             {#if onhelp}<button type="button" class="tool-action action-tile" onclick={() => { leaveActions(); onhelp() }}><TerminalIcon name="commands" />Help &amp; shortcuts</button>{/if}
             {#if oncontinue}<button type="button" class="tool-action action-tile" disabled={busy} onclick={continueSession}><TerminalIcon name="history" />{continueNewVM ? 'Continue in a new reet microVM' : continueChat ? 'Continue with history' : 'Continue session'}</button>{/if}
           </div>

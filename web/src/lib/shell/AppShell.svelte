@@ -6,7 +6,8 @@
   import BottomTabs from './BottomTabs.svelte'
   import { chromeFocus } from './chrome.svelte'
   import JumpSearch from './JumpSearch.svelte'
-  import { paletteHost, PALETTE_KEYS } from './paletteHost.svelte'
+  import { paletteHost } from './paletteHost.svelte'
+  import { keyLabels } from '../terminal/shortcuts'
   import MoreNavigation from './MoreNavigation.svelte'
   import TopTabs from './TopTabs.svelte'
   import type { JumpItem, Tab } from './tabs'
@@ -148,7 +149,7 @@
   <span class="grow"></span>
   {#if paletteHost.open}<button type="button" class="run" onclick={paletteHost.open}>
     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
-    <span>Jump or run anything</span> <kbd>{PALETTE_KEYS}</kbd>
+    <span>Jump or run anything</span> <kbd>{$keyLabels.palette}</kbd>
   </button>{:else}<JumpSearch load={jump} live={jumpLive} open={searchOpen} bind:input onclose={closeSearch}
     onfocuschange={(focused) => { searchFocused = focused; measureKeyboard() }} />{/if}
   <button type="button" class="icon search-button" bind:this={searchButton} aria-label="Jump to a session, project, skill or machine" aria-expanded={searchOpen}

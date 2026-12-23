@@ -64,6 +64,7 @@ tablet
 terminal-suggestions
 terminal-palette
 terminal-appearance
+terminal-shortcuts
 machine-filesystems
 machine-disk-cleanup
 machine-skill-review

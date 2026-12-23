@@ -31,7 +31,9 @@
   import StartPage from './StartPage.svelte'
   import StatusBar from './StatusBar.svelte'
   import CommandPalette from './CommandPalette.svelte'
-  import { TOOL_KEYS, toolItems, type PaletteItem } from './palette'
+  import { toolItems, toolKeys, type PaletteItem } from './palette'
+  import { isMac, keyLabels, shortcutFor, shortcuts } from './shortcuts'
+  import ShortcutsDialog from './ShortcutsDialog.svelte'
   import { paneTools } from './paneTools'
   import { paletteHost } from '../shell/paletteHost.svelte'
   import type { JumpItem } from '../shell/tabs'
@@ -450,11 +452,13 @@
   }
   function submitCreate(){void create()}
   // The command palette: what this page and the open session can do, with the code their buttons run.
-  let palette=$state(false)
+  let palette=$state(false),keysOpen=$state(false)
   $effect(()=>{paletteHost.open=()=>{palette=true};return()=>{paletteHost.open=null}})
   function paletteKey(event:KeyboardEvent){
-    if(!event.altKey||!event.shiftKey||event.ctrlKey||event.metaKey||event.code!=='KeyP'||palette||document.querySelector('dialog[open]'))return
-    event.preventDefault();event.stopPropagation();if(!event.repeat)palette=true
+    const key=shortcutFor(event,$shortcuts)
+    if(key!=='palette'&&key!=='keys'||palette||document.querySelector('dialog[open]'))return
+    event.preventDefault();event.stopPropagation();if(event.repeat)return
+    if(key==='palette')palette=true;else keysOpen=true
   }
   const openTerminalPane=$derived(session&&presentation==='terminal'?terminal:undefined)
   const NO_TERMINAL='No terminal is open here.'
@@ -465,8 +469,8 @@
     const open=session,closed=!!open&&terminalClosed(open.state),manageOff=actionBusy?'Wait for the last change to finish.':machine?.serverEnabled===false?'Terminals are off on this server.':''
     return [
       ...machineList.map((row):PaletteItem=>({id:`shell ${row.agentId}`,group:'Machines',label:`New shell on ${row.host}`,icon:'screen',off:machineOff||row.why,run:()=>void quickShell(row.agentId)})),
-      ...toolItems(paneTools(openTerminalPane).filter(tool=>!!open?.tool||tool.id!=='skills'&&tool.id!=='suggested'),TOOL_KEYS).map(item=>openTerminalPane?item:{...item,off:NO_TERMINAL}),
-      act('maximise','Maximise the terminal',()=>openTerminalPane?.maximise(),{icon:'expand',key:'Alt+Shift+M',off:openTerminalPane?'':NO_TERMINAL}),
+      ...toolItems(paneTools(openTerminalPane).filter(tool=>!!open?.tool||tool.id!=='skills'&&tool.id!=='suggested'),toolKeys($keyLabels,isMac)).map(item=>openTerminalPane?item:{...item,off:NO_TERMINAL}),
+      act('maximise','Maximise the terminal',()=>openTerminalPane?.maximise(),{icon:'expand',key:$keyLabels.maximise,off:openTerminalPane?'':NO_TERMINAL}),
       act('new','New session…',()=>newSession(),{off:machineOff}),
       act('folder','New shell in a folder…',()=>openTerminalStart(),{off:machineOff}),
       act('agent','Start an agent…',()=>openAgentStart(selectedAgent,opener),{off:machineOff}),
@@ -477,7 +481,8 @@
       act('side','Show or hide the side panel',toggleSidebar,{icon:'panel'}),
       ...(open&&!phone?[act('details','Show or hide session details',()=>sessionScreen?.toggleContext?.(),{icon:'panelRight',off:sideSession?'Close the terminal beside the session to use details.':''}),
         act('theatre',theatre?'Exit theatre view':'Theatre view',()=>{theatre=!theatre},{icon:'theatre'})]:[]),
-      act('help','Help and shortcuts',()=>{detailsOpen=true}),
+      act('keys','Keyboard shortcuts',()=>{keysOpen=true},{icon:'keyboard',key:$keyLabels.keys}),
+      act('help','Help',()=>{detailsOpen=true}),
     ]
   })
   /** A session Jump finds opens here, without reading the page again. */
@@ -1026,6 +1031,7 @@
 {#if showCreate}<LaunchPage title="New terminal session" onback={() => showCreate = false}>{#if error}<p class="dialog-copy" role="alert">{error}</p>{/if}{@render createForm()}</LaunchPage>{/if}
 {#if agentStart}<StartAgentDialog {machines} {projects} snapshot={agentFolders} initialAgent={agentStart.agent} projectId={agentStart.projectId ?? ''} opener={agentStart.opener} onstarted={agentStarted} onaddmachine={()=>location.assign('/machines#add-machine')} onclose={closeAgentStart} />{/if}
 {#if addingProject}<AddProjectDialog {machines} opener={addingProject.opener} onadded={projectAdded} onsignedout={()=>{accessDenied=true;addingProject=null}} onclose={()=>addingProject=null} />{/if}
+{#if keysOpen}<ShortcutsDialog onclose={()=>{keysOpen=false}}/>{/if}
 {#if detailsOpen}<WorkspaceDialog title="Machine & terminal details" onclose={() => detailsOpen = false}>
   <p class="dialog-copy">{machine?.host || 'No machine selected'}{machine?.capabilities?.osUser ? ` · Shell user ${machine.capabilities.osUser}` : ''}</p>
   {#if setup}<section class="setup-notice"><h3>{machine?.locked ? 'Machine locked' : 'Terminal setup'}</h3><p><Sentence text={setup} /></p>{#if machine?.serverEnabled !== false && !machine?.locked && !machine?.capabilities?.terminalEnabled}<pre>reet agent terminal setup</pre><CopyButton text={'reet agent terminal setup'} label="Copy local terminal setup" />{:else if machine?.capabilities?.readiness === 'supervisor_unavailable'}<pre>reet agent stop
@@ -1033,7 +1039,7 @@ reet agent service install</pre><CopyButton text={'reet agent stop\nreet agent s
   {#if healthIssue}<p class="dialog-copy" role="status">{healthIssue}</p>{/if}
   <section aria-label="Machine diagnostics"><h3>Machine health</h3><MachineHealthStrip health={machineStatus} {serverNow} />{#key selectedAgent}<HealthHistory agent={selectedAgent} />{/key}</section>
   <TerminalCommandReference />
-  <section class="shortcut-help"><h3>Keyboard &amp; clipboard</h3><p>Ctrl+C interrupts the shell. On Windows/Linux, Ctrl+C copies selected terminal output; use Interrupt to send Ctrl+C when text is selected. On Mac, Cmd+C copies.</p><p>Ctrl+V / Cmd+V pastes. Ctrl+Shift+C/V are alternatives. Right-click the terminal for Copy/Paste; Shift+right-click keeps the browser menu. Ctrl+X stays a shell/editor key; cut works normally in editable app fields.</p><p>Multiple lines, control characters and large pastes need review. Disconnect keeps the shell running. End session stops its running work.</p></section>
+  <section class="shortcut-help"><h3>Keyboard &amp; clipboard</h3><p>Ctrl+C interrupts the shell. On Windows/Linux, Ctrl+C copies selected terminal output; use Interrupt to send Ctrl+C when text is selected. On Mac, Cmd+C copies.</p><p>Ctrl+V / Cmd+V pastes. Ctrl+Shift+V does the same. Right-click the terminal for Copy/Paste; Shift+right-click keeps the browser menu. Ctrl+X stays a shell/editor key; cut works normally in editable app fields.</p><p>Multiple lines, control characters and large pastes need review. Disconnect keeps the shell running. End session stops its running work.</p><button type="button" class="btn" onclick={()=>{detailsOpen=false;keysOpen=true}}>Keyboard shortcuts</button></section>
 </WorkspaceDialog>{/if}
 {#if action === 'rename'}<ConfirmDialog title="Rename session" body="Only the display name changes. The running shell stays the same." confirmLabel="Save name" onconfirm={() => void performAction()} oncancel={() => action = null}><label>Session name<input bind:value={rename} maxlength="80" required /></label></ConfirmDialog>{:else if action === 'end'}<ConfirmDialog title={`End ${actionTitle}?`} body={`${factoryEndWarning(factory.get(actionSession)) ? `${factoryEndWarning(factory.get(actionSession))} ` : ''}This stops the shell and its running jobs. Disconnecting keeps them running. If the machine is offline, the request stays pending until it reconnects.`} confirmLabel="End session" danger onconfirm={() => void performAction()} oncancel={() => action = null}><div class="end-options"><div class="option"><label><input type="checkbox" bind:checked={removeOnClose} disabled={endKeys.has(actionSession)||sessions.find(item=>item.id===actionSession)?.state==='end_requested'} /><span>Remove from history when this session ends</span></label><p>The worktree is removed when it can be; unsaved work stays listed for you to decide. Pending sessions remain visible until the machine confirms they have ended.</p></div><div class="option"><label><input type="checkbox" bind:checked={defaultOn} onchange={()=>defaultEdited=true} /><span>Remove from history by default</span></label><p>{defaultOn===removeDefault?(removeDefault?'This is your current default. Untick to change it.':'Not your current default. Tick to change it.'):(defaultOn?'Will become your default when you end this session.':'Your default will change to keeping history when you end this session.')}</p></div>{#if factoryEndMember}<fieldset class="factory-end"><legend>Factory outcome “{factoryEndMember.objective}”</legend><div class="option"><label><input type="checkbox" checked={factoryMode !== 'leave'} onchange={event=>factoryMode=event.currentTarget.checked?(factoryMode==='leave'?FACTORY_SESSION_END_DEFAULT:factoryMode):'leave'} /><span>Stop following the outcome</span></label></div>{#if factoryMode !== 'leave'}<div class="option"><label><input type="checkbox" checked={factoryMode === 'delete'} onchange={event=>factoryMode=event.currentTarget.checked?'delete':'archive'} /><span>Delete it for good, instead of archiving it</span></label><p>{factoryMode === 'delete' ? 'Its report and totals are erased. The session and pull requests it started are not touched.' : 'It leaves the Factory floor and can be restored later.'}</p></div>{/if}</fieldset>{/if}<a href="/account#profile">Manage terminal preferences →</a></div></ConfirmDialog>{:else if action === 'archive'}<ConfirmDialog title={`Remove ${actionTitle} from history?`} body={`${factoryEndWarning(factory.get(actionSession), true) ? `${factoryEndWarning(factory.get(actionSession), true)} ` : ''}${terminalArchiveBody(actionState)}`} confirmLabel="Remove from history" onconfirm={()=>void performAction()} oncancel={()=>action=null} />{/if}
 {#if discarding}

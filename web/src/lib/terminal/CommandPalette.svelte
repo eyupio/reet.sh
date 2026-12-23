@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
   import { shell } from '../dialogShell'
-  import { paletteHost, PALETTE_KEYS } from '../shell/paletteHost.svelte'
+  import { paletteHost } from '../shell/paletteHost.svelte'
+  import { keyLabels, shortcutFor, shortcuts } from './shortcuts'
   import { jumpRows, type JumpItem } from '../shell/tabs'
   import { savedCommands, type TerminalCommand } from './api'
   import TerminalIcon from './TerminalIcon.svelte'
@@ -68,7 +69,7 @@
   }
   function onkeydown(event: KeyboardEvent) {
     if (event.isComposing) return
-    if (event.altKey && event.shiftKey && event.code === 'KeyP') dialog?.close()
+    if (shortcutFor(event, $shortcuts) === 'palette') dialog?.close()
     else if (event.key === 'ArrowDown') move(Math.min(at, found.length - 1) + 1)
     else if (event.key === 'ArrowUp') move(Math.min(at, found.length - 1) - 1)
     else if (event.key === 'Enter' && event.target instanceof HTMLInputElement) pick(chosen)
@@ -106,7 +107,7 @@
       {/each}
     </div>
     {#if !found.length}<p class="none" role="status">{reading ? 'Looking…' : unread ? 'Nothing matches. Some of your saved commands or sessions could not be read.' : 'Nothing matches.'}</p>{/if}
-    <div class="keys" aria-hidden="true"><span><kbd>↑</kbd> <kbd>↓</kbd> choose</span><span><kbd>Enter</kbd> run</span><span><kbd>Esc</kbd> close</span><span class="own">{PALETTE_KEYS}</span></div>
+    <div class="keys" aria-hidden="true"><span><kbd>↑</kbd> <kbd>↓</kbd> choose</span><span><kbd>Enter</kbd> run</span><span><kbd>Esc</kbd> close</span><span class="own">{$keyLabels.palette}</span></div>
   </div>
 </dialog>
 

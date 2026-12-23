@@ -41,6 +41,7 @@
   import { CONNECTION_WORDS, TerminalConnection } from './connection'
   import { terminalArchivable, terminalClosed, terminalUpload, refusalSentence, getSessionSkills, skillUsed, savedCommands, commandHistory, type TerminalSession } from './api'
   import { terminalShortcut } from './keyboard'
+  import { isMac as mac, keyLabels, shortcutFor, shortcuts } from './shortcuts'
   import { activeModifiers, afterKey, arrowKeys, barKeys, BAR_KEYS_BEFORE_MODIFIERS, keyGroups, modifiers, noModifiers, repeats, REPEAT_AFTER, REPEAT_EVERY, tapModifier, withModifiers, type Held, type Modifier, type VirtualKey } from './virtualKeys'
   import { terminalScrolling } from './scrolling'
   import WorkspaceDialog from './WorkspaceDialog.svelte'
@@ -94,7 +95,6 @@
   $effect(()=>{const held=holdSize;sizeSender?.hold(held)})
   let query = $state(''), searching = $state(false), searchResults = $state({resultIndex:-1,resultCount:0}), searchStatus = $derived(!query?'':searchResults.resultCount>0?(searchResults.resultIndex>=0?`${searchResults.resultIndex+1} / ${searchResults.resultCount}`:`${searchResults.resultCount} matches`):'No matches'), maximised = $state(false), darkTheme=$state(true)
   let contextMenu = $state<{x:number;y:number}|null>(null), menu = $state<HTMLElement>(), hasSelection = $state(false)
-  const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform)
   let feedback = $state(''), terminalBackground=$state(paletteFor('system',true).background!),terminalForeground=$state(paletteFor('system',true).foreground!)
   let pendingPaste = $state<{text:string;generation:number;execute?:boolean;share?:boolean;at?:number}|null>(null), generation=0, alive=true
   let fileInput=$state<HTMLInputElement>(), uploads=$state<{id:number;name:string;size:number;controller:AbortController}[]>([])
@@ -497,7 +497,7 @@
     const viewport=()=>{const usable=pageViewport.read(browserViewport());viewportHeight=usable.height;viewportTop=usable.top;fitTerminal?.()}
     const keyboard=(event:KeyboardEvent)=>{
       if(document.querySelector('dialog[open]'))return
-      if(chrome&&event.altKey&&event.shiftKey&&event.key.toLowerCase()==='m'){event.preventDefault();toggleMaximised();return}
+      if(chrome&&shortcutFor(event,get(shortcuts))==='maximise'){event.preventDefault();toggleMaximised();return}
       if(!maximised||event.key!=='Tab'||event.ctrlKey||event.altKey||(event.target instanceof Element&&event.target.closest('.xterm')))return
       const buttons=Array.from(pane?.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),[tabindex="0"]')||[]).filter(item=>item.getClientRects().length)
       const first=buttons[0],last=buttons.at(-1)
@@ -669,7 +669,7 @@
     term.attachCustomKeyEventHandler(event=>{
       if(event.type==='keydown')noteGesture()
       if(event.type==='keydown'&&suggestionKey(event))return false
-      const shortcut=terminalShortcut(event,term.hasSelection(),mac)
+      const shortcut=terminalShortcut(event,term.hasSelection(),mac,get(shortcuts))
       if(event.type==='keydown'&&event.shiftKey&&event.key==='PageUp'){event.preventDefault();openScrollback();return false}
       if(shortcut==='context-menu'){event.preventDefault();openKeyboardContext();return false}
       if(shortcut==='native-paste')return false
@@ -755,13 +755,13 @@
   {#snippet note()}{@const words=message||(!whole&&coming?`${CONNECTION_WORDS[connectionState]}…`:'')}{#if words&&(chrome||connectionState!=='taken_over')}<p class="connection-message" class:settling={!whole&&coming} role="status">{words}</p>{/if}{/snippet}
   {#if headed}<header class:over><div class="identity"><span class="terminal-icon" aria-hidden="true">›_</span><strong>{session.title}</strong><span class="host" title={`${user ? user+'@' : ''}${host}`}>{user ? `${user}@` : ''}{host}</span></div><div class="controls"><span class="state" class:live><span aria-hidden="true">●</span> {stateLabel}</span>{#if live}<button type="button" onclick={()=>connection?.detach()}>Disconnect</button>{:else if connectionState==='taken_over'}<button type="button" class="continue" onclick={()=>void connection?.connect(true)}>Continue here</button>{:else if connectionState==='detached'}<button type="button" onclick={()=>void connection?.connect()}>Reconnect</button>{:else if connectionState==='reconnecting'}<button type="button" onclick={()=>connection?.recover()}>Retry now</button>{/if}{#if whole&&(onrename||onend||onarchive&&terminalArchivable(session.state))}<details class="session-menu"><summary>Manage</summary><div>{#if onrename}<button disabled={actionDisabled} onclick={event=>{event.currentTarget.closest('details')?.removeAttribute('open');onrename?.()}}>Rename</button>{/if}{#if onend}<button class="end" disabled={actionDisabled||!['creating','running','end_requested'].includes(session.state)} onclick={event=>{event.currentTarget.closest('details')?.removeAttribute('open');onend?.()}}>{session.state==='end_requested'?'Retry end request':'End session'}</button>{/if}{#if onarchive&&terminalArchivable(session.state)}<button disabled={archiveDisabled} onclick={event=>{event.currentTarget.closest('details')?.removeAttribute('open');onarchive?.()}}>Remove from history</button>{/if}</div></details>{/if}</div>{#if over}{@render note()}{/if}</header>{/if}
   {#if !(over&&headed)}{@render note()}{/if}
-  {#if maximised}<p class="connection-message maximise-hint">Alt+Shift+M restores the workspace. Tab inside the terminal remains a shell key.</p>{/if}
+  {#if maximised}<p class="connection-message maximise-hint">{$keyLabels.maximise} restores the workspace. Tab inside the terminal remains a shell key.</p>{/if}
   {#snippet toolbar()}{#if whole}
     <div class="tools terminal-toolbar" aria-label="Terminal tools" use:edges>
       {#if onsessions&&(!sessionsVisible||maximised)}<button class="show-sessions" onclick={toggleSessions} aria-label="Show sessions" title="Show session sidebar"><span aria-hidden="true">›</span><span>Show sessions</span></button>{/if}
       <button onclick={()=>toggleScrollback()} aria-label="Earlier output" aria-pressed={scrollbackOpen} title={scrollbackOpen?"Back to live output":"Scroll earlier terminal output · Shift+PageUp"}><TerminalIcon name="history"/><span>Earlier output</span></button>
       <button bind:this={composeButton} onclick={openCompose} disabled={scrollbackOpen} aria-haspopup="dialog" aria-label={composeDraft?'Compose, unsent message kept':'Compose'} data-kept={composeDraft?'':undefined} title={composeDraft?'Your unsent message is kept. Open it to finish or send it.':'Write or dictate a message, then send it as one paste'}><TerminalIcon name="compose"/><span class="tool-label">Compose</span></button>
-      <button onclick={()=>{if(scrollbackOpen)pane?.querySelector<HTMLInputElement>('[aria-label="Find in earlier output"]')?.focus();else if(searching)closeSearch();else searching=true}} aria-expanded={searching} aria-label="Search" title="Search terminal output · Ctrl+Shift+F / Cmd+Shift+F"><TerminalIcon name="search"/><span class="tool-label">Search</span></button>
+      <button onclick={()=>{if(scrollbackOpen)pane?.querySelector<HTMLInputElement>('[aria-label="Find in earlier output"]')?.focus();else if(searching)closeSearch();else searching=true}} aria-expanded={searching} aria-label="Search" title={`Search terminal output · ${$keyLabels.search}`}><TerminalIcon name="search"/><span class="tool-label">Search</span></button>
       <button onclick={()=>void copy()} aria-label="Copy selection" title="Copy selected output"><TerminalIcon name="copy"/><span class="tool-label">Copy</span></button>
       <button onclick={()=>void copyBuffer('screen')} disabled={scrollbackOpen} aria-label="Copy screen" title="Copy the visible screen"><TerminalIcon name="screen"/><span class="tool-label">Screen</span></button>
       <button onclick={openSelect} disabled={scrollbackOpen} aria-label="Select text" title="Select terminal text"><TerminalIcon name="select"/><span class="tool-label">Select text</span></button>

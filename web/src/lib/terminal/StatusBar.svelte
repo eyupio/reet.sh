@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
   import type { MachineHealth } from './api'
-  import { paletteHost, PALETTE_KEYS } from '../shell/paletteHost.svelte'
+  import { paletteHost } from '../shell/paletteHost.svelte'
+  import { keyLabels } from './shortcuts'
   import { age, bytes, fresh, percent, value } from './health'
 
   // The bar at the foot of a desk and of a session: the machine and folder input goes to, that machine's readings, and
@@ -59,7 +60,7 @@
   {/key}{/if}
   {#if children || paletteHost.open && !stacked}<div class="own">
     {@render children?.()}
-    {#if paletteHost.open && !stacked}<button type="button" class="run" onclick={paletteHost.open}>Commands <kbd>{PALETTE_KEYS}</kbd></button>{/if}
+    {#if paletteHost.open && !stacked}<button type="button" class="run" onclick={paletteHost.open}>Commands <kbd>{$keyLabels.palette}</kbd></button>{/if}
   </div>{/if}
 </div>
 
@@ -95,7 +96,7 @@
   /* As it narrows the bars go first, then the readings that need no attention. One that is high stays. */
   @container status-bar (max-width: 1120px) { .status-bar:not(.stacked) :is(.meter, .scope) { display: none; } }
   @container status-bar (max-width: 860px) { .status-bar:not(.stacked) .reading:not([data-level='High'], [data-level='Critical']) { display: none; } }
-  @media (pointer: coarse) { .status-bar:not(.stacked) { height: 44px; } }
+  @media (pointer: coarse) { .status-bar:not(.stacked) { height: 45px; } }
   /* In a phone's drawer: the machine and folder on a line, the readings under it. */
   .stacked { height: auto; padding: 8px 12px; border-top: 0; background: transparent; white-space: normal; }
   .stacked .target { flex-wrap: wrap; gap: 6px 12px; }

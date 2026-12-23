@@ -30,7 +30,7 @@ export function paletteMatches(items: PaletteItem[], query: string, limit = 60):
 }
 
 /** The terminal's own keys, by tool. */
-export const TOOL_KEYS: Record<string, string> = { search: 'Ctrl+Shift+F', earlier: 'Shift+PageUp', copy: 'Ctrl+Shift+C', paste: 'Ctrl+V' }
+export const toolKeys = (labels: { search: string; copy: string }, mac: boolean): Record<string, string> => ({ search: labels.search, copy: labels.copy, earlier: 'Shift+PageUp', paste: mac ? 'Cmd+V' : 'Ctrl+V' })
 
 export function toolItems(tools: readonly Tool[], keys: Readonly<Record<string, string>>): PaletteItem[] {
   return tools.map(t => ({ id: t.id, group: 'Actions', label: t.label, icon: t.icon, key: keys[t.id], off: t.off, run: () => t.run() }))

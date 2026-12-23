@@ -111,7 +111,8 @@ try {
     await expect.poll(() => sent.slice(beforeRight).join('')).toBe(' status')
 
     // Appearance can turn suggestions off, and the choice is remembered.
-    await page.getByRole('button', { name: 'Appearance', exact: true }).click()
+    await page.getByRole('button', { name: 'Session actions', exact: true }).click()
+    await page.getByRole('dialog', { name: 'Session actions', exact: true }).getByRole('button', { name: 'Appearance', exact: true }).click()
     const toggle = page.getByRole('checkbox', { name: 'Suggest commands as I type' })
     await expect(toggle).toBeChecked()
     await toggle.uncheck()

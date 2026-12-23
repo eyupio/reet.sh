@@ -664,7 +664,7 @@
 
   /* Both rest on the same floor, and both rise above a composer or action dock that grows beneath them. The panel's
      top stays where it was and its foot comes up (--gaffer-lift), so lifting it covers nothing it did not cover before. */
-  .gaffer-launcher,.gaffer-chat{--gaffer-rest:calc(var(--bottom-chrome,0px) - var(--gaffer-reserve,0px) + 40px);--gaffer-floor:var(--launcher-clearance,var(--gaffer-rest));--gaffer-lift:calc(var(--gaffer-floor) - var(--gaffer-rest))}
+  .gaffer-launcher,.gaffer-chat{--gaffer-rest:calc(var(--bottom-chrome,0px) - var(--gaffer-reserve,0px) + var(--status-bar,0px) + 40px);--gaffer-floor:var(--launcher-clearance,var(--gaffer-rest));--gaffer-lift:calc(var(--gaffer-floor) - var(--gaffer-rest))}
   .gaffer-anchor-space{position:fixed;inset:auto 0 0;height:var(--bottom-chrome,0px);pointer-events:none;z-index:-1}
   .gaffer-launcher{position:fixed;z-index:18;right:calc(20px + env(safe-area-inset-right,0px));bottom:var(--gaffer-floor);display:flex;width:56px;height:56px;padding:0;border:0;border-radius:50%;background:var(--card);box-shadow:0 5px 22px var(--scrim);cursor:pointer}
   .gaffer-launcher[data-side=left]{right:auto;left:calc(20px + env(safe-area-inset-left,0px))}
@@ -793,7 +793,7 @@
   button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   @media (pointer:coarse) { .icon { width:44px;height:44px;min-height:44px; }.identity { width:44px;height:44px; }.panel-layout button { min-height:44px; }.send-control { width:44px;min-height:44px; }.model-control,.context-control,.reply-details summary,.tool-result summary,.quiet { min-height:44px; }.panel-position button { width:44px; } }
   @media (max-width:767px), (max-height:500px) and (pointer:coarse) and (orientation:landscape) {
-    .gaffer-launcher,.gaffer-chat{--gaffer-rest:calc(var(--bottom-chrome,0px) - var(--gaffer-reserve,0px) + max(8px,env(safe-area-inset-bottom,0px)))}
+    .gaffer-launcher,.gaffer-chat{--gaffer-rest:calc(var(--bottom-chrome,0px) - var(--gaffer-reserve,0px) + var(--status-bar,0px) + max(8px,env(safe-area-inset-bottom,0px)))}
     .gaffer-launcher{right:calc(12px + env(safe-area-inset-right,0px))}.gaffer-launcher[data-side=left]{left:calc(12px + env(safe-area-inset-left,0px))}
     .gaffer-chat,.gaffer-chat[data-size],.gaffer-chat[data-side],.gaffer-chat[data-full]{--gaffer-sides:calc(24px + env(safe-area-inset-left,0px) + env(safe-area-inset-right,0px));inset:calc(var(--shell-top,0px) + 12px) auto auto calc(12px + env(safe-area-inset-left,0px));width:calc(100vw - var(--gaffer-sides));min-width:0;max-width:calc(100vw - var(--gaffer-sides));height:calc(var(--shell-height,100dvh) - 24px);min-height:0;max-height:calc(var(--shell-height,100dvh) - 24px);resize:none}.expand{display:none}
     .chat-head { padding:8px 10px;gap:8px; }.icon { width:44px;height:44px;min-height:44px; }.identity { width:44px;height:44px; }.transcript { padding:20px 16px; }.composer { padding:8px 12px; }

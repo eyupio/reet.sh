@@ -20,21 +20,35 @@
   import FleetPlanMeters from '../FleetPlanMeters.svelte'
   import { onAttentionChanged } from '../attentionSignal'
   import CopyButton from '../CopyButton.svelte'
-  import { createTerminal, folderProjectList, machineHealth, readiness, terminalFleet, terminalSessions, updateFolderProject, type FolderProject, type HealthResponse, type LaunchRequest, type TerminalMachine, type TerminalSession } from './api'
+  import { createTerminal, folderProjectList, machineHealth, readiness, sessionHref, terminalFleet, terminalSessions, updateFolderProject, type FolderProject, type HealthResponse, type LaunchRequest, type TerminalMachine, type TerminalSession } from './api'
   import type { ProjectColour } from '../projectColour'
   import { projectRunning, sessionTabTitle } from '../home'
   import { offDesks, type DeskRef } from '../home/deskSessions'
   import { listDesks } from '../desks/api'
   import MachineHealthStrip from './MachineHealthStrip.svelte'
-  import TerminalPane from './TerminalPane.svelte'
+  import TerminalPane, { type TerminalActions } from './TerminalPane.svelte'
+  import MachineList from './MachineList.svelte'
+  import StartPage from './StartPage.svelte'
+  import StatusBar from './StatusBar.svelte'
+  import CommandPalette from './CommandPalette.svelte'
+  import { toolItems, toolKeys, type PaletteItem } from './palette'
+  import { isMac, keyLabels, shortcutFor, shortcuts } from './shortcuts'
+  import { readTabs, tabsKey } from './tabs'
+  import ShortcutsDialog from './ShortcutsDialog.svelte'
+  import { paneTools } from './paneTools'
+  import { paletteHost } from '../shell/paletteHost.svelte'
+  import type { JumpItem } from '../shell/tabs'
+  import { needCount, needLabel } from './panelState'
+  import { HOME_INSTEAD, machineRows, noFolder } from './machineRows'
+  import { CONNECTION_WORDS } from './connection'
+  import { dirLabel } from '../desks/paneState'
   import TerminalIcon from './TerminalIcon.svelte'
   import ChatPane from './ChatPane.svelte'
   import SessionScreen from '../sessions/SessionScreen.svelte'
   import SessionTabs from '../sessions/SessionTabs.svelte'
-  import InterfaceMark from '../sessions/InterfaceMark.svelte'
   import WorkspaceSkeleton from './WorkspaceSkeleton.svelte'
   import PanelResizer from '../shell/PanelResizer.svelte'
-  import { HELD_SENTENCE, STOPPED_LINE, heldWork, sessionStatus, statusLabel, stoppedWaiting } from '../sessionStatus'
+  import { sessionStatus } from '../sessionStatus'
   import { canReattachChat, closeTab, continuationFor, newVMContinuation, openTab } from '../sessions'
   import { cloneForStart, vmForTerminal, vmGone, type TerminalVM } from '../cloneForStart'
   import TerminalRuns from '../TerminalRuns.svelte'
@@ -51,70 +65,37 @@
   import TerminalCommandReference from './TerminalCommandReference.svelte'
   import { pageViewport, browserViewport, keyboardLikelyOpen, resizeForKeyboard, PHONE_SCREEN, TOUCH_TABLET } from './sizing'
   import { chromeFocus } from '../shell/chrome.svelte'
-  import { ALWAYS_DOCKED, MINI_WIDTH, PANEL_MIN, SNAP_TO_MINI, keepOpen, PANEL_DEFAULT, changeMode, chevronNext, clampPanelWidth, defaultLayout, defaultPanelWidth, isPhone, layoutRecord, panelDocks, panelMode, readLayout, screenShortSide, widestPanel, type PanelMode } from './panelLayout'
+  import { ALWAYS_DOCKED, MINI_WIDTH, PANEL_DEFAULT, PANEL_MIN, SNAP_TO_MINI } from './panelLayout'
+  import { SidePanel } from './sidePanel.svelte'
   import { clearOpenTerminalRequestId, openTerminalRequestId, reusableSessionFor, wantsOpenTerminal } from './openTerminal'
 
   let {userId=0,ontitle}:{userId?:number;ontitle?:(title:string)=>void}=$props()
   // svelte-ignore state_referenced_locally
   const preferenceKey=`reet-terminal-layout:${userId}`
-  // The saved layout is read before the first paint, so the waiting skeleton and the real workspace agree on every width.
-  let layoutLoaded=true
   // A session's menu on the Sessions page opens it in theatre view (?theatre=1); the address then forgets it.
   let theatre=$state(new URLSearchParams(location.search).get('theatre')==='1')
-  let terminalPane=$state<{disconnect:()=>void}>()
+  // What the open session's terminal offers the page: its tools, its connection and Disconnect. The one beside it keeps its own.
+  let terminal=$state<TerminalActions>()
   let sessionPanel=$state<{openFind?:()=>void}>()
-  // The sessions panel (see panelLayout.ts): full, the 64 px mini rail, or closed. Full is a docked column beside the
-  // terminal from 600 px (below 960 px while Keep open is on, by default from 768 px); on a phone, or a tablet whose person turned
-  // Keep open off, it is a drawer over the terminal. A phone is told by its screen's shorter side, not the window's height.
-  const readScreen=()=>screenShortSide(window.screen,innerWidth,innerHeight)
-  let viewportWidth=$state(innerWidth),screenSide=$state(readScreen()),bodyWidth=$state(0),resizing=$state(false),contextResizing=$state(false)
+  // The sessions panel: full, the 64 px mini rail, or closed (sidePanel.svelte.ts).
+  const sidePanel=new SidePanel(preferenceKey)
+  let contextResizing=$state(false)
   // The right-hand session details panel, toggled from the same toolbar row as the sessions panel.
   let contextOpen=$state(false),contextButton=$state<HTMLButtonElement>(),sessionScreen=$state<{toggleContext?:()=>void;showTerminal?:()=>void;getTerminalWay?:()=>{way:'open'|'restart'|'none';reason:string}}>()
-  const savedLayout=(()=>{try{return readLayout(localStorage.getItem(preferenceKey))}catch{return readLayout(null)}})()
-  const initialMode=panelMode(innerWidth,savedLayout.mode,savedLayout.pinned,isPhone(innerWidth,readScreen())),initialWidth=savedLayout.width??defaultPanelWidth(innerWidth)
-  // The waiting skeleton reads the same record, so the panel never changes width as the real workspace takes over.
-  try{localStorage.setItem('reet.workspace.panel',JSON.stringify(layoutRecord(initialMode,initialWidth,savedLayout.pinned)))}catch{/* optional browser preference */}
-  let mode=$state<PanelMode>(initialMode),pinned=$state<boolean|undefined>(savedLayout.pinned),sidebarWidth=$state(initialWidth)
-  const phone=$derived(isPhone(viewportWidth,screenSide))
-  // Keep open as shown: the person's choice, or on by default from 768 px.
-  const keptOpen=$derived(keepOpen(pinned,viewportWidth))
-  const panelView=$derived<'docked'|'drawer'|'mini'|'closed'>(phone?(mode==='full'?'drawer':'closed'):mode==='full'?(panelDocks(viewportWidth,pinned)?'docked':'drawer'):mode)
-  const panelOpen=$derived(panelView==='docked'||panelView==='drawer')
+  const phone=$derived(sidePanel.phone)
   // Theatre view hides the panel without changing it.
-  const shown=$derived(theatre?'closed':panelView)
-  // The separator's 8 px track sits between the panel and the terminal; the panel takes at most 40 % of what is left.
-  const SEPARATOR_TRACK=8
-  const panelRoom=$derived(Math.max(0,bodyWidth-SEPARATOR_TRACK))
-  const panelWidth=$derived(clampPanelWidth(sidebarWidth,panelRoom)),panelMax=$derived(widestPanel(panelRoom))
-  // Saved only when a person changes the layout on a tablet or desktop: never on load, never the untouched defaults, never
-  // a phone's drawer opening and closing (so a phone visit leaves the wider screen's choice as it was).
-  function saveLayout(){
-    if(!layoutLoaded||phone)return
-    const record=JSON.stringify(layoutRecord(mode,sidebarWidth,pinned))
-    try{localStorage.setItem('reet.workspace.panel',record);const stored=localStorage.getItem(preferenceKey);if(stored===record||stored===null&&record===JSON.stringify(defaultLayout(viewportWidth)))return;localStorage.setItem(preferenceKey,record)}catch{/* optional browser preference */}
-  }
-  // Every change of mode goes through here: expanding the rail on a tablet or desktop turns Keep open on, so it docks.
-  function setMode(next:PanelMode){const changed=changeMode(mode,next,pinned,phone);mode=changed.mode;pinned=changed.pinned}
+  const shown=$derived(theatre?'closed':sidePanel.view)
   // Focus moves to the control that undoes the change, never to the page.
   async function focusPanel(selector:string){await tick();workspace?.querySelector<HTMLElement>(selector)?.focus()}
-  const TOOLBAR_SESSIONS='.workspace-actions [aria-controls="terminal-sessions"]'
-  function toggleSidebar(){if(theatre){theatre=false;setMode('full')}else setMode(panelOpen?'closed':'full');saveLayout()}
+  const TOOLBAR_SESSIONS='.workspace-toolbar [aria-controls="terminal-sessions"]'
+  // A drawer covers the row its button is in, so the focus goes into it, and back to the button when it closes.
+  function toggleSidebar(){if(theatre){theatre=false;sidePanel.expand()}else sidePanel.toggle();if(sidePanel.view==='drawer')void focusPanel('#terminal-sessions .collapse')}
+  function dismissDrawer(){sidePanel.closeDrawer();sidePanel.save();void focusPanel(TOOLBAR_SESSIONS)}
   // The terminal's own Show/Hide sessions: shows the panel as it was (the rail stays a rail), or hides it.
-  function paneSessions(){if(theatre){theatre=false;if(panelView==='closed')setMode('full')}else setMode(panelView==='closed'?'full':'closed');saveLayout()}
-  function chevron(){const next=chevronNext(mode,phone);setMode(next);saveLayout();void focusPanel(next==='mini'?'#terminal-sessions .rail-expand':next==='full'?'#terminal-sessions .collapse':TOOLBAR_SESSIONS)}
-  function expand(){setMode('full');saveLayout();void focusPanel('#terminal-sessions .collapse')}
-  function findSessions(){setMode('full');saveLayout();void tick().then(()=>sessionPanel?.openFind?.())}
-  function togglePin(){pinned=!keptOpen;saveLayout()}
-  function closeDrawer(){if(panelView==='drawer')mode='closed'}
-  // The separator is the shared PanelResizer: it captures the pointer, so leaving the handle keeps the drag. The grid column
-  // changes with it and the terminal refits locally once per frame; the host's size is held (holdSize) and sent when the drag ends.
-  // A requested width below SNAP_TO_MINI is the mini rail; widening a key from there restores the full panel at PANEL_MIN.
-  function setPanelWidth(width:number){
-    if(width<SNAP_TO_MINI){setMode('mini');return}
-    setMode('full');sidebarWidth=clampPanelWidth(width,panelRoom)
-  }
-  function commitPanelWidth(width:number){setPanelWidth(width);saveLayout()}
-  function setPanelResizing(active:boolean){resizing=active}
+  function paneSessions(){if(theatre){theatre=false;if(sidePanel.view==='closed')sidePanel.setMode('full')}else sidePanel.setMode(sidePanel.view==='closed'?'full':'closed');sidePanel.save()}
+  function chevron(){const next=sidePanel.chevron();void focusPanel(next==='mini'?'#terminal-sessions .rail-expand':next==='full'?'#terminal-sessions .collapse':TOOLBAR_SESSIONS)}
+  function expand(){sidePanel.expand();void focusPanel('#terminal-sessions .collapse')}
+  function findSessions(){sidePanel.expand();void tick().then(()=>sessionPanel?.openFind?.())}
   let machines = $state<TerminalMachine[]>([]), sessions = $state<TerminalSession[]>([])
   // A session may be on a VM, which is never one of the machines to start on: `known` is where the machine of a
   // session that exists is looked up, and `machines` stays what is offered.
@@ -184,13 +165,11 @@
   // The project the form's shell is in: the one it was opened on, or the one whose folder on that machine was typed.
   const terminalProject=$derived(projects?.find(p=>p.id===terminalProjectId)??projects?.find(p=>p.host===terminalAgent&&!!terminalDir.trim()&&p.dir===terminalDir.trim()))
   let terminalVM=$state(false),terminalFrom=$state<RunsSource>('github'),vmLine=$state('')
-  let accessDenied=$state(false), machineSearchInput=$state<HTMLInputElement>()
+  let accessDenied=$state(false)
   let creationRequest:AbortController|undefined
-  let statusError = $state(''), machineSearch = $state(''), machineSearchOpen = $state(false)
-  const matchingMachines = $derived(machines.filter(item => `${item.host} ${item.capabilities?.osUser || ''}`.toLowerCase().includes(machineSearch.toLowerCase())))
-  const rememberedSessions = new Map<string, string>()
+  let statusError = $state('')
   const headerHeight = () => document.querySelector('.site-header')?.getBoundingClientRect().height ?? 56
-  let workspace = $state<HTMLElement>(), workspaceHeight = $state(Math.max(120, innerHeight - headerHeight() - (innerWidth <= 700 ? 8 : 16)))
+  let workspace = $state<HTMLElement>(), workspaceHeight = $state(Math.max(120, innerHeight - headerHeight() - (innerWidth <= 700 ? 8 : 0)))
   // Phone keyboard open while typing in the terminal: this toolbar steps aside, and the shell's chrome with it (keyboardChrome
   // with the 'session' focus, read by AppShell through chromeFocus).
   let keyboard=$state(false)
@@ -233,6 +212,8 @@
   const resumeSessions = $derived((selectedAgent?listedOwn.filter(item=>['creating','running','end_requested'].includes(item.state)):listedActive)
     .map(item=>({item,status:sessionStatus(item)}))
     .sort((a,b)=>Number(b.status==='waiting')-Number(a.status==='waiting')||b.item.updatedAt-a.item.updatedAt))
+  const running = (item: TerminalSession) => ['creating','running','end_requested'].includes(item.state)
+  const sessionsOn = (agent: string) => sessions.filter(item => running(item) && (item.agentId === agent || vmList.some(vm => vm.agentId === item.agentId && vm.parentId === agent))).length
   const accountActive = $derived(sessions.filter(item=>['creating','running','end_requested'].includes(item.state)).length)
   const createAtQuota=$derived(createActive>=SESSIONS_PER_MACHINE||accountActive>=SESSIONS_PER_ACCOUNT)
   const session = $derived(ownSessions.find(item=>item.id===selectedSession))
@@ -272,6 +253,15 @@
   /** Why an open shell is not live: the lock's own sentence, else that its machine is away. */
   const awayNote = (m: TerminalMachine) => m.locked ? readiness(m) : `${m.host} is offline. This shell will reconnect when the machine is back.`
   const serverNow = $derived(health.serverNow+elapsed)
+  const needing = $derived(needCount(sessions, serverNow))
+  // What the start page says with no session on screen.
+  const startWords = $derived(selectedSession
+    ? { heading: 'This session has ended', lede: "It's no longer running, so there's nothing to reconnect to. Nothing was started in its place." }
+    : selectedAgent && setup ? { heading: machine ? 'Your next shell starts here.' : 'This machine is unavailable', lede: setup }
+    : resumeSessions.length ? { heading: 'Pick up where you left off', lede: '' } : { heading: 'Start a new session', lede: 'Nothing is open right now.' })
+  /** The connection of what is on screen, in the status bar: the terminal's own word, or whether a chat's stream is open. */
+  const linkWord = $derived(!session ? '' : presentation==='terminal' ? terminal ? CONNECTION_WORDS[terminal.state] : ''
+    : terminalClosed(session.state) || insightChat?.id !== session.id ? '' : { open: 'Live', connecting: 'Connecting', reconnecting: 'Reconnecting' }[insightChat.state.connection])
   const runningByProject = $derived(projectRunning(listed))
   const currentProjectId = $derived(session?.projectId ?? '')
   // The tab names the work: the session, then its project (or its machine when it has none), then reet.
@@ -285,12 +275,14 @@
     }
     document.title = tabTitle
   })
-  $effect(()=>{if(machineSearchOpen)machineSearchInput?.focus()})
   // A saved default that arrives after the dialog opened shows in the toggle until the user changes it themselves.
   $effect(()=>{if(!defaultEdited)defaultOn=removeDefault})
-  // The session screen's tabs (R20): the sessions opened in this browser tab since it loaded, in memory only, at most eight.
+  // The session screen's tabs (R20): the sessions opened in this browser tab, at most eight, kept for a reload (tabs.ts).
   // A session that leaves the listing (removed from history) leaves the strip.
-  let openTabs=$state<string[]>([])
+  let openTabs=$state<string[]>(readKept())
+  function readKept(){try{return readTabs(sessionStorage.getItem(tabsKey(userId)))}catch{return []}}
+  // Written only while the account may use terminals, and once the list says which of the kept sessions are still there.
+  $effect(()=>{const kept=JSON.stringify(openTabs);if(!accessDenied&&listingLoaded)try{sessionStorage.setItem(tabsKey(userId),kept)}catch{/* only a convenience */}})
   $effect(()=>{const id=session?.id;if(id)untrack(()=>{openTabs=openTab(openTabs,id)})})
   // A session that left the listing leaves the tabs too, so it never counts towards the eight nor comes back on a close.
   // Only a listing that was read successfully and lists something prunes: an empty or failed read never drops open tabs.
@@ -319,7 +311,6 @@
       const wasSelected = selectedSession === id
       const next = closeTab(openTabs, id, selectedSession)
       openTabs = next.tabs
-      for (const [agent, remembered] of rememberedSessions) if (remembered === id) rememberedSessions.delete(agent)
       if (!wasSelected) continue
       const eligible = (item: TerminalSession) => next.tabs.includes(item.id) && !terminalClosed(item.state)
       const target = sessions.find(item => item.id === next.next && eligible(item)) || sessions.find(eligible)
@@ -332,14 +323,6 @@
   }
 
   function remember() { const url=new URL(location.href);if(!selectedAgent&&!selectedSession&&!url.searchParams.has('view'))return;url.searchParams.set('view','terminal');url.searchParams.delete('theatre');url.searchParams.delete('open');url.searchParams.delete('from');if(openingTerminal)url.searchParams.set('new','shell');else url.searchParams.delete('new');if(selectedAgent)url.searchParams.set('agent',selectedAgent);else url.searchParams.delete('agent');if(selectedSession)url.searchParams.set('session',selectedSession);else url.searchParams.delete('session');history.replaceState(null,'',url) }
-  function chooseMachine(id: string) {
-    openingTerminal=''
-    if(selectedAgent && selectedSession)rememberedSessions.set(selectedAgent,selectedSession)
-    selectedAgent=id
-    const previous=rememberedSessions.get(id)
-    selectedSession=listed.find(item=>item.agentId===id&&item.id===previous)?.id || listed.find(item=>item.agentId===id&&item.state==='running')?.id || ''
-    title=creations[id]?.title || '';error='';machineSearchOpen=false;remember()
-  }
   onMount(()=>{
     const showSession=(event:Event)=>{
       if(!(event instanceof CustomEvent)||typeof event.detail!=='string')return
@@ -363,7 +346,7 @@
     if(sessionLive(selectedSession)){followSeen=selectedSession;return}
     if(followOn&&follow&&followSeen===selectedSession)goFollow()
   })
-  function chooseSession(item: TerminalSession) { openingTerminal='';if(selectedAgent&&selectedSession)rememberedSessions.set(selectedAgent,selectedSession);selectedAgent=item.agentId;selectedSession=item.id;title=creations[selectedAgent]?.title||'Shell';error='';remember();closeDrawer() }
+  function chooseSession(item: TerminalSession) { openingTerminal='';selectedAgent=item.agentId;selectedSession=item.id;title=creations[selectedAgent]?.title||'Shell';error='';folderNote='';remember();sidePanel.closeDrawer() }
   // Open terminal on a machine (?open=1) is one action: join a usable session, or start one plain shell. It runs once,
   // after the first listing read, and never on a deep link that already names a session.
   function openTerminalFromCard(){
@@ -444,7 +427,7 @@
   }
   function openTerminalStart(agent=selectedAgent){
     if(accessDenied||!machines.length||busy)return
-    selectTerminalMachine(agent);showCreate=true;closeDrawer()
+    selectTerminalMachine(agent);showCreate=true;sidePanel.closeDrawer()
   }
   function quickCreate(agent:string){openTerminalStart(agent)}
   function newSession(opener?:HTMLElement){
@@ -468,10 +451,50 @@
       if(project){openAgentStart(project.host,opener);agentStart={agent:project.host,opener,projectId:project.id};return}
       openAgentStart(selectedAgent,opener);return
     }
-    if(project){selectTerminalMachine(project.host);terminalDir=project.dir||'';terminalProjectId=project.id;showCreate=true;closeDrawer();return}
+    if(project){selectTerminalMachine(project.host);terminalDir=project.dir||'';terminalProjectId=project.id;showCreate=true;sidePanel.closeDrawer();return}
     openTerminalStart()
   }
   function submitCreate(){void create()}
+  // The command palette: what this page and the open session can do, with the code their buttons run.
+  let palette=$state(false),keysOpen=$state(false)
+  $effect(()=>{paletteHost.open=()=>{palette=true};return()=>{paletteHost.open=null}})
+  function paletteKey(event:KeyboardEvent){
+    const key=shortcutFor(event,$shortcuts)
+    if(key!=='palette'&&key!=='keys'||palette||document.querySelector('dialog[open]'))return
+    event.preventDefault();event.stopPropagation();if(event.repeat)return
+    if(key==='palette')palette=true;else keysOpen=true
+  }
+  const openTerminalPane=$derived(session&&presentation==='terminal'?terminal:undefined)
+  const NO_TERMINAL='No terminal is open here.'
+  const paletteItems=$derived.by<PaletteItem[]>(()=>{
+    if(!palette)return []
+    const opener=workspace?.querySelector<HTMLElement>('[aria-label="Session actions"]')??null,machineOff=accessDenied?'Your access to terminals has ended.':machines.length?'':'Connect a machine first.'
+    const act=(id:string,label:string,run:()=>void,over:Partial<PaletteItem>={}):PaletteItem=>({id,group:'Actions',label,run,...over})
+    const open=session,closed=!!open&&terminalClosed(open.state),manageOff=actionBusy?'Wait for the last change to finish.':machine?.serverEnabled===false?'Terminals are off on this server.':''
+    return [
+      ...machineList.map((row):PaletteItem=>({id:`shell ${row.agentId}`,group:'Machines',label:`New shell on ${row.host}`,icon:'screen',off:machineOff||row.why,run:()=>void quickShell(row.agentId)})),
+      ...toolItems(paneTools(openTerminalPane).filter(tool=>!!open?.tool||tool.id!=='skills'&&tool.id!=='suggested'),toolKeys($keyLabels,isMac)).map(item=>openTerminalPane?item:{...item,off:NO_TERMINAL}),
+      act('maximise','Maximise the terminal',()=>openTerminalPane?.maximise(),{icon:'expand',key:$keyLabels.maximise,off:openTerminalPane?'':NO_TERMINAL}),
+      act('new','New session…',()=>newSession(),{off:machineOff}),
+      act('folder','New shell in a folder…',()=>openTerminalStart(),{off:machineOff}),
+      act('agent','Start an agent…',()=>openAgentStart(selectedAgent,opener),{off:machineOff}),
+      ...(open?[
+        act('rename','Rename this session…',()=>openAction('rename'),{icon:'compose',detail:open.title,off:manageOff}),
+        closed?act('archive','Remove this session from history…',()=>openAction('archive'),{detail:open.title,off:actionBusy?manageOff:''}):act('end','End this session…',()=>openAction('end'),{detail:open.title,off:manageOff}),
+      ]:[]),
+      act('side','Show or hide the side panel',toggleSidebar,{icon:'panel'}),
+      ...(open&&!phone?[act('details','Show or hide session details',()=>sessionScreen?.toggleContext?.(),{icon:'panelRight',off:sideSession?'Close the terminal beside the session to use details.':''}),
+        act('theatre',theatre?'Exit theatre view':'Theatre view',()=>{theatre=!theatre},{icon:'theatre'})]:[]),
+      act('keys','Keyboard shortcuts',()=>{keysOpen=true},{icon:'keyboard',key:$keyLabels.keys}),
+      act('help','Help',()=>{detailsOpen=true}),
+    ]
+  })
+  /** A session Jump finds opens here, without reading the page again. */
+  function openPlace(row:JumpItem){
+    const to=row.kind==='session'?sessions.find(item=>sessionHref(item)===row.href):undefined
+    if(to)chooseSession(to)
+    return !!to
+  }
   async function create() {
     if(busy||accessDenied||!createMachine?.ready||createMachine.serverEnabled===false||!validTerminalTitle(title.trim()||autoName)||dirError||createAtQuota&&!requestId)return
     busy=true;error=''
@@ -591,6 +614,41 @@
       error=e instanceof TerminalError?(e.message||'That terminal could not be opened.'):'That terminal could not be opened.'
       keepOpenTerminalIntent(agent)
     }finally{actionBusy=false}
+  }
+  // The side panel's machines: a press opens a shell there, in the folder last used on it. A machine with a shell on its way
+  // takes no second press, so two quick ones start one shell.
+  const machineList=$derived(machineRows(machines,vmList,listed,new Set(),healthIssue?undefined:health,serverNow))
+  let starting=$state<ReadonlySet<string>>(new Set()),folderNote=$state('')
+  // What cannot be done is said over the terminal, so a drawer in front of it goes.
+  function refused(why:string){error=why;if(shown==='drawer')dismissDrawer()}
+  const lastFolder=(agent:string)=>sessions.filter(item=>item.agentId===agent&&!item.tool&&!item.structured&&item.dir).sort((a,b)=>b.createdAt-a.createdAt)[0]?.dir??''
+  async function quickShell(agent:string){
+    if(accessDenied||starting.has(agent))return
+    // One whose reply was lost may be running: it is asked about again before another starts.
+    if(creations[agent]){openTerminalStart(agent);return}
+    starting=new Set([...starting,agent]);error='';folderNote=''
+    const origin=selectedSession
+    let dir=lastFolder(agent),note='',requestId=crypto.randomUUID()
+    const start=()=>createTerminal(agent,requestId,titleFor('',dir),100,30,AbortSignal.timeout(15000),dir?{dir}:undefined)
+    try{
+      let created:TerminalSession
+      try{created=await start()}
+      catch(e){
+        if(!dir||!noFolder(e))throw e
+        dir='';requestId=crypto.randomUUID();created=await start();note=HOME_INSTEAD
+      }
+      if(disposed)return
+      inventoryVersion++
+      if(!terminalClosed(created.state))sessions=[created,...sessions.filter(item=>item.id!==created.id)]
+      // Someone who has moved on is left where they are: the shell waits in the tabs.
+      if(selectedSession===origin){chooseSession(created);folderNote=note}else openTabs=openTab(openTabs,created.id)
+      await refresh()
+    }catch(e){
+      if(disposed)return
+      if(e instanceof TerminalError&&[400,401,403,409,422].includes(e.status)){refused(e.message);return}
+      creations={...creations,[agent]:{requestId,title:titleFor('',dir),dir,error:e instanceof TerminalError?e.message:'Creation could not be confirmed. Retry the same operation.'}}
+      if(selectedSession===origin)openTerminalStart(agent);else refused('That shell may not have started. Press its machine again to check the same request.')
+    }finally{starting=new Set([...starting].filter(id=>id!==agent))}
   }
   // Continue a closed session as a new terminal in the same folder, asking the agent to resume its last conversation there.
   // The operation is kept per session until its outcome is known: an uncertain failure retries the same request id.
@@ -766,7 +824,6 @@
         await archiveTerminal(id,askDiscard,askUnreachable)
         if(disposed)return
         sessions=sessions.filter(item=>item.id!==id)
-        for(const [agent,selected] of rememberedSessions)if(selected===id)rememberedSessions.delete(agent)
         if(selectedSession===id){selectedSession='';remember()}
       }
       else {let operation=endKeys.get(id);if(!operation){operation={key:crypto.randomUUID(),remove:removeOnClose,factory:factoryEndMember?factoryMode:'leave'};endKeys.set(id,operation)}dismissAfterEnd.add(id);await endTerminal(id,operation.key,operation.remove,factorySessionEndRequest(operation.factory));if(defaultEdited&&defaultOn!==removeDefault){try{await saveProfile({terminalRemoveOnClose:defaultOn});removeDefault=defaultOn}catch{preferenceError='Session stop requested, but your default could not be saved. Change it in Account → Profile.'}}}
@@ -797,7 +854,7 @@
       const reserved=document.querySelector<HTMLElement>('[data-gaffer-space]')?.getBoundingClientRect().height??0
       // With the keyboard down the workspace also stops above the home indicator; a keyboard covers that strip itself.
       const safeBottom=keyboard?0:safeProbe?.offsetHeight??0
-      workspaceHeight=Math.max(120,usable.height-Math.max(0,workspace.getBoundingClientRect().top-usable.top)-reserved-safeBottom-8)
+      workspaceHeight=Math.max(120,usable.height-Math.max(0,workspace.getBoundingClientRect().top-usable.top)-reserved-safeBottom-(innerWidth<=700?8:0))
       if(viewportDebug){const visual=window.visualViewport;debugReading=`visualViewport.height ${visual?Math.round(visual.height):'none'} · offsetTop ${visual?Math.round(visual.offsetTop):'none'}\ninnerHeight ${innerHeight} · screen.height ${screen.height}\nused height ${Math.round(usable.height)} · keyboard ${keyboard?'open':'closed'}\ninnerWidth ${innerWidth} · visualViewport.width ${visual?Math.round(visual.width):'none'} · scale ${visual?Math.round(visual.scale*100)/100:'none'} · offsetLeft ${visual?Math.round(visual.offsetLeft):'none'}\nclientWidth ${document.documentElement.clientWidth} · scrollWidth ${document.documentElement.scrollWidth} · screen.width ${screen.width} · dpr ${devicePixelRatio}\nmeta ${viewportMeta?.getAttribute('content')??'none'}`}
     })}
     const observer=new ResizeObserver(measure),header=document.querySelector('.site-header')
@@ -806,8 +863,7 @@
     // whenever it does, so the height is never one taken while the top bar was aside.
     const chrome=new MutationObserver(measure)
     chrome.observe(document.documentElement,{attributes:true,attributeFilter:['data-chrome-aside','data-bottom-tabs','data-session-focus','data-gaffer-anchor','data-gaffer-editing']})
-    // A docked panel that would become a drawer (a narrower window, a phone) closes rather than cover the terminal.
-    const viewportChanged=()=>{const wasDocked=panelView==='docked';viewportWidth=innerWidth;screenSide=readScreen();if(wasDocked&&!panelDocks(viewportWidth,pinned,phone))mode='closed'}
+    const viewportChanged=()=>sidePanel.measure()
     window.addEventListener('resize',viewportChanged)
     measure();window.addEventListener('resize',measure);window.visualViewport?.addEventListener('resize',measure);window.visualViewport?.addEventListener('scroll',measure);document.addEventListener('focusin',measure);document.addEventListener('focusout',measure)
     return()=>{restoreViewport();cancelAnimationFrame(frame);observer.disconnect();chrome.disconnect();window.removeEventListener('resize',viewportChanged);window.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('scroll',measure);document.removeEventListener('focusin',measure);document.removeEventListener('focusout',measure)}
@@ -825,33 +881,6 @@
   })
 </script>
 
-{#snippet resumeList(title:string)}
-          {#if resumeSessions.length}
-            <div class="ended-resume" aria-label="Running sessions">
-              <h3>{title}</h3>
-              <ul>{#each resumeSessions.slice(0,8) as {item,status} (item.id)}<li><button type="button" data-status={status} data-held={heldWork(item)?'':undefined} data-stopped={stoppedWaiting(item) ? '' : undefined} onclick={()=>chooseSession(item)}>{#if heldWork(item)}<span class="status-ring" aria-hidden="true"></span>{:else if stoppedWaiting(item)}<span class="status-mark" aria-hidden="true"></span>{:else}<span class="ended-dot" aria-hidden="true"></span>{/if}<span class="ended-copy"><span class="ended-line"><span class="ended-name">{item.title}</span><InterfaceMark session={item} /></span><small>{known.find(m=>m.agentId===item.agentId)?.host||'Unavailable machine'} · {status==='waiting'?'Needs you':statusLabel(status,heldWork(item),stoppedWaiting(item))}{#if heldWork(item)}<span class="vh">. {HELD_SENTENCE}</span>{:else if stoppedWaiting(item)}<span class="vh">. {STOPPED_LINE}</span>{/if}</small></span></button></li>{/each}</ul>
-              {#if resumeSessions.length>8}<p class="ended-more">{resumeSessions.length-8} more in the sessions panel.</p>{/if}
-            </div>
-          {/if}
-{/snippet}
-{#snippet endedView(heading:string,lede:string,resumeFirst=false)}
-        <div class="empty ended" role="status">
-          <div class="ended-glow" aria-hidden="true"></div>
-          <span class="empty-icon ended-icon" aria-hidden="true">›_</span>
-          <h2>{heading}</h2>
-          <p>{lede}</p>
-          {#if resumeFirst}{@render resumeList('Running now')}{/if}
-          {@render startActions()}
-          {#if !resumeFirst}{@render resumeList('Or jump back into a running session')}{/if}
-        </div>
-{/snippet}
-{#snippet startActions()}
-  <div class="ended-actions">
-    {#if $gafferChatEntry}<a class="btn primary ended-cta" href="/factory?outcome=1">✦ New Factory outcome</a>{/if}
-    <button type="button" class="btn primary ended-cta" disabled={!machines.length || accountActive>=SESSIONS_PER_ACCOUNT} onclick={event=>openAgentStart(selectedAgent,event.currentTarget)}>✦ Start a new agent session</button>
-    <button type="button" class="btn primary ended-cta" disabled={!machines.length || busy} onclick={()=>openTerminalStart()}>✦ Start a new Terminal session</button>
-  </div>
-{/snippet}
 {#snippet createForm()}
   <form class="create-form" onsubmit={event => { event.preventDefault(); submitCreate() }}>
     {#if formCreation?.error}<p class="creation-error" role="alert">{formCreation.error} The creation is unconfirmed. Retry checks the original operation.</p>{/if}
@@ -880,6 +909,9 @@
   </form>
 {/snippet}
 
+{#snippet machinesSection(mini: boolean)}
+  <MachineList {mini} rows={machineList} {starting} current={selectedSession} onshell={agent=>void quickShell(agent)} onfolder={openTerminalStart} onagent={openAgentStart} onopen={chooseSession} onrefused={refused} />
+{/snippet}
 {#snippet sessionDetailsControl()}
   <button class="btn details-toggle" bind:this={contextButton} aria-expanded={sideSession ? false : contextOpen} aria-controls="session-details-panel" aria-label="Session details panel"
     title={sideSession ? 'Close the terminal beside the session to use details' : contextOpen ? 'Hide session details' : 'Show session details'} disabled={!!sideSession}
@@ -887,35 +919,36 @@
 {/snippet}
 
 
+<svelte:window onkeydowncapture={paletteKey} />
 {#if loading}
   <WorkspaceSkeleton label="Loading your sessions" context={!theatre && (!!selectedSession || !!selectedAgent)} session={!!selectedSession} />
 {:else}
 <i class="safe-probe" bind:this={safeProbe} aria-hidden="true"></i>
-<section class="workspace" class:theatre class:keyboard class:resizing bind:this={workspace} style={`--workspace-height:${workspaceHeight}px;--sidebar-width:${sidebarWidth}px;--panel-width:${shown==='mini'?MINI_WIDTH:panelWidth}px`} aria-label="Remote terminal workspace">
-  <header class="workspace-toolbar">
-    <div class="workspace-title"><a href="/sessions" aria-label="Back to sessions">←</a>{#if !session}<h1>Sessions</h1>{/if}</div>
-    {#if panelView==='closed'}<button class="btn quick-machine" aria-label={selectedAgent ? `New terminal on ${startMachine?.host || 'selected machine'}` : 'Choose a machine for a new terminal'} title={selectedAgent ? 'Start a terminal on this machine' : 'Choose a machine for a new terminal'} disabled={selectedAgent ? !canCreateFor(selectedAgent) : !machines.length} onclick={()=>openTerminalStart()}>+</button>{/if}
-    <button class="btn find-machine" onclick={()=>{machineSearch='';machineSearchOpen=true}} aria-label="Find machine">Find</button>
-    <!-- The session screen's tabs share this row, so the terminal keeps its height. -->
-    {#if session && !loading && !accessDenied && !phone}<SessionTabs tabs={tabSessions} current={session.id} onselect={chooseSession} onclose={closeSessionTab} onnew={newSession} />{/if}
-    <div class="workspace-actions"><span class="plan-slot"><FleetPlanMeters {machines} max={2}/></span><button class="btn panel-toggle" aria-expanded={panelOpen} aria-controls="terminal-sessions" aria-label="Sessions panel" title={panelOpen?'Hide sessions panel':'Show sessions panel'} onclick={toggleSidebar}><TerminalIcon name="panel"/><span class="count" aria-hidden="true">{listedActive.length}</span></button><button class="btn primary new-button" disabled={!machines.length} onclick={()=>newSession()} aria-label="New session"><span class="wide-label">New session</span><span class="mobile-label">New</span></button><button class="btn" aria-label="Help & shortcuts" onclick={() => detailsOpen = true}><span class="wide-label">Help</span><span class="mobile-label">Help</span></button></div>
-  </header>
-  {#if preferenceError}<p class="workspace-notice bad" role="status">{preferenceError}</p>{/if}
-  {#if statusError && listingLoaded}<p class="workspace-notice bad" role="status">{statusError} <button onclick={()=>void refresh()}>Retry status</button></p>{/if}
-  {#if pendingCreation && !showCreate && session}<p class="workspace-notice" role="status">A creation on this machine is unconfirmed. <button onclick={()=>openTerminalStart()}>Review creation</button></p>{/if}
-  {#if error && !showCreate}<p class="workspace-notice bad" role="alert"><Sentence text={error} /> <button onclick={() => void refresh()}>Retry status</button></p>{/if}
-  <div class="workspace-body" class:docked={shown==='docked'||shown==='mini'} bind:clientWidth={bodyWidth}>
-    {#if shown!=='closed' && !unread}<SessionSidebar bind:this={sessionPanel} {factory} {machines} {known} sessions={listed} {reconnecting} {projects} projectRunning={runningByProject} currentProject={currentProjectId} onprojectstart={startInProject} onprojectnew={newSessionInProject} onprojectadd={openAddProject} onprojectcolour={saveProjectColour} {serverNow} {selectedAgent} {selectedSession} layout={shown} collapseLabel={phone?'Close session navigation':'Shrink sessions to a mini rail'} pinnable={!phone&&viewportWidth<ALWAYS_DOCKED} pinned={keptOpen} onpin={togglePin} onexpand={expand} onfind={findSessions} onnewsession={newSession} preferenceKey={`${preferenceKey}:sessions`} onnew={quickCreate} cancreate={canCreateFor} onselect={chooseSession} onclose={chevron} onrefresh={()=>void refresh()} onagent={openAgentStart} onaction={openAction} ondisconnect={()=>terminalPane?.disconnect()} busy={actionBusy} />{/if}
-    {#if shown==='drawer'}<div class="drawer-scrim" aria-hidden="true" onclick={()=>{closeDrawer();saveLayout()}}></div>{/if}
+<section class="workspace" class:theatre class:keyboard class:resizing={sidePanel.resizing} bind:this={workspace} style={`--workspace-height:${workspaceHeight}px;--sidebar-width:${sidePanel.wanted}px;--panel-width:${shown==='mini'?MINI_WIDTH:sidePanel.width}px`} aria-label="Remote terminal workspace">
+  <div class="workspace-body" class:docked={shown==='docked'||shown==='mini'} bind:clientWidth={sidePanel.bodyWidth}>
+    {#if shown!=='closed' && !unread}<SessionSidebar bind:this={sessionPanel} {factory} {machines} {known} sessions={listed} {reconnecting} {projects} projectRunning={runningByProject} currentProject={currentProjectId} onprojectstart={startInProject} onprojectnew={newSessionInProject} onprojectadd={openAddProject} onprojectcolour={saveProjectColour} {serverNow} {selectedAgent} {selectedSession} layout={shown} collapseLabel={phone?'Close session navigation':'Shrink sessions to a mini rail'} pinnable={!phone&&sidePanel.viewport<ALWAYS_DOCKED} pinned={sidePanel.keptOpen} onpin={()=>sidePanel.togglePin()} onexpand={expand} onfind={findSessions} onnewsession={newSession} preferenceKey={`${preferenceKey}:sessions`} onnew={quickCreate} cancreate={canCreateFor} onselect={chooseSession} onclose={chevron} onrefresh={()=>void refresh()} onagent={openAgentStart} onaction={openAction} ondisconnect={()=>terminal?.disconnect()} busy={actionBusy} {machinesSection} ondismiss={dismissDrawer} />{/if}
+    {#if shown==='drawer'}<div class="drawer-scrim" aria-hidden="true" onclick={dismissDrawer}></div>{/if}
     {#if (shown==='docked'||shown==='mini')&&!unread}
-      <!-- A focusable window splitter: drag (pointer capture), Left/Right 16 px, Home the mini rail, End the widest, double-click 280 px. -->
-      <PanelResizer value={shown==='mini'?MINI_WIDTH:panelWidth} min={MINI_WIDTH} max={panelMax} resetValue={PANEL_DEFAULT}
+      <!-- A focusable window splitter: drag (pointer capture), Left/Right 16 px, Home the mini rail, End the widest, double-click 248 px. -->
+      <PanelResizer value={shown==='mini'?MINI_WIDTH:sidePanel.width} min={MINI_WIDTH} max={sidePanel.max} resetValue={PANEL_DEFAULT}
         label="Resize session navigation" controls="terminal-sessions" extraClass="panel-separator" mode="inline"
         position="grid-column: 2; grid-row: 1 / -1" minText="Mini rail"
         snap={{ value: MINI_WIDTH, below: SNAP_TO_MINI, restore: PANEL_MIN }}
-        onchange={setPanelWidth} oncommit={commitPanelWidth} onresizing={setPanelResizing} />
+        onchange={width=>sidePanel.setWidth(width)} oncommit={width=>sidePanel.commitWidth(width)} onresizing={active=>sidePanel.resizing=active} />
     {/if}
-    <div class="terminal-stage" class:unread>
+    <div class="workspace-main" class:unread inert={shown==='drawer'}>
+    <header class="workspace-toolbar">
+      {#if phone && !session}<a class="home-link" href="/sessions" aria-label="Back to sessions">←</a>{/if}
+      <button class="panel-toggle" aria-expanded={sidePanel.open} aria-controls="terminal-sessions" aria-label="Sessions panel" title={sidePanel.open?'Hide machines and sessions':'Show machines and sessions'} onclick={toggleSidebar}><TerminalIcon name="panel"/></button>
+      {#if !session}<h1>Sessions</h1>{/if}{#if (session || tabSessions.length) && !accessDenied && !phone}<SessionTabs tabs={tabSessions} current={session?.id ?? ''} onselect={chooseSession} onclose={closeSessionTab} onnew={newSession} />{/if}
+      <div class="workspace-actions"><span class="plan-slot"><FleetPlanMeters {machines} max={2}/></span>{#if !session}<button class="btn quiet" aria-label="Help & shortcuts" onclick={() => detailsOpen = true}>Help</button>{/if}<button class="btn primary new-button" disabled={!machines.length} onclick={()=>newSession()} aria-label="New session"><span class="wide-label">New session</span><span class="mobile-label">New</span></button></div>
+    </header>
+    {#if preferenceError}<p class="workspace-notice bad" role="status">{preferenceError}</p>{/if}
+    {#if statusError && listingLoaded}<p class="workspace-notice bad" role="status">{statusError} <button onclick={()=>void refresh()}>Retry status</button></p>{/if}
+    {#if pendingCreation && !showCreate}<p class="workspace-notice" role="status">A creation on this machine is unconfirmed. <button onclick={()=>openTerminalStart()}>Review creation</button></p>{/if}
+    {#if error && !showCreate}<p class="workspace-notice bad" role="alert"><Sentence text={error} /> <button onclick={() => void refresh()}>Retry status</button></p>{/if}
+    {#if folderNote}<p class="workspace-notice" role="status">{folderNote}</p>{/if}
+    <div class="terminal-stage">
       {#if accessDenied}<div class="empty"><h2>Terminal access unavailable</h2><p>Your account no longer has terminal access. Sign in again or ask the owner to check your permissions. Existing shells were not ended.</p><button class="btn" onclick={()=>void refresh()}>Check access again</button></div>
       {:else if unread}<div class="empty" role="status"><h2>Your sessions could not be read.</h2><p>Nothing is shown because nothing was read, not because there are no machines or sessions. Sessions that are running are not affected.</p><p class="unread-why">{statusError}</p><button class="btn" type="button" onclick={()=>void refresh()}>Try again</button></div>
       {:else if !machines.length}<div class="empty"><span class="empty-icon" aria-hidden="true">›_</span><h2>Connect your first machine</h2><p>Enroll a machine and enable terminal access locally to open a shell here.</p><a class="btn primary" href="/machines#add-machine">Connect a machine</a></div>
@@ -931,7 +964,7 @@
         {/if}
         <SessionScreen bind:this={sessionScreen} factory={factory.get(session.id)} {session} {sessions} machines={known} health={health.machines} {projects} now={serverNow} {theatre} {keyboard} busy={actionBusy}
           view={presentation} onview={choosePresentation} nativeAvailable={nativeInfo.key === nativeKey && nativeInfo.info.available} nativePending={nativeInfo.pending} nativeReason={nativeInfo.info.reason} contextControls={sessionDetailsControl} contextKey={`${preferenceKey}:context`} contextId="session-details-panel" bind:contextOpen oncontextclosed={() => contextButton?.focus()} onresizing={active => contextResizing = active}
-          onaction={kind => openAction(kind)} ontheatre={() => theatre = !theatre} onrefresh={() => void refresh()} onsignedout={() => { accessDenied = true }}
+          onaction={kind => openAction(kind)} ontheatre={() => theatre = !theatre} tools={phone ? null : terminal} oncommands={() => palette = true} onhelp={() => detailsOpen = true} onrefresh={() => void refresh()} onsignedout={() => { accessDenied = true }}
           insightChat={insightChat?.id === session.id ? insightChat.state : undefined}
           insightProgress={insightChat?.id === session.id ? insightChat.progress : undefined}
           chatBusy={session.structured && chatBusy?.id === session.id ? chatBusy.busy : undefined} onmode={modeSwitched}
@@ -960,35 +993,49 @@
               </div>
               {#if terminalMounted[session.id]}
                 <div class="session-presentation" data-session-presentation="terminal" hidden={presentation !== 'terminal'} inert={presentation !== 'terminal'}>
-                  <TerminalPane nativeView visible={presentation === 'terminal'} {keyboard} headerTheatre historySupported={false} uploadsSupported={false} holdSize={resizing || contextResizing} sessionsVisible={shown!=='closed'} onsessions={paneSessions} bind:theatre {session} host={machine?.host || 'Unavailable machine'} user={machine?.capabilities?.osUser || ''} />
+                  <TerminalPane bind:actions={terminal} chrome={phone || 'state'} nativeView visible={presentation === 'terminal'} {keyboard} headerTheatre historySupported={false} uploadsSupported={false} holdSize={sidePanel.resizing || contextResizing} sessionsVisible={shown!=='closed'} onsessions={paneSessions} bind:theatre {session} host={machine?.host || 'Unavailable machine'} user={machine?.capabilities?.osUser || ''} />
                 </div>
               {/if}
 
             {:else}
-              <TerminalPane {keyboard} headerTheatre footnote={phone ? '' : `Approvals: ${session.yolo ? 'YOLO' : 'Ask me'}`} holdSize={resizing || contextResizing} sessionsVisible={shown!=='closed'} onsessions={paneSessions} bind:theatre bind:this={terminalPane} {session} historySupported={machine?.capabilities?.commandHistory??false} uploadsSupported={machine?.capabilities?.uploads??false} uploadsOff={machine?.capabilities?.uploadsOff??false} host={machine?.host || 'Unavailable machine'} user={machine?.capabilities?.osUser || ''} onrename={() => openAction('rename')} onend={() => openAction('end')} onarchive={() => openAction('archive')} archiveDisabled={actionBusy} actionDisabled={actionBusy || machine?.serverEnabled === false} />
+              <TerminalPane bind:actions={terminal} chrome={phone || 'state'} {keyboard} headerTheatre footnote={phone || !session.tool ? '' : `Approvals: ${session.yolo ? 'YOLO' : 'Ask me'}`} holdSize={sidePanel.resizing || contextResizing} sessionsVisible={shown!=='closed'} onsessions={paneSessions} bind:theatre {session} historySupported={machine?.capabilities?.commandHistory??false} uploadsSupported={machine?.capabilities?.uploads??false} uploadsOff={machine?.capabilities?.uploadsOff??false} host={machine?.host || 'Unavailable machine'} user={machine?.capabilities?.osUser || ''} onrename={() => openAction('rename')} onend={() => openAction('end')} onarchive={() => openAction('archive')} archiveDisabled={actionBusy} actionDisabled={actionBusy || machine?.serverEnabled === false} />
             {/if}
           {/key}
         </SessionScreen>
-      {:else if selectedSession}
-        {@render endedView('This session has ended', "It's no longer running, so there's nothing to reconnect to. Nothing was started in its place. Pick up where you left off, or start fresh.")}
-      {:else if !selectedAgent || machine && !setup}
-        {#if resumeSessions.length}{@render endedView('Pick up where you left off', `${resumeSessions.length===1?'One session is':`${resumeSessions.length} sessions are`} running. Jump back into one, or start something new.`, true)}{:else}{@render endedView('Start a new session', 'Nothing is open right now. Start a new agent session or a plain terminal.')}{/if}
-      {:else}<div class="empty"><span class="empty-icon" aria-hidden="true">›_</span><h2>{selectedSession ? 'This session is unavailable' : selectedAgent && !machine ? 'This machine is unavailable' : 'Your next shell starts here.'}</h2><p>{#if selectedSession}Choose an existing session or create one explicitly. No replacement shell was created.{:else if setup}<Sentence text={setup} />{:else}Create a terminal, then return to the same session whenever you need it.{/if}</p>{@render startActions()}{#if setup}<button class="btn" onclick={() => detailsOpen = true}>View setup &amp; connection details</button>{/if}</div>{/if}
+      {:else}
+        <StartPage heading={startWords.heading} lede={startWords.lede} ondetails={selectedAgent && !selectedSession && setup ? () => detailsOpen = true : undefined} running={resumeSessions} rows={machineList} {machines} {sessionsOn} health={healthIssue ? undefined : health} now={serverNow} {starting}
+          factory={!!$gafferChatEntry} agentOff={accountActive >= SESSIONS_PER_ACCOUNT} hostOf={agent => known.find(item => item.agentId === agent)?.host || 'Unavailable machine'}
+          onopen={chooseSession} onshell={agent => void quickShell(agent)} onagent={opener => openAgentStart(selectedAgent, opener)} />
+      {/if}
+    </div>
     </div>
   </div>
+  {#if !session && machines.length && !phone && !accessDenied && !unread}
+    <StatusBar>
+      {#snippet facts()}
+        <span class="fleet"><b>{machineList.filter(row => row.online).length} of {machineList.length} {machineList.length === 1 ? 'machine' : 'machines'} online</b></span>
+        <span>{accountActive} {accountActive === 1 ? 'session' : 'sessions'} running</span>
+        {#if needing}<span class="needing">{needLabel(needing)}</span>{/if}
+      {/snippet}
+    </StatusBar>
+  {/if}
+  {#if session && !phone && !theatre && !keyboard}
+    <StatusBar host={machine?.host || 'Unavailable machine'} dir={dirLabel(session.worktreePath || session.dir || '')} health={machineStatus} now={serverNow} unavailable={!!healthIssue || !machine?.ready}>
+      {#if session.tool}<span class="approvals" class:yolo={session.yolo}>Approvals: {session.yolo ? 'YOLO' : 'Ask me'}</span>{/if}
+      {#if linkWord}<span class="link" data-live={linkWord === 'Live' ? '' : undefined}>{linkWord}</span>{/if}
+    </StatusBar>
+  {/if}
 </section>
 {/if}
 
 {#if viewportDebug}<pre class="viewport-debug" aria-hidden="true">{debugReading}</pre>{/if}
-{#if machineSearchOpen}<WorkspaceDialog title="Find a machine" onclose={()=>machineSearchOpen=false}>
-  <label class="machine-search">Machine or shell user<input type="search" bind:this={machineSearchInput} bind:value={machineSearch} placeholder="Search connected machines…" /></label>
-  <nav class="machine-results" aria-label="Matching machines">{#each matchingMachines as item (item.agentId)}<button class="machine-result" aria-current={item.agentId===selectedAgent?'true':undefined} onclick={()=>chooseMachine(item.agentId)}><strong>{item.host}</strong><span>{item.capabilities?.osUser || 'Shell user unavailable'} · {#if item.ready}Ready{:else}<Sentence text={readiness(item)} />{/if}</span></button>{:else}<p>No machines match.</p>{/each}</nav>
-</WorkspaceDialog>{/if}
+{#if palette}<CommandPalette actions={paletteItems} oninsert={command=>openTerminalPane?.insert(command)} insertOff={openTerminalPane?.live?'':NO_TERMINAL} own={openPlace} onclose={()=>{palette=false}} />{/if}
 {#if newSessionOpen}<NewSessionChoice project={newSessionProject?.name ?? ''} machine={newSessionProject ? newSessionProject.machine || startMachine?.host || '' : startMachine?.host || ''} factory={!!$gafferChatEntry}
   onchoose={kind => void chooseNewSession(kind)} onclose={() => { newSessionOpen = false; newSessionProject = null; newSessionOpener = null }} />{/if}
 {#if showCreate}<LaunchPage title="New terminal session" onback={() => showCreate = false}>{#if error}<p class="dialog-copy" role="alert">{error}</p>{/if}{@render createForm()}</LaunchPage>{/if}
 {#if agentStart}<StartAgentDialog {machines} {projects} snapshot={agentFolders} initialAgent={agentStart.agent} projectId={agentStart.projectId ?? ''} opener={agentStart.opener} onstarted={agentStarted} onaddmachine={()=>location.assign('/machines#add-machine')} onclose={closeAgentStart} />{/if}
 {#if addingProject}<AddProjectDialog {machines} opener={addingProject.opener} onadded={projectAdded} onsignedout={()=>{accessDenied=true;addingProject=null}} onclose={()=>addingProject=null} />{/if}
+{#if keysOpen}<ShortcutsDialog onclose={()=>{keysOpen=false}}/>{/if}
 {#if detailsOpen}<WorkspaceDialog title="Machine & terminal details" onclose={() => detailsOpen = false}>
   <p class="dialog-copy">{machine?.host || 'No machine selected'}{machine?.capabilities?.osUser ? ` · Shell user ${machine.capabilities.osUser}` : ''}</p>
   {#if setup}<section class="setup-notice"><h3>{machine?.locked ? 'Machine locked' : 'Terminal setup'}</h3><p><Sentence text={setup} /></p>{#if machine?.serverEnabled !== false && !machine?.locked && !machine?.capabilities?.terminalEnabled}<pre>reet agent terminal setup</pre><CopyButton text={'reet agent terminal setup'} label="Copy local terminal setup" />{:else if machine?.capabilities?.readiness === 'supervisor_unavailable'}<pre>reet agent stop
@@ -996,7 +1043,7 @@ reet agent service install</pre><CopyButton text={'reet agent stop\nreet agent s
   {#if healthIssue}<p class="dialog-copy" role="status">{healthIssue}</p>{/if}
   <section aria-label="Machine diagnostics"><h3>Machine health</h3><MachineHealthStrip health={machineStatus} {serverNow} />{#key selectedAgent}<HealthHistory agent={selectedAgent} />{/key}</section>
   <TerminalCommandReference />
-  <section class="shortcut-help"><h3>Keyboard &amp; clipboard</h3><p>Ctrl+C interrupts the shell. On Windows/Linux, Ctrl+C copies selected terminal output; use Interrupt to send Ctrl+C when text is selected. On Mac, Cmd+C copies.</p><p>Ctrl+V / Cmd+V pastes. Ctrl+Shift+C/V are alternatives. Right-click the terminal for Copy/Paste; Shift+right-click keeps the browser menu. Ctrl+X stays a shell/editor key; cut works normally in editable app fields.</p><p>Multiple lines, control characters and large pastes need review. Disconnect keeps the shell running. End session stops its running work.</p></section>
+  <section class="shortcut-help"><h3>Keyboard &amp; clipboard</h3><p>Ctrl+C interrupts the shell. On Windows/Linux, Ctrl+C copies selected terminal output; use Interrupt to send Ctrl+C when text is selected. On Mac, Cmd+C copies.</p><p>Ctrl+V / Cmd+V pastes. Ctrl+Shift+V does the same. Right-click the terminal for Copy/Paste; Shift+right-click keeps the browser menu. Ctrl+X stays a shell/editor key; cut works normally in editable app fields.</p><p>Multiple lines, control characters and large pastes need review. Disconnect keeps the shell running. End session stops its running work.</p><button type="button" class="btn" onclick={()=>{detailsOpen=false;keysOpen=true}}>Keyboard shortcuts</button></section>
 </WorkspaceDialog>{/if}
 {#if action === 'rename'}<ConfirmDialog title="Rename session" body="Only the display name changes. The running shell stays the same." confirmLabel="Save name" onconfirm={() => void performAction()} oncancel={() => action = null}><label>Session name<input bind:value={rename} maxlength="80" required /></label></ConfirmDialog>{:else if action === 'end'}<ConfirmDialog title={`End ${actionTitle}?`} body={`${factoryEndWarning(factory.get(actionSession)) ? `${factoryEndWarning(factory.get(actionSession))} ` : ''}This stops the shell and its running jobs. Disconnecting keeps them running. If the machine is offline, the request stays pending until it reconnects.`} confirmLabel="End session" danger onconfirm={() => void performAction()} oncancel={() => action = null}><div class="end-options"><div class="option"><label><input type="checkbox" bind:checked={removeOnClose} disabled={endKeys.has(actionSession)||sessions.find(item=>item.id===actionSession)?.state==='end_requested'} /><span>Remove from history when this session ends</span></label><p>The worktree is removed when it can be; unsaved work stays listed for you to decide. Pending sessions remain visible until the machine confirms they have ended.</p></div><div class="option"><label><input type="checkbox" bind:checked={defaultOn} onchange={()=>defaultEdited=true} /><span>Remove from history by default</span></label><p>{defaultOn===removeDefault?(removeDefault?'This is your current default. Untick to change it.':'Not your current default. Tick to change it.'):(defaultOn?'Will become your default when you end this session.':'Your default will change to keeping history when you end this session.')}</p></div>{#if factoryEndMember}<fieldset class="factory-end"><legend>Factory outcome “{factoryEndMember.objective}”</legend><div class="option"><label><input type="checkbox" checked={factoryMode !== 'leave'} onchange={event=>factoryMode=event.currentTarget.checked?(factoryMode==='leave'?FACTORY_SESSION_END_DEFAULT:factoryMode):'leave'} /><span>Stop following the outcome</span></label></div>{#if factoryMode !== 'leave'}<div class="option"><label><input type="checkbox" checked={factoryMode === 'delete'} onchange={event=>factoryMode=event.currentTarget.checked?'delete':'archive'} /><span>Delete it for good, instead of archiving it</span></label><p>{factoryMode === 'delete' ? 'Its report and totals are erased. The session and pull requests it started are not touched.' : 'It leaves the Factory floor and can be restored later.'}</p></div>{/if}</fieldset>{/if}<a href="/account#profile">Manage terminal preferences →</a></div></ConfirmDialog>{:else if action === 'archive'}<ConfirmDialog title={`Remove ${actionTitle} from history?`} body={`${factoryEndWarning(factory.get(actionSession), true) ? `${factoryEndWarning(factory.get(actionSession), true)} ` : ''}${terminalArchiveBody(actionState)}`} confirmLabel="Remove from history" onconfirm={()=>void performAction()} oncancel={()=>action=null} />{/if}
 {#if discarding}
@@ -1010,48 +1057,50 @@ reet agent service install</pre><CopyButton text={'reet agent stop\nreet agent s
 
 <style>
   .discard-paths { margin: 0 0 12px; padding-left: 18px; font-size: 0.875rem; overflow-wrap: anywhere; }
-  .ended{position:relative;overflow:hidden}.ended>*{position:relative}.ended-glow{display:none}
-  .ended-icon{font-size:2.8rem}
-  .ended h2{font-size:2rem}.ended-actions{display:flex;flex-direction:column;align-items:center;gap:12px;margin:0 0 16px;max-width:100%}.ended-cta{font-size:1rem;padding:12px 24px;min-height:48px;max-width:100%;display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
   .ended-banner-actions{display:flex;gap:12px;flex-wrap:wrap}.ended-banner button{font-weight:600}
-  .ended-resume{margin-top:24px;margin-bottom:0;max-width:520px;width:100%;text-align:left}.ended-resume h3{font-size:0.875rem;letter-spacing:0.01em;margin:0 0 8px;color:var(--muted)}
-  .ended-resume ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}.ended-resume button{width:100%;display:flex;align-items:center;gap:10px;min-height:48px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font-size:0.875rem;text-align:left}.ended-resume button:hover{border-color:var(--accent-text)}
-  .ended-resume .status-ring{--ring:8px}.ended-resume .status-mark{margin-inline:-3px}.ended-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--status,var(--good))}.ended-copy{display:grid;gap:2px;min-width:0;padding:8px 0}.ended-copy small{color:var(--muted);font-size:0.875rem}.ended-resume button[data-status=waiting]{border-color:var(--status-waiting)}.ended-resume button[data-status=waiting] small{color:var(--status-waiting);font-weight:600}.ended-resume:has(+.ended-actions){margin:0 0 24px}.ended-more{margin:8px 0 0;color:var(--muted);font-size:0.875rem}.ended-line{display:flex;align-items:center;gap:6px;min-width:0}.ended-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .fleet{color:var(--ink)}.fleet b{font-weight:600}.needing{color:var(--status-waiting);font-weight:600}
   /* Behind an open drawer: the page dims, and a tap on it closes the drawer. */
   .drawer-scrim{position:absolute;inset:0;z-index:7;background:var(--scrim)}
   .safe-probe{position:fixed;left:0;bottom:0;width:0;height:env(safe-area-inset-bottom,0px);visibility:hidden;pointer-events:none}
-  .workspace.theatre>.workspace-toolbar{display:none}
+  .workspace.theatre .workspace-toolbar{display:none}
   /* Keyboard focus layout (phones only, see keyboardLikelyOpen): the terminal toolbar keeps Show sessions. */
-  .workspace.keyboard>.workspace-toolbar{display:none}
+  .workspace.keyboard .workspace-toolbar{display:none}
   /* A phone's session screen has its own back arrow in the slim header (held sideways the header gives its rows to the terminal, so the toolbar keeps its arrow). */
   .side-terminal-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line-soft); background: var(--bg-sunk); }
   .side-terminal-head strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.875rem; }
   .side-terminal-head button { min-height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); font-size: 0.875rem; }
-  @media (max-width:650px){.workspace:has(:global(.session-screen)) .workspace-title>a{display:none}}
   .session-presentation{display:flex;flex:1;min-height:0;min-width:0;flex-direction:column}.session-presentation[hidden]{display:none}
   .follow-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 12px;background:var(--tint);border-bottom:1px solid var(--line);font-size:0.875rem;flex-shrink:0}.follow-text{flex:1 1 220px;min-width:0;overflow-wrap:anywhere}.follow-bar .btn{min-height:36px;padding:4px 12px}.follow-auto{display:inline-flex;align-items:center;gap:6px;color:var(--muted);cursor:pointer}.follow-close{border:0;background:none;color:var(--muted);cursor:pointer;min-width:36px;min-height:36px}.follow-close:hover{color:var(--ink)}.follow-bar :is(.btn,.follow-close):focus-visible,.follow-auto input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}@media(pointer:coarse){.follow-bar .btn,.follow-close{min-height:44px;min-width:44px}.follow-auto{min-height:44px}}
-    .workspace{height:var(--workspace-height);min-height:0;display:flex;flex-direction:column;border:0;border-radius:0;background:var(--bg);overflow:hidden}.workspace-toolbar{display:flex;align-items:center;gap:12px;padding:8px 12px;border-bottom:1px solid var(--line);flex-shrink:0}.workspace-title{display:flex;align-items:center;gap:8px}.workspace-title>a{font-size:1.2rem;text-decoration:none;padding:4px}.workspace-title h1{font:500 1.2rem var(--serif);margin:0}.workspace-actions{display:flex;gap:6px;margin-left:auto;flex-shrink:0}.workspace-actions .btn{font-size:0.875rem;padding:6px 10px;min-height:34px}.workspace-actions .count{font-size:0.875rem;border-radius:6px;background:var(--tint);padding:1px 6px;font-variant-numeric:tabular-nums}.details-toggle{display:inline-flex;align-items:center;gap:7px;min-height:36px;padding:6px 10px;font-size:14px;border-color:var(--line-soft);background:none;color:var(--muted)}.workspace-actions .panel-toggle{display:inline-flex;align-items:center;gap:6px;color:var(--muted)}.workspace-actions .panel-toggle:hover{color:var(--ink)}.workspace-body{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);flex:1;min-height:0;position:relative}.workspace-body.docked{grid-template-columns:var(--panel-width) 8px minmax(0,1fr)}.terminal-stage{min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden}.terminal-stage.unread{grid-column:1/-1}.terminal-stage :global(.pane:not(.maximised)){flex:1;min-height:0;border:0;border-radius:0;box-shadow:none}.empty{display:flex;flex-direction:column;align-items:center;justify-content:safe center;text-align:center;padding:24px;flex:1;min-height:0;overflow:auto;color:var(--muted)}.empty-icon{font:500 2.2rem var(--mono);color:var(--accent-text)}.empty .unread-why{color:var(--bad);overflow-wrap:anywhere}.empty[role=status] p{max-width:60ch}.empty h2{font:500 1.6rem var(--serif);color:var(--ink);margin:12px 0}.empty>p{font-size:0.875rem;max-width:55ch;margin:0 0 20px}.create-form{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;width:100%;text-align:left;align-items:start}.create-form label{display:grid;gap:6px;font-size:0.875rem}.create-form input,.create-form select{width:100%;min-width:0}.create-form p{grid-column:1/-1;font-size:0.875rem;color:var(--muted);line-height:1.5;margin:0 0 16px;font-variant-numeric:tabular-nums}.workspace-notice{margin:0;padding:8px 12px;background:var(--tint);font-size:0.875rem;flex-shrink:0;display:flex;align-items:center;gap:8px;justify-content:space-between}.workspace-notice button{border:0;background:none;text-decoration:underline;cursor:pointer;white-space:nowrap;color:inherit;font:inherit}.bad{color:var(--bad)}.dialog-copy,.setup-notice p,.shortcut-help p{font-size:0.875rem;color:var(--muted);line-height:1.6;margin:0}.setup-notice{border:1px solid var(--line);border-left:3px solid var(--accent);padding:12px;border-radius:8px}.setup-notice pre{font-size:0.875rem;white-space:pre-wrap;overflow-wrap:anywhere}h3{font-size:0.875rem;margin:0 0 8px}.shortcut-help p+p{margin-top:8px}
-  .creation-error{color:var(--bad)!important}.find-machine{font-size:0.875rem;padding:6px 8px;min-height:34px}.machine-search{display:grid;gap:8px;font-size:0.875rem}.machine-results{display:grid;gap:8px;max-height:50dvh;overflow:auto}.machine-result{display:grid;gap:4px;text-align:left;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);cursor:pointer}.machine-result[aria-current=true]{border-color:var(--accent)}.machine-result span{font-size:0.875rem;color:var(--muted)}
+    .workspace{height:var(--workspace-height);min-height:0;display:flex;flex-direction:column;border:0;border-radius:0;background:var(--bg);overflow:hidden}
+  /* The panel runs from the top bar to the status bar. Beside it: the row of open sessions, then the session. */
+  .workspace-main{min-width:0;min-height:0;display:flex;flex-direction:column}.workspace-main.unread{grid-column:1/-1}
+  .workspace-toolbar{display:flex;align-items:center;gap:6px;box-sizing:content-box;height:44px;padding:0 8px 0 6px;border-bottom:1px solid var(--line-soft);flex-shrink:0}
+  .home-link{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;font-size:1.2rem;text-decoration:none;color:var(--ink)}.workspace-toolbar h1{font:600 14px/1.3 var(--sans);margin:0 0 0 6px}
+  .panel-toggle{flex:none;display:grid;place-items:center;width:30px;height:30px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--ink-soft);cursor:pointer}.panel-toggle:hover,.panel-toggle[aria-expanded=true]{color:var(--ink);background:var(--tint)}.panel-toggle:focus-visible{outline:2px solid var(--accent-text);outline-offset:-2px}
+  .workspace-actions{display:flex;align-items:center;gap:8px;margin-left:auto;flex-shrink:0}.workspace-actions .btn{font-size:14px;padding:4px 12px;min-height:30px}
+  .details-toggle{display:inline-flex;align-items:center;gap:7px;min-height:30px;padding:4px 10px;font-size:14px;border-color:var(--line-soft);background:none;color:var(--muted)}.details-toggle[aria-expanded=true]{color:var(--ink);background:var(--tint)}
+  .link::before{content:'';display:inline-block;width:7px;height:7px;margin-right:6px;border-radius:50%;background:var(--muted)}.link[data-live]::before{background:var(--status-working)}.approvals.yolo{color:var(--warn)}
+  .workspace-body{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);flex:1;min-height:0;position:relative}.workspace-body.docked{grid-template-columns:var(--panel-width) 8px minmax(0,1fr)}.workspace-body.docked .workspace-main{border-left:1px solid var(--line-soft)}.terminal-stage{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden}.terminal-stage :global(.pane:not(.maximised)){flex:1;min-height:0;border:0;border-radius:0;box-shadow:none}.empty{display:flex;flex-direction:column;align-items:center;justify-content:safe center;text-align:center;padding:24px;flex:1;min-height:0;overflow:auto;color:var(--muted)}.empty-icon{font:500 2.2rem var(--mono);color:var(--accent-text)}.empty .unread-why{color:var(--bad);overflow-wrap:anywhere}.empty[role=status] p{max-width:60ch}.empty h2{font:500 1.6rem var(--serif);color:var(--ink);margin:12px 0}.empty>p{font-size:0.875rem;max-width:55ch;margin:0 0 20px}.create-form{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;width:100%;text-align:left;align-items:start}.create-form label{display:grid;gap:6px;font-size:0.875rem}.create-form input,.create-form select{width:100%;min-width:0}.create-form p{grid-column:1/-1;font-size:0.875rem;color:var(--muted);line-height:1.5;margin:0 0 16px;font-variant-numeric:tabular-nums}.workspace-notice{margin:0;padding:8px 12px;background:var(--tint);font-size:0.875rem;flex-shrink:0;display:flex;align-items:center;gap:8px;justify-content:space-between}.workspace-notice button{border:0;background:none;text-decoration:underline;cursor:pointer;white-space:nowrap;color:inherit;font:inherit}.bad{color:var(--bad)}.dialog-copy,.setup-notice p,.shortcut-help p{font-size:0.875rem;color:var(--muted);line-height:1.6;margin:0}.setup-notice{border:1px solid var(--line);border-left:3px solid var(--accent);padding:12px;border-radius:8px}.setup-notice pre{font-size:0.875rem;white-space:pre-wrap;overflow-wrap:anywhere}h3{font-size:0.875rem;margin:0 0 8px}.shortcut-help p+p{margin-top:8px}
+  .creation-error{color:var(--bad)!important}
 
   .end-options{display:grid;gap:12px;margin-top:16px;font-size:0.875rem}.end-options .option{display:grid;gap:4px}.end-options label{display:flex;align-items:flex-start;gap:8px;line-height:1.5;cursor:pointer}.end-options input{flex:none;width:16px;height:16px;min-height:0;margin:2px 0 0;padding:0;border:0;background:none;accent-color:var(--accent)}.end-options p,.end-options a{margin:0;font-size:0.875rem;line-height:1.6;color:var(--muted)}.end-options p{margin-left:24px}.end-options a{justify-self:start;color:var(--accent-text)}.factory-end{margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:8px}.factory-end legend{padding:0 4px;font-size:0.875rem;font-weight:600;overflow-wrap:anywhere}.factory-end .option+.option{margin-top:8px}
   .mobile-label{display:none}
   .viewport-debug{position:fixed;top:4px;right:4px;z-index:200;margin:0;padding:4px 6px;max-width:calc(100vw - 8px);white-space:pre-wrap;font:14px/1.3 var(--mono);color:#fff;background:rgb(0 0 0 / .72);border-radius:4px;pointer-events:none;user-select:none}
-  @media(max-height:500px) and (pointer:coarse) and (orientation:landscape){.workspace-toolbar{padding-top:0;padding-bottom:0}}
   .workspace.resizing{cursor:col-resize;user-select:none}
   .plan-slot{display:inline-flex;align-items:center;min-width:0}.plan-slot:empty{display:none}
-  @media(max-width:650px){.workspace{border-radius:8px}.workspace-toolbar{gap:6px;padding:5px 6px}.workspace-title h1{display:none}.workspace-actions>button[aria-controls="terminal-sessions"]{max-width:52px;white-space:normal;line-height:1.1}.quick-machine{padding:4px 7px;min-width:28px}.workspace-toolbar .find-machine{display:none}.workspace-title>a{padding:3px}.workspace-actions{gap:4px}.workspace-actions .btn{padding:5px 7px;min-height:32px;font-size:0.875rem}.workspace-actions .count,.workspace-actions .wide-label{display:none}.workspace-actions .mobile-label{display:inline}.empty{padding:20px 14px}.empty h2{font-size:1.35rem}.create-form{grid-template-columns:minmax(0,1fr)}.create-form p{grid-column:1}.workspace-notice{font-size:0.875rem;padding:5px 8px}}
+  @media(max-width:650px){.workspace-actions .wide-label{display:none}.workspace-actions .mobile-label{display:inline}.empty{padding:20px 14px}.empty h2{font-size:1.35rem}.create-form{grid-template-columns:minmax(0,1fr)}.create-form p{grid-column:1}.workspace-notice{padding:5px 8px}}
   /* Gaffer's super focus on a phone, held upright or sideways: even the workspace frame and toolbar give their room to
      the conversation. */
   @media (max-width:650px), (max-height:500px) and (pointer:coarse) and (orientation:landscape){
     .workspace:has(:global(.session-screen.focus)){border:0;border-radius:0;background:var(--bg)}
-    .workspace:has(:global(.session-screen.focus))>.workspace-toolbar{display:none}
+    .workspace:has(:global(.session-screen.focus)) .workspace-toolbar{display:none}
   }
-  @media(pointer:coarse){.workspace-actions .btn{min-height:40px;min-width:40px}.quick-machine{min-width:40px}.workspace-toolbar .find-machine{min-height:40px}.workspace-title>a{display:inline-flex;align-items:center;justify-content:center;min-width:40px;min-height:40px;box-sizing:border-box}}
-  /* A touch tablet (wider than a phone, not a phone held sideways): the toolbar's targets are 44 px, as everything around the session screen. */
-  @media(pointer:coarse) and (min-width:651px) and (max-width:1366px) and (min-height:501px){.workspace-actions .btn,.workspace-toolbar .find-machine,.quick-machine{min-height:44px;min-width:44px}.workspace-title>a{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;padding:0;box-sizing:border-box}}
+  @media(pointer:coarse){.panel-toggle{width:44px;height:44px}.workspace-actions .btn{min-height:44px;min-width:44px}}
 
- @media(max-width:650px){.details-toggle{min-width:44px;min-height:44px;padding:0;justify-content:center}.details-toggle span{display:none}}
- @media(pointer:coarse){.details-toggle{min-height:44px}}
+  /* Under 700 px of row the icon stands for the word. */
+  @container session-head (max-width:700px){.details-toggle{min-width:36px;padding:0;justify-content:center}.details-toggle span{display:none}}
+  @media(max-width:650px){.details-toggle{padding:0;justify-content:center}.details-toggle span{display:none}}
+  @media(pointer:coarse){.details-toggle{min-height:44px;min-width:44px}}
 
   .terminal-fields { display:grid; min-width:0; gap:10px }
   .terminal-fields.configuration { padding:18px; border-radius:12px; background:var(--card) }

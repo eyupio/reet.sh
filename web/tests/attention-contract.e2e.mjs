@@ -78,7 +78,7 @@ async function factoryPoll(page,reads){
  await expect.poll(async()=>{if(reads()===n)await page.evaluate(()=>window.__poll(5000));return reads()}).toBe(n+1)
 }
 const sidebar=page=>page.getByRole('complementary',{name:'Session navigation'})
-async function showSidebar(page){if(await sidebar(page).count()===0)await page.locator('.workspace-actions').getByRole('button',{name:/^(Sessions|Show sessions)/}).click()}
+async function showSidebar(page){if(await sidebar(page).count()===0)await page.getByRole('button',{name:'Sessions panel',exact:true}).click()}
 async function sidebarCount(page,n){
  const badge=sidebar(page).locator('header .need-badge')
  await expect(badge).toHaveText(String(n))

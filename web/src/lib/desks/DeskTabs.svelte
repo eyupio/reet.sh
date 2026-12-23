@@ -2,19 +2,22 @@
   import { tick } from 'svelte'
   import { projectColourHex, type ProjectColour } from '../projectColour'
   import { stripHiddenChars } from '../terminal/api'
+  import { keyLabels } from '../terminal/shortcuts'
   import DeskMenu from './DeskMenu.svelte'
   import type { Tab } from './tree'
 
   // The desk's tab bar: flat tabs with a colour marker, and an underline in the tab's colour on the current one. Click to
   // switch; double-click or F2 to rename in place; drag to reorder; a menu (right-click, Shift+F10 or ⋮) with Rename,
   // Colour, Duplicate tab and Close tab; + opens a menu: New shell, Start an agent, Add a running session. A hidden tab whose shell waits for the person carries a mark.
-  let { tabs, active, panelId, waiting, full = false, adding = true, menuOpen = false, onselect, onrename, oncolour, onduplicate, onclose, onreorder, onnew }: {
+  let { tabs, active, panelId, waiting, wanted = $bindable(0), full = false, adding = true, menuOpen = false, onselect, onrename, oncolour, onduplicate, onclose, onreorder, onnew }: {
     tabs: Tab[]
     active: string
     /** The id of the element the tabs control. */
     panelId: string
     /** Tabs whose shell is waiting for the person. */
     waiting: ReadonlySet<string>
+    /** The width the tabs and + would take with nothing cut, for the row they share with the tools. */
+    wanted?: number
     /** At the 20-tab limit: + and Duplicate are off. */
     full?: boolean
     /** + is offered (not on a template). */
@@ -30,7 +33,17 @@
     onnew: (opener: HTMLElement) => void
   } = $props()
 
-  let bar = $state<HTMLElement>()
+  let bar = $state<HTMLElement>(), strip = $state<HTMLElement>(), barWidth = $state(0)
+  $effect(() => { void [order, renaming, waiting, adding, barWidth]; if (bar && strip) wanted = strip.scrollWidth + bar.offsetWidth - strip.offsetWidth })
+  // The tab in use is brought into a strip that is scrolled away from it.
+  $effect(() => {
+    void barWidth
+    const at = tabButton(active)?.parentElement
+    if (!strip || !at) return
+    const box = strip.getBoundingClientRect(), t = at.getBoundingClientRect()
+    if (t.left < box.left) strip.scrollLeft += t.left - box.left
+    else if (t.right > box.right) strip.scrollLeft += t.right - box.right
+  })
   const label = (t: Tab) => t.name || 'Untitled'
   const tabButton = (id: string) => bar?.querySelector<HTMLElement>(`[data-tab="${CSS.escape(id)}"] [role=tab]`)
 
@@ -120,9 +133,9 @@
   function cancelDrag() { drag = null; dragging = ''; preview = null }
 </script>
 
-<div class="bar" bind:this={bar} data-keeps-focus>
+<div class="bar" bind:this={bar} bind:clientWidth={barWidth} data-keeps-focus>
   <!-- The tab list owns only the tabs (aria-owns), so each tab's ⋮ button beside it is not inside the list. -->
-  <div class="tabs">
+  <div class="tabs" bind:this={strip}>
     <span role="tablist" aria-label="Tabs" aria-owns={order.filter(t => t.id !== renaming).map(t => `desk-tab-${t.id}`).join(' ')}></span>
     {#each order as t (t.id)}
       {@const on = t.id === active}
@@ -146,7 +159,7 @@
       </div>
     {/each}
   </div>
-  {#if adding}<button type="button" class="add" aria-label="New tab" aria-haspopup="menu" aria-expanded={menuOpen} title={full ? 'A desk holds at most 20 tabs.' : 'New tab · Alt+Shift+T'} disabled={full} onclick={event => onnew(event.currentTarget as HTMLElement)}>+</button>{/if}
+  {#if adding}<button type="button" class="add" aria-label="New tab" aria-haspopup="menu" aria-expanded={menuOpen} title={full ? 'A desk holds at most 20 tabs.' : `New tab · ${$keyLabels.newTab}`} disabled={full} onclick={event => onnew(event.currentTarget as HTMLElement)}>+</button>{/if}
 </div>
 
 {#if menu && menuTab}
@@ -161,14 +174,14 @@
 {/if}
 
 <style>
-  .bar { flex: none; display: flex; align-items: flex-end; gap: 2px; padding: 0 10px; border-bottom: 1px solid var(--line); min-height: 40px; }
-  .tabs { display: flex; align-items: flex-end; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .bar { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 2px; height: 100%; }
+  .tabs { display: flex; align-self: stretch; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
   .tabs::-webkit-scrollbar { display: none; }
-  .tab { position: relative; display: flex; align-items: center; flex: none; border-bottom: 2px solid transparent; margin-bottom: -1px; }
-  .tab.on { border-bottom-color: var(--tc); }
-  .tab.on:not([data-colour]) { border-bottom-color: var(--accent); }
+  .tab { position: relative; display: flex; align-items: center; flex: none; }
+  .tab.on { box-shadow: inset 0 -2px 0 var(--tc); }
+  .tab.on:not([data-colour]) { box-shadow: inset 0 -2px 0 var(--accent); }
   .tab.dragging { opacity: 0.7; }
-  .tab [role='tab'] { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 6px 4px 6px 12px; border: 0; background: none; color: var(--muted); font-size: 14px; white-space: nowrap; cursor: pointer; touch-action: pan-x pan-y; user-select: none; }
+  .tab [role='tab'] { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 4px 4px 4px 10px; border: 0; background: none; color: var(--muted); font-size: 14px; white-space: nowrap; cursor: pointer; touch-action: pan-x pan-y; user-select: none; }
   .tab.on [role='tab'] { color: var(--ink); font-weight: 600; }
   .tab [role='tab']:hover { color: var(--ink); }
   .tab [role='tab']:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; border-radius: 6px; }
@@ -179,7 +192,7 @@
   .tab:hover .more, .tab.on .more, .more:focus-visible, .more[aria-expanded='true'] { opacity: 1; }
   .more:hover { color: var(--ink); background: var(--line-soft); }
   .rename { min-height: 30px; margin: 4px 6px; padding: 2px 8px; width: 18ch; font-weight: 600; }
-  .add { flex: none; min-width: 36px; min-height: 36px; margin-bottom: 1px; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 20px; line-height: 1; cursor: pointer; }
+  .add { flex: none; min-width: 32px; min-height: 32px; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 20px; line-height: 1; cursor: pointer; }
   .add:hover:not(:disabled) { color: var(--ink); background: var(--line-soft); }
   .add:disabled { color: var(--faint); cursor: default; }
   @media (pointer: coarse) {

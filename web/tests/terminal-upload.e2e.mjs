@@ -93,6 +93,12 @@ async function open({ uploads = true, uploadsOff = false, hold = false, delay = 
   return { context, page, errors, inputs, received, pane, send, release: () => release(), closeSocket, stats: () => ({ fulfilSucceeded, fulfilFailed, fulfilOrder }) }
 }
 
+// The tools with a key of their own are in Session actions.
+async function tool(page, name) {
+  await page.getByRole('button', { name: 'Session actions', exact: true }).click()
+  await page.getByRole('dialog', { name: 'Session actions', exact: true }).getByRole('button', { name, exact: true }).click()
+}
+
 async function pickFiles(page, files) {
   await page.locator('input[type=file]').setInputFiles(files)
 }
@@ -223,7 +229,7 @@ const wireText = inputs => inputs.join('').replace(/\x1b\[200~/g, '').replace(/\
   const { context, page, errors, inputs, received, release } = await open({ hold: true })
   await pickFiles(page, { name: 'scroll.png', mimeType: 'image/png', buffer: png })
   await expect.poll(() => received.length).toBe(1)
-  await page.getByRole('button', { name: 'Earlier output', exact: true }).click()
+  await tool(page, 'Earlier output')
   await expect(page.getByRole('region', { name: 'Earlier terminal output' })).toBeVisible()
   release()
   await expect(page.getByText(/Uploaded\. Return to live output before inserting\. Paste the path:/)).toBeVisible()
@@ -238,10 +244,11 @@ const wireText = inputs => inputs.join('').replace(/\x1b\[200~/g, '').replace(/\
 {
   // Uploads off: the control says so and an image drop sends nothing.
   const { context, page, errors, inputs, received } = await open({ uploadsOff: true })
-  const attach = page.getByRole('button', { name: 'Attach image', exact: true })
+  await page.getByRole('button', { name: 'Session actions', exact: true }).click()
+  const attach = page.getByRole('dialog', { name: 'Session actions', exact: true }).getByRole('button', { name: /^Attach/ })
   await expect(attach).toBeDisabled()
   await expect(attach).toHaveAttribute('title', 'Image uploads are off on this machine.')
-  await expect(page.getByText('Image uploads are off on this machine.', { exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
   await dropFile(page, { name: 'off.png', type: 'image/png', bytes: [...png] })
   await expect(page.getByText('Image uploads are off on this machine.', { exact: true }).first()).toBeVisible()
   expect(received.length).toBe(0)
@@ -252,16 +259,20 @@ const wireText = inputs => inputs.join('').replace(/\x1b\[200~/g, '').replace(/\
 }
 
 {
-  // No upload capability: the control is absent and the update sentence explains why.
+  // No upload capability: the control is off and the update sentence explains why.
   const { context, page, errors, inputs, received } = await open({ uploads: false })
-  await expect(page.getByRole('button', { name: 'Attach image', exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Session actions', exact: true }).click()
+  const attach = page.getByRole('dialog', { name: 'Session actions', exact: true }).getByRole('button', { name: /^Attach/ })
+  await expect(attach).toBeDisabled()
+  await expect(attach).toHaveAttribute('title', 'Update reet on that machine to attach images.')
+  await page.keyboard.press('Escape')
   await dropFile(page, { name: 'old.png', type: 'image/png', bytes: [...png] })
   await expect(page.getByText('Update reet on that machine to attach images.', { exact: true })).toBeVisible()
   expect(received.length).toBe(0)
   expect(inputs.join('')).toBe('')
   expect(errors).toEqual([])
   await context.close()
-  console.log('No capability: no Attach button, one update sentence, and no upload request.')
+  console.log('No capability: Attach off with the update sentence, and no upload request.')
 }
 
 {
@@ -297,13 +308,13 @@ const wireText = inputs => inputs.join('').replace(/\x1b\[200~/g, '').replace(/\
   // still wins and pastes as text.
   const { context, page, errors, inputs, received } = await open({ delay: 100 })
   await page.evaluate(bytes => window.__setClipboardImage(bytes), [...png])
-  await page.getByRole('button', { name: 'Paste', exact: true }).click()
+  await tool(page, 'Paste')
   await expect(page.getByText('Uploaded and inserted the path.', { exact: true })).toBeVisible()
   expect(received.length).toBe(1)
   expect(received[0].contentType).toBe('image/png')
   expect(wireText(inputs)).toBe(` ${uploadPath(0)} `)
   await page.evaluate(() => window.__setClipboardText('typed clipboard text'))
-  await page.getByRole('button', { name: 'Paste', exact: true }).click()
+  await tool(page, 'Paste')
   await expect.poll(() => inputs.join('')).toContain('typed clipboard text')
   expect(received.length).toBe(1)
   expect(errors).toEqual([])

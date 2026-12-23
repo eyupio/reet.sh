@@ -11,6 +11,8 @@ export const terminalIconPaths = {
   commands:'M5 4L1 8l4 4M11 4l4 4-4 4M9 2L7 14',
   appearance:'M3 2v12M8 2v12M13 2v12M1 5h4M6 11h4M11 6h4',
   history:'M2 3v5h5M2 8a6 6 0 1 1 2 5M8 4v5l3 1',
+  splitRight:'M1.5 2.5h13v11h-13zM8 2.5v11',
+  splitDown:'M1.5 2.5h13v11h-13zM1.5 8h13',
   expand:'M1 6V1h5M10 1h5v5M15 10v5h-5M6 15H1v-5',
   contract:'M6 1v5H1M10 1v5h5M15 10h-5v5M1 10h5v5',
   interrupt:'M4 4h8v8H4z',

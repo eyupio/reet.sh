@@ -150,7 +150,7 @@ try {
   if (run('desktop')) {
     // On a mouse screen Ctrl+Enter sends, and focus goes back to the terminal.
     const { page, inputs, context, drop } = await open({ width: 1360, height: 900, touch: false, session: 't2' })
-    await page.locator('.terminal-toolbar').getByRole('button', { name: /^Compose/ }).click()
+    await page.getByRole('toolbar', { name: /^Terminal tools for/ }).getByRole('button', { name: /^Compose/ }).click()
     await expect(sheet(page).getByText('Message for the shell')).toBeVisible()
     await field(page).fill('ls -la')
     await page.keyboard.press('Control+Enter')
@@ -159,7 +159,7 @@ try {
     await expect.poll(() => page.evaluate(() => document.activeElement?.classList.contains('xterm-helper-textarea'))).toBe(true)
 
     // The connection goes while the box is open: nothing can be sent, and the text is kept.
-    await page.locator('.terminal-toolbar').getByRole('button', { name: /^Compose/ }).click()
+    await page.getByRole('toolbar', { name: /^Terminal tools for/ }).getByRole('button', { name: /^Compose/ }).click()
     await field(page).fill('still here')
     drop()
     await expect(sheet(page).getByText('Reconnect before sending. Your text is kept.')).toBeVisible()

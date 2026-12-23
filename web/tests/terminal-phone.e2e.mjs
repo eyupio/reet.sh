@@ -105,8 +105,17 @@ try{
  for(const size of [{width:1360,height:900,touch:false},{width:390,height:844,touch:true},{width:844,height:390,touch:true},{width:820,height:1180,touch:true}]){
   const f=await open({...size,mouse:true}),p=f.page
   const earlier=p.getByRole('button',{name:'Earlier output',exact:true})
-  const button=await earlier.boundingBox(),tools=await p.locator('.terminal-toolbar').boundingBox()
-  expect(button.x+button.width).toBeLessThanOrEqual(tools.x+tools.width)
+  // A phone's terminal has its own row of tools, with this one in reach. Elsewhere it is in the session's menu.
+  const own=size.width<=650||size.height<=500
+  if(own){
+   const button=await earlier.boundingBox(),tools=await p.locator('.terminal-toolbar').boundingBox()
+   expect(button.x+button.width).toBeLessThanOrEqual(tools.x+tools.width)
+  }
+  // Presses the tool, having read which of the two it will do.
+  const toggle=async open=>{
+   if(!own)await p.getByRole('button',{name:'Session actions',exact:true}).click()
+   await expect(earlier).toHaveAttribute('aria-pressed',String(open));await earlier.click()
+  }
   const grid=p.locator('.xterm-screen')
   const wheelInputs=()=>f.inputs.join('').match(/\x1b\[<6[45];/g)?.length||0
   const swipe=async(points=1,horizontal=false)=>{
@@ -129,7 +138,7 @@ try{
    expect(f.inputs.join('')).not.toMatch(/\x1b\[[AB]/)
   }
   await expect(p.getByRole('region',{name:'Earlier terminal output',exact:true})).toHaveCount(0)
-  await earlier.click()
+  await toggle(false)
   const output=p.getByRole('region',{name:'Scrollable terminal output',exact:true})
   await expect(output).toContainText('saved output 399')
   const before=f.inputs.length
@@ -138,19 +147,17 @@ try{
   expect(await output.evaluate(e=>e.scrollHeight>e.clientHeight)).toBe(true)
   expect(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
   // The Earlier output control toggles on a phone too: a second press returns the live screen, a third opens it again.
-  await expect(earlier).toHaveAttribute('aria-pressed','true')
-  await earlier.click()
-  await expect(earlier).toHaveAttribute('aria-pressed','false')
+  await toggle(true)
   await expect(p.getByRole('region',{name:'Earlier terminal output',exact:true})).toHaveCount(0)
-  await earlier.click()
+  await toggle(false)
   await expect(output).toContainText('saved output 399')
-  await earlier.click()
+  await toggle(true)
   await expect(p.getByRole('region',{name:'Earlier terminal output',exact:true})).toHaveCount(0)
   await p.reload();await expect(f.pane).toHaveAttribute('data-connection-state','live')
   expect(f.sockets()).toBe(2)
-  await earlier.click()
+  await toggle(false)
   await expect(output).toContainText('saved output 0')
-  await earlier.click()
+  await toggle(true)
   await expect(p.getByRole('region',{name:'Earlier terminal output',exact:true})).toHaveCount(0)
   expect(f.errors).toEqual([])
   await f.context.close()
@@ -565,7 +572,7 @@ try{
   const more=p.getByRole('group',{name:'More terminal keys',exact:true})
   await more.getByRole('button',{name:'Send Home',exact:true}).click()
   await expect.poll(()=>tab.inputs.at(-1)).toBe('\x1b[H')
-  for(const selector of ['.terminal-toolbar button','.mobile-keys button','.pane>header .controls>button,.session-menu>summary','.pane>footer button'])await targetsAtLeast(p,selector,44,`${width}x${height}`)
+  for(const selector of ['.session-screen .identity-row button','.mobile-keys button'])await targetsAtLeast(p,selector,44,`${width}x${height}`)
   expect(await p.locator('.key-tray button').evaluateAll(els=>els.filter(e=>e.scrollWidth>e.clientWidth+1).map(e=>e.textContent.trim()))).toEqual([])
   expect(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
   expect(tab.errors).toEqual([])
@@ -593,12 +600,11 @@ try{
   const p=desk.page
   await expect(p.locator('.xterm-rows')).toHaveCSS('font-size','14px')
   if(width>650){
-  await expect(p.locator('.pane>header')).toHaveCSS('padding','7px 12px')
-  await expect(p.locator('.terminal-toolbar')).toHaveCSS('padding','4px 8px')
-  await expect(p.locator('.screen-frame')).toHaveCSS('padding','12px 12px 8px 16px')
-  await expect(p.locator('.terminal-toolbar')).toHaveCSS('mask-image','none')
+  // The session's row has its tools and its state, so the terminal is all there is of the pane.
+  await expect(p.locator('.pane>header,.pane>footer,.terminal-toolbar')).toHaveCount(0)
+  await expect(p.getByRole('toolbar',{name:/^Terminal tools for /})).toBeVisible()
+  await expect(p.locator('.status-bar')).toBeVisible()
   await expect(p.locator('.mobile-keys')).toBeHidden()
-  await expect(p.locator('.pane>footer')).toBeVisible()
   await expect(p.locator('.tool-rows')).toHaveCount(0)
   }
   if(width===1360){
@@ -610,13 +616,13 @@ try{
    await settle(p);expect(desk.frames.length).toBe(before+2)
   }
   // No keyboard focus layout without a touch screen, even when the visual viewport shrinks.
-  await p.getByRole('button',{name:'Focus terminal',exact:true}).click()
+  await p.locator('.xterm-screen').click()
   await p.evaluate(height=>window.__keyboard(height),Math.round(height*.55))
   await settle(p)
   await expect(p.locator('.site-header')).toBeVisible()
   await expect(p.locator('.workspace-toolbar')).toBeVisible()
   await p.evaluate(()=>window.__keyboard(null))
-  await p.getByRole('button',{name:'Maximise',exact:true}).click()
+  await p.locator('.xterm-screen').click();await p.keyboard.press('Alt+Shift+M')
   await expect(p.locator('.maximise-hint')).toBeVisible()
   const maxBox=await box(p,'.pane')
   expect(Math.round(maxBox.top)).toBe(width>650?12:0)

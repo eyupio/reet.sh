@@ -47,7 +47,7 @@ func TestEnsureCreatesPrivateLayout(t *testing.T) {
 		t.Fatalf("config: %v %v", info, err)
 	}
 	config := readFile(t, layout.Config)
-	if !strings.Contains(config, "history-limit 5000") || strings.Contains(config, "source-file") {
+	if !strings.Contains(config, "history-limit 10000") || strings.Contains(config, "source-file") {
 		t.Fatal("tmux config is not minimal")
 	}
 	if !strings.Contains(config, "set -gq allow-passthrough off") {

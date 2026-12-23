@@ -56,20 +56,18 @@ await page.routeWebSocket('**/api/v2/terminal/socket',socket=>{
 const pane=page.locator('.pane'),screen=page.getByRole('region',{name:'Remote terminal screen',exact:true})
 async function live(){await expect(pane).toHaveAttribute('data-connection-state','live')}
 try {
- // Both empty-state actions open settings; cancelling never creates or switches sessions.
+ // Both starts open settings; cancelling never creates or switches sessions.
+ const openForm=async()=>{await page.getByRole('button',{name:'New session',exact:true}).click();await page.getByRole('button',{name:'Terminal session',exact:true}).click()}
  await page.goto(`${base}/sessions?view=terminal`)
  await expect(page.getByRole('heading',{name:'Pick up where you left off'})).toBeVisible()
- await expect(page.locator('.ended .create-form')).toHaveCount(0)
- await page.getByRole('button',{name:'✦ Start a new agent session',exact:true}).click()
+ await page.getByRole('button',{name:'Start an agent…',exact:true}).click()
  await expect(page.getByRole('region',{name:'Start an agent'})).toBeVisible()
  await page.keyboard.press('Escape')
  const terminalDialog=page.getByRole('region',{name:'New terminal session'})
- for(const button of ['New session','✦ Start a new Terminal session']){
-  await page.getByRole('button',{name:button,exact:true}).click()
-  if(button==='New session'){
-   await expect(page.getByRole('region',{name:'New session'})).toBeVisible()
-   await page.getByRole('button',{name:'Terminal session',exact:true}).click()
-  }
+ {
+  await page.getByRole('button',{name:'New session',exact:true}).click()
+  await expect(page.getByRole('region',{name:'New session'})).toBeVisible()
+  await page.getByRole('button',{name:'Terminal session',exact:true}).click()
   await expect(terminalDialog).toBeVisible()
   await expect(terminalDialog.getByLabel('Machine',{exact:true})).toHaveValue('')
   await expect(terminalDialog.getByRole('button',{name:'New terminal',exact:true})).toBeDisabled()
@@ -79,10 +77,10 @@ try {
  }
  await expect(page.getByRole('heading',{name:'Pick up where you left off'})).toBeVisible()
  expect(writes).toHaveLength(0)
- // A missing/ended session gets the same two actions. Machine/folder drafts stay local until confirmation.
+ // A missing/ended session gets the same page. Machine/folder drafts stay local until confirmation.
  await page.goto(`${base}/sessions?view=terminal&agent=${agentA}&session=removed-session`)
  await expect(page.getByRole('heading',{name:'This session has ended',exact:true})).toBeVisible()
- await page.getByRole('button',{name:'✦ Start a new Terminal session',exact:true}).click()
+ await openForm()
  await terminalDialog.getByLabel('Machine',{exact:true}).selectOption(agentB)
  await terminalDialog.getByLabel('Folder',{exact:true}).fill('relative/path')
  await expect(terminalDialog.getByRole('button',{name:'New terminal',exact:true})).toBeDisabled()
@@ -111,7 +109,7 @@ try {
  await expect(terminalDialog.getByText(/The creation is unconfirmed/)).toBeVisible()
  await expect(terminalDialog.getByLabel('Folder',{exact:true})).toBeDisabled()
  await page.getByRole('button',{name:'Cancel'}).click()
- await page.getByRole('button',{name:'✦ Start a new Terminal session',exact:true}).click()
+ await openForm()
  await terminalDialog.getByLabel('Machine',{exact:true}).selectOption(agentB)
  await expect(terminalDialog.getByLabel('Folder',{exact:true})).toHaveValue('/srv/project with spaces')
  await terminalDialog.getByRole('button',{name:'Retry creation',exact:true}).click()
@@ -176,6 +174,33 @@ try {
  expect(sessions.find(item=>item.id===sessionA)).toEqual(agentSessionBefore)
  await page.unroute('**/api/v2/terminal/sessions',machineRoute)
 
+ // Sessions with nothing open: a machine's card opens a shell there at once, in the folder its last shell used. A second
+ // click of a double-click is the same press, and a machine that cannot take a shell says why on its card.
+ const cardCreates=[]
+ const cardRoute=async route=>{
+  if(route.request().method()==='GET')return route.fallback()
+  const body=route.request().postDataJSON();cardCreates.push(body)
+  const created={id:`card-shell-${cardCreates.length}000000001`,agentId:body.agentId,title:body.title,dir:body.dir,state:'running',createdAt:Date.now()+cardCreates.length,updatedAt:now,exitCode:null}
+  sessions.push(created)
+  return route.fulfill({json:created})
+ }
+ await page.route('**/api/v2/terminal/sessions',cardRoute)
+ sessions.push({id:'session-last-shell000001',agentId:agentB,title:'Old shell',dir:'/srv/app',state:'exited',createdAt:Date.now(),updatedAt:now,exitCode:0})
+ machines.push({agentId:'connector-attic000000001',host:'attic-pi',ready:false,serverEnabled:true,capabilities:{osUser:'pi',terminalEnabled:true,terminalControl:true,readiness:'ready'}})
+ await page.goto(`${base}/sessions?view=terminal`)
+ const cards=page.getByRole('region',{name:'Open a shell on',exact:true}).getByRole('button')
+ await expect(cards.filter({hasText:'attic-pi'})).toBeDisabled()
+ await expect(cards.filter({hasText:'attic-pi'})).toContainText('attic-pi is not reporting. Try again once it is back.')
+ await expect(page.locator('.status-bar')).toContainText('3 of 4 machines online')
+ await cards.filter({hasText:'build-server'}).dblclick()
+ await live()
+ expect(cardCreates).toHaveLength(1)
+ expect(cardCreates[0]).toMatchObject({agentId:agentB,dir:'/srv/app'})
+ expect(cardCreates[0].tool).toBeUndefined()
+ expect(new URL(page.url()).searchParams.get('session')).toBe('card-shell-1000000001')
+ machines.pop()
+ await page.unroute('**/api/v2/terminal/sessions',cardRoute)
+
  // A failed Open terminal says so and keeps the intent in the address: reloading retries a shell, never the running agent session.
  const failedCreates=[]
  await page.route('**/api/v2/terminal/sessions',async route=>{
@@ -206,7 +231,7 @@ try {
  // An unavailable machine is visible but cannot start a terminal; another machine remains selectable.
  machines[0].ready=false
  await page.goto(`${base}/sessions?view=terminal&agent=${agentA}&session=removed-session`)
- await page.getByRole('button',{name:'✦ Start a new Terminal session',exact:true}).click()
+ await openForm()
  await expect(terminalDialog.getByLabel('Machine',{exact:true})).toHaveValue(agentA)
  await expect(terminalDialog.getByRole('button',{name:'New terminal',exact:true})).toBeDisabled()
  await terminalDialog.getByLabel('Machine',{exact:true}).selectOption(agentB)
@@ -214,8 +239,7 @@ try {
  await page.getByRole('button',{name:'Cancel'}).click()
  // The compact actions and settings stay within a phone viewport.
  await page.setViewportSize({width:390,height:844})
- await expect(page.getByRole('button',{name:'✦ Start a new Terminal session',exact:true})).toBeVisible()
- await page.getByRole('button',{name:'✦ Start a new Terminal session',exact:true}).click()
+ await openForm()
  await expect(terminalDialog).toBeVisible()
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
  await page.keyboard.press('Escape')

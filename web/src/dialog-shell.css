@@ -12,6 +12,8 @@
    track; scrollbar-gutter keeps the layout still as that scrollbar goes. On a touch screen or a phone the page also
    cannot be dragged behind the dialog. */
 html:has(dialog[data-shell][open]) { overflow: hidden; overscroll-behavior: none; scrollbar-gutter: stable; }
+/* A desk and Sessions fill the window and have no scrollbar: room kept for one would change the size of every open shell. */
+html:is([data-desk-screen], :has(.workspace-body)):has(dialog[data-shell][open]) { scrollbar-gutter: auto; }
 @media (pointer: coarse), (max-width: 559.98px) {
   dialog[data-shell] [data-shell-foot] { bottom: 0; }
   dialog[data-shell], dialog[data-shell] [data-shell-body] { overscroll-behavior: contain; }

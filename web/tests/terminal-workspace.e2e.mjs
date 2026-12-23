@@ -89,7 +89,9 @@ async function bounds(width,height){
 }
 // ── The sessions panel docks beside the terminal: never over it, resizable, and shrinkable to a mini rail ──
 const panel=page.locator('aside#terminal-sessions.session-sidebar'),rail=page.getByRole('complementary',{name:'Session rail',exact:true}),separator=page.getByRole('separator',{name:'Resize session navigation'})
-const sessionsButton=page.locator('.workspace-actions button[aria-controls="terminal-sessions"]')
+const sessionsButton=page.locator('.workspace-toolbar button[aria-controls="terminal-sessions"]')
+// The rest of a terminal's tools are in words in the session's menu.
+async function menuTool(name){await page.getByRole('button',{name:'Session actions',exact:true}).click();await page.getByRole('dialog',{name:'Session actions',exact:true}).getByRole('button',{name,exact:true}).click()}
 const quiet=()=>page.waitForTimeout(450)
 // The terminal pane and the docked panel (or rail) never share a pixel, the terminal ends inside the window, and nothing scrolls sideways.
 async function besideTerminal(side){
@@ -133,10 +135,10 @@ async function dockedPanel(){
  await expect(separator).toHaveAttribute('aria-valuemax',String(Math.min(480,Math.floor((body.width-8)*.4))))
  await expect(separator).toHaveAttribute('aria-valuemin','64')
  await expect(separator).toHaveAttribute('aria-orientation','vertical')
- // keyboard resize: arrows move 16 px, End is the widest, double-click resets to 280
- await separator.dblclick();await expect(separator).toHaveAttribute('aria-valuenow','280')
- await separator.focus();await separator.press('ArrowRight');await expect(separator).toHaveAttribute('aria-valuenow','296')
- await separator.press('ArrowLeft');await separator.press('ArrowLeft');await expect(separator).toHaveAttribute('aria-valuenow','264')
+ // keyboard resize: arrows move 16 px, End is the widest, double-click resets to 248
+ await separator.dblclick();await expect(separator).toHaveAttribute('aria-valuenow','248')
+ await separator.focus();await separator.press('ArrowRight');await expect(separator).toHaveAttribute('aria-valuenow','264')
+ await separator.press('ArrowRight');await separator.press('ArrowLeft');await expect(separator).toHaveAttribute('aria-valuenow','264')
  expect(Math.round((await panel.boundingBox()).width)).toBe(264)
  await separator.press('End');await expect(separator).toHaveAttribute('aria-valuenow','480')
  // Home is the smallest: the mini rail; Right from the rail opens the panel at its 240 px minimum.
@@ -185,7 +187,7 @@ async function dockedPanel(){
  await page.evaluate(k=>localStorage.setItem(k,JSON.stringify({open:true,width:220})),key)
  await page.reload();await live();await expect(panel).toBeVisible();await expect(separator).toHaveAttribute('aria-valuenow','240')
  await page.evaluate(k=>localStorage.setItem(k,'{broken'),key)
- await page.reload();await live();await expect(panel).toBeVisible();await expect(separator).toHaveAttribute('aria-valuenow','280')
+ await page.reload();await live();await expect(panel).toBeVisible();await expect(separator).toHaveAttribute('aria-valuenow','248')
  // A window between 600 and 767 px keeps the drawer by default (closed on arrival, over the terminal, no separator);
  // Keep open, in the drawer, docks it, and that choice is saved.
  await page.evaluate(k=>localStorage.removeItem(k),key)
@@ -222,7 +224,7 @@ async function dockedPanel(){
  await page.mouse.move(tabletGrip.x+tabletGrip.width/2,tabletGrip.y+100);await page.mouse.down();await page.mouse.move(tabletGrip.x+400,tabletGrip.y+100,{steps:6});await page.mouse.up()
  await expect(separator).toHaveAttribute('aria-valuenow',tabletMax);await expect(separator).toHaveAttribute('aria-valuemax',tabletMax)
  expect((await pane.boundingBox()).width).toBeGreaterThanOrEqual((tabletBody.width-8)*.6-1);await besideTerminal(panel)
- await separator.dblclick();await expect(separator).toHaveAttribute('aria-valuenow','280')
+ await separator.dblclick();await expect(separator).toHaveAttribute('aria-valuenow','248')
  // With Keep open off, the rail docks, and expanding it (Expand, or dragging it out) docks the panel and turns Keep open on.
  await keep.click();await expect(keep).toHaveAttribute('aria-pressed','false')
  await panel.getByRole('button',{name:'Shrink sessions to a mini rail',exact:true}).click();await expect(rail).toBeVisible();await besideTerminal(rail)
@@ -298,7 +300,7 @@ try{
  await bounds(1360,900)
  // Suggestions use a dialog; opening and closing it keeps the native terminal's rows and socket.
  const socketsBeforeSkills=websockets, inputsBeforeSkills=inputs.length
- await page.getByRole('button',{name:'Suggested skills',exact:true}).click()
+ await menuTool('Suggested skills')
  const suggestions=page.getByRole('dialog',{name:'Suggested skills',exact:true})
  await expect(suggestions.getByRole('heading',{name:'Unslop',exact:true})).toBeVisible()
  // What the person is working on goes with the next request for suggestions.
@@ -309,7 +311,7 @@ try{
  await expect(suggestions).toHaveCount(0)
  expect(websockets).toBe(socketsBeforeSkills);expect(inputs.length).toBe(inputsBeforeSkills)
  // A skill whose guidance changed is read, added again at its new revision, then removed.
- await page.getByRole('button',{name:'Suggested skills',exact:true}).click()
+ await menuTool('Suggested skills')
  const again=page.getByRole('dialog',{name:'Suggested skills',exact:true})
  await again.getByRole('button',{name:'Review skill',exact:true}).click()
  await expect(again.getByText('This skill changed since you added it. This is its current guidance.',{exact:true})).toBeVisible()
@@ -323,15 +325,15 @@ try{
  await expect(again).toHaveCount(0)
  await bounds(1360,900)
  const connections=websockets
- await page.locator('.workspace-actions').getByRole('button',{name:/^(Sessions|Show sessions)/}).click()
+ await sessionsButton.click()
  await bounds(1360,900)
  expect(websockets).toBe(connections)
- await page.getByRole('button',{name:'Help & shortcuts',exact:true}).click()
+ await menuTool('Help & shortcuts')
  await expect(page.getByRole('dialog')).toContainText('Controller terminal access')
  await page.getByRole('button',{name:'Close Machine & terminal details'}).click()
  await live();expect(websockets).toBe(connections)
  // Shell control keys reach the wire; desktop clipboard shortcuts do not duplicate input.
- await page.getByRole('button',{name:'Focus terminal',exact:true}).click()
+ await screen.click()
  await page.keyboard.press('Control+c')
  await expect.poll(()=>inputs.join('')).toContain('\x03')
  await page.keyboard.press('Control+x')
@@ -343,16 +345,16 @@ try{
  await page.keyboard.press('Control+c')
  await expect.poll(()=>page.evaluate(()=>window.__copied||'')).not.toBe('')
  expect(inputs.length).toBe(beforeCopy)
- await page.getByRole('button',{name:'Interrupt shell',exact:true}).click()
+ await menuTool('Interrupt')
  await expect.poll(()=>inputs.length).toBeGreaterThan(beforeCopy)
  expect(inputs.at(-1)).toBe('\x03')
  await page.evaluate(()=>window.__nativeClipboard.writeText('native-paste-once'))
- await page.getByRole('button',{name:'Focus terminal',exact:true}).click()
+ await screen.click()
  await page.keyboard.press('Control+v')
  await expect.poll(()=>inputs.join('')).toContain('native-paste-once')
  expect(inputs.join('').split('native-paste-once').length-1).toBe(1)
  // Normal app fields retain native cut semantics and do not forward editor keys.
- await page.locator('.workspace-actions').getByRole('button',{name:/^(Sessions|Show sessions)/}).click()
+ await sessionsButton.click()
  const findToggle=page.locator('#terminal-sessions').getByRole('button',{name:'Search sessions'})
  if(await findToggle.getAttribute('aria-expanded')!=='true')await findToggle.click()
  const filter=page.getByRole('searchbox',{name:'Find sessions'})
@@ -360,7 +362,7 @@ try{
  const beforeCut=inputs.length
  await filter.press('Control+x');await expect(filter).toHaveValue('')
  expect(inputs.length).toBe(beforeCut)
- await page.locator('.workspace-actions').getByRole('button',{name:/^(Sessions|Show sessions)/}).click()
+ await sessionsButton.click()
  await page.evaluate(()=>window.__setClipboard('from-clipboard'))
  await screen.dispatchEvent('contextmenu',{button:2,clientX:300,clientY:220})
  await expect(page.getByRole('menu',{name:'Terminal actions'})).toBeVisible()
@@ -369,7 +371,7 @@ try{
  expect(inputs.join('').split('from-clipboard').length-1).toBe(1)
  const beforeDenied=inputs.length
  await page.evaluate(()=>{window.__normalRead=navigator.clipboard.readText;navigator.clipboard.readText=async()=>{throw new DOMException('denied','NotAllowedError')}})
- await page.getByRole('button',{name:'Paste',exact:true}).click()
+ await menuTool('Paste')
  await expect(page.getByText('Clipboard access was denied. Paste with your keyboard inside the terminal.',{exact:true})).toBeVisible()
  expect(inputs.length).toBe(beforeDenied)
  await page.evaluate(()=>navigator.clipboard.readText=window.__normalRead)
@@ -383,8 +385,8 @@ try{
  await screen.evaluate(element=>element.dispatchEvent(new MouseEvent('contextmenu',{button:2,shiftKey:true,bubbles:true,cancelable:true})))
  await expect(page.getByRole('menu')).toHaveCount(0)
  // Earlier output has a native scrollbar; reading/searching never sends shell input.
- const beforeScroll=inputs.length,beforeViews=websockets,sidebarBefore=await page.locator('.workspace-actions').getByRole('button',{name:/^(Sessions|Show sessions)/}).getAttribute('aria-expanded')
- await page.getByRole('button',{name:'Earlier output',exact:true}).click()
+ const beforeScroll=inputs.length,beforeViews=websockets,sidebarBefore=await sessionsButton.getAttribute('aria-expanded')
+ await menuTool('Earlier output')
  const output=page.getByRole('region',{name:'Scrollable terminal output',exact:true})
  await expect(output).toContainText('earlier output 0')
  expect(await output.evaluate(e=>getComputedStyle(e).overflowY)).toBe('auto')
@@ -406,30 +408,28 @@ try{
  expect(inputs.length).toBe(beforeScroll);expect(historyReads).toBe(2)
  // Earlier output is a toggle: a second press on the same control closes the overlay and returns the live screen, and a
  // third press opens it again cleanly (one history read per opening, no duplicated output).
- const earlier=page.getByRole('button',{name:'Earlier output',exact:true})
+ // The menu says which it will do.
+ const sessionMenu=page.getByRole('dialog',{name:'Session actions',exact:true})
+ async function toggleEarlier(open){await page.getByRole('button',{name:'Session actions',exact:true}).click();const tool=sessionMenu.getByRole('button',{name:'Earlier output',exact:true});await expect(tool).toHaveAttribute('aria-pressed',String(open));await tool.click()}
  const snapshot=page.getByRole('region',{name:'Earlier terminal output',exact:true})
- await expect(earlier).toHaveAttribute('aria-pressed','false')
- await earlier.click()
- await expect(earlier).toHaveAttribute('aria-pressed','true')
+ await toggleEarlier(false)
  await expect(snapshot).toContainText('earlier output 399')
- await earlier.click()
- await expect(earlier).toHaveAttribute('aria-pressed','false')
+ await toggleEarlier(true)
  await expect(snapshot).toHaveCount(0)
  await expect(screen).toBeVisible()
  const readsBeforeReopen=historyReads
- await earlier.click()
- await expect(earlier).toHaveAttribute('aria-pressed','true')
+ await toggleEarlier(false)
  await expect(snapshot).toContainText('earlier output 399')
  await expect(snapshot.locator('pre')).toHaveCount(1)
  expect(historyReads).toBe(readsBeforeReopen+1)
- await earlier.click()
+ await toggleEarlier(true)
  await expect(snapshot).toHaveCount(0)
  expect(inputs.length).toBe(beforeScroll)
- await page.getByRole('button',{name:'Focus terminal',exact:true}).click();await page.keyboard.press('Shift+PageUp')
+ await screen.click();await page.keyboard.press('Shift+PageUp')
  await expect(output).toBeVisible();await page.getByRole('button',{name:'Back to live ↓',exact:true}).click()
  expect(inputs.length).toBe(beforeScroll)
  // Keyboard search, the actions menu and Escape from earlier output all work from the terminal itself.
- await page.getByRole('button',{name:'Focus terminal',exact:true}).click()
+ await screen.click()
  const beforeKeys=inputs.length
  await page.keyboard.press('Control+Shift+F')
  const find=page.getByLabel('Find in terminal')
@@ -451,7 +451,7 @@ try{
  await page.keyboard.press('Escape')
  await expect(actionsMenu).toHaveCount(0)
  await expect(screen.locator('textarea')).toBeFocused()
- await page.getByRole('button',{name:'Earlier output',exact:true}).click()
+ await menuTool('Earlier output')
  const keyboardSnapshot=page.getByRole('region',{name:'Earlier terminal output',exact:true})
  await expect(keyboardSnapshot).toBeVisible()
  await page.getByLabel('Find in earlier output').focus()
@@ -460,18 +460,18 @@ try{
  await expect(screen.locator('textarea')).toBeFocused()
  // Escape closes earlier output while it loads, when it is empty, and after a failed refresh.
  historyDelay=800
- await page.getByRole('button',{name:'Earlier output',exact:true}).click()
+ await menuTool('Earlier output')
  await expect(page.getByText('Reading saved output from this machine…',{exact:true})).toBeVisible()
  await page.keyboard.press('Escape')
  await expect(keyboardSnapshot).toHaveCount(0)
  historyDelay=0
  emptyHistory=true
- await page.getByRole('button',{name:'Earlier output',exact:true}).click()
+ await menuTool('Earlier output')
  await expect(keyboardSnapshot).toContainText('No saved output is available yet.')
  await page.keyboard.press('Escape')
  await expect(keyboardSnapshot).toHaveCount(0)
  emptyHistory=false
- await page.getByRole('button',{name:'Earlier output',exact:true}).click()
+ await menuTool('Earlier output')
  await expect(keyboardSnapshot).toContainText('earlier output 399')
  failHistory=true
  await keyboardSnapshot.getByRole('button',{name:'Refresh',exact:true}).click()
@@ -489,16 +489,16 @@ try{
  await expect(page.locator('.workspace-toolbar')).toBeHidden()
  // Theatre uses the available workspace, including its reserved Gaffer corner.
  expect((await screen.boundingBox()).width).toBeGreaterThan((await page.locator('.workspace').boundingBox()).width*.92)
- await page.getByRole('button',{name:'Maximise',exact:true}).click()
+ await menuTool('Maximise')
  await expect(pane).toHaveClass(/maximised/)
  await page.getByRole('button',{name:'Restore size',exact:true}).click()
  await page.getByRole('button',{name:'Session actions',exact:true}).click()
  await page.getByRole('dialog',{name:'Session actions',exact:true}).getByRole('button',{name:'Exit theatre view',exact:true}).click()
  await expect(page.locator('.workspace-toolbar')).toBeVisible()
- expect(await page.locator('.workspace-actions').getByRole('button',{name:/^(Sessions|Show sessions)/}).getAttribute('aria-expanded')).toBe(sidebarBefore)
+ expect(await sessionsButton.getAttribute('aria-expanded')).toBe(sidebarBefore)
  expect(websockets).toBe(beforeViews);expect(inputs.length).toBe(beforeScroll)
  // A deliberate browser disconnect survives page visibility/network events.
- await page.getByRole('button',{name:'Disconnect',exact:true}).click()
+ await menuTool('Disconnect')
  await expect(pane).toHaveAttribute('data-connection-state','detached')
  const detached=websockets
  await page.evaluate(()=>{dispatchEvent(new Event('online'));document.dispatchEvent(new Event('visibilitychange'))})
@@ -536,20 +536,32 @@ try{
  await expect(page.getByRole('heading',{name:'Pick up where you left off'})).toBeVisible()
  await expect(page.getByLabel('Running sessions').getByRole('button')).not.toHaveCount(0)
  await expect(page.getByLabel('Running sessions').getByRole('button').first()).toContainText(/ · (Working|Quiet|Needs you|Starting)/)
- await expect(page.locator('.ended .create-form')).toHaveCount(0)
+ // Then a card for each machine to open a shell on. New session, in the row, is the one filled button.
+ const shellOn=page.getByRole('region',{name:'Open a shell on',exact:true})
+ await expect(page.getByRole('heading',{name:'Open a shell on',exact:true})).toBeVisible()
+ await expect(shellOn.getByRole('button')).toHaveText([/^dev-laptop\s*developer\s*1 session running$/,/^build-server\s*builder\s*1 session running$/])
+ await expect(page.locator('.workspace-main .btn.primary:visible')).toHaveText(/New session/)
+ await expect(page.getByRole('button',{name:'Start an agent…',exact:true})).toBeVisible()
+ // Setup is one machine's, and none is chosen.
+ await expect(page.getByRole('button',{name:/^View setup/})).toHaveCount(0)
+ // The status bar speaks for all of them, as no terminal is open.
+ await expect(page.locator('.status-bar')).toContainText('2 of 2 machines online')
+ await expect(page.locator('.status-bar')).toContainText('2 sessions running')
+ await expect(page.locator('.status-bar')).not.toContainText('need')
+ if(process.env.REET_UI_SCREENSHOTS)for(const theme of ['dark','light']){await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);await page.waitForTimeout(400);await page.screenshot({path:`${process.env.REET_UI_SCREENSHOTS}/start-page-${theme}.png`})}
  // A session on a desk belongs to the desk, not the workspace lists: "Running now" and the panel keep the ordinary session
- // and drop the desk's, as the Sessions page does.
+ // and drop the desk's, as the Sessions page does. It still runs on its machine, so the machine's card counts it.
  desks=[{id:'desk-build00000000001',name:'Build desk',colour:'blue',template:false,position:0,version:1,tabs:1,panes:1,sessions:[sessionA],hosts:[agentA]}]
  await page.goto(`${base}/sessions?view=terminal`)
  await expect(page.getByRole('heading',{name:'Pick up where you left off'})).toBeVisible()
  await expect(page.getByLabel('Running sessions').getByRole('button',{name:/Build workspace/})).toHaveCount(0)
  await expect(page.getByLabel('Running sessions').getByRole('button',{name:/Deployment checks/})).toHaveCount(1)
+ await expect(shellOn.getByRole('button',{name:/^dev-laptop/})).toContainText('1 session running')
  await openFull()
  await expect(panel.getByRole('button',{name:/Build workspace on/})).toHaveCount(0)
  await expect(panel.getByRole('button',{name:/Deployment checks on/})).toHaveCount(1)
- // The panel's count and the header's badge count the same listed sessions, so both drop the desk's one.
+ // The panel's count is of the listed sessions, so it drops the desk's one.
  await expect(panel.locator('header strong')).toHaveText(/^Your sessions\s*1$/)
- await expect(sessionsButton.locator('.count')).toHaveText('1')
  // Not even one that needs the person: the desk is where it is seen, so "Running now" and the panel still drop it.
  const desked=sessions.find(item=>item.id===sessionA)
  Object.assign(desked,{attention:'waiting',attentionSource:'terminal',changedSinceSeen:true,bellAt:Date.now()})
@@ -557,20 +569,20 @@ try{
  await expect(page.getByRole('heading',{name:'Pick up where you left off'})).toBeVisible()
  await expect(page.getByLabel('Running sessions').getByRole('button',{name:/Deployment checks/})).toHaveCount(1)
  await expect(page.getByLabel('Running sessions').getByRole('button',{name:/Build workspace/})).toHaveCount(0)
+ // Seen or not on this list, it still needs an answer, and the bar says so.
+ await expect(page.locator('.status-bar')).toContainText('1 needs you')
  await openFull()
  await expect(panel.getByRole('button',{name:/Build workspace on/})).toHaveCount(0)
  for(const key of ['attention','attentionSource','changedSinceSeen','bellAt'])delete desked[key]
  desks=[]
- await page.getByRole('button',{name:'✦ Start a new agent session',exact:true}).click()
+ await page.getByRole('button',{name:'Start an agent…',exact:true}).click()
  await expect(page.getByRole('region',{name:'Start an agent'})).toBeVisible()
  await page.keyboard.press('Escape')
  const terminalDialog=page.getByRole('region',{name:'New terminal session'})
- for(const button of ['New session','✦ Start a new Terminal session']){
-  await page.getByRole('button',{name:button,exact:true}).click()
-  if(button==='New session'){
-   await expect(page.getByRole('region',{name:'New session'})).toBeVisible()
-   await page.getByRole('button',{name:'Terminal session',exact:true}).click()
-  }
+ {
+  await page.getByRole('button',{name:'New session',exact:true}).click()
+  await expect(page.getByRole('region',{name:'New session'})).toBeVisible()
+  await page.getByRole('button',{name:'Terminal session',exact:true}).click()
   await expect(terminalDialog).toBeVisible()
   await expect(terminalDialog.getByLabel('Machine',{exact:true})).toHaveValue('')
   await expect(terminalDialog.getByRole('button',{name:'New terminal',exact:true})).toBeDisabled()
@@ -586,22 +598,19 @@ try{
  await startAgent.getByRole('button',{name:'Cancel',exact:true}).click()
  await expect(page.getByRole('heading',{name:'Pick up where you left off'})).toBeVisible()
  expect(writes).toHaveLength(0)
- // header badge equals the panel count with no machine selected (3 sessions on 2 machines): both count the account's live
- // sessions, not only the selected machine's. Finished sessions the panel also lists are named apart: 3 live + 1 exited +
- // 1 lost reads "Your sessions 3 · 2 finished", and the badge 3.
+ // With no machine selected (3 sessions on 2 machines) the panel counts the account's live sessions, not only one machine's.
+ // Finished sessions it also lists are named apart: 3 live + 1 exited + 1 lost reads "Your sessions 3 · 2 finished".
  sessions.push({id:'session-notes00000000001',agentId:agentB,title:'Release notes',state:'running',createdAt:now,updatedAt:now,exitCode:null,tool:'claude'})
  await page.goto(`${base}/sessions?view=terminal`)
  await expect(page.getByRole('heading',{name:'Sessions'})).toBeVisible()
- const sessionsToggle=page.locator('.workspace-actions button[aria-controls="terminal-sessions"]')
+ const sessionsToggle=sessionsButton
  if(await sessionsToggle.getAttribute('aria-expanded')!=='true')await sessionsToggle.click()
  const panelHead=page.locator('#terminal-sessions header strong')
  await expect(panelHead).toHaveText(/^Your sessions\s*3$/)
- await expect(sessionsToggle.locator('.count')).toHaveText('3')
  sessions.push({id:'session-exited0000000001',agentId:agentA,title:'Old build',state:'exited',createdAt:now,updatedAt:now,exitCode:0,tool:'claude'},{id:'session-lost000000000001',agentId:agentB,title:'Lost shell',state:'lost',createdAt:now,updatedAt:now,exitCode:null,tool:'claude'})
  await page.goto(`${base}/sessions?view=terminal`)
  if(await sessionsToggle.getAttribute('aria-expanded')!=='true')await sessionsToggle.click()
  await expect(panelHead).toHaveText(/^Your sessions\s*3\s*· 2 finished$/)
- await expect(sessionsToggle.locator('.count')).toHaveText('3')
  sessions.splice(2)
  // A denied refresh clears the private session list; viewers never fetch terminal APIs.
  await page.goto(`${base}/sessions?view=list`)

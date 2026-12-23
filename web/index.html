@@ -53,6 +53,8 @@
           : ((bootPath === '/sessions' || bootPath === '/terminals') && bootQuery.get('view') !== 'list')
             || (['/machines', '/account/machines', '/account/sync'].indexOf(bootPath) !== -1 && bootQuery.get('view') === 'terminal') ? 'workspace'
           : 'content'
+        // An open session or desk has the slimmer bar (shell/AppShell.svelte).
+        if (document.documentElement.dataset.bootLayout === 'workspace' || /^\/desks\/[^/]+\/?$/.test(bootPath)) document.documentElement.dataset.bootCompact = ''
         // A phone opens a session in focus mode unless Exit focus was chosen in this browser: the shell then draws no
         // top bar or toolbar, as the session screen will not (terminal/WorkspaceSkeleton.svelte holds the same rule).
         try {
@@ -76,14 +78,14 @@
           if (legacyPanel && !localStorage.getItem('reet.workspace.panel')) localStorage.setItem('reet.workspace.panel', legacyPanel)
           if (legacyContext && !localStorage.getItem('reet.workspace.context')) localStorage.setItem('reet.workspace.context', legacyContext)
           var bootPanel = JSON.parse(localStorage.getItem('reet.workspace.panel') || '{}')
-          var bootPanelWidth = typeof bootPanel.width === 'number' ? Math.min(480, Math.max(240, Math.round(bootPanel.width))) : (innerWidth < 960 ? 240 : 280)
+          var bootPanelWidth = typeof bootPanel.width === 'number' ? Math.min(480, Math.max(240, Math.round(bootPanel.width))) : (innerWidth < 960 ? 240 : 248)
           var bootPanelMode = bootPanel.mode === 'mini' || bootPanel.mode === 'closed' ? bootPanel.mode : 'full'
           var shortScreen = Math.min(window.screen && window.screen.width || innerWidth, window.screen && window.screen.height || innerHeight)
           if (innerWidth < 600 || shortScreen < 600) bootPanelMode = 'closed'
           else if (bootPanelMode === 'full' && innerWidth < 768 && bootPanel.pinned !== true) bootPanelMode = 'closed'
           else if (bootPanelMode === 'full' && innerWidth < 960 && bootPanel.pinned === false) bootPanelMode = 'closed'
           var bootGaffer = matchMedia('(min-width: 768px), (max-height: 500px) and (pointer: coarse) and (orientation: landscape)').matches
-          var bootBodyWidth = Math.max(0, innerWidth - (innerWidth <= 700 ? 16 : 24) - (bootGaffer ? 88 : 0))
+          var bootBodyWidth = Math.max(0, innerWidth - (innerWidth <= 700 ? 16 : 0) - (bootGaffer ? 88 : 0))
           var bootWidestPanel = bootBodyWidth > 0 ? Math.min(480, Math.floor((bootBodyWidth - 8) * 0.4)) : 480
           bootPanelWidth = Math.min(bootWidestPanel, Math.max(240, bootPanelWidth))
           document.documentElement.style.setProperty('--boot-ws-panel', bootPanelWidth + 'px')
@@ -314,6 +316,9 @@
         html[data-boot='app'] .boot-bar-inner { height: 56px; padding-inline: 16px; }
         html[data-boot='app'][data-boot-layout='home'] .boot-main { padding: 14px 16px; }
       }
+      @media (min-width: 651px) and (min-height: 500.02px), (min-width: 651px) and (pointer: fine), (min-width: 651px) and (orientation: portrait) {
+        html[data-boot='app'][data-boot-compact] .boot-bar-inner { height: 48px; }
+      }
 
       /* The bar keeps the real header's padding at each breakpoint, so the logo does not shift when the shell hands over. */
       @media (max-width: 1000px) { .boot-bar-inner { padding: 16px 24px; } }
@@ -338,9 +343,9 @@
       /* The terminal workspace's boot shape: the same frame, toolbar, sessions panel, session screen and details panel
          the real workspace draws, at the widths read above. A slow workspace therefore holds still. Like the real one, it
          has no border and takes the full width, with Gaffer floating over its corner. */
-      html[data-boot='app'][data-boot-layout='workspace'] #boot .boot-main[data-boot='app'] { max-width:none; margin:0; padding:8px 12px; height:calc(100dvh - 61px); display:flex; flex-direction:column; }
-      @media (max-width: 1099px) {
-        html[data-boot='app'][data-boot-layout='workspace'] #boot .boot-main[data-boot='app'] { height: calc(100dvh - 65px); }
+      html[data-boot='app'][data-boot-layout='workspace'] #boot .boot-main[data-boot='app'] { max-width:none; margin:0; padding:0; height:calc(100dvh - 49px); display:flex; flex-direction:column; }
+      @media (max-width: 650px) {
+        html[data-boot='app'][data-boot-layout='workspace'] #boot .boot-main[data-boot='app'] { height: calc(100dvh - 57px); }
       }
       html[data-boot-layout='workspace'] .boot-main .boot-page { display:none; }
       html[data-boot-focus] #boot .boot-bar, html[data-boot-focus] #boot .boot-ws-toolbar { display:none; }
@@ -348,20 +353,18 @@
       .boot-workspace { display:none; }
       html[data-boot-layout='workspace'] .boot-workspace { display:flex; flex-direction:column; flex:1; min-height:0; }
       .boot-ws { display:flex; flex-direction:column; flex:1; min-height:0; overflow:hidden; border:0; border-radius:0; background:var(--boot-bg); }
-      .boot-ws-toolbar { display:flex; align-items:center; gap:12px; height:55px; padding:8px 12px; border-bottom:1px solid var(--boot-line); flex:none; }
-      .boot-ws-toolbar .actions { display:flex; align-items:center; gap:8px; margin-left:auto; }
+      .boot-ws-main { display:flex; flex-direction:column; min-width:0; min-height:0; }
+      html:not([data-boot-panel='closed']) .boot-ws-main { border-left:1px solid var(--boot-line-soft); }
+      .boot-ws-toolbar { display:flex; align-items:center; gap:12px; height:45px; padding:0 8px 0 6px; border-bottom:1px solid var(--boot-line-soft); flex:none; }
       .boot-ws i { display:block; background:var(--boot-line); border-radius:6px; }
-      .boot-ws .back { width:26px; height:26px; border-radius:7px; }
-      .boot-ws .name { width:106px; height:18px; border-radius:7px; }
-      .boot-ws .find { width:54px; height:30px; border-radius:8px; margin-left:4px; }
-      .boot-ws .button { width:40px; height:32px; border-radius:8px; }
-      .boot-ws .button.small { width:34px; }
-      .boot-ws .button.primary { width:92px; }
-      .boot-ws-body { display:grid; grid-template-columns:var(--boot-ws-panel, 280px) 8px minmax(0,1fr); flex:1; min-height:0; }
+      .boot-ws .panel-button, .boot-ws .tool { width:28px; height:28px; flex:none; }
+      .boot-ws .name { width:120px; height:12px; }
+      .boot-ws .button { width:92px; height:30px; margin-left:auto; }
+      .boot-ws-body { display:grid; grid-template-columns:var(--boot-ws-panel, 248px) 8px minmax(0,1fr); flex:1; min-height:0; }
       html[data-boot-panel='mini'] .boot-ws-body { grid-template-columns:64px 8px minmax(0,1fr); }
       html[data-boot-panel='closed'] .boot-ws-body { grid-template-columns:minmax(0,1fr); }
       html[data-boot-panel='closed'] .boot-ws-panel, html[data-boot-panel='closed'] .boot-ws-separator { display:none; }
-      .boot-ws-panel { display:flex; flex-direction:column; min-width:0; min-height:0; background:var(--boot-card); }
+      .boot-ws-panel { display:flex; flex-direction:column; min-width:0; min-height:0; background:var(--boot-bg); }
       .boot-ws-panel-head { display:flex; align-items:center; gap:8px; padding:12px 14px; border-bottom:1px solid var(--boot-line); }
       .boot-ws-panel-head .label { width:90px; height:13px; }
       .boot-ws-panel-head .tools { display:flex; gap:8px; margin-left:auto; }
@@ -382,26 +385,18 @@
       html[data-boot-panel='mini'] .boot-ws-panel-foot { display:none; }
       html[data-boot-panel='mini'] .boot-ws-session { justify-content:center; padding:12px 8px; }
       .boot-ws-separator { min-width:0; }
-      .boot-ws-area { min-width:0; min-height:0; container-type:inline-size; }
+      .boot-ws-area { flex:1; min-width:0; min-height:0; container-type:inline-size; }
       .boot-ws-grid { display:grid; grid-template-columns:minmax(0,1fr); height:100%; min-width:0; min-height:0; }
       .boot-ws-stage { display:flex; flex-direction:column; min-width:0; min-height:0; overflow:hidden; background:var(--boot-bg); }
-      .boot-ws-identity { display:flex; align-items:center; gap:12px; min-height:50px; padding:8px 16px; }
-      .boot-ws-identity .avatar { width:32px; height:32px; border-radius:9px; flex:none; }
-      .boot-ws-identity .copy { display:grid; gap:8px; flex:1; min-width:0; }
-      .boot-ws-identity .heading { width:min(280px,52%); height:20px; border-radius:7px; }
-      .boot-ws-identity .sub { width:min(190px,36%); height:10px; }
-      .boot-ws-identity .status { width:96px; height:28px; border-radius:999px; flex:none; }
-      .boot-ws-tools-row { display:flex; align-items:center; gap:8px; min-height:52px; padding:8px 16px; border-top:1px solid var(--boot-line); }
-      .boot-ws-tools-row .tool { width:72px; height:29px; border-radius:8px; }
-      .boot-ws-tools-row .tool.wide { width:104px; }
-      .boot-ws-screen { display:flex; flex-direction:column; flex:1; min-height:0; margin:0 10px 10px; border:1px solid var(--boot-line); border-radius:9px; background:var(--boot-card); overflow:hidden; }
-      .boot-ws-screen-head { display:flex; align-items:center; gap:12px; min-height:44px; padding:0 14px; border-bottom:1px solid var(--boot-line); }
-      .boot-ws-screen-head .title { width:140px; height:12px; }
-      .boot-ws-screen-head .meta { width:92px; height:9px; }
-      .boot-ws-screen-head .screen-action { width:74px; height:28px; margin-left:auto; border-radius:8px; }
-      .boot-ws-lines { display:grid; gap:14px; align-content:start; flex:1; padding:22px 18px; }
-      .boot-ws-lines i { height:10px; }
-      .boot-ws-lines .w1 { width:44%; } .boot-ws-lines .w2 { width:68%; } .boot-ws-lines .w3 { width:56%; }
+      .boot-ws-identity { display:flex; align-items:center; gap:10px; min-height:44px; padding:0 6px 0 14px; }
+      .boot-ws-identity .state { width:8px; height:8px; border-radius:50%; flex:none; }
+      .boot-ws-identity .heading { width:min(200px,40%); height:12px; }
+      .boot-ws-identity .sub { width:min(240px,24%); height:10px; margin-right:auto; }
+      .boot-ws-screen { display:grid; gap:14px; align-content:start; flex:1; min-height:0; padding:14px; overflow:hidden; }
+      .boot-ws-screen i { height:10px; }
+      .boot-ws-screen .w1 { width:44%; } .boot-ws-screen .w2 { width:68%; } .boot-ws-screen .w3 { width:56%; }
+      .boot-ws-status { display:flex; align-items:center; justify-content:space-between; flex:none; height:30px; padding:0 12px; border-top:1px solid var(--boot-line-soft); }
+      .boot-ws-status i { width:120px; height:10px; }
       .boot-ws-area-separator { display:none; min-width:0; }
       .boot-ws-details { display:none; flex-direction:column; min-width:0; min-height:0; border-left:1px solid var(--boot-line); background:var(--boot-card); }
       .boot-ws-details-head { display:flex; align-items:center; gap:10px; padding:14px; border-bottom:1px solid var(--boot-line); }
@@ -422,27 +417,18 @@
       }
       @media (max-width:700px) {
         html[data-boot='app'][data-boot-layout='workspace'] #boot .boot-main[data-boot='app'] { padding:4px 8px; }
-        .boot-ws-toolbar { padding:6px 8px; gap:6px; }
-        .boot-ws .name { width:68px; }
-        .boot-ws .find, .boot-ws .button.small { display:none; }
-        .boot-ws .button.primary { width:62px; }
       }
       @media (max-width:650px) {
         html[data-boot='app'][data-boot-layout='workspace'] #boot .boot-main[data-boot='app'] { height:calc(100dvh - 57px); }
-        .boot-ws { border-radius:8px; }
-        .boot-ws-toolbar { padding:5px 6px; }
-        .boot-ws .name { width:54px; height:15px; }
-        .boot-ws .button { height:30px; }
+        .boot-ws .button { width:62px; }
         .boot-ws-body, html[data-boot-panel='mini'] .boot-ws-body { grid-template-columns:minmax(0,1fr); }
         .boot-ws-panel, .boot-ws-separator { display:none; }
-        .boot-ws-identity { padding:7px 10px; }
+        html:not([data-boot-panel='closed']) .boot-ws-main { border-left:0; }
         .boot-ws-identity .heading { width:62%; }
-        .boot-ws-identity .sub, .boot-ws-identity .status, .boot-ws-tools-row { display:none; }
-        .boot-ws-screen { margin:0 6px 6px; }
-        .boot-ws-screen-head { padding:0 10px; }
-        .boot-ws-screen-head .title { width:100px; }
+        .boot-ws-identity .sub, .boot-ws-identity .tool { display:none; }
         .boot-ws-details { display:none !important; }
       }
+      @media (max-width:650px), (max-height:500px) and (pointer:coarse) and (orientation:landscape) { .boot-ws-status { display:none; } }
     </style>
   </head>
   <body>
@@ -471,7 +457,6 @@
           </div>
         </div>
         <div class="boot-workspace"><div class="boot-ws">
-          <div class="boot-ws-toolbar"><i class="back"></i><i class="name"></i><i class="find"></i><span class="actions"><i class="button small"></i><i class="button primary"></i><i class="button"></i></span></div>
           <div class="boot-ws-body">
             <div class="boot-ws-panel">
               <div class="boot-ws-panel-head"><i class="label"></i><span class="tools"><i></i><i></i><i></i></span></div>
@@ -484,14 +469,12 @@
               <div class="boot-ws-panel-foot"><i></i><i></i></div>
             </div>
             <div class="boot-ws-separator"></div>
+            <div class="boot-ws-main">
+            <div class="boot-ws-toolbar"><i class="panel-button"></i><i class="name"></i><i class="button"></i></div>
             <div class="boot-ws-area"><div class="boot-ws-grid">
               <div class="boot-ws-stage">
-                <div class="boot-ws-identity"><i class="avatar"></i><div class="copy"><i class="heading"></i><i class="sub"></i></div><i class="status"></i></div>
-                <div class="boot-ws-tools-row"><i class="tool wide"></i><i class="tool"></i><i class="tool"></i><i class="tool"></i></div>
-                <div class="boot-ws-screen">
-                  <div class="boot-ws-screen-head"><i class="title"></i><i class="meta"></i><i class="screen-action"></i></div>
-                  <div class="boot-ws-lines"><i class="w1"></i><i class="w2"></i><i class="w3"></i><i class="w1"></i></div>
-                </div>
+                <div class="boot-ws-identity"><i class="state"></i><i class="heading"></i><i class="sub"></i><i class="tool"></i><i class="tool"></i><i class="tool"></i></div>
+                <div class="boot-ws-screen"><i class="w1"></i><i class="w2"></i><i class="w3"></i><i class="w1"></i></div>
               </div>
               <div class="boot-ws-area-separator"></div>
               <div class="boot-ws-details">
@@ -500,7 +483,9 @@
                 <div class="boot-ws-card"></div><div class="boot-ws-card short"></div>
               </div>
             </div></div>
+            </div>
           </div>
+          <div class="boot-ws-status"><i></i><i></i></div>
         </div></div>
       </div>
       <!--boot-app:end-->

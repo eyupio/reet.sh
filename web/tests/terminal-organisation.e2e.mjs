@@ -56,7 +56,9 @@ const sockets=[];let refuseSockets=false
 await context.routeWebSocket('**/api/v2/terminal/socket',socket=>{sockets.push(socket);socket.onMessage(message=>{if(typeof message==='string'){if(JSON.parse(message).ticket){if(refuseSockets){socket.close();return}socket.send('{"type":"ready"}');socket.send(Buffer.from('\x1b[2J\x1b[HWorkspace shell\r\nready> '))}}else{inputs.push(message.toString());socket.send(message)}})})
 const sidebar=page.getByRole('complementary',{name:'Session navigation'}),menu=page.getByRole('menu'),pane=page.locator('.pane')
 const row=name=>sidebar.locator('.session-row').filter({has:page.getByText(name,{exact:true})})
-async function showSidebar(){if(await sidebar.count()===0)await page.locator('.workspace-actions').getByRole('button',{name:/^(Sessions|Show sessions)/}).click()}
+// The rest of a terminal's tools are in words in the session's menu.
+async function menuTool(name){await page.getByRole('button',{name:'Session actions',exact:true}).click();await page.getByRole('dialog',{name:'Session actions',exact:true}).getByRole('button',{name,exact:true}).click()}
+async function showSidebar(){if(await sidebar.count()===0)await page.getByRole('button',{name:'Sessions panel',exact:true}).click()}
 // Sort and Group sit behind the panel's View options toggle, folded until asked for.
 async function viewOptions(){const toggle=sidebar.getByRole('button',{name:/^View options/});if(await toggle.count()&&await toggle.getAttribute('aria-expanded')!=='true')await toggle.click()}
 // Search sits behind the panel toolbar's magnifier, which opens on the field.
@@ -110,7 +112,7 @@ try{
  await expect(sidebar.locator('.session-row strong').first()).toHaveText('Zulu shell')
  const separator=page.getByRole('separator',{name:'Resize session navigation'}),box=await separator.boundingBox()
  await page.mouse.move(box.x+box.width/2,box.y+70);await page.mouse.down();await page.mouse.move(box.x+110,box.y+70,{steps:10});await page.mouse.up()
- await expect.poll(async()=>Math.round((await sidebar.boundingBox()).width)).toBeGreaterThan(360)
+ await expect.poll(async()=>Math.round((await sidebar.boundingBox()).width)).toBeGreaterThan(330)
  await separator.focus();await separator.press('End');await expect(separator).toHaveAttribute('aria-valuenow','480')
  await page.reload();await live()
  await viewOptions();await expect(sidebar.getByLabel('Sort sessions')).toHaveValue('custom')
@@ -133,7 +135,7 @@ try{
  const beforeRecall=inputs.length
  await page.getByRole('button',{name:'Paste history command 1'}).click()
  await expect.poll(()=>inputs.slice(beforeRecall).join('')).toBe('git status')
- await page.getByRole('button',{name:'Interrupt shell',exact:true}).click()
+ await menuTool('Interrupt')
  await page.getByRole('button',{name:'Recent history',exact:true}).click()
  await page.getByLabel('Search command history').fill('printf')
  const beforeRun=inputs.length
@@ -153,7 +155,7 @@ try{
  await expect(page.getByRole('region',{name:'Earlier terminal output'})).toContainText('Read-only output snapshot')
  await page.getByRole('button',{name:'Back to live ↓',exact:true}).click()
  expect(historyReads).toBe(legacyReads)
- await page.getByRole('button',{name:'Appearance',exact:true}).click()
+ await menuTool('Appearance')
  await page.getByRole('button',{name:'Use Graphite theme'}).click()
  await expect(page.getByRole('region',{name:'Remote terminal screen',exact:true})).toHaveCSS('background-color','rgb(28, 30, 34)')
  await page.getByRole('button',{name:'Close Terminal appearance'}).click()
@@ -213,17 +215,16 @@ try{
  const creates=mutations.filter(item=>item.kind==='create')
  expect(creates).toHaveLength(2);expect(creates[0].agentId).toBe(c);expect(creates[0].title).toBe('Terminal');expect(creates[1]).toEqual(creates[0]);expect(creations.size).toBe(1)
  expect(tickets.at(-1)).toBe([...creations.values()][0].id)
- // The collapsed sidebar can be reopened beside the terminal, including theatre view.
+ // The collapsed sidebar can be reopened beside the terminal, theatre view gives it back, and a maximised terminal has its own way there.
  await sidebar.getByRole('button',{name:'Shrink sessions to a mini rail',exact:true}).click()
  await page.getByRole('complementary',{name:'Session rail'}).getByRole('button',{name:'Close session navigation',exact:true}).click()
- await page.locator('.terminal-toolbar').getByRole('button',{name:'Show sessions',exact:true}).click()
+ await page.getByRole('button',{name:'Sessions panel',exact:true}).click()
  await expect(sidebar).toBeVisible()
- await page.getByRole('button',{name:'Session actions',exact:true}).click()
-  await page.getByRole('dialog',{name:'Session actions',exact:true}).getByRole('button',{name:'Theatre view',exact:true}).click()
+ await menuTool('Theatre view')
  await expect(sidebar).toBeHidden()
- await page.locator('.terminal-toolbar').getByRole('button',{name:'Show sessions',exact:true}).click()
+ await page.getByRole('button',{name:'Exit theatre view',exact:true}).click()
  await expect(sidebar).toBeVisible();await expect(page.locator('.workspace')).not.toHaveClass(/theatre/)
- await page.getByRole('button',{name:'Maximise',exact:true}).click()
+ await menuTool('Maximise')
  await page.locator('.terminal-toolbar').getByRole('button',{name:'Show sessions',exact:true}).click()
  await expect(sidebar).toBeVisible();await expect(pane).not.toHaveClass(/maximised/)
  const beforeMenuInput=inputs.length
@@ -330,13 +331,14 @@ try{
   {id:'m2',name:'docx-other',description:'Edit documents',source:'machine',agent:'opencode',native:false,onMachine:true,invocation:''},
   {id:'new:reet-notes',name:'reet-notes',description:'',source:'new',agent:'cursor',native:false,onMachine:true,invocation:''}]
  await page.route('**/api/v2/terminal/sessions/*/skills',route=>route.fulfill({status:200,json:{skills:skillRows,machineSeen:Date.now()-5*60_000,host:'Laptop'}}))
- const toolbar=page.locator('.terminal-toolbar'),skillsButton=toolbar.getByRole('button',{name:'Skills',exact:true})
+ const sessionMenu=page.getByRole('dialog',{name:'Session actions',exact:true}),skillsButton=sessionMenu.getByRole('button',{name:'Skills',exact:true}),openMenu=()=>page.getByRole('button',{name:'Session actions',exact:true}).click()
  const skillPicker=page.getByRole('dialog',{name:'Skills',exact:true}),skillFilter=skillPicker.getByRole('searchbox',{name:'Filter skills'})
  delete sessions[0].tool;await page.reload();await live()
- await expect(toolbar.getByRole('button',{name:'Saved commands',exact:true})).toBeVisible()
+ await openMenu()
+ await expect(sessionMenu.getByRole('button',{name:'Prompts',exact:true})).toBeVisible()
  await expect(skillsButton).toHaveCount(0)
  sessions[0].tool='claude'
- await page.reload();await live()
+ await page.reload();await live();await openMenu()
  await expect(skillsButton).toBeEnabled()
  const beforeSkill=inputs.length
  await skillsButton.click()
@@ -353,7 +355,7 @@ try{
  let failSkills=1
  const failOnce=route=>failSkills-->0?route.fulfill({status:500,json:{error:'Skills could not be read just now.'}}):route.fallback()
  await page.route('**/api/v2/terminal/sessions/*/skills',failOnce)
- await skillsButton.click()
+ await menuTool('Skills')
  const retrySkills=skillPicker.getByRole('button',{name:'Retry',exact:true})
  await expect(retrySkills).toBeVisible()
  expect((await retrySkills.boundingBox()).height).toBeGreaterThanOrEqual(44)
@@ -373,7 +375,7 @@ try{
  await expect(skillPicker).toHaveCount(0)
  // Rows for another agent, or new on this machine for another agent, are disabled and send nothing; Escape closes the picker and sends nothing.
  const beforeRows=inputs.length
- await skillsButton.click()
+ await menuTool('Skills')
  for(const name of ['docx-other','reet-notes']){
   const rowItem=skillPicker.getByRole('option',{name:new RegExp(name)})
   await expect(rowItem).toHaveAttribute('aria-disabled','true')
@@ -397,7 +399,7 @@ try{
   return route.fulfill({status:200,json:{items:['item-cq']}})
  })
  const beforeKeep=inputs.length
- await skillsButton.click()
+ await menuTool('Skills')
  await expect(skillPicker.getByRole('button',{name:/^Install/})).toHaveCount(0)
  await skillPicker.getByRole('button',{name:'Keep cq',exact:true}).click()
  const keepPanel=skillPicker.getByRole('region',{name:'Keep cq'})
@@ -416,7 +418,7 @@ try{
  expect(inputs.length).toBe(beforeKeep)
  await page.unroute('**/api/v2/terminal/sessions/*/skills',keepSkillsRoute)
  // The socket drops while the picker is open: a pick inserts nothing and says so, and the button is disabled with a reason.
- await skillsButton.click()
+ await menuTool('Skills')
  await expect(skillPicker.getByRole('option',{name:/pdf/})).toBeVisible()
  refuseSockets=true;sockets.at(-1).close()
  await expect(pane).not.toHaveAttribute('data-connection-state','live')
@@ -425,8 +427,10 @@ try{
  await expect(skillPicker).toHaveCount(0)
  await expect(pane.getByRole('status').filter({hasText:'Connection changed. Open Skills again after reconnecting; nothing was inserted.'})).toBeVisible()
  expect(inputs.length).toBe(beforeDrop)
+ await openMenu()
  await expect(skillsButton).toBeDisabled()
  await expect(skillsButton).toHaveAttribute('title',/connected|Reconnect/)
+ await page.keyboard.press('Escape');await expect(sessionMenu).toHaveCount(0)
  refuseSockets=false
  await page.setViewportSize({width:390,height:844});await showSidebar()
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)

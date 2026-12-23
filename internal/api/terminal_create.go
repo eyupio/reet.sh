@@ -64,6 +64,9 @@ type terminalLaunch struct {
 	// images are uploaded files the opening prompt names, each by its path on the machine. The route takes none: the
 	// browser writes them into the prompt it sends.
 	images []string
+	// desk is set for a create that is sent again, to what it was sent with: DeskPane would be read by what the machine
+	// can do now, and another create is a conflict.
+	desk *terminalproto.DeskRef
 }
 
 // launchCreate is the create a launch asks for by itself, before its project and its worktree are looked up.
@@ -110,7 +113,11 @@ func (s *server) resolveLaunch(uid int64, in terminalLaunch) (terminalproto.Crea
 			return terminalproto.Create{}, err
 		}
 	}
-	s.terminalCreateDeskPane(uid, in.AgentID, in.DeskPane, &create)
+	if in.desk != nil {
+		create.Desk = *in.desk
+	} else {
+		s.terminalCreateDeskPane(uid, in.AgentID, in.DeskPane, &create)
+	}
 	return create, nil
 }
 

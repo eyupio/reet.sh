@@ -128,6 +128,11 @@ type heldStart struct {
 	session  map[string]any // {id, agent_id, title, machine, agent, model, effort}
 	applied  []startApplied
 	already  bool
+
+	unanswered *terminalLaunch // of a failed one, the create it sent and cannot say what became of, as it was sent
+	replaces   string          // the key of the failed start it tries again
+	vmRemade   bool            // the VM of that one had gone
+	dismissed  bool            // its person wants to see it no more, and whoever asked for it can still read it
 }
 
 func startKey(uid int64, requestID string) string {
@@ -163,7 +168,7 @@ func (h heldStart) answer() sessionStart {
 
 // add registers h under key, unless a start is there already: that one is returned, with fresh false. A fresh start
 // must be run or dropped, and its run must call active.Done. It is errStartLimit when key's account already has
-// maxStartsRunning starts that have not ended.
+// maxStartsRunning starts that have not ended, and errRetryUnavailable when the start it tries again is not there for it.
 func (r *sessionStarts) add(key string, h heldStart) (heldStart, bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -184,6 +189,16 @@ func (r *sessionStarts) add(key string, h heldStart) (heldStart, bool, error) {
 	if running >= maxStartsRunning {
 		return heldStart{}, false, errStartLimit
 	}
+	if h.replaces != "" {
+		// Of two tries of one start only the first is held: it is about to take that start's place, or has done so.
+		taken := r.starts[h.replaces] == nil
+		for _, held := range r.starts {
+			taken = taken || held.replaces == h.replaces
+		}
+		if taken {
+			return heldStart{}, false, errRetryUnavailable
+		}
+	}
 	if r.starts == nil {
 		r.starts = map[string]*heldStart{}
 	}
@@ -200,7 +215,7 @@ func (r *sessionStarts) forget(now time.Time) {
 			continue
 		}
 		kept := cloneKept
-		if h.phase == startFailed {
+		if h.phase == startFailed && !h.dismissed {
 			kept = startFailedKept
 		}
 		if now.Sub(h.ended) > kept {
@@ -235,13 +250,13 @@ func (r *sessionStarts) get(key string) (heldStart, bool) {
 }
 
 // listed is uid's starts that have no session to list in their place, newest first: those still to end, and those
-// that failed.
+// that failed and were not dismissed.
 func (r *sessionStarts) listed(uid int64) []heldStart {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var out []heldStart
 	for k, h := range r.starts {
-		if strings.HasPrefix(k, startKey(uid, "")) && (startRunning(h.phase) || h.phase == startFailed) {
+		if strings.HasPrefix(k, startKey(uid, "")) && (startRunning(h.phase) || h.phase == startFailed && !h.dismissed) {
 			out = append(out, h.copied())
 		}
 	}
@@ -314,6 +329,9 @@ type sessionPlan struct {
 	asks        bool // a browser's start of an agent in a VM: it may stop and ask its person (askFirst)
 	unskilled   bool // the VM it names follows the library, and is not known to have reported skills
 	launch      terminalLaunch
+	// again is the launch as its machine gets it, for a start that is tried again where its code is in place already, or
+	// whose create is sent again. job then only says how the code came to be there, and is not run.
+	again *terminalLaunch
 	// onMachine is how to start on the machine itself, for a VM the start chose without being asked, so that a VM the
 	// machine then refuses says it as a refusal at planning would.
 	onMachine string
@@ -328,11 +346,15 @@ func (p sessionPlan) shape() startShape {
 	return startShape{Code: p.launch.Dir != "" || p.launch.ProjectID != "", Skills: p.unskilled, Shell: shell}
 }
 
-// there is what is noted once the machine a start names is there: where it asks about skills next, its code is too.
+// there is what is noted once the machine a start names is there. Where it asks about skills next, its code is there too;
+// and where its code is in place already, only its skills may be missing.
 func (p sessionPlan) there(at time.Time) []stageMark {
 	marks := []stageMark{{"there", at}}
-	if p.unskilled && p.job == nil {
+	if p.again != nil || p.unskilled && p.job == nil {
 		marks = append(marks, stageMark{"cloned", at})
+	}
+	if p.again != nil && !p.unskilled {
+		marks = append(marks, stageMark{"ready", at})
 	}
 	return marks
 }
@@ -417,10 +439,15 @@ func (s *server) startHeld(uid int64, requestID string) (heldStart, bool, error)
 // holdStart holds a planned start under its request id and runs it. Held already, the start there is answered and
 // fresh is false. An error means that nothing is held and nothing was asked of a machine.
 func (s *server) holdStart(uid int64, in sessionStartInput, plan sessionPlan) (h heldStart, fresh bool, err error) {
-	key, now := startKey(uid, in.RequestID), time.Now()
-	h = heldStart{in: in, plan: plan, created: now, phase: startStarting}
-	if !plan.asleep && (plan.job == nil || !plan.job.vm) {
-		h.marks = plan.there(now)
+	return s.hold(uid, heldStart{in: in, plan: plan, created: time.Now()})
+}
+
+// hold is holdStart for a start of which more than its input and its plan is known already.
+func (s *server) hold(uid int64, h heldStart) (_ heldStart, fresh bool, err error) {
+	in, plan, key := h.in, h.plan, startKey(uid, h.in.RequestID)
+	h.phase = startStarting
+	if h.marks == nil && !plan.asleep && (plan.job == nil || !plan.job.vm || plan.again != nil) {
+		h.marks = plan.there(h.created)
 	}
 	if plan.job == nil {
 		h.project = plan.launch.ProjectID
@@ -434,7 +461,7 @@ func (s *server) holdStart(uid int64, in sessionStartInput, plan sessionPlan) (h
 		return heldStart{}, false, fmt.Errorf("%w: %w", errStartUnsaved, err)
 	}
 	jobID := ""
-	if plan.job != nil {
+	if plan.job != nil && plan.again == nil {
 		id, _, freshClone, err := s.clones.start(*plan.job)
 		if err != nil {
 			// In this order: an id reserved for a start that is not held reads as one a restart lost.
@@ -452,6 +479,7 @@ func (s *server) holdStart(uid int64, in sessionStartInput, plan sessionPlan) (h
 			go s.runClone(id, *plan.job)
 		}
 	}
+	s.sessionStarts.takeOver(h.replaces)
 	go s.runSessionStart(uid, key, jobID, h)
 	return h, true, nil
 }
@@ -602,32 +630,48 @@ func (s *server) planSessionStart(uid int64, in sessionStartInput) (sessionPlan,
 // answers the start as the page reads it, and whether this call began it. Its error is one terminalCreateError answers,
 // in the words of the clone and create routes, and leaves nothing held.
 func (s *server) startFromBrowser(uid int64, in sessionStartInput) (view startView, fresh bool, err error) {
-	if !startRequestID.MatchString(in.RequestID) {
+	if view, held, err := s.browserStartHeld(uid, in.RequestID); held || err != nil {
+		return view, false, err
+	}
+	plan, err := s.planBrowserStart(uid, in)
+	if err != nil {
+		return startView{}, false, err
+	}
+	h, fresh, err := s.holdStart(uid, in, plan)
+	if err != nil {
+		return startView{}, false, startNotTaken(err)
+	}
+	return s.startViewOf(&h, false), fresh, nil
+}
+
+// browserStartHeld is startHeld for the browser, with the start as the page reads it.
+func (s *server) browserStartHeld(uid int64, requestID string) (view startView, held bool, err error) {
+	if !startRequestID.MatchString(requestID) {
 		return startView{}, false, terminalproto.ErrInvalid
 	}
-	h, held, err := s.startHeld(uid, in.RequestID)
+	h, held, err := s.startHeld(uid, requestID)
 	switch {
 	case errors.Is(err, errStartRestarted):
 		return startView{}, false, &projectRefusal{http.StatusConflict, "start_restarted", "", sentenceStartNotHeld, ""}
 	case err != nil:
 		return startView{}, false, folderRefusal(err, "")
 	case held:
-		return s.startViewOf(&h, false), false, nil
+		return s.startViewOf(&h, false), true, nil
 	}
-	plan, err := s.planBrowserStart(uid, in)
-	if err != nil {
-		return startView{}, false, err
-	}
-	h, fresh, err = s.holdStart(uid, in, plan)
+	return startView{}, false, nil
+}
+
+// startNotTaken is why a browser's start could not be held, as its page is told.
+func startNotTaken(err error) *projectRefusal {
 	switch {
+	case errors.Is(err, errRetryUnavailable):
+		return errRetryUnavailable
 	case errors.Is(err, errStartLimit):
-		return startView{}, false, &projectRefusal{http.StatusTooManyRequests, "start_limit", "", sentenceStartLimit(), ""}
+		return &projectRefusal{http.StatusTooManyRequests, "start_limit", "", sentenceStartLimit(), ""}
 	case errors.Is(err, errStartUnsaved):
-		return startView{}, false, folderRefusal(err, "")
-	case err != nil:
-		return startView{}, false, cloneNotTaken(err)
+		return folderRefusal(err, "")
 	}
-	return s.startViewOf(&h, false), fresh, nil
+	return cloneNotTaken(err)
 }
 
 // planBrowserStart checks what can be known without asking a machine, as the clone route and the create route do.
@@ -705,6 +749,13 @@ func (s *server) planBrowserStart(uid int64, in sessionStartInput) (sessionPlan,
 	return plan, nil
 }
 
+// startIn has the launch start in p, whose code is there. isolateWorktree gives it its worktree; a copied project has
+// none, and its sessions are left in the copy.
+func (l *terminalLaunch) startIn(p store.FolderProject) {
+	l.AgentID, l.Dir, l.ProjectID = p.Host, p.Dir, p.ID
+	l.Worktree, l.Project = "", ""
+}
+
 // runSessionStart brings the start h, held under key, to its session: it waits for its clone or wakes its VM, and then
 // starts the session where the code is.
 func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
@@ -712,7 +763,8 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 	note := func(stage string, at time.Time) {
 		s.sessionStarts.update(key, func(h *heldStart) { h.marks = append(h.marks, stageMark{stage, at}) })
 	}
-	left := "" // what it leaves behind, in a sentence, when a person stops it
+	left := ""                     // what it leaves behind, in a sentence, when a person stops it
+	var unanswered *terminalLaunch // the create it sent, when it fails without knowing what became of that
 	failed := func(why createFailure) {
 		s.sessionStarts.update(key, func(h *heldStart) {
 			if h.phase == startStopping {
@@ -720,11 +772,15 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 				h.phase, h.failure = startStopped, createFailure{Sentence: left}
 				return
 			}
-			h.phase, h.failure = startFailed, why
+			h.phase, h.failure, h.unanswered = startFailed, why, unanswered
 		})
 	}
 	ctx := s.baseContext()
 	plan, launch, host, fromBrowser := h.plan, h.plan.launch, h.plan.host, h.in.By == "browser"
+	if plan.again != nil {
+		launch = *plan.again
+		host = firstOf(s.machineHost(uid, launch.AgentID), host)
+	}
 	unskilled := plan.unskilled // its person is asked before it goes on without skills
 	if cloneID != "" {
 		job, err := s.awaitClone(ctx, uid, cloneID, func(j cloneJob) {
@@ -747,9 +803,7 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 			failed(why)
 			return
 		}
-		// A copied project has no worktree: isolateWorktree leaves its sessions in the copy.
-		launch.AgentID, launch.Dir, launch.ProjectID = job.project.Host, job.project.Dir, job.project.ID
-		launch.Worktree, launch.Project = "", ""
+		launch.startIn(job.project)
 		h.project = job.project.ID
 		if job.vm {
 			// Its record may be out of reach, and what is said of the VM must not name its host instead.
@@ -769,9 +823,22 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 			held.marks = append(held.marks, stageMark{"ready", job.ended})
 		})
 	}
+	// mayNotStart ends a start that is no longer starting. Only a stop removes the VM: one that failed, as when nobody
+	// answered, keeps it.
+	mayNotStart := func() {
+		if now, _ := s.sessionStarts.get(key); now.phase == startStopping {
+			left = s.endStartVM(uid, &h)
+		}
+		failed(createFailure{})
+	}
 	if plan.asleep {
 		if why := s.wakeKeptVM(ctx, uid, launch.AgentID); why != "" {
-			failed(createFailure{Code: "vm_not_started", Field: "agentId", Sentence: why})
+			s.sessionStarts.update(key, func(h *heldStart) {
+				if h.phase == startStarting { // or a stop came first, and the VM has still to go
+					h.phase, h.failure = startFailed, createFailure{Code: "vm_not_started", Field: "agentId", Sentence: why}
+				}
+			})
+			mayNotStart()
 			return
 		}
 		s.sessionStarts.update(key, func(h *heldStart) { h.marks = append(h.marks, plan.there(time.Now())...) })
@@ -786,14 +853,13 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 		s.askFirst(ctx, uid, key, &launch, unskilled)
 	}
 	if !s.sessionStarts.beginLaunch(key) {
-		// Only a stop removes the VM: one that failed, as when nobody answered, keeps it.
-		if now, _ := s.sessionStarts.get(key); now.phase == startStopping {
-			left = s.endStartVM(uid, &h)
-		}
-		failed(createFailure{})
+		mayNotStart()
 		return
 	}
 	if ctx.Err() != nil {
+		if h.launched {
+			unanswered = &launch // It was sent in an earlier try, and still nothing is known.
+		}
 		failed(createFailure{Sentence: sentenceShuttingDown})
 		return
 	}
@@ -824,6 +890,9 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 			// A machine that is there and names no stages: only the refusal says that the last step was reached.
 			s.sessionStarts.update(key, func(h *heldStart) { h.reachLastStep(false) })
 		}
+		if s.createUnanswered(uid, &launch) {
+			unanswered = &launch
+		}
 		failed(*out.failure)
 		return
 	}
@@ -845,6 +914,12 @@ func (s *server) browserSession(ctx context.Context, uid int64, host string, lau
 	session, err := s.createFromLaunch(ctx, uid, launch)
 	if err != nil {
 		why := s.createFailureOf(err, uid, launch.AgentID, launch.Tool)
+		return startOutcome{failure: &why}
+	}
+	if session.State == terminalproto.Creating {
+		// Its machine has the create and has not said what became of it. The route's page waits for that; a start says
+		// what is known.
+		why := s.createFailureOf(terminalbroker.ErrOffline, uid, launch.AgentID, launch.Tool)
 		return startOutcome{failure: &why}
 	}
 	// As the browser reads that route's answer: the machine took the request, and nothing runs there.

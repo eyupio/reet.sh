@@ -991,6 +991,14 @@ func (s *Store) TerminalOperationFor(uid int64, agentID, kind, requestID string)
 	return readTerminalOperation(s.db.QueryRow(`SELECT request_id,session_id,kind,state,result_code,reason,detail,parameters FROM terminal_operations WHERE user_id=? AND agent_id=? AND kind=? AND request_id=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND disabled_at=0 AND role<>'viewer')`, uid, agentID, kind, requestID, uid))
 }
 
+// TerminalCreateOpenFor reports whether the account's create is on record and its session has not closed. Unlike
+// TerminalOperationFor it answers for a disabled account and a viewer as well: a create that went out before the
+// account was switched off is no less open for that.
+func (s *Store) TerminalCreateOpenFor(uid int64, agentID, requestID string) (open bool, err error) {
+	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM terminal_operations o JOIN terminal_sessions t ON t.id=o.session_id AND t.user_id=o.user_id WHERE o.user_id=? AND o.agent_id=? AND o.kind='create' AND o.request_id=? AND t.state NOT IN ('ended','exited','lost'))`, uid, agentID, requestID).Scan(&open)
+	return open, err
+}
+
 // PendingTerminalOperationsFor is for a freshly authenticated agent control
 // connection, not a public API. Ends precede creates during reconciliation.
 func (s *Store) PendingTerminalOperationsFor(uid int64, agentID string, generation int64) ([]TerminalOperation, error) {

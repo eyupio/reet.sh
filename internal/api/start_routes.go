@@ -44,6 +44,10 @@ type startView struct {
 	Detail    string          `json:"detail,omitempty"`
 	Pause     *startPause     `json:"pause,omitempty"` // what it asks while it is paused
 	CanStop   bool            `json:"canStop"`
+	CanRetry  bool            `json:"canRetry"`
+	CanCopy   bool            `json:"canCopy"`             // it can be tried again with the project's folder in place of GitHub's code
+	Uncertain bool            `json:"uncertain,omitempty"` // its machine was asked for the session and never said what became of it
+	VMRemade  bool            `json:"vmRemade,omitempty"`  // the VM of the start it tries again had gone, so it makes another
 	Session   *startSession   `json:"session,omitempty"`
 	CreatedAt int64           `json:"createdAt"` // Unix ms, as every time here
 	Now       int64           `json:"now"`       // the server's clock, which the steps' times are read against
@@ -60,6 +64,10 @@ func (s *server) startViewOf(h *heldStart, whole bool) startView {
 		Code:  h.failure.Code, Field: h.failure.Field, Sentence: h.failure.Sentence, Detail: h.failure.Detail,
 		Pause:     h.pause,
 		CanStop:   (h.phase == startStarting || h.phase == startPaused) && !h.launched,
+		CanRetry:  h.canRetry(),
+		CanCopy:   s.canCopy(h),
+		Uncertain: h.unanswered != nil,
+		VMRemade:  h.vmRemade,
 		CreatedAt: h.created.UnixMilli(), Now: time.Now().UnixMilli()}
 	dir := launch.Dir
 	if job != nil {
@@ -90,7 +98,7 @@ func (s *server) startsListed(uid int64) []startView {
 	return views
 }
 
-// terminalStart takes a whole start from the browser: 202 when this request began it, 200 when its id was held already.
+// terminalStart takes a whole start from the browser.
 func (s *server) terminalStart(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		terminalLaunch
@@ -109,6 +117,11 @@ func (s *server) terminalStart(w http.ResponseWriter, r *http.Request) {
 		s.terminalCreateError(w, err, uid, in.AgentID, in.Tool)
 		return
 	}
+	writeStart(w, view, fresh)
+}
+
+// writeStart answers a start that is held: 202 when this request began it, 200 when its id was held already.
+func writeStart(w http.ResponseWriter, view startView, fresh bool) {
 	status := http.StatusOK
 	if fresh {
 		status = http.StatusAccepted
@@ -153,4 +166,38 @@ func (s *server) terminalStartAnswer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, view)
+}
+
+// terminalStartRetry tries one of the account's failed starts again, as terminalStart takes a new one.
+func (s *server) terminalStartRetry(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		RequestID string `json:"requestId"`
+		From      string `json:"from"`
+	}
+	if !terminalJSON(w, r, &in) {
+		return
+	}
+	uid, id := s.uid(r), r.PathValue("id")
+	view, fresh, err := s.retryStart(uid, id, in.RequestID, in.From)
+	if err != nil {
+		// In the words of terminalStart, which knows the machine and the agent. A refused start is held as it was.
+		old, _ := s.sessionStarts.get(startKey(uid, id))
+		agent := old.plan.agent
+		if old.vm != nil {
+			agent = old.vm.AgentID
+		}
+		s.terminalCreateError(w, err, uid, agent, old.plan.launch.Tool)
+		return
+	}
+	writeStart(w, view, fresh)
+}
+
+// terminalStartDismiss lets go of one of the account's starts that has ended.
+func (s *server) terminalStartDismiss(w http.ResponseWriter, r *http.Request) {
+	uid := s.uid(r)
+	if err := s.dismissStart(uid, r.PathValue("id")); err != nil {
+		s.terminalCreateError(w, err, uid, "", "")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

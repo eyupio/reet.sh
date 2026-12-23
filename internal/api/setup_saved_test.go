@@ -430,7 +430,7 @@ func TestSetupSavedIsRenamed(t *testing.T) {
 		want     string
 	}{
 		{saved.ID, `{"name":"HOME"}`, http.StatusConflict, `"setup_saved_exists"`},
-		{saved.ID, `{"name":"HOME"}`, http.StatusConflict, "A saved setup called HOME already exists. Save over it, or choose another name."},
+		{saved.ID, `{"name":"HOME"}`, http.StatusConflict, "A saved setup called HOME already exists. Choose another name."},
 		{saved.ID, `{"name":""}`, http.StatusUnprocessableEntity, `"setup_saved_name"`},
 		{saved.ID, fmt.Sprintf(`{"name":%q}`, strings.Repeat("a", 65)), http.StatusUnprocessableEntity, "Give the setup a name of up to 64 characters."},
 		{"nope", `{"name":"x"}`, http.StatusNotFound, `"setup_saved_not_found"`},
@@ -454,7 +454,7 @@ func TestSetupSavedIsRenamed(t *testing.T) {
 	}
 	renames := 0
 	for _, e := range events {
-		if e.Action == "setup-saved" && strings.Contains(fmt.Sprintf("%s", e.Detail), "rename") {
+		if e.Action == "setup-saved" && strings.Contains(fmt.Sprintf("%s", e.Detail), "rename") && strings.Contains(fmt.Sprintf("%s", e.Detail), "Work") {
 			renames++
 		}
 	}

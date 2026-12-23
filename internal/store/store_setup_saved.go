@@ -281,14 +281,14 @@ func (s *Store) SaveSetupFor(uid int64, name string, source SetupBatchSource, it
 }
 
 // RenameSavedSetupFor gives a saved setup another name, under the rules saving
-// uses. One statement, so the unique index on the name settles two requests
+// uses. updated_at stays, so the setup keeps its place in the list. One statement, so the unique index on the name settles two requests
 // that arrive together.
 func (s *Store) RenameSavedSetupFor(uid int64, id, name string) error {
 	name, ok := cleanSavedSetupName(name)
 	if !ok {
 		return ErrSavedSetupName
 	}
-	res, err := s.db.Exec(`UPDATE setup_saved SET name=?,updated_at=? WHERE id=? AND user_id=?`, name, now(), id, uid)
+	res, err := s.db.Exec(`UPDATE setup_saved SET name=? WHERE id=? AND user_id=?`, name, id, uid)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 			return ErrSavedSetupExists

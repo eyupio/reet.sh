@@ -259,7 +259,13 @@ func TestSavedSetupIsRenamed(t *testing.T) {
 		}
 		return v
 	}
-	work, _ := save("work"), save("home")
+	work, home := save("work"), save("home")
+	// Different dates, so the list has one order a rename could disturb.
+	for id, at := range map[string]int64{work.ID: 1000, home.ID: 2000} {
+		if _, err := s.db.Exec(`UPDATE setup_saved SET updated_at=? WHERE id=?`, at, id); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := s.SetSavedSetupMachinesFor(uid, work.ID, []SavedSetupMachine{{AgentID: a.ID, State: "differs"}}, false); err != nil {
 		t.Fatal(err)
 	}
@@ -277,10 +283,14 @@ func TestSavedSetupIsRenamed(t *testing.T) {
 		}
 	}
 	after, kept, err := s.SavedSetupItemsFor(uid, work.ID)
-	if err != nil || after.Name != "office" || after.UpdatedAt < before.UpdatedAt {
+	if err != nil || after.Name != "office" || after.UpdatedAt != 1000 {
 		t.Fatalf("after: %+v %v", after, err)
 	}
-	after.Name, after.UpdatedAt = before.Name, before.UpdatedAt
+	list, err := s.SavedSetupsFor(uid)
+	if err != nil || len(list) != 2 || list[0].ID != home.ID || list[1].ID != work.ID {
+		t.Fatalf("the rename moved it in the list: %+v %v", list, err)
+	}
+	after.Name = before.Name
 	if !reflect.DeepEqual(after, before) || !bytes.Equal(kept, items) {
 		t.Fatalf("more than the name changed: %+v, was %+v", after, before)
 	}

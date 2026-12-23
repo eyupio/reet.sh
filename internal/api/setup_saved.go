@@ -59,7 +59,7 @@ func (s *server) setupSavedCreate(w http.ResponseWriter, r *http.Request) {
 	_, existed := s.savedSetupNamed(uid, in.Name)
 	saved, err := s.st.SaveSetupFor(uid, in.Name, read.source, items, summary, in.Replace)
 	switch {
-	case writeSavedSetupNameErr(w, err, in.Name):
+	case writeSavedSetupNameErr(w, err, in.Name, "Save over it, or choose another name."):
 		return
 	case errors.Is(err, store.ErrSavedSetupLimit):
 		writeErrCode(w, http.StatusConflict, "setup_saved_limit", "", fmt.Sprintf("You have %d saved setups. Delete one to save another.", store.SavedSetupMax), "")
@@ -89,13 +89,14 @@ func (s *server) setupSavedCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 // writeSavedSetupNameErr answers a name the store refused, and says whether err
-// was one. Saving and renaming share it.
-func writeSavedSetupNameErr(w http.ResponseWriter, err error, name string) bool {
+// was one. Saving and renaming share it; advice is what can be done about a
+// taken name.
+func writeSavedSetupNameErr(w http.ResponseWriter, err error, name, advice string) bool {
 	switch {
 	case errors.Is(err, store.ErrSavedSetupName):
 		writeErrCode(w, http.StatusUnprocessableEntity, "setup_saved_name", "name", "Give the setup a name of up to 64 characters.", "")
 	case errors.Is(err, store.ErrSavedSetupExists):
-		writeErrCode(w, http.StatusConflict, "setup_saved_exists", "name", "A saved setup called "+strings.TrimSpace(name)+" already exists. Save over it, or choose another name.", "")
+		writeErrCode(w, http.StatusConflict, "setup_saved_exists", "name", "A saved setup called "+strings.TrimSpace(name)+" already exists. "+advice, "")
 	default:
 		return false
 	}
@@ -166,7 +167,7 @@ func (s *server) setupSavedUpdate(w http.ResponseWriter, r *http.Request) {
 	var err error
 	if in.Name != nil {
 		err = s.st.RenameSavedSetupFor(uid, id, *in.Name)
-		if writeSavedSetupNameErr(w, err, *in.Name) {
+		if writeSavedSetupNameErr(w, err, *in.Name, "Choose another name.") {
 			return
 		}
 	} else {

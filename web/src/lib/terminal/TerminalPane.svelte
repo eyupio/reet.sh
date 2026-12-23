@@ -71,6 +71,8 @@
   import {paletteFor,searchDecorations,themeIsDark} from './themes'
   import {fontFor,LINE_HEIGHT,look,paletteOn} from './appearance'
   import {keepDraft,restoreDraft} from './drafts'
+  import {linksIn,rowText} from './linkify'
+  import {MOST,PatternFinder,patternError} from './search'
 
   let { nativeView=false, visible=true, session, host, user = '', onrename, onend, onarchive, archiveDisabled=false, historySupported=false, actionDisabled = false, theatre=$bindable(false),sessionsVisible=false,onsessions,keyboard=false,holdSize=false,footnote='',uploadsSupported=false,uploadsOff=false,headerTheatre=false,onconnection,chrome=true,actions=$bindable(),oninput }: { nativeView?:boolean; visible?:boolean; session: TerminalSession; host: string; user?: string; onrename?: () => void; onend?: () => void; onarchive?:()=>void; archiveDisabled?:boolean;historySupported?:boolean; actionDisabled?: boolean; theatre?:boolean;sessionsVisible?:boolean;onsessions?:()=>void;keyboard?:boolean;holdSize?:boolean;footnote?:string;uploadsSupported?:boolean;uploadsOff?:boolean;headerTheatre?:boolean;
     /** Told each time the attachment changes state (a desk pane draws its own words for open elsewhere and reconnecting). */
@@ -88,12 +90,12 @@
   let connectionState = $state<ConnectionState>('connecting'), message = $state('')
   let connection: TerminalConnection | undefined
   let terminal: Terminal | undefined
-  let search: SearchAddon | undefined, searchResultsSub: {dispose():void}|undefined, fitTerminal: (()=>void)|undefined
+  let search: SearchAddon | undefined, finder: PatternFinder | undefined, searchResultsSub: {dispose():void}|undefined, fitTerminal: (()=>void)|undefined
   // While the workspace's sessions panel is being dragged the terminal refits locally each frame, but the host gets one
   // size, once the drag ends (holdSize).
   let sizeSender: ResizeSender | undefined
   $effect(()=>{const held=holdSize;sizeSender?.hold(held)})
-  let query = $state(''), searching = $state(false), searchResults = $state({resultIndex:-1,resultCount:0}), searchStatus = $derived(!query?'':searchResults.resultCount>0?(searchResults.resultIndex>=0?`${searchResults.resultIndex+1} / ${searchResults.resultCount}`:`${searchResults.resultCount} matches`):'No matches'), maximised = $state(false), darkTheme=$state(true)
+  let query = $state(''), pattern = $state(false), searching = $state(false), searchResults = $state({resultIndex:-1,resultCount:0}), searchStatus = $derived(!query?'':patternError(query,pattern)||(searchResults.resultCount>0?`${searchResults.resultIndex>=0?`${searchResults.resultIndex+1} / `:''}${searchResults.resultCount}${searchResults.resultCount>=MOST?'+':''}${searchResults.resultIndex>=0?'':' matches'}`:'No matches')), maximised = $state(false), darkTheme=$state(true)
   let contextMenu = $state<{x:number;y:number}|null>(null), menu = $state<HTMLElement>(), hasSelection = $state(false)
   let feedback = $state(''), terminalBackground=$state(paletteFor('system',true).background!),terminalForeground=$state(paletteFor('system',true).foreground!)
   let pendingPaste = $state<{text:string;generation:number;execute?:boolean;share?:boolean;at?:number}|null>(null), generation=0, alive=true
@@ -104,6 +106,9 @@
   // Phones (portrait or landscape) start at 11 px so agent layouts get about 54 columns at 390 px; a chosen size always wins.
   const defaultFont=initialFontSize(null,matchMedia(PHONE_TOUCH).matches), fontSize=$derived($look.font??defaultFont), copyOnSelect=$derived($look.copyOnSelect), suggestOn=$derived($look.suggest)
   let scrollbackOpen=$state(false)
+  // An address a program printed: opened only by a click with the modifier held, and only after it has been read here.
+  let pendingLink=$state<URL|null>(null)
+  function openLink(){const url=pendingLink;pendingLink=null;if(url)window.open(url.href,'_blank','noopener,noreferrer');void tick().then(restoreFocus)}
   let selectOpen=$state(false), selectModel=$state('')
   let pendingCopy=$state<{text:string;bytes:number}|null>(null),lastGestureAt=-Infinity
   let selectionTimer: ReturnType<typeof setTimeout> | undefined
@@ -218,12 +223,14 @@
     if(!alive||intended!==generation||!live){feedback='Connection changed. Open History again after reconnecting; nothing was sent.';return}
     if(run)pendingPaste={text,generation,execute:true};else paste(text,/[\t\r\n]/.test(text));restoreFocus()
   }
-  function find(next=true) {
+  function find(step:'first'|'next'|'previous'='first') {
+    if(pattern&&finder){searchResults=finder.find(query,step);return}
     if(!query){searchResults={resultIndex:-1,resultCount:0};search?.clearDecorations();return}
     const options={caseSensitive:false,regex:false,decorations:searchDecorations(darkTheme)}
-    if(next)search?.findNext(query,options);else search?.findPrevious(query,options)
+    if(step==='previous')search?.findPrevious(query,options);else search?.findNext(query,options)
   }
-  function closeSearch(){searching=false;query='';searchResults={resultIndex:-1,resultCount:0};search?.clearDecorations();terminal?.focus()}
+  function clearSearch(){searchResults={resultIndex:-1,resultCount:0};search?.clearDecorations();finder?.clear()}
+  function closeSearch(){searching=false;query='';clearSearch();terminal?.focus()}
   function escapeFrom(event:KeyboardEvent) {
     if(event.key!=='Escape'||document.querySelector('dialog[open]'))return
     const active=document.activeElement
@@ -235,7 +242,7 @@
   // A panel above the pane that holds the person's focus (the session screen's context panel, [data-keeps-focus]) keeps it:
   // the terminal never takes focus from it on its own.
   const focusHeldElsewhere=()=>!!document.activeElement?.closest('[data-keeps-focus]')
-  function restoreFocus() { if(visible&&alive&&!scrollbackOpen&&!pendingPaste&&!contextMenu&&!document.querySelector('dialog[open]')&&!focusHeldElsewhere())terminal?.focus() }
+  function restoreFocus() { if(visible&&alive&&!scrollbackOpen&&!pendingPaste&&!pendingLink&&!contextMenu&&!document.querySelector('dialog[open]')&&!focusHeldElsewhere())terminal?.focus() }
   async function copy() { const text=scrollbackOpen?window.getSelection()?.toString():terminal?.getSelection();if(!text){feedback='Select terminal text first.';return}try{await navigator.clipboard.writeText(text);feedback='Selection copied.'}catch{feedback='Clipboard access was denied. Use your browser’s copy command.'}finally{restoreFocus()} }
   async function copyBuffer(kind:'screen'|'50'|'200'|'all') {
     if(scrollbackOpen){feedback='Return to live output before copying.';return}
@@ -644,7 +651,7 @@
     const fit = new FitAddon()
     // Search decorations (highlight every match) are a proposed xterm API, so it is enabled here and nowhere else.
     const term = new Terminal({ cursorBlink:!matchMedia('(prefers-reduced-motion: reduce)').matches,fontFamily:fontFor('tight'),scrollback:5000,screenReaderMode:true,allowProposedApi:true,windowOptions:{},minimumContrastRatio:4.5 })
-    terminal = term;dress(term);term.loadAddon(fit);search=new SearchAddon();term.loadAddon(search);searchResultsSub=search.onDidChangeResults(({resultIndex,resultCount})=>{searchResults={resultIndex,resultCount}});term.open(element)
+    terminal = term;dress(term);term.loadAddon(fit);search=new SearchAddon();term.loadAddon(search);searchResultsSub=search.onDidChangeResults(({resultIndex,resultCount})=>{if(!pattern)searchResults={resultIndex,resultCount}});finder=new PatternFinder(term,()=>searchDecorations(darkTheme));term.open(element)
     // A phone's autocorrect and suggestions replace text in xterm's hidden textarea without xterm forwarding the
     // replacement. Send the same bytes as typing, so every pane and Type in all panes see one corrected word.
     const helper=element.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea')
@@ -694,6 +701,27 @@
     // Copy it; queries, reads and empty writes never touch it. OSC 8 stays off.
     const clipboard = term.parser.registerOscHandler(52, data => { handleOsc52(data); return true })
     const links = term.parser.registerOscHandler(8, () => true)
+    // The add-on follows new output by itself; a pattern is looked for again once the output has settled.
+    let searchAgain:ReturnType<typeof setTimeout>|undefined
+    const refind=()=>{if(!searching||!pattern||!query)return;clearTimeout(searchAgain);searchAgain=setTimeout(()=>{searchResults=finder!.find(query)},200)}
+    term.onWriteParsed(refind);term.onResize(refind)
+    // The addresses on a line are found when the pointer is on it, from the rows round it: one over more than two rows is none.
+    const modifier=(event:MouseEvent|KeyboardEvent)=>mac?event.metaKey:event.ctrlKey
+    let hovered:{decorations:{underline:boolean;pointerCursor:boolean}}|undefined
+    const mark=(on:boolean)=>{if(hovered&&hovered.decorations.underline!==on){hovered.decorations.underline=on;hovered.decorations.pointerCursor=on}}
+    const onModifier=(event:KeyboardEvent)=>mark(modifier(event))
+    window.addEventListener('keydown',onModifier,true);window.addEventListener('keyup',onModifier,true)
+    const addresses=term.registerLinkProvider({provideLinks(line,done){
+      const buffer=term.buffer.active,y=line-1,first=Math.max(0,y-2),rows:(ReturnType<typeof rowText>&{wrapped:boolean})[]=[]
+      for(let n=first;n<=y+2;n++){const row=buffer.getLine(n);if(!row)break;rows.push({...rowText(row,term.cols),wrapped:row.isWrapped})}
+      done(linksIn(rows,y-first).map(({url,from,to})=>{
+        const link={range:{start:{x:rows[from.row].at[from.col]+1,y:first+from.row+1},end:{x:rows[to.row].at[to.col+1]??term.cols,y:first+to.row+1}},text:url,decorations:{underline:false,pointerCursor:false},
+          activate:(event:MouseEvent)=>{if(modifier(event)&&event.button===0&&live&&!scrollbackOpen)pendingLink=new URL(url)},
+          hover:(event:MouseEvent)=>{hovered=link;mark(modifier(event));if(element)element.title=`${mac?'Cmd':'Ctrl'}+click to open`},
+          leave:()=>{if(hovered===link)hovered=undefined;element?.removeAttribute('title')}}
+        return link
+      }))
+    }})
     // Queued observers, redraws and connection notifications can outlive this
     // pane during session removal. A disposed xterm has no render dimensions.
     function theme() {
@@ -746,7 +774,7 @@
     let dropped=false;const offline=()=>{dropped=true},online=()=>{if(dropped){dropped=false;connection?.reconnect()}else connection?.recover()},pageVisible=()=>{if(document.visibilityState!=='visible'){hiddenAt=performance.now();return}const now=performance.now(),hiddenFor=hiddenAt===null?0:now-hiddenAt;hiddenAt=null;resize();if(repaintOnReturn({hiddenFor,coarse:coarse.matches,sinceRepaint:now-repaintedAt}))redraw();connection?.recover()}
     window.addEventListener('online',online);window.addEventListener('offline',offline);document.addEventListener('visibilitychange',pageVisible)
     void connection.connect()
-    return ()=>{alive=false;clearTimeout(suggestTimer);suggestTimer=undefined;sourcesAbort?.abort();sourcesAbort=undefined;stopScrolling();skillsLife?.abort();pendingCopy=null;staleUploads=null;for(const chip of uploads)chip.controller.abort();uploads=[];clearTimeout(selectionTimer);selectionTimer=undefined;element?.removeEventListener('paste',onPaste,true);if(helper){helper.removeEventListener('beforeinput',onBeforeInput,true);helper.removeEventListener('input',onReplacementInput,true);helper.removeEventListener('keydown',onReplacementKeydown,true);helper.removeEventListener('compositionstart',onCompositionStart,true);helper.removeEventListener('compositionend',onCompositionEnd)}searchResultsSub?.dispose();searchResultsSub=undefined;search?.dispose();search=undefined;fitTerminal=undefined;sizeSender=undefined;sender.dispose();connection?.dispose();connection=undefined;cancelAnimationFrame(frame);cancelAnimationFrame(clipFrame);sizes.disconnect();observer.disconnect();media.removeEventListener('change',theme);window.removeEventListener('online',online);window.removeEventListener('offline',offline);document.removeEventListener('visibilitychange',pageVisible);selection.dispose();input.dispose();binary.dispose();clipboard.dispose();links.dispose();applyTheme=undefined;term.dispose();terminal=undefined}
+    return ()=>{alive=false;clearTimeout(suggestTimer);suggestTimer=undefined;sourcesAbort?.abort();sourcesAbort=undefined;stopScrolling();skillsLife?.abort();pendingCopy=null;staleUploads=null;for(const chip of uploads)chip.controller.abort();uploads=[];clearTimeout(selectionTimer);selectionTimer=undefined;element?.removeEventListener('paste',onPaste,true);if(helper){helper.removeEventListener('beforeinput',onBeforeInput,true);helper.removeEventListener('input',onReplacementInput,true);helper.removeEventListener('keydown',onReplacementKeydown,true);helper.removeEventListener('compositionstart',onCompositionStart,true);helper.removeEventListener('compositionend',onCompositionEnd)}searchResultsSub?.dispose();searchResultsSub=undefined;search?.dispose();search=undefined;fitTerminal=undefined;sizeSender=undefined;sender.dispose();connection?.dispose();connection=undefined;cancelAnimationFrame(frame);cancelAnimationFrame(clipFrame);sizes.disconnect();observer.disconnect();media.removeEventListener('change',theme);window.removeEventListener('online',online);window.removeEventListener('offline',offline);document.removeEventListener('visibilitychange',pageVisible);selection.dispose();input.dispose();binary.dispose();clipboard.dispose();addresses.dispose();clearTimeout(searchAgain);window.removeEventListener('keydown',onModifier,true);window.removeEventListener('keyup',onModifier,true);links.dispose();applyTheme=undefined;term.dispose();terminal=undefined}
   })
 </script>
 
@@ -815,7 +843,7 @@
   {/snippet}
   <!-- A phone held sideways puts the tools and the extra keys side by side, so the screen keeps the rows. -->
   {#if landscape}<div class="tool-rows">{@render toolbar()}{@render keys()}</div>{:else}{@render toolbar()}{/if}
-  {#if searching}<form class="find" onsubmit={e=>e.preventDefault()}><input aria-label="Find in terminal" placeholder="Find in terminal" bind:this={searchInput} bind:value={query} maxlength="200" autocomplete="off" spellcheck="false" oninput={e=>{query=e.currentTarget.value;find()}} onkeydown={e=>{if(e.key==='Enter'){e.preventDefault();const next=!e.shiftKey;setTimeout(()=>find(next),0) /* let the key's default finish so xterm keeps the selection to advance from */}}} /><span class="found" role="status">{searchStatus}</span><button type="button" aria-label="Previous match" title="Previous match (Shift+Enter)" disabled={!query||searchResults.resultCount<=0} onclick={()=>find(false)}><TerminalIcon name="arrowUp"/></button><button type="button" aria-label="Next match" title="Next match (Enter)" disabled={!query||searchResults.resultCount<=0} onclick={()=>find()}><TerminalIcon name="arrowDown"/></button><button type="button" aria-label="Close search" title="Close search (Esc)" onclick={closeSearch}>✕</button></form>{/if}
+  {#if searching}<form class="find" onsubmit={e=>e.preventDefault()}><input aria-label="Find in terminal" placeholder="Find in terminal" bind:this={searchInput} bind:value={query} maxlength="200" autocomplete="off" spellcheck="false" oninput={e=>{query=e.currentTarget.value;find()}} onkeydown={e=>{if(e.key==='Enter'){e.preventDefault();const step=e.shiftKey?'previous':'next';setTimeout(()=>find(step),0) /* let the key's default finish so xterm keeps the selection to advance from */}}} /><button type="button" class="pattern" aria-label="Search by pattern" title="Search by pattern (a regular expression)" aria-pressed={pattern} onclick={()=>{clearSearch();pattern=!pattern;find();searchInput?.focus()}}>.*</button><span class="found" class:bad={!!query&&!!patternError(query,pattern)} role="status">{searchStatus}</span><button type="button" aria-label="Previous match" title="Previous match (Shift+Enter)" disabled={!query||searchResults.resultCount<=0} onclick={()=>find('previous')}><TerminalIcon name="arrowUp"/></button><button type="button" aria-label="Next match" title="Next match (Enter)" disabled={!query||searchResults.resultCount<=0} onclick={()=>find('next')}><TerminalIcon name="arrowDown"/></button><button type="button" aria-label="Close search" title="Close search (Esc)" onclick={closeSearch}>✕</button></form>{/if}
   {#if feedback}<p class="connection-message" role="status">{feedback}</p>{/if}
   {#if staleUploads}<div class="agent-copy" role="status"><span>{staleReason==='scrollback'?'Uploaded. Return to live output before inserting. Paste the path:':'Uploaded, but the connection changed; nothing was inserted. Paste the path:'} <code>{staleUploads.join(' ')}</code></span><button type="button" onclick={()=>void copyStaleUpload()}>Copy path</button><button type="button" onclick={()=>staleUploads=null}>Dismiss</button></div>{/if}
   {#if pendingCopy}<div class="agent-copy" role="status"><span>The agent copied {formatCopySize(pendingCopy.bytes)}.</span><button type="button" onclick={()=>void copyPending()}>Copy it</button><button type="button" onclick={()=>pendingCopy=null}>Dismiss</button></div>{/if}
@@ -834,6 +862,7 @@
 {#if historyOpen}<CommandHistory session={session.id} context={`${user?user+'@':''}${host} · ${session.title}`} supported={historySupported} canInsert={live} onclose={()=>historyOpen=false} oninsert={(text,run)=>void insertHistory(text,run)} onoutput={openScrollback}/>{/if}
 {#if composeOpen}<TerminalCompose bind:draft={composeDraft} {live} bracketed={composeBracketed} target={session.tool ? toolName(session.tool) : 'the shell'} onsend={(text,enter)=>void sendComposed(text,enter)} onclose={()=>{composeOpen=false;if(touch)composeButton?.focus({preventScroll:true});else restoreFocus()}} />{/if}
 {#if promptsOpen}<PromptPicker opener={promptButton ?? null} sheet={landscape ? false : touch} context={{ branch: session.worktreeBranch || '', folder: session.worktreePath || session.dir || '', sessionTitle: session.title }} oninsert={result=>void insertPrompt(result.text)} onclose={()=>{promptsOpen=false;restoreFocus()}} />{/if}
+{#if pendingLink}<ConfirmDialog title="Open this link?" body={`It opens ${pendingLink.host} in a new tab.`} confirmLabel="Open link" onconfirm={openLink} oncancel={()=>{pendingLink=null;void tick().then(restoreFocus)}}><code class="address">{pendingLink.href}</code></ConfirmDialog>{/if}
 {#if pendingPaste}<ConfirmDialog title={pendingPaste.execute?'Run this command in the active terminal?':'Paste into the remote shell?'} body={pendingPaste.execute?`Send this command to ${host} · ${session.title} and press Enter. Be at a shell prompt; an open program receives terminal input instead.`:'This text contains multiple lines, control characters, or a large block. It may execute commands immediately.'} details={confirmDetails(pendingPaste.text,pendingPaste.execute)} confirmLabel={pendingPaste.execute?'Run command':'Paste text'} onconfirm={confirmPaste} oncancel={()=>{const running=pendingPaste?.execute;pendingPaste=null;if(!running)terminal?.focus()}} />{/if}
 {#if selectOpen}<TerminalSelectText text={selectModel} onclose={closeSelect}/>{/if}
 
@@ -858,11 +887,14 @@
   .terminal-toolbar button[data-kept]{position:relative}.terminal-toolbar button[data-kept]::after{content:'';position:absolute;top:5px;right:5px;width:8px;height:8px;border-radius:50%;background:var(--accent-text)}
   .terminal-toolbar{background:var(--bg);padding:4px 8px;gap:2px}.terminal-toolbar button{display:flex;align-items:center;gap:6px;border-color:transparent;background:transparent;font-size:0.875rem;padding:6px 8px;min-height:32px}.terminal-toolbar button:hover:not(:disabled){background:var(--card);border-color:var(--line)}.tool-space{flex:1}.tool-divider{height:16px;width:1px;background:var(--line);margin:0 4px;flex-shrink:0}
   /* One line at any width, so finding never changes the terminal's height (a resize would start the search again). */
-  .find {display:flex;gap:4px;align-items:center;min-width:0;padding:5px 8px;border-bottom:1px solid var(--line)}
+  .find {position:relative;display:flex;gap:4px;align-items:center;min-width:0;padding:5px 8px;border-bottom:1px solid var(--line)}
   .find input {flex:0 1 320px;min-width:0;height:30px;min-height:0;box-sizing:border-box;padding:0 10px;font-size:0.875rem}
   .found {flex:none;min-width:76px;margin-right:auto;padding:0 6px;color:var(--ink-soft);font-size:0.875rem;white-space:nowrap;font-variant-numeric:tabular-nums}
+  /* Under the bar, over the terminal: in the bar it leaves a narrow pane no field, and a line of its own would resize the shell. */
+  .find .found.bad {position:absolute;z-index:3;top:calc(100% + 4px);left:8px;padding:4px 10px;border:1px solid var(--line-strong);border-radius:6px;background:var(--card);color:var(--bad)}
   .find button {flex:none;display:grid;place-items:center;width:30px;height:30px;min-height:0;padding:0;border:0;border-radius:6px;background:none;color:var(--ink-soft);cursor:pointer}
   .find button:hover:not(:disabled) {color:var(--ink);background:var(--tint)}
+  .find .pattern {font:600 0.875rem var(--mono)}.find .pattern[aria-pressed=true] {color:var(--ink);background:var(--tint);box-shadow:inset 0 0 0 1px var(--line-strong)}
   .find button:disabled {opacity:0.45;cursor:default}
   .tools button:hover:not(:disabled) {border-color:var(--accent);background:var(--tint)}
   .tools button[aria-pressed=true] {border-color:var(--accent);color:var(--accent-text)}
@@ -917,6 +949,7 @@
   .connection-message {max-height:72px;overflow:auto;padding:6px 12px;margin:0;font-size:0.875rem;background:var(--tint);border-bottom:1px solid var(--line)}
   .agent-copy {display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:6px 12px;font-size:0.875rem;background:var(--tint);border-bottom:1px solid var(--line)}
   .agent-copy span {flex:1;min-width:0;overflow-wrap:anywhere}
+  .address {display:block;max-height:160px;overflow:auto;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font:0.875rem/1.5 var(--mono);overflow-wrap:anywhere}
   .agent-copy code {font-size:0.875rem}
   .agent-copy button {font-size:0.875rem;min-height:28px;padding:4px 8px}
   @media(pointer:coarse) {.agent-copy button {min-width:40px;min-height:40px}}

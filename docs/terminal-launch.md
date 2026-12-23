@@ -241,8 +241,12 @@ codes and sentences. One that fails later has a code and a sentence of its own f
 is answered here with a status and no code.
 
 Viewers, API and MCP tokens, and legacy auth modes are blocked by the existing
-terminal access checks, exactly as for a plain create. The session limits (24 live sessions
-on a machine, 64 across an account, enforced by the browser) and the local consent check are unchanged.
+terminal access checks, exactly as for a plain create. The local consent check is unchanged.
+
+Two things limit how many sessions may be live. A machine runs at most 32, terminals and
+chats counted together, and refuses the next one: 409 with no code and "terminal session
+limit reached". The browser workspace stops earlier by itself, at 24 on a machine and 64
+across the account. The controller counts none.
 
 ## Idempotency
 
@@ -371,9 +375,17 @@ A start asks `skills` when its microVM has reported none of the library's skills
 `yolo` when its microVM, or by now the account, does not take YOLO. It can ask both, one
 after the other.
 
+`endedAt` is when it started, failed or was stopped, in Unix milliseconds. For one that
+started that is when its session was there: messages that waited are handed over after it,
+and until they are the start is still `starting`.
+
+`session` names the session from the moment it is asked for, so also while a start is
+`uncertain`. It is absent once nothing came of the session.
+
 `GET /api/v2/terminal/sessions` lists starts under `starts`: those that have not ended,
-and those that failed and were not dismissed. One that was stopped, or that started, is
-read by its id only.
+and, until they are dismissed, those that failed and those that started and still hold a
+message that the chat's queue refused. Any other is read by its id only. A start's
+session may be in the same answer: the two are one, and `session` names it.
 
 | Step | A start has it when | `stage` can be |
 | --- | --- | --- |
@@ -397,14 +409,18 @@ itself, in Unix milliseconds. It carries neither:
 No machine reports the launch stages of a chat. Once a chat is asked for, all before it is
 `done`, and the `agent` step runs from then on, with a worktree that is made for it.
 
-The last step also covers sending the images and handing over the messages.
+The last step also covers sending the images. It ends when the start does (`endedAt`), and
+handing over the messages is no part of its time.
+
+Skills that came while the start asked about them are `done` once it is answered, and not
+`skipped`.
 
 ### Limits of a start
 
 | What | At most | Kept |
 | --- | --- | --- |
 | Starts that have not ended | 32 an account, however they were asked for | Until they end |
-| Starts that have ended | 50 an account; the oldest go first | A failed one, and one with a message that the chat's queue refused, 24 hours; any other 10 minutes |
+| Starts that have ended | 50 an account; those that no browser asked for go first, and of each kind the oldest | A failed one, and one with a message that the chat's queue refused, 24 hours; any other 10 minutes |
 | Clones and new microVMs at work | 5 an account, with those of the clone route | |
 | An unanswered question | | 2 hours, then the start fails with `pause_expired` |
 | Images | 20 a start, 5 MiB each, 50 MiB a start, 200 MiB an account | 1 hour for a start to take them; then until its session has started, it is stopped or it is no longer held |
@@ -435,6 +451,11 @@ any temporary one; one that has none yet is destroyed after an hour, unless some
 uses it. A server that closes while it hands over messages puts the rest in the chat's
 queue.
 
+Deleting an account stops its starts, waits up to 15 seconds for the microVMs they made to
+go, and then drops its other starts and its images. What is still going after that stays
+on the person's machine, as their other sessions and microVMs do: a microVM that takes
+longer to make or to remove, and an agent whose session had been asked for.
+
 A backup of the server is a copy of the database. It has the ids and the sessions, and
 none of what is only in memory or in `start-images`.
 
@@ -460,9 +481,11 @@ none of what is only in memory or in `start-images`.
 
 ## Known limits
 
-- If a machine is downgraded after a launch was recorded, replaying that request
-  id gets the 409 update sentence rather than the stored session, because the
-  capability check runs before the reservation lookup.
+- If a machine is downgraded after a launch was recorded, replaying that request id is
+  still answered from the record: the broker looks the id up before it checks what the
+  machine can do. The machine has to be connected. A chat that continues an earlier one
+  is the exception: its machine is checked first, so a replay gets the 409 update
+  sentence.
 - Audit is written at most once in practice, but if the reply to the first create
   is lost, that attempt is not audited and the retry that resolves it is. Two
   concurrent retries racing on exactly that path could both write an event; this is

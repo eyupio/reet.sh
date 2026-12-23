@@ -31,10 +31,10 @@ Machines, More). It is marked as the current page on `/desks` and on an open des
     Move to its own tab), the tabs, the focused pane's tools, **Layout** and **⋯**, whose menu has everything else.
   - **The side panel** lists your **Machines**, sessions **Running elsewhere** (press one to add it to the tab) and
     **Saved commands** (press one to put it on the focused pane's line; it is not run). Pressing an online machine opens
-    a shell there in a new tab, in the folder last used on it on this desk; if that folder has gone the shell opens in
-    the home folder and the desk says so. **Split** beside it opens the shell in the current tab. Its menu has In a
-    folder…, Start an agent… and Open machine page. The panel can be resized, shrunk to a rail or closed, and is a
-    drawer under 960 px.
+    a shell there in a new tab, in the folder last used on it on this desk, and the keyboard goes to it. If that folder
+    has gone, or is outside the home folder, the shell opens in the home folder and the desk says so. **Split** beside
+    it opens the shell in the current tab. Its menu has In a folder…, Start an agent… and Open machine page. The panel
+    can be resized, shrunk to a rail or closed, and is a drawer under 960 px.
   - **The status bar** says the focused pane's machine, its folder and the machine's readings, whether **Type in all
     panes** is on, the save state, and the key that opens the [command palette](#the-command-palette).
   - When two or more shells on the desk have stopped, a line under the row offers **Reopen all**.

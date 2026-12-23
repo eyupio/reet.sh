@@ -229,7 +229,8 @@
     const options={caseSensitive:false,regex:false,decorations:searchDecorations(darkTheme)}
     if(step==='previous')search?.findPrevious(query,options);else search?.findNext(query,options)
   }
-  function clearSearch(){searchResults={resultIndex:-1,resultCount:0};search?.clearDecorations();finder?.clear()}
+  let searchAgain:ReturnType<typeof setTimeout>|undefined
+  function clearSearch(){clearTimeout(searchAgain);searchResults={resultIndex:-1,resultCount:0};search?.clearDecorations();finder?.clear()}
   function closeSearch(){searching=false;query='';clearSearch();terminal?.focus()}
   function escapeFrom(event:KeyboardEvent) {
     if(event.key!=='Escape'||document.querySelector('dialog[open]'))return
@@ -702,7 +703,6 @@
     const clipboard = term.parser.registerOscHandler(52, data => { handleOsc52(data); return true })
     const links = term.parser.registerOscHandler(8, () => true)
     // The add-on follows new output by itself; a pattern is looked for again once the output has settled.
-    let searchAgain:ReturnType<typeof setTimeout>|undefined
     const refind=()=>{if(!searching||!pattern||!query)return;clearTimeout(searchAgain);searchAgain=setTimeout(()=>{searchResults=finder!.find(query)},200)}
     term.onWriteParsed(refind);term.onResize(refind)
     // The addresses on a line are found when the pointer is on it, from the rows round it: one over more than two rows is none.

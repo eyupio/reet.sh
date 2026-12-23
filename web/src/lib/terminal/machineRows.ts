@@ -1,7 +1,13 @@
 // The machines in the side panel of Sessions and of a desk: whether a shell can start on each, how busy it is, and the
 // plain shells left running there that no desk holds. Pure.
-import { readiness, terminalClosed, type HealthResponse, type TerminalMachine, type TerminalSession } from './api'
+import { readiness, terminalClosed, TerminalError, type HealthResponse, type TerminalMachine, type TerminalSession } from './api'
 import { fresh, value } from './health'
+
+// What a machine answers when a shell cannot start in the folder it was asked for: it is gone, it is outside the home
+// folder, or reet there is too old to choose one. A press on a machine then opens the home folder and says so.
+const NO_FOLDER = ['folder_unavailable', 'folder_gone', 'shell_dir_unsupported']
+export const noFolder = (e: unknown): boolean => e instanceof TerminalError && NO_FOLDER.includes(e.code ?? '')
+export const HOME_INSTEAD = 'That folder could not be opened, so this shell is in the home folder.'
 
 export type MachineRow = {
   agentId: string

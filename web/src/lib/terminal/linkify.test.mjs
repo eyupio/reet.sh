@@ -31,8 +31,9 @@ test('an address that runs on to the next row is one, from either row', () => {
   const want = [{ url: 'https://example.test/path', from: { row: 0, col: 7 }, to: { row: 1, col: 12 } }]
   assert.deepEqual(linksIn(rows, 0), want)
   assert.deepEqual(linksIn(rows, 1), want)
-  // A new line is not the same line going on.
-  assert.deepEqual(linksIn([rows[0], row('ple.test/path')], 0).map(l => l.url), ['https://exam'])
+  // A program that breaks its own lines leaves no mark, so one that ends at the edge with more under it may be cut short.
+  assert.deepEqual(linksIn([rows[0], row('ple.test/path')], 0), [])
+  for (const under of [row(' next'), undefined]) assert.deepEqual(linksIn([rows[0], under].filter(Boolean), 0).map(l => l.url), ['https://exam'])
   assert.deepEqual(linksIn([rows[0], row('ple.test/path')], 1), [])
 })
 
@@ -42,7 +43,7 @@ test('one over three rows is no link: a cut address would open the wrong page', 
 })
 
 test('only the links that touch the row asked about', () => {
-  const rows = [row('https://one.test    '), row('https://two.test'), row('https://three.test')]
+  const rows = [row('https://one.test    '), row('https://two.test    '), row('https://three.test')]
   assert.deepEqual(linksIn(rows, 1).map(l => l.url), ['https://two.test'])
 })
 

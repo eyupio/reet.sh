@@ -43,7 +43,7 @@
   import PanelResizer from '../shell/PanelResizer.svelte'
   import ConfirmDialog from '../ConfirmDialog.svelte'
   import TerminalIcon from '../terminal/TerminalIcon.svelte'
-  import { machineRows } from '../terminal/machineRows'
+  import { HOME_INSTEAD, machineRows, noFolder } from '../terminal/machineRows'
   import { MINI_WIDTH, PANEL_DEFAULT, PANEL_MIN, SNAP_TO_MINI } from '../terminal/panelLayout'
   import { SidePanel } from '../terminal/sidePanel.svelte'
   import { MENU_TOOLS, paneTools, ROW_TOOLS, TIGHT_TOOLS, type Tool, type ToolId } from '../terminal/paneTools'
@@ -107,7 +107,7 @@
     // Nothing of the desk being left carries over: its dialogs, menus, offers, failures and notices go with it.
     desk = null; failure = ''; saveState = 'saved'; typeAll = null; askAll = false; localTab = readTab(deskId)
     offered = {}; failures = {}; closing = null; choosing = null; menu = null; reopenNotice = ''; notice = ''; reopening = {}
-    adding = null; remoteSplit = null; agentStart = null; addingRunning = null; combining = null
+    adding = null; addingOn = ''; moving = null; remoteSplit = null; agentStart = null; addingRunning = null; combining = null
     continueIds.clear(); attempts.clear()
     const mine = createAutosave({
       load: () => getDesk(deskId),
@@ -427,7 +427,8 @@
   // second shell. A definite refusal (a 4xx) forgets it, so the next press is a new start.
   const attempts = new Map<string, { request: string; pane: string }>()
   function attempt(key: string) {
-    // One attempt of each kind: a New tab elsewhere, or a split of another pane or tab, is a new start.
+    // One attempt of each kind: a New tab elsewhere, or a split of another pane or tab, is a new start. Each machine in the
+    // side panel is a kind of its own.
     const kind = key.split('\n')[0]
     for (const k of [...attempts.keys()]) if (k !== key && k.split('\n')[0] === kind) attempts.delete(k)
     let a = attempts.get(key)
@@ -466,17 +467,18 @@
   }
   // Once a shell starts in it, or it is gone (the sweep removed it), a held microVM is not used again.
   const dropVM = (host: string) => { for (const [k, v] of vmsMade) if (v.agentId === host) vmsMade.delete(k) }
-  // `at`: the pane and tab Split on another machine was opened for.
-  async function createShell(agentId: string, dir: string, place: 'tab' | Split, vm?: { project?: FolderProject; from: RunsSource }, at?: { pane: string; tab: string }) {
+  // `at`: the pane and tab Split on another machine was opened for. Gives the new pane's id once it is on the desk.
+  async function createShell(agentId: string, dir: string, place: 'tab' | Split, vm?: { project?: FolderProject; from: RunsSource }, at?: { pane: string; tab: string }, kind?: string) {
     // The limits are read before a microVM is made, not after: a refused start would leave one unused.
     const limit = vm ? limited(agentId) : undefined
     if (limit) throw new Error(limitSentence(limit, agentId))
     const made = vm ? await shellVM(agentId, vm) : undefined
     const host = made?.agentId ?? agentId, where = made?.launch.dir ?? dir, projectId = made?.launch.projectId
-    await (place === 'tab' ? createTab(host, where, projectId) : splitPane(place, at?.pane ?? activePaneId, { host, dir: where, projectId, tab: at?.tab }))
+    const pane = await (place === 'tab' ? createTab(host, where, projectId, kind) : splitPane(place, at?.pane ?? activePaneId, { host, dir: where, projectId, tab: at?.tab, kind }))
     dropVM(host)
+    return pane
   }
-  async function createTab(agentId: string, dir: string, projectId?: string) {
+  async function createTab(agentId: string, dir: string, projectId?: string, kind = 'tab'): Promise<string | void> {
     // The tab goes to the desk the dialog was opened on, even if another desk is shown by the time the shell starts.
     const mine = auto
     const name = cleanName(dir.split('/').filter(Boolean).pop() || machineById.get(agentId)?.host || 'Shell')
@@ -484,7 +486,7 @@
     const limit = limited(agentId)
     if (limit) throw new Error(limitSentence(limit, agentId))
     // The pane's id comes first, so the shell has the pane's own command history from its first command.
-    const key = `tab\n${agentId}\n${dir}`, { request, pane: pid } = attempt(key)
+    const key = `${kind}\n${agentId}\n${dir}`, { request, pane: pid } = attempt(key)
     let created: TerminalSession
     try {
       created = await createTerminal(agentId, request, name, 100, 30, AbortSignal.timeout(projectId ? 60000 : 15000), { ...(dir ? { dir } : {}), ...(projectId ? { projectId } : {}), deskPane: pid })
@@ -506,6 +508,7 @@
     // Shown in this window, and saved with the tab as the one the desk was last worked in.
     showTab(tab.id)
     change({ kind: 'active', tab: tab.id })
+    return pid
   }
   async function closeNewTab() {
     // A New tab that is closed or cancelled is over: the next one is a new start.
@@ -614,7 +617,7 @@
 
   // Same-host split stays one click. A split from a dialog reports failures there, so retry keeps the same request id.
   let splitting = false
-  async function splitPane(dir: Split, paneId = activePaneId, on?: { host: string; dir: string; tab?: string; projectId?: string }) {
+  async function splitPane(dir: Split, paneId = activePaneId, on?: { host: string; dir: string; tab?: string; projectId?: string; kind?: string }): Promise<string | void> {
     const t = activeTab, p = t?.panes[paneId]
     const refuse = (message: string, cause?: unknown) => { if (on) throw new Error(message, { cause }); notice = message }
     if (!t || !p || (on?.tab && t.id !== on.tab) || phone || template) return refuse('This pane can no longer be split. Close this dialog and try again.')
@@ -626,7 +629,7 @@
     if (limit) return refuse(limitSentence(limit, host))
     splitting = true
     const mine = auto
-    const key = `split\n${t.id}\n${p.id}\n${dir}\n${on ? `${on.host}\n${on.dir}` : ''}`
+    const key = `${on?.kind ?? 'split'}\n${t.id}\n${p.id}\n${dir}\n${on ? `${on.host}\n${on.dir}` : ''}`
     try {
       const s = p.session ? sessionById.get(p.session) : undefined
       const where = on ? on.dir : s?.liveDir || p.dir
@@ -644,6 +647,7 @@
       // The pane it was beside may have closed, or the tab filled from another window, while the shell started.
       if (!desk?.doc.tabs.find(x => x.id === t.id)?.panes[pane.id]) { notice = `The shell “${name}” started, but there was no longer room for it on this tab. It is in Sessions.`; return }
       change({ kind: 'active', tab: t.id, pane: pane.id })
+      return pane.id
     } catch (e) {
       if (refused(e)) attempts.delete(key)
       if (vmGone(e)) dropVM(host)
@@ -1099,14 +1103,15 @@
     if (!beside && tabs.length >= MAX_TABS) { notice = `A desk holds at most ${MAX_TABS} tabs. Close one first.`; return }
     starting = new Set([...starting, agentId])
     const at = beside ? (['right', 'down'] as const).find(dir => !split || split.roomFor(activePaneId, dir)) ?? 'right' : 'tab'
-    const open = (dir: string) => createShell(agentId, dir, at)
-    try {
-      await open(recentFolders.get(agentId) ?? '')
+    const open = async (dir: string) => {
+      const pane = await createShell(agentId, dir, at, undefined, undefined, `panel ${agentId} ${beside}`)
       await afterDrawer()
-    } catch (e) {
-      const code = e instanceof Error && e.cause instanceof TerminalError ? e.cause.code : undefined
-      if (code !== 'folder_unavailable' && code !== 'folder_gone') { await afterDrawer(); notice = e instanceof Error ? e.message : READ_FAILED; return }
-      try { await open(''); await afterDrawer(); reopenNotice = 'That folder is gone, so this shell opened in the home folder.' } catch (again) { await afterDrawer(); notice = again instanceof Error ? again.message : READ_FAILED }
+      // The keyboard goes to the new shell, not back to the machine that was pressed.
+      if (pane) await focusPane(pane)
+    }
+    try { await open(recentFolders.get(agentId) ?? '') } catch (e) {
+      if (!(e instanceof Error) || !noFolder(e.cause)) { await afterDrawer(); notice = e instanceof Error ? e.message : READ_FAILED; return }
+      try { await open(''); reopenNotice = HOME_INSTEAD } catch (again) { await afterDrawer(); notice = again instanceof Error ? again.message : READ_FAILED }
     } finally { starting = new Set([...starting].filter(x => x !== agentId)) }
   }
   function shellIn(agentId: string, opener: HTMLElement) { addingOn = agentId; adding = opener }
@@ -1556,7 +1561,7 @@
   .chip::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--pc); flex: none; }
   .chip[aria-pressed='true'] { border-color: var(--pc); color: var(--ink); background: color-mix(in srgb, var(--pc) 20%, var(--card)); }
   /* Theatre: the top bar (App's .site-header) and the status bar fold away; the row and the panes stay. A phone gives the
-     top bar's height to the terminal too: the row's back button leads to the desks, where it is again. */
+     top bar's height to the terminal too: All desks, in the side panel, leads to where it is again. */
   :global(html:is([data-desk-theatre], [data-desk-phone], [data-desk-typing]) .site-header) { display: none; }
   :global(html:is([data-desk-theatre], [data-desk-phone], [data-desk-typing])) .desk-screen { padding-top: env(safe-area-inset-top, 0px); }
   .phone .dname { flex: 1 1 auto; max-width: none; min-height: 44px; }

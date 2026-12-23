@@ -81,6 +81,16 @@ try {
   live.socket.send(Buffer.from('\r\nport 5555\r\nready> '))
   await expect(says).toHaveText('3 / 4')
 
+  // Turned off just as output arrives, the pattern does not come back over the plain search.
+  await box.fill('^(err)(or):')
+  await expect(says).toHaveText('1 / 1')
+  live.socket.send(Buffer.from('\r\nmore\r\nready> '))
+  await pattern.click()
+  await expect(says).toHaveText('No matches')
+  await page.waitForTimeout(400)
+  await expect(says).toHaveText('No matches')
+  await pattern.click()
+
   // A pattern that can match nothing marks what it found, and ends.
   await box.fill('5*')
   await expect(says).toHaveText('1 / 1')

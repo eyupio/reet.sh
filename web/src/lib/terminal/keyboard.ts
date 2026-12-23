@@ -8,7 +8,7 @@ export type Shortcut = 'copy' | 'native-paste' | 'search' | 'context-menu' | 'te
 // has been changed (shortcuts.ts) is on its own key and no longer there. Ctrl+C with text selected, and Cmd+C, go on copying.
 export function terminalShortcut(event: Pick<KeyboardEvent,'type'|'key'|'code'|'ctrlKey'|'metaKey'|'shiftKey'|'altKey'>, selected: boolean, mac: boolean, now: Record<ShortcutId, Chord> = defaults(mac)): Shortcut {
   if (event.type !== 'keydown') return 'terminal'
-  const own = defaults(mac), moved = (id: 'copy' | 'search') => !sameChord(now[id], own[id]), pressed = shortcutFor(event, now)
+  const own = defaults(mac), moved = (id: 'copy' | 'search') => !sameChord(now[id], own[id]), pressed = shortcutFor(event, now, mac)
   if ((pressed === 'copy' || pressed === 'search') && moved(pressed)) return pressed
   if (event.altKey) return 'terminal'
   // The keyboard's own context-menu key and Shift+F10, when no command modifier joins them.

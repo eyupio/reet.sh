@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte'
   import WorkspaceDialog from './WorkspaceDialog.svelte'
-  import { defaults, isMac, keyLabels, pressed, refusal, resetShortcuts, sameChord, setShortcut, SHORTCUTS, shortcuts, type ShortcutId } from './shortcuts'
+  import { altGr, defaults, isMac, keyLabels, pressed, refusal, resetShortcuts, sameChord, setShortcut, SHORTCUTS, shortcuts, type ShortcutId } from './shortcuts'
   // Every key of a desk and a terminal, with a new one taken by pressing it. The page's own keys stand aside while a
   // dialog is open, and a press being taken goes no further than here.
   let { onclose }: { onclose: () => void } = $props()
@@ -35,7 +35,9 @@
     event.preventDefault(); event.stopPropagation()
     if (bare && event.key === 'Escape') { void stop(id); return }
     const chord = pressed(event)
-    if (!chord || event.repeat) return
+    if (event.repeat) return
+    if (altGr(event)) why = 'AltGr types a character. Hold Ctrl or Alt instead.'
+    if (!chord) return
     why = refusal(chord, id, $shortcuts, isMac)
     if (why) return
     setShortcut(id, chord)

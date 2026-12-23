@@ -44,13 +44,15 @@ export function chordLabel(c: Chord, mac: boolean): string {
   return [c.ctrl && 'Ctrl', c.meta && (mac ? 'Cmd' : 'Meta'), c.alt && (mac ? 'Option' : 'Alt'), c.shift && 'Shift', keyName(c.code)].filter(Boolean).join('+')
 }
 
-/** The keys held in a press, or null for a modifier alone and for AltGr, which types a character. */
-export function pressed(e: Press): Chord | null {
-  if (!e.code || /^(Shift|Control|Alt|Meta|OS)(Left|Right)$|^(CapsLock|NumLock|ScrollLock|Fn|FnLock|Unidentified)$/.test(e.code) || e.getModifierState?.('AltGraph')) return null
+/** AltGr types a character. A Mac has none: Option is a key there, though some browsers call it AltGr. */
+export const altGr = (e: Press, mac = isMac): boolean => !mac && !!e.getModifierState?.('AltGraph')
+/** The keys held in a press, or null for a modifier alone and for AltGr. */
+export function pressed(e: Press, mac = isMac): Chord | null {
+  if (!e.code || /^(Shift|Control|Alt|Meta|OS)(Left|Right)$|^(CapsLock|NumLock|ScrollLock|Fn|FnLock|Unidentified)$/.test(e.code) || altGr(e, mac)) return null
   return { ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, meta: e.metaKey, code: e.code }
 }
-export function shortcutFor(e: Press, now: Keys): ShortcutId | null {
-  const press = pressed(e)
+export function shortcutFor(e: Press, now: Keys, mac = isMac): ShortcutId | null {
+  const press = pressed(e, mac)
   return press && (SHORTCUTS.find(s => sameChord(now[s.id], press))?.id ?? null)
 }
 

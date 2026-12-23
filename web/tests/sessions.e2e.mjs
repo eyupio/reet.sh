@@ -987,8 +987,10 @@ try {
   await expect(newSession.getByRole('button',{name:'Agent session'})).toBeVisible()
   await expect(newSession.getByRole('button',{name:'Terminal session'})).toBeVisible()
   await newSession.getByRole('button',{name:'← Back',exact:true}).click()
-  // Open tabs are held in memory. Return markers store only time and sequence, with ids in their keys.
-  expect(await page.evaluate(() => Object.keys(sessionStorage).every(k => k.startsWith('reet-session-visit:')))).toBe(true)
+  // Open tabs are kept for this browser tab as ids alone. Return markers store only time and sequence, with ids in their keys.
+  const kept = await page.evaluate(() => Object.entries(sessionStorage).filter(([k]) => !k.startsWith('reet-session-visit:')))
+  expect(kept.map(([k]) => k.split(':')[0])).toEqual(['reet-session-tabs'])
+  for (const id of JSON.parse(kept[0][1])) expect(id).toMatch(/^s\d+$/)
   const stored = await page.evaluate(() => Object.entries(localStorage).map(([k,v]) => k + '=' + v).join('\n'))
   for (const word of ['s1','s2','s4','Refactor','browse','tabs']) expect(stored).not.toContain(word)
   expect(new URL(page.url()).searchParams.get('session')).toBe('s2')
@@ -1117,7 +1119,7 @@ try {
   await machines.getByRole('button',{name:'New shell on studio'}).click()
   await expect(page).toHaveURL(/session=made3/)
   expect(box.creates.slice(1).map(c => [c.agentId,c.dir ?? ''])).toEqual([['a1','/home/dev/platform'],['a1','']])
-  await expect(page.getByText('That folder is gone, so this shell opened in the home folder.')).toBeVisible()
+  await expect(page.getByText('That folder could not be opened, so this shell is in the home folder.')).toBeVisible()
   // One that is not connected says why and starts nothing.
   await machines.getByRole('button',{name:'New shell on desk'}).click()
   await expect(page.getByRole('alert')).toContainText('desk')
@@ -1138,6 +1140,11 @@ try {
   expect((await row.locator('small').boundingBox()).height, 'one line').toBeLessThan(26)
   const [title,facts] = [await name.boundingBox(), await row.locator('small').boundingBox()]
   expect(facts.y, 'machine and state stand under the title').toBeGreaterThanOrEqual(title.y+title.height-1)
+  // Where the panel is narrow the mark goes under the machine's name, which is never broken inside a word.
+  await page.setViewportSize({width:800,height:1000})
+  await expect.poll(async () => (await row.boundingBox()).width).toBeGreaterThan(0)
+  await page.addStyleTag({content:'.session-row{max-width:150px}'})
+  expect(await row.locator('small').evaluate(el => { const r = document.createRange(); r.selectNodeContents(el); return new Set([...r.getClientRects()].map(b => Math.round(b.top))).size }), 'the machine is on one line').toBe(1)
   // Its menu button waits for the pointer or the keyboard, and takes no room from the title.
   const menu = page.getByRole('button',{name:'Actions for Refactor the store layer'})
   await expect(menu).toHaveCSS('opacity','0')

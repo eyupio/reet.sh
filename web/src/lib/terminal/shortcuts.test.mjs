@@ -96,3 +96,9 @@ test('only what differs from the defaults is saved, and Reset forgets it', () =>
   k.resetShortcuts()
   assert.deepEqual(now, pc); assert.equal(kept.size, 0)
 })
+
+test('AltGr types a character, but on a Mac Option is a key like any other, whatever the browser calls it', () => {
+  const press = { ctrlKey: false, altKey: true, shiftKey: true, metaKey: false, code: 'KeyD', getModifierState: name => name === 'AltGraph' }
+  assert.equal(k.pressed(press, false), null)
+  assert.deepEqual(k.pressed(press, true), chord('AS', 'KeyD'))
+})

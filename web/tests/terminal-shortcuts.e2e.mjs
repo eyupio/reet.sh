@@ -69,6 +69,9 @@ try {
     await expect(row(page, 'Split right').getByRole('alert')).toHaveText('Ctrl+C belongs to the shell. Hold Shift as well.')
     await page.keyboard.press('KeyX')
     await expect(row(page, 'Split right').getByRole('alert')).toHaveText('Hold Ctrl or Alt with it. On its own it types in the shell.')
+    // AltGr types a character, and a press of it says so too.
+    await page.evaluate(() => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE', key: '€', ctrlKey: true, altKey: true, modifierAltGraph: true, bubbles: true, cancelable: true })))
+    await expect(row(page, 'Split right').getByRole('alert')).toHaveText('AltGr types a character. Hold Ctrl or Alt instead.')
     if (shots) await page.screenshot({ path: `${shots}/shortcuts-dark.png` })
     // Escape leaves the key as it was and keeps the list open.
     await page.keyboard.press('Escape')

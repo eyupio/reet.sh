@@ -903,14 +903,90 @@ async function panelPart() {
   }
   console.log('ok - a machine in the panel opens one shell, and one that is offline says so')
 
-  // The folder has gone: once more, in the home folder, and it says so.
+  // The new shell takes the keyboard, so what is typed next goes to it and Space does not press the machine again.
   {
+    reset(); withPi()
+    const { context, p } = await rowPage(ROW_PAGE)
+    await p.goto(`${base}/desks/desk-split`)
+    const side = panelOf(p)
+    await expect(p.locator('.desk-pane')).toHaveCount(3)
+    await side.getByRole('button', { name: 'New shell on studio' }).click()
+    await expect(p.locator('.desk-pane:visible')).toHaveCount(1)
+    await expect(p.locator('.desk-pane.focused:visible textarea')).toBeFocused()
+    await p.keyboard.type('ls ')
+    await side.getByRole('button', { name: 'New shell on hetzner-01' }).hover()
+    await side.getByRole('button', { name: 'Split with a shell on hetzner-01' }).click()
+    await expect(p.locator('.desk-pane:visible')).toHaveCount(2)
+    await expect(p.locator('.desk-pane.focused:visible textarea')).toBeFocused()
+    await expect(p.locator('.desk-pane.focused:visible')).toContainText('hetzner-01')
+    await p.keyboard.type(' ')
+    expect(creates).toHaveLength(2)
+    await context.close()
+  }
+  console.log('ok - a shell started from the panel takes the keyboard')
+
+  // A machine that gave no answer is asked about the same start again, whatever was started or cancelled since.
+  {
+    reset(); withPi()
+    const { context, p } = await rowPage(ROW_PAGE)
+    await p.goto(`${base}/desks/desk-split`)
+    const side = panelOf(p)
+    createFail.push({ status: 504, json: { error: 'No answer' } })
+    await side.getByRole('button', { name: 'New shell on studio' }).click()
+    await expect(p.locator('.notice.bad')).toContainText('reet will not start a second shell')
+    await side.getByRole('button', { name: 'New shell on hetzner-01' }).click()
+    await expect.poll(() => creates.length).toBe(2)
+    await side.getByRole('button', { name: 'New shell on hetzner-01' }).hover()
+    await side.getByRole('button', { name: 'More for hetzner-01' }).click()
+    await p.getByRole('menu', { name: 'hetzner-01' }).getByRole('menuitem', { name: 'In a folder…' }).click()
+    await expect(p.getByRole('dialog', { name: 'New shell' })).toBeVisible()
+    await p.keyboard.press('Escape')
+    await expect(p.getByRole('dialog', { name: 'New shell' })).toHaveCount(0)
+    await side.getByRole('button', { name: 'New shell on studio' }).click()
+    await expect.poll(() => creates.length).toBe(3)
+    expect(creates[2]).toMatchObject({ agentId: agent, requestId: creates[0].requestId, deskPane: creates[0].deskPane })
+    await context.close()
+  }
+  console.log('ok - a machine pressed again after no answer starts no second shell')
+
+  // A desk left with a question open leaves it behind, and the machine New shell was opened for.
+  {
+    reset(); withPi()
+    const { context, p } = await rowPage(ROW_PAGE)
+    await p.goto(`${base}/desks/desk-prod`)
+    const toSplit = async () => {
+      await p.getByRole('button', { name: 'prod deploy, switch desk' }).click()
+      await p.getByRole('menuitem', { name: 'split desk' }).click()
+      await expect(p.getByRole('heading', { name: 'split desk', level: 1 })).toBeAttached()
+    }
+    const back = async () => { await p.goBack(); await expect(p.getByRole('heading', { name: 'prod deploy', level: 1 })).toBeAttached() }
+    await toSplit()
+    await panelOf(p).getByRole('region', { name: 'Running elsewhere' }).getByRole('button', { name: /logs/ }).click()
+    await expect(p.getByRole('dialog', { name: 'Move “logs” here?' })).toBeVisible()
+    await back()
+    await expect(p.getByRole('dialog', { name: 'Move “logs” here?' })).toHaveCount(0)
+    await toSplit()
+    await panelOf(p).getByRole('button', { name: 'New shell on hetzner-01' }).hover()
+    await panelOf(p).getByRole('button', { name: 'More for hetzner-01' }).click()
+    await p.getByRole('menu', { name: 'hetzner-01' }).getByRole('menuitem', { name: 'In a folder…' }).click()
+    await expect(p.getByRole('dialog', { name: 'New shell' }).getByLabel('Machine')).toHaveValue(other)
+    await back()
+    await p.getByRole('button', { name: 'New tab' }).click()
+    await p.getByRole('menu', { name: 'New tab' }).getByRole('menuitem', { name: 'New shell…' }).click()
+    await expect(p.getByRole('dialog', { name: 'New shell' }).getByLabel('Machine')).toHaveValue(agent)
+    await context.close()
+  }
+  console.log('ok - a desk that is left keeps no question open')
+
+  // The folder has gone: once more, in the home folder, and it says so. So does a machine too old to choose a folder.
+  for (const [status, code] of [[422, 'folder_unavailable'], [409, 'shell_dir_unsupported']]) {
     reset()
     const { context, p } = await rowPage(ROW_PAGE)
     await p.goto(`${base}/desks/desk-split`)
-    createFail.push({ status: 422, json: { error: 'That folder is not there any more.', code: 'folder_unavailable' } })
+    // What the server says for a folder that is gone or outside the home folder (terminal_launch_test.go).
+    createFail.push({ status, json: { error: "That folder isn't available on that machine.", code } })
     await panelOf(p).getByRole('button', { name: 'New shell on studio' }).click()
-    await expect(p.locator('.notice', { hasText: 'That folder is gone, so this shell opened in the home folder.' })).toBeVisible()
+    await expect(p.locator('.notice', { hasText: 'That folder could not be opened, so this shell is in the home folder.' })).toBeVisible()
     expect(creates).toHaveLength(2)
     expect(creates[0].dir).toBe('/home/dev/PROD_reet')
     expect(creates[1].dir ?? '').toBe('')

@@ -23,7 +23,7 @@
   } = $props()
 
   const id = $props.id()
-  let dialog = $state<HTMLDialogElement>(), query = $state(''), at = $state(0)
+  let dialog = $state<HTMLDialogElement>(), query = $state(''), picked = $state('')
   let commands = $state<TerminalCommand[]>([]), places = $state<JumpItem[]>([]), reading = $state(true), unread = $state(false)
   const items = $derived<PaletteItem[]>([
     ...actions,
@@ -31,7 +31,9 @@
     ...goItems(jumpRows(places, paletteHost.live), href => location.assign(href), own),
   ])
   const found = $derived(paletteMatches(items, query))
-  const chosen = $derived(found[Math.min(at, found.length - 1)])
+  // Kept by its name, not its place: what is read after it opens never changes what Enter does.
+  const key = (item: PaletteItem) => `${item.group} ${item.id}`
+  const chosen = $derived(found.find(item => key(item) === picked) ?? found[0])
   // One heading for each run of a group. With nothing typed what is used most comes first, so a group can come back.
   const groups = $derived.by(() => {
     const runs: { name: string; items: PaletteItem[] }[] = [], seen = new Set<string>()
@@ -50,6 +52,7 @@
     dialog?.showModal()
     void Promise.allSettled([savedCommands(life.signal), paletteHost.jump()]).then(([saved, jump]) => {
       if (life.signal.aborted) return
+      if (chosen) picked = key(chosen)
       if (saved.status === 'fulfilled') commands = saved.value
       if (jump.status === 'fulfilled') places = jump.value
       unread = saved.status === 'rejected' || jump.status === 'rejected'
@@ -64,14 +67,14 @@
   }
   function move(to: number) {
     if (!found.length) return
-    at = (to + found.length) % found.length
+    picked = key(found[(to + found.length) % found.length])
     void tick().then(() => { if (chosen) document.getElementById(optionId(chosen))?.scrollIntoView({ block: 'nearest' }) })
   }
   function onkeydown(event: KeyboardEvent) {
     if (event.isComposing) return
     if (shortcutFor(event, $shortcuts) === 'palette') dialog?.close()
-    else if (event.key === 'ArrowDown') move(Math.min(at, found.length - 1) + 1)
-    else if (event.key === 'ArrowUp') move(Math.min(at, found.length - 1) - 1)
+    else if (event.key === 'ArrowDown') move(found.indexOf(chosen) + 1)
+    else if (event.key === 'ArrowUp') move(found.indexOf(chosen) - 1)
     else if (event.key === 'Enter' && event.target instanceof HTMLInputElement) pick(chosen)
     else return
     event.preventDefault()
@@ -85,7 +88,7 @@
       <TerminalIcon name="search" />
       <input type="text" role="combobox" aria-label="Find a command, machine, desk, session, project or skill" placeholder="Jump or run anything" autocomplete="off" autocapitalize="off" spellcheck="false"
         aria-expanded={found.length > 0} aria-controls={`${id}-list`} aria-autocomplete="list" aria-activedescendant={chosen ? optionId(chosen) : undefined}
-        bind:value={query} oninput={() => (at = 0)} />
+        bind:value={query} oninput={() => (picked = '')} />
       <button type="button" class="shut" aria-label="Close" data-shell-close onclick={() => dialog?.close()}>✕</button>
     </div>
     <div class="list" id={`${id}-list`} role="listbox" aria-label="Commands" data-shell-body>
@@ -96,7 +99,7 @@
             <!-- The keyboard stays in the field, which moves the choice; a pointer picks one directly. -->
             <!-- svelte-ignore a11y_click_events_have_key_events -->
             <div role="option" id={optionId(item)} tabindex="-1" aria-selected={item === chosen} aria-disabled={item.off ? true : undefined}
-              onpointerdown={event => event.preventDefault()} onpointermove={() => { at = found.indexOf(item) }} onclick={() => pick(item)}>
+              onpointerdown={event => event.preventDefault()} onpointermove={() => { picked = key(item) }} onclick={() => pick(item)}>
               <span class="icon">{#if item.icon}<TerminalIcon name={item.icon} />{/if}</span>
               <span class="label">{item.label}</span>
               <span class="detail" class:code={item.group === 'Saved commands' && !item.off}>{item.off || item.detail || ''}</span>

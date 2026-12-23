@@ -145,6 +145,24 @@ try {
     await context.close()
   }
 
+  if (run('late')) {
+    // What is still being read when the choice is made comes in round it: Enter does what was chosen.
+    const { page, context, errors, creates, inputs } = await open({ path: DESK })
+    let release; const held = new Promise(done => (release = done))
+    await page.route('**/api/v2/terminal/commands', async route => { await held; await route.fulfill({ json: { commands: [command('c3', 'Builder disks', 'df -h')] } }) })
+    await live(page); await summon(page)
+    await page.keyboard.type('builder')
+    await expect(labels(page).first()).toHaveText('New shell on builder')
+    release()
+    await expect(labels(page).first()).toHaveText('Builder disks')
+    await expect(option(page, /New shell on builder/)).toHaveAttribute('aria-selected', 'true')
+    await page.keyboard.press('Enter')
+    await expect.poll(() => creates.length).toBe(1)
+    expect(creates[0]).toMatchObject({ agentId: 'a2' })
+    expect(inputs.join('')).toBe(''); expect(errors).toEqual([])
+    await context.close()
+  }
+
   if (run('elsewhere')) {
     // On any other page the Jump box is the one it was, and the key does nothing.
     const { page, context, errors } = await open({ path: '/skills' })

@@ -31,7 +31,7 @@
     beside?: boolean
     /** Starts the shell and adds the tab, or the pane when `beside`; a refusal is thrown and shown here. `vm`: in a new
      *  reet microVM, with that project's code or none. */
-    oncreate: (agentId: string, dir: string, place: 'tab' | Split, vm?: { project?: FolderProject; from: RunsSource }) => Promise<void>
+    oncreate: (agentId: string, dir: string, place: 'tab' | Split, vm?: { project?: FolderProject; from: RunsSource }) => Promise<unknown>
     onclose: () => void
   } = $props()
 

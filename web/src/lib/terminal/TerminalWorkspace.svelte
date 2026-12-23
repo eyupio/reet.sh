@@ -39,7 +39,7 @@
   import { paletteHost } from '../shell/paletteHost.svelte'
   import type { JumpItem } from '../shell/tabs'
   import { needCount, needLabel } from './panelState'
-  import { machineRows } from './machineRows'
+  import { HOME_INSTEAD, machineRows, noFolder } from './machineRows'
   import { CONNECTION_WORDS } from './connection'
   import { dirLabel } from '../desks/paneState'
   import TerminalIcon from './TerminalIcon.svelte'
@@ -634,8 +634,8 @@
       let created:TerminalSession
       try{created=await start()}
       catch(e){
-        if(!dir||!(e instanceof TerminalError)||e.code!=='folder_unavailable'&&e.code!=='folder_gone')throw e
-        dir='';requestId=crypto.randomUUID();created=await start();note='That folder is gone, so this shell opened in the home folder.'
+        if(!dir||!noFolder(e))throw e
+        dir='';requestId=crypto.randomUUID();created=await start();note=HOME_INSTEAD
       }
       if(disposed)return
       inventoryVersion++

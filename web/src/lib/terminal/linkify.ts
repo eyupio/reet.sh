@@ -6,7 +6,8 @@ type Place = { row: number; col: number }
 export type FoundLink = { url: string; from: Place; to: Place }
 
 // Letters and digits of any script and the marks an address may hold; not quotes, angle brackets or box drawing.
-const ADDRESS = /(?<![\p{L}\p{N}])https?:\/\/[\p{L}\p{N}\-._~:/?#[\]@!$&()*+,;=%]+/giu
+const MARK = String.raw`[\p{L}\p{N}\-._~:/?#[\]@!$&()*+,;=%]`
+const ADDRESS = new RegExp(String.raw`(?<![\p{L}\p{N}])https?:\/\/${MARK}+`, 'giu'), GOES_ON = new RegExp(`^${MARK}`, 'u')
 
 /** Without the full stop, comma or bracket that belongs to the sentence round it. A bracket opened inside is its own. */
 function trimmed(url: string): string {
@@ -41,10 +42,13 @@ export function linksIn(rows: readonly { text: string; wrapped: boolean }[], y: 
   while (first > 0 && rows[first].wrapped) first--
   while (rows[last + 1]?.wrapped) last++
   const line = rows.slice(first, last + 1)
+  // A program that breaks its own lines marks nothing: an address that ends at the edge with more under it may be cut short.
+  const more = GOES_ON.test(rows[last + 1]?.text ?? '')
   const place = (at: number): Place => { let row = 0; while (at >= line[row].text.length) at -= line[row++].text.length; return { row: first + row, col: at } }
-  return [...line.map(r => r.text).join('').matchAll(ADDRESS)].flatMap(m => {
+  const text = line.map(r => r.text).join('')
+  return [...text.matchAll(ADDRESS)].flatMap(m => {
     const url = trimmed(m[0])
-    if (!valid(url)) return []
+    if (!valid(url) || more && m.index + m[0].length === text.length) return []
     const from = place(m.index), to = place(m.index + url.length - 1)
     return from.row <= y && y <= to.row && to.row - from.row < 2 ? [{ url, from, to }] : []
   })

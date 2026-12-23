@@ -65,7 +65,9 @@
 </div>
 
 <style>
-  .status-bar { container: status-bar / inline-size; flex: none; display: flex; align-items: center; gap: 16px; min-width: 0; height: 30px; box-sizing: border-box; padding: 0 12px; border-top: 1px solid var(--line-soft); background: var(--bg); color: var(--muted); font-size: 14px; line-height: 1.2; white-space: nowrap; }
+  /* What is fixed over the page (toasts, Gaffer) rests this much higher where the bar is. */
+  :global(html:has(.status-bar:not(.stacked))) { --status-bar: 30px; }
+  .status-bar { container: status-bar / inline-size; flex: none; display: flex; align-items: center; gap: 16px; min-width: 0; height: var(--status-bar); box-sizing: border-box; padding: 0 12px; border-top: 1px solid var(--line-soft); background: var(--bg); color: var(--muted); font-size: 14px; line-height: 1.2; white-space: nowrap; }
   .target { flex: 1 1 auto; display: flex; align-items: center; gap: 14px; min-width: 0; overflow: hidden; }
   .host { flex: 0 1 auto; display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--ink); }
   .host b { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
@@ -96,7 +98,7 @@
   /* As it narrows the bars go first, then the readings that need no attention. One that is high stays. */
   @container status-bar (max-width: 1120px) { .status-bar:not(.stacked) :is(.meter, .scope) { display: none; } }
   @container status-bar (max-width: 860px) { .status-bar:not(.stacked) .reading:not([data-level='High'], [data-level='Critical']) { display: none; } }
-  @media (pointer: coarse) { .status-bar:not(.stacked) { height: 45px; } }
+  @media (pointer: coarse) { :global(html:has(.status-bar:not(.stacked))) { --status-bar: 45px; } }
   /* In a phone's drawer: the machine and folder on a line, the readings under it. */
   .stacked { height: auto; padding: 8px 12px; border-top: 0; background: transparent; white-space: normal; }
   .stacked .target { flex-wrap: wrap; gap: 6px 12px; }

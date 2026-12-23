@@ -90,6 +90,9 @@ func (s *server) vmForClone(ctx context.Context, id string, job *cloneJob) (vm, 
 		// Only a saved project's folder is ever sent; the host checks it is a folder in its home.
 		req.Copy = &terminalproto.VMCopy{Dir: job.like.Dir, Name: job.like.Name, NoRemote: job.like.Origin == "" && job.like.Remote == ""}
 	}
+	if s.clones.isStopped(id) {
+		return vm, host, "stopped", sentenceStartStopped
+	}
 	// Recorded first, so that a server that stops before the VM has its project finds it when it is back.
 	if err := s.st.VMMaking(uid, host.ID, name); err != nil {
 		return vm, host, "failed", "reet could not record the new VM just now, so none was made. Try again."
@@ -174,13 +177,10 @@ func (s *server) untilNotBusy(ctx context.Context, ask func() (busy bool)) {
 // a stop, a VM that somebody uses stays.
 func (s *server) vmUnused(id string, uid int64, vmID, name string, host store.SyncAgent, sentence string) string {
 	var left string
-	switch stopped := s.clones.isStopped(id); {
-	case stopped && vmID != "":
+	if s.clones.isStopped(id) {
 		left = s.endStoppedVM(uid, vmID, name, host, "", "")
-	case stopped: // It never enrolled, so nobody can have used it.
-		left = s.vmLeft(uid, vmID, name, host, startWasStopped)
-	default:
-		left = s.vmLeft(uid, vmID, name, host, "its start failed")
+	} else {
+		left = s.vmLeft(uid, vmID, name, host, "its start failed", nil)
 	}
 	if left == "" {
 		return sentence
@@ -191,16 +191,25 @@ func (s *server) vmUnused(id string, uid int64, vmID, name string, host store.Sy
 
 // vmLeft removes a VM a start made and has no use for, because being why, and
 // returns the sentence that names the VM when it is still there. A server that
-// is closing asks nothing.
-func (s *server) vmLeft(uid int64, id, name string, host store.SyncAgent, because string) string {
+// is closing asks nothing. look, unless it is nil, is asked before every try,
+// as a busy host is waited for: once it has settled what becomes of the VM, no
+// host is asked, and its sentence is the answer.
+func (s *server) vmLeft(uid int64, id, name string, host store.SyncAgent, because string, look func() (settled bool, sentence string)) string {
 	busy := host.Host + " is busy with another VM. Try again in a moment."
 	why := busy
+	settled, sentence := false, ""
 	s.untilNotBusy(s.baseContext(), func() bool {
-		if s.baseContext().Err() == nil {
+		if look != nil {
+			settled, sentence = look()
+		}
+		if !settled && s.baseContext().Err() == nil {
 			why = s.removeVM(uid, id, name, host)
 		}
-		return why == busy
+		return !settled && why == busy
 	})
+	if settled {
+		return sentence
+	}
 	if why == "" {
 		_ = s.st.VMMade(uid, host.ID, name)
 		s.event(uid, "ui", "vm-destroy", "", map[string]string{"agent": id, "vm": name, "host": host.Host, "because": because})

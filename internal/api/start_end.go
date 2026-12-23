@@ -49,6 +49,12 @@ func (r *sessionStarts) holdsVM(uid int64, agent, except string) bool {
 // a clone on the machine finishes, and a VM that wakes is the person's own.
 func (s *server) stopStart(uid int64, id string) (startView, error) {
 	key := startKey(uid, id)
+	// A start on the machine may have joined a clone that somebody asked for as an ordinary project, which stays.
+	temporary := false
+	if h, _ := s.sessionStarts.get(key); h.clone != "" {
+		job, _ := s.clones.lookup(uid, h.clone)
+		temporary = job.temporary
+	}
 	s.sessionStarts.update(key, func(h *heldStart) {
 		job := h.plan.job
 		switch {
@@ -58,7 +64,10 @@ func (s *server) stopStart(uid int64, id string) (startView, error) {
 		default:
 			h.phase = startStopped
 			if job != nil {
-				h.failure.Sentence = "The clone of " + job.owner + "/" + job.repo + " finishes on " + h.plan.host + ". reet removes it once it has been unused for a while."
+				h.failure.Sentence = "The clone of " + job.owner + "/" + job.repo + " finishes on " + h.plan.host + "."
+				if temporary {
+					h.failure.Sentence += " reet removes it once it has been unused for a while."
+				}
 			}
 		}
 	})
@@ -83,9 +92,9 @@ func (s *server) endStartVM(uid int64, h *heldStart) string {
 	return s.endStoppedVM(uid, h.vm.AgentID, name, store.SyncAgent{ID: h.plan.job.host, Host: h.plan.host}, h.project, startKey(uid, h.in.RequestID))
 }
 
-// endStoppedVM removes the VM id, called name on host, that a stopped start made, unless somebody uses it or did. own is
-// the start's project in it and start its key, each empty while the VM has no code yet. It returns the sentence that
-// says why the VM is still there, or nothing.
+// endStoppedVM removes the VM id, called name on host, that a stopped start made, unless somebody uses it or did. id is
+// empty when no record of it was found once it was made. own is the start's project in it and start its key, each empty
+// while the VM has no code yet. It returns the sentence that says why the VM is still there, or nothing.
 func (s *server) endStoppedVM(uid int64, id, name string, host store.SyncAgent, own, start string) string {
 	// Before anything is looked at: from here no session begins in it and its project cannot be kept, and what came
 	// before is seen.
@@ -94,28 +103,37 @@ func (s *server) endStoppedVM(uid int64, id, name string, host store.SyncAgent, 
 	if own != "" && claimed {
 		defer releaseTemporary(uid, own)
 	}
-	ever, err := s.st.TerminalSessionEverOn(uid, id)
-	agents, unread := s.st.SyncAgentsWithVMsFor(uid)
-	projects, unlisted := s.st.ListFolderProjectsFor(uid)
-	hosted := slices.ContainsFunc(agents, func(a store.SyncAgent) bool { return a.ID == host.ID })
-	there := slices.ContainsFunc(agents, func(a store.SyncAgent) bool { return a.ID == id && a.GoneAt == 0 })
-	because := ""
-	switch {
-	case !claimed || err != nil || unread != nil || unlisted != nil || !hosted:
-		// It may be in use, its project is being removed already, or its host was removed from reet, and its record with
-		// it: it is named and not touched.
-		return sentenceVMLeft(name, host.Host)
-	case !there:
-		return "" // Its host destroyed it meanwhile, and its name may be another VM's by now.
-	case ever:
-		because = "a session was started in it"
-	case s.sessionStarts.holdsVM(uid, id, start):
-		because = "another start is using it"
-	case slices.ContainsFunc(projects, func(p store.FolderProject) bool { return p.Host == id && (p.ID != own || !p.Temporary) }):
-		because = "you added or kept a project in it"
-	default:
-		return s.vmLeft(uid, id, name, host, startWasStopped)
-	}
-	_ = s.st.VMMade(uid, host.ID, name) // It is the person's now: the look after a restart must not end it.
-	return name + " stays on " + host.Host + ", because " + because + "."
+	return s.vmLeft(uid, id, name, host, startWasStopped, func() (settled bool, sentence string) {
+		ever, err := s.st.TerminalSessionEverOn(uid, id)
+		agents, unread := s.st.SyncAgentsWithVMsFor(uid)
+		projects, unlisted := s.st.ListFolderProjectsFor(uid)
+		hosted := slices.ContainsFunc(agents, func(a store.SyncAgent) bool { return a.ID == host.ID })
+		recorded := slices.ContainsFunc(agents, func(a store.SyncAgent) bool {
+			return a.GoneAt == 0 && (a.ID == id || id == "" && a.ParentID == host.ID && strings.HasPrefix(a.Host, name+"."))
+		})
+		because := ""
+		switch {
+		case !claimed || err != nil || unread != nil || unlisted != nil || !hosted || id == "" && recorded:
+			// It may be in use, its project is being removed already, its host was removed from reet, and its record with
+			// it, or its record was not read when it was made: it is named and not touched.
+			return true, sentenceVMLeft(name, host.Host)
+		case id == "":
+			return false, "" // It never enrolled, so nobody can have used it.
+		case !recorded:
+			return true, "" // Its host destroyed it meanwhile, and its name may be another VM's by now.
+		case ever:
+			because = "a session was started in it"
+		case s.sessionStarts.holdsVM(uid, id, start):
+			because = "another start is using it"
+		// No session is in it, so what else uses the start's project is a Factory outcome.
+		case slices.ContainsFunc(projects, func(p store.FolderProject) bool { return p.ID == own && s.temporaryInUse(uid, p) }):
+			because = "a Factory outcome is using it"
+		case slices.ContainsFunc(projects, func(p store.FolderProject) bool { return p.Host == id && (p.ID != own || !p.Temporary) }):
+			because = "you added or kept a project in it"
+		default:
+			return false, ""
+		}
+		_ = s.st.VMMade(uid, host.ID, name) // It is the person's now: the look after a restart must not end it.
+		return true, name + " stays on " + host.Host + ", because " + because + "."
+	})
 }

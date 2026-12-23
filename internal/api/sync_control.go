@@ -340,7 +340,8 @@ func (s *server) vmGone(uid int64, id string) string {
 	if id == "" {
 		return ""
 	}
-	if err := s.st.MarkVMGone(uid, id); err != nil {
+	// With no record left, somebody else's destroy of it was recorded first.
+	if err := s.st.MarkVMGone(uid, id); err != nil && !errors.Is(err, store.ErrUnknownMachine) {
 		return err.Error()
 	}
 	vmUsed(id)

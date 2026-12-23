@@ -424,14 +424,14 @@ func (s *server) holdStart(uid int64, in sessionStartInput, plan sessionPlan) (h
 			s.sessionStarts.drop(key)
 			return heldStart{}, false, err
 		}
-		if freshClone {
-			go s.runClone(id, *plan.job)
-		}
 		jobID = id
 		stopped := false
 		s.sessionStarts.update(key, func(h *heldStart) { h.clone, stopped = id, h.phase == startStopping })
 		if stopped {
-			s.clones.stop(id) // The stop came before there was a clone to end.
+			s.clones.stop(id) // The stop came before there was a clone to end: told before it runs, it makes no VM.
+		}
+		if freshClone {
+			go s.runClone(id, *plan.job)
 		}
 	}
 	go s.runSessionStart(uid, key, jobID, h)

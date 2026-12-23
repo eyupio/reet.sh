@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"reflect"
 	"slices"
@@ -155,6 +156,23 @@ func TestStopAtEachStep(t *testing.T) {
 			t.Fatalf("a stopped start asked for %+v", creates)
 		}
 	})
+	t.Run("a clone on the machine that the person asked for", func(t *testing.T) {
+		f := serverStarts(t, vmCloneHost{caps: func(caps *terminalproto.Capabilities) { caps.RepoClone = true }, clone: hold})
+		if code, out := f.post(t, f.cookie, fromGitHubPath, fromGitHubBody(f.agent, "acme/site", "site")); code != http.StatusAccepted {
+			t.Fatal(code, out)
+		}
+		f.waitHeld(t, 1)
+		id := f.browser().startBegins(t, f.agent, map[string]any{"where": "machine", "repo": "acme/site", "tool": "claude"})
+		// reet does not remove that one, so it does not say so.
+		if status, view, raw := f.browser().stop(t, id); status != http.StatusOK || view.State != "stopped" || view.Sentence != "The clone of acme/site finishes on studio." {
+			t.Fatal(status, raw)
+		}
+		f.release(t, cloned("acme", "site"))
+		f.srv.s.sessionStarts.active.Wait()
+		if projects, err := f.st.ListFolderProjectsFor(f.uid); err != nil || len(projects) != 1 || projects[0].Temporary {
+			t.Fatalf("the projects: %+v %v", projects, err)
+		}
+	})
 	t.Run("skills", func(t *testing.T) {
 		f := skillsVMFixture(t)
 		id := f.browser().startBegins(t, f.agent, inVM())
@@ -201,10 +219,17 @@ func TestStopTwiceIsOneStop(t *testing.T) {
 	id := b.startBegins(t, f.agent, inVM())
 	f.waitHeld(t, 1)
 	var both sync.WaitGroup
-	for range 2 {
-		both.Go(func() { b.stopBegins(t, id) })
+	var said [2]string
+	for i := range said {
+		both.Go(func() {
+			status, out, _ := b.do(t, b.cookie, "POST", startsPath+"/"+id+"/stop", "")
+			said[i] = fmt.Sprintf("%d %v", status, out["state"])
+		})
 	}
 	both.Wait()
+	if said != [2]string{"200 stopping", "200 stopping"} {
+		t.Fatal(said)
+	}
 	f.connect(t, f.addVM(t, f.agent, f.vmAsked(t)).ID, repoCloneCaps())
 	f.release(t, terminalproto.VMMakeResult{})
 	const steps = "machine stopped, code waiting, skills waiting, agent waiting"
@@ -290,7 +315,20 @@ func (f *browseAPI) stoppedButLeft(t *testing.T, id string, vm store.SyncAgent, 
 const (
 	sessionWasIn  = "a session was started in it."
 	projectIsHere = "you added or kept a project in it."
+	outcomeUsesIt = "a Factory outcome is using it."
 )
+
+// outcomeOnIt has the Factory work on the start's project.
+func outcomeOnIt(t *testing.T, f *browseAPI, vm store.SyncAgent) {
+	t.Helper()
+	projects, err := f.st.ListFolderProjectsFor(f.uid)
+	if err != nil || len(projects) != 1 {
+		t.Fatal(projects, err)
+	}
+	if _, err := f.st.CreateGafferOutcomeFor(f.uid, store.GafferOutcome{Objective: "Ship it", State: "starting", ProjectID: projects[0].ID, AgentID: vm.ID, Dir: projects[0].Dir}); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestStopLeavesAVMSomebodyUses(t *testing.T) {
 	for _, c := range []struct {
@@ -324,6 +362,11 @@ func TestStopLeavesAVMSomebodyUses(t *testing.T) {
 				t.Fatal(code, out)
 			}
 		}, projectIsHere, 1},
+		{"a Factory outcome on its project", outcomeOnIt, outcomeUsesIt, 1},
+		{"a session and a Factory outcome", func(t *testing.T, f *browseAPI, vm store.SyncAgent) {
+			outcomeOnIt(t, f, vm)
+			sessionIn(terminalproto.Running, false)(t, f, vm)
+		}, sessionWasIn, 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := skillsVMFixture(t)
@@ -396,6 +439,75 @@ func TestAStopWhoseVMIsAlreadyGoneAsksNothing(t *testing.T) {
 	b.stopBegins(t, id)
 	if got := b.stopEnds(t, id); got.State != "stopped" || got.Sentence != "" || len(f.ended()) != 0 {
 		t.Fatalf("the start: %+v, ended %+v", got, f.ended())
+	}
+}
+
+// A busy host is asked again for up to three minutes, and what became of the VM meanwhile counts.
+func TestAStopLooksAgainBeforeEachTry(t *testing.T) {
+	wait, every := vmBusyWait, vmBusyEvery
+	vmBusyWait, vmBusyEvery = time.Hour, time.Millisecond
+	t.Cleanup(func() { vmBusyWait, vmBusyEvery = wait, every })
+	destroyed := func(f *browseAPI, vm store.SyncAgent) error { return f.st.MarkVMGone(f.uid, vm.ID) }
+	for _, c := range []struct {
+		name      string
+		meanwhile func(*browseAPI, store.SyncAgent) error // while studio is asked for the first time
+		answer    terminalproto.VMEndResult               // what it says to that
+		sentence  string                                  // after the VM's name
+	}{
+		{"a project was added to it", func(f *browseAPI, vm store.SyncAgent) error {
+			_, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: vm.ID, Dir: "/home/ubuntu/notes", Name: "notes"})
+			return err
+		}, terminalproto.VMEndResult{Reason: terminalproto.VMMakeBusy}, " stays on studio, because " + projectIsHere},
+		{"somebody destroyed it", destroyed, terminalproto.VMEndResult{Reason: terminalproto.VMMakeBusy}, ""},
+		{"somebody's destroy ended first", destroyed, terminalproto.VMEndResult{}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := skillsVMFixture(t)
+			made := f.answer
+			f.answering(func(body terminalproto.Body) terminalproto.Body {
+				if _, ok := body.(terminalproto.VMEnd); !ok || len(f.ended()) > 1 {
+					return made(body)
+				}
+				vms, err := f.st.VMsOf(f.uid, f.agent)
+				if err != nil || len(vms) != 1 {
+					t.Error(vms, err)
+				} else if err := c.meanwhile(f, vms[0]); err != nil {
+					t.Error(err)
+				}
+				return c.answer
+			})
+			id := f.browser().startBegins(t, f.agent, inVM())
+			f.browser().startAt(t, id, stageSkills)
+			f.browser().stopBegins(t, id)
+			want := c.sentence
+			if want != "" {
+				want = f.vmAsked(t) + want
+			}
+			if got := f.browser().stopEnds(t, id); got.State != "stopped" || got.Sentence != want {
+				t.Fatalf("the start: %+v\nwant %q", got, want)
+			}
+			if ended := f.ended(); len(ended) != 1 {
+				t.Fatalf("studio was asked %+v", ended)
+			}
+		})
+	}
+}
+
+// A VM whose record could not be read when it was made has no id to look by, but it may have a record all the same.
+func TestAStopNamesAVMWhoseRecordWasNotRead(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{caps: vmReady})
+	s := f.srv.s
+	job := cloneJob{uid: f.uid, agent: f.agent, owner: "acme", repo: "site", temporary: true, vm: true, host: f.agent}
+	id, _, _, err := s.clones.start(job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.clones.active.Done()
+	s.clones.stop(id)
+	f.addVM(t, f.agent, "vm-1234")
+	s.vmUnused(id, f.uid, "", "vm-1234", store.SyncAgent{ID: f.agent, Host: "studio"}, "It did not connect.")
+	if j, _ := s.clones.lookup(f.uid, id); j.left != "vm-1234 is still on studio: destroy it on Machines." || len(f.ended()) != 0 {
+		t.Fatalf("left %q, ended %+v", j.left, f.ended())
 	}
 }
 
@@ -644,18 +756,25 @@ func TestAStopAsTheCloneIsAnswered(t *testing.T) {
 // The clone has ended and the start has not seen it yet: there is no session to stop, and the VM goes.
 func TestAStopBetweenTheCloneAndTheLaunch(t *testing.T) {
 	f := serverStarts(t, vmCloneHost{caps: vmReady})
-	vmLookEvery = 300 * time.Millisecond // serverStarts puts it back
-	id := f.browser().startBegins(t, f.agent, inVM())
-	for deadline := time.Now().Add(5 * time.Second); f.srv.s.clones.running(f.uid) != 0; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the clone never ended")
-		}
+	s, id := f.srv.s, cloneID()
+	job := cloneJob{uid: f.uid, agent: f.agent, owner: "acme", repo: "site", temporary: true, vm: true, host: f.agent}
+	clone, _, _, err := s.clones.start(job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.runClone(clone, job)
+	key := startKey(f.uid, id)
+	h, _, err := s.sessionStarts.add(key, heldStart{in: sessionStartInput{RequestID: id, By: "browser"}, created: time.Now(), phase: startStarting, clone: clone,
+		plan: sessionPlan{agent: f.agent, host: "studio", where: "vm", job: &job, launch: terminalLaunch{Tool: "claude"}}})
+	if err != nil {
+		t.Fatal(err)
 	}
 	f.browser().stopBegins(t, id)
+	s.runSessionStart(f.uid, key, clone, h)
 	f.stoppedWithNothingLeft(t, id, "machine done, code done, skills stopped, agent waiting")
 }
 
-// The start is held before its clone is asked for, so a stop can come before there is a clone to end.
+// The start is held before its clone is asked for, so a stop can come before there is a clone to end: no VM is made.
 func TestAStopBeforeItsCloneHasBegun(t *testing.T) {
 	f := serverStarts(t, vmCloneHost{caps: vmReady, silent: true})
 	b, id := f.browser(), cloneID()
@@ -673,11 +792,32 @@ func TestAStopBeforeItsCloneHasBegun(t *testing.T) {
 		}
 	}
 	status, view, raw := b.stop(t, id)
+	// The clone is registered, and nobody can tell it of the stop yet: it must not run until somebody has.
+	f.srv.s.sessionStarts.mu.Lock()
+	tell := sync.OnceFunc(f.srv.s.sessionStarts.mu.Unlock)
+	t.Cleanup(tell)
 	begin()
+	for deadline := time.Now().Add(5 * time.Second); f.srv.s.clones.running(f.uid) == 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the clone was never registered")
+		}
+	}
+	time.Sleep(50 * time.Millisecond) // for one that runs all the same to ask studio
+	tell()
 	if code := <-posted; code != http.StatusAccepted || status != http.StatusOK || view.State != "stopping" {
 		t.Fatal(code, status, raw)
 	}
-	f.stoppedWithNothingLeft(t, id, "machine stopped, code waiting, skills waiting, agent waiting")
+	got := b.stopEnds(t, id)
+	f.srv.s.sessionStarts.active.Wait()
+	if said := strings.ReplaceAll(stepsOf(got), " timed", ""); got.State != "stopped" || got.Sentence != "" || said != "machine stopped, code waiting, skills waiting, agent waiting" {
+		t.Fatalf("the start: %+v", got)
+	}
+	if sent := f.sentRequests(); len(sent) != 0 {
+		t.Fatalf("studio was asked %+v", sent)
+	}
+	if making, err := f.st.VMsMaking(); err != nil || len(making) != 0 {
+		t.Fatalf("looked for after a restart: %+v %v", making, err)
+	}
 }
 
 // A stopped start is let go of after ten minutes. A clone it left running may end after that, and starts nothing.

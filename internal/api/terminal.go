@@ -322,103 +322,15 @@ func (s *server) terminalSessions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"sessions": sessions})
 }
 func (s *server) terminalCreate(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		AgentID   string `json:"agentId"`
-		RequestID string `json:"requestId"`
-		Title     string `json:"title"`
-		Cols      int    `json:"cols"`
-		Rows      int    `json:"rows"`
-		Tool      string `json:"tool"`
-		Base      string `json:"base"`
-		// PullLatest overrides, for this one start, whether an isolated session
-		// starts from GitHub's latest commit for Base (true) or this machine's
-		// copy (false). Absent uses the project's setting, else the account's.
-		PullLatest *bool  `json:"pullLatest"`
-		Effort     string `json:"effort"`
-		// Provider is the billing source a Cline chat or terminal session starts on.
-		Provider string `json:"provider"`
-		Yolo     bool   `json:"yolo"`
-		Resume   bool   `json:"resume"`
-		Model    string `json:"model"`
-		Dir      string `json:"dir"`
-		Prompt   string `json:"prompt"`
-		// Worktree is a run token chosen by the caller (the Projects run
-		// derives it), never generated here: a retried request must carry the
-		// same token so the machine adopts the worktree it already made.
-		Worktree string `json:"worktree"`
-		Project  string `json:"project"`
-		// ProjectID is the folder project the session belongs to, checked
-		// here and recorded by the controller only; the machine never sees it.
-		ProjectID string `json:"projectId"`
-		// Structured starts a reviewed chat; trust confirms the repository
-		// plugin warning, which OpenCode is the only reviewed tool to read. Both
-		// are controller-side choices and are never inferred by the machine.
-		Structured bool   `json:"structured"`
-		Trust      bool   `json:"trust"`
-		ResumeACP  string `json:"resumeAcp"`
-		// TitleOrigin says who named a supplied title: the client may claim
-		// "prompt" or "fallback" only for the exact title the controller would
-		// have chosen. Anything else, or no claim, is the person's own title.
-		TitleOrigin string `json:"titleOrigin"`
-		// DeskPane is the desk pane a plain shell is opened for (New tab and
-		// Split on a desk). On a machine with desk-shell-v1 it goes as
-		// Create.Desk.Pane, so the shell keeps that pane's own command history
-		// there; an older machine starts the plain shell without it. It only
-		// names a history file under the machine user's own ~/.reet folder.
-		DeskPane string `json:"deskPane"`
-		// With names other saved projects on the same machine for the agent
-		// to have as well, each marked "change" (the default) or "reference".
-		With []struct {
-			ProjectID string `json:"projectId"`
-			Label     string `json:"label"`
-		} `json:"with"`
-	}
+	var in terminalLaunch
 	if !terminalJSON(w, r, &in) {
 		return
 	}
-	if in.DeskPane != "" && !terminalproto.ValidID(in.DeskPane) {
-		writeErrCode(w, 400, "desk_invalid", "deskPane", "That desk pane can't be used.", "")
-		return
-	}
-	create := terminalproto.Create{Title: in.Title, Cols: in.Cols, Rows: in.Rows, Tool: in.Tool, Model: in.Model, Dir: in.Dir, Prompt: in.Prompt, Worktree: in.Worktree, Project: in.Project, ProjectID: in.ProjectID, Base: in.Base, Effort: in.Effort, Provider: in.Provider, Yolo: in.Yolo, Resume: in.Resume, Structured: in.Structured, Trust: in.Trust, ResumeACP: in.ResumeACP}
-	if in.PullLatest != nil {
-		create.PullLatest = map[bool]string{true: "yes", false: "no"}[*in.PullLatest]
-	}
-	// A session started without a title is named from its prompt, or its agent
-	// and folder, and the name's owner is recorded with it. Both depend only on
-	// the request, so a retry whose reply was lost asks for the same session
-	// under the same name and origin.
-	create.Title, create.TitleOrigin = terminalproto.ResolveTitle(in.Title, in.TitleOrigin, in.Tool, in.Prompt, in.Dir)
 	uid := s.uid(r)
-	// The machine, the project and the worktree resolve as on every session route. The project is checked before
-	// any machine is asked, so an unknown project is refused the same way whether the machine is online or not.
-	plan := s.resolveSessionStart(startAsk{uid: uid, agentID: in.AgentID, requestID: in.RequestID, create: create})
-	if b := plan.Blocking; b != nil {
-		if b.Err != nil {
-			s.terminalCreateError(w, b.Err, uid, in.AgentID, in.Tool)
-		} else {
-			writeErrCode(w, 409, b.Code, b.Field, b.Message, "")
-		}
-		return
-	}
-	create = plan.Create
-	if len(in.With) > 0 && !s.terminalCreateWith(w, uid, in.AgentID, in.RequestID, in.With, &create) {
-		return
-	}
-	s.terminalCreateDeskPane(uid, in.AgentID, in.DeskPane, &create)
-	// Last of this handler's own checks, so a start refused for its project boots nothing. What the broker refuses
-	// (the session limit, a launch it will not send) is still found after the VM is back.
-	if asleep := s.wakeKeptVM(r.Context(), uid, in.AgentID); asleep != "" {
-		writeErrCode(w, 409, "vm_not_started", "agentId", asleep, "")
-		return
-	}
-	session, started, err := s.terminals.CreateSession(r.Context(), uid, in.AgentID, in.RequestID, create)
+	session, err := s.createFromLaunch(r.Context(), uid, in)
 	if err != nil {
 		s.terminalCreateError(w, err, uid, in.AgentID, in.Tool)
 		return
-	}
-	if started && create.Tool != "" {
-		s.auditTerminalLaunch(uid, in.AgentID, create, session)
 	}
 	writeJSON(w, 200, session)
 }
@@ -429,40 +341,34 @@ func (s *server) terminalCreate(w http.ResponseWriter, r *http.Request) {
 // reply was uncertain cannot change a retry. Each project is checked here
 // (it is this account's, on this machine) and gets a worktree of its own
 // only when the session has one and it is a repository.
-func (s *server) terminalCreateWith(w http.ResponseWriter, uid int64, agent, requestID string, with []struct {
-	ProjectID string `json:"projectId"`
-	Label     string `json:"label"`
-}, c *terminalproto.Create) bool {
-	if op, err := s.st.TerminalOperationFor(uid, agent, "create", requestID); err == nil && op.Create != nil {
+func (s *server) terminalCreateWith(uid int64, in terminalLaunch, c *terminalproto.Create) error {
+	if op, err := s.st.TerminalOperationFor(uid, in.AgentID, "create", in.RequestID); err == nil && op.Create != nil {
 		c.With = op.Create.With
-		return true
+		return nil
 	}
-	dirs := make([]terminalproto.WithDir, 0, len(with))
-	for _, x := range with {
+	dirs := make([]terminalproto.WithDir, 0, len(in.With))
+	for _, x := range in.With {
 		p, err := s.st.FolderProjectFor(uid, x.ProjectID)
 		if err != nil {
-			s.terminalCreateError(w, err, uid, agent, c.Tool)
-			return false
+			return err
 		}
-		if p.Host != agent {
-			writeErrCode(w, http.StatusUnprocessableEntity, "project_machine_mismatch", "with", "That project is on another machine. Add only projects on the machine the session starts on.", "")
-			return false
+		if p.Host != in.AgentID {
+			return &projectRefusal{http.StatusUnprocessableEntity, "project_machine_mismatch", "with", "That project is on another machine. Add only projects on the machine the session starts on.", ""}
 		}
 		d := terminalproto.WithDir{Dir: p.Dir, Label: x.Label}
 		if d.Label == "" {
 			d.Label = terminalproto.WithChange
 		}
 		if c.Worktree != "" && p.IsRepo {
-			d.Worktree, d.Base = true, s.isolatedBase(uid, agent, p, "", c.PullLatest)
+			d.Worktree, d.Base = true, s.isolatedBase(uid, in.AgentID, p, "", c.PullLatest)
 		}
 		dirs = append(dirs, d)
 	}
 	c.With = terminalproto.EncodeWith(dirs)
 	if c.Validate() != nil {
-		writeErrCode(w, http.StatusUnprocessableEntity, "with_invalid", "with", "Those projects can't be started together: at most 4 more, each a different folder, labelled change or reference.", "")
-		return false
+		return &projectRefusal{http.StatusUnprocessableEntity, "with_invalid", "with", "Those projects can't be started together: at most 4 more, each a different folder, labelled change or reference.", ""}
 	}
-	return true
+	return nil
 }
 
 // terminalCreateDeskPane ties a plain shell to its desk pane when the machine
@@ -494,6 +400,11 @@ func (s *server) terminalCreateRecorded(uid int64, agent, requestID string) bool
 // sentences; every other error keeps its existing terminal mapping.
 func (s *server) terminalCreateError(w http.ResponseWriter, err error, uid int64, agent, tool string) {
 	if machineLocked(w, err) {
+		return
+	}
+	var refused *projectRefusal
+	if errors.As(err, &refused) {
+		refused.write(w)
 		return
 	}
 	var trust *terminalbroker.ACPTrustError

@@ -116,6 +116,9 @@ type projectRefusal struct {
 	sentence, hint string
 }
 
+// Error lets a refusal travel as an error to the code that writes it.
+func (e *projectRefusal) Error() string { return e.sentence }
+
 func (e projectRefusal) write(w http.ResponseWriter) {
 	writeErrCode(w, e.status, e.code, e.field, e.sentence, e.hint)
 }

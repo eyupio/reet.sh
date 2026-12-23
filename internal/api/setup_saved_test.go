@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
@@ -285,6 +286,52 @@ func TestSavedSetupRemembersWhichMachinesDiffer(t *testing.T) {
 	got = savedMachines(t, f, saved.ID)
 	if len(got) != 2 || got["machine0"].State != "same" || got["machine2"].State != "same" {
 		t.Fatalf("after saving over: %+v", got)
+	}
+}
+
+// What a machine answered about the files a setup used to hold must not pass for how it stands against the new ones, so a
+// comparison is dated from before the setup was read.
+func TestAComparisonIsOlderThanASetupSavedOverWhileItRan(t *testing.T) {
+	f := setupFleetFixture(t, 2)
+	over := func() {}
+	f.connect(t, 0, machine(unchangedPlan()))
+	f.connect(t, 1, func(in terminalproto.SetupFleet) terminalproto.SetupFleetResult {
+		over()
+		return machine(unchangedPlan())(in)
+	})
+	saved := saveReview(t, f, f.review(t, 0, 1), "work")
+	_, raw, err := f.st.SavedSetupItemsFor(f.uid, saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	over = func() {
+		time.Sleep(2 * time.Millisecond) // the dates are in milliseconds
+		if _, err := f.st.SaveSetupFor(f.uid, "work", store.SetupBatchSource{Host: "machine0", ReadAt: 1}, raw, []byte(`[]`), true); err != nil {
+			t.Error(err)
+		}
+	}
+	for name, compare := range map[string]func(){
+		"the page": func() {
+			if w := f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/fleet/source", fmt.Sprintf(`{"savedId":%q}`, saved.ID)); w.Code != http.StatusOK {
+				t.Fatalf("review: %d %s", w.Code, w.Body.String())
+			}
+		},
+		"MCP": func() {
+			if _, err := setupMCPAs(t, f, f.uid, "reet_compare_setup", map[string]any{"setup_id": saved.ID}); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		compare()
+		got, _, err := f.st.SavedSetupItemsFor(f.uid, saved.ID)
+		if err != nil || len(got.Machines) != 2 {
+			t.Fatalf("%s: %+v %v", name, got.Machines, err)
+		}
+		for _, m := range got.Machines {
+			if m.CheckedAt >= got.UpdatedAt {
+				t.Errorf("%s: a comparison from before the save is dated %d, after it at %d", name, m.CheckedAt, got.UpdatedAt)
+			}
+		}
 	}
 }
 

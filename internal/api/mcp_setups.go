@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"strconv"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/setup"
 	"github.com/eyupio/reet.sh/internal/store"
@@ -97,6 +98,7 @@ func (s *server) mcpCompareSetup(ctx context.Context, access mcpAccess, args map
 	if !s.terminalEnabled() {
 		return nil, errors.New("Comparing setups needs terminal access, which this reet does not have turned on.")
 	}
+	began := time.Now().UnixMilli()
 	saved, raw, err := s.st.SavedSetupItemsFor(uid, id)
 	if errors.Is(err, store.ErrSavedSetupNotFound) {
 		return nil, errors.New("That saved setup doesn't exist. Use reet_list_setups for the ids.")
@@ -135,7 +137,7 @@ func (s *server) mcpCompareSetup(ctx context.Context, access mcpAccess, args map
 		rows[m.AgentID] = m
 	}
 	// The whole saved setup was reviewed, so the answer is remembered.
-	if err := s.st.SetSavedSetupMachinesFor(uid, saved.ID, savedMachineRows(rows), false); err != nil {
+	if err := s.st.SetSavedSetupMachinesFor(uid, saved.ID, savedMachineRows(rows, began), false); err != nil {
 		log.Printf("saved setup %s: remember machines: %v", saved.ID, err)
 	}
 	s.event(uid, "mcp", "mcp-call", "", map[string]any{"connection": access.Connection.Name, "tool": "reet_compare_setup", "saved": saved.Name, "machines": len(reviewed)})

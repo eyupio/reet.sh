@@ -70,7 +70,7 @@ func (s *server) setupSavedCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	// A setup saved over starts from its own review: the machine it was read
 	// from has the same files, and each machine reviewed is as it was found.
-	rows := savedMachineRows(read.machines)
+	rows := savedMachineRows(read.machines, 0)
 	if read.source.AgentID != "" {
 		rows = append(rows, store.SavedSetupMachine{AgentID: read.source.AgentID, State: "same"})
 	}
@@ -105,11 +105,13 @@ func writeSavedSetupNameErr(w http.ResponseWriter, err error, name, advice strin
 
 // savedMachineRows turns a review's machines into what a saved setup remembers:
 // ready is differs, unchanged is same, excluded is left_out with its code. The
-// machine a setup was read from is not a row here: it was never compared.
-func savedMachineRows(machines map[string]setupMachine) []store.SavedSetupMachine {
+// machine a setup was read from is not a row here: it was never compared. at is
+// from before the setup was read, so that one saved over meanwhile is newer
+// than its comparison; 0 is now.
+func savedMachineRows(machines map[string]setupMachine, at int64) []store.SavedSetupMachine {
 	rows := make([]store.SavedSetupMachine, 0, len(machines))
 	for _, m := range machines {
-		row := store.SavedSetupMachine{AgentID: m.AgentID}
+		row := store.SavedSetupMachine{AgentID: m.AgentID, CheckedAt: at}
 		switch m.State {
 		case "ready":
 			row.State = "differs"

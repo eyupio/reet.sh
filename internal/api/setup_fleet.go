@@ -311,6 +311,7 @@ func (s *server) setupFleetSource(w http.ResponseWriter, r *http.Request) {
 		source  store.SetupBatchSource
 		saved   store.SavedSetup
 	)
+	began := time.Now().UnixMilli()
 	if in.SavedID != "" {
 		var raw []byte
 		saved, raw, err = s.st.SavedSetupItemsFor(uid, in.SavedID)
@@ -393,7 +394,7 @@ func (s *server) setupFleetSource(w http.ResponseWriter, r *http.Request) {
 	if in.SavedID != "" && !filtered {
 		// Remember how each machine stood, so the Setups page can say which differ.
 		// A review of only some files would make every machine look different.
-		if err := s.st.SetSavedSetupMachinesFor(uid, saved.ID, savedMachineRows(read.machines), false); err != nil {
+		if err := s.st.SetSavedSetupMachinesFor(uid, saved.ID, savedMachineRows(read.machines, began), false); err != nil {
 			log.Printf("saved setup %s: remember machines: %v", saved.ID, err)
 		}
 	}

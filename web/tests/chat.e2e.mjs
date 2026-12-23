@@ -126,7 +126,7 @@ try {
   await expect(help).toBeVisible()
   // On a phone the dropdown opens the native picker, so the explanation lives in the hint under it rather than a tooltip.
   await page.setViewportSize({ width: 390, height: 844 })
-  await expect(dialog.getByText('In a chat, OpenCode asks before it edits', { exact: false })).toBeVisible()
+  await expect(dialog.getByText('OpenCode asks before it edits a file or runs a command.', { exact: true })).toBeVisible()
   await page.mouse.move(0, 0)
   await page.keyboard.press('Escape')
   await page.setViewportSize({ width: 1360, height: 900 })
@@ -139,6 +139,7 @@ try {
   await expect(dialog.getByRole('button', { name: /^Model:/ })).toHaveAccessibleName('Model: anthropic/claude-sonnet-4-5')
   await dialog.getByRole('textbox', { name: /Opening prompt/ }).fill('fix the failing build')
   await dialog.getByRole('combobox', { name: 'Project', exact: true }).selectOption({ label: 'No project — start in a folder' })
+  await dialog.getByRole('checkbox', { name: 'I trust this folder; OpenCode plugins in .opencode may run.', exact: true }).check()
   await dialog.getByRole('button', { name: 'Start', exact: true }).click()
   await page.waitForURL(new RegExp(`session=${S}`))
   // The URL changes before the dialog has finished closing, and while it is a modal the page behind it is inert: focus() on the

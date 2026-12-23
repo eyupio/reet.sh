@@ -25,11 +25,12 @@
  import { createTerminal, getFolderProject, launchUpload, machineModels, readiness, refreshMachineModels, refusalSentence, terminalFleet, TerminalError, type FolderProject, type LaunchRequest, type TerminalMachine, type TerminalSession } from './terminal/api'
  import { formatImageSize, imageFiles, imagePrompt, MAX_IMAGES, MAX_IMAGE_TOTAL_BYTES, validateImage } from './terminal/upload'
  import { rememberUpload } from './terminal/thumbs'
- import { MAX_PROMPT_BYTES, cleanModel, holdEffort, notStartedText, folderChoices, launchSentence, modelSuggestions, preselect, refusalField, refusalText, rekey, promptTitle, titleOriginFor, titleFor, toolChoices, toolName, validateDir, validateModel, validatePrompt } from './agentLaunch'
+ import { MAX_PROMPT_BYTES, cleanModel, holdEffort, notStartedText, folderChoices, keptLine, modelSuggestions, preselect, refusalField, refusalText, rekey, startPlan, type PlanStep, promptTitle, titleOriginFor, titleFor, toolChoices, toolName, validateDir, validateModel, validatePrompt } from './agentLaunch'
  import { projectSlug } from './launchBar'
  import { isWorkOrder } from './gafferOutcome'
- import { chatNeedsTrust, chatToolName, structuredAgent } from './terminal/api'
- import { codexModesPredate2x } from './launch/yoloWording'
+ import { chatNeedsTrust, chatToolName, chatTrustText, structuredAgent } from './terminal/api'
+ import { approvalsLine } from './launch/yoloWording'
+ import StartPlan from './StartPlan.svelte'
  import SlotPicker, { type SlotOption } from './launch/SlotPicker.svelte'
  import YoloDialog from './launch/YoloDialog.svelte'
  import BaseConfirm from './home/BaseConfirm.svelte'
@@ -133,7 +134,7 @@
  let invalidMessage = false
  // One attempt: the request id and the exact parameters. Kept while its outcome is unknown, so Retry asks about the same start
  // and a lost reply can never start a second agent. Dropped only when the server has definitely refused it.
- type Operation = { agentId: string; host: string; requestId: string; title: string; launch: LaunchRequest & { tool: string } }
+ type Operation = { agentId: string; host: string; requestId: string; title: string; launch: LaunchRequest & { tool: string }; plan: PlanStep[] }
  let operation = $state<Operation | null>(null)
  // Where a session in a saved repository would start: asked of the machine before anything is sent, and shown when the
  // repository's base and GitHub's differ. `checking` is its own guard, so a second press cannot ask twice, and a check
@@ -171,7 +172,8 @@
  // The repository on GitHub of a saved project, which a VM clones for itself: where reet cloned it from, or what its
  // machine reported of the folder.
  const projectRepo = $derived(pickedProject?.origin || pickedProject?.remote || '')
- const runs = $derived(vms ? vmChoice(machine, { repo: githubVisible ? 'github' : projectRepo, folder: !!pickedProject && !githubVisible, project: pickedProject?.name }) : undefined)
+ // The VM a start here made is a machine to go on with, not one that makes VMs: it has no such choice to offer or refuse.
+ const runs = $derived(vms && !(vmMachine && machine === vmMachine) ? vmChoice(machine, { repo: githubVisible ? 'github' : projectRepo, folder: !!pickedProject && !githubVisible, project: pickedProject?.name }) : undefined)
  // Where the VM's code comes from; it goes back to the choice's own pick when the machine or project changes.
  let from = $state<RunsSource>('github')
  $effect(() => { void agentId; void projectSel; untrack(() => { if (!locked) { onMachine = false; from = runs?.from ?? 'github' } }) })
@@ -257,7 +259,8 @@
  const signInHint = $derived(machine && signIns?.agentId === machine.agentId && chosenTool ? startHint(accountFor(signIns.answer, chosenTool), toolName(chosenTool), machine.host, model) : '')
  const effortOptions = $derived(launchEfforts(chosenTool, machine?.capabilities, structured))
  const effortError = $derived(effort && !effortOptions.includes(effort) ? 'Choose an effort offered by this machine, or Agent default.' : '')
- const effortHint = $derived(effortHelp(chosenTool, machine?.capabilities, structured))
+ // Said when there is something to say: an effort was chosen, or none can be.
+ const effortWhy = $derived(structured && (effort || effortOptions.length === 1) ? effortHelp(chosenTool, machine?.capabilities, true) : '')
  // A chat takes an effort only when this agent's descriptor offers it. Cline's chat offers no effort, so switching to Gaffer
  // clears its terminal thinking choice rather than blocking Start with an option the chat does not have. The level is held
  // aside, and comes back when the person switches to the TUI again, unless they chose another effort or agent meanwhile.
@@ -376,7 +379,7 @@
  // microVM, so the yes is kept as the machine becomes it.
  let yoloSetting = $state<YoloSetting | null>(null), yoloOpen = $state(false), yoloChosen = $state(false), yoloPending = $state(false), yoloFailed = $state(false)
  let yoloRadio = $state<HTMLInputElement>()
- const yoloSelected = $derived(yoloChosen || yoloPending)
+ const yoloSelected = $derived(operation ? !!operation.launch.yolo : yoloChosen || yoloPending)
  // Why YOLO cannot even be offered. A machine that refuses it is named here too, since this dialog has one machine in view.
  const yoloWhy = $derived.by(() => {
   if (!yoloSetting) return yoloFailed ? 'Couldn’t read the account setting. Choose YOLO to try again.' : 'Reading the account setting…'
@@ -398,7 +401,8 @@
    { label: 'Works in the folder you chose', ok: true, warning: true, detail: 'Secrets in that folder are readable to the agent. Use a throwaway worktree if unsure.' },
   ]
  })
- $effect(() => { agentId; chosenTool; structured; untrack(() => { yoloChosen = false }) })
+ // The yes named the machine or its new VM, the agent and the kind of session: another of any of them asks again.
+ $effect(() => { agentId; chosenTool; structured; inVM; untrack(() => { yoloChosen = false }) })
  $effect(() => { if (yoloWhy) untrack(() => { yoloChosen = false; yoloPending = false }) })
  // YOLO picked before a machine and agent are named waits for them, then asks for its confirmation.
  $effect(() => {
@@ -419,9 +423,18 @@
  async function confirmBase() { baseOpen = false; baseText = ''; baseYes = baseAsked; baseAsked = ''; await tick(); await start() }
  function cancelYolo() { yoloOpen = false; yoloChosen = false; yoloPending = false; void focusAfter(() => yoloRadio) }
  function startYolo() { if (!yoloCanStart(yoloGateList)) return; yoloChosen = true; yoloPending = false; yoloOpen = false; edited() }
- // While a request is held, the line says what was asked for, not what the current machine list would offer.
  const launchProvider = $derived(launchSource(chosenTool, structured, machine?.capabilities, chosenSource) || terminalSource(chosenTool, structured, machine?.capabilities, chosenSource))
- const sentence = $derived(operation ? launchSentence(operation.launch.tool, operation.launch.dir ?? '', operation.host, !!operation.launch.prompt, !!operation.launch.structured, operation.launch.provider ?? '') : machine && chosenTool ? (savedInVM ? launchSentence(chosenTool, from === 'folder' ? `a copy of ${pickedProject?.dir}` : `a clone of ${projectRepo}`, `${machine.host}, in a new reet microVM`, prompt !== '', structured, launchProvider) : launchSentence(chosenTool, dir, machine.host, prompt !== '', structured, launchProvider)) : '')
+ // A chat that runs what the folder brings with it needs the person's word for that folder. The word is held with
+ // everything it was given for, so another machine, agent, project or folder asks again, and so does leaving the VM.
+ const trustKey = $derived(JSON.stringify([agentId, chosenTool, projectSel, dir, githubVisible ? ghRepo.trim() : '', inVM, from]))
+ let trustedFor = $state('')
+ // What the notes below the prompt are about: a held request is what was asked for, whatever the machine offers since.
+ const asked = $derived(operation ? { tool: operation.launch.tool, chat: !!operation.launch.structured, yolo: !!operation.launch.yolo, trust: !!operation.launch.trust }
+  : { tool: chosenTool, chat: structured, yolo: yoloChosen, trust: trustedFor === trustKey })
+ const trustNeeded = $derived(asked.chat && chatNeedsTrust(asked.tool))
+ // A YOLO that still waits for its confirmation has changed nothing yet.
+ const approvals = $derived(!operation && yoloPending ? 'Starts only after a confirmation.' : approvalsLine(asked.tool, toolName(asked.tool), asked.chat, asked.yolo, structuredAgent(machine?.capabilities, asked.tool)?.modes))
+ const kept = $derived(asked.tool ? keptLine(asked.tool, asked.chat, prompt !== '') : '')
 
  // The machine's list follows the machine and agent. A read failure is a status line: suggestions, Other and Start stay.
  function failedModels(tool: string, sentence: string, previous: MachineModels | null): MachineModels {
@@ -593,6 +606,34 @@
   if (!p || !machine || p.host !== machine.agentId || dir !== p.dir || !p.isRepo) return false
   return !!machine.capabilities?.worktree
  })
+ // What Start will do, for the page's footer. An agent in a saved repository gets a worktree of its own, however its
+ // folder was named: the controller sees to it (isolateWorktree). Only a terminal on a chosen project is sent the
+ // account's base branch; any other start has the project's own, or the one the repository's remote calls its default.
+ function workFolder(p: (typeof allProjects)[number], accountBase: boolean): string {
+  if (!p.isRepo || p.copiedFrom || !machine?.capabilities?.worktree) return p.dir
+  const base = p.baseBranch || (accountBase && !structured ? accountDefaults?.defaultBaseBranch : '')
+  return `New worktree of ${p.dir}${base ? `, from ${base}` : ''}`
+ }
+ const code = $derived.by(() => {
+  if (githubVisible) {
+   const known = machine && ghParsed && !inVM ? repoProject(allProjects, { host: machine.agentId, repo: `${ghParsed.owner}/${ghParsed.repo}` }) : undefined
+   return known ? workFolder(known, true) : ghParsed ? `Clone ${ghParsed.owner}/${ghParsed.repo}` : ''
+  }
+  if (folderVisible) {
+   if (folderChoice === TYPED && !dir) return ''
+   const saved = repoProjectAt(allProjects, agentId, dir)
+   return saved ? workFolder(saved, false) : dir || 'Home folder'
+  }
+  if (!pickedProject) return ''
+  if (savedInVM) return from === 'folder' ? `Copy ${pickedProject.dir}` : `Clone ${projectRepo}`
+  return workFolder(pickedProject, true)
+ })
+ // The steps a press was made on stay while that start runs, since its machine becomes the VM and its code the clone. Who
+ // works there is read again: the project or the VM may bring another agent, or a chat. A held request keeps its own.
+ let pressed = $state<PlanStep[] | null>(null)
+ const current = $derived(startPlan({ host: machine?.host ?? '', newVM: inVM, code, tool: chosenTool, chat: structured, source: launchProvider }))
+ const asPressed = $derived(pressed ? [...pressed.slice(0, -1), current[current.length - 1]] : current)
+ const plan = $derived(operation ? operation.plan : locked ? asPressed : current)
  // Other projects on this machine the agent may also work in or read (with-dirs-v1). Terminal agents only: a chat has one folder.
  // A pick for a project that no longer fits (another machine, another main project) is simply not in withChosen, so nothing resets it.
  const MAX_WITH = 4
@@ -695,12 +736,15 @@
   const invalid = modelError ? ['model', modelError] : effortError ? ['effort', effortError] : dirError ? ['dir', dirError] : promptError ? ['prompt', promptError] : null
   if (invalid) { failed = true; message = invalid[1]!; invalidMessage = true; field(invalid[0]!)?.focus(); return true }
   if (imageReason) { failed = true; field('prompt')?.focus(); return true }
+  if (trustNeeded && !asked.trust) { failed = true; invalidMessage = true; message = 'Tick “I trust this folder” to start the chat.'; field('trust')?.focus(); return true }
   return false
  }
- async function start() {
+ // chained: the VM or clone this press asked for is ready, and the same press goes on to the session.
+ async function start(chained = false) {
   if (busy || cloning || checking || life.signal.aborted) return
   pickerOpen = false
   attempted = true
+  if (!chained) pressed = null
   if (!operation && yoloPending && !yoloChosen && !yoloWhy && machine && chosenTool) { yoloOpen = true; return }
   if (!operation && (githubVisible || inVM)) {
    // A repository From GitHub: make it a project first (its clone, or the project already there), then start on it as
@@ -712,7 +756,8 @@
    if (!like && !ghParsed) { ghLeft = true; failed = true; invalidMessage = true; message = ghRepo.trim() ? 'Write the repository as owner/name, or paste its github.com link.' : 'Choose a repository, or type owner/name.'; field('gh-repo')?.focus(); return }
    // Said before a VM is made or anything is cloned for a start that would then be refused.
    if (mistaken()) return
-   const host = machine.agentId, name = machine.host, vm = inVM, yolo = yoloChosen, wanted = chosenTool
+   const host = machine.agentId, name = machine.host, vm = inVM, yolo = yoloChosen, trusted = asked.trust, wanted = chosenTool
+   pressed = current
    cloning = true; failed = false; invalidMessage = false
    message = vm ? `Starting a reet microVM on ${name}…` : `Getting ${ghParsed!.owner}/${ghParsed!.repo} ready on ${name}…`
    const unread = vm && vmUnread?.host === host && vmUnread.repo === repo && vmUnread.like === like ? vmUnread.ready : undefined
@@ -752,6 +797,8 @@
     if (byHand.sessionTouched) { sessionTouched = true; structured = byHand.structured }
     await tick()
    }
+   // The word given for this code goes with it to where it was cloned.
+   if (trusted && chosenTool === wanted) trustedFor = trustKey
    // The yes named the new microVM: it stands, unless the agent changed or the microVM refuses YOLO.
    if (vm && yolo && chosenTool === wanted && !yoloWhy) yoloChosen = true
    // A start in a VM that is not the one the person asked for stops and says so: one without the agent that was chosen, one without the skills its host's
@@ -761,7 +808,7 @@
     ready.withoutSkills ? 'The microVM is ready, but its skills had not arrived. Start again to carry on without them.' : '',
     yolo && !yoloChosen && !lacks ? `${ready.withoutSkills ? 'YOLO' : 'The microVM is ready, but YOLO'} cannot be used there: ${yoloWhy.replace(/\.$/, '')}. Start to be asked.` : ''].filter(Boolean).join(' ')
    if (pause) { message = pause; void focusAfter(() => startButton); return }
-   return start()
+   return start(true)
   }
   if (!operation) {
    // The yes belongs to this press: it is taken and let go here, before anything can bail, so nothing that happens next
@@ -783,16 +830,16 @@
    if (onProject) launch.projectId = chosenProject.id
    if (onProject && withChosen.length) launch.with = withChosen.map(p => ({ projectId: p.id, label: withPicks[p.id]! }))
    // A chosen project that is a repository always starts in a worktree of its own, from its own base branch: the
-   // controller isolates such a start whatever the project's worktree setting says, so the dialog asks for it too and
-   // the latest-code choice travels with it. A project that is not a repository, or a chat, keeps its own folder, and
-   // so does a copy of a project's folder in a VM: its work is the work that comes back.
+   // controller isolates such a start whatever the project's worktree setting says, so the dialog asks for it too. A
+   // chat leaves that to the controller, and the latest-code choice travels with either. A project that is not a
+   // repository keeps its own folder, and so does a copy of a project's folder in a VM: its work is what comes back.
    if (onProject && !structured && chosenProject?.isRepo && !chosenProject.copiedFrom && machine.capabilities?.worktree) {
     launch.worktree = crypto.randomUUID().replaceAll('-', '')
     launch.project = projectSlug(chosenProject.name)
     const base = chosenProject.baseBranch || accountDefaults?.defaultBaseBranch || ''
     if (base) launch.base = base
-    if (latestOverride !== null) launch.pullLatest = latestOverride
    }
+   if (launchesInWorktree && latestOverride !== null) launch.pullLatest = latestOverride
    const host = machine.host, agent = machine.agentId
    // Starting from GitHub's latest means the base check has nothing to warn about: the worktree is cut from GitHub's
    // commit, whatever the machine's own branch holds.
@@ -842,7 +889,7 @@
      return
     }
    }
-   operation = { agentId: machine.agentId, host: machine.host, requestId: crypto.randomUUID(), title: taskTitle, launch }
+   operation = { agentId: machine.agentId, host: machine.host, requestId: crypto.randomUUID(), title: taskTitle, launch, plan: asPressed }
   }
   const op = operation
   busy = true; failed = false; invalidMessage = false
@@ -933,11 +980,11 @@
   <div class="body" tabindex={locked ? 0 : undefined} role={locked ? 'region' : undefined} aria-label={locked ? 'Your choices' : undefined}>
   <fieldset disabled={locked} class="agent-grid">
    <div class="agent-config">
-    <h2>Configuration</h2>
-   <div class="pair">
+   <div class="group" role="group" aria-labelledby={`${id}-where`}>
+    <div class="group-head"><h2 id={`${id}-where`}>Where it works</h2>{#if onaddmachine}<button type="button" class="linklike add-machine" onclick={addMachine}>Add a machine</button>{/if}</div>
    <div class="field">
     <label for={`${id}-project`}>Project</label>
-    <select id={`${id}-project`} bind:this={projectSelect} value={projectSel} aria-required="true" aria-describedby={[projectBlocked ? `${id}-project-error` : '', usingProject && !savedInVM ? `${id}-project-dir` : ''].filter(Boolean).join(' ') || undefined} onchange={(event) => pickProject((event.currentTarget as HTMLSelectElement).value)}>
+    <select id={`${id}-project`} bind:this={projectSelect} value={projectSel} aria-required="true" aria-describedby={projectBlocked ? `${id}-project-error` : undefined} onchange={(event) => pickProject((event.currentTarget as HTMLSelectElement).value)}>
      <option value="" disabled>Choose a project</option>
      {#each allProjects as item (item.id)}<option value={item.id} disabled={item.id !== projectSel && !projectReady(item)}>{item.name}{item.machine ? ` · ${item.machine}` : ''}{projectReady(item) ? '' : ' · machine not ready'}</option>{/each}
      <option value={GITHUB}>A repository from GitHub…</option>
@@ -945,9 +992,8 @@
     </select>
     {#if projectBlocked}<p class="reason" class:hint={!projectSel} id={`${id}-project-error`}>{projectBlocked}</p>{/if}
    </div>
-
    <div class="field">
-    <div class="label-row"><label for={`${id}-machine`}>Machine</label>{#if onaddmachine}<button type="button" class="linklike add-machine" onclick={addMachine}>Add a machine</button>{/if}</div>
+    <label for={`${id}-machine`}>Machine</label>
     <select id={`${id}-machine`} bind:this={machineSelect} value={agentId} aria-required="true" aria-describedby={blocked ? `${id}-blocked` : undefined} onchange={(event) => pickMachine((event.currentTarget as HTMLSelectElement).value)}>
      {#if !machine}<option value="" disabled>Choose a machine</option>{/if}
      {#each machines as item (item.agentId)}<option value={item.agentId} disabled={!item.ready}>{item.host}{item.ready ? '' : ' · not ready'}</option>{/each}
@@ -956,52 +1002,16 @@
     {#if blocked}<p class="reason" class:hint={blocked === 'Choose a machine.'} id={`${id}-blocked`}><Sentence text={blocked} /></p>
     {/if}
    </div>
-   {#if !projectBlocked && usingProject && !savedInVM}<p class="hint" id={`${id}-project-dir`}>Starts in {pickedProject!.dir}.</p>{/if}
-   </div>
-   {#if launchesInWorktree && !savedInVM}
-    <div class="field">
-     <LatestCodeChoice agentId={machine!.agentId} host={machine!.host} dir={pickedProject!.dir} base={launchBranch}
-       value={latestChoice} disabled={locked}
-       onstate={(state, key) => { latestState = state; latestStateKey = key }}
-       onchange={(choice) => { latestOverride = choice === 'github'; baseYes = ''; baseAsked = ''; baseOpen = false; edited() }} />
-    </div>
-   {/if}
-
-   {#if withOffered.length}
-    <details class="with" aria-labelledby={`${id}-with-label`} aria-describedby={`${id}-with-why`}>
-     <summary><span id={`${id}-with-label`}>Also in this session <span class="optional">(optional)</span></span>{#if withChosen.length}<span class="with-count">{withChosen.map(p => p.name).join(', ')}</span>{/if}</summary>
-     <div class="field">
-     {#each withOffered as item (item.id)}
-      {@const on = withChosen.some(p => p.id === item.id)}
-      <div class="with-row" class:on>
-       <label><input type="checkbox" checked={on} disabled={!on && withChosen.length >= MAX_WITH} onchange={(event) => toggleWith(item.id, (event.currentTarget as HTMLInputElement).checked)} />{item.name}</label>
-       {#if on}
-        <select aria-label={`${item.name}: how this session uses it`} value={withPicks[item.id]} onchange={(event) => { withPicks = { ...withPicks, [item.id]: (event.currentTarget as HTMLSelectElement).value as 'change' | 'reference' } }}>
-         <option value="change">Change</option>
-         <option value="reference">Reference</option>
-        </select>
-       {/if}
-      </div>
-     {/each}
-     <p class="hint" id={`${id}-with-why`}>{withChosen.length >= MAX_WITH ? `Up to ${MAX_WITH} projects. ` : ''}{launchesInWorktree ? 'Each repository gets its own worktree, like this one. ' : 'This session does not use a worktree, so these projects are used where they are. '}Reference tells the agent to leave a project as it is. It is a request, not a lock.</p>
-     </div>
-    </details>
-   {/if}
-
-   <RunsChoice {id} choice={blocked && !runs?.offer ? undefined : runs} describedby={savedInVM && from === 'github' ? `${id}-clone-hint` : ''} host={machine?.host ?? ''} {onMachine} {from} disabled={locked} onchange={next => { onMachine = next.onMachine; from = next.from; edited() }} />
-   {#if savedInVM && pickedProject && from === 'github'}<p class="hint" id={`${id}-clone-hint`}>It clones {projectRepo} from GitHub and the agent starts there{pickedProject.baseBranch ? `, on a branch from ${pickedProject.baseBranch}` : ''}. Work in {pickedProject.dir} that isn't on GitHub is not in it. Once its sessions are done reet destroys the microVM, unless its clone holds work that isn't on GitHub.</p>{/if}
-
    {#if githubVisible}
     {@const known = machine && ghParsed ? repoProject(allProjects, { host: machine.agentId, repo: `${ghParsed.owner}/${ghParsed.repo}` }) : undefined}
     <div class="field">
      <label for={`${id}-gh-repo`}>Repository</label>
      <RepoField id={`${id}-gh-repo`} {machine} bind:value={ghRepo} problem={ghProblem} disabled={locked} onleave={() => (ghLeft = true)} onsignedout={(e) => onsignedout?.(e)} />
-     {#if inVM && ghParsed && machine}<p class="hint">reet starts a fresh microVM on {machine.host}, clones {ghParsed.owner}/{ghParsed.repo} in it and starts the agent there. Once its sessions are done reet destroys the microVM, unless its clone holds work that isn't on GitHub.</p>
+     {#if inVM && ghParsed && machine}<p class="hint">reet destroys the microVM once its sessions are done, unless its clone holds work that isn't on GitHub.</p>
      {:else if known}<p class="hint">Starts in your project {known.name}, {known.dir}.</p>
      {:else if ghParsed && machine}<p class="hint">reet clones it to {cloneFolder(ghParsed)} on {machine.host} and starts the agent there. Once its sessions are done reet removes the clone, unless that would lose work.</p>{/if}
     </div>
    {/if}
-
    {#if folderVisible}
     <div class="field">
      <label for={`${id}-folder`}>Folder</label>
@@ -1027,8 +1037,37 @@
      {/if}
     </div>
    {/if}
-
-   <div class="pair duo">
+   <RunsChoice {id} choice={blocked && !runs?.offer ? undefined : runs} describedby={savedInVM && from === 'github' ? `${id}-clone-hint` : ''} host={machine?.host ?? ''} {onMachine} {from} disabled={locked} onchange={next => { onMachine = next.onMachine; from = next.from; edited() }} />
+   {#if savedInVM && pickedProject && from === 'github'}<p class="hint" id={`${id}-clone-hint`}>{pickedProject.baseBranch ? `The agent works on a branch from ${pickedProject.baseBranch}. ` : ''}Work in {pickedProject.dir} that isn't on GitHub is not in the clone. reet destroys the microVM once its sessions are done, unless the clone holds work that isn't on GitHub.</p>{/if}
+   {#if launchesInWorktree && !savedInVM}
+    <LatestCodeChoice agentId={machine!.agentId} host={machine!.host} dir={pickedProject!.dir} base={launchBranch}
+      value={latestChoice} disabled={locked}
+      onstate={(state, key) => { latestState = state; latestStateKey = key }}
+      onchange={(choice) => { latestOverride = choice === 'github'; baseYes = ''; baseAsked = ''; baseOpen = false; edited() }} />
+   {/if}
+   {#if withOffered.length}
+    <details class="with" aria-labelledby={`${id}-with-label`} aria-describedby={`${id}-with-why`}>
+     <summary><span id={`${id}-with-label`}>Also in this session <span class="optional">(optional)</span></span>{#if withChosen.length}<span class="with-count">{withChosen.map(p => p.name).join(', ')}</span>{/if}</summary>
+     <div class="field">
+     {#each withOffered as item (item.id)}
+      {@const on = withChosen.some(p => p.id === item.id)}
+      <div class="with-row" class:on>
+       <label><input type="checkbox" checked={on} disabled={!on && withChosen.length >= MAX_WITH} onchange={(event) => toggleWith(item.id, (event.currentTarget as HTMLInputElement).checked)} />{item.name}</label>
+       {#if on}
+        <select aria-label={`${item.name}: how this session uses it`} value={withPicks[item.id]} onchange={(event) => { withPicks = { ...withPicks, [item.id]: (event.currentTarget as HTMLSelectElement).value as 'change' | 'reference' } }}>
+         <option value="change">Change</option>
+         <option value="reference">Reference</option>
+        </select>
+       {/if}
+      </div>
+     {/each}
+     <p class="hint" id={`${id}-with-why`}>{withChosen.length >= MAX_WITH ? `Up to ${MAX_WITH} projects. ` : ''}{launchesInWorktree ? 'Each repository gets its own worktree, like this one. ' : 'This session does not use a worktree, so these projects are used where they are. '}Reference tells the agent to leave a project as it is. It is a request, not a lock.</p>
+     </div>
+    </details>
+   {/if}
+   </div>
+   <div class="group" role="group" aria-labelledby={`${id}-who`}>
+    <div class="group-head"><h2 id={`${id}-who`}>Who does it</h2></div>
    <div class="field">
     <label for={`${id}-tool`}>Agent</label>
     <select id={`${id}-tool`} value={chosenTool} disabled={!choices.some(c => c.available)} onchange={(event) => selectTool((event.currentTarget as HTMLSelectElement).value)}>
@@ -1048,7 +1087,6 @@
     </div>
    {/if}
 
-   </div>
    {#if chosenTool === 'opencode' && machine && !chatCapable}
     <p class="hint">This machine does not currently offer a chat for OpenCode. This starts the OpenCode TUI instead.</p>
    {/if}
@@ -1067,9 +1105,8 @@
     </div>
    {/if}
 
-   <div class="pair duo">
    <div class="field">
-    <label for={`${id}-model`}>Model <span class="optional">optional</span></label>
+    <label for={`${id}-model`}>Model</label>
     <button id={`${id}-model`} type="button" class="picker" bind:this={modelButton} disabled={!chosenTool}
       aria-haspopup="dialog" aria-label={`Model: ${modelLabel}`} onclick={openPicker}>
      <span class="value">{modelLabel}</span><svg class="chev" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6" /></svg>
@@ -1080,13 +1117,13 @@
    {#if structured || effortOptions.length > 1 || effort}
     <div class="field">
      <label for={`${id}-effort`}>{structured ? 'Effort' : 'Thinking'}</label>
-     <select id={`${id}-effort`} aria-describedby={structured ? `${id}-effort-why` : undefined} bind:this={effortSelect} bind:value={effort} onchange={() => { explicitEffort = true; heldEffort = ''; edited() }} disabled={!chosenTool || effortOptions.length < 2 && !effort}>
+     <select id={`${id}-effort`} aria-describedby={effortWhy ? `${id}-effort-why` : undefined} bind:this={effortSelect} bind:value={effort} onchange={() => { explicitEffort = true; heldEffort = ''; edited() }} disabled={!chosenTool || effortOptions.length < 2 && !effort}>
       {#if effortError}<option value={effort} disabled>{effort} — unavailable</option>{/if}
       {#each effortOptions as value (value || 'default')}<option value={value}>{value || 'Agent default'}</option>{/each}
      </select>
      {#if effortError}<p class="reason" role="alert">{effortError}</p>{/if}
     </div>
-    {#if structured}<p class="hint" id={`${id}-effort-why`}>{effortHint}</p>{/if}
+    {#if effortWhy}<p class="hint" id={`${id}-effort-why`}>{effortWhy}</p>{/if}
    {/if}
 
    </div>
@@ -1124,46 +1161,30 @@
     {/if}
    </div>
 
-   {#if chatCapable}
-     {#if structured}
-      {#if chosenTool === 'claude'}
-       <p class="hint">In a chat, Claude Code asks before it edits a file or runs a command. Only your own Claude settings apply; this folder's repository settings and hooks are ignored. Its transcript is kept with the session.</p>
-      {:else if chosenTool === 'codex'}
-       {#if !structuredAgent(machine?.capabilities, 'codex')?.modes?.length}
-       <p class="hint">In a chat, Codex asks you according to its approvals mode, and in the mode where it decides for itself it may not ask at all. Its transcript is kept with the session.</p>
-       {:else if codexModesPredate2x(structuredAgent(machine?.capabilities, 'codex')?.modes)}
-       <p class="hint">In a chat, Codex starts in the mode where it runs commands inside its sandbox and asks before one leaves it. You can switch it to let Codex decide for itself, in which case you may not be asked. Its transcript is kept with the session.</p>
-       {:else}
-       <p class="hint">In a chat, Codex starts read only and asks before it changes a file. You can switch it to change files in the folder without asking, or to let Codex decide for itself, in which case you may not be asked. Its transcript is kept with the session.</p>
-       {/if}
-      {:else if chosenTool === 'cline'}
-       <p class="hint">In a chat, Cline asks before it reads a file, edits one or runs a command. Its own settings and hooks apply, and its transcript is kept with the session, which can be restored after reet restarts on the machine.</p>
-      {:else if chosenTool === 'antigravity'}
-       <p class="hint">In a chat, Google Antigravity (AGY) starts in Default mode with its configured permission rules. Approval requests appear here. Start only in a folder you trust: AGY workspace hooks and customizations may run. Its transcript is kept with the session.</p>
-      {:else}
-       <p class="hint">In a chat, OpenCode asks before it edits a file or runs a command. Any plugins in this folder's <code>.opencode</code> run when it starts, so use a folder you trust. Its transcript is kept with the session, which can be restored after reet restarts on the machine.</p>
-      {/if}
-     {:else}
-      <p class="hint">Starts the {toolName(chosenTool)} TUI in a terminal session; the agent's own prompts apply.</p>
-     {/if}
-   {/if}
    <!-- Approvals: Ask me is the default. YOLO opens a confirmation first and is never remembered. -->
-   <div class="field approvals" role="radiogroup" aria-labelledby={`${id}-approvals-label`} aria-describedby={`${id}-approvals-why`}>
+   <div class="approvals" role="radiogroup" aria-labelledby={`${id}-approvals-label`} aria-describedby={`${id}-approvals-why`}>
     <span class="legend" id={`${id}-approvals-label`}>Approvals</span>
-    <div class="approval-choices">
+    <div class="segmented">
      <label class:on={!yoloSelected}><input type="radio" name={`${id}-approvals`} value="ask" checked={!yoloSelected} disabled={locked} onchange={() => { yoloChosen = false; yoloPending = false; edited() }} />Ask me</label>
      <label class:on={yoloSelected} class:off={!!yoloWhy} title={yoloWhy || 'Starts only after a confirmation.'}>
       <input type="radio" name={`${id}-approvals`} value="yolo" bind:this={yoloRadio} checked={yoloSelected} disabled={locked || (!!yoloWhy && !yoloFailed)} onclick={(event) => { if (!yoloSelected && !openYolo()) event.preventDefault() }} onchange={(event) => { if (!yoloSelected && !openYolo()) (event.currentTarget as HTMLInputElement).checked = false }} />YOLO
      </label>
     </div>
-    <p class="hint" id={`${id}-approvals-why`}>{yoloWhy || (yoloChosen ? 'This session will not wait for you to approve commands or file changes.' : 'Starts only after a confirmation. Each use is audited.')}</p>
+    <div class="approvals-why" id={`${id}-approvals-why`}>
+     {#if approvals}<p class="hint" class:yolo={asked.yolo}>{approvals}</p>{/if}
+     {#if yoloWhy && (yoloSetting || yoloFailed)}<p class="hint">{yoloWhy}</p>{/if}
+    </div>
    </div>
+   {#if trustNeeded}
+    <label class="trust"><input id={`${id}-trust`} type="checkbox" checked={asked.trust} disabled={locked} aria-invalid={attempted && !asked.trust ? 'true' : undefined} onchange={(event) => { trustedFor = event.currentTarget.checked ? trustKey : '' }} /><span>{chatTrustText(asked.tool)}</span></label>
+   {/if}
+   {#if kept}<p class="hint">{kept}</p>{/if}
    </div>
   </fieldset>
 
   </div>
   <footer class="launch-foot">
-   <div class="launch-say">{#if sentence}<p class="sentence">{sentence}</p>{' '}{/if}<small>reet.sh never sends a command line. The machine starts the agent itself.</small></div>
+   <div class="launch-say"><StartPlan steps={plan} /></div>
    <div class="launch-actions">
    <p class="status" class:bad={failed} role="status" aria-live="polite" aria-atomic="true">{message}</p>
    <button type="button" class="btn quiet" disabled={busy} onclick={close}>Cancel</button>
@@ -1195,26 +1216,45 @@
 
 <style>
  .sheet { flex:1; display:flex; flex-direction:column; gap:14px; min-width:0 }
- .body, .brief, .agent-config { display:grid; min-width:0; align-content:start; gap:14px }
- .agent-config { padding:12px 18px 16px; border-radius:12px; background:var(--card); gap:8px }
+ .body, .brief { display:grid; min-width:0; align-content:start; gap:14px }
+ .agent-config { --legend:100px; display:grid; min-width:0; align-content:start; padding:18px 20px 20px; border:1px solid var(--line); border-radius:14px; background:var(--card) }
+ .group { display:grid; min-width:0; gap:8px }
+ .group + .group { margin-top:14px; padding-top:14px; border-top:1px solid var(--line-soft) }
+ .group-head { display:flex; align-items:baseline; justify-content:space-between; gap:12px }
  .agent-config h2,.brief .label-row label { margin:0; font:600 1.125rem/1.4 var(--sans) }
  .agent-grid { margin:0; padding:0; border:0; min-width:0; display:grid; align-items:start; gap:20px; grid-template-columns:minmax(0,1fr) }
  .brief textarea { background:var(--card); padding:16px; min-height:clamp(180px,27dvh,400px); font:1rem/1.55 var(--sans); field-sizing:content }
- .pair { display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr)); align-items:start }
- .pair>.field { align-content:start }
- .pair>.hint { grid-column:1/-1; margin-top:-4px }
- .pair .label-row label { white-space:nowrap }
- /* Beside the label, so it takes no row of its own; the press area reaches 44px without moving anything. */
+ /* One choice to a row, its label beside it; what is said about a choice has the row under it to itself. */
+ .group .field { grid-template-columns:var(--legend) minmax(0,1fr); column-gap:12px; align-items:start }
+ .group .field > :global(*) { grid-column:2 }
+ .group .field > label { grid-column:1; margin:0; padding-top:9px; line-height:1.5 }
+ .group .field > :is(.hint,.reason,.browser-slot) { grid-column:1/-1 }
+ /* The press area reaches 44px without moving anything, and stops short of the field under it. */
  .linklike.add-machine { position:relative; min-height:0; padding:0; line-height:inherit }
- .add-machine::after { content:''; position:absolute; inset:-17px 0 -6px }
- .agent-config :is(select,button.picker) { min-height:44px }
+ .add-machine::after { content:''; position:absolute; inset:-18px 0 -5px }
+ .agent-config :is(select,button.picker) { min-height:40px }
+ .agent-config button.picker { padding-inline:16px 12px }
  .brief .label-row { flex-wrap:wrap }
  .brief .label-row button { min-height:44px }
+ @media(pointer:fine) { .agent-config :global(.segmented label) { min-height:32px } }
  @media(min-width:900px) {
-   .agent-grid { grid-template-columns:minmax(0,1.85fr) minmax(380px,1fr); gap:clamp(16px,2vw,32px) }
+   .agent-grid { grid-template-columns:minmax(0,1fr) clamp(400px,33vw,470px); gap:clamp(16px,2.5vw,36px) }
    .brief { grid-area:1/1 }
    .agent-config { grid-area:1/2 }
  }
+ /* A laptop's window shows the whole page, with nothing to scroll for before Start. */
+ @media(min-width:900px) and (max-height:860px) {
+   .agent-config { padding:10px 18px }
+   .group { gap:6px }
+   .group + .group { margin-top:8px; padding-top:8px }
+   .agent-config h2 { font-size:1rem }
+ }
+ @media(min-width:900px) and (max-height:860px) and (pointer:fine) {
+   .agent-config :is(select,button.picker) { min-height:36px; padding-block:5px }
+   .agent-config :global(.segmented label) { min-height:28px }
+   .group .field > label { padding-top:7px }
+ }
+ @media(max-width:500px) { .agent-config { --legend:84px; padding:14px 14px 16px } }
  .field { display: grid; gap: 6px; min-width: 0; }
  .folder-row { display: flex; gap: 8px; align-items: stretch; min-width: 0; }
  .folder-row select { flex: 1 1 auto; }
@@ -1235,9 +1275,14 @@
  @media (max-width: 560px) { select, input:not([type=radio],[type=checkbox]), textarea, .picker { font-size: 16px; } }
  textarea { resize: vertical; min-height: 80px; }
  [aria-invalid='true'] { border-color: var(--bad); }
- .approvals { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+ .approvals { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 4px; }
  .approvals .legend { font-size: 0.875rem; font-weight: 600; }
- .approvals .hint { flex: 1 1 260px; }
+ .approvals .segmented { flex: 0 1 200px; }
+ .approvals-why { flex: 1 1 260px; min-width: 0; }
+ .hint.yolo { color: var(--warn); }
+ .trust { display: flex; align-items: flex-start; gap: 8px; min-width: 0; font-weight: 400; line-height: 1.5; cursor: pointer; }
+ .trust input { flex: none; width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--accent); }
+ .trust input[aria-invalid='true'] { outline: 2px solid var(--bad); outline-offset: 2px; }
  .with summary { min-height: 36px; align-content: center; cursor: pointer; font-size: 0.875rem; font-weight: 600; }
  .with-count { margin-left: 8px; color: var(--accent-text); overflow-wrap: anywhere; }
  .with input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--accent); }
@@ -1246,14 +1291,9 @@
  .with-row label { display: inline-flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; min-height: 36px; font-weight: 500; cursor: pointer; }
  .with-row select { flex: none; width: auto; min-height: 36px; padding: 4px 8px; }
  .with-row:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
- @media (pointer: coarse) { .with summary, .with-row label, .with-row select, .approval-choices label { min-height: 44px; } }
+ @media (pointer: coarse) { .with summary, .with-row label, .with-row select, .trust, .agent-config :is(select, button.picker) { min-height: 44px; } .group .field > label { padding-top: 11px; } }
  @media (pointer: coarse) { .handoff .linklike { min-height: 44px; } }
- .approval-choices { display: flex; gap: 8px; flex-wrap: wrap; }
- .approval-choices label { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); font-size: 0.875rem; cursor: pointer; }
- .approval-choices label.on { border-color: var(--accent); background: var(--tint); }
- .approval-choices label.off { opacity: .55; cursor: not-allowed; }
- .approval-choices label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
- .hint, small { margin: 0; color: var(--muted); font-size: 0.875rem; line-height: 1.5; }
+ .hint { margin: 0; color: var(--muted); font-size: 0.875rem; line-height: 1.5; }
  .prompt-tools { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
  .attach { position: relative; align-self: start; padding: 4px 0; color: var(--accent-text); font-size: 0.875rem; font-weight: 600; cursor: pointer; }
  .attach input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
@@ -1271,11 +1311,9 @@
  /* A choice not made yet is the next step, not a mistake: it reads as guidance until something is actually wrong. */
  .reason.hint { color: var(--muted); }
  .missing-skills { color: var(--warn); }
- .brief code { font-size: max(0.875rem, .9em); }
- .launch-say { display: block; }
- .sentence { display: inline; margin: 0; }
+ /* What is happening gets the row of its buttons, under the plan. */
+ .launch-foot:has(.status:not(:empty)) .launch-say { flex-basis: 100%; }
  .status.bad { color: var(--bad); }
  .linklike { justify-self: start; padding: 4px 0; min-height: 32px; font: inherit; font-size: 0.875rem; color: var(--accent-text); background: none; border: 0; text-decoration: underline; cursor: pointer; text-align: left; }
  footer .btn { min-height:44px }
- @media(max-width:500px) { .pair { grid-template-columns:minmax(0,1fr) } .pair.duo { grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr)) } }
 </style>

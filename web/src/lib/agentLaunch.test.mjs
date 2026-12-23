@@ -11,7 +11,7 @@ const source = compile('./agentLaunch.ts')
   .replace("from './catalogue'", `from '${asURL(compile('./catalogue.ts'))}'`)
   .replace("from './clineSource'", `from '${asURL(compile('./clineSource.ts'))}'`)
 const m = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
-const { cleanModel, validateDir, MAX_PROMPT_BYTES, modelSuggestions, validateModel, validatePrompt, folderChoices, launchSentence, refusalText, titleFor, promptTitle, titleOriginFor, notStartedText, holdEffort } = m
+const { cleanModel, validateDir, MAX_PROMPT_BYTES, modelSuggestions, validateModel, validatePrompt, folderChoices, startPlan, keptLine, refusalText, titleFor, promptTitle, titleOriginFor, notStartedText, holdEffort } = m
 // The controller's cases (internal/terminalproto/testdata/autotitle.json): the same file drives its Go tests, so the
 // name the dialog suggests is the name the controller would give.
 const autoTitles = JSON.parse(readFileSync(new URL('../../../internal/terminalproto/testdata/autotitle.json', import.meta.url), 'utf8'))
@@ -126,15 +126,26 @@ test('folder choices: home first, project folders, deduplicated, screened', () =
   assert.deepEqual(folderChoices(undefined, snapshot), [{ path: '', label: 'Home folder' }])
 })
 
-test('launch sentence follows the spec', () => {
-  const nothing = 'Nothing runs until you press Start.'
-  const kept = 'The prompt is kept with the session record and is visible to other users of that machine in its process list.'
-  assert.equal(launchSentence('claude', '', 'studio', false), 'Starts Claude Code in the home folder on studio. ' + nothing)
-  assert.equal(launchSentence('codex', '/work/app', 'studio', false), 'Starts Codex in /work/app on studio. ' + nothing)
-  assert.equal(launchSentence('codex', '/work/app', 'studio', true), 'Starts Codex in /work/app on studio. ' + nothing + ' ' + kept)
-  // A Cline chat names the billing source it starts on, and says nothing when Cline's own is chosen.
-  assert.match(launchSentence('cline', '/work/app', 'studio', false, true, 'cline-pass'), /^Starts Cline in a chat using ClinePass in \/work\/app on studio\./)
-  assert.equal(launchSentence('cline', '/work/app', 'studio', false, true), launchSentence('cline', '/work/app', 'studio', false, true, ''))
+test('the plan says what Start will do, step by step', () => {
+  const texts = plan => plan.map(step => `${step.name}: ${step.text}`)
+  assert.deepEqual(texts(startPlan({ host: 'studio', newVM: true, code: 'Clone acme/site', tool: 'opencode', chat: true })),
+    ['Machine: New reet microVM on studio', 'Code: Clone acme/site', 'Skills: As set for studio', 'Agent: OpenCode, in a chat'])
+  // Only a new VM gets its skills during the start, so a start on the machine has no such step.
+  assert.deepEqual(texts(startPlan({ host: 'studio', newVM: false, code: '/work/app', tool: 'codex', chat: false })),
+    ['Machine: studio', 'Code: /work/app', 'Agent: Codex, in a terminal'])
+  // A Cline start names the billing source it starts on, and says nothing when Cline's own is chosen.
+  assert.equal(startPlan({ host: 'studio', newVM: false, code: '/work/app', tool: 'cline', chat: true, source: 'cline-pass' }).at(-1).text, 'Cline using ClinePass, in a chat')
+  assert.equal(startPlan({ host: 'studio', newVM: false, code: '/work/app', tool: 'cline', chat: true, source: '' }).at(-1).text, 'Cline, in a chat')
+  assert.deepEqual(texts(startPlan({ host: '', newVM: false, code: '', tool: '', chat: false })),
+    ['Machine: Not chosen yet', 'Code: Not chosen yet', 'Agent: Not chosen yet'])
+})
+
+test('what is kept of a start is said, and who can see its prompt', () => {
+  assert.equal(keptLine('codex', false, true), 'The prompt is kept with the session record and is visible to other users of that machine in its process list.')
+  assert.equal(keptLine('codex', false, false), '')
+  for (const tool of ['claude', 'codex', 'cline', 'antigravity', 'opencode']) assert.match(keptLine(tool, true, true), /The transcript is kept with the session/)
+  assert.match(keptLine('claude', true, false), /repository settings and hooks are ignored/)
+  assert.match(keptLine('cline', true, false), /Its own settings and hooks apply/)
 })
 
 test('titles', () => {
@@ -185,7 +196,7 @@ test('refusal sentences', () => {
 })
 
 test('no banned words in any sentence', () => {
-  const all = [refusalText(409, 'launch_unsupported'), refusalText(503), refusalText(500), launchSentence('claude', '', 'm', true), validateModel('-'), validateDir('x')]
+  const all = [refusalText(409, 'launch_unsupported'), refusalText(503), refusalText(500), ...startPlan({ host: 'm', newVM: true, code: '', tool: 'claude', chat: true }).map(step => step.text), keptLine('claude', false, true), validateModel('-'), validateDir('x')]
   for (const s of all) assert.doesNotMatch(s, /verified|healthy/i)
 })
 
@@ -233,7 +244,7 @@ test('GitHub Copilot is named and launched through the shared catalogue', () => 
   assert.equal(m.validatePrompt('copilot', 'update'), null)
   assert.equal(m.validatePrompt('copilot', '--allow-all'), 'Start the prompt with a word, not a dash.')
   assert.equal(m.titleFor('copilot', '/home/dev/site'), 'GitHub Copilot · site')
-  assert.equal(m.launchSentence('copilot', '/home/dev/site', 'studio', false), 'Starts GitHub Copilot in /home/dev/site on studio. Nothing runs until you press Start.')
+  assert.equal(m.startPlan({ host: 'studio', newVM: false, code: '/home/dev/site', tool: 'copilot', chat: false }).at(-1).text, 'GitHub Copilot, in a terminal')
 })
 
 test('toolChoices offers nothing on a machine that cannot take launch requests', () => {
@@ -315,13 +326,6 @@ test('a 200 for a session the machine did not start is said plainly; a started o
   assert.equal(notStartedText('lost'), said)
   assert.equal(notStartedText('ended'), said)
   for (const state of ['creating', 'running', 'end_requested', 'exited']) assert.equal(notStartedText(state), '')
-})
-
-test('Gaffer sentence says it asks before it acts', () => {
-  const sentence = launchSentence('opencode', '/home/me/site', 'laptop', false, true)
-  assert.match(sentence, /OpenCode in a chat/)
-  assert.match(sentence, /asks before it edits a file or runs a command/)
-  assert.match(launchSentence('opencode', '', 'laptop', true, true), /first message/)
 })
 
 test('Gaffer refusals have plain sentences', () => {

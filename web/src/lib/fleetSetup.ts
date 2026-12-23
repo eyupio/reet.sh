@@ -91,9 +91,10 @@ export function savedMachines(saved: SavedFleetSetup): SavedMachine[] {
     .sort((a, b) => MACHINE_ORDER.indexOf(a.state) - MACHINE_ORDER.indexOf(b.state))
 }
 
-/** When the machines shown were compared: the oldest answer among them, as reviewing one machine renews only its own. 0 for never. */
+/** When the machines shown were compared: the oldest answer among them, as reviewing one machine renews only its own. 0 for
+ *  never, or when none of the answers holds any more. A copy that changed a machine is dated too, but it is no comparison. */
 export function comparedAt(saved: SavedFleetSetup): number {
-  const times = (saved.machines ?? []).filter((machine) => current(saved, machine)).map((machine) => machine.checkedAt)
+  const times = (saved.machines ?? []).filter((machine) => current(saved, machine) && machine.code !== 'files_changed').map((machine) => machine.checkedAt)
   return times.length ? Math.min(...times) : 0
 }
 
@@ -200,6 +201,7 @@ export function machineExcluded(machine: Pick<FleetSetupMachine, 'code' | 'reaso
     case 'offline': return "That machine isn't connected."
     case 'busy': return 'That machine is already reading or writing its setup. Read again in a moment.'
     case 'plan_failed': return "reet couldn't get a plan from that machine."
+    case 'files_changed': return 'Its files have changed since.'
     case 'unchanged': return 'Nothing to change: it already has this setup.'
     default: return machine.reason || ''
   }

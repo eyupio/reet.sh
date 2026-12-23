@@ -17,6 +17,7 @@
   import CommandLineSetups from './setups/CommandLineSetups.svelte'
   import RecentCopies from './setups/RecentCopies.svelte'
   import SavedSetups from './setups/SavedSetups.svelte'
+  import { andList } from './sync/syncPage'
   import WorkspaceDialog from './terminal/WorkspaceDialog.svelte'
 
   let {
@@ -89,15 +90,16 @@
   let panel = $state<HTMLElement>()
   const openTab = () => panel?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
 
-  /** Makes a change that can take the focused control with it. The focus then goes to the same setup's first button, or to
-   *  the open tab, unless the person has moved to something else. */
+  /** Makes a change that can remove the focused control or turn it off. The focus then goes to the first button of the same
+   *  setup that can be pressed, or to the open tab, unless the person has moved to something else. */
   async function keepFocus(change: () => void) {
     const held = document.activeElement
     const row = held?.closest('[data-saved]')
     change()
     await tick()
-    if (held === document.body || document.activeElement !== document.body) return
-    const to = row?.isConnected ? row.querySelector<HTMLElement>('button') : openTab()
+    const off = document.activeElement === held && held?.matches(':disabled')
+    if (held === document.body || (document.activeElement !== document.body && !off)) return
+    const to = row?.isConnected ? row.querySelector<HTMLElement>('button:not(:disabled)') : openTab()
     to?.focus({ preventScroll: true })
   }
 
@@ -145,12 +147,28 @@
 
   const named = (id: string) => saved.list.find((item) => item.id === id)
 
-  // Asking each machine for its plan writes nothing; the controller remembers how each stood.
-  async function compare(id: string) {
+  // The setup new machines are offered, and those that have not had it.
+  const offered = $derived(offeredSavedSetup(saved.list))
+  const added = $derived(offered?.newMachines ?? [])
+  const addedNames = $derived(added.length > 3 ? `${added.length} machines` : andList(added.map((machine) => machine.host)))
+
+  // A copy made from a saved setup changes how machines stand against it, so that setup is owed a comparison: when the
+  // dialog closes, after a later look at the copy when it was still running then, or once another comparison is done. Not
+  // under an open dialog: the controller holds one review for each person, and a comparison would take its place.
+  let owed = ''
+  function compareOwed() {
+    if (owed && !copyRunning && !copying) void compare(owed, false)
+  }
+
+  // Asking each machine for its plan writes nothing; the controller remembers how each stood. One that nobody pressed for
+  // leaves what the page says of the last press.
+  async function compare(id: string, pressed = true) {
     const item = named(id)
     if (comparing || !item) return
-    unsay()
-    comparing = id
+    if (pressed) unsay()
+    if (owed === id && !copyRunning) owed = ''
+    // The other setups' Compare is off until this one is done.
+    void keepFocus(() => (comparing = id))
     heard = `Comparing ${item.name}…`
     try {
       await reviewSavedFleetSetup(id)
@@ -162,6 +180,7 @@
       fail(`${item.name} was not compared. ${setupErrorMessage(e, '')}`, named(id) && (() => void compare(id)))
     } finally {
       comparing = ''
+      compareOwed()
     }
   }
 
@@ -172,20 +191,14 @@
     } catch { /* what the page says of it stays */ }
   }
 
-  // A copy made from a saved setup changes how machines stand against it, so that setup is compared again: when the dialog
-  // closes, or after a later look at the copy when it was still running then.
-  let owed = ''
   async function closedCopy(from: string) {
     copying = null
-    owed = from || owed
     await tick()
     if (document.activeElement === document.body) openTab()?.focus({ preventScroll: true })
     void copies.load()
     await Promise.all([readRunning(), saved.load()])
-    if (!owed || copyRunning) return
-    const id = owed
-    owed = ''
-    await compare(id)
+    owed = from || owed
+    compareOwed()
   }
 
   // The button that opened Rename or What's inside, which has the focus back when it closes.
@@ -198,7 +211,6 @@
   let deleting = $state.raw<SavedFleetSetup | null>(null)
 
   function menu(item: SavedFleetSetup): MenuItem[] {
-    const offered = offeredSavedSetup(saved.list)
     return [
       { label: "See what's inside", run: () => { opener = document.activeElement as HTMLElement; inside = item } },
       { label: 'Rename', run: () => { unsay(); opener = document.activeElement as HTMLElement; newName = item.name; renameError = ''; renaming = item } },
@@ -300,6 +312,7 @@
 </PageHeader>
 {#if canWrite && !accounts}<p class="muted">Copying a setup to other machines needs an account.</p>{/if}
 {#if copyRunning}<p class="notice"><span role="status">A setup copy is in progress.</span> <button class="btn" type="button" onclick={() => (copying = {})}>Open it</button></p>{/if}
+{#if offered && added.length}<p class="notice"><span role="status">{addedNames} {added.length === 1 ? 'is new and has' : 'are new and have'} not had {offered.name} yet.</span> <button class="btn" type="button" onclick={() => (copying = { saved: offered.id, to: added.map((machine) => machine.agentId) })}>Review<span class="vh"> {offered.name} on {addedNames}</span></button></p>{/if}
 {#if copying}<FleetSetup {timeZone} {dateFormat} saved={copying?.saved} to={copying?.to} open={copying?.batch} onclose={closedCopy} />{/if}
 
 {#snippet tabs()}
@@ -387,6 +400,8 @@
 
 <style>
   .muted { color: var(--muted); overflow-wrap: anywhere; }
+  .notice { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+  .notice span { min-width: 0; overflow-wrap: anywhere; }
   .tabs { display: flex; flex-wrap: wrap; gap: 4px; }
   .tabs button { min-height: 36px; padding: 6px 12px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: inherit; font-size: 0.875rem; font-weight: 500; cursor: pointer; }
   .tabs button:hover { color: var(--ink); }

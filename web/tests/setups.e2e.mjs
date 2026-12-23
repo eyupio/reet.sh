@@ -11,10 +11,10 @@ const run = name => !only || only === name
 const now = Date.now()
 const names = ['laptop-claude', 'build-server', 'workstation', 'pi-minimal']
 const profiles = names.map((name, i) => ({ name, revision: 2, snapshotId: `snap-${name}`, snapshotDigest: 'sha256:' + String(i).repeat(64), updatedAt: now - i * 86_400_000 }))
-const record = name => ({
+const record = (name, before = []) => ({
   schema_version: 1,
   name,
-  revisions: [{
+  revisions: [...before, {
     revision: 2,
     created_at: new Date(now).toISOString(),
     snapshot_id: `snap-${name}`,
@@ -60,7 +60,17 @@ const savedRoutes = world => ({
 })
 const worldOf = (...saved) => ({ saved, calls: [] })
 const phone = { width: 390, height: 844, touch: true }
-const small = area => area.locator('button, a').evaluateAll(nodes => nodes.filter(node => node.getClientRects().length).map(node => [node.textContent.trim().slice(0, 30), Math.round(node.getBoundingClientRect().height)]).filter(([, height]) => height < 44))
+// What is under 44 px. A tick box is pressed by its label, and a table's link by its row, which it covers. A link inside a
+// step's sentence is as high as its line.
+const small = area => area.locator('button, a:not(ol a), summary, input[type="checkbox"]').evaluateAll(nodes => nodes.filter(node => node.getClientRects().length).map(node => node.closest('label, tr') ?? node)
+  .map(node => [node.textContent.trim().slice(0, 30), Math.round(node.getBoundingClientRect().height)]).filter(([, height]) => height < 44))
+// What the server does to every saved setup when a copy or an undo may have changed a machine.
+const filesChanged = (world, host) => {
+  world.saved = world.saved.map(item => ({ ...item, machines: item.machines.map(machine => (machine.host === host ? compared(host, 'left_out', { code: 'files_changed', at: Date.now() }) : machine)) }))
+}
+const member = (host, over = {}) => ({ position: 0, agentId: `a-${host}`, host, fingerprint: 'f'.repeat(64), widens: false, files: [], state: 'applied', code: '', reason: '', journal: 'j', undoneAt: 0, ...over })
+const batchOf = (...members) => ({ id: 'b1', sourceAgentId: '', sourceHost: 'studio', readAt: now, state: 'done', widens: false, contentHeld: false, createdAt: now, updatedAt: now, members })
+const reviewOf = (savedId, savedName, ...hosts) => ({ readId: 'read-1', expiresAt: now + 900_000, source: { agentId: '', host: 'studio', readAt: now, savedId, savedName }, items: files, machines: hosts.map(host => ({ agentId: `a-${host}`, host, state: 'ready', widens: false, fingerprint: 'f'.repeat(64), files: [{ agent: 'claude', kind: 'instructions', name: 'CLAUDE.md', state: 'merge' }] })) })
 
 try {
   // The command line's setups are a table under their own tab, with the command that makes one at the top.
@@ -227,8 +237,11 @@ try {
   }
 
   if (run('phone')) {
+    const preview = { schema_version: 1, os: 'linux', architecture: 'amd64', skills: [], memories: [], classes: [], credentials_included: false, agents: [{ name: 'Claude Code', state: 'ok', components: [{ kind: 'settings', source: '~/.claude/settings.json', scope: 'global' }], omitted: [{ kind: 'credentials', reason: 'never copied' }] }] }
+    const kept = record('pi-minimal', [{ ...record('pi-minimal').revisions[0], revision: 1 }])
+    kept.revisions[1].preview = preview
     for (const width of [390, 320]) {
-      const { context, page, errors } = await open({ width, height: 812, touch: true })
+      const { context, page, errors } = await open({ width, height: 812, touch: true, routes: { ...routes(), '/api/v2/setup/profiles/pi-minimal': kept } })
       await page.goto(`${base}/profiles?tab=command-line`)
       await expect(count(page)).toHaveText('4 setups')
       const box = await page.getByLabel('Search setups').boundingBox()
@@ -237,6 +250,15 @@ try {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `document width at ${width}px`).toBe(true)
       await page.getByLabel('Search setups').fill('pi')
       await expect(count(page)).toHaveText('1 of 4 setups')
+      await list(page).getByText('How setups are stored').click()
+      expect(await small(list(page)), `the tab at ${width}px`).toEqual([])
+      await page.getByRole('link', { name: 'pi-minimal' }).click()
+      for (const part of ['Prepare this machine', 'Snapshot and capture details', 'Captured contents before exclusions', '1 omitted record', 'Changes from r1 to r2']) await list(page).getByText(part).click()
+      await expect(list(page).getByText('Obtain the encrypted snapshot.')).toBeVisible()
+      await list(page).getByRole('button', { name: 'Edit exclusions' }).click()
+      await expect(list(page).getByRole('checkbox', { name: 'Memory' })).toBeVisible()
+      expect(await small(list(page)), `a record at ${width}px`).toEqual([])
+      expect(await fits(page), `a record's width at ${width}px`).toBe(true)
       expect(errors).toEqual([])
       await context.close()
     }
@@ -338,6 +360,92 @@ try {
     await context.close()
   }
 
+  // A copy or an undo changes a machine under every setup it was compared with. The server says so of each; the page shows
+  // it, and asks again only for the setup the copy was made from.
+  if (run('what a copy changed')) {
+    const world = { ...worldOf(savedSetup('s1', 'Work', { machines: [compared('laptop', 'same')] }), savedSetup('s2', 'Writing', { machines: [compared('laptop', 'differs'), compared('pi', 'same')] })), source: [], batch: null }
+    const { context, page, errors } = await open({
+      terminalMachines: ['studio', 'laptop', 'pi'].map(host => terminalMachine(`a-${host}`, host, true)),
+      routes: {
+        ...savedRoutes(world),
+        '/api/v2/setup/fleet/source': async request => {
+          const { savedId, targets } = request.postDataJSON()
+          world.source.push({ savedId, targets })
+          if (savedId === 's1') await world.slow?.wait
+          if (!targets) world.saved = world.saved.map(item => (item.id === savedId ? { ...item, machines: ['laptop', 'pi'].map(host => compared(host, 'same', { at: Date.now() })) } : item))
+          return world.refused ? { status: 429, json: { error: 'raw', code: 'setup_read_busy' } } : { json: reviewOf(savedId, 'Writing', 'laptop') }
+        },
+        '/api/v2/setup/fleet/batches': request => {
+          if (request.method() !== 'POST') return { json: { batches: world.batch ? [world.batch] : [] } }
+          world.batch = batchOf(member('laptop'))
+          filesChanged(world, 'laptop')
+          return { status: 201, json: world.batch }
+        },
+        '/api/v2/setup/fleet/batches/b1': () => ({ json: world.batch }),
+        '/api/v2/setup/fleet/batches/b1/members/0/undo': () => {
+          world.batch = batchOf(member('laptop', { undoneAt: Date.now() }))
+          filesChanged(world, 'laptop')
+          return { json: world.batch }
+        },
+      },
+    })
+    const dialog = page.getByRole('dialog', { name: 'Copy a setup to other machines' })
+    const copyWriting = async () => {
+      await setup(page, 'Writing').getByRole('button', { name: 'Review Writing on laptop' }).click()
+      await dialog.getByRole('button', { name: 'Copy to 1 machine', exact: true }).click()
+      await page.getByRole('dialog', { name: 'Copy to 1 machine?', exact: true }).getByRole('button', { name: 'Copy to 1 machine', exact: true }).click()
+      await expect(dialog.getByRole('status').filter({ hasText: 'Copied to 1 machine.' })).toBeVisible()
+      world.source.length = 0
+      await dialog.getByRole('button', { name: 'Close copy a setup' }).click()
+    }
+    const on = (name, host) => setup(page, name).locator(`[data-machine="${host}"]`)
+    await page.goto(`${base}/setups`)
+    await expect(on('Work', 'laptop')).toContainText('matches')
+    await copyWriting()
+    await expect(on('Writing', 'laptop')).toContainText('matches')
+    await expect(on('Work', 'laptop')).toHaveText(/·\s*laptop\s*not checked, its files have changed since/)
+    // When the files changed is not when anything was compared.
+    await expect(setup(page, 'Work').locator('.facts')).toContainText('not compared since a change')
+    await expect(setup(page, 'Work').getByRole('button', { name: 'Compare Work', exact: true })).toBeVisible()
+    expect(world.source).toEqual([{ savedId: 's2' }])
+
+    // An undo from Recent copies: nothing is compared, and nothing says the machine still stands as it did.
+    await tab(page, 'Recent copies').click()
+    await shown(page, 'Recent copies').getByRole('button', { name: /^Open the copy/ }).click()
+    await dialog.getByRole('button', { name: /^Undo/ }).click()
+    await page.getByRole('dialog', { name: /^Undo/ }).getByRole('button', { name: /^Undo/ }).click()
+    await expect(dialog).toContainText('Undone')
+    world.source.length = 0
+    await dialog.getByRole('button', { name: 'Close copy a setup' }).click()
+    await tab(page, 'Saved setups').click()
+    await expect(on('Writing', 'laptop')).toContainText('not checked, its files have changed since')
+    await expect(on('Writing', 'pi')).toContainText('matches')
+    await expect(setup(page, 'Writing').locator('.facts')).toContainText('compared just now')
+    expect(world.source).toEqual([])
+
+    // Another setup is still being compared when the dialog closes. The one that was copied has its turn after it, and what
+    // became of the first stays on the page.
+    // The focus stays on a button that can be pressed.
+    world.saved = world.saved.map(item => (item.id === 's2' ? { ...item, machines: [compared('laptop', 'differs')] } : item))
+    await page.reload()
+    world.slow = gate()
+    await setup(page, 'Work').getByRole('button', { name: 'Compare Work', exact: true }).click()
+    await copyWriting()
+    await expect(on('Writing', 'laptop')).toContainText('not checked')
+    await expect(setup(page, 'Writing').getByRole('button', { name: 'Copy to… from Writing' })).toBeFocused()
+    await setup(page, 'Work').getByRole('button', { name: 'Comparing… Work' }).focus()
+    expect(world.source).toEqual([])
+    world.refused = true
+    world.slow.open()
+    await expect(page.getByRole('alert')).toContainText('Work was not compared.')
+    await expect.poll(() => world.source).toEqual([{ savedId: 's2' }])
+    await expect(on('Writing', 'laptop')).toContainText('matches')
+    await expect(page.getByRole('alert')).toContainText('Work was not compared.')
+    await expect(setup(page, 'Work').getByRole('button', { name: 'Copy to… from Work' })).toBeFocused()
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
   // What was found before the setup was last changed is not shown as how a machine stands now, and the time given is that of
   // the oldest answer shown.
   if (run('an old comparison')) {
@@ -348,7 +456,7 @@ try {
     const { context, page, errors } = await open({ routes: savedRoutes(world) })
     await page.goto(`${base}/setups`)
     await expect(setup(page, 'Work').locator('[data-machine]')).toHaveText([/laptop\s*not checked, the setup has changed since/, /build\s*not checked, the setup has changed since/])
-    await expect(setup(page, 'Work')).toContainText('not compared since it changed')
+    await expect(setup(page, 'Work')).toContainText('not compared since a change')
     await expect(setup(page, 'Work')).not.toContainText('matches')
     await expect(setup(page, 'Writing')).toContainText('compared 5 hr ago')
     expect(errors).toEqual([])
@@ -532,6 +640,76 @@ try {
       expect(errors).toEqual([])
       await context.close()
     }
+  }
+
+  // Above the tabs, whichever is open: the machines that are new and have not had the setup new machines are offered. The
+  // review opens with all of them ticked.
+  if (run('new machines')) {
+    const hosts = ['den', 'attic', 'New box', 'shed']
+    const world = { ...worldOf(savedSetup('s1', 'Work'), savedSetup('s2', 'Writing', { forNewMachines: true })), source: [], running: null }
+    const add = (...hosts) => { world.saved = world.saved.map(item => (item.id === 's2' ? { ...item, machines: [], newMachines: hosts.map(host => ({ agentId: `a-${host}`, host })) } : item)) }
+    const options = {
+      terminalMachines: hosts.map(host => terminalMachine(`a-${host}`, host, true)),
+      routes: {
+        ...routes(), ...savedRoutes(world),
+        '/api/v2/setup/fleet/batches/active': () => ({ json: world.running }),
+        '/api/v2/setup/fleet/source': request => {
+          const { savedId, targets } = request.postDataJSON()
+          world.source.push({ savedId, targets })
+          world.saved = world.saved.map(item => (item.id === savedId ? { ...item, newMachines: [], machines: targets.map(id => compared(id.slice(2), 'differs', { at: Date.now() })) } : item))
+          return { json: reviewOf(savedId, 'Writing', ...targets.map(id => id.slice(2))) }
+        },
+      },
+    }
+    for (const shape of [phone, { width: 1440 }]) {
+      add('New box')
+      world.source.length = 0
+      world.running = batchOf(member('den', { state: 'running' }))
+      world.running.state = 'running'
+      const { context, page, errors } = await open({ ...shape, ...options })
+      const notice = page.locator('main .notice').filter({ hasText: 'new' })
+      await page.goto(`${base}/setups`)
+      for (const name of ['Recent copies', 'From the command line', 'Saved setups']) {
+        await tab(page, name).click()
+        await expect(notice.getByRole('status')).toHaveText('New box is new and has not had Writing yet.')
+        await expect(notice.getByRole('button', { name: 'Review Writing on New box' })).toBeVisible()
+        await expect(page.locator('main .notice').filter({ hasText: 'A setup copy is in progress.' })).toBeVisible()
+      }
+      const [above, tabs] = await Promise.all([notice.boundingBox(), page.getByRole('tablist').boundingBox()])
+      expect(above.y + above.height).toBeLessThanOrEqual(tabs.y)
+      if (shape === phone) expect(await small(page.locator('main .notice'))).toEqual([])
+      expect(await fits(page)).toBe(true)
+      // The machine keeps its place on the setup's row.
+      await expect(setup(page, 'Writing').locator('[data-machine="New box"]')).toContainText('new, not copied yet')
+      await expect(setup(page, 'Writing').getByRole('button', { name: 'Review Writing on New box' })).toBeVisible()
+
+      world.running = null
+      add(...hosts)
+      await page.reload()
+      await expect(notice.getByRole('status')).toHaveText('4 machines are new and have not had Writing yet.')
+      add('den', 'attic', 'New box')
+      await page.goto(`${base}/setups?tab=copies`)
+      await expect(notice).toHaveCount(1)
+      await expect(notice.getByRole('status')).toHaveText('den, attic and New box are new and have not had Writing yet.')
+      await notice.getByRole('button', { name: /^Review/ }).click()
+      const dialog = page.getByRole('dialog', { name: 'Copy a setup to other machines' })
+      await expect(dialog.getByRole('region', { name: 'Other machines' }).getByRole('checkbox', { checked: true })).toHaveCount(3)
+      expect(world.source).toEqual([{ savedId: 's2', targets: ['a-den', 'a-attic', 'a-New box'] }])
+      // They have been compared now, so they are not new: the notice goes, and the focus it had goes to the tab.
+      await dialog.getByRole('button', { name: 'Close copy a setup' }).click()
+      await expect(notice).toHaveCount(0)
+      await expect(tab(page, 'Recent copies')).toBeFocused()
+      expect(errors).toEqual([])
+      await context.close()
+    }
+
+    add('New box')
+    const { context, page } = await open({ ...options, status: { user: { id: 1, name: 'V', email: 'v@example.test', role: 'viewer' } } })
+    await page.goto(`${base}/setups`)
+    await expect(panel(page).getByRole('link', { name: 'laptop-claude' })).toBeVisible()
+    await expect(page.getByText('New box')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /^Review/ })).toHaveCount(0)
+    await context.close()
   }
 
   // A saved setup can be offered to each machine as it is added. The Setups page then lists the machines it has not been

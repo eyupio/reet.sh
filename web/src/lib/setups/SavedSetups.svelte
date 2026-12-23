@@ -34,7 +34,7 @@
           <p class="facts">
             <span>Read from {item.sourceHost} {@render ago(item.readAt)}</span>
             <span>{savedFilesLabel(item.items.length)}</span>
-            <span>{#if compared}compared {@render ago(compared)}{:else if item.machines?.length}not compared since it changed{:else}not compared yet{/if}</span>
+            <span>{#if compared}compared {@render ago(compared)}{:else if item.machines?.length}not compared since a change{:else}not compared yet{/if}</span>
             {#if item.forNewMachines}<span>offered to new machines</span>{/if}
           </p>
         </div>

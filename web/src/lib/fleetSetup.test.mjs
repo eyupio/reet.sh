@@ -210,6 +210,7 @@ test('a machine that was not checked says why, as machineExcluded does', () => {
   const words = code => f.savedMachines(savedSetup([compared('a', 'left_out', { code })]))[0].words
   assert.equal(words('unsupported'), 'not checked, update reet on that machine to copy a setup to it')
   assert.equal(words('plan_failed'), "not checked, reet couldn't get a plan from that machine")
+  assert.equal(words('files_changed'), 'not checked, its files have changed since')
   // Two sentences keep their full stops.
   assert.equal(words('platform'), 'not checked, setup copies work on Linux and macOS machines. That one runs Windows.')
   assert.equal(words('brand_new'), 'not checked')
@@ -234,6 +235,12 @@ test('the comparison is as old as its oldest answer', () => {
   // Reviewing one machine again does not make the others' answers newer.
   assert.equal(f.comparedAt(savedSetup([compared('a', 'same', { checkedAt: 500 }), compared('b', 'differs', { checkedAt: 20 })])), 20)
   assert.equal(f.comparedAt(savedSetup([])), 0)
+})
+
+test('a copy or an undo that changed a machine is not a comparison', () => {
+  const changed = compared('a', 'left_out', { code: 'files_changed', checkedAt: 900 })
+  assert.equal(f.comparedAt(savedSetup([changed])), 0)
+  assert.equal(f.comparedAt(savedSetup([{ ...changed, checkedAt: 5 }, compared('b', 'same', { checkedAt: 20 }), compared('c', 'left_out', { code: 'offline', checkedAt: 30 })])), 20)
 })
 
 test('Setups opens on the saved ones, unless only the command line has any', () => {

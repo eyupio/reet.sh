@@ -577,7 +577,7 @@ reet setup profile push work</code></pre>
   tbody a:focus-visible::after { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 8px; }
   .back { display: inline-flex; align-items: center; min-height: 36px; margin-bottom: 8px; color: var(--muted); font-size: 0.875rem; text-underline-offset: 3px; }
   .back:hover { color: var(--ink); }
-  @media (pointer: coarse) { .back, .make a, .stored summary { min-height: 44px; } }
+  @media (pointer: coarse) { .back, .make a { min-height: 44px; } }
   @media (max-width: 760px) { .made { flex-direction: column; } .make { width: 100%; } .search { flex-basis: 100%; } .found p { margin-left: 0; } }
   .coverage {margin:20px 0;padding:16px;border:1px solid var(--line);border-radius:10px;background:var(--tint)}
   .coverage-count {font-size:1.05rem;font-weight:600;margin:8px 0;font-variant-numeric:tabular-nums}
@@ -646,6 +646,11 @@ reet setup profile push work</code></pre>
   .stored summary { display: inline-flex; align-items: center; min-height: 32px; color: var(--muted); font-weight: 600; cursor: pointer; }
   .stored summary:hover { color: var(--ink); }
   pre { overflow: auto; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+  @media (pointer: coarse) {
+    .stored summary, .override-kinds label { min-height: 44px; }
+    /* These stay list items, which keeps their triangle. */
+    .prepare summary, .technical summary, .revision-diff summary { padding-block: 11px; }
+  }
   @media (max-width: 900px) {
     .facts { grid-template-columns: 1fr; }
   }

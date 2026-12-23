@@ -108,8 +108,10 @@
     saidCount++
   }
 
-  /** `retry` names the button that reads the list again. It is offered too when somebody else changed the list first. */
+  /** `retry` names the button that reads the list again. It is offered too when somebody else changed the list first. With no
+   *  list to show, the page itself says why. */
   function fail(e: unknown, retry = e instanceof ApiError && e.code === 'list_changed' ? 'Reload the list' : '') {
+    if (!detail) return onerror?.(e)
     const before = standing()
     failed = { ...join(before ?? notice, e instanceof Error ? e.message : String(e)), retry: before?.retry || retry }
     notice = null
@@ -133,7 +135,8 @@
     waiting++
     if (!confirmed) say()
     try {
-      const done = await inTurn(work)
+      // What waited for a read that found the list gone is not sent.
+      const done = await inTurn(async () => { if (!detail) throw new Error(error); return work() })
       if (done) say(done, undo)
       return true
     } catch (e) {
@@ -195,6 +198,19 @@
     header?.querySelector<HTMLElement>('.more')?.focus()
   }
 
+  /** Reads the list, in the turn of whatever asks for it. When it is gone, so is the page's copy. */
+  async function read() {
+    try {
+      apply(await getList(id))
+      gone = false
+    } catch (e) {
+      gone = e instanceof ApiError && (e.status === 403 || e.status === 404)
+      error = e instanceof Error ? e.message : String(e)
+      if (gone) detail = null
+      throw e
+    }
+  }
+
   async function load() {
     loading = true
     error = ''
@@ -202,16 +218,11 @@
     try {
       // The message this answers goes, all but its Undo. What a change on its way has said meanwhile stays.
       // The list is applied before the turn ends, so a save that waits for it is put together from what was read.
-      await inTurn(async () => apply(await getList(id))).finally(() => { if (failed === spent) say(spent?.back?.text, spent?.back) })
-      gone = false
+      await inTurn(read).finally(() => { if (failed === spent) say(spent?.back?.text, spent?.back) })
       openAsked()
     } catch (e) {
-      gone = e instanceof ApiError && (e.status === 403 || e.status === 404)
-      error = e instanceof Error ? e.message : String(e)
-      if (gone) detail = null
       // What was showing stays, and the message says it could not be read again.
-      if (detail) fail(e, 'Try again')
-      else onerror?.(e)
+      fail(e, 'Try again')
     } finally {
       loading = false
     }
@@ -292,9 +303,15 @@
     let typed = false
     const saved = await change(async () => {
       // The list may have been read again since the press.
-      const held = mergeSettings(pressed, was, clean), changes = settingsChanges(held, clean)
-      // shortcut: the audience goes whole, so a change made elsewhere since the list was last read is undone by a save that
-      // changes it too; send each person's change by itself once the API takes them with the rest.
+      let held = mergeSettings(pressed, was, clean)
+      // shortcut: an audience goes whole, so the list is read first, and only a change made elsewhere between the two requests
+      // is undone; send each person's change by itself once the API takes them with the rest.
+      if (settingsChanges(held, clean)?.audience) {
+        const before = clean
+        await read()
+        held = mergeSettings(held, before, clean)
+      }
+      const changes = settingsChanges(held, clean)
       const answer = changes && await updateList(id, changes)
       typed = !!settingsChanges(draft(), held)
       if (answer) {

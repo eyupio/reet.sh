@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -100,5 +101,55 @@ func TestCommunityAndGroupAudienceAPI(t *testing.T) {
 	}
 	if code, _ = call(0, "GET", "/api/v2/public/lists/"+list.Slug, ""); code != 404 {
 		t.Fatal("unpublished link still public")
+	}
+}
+
+// The page sends a new visibility without the audience when nobody was added or taken off in the form, so the server must
+// keep the people and exclusions the list has now, as far as the new visibility allows them.
+func TestANewVisibilityAloneKeepsWhoIsOnTheListAsFarAsItAllows(t *testing.T) {
+	srv, st := newAccountsSrvStore(t, "")
+	st.SetSetting("link_lists_enabled", "1")
+	owner, err := st.CreateUser("owner@example.com", "Owner", "member", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.CreateAPIToken(owner.ID, "test", auth.HashToken("token"))
+	for _, name := range []string{"kept", "excluded"} {
+		if _, err := st.CreateUser(name+"@example.com", name, "member", "hash"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	group, err := st.CreateGroup(owner.ID, "member", "Engineering", "team", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	people, excluded := []store.AudiencePerson{{Email: "kept@example.com", Role: "editor"}}, []string{"excluded@example.com"}
+	before := map[string]store.Audience{
+		"team":    {GroupID: group.ID, GroupRole: "editor", People: people, Excluded: excluded},
+		"private": {People: people, Excluded: excluded},
+		"public":  {People: people},
+		"link":    {People: people},
+		"members": {People: people},
+	}
+	for from, audience := range before {
+		// To a team is left out: that needs a group, so the audience goes with it.
+		for _, to := range []string{"private", "public", "link", "personal"} {
+			want := store.Audience{People: people, Excluded: []string{}}
+			if to == "private" && len(audience.Excluded) > 0 {
+				want.Excluded = excluded
+			}
+			if to == "personal" {
+				want.People = []store.AudiencePerson{}
+			}
+			list, err := st.SaveAudienceList(owner.ID, "member", 0, "Toolkit", "", from, audience)
+			if err != nil {
+				t.Fatal(from, err)
+			}
+			code, body := doClient(t, srv.Client(), srv, "PATCH", fmt.Sprintf("/api/v2/lists/%d", list.ID), `{"visibility":"`+to+`"}`, "X-Reet-Token", "token")
+			got, err := st.AudienceFor(list.ID)
+			if code != 200 || err != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("%s to %s: %d %s %v\n got %+v\nwant %+v", from, to, code, body, err, got, want)
+			}
+		}
 	}
 }

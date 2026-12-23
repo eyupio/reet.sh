@@ -1358,6 +1358,10 @@ try {
       await expect(page.getByLabel('People to include')).toHaveValue('k@e.test\njo@e.test')
       await page.getByRole('button', { name: 'Save settings' }).click()
     },
+    'elsewhere, which this page has not read': async ({ page, list: mine }) => {
+      mine.members = mine.members.filter(m => m.name !== 'Alex')
+      await page.getByRole('button', { name: 'Save settings' }).click()
+    },
     // Save is pressed before the list has been read again.
     'elsewhere, with Save on its way': async ({ page, list: mine, hold: held }) => {
       mine.members = mine.members.filter(m => m.name !== 'Alex')
@@ -1383,9 +1387,87 @@ try {
     await context.close()
   }
 
-  // A new audience alone goes without the people, who stay as the server has them. Nothing changed: nothing is sent.
+  // The list is read again before a save that sends an audience. Refused, nothing is saved and what was typed stays.
+  if (run('a list that is not read before a save')) {
+    let refusal
+    const { routes: mocked, sent, named } = serve(crew, { read: () => refusal })
+    const { context, page } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    await pickItem(page, 'Team essentials', 'Settings')
+    const people = page.getByLabel('People to include'), save = page.getByRole('button', { name: 'Save settings' })
+    await people.fill('a@e.test\nk@e.test\njo@e.test')
+    refusal = { status: 500, json: { error: 'could not read that list' } }
+    await save.click()
+    await expect(page.getByRole('alert')).toContainText('could not read that list')
+    await expect(save).toBeFocused()
+    await expect(people).toHaveValue('a@e.test\nk@e.test\njo@e.test')
+    expect(sent).toEqual([])
+    refusal = undefined
+    await save.click()
+    await expect(page.getByText('Sorted. List settings saved.', { exact: true })).toBeVisible()
+    expect(named()).toEqual([alex, kim, jo])
+    // Gone by then: the page says so, as when it is opened.
+    await pickItem(page, 'Team essentials', 'Settings')
+    await people.fill('a@e.test')
+    refusal = { status: 404, json: { error: 'list not found' } }
+    await save.click()
+    await expect(page.getByRole('heading', { name: 'That list is not here.' })).toBeVisible()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    expect(sent).toHaveLength(1)
+    await context.close()
+  }
+
+  // What is typed while the list is read, or while the save is on its way, is for the next one.
+  if (run('settings typed on while the list is read')) {
+    const { until, release } = hold()
+    let reads = 0
+    const { routes: mocked, sent } = serve(crew, { read: () => (++reads === 2 ? until : undefined) })
+    const { context, page } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    await pickItem(page, 'Team essentials', 'Settings')
+    const people = page.getByLabel('People to include')
+    await people.fill('a@e.test\nk@e.test\njo@e.test')
+    await page.getByRole('button', { name: 'Save settings' }).click()
+    await expect.poll(() => reads).toBe(2)
+    await people.fill('k@e.test\njo@e.test')
+    release()
+    await expect(page.getByText('Sorted. List settings saved. What you typed since is not saved yet.')).toBeVisible()
+    await expect(people).toHaveValue('k@e.test\njo@e.test')
+    await page.getByRole('button', { name: 'Save settings' }).click()
+    await expect(page.getByText('Sorted. List settings saved.', { exact: true })).toBeVisible()
+    expect(sent.map(([, body]) => body.audience.people)).toEqual([[alex, kim, jo], [kim, jo]])
+    await context.close()
+  }
+
+  // Somebody else has changed who can open the list, or added the same person, and this page has not read it since. A
+  // visibility that was not touched is never sent, so the save neither publishes the list nor takes it back.
+  const unread = {
+    'made public': ['private', mine => { mine.visibility = 'public' }, 'public', [alex, kim, jo]],
+    'no longer public': ['public', mine => { mine.visibility = 'private' }, 'private', [alex, kim, jo]],
+    'still public': ['public', () => {}, 'public', [alex, kim, jo]],
+    'with the same person on it': ['private', mine => { mine.members = [...mine.members, { id: 4, name: 'Jo', ...jo }] }, 'private', null],
+  }
+  for (const [name, [visibility, act, after, people]] of Object.entries(unread)) if (run(`people added in settings of a list ${name}`)) {
+    const { routes: mocked, sent, list: mine, named } = serve({ ...crew, visibility })
+    const { context, page } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    await pickItem(page, 'Team essentials', 'Settings')
+    if (visibility === 'public') await page.getByText('Collaborators (optional)').waitFor()
+    await page.getByLabel('People to include').fill('a@e.test\nk@e.test\njo@e.test')
+    act(mine)
+    await page.getByRole('button', { name: 'Save settings' }).click()
+    await expect(page.getByText('Sorted. List settings saved.', { exact: true })).toBeVisible()
+    expect(sent).toEqual(people ? [['settings', { audience: { groupId: 0, groupRole: 'viewer', people, excluded: [] } }]] : [])
+    expect(mine.visibility).toBe(after)
+    expect(named()).toEqual([alex, kim, jo])
+    await context.close()
+  }
+
+  // A new audience alone goes without the people, who stay as the server has them. Nothing changed: nothing is sent. Only
+  // a save that sends people reads the list first.
   if (run('settings with little or nothing changed')) {
-    const { routes: mocked, sent } = serve(crew)
+    let reads = 0
+    const { routes: mocked, sent } = serve(crew, { read: () => { reads++ } })
     const { context, page } = await openWorkspace(browser, { width: 1440, routes: mocked })
     await page.goto(`${base}/lists/7`)
     const save = async (button = 'Save settings') => {
@@ -1402,6 +1484,7 @@ try {
     await page.getByRole('radio', { name: /^Public community/ }).check()
     await save('Publish to public community')
     expect(sent).toEqual([['settings', { visibility: 'public' }]])
+    expect(reads).toBe(1)
     await context.close()
   }
 
@@ -1640,6 +1723,27 @@ try {
     await page.getByRole('button', { name: 'Reload the list' }).click()
     await expect(page.getByRole('heading', { name: 'That list is not here.' })).toBeVisible()
     await expect(page.getByRole('button', { name: /^Undo/ })).toHaveCount(0)
+    await context.close()
+  }
+
+  // What was asked for while the list was read again, and found gone, is not sent: the page says why.
+  if (run('a change behind a read that finds the list gone')) {
+    const { until, release } = hold()
+    let reads = 0
+    const { routes: mocked, sent } = serve({}, { order: () => conflict, read: () => (++reads === 2 ? until : undefined) })
+    const { context, page, errors } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    await pickItem(page, 'api-design', 'Move up')
+    await page.getByRole('button', { name: 'Reload the list' }).click()
+    await expect.poll(() => reads).toBe(2)
+    await pickItem(page, 'release-notes', 'Remove')
+    release({ status: 404, json: { error: 'list not found' } })
+    await expect(page.getByRole('heading', { name: 'That list is not here.' })).toBeVisible()
+    await expect(page.getByText('list not found')).toBeVisible()
+    await page.waitForTimeout(200)
+    await expect(page.getByText(/Cannot read|null/)).toHaveCount(0)
+    expect(sent.map(([name]) => name)).toEqual(['order'])
+    expect(errors).toEqual([])
     await context.close()
   }
 

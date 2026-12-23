@@ -29,9 +29,10 @@ be searched, sorted or put in order. It carries on from [PAGES-1](PAGES-1.md): t
   reload, a refusal and a visit to People, until it is saved or Cancel is pressed (`mergeSettings` in `lists.ts`).
 - A save sends only what differs from the list as last read (`settingsChanges`), because an audience that is sent replaces
   the list's people: sending all of it gave access back to someone just taken off in People. A new visibility alone goes
-  without the audience, and the server fits the one it has.
-- **Known limit:** an audience that was changed in Settings still goes whole. If somebody else took a person off since this
-  page last read the list, that save puts them back. The API takes no single change to a person together with the rest.
+  without the audience, and the server fits the one it has (`TestANewVisibilityAloneKeepsWhoIsOnTheListAsFarAsItAllows`).
+- An audience goes whole, so a save that sends one reads the list again first and puts it together from that. One that
+  can't be read is not saved. **Known limit:** what somebody else changes in the moment between those two requests is still
+  undone. The API takes no single change to a person together with the rest.
 - What counts as already in the library is the server's rule, in `heldBy` (`lists.ts`): the same skill, or one whose name
   is the list skill's slug, whatever its source or case. One only seen on a machine is added all the same. So the page
   reads the library with `library=1`, which includes skills written here and never published.

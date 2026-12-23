@@ -81,8 +81,8 @@ try {
     await expect(page.locator('.pane')).toHaveAttribute('data-connection-state','live')
     await expect(page.locator('.session-screen .head')).toContainText(IN_VM)
     // The session navigation, where it is shown beside the session, names the VM's session's machine too.
-    // As drawn, too: the navigation capitalises a machine's name, and the name of the thing keeps its own letters.
-    if (width > 800) await expect(page.locator('#terminal-sessions li').filter({hasText:'Fix the im'})).toContainText('Studio · reet microVM', {useInnerText:true})
+    // As drawn, too: a machine and the thing on it both keep their own letters.
+    if (width > 800) await expect(page.locator('#terminal-sessions li').filter({hasText:'Fix the im'})).toContainText('studio · reet microVM', {useInnerText:true})
     await noRawNames(page)
     if (shots) await page.screenshot({path:`${shots}/vm-session-screen-${width}-${theme}.png`})
     // Nothing offers to start on the VM: the chooser names no machine, and Start an agent lists the machines alone.

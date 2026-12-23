@@ -33,7 +33,7 @@ try {
   try {
    // Machine/workspace Start an agent modal.
    await page.goto(`${base}/sessions?agent=${A}`)
-   if (width < 600) await page.getByRole('button',{name:/Start a new agent session/}).first().click()
+   if (width < 600) await page.getByRole('button',{name:/Start an agent…/}).first().click()
    else {
     await page.getByRole('button',{name:'Start a new session',exact:true}).first().click()
     await page.getByRole('region',{name:'New session',exact:true}).getByRole('button',{name:'Agent session',exact:true}).click()

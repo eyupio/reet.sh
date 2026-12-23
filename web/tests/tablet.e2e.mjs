@@ -93,7 +93,7 @@ try {
     const panel = page.locator('.session-sidebar')
     await expect(panel).toBeVisible()
     const what = `${width} × ${h} workspace`
-    const toolbar = await page.locator('.workspace-actions .btn:visible').all()
+    const toolbar = await page.locator('.workspace-toolbar button:visible').all()
     expect(toolbar.length, `${what}: toolbar buttons`).toBeGreaterThanOrEqual(3)
     for (const [name, control] of [['Refresh status', panel.getByRole('button', { name: 'Refresh status' })], ['Manage machines', panel.getByRole('link', { name: /^Manage machines/ })],
       ['Your sessions', panel.locator('button.fold').first()], ...toolbar.map((button, i) => [`toolbar button ${i + 1}`, button])]) {

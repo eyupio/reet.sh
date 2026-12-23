@@ -26,6 +26,7 @@
     timer = setTimeout(dismiss, remaining)
   }
 
+  // On a move, not on entering: one that arrives under a resting pointer, over the button just pressed, still goes.
   function pause() {
     if (!timer) return
     clearTimeout(timer)
@@ -76,7 +77,7 @@
   class:bad={tone === 'bad'}
   role={tone === 'bad' ? 'alert' : 'status'}
   aria-live={tone === 'bad' ? 'assertive' : 'polite'}
-  onmouseenter={pause}
+  onmousemove={pause}
   onmouseleave={resume}
   onfocusin={pause}
   onfocusout={resume}
@@ -95,7 +96,7 @@
 
 <style>
   .toast {
-    position: fixed; left: 50%; bottom: max(calc(24px + var(--bottom-chrome, 0px)), calc(var(--sync-dock-clearance, 0px) + 12px)); z-index: 20; transform: translate(-50%, 0);
+    position: fixed; left: 50%; bottom: max(calc(24px + var(--bottom-chrome, 0px) + var(--status-bar, 0px)), calc(var(--sync-dock-clearance, 0px) + 12px)); z-index: 20; transform: translate(-50%, 0);
     display: flex; align-items: center; gap: 8px; width: max-content;
     max-width: min(460px, calc(100vw - 32px)); padding: 8px 8px 8px 12px;
     background: var(--card); border: 1px solid var(--line); border-left: 3px solid var(--accent);
@@ -125,7 +126,7 @@
     .action, .close { min-height: 44px; }
     .close { width: 44px; height: 44px; }
   }
-  @media (max-width: 560px) { .toast { bottom: max(calc(16px + var(--bottom-chrome, 0px)), calc(var(--sync-dock-clearance, 0px) + 12px)); } .toast.right { right: 16px; } }
+  @media (max-width: 560px) { .toast { bottom: max(calc(16px + var(--bottom-chrome, 0px) + var(--status-bar, 0px)), calc(var(--sync-dock-clearance, 0px) + 12px)); } .toast.right { right: 16px; } }
   @media (prefers-reduced-motion: no-preference) {
     .toast { transition: opacity 180ms ease, transform 180ms var(--ease-out); }
     .toast.leaving { opacity: 0; transform: translate(-50%, 8px); }

@@ -166,17 +166,17 @@ try {
     expect(await panel.locator('.fold-title', { hasText: 'Storefront and checkout' }).evaluate(e => getComputedStyle(e).whiteSpace)).toBe('nowrap')
     await expect(panel.getByRole('link', { name: 'Manage projects' })).toHaveCSS('white-space', 'nowrap')
 
-    // The keyboard up: the top bar, workspace toolbar, pane header and footer give their rows to the terminal.
+    // The keyboard up: the top bar, the row of open sessions and the status bar give their rows to the terminal.
     const before = await rows(page, sizes)
     await page.locator('.xterm-helper-textarea').focus()
     await page.evaluate(() => window.__keyboard(680))
     await expect(screen(page)).toHaveClass(/keyboard/)
-    for (const selector of ['.site-header', '.workspace-toolbar', '.pane > header', '.pane > footer']) expect(await shown(page, selector), `${selector} with the tablet keyboard up`).toBe(false)
+    for (const selector of ['.site-header', '.workspace-toolbar', '.status-bar']) expect(await shown(page, selector), `${selector} with the tablet keyboard up`).toBe(false)
     const typing = await rows(page, sizes)
     expect(typing).toBeGreaterThanOrEqual(26)
     await page.evaluate(() => { window.__keyboard(null); document.activeElement?.blur() })
     await expect(screen(page)).not.toHaveClass(/keyboard/)
-    for (const selector of ['.site-header', '.workspace-toolbar', '.pane > header', '.pane > footer']) expect(await shown(page, selector), `${selector} after the keyboard goes`).toBe(true)
+    for (const selector of ['.site-header', '.workspace-toolbar', '.status-bar']) expect(await shown(page, selector), `${selector} after the keyboard goes`).toBe(true)
     expect(await rows(page, sizes)).toBe(before)
     expect(await noSidewaysScroll(page)).toBe(true)
     expect(errors).toEqual([])
@@ -187,12 +187,11 @@ try {
     // The Sessions tab with nothing chosen: every machine's running sessions, what needs the person first.
     const { page, context, errors } = await open({ width: 390, height: 844, path: '/sessions' })
     await expect(page.getByRole('heading', { name: 'Pick up where you left off' })).toBeVisible()
-    await expect(page.getByText('3 sessions are running. Jump back into one, or start something new.')).toBeVisible()
     const list = page.getByLabel('Running sessions')
-    await expect(list.getByRole('button')).toHaveText([/Speed up the runner pool\s*laptop · Needs you/, /Refactor the store layer.*\s*studio · Working/, /Fix the failing checkout build\s*studio · Working/])
+    await expect(list.getByRole('button')).toHaveText([/Speed up the runner pool\s*Terminal\s*laptop · Needs you/, /Refactor the store layer.*\s*Terminal\s*studio · Working/, /Fix the failing checkout build\s*Chat\s*studio · Working/])
     for (const button of await list.getByRole('button').all()) expect((await button.boundingBox()).height).toBeGreaterThanOrEqual(48)
     // The list comes before the start buttons.
-    expect((await list.boundingBox()).y).toBeLessThan((await page.getByRole('button', { name: '✦ Start a new agent session' }).boundingBox()).y)
+    expect((await list.boundingBox()).y).toBeLessThan((await page.getByRole('button', { name: 'Start an agent…' }).boundingBox()).y)
 
     // The drawer is wide enough to read a name, over a scrim; a tap on the scrim closes it.
     await page.getByRole('button', { name: 'Sessions panel' }).click()
@@ -302,7 +301,7 @@ try {
   if (run('start an agent')) {
     // A choice not made yet reads as guidance, not as a mistake.
     const { page, context } = await open({ width: 390, height: 844, path: '/sessions' })
-    await page.getByRole('button', { name: '✦ Start a new agent session' }).click()
+    await page.getByRole('button', { name: 'Start an agent…' }).click()
     const dialog = page.getByRole('region', { name: 'Start an agent' })
     const hint = dialog.getByText('Choose a project, or choose No project to start in a folder.')
     await expect(hint).toBeVisible()
@@ -413,7 +412,7 @@ try {
       }
       const session = async () => { await page.goto(base + '/sessions?agent=a1&session=t1'); await live(page) }
       await page.goto(base + '/sessions')
-      await page.getByRole('button', { name: '✦ Start a new agent session' }).click()
+      await page.getByRole('button', { name: 'Start an agent…' }).click()
       await expect(page.getByRole('region', { name: 'Start an agent' })).toBeVisible()
       await inside('.launch-page > header button:first-child', 'Start an agent')
       await page.goto(base + '/sessions')

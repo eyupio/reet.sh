@@ -45,6 +45,9 @@ func (s *server) registerTerminalRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v2/terminal/starts", s.terminal(s.terminalStart))
 	mux.HandleFunc("GET /api/v2/terminal/starts/{id}", s.terminalAccess(s.terminalStartRead, true))
 	mux.HandleFunc("POST /api/v2/terminal/starts/{id}/stop", s.terminal(s.terminalStartStop))
+	mux.HandleFunc("POST /api/v2/terminal/starts/{id}/answer", s.terminal(s.terminalStartAnswer))
+	mux.HandleFunc("POST /api/v2/terminal/starts/{id}/retry", s.terminal(s.terminalStartRetry))
+	mux.HandleFunc("POST /api/v2/terminal/starts/{id}/dismiss", s.terminalAccess(s.terminalStartDismiss, true))
 	mux.HandleFunc("PATCH /api/v2/terminal/sessions/{id}", s.terminal(s.terminalRename))
 	mux.HandleFunc("POST /api/v2/terminal/sessions/{id}/end", s.terminal(s.terminalEnd))
 	mux.HandleFunc("POST /api/v2/terminal/sessions/{id}/answer", s.terminal(s.terminalAnswer))
@@ -480,7 +483,7 @@ func (s *server) terminalCreateError(w http.ResponseWriter, err error, uid int64
 		writeErrCode(w, http.StatusServiceUnavailable, "worktree_mismatch", "", "That machine's answer did not match the request. Check again.", "")
 	case errors.Is(err, terminalbroker.ErrLaunchUnsupported):
 		writeErrCode(w, http.StatusConflict, "launch_unsupported", "", "Update reet on that machine to start agents.", "")
-	case errors.Is(err, terminalbroker.ErrLaunchFailed) && !s.terminalToolInstalled(uid, agent, tool):
+	case errors.Is(err, terminalbroker.ErrLaunchFailed) && tool != "" && !s.terminalToolInstalled(uid, agent, tool):
 		writeErrCode(w, http.StatusUnprocessableEntity, "tool_not_installed", "tool", "That agent isn't installed on that machine.", "")
 	case errors.Is(err, terminalbroker.ErrLaunchFailed):
 		writeErrCode(w, http.StatusUnprocessableEntity, "folder_unavailable", "dir", "That folder isn't available on that machine.", "")

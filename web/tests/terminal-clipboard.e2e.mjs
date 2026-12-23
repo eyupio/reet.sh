@@ -64,9 +64,12 @@ async function open(bracketed, { rows = 0 } = {}) {
   return { context, page, errors, inputs, pane, send }
 }
 
-async function pasteFromToolbar(page) {
-  await page.getByRole('button', { name: 'Paste', exact: true }).click()
+// The tools with a key of their own are in Session actions.
+async function tool(page, name) {
+  await page.getByRole('button', { name: 'Session actions', exact: true }).click()
+  await page.getByRole('dialog', { name: 'Session actions', exact: true }).getByRole('button', { name, exact: true }).click()
 }
+const pasteFromToolbar = page => tool(page, 'Paste')
 
 // The marker after the OSC sequence proves xterm parsed it before the assertion.
 async function sendOsc52(send, page, payload, marker) {
@@ -208,7 +211,7 @@ async function sendLargeOsc52(send, page, payload, marker) {
   // The Select text sheet fills a read-only pre from the buffer, so a phone gets
   // native long-press selection; Copy all writes exactly that transient text.
   const { context, page, errors } = await open(true, { rows: 80 })
-  await page.getByRole('button', { name: 'Select text', exact: true }).click()
+  await tool(page, 'Select text')
   const dialog = page.getByRole('dialog')
   await expect(dialog).toBeVisible()
   const pre = dialog.locator('pre')
@@ -231,7 +234,7 @@ async function sendLargeOsc52(send, page, payload, marker) {
 {
   // The Scrollback snapshot has its own Copy all; the text stays transient.
   const { context, page, errors } = await open(true)
-  await page.getByRole('button', { name: 'Earlier output', exact: true }).click()
+  await tool(page, 'Earlier output')
   const scrollback = page.locator('.scrollback')
   await expect(scrollback).toBeVisible()
   await expect(scrollback.locator('pre')).toContainText('earlier row one')
@@ -249,7 +252,7 @@ async function sendLargeOsc52(send, page, payload, marker) {
 {
   // Copy-on-select is off by default, survives a reload, and copies a settled selection.
   const { context, page, errors } = await open(true)
-  await page.getByRole('button', { name: 'Appearance', exact: true }).click()
+  await tool(page, 'Appearance')
   const drawer = page.getByRole('dialog')
   const toggle = drawer.getByRole('checkbox', { name: 'Copy when I select text' })
   await expect(toggle).not.toBeChecked()

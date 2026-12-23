@@ -63,6 +63,12 @@ desks
 desks-phone
 tablet
 terminal-suggestions
+terminal-palette
+terminal-appearance
+terminal-shortcuts
+terminal-links
+terminal-search
+terminal-tabs
 machine-filesystems
 machine-disk-cleanup
 machine-skill-review

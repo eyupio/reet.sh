@@ -391,7 +391,9 @@ func TestTerminalLaunchRefusesSingleWordPromptBeforeSending(t *testing.T) {
 }
 
 func TestTerminalLaunchFailedMapsToToolOrFolder(t *testing.T) {
-	f := launchAPIFixture(t, launchCaps("claude"))
+	caps := launchCaps("claude")
+	caps.ShellDir = true
+	f := launchAPIFixture(t, caps)
 	f.reply = func(terminalproto.Create) terminalproto.Body {
 		return terminalproto.Result{Code: terminalproto.LaunchFailed}
 	}
@@ -400,9 +402,14 @@ func TestTerminalLaunchFailedMapsToToolOrFolder(t *testing.T) {
 	}{
 		{"claude", "folder_unavailable", "That folder isn't available on that machine."},
 		{"opencode", "tool_not_installed", "That agent isn't installed on that machine."},
+		{"", "folder_unavailable", "That folder isn't available on that machine."},
 	} {
 		request := terminalbroker.ID()
-		body := launchBody(f.agent.ID, request, map[string]any{"tool": tc.tool, "dir": "/somewhere/else", "prompt": launchTestPrompt})
+		launch := map[string]any{"dir": "/somewhere/else"}
+		if tc.tool != "" { // a plain shell has no agent to blame
+			launch["tool"], launch["prompt"] = tc.tool, launchTestPrompt
+		}
+		body := launchBody(f.agent.ID, request, launch)
 		for attempt := 0; attempt < 2; attempt++ {
 			code, out, raw := f.create(t, body)
 			if code != 422 || out["code"] != tc.code || out["error"] != tc.sentence {
@@ -410,9 +417,9 @@ func TestTerminalLaunchFailedMapsToToolOrFolder(t *testing.T) {
 			}
 		}
 	}
-	// Only the folder refusal reaches the machine: opencode is not advertised, so
+	// Only the folder refusals reach the machine: opencode is not advertised, so
 	// it is refused before any session is reserved.
-	if len(f.sent()) != 1 {
+	if len(f.sent()) != 2 {
 		t.Fatal("a refused launch was dispatched again on retry", len(f.sent()))
 	}
 	if len(launchEvents(t, f.st, f.uid)) != 0 {

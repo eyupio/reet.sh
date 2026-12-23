@@ -44,7 +44,7 @@ let historyReads = 0
 // The fixture's state: reset() before each part.
 let profileTheme = 'light'
 let fleetVMs = [], cloneReads = [], clones = [], unlisted = false
-let desks, sessions, patches, patched, ends, creates, staleNext, hidden, sockets, failing, ticketDelay, attachingNow, attachingMost
+let desks, sessions, patches, patched, ends, creates, staleNext, hidden, sockets, failing, ticketDelay, promptDelay, attachingNow, attachingMost
 // Sessions marked seen from a desk, and a read that holds the seen answer so the test can catch the word before it clears.
 let seenPosts, holdSeen
 // Reopens: what each sent, the answers some panes get instead, how many desks moved on first, and how many were in flight.
@@ -75,7 +75,7 @@ function reset({ empty = false } = {}) {
     desks.set('desk-split', splitDesk())
   }
   patches = []; patched = []; ends = []; creates = []; staleNext = null; hidden = false; seenPosts = []; holdSeen = null
-  sockets = new Map(); failing = new Set(); ticketDelay = 0; attachingNow = 0; attachingMost = 0
+  sockets = new Map(); failing = new Set(); ticketDelay = 0; promptDelay = 0; attachingNow = 0; attachingMost = 0
   reopens = []; reopenFail = new Map(); staleReopens = 0; reopenDelay = 0; reopenNow = 0; reopenMost = 0; conflicted = new Set()
   posts = []; bracketed = new Set(); savedList = null; folders = null; histories = new Map(); historyReads = 0; delete machines[0].capabilities.commandHistory; delete machines[0].capabilities.resume
   renames = []; folderProjects = []; createFail = []; createClosed = false; patchFail = new Set(); deskReadFail = false
@@ -277,7 +277,7 @@ const api = async route => {
       data = { ok: true, left }
     }
   }
-  else if (savedList && path === '/api/v2/terminal/commands' && method === 'GET') data = { commands: savedList }
+  else if (path === '/api/v2/terminal/commands' && method === 'GET') data = { commands: savedList ?? [] }
   else if (folders && /^\/api\/v2\/machines\/[^/]+\/browse$/.test(path)) {
     const at = url.searchParams.get('path')
     data = { path: at, home: '/home/dev', parent: at.replace(/\/[^/]+$/, '') || '/', repo: {}, repoTop: '', more: false, partial: false, scanned: 0, omitted: 0,
@@ -310,7 +310,7 @@ const api = async route => {
 // Each pane's socket, by session: what it was sent (input and resizes) and whether it has closed.
 const socketStub = socket => {
   let record
-  socket.onMessage(message => {
+  socket.onMessage(async message => {
     if (typeof message !== 'string') { record?.input.push(Buffer.from(message).toString()); return }
     const data = JSON.parse(message)
     if (data.ticket) {
@@ -323,7 +323,9 @@ const socketStub = socket => {
       const session = sessions.find(s => s.id === id)
       const host = machines.find(m => m.agentId === session?.agentId)?.host ?? 'studio'
       const dir = session?.dir?.replace(/^\/home\/dev/, '~') || '~/PROD_reet'
-      socket.send('{"type":"ready"}'); socket.send(Buffer.from(`\x1b[2J\x1b[Hdev@${host}:${dir}$ `))
+      socket.send('{"type":"ready"}')
+      if (promptDelay) await new Promise(resolve => setTimeout(resolve, promptDelay))
+      socket.send(Buffer.from(`\x1b[2J\x1b[Hdev@${host}:${dir}$ `))
       // A shell that turned bracketed paste on takes a pasted block as one.
       if (bracketed.has(id)) socket.send(Buffer.from('\x1b[?2004h'))
     } else if (data.type === 'resize') record?.resizes.push([data.cols, data.rows])
@@ -360,6 +362,10 @@ async function openSplit(tabId = 'tab-three') {
   await expect(page.locator(`[data-tab="${tabId}"] [role=tab]`)).toHaveAttribute('aria-selected', 'true')
 }
 const tabDoc = id => lastDoc().tabs.find(t => t.id === id)
+/** The row's ⋯ menu, opened, and one of its items by its words. */
+const moreMenu = async (at = page) => { await at.getByRole('button', { name: 'More actions' }).click(); return at.getByRole('menu', { name: 'More actions' }) }
+const inMore = (menu, name) => menu.locator('[role^=menuitem]').filter({ hasText: new RegExp(`^✓?${name}$`) })
+const pickMore = async (name, at = page) => inMore(await moreMenu(at), name).click()
 
 // A desk whose one tab shows a pane in each state that needs no press: lost, ended, an ended agent, never started, a
 // removed machine, open elsewhere and offline; and two lost shells whose reopen finds the folder gone or unavailable.
@@ -792,8 +798,7 @@ async function terminalTargetsPart() {
   await expect(local).toContainText('75%')
   await expect(local).toContainText('60%')
   await expect(local).toHaveAttribute('data-state', 'Normal usage')
-  const split = page.getByRole('button', { name: 'Split on another machine' })
-  await split.click()
+  await pickMore('Split on another machine…')
   const dialog = page.getByRole('dialog', { name: 'Split on another machine' })
   await expect(dialog.getByLabel('Machine')).toHaveValue(other)
   await expect(dialog.getByLabel('Machine').getByRole('option')).toHaveCount(1)
@@ -855,9 +860,424 @@ async function terminalTargetsPart() {
   console.log('ok - split on another host uses a per-host folder and follows the correct resource sample')
 }
 
+// ── the desk in one row, with a status bar ──
+const ROW_PAGE = { viewport: { width: 1440, height: 900 } }
+async function rowPage(options) {
+  const context = await browser.newContext(options)
+  const p = await context.newPage()
+  p.on('pageerror', error => errors.push(error.message))
+  await p.route('**/api/**', api)
+  await p.routeWebSocket('**/api/v2/terminal/socket', socketStub)
+  return { context, p }
+}
+const TOP = p => p.locator('.desk-pane:visible .xterm-screen').first().evaluate(el => Math.round(el.getBoundingClientRect().top))
+// ── The side panel: machines, running sessions and saved commands beside a desk ──
+async function panelPart() {
+  const other = 'b'.repeat(agent.length)
+  const panelOf = p => p.getByRole('complementary', { name: 'Machines, sessions and commands' })
+  const withPi = () => { machines.push({ ...machines[0], agentId: 'agent-pi', host: 'pi-rack', ready: false }, { ...machines[0], agentId: other, host: 'hetzner-01' }) }
+
+  // Machines: a click opens a shell in the folder last used there, once, however fast it is pressed.
+  {
+    reset(); withPi()
+    resourceMachines = [{ agentId: agent, host: 'studio', state: 'online', connection: { connected: true, reportFresh: true, reportAt: Date.now(), missedProbes: 0, reconnects: 0, path: '', report: { cpuPercent: { value: 61 }, memory: { totalBytes: { value: 1 }, availableBytes: { value: 1 } }, disk: { totalBytes: { value: 1 }, availableBytes: { value: 1 } }, hostUptimeSeconds: { value: 1 }, scope: 'host' } } }]
+    const { context, p } = await rowPage(ROW_PAGE)
+    await p.goto(`${base}/desks/desk-split`)
+    const side = panelOf(p)
+    await expect(side.getByRole('button', { name: /^New shell on / })).toHaveText([/studio.*61%/, /hetzner-01/, /pi-rack.*offline/])
+    await side.getByRole('button', { name: 'New shell on studio' }).dblclick()
+    await expect(p.locator('.bar').getByRole('tab')).toHaveCount(4)
+    expect(creates).toHaveLength(1)
+    expect(creates[0]).toMatchObject({ agentId: agent, dir: '/home/dev/PROD_reet' })
+    await expect(p.locator('.desk-pane:visible .xterm-screen')).toHaveCount(1)
+    // No folder used there from this desk: the home folder, which is no folder sent.
+    await side.getByRole('button', { name: 'New shell on hetzner-01' }).click()
+    await expect.poll(() => creates.length).toBe(2)
+    expect(creates[1].agentId).toBe(other)
+    expect(creates[1].dir ?? '').toBe('')
+    // A machine that is not reporting says so, and nothing is sent.
+    await side.getByRole('button', { name: 'New shell on pi-rack' }).click()
+    await expect(p.locator('.notice.bad')).toContainText('pi-rack is not reporting. Try again once it is back.')
+    expect(creates).toHaveLength(2)
+    await context.close()
+  }
+  console.log('ok - a machine in the panel opens one shell, and one that is offline says so')
+
+  // The new shell takes the keyboard, so what is typed next goes to it and Space does not press the machine again.
+  {
+    reset(); withPi()
+    const { context, p } = await rowPage(ROW_PAGE)
+    await p.goto(`${base}/desks/desk-split`)
+    const side = panelOf(p)
+    await expect(p.locator('.desk-pane')).toHaveCount(3)
+    await side.getByRole('button', { name: 'New shell on studio' }).click()
+    await expect(p.locator('.desk-pane:visible')).toHaveCount(1)
+    await expect(p.locator('.desk-pane.focused:visible textarea')).toBeFocused()
+    await p.keyboard.type('ls ')
+    await side.getByRole('button', { name: 'New shell on hetzner-01' }).hover()
+    await side.getByRole('button', { name: 'Split with a shell on hetzner-01' }).click()
+    await expect(p.locator('.desk-pane:visible')).toHaveCount(2)
+    await expect(p.locator('.desk-pane.focused:visible textarea')).toBeFocused()
+    await expect(p.locator('.desk-pane.focused:visible')).toContainText('hetzner-01')
+    await p.keyboard.type(' ')
+    expect(creates).toHaveLength(2)
+    await context.close()
+  }
+  console.log('ok - a shell started from the panel takes the keyboard')
+
+  // A machine that gave no answer is asked about the same start again, whatever was started or cancelled since.
+  {
+    reset(); withPi()
+    const { context, p } = await rowPage(ROW_PAGE)
+    await p.goto(`${base}/desks/desk-split`)
+    const side = panelOf(p)
+    createFail.push({ status: 504, json: { error: 'No answer' } })
+    await side.getByRole('button', { name: 'New shell on studio' }).click()
+    await expect(p.locator('.notice.bad')).toContainText('reet will not start a second shell')
+    await side.getByRole('button', { name: 'New shell on hetzner-01' }).click()
+    await expect.poll(() => creates.length).toBe(2)
+    await side.getByRole('button', { name: 'New shell on hetzner-01' }).hover()
+    await side.getByRole('button', { name: 'More for hetzner-01' }).click()
+    await p.getByRole('menu', { name: 'hetzner-01' }).getByRole('menuitem', { name: 'In a folder…' }).click()
+    await expect(p.getByRole('dialog', { name: 'New shell' })).toBeVisible()
+    await p.keyboard.press('Escape')
+    await expect(p.getByRole('dialog', { name: 'New shell' })).toHaveCount(0)
+    await side.getByRole('button', { name: 'New shell on studio' }).click()
+    await expect.poll(() => creates.length).toBe(3)
+    expect(creates[2]).toMatchObject({ agentId: agent, requestId: creates[0].requestId, deskPane: creates[0].deskPane })
+    await context.close()
+  }
+  console.log('ok - a machine pressed again after no answer starts no second shell')
+
+  // A desk left with a question open leaves it behind, and the machine New shell was opened for.
+  {
+    reset(); withPi()
+    const { context, p } = await rowPage(ROW_PAGE)
+    await p.goto(`${base}/desks/desk-prod`)
+    const toSplit = async () => {
+      await p.getByRole('button', { name: 'prod deploy, switch desk' }).click()
+      await p.getByRole('menuitem', { name: 'split desk' }).click()
+      await expect(p.getByRole('heading', { name: 'split desk', level: 1 })).toBeAttached()
+    }
+    const back = async () => { await p.goBack(); await expect(p.getByRole('heading', { name: 'prod deploy', level: 1 })).toBeAttached() }
+    await toSplit()
+    await panelOf(p).getByRole('region', { name: 'Running elsewhere' }).getByRole('button', { name: /logs/ }).click()
+    await expect(p.getByRole('dialog', { name: 'Move “logs” here?' })).toBeVisible()
+    await back()
+    await expect(p.getByRole('dialog', { name: 'Move “logs” here?' })).toHaveCount(0)
+    await toSplit()
+    await panelOf(p).getByRole('button', { name: 'New shell on hetzner-01' }).hover()
+    await panelOf(p).getByRole('button', { name: 'More for hetzner-01' }).click()
+    await p.getByRole('menu', { name: 'hetzner-01' }).getByRole('menuitem', { name: 'In a folder…' }).click()
+    await expect(p.getByRole('dialog', { name: 'New shell' }).getByLabel('Machine')).toHaveValue(other)
+    await back()
+    await p.getByRole('button', { name: 'New tab' }).click()
+    await p.getByRole('menu', { name: 'New tab' }).getByRole('menuitem', { name: 'New shell…' }).click()
+    await expect(p.getByRole('dialog', { name: 'New shell' }).getByLabel('Machine')).toHaveValue(agent)
+    await context.close()
+  }
+  console.log('ok - a desk that is left keeps no question open')
+
+  // The folder has gone: once more, in the home folder, and it says so. So does a machine too old to choose a folder.
+  for (const [status, code] of [[422, 'folder_unavailable'], [409, 'shell_dir_unsupported']]) {
+    reset()
+    const { context, p } = await rowPage(ROW_PAGE)
+    await p.goto(`${base}/desks/desk-split`)
+    // What the server says for a folder that is gone or outside the home folder (terminal_launch_test.go).
+    createFail.push({ status, json: { error: "That folder isn't available on that machine.", code } })
+    await panelOf(p).getByRole('button', { name: 'New shell on studio' }).click()
+    await expect(p.locator('.notice', { hasText: 'That folder could not be opened, so this shell is in the home folder.' })).toBeVisible()
+    expect(creates).toHaveLength(2)
+    expect(creates[0].dir).toBe('/home/dev/PROD_reet')
+    expect(creates[1].dir ?? '').toBe('')
+    expect(creates[1].requestId).not.toBe(creates[0].requestId)
+    await expect(p.locator('.bar').getByRole('tab')).toHaveCount(4)
+    await context.close()
+  }
+  console.log('ok - a folder that has gone falls back to the home folder and says so')
+
+  // Split, and the row's menu.
+  {
+    reset(); withPi()
+    const { context, p } = await rowPage(ROW_PAGE)
+    await p.goto(`${base}/desks/desk-split`)
+    const side = panelOf(p)
+    await expect(p.locator('.desk-pane')).toHaveCount(3)
+    await side.getByRole('button', { name: 'New shell on hetzner-01' }).hover()
+    await side.getByRole('button', { name: 'Split with a shell on hetzner-01' }).click()
+    await expect(p.locator('.desk-pane')).toHaveCount(4)
+    expect(creates).toHaveLength(1)
+    expect(creates[0].agentId).toBe(other)
+    await side.getByRole('button', { name: 'More for hetzner-01' }).click()
+    const menu = p.getByRole('menu', { name: 'hetzner-01' })
+    await expect(menu.getByRole('menuitem')).toHaveText(['In a folder…', 'Start an agent…', 'Open machine page'])
+    await menu.getByRole('menuitem', { name: 'In a folder…' }).click()
+    const dialog = p.getByRole('dialog', { name: 'New shell' })
+    await expect(dialog.getByLabel('Machine')).toHaveValue(other)
+    await p.keyboard.press('Escape')
+    await expect(side.getByRole('button', { name: 'More for hetzner-01' })).toBeFocused()
+    await context.close()
+  }
+  console.log('ok - a machine in the panel splits the pane and has a menu')
+
+  // Running elsewhere: what needs the person first, a session on another desk asks before it moves.
+  {
+    reset()
+    sessions.push({ ...running('sess-loose', 'loose shell'), updatedAt: now + 5 }, { ...running('sess-refactor', 'Refactor the queue'), tool: 'claude', updatedAt: now + 4 },
+      { ...running('sess-pay', 'Make payment retries safe'), tool: 'claude', attention: 'waiting', pendingPermission: { permissionId: 'p1' }, updatedAt: now }, { ...running('sess-chat', 'A chat'), structured: true, tool: 'claude' })
+    const { context, p } = await rowPage(ROW_PAGE)
+    await p.goto(`${base}/desks/desk-split`)
+    const elsewhere = panelOf(p).getByRole('region', { name: 'Running elsewhere' })
+    await expect(elsewhere.getByRole('button').first()).toContainText('Make payment retries safe')
+    await expect(elsewhere.getByRole('button').first()).toContainText('Needs you')
+    await expect(elsewhere.getByText('A chat')).toHaveCount(0)
+    // A plain shell stands under its machine, and is not said twice.
+    await expect(elsewhere.getByText('loose shell')).toHaveCount(0)
+    await expect(panelOf(p).getByRole('region', { name: 'Machines' }).getByRole('button', { name: 'Open loose shell' })).toBeVisible()
+    await panelOf(p).getByRole('button', { name: 'Open loose shell' }).click()
+    await expect(p.getByRole('tab', { name: 'loose shell' })).toHaveAttribute('aria-selected', 'true')
+    expect(creates).toEqual([])
+    if (shots) for (const theme of ['light', 'dark']) { await p.evaluate(t => { document.documentElement.dataset.theme = t }, theme); await p.waitForTimeout(400); await p.screenshot({ path: `${shots}/desk-panel-1440-${theme}.png` }) }
+    // One that is on another desk names it, and asks.
+    const logs = elsewhere.getByRole('button', { name: /logs/ })
+    await expect(logs).toContainText('on “prod deploy”')
+    await logs.click()
+    const ask = p.getByRole('dialog', { name: 'Move “logs” here?' })
+    await ask.getByRole('button', { name: 'Cancel' }).click()
+    await expect(p.getByRole('tab', { name: 'logs' })).toHaveCount(0)
+    await logs.click()
+    await ask.getByRole('button', { name: 'Move here' }).click()
+    await expect(p.getByRole('tab', { name: 'logs' })).toHaveAttribute('aria-selected', 'true')
+    expect(desks.get('desk-prod').doc.tabs.flatMap(t => Object.values(t.panes)).some(x => x.session === 'sess-logs')).toBe(false)
+    await context.close()
+  }
+  console.log('ok - sessions running elsewhere are added from the panel, and one on another desk asks first')
+
+  // Saved commands are put on the line and not run; opening and closing the panel keeps the shell and sends one size.
+  {
+    reset(); savedList = [{ id: 'c1', name: 'Tail the app log', command: 'tail -f app.log', description: '', version: 1, createdAt: 1, updatedAt: 1 }]
+    const { context, p } = await rowPage(ROW_PAGE)
+    await p.goto(`${base}/desks/desk-split`)
+    await expect(p.locator('.desk-pane .xterm-screen')).toHaveCount(3)
+    await attached(['sess-a', 'sess-b', 'sess-c'])
+    await panelOf(p).getByRole('button', { name: 'Tail the app log' }).click()
+    await expect.poll(() => sent('sess-a')).toContain('tail -f app.log')
+    expect(sent('sess-a')).not.toMatch(/[\r\n]/)
+    await expect(p.locator('.desk-pane[data-pane="pane-a"] textarea')).toBeFocused()
+    await p.waitForTimeout(700)
+    const record = sockets.get('sess-a')
+    record.resizes.length = 0
+    const toggle = p.getByRole('button', { name: 'Side panel' })
+    await toggle.click()
+    await expect(panelOf(p)).toHaveCount(0)
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await p.waitForTimeout(700)
+    expect(record.resizes).toHaveLength(1)
+    await toggle.click()
+    await expect(panelOf(p)).toBeVisible()
+    await p.waitForTimeout(700)
+    expect(record.resizes).toHaveLength(2)
+    expect(record.closed).toBe(false)
+    expect(sockets.get('sess-a')).toBe(record)
+    // Closed stays closed on the next visit, here and on Sessions: one saved layout.
+    await toggle.click()
+    await p.reload()
+    await expect(p.locator('.desk-pane .xterm-screen')).toHaveCount(3)
+    await expect(panelOf(p)).toHaveCount(0)
+    expect(await p.evaluate(() => JSON.parse(localStorage.getItem('reet-terminal-layout:1')).mode)).toBe('closed')
+    await context.close()
+  }
+  console.log('ok - a saved command waits on the line, and the panel opens and closes without touching the shells')
+
+  // The mini rail, and a template, which starts nothing.
+  {
+    reset(); withPi()
+    const { context, p } = await rowPage(ROW_PAGE)
+    await p.addInitScript(() => localStorage.setItem('reet-terminal-layout:1', '{"open":false,"mode":"mini","width":248}'))
+    await p.goto(`${base}/desks/desk-split`)
+    await expect(panelOf(p)).toBeVisible()
+    expect(Math.round((await panelOf(p).boundingBox()).width)).toBe(64)
+    await expect(panelOf(p).getByRole('button', { name: 'New shell on studio' })).toBeVisible()
+    await panelOf(p).getByRole('button', { name: 'Expand the panel' }).click()
+    await expect.poll(async () => Math.round((await panelOf(p).boundingBox()).width)).toBe(248)
+    desks.set('desk-split', { ...desks.get('desk-split'), template: true })
+    await p.reload()
+    await expect(panelOf(p).getByRole('button', { name: 'New shell on studio' })).toBeDisabled()
+    await context.close()
+  }
+  console.log('ok - the panel shrinks to a rail, and a template starts nothing from it')
+}
+
+async function rowPart() {
+  // Opening a desk settles in one go: a shell being restored does not move the text, and nothing is listed in the panel
+  // before it is known where it belongs.
+  {
+    reset(); promptDelay = 250
+    const { context, p } = await rowPage(ROW_PAGE)
+    await p.addInitScript(() => {
+      window.__seen = { tops: [], loose: [] }
+      const look = () => {
+        const x = document.querySelector('.desk-pane[data-pane="pane-a"] .xterm-screen'), top = x && Math.round(x.getBoundingClientRect().top)
+        if (top && !window.__seen.tops.includes(top)) window.__seen.tops.push(top)
+        for (const b of document.querySelectorAll('.shells button')) if (!window.__seen.loose.includes(b.textContent)) window.__seen.loose.push(b.textContent)
+        requestAnimationFrame(look)
+      }
+      requestAnimationFrame(look)
+    })
+    holdList = new Promise(resolve => setTimeout(resolve, 600))
+    await p.goto(`${base}/desks/desk-split`)
+    await expect(p.getByRole('region', { name: 'Running elsewhere' })).toBeVisible()
+    await expect(p.locator('.desk-pane[data-pane="pane-a"]')).toContainText('dev@studio')
+    await quiet()
+    holdList = null
+    const seen = await p.evaluate(() => window.__seen)
+    expect(seen.tops, 'the terminal text stays where it first was').toHaveLength(1)
+    expect(seen.loose, 'a shell on another desk is never offered as a loose one').toEqual([])
+    await context.close()
+  }
+  console.log('ok - a desk opens without its text moving or its panel changing its mind')
+
+  // Terminal text starts high on the page, under one row and the pane's own header.
+  {
+    reset()
+    const { context, p } = await rowPage(ROW_PAGE)
+    await p.goto(`${base}/desks/desk-split`)
+    await expect(p.locator('.desk-pane .xterm-screen')).toHaveCount(3)
+    expect(await TOP(p), 'terminal text starts at').toBeLessThanOrEqual(140)
+    await expect(p.getByRole('toolbar')).toHaveCount(1)
+    const bar = p.getByRole('toolbar', { name: 'Terminal tools for alpha' })
+    for (const name of ['Search', 'Compose', 'Saved commands', 'Recent history', 'Split right', 'Split down', 'Zoom', 'Layout', 'More actions'])
+      await expect(bar.getByRole('button', { name, exact: true }), name).toBeVisible()
+    // The status bar at the foot of the page: the machine, the save state and Type in all panes.
+    const status = p.locator('.status-bar')
+    expect(await status.evaluate(el => Math.round(innerHeight - el.getBoundingClientRect().bottom))).toBe(0)
+    await expect(status.getByRole('region', { name: 'Terminal target and resources for studio' })).toBeVisible()
+    await expect(status.locator('.save')).toHaveText('Saved')
+    const all = status.getByRole('button', { name: 'Type in all panes' })
+    await expect(all).toHaveAttribute('aria-pressed', 'false')
+    // Its question opens above it, whole.
+    await all.click()
+    const ask = p.getByRole('dialog', { name: 'Type in all panes?' })
+    await expect(ask).toBeInViewport({ ratio: 1 })
+    expect((await ask.boundingBox()).y + (await ask.boundingBox()).height).toBeLessThanOrEqual((await status.boundingBox()).y)
+    await ask.getByRole('button', { name: 'Cancel' }).click()
+    await expect(all).toBeFocused()
+    // Everything else is in words behind More actions, whole on the screen.
+    await bar.getByRole('button', { name: 'More actions' }).click()
+    const menu = p.getByRole('menu', { name: 'More actions' })
+    await expect(menu).toBeInViewport({ ratio: 1 })
+    for (const [group, names] of [
+      ['This pane', ['Earlier output', 'Copy', 'Copy the screen', 'Select text', 'Paste', 'Attach', 'Interrupt', 'Prompts', 'Skills', 'Suggested skills']],
+      ['View', ['Theatre view', 'Appearance', 'Keyboard shortcuts']],
+      ['This desk', ['Rename', 'Duplicate', 'Save as template', 'Delete']],
+    ]) for (const name of names) await expect(inMore(menu.getByRole('group', { name: group }), name), name).toBeVisible()
+    await expect(menu.getByRole('menuitemcheckbox', { name: 'Earlier output' })).toHaveAttribute('aria-checked', 'false')
+    await expect(menu.getByRole('menuitemcheckbox', { name: 'Type in all panes' })).toHaveAttribute('aria-checked', 'false')
+    await expect(menu.getByRole('menuitemradio', { name: 'Red' })).toBeVisible()
+    if (shots) for (const theme of ['light', 'dark']) { await p.evaluate(t => { document.documentElement.dataset.theme = t }, theme); await p.waitForTimeout(400); await p.screenshot({ path: `${shots}/desk-more-1440-${theme}.png` }) }
+    // With room for it, what the row draws is not repeated.
+    await expect(menu.getByRole('menuitem', { name: 'Compose' })).toHaveCount(0)
+    // One that cannot be used says why.
+    await expect(menu.getByRole('menuitem', { name: 'Skills', exact: true })).toHaveAttribute('title', 'Skills are for an agent’s pane.')
+    await p.keyboard.press('Escape')
+    await expect(bar.getByRole('button', { name: 'More actions' })).toBeFocused()
+    // From the menu's last words, Type in all panes asks the same question, and focus goes back to where it came from.
+    await p.keyboard.press('Enter')
+    await menu.getByRole('menuitemcheckbox', { name: 'Type in all panes' }).click()
+    await expect(ask).toBeVisible()
+    await p.keyboard.press('Escape')
+    await expect(bar.getByRole('button', { name: 'More actions' })).toBeFocused()
+    if (shots) for (const theme of ['light', 'dark']) { await p.evaluate(t => { document.documentElement.dataset.theme = t }, theme); await p.waitForTimeout(400); await p.screenshot({ path: `${shots}/desk-row-1440-${theme}.png` }) }
+    // Theatre leaves the row, with the way out in it.
+    await bar.getByRole('button', { name: 'More actions' }).click()
+    await menu.getByRole('menuitem', { name: 'Theatre view' }).click()
+    await expect(p.locator('.site-header')).toBeHidden()
+    await expect(status).toHaveCount(0)
+    await bar.getByRole('button', { name: 'Exit theatre view' }).click()
+    await expect(p.locator('.site-header')).toBeVisible()
+    await expect(status).toBeVisible()
+    await context.close()
+  }
+  console.log('ok - a desk is one row and a status bar, and everything else is in More actions')
+
+  // A pane says its state only when it is not running.
+  {
+    reset()
+    const { context, p } = await rowPage(ROW_PAGE)
+    desks.get('desk-split').doc.active = 'tab-three'
+    sessions = sessions.map(s => s.id === 'sess-b' ? { ...s, state: 'lost' } : s)
+    await p.goto(`${base}/desks/desk-split`)
+    const running = p.locator('.desk-pane[data-pane="pane-a"] .ph'), lost = p.locator('.desk-pane[data-pane="pane-b"] .ph')
+    await expect(lost.locator('.word')).toHaveText('Lost')
+    expect((await lost.locator('.word').boundingBox()).width).toBeGreaterThan(10)
+    await expect(running.locator('.word')).toHaveText('Running')
+    expect((await running.locator('.word').boundingBox()).width).toBeLessThanOrEqual(1)
+    expect(Math.round((await running.boundingBox()).height)).toBe(32)
+    await context.close()
+  }
+  console.log('ok - a pane that is not running says so in its header')
+
+  // Eight tabs at 1024 px: Compose and Recent history give way first, then the tabs scroll, and the name stays readable.
+  {
+    reset()
+    const { context, p } = await rowPage({ viewport: { width: 1024, height: 768 } })
+    const crowded = desks.get('desk-split')
+    crowded.name = 'Checkout and payments deploy'
+    for (const name of ['agent', 'database', 'background workers', 'search index', 'load balancer']) crowded.doc.tabs.push({ id: `tab-${name}`, name, colour: '', root: leaf(`pane-${name}`), zoomed: '', active: `pane-${name}`, panes: { [`pane-${name}`]: paneOf(`pane-${name}`, name, '') } })
+    await p.goto(`${base}/desks/desk-split`)
+    const bar = p.getByRole('toolbar', { name: 'Terminal tools for alpha' })
+    await expect(bar.getByRole('button', { name: 'Search', exact: true })).toBeVisible()
+    await expect(bar.getByRole('button', { name: 'Compose', exact: true })).toHaveCount(0)
+    await expect(bar.getByRole('button', { name: 'Recent history', exact: true })).toHaveCount(0)
+    expect((await p.getByRole('button', { name: 'Checkout and payments deploy, switch desk' }).boundingBox()).width).toBeGreaterThanOrEqual(120)
+    expect(await p.locator('.bar .tabs').evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true)
+    await expect(bar.getByRole('button', { name: 'More actions' })).toBeInViewport({ ratio: 1 })
+    await bar.getByRole('button', { name: 'More actions' }).click()
+    const menu = p.getByRole('menu', { name: 'More actions' })
+    await expect(menu.getByRole('menuitem', { name: 'Recent history' })).toBeVisible()
+    await menu.getByRole('menuitem', { name: 'Compose' }).click()
+    await expect(p.getByRole('dialog', { name: 'Compose' })).toBeVisible()
+    await p.keyboard.press('Escape')
+    // The tab in use is scrolled into the strip.
+    await p.keyboard.press('Alt+Shift+Digit8')
+    await expect(p.getByRole('tab', { name: 'load balancer' })).toBeInViewport({ ratio: 0.9 })
+    // Wider, they come back.
+    await p.setViewportSize({ width: 1960, height: 900 })
+    await expect(p.getByRole('toolbar').getByRole('button', { name: 'Compose', exact: true })).toBeVisible()
+    await context.close()
+  }
+  console.log('ok - with many tabs the tools give way first and the name stays readable')
+
+  // Several stopped shells are offered on a line of their own.
+  {
+    reset()
+    const { context, p } = await rowPage(ROW_PAGE)
+    sessions = sessions.map(s => ['sess-a', 'sess-b'].includes(s.id) ? { ...s, state: 'lost' } : s)
+    await p.goto(`${base}/desks/desk-split`)
+    const line = p.locator('.notice', { hasText: '2 shells on this desk have stopped.' })
+    await expect(line.getByRole('button', { name: 'Reopen all (2)' })).toBeVisible()
+    await context.close()
+  }
+  console.log('ok - stopped shells are offered on a line of their own')
+}
+
 try {
   if (process.env.REET_DESKS_ONLY === 'terminal-targets') {
     await terminalTargetsPart()
+    await browser.close()
+    process.exit(0)
+  }
+  if (process.env.REET_DESKS_ONLY === 'panel') {
+    await panelPart()
+    expect(errors).toEqual([])
+    console.log('ok - only the panel part ran')
+    await browser.close()
+    process.exit(0)
+  }
+  if (process.env.REET_DESKS_ONLY === 'row') {
+    await rowPart()
+    expect(errors).toEqual([])
+    console.log('ok - only the row part ran')
     await browser.close()
     process.exit(0)
   }
@@ -932,6 +1352,15 @@ try {
   await expect(page.getByRole('link', { name: 'prod deploy' })).toBeVisible()
   await expect(page.locator('.row').filter({ hasText: 'prod deploy' })).toContainText('3 tabs · 3 panes')
   await expect(page.locator('.row').filter({ hasText: 'prod deploy' })).toContainText('3 shells live')
+  // The whole card opens the desk, not only its name, and its ⋮ is still a button of its own.
+  await page.getByRole('button', { name: 'Actions for prod deploy' }).click()
+  await expect(page.getByRole('menuitem', { name: 'Duplicate' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  const whole = await page.locator('.row').filter({ hasText: 'prod deploy' }).boundingBox()
+  await page.mouse.click(whole.x + whole.width * 0.6, whole.y + whole.height - 6)
+  await expect(page).toHaveURL(/\/desks\/desk-prod$/)
+  await page.goBack()
+  await expect(page.getByRole('heading', { name: 'Desks', level: 1 })).toBeVisible()
   if (shots) await page.screenshot({ path: `${shots}/desks-list-light.png` })
   // A desk that has gone is forgotten: /desks shows the list.
   await page.evaluate(() => localStorage.setItem('reet.desks.last.1', 'desk-gone'))
@@ -992,11 +1421,11 @@ try {
   await field.fill('platform logs')
   await field.press('Enter')
   await expect(tab('platform logs')).toBeFocused()
-  await expect(page.locator('.save')).toHaveText(/Not saved yet|Saving…|saved/)
+  await expect(page.locator('.save')).toHaveText(/Not saved yet|Saving…|Saved/)
   await quiet()
   expect(patches.length).toBe(1)
   expect(lastDoc().tabs.find(t => t.id === 'tab-logs').name).toBe('platform logs')
-  await expect(page.locator('.save')).toHaveText('saved')
+  await expect(page.locator('.save')).toHaveText('Saved')
   // Double-click renames too; Escape keeps the name.
   await tab('db').dblclick()
   await tablist.getByRole('textbox', { name: 'Tab name' }).fill('nope')
@@ -1344,7 +1773,9 @@ try {
       ['tab menu', tp.getByRole('button', { name: 'Actions for tab deploy' })],
       ['new tab', tp.getByRole('button', { name: 'New tab' })],
       ['desk name', tp.getByRole('button', { name: 'prod deploy, switch desk' })],
-      ['desk menu', tp.getByRole('button', { name: 'Desk menu' })],
+      ['more actions', tp.getByRole('button', { name: 'More actions' })],
+      ['search', tp.getByRole('button', { name: 'Search', exact: true })],
+      ['type in all', tp.getByRole('button', { name: 'Type in all panes' })],
     ]) expect(await heights(locator), what).toBeGreaterThanOrEqual(44)
     // A short tab name still makes a tab at least 44 px wide.
     expect((await ttabs.getByRole('tab', { name: 'db', exact: true }).boundingBox()).width, 'short tab').toBeGreaterThanOrEqual(44)
@@ -1382,8 +1813,9 @@ try {
     // The focused pane has the keyboard, so only the tab bar stays above it.
     const areaHeight = () => tp.evaluate(() => Math.round(document.querySelector('.area').getBoundingClientRect().height))
     await expect(tp.locator('.site-header')).toBeHidden()
-    await expect(tp.locator('.dhead')).toBeHidden()
-    await expect(tp.locator('.desk-toolbar')).toHaveCount(0)
+    await expect(tp.getByRole('button', { name: 'prod deploy, switch desk' })).toBeHidden()
+    await expect(tp.getByRole('toolbar')).toBeHidden()
+    await expect(tp.locator('.status-bar')).toHaveCount(0)
     await expect(tp.locator('.bar .tabs').getByRole('tab', { name: 'deploy', exact: true })).toBeVisible()
     expect(await areaHeight(), 'the panes get most of the room above the keyboard').toBeGreaterThan(440)
     expect(await bottom(), 'still above the keyboard').toBeLessThanOrEqual(560)
@@ -1391,12 +1823,12 @@ try {
     await tp.evaluate(() => window.__keyboard(innerHeight))
     await expect.poll(bottom, 'the desk fills the window again').toBe(1000)
     await expect(tp.locator('.site-header')).toBeVisible()
-    await expect(tp.locator('.dhead')).toBeVisible()
+    await expect(tp.getByRole('button', { name: 'prod deploy, switch desk' })).toBeVisible()
     // A keyboard opened by a field outside the panes moves nothing aside: the desk's own name stays where it is typed.
     await tp.getByRole('button', { name: 'prod deploy, switch desk' }).focus()
     await tp.evaluate(() => window.__keyboard(560))
     await expect.poll(bottom).toBeLessThanOrEqual(560)
-    await expect(tp.locator('.dhead')).toBeVisible()
+    await expect(tp.getByRole('button', { name: 'prod deploy, switch desk' })).toBeVisible()
     await expect(tp.locator('.site-header')).toBeVisible()
     await touch.close()
   }
@@ -1425,7 +1857,7 @@ try {
     // The page itself shrinks to 480 px while the visual viewport reports 60 px less.
     await pp.setViewportSize({ width: 390, height: 480 })
     await pp.evaluate(() => window.__keyboard(420))
-    await expect(pp.locator('.dhead')).toBeHidden()
+    await expect(pp.getByRole('button', { name: 'prod deploy, switch desk' })).toBeHidden()
     await expect(pp.locator('.site-header')).toBeHidden()
     const ends = () => pp.evaluate(() => ({ desk: Math.round(document.querySelector('.desk-screen').getBoundingClientRect().bottom), area: Math.round(document.querySelector('.area').getBoundingClientRect().bottom) }))
     expect(await ends(), 'the desk reaches the keyboard, with no band above it').toEqual({ desk: 480, area: 480 })
@@ -1507,6 +1939,8 @@ try {
   await page.getByRole('button', { name: 'Split down' }).click()
   await expect(page.locator('.desk-pane')).toHaveCount(5)
   expect(creates).toHaveLength(1)
+  // The split's save lands on this desk, not on the fresh one the next part opens.
+  await quiet()
   console.log('ok - the tenth pane is refused')
 
   // ── drags a separator and sends one resize ──
@@ -1516,7 +1950,7 @@ try {
   await quiet(); patches = []
   for (const r of sockets.values()) r.resizes.length = 0
   {
-    const sep = page.locator('[role=separator][aria-orientation=vertical]')
+    const sep = page.locator('[role=separator][data-split][aria-orientation=vertical]')
     await expect(sep).toHaveAttribute('aria-valuenow', '50')
     await expect(sep).toHaveAccessibleName('Resize alpha and beta')
     await expect(page.locator('[role=separator][aria-orientation=horizontal]')).toHaveAccessibleName('Resize alpha and gamma')
@@ -1545,7 +1979,7 @@ try {
   await openSplit()
   await quiet(); patches = []
   {
-    const sep = page.locator('[role=separator][aria-orientation=vertical]')
+    const sep = page.locator('[role=separator][data-split][aria-orientation=vertical]')
     await sep.focus()
     await page.keyboard.press('ArrowRight')
     await expect(sep).toHaveAttribute('aria-valuenow', '52')
@@ -1618,15 +2052,13 @@ try {
   await pane('pane-b').locator('.xterm').click()
   await expect(page.getByRole('toolbar', { name: 'Terminal tools for beta' })).toBeVisible()
   {
-    const interrupt = page.getByRole('button', { name: 'Interrupt shell' })
-    await expect(interrupt).toBeEnabled()
     const sentA = sockets.get('sess-a').input.length
-    await interrupt.click()
+    await pickMore('Interrupt')
     await expect.poll(() => sockets.get('sess-b').input).toContain('\x03')
     expect(sockets.get('sess-a').input.length).toBe(sentA)
     await pane('pane-a').locator('.xterm').click()
     await expect(page.getByRole('toolbar', { name: 'Terminal tools for alpha' })).toBeVisible()
-    await interrupt.click()
+    await pickMore('Interrupt')
     await expect.poll(() => sockets.get('sess-a').input).toContain('\x03')
   }
   // One toolbar for the tab: no pane carries its own toolbar, header or footer.
@@ -1634,55 +2066,48 @@ try {
   await expect(page.locator('.desk-pane .terminal-toolbar, .desk-pane .pane > header, .desk-pane .pane > footer')).toHaveCount(0)
   console.log('ok - the toolbar acts on the focused pane')
 
-  // ── Suggested skills is a toolbar button for an agent's pane, and off for a shell ──
+  // ── Suggested skills is in ⋯ for an agent's pane, and off for a shell ──
   reset()
   sessions = sessions.map(x => x.id === 'sess-a' ? { ...x, tool: 'claude' } : x)
   await openSplit()
   await attached(['sess-a', 'sess-b', 'sess-c'])
   {
-    const suggest = page.getByRole('toolbar').getByRole('button', { name: 'Suggested skills', exact: true })
     await pane('pane-b').locator('.xterm').click()
     await expect(page.getByRole('toolbar', { name: 'Terminal tools for beta' })).toBeVisible()
-    await expect(suggest).toBeDisabled()
+    await expect(inMore(await moreMenu(), 'Suggested skills')).toBeDisabled()
+    await page.keyboard.press('Escape')
     await pane('pane-a').locator('.xterm').click()
     await expect(page.getByRole('toolbar', { name: 'Terminal tools for alpha' })).toBeVisible()
-    await expect(suggest).toBeEnabled()
-    await suggest.click()
+    await pickMore('Suggested skills')
     const dialog = page.getByRole('dialog', { name: 'Suggested skills', exact: true })
     await expect(dialog).toBeVisible()
     await expect(dialog.getByLabel('What are you working on?')).toBeVisible()
     await dialog.getByRole('button', { name: 'Close Suggested skills', exact: true }).click()
     await expect(dialog).toHaveCount(0)
   }
-  console.log('ok - Suggested skills opens from the desk toolbar for an agent pane only')
+  console.log('ok - Suggested skills opens from More actions for an agent pane only')
 
   // ── the toolbar stays where it is whichever pane is focused ──
-  // A long pane name does not push the tools along or bring a scroll bar: the name has a column of its own, and the
-  // labels follow the toolbar's width.
+  // A long pane name is not in the row, so nothing shifts as the focus moves from pane to pane.
+  // The page before this one saves the pane it was last in; a save that lands after the reset would undo the name below.
+  await expect(page.locator('.save')).toHaveText('Saved')
   reset()
   desks.get('desk-split').doc.tabs[0].panes['pane-b'].name = 'a pane with a long name of forty characters'
-  for (const width of [1360, 1600, 1745, 1920]) {
+  for (const width of [1024, 1360, 1920]) {
     await page.setViewportSize({ width, height: 860 })
     await openSplit()
     await attached(['sess-a', 'sess-b', 'sess-c'])
-    const tools = page.locator('.desk-toolbar .tools')
-    const place = () => page.evaluate(() => {
-      const box = sel => { const r = document.querySelector(sel).getBoundingClientRect(); return [Math.round(r.left), Math.round(r.width)] }
-      const t = document.querySelector('.desk-toolbar .tools')
-      return { who: box('.desk-toolbar .who'), first: box('.desk-toolbar .tools button'), tools: box('.desk-toolbar .tools'), fits: t.scrollWidth <= t.clientWidth, height: Math.round(t.getBoundingClientRect().height) }
-    })
+    const place = () => page.getByRole('toolbar').getByRole('button').evaluateAll(els => els.map(el => { const r = el.getBoundingClientRect(); return [el.getAttribute('aria-label'), Math.round(r.left), Math.round(r.width)] }))
     await pane('pane-a').locator('.xterm').click()
     await expect(page.getByRole('toolbar', { name: 'Terminal tools for alpha' })).toBeVisible()
     const short = await place()
     await pane('pane-b').locator('.xterm').click()
     await expect(page.getByRole('toolbar', { name: 'Terminal tools for a pane with a long name of forty characters' })).toBeVisible()
-    const long = await place()
-    expect(long, `toolbar at ${width}`).toEqual(short)
-    expect(long.fits, `no scroll bar at ${width}`).toBe(true)
-    expect(await tools.evaluate(el => getComputedStyle(el).overflowX)).toBe('auto')
+    expect(await place(), `the tools at ${width}`).toEqual(short)
+    await expect(page.getByRole('button', { name: 'More actions' })).toBeInViewport({ ratio: 1 })
   }
   await page.setViewportSize({ width: 1360, height: 860 })
-  console.log('ok - the toolbar does not move with the pane name')
+  console.log('ok - the tools do not move with the pane name')
 
   // ── Earlier output toggles on the focused pane, and only on it ──
   reset()
@@ -1691,27 +2116,23 @@ try {
   await pane('pane-a').locator('.xterm').click()
   await expect(page.getByRole('toolbar', { name: 'Terminal tools for alpha' })).toBeVisible()
   {
-    const earlier = page.getByRole('toolbar', { name: 'Terminal tools for alpha' }).getByRole('button', { name: 'Earlier output' })
     const snapshot = pane('pane-a').getByRole('region', { name: 'Earlier terminal output', exact: true })
     const before = ['a', 'b', 'c'].map(x => sockets.get(`sess-${x}`).input.length)
-    await expect(earlier).toHaveAttribute('aria-pressed', 'false')
-    await earlier.click()
-    await expect(earlier).toHaveAttribute('aria-pressed', 'true')
+    await pickMore('Earlier output')
     await expect(pane('pane-a').getByRole('region', { name: 'Scrollable terminal output' })).toContainText('earlier output 399')
     // The pane beside it keeps its live screen: the toggle is the focused pane's own.
     await expect(pane('pane-b').getByRole('region', { name: 'Earlier terminal output' })).toHaveCount(0)
-    await earlier.click()
-    await expect(earlier).toHaveAttribute('aria-pressed', 'false')
+    await expect((await moreMenu()).getByRole('menuitemcheckbox', { name: 'Earlier output' })).toHaveAttribute('aria-checked', 'true')
+    await inMore(page.getByRole('menu', { name: 'More actions' }), 'Earlier output').click()
     await expect(snapshot).toHaveCount(0)
     await expect(pane('pane-a').locator('.xterm')).toBeVisible()
     // A third press opens it again cleanly: one read per opening, and one copy of the buffer.
     const reads = historyReads
-    await earlier.click()
-    await expect(earlier).toHaveAttribute('aria-pressed', 'true')
+    await pickMore('Earlier output')
     await expect(snapshot).toContainText('earlier output 0')
     await expect(snapshot.locator('pre')).toHaveCount(1)
     expect(historyReads).toBe(reads + 1)
-    await earlier.click()
+    await pickMore('Earlier output')
     await expect(snapshot).toHaveCount(0)
     // No pane's shell was typed into while the snapshot was open or closed.
     expect(['a', 'b', 'c'].map(x => sockets.get(`sess-${x}`).input.length)).toEqual(before)
@@ -1739,6 +2160,9 @@ try {
     await page.waitForTimeout(400)
     await find.fill('needle')
     await expect(pane('pane-a').getByText('1 / 3', { exact: true })).toBeVisible()
+    // The whole bar is in view in a narrow pane.
+    await expect(page.getByRole('button', { name: 'Close search', exact: true })).toBeInViewport({ ratio: 1 })
+    expect(await page.locator('form.find').evaluate(el => el.scrollWidth <= el.clientWidth && el.offsetHeight <= 44)).toBe(true)
     await find.press('Enter')
     await expect(pane('pane-a').getByText('2 / 3', { exact: true })).toBeVisible()
     await find.press('Shift+Enter')
@@ -1771,9 +2195,9 @@ try {
     await expect(find).toBeFocused()
     await page.waitForTimeout(400)
     await find.fill('needle')
-    await expect(pane('pane-a').getByText('1 / 1000', { exact: true })).toBeVisible()
+    await expect(pane('pane-a').getByText('1 / 1000+', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Previous match', exact: true }).click()
-    await expect(pane('pane-a').getByText('1000 matches', { exact: true })).toBeVisible()
+    await expect(pane('pane-a').getByText('1000+ matches', { exact: true })).toBeVisible()
     // Escape works from the search controls, not only from its field.
     await page.keyboard.press('Escape')
     await expect(find).toHaveCount(0)
@@ -1813,9 +2237,8 @@ try {
     sockets.get('sess-a').socket.send(Buffer.from('\x1b[?1049l'))
 
     // Earlier output closes on Escape from its search field and from the output region.
-    const earlier = page.getByRole('toolbar', { name: 'Terminal tools for alpha' }).getByRole('button', { name: 'Earlier output' })
     const snapshot = pane('pane-a').getByRole('region', { name: 'Earlier terminal output', exact: true })
-    await earlier.click()
+    await pickMore('Earlier output')
     await expect(snapshot).toBeVisible()
     await page.getByLabel('Find in earlier output').focus()
     await page.keyboard.press('Escape')
@@ -1873,18 +2296,13 @@ try {
     await expect(tab('nine')).toHaveAttribute('aria-selected', 'true')
     await expect(pane('pane-n1').getByRole('button', { name: 'Actions for n1' })).toBeFocused()
   }
-  // The desk menu's Keys lists them, and the terminal's own keys after them.
-  await page.getByRole('button', { name: 'Desk menu' }).click()
-  await page.getByRole('menuitem', { name: 'Keys' }).click()
+  // Keyboard shortcuts in ⋯ lists them, and the terminal's own keys after them.
+  await pickMore('Keyboard shortcuts')
   {
-    const keys = page.getByRole('dialog', { name: 'Keys' })
-    await expect(keys).toContainText('Alt+Shift+D')
-    await expect(keys).toContainText('Split right')
+    const keys = page.getByRole('dialog', { name: 'Keyboard shortcuts' })
+    for (const words of ['Alt+Shift+D', 'Split right', 'Ctrl+Shift+F', 'Shift+PageUp', 'Shift+F10']) await expect(keys).toContainText(words)
     await expect(keys.getByRole('heading', { name: 'Terminal' })).toBeVisible()
-    await expect(keys).toContainText('Ctrl+Shift+F')
-    await expect(keys).toContainText('Shift+PageUp')
-    await expect(keys).toContainText('ContextMenu')
-    await keys.getByRole('button', { name: 'Done' }).click()
+    await keys.getByRole('button', { name: 'Close Keyboard shortcuts' }).click()
     await expect(keys).toHaveCount(0)
   }
   console.log('ok - Alt+Shift+arrow moves focus')
@@ -1933,7 +2351,7 @@ try {
   expect(sockets.get('sess-a').closed).toBe(false)
   expect(sockets.get('sess-c').closed).toBe(false)
   await pane('pane-c').locator('.xterm').click()
-  await page.getByRole('button', { name: 'Interrupt shell' }).click()
+  await pickMore('Interrupt')
   await expect.poll(() => sockets.get('sess-c').input).toContain('\x03')
   // A pane that comes back to the shell it lost says so; one that never dropped says nothing.
   await expect(pane('pane-b').getByText('Reconnected to the same shell.')).toHaveCount(0)
@@ -1988,18 +2406,20 @@ try {
   if (process.env.REET_BACKGROUND_SHOTS) { await mkdir(process.env.REET_BACKGROUND_SHOTS, { recursive: true }); await pane('pane-a').locator('header').screenshot({ path: `${process.env.REET_BACKGROUND_SHOTS}/desk-pane.png` }) }
   console.log('ok - a held pane says In background with the hollow ring')
 
-  // ── theatre leaves the tab bar and panes ──
+  // ── theatre leaves the row and the panes ──
   reset()
   await openSplit()
-  await page.getByRole('button', { name: 'Theatre view' }).click()
+  await pickMore('Theatre view')
   await expect(page.locator('.site-header')).toBeHidden()
-  await expect(page.getByRole('heading', { name: 'split desk', level: 1 })).toBeHidden()
+  await expect(page.locator('.status-bar')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'split desk', level: 1 })).toBeVisible()
   await expect(tablist).toBeVisible()
   await expect(page.locator('.desk-pane:visible')).toHaveCount(3)
   await page.getByRole('button', { name: 'Exit theatre view' }).click()
+  await expect(page.getByRole('button', { name: 'More actions' })).toBeFocused()
   await expect(page.locator('.site-header')).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'split desk', level: 1 })).toBeVisible()
-  console.log('ok - theatre leaves the tab bar and panes')
+  await expect(page.locator('.status-bar')).toBeVisible()
+  console.log('ok - theatre leaves the row and the panes')
 
   // ── the pane header follows the session's folder ──
   reset()
@@ -2816,7 +3236,7 @@ try {
   }
   for (const x of ['a', 'b', 'c']) await expect.poll(() => sent(`sess-${x}`)).toBe('git pull\r')
   // Interrupt stays with the focused pane.
-  await page.getByRole('button', { name: 'Interrupt shell' }).click()
+  await pickMore('Interrupt')
   await expect.poll(() => sent('sess-a')).toBe('git pull\r\x03')
   await quiet()
   expect(sent('sess-b')).toBe('git pull\r')
@@ -3459,7 +3879,7 @@ try {
     try {
       await openDesk()
       await quiet()
-      await page.getByRole('button', { name: 'Split on another machine' }).click()
+      await pickMore('Split on another machine…')
       const dialog = page.getByRole('dialog', { name: 'Split on another machine' })
       await expect(dialog.getByRole('combobox', { name: 'Machine' })).toHaveValue(other)
       const runs = dialog.getByRole('radiogroup', { name: 'Runs', exact: true })
@@ -3696,7 +4116,7 @@ try {
     await tablist.getByRole('textbox', { name: 'Tab name' }).press('Enter')
     await expect(page.getByRole('alert')).toContainText("reet couldn't save your last change: That desk can't be saved: a pane names a session twice. Showing the desk as it is saved.")
     await expect.poll(tabNames).toEqual(['deploy', 'logs', 'db'])
-    await expect(page.locator('.save')).toHaveText('last change not saved')
+    await expect(page.locator('.save')).toHaveText('Last change not saved')
     await page.waitForTimeout(2500)
     expect(patches.length).toBe(1)
     // The next change saves as usual.
@@ -3704,7 +4124,7 @@ try {
     await tab('logs').dblclick()
     await tablist.getByRole('textbox', { name: 'Tab name' }).fill('platform')
     await tablist.getByRole('textbox', { name: 'Tab name' }).press('Enter')
-    await expect(page.locator('.save')).toHaveText('saved')
+    await expect(page.locator('.save')).toHaveText('Saved')
     expect(desks.get('desk-prod').doc.tabs.map(t => t.name)).toEqual(['deploy', 'platform', 'db'])
     console.log('ok - a save the controller refuses is not retried, and says why')
   }
@@ -4012,7 +4432,7 @@ try {
     const review = page.getByRole('dialog', { name: 'Paste into the remote shell?' })
     await expect(review).toBeVisible()
     // While it asks, the mode is turned on (asked once already in this page, so it turns on at once).
-    await page.evaluate(() => document.querySelector('.btn.all').click())
+    await page.evaluate(() => document.querySelector('button.all').click())
     await expect(stripe()).toBeVisible()
     await review.getByRole('button', { name: 'Paste text' }).click()
     await expect.poll(() => sent('sess-a')).toBe('one\rtwo')
@@ -4065,9 +4485,15 @@ try {
     await expect(menu.getByRole('menuitem', { name: 'Close' })).toBeInViewport()
     await page.setViewportSize({ width: 1360, height: 860 })
     await page.keyboard.press('Escape')
+    // The focus's save lands on this desk, not on the fresh one the next part opens.
+    await quiet()
     console.log('ok - a lower pane menu stays inside the viewport and scrolls when the window is shorter')
   }
 
+  // These open pages of their own on fresh desks: the page above must not go on saving to them.
+  await page.goto('about:blank')
+  await rowPart()
+  await panelPart()
   await commandBarPart()
   await gafferDraftPart()
   await paneLogPart()
@@ -4090,7 +4516,7 @@ try {
       await wp.locator('.desk-pane[data-pane="pane-folder"]').getByRole('button', { name: 'Reopen in ~/old' }).click()
       await expect(wp.locator('.desk-pane[data-pane="pane-folder"]')).toHaveAttribute('data-state', 'folderGone')
       await wp.locator('.desk-pane[data-pane="pane-lost"] .more').focus()
-      await expect(wp.locator('.save')).toHaveText('saved')
+      await expect(wp.locator('.save')).toHaveText('Saved')
       await wp.screenshot({ path: `${shots}/desk-pane-states-${theme}.png` })
       await wide.close()
     }

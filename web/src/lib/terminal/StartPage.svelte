@@ -1,0 +1,124 @@
+<script lang="ts">
+  import Sentence from '../Sentence.svelte'
+  import InterfaceMark from '../sessions/InterfaceMark.svelte'
+  import { HELD_SENTENCE, STOPPED_LINE, heldWork, statusLabel, stoppedWaiting, type SessionStatus } from '../sessionStatus'
+  import type { HealthResponse, TerminalMachine, TerminalSession } from './api'
+  import { fresh, percent } from './health'
+  import type { MachineRow } from './machineRows'
+
+  // Sessions with no session open: what is running, to go back to, then a card for each machine, which opens a shell
+  // there in one press. New session, in the row above, is the one filled button.
+  let { heading, lede = '', running, rows, machines, sessionsOn, health, now, starting, factory, agentOff, hostOf, onopen, onshell, onagent, ondetails }: {
+    heading: string
+    lede?: string
+    running: { item: TerminalSession; status: SessionStatus }[]
+    rows: MachineRow[]
+    machines: readonly TerminalMachine[]
+    /** How many sessions run on a machine, counting those in its microVMs. */
+    sessionsOn: (agentId: string) => number
+    health?: HealthResponse
+    now: number
+    starting: ReadonlySet<string>
+    factory: boolean
+    agentOff: boolean
+    hostOf: (agentId: string) => string
+    onopen: (session: TerminalSession) => void
+    onshell: (agentId: string) => void
+    onagent: (opener: HTMLElement) => void
+    /** Machine setup, where the chosen machine needs some. */
+    ondetails?: () => void
+  } = $props()
+
+  const id = $props.id()
+  const SHOWN = 8
+  function facts(row: MachineRow) {
+    const reading = health?.machines.find(m => m.agentId === row.agentId)
+    const memory = fresh(reading, now) ? percent(reading?.connection?.report?.memory.totalBytes, reading?.connection?.report?.memory.availableBytes) : null
+    return [machines.find(m => m.agentId === row.agentId)?.capabilities?.osUser, row.cpu !== null && `CPU ${row.cpu}%`, memory !== null && `Memory ${Math.floor(memory)}%`].filter(Boolean).join(' · ')
+  }
+  const count = (n: number) => n === 0 ? 'Nothing running' : n === 1 ? '1 session running' : `${n} sessions running`
+</script>
+
+<div class="start">
+  <div class="inner">
+    <div role="status"><h2>{heading}</h2>{#if lede}<p class="lede"><Sentence text={lede} /></p>{/if}</div>
+    {#if ondetails}<button type="button" class="btn" onclick={ondetails}>View setup &amp; connection details</button>{/if}
+    {#if running.length}
+      <section aria-label="Running sessions">
+        <h3>Running · {running.length}</h3>
+        <ul class="running">
+          {#each running.slice(0, SHOWN) as { item, status } (item.id)}
+            <li><button type="button" data-status={status} data-held={heldWork(item) ? '' : undefined} data-stopped={stoppedWaiting(item) ? '' : undefined} onclick={() => onopen(item)}>
+              {#if heldWork(item)}<span class="status-ring" aria-hidden="true"></span>{:else if stoppedWaiting(item)}<span class="status-mark" aria-hidden="true"></span>{:else}<span class="dot" aria-hidden="true"></span>{/if}
+              <span class="line"><span class="name">{item.title}</span><InterfaceMark session={item} /></span>
+              <span class="where">{hostOf(item.agentId)} · {status === 'waiting' ? 'Needs you' : statusLabel(status, heldWork(item), stoppedWaiting(item))}{#if heldWork(item)}<span class="vh">. {HELD_SENTENCE}</span>{:else if stoppedWaiting(item)}<span class="vh">. {STOPPED_LINE}</span>{/if}</span>
+            </button></li>
+          {/each}
+        </ul>
+        {#if running.length > SHOWN}<p class="more">{running.length - SHOWN} more in the sessions panel.</p>{/if}
+      </section>
+    {/if}
+    <section aria-labelledby={`${id}-shell`}>
+      <h3 id={`${id}-shell`}>Open a shell on</h3>
+      <ul class="cards">
+        {#each rows as row (row.agentId)}
+          <!-- The second click of a double-click is the same press. -->
+          <li><button type="button" class="card" disabled={!!row.word} aria-busy={starting.has(row.agentId) || undefined} onclick={event => { if (event.detail < 2) onshell(row.agentId) }}>
+            <span class="host"><span class="online" class:on={row.online} aria-hidden="true"></span><b>{row.host}</b></span>
+            {#if row.word}<span class="why">{row.why}</span>
+            {:else}<span>{facts(row)}</span><span>{starting.has(row.agentId) ? 'Starting…' : count(sessionsOn(row.agentId))}</span>{/if}
+          </button></li>
+        {/each}
+      </ul>
+    </section>
+    <div class="others">
+      <button type="button" class="btn" disabled={agentOff} onclick={event => onagent(event.currentTarget)}>Start an agent…</button>
+      {#if factory}<a class="btn" href="/factory?outcome=1">New Factory outcome</a>{/if}
+    </div>
+  </div>
+</div>
+
+<style>
+  .start { flex: 1; min-height: 0; overflow-y: auto; container-type: inline-size; }
+  .inner { display: grid; gap: 28px; justify-items: start; max-width: 1080px; margin: 0 auto; padding: 36px 40px 40px; }
+  h2 { margin: 0; font: 600 28px/1.2 var(--serif); }
+  .lede { max-width: 62ch; margin: 8px 0 0; color: var(--ink-soft); }
+  h3 { margin: 0 0 8px; font: 600 14px/1.3 var(--sans); color: var(--muted); }
+  section { width: 100%; min-width: 0; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  .running { border: 1px solid var(--line); border-radius: 10px; background: var(--card); overflow: hidden; }
+  .running li + li { border-top: 1px solid var(--line-soft); }
+  .running button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 46px; padding: 6px 16px; border: 0; background: none; color: var(--ink); font: 14px/1.4 var(--sans); text-align: left; cursor: pointer; }
+  .running button:hover { background: var(--line-soft); }
+  .running button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; border-radius: 10px; }
+  .status-ring { --ring: 8px; }
+  .status-mark { margin-inline: -3px; }
+  .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--status, var(--good)); }
+  .line { flex: 1 1 auto; display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+  .where { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+  [data-status='waiting'] .where { color: var(--status-waiting); font-weight: 600; }
+  .more { margin: 8px 0 0; color: var(--muted); font-size: 14px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 12px; }
+  .cards li { display: grid; }
+  .card { display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 96px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--muted); font: 14px/1.35 var(--sans); text-align: left; cursor: pointer; }
+  .card:hover:not(:disabled) { border-color: var(--accent-text); }
+  .card:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+  .card:disabled { cursor: default; background: none; }
+  .host { display: flex; align-items: center; gap: 9px; min-width: 0; color: var(--ink); font-size: 16px; }
+  .host b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .card:disabled .host { color: var(--ink-soft); }
+  .online { flex: none; width: 8px; height: 8px; box-sizing: border-box; border: 2px solid var(--muted); border-radius: 50%; }
+  .online.on { border-color: var(--status-working); background: var(--status-working); }
+  .others { display: flex; flex-wrap: wrap; gap: 10px; }
+  .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* Where a title and its machine do not fit on one line, the machine goes under it. */
+  @container (max-width: 560px) {
+    .inner { gap: 22px; padding: 20px 14px 28px; }
+    h2 { font-size: 24px; }
+    .running button { flex-wrap: wrap; gap: 0 12px; min-height: 56px; }
+    .line { flex-basis: calc(100% - 20px); width: 0; }
+    .where { max-width: 100%; padding-left: 20px; }
+  }
+  @media (pointer: coarse) { .others .btn { min-height: 44px; } }
+</style>

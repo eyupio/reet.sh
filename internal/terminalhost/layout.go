@@ -143,11 +143,15 @@ func ensureTmuxConfig(layout Layout) error {
 	return writePrivateFile(layout.Config, []byte(tmuxConfig))
 }
 
+// historyLimit is how many lines each new shell keeps. The browser scrolls
+// tmux's history, so this is the whole of it.
+const historyLimit = "10000"
+
 // tmuxConfig is intentionally minimal. It never sources a personal file, loads
 // plugins, or enables escape-sequence passthrough. Clipboard writes (OSC 52)
 // start off here; the manager follows the local clipboard switch at runtime.
 // The clipboard-v1 negotiation gates the connector's capability separately.
-const tmuxConfig = `set -g history-limit 5000
+const tmuxConfig = `set -g history-limit ` + historyLimit + `
 set -g mouse on
 set -g default-terminal "screen-256color"
 set -g escape-time 10

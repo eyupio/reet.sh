@@ -918,7 +918,7 @@ try{
  const writesBefore=storageWrites.length
  // On a narrow screen the sessions list is behind Show sessions; the entry is then reached the way a person would reach it.
  // The workspace restores its saved layout as it loads, so the check is repeated until the list stays open.
- const showSidebar=async()=>{const toggle=page.locator('.workspace-actions [aria-controls="terminal-sessions"]');await expect(async()=>{if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();await expect(sidebarEntry()).toBeVisible({timeout:1000})}).toPass()}
+ const showSidebar=async()=>{const toggle=page.locator('.workspace-toolbar [aria-controls="terminal-sessions"]');await expect(async()=>{if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();await expect(sidebarEntry()).toBeVisible({timeout:1000})}).toPass()}
  const openAt=async agentId=>{await page.goto(`${base}/sessions?agent=${agentId}`);await showSidebar();return openFromSidebar()}
 
  // Closed: both entry points.

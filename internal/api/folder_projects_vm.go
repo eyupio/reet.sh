@@ -222,12 +222,17 @@ func sentenceVMLeft(name, machine string) string {
 	return name + " is still on " + machine + ": destroy it on Machines."
 }
 
+// followsLibrary reports whether vm gets the library's skills by itself, so that they can be waited for.
+func followsLibrary(vm store.SyncAgent) bool {
+	return vm.SkillPolicy == store.SkillPolicyLegacy && !vm.Paused
+}
+
 // vmAwaitSkills waits a short while for a new VM's first skills report, so a
 // session started in it has its skills. Only a VM that follows the library
 // is waited for. It reports whether the wait ran out, or ctx ended, with
 // nothing reported.
 func (s *server) vmAwaitSkills(ctx context.Context, id string, uid int64, vm store.SyncAgent) (without bool) {
-	if vm.SkillPolicy != store.SkillPolicyLegacy || vm.Paused {
+	if !followsLibrary(vm) {
 		return false
 	}
 	s.clones.stage(id, stageSkills)

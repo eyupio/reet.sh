@@ -22,7 +22,9 @@
   import { browserViewport, fittedHeight, pageViewport, resizeForKeyboard } from '../terminal/sizing'
   import { shell } from '../dialogShell'
   import { layout as treeLayout, leaves, MAX_PANES, MAX_TABS, neighbour, newId, type Pane, type Split, type Tab } from './tree'
-  import { DESK_KEYS, TERMINAL_KEYS, deskKey } from './keys'
+  import { deskKey } from './keys'
+  import { isMac, keyLabels, shortcuts } from '../terminal/shortcuts'
+  import ShortcutsDialog from '../terminal/ShortcutsDialog.svelte'
   import { pasteNeedsReview } from '../terminal/paste'
   import { sendToAll, stopReason, STOP_CHANGED, type Mode, type Now } from './typeInAll'
   import ClosePaneDialog from './ClosePaneDialog.svelte'
@@ -30,8 +32,21 @@
   import DeskMenu from './DeskMenu.svelte'
   import DeskPane from './DeskPane.svelte'
   import DeskTabs from './DeskTabs.svelte'
-  import DeskToolbar from './DeskToolbar.svelte'
-  import DeskTarget from './DeskTarget.svelte'
+  import PaneToolButtons from '../terminal/PaneToolButtons.svelte'
+  import StatusBar from '../terminal/StatusBar.svelte'
+  import CommandPalette from '../terminal/CommandPalette.svelte'
+  import { toolItems, toolKeys, type PaletteItem } from '../terminal/palette'
+  import { paletteHost } from '../shell/paletteHost.svelte'
+  import type { JumpItem } from '../shell/tabs'
+  import { deskHolding } from './addSession'
+  import DeskPanel from './DeskPanel.svelte'
+  import PanelResizer from '../shell/PanelResizer.svelte'
+  import ConfirmDialog from '../ConfirmDialog.svelte'
+  import TerminalIcon from '../terminal/TerminalIcon.svelte'
+  import { HOME_INSTEAD, machineRows, noFolder } from '../terminal/machineRows'
+  import { MINI_WIDTH, PANEL_DEFAULT, PANEL_MIN, SNAP_TO_MINI } from '../terminal/panelLayout'
+  import { SidePanel } from '../terminal/sidePanel.svelte'
+  import { MENU_TOOLS, paneTools, ROW_TOOLS, TIGHT_TOOLS, type Tool, type ToolId } from '../terminal/paneTools'
   import CommandBar from './CommandBar.svelte'
   import NewTabDialog from './NewTabDialog.svelte'
   import AddSessionDialog from './AddSessionDialog.svelte'
@@ -39,14 +54,19 @@
   import { paneFor, paneName as cleanName, putOnDesk, tabFor } from './addSession'
   import SplitArea from './SplitArea.svelte'
 
-  // One desk: a header (the desk's name as its switcher, the save state, Layout and the desk menu), the tab bar, one
-  // terminal toolbar for the focused pane and the active tab's panes in their splits. Every edit goes through autosave at
+  // One desk: a row (the desk's name as its switcher, the tabs, the focused pane's tools, the splits, Layout and ⋯ with
+  // everything else in words), the active tab's panes in their splits, and a status bar (the focused pane's machine, Type
+  // in all panes and the save state). A phone keeps the row and puts the tabs under it. Every edit goes through autosave at
   // once and is saved after a short pause; a save that lost to another window is merged onto the newer copy. Opening a
   // desk starts nothing: a shell starts only from New tab, a split or a press on a pane's card (Reopen, Start, Reopen
-  // all). The desk's keys are Alt+Shift chords, caught
+  // all). The desk's keys (keys.ts) are caught
   // before the terminal sees them.
-  let { id, desks, sessions, machines, vms = [], ready, health, healthNow = 0, healthUnavailable = false, removeOnClose = false, onopen, onlist, onnew, ondesk, onfromtemplate, onrefresh, onsignedout }: {
+  let { id, userId, nav = [], desks, sessions, machines, vms = [], ready, health, healthNow = 0, healthUnavailable = false, removeOnClose = false, onopen, onlist, onnew, ondesk, onfromtemplate, onrefresh, onsignedout }: {
     id: string
+    /** Whose saved panel layout this is. */
+    userId: number
+    /** The pages of the site's bar, which a phone's drawer starts with. */
+    nav?: { href: string; label: string }[]
     /** Every desk, for the switcher; read again every 15 seconds, so a newer version of this desk is read in. */
     desks: DeskSummary[]
     sessions: TerminalSession[]
@@ -87,7 +107,7 @@
     // Nothing of the desk being left carries over: its dialogs, menus, offers, failures and notices go with it.
     desk = null; failure = ''; saveState = 'saved'; typeAll = null; askAll = false; localTab = readTab(deskId)
     offered = {}; failures = {}; closing = null; choosing = null; menu = null; reopenNotice = ''; notice = ''; reopening = {}
-    adding = null; remoteSplit = null; agentStart = null; addingRunning = null; combining = null
+    adding = null; addingOn = ''; moving = null; remoteSplit = null; agentStart = null; addingRunning = null; combining = null
     continueIds.clear(); attempts.clear()
     const mine = createAutosave({
       load: () => getDesk(deskId),
@@ -142,6 +162,8 @@
     const measure = () => { phone = isPhone(innerWidth, screenShortSide(screen, innerWidth, innerHeight)) }
     measure()
     addEventListener('resize', measure)
+    const sized = () => side.measure()
+    addEventListener('resize', sized)
     // Whatever is waiting is sent as the page goes away.
     const leave = () => { void auto?.flush(true) }
     addEventListener('pagehide', leave)
@@ -191,6 +213,7 @@
       visualViewport?.removeEventListener('scroll', fit)
       document.documentElement.style.removeProperty('--desk-fit')
       removeEventListener('resize', measure)
+      removeEventListener('resize', sized)
       document.documentElement.removeAttribute('data-desk-theatre')
       removeEventListener('pagehide', leave)
       document.removeEventListener('visibilitychange', visible)
@@ -240,7 +263,7 @@
   const switchDesks = $derived(desks.filter(d => !d.template))
   // A template opened by its address is shown, but nothing on it starts a shell.
   const template = $derived(!!desk?.template)
-  const saveWord = $derived(saveState === 'saving' ? 'Saving…' : saveState === 'unsaved' ? 'Not saved yet' : saveState === 'refused' ? 'last change not saved' : 'saved')
+  const saveWord = $derived(saveState === 'saving' ? 'Saving…' : saveState === 'unsaved' ? 'Not saved yet' : saveState === 'refused' ? 'Last change not saved' : 'Saved')
   const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
   // A waiting shell on the tab in view is marked seen, so its word stops saying "Waiting" and the tab's mark goes,
@@ -263,9 +286,9 @@
     })
   })
 
-  // Menus in the header: the switcher (the desk's name) and the desk menu (⋮).
-  let menu = $state<{ kind: 'switch' | 'desk' | 'layout' | 'add'; list?: 'ownTab'; x: number; y: number; opener: HTMLElement } | null>(null)
-  function openMenu(kind: 'switch' | 'desk' | 'layout', event: MouseEvent) {
+  // Menus in the row: the switcher (the desk's name), Layout, + and ⋯.
+  let menu = $state<{ kind: 'switch' | 'more' | 'layout' | 'add'; list?: 'ownTab'; x: number; y: number; opener: HTMLElement } | null>(null)
+  function openMenu(kind: 'switch' | 'more' | 'layout', event: MouseEvent) {
     const opener = event.currentTarget as HTMLElement, box = opener.getBoundingClientRect()
     menu = { kind, opener, x: kind === 'switch' ? box.left : box.right - 220, y: box.bottom + 4 }
   }
@@ -394,6 +417,8 @@
 
   // New tab: a plain shell, then the tab that holds it.
   let adding = $state<HTMLElement | null>(null)
+  // The machine the side panel asked for; '' starts from the focused pane's.
+  let addingOn = $state('')
   const startAgent = $derived(activePane?.host ?? '')
   // The folder the focused pane's shell is in now, else the pane's own, else the folder its shell started in.
   const startDir = $derived.by(() => { const s = activePane?.session ? sessionById.get(activePane.session) : undefined; return s?.liveDir || activePane?.dir || s?.dir || '' })
@@ -402,7 +427,8 @@
   // second shell. A definite refusal (a 4xx) forgets it, so the next press is a new start.
   const attempts = new Map<string, { request: string; pane: string }>()
   function attempt(key: string) {
-    // One attempt of each kind: a New tab elsewhere, or a split of another pane or tab, is a new start.
+    // One attempt of each kind: a New tab elsewhere, or a split of another pane or tab, is a new start. Each machine in the
+    // side panel is a kind of its own.
     const kind = key.split('\n')[0]
     for (const k of [...attempts.keys()]) if (k !== key && k.split('\n')[0] === kind) attempts.delete(k)
     let a = attempts.get(key)
@@ -441,17 +467,18 @@
   }
   // Once a shell starts in it, or it is gone (the sweep removed it), a held microVM is not used again.
   const dropVM = (host: string) => { for (const [k, v] of vmsMade) if (v.agentId === host) vmsMade.delete(k) }
-  // `at`: the pane and tab Split on another machine was opened for.
-  async function createShell(agentId: string, dir: string, place: 'tab' | Split, vm?: { project?: FolderProject; from: RunsSource }, at?: { pane: string; tab: string }) {
+  // `at`: the pane and tab Split on another machine was opened for. Gives the new pane's id once it is on the desk.
+  async function createShell(agentId: string, dir: string, place: 'tab' | Split, vm?: { project?: FolderProject; from: RunsSource }, at?: { pane: string; tab: string }, kind?: string) {
     // The limits are read before a microVM is made, not after: a refused start would leave one unused.
     const limit = vm ? limited(agentId) : undefined
     if (limit) throw new Error(limitSentence(limit, agentId))
     const made = vm ? await shellVM(agentId, vm) : undefined
     const host = made?.agentId ?? agentId, where = made?.launch.dir ?? dir, projectId = made?.launch.projectId
-    await (place === 'tab' ? createTab(host, where, projectId) : splitPane(place, at?.pane ?? activePaneId, { host, dir: where, projectId, tab: at?.tab }))
+    const pane = await (place === 'tab' ? createTab(host, where, projectId, kind) : splitPane(place, at?.pane ?? activePaneId, { host, dir: where, projectId, tab: at?.tab, kind }))
     dropVM(host)
+    return pane
   }
-  async function createTab(agentId: string, dir: string, projectId?: string) {
+  async function createTab(agentId: string, dir: string, projectId?: string, kind = 'tab'): Promise<string | void> {
     // The tab goes to the desk the dialog was opened on, even if another desk is shown by the time the shell starts.
     const mine = auto
     const name = cleanName(dir.split('/').filter(Boolean).pop() || machineById.get(agentId)?.host || 'Shell')
@@ -459,7 +486,7 @@
     const limit = limited(agentId)
     if (limit) throw new Error(limitSentence(limit, agentId))
     // The pane's id comes first, so the shell has the pane's own command history from its first command.
-    const key = `tab\n${agentId}\n${dir}`, { request, pane: pid } = attempt(key)
+    const key = `${kind}\n${agentId}\n${dir}`, { request, pane: pid } = attempt(key)
     let created: TerminalSession
     try {
       created = await createTerminal(agentId, request, name, 100, 30, AbortSignal.timeout(projectId ? 60000 : 15000), { ...(dir ? { dir } : {}), ...(projectId ? { projectId } : {}), deskPane: pid })
@@ -467,7 +494,7 @@
       if (refused(e)) attempts.delete(key)
       if (vmGone(e)) dropVM(agentId)
       if (e instanceof TerminalError && e.status === 401) { onsignedout(e); throw e }
-      throw new Error(startProblem(e, agentId))
+      throw new Error(startProblem(e, agentId), { cause: e })
     }
     attempts.delete(key)
     const pane: Pane = { id: pid, name, colour: '', host: agentId, session: created.id, kind: 'shell', dir: created.dir || dir, dirAt: Date.now(), start: '' }
@@ -481,21 +508,22 @@
     // Shown in this window, and saved with the tab as the one the desk was last worked in.
     showTab(tab.id)
     change({ kind: 'active', tab: tab.id })
+    return pid
   }
   async function closeNewTab() {
     // A New tab that is closed or cancelled is over: the next one is a new start.
     for (const k of [...attempts.keys()]) if (k.startsWith('tab\n')) attempts.delete(k)
-    const opener = adding; adding = null; await tick(); opener?.focus()
+    const opener = adding; adding = null; addingOn = ''; await tick(); opener?.focus()
   }
 
   // Start an agent… (the existing dialog, on the focused pane's machine, and its project when the pane is in one): the
   // session it starts is put in a new tab. An agent pane has no pane history, so no pane id is sent with it.
-  let agentStart = $state<{ opener: HTMLElement; projects: FolderProject[]; projectId: string } | null>(null)
-  async function openAgent(opener: HTMLElement) {
+  let agentStart = $state<{ opener: HTMLElement; projects: FolderProject[]; projectId: string; host: string } | null>(null)
+  async function openAgent(opener: HTMLElement, on = '') {
     const projects = await folderProjects() ?? []
     if (!desk || template) return
-    const host = startAgent, dir = startDir
-    agentStart = { opener, projects, projectId: projects.find(p => p.host === host && !!dir && p.dir === dir)?.id ?? '' }
+    const host = on || startAgent, dir = on ? '' : startDir
+    agentStart = { opener, host, projects, projectId: projects.find(p => p.host === host && !!dir && p.dir === dir)?.id ?? '' }
   }
   function agentStarted(created: TerminalSession) {
     const mine = auto
@@ -564,7 +592,7 @@
   }
 
   // Keep the source pane specific to the dialog even if the desk changes elsewhere while it is open.
-  let remoteSplit = $state<{ tab: string; pane: string; host: string; opener: HTMLButtonElement; choices: Split[] } | null>(null)
+  let remoteSplit = $state<{ tab: string; pane: string; host: string; opener: HTMLElement; choices: Split[] } | null>(null)
   const remoteMachines = $derived(machines.filter(m => m.agentId !== (remoteSplit?.host ?? activePane?.host) && m.capabilities?.terminalEnabled !== false))
   const recentFolders = $derived.by(() => {
     const last = new Map<string, Pane>()
@@ -573,7 +601,7 @@
     }
     return new Map([...last].map(([host, p]) => [host, p.dir]))
   })
-  function chooseRemoteSplit(opener: HTMLButtonElement) {
+  function chooseRemoteSplit(opener: HTMLElement) {
     if (!activeTab || !activePane) return
     if (ids.length >= MAX_PANES) { notice = 'A tab holds at most nine panes.'; return }
     const choices = (['right', 'down'] as const).filter(dir => !split || split.roomFor(activePaneId, dir))
@@ -589,9 +617,9 @@
 
   // Same-host split stays one click. A split from a dialog reports failures there, so retry keeps the same request id.
   let splitting = false
-  async function splitPane(dir: Split, paneId = activePaneId, on?: { host: string; dir: string; tab?: string; projectId?: string }) {
+  async function splitPane(dir: Split, paneId = activePaneId, on?: { host: string; dir: string; tab?: string; projectId?: string; kind?: string }): Promise<string | void> {
     const t = activeTab, p = t?.panes[paneId]
-    const refuse = (message: string) => { if (on) throw new Error(message); notice = message }
+    const refuse = (message: string, cause?: unknown) => { if (on) throw new Error(message, { cause }); notice = message }
     if (!t || !p || (on?.tab && t.id !== on.tab) || phone || template) return refuse('This pane can no longer be split. Close this dialog and try again.')
     if (splitting) return refuse('Another split is still opening. Try again in a moment.')
     const host = on?.host ?? p.host
@@ -601,7 +629,7 @@
     if (limit) return refuse(limitSentence(limit, host))
     splitting = true
     const mine = auto
-    const key = `split\n${t.id}\n${p.id}\n${dir}\n${on ? `${on.host}\n${on.dir}` : ''}`
+    const key = `${on?.kind ?? 'split'}\n${t.id}\n${p.id}\n${dir}\n${on ? `${on.host}\n${on.dir}` : ''}`
     try {
       const s = p.session ? sessionById.get(p.session) : undefined
       const where = on ? on.dir : s?.liveDir || p.dir
@@ -619,11 +647,12 @@
       // The pane it was beside may have closed, or the tab filled from another window, while the shell started.
       if (!desk?.doc.tabs.find(x => x.id === t.id)?.panes[pane.id]) { notice = `The shell “${name}” started, but there was no longer room for it on this tab. It is in Sessions.`; return }
       change({ kind: 'active', tab: t.id, pane: pane.id })
+      return pane.id
     } catch (e) {
       if (refused(e)) attempts.delete(key)
       if (vmGone(e)) dropVM(host)
       if (e instanceof TerminalError && e.status === 401) { onsignedout(e); return }
-      refuse(startProblem(e, host))
+      refuse(startProblem(e, host), e)
     } finally { splitting = false }
   }
   function zoom(paneId = activePaneId) {
@@ -908,7 +937,9 @@
   const treeShape = (n: Tab['root']): string => !n ? '' : 'split' in n ? `(${n.split} ${treeShape(n.a)} ${treeShape(n.b)})` : n.pane
   const shapeNow = $derived(activeTab ? `${treeShape(activeTab.root)}|${zoomed}` : '')
   let typeAll = $state<(Mode & { desk: string; since: number }) | null>(null)
-  let askAll = $state(false), allButton = $state<HTMLButtonElement>(), askCancel = $state<HTMLButtonElement>()
+  // Asked from the status bar or from ⋯; focus goes back to the one that asked.
+  let askAll = $state(false), askOpener: HTMLElement | undefined, askCancel = $state<HTMLButtonElement>()
+  const allOff = $derived(!typeAll && receivers.length < 2 ? 'Needs two or more live panes on this tab.' : '')
   const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every(x => b.includes(x))
   /** The tab as it is at this moment, for the gate (typeInAll.ts): each pane's terminal is read when the gate asks. */
   function tabNow(): Now {
@@ -943,15 +974,16 @@
   // The question goes with the tab it was asked about, and once there are not two panes to type in.
   let askTab = ''
   $effect(() => { const tabId = activeTab?.id ?? '', n = receivers.length; if (untrack(() => askAll) && (tabId !== askTab || n < 2)) askAll = false })
-  function toggleAll() {
+  function toggleAll(opener?: HTMLElement) {
     if (typeAll) { typeAll = null; return }
     if (receivers.length < 2) return
     if (confirmedAll) { startAll(); return }
     askTab = activeTab?.id ?? ''
+    askOpener = opener
     askAll = true
     void tick().then(() => askCancel?.focus())
   }
-  function closeAsk() { askAll = false; allButton?.focus() }
+  function closeAsk() { askAll = false; askOpener?.focus() }
   function startAll() {
     askAll = false
     if (!desk || !activeTab || template || receivers.length < 2) return
@@ -998,9 +1030,10 @@
   // The Layout button's picture: the tab's panes as a small grid of cells.
   const icon = $derived(zoomed || !activeTab?.root ? [{ x: 0, y: 0, w: 1, h: 1 }] : [...treeLayout(activeTab.root).values()])
 
-  // Theatre view: the top bar and the desk header fold away, leaving the tab bar, the toolbar and the panes.
+  // Theatre view: the top bar and the status bar fold away, leaving the row and the panes.
   let theatre = $state(false)
   $effect(() => { document.documentElement.toggleAttribute('data-desk-theatre', theatre) })
+  $effect(() => { document.documentElement.toggleAttribute('data-desk-phone', phone); return () => document.documentElement.removeAttribute('data-desk-phone') })
   // An on-screen keyboard is open over a pane the person is typing in (set where the screen is fitted above it).
   let typing = $state(false)
   // That keyboard is open for the command bar: the bar stays, and gives its lines back to a terminal that is typed in.
@@ -1018,9 +1051,127 @@
   })
   $effect(() => { document.documentElement.toggleAttribute('data-desk-typing', typing); return () => document.documentElement.removeAttribute('data-desk-typing') })
 
-  // The Keys list.
-  let keysOpen = $state(false), keysDialog = $state<HTMLDialogElement>()
-  $effect(() => { if (keysOpen) keysDialog?.showModal() })
+  // The status bar is not drawn on a phone, in theatre or while an on-screen keyboard is up.
+  const foot = $derived(!phone && !theatre && !typing)
+
+  // The focused pane's tools: four are buttons in the row, or two where the tabs need the room and on a phone; ⋯ has the
+  // others in words. `fullTools` is the tools' width with all four, so having given way never makes room to come back.
+  let rowWidth = $state(0), nameWidth = $state(0), tabsWanted = $state(0), toolsWidth = $state(0), fullTools = $state(0)
+  const tight = $derived(!phone && nameWidth + tabsWanted + fullTools + 32 > rowWidth)
+  $effect(() => { if (!tight) fullTools = toolsWidth })
+  const tools = $derived(paneTools(activePane ? actionsFor[activePaneId] : undefined))
+  const inRow = $derived<ToolId[]>(phone || tight ? TIGHT_TOOLS : ROW_TOOLS)
+  const rowTools = $derived(tools.filter(t => inRow.includes(t.id)))
+  const menuTools = $derived(tools.filter(t => MENU_TOOLS.includes(t.id) || (ROW_TOOLS.includes(t.id) && !inRow.includes(t.id))))
+  const appearance = $derived(tools.find(t => t.id === 'appearance')!)
+  const paneButtons = $derived<Tool[]>([
+    ...(template ? [] : [
+      { id: 'splitRight', name: 'Split right', label: 'Split right', icon: 'splitRight', hint: $keyLabels.splitRight, off: '', run: () => void splitPane('right') },
+      { id: 'splitDown', name: 'Split down', label: 'Split down', icon: 'splitDown', hint: $keyLabels.splitDown, off: '', run: () => void splitPane('down') },
+    ] satisfies Tool[]),
+    { id: 'zoom', name: zoomed ? 'Show all panes' : 'Zoom', label: 'Zoom', icon: zoomed ? 'contract' : 'expand', hint: $keyLabels.zoom, off: ids.length > 1 ? '' : 'This tab has one pane.', pressed: !!zoomed, run: () => zoom() },
+  ])
+  /** Picks from ⋯: the menu goes and focus is back on its button before the tool runs, so what the tool opens returns it there. */
+  function pickMore(run: (opener?: HTMLElement) => void) { const opener = menu?.opener; closeMenu(true); run(opener) }
+  let paneRefs = $state<Record<string, DeskPane | undefined>>({})
+
+  // The side panel: your machines, what is running elsewhere and your saved commands. Sessions and a desk share one layout.
+  // svelte-ignore state_referenced_locally
+  const side = new SidePanel(`reet-terminal-layout:${userId}`, true)
+  const shownPanel = $derived(theatre && !phone ? 'closed' : side.view)
+  const TEMPLATE = 'This is a template. Make a desk from it first.'
+  // Until the desks have been read nobody can say which shells are on one, so none is listed.
+  const desksKnown = $derived(desks.some(d => d.id === id))
+  const onAnyDesk = $derived(new Set([...onThisDesk, ...desks.flatMap(d => d.template ? [] : d.sessions)]))
+  const rows = $derived(machineRows(machines, vms, desksKnown ? [...sessionById.values()] : [], onAnyDesk, healthUnavailable ? undefined : health, healthNow))
+  const elsewhere = $derived.by(() => {
+    if (!desksKnown) return []
+    const listed = new Set(rows.flatMap(r => r.shells.map(s => s.id))), need = (s: TerminalSession) => Number(sessionStatus(s) === 'waiting')
+    return runningElsewhere.filter(s => !listed.has(s.id)).sort((a, b) => need(b) - need(a) || b.updatedAt - a.updatedAt)
+      .map(session => ({ session, host: machineById.get(session.agentId)?.host ?? 'Unknown machine', desk: others.find(d => d.sessions.includes(session.id))?.name }))
+  })
+  let panelButton = $state<HTMLButtonElement>()
+  function toggleSide() { if (theatre) { theatre = false; side.expand() } else if (side.view === 'mini') { side.setMode('closed'); side.save() } else side.toggle() }
+  async function closePanel() { side.closeDrawer(); await tick(); panelButton?.focus() }
+  // On a phone the panel is a drawer over the desk: it goes as soon as something is picked in it.
+  const afterDrawer = async () => { if (side.view === 'drawer') { side.closeDrawer(); await tick() } }
+  // A machine with a shell on its way takes no second press, so two quick ones start one shell.
+  let starting = $state<ReadonlySet<string>>(new Set())
+  async function quickShell(agentId: string, beside = false) {
+    if (template || starting.has(agentId)) return
+    notice = ''; reopenNotice = ''
+    if (!beside && tabs.length >= MAX_TABS) { notice = `A desk holds at most ${MAX_TABS} tabs. Close one first.`; return }
+    starting = new Set([...starting, agentId])
+    const at = beside ? (['right', 'down'] as const).find(dir => !split || split.roomFor(activePaneId, dir)) ?? 'right' : 'tab'
+    const open = async (dir: string) => {
+      const pane = await createShell(agentId, dir, at, undefined, undefined, `panel ${agentId} ${beside}`)
+      await afterDrawer()
+      // The keyboard goes to the new shell, not back to the machine that was pressed.
+      if (pane) await focusPane(pane)
+    }
+    try { await open(recentFolders.get(agentId) ?? '') } catch (e) {
+      if (!(e instanceof Error) || !noFolder(e.cause)) { await afterDrawer(); notice = e instanceof Error ? e.message : READ_FAILED; return }
+      try { await open(''); reopenNotice = HOME_INSTEAD } catch (again) { await afterDrawer(); notice = again instanceof Error ? again.message : READ_FAILED }
+    } finally { starting = new Set([...starting].filter(x => x !== agentId)) }
+  }
+  function shellIn(agentId: string, opener: HTMLElement) { addingOn = agentId; adding = opener }
+  // One that is on another desk asks before it is moved.
+  let moving = $state<{ session: TerminalSession; from: { id: string; name: string } } | null>(null), bringing = false
+  async function bring(session: TerminalSession, from?: { id: string; name: string }) {
+    if (bringing || template) return
+    bringing = true; notice = ''
+    try { await afterDrawer(); await addRunning(session, from) } catch (e) { notice = e instanceof Error && e.message ? e.message : 'That session could not be added just now. Try again.' } finally { bringing = false }
+  }
+  function pickSession(session: TerminalSession) {
+    const d = deskHolding(others, session.id)
+    if (d) moving = { session, from: { id: d.id, name: d.name } }; else void bring(session)
+  }
+  async function insertCommand(command: string) { await afterDrawer(); actionsFor[activePaneId]?.insert(command) }
+
+  // The command palette: everything the desk can do, with the code its buttons and menus run.
+  let palette = $state(false)
+  $effect(() => { paletteHost.open = () => (palette = true); return () => { paletteHost.open = null } })
+  const NO_PANE = 'This desk has no pane yet.'
+  const paletteItems = $derived.by<PaletteItem[]>(() => {
+    if (!palette || !desk) return []
+    const current = desk, name = activePane ? paneName(activePane) : '', moreButton = () => section?.querySelector<HTMLElement>('.tools [aria-label="More actions"]') ?? section!
+    const act = (id: string, label: string, run: () => void, over: Partial<PaletteItem> = {}): PaletteItem => ({ id, group: 'Actions', label, run, ...over })
+    const panes = toolItems(paneButtons, $keyLabels).map(i => ({ ...i, detail: name, off: activePane ? i.off : NO_PANE }))
+    const offPhone = (items: PaletteItem[]) => phone ? [] : items
+    const newTabOff = template ? TEMPLATE : tabs.length >= MAX_TABS ? 'A desk holds at most 20 tabs.' : ''
+    return [
+      ...offPhone(panes.filter(i => i.id !== 'zoom')),
+      ...rows.map((r): PaletteItem => ({ id: `shell ${r.agentId}`, group: 'Machines', label: `New shell on ${r.host}`, icon: 'screen', off: template ? TEMPLATE : r.why, run: () => void quickShell(r.agentId) })),
+      ...toolItems(tools.filter(t => !!activeSession?.tool || t.id !== 'skills' && t.id !== 'suggested'), toolKeys($keyLabels, isMac)),
+      ...offPhone(panes.filter(i => i.id === 'zoom')),
+      ...offPhone(template ? [] : [
+        act('split-machine', 'Split on another machine…', () => chooseRemoteSplit(moreButton()), { icon: 'screen', off: !activePane ? NO_PANE : remoteMachines.length ? '' : 'No other machine can take a shell now.' }),
+        act('type-all', typeAll ? 'Stop typing in all panes' : 'Type in all panes', () => toggleAll(moreButton()), { icon: 'keyboard', key: $keyLabels.typeAll, off: allOff }),
+      ]),
+      ...offPhone(ids.length >= 2 ? PRESETS.map(p => act(`layout ${p.name}`, `Layout: ${p.label.toLowerCase()}`, () => applyPreset(p.name))) : gatherable ? GATHER.map(g => act(`gather ${g.name}`, g.label, () => gather(g.name))) : []),
+      ...offPhone(gatherable ? [act('combine', 'Combine tabs…', () => { combining = moreButton() })] : []),
+      act('new-shell', 'New shell…', () => { adding = moreButton() }, { key: $keyLabels.newTab, off: newTabOff }),
+      act('agent', 'Start an agent…', () => void openAgent(moreButton()), { off: newTabOff }),
+      act('running', 'Add a running session…', () => { addingRunning = moreButton() }, { off: newTabOff }),
+      act('close-pane', 'Close the pane…', () => { if (activeTab && activePaneId) askClose(activeTab.id, activePaneId) }, { key: $keyLabels.closePane, detail: name, off: activePane ? '' : NO_PANE }),
+      act('side', 'Show or hide the side panel', () => toggleSide(), { icon: 'panel' }),
+      ...offPhone([act('theatre', theatre ? 'Exit theatre view' : 'Theatre view', () => { theatre = !theatre }, { icon: 'theatre' })]),
+      act('keys', 'Keyboard shortcuts', () => { keysOpen = true }, { icon: 'keyboard', key: $keyLabels.keys }),
+      act('rename', 'Rename this desk', () => ondesk('rename', current), { detail: current.name }),
+      act('duplicate', 'Duplicate this desk', () => ondesk('duplicate', current), { detail: current.name }),
+      act('template', 'Save this desk as a template', () => ondesk('template', current), { detail: current.name }),
+      act('all', 'All desks', onlist),
+      act('new', 'New desk', onnew),
+    ]
+  })
+  /** A desk Jump finds opens here, without reading the page again. */
+  function openPlace(row: JumpItem) {
+    const to = row.kind === 'desk' ? desks.find(d => row.href === `/desks/${encodeURIComponent(d.id)}`) : undefined
+    if (to) onopen(to.id)
+    return !!to
+  }
+
+  let keysOpen = $state(false)
 
   // The desk's keys, caught in the capture phase so the terminal never sees them. None is a plain shell key.
   // A text field keeps its keys (a rename, a search, the top bar): there Alt+Shift selects by word or types a letter on a
@@ -1031,13 +1182,14 @@
     return target instanceof HTMLInputElement || target instanceof HTMLSelectElement || !!target.closest('[contenteditable]:not([contenteditable="false"])')
   }
   function onKey(event: KeyboardEvent) {
-    const k = deskKey(event)
-    if (!k || !desk || typingIn(event.target)) return
+    const k = deskKey(event, $shortcuts)
+    // The palette opens from a field too: that is where a chat or a rename leaves the keyboard.
+    if (!k || !desk || k !== 'palette' && typingIn(event.target)) return
     // A tab chord with no tab to go to is left to the shell: Alt+Shift+digit and [ ] are readline's M-! … M-* and M-{ M-}.
     if (typeof k === 'object' ? !tabs[k.tab - 1] : (k === 'prevTab' || k === 'nextTab') && tabs.length < 2) return
     // Held down, only the focus arrows repeat: a held Alt+Shift+D must not start shell after shell.
     if (event.repeat && !(typeof k === 'string' && k.startsWith('focus'))) { event.preventDefault(); event.stopPropagation(); return }
-    if (closing || adding || keysOpen || document.querySelector('dialog[open]')) return
+    if (closing || adding || keysOpen || palette || document.querySelector('dialog[open]')) return
     event.preventDefault()
     event.stopPropagation()
     if (typeof k === 'object') { const t = tabs[k.tab - 1]; if (t) void selectTabAndFocus(t.id); return }
@@ -1051,6 +1203,9 @@
       case 'prevTab': if (tabs.length > 1) void selectTabAndFocus(tabs[(at - 1 + tabs.length) % tabs.length].id); break
       case 'nextTab': if (tabs.length > 1) void selectTabAndFocus(tabs[(at + 1) % tabs.length].id); break
       case 'commandBar': commandBar?.focus(); break
+      case 'typeAll': if (!phone && !template && !allOff) toggleAll(document.activeElement as HTMLElement); break
+      case 'keys': keysOpen = true; break
+      case 'palette': palette = true; break
       default: {
         if (!activeTab?.root || !activePaneId || zoomed) return
         const dir = k === 'focusLeft' ? 'left' : k === 'focusRight' ? 'right' : k === 'focusUp' ? 'up' : 'down'
@@ -1064,65 +1219,82 @@
 
 <svelte:window onkeydowncapture={onKey} />
 
-<section class="desk-screen" class:theatre class:typing bind:this={section} aria-label={desk ? `Desk ${desk.name}` : 'Desk'}>
+<section class="desk-screen" class:phone class:typing bind:this={section} aria-label={desk ? `Desk ${desk.name}` : 'Desk'}>
   {#if failure}
     <div class="gone"><p role="alert">{failure}</p><div class="acts">{#if failure === READ_FAILED}<button type="button" class="btn primary" onclick={() => start(id)}>Try again</button>{/if}<button type="button" class="btn" onclick={onlist}>All desks</button></div></div>
   {:else if !desk}
-    <div class="dhead"><span class="loading" role="status">Opening the desk…</span></div>
+    <div class="drow"><span class="loading" role="status">Opening the desk…</span></div>
   {:else}
-    <header class="dhead" data-keeps-focus>
-      <button type="button" class="btn quiet desk-back" aria-label="All desks" title="All desks" onclick={onlist}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 3 5.5 8l5 5"/></svg></button>
-      <button type="button" class="dname" aria-haspopup="menu" aria-expanded={menu?.kind === 'switch'} aria-label={`${desk.name}, switch desk`} onclick={event => openMenu('switch', event)}>
+    {#snippet tabBar()}
+      <DeskTabs {tabs} active={activeTab?.id ?? ''} {panelId} {waiting} bind:wanted={tabsWanted} full={tabs.length >= MAX_TABS} adding={!template} menuOpen={menu?.kind === 'add'}
+        onselect={select}
+        onrename={(tab, name) => change({ kind: 'renameTab', tab, name })}
+        oncolour={(tab, colour) => change({ kind: 'colourTab', tab, colour })}
+        onduplicate={duplicateTab}
+        onclose={tabId => askClose(tabId)}
+        onreorder={ids => change({ kind: 'reorderTabs', ids })}
+        onnew={openAdd} />
+    {/snippet}
+    {@const plainOff = template ? TEMPLATE : ''}
+    {@const machine = activePane && !template ? machineById.get(activePane.host) : undefined}
+    {#snippet counts()}<span>{plural(tabs.length, 'tab')} · {plural(hosts.size, 'machine')}</span>{/snippet}
+    {#snippet readings(stacked: boolean, own?: import('svelte').Snippet)}
+      <StatusBar {stacked} host={machine?.host ?? (ready ? 'Unknown machine' : 'Finding machine…')} dir={dirLabel(startDir)}
+        health={health?.machines.find(m => m.agentId === activePane?.host)} now={healthNow}
+        unavailable={healthUnavailable || !machine?.ready} facts={activePane && !template ? undefined : counts} children={own} />
+    {/snippet}
+    {#snippet drawerReadings()}{@render readings(true)}{/snippet}
+    <div class="frame" class:docked={shownPanel === 'docked' || shownPanel === 'mini'} class:resizing={side.resizing} bind:clientWidth={side.bodyWidth} style={`--panel-width:${shownPanel === 'mini' ? MINI_WIDTH : side.width}px`}>
+    {#if shownPanel !== 'closed'}
+      <DeskPanel layout={shownPanel} {rows} {starting} off={plainOff} {elsewhere} canInsert={!template && !!actionsFor[activePaneId]?.live} nav={phone ? nav : []} readings={phone ? drawerReadings : undefined}
+        {onlist} onclose={() => void closePanel()} onexpand={() => { side.expand(); panelButton?.focus() }}
+        onshell={agentId => void quickShell(agentId)} onsplit={phone || !activePane ? undefined : agentId => void quickShell(agentId, true)}
+        onfolder={shellIn} onagent={(agentId, opener) => void openAgent(opener, agentId)} onopen={pickSession} onrefused={why => { void afterDrawer(); notice = why }}
+        oninsert={command => void insertCommand(command)} onlibrary={!template && actionsFor[activePaneId] ? () => { void afterDrawer().then(() => actionsFor[activePaneId]?.commands()) } : undefined} />
+      {#if shownPanel === 'drawer'}<div class="scrim" aria-hidden="true" onclick={() => void closePanel()}></div>
+      {:else}
+        <PanelResizer value={shownPanel === 'mini' ? MINI_WIDTH : side.width} min={MINI_WIDTH} max={side.max} resetValue={PANEL_DEFAULT}
+          label="Resize the side panel" controls="desk-panel" mode="inline" minText="Mini rail" snap={{ value: MINI_WIDTH, below: SNAP_TO_MINI, restore: PANEL_MIN }}
+          onchange={width => side.setWidth(width)} oncommit={width => side.commitWidth(width)} onresizing={active => (side.resizing = active)} />
+      {/if}
+    {/if}
+    <div class="main" inert={shownPanel === 'drawer'}>
+    <header class="drow" bind:clientWidth={rowWidth}>
+      <button type="button" class="more side" bind:this={panelButton} data-keeps-focus aria-label="Side panel" title={side.open || side.view === 'mini' ? 'Hide machines, sessions and commands' : 'Show machines, sessions and commands'} aria-controls="desk-panel" aria-expanded={shownPanel !== 'closed'}
+        onclick={toggleSide}><TerminalIcon name="panel" /></button>
+      <button type="button" class="dname" bind:offsetWidth={nameWidth} data-keeps-focus aria-haspopup="menu" aria-expanded={menu?.kind === 'switch'} aria-label={`${desk.name}, switch desk`} title={`${desk.name} · ${plural(tabs.length, 'tab')} · ${plural(hosts.size, 'machine')}`} onclick={event => openMenu('switch', event)}>
         <span class="sw" style={`--swatch:${projectColourHex(desk.colour)}`} aria-hidden="true"></span>
         <h1>{desk.name}</h1><span class="chev" aria-hidden="true">▾</span>
       </button>
-      <span class="sub">{plural(tabs.length, 'tab')} · {plural(hosts.size, 'machine')} · <span class="save" data-save={saveState} role="status">{saveWord}</span></span>
-      <span class="sp"></span>
-      {#if reopenList.length >= 2 || reopeningAll}
-        <button type="button" class="btn primary" disabled={reopeningAll} aria-busy={reopeningAll || undefined} onclick={() => void reopenAll()}>{reopeningAll ? 'Reopening…' : `Reopen all (${reopenList.length})`}</button>
-      {/if}
-      {#if !phone && activeTab}
-        <button type="button" class="btn lay" aria-haspopup="menu" aria-expanded={menu?.kind === 'layout'} disabled={ids.length < 2 && !gatherable}
-          title={ids.length < 2 && !gatherable ? 'Layouts arrange the panes of a tab. Split this tab first.' : undefined} onclick={event => openMenu('layout', event)}>
-          <span class="lay-icon" aria-hidden="true">{#each icon as r, i (i)}<i style={`left:${r.x * 100}%;top:${r.y * 100}%;width:${r.w * 100}%;height:${r.h * 100}%`}></i>{/each}</span>Layout
-        </button>
-        {#if !template}
-          {@const needs = !typeAll && receivers.length < 2}
-          <button type="button" class="btn all" class:on={!!typeAll} bind:this={allButton} aria-pressed={!!typeAll} aria-expanded={askAll}
-            disabled={needs} title={needs ? 'Needs two or more live panes on this tab.' : undefined} aria-describedby={needs ? `${panelId}-all-why` : undefined}
-            onclick={toggleAll}>Type in all panes</button>
-          {#if needs}<span class="vh" id={`${panelId}-all-why`}>Needs two or more live panes on this tab.</span>{/if}
+      {#if !phone}<span class="rule" aria-hidden="true"></span>{@render tabBar()}{/if}
+      <div class="tools" role="toolbar" bind:offsetWidth={toolsWidth} aria-label={activePane ? `Terminal tools for ${paneName(activePane)}` : 'Desk tools'}>
+        {#if activePane}
+          <PaneToolButtons tools={rowTools} />
+          {#if !phone}<span class="rule" aria-hidden="true"></span><PaneToolButtons tools={paneButtons} />{/if}
         {/if}
-      {/if}
-      {#if askAll}
-        <div class="ask" role="dialog" aria-labelledby={`${panelId}-all`} aria-describedby={`${panelId}-all-body`} tabindex="-1"
-          onkeydown={event => { if (event.key === 'Escape') { event.preventDefault(); closeAsk() } }}>
-          <h2 id={`${panelId}-all`}>Type in all panes?</h2>
-          <p id={`${panelId}-all-body`}>Everything you type, paste or send from Compose goes to all {receivers.length} live panes on this tab until you turn it off or change tab.</p>
-          <div class="actions">
-            <button type="button" class="btn quiet" bind:this={askCancel} onclick={closeAsk}>Cancel</button>
-            <button type="button" class="btn primary" onclick={startAll}>Type in all {receivers.length}</button>
-          </div>
-        </div>
-      {/if}
-      <button type="button" class="btn icon" aria-label="Desk menu" aria-haspopup="menu" aria-expanded={menu?.kind === 'desk'} onclick={event => openMenu('desk', event)}>⋮</button>
+        {#if !phone && activeTab}
+          <button type="button" class="btn lay" class:tight aria-label="Layout" aria-haspopup="menu" aria-expanded={menu?.kind === 'layout'} disabled={ids.length < 2 && !gatherable}
+            title={ids.length < 2 && !gatherable ? 'Layouts arrange the panes of a tab. Split this tab first.' : 'Layout'} onclick={event => openMenu('layout', event)}>
+            <span class="lay-icon" aria-hidden="true">{#each icon as r, i (i)}<i style={`left:${r.x * 100}%;top:${r.y * 100}%;width:${r.w * 100}%;height:${r.h * 100}%`}></i>{/each}</span><span class="word">Layout</span>
+          </button>
+        {/if}
+        {#if theatre && !phone}<button type="button" class="btn lay" onclick={event => { (event.currentTarget.nextElementSibling as HTMLElement).focus(); theatre = false }}>Exit theatre view</button>{/if}
+        <button type="button" class="more" aria-label="More actions" title="More actions" aria-haspopup="menu" aria-expanded={menu?.kind === 'more'} onclick={event => openMenu('more', event)}>⋯</button>
+      </div>
     </header>
+    {#if phone}<div class="strip">{@render tabBar()}</div>{/if}
     {#if template}
       {@const current = desk}
       <p class="notice tpl" role="status"><span>This is a template. Make a desk from it to start shells.</span> <button type="button" class="btn primary" onclick={() => onfromtemplate(current)}>New desk from this template</button></p>
     {/if}
-    {#if saveState === 'unsaved' || saveState === 'refused'}<p class="mobile-save" role="status">{saveWord}</p>{/if}
+    {#if !foot && (saveState === 'unsaved' || saveState === 'refused')}<p class="unsaved" role="status">{saveWord}</p>{/if}
     {#if saveState === 'stale'}<p class="notice" role="status">This desk was changed in another window. Showing the latest.</p>{/if}
+    {#if reopenList.length >= 2 || reopeningAll}
+      <p class="notice done">{reopeningAll ? 'Reopening the shells on this desk, one at a time.' : `${reopenList.length} shells on this desk have stopped.`}
+        <button type="button" class="btn primary" disabled={reopeningAll} aria-busy={reopeningAll || undefined} onclick={() => void reopenAll()}>{reopeningAll ? 'Reopening…' : `Reopen all (${reopenList.length})`}</button></p>
+    {/if}
     {#if reopenNotice}<p class="notice done" role="status">{reopenNotice} <button type="button" class="btn quiet" onclick={() => (reopenNotice = '')}>Dismiss</button></p>{/if}
     {#if notice}<p class="notice bad" role="alert">{notice} <button type="button" class="btn quiet" onclick={() => (notice = '')}>Dismiss</button></p>{/if}
-    <DeskTabs {tabs} active={activeTab?.id ?? ''} {panelId} {waiting} full={tabs.length >= MAX_TABS} adding={!template} menuOpen={menu?.kind === 'add'}
-      onselect={select}
-      onrename={(tab, name) => change({ kind: 'renameTab', tab, name })}
-      oncolour={(tab, colour) => change({ kind: 'colourTab', tab, colour })}
-      onduplicate={duplicateTab}
-      onclose={tabId => askClose(tabId)}
-      onreorder={ids => change({ kind: 'reorderTabs', ids })}
-      onnew={openAdd} />
     {#if typeAll}<p class="stripe" role="status">Typing in {typeAll.set.length} panes on this tab. Turns off when you change tab.</p>{/if}
     {#if phone && activeTab && ids.length > 1}
       <div class="chips" role="group" aria-label="Panes on this tab">
@@ -1130,24 +1302,13 @@
           {@const p = activeTab.panes[pid]}
           {@const machine = machineById.get(p.host)}
           {@const state = ready ? paneState(p, sessionById.get(p.session), machine ? { online: machine.ready } : undefined, { conflict: false, down: false }, failures[pid]?.kind) : 'live'}
-          {@const status = state === 'live' || state === 'empty' ? '' : PANE_CARDS[state].tag}
+          {@const held = sessionById.get(p.session)}
+          {@const status = state !== 'live' ? PANE_CARDS[state].tag : held && sessionStatus(held) === 'waiting' ? 'Waiting' : ''}
           <button type="button" class="chip" aria-pressed={pid === activePaneId} style={`--pc:${projectColourHex(p?.colour || activeTab.colour) || 'var(--line-strong)'}`} onclick={() => void focusPane(pid)}>
             <span class="chip-copy"><strong class="chip-host">{machine?.host ?? 'Unknown machine'}</strong><span class="chip-name">{paneName(p)}{status ? ` · ${status}` : ''}</span></span>
           </button>
         {/each}
       </div>
-    {/if}
-    {#if activeTab && activePane && !typing}
-      <DeskToolbar name={paneName(activePane)} actions={actionsFor[activePaneId]} splits={!phone && !template} zoomed={!!zoomed} {theatre}
-        canZoom={ids.length > 1} onsplit={dir => void splitPane(dir)} onremoteSplit={remoteMachines.length ? chooseRemoteSplit : undefined} onzoom={() => zoom()} ontheatre={() => (theatre = !theatre)} />
-      {#if !template}
-        {@const machine = machineById.get(activePane.host)}
-        {#key activePane.host}
-          <DeskTarget host={machine?.host ?? (ready ? 'Unknown machine' : 'Finding machine…')} dir={dirLabel(startDir)}
-            health={health?.machines.find(m => m.agentId === activePane.host)} now={healthNow}
-            unavailable={healthUnavailable || !machine?.ready} />
-        {/key}
-      {/if}
     {/if}
     <div class="area" id={panelId} role="tabpanel" aria-labelledby={activeTab ? `desk-tab-${activeTab.id}` : undefined}>
       {#if activeTab && activePane}
@@ -1163,7 +1324,7 @@
             {@const p = t.panes[pid]}
             {#if p}
               {@const next = continuation(p)}
-              <DeskPane tab={t} pane={p} session={p.session ? sessionById.get(p.session) : undefined} machine={machineById.get(p.host)} {ready} arrived={arrived === pid}
+              <DeskPane bind:this={paneRefs[pid]} tab={t} pane={p} session={p.session ? sessionById.get(p.session) : undefined} machine={machineById.get(p.host)} {ready} arrived={arrived === pid}
                 failure={failures[pid]?.kind} error={failures[pid]?.message ?? ''} busy={!!reopening[pid]} canContinue={!!next} continueChat={next?.chat === true}
                 onreopen={kind => paneAct(pid, kind)}
                 startup={p.start && p.session && offered[pid] === p.session ? p.start : ''}
@@ -1192,10 +1353,34 @@
         <div class="empty">
           <h2>{tabs.length ? 'This tab is empty.' : 'Nowt on this desk yet.'}</h2>
           <p>{tabs.length ? 'A tab holds a shell on one of your machines, in the folder you choose.' : 'A desk is saved to your account, so it shows in another browser.'}</p>
-          {#if !template}<button type="button" class="btn primary" disabled={tabs.length >= MAX_TABS} title="New tab · Alt+Shift+T" onclick={event => (adding = event.currentTarget as HTMLElement)}>New shell…</button>{/if}
+          {#if !template}<button type="button" class="btn primary" disabled={tabs.length >= MAX_TABS} title={`New tab · ${$keyLabels.newTab}`} onclick={event => (adding = event.currentTarget as HTMLElement)}>New shell…</button>{/if}
         </div>
       {/if}
     </div>
+    {#if askAll}
+      <div class="ask" role="dialog" aria-labelledby={`${panelId}-all`} aria-describedby={`${panelId}-all-body`} tabindex="-1"
+        onkeydown={event => { if (event.key === 'Escape') { event.preventDefault(); closeAsk() } }}>
+        <h2 id={`${panelId}-all`}>Type in all panes?</h2>
+        <p id={`${panelId}-all-body`}>Everything you type, paste or send from Compose goes to all {receivers.length} live panes on this tab until you turn it off or change tab.</p>
+        <div class="actions">
+          <button type="button" class="btn quiet" bind:this={askCancel} onclick={closeAsk}>Cancel</button>
+          <button type="button" class="btn primary" onclick={startAll}>Type in all {receivers.length}</button>
+        </div>
+      </div>
+    {/if}
+    </div>
+    </div>
+    {#if foot}
+      {#snippet own()}
+        {#if activeTab && !template}
+          <button type="button" class="all" class:on={!!typeAll} aria-pressed={!!typeAll} aria-expanded={askAll} disabled={!!allOff} title={allOff || undefined}
+            aria-describedby={allOff ? `${panelId}-all-why` : undefined} onclick={event => toggleAll(event.currentTarget)}>Type in all panes</button>
+          {#if allOff}<span class="vh" id={`${panelId}-all-why`}>{allOff}</span>{/if}
+        {/if}
+        <span class="save" data-save={saveState} role="status">{saveWord}</span>
+      {/snippet}
+      {@render readings(false, own)}
+    {/if}
   {/if}
 </section>
 
@@ -1235,30 +1420,46 @@
     {/if}
     {#if gatherable}<button type="button" role="menuitem" aria-haspopup="dialog" onclick={() => { const opener = menu?.opener ?? null; closeMenu(false); combining = opener }}>Combine tabs…</button>{/if}
   </DeskMenu>
-{:else if menu?.kind === 'desk' && desk}
+{:else if menu?.kind === 'more' && desk}
   {@const current = desk}
-  <DeskMenu x={menu.x} y={menu.y} label="Desk menu" opener={menu.opener} onclose={closeMenu} colour={current.colour} oncolour={c => void colourDesk(c)}>
-    <button type="button" role="menuitem" onclick={() => { closeMenu(false); ondesk('rename', current) }}>Rename</button>
-    <button type="button" role="menuitem" onclick={() => { closeMenu(false); ondesk('duplicate', current) }}>Duplicate</button>
-    <button type="button" role="menuitem" onclick={() => { closeMenu(false); ondesk('template', current) }}>Save as template</button>
-    <button type="button" role="menuitem" onclick={() => { closeMenu(false); keysOpen = true }}>Keys</button>
-    <button type="button" role="menuitem" class="danger" onclick={() => { closeMenu(false); ondesk('delete', current) }}>Delete</button>
+  <DeskMenu x={menu.x} y={menu.y} label="More actions" wide opener={menu.opener} onclose={closeMenu} colour={current.colour} oncolour={c => void colourDesk(c)}>
+    {#if activePane}
+      <div role="group" aria-label="This pane">
+        <span class="label" aria-hidden="true">This pane</span>
+        {#if phone}<button type="button" role="menuitem" aria-haspopup="menu" onclick={() => pickMore(opener => { if (opener) paneRefs[activePaneId]?.openActions(opener) })}>Pane actions…</button>{/if}
+        {#each menuTools as tool (tool.id)}
+          {#if tool.pressed === undefined}<button type="button" role="menuitem" disabled={!!tool.off} title={tool.off || tool.hint} onclick={() => pickMore(tool.run)}>{tool.label}</button>
+          {:else}<button type="button" role="menuitemcheckbox" aria-checked={tool.pressed} disabled={!!tool.off} title={tool.off || tool.hint} onclick={() => pickMore(tool.run)}>{#if tool.pressed}<span aria-hidden="true">✓</span>{/if}{tool.label}</button>{/if}
+        {/each}
+      </div>
+    {/if}
+    <div role="group" aria-label="View">
+      <span class="label" aria-hidden="true">View</span>
+      <button type="button" role="menuitem" aria-haspopup="dialog" onclick={() => pickMore(() => (palette = true))}>Commands</button>
+      {#if !phone && !template}
+        {#if activePane && remoteMachines.length}<button type="button" role="menuitem" aria-haspopup="dialog" onclick={() => pickMore(opener => { if (opener) chooseRemoteSplit(opener) })}>Split on another machine…</button>{/if}
+        {#if activeTab}<button type="button" role="menuitemcheckbox" aria-checked={!!typeAll} disabled={!!allOff} title={allOff || undefined} onclick={() => pickMore(toggleAll)}>{#if typeAll}<span aria-hidden="true">✓</span>{/if}Type in all panes</button>{/if}
+      {/if}
+      {#if !phone}<button type="button" role="menuitem" onclick={() => pickMore(() => (theatre = !theatre))}>{theatre ? 'Exit theatre view' : 'Theatre view'}</button>{/if}
+      <button type="button" role="menuitem" aria-haspopup="dialog" disabled={!!appearance.off} title={appearance.off || appearance.hint} onclick={() => pickMore(appearance.run)}>Appearance</button>
+      <button type="button" role="menuitem" aria-haspopup="dialog" onclick={() => pickMore(() => (keysOpen = true))}>Keyboard shortcuts</button>
+    </div>
+    <div role="group" aria-label="This desk">
+      <span class="label" aria-hidden="true">This desk</span>
+      <button type="button" role="menuitem" onclick={() => { closeMenu(false); ondesk('rename', current) }}>Rename</button>
+      <button type="button" role="menuitem" onclick={() => { closeMenu(false); ondesk('duplicate', current) }}>Duplicate</button>
+      <button type="button" role="menuitem" onclick={() => { closeMenu(false); ondesk('template', current) }}>Save as template</button>
+      <button type="button" role="menuitem" class="danger" onclick={() => { closeMenu(false); ondesk('delete', current) }}>Delete</button>
+    </div>
   </DeskMenu>
 {/if}
 
-{#if keysOpen}
-  <dialog bind:this={keysDialog} class="keys" use:shell={{ sheet: 'bottom' }} aria-labelledby={`${panelId}-keys`} onclose={() => (keysOpen = false)}>
-    <div class="box" data-shell-card>
-      <h2 id={`${panelId}-keys`}>Keys</h2>
-      <p>They work anywhere on a desk, in a terminal too. None of them is a key your shell uses.</p>
-      <dl>{#each DESK_KEYS as item (item.keys)}<dt><kbd>{item.keys}</kbd></dt><dd>{item.label}</dd>{/each}</dl>
-      <h3>Terminal</h3>
-      <dl>{#each TERMINAL_KEYS as item (item.keys)}<dt><kbd>{item.keys}</kbd></dt><dd>{item.label}</dd>{/each}</dl>
-      <p>Type in all panes sends what you type, paste or send from Compose to every live pane on the tab. Run, Commands, Prompts, Attach and Interrupt stay with the focused pane.</p>
-      <div class="actions" data-shell-foot><button type="button" class="btn primary" onclick={() => keysDialog?.close()}>Done</button></div>
-    </div>
-  </dialog>
+{#if palette}
+  <CommandPalette actions={paletteItems} oninsert={command => void insertCommand(command)} insertOff={template ? TEMPLATE : actionsFor[activePaneId]?.live ? '' : 'This pane has no terminal running.'}
+    own={openPlace} onclose={() => (palette = false)} />
 {/if}
+
+{#if keysOpen}<ShortcutsDialog onclose={() => (keysOpen = false)} />{/if}
 
 {#if combining && activeTab}
   <CombineTabsDialog name={activeTab.name || 'Untitled'} room={MAX_PANES - ids.length} limit={MAX_PANES} tabs={otherTabs}
@@ -1268,8 +1469,14 @@
   <ClosePaneDialog name={closing.name} host={closing.host} count={closing.live.length} removes={removeOnClose} onend={() => void endAndClose()} ontakeoff={takeOff} oncancel={() => (closing = null)} />
 {/if}
 
+{#if moving}
+  {@const m = moving}
+  <ConfirmDialog title={`Move “${m.session.title}” here?`} body={`It is on “${m.from.name}” now. Moving it closes its pane on that desk; a tab’s only pane stays, empty.`} confirmLabel="Move here"
+    onconfirm={() => { void bring(m.session, m.from); moving = null }} oncancel={() => (moving = null)} />
+{/if}
+
 {#if adding}
-  <NewTabDialog {machines} agentId={startAgent} dir={startDir} projects={addingProjects} beside={!phone && !template && !!activeTab && ids.length > 0 && ids.length < MAX_PANES} oncreate={createShell} onclose={() => void closeNewTab()} />
+  <NewTabDialog {machines} agentId={addingOn || startAgent} dir={addingOn ? recentFolders.get(addingOn) ?? '' : startDir} projects={addingProjects} beside={!phone && !template && !!activeTab && ids.length > 0 && ids.length < MAX_PANES} oncreate={createShell} onclose={() => void closeNewTab()} />
 {/if}
 
 {#if remoteSplit}
@@ -1280,7 +1487,7 @@
 {/if}
 
 {#if agentStart}
-  <StartAgentDialog {machines} snapshot={undefined} projects={agentStart.projects} initialAgent={startAgent} projectId={agentStart.projectId} opener={agentStart.opener} vms={true}
+  <StartAgentDialog {machines} snapshot={undefined} projects={agentStart.projects} initialAgent={agentStart.host} projectId={agentStart.projectId} opener={agentStart.opener} vms={true}
     onstarted={agentStarted} onsignedout={onsignedout} onclose={() => { const o = agentStart?.opener; agentStart = null; o?.focus() }} />
 {/if}
 
@@ -1300,60 +1507,67 @@
 {/if}
 
 <style>
-  .desk-screen { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
-  .dhead { position: relative; flex: none; display: flex; align-items: center; gap: 12px; padding: 8px 14px; border-bottom: 1px solid var(--line-soft); min-height: 52px; }
-  .dname { display: flex; align-items: center; gap: 8px; min-height: 40px; min-width: 0; padding: 4px 8px; margin-left: -8px; border: 0; border-radius: 8px; background: none; color: var(--ink); cursor: pointer; }
+  .desk-screen { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+  .frame { position: relative; flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+  .frame.docked { grid-template-columns: var(--panel-width) 8px minmax(0, 1fr); }
+  /* The line between the panel and the panes is this one, past the handle, so the rows' own lines meet it. */
+  .frame.docked .main { border-left: 1px solid var(--line-soft); }
+  .frame.resizing { cursor: col-resize; user-select: none; }
+  .main { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .scrim { position: absolute; inset: 0; z-index: 40; background: var(--scrim); }
+  .drow { position: relative; flex: none; display: flex; align-items: center; gap: 4px; box-sizing: border-box; height: 44px; padding: 0 6px; border-bottom: 1px solid var(--line-soft); }
+  /* The tabs give up width first (they scroll), so the name is cut only once they have next to none. */
+  .drow :global(.bar) { flex: 0 1000 auto; min-width: 96px; }
+  .dname { flex: 0 1 auto; display: flex; align-items: center; gap: 8px; min-height: 32px; min-width: 0; max-width: 240px; padding: 2px 8px; border: 0; border-radius: 6px; background: none; color: var(--ink); cursor: pointer; }
   .dname:hover { background: var(--line-soft); }
-  .dname h1 { margin: 0; font: 600 1.0625rem/1.2 var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dname h1 { margin: 0; font: 600 15px/1.3 var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .chev { color: var(--muted); }
   .sw { width: 10px; height: 10px; border-radius: 3px; flex: none; background: var(--swatch); border: 1px solid var(--line-strong); }
-  .sub { color: var(--faint); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-  .save[data-save='unsaved'] { color: var(--warn); }
-  .sp { margin-left: auto; }
-  .btn.icon { min-width: 40px; padding: 6px 10px; }
-  @media (pointer: coarse) { .dname, .btn.icon, .btn.lay, .btn.all { min-height: 44px; } .btn.icon { min-width: 44px; } }
+  .rule { flex: none; width: 1px; height: 18px; margin: 0 4px; background: var(--line); }
+  .tools { flex: none; display: flex; align-items: center; gap: 2px; margin-left: auto; }
+  .tools .btn { min-height: 30px; padding: 0 10px; border-color: var(--line); border-radius: 6px; font-size: 14px; white-space: nowrap; }
+  .more { flex: none; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--ink-soft); font-size: 18px; line-height: 1; cursor: pointer; }
+  .more:hover, .more[aria-expanded='true'] { color: var(--ink); background: var(--tint); }
+  .strip { flex: none; height: 44px; padding: 0 6px; border-bottom: 1px solid var(--line-soft); }
+  .save[data-save='unsaved'], .save[data-save='refused'] { color: var(--warn); }
+  @media (pointer: coarse) { .drow { height: 48px; } .dname, .tools .btn { min-height: 44px; } .more { width: 44px; height: 44px; } }
   .notice { flex: none; margin: 0; padding: 6px 14px; background: color-mix(in srgb, var(--info) 14%, var(--bg)); border-bottom: 1px solid var(--line-soft); color: var(--ink); font-size: 14px; }
   .notice.done { display: flex; align-items: center; gap: 8px; }
   .notice.tpl { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
   .notice.bad { background: color-mix(in srgb, var(--bad) 12%, var(--bg)); display: flex; align-items: center; gap: 8px; }
   .area { flex: 1; min-height: 0; display: flex; padding: 0; background: var(--line-soft); }
-  /* Type in all panes: amber while on, with a stripe under the tab bar and "Receiving" in each pane it reaches. */
-  .btn.all.on { background: color-mix(in srgb, var(--warn) 18%, var(--card)); border-color: var(--warn); color: var(--warn); font-weight: 600; }
+  /* Type in all panes: filled while on, with a stripe over the panes and "Receiving" in each pane it reaches. */
+  .all { height: 24px; padding: 0 8px; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--muted); font: inherit; font-size: 14px; white-space: nowrap; cursor: pointer; }
+  .all:hover:not(:disabled) { color: var(--ink); background: var(--line-soft); }
+  .all:disabled { opacity: 0.6; cursor: default; }
+  .all.on, .all.on:hover:not(:disabled) { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+  @media (pointer: coarse) { .all { height: 44px; } }
   .stripe { flex: none; margin: 0; padding: 4px 14px; background: color-mix(in srgb, var(--warn) 16%, var(--bg)); border-bottom: 1px solid var(--warn); color: var(--warn); font-size: 14px; font-weight: 600; }
-  .ask { position: absolute; z-index: 20; top: calc(100% - 4px); right: 14px; width: min(360px, calc(100vw - 32px)); padding: 16px; background: var(--card-raised); border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: var(--shadow); }
+  .ask { position: absolute; z-index: 20; bottom: 8px; right: 14px; width: min(360px, calc(100vw - 32px)); padding: 16px; background: var(--card-raised); border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: var(--shadow); }
   .ask h2 { margin: 0; font: 600 1.125rem/1.2 var(--sans); }
   .ask p { margin: 6px 0 0; color: var(--muted); font-size: 14px; }
   .ask .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
-  .btn.lay { display: inline-flex; align-items: center; gap: 7px; }
+  .btn.lay { gap: 7px; }
+  .btn.lay.tight .word { display: none; }
   .lay-icon { position: relative; width: 16px; height: 12px; flex: none; }
   .lay-icon i { position: absolute; box-sizing: border-box; border: 0.75px solid var(--card); border-radius: 1.5px; background: currentColor; opacity: 0.85; }
   /* The phone's pane switcher: the pane names as chips under the tab bar. */
-  .chips { flex: none; display: flex; gap: 6px; padding: 6px 10px; overflow-x: auto; border-bottom: 1px solid var(--line-soft); scrollbar-width: none; }
+  .chips { flex: none; display: flex; gap: 6px; padding: 2px 6px; overflow-x: auto; border-bottom: 1px solid var(--line-soft); scrollbar-width: none; }
   .chip { flex: none; display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--muted); font: inherit; font-size: 14px; white-space: nowrap; cursor: pointer; }
   .chip-copy { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.25; }
   .chip-host { color: var(--ink); font-size: 14px; }
   .chip-name { color: var(--muted); }
-  .desk-back, .mobile-save { display: none; }
-  .desk-back svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; }
-  .mobile-save { margin: 0; padding: 4px 10px; color: var(--warn); background: var(--card); border-bottom: 1px solid var(--line-soft); font-size: 14px; }
+  .unsaved { flex: none; margin: 0; padding: 4px 10px; color: var(--warn); background: var(--card); border-bottom: 1px solid var(--line-soft); font-size: 14px; }
   .chip::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--pc); flex: none; }
   .chip[aria-pressed='true'] { border-color: var(--pc); color: var(--ink); background: color-mix(in srgb, var(--pc) 20%, var(--card)); }
-  /* Theatre: the top bar (App's .site-header) and the desk header fold away; the tab bar, toolbar and panes stay. */
-  .theatre .dhead { display: none; }
-  :global(html[data-desk-theatre] .site-header) { display: none; }
-  /* Typing with an on-screen keyboard open: the same two fold away, and the toolbar is not shown, until the keyboard closes. */
-  .typing .dhead { display: none; }
-  :global(html[data-desk-typing] .site-header) { display: none; }
-  .keys { max-width: min(460px, calc(100vw - 32px)); padding: 0; border: 0; background: transparent; color: var(--ink); }
-  .keys::backdrop { background: var(--scrim); }
-  .keys .box { padding: 24px; background: var(--card-raised); border: 1px solid var(--line-strong); border-radius: 16px; box-shadow: var(--shadow); }
-  .keys h2 { margin: 0; font: 600 1.5rem/1.15 var(--serif); }
-  .keys h3 { margin: 20px 0 0; font: 600 1rem/1.15 var(--serif); }
-  .keys p { margin: 8px 0 0; color: var(--muted); }
-  .keys dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 16px 0 0; }
-  .keys dt, .keys dd { margin: 0; }
-  .keys kbd { font: 14px var(--mono); color: var(--ink-soft); white-space: nowrap; }
-  .keys .actions { display: flex; justify-content: flex-end; margin-top: 20px; }
+  /* Theatre: the top bar (App's .site-header) and the status bar fold away; the row and the panes stay. A phone gives the
+     top bar's height to the terminal too: All desks, in the side panel, leads to where it is again. */
+  :global(html:is([data-desk-theatre], [data-desk-phone], [data-desk-typing]) .site-header) { display: none; }
+  :global(html:is([data-desk-theatre], [data-desk-phone], [data-desk-typing])) .desk-screen { padding-top: env(safe-area-inset-top, 0px); }
+  .phone .dname { flex: 1 1 auto; max-width: none; min-height: 44px; }
+  /* Typing with an on-screen keyboard open: only the tabs stay above the panes, until the keyboard closes. */
+  .typing .drow > :global(:not(.bar)) { display: none; }
+  .typing.phone .drow { display: none; }
   .empty { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; padding: 24px; }
   .empty h2 { margin: 0; font: 600 1.375rem/1.2 var(--serif); }
   .empty p { margin: 0; color: var(--muted); max-width: 44ch; }
@@ -1363,11 +1577,4 @@
   .loading { color: var(--muted); }
   :global(html[data-desk-screen] #app) { height: var(--desk-fit, 100dvh); min-height: 0; }
   :global(html[data-desk-screen] main#main-content) { min-height: 0; display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
-  @media (max-width: 700px) {
-    .dhead { padding: 6px 10px; gap: 8px; }
-    .sub { display: none; }
-    .desk-back { display: inline-flex; justify-content: center; flex: none; width: 44px; min-height: 44px; padding: 0; }
-    .mobile-save { display: block; }
-    .area { padding: 0; }
-  }
 </style>

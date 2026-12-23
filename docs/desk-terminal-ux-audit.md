@@ -1,6 +1,6 @@
 # Desk terminal UX audit
 
-**Status:** internal audit, 30 November 2026. Baseline commit `f329140e`.
+**Status:** internal audit, 30 November 2026. Baseline commit `f329140e`. On 23 December 2026 the work in W-001, W-002, W-003, W-005, W-007, W-008 and W-009 was done; the inventory and the matrix describe reet since then, and the gaps and work items keep their original words with a **Done** line.
 **Scope:** the browser terminal used by the Sessions screen and Desks, including its pane, tab, keyboard, search, clipboard, appearance and session-persistence behaviour.
 **Deliverable:** this document only. It records evidence, gaps and a prioritised work-off plan. It changes no application or test code, except the check in `internal/desk/audit_doc_test.go` that keeps this document honest.
 
@@ -56,23 +56,23 @@ Native mobile applications, hosted credential sync, proprietary-service parity, 
 | C-003 | Keep a shell running when the browser closes | Present | `internal/terminalhost/manager.go` (`new-session`) | `docs/terminal-workspace.md` | The machine's multiplexer owns the shell. The registry keeps ended sessions for seven days and prunes old ones. |
 | C-004 | List sessions across machines, filter and group | Present | `web/src/lib/terminal/api.ts` (`terminalSessions`) | `docs/terminal-workspace.md` | Search covers title, agent, model, branch, project and machine. Viewers get no terminal data. |
 | C-005 | Reopen a desk pane in its last folder and with its own history | Present | `web/src/lib/desks/DeskScreen.svelte` (`reopen`) | `docs/desks.md` | Needs `desk-shell-v1`; shells other than bash and zsh keep the folder but not their own history. |
-| C-006 | Session tabs in the workspace | Present | `web/src/lib/terminal/TerminalWorkspace.svelte` (`openTabs`) | `docs/terminal-workspace.md` | At most eight tabs, held in memory. A reload loses the tab strip and the address keeps only the session ids. |
+| C-006 | Session tabs in the workspace | Present | `web/src/lib/terminal/tabs.ts` (`readTabs`) | `docs/terminal-workspace.md` | At most eight tabs. The session ids are kept for the browser tab, so a reload brings the strip back; no terminal connects until its tab is chosen. |
 | C-007 | Split panes, zoom, presets, swap and move | Present | `web/src/lib/desks/tree.ts` (`MAX_PANES`) | `docs/desks.md` | A tab holds at most nine panes and needs 20 columns by 8 rows per pane. |
 | C-008 | Drag a separator or a pane | Present | `web/src/lib/desks/SplitArea.svelte` (`roomFor`) | `docs/desks.md` | A drag is saved once, on release. Keyboard moves the separator in 2% steps. |
 | C-009 | Type into every pane at once | Present | `web/src/lib/desks/DeskScreen.svelte` (`typeInAll`) | `docs/desks.md` | Desk only. Each pane receives the same input through its own live terminal; disconnected panes get nothing. |
 | C-010 | Terminal emulation with mouse, Unicode and IME | Present | `web/src/lib/terminal/TerminalPane.svelte` (`new Terminal`) | `docs/terminal-workspace.md` | xterm.js provides emulation. The repository has no separate IME or font-shaping test. |
-| C-011 | Scrollback | Present | `web/src/lib/terminal/TerminalPane.svelte` (`scrollback:5000`) | `docs/terminal-workspace.md` | Fixed at 5,000 lines. The read-only earlier-output sheet reads up to 2,000 lines or 256 KiB from the machine. |
-| C-012 | Search the live buffer | Present | `web/src/lib/terminal/TerminalPane.svelte` (`SearchAddon`) | `docs/terminal-workspace.md` | Plain text, next and previous, case-insensitive. The form says only "No matches"; it has no match count and no regex option. |
-| C-013 | Search the saved earlier output | Present | `web/src/lib/terminal/OutputScrollback.svelte` (`terminalHistory`) | `docs/terminal-workspace.md` | Literal matching with a match counter. The snapshot does not update until Refresh. |
+| C-011 | Scrollback | Present | `internal/terminalhost/layout.go` (`historyLimit`) | `docs/terminal-workspace.md` | 10,000 lines on the machine for a shell started since this change, 5,000 for an older one. There is no setting. The read-only earlier-output sheet reads up to 2,000 lines or 256 KiB. |
+| C-012 | Search the live buffer | Present | `web/src/lib/terminal/search.ts` (`PatternFinder`) | `docs/terminal-workspace.md` | Plain text by default, case-insensitive, with `n / total`. A switch reads the query as a pattern, a line at a time; an invalid one says so. At most 1,000 matches are marked. |
+| C-013 | Search the saved earlier output | Present | `web/src/lib/terminal/OutputScrollback.svelte` (`terminalHistory`) | `docs/terminal-workspace.md` | Plain text or a pattern, with a match counter. The snapshot does not update until Refresh. |
 | C-014 | Copy, paste and copy-on-select | Present | `web/src/lib/terminal/paste.ts` (`pasteNeedsReview`) | `docs/terminal-workspace.md` | Paste is reviewed when it is large, has control characters, or can execute without bracketed paste. Copy-on-select is off by default. |
 | C-015 | Copy a screen, the last lines or all output | Present | `web/src/lib/terminal/copy.ts` (`selectionText`) | `docs/terminal-workspace.md` | The select-text sheet is capped at 2,000 lines and 256 KiB so a huge buffer never enters the page at once. |
 | C-016 | Agent clipboard writes behind a gesture | Present | `web/src/lib/terminal/osc52.ts` (`parseOsc52`) | `docs/terminal-workspace.md` | OSC 52 is parsed and gated by a fresh gesture or an explicit Copy it. Queries, reads and empty writes do nothing. |
-| C-017 | Clickable hyperlinks | Not found in repo | `web/src/lib/terminal/TerminalPane.svelte` (`registerOscHandler(8`) | `docs/terminal-workspace.md` | OSC 8 is consumed and ignored (`OSC 8 stays off`). There is no client-side URL detector or linkifier. |
+| C-017 | Clickable hyperlinks | Partial | `web/src/lib/terminal/linkify.ts` (`linksIn`) | `docs/terminal-workspace.md` | An `http` or `https` address opens with Ctrl or Cmd held and after a question that names the site. OSC 8 is still consumed and ignored, and an address over more than two rows is not offered. |
 | C-018 | Shell integration and prompt marks | Not found in repo | `web/src/lib/desks/CommandBar.svelte` (`suggest`) | `docs/desks.md` | No OSC 7 or OSC 133 handling. The desk command bar has its own field because, as the code comment says, a real shell does not tell reet what is on its prompt. |
-| C-019 | Quick select or command palette | Not found in repo | `web/src/lib/terminal/keyboard.ts` (`terminalShortcut`) | `docs/terminal-workspace.md` | Shortcuts are fixed. Commands, prompts and history are separate drawers, not one palette. |
+| C-019 | Quick select or command palette | Present | `web/src/lib/terminal/CommandPalette.svelte` (`paletteMatches`) | `docs/terminal-workspace.md` | One palette on desks and in Sessions runs the terminal's tools, desk actions, machines, sessions, desks, saved commands and pages. There is no quick select of text on the screen. |
 | C-020 | Global search across open sessions | Not found in repo | `web/src/lib/terminal/TerminalWorkspace.svelte` (`openTabs`) | `docs/terminal-workspace.md` | Search filters the session list. No action searches the output of several sessions. |
-| C-021 | Configurable keyboard shortcuts | Partial | `web/src/lib/terminal/keyboard.ts` (`terminalShortcut`) | `docs/desks.md` | Terminal copy, paste and search use fixed chords. Desk keys are fixed Alt+Shift chords. There is no remapping UI. |
-| C-022 | Terminal appearance | Present | `web/src/lib/terminal/themes.ts` (`terminalPalettes`) | `docs/terminal-workspace.md` | Four palettes plus follow-app, font size 10 to 22 px, cursor shape and copy-on-select, saved per browser, not per session or profile. |
+| C-021 | Configurable keyboard shortcuts | Present | `web/src/lib/terminal/shortcuts.ts` (`setShortcut`) | `docs/desks.md` | Copy, search, maximise, the palette and the desk keys can be changed, per browser. The arrows, the digits and paste are fixed. |
+| C-022 | Terminal appearance | Present | `web/src/lib/terminal/themes.ts` (`terminalPalettes`) | `docs/terminal-workspace.md` | Eight themes plus follow-app, for all machines or one machine; text size 10 to 22 px, line spacing, cursor shape and copy-on-select for the browser. |
 | C-023 | Contrast and reduced motion | Present | `web/src/lib/terminal/TerminalPane.svelte` (`minimumContrastRatio`) | `docs/terminal-workspace.md` | xterm uses a 4.5 minimum contrast ratio; the cursor stops blinking when reduced motion is requested. |
 | C-024 | Touch scrolling and on-screen keys | Present | `web/src/lib/terminal/scrolling.ts` (`terminalScrolling`) | `docs/terminal-workspace.md` | Vertical drags become wheel events; the on-screen key tray has modifiers, arrows and F1 to F12. Touch targets are 44 px on coarse pointers. |
 | C-025 | Compose, commands, prompts and history | Present | `web/src/lib/terminal/TerminalCompose.svelte` (`composeText`) | `docs/terminal-workspace.md` | Compose sends one paste. Commands are saved snippets. Prompts insert text. History reads the shell's own history. |
@@ -102,14 +102,14 @@ Native mobile applications, hosted credential sync, proprietary-service parity, 
 | Detach and reattach a running session | Present | Not verified | Not verified | Present | Partial | Present |
 | Scrollback | Present | Not verified | Partial | Present | Present | Present |
 | Live buffer search | Present | Not verified | Not verified | Partial | Present | Present |
-| Regex search | Absent | Not verified | Not verified | Not verified | Present | Not verified |
+| Regex search | Present | Not verified | Not verified | Not verified | Present | Not verified |
 | Global search across sessions | Absent | Not verified | Not verified | Not verified | Present | Not verified |
 | Copy, paste and paste review | Present | Not verified | Present | Present | Present | Present |
-| Clickable hyperlinks | Absent | Not verified | Not verified | Present | Present | Not verified |
+| Clickable hyperlinks | Partial | Not verified | Not verified | Present | Present | Not verified |
 | Shell integration and prompt marks | Absent | Not verified | Not verified | Present | Present | Not verified |
-| Quick select or command palette | Absent | Not verified | Not verified | Present | Present | Not verified |
+| Quick select or command palette | Present | Not verified | Not verified | Present | Present | Not verified |
 | Saved commands or snippets | Present | Present | Not verified | Not verified | Present | Partial |
-| Configurable shortcuts | Partial | Not verified | Present | Present | Present | Present |
+| Configurable shortcuts | Present | Not verified | Present | Present | Present | Present |
 | Session logs | Partial | Present | Partial | Not verified | Present | Partial |
 | Terminal themes and font settings | Present | Not verified | Present | Present | Present | Present |
 | Inline images or graphics protocol | Partial | Not verified | Not verified | Present | Present | Partial |
@@ -119,6 +119,8 @@ Native mobile applications, hosted credential sync, proprietary-service parity, 
 ## 4. Gap summary
 
 No P0 gap was found. The existing terminal path is careful about pasted control characters, disconnected input, clipboard writes, oversize output and desk conflicts; the audit did not find a security, data-loss, corrupted-input or blocked-core-workflow fault in this scope.
+
+G-001, G-002, G-003, G-005, G-007, G-008 and G-009 are closed (see the **Done** line of the linked work item). G-004, G-006 and G-010 are open.
 
 | ID | Priority | User impact | Evidence | Code area | Effort | Risk | Linked work |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -145,6 +147,7 @@ None.
 
 ### W-001: Make terminal links deliberate and safe
 
+- **Done, 23 December 2026:** as described, with the marks and the question in the terminal pane.
 - **Gaps:** G-001.
 - **Behaviour:** Detect absolute `http` and `https` URLs in the rendered terminal and open one only after a deliberate gesture and confirmation. Continue to ignore OSC 8 sequences from programs. Do not auto-open, do not rewrite terminal output and do not send a URL to a machine.
 - **Owned files:** `web/src/lib/terminal/linkify.ts` (new), `web/src/lib/terminal/linkify.test.mjs` (new), `web/src/lib/terminal/TerminalPane.svelte`, `web/tests/terminal-links.e2e.mjs` (new).
@@ -158,6 +161,7 @@ None.
 
 ### W-002: Restore the open-session tab strip after reload
 
+- **Done, 23 December 2026:** as described, kept in session storage, so for the browser tab and not across windows.
 - **Gaps:** G-002.
 - **Behaviour:** Store the ids of the open sessions for the signed-in account and restore only those that still exist and are readable. Never store terminal output, drafts, titles or tokens. A missing id is dropped without an error. The current session stays in the address.
 - **Owned files:** `web/src/lib/terminal/tabs.ts` (new), `web/src/lib/terminal/tabs.test.mjs` (new), `web/src/lib/terminal/TerminalWorkspace.svelte`, `web/tests/terminal-tabs.e2e.mjs` (new).
@@ -171,6 +175,7 @@ None.
 
 ### W-003: Let people remap terminal and desk shortcuts
 
+- **Done, 23 December 2026:** as described, in a **Keyboard shortcuts** dialog that Appearance and the desk menu open. Paste keeps its own keys, because the browser gives the clipboard only to its own paste event.
 - **Gaps:** G-003.
 - **Behaviour:** Add a shortcut editor to Appearance for copy, paste, search, maximise and the desk keys. Refuse a binding that reserves a browser or operating-system chord or that collides with another reet binding. Offer Reset. Keep the shell's own keys when the editor is not open.
 - **Owned files:** `web/src/lib/terminal/shortcuts.ts` (new), `web/src/lib/terminal/shortcuts.test.mjs` (new), `web/src/lib/terminal/keyboard.ts`, `web/src/lib/terminal/TerminalPane.svelte`, `web/src/lib/terminal/TerminalAppearance.svelte`, `web/src/lib/desks/DeskScreen.svelte`, `web/tests/terminal-shortcuts.e2e.mjs` (new).
@@ -199,6 +204,7 @@ None.
 
 ### W-005: Show a match count and optional regex in live search
 
+- **Done, 23 December 2026:** as described, in the live search and in Earlier output.
 - **Gaps:** G-005.
 - **Behaviour:** Show `n / total` in the live search form and add a Regex switch that is off by default. An invalid pattern says so and matches nothing; it never throws. Keep case-insensitive plain text as the default.
 - **Owned files:** `web/src/lib/terminal/search.ts` (new), `web/src/lib/terminal/search.test.mjs` (new), `web/src/lib/terminal/TerminalPane.svelte`, `web/tests/terminal-search.e2e.mjs` (new).
@@ -225,6 +231,7 @@ None.
 
 ### W-007: Add a command palette for terminal actions
 
+- **Done, 23 December 2026:** as described, and it replaces Jump on a desk and in Sessions.
 - **Gaps:** G-007.
 - **Behaviour:** One keyboard-first palette lists the existing terminal and desk actions with their current shortcut and disabled reason. Choosing an action runs the same handler as the toolbar. The palette never sends terminal bytes of its own.
 - **Owned files:** `web/src/lib/terminal/palette.ts` (new), `web/src/lib/terminal/palette.test.mjs` (new), `web/src/lib/terminal/CommandPalette.svelte` (new), `web/src/lib/terminal/TerminalWorkspace.svelte`, `web/tests/terminal-palette.e2e.mjs` (new).
@@ -238,6 +245,7 @@ None.
 
 ### W-008: Keep appearance per session or profile
 
+- **Done, 23 December 2026:** a theme can be chosen for one machine instead of one session, because a machine is what people want to tell apart. Text size, spacing and cursor stay per browser.
 - **Gaps:** G-008.
 - **Behaviour:** Let the existing appearance controls save to the current session or to a named terminal profile, with the browser default as the fallback. The choice is local to this browser. Invalid stored profiles fall back without an error.
 - **Owned files:** `web/src/lib/terminal/appearance.ts` (new), `web/src/lib/terminal/appearance.test.mjs` (new), `web/src/lib/terminal/TerminalPane.svelte`, `web/src/lib/terminal/TerminalAppearance.svelte`, `web/tests/terminal-appearance.e2e.mjs` (new).
@@ -251,6 +259,7 @@ None.
 
 ### W-009: Make scrollback size a setting
 
+- **Done, 23 December 2026:** the owner chose 10,000 lines for every new shell in place of a setting. The limit that counts is the machine's, not the browser's, so it is set there. `web/tests/terminal-scrollback.e2e.mjs` was not written.
 - **Gaps:** G-009.
 - **Behaviour:** Offer 1,000, 5,000, 10,000 and 25,000 lines in Appearance, defaulting to 5,000. A stored value outside the set falls back. The earlier-output sheet keeps its separate server-side cap.
 - **Owned files:** `web/src/lib/terminal/appearance.ts` (new, shared with W-008), `web/src/lib/terminal/appearance.test.mjs` (new, shared with W-008), `web/src/lib/terminal/TerminalPane.svelte`, `web/src/lib/terminal/TerminalAppearance.svelte`, `web/tests/terminal-scrollback.e2e.mjs` (new).
@@ -320,6 +329,7 @@ Shared-file exclusions in this plan:
 
 ### Q-4: What should a link do?
 
+- **Decided, 23 December 2026:** a detected address, after a modifier and a question. OSC 8 stays off.
 - **Decision needed:** choose between no links, a client-side detector with confirmation, or trusting OSC 8 from programs.
 - **Affected gaps:** G-001 and W-001.
 - **Options:** keep links off; activate a detected URL after a modifier and a confirmation; allow OSC 8 after a confirmation.
@@ -327,6 +337,7 @@ Shared-file exclusions in this plan:
 
 ### Q-5: How long should output be kept?
 
+- **Decided, 23 December 2026:** 10,000 lines on the machine for every new shell, with no setting. The sheet keeps its own cap.
 - **Decision needed:** choose the default scrollback and whether the saved-output sheet should follow it.
 - **Affected gaps:** G-009 and W-009.
 - **Options:** keep 5,000; offer a setting; let the machine keep a larger ring and read it on demand.

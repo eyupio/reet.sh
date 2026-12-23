@@ -1,6 +1,8 @@
 import { terminalSessions, terminalTicket, TerminalError } from './api'
 
 export type ConnectionState = 'connecting' | 'resynchronising' | 'live' | 'reconnecting' | 'detached' | 'taken_over' | 'ending' | 'ended' | 'lost' | 'access_denied'
+/** The connection in words, the same in the terminal's own header and in the status bar. */
+export const CONNECTION_WORDS: Record<ConnectionState, string> = { connecting: 'Connecting', resynchronising: 'Restoring screen', live: 'Live', reconnecting: 'Reconnecting', detached: 'Disconnected', taken_over: 'Open elsewhere', ending: 'Ending', ended: 'Ended', lost: 'Shell unavailable', access_denied: 'Access denied' }
 export type Renderer = { write: (bytes: Uint8Array, reset: boolean, done: () => void) => void }
 export type ConnectionOptions = { nativeView?: boolean; session: string; renderer: Renderer; dimensions: () => { cols: number; rows: number }; onstate: (state: ConnectionState, message: string) => void }
 const frameLimit = 32 * 1024, queueLimit = 256 * 1024

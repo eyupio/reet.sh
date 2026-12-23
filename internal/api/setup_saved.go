@@ -78,7 +78,7 @@ func (s *server) setupSavedCreate(w http.ResponseWriter, r *http.Request) {
 		log.Printf("saved setup %s: remember machines: %v", saved.ID, err)
 	}
 	if latest, _, err := s.st.SavedSetupItemsFor(uid, saved.ID); err == nil {
-		saved.Machines = latest.Machines
+		saved.Machines, saved.NewMachines = latest.Machines, latest.NewMachines
 	}
 	action := "save"
 	if existed {

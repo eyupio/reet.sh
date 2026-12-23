@@ -332,6 +332,16 @@ func TestSetupSavedOverKeepsItsMachines(t *testing.T) {
 	if strings.Contains(string(raw), `"checked_at":0`) || !strings.Contains(string(raw), `"code":"saved_over"`) {
 		t.Fatalf("mcp: %s", raw)
 	}
+	// Saved over from a review that takes in the new machine, the answer no longer calls it new as well.
+	over = f.review(t, 0, 3)
+	w := f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/saved", fmt.Sprintf(`{"readId":%q,"name":"work","replace":true}`, over.ReadID))
+	var answer store.SavedSetup
+	if err := json.Unmarshal(w.Body.Bytes(), &answer); err != nil || w.Code != http.StatusCreated {
+		t.Fatalf("replace again: %d %s", w.Code, w.Body.String())
+	}
+	if len(answer.Machines) != 4 || len(answer.NewMachines) != 0 {
+		t.Fatalf("answer: %d machines, new %+v", len(answer.Machines), answer.NewMachines)
+	}
 }
 
 // A caller who leaves part way through a comparison says nothing about the

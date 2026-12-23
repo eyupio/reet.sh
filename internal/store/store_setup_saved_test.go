@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSavedSetupIsKeptReplacedAndDeleted(t *testing.T) {
@@ -301,5 +303,207 @@ func TestSavedSetupIsRenamed(t *testing.T) {
 	}
 	if err := s.RenameSavedSetupFor(uid+1, work.ID, "theirs"); !errors.Is(err, ErrSavedSetupNotFound) {
 		t.Fatalf("another person's rename: %v", err)
+	}
+}
+
+// A copy or an undo that may have changed a machine takes away what every
+// saved setup of that person remembered of it, dated then. Nothing else does.
+func TestACopyThatMayHaveChangedAMachineEndsWhatIsRememberedOfIt(t *testing.T) {
+	s, uid, a, b := softwareBatchFixture(t)
+	other, err := s.CreateUser("other@example.com", "Other", "member", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	save := func(uid int64, name string) SavedSetup {
+		t.Helper()
+		saved, err := s.SaveSetupFor(uid, name, SetupBatchSource{Host: "source-host"}, []byte(`[]`), []byte(`[]`), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return saved
+	}
+	work, writing, unread, theirs := save(uid, "work"), save(uid, "writing"), save(uid, "never compared"), save(other.ID, "work")
+	if err := s.SetSavedSetupForNewMachinesFor(uid, unread.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	batches := 0
+	start := func(t *testing.T) SetupBatch {
+		t.Helper()
+		batches++
+		batch := setupBatch(t, s, uid, fmt.Sprintf("setup_request_1%03d", batches), setupMember(0, a), setupMember(1, b))
+		if _, err := s.SetupBatchMemberStart(uid, batch.ID, 0); err != nil {
+			t.Fatal(err)
+		}
+		return batch
+	}
+	end := func(t *testing.T, batch SetupBatch, state, code string) {
+		t.Helper()
+		journal := ""
+		if state == SoftwareMemberApplied {
+			journal = "restore-1"
+		}
+		if err := s.SetSetupBatchMemberState(uid, batch.ID, 0, state, code, journal); err != nil {
+			t.Fatal(err)
+		}
+	}
+	abandon := func(t *testing.T, batch SetupBatch) {
+		t.Helper()
+		if _, err := s.AbandonSetupBatch(uid, batch.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// What each case does to machine a before the machines are compared, and after.
+	type step func(*testing.T, SetupBatch)
+	ends := func(state, code string) step {
+		return func(t *testing.T, batch SetupBatch) { end(t, batch, state, code) }
+	}
+	none := func(*testing.T, SetupBatch) {}
+	for _, tc := range []struct {
+		name          string
+		before, after step
+		changed       bool
+	}{
+		{"applied", none, ends(SoftwareMemberApplied, ""), true},
+		{"failed on the machine", none, ends(SoftwareMemberFailed, "write_failed"), true},
+		{"failed with its answer lost", none, ends(SoftwareMemberFailed, "connection_lost"), true},
+		{"skipped after its answer was lost", ends(SoftwareMemberFailed, "timed_out"), func(t *testing.T, batch SetupBatch) {
+			if err := s.SkipSetupBatchMember(uid, batch.ID, 0); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		{"abandoned after its answer was lost", ends(SoftwareMemberFailed, "connection_lost"), abandon, true},
+		{"expired after its answer was lost", ends(SoftwareMemberFailed, "connection_lost"), func(t *testing.T, batch SetupBatch) {
+			if _, err := s.PurgeSetupBatchContent(now() + SetupBatchContentTTL + 1); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		{"undone", ends(SoftwareMemberApplied, ""), func(t *testing.T, batch SetupBatch) {
+			if err := s.SetSetupBatchMemberUndone(uid, batch.ID, 0); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		{"undone in part", ends(SoftwareMemberApplied, ""), func(t *testing.T, batch SetupBatch) {
+			if err := s.SetupBatchMemberMayHaveChanged(uid, batch.ID, 0); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		{"left running when the controller stopped", none, func(t *testing.T, batch SetupBatch) {
+			if _, err := s.ResumeSetupBatches(); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		{"not connected", none, ends(SoftwareMemberSkipped, "offline"), false},
+		{"never sent: its text is gone", none, ends(SoftwareMemberFailed, "content_expired"), false},
+		{"never sent: an older reet", none, ends(SoftwareMemberFailed, "apply_unsupported"), false},
+		{"skipped after a failure that was dealt with", ends(SoftwareMemberFailed, "changed"), func(t *testing.T, batch SetupBatch) {
+			if err := s.SkipSetupBatchMember(uid, batch.ID, 0); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		{"abandoned after a failure that was dealt with", ends(SoftwareMemberFailed, "changed"), abandon, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			batch := start(t)
+			tc.before(t, batch)
+			rows := []SavedSetupMachine{{AgentID: a.ID, State: "same", CheckedAt: 5}, {AgentID: b.ID, State: "differs", CheckedAt: 5}}
+			for _, saved := range []SavedSetup{work, writing, theirs} {
+				owner := uid
+				if saved.ID == theirs.ID {
+					owner = other.ID
+				}
+				if err := s.SetSavedSetupMachinesFor(owner, saved.ID, rows, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			began := now()
+			tc.after(t, batch)
+			list, err := s.SavedSetupsFor(uid)
+			if err != nil || len(list) != 3 {
+				t.Fatalf("list: %+v %v", list, err)
+			}
+			for _, saved := range list {
+				if saved.ID == unread.ID {
+					if len(saved.Machines) != 0 || len(saved.NewMachines) != 2 {
+						t.Errorf("a setup that was never compared: %+v, new to it %+v", saved.Machines, saved.NewMachines)
+					}
+					continue
+				}
+				if len(saved.Machines) != 2 {
+					t.Fatalf("%s: %+v", saved.Name, saved.Machines)
+				}
+				first, second := saved.Machines[0], saved.Machines[1]
+				if tc.changed && (first.State != "left_out" || first.Code != SavedSetupFilesChanged || first.CheckedAt < began) {
+					t.Errorf("%s still says of the machine the copy went to: %+v", saved.Name, first)
+				}
+				if !tc.changed && (first.State != "same" || first.CheckedAt != 5) {
+					t.Errorf("%s lost its answer for a machine nothing changed: %+v", saved.Name, first)
+				}
+				if second.State != "differs" || second.CheckedAt != 5 {
+					t.Errorf("%s lost its answer for the machine the copy did not reach: %+v", saved.Name, second)
+				}
+			}
+			var kept int
+			if err := s.db.QueryRow(`SELECT COUNT(*) FROM setup_saved_machines WHERE user_id=? AND checked_at=5`, other.ID).Scan(&kept); err != nil || kept != 2 {
+				t.Errorf("another person's answers: %d of 2 kept, %v", kept, err)
+			}
+			if got, _ := s.SetupBatchFor(uid, batch.ID); got.State != SoftwareBatchDone && got.State != SoftwareBatchAbandoned {
+				if got.Members[0].State == SoftwareMemberRunning {
+					end(t, got, SoftwareMemberSkipped, "offline")
+				}
+				abandon(t, got)
+			}
+		})
+	}
+}
+
+// Comparisons and copies overlap. The answer kept is the one that looked last,
+// whichever is written last.
+func TestALateComparisonDoesNotReplaceANewerAnswer(t *testing.T) {
+	s, uid, a, b := softwareBatchFixture(t)
+	saved, err := s.SaveSetupFor(uid, "work", SetupBatchSource{Host: "source-host"}, []byte(`[]`), []byte(`[]`), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := func(state string, at int64) {
+		t.Helper()
+		if err := s.SetSavedSetupMachinesFor(uid, saved.ID, []SavedSetupMachine{{AgentID: a.ID, State: state, CheckedAt: at}}, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	kept := func() SavedSetupMachine {
+		t.Helper()
+		got, _, err := s.SavedSetupItemsFor(uid, saved.ID)
+		if err != nil || len(got.Machines) != 1 {
+			t.Fatalf("machines: %+v %v", got.Machines, err)
+		}
+		return got.Machines[0]
+	}
+	answer("same", 20)
+	answer("differs", 10)
+	if m := kept(); m.State != "same" || m.CheckedAt != 20 {
+		t.Errorf("a comparison that began first and answered last: %+v", m)
+	}
+	answer("differs", 20)
+	if m := kept(); m.State != "differs" {
+		t.Errorf("a comparison as new as the answer kept: %+v", m)
+	}
+
+	// One that began before a copy finished cannot say how the machine is now.
+	began := now()
+	batch := setupBatch(t, s, uid, "setup_request_0200", setupMember(0, a), setupMember(1, b))
+	if _, err := s.SetupBatchMemberStart(uid, batch.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond) // the dates are in milliseconds
+	if err := s.SetSetupBatchMemberState(uid, batch.ID, 0, SoftwareMemberApplied, "", "restore-1"); err != nil {
+		t.Fatal(err)
+	}
+	answer("differs", began)
+	if m := kept(); m.State != "left_out" || m.Code != SavedSetupFilesChanged {
+		t.Errorf("a comparison from before the copy: %+v", m)
+	}
+	answer("same", now())
+	if m := kept(); m.State != "same" || m.Code != "" {
+		t.Errorf("a comparison from after the copy: %+v", m)
 	}
 }

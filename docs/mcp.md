@@ -554,7 +554,8 @@ Setups page.
 
 - `reet_list_setups` lists the saved setups (`id`, `name`, `source_host`, `read_at`, `files` as agent, kind, name and
   bytes, `offered_to_new_machines`, `machines` as they stood the last time they were compared, and `new_machines`) and
-  the account's setup `profiles` (`name`, `revision`, `updated_at`). Nothing is asked of a machine.
+  the account's setup `profiles` (`name`, `revision`, `updated_at`). A machine that a copy or an undo may have changed
+  since is `left_out` with the code `files_changed` until it is compared again. Nothing is asked of a machine.
 - `reet_compare_setup` takes a `setup_id` and, optionally, up to 100 `machine_ids`. It asks each machine for its plan
   against the whole saved setup and answers each machine's `state` (`same`, `differs` or `left_out`, with a `code` and
   `reason` for one left out) and, for each file, its `state` and the `fields` that would change. No diff line,

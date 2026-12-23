@@ -46,6 +46,11 @@ type SavedSetup struct {
 	NewMachines []SavedSetupMachine `json:"newMachines"`
 }
 
+// SavedSetupFilesChanged is the code of a machine left out because a copy or an
+// undo may have changed its files since it was compared. CheckedAt is then when
+// that was, not a comparison.
+const SavedSetupFilesChanged = "files_changed"
+
 // SavedSetupMachine is how one machine stood the last time it was compared with
 // a saved setup: same, differs, or left_out (Code says why it was not checked).
 type SavedSetupMachine struct {
@@ -187,9 +192,10 @@ func (s *Store) savedSetupMachines(q interface {
 }
 
 // SetSavedSetupMachinesFor records how machines stood against a saved setup.
-// A row for a machine already recorded is replaced; with replace set, the
-// setup's other rows are dropped first, so a setup saved over starts from its
-// own review. A row's CheckedAt of 0 means now.
+// A machine keeps its newest answer: one dated before the row already there is
+// let go, whether that row is a later comparison or a copy's. With replace set,
+// the setup's other rows are dropped first, so a setup saved over starts from
+// its own review. A row's CheckedAt of 0 means now.
 //
 // shortcut: compared on request and after a copy only; add a timer when people ask for unattended drift alerts
 func (s *Store) SetSavedSetupMachinesFor(uid int64, savedID string, rows []SavedSetupMachine, replace bool) error {
@@ -211,13 +217,24 @@ func (s *Store) SetSavedSetupMachinesFor(uid int64, savedID string, rows []Saved
 				m.CheckedAt = t
 			}
 			if _, err := tx.Exec(`INSERT INTO setup_saved_machines(user_id,saved_id,agent_id,state,code,checked_at) VALUES(?,?,?,?,?,?)
-				ON CONFLICT(user_id,saved_id,agent_id) DO UPDATE SET state=excluded.state,code=excluded.code,checked_at=excluded.checked_at`,
+				ON CONFLICT(user_id,saved_id,agent_id) DO UPDATE SET state=excluded.state,code=excluded.code,checked_at=excluded.checked_at
+				WHERE excluded.checked_at>=setup_saved_machines.checked_at`,
 				uid, savedID, m.AgentID, m.State, m.Code, m.CheckedAt); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+// setupMachinesChangedTx ends what every saved setup remembers of the machines
+// behind some batch members: a copy or an undo may have changed their files.
+// members is a condition on setup_batch_members. A setup with no answer for a
+// machine keeps having none, so the machine stays new to it.
+func setupMachinesChangedTx(tx *sql.Tx, members string, args ...any) error {
+	_, err := tx.Exec(`UPDATE setup_saved_machines SET state='left_out',code='`+SavedSetupFilesChanged+`',checked_at=?
+		WHERE (user_id,agent_id) IN (SELECT user_id,agent_id FROM setup_batch_members WHERE `+members+`)`, append([]any{now()}, args...)...)
+	return err
 }
 
 const savedSetupColumns = `id,name,source_host,read_at,summary,for_new_machines,created_at,updated_at`

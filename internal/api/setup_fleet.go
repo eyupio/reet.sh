@@ -728,6 +728,12 @@ func (s *server) setupBatchUndo(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), setuprun.ApplyTimeout)
 	defer cancel()
 	result, err := s.terminals.SetupFleet(ctx, uid, member.AgentID, terminalproto.SetupFleet{Op: terminalproto.SetupOpRollback, Journal: member.Journal})
+	// Without a clean answer, some or all of the files may still have been put back.
+	if err != nil && !errors.Is(err, terminalbroker.ErrNotSent) && !errors.Is(err, terminalbroker.ErrSetupUnsupported) || result.State == terminalproto.SetupFailed {
+		if err := s.st.SetupBatchMemberMayHaveChanged(uid, batchID, position); err != nil {
+			log.Printf("setup batch %s member %d: forget how the machine stood: %v", batchID, position, err)
+		}
+	}
 	detail := map[string]any{"batchId": batchID, "position": position, "host": member.Host, "journal": member.Journal}
 	if err != nil {
 		detail["state"] = "error"

@@ -335,6 +335,134 @@ func TestAComparisonIsOlderThanASetupSavedOverWhileItRan(t *testing.T) {
 	}
 }
 
+// A comparison can still be out when another one, a save or a copy finishes. It answers last, but it looked first: what is
+// known since stays.
+func TestAComparisonThatAnswersLateDoesNotReplaceANewerAnswer(t *testing.T) {
+	f := setupFleetFixture(t, 2)
+	now := unchangedPlan()
+	var during func()
+	f.connect(t, 0, machine(unchangedPlan()))
+	f.connect(t, 1, func(in terminalproto.SetupFleet) terminalproto.SetupFleetResult {
+		if do := during; do != nil {
+			during = nil
+			do()
+			return machine(planFor(false))(in) // how it was before
+		}
+		return machine(now)(in)
+	})
+	saved := saveReview(t, f, f.review(t, 0, 1), "work")
+	for _, tc := range []struct {
+		name, state, code string
+		newer             func()
+	}{
+		{"another comparison", "same", "", func() {
+			if _, err := setupMCPAs(t, f, f.uid, "reet_compare_setup", map[string]any{"setup_id": saved.ID}); err != nil {
+				t.Error(err)
+			}
+		}},
+		{"a save from its own review", "same", "", func() {
+			if w := f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/saved", fmt.Sprintf(`{"readId":%q,"name":"work","replace":true}`, f.review(t, 0, 1).ReadID)); w.Code != http.StatusCreated {
+				t.Errorf("save: %d %s", w.Code, w.Body.String())
+			}
+		}},
+		{"a copy", "left_out", "files_changed", func() {
+			now = planFor(false)
+			code, batch, body := f.start(t, "setup_request_00110", f.review(t, 0, 1).ReadID, "", 1)
+			if code != http.StatusCreated {
+				t.Errorf("start: %d %s", code, body)
+				return
+			}
+			f.wait(t, batch.ID, store.SoftwareBatchDone)
+		}},
+	} {
+		during = func() {
+			time.Sleep(2 * time.Millisecond) // the dates are in milliseconds
+			tc.newer()
+		}
+		if w := f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/fleet/source", fmt.Sprintf(`{"savedId":%q}`, saved.ID)); w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", tc.name, w.Code, w.Body.String())
+		}
+		if got := savedMachines(t, f, saved.ID)["machine1"]; got.State != tc.state || got.Code != tc.code {
+			t.Errorf("%s finished while an older comparison was out, and the setup says %+v", tc.name, got)
+		}
+	}
+}
+
+// A copy or an undo can change what any saved setup says of a machine, so until the next comparison none of them says how
+// it stands: on the page, in another tab or over MCP.
+func TestACopyOrAnUndoEndsWhatSavedSetupsSayOfTheMachine(t *testing.T) {
+	f := setupFleetFixture(t, 3)
+	var undo []terminalproto.SetupFleetResult
+	f.connect(t, 0, machine(planFor(false)))
+	f.connect(t, 1, func(in terminalproto.SetupFleet) terminalproto.SetupFleetResult {
+		if in.Op == terminalproto.SetupOpRollback {
+			answer := undo[0]
+			undo = undo[1:]
+			return answer
+		}
+		return machine(planFor(false))(in)
+	})
+	f.connect(t, 2, machine(planFor(false)))
+	work := saveReview(t, f, f.review(t, 0, 1, 2), "work")
+	review := f.review(t, 0, 1, 2)
+	writing := saveReview(t, f, review, "writing")
+	says := func(what, state, code string) {
+		t.Helper()
+		for _, saved := range []store.SavedSetup{work, writing} {
+			got := savedMachines(t, f, saved.ID)
+			if m := got["machine1"]; m.State != state || m.Code != code {
+				t.Errorf("%s: %s says %+v of the machine", what, saved.Name, m)
+			}
+			if m := got["machine2"]; m.State != "differs" {
+				t.Errorf("%s: %s says %+v of a machine that was left alone", what, saved.Name, m)
+			}
+		}
+	}
+	compare := func() {
+		t.Helper()
+		for _, saved := range []store.SavedSetup{work, writing} {
+			if _, err := setupMCPAs(t, f, f.uid, "reet_compare_setup", map[string]any{"setup_id": saved.ID}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		says("compared", "differs", "")
+	}
+	says("saved", "differs", "")
+	// The review it was saved from is copied too.
+	code, batch, body := f.start(t, "setup_request_00120", review.ReadID, "", 1)
+	if code != http.StatusCreated {
+		t.Fatalf("start: %d %s", code, body)
+	}
+	f.wait(t, batch.ID, store.SoftwareBatchDone)
+	says("copied", "left_out", "files_changed")
+	list, err := setupMCPAs(t, f, f.uid, "reet_list_setups", map[string]any{})
+	if text := fmt.Sprint(list); err != nil || strings.Count(text, "code:files_changed") != 2 {
+		t.Errorf("over MCP: %s %v", text, err)
+	}
+
+	answer := func(state, reason string) terminalproto.SetupFleetResult {
+		return terminalproto.SetupFleetResult{Op: terminalproto.SetupOpRollback, State: state, Reason: reason}
+	}
+	for _, tc := range []struct {
+		name        string
+		answer      terminalproto.SetupFleetResult
+		http        int
+		state, code string
+	}{
+		{"an undo the machine refused", answer(terminalproto.SetupRefused, terminalproto.SetupReasonChanged), http.StatusConflict, "differs", ""},
+		{"an undo that stopped part way", answer(terminalproto.SetupFailed, terminalproto.SetupReasonWrite), http.StatusBadGateway, "left_out", "files_changed"},
+		{"an undo that was answered with something else", terminalproto.SetupFleetResult{Op: terminalproto.SetupOpApply, State: terminalproto.SetupRefused, Reason: terminalproto.SetupReasonBusy}, http.StatusServiceUnavailable, "left_out", "files_changed"},
+		{"an undo", answer(terminalproto.SetupOK, ""), http.StatusOK, "left_out", "files_changed"},
+	} {
+		compare()
+		undo = append(undo, tc.answer)
+		if w := f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/fleet/batches/"+batch.ID+"/members/0/undo", ""); w.Code != tc.http {
+			t.Fatalf("%s: %d %s", tc.name, w.Code, w.Body.String())
+		}
+		says(tc.name, tc.state, tc.code)
+	}
+}
+
 func TestSavedSetupIsOfferedToMachinesItWasNeverComparedWith(t *testing.T) {
 	f := setupFleetFixture(t, 3)
 	f.connect(t, 0, machine(planFor(false)))

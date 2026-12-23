@@ -151,7 +151,15 @@ The controller also remembers how each enrolled machine stood the last time it w
 the machines of the review it was saved from, and the machine it was read from as `same`; saving over a name starts
 again from that review. Every review of a saved setup updates the machines it reviewed. Nothing compares on a timer.
 `checkedAt` is when that review began. One from before the setup's `updatedAt` was made against files it no longer
-holds, so the Setups page shows that machine as not checked.
+holds, so the Setups page shows that machine as not checked. A machine keeps its newest answer: a review that began
+before the one remembered, and answers after it, changes nothing.
+
+A copy or an undo that may have changed a machine ends what every saved setup of that person remembered of it: each
+answer becomes `left_out` with the code `files_changed`, and its `checkedAt` is when the copy or the undo ended. That
+is a copy that was applied, one that failed after it was sent, one skipped or abandoned after its answer was lost, one
+the controller stopped in the middle of, and an undo that finished, stopped part way or lost its answer. A machine the
+copy never reached keeps its answer, and so does one that refused an undo. A setup with no answer for the machine keeps
+having none, so a new machine stays new. The next review of that machine answers for it again.
 
 A machine's read must fit in one control message: about 60 KB of instruction and settings
 text in all. When it does not, the largest file is left out (reason `too_large`) until the rest fits, so one large file
@@ -192,9 +200,11 @@ came from the command line.
 - **Saved setups**: each with where and when it was read, its number of files and how each machine stood when it was last
   compared, with how long ago that was. A machine that `matches` or `differs` did so then; one that is `not checked` says
   why. **Compare again** asks every machine. **Review** beside a machine opens the dialog on that machine alone. A copy
-  made from a saved setup compares again when its dialog is closed. The ⋯ menu shows what is inside (file names and
-  sizes, never the text), renames the setup, offers it to new machines, one setup at a time, and deletes it, which asks
-  first and changes no machine. A setup that is offered lists each new machine until it has been compared or copied to.
+  made from a saved setup compares that setup again when its dialog is closed; every other setup says of the machine
+  that its files have changed since, and so does every setup after an undo, until you compare it. The ⋯ menu shows what
+  is inside (file names and sizes, never the text), renames the setup, offers it to new machines, one setup at a time,
+  and deletes it, which asks first and changes no machine. A setup that is offered lists each new machine until it has
+  been compared or copied to, and a line above the tabs names those machines on every tab, with a **Review** of them all.
 - **Recent copies**: past copies, newest first, from any browser. **Open** one to follow it or undo a machine.
 - **From the command line**: what `reet setup profile push` keeps, as a table, with the command that makes one. Choose a
   name for its contents, restore commands, revisions and exclusions.
@@ -270,7 +280,9 @@ a saved setup, with the names and sizes of its files and never their text.
  "machines": [{"agentId": "...", "host": "laptop", "state": "differs", "code": "", "checkedAt": 1764000000000}]}
 ```
 
-`machines` lists enrolled machines only; `state` is `same`, `differs` or `left_out`.
+`machines` lists enrolled machines only; `state` is `same`, `differs` or `left_out`. The `code` of one left out is that
+of the review, or `files_changed` when a copy or an undo may have changed the machine since it was compared (`checkedAt`
+is then when that was).
 
 `replace: true` overwrites the saved setup of that name (compared without regard to case) and keeps its id. The review
 stays held. `GET` answers `{"saved": [...]}`, newest first. `PATCH` takes exactly one of `{"name": "..."}`, which

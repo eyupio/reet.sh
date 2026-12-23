@@ -63,6 +63,7 @@
   a:hover, button:hover { background: var(--card); color: var(--ink); }
   a[aria-current='page'] { color: var(--ink); background: var(--tint); font-weight: 600; }
   nav { border-bottom: 1px solid var(--line); padding-bottom: 12px; margin: 12px 0 20px; }
+  @media (min-width: 1001px) and (pointer: fine) { a, button, .nav-group > summary { min-height: 36px; padding-block: 4px; } }
   .mobile { display: none; }
   @media (max-width: 1000px) {
     .desktop { display: none; }

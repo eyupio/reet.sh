@@ -70,11 +70,7 @@ func (p pipelineVMs) Make(ctx context.Context, uid int64, host, projectID, resum
 		}
 	}
 	// The VM is named before it connects, so every step after the first can record it.
-	j, err := s.awaitClone(ctx, uid, id, func(string) {
-		if j, ok := s.clones.lookup(uid, id); ok {
-			record(j)
-		}
-	})
+	j, err := s.awaitClone(ctx, uid, id, record)
 	record(j)
 	if err != nil {
 		// On ctx's end the clone runs on under the server; a restart finds it by its name.
@@ -128,7 +124,7 @@ func (p pipelineVMs) removeLeft(uid int64, host, name string) {
 		}
 		for _, a := range agents {
 			if a.ID == host {
-				p.s.vmLeft(uid, vm.ID, name, a, "")
+				p.s.vmLeft(uid, vm.ID, name, a, "its start failed", nil)
 			}
 		}
 	}

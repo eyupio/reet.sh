@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -57,6 +58,8 @@ type cloneJob struct {
 	vm    bool
 	host  string
 	stage string
+	// marks: every stage the job has been at, with when.
+	marks []stageMark
 	// vmName: the name of the VM the host said it made, once it has.
 	vmName string
 	// like: the saved project this VM's clone stands in for, as it was when
@@ -68,14 +71,23 @@ type cloneJob struct {
 	// empty: the VM gets no code at all, for a plain terminal in its home
 	// folder, and nothing comes back from it.
 	empty bool
+	// shell: a browser's plain terminal starts in the VM, which uses no skills, so none are waited for.
+	shell bool
 	// withoutSkills: the VM follows the library and had reported no skills
 	// when the wait for them ran out.
 	withoutSkills bool
-	state         cloneState
-	project       store.FolderProject // when done
-	code          string              // when failed
-	sentence      string              // when failed
-	ended         time.Time
+	// stopped: the start this VM was for was stopped, and cancel ends the
+	// job's waits and its clone call once it runs.
+	stopped bool
+	cancel  context.CancelFunc
+	// left: what a failed job left on its host, in a sentence that is part
+	// of its own; "" when nothing is left.
+	left     string
+	state    cloneState
+	project  store.FolderProject // when done
+	code     string              // when failed
+	sentence string              // when failed
+	ended    time.Time
 }
 
 // repoClones holds the clone jobs of every account in memory. Each job runs
@@ -159,7 +171,9 @@ func (c *repoClones) start(j cloneJob) (id, dir string, fresh bool, err error) {
 func (c *repoClones) stage(id, stage string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.jobs[id].stage = stage
+	j := c.jobs[id]
+	j.stage = stage
+	j.marks = append(j.marks, stageMark{stage, c.clock()})
 }
 
 // named records the name of the VM a clone made.
@@ -167,6 +181,50 @@ func (c *repoClones) named(id, name string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.jobs[id].vmName = name
+}
+
+// leaves records what a clone that failed left on its host.
+func (c *repoClones) leaves(id, sentence string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.jobs[id].left = sentence
+}
+
+// waits gives job id the context of its waits and its clone call: it ends with
+// server, or when the job is stopped, which it may have been already.
+func (c *repoClones) waits(id string, server context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(server)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.jobs[id].cancel = cancel
+	if c.jobs[id].stopped {
+		cancel()
+	}
+	return ctx, cancel
+}
+
+// stop has a clone into a VM end early, because its start was stopped: its
+// waits and its clone call end now, while a host that is making the VM is
+// waited for, or nobody would know of the VM. A clone on the machine itself
+// runs on. What the job does about its VM is runClone's.
+func (c *repoClones) stop(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	j := c.jobs[id]
+	if j == nil || !j.vm {
+		return
+	}
+	j.stopped = true
+	if j.cancel != nil {
+		j.cancel()
+	}
+}
+
+// isStopped reports whether stop reached job id.
+func (c *repoClones) isStopped(id string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.jobs[id].stopped
 }
 
 // noSkills records that a clone into a VM ended before the VM's skills came.
@@ -198,7 +256,9 @@ func (c *repoClones) lookup(uid int64, id string) (cloneJob, bool) {
 	if j == nil || j.uid != uid {
 		return cloneJob{}, false
 	}
-	return *j, true
+	found := *j
+	found.marks = slices.Clone(j.marks)
+	return found, true
 }
 
 // running reports how many of uid's clones are running (tests).
@@ -228,58 +288,63 @@ func cloneID() string {
 // cloneDir is where the clone lands, as the person reads it.
 func cloneDir(owner, repo string) string { return "~/reet/repos/" + owner + "/" + repo }
 
-// folderProjectFromGitHub starts a clone of a GitHub repository on one of the
-// account's machines, to be saved as a project when it is done. Everything a
-// create checks without the folder is checked first and refused at once; the
-// clone then runs as a job (202 with its id), read with folderProjectClone.
-func (s *server) folderProjectFromGitHub(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Host string `json:"host"`
-		Repo string `json:"repo"`
-		Name string `json:"name"`
-		// Temporary: cloned for one start, removed once it is done with.
-		Temporary bool `json:"temporary"`
-		// VM: cloned into a new VM on the machine, for one start.
-		VM bool `json:"vm"`
-		// Like: a saved project to start in a VM. The machine and the
-		// repository are that project's own, whatever host and repo say, and
-		// the VM's project takes its settings.
-		Like string `json:"like"`
-		// From: where the VM's code comes from, "github" (the default) or
-		// "folder", a copy of like's folder made by its machine.
-		From string `json:"from"`
-		// Empty: a new VM with no code in it, for a plain terminal.
-		Empty bool `json:"empty"`
+// dir is the folder the job's code lands in: its host puts a copy there, and an empty VM has only its home folder.
+func (j cloneJob) dir() string {
+	switch {
+	case j.empty:
+		return terminalproto.VMGuestHome
+	case j.copy:
+		return terminalproto.VMGuestRepos + "/" + terminalproto.VMWorkName(j.like.Dir)
 	}
-	if !folderProjectBody(w, r, &in) {
-		return
+	return cloneDir(j.owner, j.repo)
+}
+
+// cloneAsk is a clone as it was asked for: the clone route's body.
+type cloneAsk struct {
+	Host string `json:"host"`
+	Repo string `json:"repo"`
+	Name string `json:"name"`
+	// Temporary: cloned for one start, removed once it is done with.
+	Temporary bool `json:"temporary"`
+	// VM: cloned into a new VM on the machine, for one start.
+	VM bool `json:"vm"`
+	// Like: a saved project to start in a VM. The machine and the
+	// repository are that project's own, whatever host and repo say, and
+	// the VM's project takes its settings.
+	Like string `json:"like"`
+	// From: where the VM's code comes from, "github" (the default) or
+	// "folder", a copy of like's folder made by its machine.
+	From string `json:"from"`
+	// Empty: a new VM with no code in it, for a plain terminal.
+	Empty bool `json:"empty"`
+}
+
+// checkClone is the job in comes to, or why it is refused: everything a
+// create checks without the folder. It asks no machine.
+func (s *server) checkClone(uid int64, in cloneAsk) (cloneJob, *projectRefusal) {
+	no := func(status int, code, field, sentence string) (cloneJob, *projectRefusal) {
+		return cloneJob{}, &projectRefusal{status, code, field, sentence, ""}
 	}
 	if in.Empty && (!in.VM || in.Like != "" || in.Repo != "" || in.From != "") {
-		writeErrCode(w, http.StatusUnprocessableEntity, "empty_needs_vm", "", "Only a reet microVM can start empty, with no project or repository.", "")
-		return
+		return no(http.StatusUnprocessableEntity, "empty_needs_vm", "", "Only a reet microVM can start empty, with no project or repository.")
 	}
 	copied := in.From == "folder"
 	if in.From != "" && in.From != "github" && !copied {
-		writeErrCode(w, http.StatusUnprocessableEntity, "from_unknown", "from", "Choose where a reet microVM gets its code: github or folder.", "")
-		return
+		return no(http.StatusUnprocessableEntity, "from_unknown", "from", "Choose where a reet microVM gets its code: github or folder.")
 	}
 	if copied && (!in.VM || in.Like == "") {
-		writeErrCode(w, http.StatusUnprocessableEntity, "copy_needs_project", "like", "Only a saved project's folder can be copied, and only into a reet microVM.", "")
-		return
+		return no(http.StatusUnprocessableEntity, "copy_needs_project", "like", "Only a saved project's folder can be copied, and only into a reet microVM.")
 	}
 	var like store.FolderProject
 	if in.Like != "" {
-		p, err := s.st.FolderProjectFor(s.uid(r), in.Like)
+		p, err := s.st.FolderProjectFor(uid, in.Like)
 		switch {
 		case err != nil:
-			folderRefusal(err, "").write(w)
-			return
+			return cloneJob{}, folderRefusal(err, "")
 		case !in.VM:
-			writeErrCode(w, http.StatusUnprocessableEntity, "like_needs_vm", "like", "A saved project is only cloned afresh for a reet microVM.", "")
-			return
+			return no(http.StatusUnprocessableEntity, "like_needs_vm", "like", "A saved project is only cloned afresh for a reet microVM.")
 		case p.Origin == "" && p.Remote == "" && !copied:
-			writeErrCode(w, http.StatusUnprocessableEntity, "no_github", "like", "A reet microVM needs a repository on GitHub.", "")
-			return
+			return no(http.StatusUnprocessableEntity, "no_github", "like", "A reet microVM needs a repository on GitHub.")
 		}
 		like, in.Host, in.Repo = p, p.Host, p.Origin
 		if in.Repo == "" {
@@ -289,66 +354,72 @@ func (s *server) folderProjectFromGitHub(w http.ResponseWriter, r *http.Request)
 	// A copy needs no repository: the folder is the project's own.
 	owner, repo, ok := terminalproto.ParseGitHubRepo(in.Repo)
 	if !ok && !copied && !in.Empty {
-		writeErrCode(w, http.StatusUnprocessableEntity, "invalid_repo", "repo", sentenceInvalidRepo, "")
-		return
+		return no(http.StatusUnprocessableEntity, "invalid_repo", "repo", sentenceInvalidRepo)
 	}
-	uid := s.uid(r)
 	names, err := s.machineNames(uid)
 	if err != nil {
-		folderRefusal(err, "").write(w)
-		return
+		return cloneJob{}, folderRefusal(err, "")
 	}
 	if _, enrolled := names[in.Host]; !enrolled {
-		writeErrCode(w, http.StatusUnprocessableEntity, "unknown_machine", "host", sentenceFolderMachine, "")
-		return
+		return no(http.StatusUnprocessableEntity, "unknown_machine", "host", sentenceFolderMachine)
 	}
 	name := strings.TrimSpace(in.Name)
 	if name != "" && !folderNameShape(name) {
-		writeErrCode(w, http.StatusUnprocessableEntity, "invalid_name", "name", sentenceFolderName, "")
-		return
+		return no(http.StatusUnprocessableEntity, "invalid_name", "name", sentenceFolderName)
 	}
 	machine := machineLabel(names, in.Host)
 	if err := s.st.FolderProjectRoomFor(uid, name); err != nil {
-		folderRefusal(err, machine).write(w)
-		return
+		return cloneJob{}, folderRefusal(err, machine)
 	}
 	if in.VM && s.terminals.Locked(uid, in.Host) {
-		writeErrCode(w, http.StatusConflict, "vm_locked", "", machine+" is locked. Unlock it on the machine first.", "")
-		return
+		return no(http.StatusConflict, "vm_locked", "", machine+" is locked. Unlock it on the machine first.")
 	}
 	if !s.terminals.Ready(uid, in.Host) {
-		writeErrCode(w, http.StatusConflict, "machine_offline", "", machine+" is offline. Try again when it's back.", "")
-		return
+		return no(http.StatusConflict, "machine_offline", "", machine+" is offline. Try again when it's back.")
 	}
 	caps, err := s.st.RemoteCapabilitiesFor(uid, in.Host)
 	_, _, isVM := s.vmHostOf(uid, in.Host)
 	switch {
 	case in.VM && (err != nil || isVM || !caps.Capabilities.VMMake || !caps.Capabilities.VMEnd):
 		// It must be able to remove what it makes: a start that fails leaves no VM behind.
-		writeErrCode(w, http.StatusConflict, "vm_unsupported", "", sentenceNoVMs(machine), "")
-		return
+		return no(http.StatusConflict, "vm_unsupported", "", sentenceNoVMs(machine))
 	case !in.VM && (err != nil || !caps.Capabilities.RepoClone):
-		writeErrCode(w, http.StatusConflict, "repo_clone_unsupported", "", sentenceRepoCloneOld(machine), "")
-		return
+		return no(http.StatusConflict, "repo_clone_unsupported", "", sentenceRepoCloneOld(machine))
 	case copied && (caps.Capabilities.VMHost == nil || !caps.Capabilities.VMHost.Copy):
-		writeErrCode(w, http.StatusConflict, "vm_copy_unsupported", "", sentenceNoCopy(machine, caps.Capabilities.ProjectWork), "")
-		return
+		return no(http.StatusConflict, "vm_copy_unsupported", "", sentenceNoCopy(machine, caps.Capabilities.ProjectWork))
 	}
-	job := cloneJob{uid: uid, agent: in.Host, owner: owner, repo: repo, name: name, temporary: in.Temporary || in.VM, vm: in.VM, host: in.Host, like: like, copy: copied, empty: in.Empty}
-	id, dir, fresh, err := s.clones.start(job)
+	return cloneJob{uid: uid, agent: in.Host, owner: owner, repo: repo, name: name, temporary: in.Temporary || in.VM, vm: in.VM, host: in.Host, like: like, copy: copied, empty: in.Empty}, nil
+}
+
+// cloneNotTaken is why clones.start did not take a job.
+func cloneNotTaken(err error) *projectRefusal {
 	if errors.Is(err, errCloneLimit) {
-		writeErrCode(w, http.StatusTooManyRequests, "clone_limit", "", sentenceCloneLimit, "")
+		return &projectRefusal{http.StatusTooManyRequests, "clone_limit", "", sentenceCloneLimit, ""}
+	}
+	return &projectRefusal{http.StatusServiceUnavailable, "server_closing", "", "reet couldn't do that just now. Try again.", ""}
+}
+
+// folderProjectFromGitHub starts a clone of a GitHub repository on one of the
+// account's machines, to be saved as a project when it is done. Everything
+// checkClone checks is refused at once; the clone then runs as a job (202 with
+// its id), read with folderProjectClone.
+func (s *server) folderProjectFromGitHub(w http.ResponseWriter, r *http.Request) {
+	var in cloneAsk
+	if !folderProjectBody(w, r, &in) {
 		return
 	}
+	job, refusal := s.checkClone(s.uid(r), in)
+	if refusal != nil {
+		refusal.write(w)
+		return
+	}
+	id, dir, fresh, err := s.clones.start(job)
 	if err != nil {
-		writeErrCode(w, http.StatusServiceUnavailable, "server_closing", "", "reet couldn't do that just now. Try again.", "")
+		cloneNotTaken(err).write(w)
 		return
 	}
-	if copied {
-		dir = terminalproto.VMGuestRepos + "/" + terminalproto.VMWorkName(like.Dir)
-	}
-	if in.Empty {
-		dir = terminalproto.VMGuestHome
+	if job.copy || job.empty {
+		dir = job.dir()
 	}
 	if fresh {
 		// The job holds no part of the request: it reads only its own copy of
@@ -376,10 +447,12 @@ func sentenceRepoCloneOld(machine string) string {
 // lifetime, bounded by the clone's own deadline.
 func (s *server) runClone(id string, job cloneJob) {
 	defer s.clones.active.Done()
+	ctx, cancel := s.clones.waits(id, s.baseContext())
+	defer cancel()
 	failed := func(code, sentence string) { s.clones.finish(id, store.FolderProject{}, code, sentence) }
 	var vm store.SyncAgent
 	if job.vm {
-		made, host, code, sentence := s.vmForClone(id, &job)
+		made, host, code, sentence := s.vmForClone(ctx, id, &job)
 		if code != "" {
 			failed(code, sentence)
 			return
@@ -392,16 +465,13 @@ func (s *server) runClone(id string, job cloneJob) {
 				// It is gone by the time this is read, and its sign-ins are its host's to hand it.
 				sentence = name + " has no GitHub sign-in that can read " + job.owner + "/" + job.repo + ". Give " + host.Host + "'s VMs one with reet agent vm signin set GH_TOKEN there, then try again."
 			}
-			s.clones.finish(id, store.FolderProject{}, code, s.vmLeft(job.uid, vm.ID, name, host, sentence))
+			s.clones.finish(id, store.FolderProject{}, code, s.vmUnused(id, job.uid, vm.ID, name, host, sentence))
 		}
 	}
-	// A copy is in the VM once it runs, where its host put it; an empty VM has only its home folder.
-	result := terminalproto.RepoCloneResult{Dir: terminalproto.VMGuestRepos + "/" + terminalproto.VMWorkName(job.like.Dir), DefaultBranch: job.like.BaseBranch}
-	if job.empty {
-		result = terminalproto.RepoCloneResult{Dir: terminalproto.VMGuestHome}
-	}
+	// A copy is in the VM once it runs. An empty VM stands in for no project, so it has no branch.
+	result := terminalproto.RepoCloneResult{Dir: job.dir(), DefaultBranch: job.like.BaseBranch}
 	if !job.copy && !job.empty {
-		ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.RepoCloneCallTimeout)
+		ctx, cancel := context.WithTimeout(ctx, terminalbroker.RepoCloneCallTimeout)
 		defer cancel()
 		var err error
 		result, err = s.terminals.CloneRepo(ctx, job.uid, job.agent, terminalproto.RepoClone{Owner: job.owner, Repo: job.repo})
@@ -414,6 +484,12 @@ func (s *server) runClone(id string, job cloneJob) {
 			return
 		}
 	}
+	// The one place that decides between the two ends of a stopped clone: here
+	// the job still removes its VM, and once the project is saved the start does.
+	if s.clones.isStopped(id) {
+		failed("stopped", sentenceStartStopped)
+		return
+	}
 	saved, refusal := s.saveCloned(job, result)
 	if refusal != nil {
 		failed(refusal.code, refusal.sentence)
@@ -424,7 +500,7 @@ func (s *server) runClone(id string, job cloneJob) {
 		_ = s.st.VMMade(job.uid, job.host, name) // it has its project: from here the VM is the person's
 	}
 	// A plain terminal starts no agent, so it does not wait for the VM's skills.
-	if job.vm && !job.empty && s.vmAwaitSkills(id, job.uid, vm) {
+	if job.vm && !job.empty && !job.shell && s.vmAwaitSkills(ctx, id, job.uid, vm) {
 		s.clones.noSkills(id)
 	}
 	s.clones.finish(id, saved, "", "")

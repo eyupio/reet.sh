@@ -14,6 +14,9 @@ export function addAllTitle(count: number, machines: number | null, status: AddS
   return `Put ${skills(count)} on all ${machines} machines?`
 }
 
+/** What Add all says under its title. */
+export const addAllBody = 'Active puts them on every machine. Archived keeps them in your library, off your machines.'
+
 /** What a choice of status means, under the choice. */
 export const statusHint: Record<AddStatus, string> = { active: 'On every machine', archived: 'In your library, off your machines' }
 

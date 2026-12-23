@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -338,7 +339,7 @@ func TestSavedSetupIsOfferedToMachinesItWasNeverComparedWith(t *testing.T) {
 	if w := f.request(t, f.cookie, http.MethodPatch, "/api/v2/setup/saved/nope", `{"forNewMachines":true}`); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "setup_saved_not_found") {
 		t.Fatalf("unknown: %d %s", w.Code, w.Body.String())
 	}
-	if w := f.request(t, f.cookie, http.MethodPatch, "/api/v2/setup/saved/"+saved.ID, `{"name":"x"}`); w.Code != http.StatusBadRequest {
+	if w := f.request(t, f.cookie, http.MethodPatch, "/api/v2/setup/saved/"+saved.ID, `{"nickname":"x"}`); w.Code != http.StatusBadRequest {
 		t.Fatalf("unknown field: %d %s", w.Code, w.Body.String())
 	}
 	viewer, err := f.st.CreateUser("offer-viewer@example.test", "Viewer", "viewer", "hash")
@@ -401,5 +402,63 @@ func TestSetupSavedRefusesANewSetupPastFifty(t *testing.T) {
 	w = f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/saved", fmt.Sprintf(`{"readId":%q,"name":"setup 7","replace":true}`, review.ReadID))
 	if w.Code != http.StatusCreated {
 		t.Fatalf("saving over one at the limit: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestSetupSavedIsRenamed(t *testing.T) {
+	f := setupFleetFixture(t, 2)
+	f.connect(t, 0, machine(planFor(false)))
+	f.connect(t, 1, machine(planFor(false)))
+	saved := saveReview(t, f, f.review(t, 0, 1), "work")
+	saveReview(t, f, f.review(t, 0, 1), "home")
+	patch := func(id, body string) *httpRecord {
+		w := f.request(t, f.cookie, http.MethodPatch, "/api/v2/setup/saved/"+id, body)
+		return &httpRecord{Code: w.Code, Body: w.Body.String()}
+	}
+	machines := savedMachines(t, f, saved.ID)
+	w := patch(saved.ID, `{"name":" Work "}`)
+	var renamed store.SavedSetup
+	if err := json.Unmarshal([]byte(w.Body), &renamed); err != nil || w.Code != http.StatusOK || renamed.Name != "Work" || renamed.ForNewMachines || strings.Contains(w.Body, "British") {
+		t.Fatalf("rename: %d %s", w.Code, w.Body)
+	}
+	if got := savedMachines(t, f, saved.ID); !reflect.DeepEqual(got, machines) {
+		t.Fatalf("machines changed: %+v, were %+v", got, machines)
+	}
+	for _, c := range []struct {
+		id, body string
+		code     int
+		want     string
+	}{
+		{saved.ID, `{"name":"HOME"}`, http.StatusConflict, `"setup_saved_exists"`},
+		{saved.ID, `{"name":"HOME"}`, http.StatusConflict, "A saved setup called HOME already exists. Save over it, or choose another name."},
+		{saved.ID, `{"name":""}`, http.StatusUnprocessableEntity, `"setup_saved_name"`},
+		{saved.ID, fmt.Sprintf(`{"name":%q}`, strings.Repeat("a", 65)), http.StatusUnprocessableEntity, "Give the setup a name of up to 64 characters."},
+		{"nope", `{"name":"x"}`, http.StatusNotFound, `"setup_saved_not_found"`},
+		{saved.ID, `{}`, http.StatusBadRequest, `"setup_request_invalid"`},
+		{saved.ID, `{"name":"x","forNewMachines":true}`, http.StatusBadRequest, "Choose one change: a new name, or the offer to new machines."},
+	} {
+		if w := patch(c.id, c.body); w.Code != c.code || !strings.Contains(w.Body, c.want) {
+			t.Fatalf("%s: %d %s", c.body, w.Code, w.Body)
+		}
+	}
+	other, err := f.st.CreateUser("rename-other@example.test", "Other", "member", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := f.request(t, terminalLogin(t, f.st, other.ID), http.MethodPatch, "/api/v2/setup/saved/"+saved.ID, `{"name":"theirs"}`); w.Code != http.StatusNotFound {
+		t.Fatalf("another person's rename: %d %s", w.Code, w.Body.String())
+	}
+	events, err := f.st.ListEventsFor(f.uid, 100, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	renames := 0
+	for _, e := range events {
+		if e.Action == "setup-saved" && strings.Contains(fmt.Sprintf("%s", e.Detail), "rename") {
+			renames++
+		}
+	}
+	if renames != 1 {
+		t.Fatalf("rename events: %d %+v", renames, events)
 	}
 }

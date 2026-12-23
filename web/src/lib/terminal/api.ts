@@ -291,6 +291,10 @@ export async function savedFleetSetups(signal?: AbortSignal): Promise<SavedFleet
 export async function offerSavedFleetSetup(id: string, forNewMachines: boolean, signal?: AbortSignal): Promise<SavedFleetSetup> {
   return (await terminalRequest(`/api/v2/setup/saved/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ forNewMachines }), signal })).json()
 }
+/** Rename a saved setup. The same name rules and errors as saving under a name. */
+export async function renameSavedFleetSetup(id: string, name: string, signal?: AbortSignal): Promise<SavedFleetSetup> {
+  return (await terminalRequest(`/api/v2/setup/saved/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ name }), signal })).json()
+}
 export async function deleteSavedFleetSetup(id: string, signal?: AbortSignal): Promise<void> {
   await terminalRequest(`/api/v2/setup/saved/${encodeURIComponent(id)}`, { method: 'DELETE', signal })
 }

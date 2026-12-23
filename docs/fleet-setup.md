@@ -247,7 +247,7 @@ Errors: `404 machine_not_found`; `409 setup_unsupported`, `setup_offline`,
 `413 setup_too_large`; `422 setup_credential` (names the file and agent);
 `502 setup_read_invalid`, `setup_failed`; `504 setup_timed_out`.
 
-### `POST /api/v2/setup/saved`, `GET /api/v2/setup/saved`, `DELETE /api/v2/setup/saved/{id}`
+### `POST /api/v2/setup/saved`, `GET /api/v2/setup/saved`, `PATCH` and `DELETE /api/v2/setup/saved/{id}`
 
 `POST` keeps a held review under a name. Request: `{"readId": "...", "name": "work", "replace": false}`. Response `201`:
 a saved setup, with the names and sizes of its files and never their text.
@@ -262,7 +262,9 @@ a saved setup, with the names and sizes of its files and never their text.
 `machines` lists enrolled machines only; `state` is `same`, `differs` or `left_out`.
 
 `replace: true` overwrites the saved setup of that name (compared without regard to case) and keeps its id. The review
-stays held. `GET` answers `{"saved": [...]}`, newest first. `DELETE` answers `204`. Errors: `410 setup_read_expired`,
+stays held. `GET` answers `{"saved": [...]}`, newest first. `PATCH` takes exactly one of `{"name": "..."}`, which
+renames the saved setup, and `{"forNewMachines": true}`, which offers it to new machines (or stops with `false`), and
+answers the saved setup; both or neither is `400 setup_request_invalid`. `DELETE` answers `204`. Errors: `410 setup_read_expired`,
 `409 setup_saved_exists` (a name already in use and no `replace`), `409 setup_saved_limit` (the account already has 50
 saved setups and this would be a new one), `422 setup_saved_name` (no name, or more than 64
 characters) and `404 setup_saved_not_found`.

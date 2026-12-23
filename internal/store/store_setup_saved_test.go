@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -245,5 +246,50 @@ func TestSavedSetupsAreCappedPerAccount(t *testing.T) {
 	}
 	if _, err := s.SaveSetupFor(uid, "one more", src, []byte(`[]`), []byte(`[]`), false); err != nil {
 		t.Fatalf("save after a delete: %v", err)
+	}
+}
+
+func TestSavedSetupIsRenamed(t *testing.T) {
+	s, uid, a, _ := softwareBatchFixture(t)
+	save := func(name string) SavedSetup {
+		t.Helper()
+		v, err := s.SaveSetupFor(uid, name, SetupBatchSource{Host: "box", ReadAt: 42}, []byte(`[{"content":"TEXT"}]`), []byte(`[]`), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	work, _ := save("work"), save("home")
+	if err := s.SetSavedSetupMachinesFor(uid, work.ID, []SavedSetupMachine{{AgentID: a.ID, State: "differs"}}, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSavedSetupForNewMachinesFor(uid, work.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	before, items, err := s.SavedSetupItemsFor(uid, work.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The exact present name, another case of it, then a new one with spaces around it.
+	for _, name := range []string{"work", "Work", "  office "} {
+		if err := s.RenameSavedSetupFor(uid, work.ID, name); err != nil {
+			t.Fatalf("rename to %q: %v", name, err)
+		}
+	}
+	after, kept, err := s.SavedSetupItemsFor(uid, work.ID)
+	if err != nil || after.Name != "office" || after.UpdatedAt < before.UpdatedAt {
+		t.Fatalf("after: %+v %v", after, err)
+	}
+	after.Name, after.UpdatedAt = before.Name, before.UpdatedAt
+	if !reflect.DeepEqual(after, before) || !bytes.Equal(kept, items) {
+		t.Fatalf("more than the name changed: %+v, was %+v", after, before)
+	}
+	for name, want := range map[string]error{"HOME": ErrSavedSetupExists, "  ": ErrSavedSetupName, strings.Repeat("a", 65): ErrSavedSetupName} {
+		if err := s.RenameSavedSetupFor(uid, work.ID, name); !errors.Is(err, want) {
+			t.Fatalf("rename to %q: %v", name, err)
+		}
+	}
+	if err := s.RenameSavedSetupFor(uid+1, work.ID, "theirs"); !errors.Is(err, ErrSavedSetupNotFound) {
+		t.Fatalf("another person's rename: %v", err)
 	}
 }

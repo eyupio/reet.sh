@@ -73,11 +73,11 @@ func (r *sessionStarts) holdsVM(uid int64, agent, except string) bool {
 func (s *server) stopStart(uid int64, id string) (startView, error) {
 	key := startKey(uid, id)
 	// A start on the machine may have joined a clone that somebody asked for as an ordinary project, which stays.
-	temporary := false
+	temporary, removed := false, false
 	switch h, _ := s.sessionStarts.get(key); {
 	case h.project != "": // The clone is done, and may be let go of while the start waits for an answer.
-		p, _ := s.st.FolderProjectFor(uid, h.project)
-		temporary = p.Temporary
+		p, err := s.st.FolderProjectFor(uid, h.project)
+		temporary, removed = p.Temporary, errors.Is(err, store.ErrFolderProjectNotFound)
 	case h.clone != "":
 		job, _ := s.clones.lookup(uid, h.clone)
 		temporary = job.temporary
@@ -90,7 +90,7 @@ func (s *server) stopStart(uid int64, id string) (startView, error) {
 			h.phase = startStopping
 		default:
 			h.phase = startStopped
-			if job != nil {
+			if job != nil && !removed {
 				what := " finishes on "
 				if h.project != "" {
 					what = " stays on "
@@ -117,38 +117,70 @@ func (s *server) stopStart(uid int64, id string) (startView, error) {
 	return s.startViewOf(&h, false), nil
 }
 
-// askFirst settles, before the agent of launch is started in its VM, what its person did not choose. An agent that the
-// VM does not have fails the start, before any question, as no answer would help. Then the person is asked whether it
-// goes on with no skills, when unskilled is true, and then without YOLO, when it cannot have that. A start that may not
-// go on is no longer starting afterwards.
+// askFirst settles, before the agent of launch is started in its VM, what its person did not choose: whether it goes on
+// with no skills, when unskilled is true, and then without YOLO, when it cannot have that. What the VM refuses in any
+// case, such as an agent that it does not have, fails the start instead of a question, as no answer would help. A start
+// that may not go on is no longer starting afterwards.
 func (s *server) askFirst(ctx context.Context, uid int64, key string, launch *terminalLaunch, unskilled bool) {
-	caps, err := s.st.RemoteCapabilitiesFor(uid, launch.AgentID)
-	if err == nil && !slices.Contains(caps.Capabilities.Tools, launch.Tool) {
+	fail := func(why createFailure) {
 		s.sessionStarts.update(key, func(h *heldStart) {
 			if h.phase != startStarting {
 				return // A stop came first.
 			}
-			now := time.Now()
-			if unskilled {
-				h.marks = append(h.marks, stageMark{"noskills", now})
-			}
-			h.marks = append(h.marks, stageMark{"ready", now})
-			h.phase, h.failure = startFailed, createFailure{Code: "tool_not_installed", Field: "tool",
-				Sentence: "The microVM is ready, but it has no " + terminalproto.ToolName(launch.Tool) + "."}
+			h.reachLastStep(unskilled)
+			h.phase, h.failure = startFailed, why
 		})
+	}
+	caps, err := s.st.RemoteCapabilitiesFor(uid, launch.AgentID)
+	if err == nil && !slices.Contains(caps.Capabilities.Tools, launch.Tool) {
+		fail(createFailure{Code: "tool_not_installed", Field: "tool",
+			Sentence: "The microVM is ready, but it has no " + terminalproto.ToolName(launch.Tool) + "."})
 		return
 	}
-	if unskilled && !s.pauseStart(ctx, key, pauseSkills, "Its skills had not arrived.") || !launch.Yolo {
-		return
+	// refusal is what the create would be refused for now, with YOLO or without.
+	refusal := func(yolo bool) error {
+		in := *launch
+		in.Yolo = yolo
+		create, err := s.resolveLaunch(uid, in)
+		if err != nil {
+			return err
+		}
+		return s.terminals.CheckCreate(uid, in.AgentID, in.RequestID, create)
 	}
-	create, err := s.resolveLaunch(uid, *launch)
-	if err == nil {
-		err = s.terminals.CheckCreate(uid, launch.AgentID, launch.RequestID, create)
+	ask := func(kind, sentence string) (goesOn bool) {
+		if err := refusal(false); err != nil {
+			fail(s.createFailureOf(err, uid, launch.AgentID, launch.Tool))
+			return false
+		}
+		return s.pauseStart(ctx, key, kind, sentence)
+	}
+	if unskilled {
+		if !ask(pauseSkills, "Its skills had not arrived.") {
+			return
+		}
+	}
+	if !launch.Yolo {
+		return
 	}
 	// Whatever else is wrong, the create itself says.
-	if errors.Is(err, terminalbroker.ErrYoloNotAllowed) || errors.Is(err, terminalbroker.ErrYoloRefused) {
-		launch.Yolo = !s.pauseStart(ctx, key, pauseYOLO, s.createFailureOf(err, uid, launch.AgentID, launch.Tool).Sentence)
+	if err := refusal(true); errors.Is(err, terminalbroker.ErrYoloNotAllowed) || errors.Is(err, terminalbroker.ErrYoloRefused) {
+		if ask(pauseYOLO, s.createFailureOf(err, uid, launch.AgentID, launch.Tool).Sentence) {
+			launch.Yolo = false
+		}
 	}
+}
+
+// reachLastStep notes that all the last step needs is there, without skills when unskilled is true. That is so since
+// the newest of it came: the time since then was spent looking, and is not the code's or the skills'.
+func (h *heldStart) reachLastStep(unskilled bool) {
+	at := time.Now()
+	if n := len(h.marks); n > 0 {
+		at = h.marks[n-1].At
+	}
+	if unskilled {
+		h.marks = append(h.marks, stageMark{"noskills", at})
+	}
+	h.marks = append(h.marks, stageMark{"ready", at})
 }
 
 // pauseStart has the start under key ask its person about kind, and waits until something ends that: an answer, a stop,
@@ -163,7 +195,7 @@ func (s *server) pauseStart(ctx context.Context, key, kind, sentence string) boo
 		}
 		paused = true
 		if kind == pauseYOLO {
-			h.marks = append(h.marks, stageMark{"ready", now}) // All that the last step needs is there but this.
+			h.reachLastStep(false) // It needs nothing more but this.
 		}
 		h.phase, h.pause = startPaused, &pause
 	})

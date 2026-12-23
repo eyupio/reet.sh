@@ -355,6 +355,12 @@ func TestABrowserStartIsRefusedBeforeItsVMIsMade(t *testing.T) {
 	refused("a bad desk pane", map[string]any{"deskPane": "no pane"}, 400, "That desk pane can't be used.")
 	refused("a base for a copy, which has no worktree", map[string]any{"from": "folder", "base": "main"}, 400, "invalid terminal request")
 	refused("a chat the account has turned off", map[string]any{"structured": true}, 409, chatOffMessage)
+	// It would start without the skills that only a VM with code in it is waited for.
+	empty := map[string]any{"where": "vm", "empty": true, "tool": "claude", "prompt": launchTestPrompt}
+	if code, out, raw := b.do(t, b.cookie, "POST", startsPath, launchBody(f.agent, cloneID(), empty)); code != 422 || out["code"] != "empty_for_terminal" || out["field"] != "empty" ||
+		out["error"] != "An empty microVM is for a plain terminal. Choose a repository for the agent to work in." {
+		t.Errorf("an agent in an empty VM: %d %s", code, raw)
+	}
 	if held := f.srv.s.sessionStarts.listed(f.uid); len(held) != 0 {
 		t.Errorf("a refused start is held: %+v", held)
 	}

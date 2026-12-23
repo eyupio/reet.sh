@@ -2,9 +2,12 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -52,6 +55,22 @@ func skillsLate(t *testing.T) {
 	old := vmSkillsWait
 	vmSkillsWait = 20 * time.Millisecond
 	t.Cleanup(func() { vmSkillsWait = old })
+}
+
+// guestCaps has the VMs that studio makes from now on report what change makes of a plain VM's.
+func (f *browseAPI) guestCaps(t *testing.T, change func(*terminalproto.Capabilities)) {
+	t.Helper()
+	made := f.answer
+	f.answering(func(body terminalproto.Body) terminalproto.Body {
+		answer := made(body)
+		if _, ok := body.(terminalproto.VMMake); ok {
+			vm, guest := f.onlyVM(t), repoCloneCaps()
+			change(&guest)
+			f.peers[vm.ID].Close()
+			f.connect(t, vm.ID, guest)
+		}
+		return answer
+	})
 }
 
 // answersWithin gives a start's person this long to answer it.
@@ -187,6 +206,20 @@ func TestAVMWithoutItsSkillsWaitsForAnAnswer(t *testing.T) {
 			t.Fatalf("the start: %+v", got)
 		}
 	})
+	t.Run("a VM it names whose reports cannot be read", func(t *testing.T) {
+		f, vm := followsLibraryVM(t)
+		f.reportsSkills(t, vm)
+		db, err := sql.Open("sqlite", "file:"+filepath.Join(f.st.Path(), "reet.db")+"?_pragma=busy_timeout(5000)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if _, err := db.Exec(`ALTER TABLE machine_skill_reports RENAME TO unreadable`); err != nil {
+			t.Fatal(err)
+		}
+		id := f.browser().startBegins(t, vm.ID, inNamedVM())
+		f.browser().pausesOn(t, id, "skills", missing, "machine done, code done, skills paused, agent waiting")
+	})
 	t.Run("a terminal, which uses none", func(t *testing.T) {
 		f, vm := followsLibraryVM(t)
 		b := f.browser()
@@ -255,7 +288,9 @@ func TestYOLOAVMWillNotTakeWaitsForAnAnswer(t *testing.T) {
 		ask := inNamedVM()
 		ask["yolo"] = true
 		id := b.startBegins(t, vm.ID, ask)
-		b.pausesOn(t, id, "yolo", noYOLOThere, "machine done, code done, agent paused")
+		if got := stepsOf(b.pausesOn(t, id, "yolo", noYOLOThere, "machine done, code done, agent paused")); strings.Contains(got, "timed") {
+			t.Errorf("a VM that was there, with its code, says how long that took: %s", got)
+		}
 		answered(t, f, id, vm.ID)
 	})
 	t.Run("a VM that has to wake", func(t *testing.T) {
@@ -270,7 +305,9 @@ func TestYOLOAVMWillNotTakeWaitsForAnAnswer(t *testing.T) {
 		ask := inNamedVM()
 		ask["dir"], ask["yolo"] = "/home/tester/app", true
 		id := b.startBegins(t, vm.ID, ask)
-		b.pausesOn(t, id, "yolo", noYOLOThere, "machine done, code done, agent paused")
+		if got := stepsOf(b.pausesOn(t, id, "yolo", noYOLOThere, "machine done, code done, agent paused")); got != "machine done timed, code done, agent paused" {
+			t.Errorf("only the VM took any time: %s", got)
+		}
 		answered(t, f, id, vm.ID)
 	})
 	// What is known at the press, and what a person cannot answer, is refused there.
@@ -292,6 +329,110 @@ func TestYOLOAVMWillNotTakeWaitsForAnAnswer(t *testing.T) {
 		refused("a VM without the agent", vm.ID, "codex", "tool_not_installed")
 		refused("a machine that is no VM", f.agent, "claude", "yolo_refused")
 	})
+}
+
+// Its person is asked only what an answer can settle: what the VM refuses in any case fails the start, unasked.
+func TestNothingIsAskedThatNoAnswerSettles(t *testing.T) {
+	failed := func(t *testing.T, f *browseAPI, id, code, sentence, steps string) {
+		t.Helper()
+		got := f.browser().startEnds(t, id)
+		if got.State != "failed" || got.Code != code || got.Sentence != sentence || got.Pause != nil || got.CanStop {
+			t.Fatalf("the start: %+v, asks %+v", got, got.Pause)
+		}
+		if said := strings.ReplaceAll(stepsOf(got), " timed", ""); said != steps {
+			t.Fatalf("its steps: %s\nwant %s", said, steps)
+		}
+		f.srv.s.sessionStarts.active.Wait()
+		if vm := f.onlyVM(t); len(f.createsSent()) != 0 || len(f.ended()) != 0 || vm.GoneAt != 0 {
+			t.Fatalf("the VM: %+v, asked %+v", vm, f.sentRequests())
+		}
+	}
+	// A VM whose reet is from before chats had worktrees.
+	const old = "Update reet on that machine to start chats in isolated worktrees."
+	noWorktrees := func(caps *terminalproto.Capabilities) { caps.ACPWorktree = false }
+	chat := inVM()
+	chat["tool"], chat["structured"] = "opencode", true
+	t.Run("about YOLO", func(t *testing.T) {
+		f := serverStarts(t, vmCloneHost{caps: vmReady, guest: noWorktrees})
+		f.browser().allowYOLO(t)
+		ask := maps.Clone(chat)
+		ask["yolo"] = true
+		failed(t, f, f.browser().startBegins(t, f.agent, ask), "acp_worktree_unsupported", old, "machine done, code done, skills done, agent failed")
+	})
+	t.Run("about skills", func(t *testing.T) {
+		skillsLate(t)
+		f := skillsVMFixture(t)
+		f.guestCaps(t, func(caps *terminalproto.Capabilities) {
+			chatting(caps)
+			noWorktrees(caps)
+		})
+		failed(t, f, f.browser().startBegins(t, f.agent, chat), "acp_worktree_unsupported", old, "machine done, code done, skills skipped, agent failed")
+	})
+	t.Run("about YOLO, once skills were answered", func(t *testing.T) {
+		skillsLate(t)
+		f := skillsVMFixture(t)
+		b := f.browser()
+		b.allowYOLO(t)
+		ask := inVM()
+		ask["yolo"] = true
+		id := b.startBegins(t, f.agent, ask)
+		b.pausesOn(t, id, "skills", "Its skills had not arrived.", "machine done, code done, skills paused, agent waiting")
+		f.peers[f.onlyVM(t).ID].Close()
+		if err := f.st.SetSetting("terminal_allow_yolo", "0"); err != nil {
+			t.Fatal(err)
+		}
+		if status, _, raw := b.replies(t, id, "skills"); status != http.StatusOK {
+			t.Fatal(status, raw)
+		}
+		failed(t, f, id, "", "terminal machine is reconnecting; retry after it reconnects", "machine done, code done, skills skipped, agent failed")
+	})
+	t.Run("a stop that came first", func(t *testing.T) {
+		f := serverStarts(t, vmCloneHost{})
+		vm := f.addVM(t, f.agent, "vm-1")
+		f.connect(t, vm.ID, repoCloneCaps())
+		starts, key := &f.srv.s.sessionStarts, startKey(f.uid, cloneID())
+		if _, _, err := starts.add(key, heldStart{phase: startStopping}); err != nil {
+			t.Fatal(err)
+		}
+		defer starts.drop(key)
+		f.srv.s.askFirst(t.Context(), f.uid, key, &terminalLaunch{AgentID: vm.ID, Tool: "claude", ProjectID: "nope"}, true)
+		if h, _ := starts.get(key); h.phase != startStopping || len(h.marks) != 0 {
+			t.Fatalf("the start: %s %+v %+v", h.phase, h.failure, h.marks)
+		}
+	})
+}
+
+// How long reet looked before it asked or gave up is not how long the code or the skills took.
+func TestWhatWasThereBeforeAStartShowsNoTime(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{})
+	b, s := f.browser(), f.srv.s
+	b.allowYOLO(t)
+	vm := f.addVM(t, f.agent, "vm-1")
+	f.connect(t, vm.ID, repoCloneCaps())
+	for _, c := range []struct {
+		name, tool, project string
+		yolo, unskilled     bool
+		steps               string
+	}{
+		{"asked about YOLO", "claude", "", true, false, "machine done, code done, agent paused"},
+		{"whose project is gone", "claude", "gone", false, false, "machine done, code done, agent failed timed"},
+		{"without the agent", "codex", "", false, false, "machine done, code done, agent failed timed"},
+		{"without the agent or skills", "codex", "", false, true, "machine done, code done, skills skipped, agent failed timed"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			id, since := cloneID(), time.Now().Add(-time.Minute)
+			plan := sessionPlan{agent: vm.ID, host: vm.Host, where: "machine", asks: true, unskilled: c.unskilled,
+				launch: terminalLaunch{AgentID: vm.ID, RequestID: id, Title: "Agent", Cols: 80, Rows: 24, Tool: c.tool, ProjectID: c.project, Dir: "/home/tester/site", Yolo: c.yolo}}
+			h, _, err := s.sessionStarts.add(startKey(f.uid, id), heldStart{in: sessionStartInput{RequestID: id, By: "browser"}, plan: plan, created: since, marks: plan.there(since), phase: startStarting})
+			if err != nil {
+				t.Fatal(err)
+			}
+			go s.runSessionStart(f.uid, startKey(f.uid, id), "", h)
+			if got := stepsOf(b.startEnds(t, id)); got != c.steps {
+				t.Errorf("its steps: %s\nwant %s", got, c.steps)
+			}
+		})
+	}
 }
 
 // Two tabs may answer the same question, or one may be answered twice: the next question is not theirs to answer.
@@ -360,9 +501,6 @@ func TestAPausedStartsVMOutlivesTheCleanUp(t *testing.T) {
 		{"a copied folder", func(f *browseAPI) map[string]any {
 			return map[string]any{"where": "vm", "projectId": f.savedLike(t, "").ID, "from": "folder", "tool": "claude", "prompt": launchTestPrompt}
 		}, terminalproto.RepoCloneState{}, terminalproto.VMEnd{Bring: &terminalproto.VMBring{Dir: browseTestHome + "/site"}}},
-		{"an empty VM", func(*browseAPI) map[string]any {
-			return map[string]any{"where": "vm", "empty": true, "tool": "claude", "prompt": launchTestPrompt}
-		}, terminalproto.RepoCloneState{}, terminalproto.VMEnd{}},
 	} {
 		sweeps := func(f *browseAPI) {
 			for _, after := range []time.Duration{0, temporaryGrace, 2 * temporaryGrace} { // the last is an hour and a half on
@@ -506,6 +644,46 @@ func TestStopDuringAPauseRemovesTheVM(t *testing.T) {
 			f.srv.s.clones.mu.Unlock()
 		})
 	})
+	t.Run("in a VM it names, once the project cloned there was removed", func(t *testing.T) {
+		named(t, map[string]any{"repo": "acme/site"}, "", func(f *browseAPI) {
+			projects, err := f.st.ListFolderProjectsFor(f.uid)
+			if err != nil || len(projects) != 1 {
+				t.Fatal(projects, err)
+			}
+			if err := f.st.DeleteFolderProjectFor(f.uid, projects[0].ID, projects[0].Version); err != nil {
+				t.Fatal(err)
+			}
+		})
+	})
+}
+
+func TestAVMDestroyedWhileItsStartWaits(t *testing.T) {
+	destroyed := func(t *testing.T) (*browseAPI, string) {
+		t.Helper()
+		f, id := pausedOnYOLO(t)
+		if code, out := f.destroy(t, f.onlyVM(t).ID); code != http.StatusOK {
+			t.Fatal(code, out)
+		}
+		return f, id
+	}
+	t.Run("then answered", func(t *testing.T) {
+		f, id := destroyed(t)
+		if status, _, raw := f.browser().replies(t, id, "yolo"); status != http.StatusOK {
+			t.Fatal(status, raw)
+		}
+		got := f.browser().startEnds(t, id)
+		if got.State != "failed" || got.Code != "project_not_found" || len(f.createsSent()) != 0 { // its project went with it
+			t.Fatalf("the start: %+v, asked for %+v", got, f.createsSent())
+		}
+	})
+	t.Run("then stopped", func(t *testing.T) {
+		f, id := destroyed(t)
+		f.browser().stopBegins(t, id)
+		got := f.browser().stopEnds(t, id)
+		if got.State != "stopped" || got.Sentence != "" || len(f.ended()) != 1 || len(f.createsSent()) != 0 {
+			t.Fatalf("the start: %+v, asked %+v", got, f.sentRequests())
+		}
+	})
 }
 
 func TestAStartFromMCPNeverPauses(t *testing.T) {
@@ -515,17 +693,7 @@ func TestAStartFromMCPNeverPauses(t *testing.T) {
 	caps := vmCloneCaps()
 	vmReady(&caps)
 	f.connect(t, f.agent, caps)
-	made := f.answer
-	f.answering(func(body terminalproto.Body) terminalproto.Body {
-		answer := made(body)
-		if _, ok := body.(terminalproto.VMMake); ok {
-			vm, guest := f.onlyVM(t), repoCloneCaps()
-			chatting(&guest)
-			f.peers[vm.ID].Close()
-			f.connect(t, vm.ID, guest)
-		}
-		return answer
-	})
+	f.guestCaps(t, chatting)
 	for _, by := range []string{"mcp", "gaffer", "machine"} {
 		in := sessionStartInput{RequestID: cloneID(), Machine: f.agent, Repo: "acme/site", Where: "vm", Tool: "opencode", Prompt: "Hi", By: by,
 			Launch: terminalLaunch{Yolo: true}}
@@ -634,14 +802,17 @@ func TestOneThingEndsAPause(t *testing.T) {
 	answersWithin(t, time.Hour)
 	won := map[string]int{}
 	for i := range 600 {
-		closing, stopping := i%2 == 0, i%3 == 0
+		closing, stopping, plan, stop := i%2 == 0, i%3 == 0, sessionPlan{}, startStopped
+		if i%5 == 0 { // It made a VM, which its runner has yet to see to when it is stopped.
+			plan.job, stop = &cloneJob{vm: true}, startStopping
+		}
 		startPauseWait = time.Hour
 		if !closing {
 			startPauseWait = 50 * time.Microsecond
 		}
 		id := cloneID()
 		key := startKey(f.uid, id)
-		if _, _, err := s.sessionStarts.add(key, heldStart{in: sessionStartInput{RequestID: id}, phase: startStarting}); err != nil {
+		if _, _, err := s.sessionStarts.add(key, heldStart{in: sessionStartInput{RequestID: id}, plan: plan, phase: startStarting}); err != nil {
 			t.Fatal(err)
 		}
 		s.sessionStarts.active.Done() // The server's close must not wait for it when this test fails.
@@ -669,14 +840,15 @@ func TestOneThingEndsAPause(t *testing.T) {
 		runner.Wait()
 		closeServer()
 		h, _ := s.sessionStarts.get(key)
+		begins := s.sessionStarts.beginLaunch(key)
 		s.sessionStarts.update(key, func(h *heldStart) { h.phase = startStopped }) // the account may have only so many
 		won[h.phase]++
 		switch {
 		case h.pause != nil:
 			t.Fatalf("it still asks %+v", h.pause)
 		case stopping && stopped == nil: // it may have stopped what an answer had just let go on
-			if h.phase != startStopped || goesOn && answered != nil {
-				t.Fatalf("stopped: %s, goes on %v, the answer: %v", h.phase, goesOn, answered)
+			if h.phase != stop || begins || goesOn && answered != nil {
+				t.Fatalf("stopped: %s, goes on %v, begins %v, the answer: %v", h.phase, goesOn, begins, answered)
 			}
 		case answered == nil:
 			if h.phase != startStarting || !goesOn {

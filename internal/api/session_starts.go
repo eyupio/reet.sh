@@ -312,7 +312,7 @@ type sessionPlan struct {
 	job         *cloneJob
 	asleep      bool // the machine is a VM shut down with its disk kept, to be woken first
 	asks        bool // a browser's start of an agent in a VM: it may stop and ask its person (askFirst)
-	unskilled   bool // the VM it names follows the library, and had reported no skills
+	unskilled   bool // the VM it names follows the library, and is not known to have reported skills
 	launch      terminalLaunch
 	// onMachine is how to start on the machine itself, for a VM the start chose without being asked, so that a VM the
 	// machine then refuses says it as a refusal at planning would.
@@ -646,7 +646,7 @@ func (s *server) planBrowserStart(uid int64, in sessionStartInput) (sessionPlan,
 	plan.asks = launch.Tool != "" && (named || in.Where == "vm")
 	if plan.asks && named && followsLibrary(vm) {
 		reported, err := s.st.SkillReportedFor(uid, vm.ID)
-		plan.unskilled = err == nil && !reported
+		plan.unskilled = err != nil || !reported // looked at again before it is asked about
 	}
 	if in.Where == "machine" && in.Repo == "" && in.From == "" && !in.Empty {
 		create, err := s.resolveLaunch(uid, launch)
@@ -674,6 +674,10 @@ func (s *server) planBrowserStart(uid int64, in sessionStartInput) (sessionPlan,
 		return plan, refusal
 	}
 	job.shell = launch.Tool == ""
+	if job.empty && !job.shell {
+		// No clone waits for the skills of an empty VM, so an agent would start in it without them, unasked.
+		return plan, &projectRefusal{http.StatusUnprocessableEntity, "empty_for_terminal", "empty", "An empty microVM is for a plain terminal. Choose a repository for the agent to work in.", ""}
+	}
 	plan.job, plan.agent, plan.host = &job, job.agent, s.machineHost(uid, job.agent)
 	switch {
 	case job.copy:
@@ -793,7 +797,7 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 		failed(createFailure{Sentence: sentenceShuttingDown})
 		return
 	}
-	asked, stages := time.Now(), 0
+	stages := 0
 	var out startOutcome
 	done := make(chan struct{})
 	go func() {
@@ -818,7 +822,7 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 	if out.failure != nil {
 		if plan.job == nil && stages == 0 {
 			// A machine that is there and names no stages: only the refusal says that the last step was reached.
-			note("ready", asked)
+			s.sessionStarts.update(key, func(h *heldStart) { h.reachLastStep(false) })
 		}
 		failed(*out.failure)
 		return

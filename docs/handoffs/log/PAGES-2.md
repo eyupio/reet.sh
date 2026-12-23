@@ -23,10 +23,15 @@ be searched, sorted or put in order. It carries on from [PAGES-1](PAGES-1.md): t
 **Worth knowing:**
 
 - One message at a time. What was already on its way joins a refusal, or a removal that can be undone, instead of covering
-  it. On Lists and on one list a failure stays until it is dismissed or answered (`duration={0}`); elsewhere it leaves by
+  it, and its Undo then names the skill. On Lists and on one list a failure stays until it is dismissed or answered (`duration={0}`); elsewhere it leaves by
   itself, as before.
-- Settings follows the list until something is typed in it. What was typed is kept through a reload, a refusal and a visit
-  to People, until it is saved or Cancel is pressed.
+- Settings follows the list field by field, and person by person, in all but what was changed in it. That is kept through a
+  reload, a refusal and a visit to People, until it is saved or Cancel is pressed (`mergeSettings` in `lists.ts`).
+- A save sends only what differs from the list as last read (`settingsChanges`), because an audience that is sent replaces
+  the list's people: sending all of it gave access back to someone just taken off in People. A new visibility alone goes
+  without the audience, and the server fits the one it has.
+- **Known limit:** an audience that was changed in Settings still goes whole. If somebody else took a person off since this
+  page last read the list, that save puts them back. The API takes no single change to a person together with the rest.
 - What counts as already in the library is the server's rule, in `heldBy` (`lists.ts`): the same skill, or one whose name
   is the list skill's slug, whatever its source or case. One only seen on a machine is added all the same. So the page
   reads the library with `library=1`, which includes skills written here and never published.
@@ -36,7 +41,6 @@ be searched, sorted or put in order. It carries on from [PAGES-1](PAGES-1.md): t
 - A skill deleted from the library keeps its shelf row until the purge, and `AddRefsToShelf` counts that row as already
   there. Until then a list offers the skill, adds nothing and says it was already in the library. That needs a change in
   the store.
-- A skill's ⋯ on this page has the same fill under the pointer as its row, as it had on Lists.
 
 **Still to come**, as in the plan: renaming a saved setup, Setups and saving a setup from the browser; drafts without a
 username, the editor and publishing; the Usage rules and page with Cline; Skill insights, docs and the last look.

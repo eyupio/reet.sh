@@ -1,4 +1,4 @@
-import type { ListSkill, SharedList, Skill } from './api'
+import type { Audience, ListSkill, SharedList, Skill } from './api'
 
 /** The scopes a person can choose from above a list of lists, in the order they are offered. */
 export type ListScope = 'all' | 'mine' | 'people' | 'team' | 'legacy'
@@ -83,6 +83,58 @@ export function movedIds(ids: string[], id: string, to: number): string[] {
 /** What is still chosen once a search or a filter has hidden some: what a person can't see is let go. */
 export function stillChosen(chosen: string[], shown: ListSkill[]): string[] {
   return chosen.filter((id) => shown.some((skill) => skill.id === id))
+}
+
+export type ListSettings = { name: string; description: string; visibility: string; audience: Audience }
+type People = Audience['people']
+
+/** The audience as far as its visibility uses it. The server drops the rest by the same rule. */
+function fitting({ visibility, audience }: ListSettings): Audience {
+  const team = visibility === 'team'
+  return {
+    groupId: (team && audience.groupId) || 0,
+    groupRole: (team && audience.groupRole) || 'viewer',
+    people: visibility === 'personal' ? [] : audience.people,
+    excluded: team || visibility === 'private' ? audience.excluded : [],
+  }
+}
+
+/** What a form holds once its list has gone from `was` to `is`: what was changed in the form stays, the rest follows. People
+ *  go one by one, by email, and nothing done to somebody in the form brings them back once they are off the list. */
+export function mergeSettings(form: ListSettings, was: ListSettings, is: ListSettings): ListSettings {
+  const pick = <T>(typed: T, before: T, now: T) => (typed === before ? now : typed)
+  const role = (people: People, email: string) => people.find((p) => p.email.toLowerCase() === email.toLowerCase())?.role
+  const merge = (typed: People, before: People, now: People) =>
+    [...typed, ...now.filter((p) => !role(typed, p.email))].flatMap(({ email }) => {
+      const gone = role(before, email) && !role(now, email)
+      const kept = !gone && pick(role(typed, email), role(before, email), role(now, email))
+      return kept ? [{ email, role: kept }] : []
+    })
+  const named = (emails: string[]) => emails.map((email) => ({ email, role: 'excluded' }))
+  const [a, b, c] = [form, was, is].map(fitting)
+  const merged = {
+    name: pick(form.name, was.name, is.name),
+    description: pick(form.description, was.description, is.description),
+    visibility: pick(form.visibility, was.visibility, is.visibility),
+    audience: {
+      groupId: pick(a.groupId, b.groupId, c.groupId),
+      groupRole: pick(a.groupRole, b.groupRole, c.groupRole),
+      people: merge(a.people, b.people, c.people),
+      excluded: merge(named(a.excluded), named(b.excluded), named(c.excluded)).map((p) => p.email),
+    },
+  }
+  return { ...merged, audience: fitting(merged) }
+}
+
+/** What to send so that a list becomes what its form holds: only what differs, or null when nothing does. */
+export function settingsChanges(form: ListSettings, list: ListSettings): Partial<ListSettings> | null {
+  const changes: Partial<ListSettings> = {}
+  for (const key of ['name', 'description', 'visibility'] as const) if (form[key] !== list[key]) changes[key] = form[key]
+  const text = (a: Audience) => JSON.stringify([a.groupId, a.groupRole, a.people.map((p) => `${p.email} ${p.role}`).sort(), [...a.excluded].sort()])
+  // A new visibility alone goes without the audience: the server then fits the one it has, which may be newer than this.
+  const audience = fitting(form)
+  if (text(audience) !== text(fitting({ ...list, visibility: form.visibility }))) changes.audience = audience
+  return Object.keys(changes).length ? changes : null
 }
 
 /** How many lists each scope holds. Search first, so a chip never promises more than pressing it shows. */

@@ -4,7 +4,7 @@
   import AudiencePicker from './AudiencePicker.svelte'
   import {
     ApiError, addListMember, addListToShelf, audienceLabel, deleteList, getList, listSkills, removeListMember, transferList, updateList, updateListMember,
-    type Audience, type ListDetail, type ListMember, type Skill,
+    type ListDetail, type ListMember, type Skill,
   } from './api'
   import PageHeader from './PageHeader.svelte'
   import ConfirmDialog from './ConfirmDialog.svelte'
@@ -19,6 +19,7 @@
   import AddStatusDialog from './AddStatusDialog.svelte'
   import { addAllBody, addAllTitle, addedNotice, skills, type AddStatus } from './addStatus'
   import { addAllQuestion } from './addAll'
+  import { mergeSettings, settingsChanges, type ListSettings } from './lists'
 
   let { id, userId, canWrite, onerror }: { id: number; userId: number; canWrite: boolean; onerror?: (e: unknown) => void } = $props()
 
@@ -35,8 +36,9 @@
   let libraryFailed = $state(false)
   let open = $state<'' | 'settings' | 'people'>('')
   let header = $state<HTMLElement>()
-  let form = $state<{ name: string; description: string; visibility: string }>({ name: '', description: '', visibility: 'members' })
-  let audience = $state<Audience>({ people: [], excluded: [] })
+  // The settings of the list as last read, which say what has been changed in the form.
+  let clean: ListSettings = { name: '', description: '', visibility: 'members', audience: { people: [], excluded: [] } }
+  let form = $state(clean)
   let memberEmail = $state('')
   let memberRole = $state('viewer')
   let transferTo = $state(0)
@@ -49,7 +51,8 @@
   // One message at a time. A refusal stays until it is dismissed, its button is pressed or something new is asked for. What
   // was on its way by then joins it, so nothing covers a failure or its way out. A success with an Undo is joined the same
   // way: `back` is its Undo, with the words for it alone.
-  type Said = { text: string; back?: { text: string; undo: () => void } }
+  type Undo = { name: string; run: () => void }
+  type Said = { text: string; back?: Undo & { text: string } }
   let notice = $state.raw<Said | null>(null)
   let failed = $state.raw<(Said & { retry: string }) | null>(null)
   // The refusal whose own button was pressed: it goes once the list has been read, so nothing joins it.
@@ -92,12 +95,12 @@
   })
 
   const standing = () => (failed === spent ? null : failed)
-  const join = (before: Said | null, text: string, undo?: () => void): Said =>
-    ({ text: before ? `${before.text.replace(/\.?$/, '.')} ${text}` : text, back: undo ? { text, undo } : before?.back })
-  // Beside other news it says what it undoes, which is only ever a removal.
-  const undoLabel = (said: Said | null) => said?.back && (said.text === said.back.text ? 'Undo' : 'Undo removal')
+  const join = (before: Said | null, text: string, undo?: Undo): Said =>
+    ({ text: before ? `${before.text.replace(/\.?$/, '.')} ${text}` : text, back: undo ? { ...undo, text } : before?.back })
+  // Beside other news, which can be another removal, it names what it puts back. A list that is gone can't take it back.
+  const undoLabel = (said: Said | null) => (detail && said?.back ? (said.text === said.back.text ? 'Undo' : `Undo ${said.back.name}`) : '')
 
-  function say(text = '', undo?: () => void) {
+  function say(text = '', undo?: Undo) {
     const before = text ? standing() : null
     failed = before && { ...join(before, text, undo), retry: before.retry }
     // Of two removals in a row, the last keeps its Undo.
@@ -125,7 +128,7 @@
   /** Sends a change once those before it are answered, and says what it answers. False when it was refused. `work` can run
    *  long after the press, so it is given what a form held then. `confirmed` when a dialog asked first: what opened the
    *  dialog cleared the message, and what came behind it since has not been seen. */
-  async function change(work: () => Promise<string | void>, undo?: () => void, confirmed = false): Promise<boolean> {
+  async function change(work: () => Promise<string | void>, undo?: Undo, confirmed = false): Promise<boolean> {
     const pressed = document.activeElement
     waiting++
     if (!confirmed) say()
@@ -164,25 +167,17 @@
   }
 
   function apply(d: ListDetail) {
-    const untouched = !detail || draft() === clean
     detail = d
     document.title = `${d.name} · reet.sh`
-    // Settings follows the list until something is typed in it. That is kept, whatever else is read or opened.
-    if (untouched) resetSettings()
+    // Settings follows the list in all but what was changed in it. That is kept, whatever else is read or opened.
+    const { name, description, visibility, audience = { people: [], excluded: [] } } = d
+    const now = { name, description, visibility, audience }
+    form = mergeSettings(draft(), clean, now)
+    clean = now
     if (!d.members?.some((m) => m.id === transferTo)) transferTo = d.members?.find((m) => m.role !== 'owner')?.id ?? 0
   }
 
-  const draft = () => JSON.stringify({ ...form, audience: $state.snapshot(audience) })
-  let clean = '' // what Settings held before anything was typed in it
-
-  function resetSettings() {
-    if (!detail) return
-    form = { name: detail.name, description: detail.description, visibility: detail.visibility }
-    // Keep the draft independent of the saved audience, including nested collaborators.
-    audience = structuredClone($state.snapshot(detail.audience ?? { people: [], excluded: [], groupRole: 'viewer' }))
-    clean = draft()
-    reviewingPublication = false
-  }
+  const draft = (): ListSettings => $state.snapshot(form)
 
   /** Opens Settings or People under the header, with the focus on its heading and the part in view. */
   async function openPart(part: 'settings' | 'people') {
@@ -194,7 +189,7 @@
   }
 
   async function closePart() {
-    if (open === 'settings') resetSettings()
+    if (open === 'settings') form = clean
     open = ''
     await tick()
     header?.querySelector<HTMLElement>('.more')?.focus()
@@ -206,8 +201,8 @@
     spent = failed
     try {
       // The message this answers goes, all but its Undo. What a change on its way has said meanwhile stays.
-      const read = await inTurn(() => getList(id)).finally(() => { if (failed === spent) say(spent?.back?.text, spent?.back?.undo) })
-      apply(read)
+      // The list is applied before the turn ends, so a save that waits for it is put together from what was read.
+      await inTurn(async () => apply(await getList(id))).finally(() => { if (failed === spent) say(spent?.back?.text, spent?.back) })
       gone = false
       openAsked()
     } catch (e) {
@@ -293,13 +288,19 @@
 
   async function persistSettings() {
     reviewingPublication = false
-    const sent = draft()
+    const pressed = draft(), was = clean
     let typed = false
     const saved = await change(async () => {
-      const answer = await updateList(id, JSON.parse(sent))
-      typed = draft() !== sent
-      clean = sent
-      apply(answer)
+      // The list may have been read again since the press.
+      const held = mergeSettings(pressed, was, clean), changes = settingsChanges(held, clean)
+      // shortcut: the audience goes whole, so a change made elsewhere since the list was last read is undone by a save that
+      // changes it too; send each person's change by itself once the API takes them with the rest.
+      const answer = changes && await updateList(id, changes)
+      typed = !!settingsChanges(draft(), held)
+      if (answer) {
+        clean = held
+        apply(answer)
+      }
       return `Sorted. List settings saved.${typed ? ' What you typed since is not saved yet.' : ''}`
     }, undefined, true)
     // Changed again since, or People is open by now: that stays.
@@ -393,7 +394,7 @@
       <form onsubmit={saveSettings}>
         <label class="field"><span>Name</span><input bind:value={form.name} maxlength="80" required /></label>
         <label class="field"><span>Description</span><input bind:value={form.description} maxlength="240" placeholder="What is this list for?" /></label>
-        <AudiencePicker bind:visibility={form.visibility} bind:audience linkEnabled={detail.linkEnabled} legacyAllowed={detail.visibility === 'members'} />
+        <AudiencePicker bind:visibility={form.visibility} bind:audience={form.audience} linkEnabled={detail.linkEnabled} legacyAllowed={detail.visibility === 'members'} />
         <div class="row">
           <button type="submit" class="btn primary" disabled={busy} aria-busy={busy}>{busy ? 'Saving…' : form.visibility === 'public' && detail.visibility !== 'public' ? 'Publish to public community' : 'Save settings'}</button>
           <button type="button" class="btn quiet" onclick={closePart} disabled={busy}>Cancel</button>
@@ -468,8 +469,8 @@
 
 <!-- Said where it can be seen: what it is about can be far down the page. -->
 <div style:--sync-dock-clearance={clearance ? `calc(${clearance}px + var(--bottom-chrome, 0px))` : undefined}>
-  <FeedbackToast message={failed?.text ?? ''} resetKey={saidCount} tone="bad" duration={0} actionLabel={failed?.retry || undoLabel(failed)} onaction={() => (failed?.retry ? reload() : failed?.back?.undo())} ondismiss={() => (failed = null)} />
-  <FeedbackToast message={notice?.text ?? ''} resetKey={saidCount} actionLabel={undoLabel(notice)} onaction={() => notice?.back?.undo()} ondismiss={() => (notice = null)} />
+  <FeedbackToast message={failed?.text ?? ''} resetKey={saidCount} tone="bad" duration={0} actionLabel={failed?.retry || undoLabel(failed)} onaction={() => (failed?.retry ? reload() : failed?.back?.run())} ondismiss={() => (failed = null)} />
+  <FeedbackToast message={notice?.text ?? ''} resetKey={saidCount} actionLabel={undoLabel(notice)} onaction={() => notice?.back?.run()} ondismiss={() => (notice = null)} />
 </div>
 
 {#if asking}

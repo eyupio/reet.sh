@@ -39,7 +39,8 @@ const inMenu = async (page, name) => {
 }
 const viewer = { user: { ...owner, id: 9, role: 'viewer' } }
 
-// The page of one list. `serve` answers its routes as the server does and keeps what was sent.
+// The page of one list. `serve` answers its routes as the server does and keeps what was sent. The people of a list and
+// those in its audience are one table there, so they are one here.
 const entry = (id, over = {}) => ({ ...skill(id), useCount: 0, memberCount: 3, note: '', addedByName: 'Sam', addedAt: now, ...over })
 const three = () => [
   entry('code-review', { source: 'example/skills', description: 'Reviews a change for bugs, risk and missing tests.', note: 'Run before every pull request.', useCount: 2, addedAt: now - 3 }),
@@ -52,10 +53,11 @@ const one = over => ({
 })
 const serve = (over = {}, answers = {}) => {
   const list = one(over), sent = []
-  const say = () => ({ ...list, skillCount: list.skills.length })
+  const named = () => list.members.filter(m => m.role !== 'owner').map(({ email, role }) => ({ email, role }))
+  const say = () => ({ ...list, skillCount: list.skills.length, audience: { ...list.audience, people: named() } })
   const answer = (name, reply) => async request => {
     const url = new URL(request.url())
-    sent.push([name, request.method() === 'DELETE' ? url.searchParams.getAll('id') : request.postDataJSON()])
+    sent.push([name, request.method() === 'DELETE' ? [...url.searchParams.values()] : request.postDataJSON()])
     return (await answers[name]?.(sent.filter(([sentName]) => sentName === name).length)) ?? reply(sent.at(-1)[1])
   }
   const change = {
@@ -63,11 +65,21 @@ const serve = (over = {}, answers = {}) => {
     POST: answer('add', ({ id, input, note }) => { list.skills = [...list.skills, entry((id ?? input).split('/').at(-1), { note })]; return say() }),
     PATCH: answer('note', ({ id, note }) => { list.skills = list.skills.map(s => (s.id === id ? { ...s, note } : s)); return say() }),
   }
-  const settings = answer('settings', body => { Object.assign(list, body); return say() })
-  return { list, sent, routes: {
+  const person = (email, role) => ({ id: Math.max(...list.members.map(m => m.id)) + 1, name: email, ...list.members.find(m => m.email === email), email, role })
+  const people = {
+    DELETE: answer('take off', ([id]) => { list.members = list.members.filter(m => m.id !== Number(id)); return say() }),
+    POST: answer('member', ({ email, role }) => { list.members = [...list.members, person(email, role)]; return say() }),
+    PATCH: answer('role', ({ userId, role }) => { list.members = list.members.map(m => (m.id === userId ? { ...m, role } : m)); return say() }),
+  }
+  const settings = answer('settings', body => {
+    Object.assign(list, body)
+    if (body.audience) list.members = [list.members[0], ...body.audience.people.map(p => person(p.email, p.role))]
+    return say()
+  })
+  return { list, sent, named, routes: {
     '/api/v2/lists/7': async request => (request.method() === 'PATCH' ? settings(request) : (await answers[request.method() === 'DELETE' ? 'delete' : 'read']?.()) ?? say()),
-    '/api/v2/lists/7/members': answer('member', ({ email, role }) => { list.members = [...list.members, { id: list.members.length + 1, name: email, email, role }]; return say() }),
-    '/api/v2/lists/7/order': answer('order', ({ ids }) => { list.skills = ids.map(id => list.skills.find(s => s.id === id)); return say() }),
+    '/api/v2/lists/7/members': request => people[request.method()](request),
+    '/api/v2/lists/7/order': answer('order', ({ ids }) => { if (`${[...ids].sort()}` !== `${list.skills.map(s => s.id).sort()}`) return conflict; list.skills = ids.map(id => list.skills.find(s => s.id === id)); return say() }),
     '/api/v2/lists/7/skills': request => change[request.method()](request),
     '/api/v2/lists/7/add-to-shelf': answer('shelf', ({ ids }) => ({ added: (ids ?? list.skills).length })),
     ...answers.routes,
@@ -1113,7 +1125,7 @@ try {
       await page.getByRole('radio', { name: /^Public community/ }).check()
       release()
       await expect(page.getByText('Sorted. List settings saved.')).toBeVisible()
-      expect(sent.slice(1)).toEqual([['settings', { name: 'Team basics', description: lists[0].description, visibility: 'team', audience: { groupId: 1, groupRole: 'viewer', people: [], excluded: [] } }]])
+      expect(sent.slice(1)).toEqual([['settings', { name: 'Team basics' }]])
       // The choice made since is still there, and is asked about like any other.
       await expect(page.getByRole('radio', { name: /^Public community/ })).toBeChecked()
       await page.getByRole('button', { name: 'Publish to public community' }).click()
@@ -1285,11 +1297,111 @@ try {
     await page.getByRole('button', { name: 'Reload the list' }).click()
     await expect(title('Renamed again')).toBeVisible()
     await expect(page.getByLabel('Description', { exact: true }), 'what was typed is kept').toHaveValue('For new starters.')
-    await expect(name).toHaveValue('Renamed elsewhere')
-    await name.fill('Renamed again')
+    await expect(name, 'and the rest follows').toHaveValue('Renamed again')
     await page.getByRole('button', { name: 'Save settings' }).click()
     await expect(page.getByText('Sorted. List settings saved.')).toBeVisible()
-    expect(sent.at(-1)).toMatchObject(['settings', { name: 'Renamed again', description: 'For new starters.' }])
+    expect(sent.at(-1)).toEqual(['settings', { description: 'For new starters.' }])
+    await context.close()
+  }
+
+  // What is done in People, or by somebody else, is never undone by saving Settings: only what was changed there is sent.
+  const crew = { visibility: 'private', members: [...one().members, { id: 3, name: 'Kim', email: 'k@e.test', role: 'viewer' }] }
+  const [alex, kim, jo] = [['a@e.test', 'editor'], ['k@e.test', 'viewer'], ['jo@e.test', 'viewer']].map(([email, role]) => ({ email, role }))
+  const takeOff = async (page, name) => {
+    await page.locator('.people li').filter({ hasText: name }).getByRole('button', { name: 'Remove' }).click()
+    await expect(page.getByText(`Removed ${name} from the list.`)).toBeVisible()
+  }
+  // What is done in People, and who is on the list after it.
+  const inPeople = {
+    'a removal': [page => takeOff(page, 'Alex'), [kim]],
+    'an addition': [async page => {
+      await page.getByLabel('Email of a person on this instance').fill(jo.email)
+      await page.getByRole('button', { name: 'Add person' }).click()
+      await expect(page.getByText('Person added to the list.')).toBeVisible()
+    }, [alex, kim, jo]],
+    'a role': [async page => {
+      await page.getByLabel('Role for Alex').selectOption('viewer')
+      await expect(page.getByText('Alex is now a viewer.')).toBeVisible()
+    }, [{ ...alex, role: 'viewer' }, kim]],
+  }
+  for (const [name, [act, left]] of Object.entries(inPeople)) if (run(`settings after ${name} in People`)) {
+    const { routes: mocked, sent, named } = serve(crew)
+    const { context, page } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    await pickItem(page, 'Team essentials', 'Settings')
+    await page.getByLabel('Name', { exact: true }).fill('Team basics')
+    await pickItem(page, 'Team essentials', 'People')
+    await act(page)
+    expect(named()).toEqual(left)
+    await pickItem(page, 'Team essentials', 'Settings')
+    await expect(page.getByLabel('People to include'), 'the rest of the form follows').toHaveValue(left.map(p => p.email).join('\n'))
+    for (const { email, role } of left) await expect(page.getByLabel(`Role for ${email}`)).toHaveValue(role)
+    await page.getByRole('button', { name: 'Save settings' }).click()
+    await expect(page.getByRole('heading', { level: 1, name: 'Team basics' })).toBeVisible()
+    expect(sent.at(-1)).toEqual(['settings', { name: 'Team basics' }])
+    expect(named()).toEqual(left)
+    await context.close()
+  }
+
+  // The audience is sent whole, so when it was changed in the form it is put together from the list as it is now.
+  const meanwhile = {
+    'in People': async ({ page }) => {
+      await pickItem(page, 'Team essentials', 'People')
+      await takeOff(page, 'Alex')
+      await pickItem(page, 'Team essentials', 'Settings')
+      await page.getByRole('button', { name: 'Save settings' }).click()
+    },
+    'elsewhere': async ({ page, list: mine }) => {
+      mine.members = mine.members.filter(m => m.name !== 'Alex')
+      await pickItem(page, 'api-design', 'Move up')
+      await page.getByRole('button', { name: 'Reload the list' }).click()
+      await expect(page.getByLabel('People to include')).toHaveValue('k@e.test\njo@e.test')
+      await page.getByRole('button', { name: 'Save settings' }).click()
+    },
+    // Save is pressed before the list has been read again.
+    'elsewhere, with Save on its way': async ({ page, list: mine, hold: held }) => {
+      mine.members = mine.members.filter(m => m.name !== 'Alex')
+      held.until = new Promise(resolve => { held.release = resolve })
+      await pickItem(page, 'api-design', 'Move up')
+      await page.getByRole('button', { name: 'Reload the list' }).click()
+      await page.getByRole('button', { name: 'Save settings' }).click()
+      held.release()
+    },
+  }
+  for (const [name, act] of Object.entries(meanwhile)) if (run(`people added in settings, one removed ${name}`)) {
+    const held = {}
+    const { routes: mocked, sent, list: mine, named } = serve(crew, { order: () => conflict, read: () => held.until })
+    const { context, page } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    await pickItem(page, 'Team essentials', 'Settings')
+    await page.getByLabel('People to include').fill('a@e.test\nk@e.test\njo@e.test')
+    await act({ page, list: mine, hold: held })
+    await expect(page.getByText('Sorted. List settings saved.', { exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'List settings' })).toHaveCount(0)
+    expect(sent.at(-1)).toEqual(['settings', { audience: { groupId: 0, groupRole: 'viewer', people: [kim, jo], excluded: [] } }])
+    expect(named()).toEqual([kim, jo])
+    await context.close()
+  }
+
+  // A new audience alone goes without the people, who stay as the server has them. Nothing changed: nothing is sent.
+  if (run('settings with little or nothing changed')) {
+    const { routes: mocked, sent } = serve(crew)
+    const { context, page } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    const save = async (button = 'Save settings') => {
+      await page.getByRole('button', { name: button }).click()
+      if (button !== 'Save settings') await page.getByRole('dialog').getByRole('button', { name: button }).click()
+      await expect(page.getByText('Sorted. List settings saved.', { exact: true })).toBeVisible()
+      await expect(page.getByRole('heading', { name: 'List settings' })).toHaveCount(0)
+      await expect(more(page, 'Team essentials')).toBeFocused()
+    }
+    await pickItem(page, 'Team essentials', 'Settings')
+    await save()
+    expect(sent).toEqual([])
+    await pickItem(page, 'Team essentials', 'Settings')
+    await page.getByRole('radio', { name: /^Public community/ }).check()
+    await save('Publish to public community')
+    expect(sent).toEqual([['settings', { visibility: 'public' }]])
     await context.close()
   }
 
@@ -1350,7 +1462,7 @@ try {
     await page.getByRole('button', { name: 'Save settings' }).click()
     await expect(page.getByText('Sorted. List settings saved.', { exact: true })).toBeVisible()
     await expect(page.getByRole('heading', { name: 'List settings' })).toHaveCount(0)
-    expect(sent.map(([, body]) => [body.name, body.description])).toEqual([['Team basics', lists[0].description], ['Team basics', 'For new starters.']])
+    expect(sent).toEqual([['settings', { name: 'Team basics' }], ['settings', { description: 'For new starters.' }]])
     await context.close()
   }
 
@@ -1405,6 +1517,35 @@ try {
     await expect(more(page, 'code-review')).toBeFocused()
     await context.close()
   }
+  // The same when a skill is put back, and when a note is saved.
+  const answered = {
+    'an Undo': async page => {
+      await pickItem(page, 'release-notes', 'Remove')
+      await page.getByRole('button', { name: 'Undo', exact: true }).click()
+      return 'Put release-notes back.'
+    },
+    'a note': async page => {
+      await pickItem(page, 'release-notes', 'Add note')
+      await page.getByLabel('List note for release-notes').fill('Run it first.')
+      await page.getByRole('button', { name: 'Save note' }).click()
+      return 'Sorted. Note saved.'
+    },
+  }
+  for (const [name, act] of Object.entries(answered)) if (run(`a menu open when ${name} is answered`)) {
+    const { until, release } = hold()
+    const { routes: mocked } = serve({}, { add: () => until, note: () => until })
+    const { context, page } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    const said = await act(page)
+    const menu = await openMenu(page, 'code-review')
+    release()
+    await expect(page.getByText(said)).toBeVisible()
+    await page.waitForTimeout(100)
+    await page.keyboard.press('Escape')
+    await expect(menu).toHaveCount(0)
+    await expect(more(page, 'code-review')).toBeFocused()
+    await context.close()
+  }
 
   // What was removed is still said, with its Undo, once a dialog that covered it is confirmed or a refusal follows it.
   const undone = async (page, sent) => {
@@ -1427,7 +1568,7 @@ try {
     await ask.getByRole('button', { name: 'Add all', exact: true }).click()
     const toast = page.getByRole('status').filter({ hasText: 'Added 2 skills to your library' })
     await expect(toast).toContainText('Removed release-notes from the list. Added 2 skills to your library')
-    await toast.getByRole('button', { name: 'Undo removal' }).click()
+    await toast.getByRole('button', { name: 'Undo release-notes' }).click()
     await undone(page, sent)
     await context.close()
   }
@@ -1442,7 +1583,7 @@ try {
     release()
     const alert = page.getByRole('alert')
     await expect(alert).toContainText('Removed release-notes from the list. could not add the list')
-    await alert.getByRole('button', { name: 'Undo removal' }).click()
+    await alert.getByRole('button', { name: 'Undo release-notes' }).click()
     await undone(page, sent)
     await context.close()
   }
@@ -1463,6 +1604,53 @@ try {
     await expect(alert).toHaveCount(0)
     await page.getByRole('status').filter({ hasText: 'Removed release-notes from the list.' }).getByRole('button', { name: 'Undo', exact: true }).click()
     await undone(page, sent)
+    await context.close()
+  }
+
+  // Beside another removal the Undo says which skill it puts back.
+  if (run('an Undo beside another removal')) {
+    const { until, release } = hold()
+    const { routes: mocked, list: mine } = serve({}, { remove: n => (n === 1 ? until : undefined) })
+    const { context, page } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    await tick(page, 'api-design').check()
+    await pickItem(page, 'release-notes', 'Remove')
+    await bar(page).getByRole('button', { name: 'Remove' }).click()
+    release()
+    await expect(page.getByText('Removed release-notes from the list.')).toBeVisible()
+    await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click()
+    const toast = page.getByRole('status').filter({ hasText: 'Removed release-notes from the list. Removed api-design from the list.' })
+    await toast.getByRole('button', { name: 'Undo release-notes' }).click()
+    await expect(page.getByText('Put release-notes back. It is now last on the list.')).toBeVisible()
+    expect(mine.skills.map(s => s.name)).toEqual(['code-review', 'release-notes'])
+    await context.close()
+  }
+  // A list that is gone has nothing to put a skill back on.
+  if (run('no Undo on a list that is gone')) {
+    const { until, release } = hold()
+    let reads = 0
+    const { routes: mocked } = serve({}, { remove: n => (n === 1 ? until : conflict), read: () => (++reads > 1 ? { status: 404, json: { error: 'list not found' } } : undefined) })
+    const { context, page } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    await pickItem(page, 'release-notes', 'Remove')
+    await tick(page, 'api-design').check()
+    await bar(page).getByRole('button', { name: 'Remove' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click()
+    release()
+    await page.getByRole('button', { name: 'Reload the list' }).click()
+    await expect(page.getByRole('heading', { name: 'That list is not here.' })).toBeVisible()
+    await expect(page.getByRole('button', { name: /^Undo/ })).toHaveCount(0)
+    await context.close()
+  }
+
+  // ⋯ under the pointer stands out from its row, which is under the pointer too.
+  if (run('the menu button of a row under the pointer')) {
+    const { routes: mocked } = serve()
+    const { context, page } = await openWorkspace(browser, { width: 1440, routes: mocked })
+    await page.goto(`${base}/lists/7`)
+    await more(page, 'code-review').hover()
+    const fill = el => getComputedStyle(el).backgroundColor
+    expect(await more(page, 'code-review').evaluate(fill)).not.toBe(await row(page, 'code-review').evaluate(fill))
     await context.close()
   }
 

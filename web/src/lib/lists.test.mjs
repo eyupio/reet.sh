@@ -5,7 +5,7 @@ import ts from 'typescript'
 
 const compile = name => ts.transpileModule(readFileSync(new URL(name, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
 const {
-  LIST_SCOPES, filterLists, heldBy, listAccessLabel, listCountLabel, listScopeCounts, matchesListScope, matchesListSearch, movedIds, shownSkills, sortLists, stillChosen,
+  LIST_SCOPES, filterLists, heldBy, listAccessLabel, listCountLabel, listScopeCounts, matchesListScope, matchesListSearch, mergeSettings, movedIds, settingsChanges, shownSkills, sortLists, stillChosen,
 } = await import(`data:text/javascript;base64,${Buffer.from(compile('./lists.ts')).toString('base64')}`)
 
 const list = (over = {}) => ({
@@ -150,4 +150,60 @@ test('a library holds a skill, or its name', () => {
   assert.equal(held(of('c/d/pdf-tools', 'pdf tools')), false)
   assert.equal(held(of('local/pdf', 'pdf', { sourceType: 'local' })), false)
   assert.equal(heldBy([])(of('a/b/pdf', 'pdf')), false)
+})
+
+// People are written "email role" here, so a line reads as who is on the list.
+const people = (...lines) => lines.map(line => { const [email, role] = line.split(' '); return { email, role } })
+const settings = (over = {}, audience = {}) => ({
+  name: 'Team', description: '', visibility: 'private', ...over,
+  audience: { people: people('alex@e.test editor', 'kim@e.test viewer'), excluded: ['lee@e.test'], ...audience },
+})
+const merged = (form, now, was = settings()) => {
+  const { audience, ...rest } = mergeSettings(form, was, now)
+  return { ...rest, ...audience, people: audience.people.map(p => `${p.email} ${p.role}`) }
+}
+
+test('a form keeps the fields that were changed in it, and the rest follows the list', () => {
+  const now = settings({ name: 'Renamed', description: 'For starters.' })
+  assert.deepEqual(mergeSettings(settings(), settings(), now), mergeSettings(now, now, now))
+  assert.deepEqual(merged(settings({ name: 'Mine' }), now), {
+    name: 'Mine', description: 'For starters.', visibility: 'private', groupId: 0, groupRole: 'viewer', people: ['alex@e.test editor', 'kim@e.test viewer'], excluded: ['lee@e.test'],
+  })
+})
+
+test('people and exclusions changed in a form are merged one by one with the list as it is now', () => {
+  const now = (...lines) => settings({}, { people: people(...lines) }), left = (form, list) => merged(form, list).people
+  const added = now('alex@e.test editor', 'jo@e.test viewer', 'kim@e.test viewer')
+  assert.deepEqual(left(added, now('kim@e.test viewer')), ['jo@e.test viewer', 'kim@e.test viewer'], 'taken off since')
+  assert.deepEqual(left(added, now('alex@e.test viewer', 'kim@e.test viewer', 'max@e.test editor')), ['alex@e.test viewer', 'jo@e.test viewer', 'kim@e.test viewer', 'max@e.test editor'], 'a new role and a new person')
+  assert.deepEqual(left(now('kim@e.test viewer'), now('alex@e.test viewer', 'kim@e.test viewer')), ['kim@e.test viewer'], 'taken off in the form')
+  assert.deepEqual(left(now('alex@e.test viewer', 'kim@e.test viewer'), now('alex@e.test editor')), ['alex@e.test viewer'], 'a role set in the form')
+  assert.deepEqual(left(now('alex@e.test viewer', 'kim@e.test viewer'), now('kim@e.test viewer')), ['kim@e.test viewer'], 'which does not bring back someone taken off')
+  assert.deepEqual(left(now('Alex@e.test editor', 'kim@e.test viewer'), now('kim@e.test viewer')), ['kim@e.test viewer'], 'whatever the case')
+  const out = (...excluded) => settings({}, { excluded })
+  assert.deepEqual(merged(out('lee@e.test', 'pat@e.test'), out('sam@e.test')).excluded, ['pat@e.test', 'sam@e.test'])
+  assert.deepEqual(merged(out(), out('lee@e.test', 'sam@e.test')).excluded, ['sam@e.test'])
+})
+
+test('a merged audience fits its visibility, and the group goes like any other field', () => {
+  const team = (groupId, groupRole) => settings({ visibility: 'team' }, { groupId, groupRole })
+  assert.equal(merged(settings(), team(2, 'editor')).groupId, 2)
+  assert.equal(merged(settings(), team(2, 'editor')).groupRole, 'editor')
+  assert.equal(merged(team(1, 'viewer'), team(2, 'editor')).groupId, 1)
+  assert.equal(merged(team(3, 'editor'), settings(), team(1, 'editor')).groupId, 0, 'no longer a team list')
+  assert.deepEqual(merged(settings({ visibility: 'public' }, { excluded: [] }), settings({}, { excluded: ['lee@e.test', 'sam@e.test'] })).excluded, [])
+  assert.deepEqual(merged(settings({ visibility: 'personal' }, { people: [], excluded: [] }), settings({}, { people: people('jo@e.test viewer') })).people, [])
+})
+
+// Without an audience the server fits the one it has to the new visibility (updateList), so only a real change to it goes.
+test('only what differs from the list is sent', () => {
+  assert.equal(settingsChanges(settings(), settings()), null)
+  assert.equal(settingsChanges(settings({}, { groupId: 0, people: people('kim@e.test viewer', 'alex@e.test editor') }), settings()), null, 'the same people in another order')
+  assert.deepEqual(settingsChanges(settings({ name: 'Mine', description: 'New.' }), settings()), { name: 'Mine', description: 'New.' })
+  assert.deepEqual(settingsChanges(settings({ visibility: 'public' }, { excluded: [] }), settings()), { visibility: 'public' })
+  assert.deepEqual(settingsChanges(settings({ visibility: 'personal' }, { people: [], excluded: [] }), settings()), { visibility: 'personal' })
+  assert.deepEqual(settingsChanges(settings({ visibility: 'team' }, { groupId: 1 }), settings()), {
+    visibility: 'team', audience: { groupId: 1, groupRole: 'viewer', people: people('alex@e.test editor', 'kim@e.test viewer'), excluded: ['lee@e.test'] },
+  })
+  assert.deepEqual(settingsChanges(settings({}, { excluded: [] }), settings()), { audience: { groupId: 0, groupRole: 'viewer', people: people('alex@e.test editor', 'kim@e.test viewer'), excluded: [] } })
 })

@@ -28,7 +28,7 @@
     say: () => void
     /** Sends one change, after any on its way, and says what it answers; false when it was refused, which has been said.
      *  `confirmed` when a dialog asked first, which cleared the message as it opened. */
-    change: (work: () => Promise<string | void>, undo?: () => void, confirmed?: boolean) => Promise<boolean>
+    change: (work: () => Promise<string | void>, undo?: { name: string; run: () => void }, confirmed?: boolean) => Promise<boolean>
     inBatches: (ids: string[], send: (ids: string[]) => Promise<void>, unfinished: () => string, size?: number) => Promise<void>
     copy: (text: string, title: string, said: string) => Promise<void>
     addToLibrary: (ids: string[]) => Promise<boolean>
@@ -136,7 +136,7 @@
         done += part.length
       }, () => `Removed ${done} of ${counted(ids.length)}. The rest were not removed`, 50)
       return `Removed ${gone.length === 1 ? gone[0].name : counted(gone.length)} from the list.`
-    }, undoable ? () => void putBack(gone[0], before) : undefined, !undoable)
+    }, undoable ? { name: gone[0].name, run: () => void putBack(gone[0], before) } : undefined, !undoable)
     if (!removed) return
     if (!undoable) selecting = false
     await focusRow(focusAfterRemoval(rows, ids), true)
@@ -150,7 +150,7 @@
       if (before.at(-1) !== skill.id) await setListOrder(detail.id, before).then(apply, () => { last = true })
       return `Put ${skill.name} back.${last ? ' It is now last on the list.' : ''}`
     })
-    if (back) await focusRow(skill.id)
+    if (back) await focusRow(skill.id, true)
   }
 
   // Moving. The row moves at once; a second move builds on the first, and goes once the first has been answered.
@@ -263,7 +263,7 @@
   }
   async function closeNote(id: string) {
     delete notes[id]
-    await focusRow(id)
+    await focusRow(id, true)
   }
 
   // Adding a skill, in place. It stays open, ready for the next one.

@@ -115,6 +115,8 @@
 <style>
   li { display: flex; align-items: center; min-width: 0; padding: 12px 12px 12px 8px; background: var(--card); }
   li:hover { background: var(--line-soft); }
+  /* The row's own hover is what ⋯ has elsewhere, so it goes one step further here. */
+  li:hover :global(.more:hover) { background: var(--line); }
   li.chosen { background: var(--tint); }
   li.held { position: relative; z-index: 2; border-radius: 8px; background: var(--card-raised); box-shadow: 0 12px 28px -14px var(--scrim), 0 0 0 1px var(--line-strong); }
   .grip { flex: none; display: grid; place-items: center; align-self: stretch; width: 28px; color: var(--faint); cursor: grab; touch-action: none; user-select: none; -webkit-touch-callout: none; }

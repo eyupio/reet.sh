@@ -124,7 +124,7 @@ func CloneRepo(ctx context.Context, home string, req terminalproto.RepoClone, gi
 			return refuse(terminalproto.RepoCloneFailed)
 		case ctx.Err() != nil:
 			return refuse(terminalproto.RepoCloneTimedOut)
-		case !inVM():
+		case !InVM():
 			return refuse(terminalproto.RepoCloneNotSignedIn)
 		}
 		// A VM's host may hand it no GitHub sign-in, and a public repository needs none.

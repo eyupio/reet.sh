@@ -89,7 +89,9 @@ OpenCode in a VM is signed in with an API key for each provider: `OLLAMA_API_KEY
 whether to hand it, `reet agent vm signin set` offers that key instead of asking for one, and `reet agent vm status`
 says which are not handed. The key is copied: after changing it on the machine, set it again. With a provider's key, a
 VM is also handed the models this machine's OpenCode knows for it, so one newer than the VM's OpenCode can be chosen.
-An OpenCode chat on one of these providers (OpenCode's own aside) is refused in a VM that has no key for it.
+An OpenCode chat on one of these providers (OpenCode's own aside) is refused in a VM that has no key for it. A VM whose
+OpenCode settings hold an `apiKey`, as a `--setup` script may write, is not refused. Models a template's own
+`/etc/opencode/opencode.json` names stay, and what it says of one comes before what this machine's OpenCode knows.
 
 Without `GH_TOKEN` a VM can clone public repositories only and cannot push. Without a sign-in for its agent, the
 agent in a VM starts signed out.

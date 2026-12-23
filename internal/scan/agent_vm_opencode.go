@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -78,6 +79,7 @@ func packModels(provider string, models map[string]map[string]any) string {
 	ids := make([]string, 0, len(models))
 	for id, m := range models {
 		delete(m, "description")
+		delete(m, "experimental") // an object in the list, and OpenCode does not start on settings that hold one
 		ids = append(ids, id)
 	}
 	released := func(id string) string { s, _ := models[id]["release_date"].(string); return s }
@@ -105,8 +107,8 @@ func packModels(provider string, models map[string]map[string]any) string {
 // is added to those OpenCode was built with.
 const vmOpenCodeSettings = "etc/opencode/opencode.json"
 
-// vmGuestModels gives a guest's OpenCode the models its host handed. The rest of a settings file already there stays,
-// and one that is not plain JSON is left as it is.
+// vmGuestModels gives a guest's OpenCode the models its host handed. What a settings file already there says stays,
+// of a model too, and one that is not plain JSON is left as it is.
 func vmGuestModels(values map[string]string) error {
 	handed := map[string]openCodeModels{}
 	for name, value := range values {
@@ -145,7 +147,17 @@ func vmGuestModels(values map[string]string) error {
 		if provider == nil {
 			provider = map[string]any{}
 		}
-		provider["models"] = p.Models
+		models, _ := provider["models"].(map[string]any)
+		if models == nil {
+			models = map[string]any{}
+		}
+		for model, m := range p.Models {
+			if own, ok := models[model].(map[string]any); ok {
+				maps.Copy(m, own)
+			}
+			models[model] = m
+		}
+		provider["models"] = models
 		providers[id] = provider
 	}
 	settings["provider"] = providers

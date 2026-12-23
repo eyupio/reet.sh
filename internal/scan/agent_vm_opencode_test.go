@@ -73,12 +73,13 @@ func TestSetupHandsTheKeysThisMachinesOpenCodeUses(t *testing.T) {
 	}
 }
 
-// A model this machine's OpenCode knows and the VM's was built without reaches the VM whole, with its thinking levels.
+// A model this machine's OpenCode knows and the VM's was built without reaches the VM with its thinking levels, and
+// without "experimental", which stops OpenCode when it is an object. What the VM's own settings say of a model stays.
 func TestAVMsOpenCodeIsGivenTheModelsThisMachinesKnows(t *testing.T) {
 	onLinux(t)
 	config, _ := vmMachine(t)
 	vmOK(t, config, "on")
-	withOpenCode(t, `{"ollama-cloud":{"models":{"flash:1214":{"id":"flash:1214","description":"long","release_date":"2026-12-14","reasoning_options":[{"type":"effort","values":["low","high"]}]}}},
+	withOpenCode(t, `{"ollama-cloud":{"models":{"flash:1214":{"id":"flash:1214","description":"long","release_date":"2026-12-14","experimental":{"modes":{"fast":{}}},"reasoning_options":[{"type":"effort","values":["low","high"]}]}}},
 		"groq":{"models":{"other":{"id":"other"}}}}`)
 	typed(t, ollamaKey+"\n")
 	vmOK(t, config, "signin", "set", "OLLAMA_API_KEY")
@@ -94,7 +95,7 @@ func TestAVMsOpenCodeIsGivenTheModelsThisMachinesKnows(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(settings), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(settings, []byte(`{"theme":"kept","provider":{"ollama-cloud":{"options":{"kept":true}}}}`), 0o600); err != nil {
+	if err := os.WriteFile(settings, []byte(`{"theme":"kept","provider":{"ollama-cloud":{"options":{"kept":true},"models":{"flash:1214":{"release_date":"mine"},"own":{"name":"Own"}}}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	me, err := user.Current()
@@ -115,7 +116,7 @@ func TestAVMsOpenCodeIsGivenTheModelsThisMachinesKnows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = `{"provider":{"ollama-cloud":{"models":{"flash:1214":{"id":"flash:1214","reasoning_options":[{"type":"effort","values":["low","high"]}],"release_date":"2026-12-14"}},"options":{"kept":true}}},"theme":"kept"}`
+	const want = `{"provider":{"ollama-cloud":{"models":{"flash:1214":{"id":"flash:1214","reasoning_options":[{"type":"effort","values":["low","high"]}],"release_date":"mine"},"own":{"name":"Own"}},"options":{"kept":true}}},"theme":"kept"}`
 	if string(got) != want {
 		t.Fatalf("OpenCode's settings:\n%s\nwant:\n%s", got, want)
 	}

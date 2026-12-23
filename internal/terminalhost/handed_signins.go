@@ -16,9 +16,9 @@ var (
 	vmGuestPort       = vmhost.GuestPort
 )
 
-// inVM reports whether this machine is a VM a reet host started: only such
+// InVM reports whether this machine is a VM a reet host started: only such
 // a guest has the channel's device.
-func inVM() bool {
+func InVM() bool {
 	_, err := os.Lstat(vmGuestPort)
 	return err == nil
 }

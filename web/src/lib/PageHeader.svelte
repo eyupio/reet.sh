@@ -3,7 +3,7 @@
   import SectionNav, { type SectionItem } from './SectionNav.svelte'
   import { PAGE_GROUP, type PageGroupContext } from './shell/pageNav'
 
-  let { group, groupHref, title, lede = '', titleId, sections, sectionsLabel, meta, actions }: {
+  let { group, groupHref, title, lede = '', titleId, sections, sectionsLabel, rowBelow = false, meta, actions }: {
     group?: string
     groupHref?: string
     title: string
@@ -11,6 +11,8 @@
     titleId?: string
     sections?: SectionItem[]
     sectionsLabel?: string
+    /** Account only: its avatar sits above the row, so the label and title come first. */
+    rowBelow?: boolean
     meta?: Snippet
     actions?: Snippet
   } = $props()
@@ -25,39 +27,45 @@
     : context && !groupHref && context.items.length >= 2 ? { label: context.group, items: context.items } : null)
 </script>
 
+{#snippet siblings()}
+  {#if row}<div class="row" class:below={rowBelow}><SectionNav label={row.label} items={row.items} /></div>{/if}
+{/snippet}
+
 <div class="page-head">
+  {#if !rowBelow}{@render siblings()}{/if}
   <header class="page-heading">
-    <div class="copy">
-      {#if label}<!-- `eyebrow` is kept as a hook: navigation.e2e.mjs finds a page's label by it. --><p class="group eyebrow">{#if groupHref}<a href={groupHref}>{label}</a>{:else}{label}{/if}</p>{/if}
-      <h1 id={titleId}>{title}</h1>
-      {#if lede}<p class="lede">{lede}</p>{/if}
-      {#if meta}<div class="meta">{@render meta()}</div>{/if}
-    </div>
+    {#if label && (groupHref || rowBelow || !row)}<!-- `eyebrow` is a hook for the browser suites. --><p class="group eyebrow">{#if groupHref}<a href={groupHref}>{label}</a>{:else}{label}{/if}</p>{/if}
+    <h1 id={titleId}>{title}</h1>
+    {#if lede}<p class="lede">{lede}</p>{/if}
+    {#if meta}<div class="meta">{@render meta()}</div>{/if}
     {#if actions}<div class="actions">{@render actions()}</div>{/if}
   </header>
-  {#if row}<div class="row"><SectionNav label={row.label} items={row.items} /></div>{/if}
+  {#if rowBelow}{@render siblings()}{/if}
 </div>
 
 <style>
   .page-head { margin-bottom: 24px; padding-bottom: 16px; border-bottom: 1px solid var(--line-soft); }
-  .page-heading { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px 24px; }
-  /* In the stacked header (align-items: flex-start) an item is as wide as its longest word unless it is capped. */
-  .copy { min-width: 0; max-width: 100%; }
-  .group { margin: 0; color: var(--muted); font: 400 0.875rem/1.4 var(--mono); letter-spacing: 0.01em; overflow-wrap: anywhere; }
+  /* Named areas, so the actions line up with the title's baseline; a part a page does not have takes no height. */
+  .page-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'group group' 'title actions' 'lede lede' 'meta meta'; align-items: baseline; column-gap: 24px; }
+  .group { grid-area: group; margin: 0; color: var(--muted); font: 400 0.875rem/1.4 var(--mono); letter-spacing: 0.01em; overflow-wrap: anywhere; }
   /* The parent link is a 44px target: padding gives the height and width, and the negative margin hands it back so the label does not move. */
   .group a { position: relative; display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; margin: -13px -8px; border-radius: 6px; color: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 55%, transparent); text-underline-offset: 3px; }
   .group a:hover { color: var(--ink); text-decoration-color: currentColor; }
   .group a:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; color: var(--ink); }
-  h1 { margin: 4px 0 6px; font: 600 1.9rem/1.15 var(--serif); letter-spacing: -0.02em; overflow-wrap: anywhere; }
-  .lede { margin: 0; color: var(--muted); max-width: 66ch; overflow-wrap: anywhere; font-size: 0.875rem; line-height: 1.55; }
-  .meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; color: var(--muted); font-size: 0.875rem; font-variant-numeric: tabular-nums; }
-  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: none; }
+  h1 { grid-area: title; margin: 4px 0 6px; font: 600 1.9rem/1.15 var(--serif); letter-spacing: -0.02em; overflow-wrap: anywhere; }
+  .lede { grid-area: lede; margin: 0; color: var(--muted); max-width: 66ch; overflow-wrap: anywhere; font-size: 0.875rem; line-height: 1.55; }
+  .meta { grid-area: meta; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; color: var(--muted); font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+  .actions { grid-area: actions; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   /* The row sits above the header's hairline, so it brings no rule or spacing of its own. */
-  .row { margin-top: 12px; }
+  .row { margin-bottom: 12px; }
+  .row.below { margin: 12px 0 0; }
   .row :global(nav) { border-bottom: 0; padding-bottom: 0; margin: 0; }
+  /* First in the header, the row's first word lines up with the title, not its pill. */
+  @media (min-width: 1001px) { .row:not(.below) { margin-left: -12px; } }
   @media (max-width: 1000px) {
     .page-head { margin-bottom: 16px; padding-bottom: 12px; }
-    .page-heading { align-items: flex-start; flex-direction: column; gap: 12px; }
+    .page-heading { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'group' 'title' 'lede' 'meta' 'actions'; }
+    .actions { margin-top: 12px; }
     h1 { font-size: 1.5rem; }
   }
 </style>

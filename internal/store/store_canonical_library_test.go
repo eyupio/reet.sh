@@ -135,7 +135,7 @@ func TestCanonicalLibraryAuthoringStatusAndOrganisation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.RenameHostedSkill(uid, "demo", "renamed", rf, newRef); err != nil {
+	if _, err = s.RenameHostedSkill(uid, "demo", "renamed", rf, newRef, 0); err != nil {
 		t.Fatal(err)
 	}
 	got := canonicalItems(t, s, uid)

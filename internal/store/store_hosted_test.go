@@ -163,7 +163,7 @@ func TestHostedDraftHidesItsShelfProjectionAndKeepsItsData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.RenameHostedSkill(u.ID, "demo", "demo-two", rf, renamedRef); err != nil {
+	if _, err := s.RenameHostedSkill(u.ID, "demo", "demo-two", rf, renamedRef, 0); err != nil {
 		t.Fatal(err)
 	}
 	assertVisible(0, "renamed draft")
@@ -486,7 +486,7 @@ func TestADraftNeedsNoUsername(t *testing.T) {
 	if _, err := s.PublishSkillFor(uid, item.id, true); !errors.Is(err, ErrPublishUsername) {
 		t.Fatalf("published without a username: %v", err)
 	}
-	renamed, err := s.RenameHostedSkill(uid, "tidy", "neat", ref.Ref{}, ref.Ref{})
+	renamed, err := s.RenameHostedSkill(uid, "tidy", "neat", ref.Ref{}, ref.Ref{}, 0)
 	if err != nil || renamed.ItemID != item.id || renamed.Status != SkillActive {
 		t.Fatalf("renamed: %+v %v", renamed, err)
 	}
@@ -660,7 +660,7 @@ func TestADraftThatWasNeverOnLeavesAMachinesOwnSkillAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	alone("brought back")
-	if _, err := s.RenameHostedSkill(uid, "tidy", "neat", ref.Ref{}, ref.Ref{}); err != nil {
+	if _, err := s.RenameHostedSkill(uid, "tidy", "neat", ref.Ref{}, ref.Ref{}, 0); err != nil {
 		t.Fatal(err)
 	}
 	alone("renamed")
@@ -682,7 +682,7 @@ func TestADraftThatWasNeverOnLeavesAMachinesOwnSkillAlone(t *testing.T) {
 	if err := s.SetSkillStatusFor(uid, []string{item}, SkillArchived, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.RenameHostedSkill(uid, "used", "spent", ref.Ref{}, ref.Ref{}); err != nil {
+	if _, err := s.RenameHostedSkill(uid, "used", "spent", ref.Ref{}, ref.Ref{}, 0); err != nil {
 		t.Fatal(err)
 	}
 	neverSent(t, s, uid, "spent", "renamed just after it was switched off")

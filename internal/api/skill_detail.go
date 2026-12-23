@@ -182,7 +182,7 @@ func (s *server) skillPublish(w http.ResponseWriter, r *http.Request) {
 		url = requestOrigin(r) + "/" + username + "/" + out.Slug
 	}
 	s.eventRequest(r, "skill-publish", item, map[string]any{"public": out.Published})
-	writeJSON(w, 200, map[string]any{"published": out.Published, "publicUrl": url})
+	writeJSON(w, 200, map[string]any{"published": out.Published, "publicUrl": url, "before": out.Before, "updatedAt": out.UpdatedAt})
 }
 
 // publicProblem is SkillPublicProblemFor for an answer: a failure to read it

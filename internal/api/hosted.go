@@ -129,6 +129,22 @@ func (s *server) refuseNotWritten(w http.ResponseWriter, r *http.Request, slug s
 	return false
 }
 
+// hostedConflict answers a save or a rename refused for what reet holds already,
+// and says whether err was one.
+func hostedConflict(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, store.ErrHostedChanged):
+		writeErrCode(w, 409, "hosted_skill_changed", "", err.Error(), "")
+	case errors.Is(err, store.ErrHostedNameTaken):
+		writeErrCode(w, 409, "hosted_name_taken", "", err.Error(), "")
+	case errors.Is(err, store.ErrSkillNameTaken):
+		writeErr(w, 409, err.Error())
+	default:
+		return false
+	}
+	return true
+}
+
 func (s *server) hostedSave(w http.ResponseWriter, r *http.Request) {
 	var sk store.HostedSkill
 	if !decode(w, r, &sk) {
@@ -167,8 +183,7 @@ func (s *server) hostedSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	saved, err := s.st.SaveHostedSkill(s.uid(r), sk)
-	if errors.Is(err, store.ErrSkillNameTaken) {
-		writeErr(w, 409, err.Error())
+	if hostedConflict(w, err) {
 		return
 	}
 	if err != nil {
@@ -269,7 +284,8 @@ func (s *server) setHostedSkillVisible(r *http.Request, username, slug string, v
 
 func (s *server) hostedRename(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Name string `json:"name"`
+		Name      string `json:"name"`
+		UpdatedAt int64  `json:"updatedAt"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -310,13 +326,12 @@ func (s *server) hostedRename(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	renamed, err := s.st.RenameHostedSkill(s.uid(r), slug, name, oldRef, newRef)
+	renamed, err := s.st.RenameHostedSkill(s.uid(r), slug, name, oldRef, newRef, in.UpdatedAt)
 	if errors.Is(err, store.ErrNotFound) {
 		writeErr(w, 404, "skill not found")
 		return
 	}
-	if errors.Is(err, store.ErrHostedNameTaken) || errors.Is(err, store.ErrSkillNameTaken) {
-		writeErr(w, 409, err.Error())
+	if hostedConflict(w, err) {
 		return
 	}
 	if err != nil {

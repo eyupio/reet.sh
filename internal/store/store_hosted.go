@@ -1,10 +1,12 @@
 package store
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"regexp"
 	"sort"
@@ -22,6 +24,9 @@ import (
 var ErrNamespaceTaken = errors.New("that username is already taken")
 var ErrNamespaceSet = errors.New("your publishing username is already set")
 var ErrHostedNameTaken = errors.New("you already have a skill with that name")
+
+// ErrHostedChanged refuses a save or a rename based on an older version of the skill than the one reet holds.
+var ErrHostedChanged = errors.New("This skill was changed somewhere else since you opened it, so nothing was saved. Open it again to see that version.")
 
 // DefaultHostedPrefix keeps reet-hosted names recognisable next to skills
 // imported from elsewhere. An empty prefix turns the behaviour off.
@@ -42,6 +47,9 @@ type HostedSkill struct {
 	// deleted skill starts with, active when empty; it is ignored for one that exists.
 	Status string `json:"status,omitempty"`
 	ItemID string `json:"itemId,omitempty"`
+	// New is said by a save of a skill its writer has not saved before, which is refused when they have one of that
+	// name. In any other save UpdatedAt is the version it is based on. Neither is said by a client that checks nothing.
+	New bool `json:"new,omitempty"`
 }
 
 // ValidHostedName follows the Agent Skills name format.
@@ -142,7 +150,7 @@ func ValidateHostedSkill(sk *HostedSkill) error {
 		return err
 	}
 	if uncopied != nil { // the count of files and their size are within bounds here
-		return fmt.Errorf("a skill can have at most %d files and folders", skillbundle.MaxEntries)
+		return fmt.Errorf("a skill can have at most %d files and folders. Remove some, then save again.", skillbundle.MaxEntries)
 	}
 	var blocked *skillimport.BlockedError
 	if errors.As(refusedFile(hostedContentFiles(*sk)), &blocked) {
@@ -275,6 +283,26 @@ func (s *Store) HostedSkillsFor(userID int64) ([]HostedSkill, error) {
 	return out, rows.Err()
 }
 
+// hostedUpsert writes a hosted skill. Its time is its version: another text or another reader moves it on, and the same
+// skill written again does not.
+const hostedUpsert = `INSERT INTO hosted_skills(user_id,slug,description,content,files,published,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)
+ ON CONFLICT(user_id,slug) DO UPDATE SET description=excluded.description,content=excluded.content,files=excluded.files,published=excluded.published,
+ updated_at=CASE WHEN content=excluded.content AND files=excluded.files AND published=excluded.published THEN updated_at ELSE max(excluded.updated_at,updated_at+1) END`
+
+// hostedOvertaken refuses the save sk when it would replace a version its writer has not seen. A save of what is held
+// already is one sent again because its answer was lost.
+func hostedOvertaken(held, sk HostedSkill) error {
+	switch {
+	case held.Content == sk.Content && held.Published == sk.Published && maps.EqualFunc(held.Files, sk.Files, bytes.Equal):
+		return nil
+	case sk.New:
+		return ErrHostedNameTaken
+	case sk.UpdatedAt != 0 && sk.UpdatedAt != held.UpdatedAt:
+		return ErrHostedChanged
+	}
+	return nil
+}
+
 // SaveHostedSkill writes the skill, a draft or public. Only a public one needs
 // a publishing username.
 func (s *Store) SaveHostedSkill(userID int64, sk HostedSkill) (HostedSkill, error) {
@@ -295,13 +323,15 @@ func (s *Store) SaveHostedSkill(userID int64, sk HostedSkill) (HostedSkill, erro
 		return sk, err
 	}
 	at := now()
+	saved := sk
 	err = s.withTx(func(tx *sql.Tx) error {
-		// A new written skill cannot take a name the library already has.
-		var exists int
-		if err := tx.QueryRow(`SELECT count(*) FROM hosted_skills WHERE user_id=? AND slug=?`, userID, sk.Slug).Scan(&exists); err != nil {
+		held, err := scanHosted(tx.QueryRow(`SELECT `+hostedCols+` FROM hosted_skills WHERE user_id=? AND slug=?`, userID, sk.Slug))
+		exists := err == nil
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if exists > 0 {
+		if exists {
+			live := true
 			// Saving over a skill whose item was deleted but not yet purged is
 			// writing that skill again: bring the item back, or the save would
 			// land on a hidden row that purge removes later.
@@ -310,7 +340,7 @@ func (s *Store) SaveHostedSkill(userID int64, sk HostedSkill) (HostedSkill, erro
 				if err != nil {
 					return err
 				}
-				if it.deletedAt != 0 {
+				if live = it.deletedAt == 0; !live {
 					if err = undeleteSkillItemTx(tx, userID, it); err != nil {
 						return err
 					}
@@ -323,8 +353,13 @@ func (s *Store) SaveHostedSkill(userID int64, sk HostedSkill) (HostedSkill, erro
 			} else if !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
-		}
-		if exists == 0 {
+			if live {
+				if err := hostedOvertaken(held, sk); err != nil {
+					return err
+				}
+			}
+		} else {
+			// A new written skill cannot take a name the library already has.
 			own, err := libraryAliasID(tx, userID, "hosted", sk.Slug)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
@@ -337,29 +372,28 @@ func (s *Store) SaveHostedSkill(userID int64, sk HostedSkill) (HostedSkill, erro
 				return ErrSkillNameTaken
 			}
 		}
-		_, err := tx.Exec(`INSERT INTO hosted_skills(user_id,slug,description,content,files,published,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)
- ON CONFLICT(user_id,slug) DO UPDATE SET description=excluded.description,content=excluded.content,files=excluded.files,published=excluded.published,updated_at=excluded.updated_at`, userID, sk.Slug, sk.Description, sk.Content, string(files), sk.Published, at, at)
-		if err != nil {
+		if _, err = tx.Exec(hostedUpsert, userID, sk.Slug, sk.Description, sk.Content, string(files), sk.Published, at, at); err != nil {
 			return err
 		}
 		id, err := libraryAliasID(tx, userID, "hosted", sk.Slug)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if exists == 0 && sk.Status == SkillArchived {
+		if !exists && sk.Status == SkillArchived {
 			// Not a change of status, which would ask machines to remove a skill they never had: see writtenNeverOn.
 			if _, err = tx.Exec(`UPDATE library_items SET status=? WHERE user_id=? AND id=?`, SkillArchived, userID, id); err != nil {
 				return err
 			}
 		}
-		return settleArchivedTx(tx, userID, id)
+		if err = settleArchivedTx(tx, userID, id); err != nil {
+			return err
+		}
+		// Read before anyone else can save, or the answer would be a version this writer has not seen.
+		saved, err = scanOwnHosted(tx.QueryRow(`SELECT `+ownHostedCols+` FROM hosted_skills h WHERE user_id=? AND slug=?`, userID, sk.Slug))
+		return err
 	})
 	if err != nil {
 		return sk, err
-	}
-	saved, err := scanOwnHosted(s.db.QueryRow(`SELECT `+ownHostedCols+` FROM hosted_skills h WHERE user_id=? AND slug=?`, userID, sk.Slug))
-	if err != nil {
-		return saved, err
 	}
 	// The author's saved bytes remain available even if this item's private
 	// capture hits a limit. Keep its last complete revision and report locally.
@@ -504,8 +538,9 @@ func renameHostedContent(content, name string) string {
 
 // RenameHostedSkill changes a hosted skill's slug and keeps the frontmatter
 // name in sync, so the bundle remains valid after the URL changes. oldRef and
-// newRef are its public addresses, empty when the person has no username.
-func (s *Store) RenameHostedSkill(userID int64, slug, newSlug string, oldRef, newRef ref.Ref) (HostedSkill, error) {
+// newRef are its public addresses, empty when the person has no username. base
+// is the version the person saw, or 0 when their client did not say.
+func (s *Store) RenameHostedSkill(userID int64, slug, newSlug string, oldRef, newRef ref.Ref, base int64) (HostedSkill, error) {
 	if !ValidHostedName(newSlug) {
 		return HostedSkill{}, errors.New("skill names must use lowercase letters, numbers and single hyphens (up to 64 characters)")
 	}
@@ -517,6 +552,9 @@ func (s *Store) RenameHostedSkill(userID int64, slug, newSlug string, oldRef, ne
 		}
 		if err != nil {
 			return err
+		}
+		if base != 0 && base != old.UpdatedAt {
+			return ErrHostedChanged
 		}
 		if slug == newSlug {
 			renamed = old
@@ -552,7 +590,7 @@ func (s *Store) RenameHostedSkill(userID int64, slug, newSlug string, oldRef, ne
 			return err
 		}
 		content := renameHostedContent(old.Content, newSlug)
-		at := now()
+		at := max(now(), old.UpdatedAt+1)
 		// Move the logical identity before inserting the new display slug. The
 		// insert trigger reuses it; deleting the old slug cannot retire it.
 		if _, err := tx.Exec(`UPDATE library_aliases SET reference=? WHERE user_id=? AND kind='hosted' AND reference=?`, newSlug, userID, slug); err != nil {

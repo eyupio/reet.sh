@@ -28,6 +28,10 @@ type SkillPublished struct {
 	// Written says the person wrote the skill in Write a skill, whose
 	// switch also puts its public entry on the shelf or takes it off.
 	Written bool `json:"-"`
+	// Before and UpdatedAt are the written skill's versions on either side of the switch: a page that had read Before
+	// has the text of UpdatedAt.
+	Before    int64 `json:"before,omitempty"`
+	UpdatedAt int64 `json:"updatedAt,omitempty"`
 }
 
 // PublishSkillFor makes a library skill public, or private again. A skill the
@@ -56,16 +60,14 @@ func (s *Store) PublishSkillFor(uid int64, item string, public bool) (SkillPubli
 			if !hosted {
 				return nil
 			}
-			_, err = tx.Exec(`UPDATE hosted_skills SET published=0,updated_at=? WHERE user_id=? AND slug=?`, now(), uid, slug)
-			return err
+			return switchHostedTx(tx, uid, slug, &out)
 		}
 		if hosted && origin == "written" {
 			if err = publishUsernameTx(tx, uid); err != nil {
 				return err
 			}
 			out = SkillPublished{Slug: slug, Published: true, Written: true}
-			_, err = tx.Exec(`UPDATE hosted_skills SET published=1,updated_at=? WHERE user_id=? AND slug=?`, now(), uid, slug)
-			return err
+			return switchHostedTx(tx, uid, slug, &out)
 		}
 		if !hosted {
 			slug = name
@@ -77,6 +79,15 @@ func (s *Store) PublishSkillFor(uid int64, item string, public bool) (SkillPubli
 		return nil
 	})
 	return out, err
+}
+
+// switchHostedTx makes the hosted skill slug public or private as out says, and
+// tells out its version before and after.
+func switchHostedTx(tx *sql.Tx, uid int64, slug string, out *SkillPublished) error {
+	if err := tx.QueryRow(`SELECT updated_at FROM hosted_skills WHERE user_id=? AND slug=?`, uid, slug).Scan(&out.Before); err != nil {
+		return err
+	}
+	return tx.QueryRow(`UPDATE hosted_skills SET updated_at=CASE published WHEN ?1 THEN updated_at ELSE max(?2,updated_at+1) END,published=?1 WHERE user_id=?3 AND slug=?4 RETURNING updated_at`, out.Published, now(), uid, slug).Scan(&out.UpdatedAt)
 }
 
 // RefreshHostedSkillFor brings a library skill's hosted skill up to its head
@@ -209,8 +220,7 @@ func hostedFromHeadTx(tx *sql.Tx, uid int64, item, slug string, published bool) 
 		return err
 	}
 	at := now()
-	if _, err = tx.Exec(`INSERT INTO hosted_skills(user_id,slug,description,content,files,published,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)
- ON CONFLICT(user_id,slug) DO UPDATE SET description=excluded.description,content=excluded.content,files=excluded.files,published=excluded.published,updated_at=excluded.updated_at`, uid, slug, sk.Description, sk.Content, string(files), sk.Published, at, at); err != nil {
+	if _, err = tx.Exec(hostedUpsert, uid, slug, sk.Description, sk.Content, string(files), sk.Published, at, at); err != nil {
 		return err
 	}
 	editor, err := skillbundle.FromContents(hostedContentFiles(sk))

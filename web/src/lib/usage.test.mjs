@@ -200,6 +200,11 @@ test('the period before ends this time last week and starts at a local midnight'
   // still starts seven dates before this one does.
   const late = Date.UTC(2026, 2, 29, 23, 30)
   assert.deepEqual(u.periodBefore('week', 'Europe/London', late), { from: Date.UTC(2026, 2, 17), to: late - 7 * day })
+  // 23:30 on the day they went back: that many hours ago is already inside this week, so the earlier one ends where this
+  // one starts and the two never share a report.
+  const autumn = Date.UTC(2026, 9, 25, 23, 30)
+  assert.deepEqual(u.periodBefore('week', 'Europe/London', autumn), { from: Date.UTC(2026, 9, 11, 23), to: Date.UTC(2026, 9, 18, 23) })
+  assert.equal(u.periodRange('week', 'Europe/London', autumn).from, Date.UTC(2026, 9, 18, 23))
   const loose = u.periodBefore('week', 'Not/AZone', now)
   assert.ok(loose.to === now - 7 * day && loose.from < loose.to && loose.to - loose.from <= 7 * day + hour)
   assert.equal(u.periodBefore('today', 'UTC', now), null)
@@ -234,19 +239,49 @@ test('the change from the period before is said only when there is a whole perio
   assert.equal(changed(118, 100, 'quarter'), '')
 })
 
+const planEntry = (tool, limits, over = {}) => ({ key: tool, tool, host: 'studio', stale: false, plan: {}, account: { tool, state: 'signed_in', limitsState: 'read', limitsAt: now, limits }, ...over })
+
 test('low plans are listed least left first, each once, and never from a stale reading or an expired window', () => {
-  const entry = (tool, limits, over = {}) => ({ key: tool, tool, host: 'studio', stale: false, plan: {}, account: { tool, state: 'signed_in', limitsState: 'read', limitsAt: now, limits }, ...over })
   const week = used => ({ kind: 'week', usedPercent: used, resetsAt: now + day })
+  const claude = planEntry('claude', [{ kind: 'session', usedPercent: 88 }, week(90)], { key: 'claude:sam' })
+  claude.account.account = 'sam@example.test'
   const rows = [
-    { tool: 'claude', name: 'Claude Code', entries: [entry('claude', [{ kind: 'session', usedPercent: 88 }, week(90)])] },
-    { tool: 'copilot', name: 'GitHub Copilot', entries: [entry('copilot', [{ kind: 'month', label: 'Completions', usedPercent: 95 }])] },
-    { tool: 'codex', name: 'Codex', entries: [entry('codex', [week(99)], { stale: true }), entry('codex', [{ kind: 'week', usedPercent: 99, resetsAt: now - 1 }]), entry('codex', [week(50)])] },
+    { tool: 'claude', name: 'Claude Code', entries: [claude] },
+    { tool: 'copilot', name: 'GitHub Copilot', entries: [planEntry('copilot', [{ kind: 'month', label: 'Completions', usedPercent: 95 }])] },
+    { tool: 'codex', name: 'Codex', entries: [planEntry('codex', [week(99)], { stale: true }), planEntry('codex', [{ kind: 'week', usedPercent: 99, resetsAt: now - 1 }]), planEntry('codex', [week(50)])] },
   ]
   assert.deepEqual(u.lowPlans(rows, now), [
-    { tool: 'copilot', name: 'GitHub Copilot', host: 'studio', words: '5% of Completions left this month', left: 5 },
-    { tool: 'claude', name: 'Claude Code', host: 'studio', words: '10% of the week left', left: 10 },
+    // With no account named, the machine says whose plan it is.
+    { key: 'copilot', name: 'GitHub Copilot', words: "5% of this month's allowance left for completions", left: 5, detail: 'on studio' },
+    { key: 'claude:sam', name: 'Claude Code', words: '10% of the week left', left: 10, detail: 'sam@example.test · resets in 1 day' },
   ])
   assert.deepEqual(u.lowPlans([], now), [])
+})
+
+test('two accounts of one agent on one machine are two low plans that can be told apart', () => {
+  const account = accountKey => ({ tool: 'claude', state: 'signed_in', method: 'subscription', account: 'Sam', accountKey, limitsState: 'read', limitsAt: now, limits: [{ kind: 'week', usedPercent: 95 }] })
+  const read = [{ host: 'studio', reads: true, terminalOff: false, answer: { state: 'read', sentence: '', planLimits: true, checkedAt: now, accounts: [account('one'), account('two')] } }]
+  const low = u.lowPlans([{ tool: 'claude', name: 'Claude Code', entries: u.agentPlans('claude', read, now) }], now)
+  assert.equal(low.length, 2)
+  assert.equal(new Set(low.map(plan => plan.key)).size, 2)
+})
+
+test('a low plan reads as an allowance, never as time, for every window and label a machine sends', () => {
+  const said = (kind, label) => u.lowPlans([{ tool: 't', name: 'T', entries: [planEntry('t', [{ kind, label, usedPercent: 90 }])] }], now)[0].words
+  assert.deepEqual(['session', 'day', 'week', 'month'].map(kind => said(kind)), [
+    "10% of this session's allowance left", "10% of today's allowance left", '10% of the week left', "10% of this month's allowance left",
+  ])
+  // Claude Code's models, Codex's by slug, Antigravity's and Copilot's shares: a name keeps its capital, a plain word loses it.
+  assert.equal(said('week', 'Opus'), "10% of this week's allowance left for Opus")
+  assert.equal(said('day', 'gpt-5.3-codex-spark'), "10% of today's allowance left for gpt-5.3-codex-spark")
+  assert.equal(said('session', 'Gemini'), "10% of this session's allowance left for Gemini")
+  assert.equal(said('session', 'Other models'), "10% of this session's allowance left for other models")
+  assert.equal(said('month', 'Premium'), "10% of this month's allowance left for premium requests")
+  assert.equal(said('month', 'Chat'), "10% of this month's allowance left for chat")
+  // Ollama Cloud's credits are the allowance itself.
+  assert.equal(said('month', 'Included credits'), "10% of this month's included credits left")
+  // A window this page does not know yet.
+  assert.equal(said('year'), '10% of the allowance left')
 })
 
 test('where it went: agents that used something, largest first, with the figures the page shows', () => {

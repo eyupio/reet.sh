@@ -2,7 +2,7 @@
 // each agent used, and, for an agent with no plan figures, the one sentence that says why. Pure on purpose: the unit test
 // loads this file with the modules it borrows from.
 import { compactTokens } from './gafferOutcome'
-import { limitLines, planEntries, readAgo, type AgentAccount, type MachineAccounts, type PlanEntry } from './agentAccounts'
+import { limitLines, planEntries, readAgo, type AccountLimit, type AgentAccount, type MachineAccounts, type PlanEntry } from './agentAccounts'
 import { modelLabel } from './models'
 
 export type UsagePeriod = 'today' | 'week' | 'month' | 'quarter'
@@ -78,12 +78,15 @@ export function periodRange(period: string, timeZone: string, now: number): { fr
 }
 
 /** The period of the same length before this one, up to this moment that many days ago, so a part day is compared with a
- *  part day. Only 7 and 30 days have one: today is not compared, and reet keeps nothing before 90 days. */
+ *  part day. It ends where this one starts at the latest: just before midnight in a week the clocks went back, that many
+ *  days ago is already inside this one. Only 7 and 30 days have one: today is not compared, and reet keeps nothing before
+ *  90 days. */
 export function periodBefore(period: UsagePeriod, timeZone: string, now: number): { from: number; to: number } | null {
   if (period !== 'week' && period !== 'month') return null
+  const start = periodRange(period, timeZone, now).from
   // The first date of the period that ends the day before this one starts.
-  const { from } = periodRange(period, timeZone, periodRange(period, timeZone, now).from - 1)
-  return { from, to: now - PERIODS.find(p => p.id === period)!.days * 24 * 60 * 60_000 }
+  const { from } = periodRange(period, timeZone, start - 1)
+  return { from, to: Math.min(start, now - PERIODS.find(p => p.id === period)!.days * 24 * 60 * 60_000) }
 }
 
 export function sourceRangeQuery(range?: UsageRange): string {
@@ -170,7 +173,9 @@ export type UsageRow = { key: string; name: string; tokens: number; share: numbe
 
 /** Where the period's tokens went, the largest first. By agent, only those with something to show: one that runs only in
  *  a terminal, or used nothing, has no row. `micros` is what cost sorts by: null for a row with no cost, and for every
- *  row when more than one currency was reported, since amounts of two can't be put in order. */
+ *  row when more than one currency was reported, since amounts of two can't be put in order.
+ *  [] also means "not read yet": with models, machines or projects asked for and an answer still grouped by something else
+ *  (`answer.by`), there is nothing to say of them. The page says it is reading then, never that nothing was used. */
 export function usageRows(answer: UsageAnswer, by: UsageGroupBy): UsageRow[] {
   const found = by === 'agent'
     ? answer.agents.filter(agent => agentTokens(agent).figure).map(agent => ({ key: agent.tool, name: agent.name, from: agent, count: agent.sessions, counted: plural(agent.sessions, 'session'), detail: [stages(agent.factoryStages), tokenDetail(agent)].filter(Boolean).join(' · ') }))
@@ -190,17 +195,26 @@ export function sessionsOf(sessions: UsageSession[], by: UsageGroupBy, key: stri
   return sessions.filter(s => ({ agent: s.tool, model: s.model, machine: s.agentId, project: s.projectId ?? '' })[by] === key)
 }
 
-const WINDOW_WORDS: Record<string, string> = { session: 'session', day: 'day', week: 'week', month: 'month' }
+const WHOSE: Record<string, string> = { session: "this session's", day: "today's", week: "this week's", month: "this month's" }
+// The labels a machine sends that are words rather than names, as they read inside a sentence.
+const LABEL_WORDS: Record<string, string> = { 'Other models': 'other models', Premium: 'premium requests', Chat: 'chat', Completions: 'completions' }
 
+/** What is left of one window, as an allowance: "10% of today's allowance left" can't be read as time left. */
+function lowWords({ kind, label }: AccountLimit, left: number): string {
+  if (kind === 'week' && !label) return `${left}% of the week left`
+  const whose = WHOSE[kind] ?? 'the'
+  if (label === 'Included credits') return `${left}% of ${whose} included credits left`
+  return `${left}% of ${whose} allowance left${label ? ` for ${LABEL_WORDS[label] ?? label}` : ''}`
+}
+
+export type LowPlan = { /** The plan's own key: two accounts of one agent on one machine differ in it. */ key: string; name: string; words: string; left: number; /** Whose plan it is and when it starts again. */ detail: string }
 /** The plans with a window marked low, the one with least left first, each named by its tightest window. A reading kept
  *  from before is never called low, and neither is a window whose reset time has passed. */
-export function lowPlans(rows: { tool: string; name: string; entries: PlanEntry[] }[], now: number): { tool: string; name: string; host: string; words: string; left: number }[] {
+export function lowPlans(rows: { name: string; entries: PlanEntry[] }[], now: number): LowPlan[] {
   return rows.flatMap(row => row.entries.filter(entry => !entry.stale).flatMap(entry => {
     const low = limitLines(entry.account, now).map((line, at) => ({ ...line, limit: entry.account.limits![at] })).filter(line => line.low).sort((a, b) => a.left - b.left)[0]
     if (!low) return []
-    const { kind, label } = low.limit, window = WINDOW_WORDS[kind] ?? 'allowance'
-    const words = label ? `${low.left}% of ${label} left this ${window}` : `${low.left}% of the ${window} left`
-    return [{ tool: row.tool, name: row.name, host: entry.host, words, left: low.left }]
+    return [{ key: entry.key, name: row.name, words: lowWords(low.limit, low.left), left: low.left, detail: [entry.account.account || `on ${entry.host}`, low.resets].filter(Boolean).join(' · ') }]
   })).sort((a, b) => a.left - b.left)
 }
 

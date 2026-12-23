@@ -240,71 +240,147 @@ func TestAStopOfNoStartOfOnesOwnIsRefused(t *testing.T) {
 	}
 }
 
-func TestStopLeavesAVMSomebodyUses(t *testing.T) {
-	sessions := func(state terminalproto.SessionState, archived bool) func(*testing.T, *browseAPI, store.SyncAgent) {
-		return func(t *testing.T, f *browseAPI, vm store.SyncAgent) {
-			f.openSession(t, vm.ID, "/home/ubuntu", state, "")
-			all, err := f.st.TerminalSessionsFor(f.uid)
-			if err != nil || len(all) != 1 {
-				t.Fatal(all, err)
-			}
-			if archived {
-				if err := f.st.ArchiveTerminalFor(f.uid, all[0].ID); err != nil {
-					t.Fatal(err)
-				}
-			}
-			t.Cleanup(func() {
-				if after, err := f.st.TerminalSessionFor(f.uid, all[0].ID); err != nil || after.State != state || after.UpdatedAt != all[0].UpdatedAt {
-					t.Errorf("the session there was %+v and is %+v %v", all[0], after, err)
-				}
-			})
+// sessionIn opens a session in a VM, as from Machines, and checks at the end that nothing touched it.
+func sessionIn(state terminalproto.SessionState, archived bool) func(*testing.T, *browseAPI, store.SyncAgent) {
+	return func(t *testing.T, f *browseAPI, vm store.SyncAgent) {
+		t.Helper()
+		f.openSession(t, vm.ID, "/home/ubuntu", state, "")
+		all, err := f.st.TerminalSessionsFor(f.uid)
+		if err != nil || len(all) != 1 {
+			t.Fatal(all, err)
 		}
+		if archived {
+			if err := f.st.ArchiveTerminalFor(f.uid, all[0].ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Cleanup(func() {
+			if after, err := f.st.TerminalSessionFor(f.uid, all[0].ID); err != nil || after.State != state || after.UpdatedAt != all[0].UpdatedAt {
+				t.Errorf("the session there was %+v and is %+v %v", all[0], after, err)
+			}
+		})
 	}
-	const inUse, held = ", because a session was started in it.", ", because another start is using it."
+}
+
+// stoppedButLeft waits for the stop of start id to end, and checks that its VM is there, untouched, and why, also once a
+// server that restarted has looked for the VMs whose start never finished. It returns the projects that are left.
+func (f *browseAPI) stoppedButLeft(t *testing.T, id string, vm store.SyncAgent, why string) []store.FolderProject {
+	t.Helper()
+	got := f.browser().stopEnds(t, id)
+	if want := f.vmAsked(t) + " stays on studio, because " + why; got.State != "stopped" || got.Sentence != want {
+		t.Fatalf("the start: %+v\nwant %q", got, want)
+	}
+	f.srv.s.sweepUnfinishedVMs(time.Now().Add(vmMakingWait + time.Minute))
+	if ended := f.ended(); len(ended) != 0 {
+		t.Fatalf("the VM was ended: %+v", ended)
+	}
+	if left := f.enrolled(t); !reflect.DeepEqual(left, []string{"studio", vm.Host}) {
+		t.Fatalf("still enrolled: %v", left)
+	}
+	if creates := f.createsSent(); len(creates) != 0 {
+		t.Fatalf("a stopped start asked for %+v", creates)
+	}
+	projects, err := f.st.ListFolderProjectsFor(f.uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return projects
+}
+
+const (
+	sessionWasIn  = "a session was started in it."
+	projectIsHere = "you added or kept a project in it."
+)
+
+func TestStopLeavesAVMSomebodyUses(t *testing.T) {
 	for _, c := range []struct {
-		name string
-		use  func(*testing.T, *browseAPI, store.SyncAgent)
-		why  string
+		name     string
+		use      func(*testing.T, *browseAPI, store.SyncAgent)
+		why      string
+		projects int
 	}{
-		{"a session that runs", sessions(terminalproto.Running, false), inUse},
-		{"one that is only being made", sessions(terminalproto.Creating, false), inUse},
-		{"one that ended", sessions(terminalproto.Ended, false), inUse},
-		{"one that ended and left the list", sessions(terminalproto.Ended, true), inUse},
+		{"a session that runs", sessionIn(terminalproto.Running, false), sessionWasIn, 1},
+		{"one that is only being made", sessionIn(terminalproto.Creating, false), sessionWasIn, 1},
+		{"one that ended", sessionIn(terminalproto.Ended, false), sessionWasIn, 1},
+		{"one that ended and left the list", sessionIn(terminalproto.Ended, true), sessionWasIn, 1},
 		{"another start of the account's", func(t *testing.T, f *browseAPI, vm store.SyncAgent) {
 			key := startKey(f.uid, cloneID())
 			if _, _, err := f.srv.s.sessionStarts.add(key, heldStart{phase: startStarting, plan: sessionPlan{agent: vm.ID}}); err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { f.srv.s.sessionStarts.drop(key) })
-		}, held},
+		}, "another start is using it.", 1},
+		{"another project saved in it", func(t *testing.T, f *browseAPI, vm store.SyncAgent) {
+			if _, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: vm.ID, Dir: "/home/ubuntu/notes", Name: "notes"}); err != nil {
+				t.Fatal(err)
+			}
+		}, projectIsHere, 2},
+		{"its own project kept", func(t *testing.T, f *browseAPI, vm store.SyncAgent) {
+			projects, err := f.st.ListFolderProjectsFor(f.uid)
+			if err != nil || len(projects) != 1 || !projects[0].Temporary {
+				t.Fatal(projects, err)
+			}
+			if code, out := f.post(t, f.cookie, "/api/v2/folder-projects/"+projects[0].ID+"/keep", `{}`); code != http.StatusOK {
+				t.Fatal(code, out)
+			}
+		}, projectIsHere, 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := skillsVMFixture(t)
 			b := f.browser()
 			id := b.startBegins(t, f.agent, inVM())
 			b.startAt(t, id, stageSkills)
-			vms, err := f.st.VMsOf(f.uid, f.agent)
-			if err != nil || len(vms) != 1 {
-				t.Fatal(vms, err)
-			}
-			c.use(t, f, vms[0])
+			vm := f.onlyVM(t)
+			c.use(t, f, vm)
 			b.stopBegins(t, id)
-			got := b.stopEnds(t, id)
-			if want := f.vmAsked(t) + " stays on studio" + c.why; got.State != "stopped" || got.Sentence != want {
-				t.Fatalf("the start: %+v\nwant %q", got, want)
-			}
-			if ended := f.ended(); len(ended) != 0 {
-				t.Fatalf("the VM was ended: %+v", ended)
-			}
-			projects, err := f.st.ListFolderProjectsFor(f.uid)
-			if err != nil || len(projects) != 1 || projects[0].Host != vms[0].ID || !reflect.DeepEqual(f.enrolled(t), []string{"studio", vms[0].Host}) {
-				t.Fatalf("what is left: %+v %v %v", projects, err, f.enrolled(t))
-			}
-			if creates := f.createsSent(); len(creates) != 0 {
-				t.Fatalf("a stopped start asked for %+v", creates)
+			projects := f.stoppedButLeft(t, id, vm, c.why)
+			if len(projects) != c.projects || slices.ContainsFunc(projects, func(p store.FolderProject) bool { return p.Host != vm.ID }) {
+				t.Fatalf("the projects left: %+v", projects)
 			}
 		})
 	}
+}
+
+// The VM is on Machines as soon as it has connected, so somebody may work in it before its code is there.
+func TestStopLeavesAVMSomebodyUsesBeforeItsCodeIsIn(t *testing.T) {
+	for name, use := range map[string]func(*testing.T, *browseAPI, store.SyncAgent){
+		"a session that runs": sessionIn(terminalproto.Running, false),
+		// The look after a restart does not see this one by itself.
+		"one that ended and left the list": sessionIn(terminalproto.Ended, true),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := serverStarts(t, vmCloneHost{caps: vmReady, clone: func() terminalproto.Body { return nil }})
+			b := f.browser()
+			id := b.startBegins(t, f.agent, inVM())
+			f.waitHeld(t, 1)
+			vm := f.onlyVM(t)
+			use(t, f, vm)
+			b.stopBegins(t, id)
+			if projects := f.stoppedButLeft(t, id, vm, sessionWasIn); len(projects) != 0 {
+				t.Fatalf("the projects left: %+v", projects)
+			}
+		})
+	}
+}
+
+// A VM that never enrolled has no record to look at, and nobody can have used it: it is ended by its name.
+func TestAStopEndsAVMThatNeverEnrolled(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{caps: vmReady, refuse: func(string) terminalproto.Body { return nil }})
+	id := f.browser().startBegins(t, f.agent, inVM())
+	f.waitHeld(t, 1)
+	f.browser().stopBegins(t, id)
+	f.release(t, terminalproto.VMMakeResult{})
+	f.stoppedWithNothingLeft(t, id, "machine stopped, code waiting, skills waiting, agent waiting")
+}
+
+// onlyVM is the one VM there is.
+func (f *browseAPI) onlyVM(t *testing.T) store.SyncAgent {
+	t.Helper()
+	vms, err := f.st.VMsOf(f.uid, f.agent)
+	if err != nil || len(vms) != 1 {
+		t.Fatal(vms, err)
+	}
+	return vms[0]
 }
 
 // A VM that went by itself meanwhile is not asked for again: its name may be another VM's by then.
@@ -323,39 +399,56 @@ func TestAStopWhoseVMIsAlreadyGoneAsksNothing(t *testing.T) {
 	}
 }
 
-// Nobody can begin to work in a VM that is about to go, not even while its busy host lets the stop wait for a turn.
-func TestNoSessionStartsInAVMAStopRemoves(t *testing.T) {
+// Nobody can begin to work in a VM that is about to go, or keep its project, not even while its busy host lets the stop
+// wait for a turn.
+func TestNobodyTakesUpAVMAStopRemoves(t *testing.T) {
 	wait, every := vmBusyWait, vmBusyEvery
 	vmBusyWait, vmBusyEvery = time.Hour, time.Hour
 	t.Cleanup(func() { vmBusyWait, vmBusyEvery = wait, every })
-	f := skillsVMFixture(t)
-	made := f.answer
-	f.answering(func(body terminalproto.Body) terminalproto.Body {
-		if _, ok := body.(terminalproto.VMEnd); ok {
-			return terminalproto.VMEndResult{Reason: terminalproto.VMMakeBusy}
+	busy := terminalproto.VMEndResult{Reason: terminalproto.VMMakeBusy}
+	noSessionBegins := func(t *testing.T, f *browseAPI, id string) {
+		t.Helper()
+		vm := f.onlyVM(t)
+		f.browser().stopBegins(t, id)
+		for deadline := time.Now().Add(5 * time.Second); len(f.ended()) == 0; time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("studio was never asked to end the VM")
+			}
 		}
-		return made(body)
+		for range 50 { // the first few may come while studio is still being asked
+			began := false
+			if err := f.srv.s.startUnlessRemoving(f.uid, vm.ID, terminalproto.Create{}, func() { began = true }); err != errProjectRemoving || began {
+				t.Fatalf("a session began in it: %v %v", began, err)
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+	}
+	t.Run("before its code is in", func(t *testing.T) {
+		f := serverStarts(t, vmCloneHost{caps: vmReady, clone: func() terminalproto.Body { return nil }, end: busy})
+		id := f.browser().startBegins(t, f.agent, inVM())
+		f.waitHeld(t, 1)
+		noSessionBegins(t, f, id)
 	})
-	b := f.browser()
-	id := b.startBegins(t, f.agent, inVM())
-	b.startAt(t, id, stageSkills)
-	vms, err := f.st.VMsOf(f.uid, f.agent)
-	if err != nil || len(vms) != 1 {
-		t.Fatal(vms, err)
-	}
-	b.stopBegins(t, id)
-	for deadline := time.Now().Add(5 * time.Second); len(f.ended()) == 0; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("studio was never asked to end the VM")
+	t.Run("after", func(t *testing.T) {
+		f := skillsVMFixture(t)
+		made := f.answer
+		f.answering(func(body terminalproto.Body) terminalproto.Body {
+			if _, ok := body.(terminalproto.VMEnd); ok {
+				return busy
+			}
+			return made(body)
+		})
+		id := f.browser().startBegins(t, f.agent, inVM())
+		f.browser().startAt(t, id, stageSkills)
+		projects, err := f.st.ListFolderProjectsFor(f.uid)
+		if err != nil || len(projects) != 1 {
+			t.Fatal(projects, err)
 		}
-	}
-	for range 50 { // the first few may come while studio is still being asked
-		began := false
-		if err := f.srv.s.startUnlessRemoving(f.uid, vms[0].ID, terminalproto.Create{}, func() { began = true }); err != errProjectRemoving || began {
-			t.Fatalf("a session began in it: %v %v", began, err)
+		noSessionBegins(t, f, id)
+		if code, out := f.post(t, f.cookie, "/api/v2/folder-projects/"+projects[0].ID+"/keep", `{}`); code != http.StatusConflict || out["code"] != "project_removing" {
+			t.Fatalf("its project was kept: %d %v", code, out)
 		}
-		time.Sleep(2 * time.Millisecond)
-	}
+	})
 }
 
 // What cannot be looked at is not taken for gone: the VM is named, and nothing is asked of its host on a guess.
@@ -369,10 +462,8 @@ func TestAStopThatCannotLookForItsVMNamesIt(t *testing.T) {
 			}
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
-			f := skillsVMFixture(t)
-			id := f.browser().startBegins(t, f.agent, inVM())
-			f.browser().startAt(t, id, stageSkills)
+		stopped := func(t *testing.T, f *browseAPI, id string) {
+			t.Helper()
 			lose(t, f)
 			// Not through the route, which reads who asks from the store.
 			if view, err := f.srv.s.stopStart(f.uid, id); err != nil || view.State != "stopping" {
@@ -386,6 +477,18 @@ func TestAStopThatCannotLookForItsVMNamesIt(t *testing.T) {
 			if ended := f.ended(); len(ended) != 0 {
 				t.Fatalf("a VM was ended on a guess: %+v", ended)
 			}
+		}
+		t.Run(name+", before its code is in", func(t *testing.T) {
+			f := serverStarts(t, vmCloneHost{caps: vmReady, clone: func() terminalproto.Body { return nil }})
+			id := f.browser().startBegins(t, f.agent, inVM())
+			f.waitHeld(t, 1)
+			stopped(t, f, id)
+		})
+		t.Run(name+", after", func(t *testing.T) {
+			f := skillsVMFixture(t)
+			id := f.browser().startBegins(t, f.agent, inVM())
+			f.browser().startAt(t, id, stageSkills)
+			stopped(t, f, id)
 		})
 	}
 }

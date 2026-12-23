@@ -208,11 +208,6 @@ func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
 // not the account's.
 func (s *server) vmHostOf(uid int64, id string) (vm, host store.SyncAgent, ok bool) {
 	agents, _ := s.st.SyncAgentsWithVMsFor(uid)
-	return vmAndHost(agents, id)
-}
-
-// vmAndHost is vmHostOf for a caller that must know whether the list could be read.
-func vmAndHost(agents []store.SyncAgent, id string) (vm, host store.SyncAgent, ok bool) {
 	for _, a := range agents {
 		if a.ID == id && a.GoneAt == 0 {
 			vm = a

@@ -170,13 +170,18 @@ func (s *server) untilNotBusy(ctx context.Context, ask func() (busy bool)) {
 }
 
 // vmUnused removes the VM the clone job id made and cannot use, and returns
-// the job's failure sentence, which names the VM when it is still there.
+// the job's failure sentence, which names the VM when it is still there. After
+// a stop, a VM that somebody uses stays.
 func (s *server) vmUnused(id string, uid int64, vmID, name string, host store.SyncAgent, sentence string) string {
-	because := "its start failed"
-	if s.clones.isStopped(id) {
-		because = startWasStopped
+	var left string
+	switch stopped := s.clones.isStopped(id); {
+	case stopped && vmID != "":
+		left = s.endStoppedVM(uid, vmID, name, host, "", "")
+	case stopped: // It never enrolled, so nobody can have used it.
+		left = s.vmLeft(uid, vmID, name, host, startWasStopped)
+	default:
+		left = s.vmLeft(uid, vmID, name, host, "its start failed")
 	}
-	left := s.vmLeft(uid, vmID, name, host, because)
 	if left == "" {
 		return sentence
 	}

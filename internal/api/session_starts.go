@@ -712,13 +712,14 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 		// A copied project has no worktree: isolateWorktree leaves its sessions in the copy.
 		launch.AgentID, launch.Dir, launch.ProjectID = job.project.Host, job.project.Dir, job.project.ID
 		launch.Worktree, launch.Project = "", ""
+		h.project = job.project.ID
 		if job.vm {
 			// Its record may be out of reach, and what is said of the VM must not name its host instead.
 			h.vm = &startMachine{launch.AgentID, firstOf(s.machineHost(uid, launch.AgentID), job.vmName+"."+plan.host)}
 		}
 		host = firstOf(s.machineHost(uid, launch.AgentID), host)
 		s.sessionStarts.update(key, func(held *heldStart) {
-			held.project, held.vm = job.project.ID, h.vm
+			held.project, held.vm = h.project, h.vm
 			held.marks = append(held.marks, stageMark{"cloned", job.ended})
 			if held.phase == startStopping {
 				return // The stop cut the wait for its skills short: it came no further.

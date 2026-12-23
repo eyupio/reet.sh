@@ -54,6 +54,8 @@ type browseAPI struct {
 	// machine says runs on it when it is asked what does.
 	create func(terminalproto.Create) terminalproto.Body
 	alive  []terminalproto.SessionSnapshot
+	// upload takes the images that a machine is sent, once takesImages has set it.
+	upload func(agent string, m terminalproto.Message, in terminalproto.Upload) terminalproto.Body
 }
 
 func browseCaps() terminalproto.Capabilities {
@@ -140,6 +142,11 @@ func (f *browseAPI) connect(t *testing.T, agent string, caps terminalproto.Capab
 					return nil
 				}
 			}
+		case terminalproto.Upload:
+			f.mu.Lock()
+			upload := f.upload
+			f.mu.Unlock()
+			reply.Body = upload(agent, m, op)
 		default:
 			reply.Body = terminalproto.Result{Code: terminalproto.OK}
 		}

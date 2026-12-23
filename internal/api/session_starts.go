@@ -39,6 +39,7 @@ type sessionStartInput struct {
 	// sent, and a VM with no code in it.
 	Launch terminalLaunch
 	Empty  bool
+	Images int // how many images it was sent before it was posted (start_images.go)
 }
 
 // sessionStart is what a start says about itself, as MCP and the command read it.
@@ -107,6 +108,8 @@ type sessionStarts struct {
 	starts map[string]*heldStart
 	closed bool
 	active sync.WaitGroup
+	images startImages
+	done   []string // the starts whose images unlock deletes
 }
 
 // heldStart is one start and how far it is. in, plan and created are as they were when it was held, but for YOLO, which
@@ -133,6 +136,7 @@ type heldStart struct {
 	replaces   string          // the key of the failed start it tries again
 	vmRemade   bool            // the VM of that one had gone
 	dismissed  bool            // its person wants to see it no more, and whoever asked for it can still read it
+	imagesGone bool            // of a failed one, its images made room for another start's or were lost
 }
 
 func startKey(uid int64, requestID string) string {
@@ -168,10 +172,11 @@ func (h heldStart) answer() sessionStart {
 
 // add registers h under key, unless a start is there already: that one is returned, with fresh false. A fresh start
 // must be run or dropped, and its run must call active.Done. It is errStartLimit when key's account already has
-// maxStartsRunning starts that have not ended, and errRetryUnavailable when the start it tries again is not there for it.
+// maxStartsRunning starts that have not ended, errRetryUnavailable when the start it tries again is not there for it,
+// and errImagesGone when that one's images are not.
 func (r *sessionStarts) add(key string, h heldStart) (heldStart, bool, error) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	defer r.unlock()
 	r.forget(time.Now())
 	if held := r.starts[key]; held != nil {
 		return held.copied(), false, nil
@@ -191,12 +196,12 @@ func (r *sessionStarts) add(key string, h heldStart) (heldStart, bool, error) {
 	}
 	if h.replaces != "" {
 		// Of two tries of one start only the first is held: it is about to take that start's place, or has done so.
-		taken := r.starts[h.replaces] == nil
-		for _, held := range r.starts {
-			taken = taken || held.replaces == h.replaces
-		}
-		if taken {
+		old := r.starts[h.replaces]
+		if old == nil || r.triedAgain(h.replaces) {
 			return heldStart{}, false, errRetryUnavailable
+		}
+		if old.imagesGone {
+			return heldStart{}, false, errImagesGone
 		}
 	}
 	if r.starts == nil {
@@ -207,7 +212,39 @@ func (r *sessionStarts) add(key string, h heldStart) (heldStart, bool, error) {
 	return h.copied(), true, nil
 }
 
-// forget drops the ended starts whose time is up at now, and the oldest of an account that has too many. Callers hold mu.
+// triedAgain reports whether a start that tries the one under key again is held, and is about to take its place. Callers
+// hold mu.
+func (r *sessionStarts) triedAgain(key string) bool {
+	for _, h := range r.starts {
+		if h.replaces == key {
+			return true
+		}
+	}
+	return false
+}
+
+// letGo drops the ended start under key, and has its images deleted, unless a start that tries it again is about to take
+// them over. Callers hold mu, and give it back with unlock.
+func (r *sessionStarts) letGo(key string) {
+	if !r.triedAgain(key) {
+		r.done = append(r.done, key)
+	}
+	delete(r.starts, key)
+}
+
+// unlock gives mu back, and then deletes the images of the starts that needed theirs no more: no file is touched, and
+// the images' own lock not taken, while mu is held.
+func (r *sessionStarts) unlock() {
+	done := r.done
+	r.done = nil
+	r.mu.Unlock()
+	for _, key := range done {
+		r.images.drop(key)
+	}
+}
+
+// forget drops the ended starts whose time is up at now, and the oldest of an account that has too many. Callers hold
+// mu, and give it back with unlock.
 func (r *sessionStarts) forget(now time.Time) {
 	ended := map[string][]string{}
 	for k, h := range r.starts {
@@ -219,7 +256,7 @@ func (r *sessionStarts) forget(now time.Time) {
 			kept = startFailedKept
 		}
 		if now.Sub(h.ended) > kept {
-			delete(r.starts, k)
+			r.letGo(k)
 			continue
 		}
 		account, _, _ := strings.Cut(k, "/")
@@ -228,16 +265,18 @@ func (r *sessionStarts) forget(now time.Time) {
 	for _, keys := range ended {
 		slices.SortFunc(keys, func(a, b string) int { return r.starts[a].ended.Compare(r.starts[b].ended) })
 		for _, k := range keys[:max(0, len(keys)-maxStartsEnded)] {
-			delete(r.starts, k)
+			r.letGo(k)
 		}
 	}
 }
 
-// sweep is forget for the worker: an account that starts nothing more has its old starts dropped too.
+// sweep is forget for the worker: an account that starts nothing more has its old starts dropped too, and the images
+// that no start took.
 func (r *sessionStarts) sweep(now time.Time) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.forget(now)
+	r.unlock()
+	r.images.sweep(now)
 }
 
 func (r *sessionStarts) get(key string) (heldStart, bool) {
@@ -270,7 +309,7 @@ func (s *server) startKnown(uid int64, requestID string) bool {
 	return ok
 }
 
-// drop forgets a fresh start that could not be run.
+// drop forgets a fresh start that could not be run. Its images wait for it to be posted again.
 func (r *sessionStarts) drop(key string) {
 	r.mu.Lock()
 	delete(r.starts, key)
@@ -283,7 +322,7 @@ func (r *sessionStarts) drop(key string) {
 // ended a pause.
 func (r *sessionStarts) update(key string, change func(*heldStart)) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	defer r.unlock()
 	h := r.starts[key]
 	if h == nil || !startRunning(h.phase) {
 		return
@@ -295,6 +334,9 @@ func (r *sessionStarts) update(key string, change func(*heldStart)) {
 	}
 	if !startRunning(h.phase) {
 		h.ended = time.Now()
+		if !h.keepsImages() {
+			r.done = append(r.done, key)
+		}
 		r.forget(h.ended)
 	}
 }
@@ -305,6 +347,7 @@ func (r *sessionStarts) close() {
 	r.closed = true
 	r.mu.Unlock()
 	r.active.Wait()
+	r.images.close()
 }
 
 // sessionStartAnswer is the one shape a start is answered in: its link is absolute, from the site's public origin.
@@ -343,7 +386,8 @@ func (p sessionPlan) shape() startShape {
 	if j := p.job; j != nil {
 		return startShape{Code: !j.empty, Clone: !j.empty, Skills: j.vm && !j.empty && !shell || p.unskilled, Shell: shell}
 	}
-	return startShape{Code: p.launch.Dir != "" || p.launch.ProjectID != "", Skills: p.unskilled, Shell: shell}
+	// Images travel once the code is there: what the machine does after them is the agent's step, as after a clone.
+	return startShape{Code: p.launch.Dir != "" || p.launch.ProjectID != "", Clone: len(p.launch.images) > 0, Skills: p.unskilled, Shell: shell}
 }
 
 // there is what is noted once the machine a start names is there. Where it asks about skills next, its code is there too;
@@ -479,7 +523,9 @@ func (s *server) hold(uid int64, h heldStart) (_ heldStart, fresh bool, err erro
 			go s.runClone(id, *plan.job)
 		}
 	}
-	s.sessionStarts.takeOver(h.replaces)
+	if h.replaces != "" {
+		s.sessionStarts.takeOver(h.replaces, key)
+	}
 	go s.runSessionStart(uid, key, jobID, h)
 	return h, true, nil
 }
@@ -633,13 +679,27 @@ func (s *server) startFromBrowser(uid int64, in sessionStartInput) (view startVi
 	if view, held, err := s.browserStartHeld(uid, in.RequestID); held || err != nil {
 		return view, false, err
 	}
+	if in.Images < 0 || in.Images > maxStartImages || in.Images > 0 && in.Launch.Tool == "" {
+		return startView{}, false, terminalproto.ErrInvalid // A plain terminal has no prompt to name them.
+	}
 	plan, err := s.planBrowserStart(uid, in)
 	if err != nil {
 		return startView{}, false, err
 	}
+	images, key := &s.sessionStarts.images, startKey(uid, in.RequestID)
+	if !images.arrived(key, in.Images) {
+		// Unless this very start, posted twice at once, had them meanwhile and has started.
+		if view, held, err := s.browserStartHeld(uid, in.RequestID); held || err != nil {
+			return view, false, err
+		}
+		return startView{}, false, errImagesMissing
+	}
 	h, fresh, err := s.holdStart(uid, in, plan)
 	if err != nil {
 		return startView{}, false, startNotTaken(err)
+	}
+	if fresh {
+		images.trim(key, in.Images)
 	}
 	return s.startViewOf(&h, false), fresh, nil
 }
@@ -663,9 +723,10 @@ func (s *server) browserStartHeld(uid int64, requestID string) (view startView, 
 
 // startNotTaken is why a browser's start could not be held, as its page is told.
 func startNotTaken(err error) *projectRefusal {
+	var refused *projectRefusal
 	switch {
-	case errors.Is(err, errRetryUnavailable):
-		return errRetryUnavailable
+	case errors.As(err, &refused):
+		return refused
 	case errors.Is(err, errStartLimit):
 		return &projectRefusal{http.StatusTooManyRequests, "start_limit", "", sentenceStartLimit(), ""}
 	case errors.Is(err, errStartUnsaved):
@@ -678,6 +739,9 @@ func startNotTaken(err error) *projectRefusal {
 func (s *server) planBrowserStart(uid int64, in sessionStartInput) (sessionPlan, error) {
 	launch := in.Launch
 	launch.RequestID = in.RequestID
+	if in.Images > 0 {
+		launch.images = unsentImages
+	}
 	plan := sessionPlan{agent: launch.AgentID, where: in.Where, launch: launch}
 	if in.Where != "vm" && in.Where != "machine" {
 		return plan, &projectRefusal{http.StatusUnprocessableEntity, "where_unknown", "where", `Where is "vm" or "machine".`, ""}
@@ -702,6 +766,10 @@ func (s *server) planBrowserStart(uid int64, in sessionStartInput) (sessionPlan,
 			// What it can start is known once it is back.
 			return plan, s.terminals.CheckLaunch(create)
 		}
+		// First, as a machine that is locked would only be said to be too old by the rest.
+		if err := s.imagesRefused(uid, in); err != nil {
+			return plan, err
+		}
 		err = s.terminals.CheckCreate(uid, launch.AgentID, in.RequestID, create)
 		if named && errors.Is(err, terminalbroker.ErrYoloRefused) {
 			// Its person is asked about that once it is held. What else is wrong is refused now.
@@ -712,6 +780,9 @@ func (s *server) planBrowserStart(uid int64, in sessionStartInput) (sessionPlan,
 	}
 	if launch.Resume || launch.ResumeACP != "" || len(launch.With) > 0 {
 		return plan, &projectRefusal{http.StatusUnprocessableEntity, "not_in_a_new_place", "", "To continue an earlier session or link other projects, start on the machine itself.", ""}
+	}
+	if err := s.imagesRefused(uid, in); err != nil {
+		return plan, err
 	}
 	job, refusal := s.checkClone(uid, cloneAsk{Host: launch.AgentID, Repo: in.Repo, Like: launch.ProjectID, From: in.From, Temporary: true, VM: in.Where == "vm", Empty: in.Empty})
 	if refusal != nil {
@@ -852,6 +923,7 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 	if plan.asks {
 		s.askFirst(ctx, uid, key, &launch, unskilled)
 	}
+	s.sendImages(ctx, uid, key, &h, &launch)
 	if !s.sessionStarts.beginLaunch(key) {
 		mayNotStart()
 		return

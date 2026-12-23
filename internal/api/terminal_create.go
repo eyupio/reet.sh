@@ -62,7 +62,7 @@ type terminalLaunch struct {
 		Label     string `json:"label"`
 	} `json:"with"`
 	// images are uploaded files the opening prompt names, each by its path on the machine. The route takes none: the
-	// browser writes them into the prompt it sends.
+	// browser writes them into the prompt it sends. A start has them once its machine does (sendImages).
 	images []string
 	// desk is set for a create that is sent again, to what it was sent with: DeskPane would be read by what the machine
 	// can do now, and another create is a conflict.

@@ -1103,14 +1103,9 @@ func (o outcomeStarter) StartOutcomeSession(ctx context.Context, uid int64, in g
 	create := terminalproto.Create{Title: in.Title, Cols: 100, Rows: 30, Tool: in.Tool, Model: in.Model, Effort: in.Effort, Provider: in.Provider, Dir: in.Dir, Prompt: gaffer.OutcomePromptImages(in.Prompt, in.Images), ProjectID: in.ProjectID, Structured: true, Trust: in.Trust, Yolo: in.Yolo, PullLatest: in.PullLatest}
 	create.Title, create.TitleOrigin = terminalproto.ResolveTitle(in.Title, "", in.Tool, in.Prompt, in.Dir)
 	refusal := func(err error) (string, string, error) {
-		capture := &replyCapture{header: http.Header{}}
-		s.terminalCreateError(capture, err, uid, in.AgentID, in.Tool)
-		var reply struct {
-			Error string `json:"error"`
-		}
-		message := "That machine could not start the session."
-		if json.Unmarshal(capture.body.Bytes(), &reply) == nil && reply.Error != "" {
-			message = reply.Error
+		message := s.createFailureOf(err, uid, in.AgentID, in.Tool).Sentence
+		if message == "" {
+			message = "That machine could not start the session."
 		}
 		// A locked machine refused before anything was sent: nothing started,
 		// and the sentence says what to do.

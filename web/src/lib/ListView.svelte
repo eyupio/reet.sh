@@ -17,8 +17,8 @@
   import ListInstall from './ListInstall.svelte'
   import { fmt } from './shelf'
   import AddStatusDialog from './AddStatusDialog.svelte'
-  import { addAllTitle, addedNotice, type AddStatus } from './addStatus'
-  import { loadSkillsPage } from './api'
+  import { addAllBody, addAllTitle, addedNotice, type AddStatus } from './addStatus'
+  import { addAllQuestion } from './addAll'
 
   let {
     id, canWrite, userRole, onerror,
@@ -56,10 +56,7 @@
   // The ids in the person's library. A list skill they have comes from reet's copy, so it offers Copy prompt and is
   // left out of the install commands, which name each original.
   let mine = $state<string[]>([])
-  // The names the library has, lower-cased: Add all leaves a list skill of such a name alone, as the server does.
-  let mineNames = $state<string[]>([])
   const inLibrary = (skill: Skill) => mine.includes(skill.id)
-  const added = (skill: Skill) => inLibrary(skill) || mineNames.includes((skill.slug || skill.name).toLowerCase())
   const commands = $derived((detail?.skills ?? []).filter(skill => !inLibrary(skill)).map(installCommand).filter((x): x is string => Boolean(x)))
   // Add all asks first: how many skills, on how many machines (null when that could not be read).
   let adding = $state<{ count: number; machines: number | null } | null>(null)
@@ -112,6 +109,7 @@
       apply(await getList(id))
       error = ''
       gone = false
+      openAsked()
     } catch (e) {
       gone = e instanceof ApiError && (e.status === 403 || e.status === 404)
       fail(e)
@@ -120,11 +118,24 @@
     }
   }
 
+  // ?open=settings and ?open=people, from a list's menu on the Lists page, open that part for someone who may manage the
+  // list. The address is spent once read, so a reload or a shared link lands on the plain page.
+  function openAsked() {
+    const params = new URLSearchParams(location.search)
+    const part = params.get('open')
+    if (part === null) return
+    params.delete('open')
+    const rest = params.toString()
+    history.replaceState(history.state, '', `${location.pathname}${rest ? `?${rest}` : ''}${location.hash}`)
+    if (!detail?.canManage) return
+    if (part === 'settings') toggleSettings()
+    if (part === 'people' && detail.visibility !== 'personal') peopleOpen = true
+  }
+
   async function loadShelf() {
     try {
       const all = (await listSkills({ tab: 'all', q: '', sort: 'name' })).skills
       mine = all.map((s) => s.id)
-      mineNames = all.flatMap((s) => [s.name, s.slug].filter(Boolean).map((n) => n.toLowerCase()))
       shelf = all.filter((s) => s.sourceType !== 'local')
     } catch {
       /* the paste field still works when the shelf cannot be read */
@@ -199,18 +210,12 @@
   }
 
   async function askAddAll() {
-    const count = (detail?.skills ?? []).filter(skill => !added(skill)).length
-    if (count === 0) { say(addedNotice(0, 'active')); return }
+    if (!detail) return
     busy = true
-    let machines: number | null = null
-    try {
-      machines = (await loadSkillsPage('active')).machines
-    } catch {
-      /* the question names no number of machines */
-    } finally {
-      busy = false
-    }
-    adding = { count, machines }
+    const question = await addAllQuestion(detail)
+    busy = false
+    if (question.count === 0) say(addedNotice(0, 'active'))
+    else adding = question
   }
 
   async function addAll(status: AddStatus) {
@@ -543,7 +548,7 @@
 {/if}
 
 {#if adding}
-  <AddStatusDialog title={(status) => addAllTitle(adding?.count ?? 0, adding?.machines ?? null, status)} body="Active puts them on every machine. Archived keeps them in your library, off your machines." confirmLabel="Add all"
+  <AddStatusDialog title={(status) => addAllTitle(adding?.count ?? 0, adding?.machines ?? null, status)} body={addAllBody} confirmLabel="Add all"
     onconfirm={(status) => void addAll(status)} oncancel={() => (adding = null)} />
 {/if}
 

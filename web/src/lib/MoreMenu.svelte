@@ -10,15 +10,26 @@
 
   let button = $state<HTMLButtonElement>()
   let at = $state<{ x: number; y: number } | null>(null)
-  function toggle() {
-    if (at) { at = null; return }
+  function place() {
     const box = button!.getBoundingClientRect()
-    at = { x: box.right - 210, y: box.bottom + 4 } // 210 is DeskMenu's min-width
+    return { x: box.right - 210, y: box.bottom + 4 } // 210 is DeskMenu's min-width
+  }
+  function toggle() { at = at ? null : place() }
+  // The menu is fixed where it opened, so it closes once a scroll has moved its button. A scroll inside the menu, or of
+  // something else on the page, moves no button.
+  function scrolled() {
+    if (!at) return
+    const now = place()
+    if (now.x === at.x && now.y === at.y) return
+    at = null
+    button?.focus({ preventScroll: true })
   }
   function close(focus: boolean) { at = null; if (focus) button?.focus() }
   // Focus goes back first, so a dialog the action opens returns to this button when it closes.
   function pick(run?: () => void) { close(true); run?.() }
 </script>
+
+<svelte:window onscrollcapture={scrolled} />
 
 <button type="button" class="more" bind:this={button} aria-label={label} aria-haspopup="menu" aria-expanded={!!at} onclick={toggle}>⋯</button>
 

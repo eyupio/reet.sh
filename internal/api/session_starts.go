@@ -3,22 +3,27 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
+	"net/http"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalbroker"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 // The server's own start of an agent session (docs/superpowers/specs/2026-12-19-micro-vm-everywhere-design.md): on a
-// machine, or in a new reet microVM with the code from GitHub or copied from a saved project's folder. MCP, Gaffer and
-// the machine's reet agent session start all reach it. A VM can take minutes to start, so a start answers at once and
-// is asked again by its request id, which answers the same start and never makes a second VM.
+// machine, or in a new reet microVM with the code from GitHub or copied from a saved project's folder. MCP, Gaffer,
+// the machine's reet agent session start and the signed-in browser (start_routes.go) all reach it. A VM can take
+// minutes to start, so a start answers at once and is asked again by its request id, which answers the same start and
+// never makes a second VM.
 
 // sessionStartInput is one start as it was asked for. Machine is the machine's id or name; at most one of ProjectID,
 // Folder and Repo names the code.
@@ -26,9 +31,14 @@ type sessionStartInput struct {
 	RequestID, Machine, ProjectID, Folder, Repo, Tool, Model, Effort, Prompt string
 	Where                                                                    string // "vm", "machine", "" (the VM when vmChoiceFor offers it)
 	From                                                                     string // "github", "folder", "" (vmChoiceFor's From)
-	By                                                                       string // "mcp", "gaffer", "machine"
+	By                                                                       string // "mcp", "gaffer", "machine", "browser"
 	ReadOnly                                                                 bool   // asked without consent because the start was held: read it, never start
 	FromTurn                                                                 bool   // RequestID was made from a Gaffer turn and its arguments: a start already held under it is a repeated call
+
+	// Read only when By is "browser", the one caller that may choose YOLO or trust a folder: the whole launch its form
+	// sent, and a VM with no code in it.
+	Launch terminalLaunch
+	Empty  bool
 }
 
 // sessionStart is what a start says about itself, as MCP and the command read it.
@@ -48,21 +58,50 @@ type sessionStart struct {
 // sentenceStartRestarted answers a request id whose start was accepted before the controller last restarted.
 const sentenceStartRestarted = "reet restarted while the session was starting. Look for it under Sessions, or ask again with a new request_id."
 
-var startRequestID = regexp.MustCompile(`^[a-f0-9]{32}$`)
-
-// maxStartsRunning is how many starts one account may have starting at once, on machines and in VMs alike.
-const maxStartsRunning = 32
-
-var errStartLimit = errors.New("too many starts running")
-
 const (
-	startStarting = "starting"
-	startStarted  = "started"
-	startFailed   = "failed"
+	// sentenceStartNotHeld is the browser's, which has no request_id to be told of.
+	sentenceStartNotHeld = "reet no longer holds this start. If its session began, it is under Sessions."
+	sentenceStartStopped = "This start was stopped."
+	sentenceShuttingDown = "reet is shutting down."
+	sentenceAgentLost    = "That machine didn't start the agent. Check its terminal settings on that machine and try again."
+	sentenceShellLost    = "That machine didn't open the terminal. Check its terminal settings on that machine and try again."
 )
 
-// sessionStarts holds every account's starts in memory by uid/request id. A start that has ended is kept for
-// cloneKept, as a clone job is. Each runs in its own goroutine under the server's lifetime context.
+var startRequestID = regexp.MustCompile(`^[a-f0-9]{32}$`)
+
+const (
+	// maxStartsRunning is how many starts one account may have that have not ended, on machines and in VMs alike.
+	maxStartsRunning = 32
+	// maxStartsEnded is how many ended starts one account has held for it; the oldest go first.
+	maxStartsEnded = 50
+	// startFailedKept is how long a failed start can still be read, and tried again. Any other that ended is kept for
+	// cloneKept, as a clone job is.
+	startFailedKept = 24 * time.Hour
+)
+
+var (
+	errStartLimit     = errors.New("too many starts running")
+	errStartRestarted = errors.New(sentenceStartRestarted)
+	errStartUnsaved   = errors.New("the start's request id could not be saved")
+)
+
+// Where a start is as a whole.
+const (
+	startStarting = "starting"
+	startPaused   = "paused"
+	startStopping = "stopping"
+	startStarted  = "started"
+	startFailed   = "failed"
+	startStopped  = "stopped"
+)
+
+// startRunning reports whether a start in this phase has still to end.
+func startRunning(phase string) bool {
+	return phase == startStarting || phase == startPaused || phase == startStopping
+}
+
+// sessionStarts holds every account's starts in memory by uid/request id, the prompts they carry with them. Each runs
+// in its own goroutine under the server's lifetime context.
 type sessionStarts struct {
 	mu     sync.Mutex
 	starts map[string]*heldStart
@@ -70,58 +109,147 @@ type sessionStarts struct {
 	active sync.WaitGroup
 }
 
+// heldStart is one start and how far it is. in, plan and created are as they were when it was held; the rest changes
+// under the registry's lock, through update, and is read from a copy.
 type heldStart struct {
-	st    sessionStart
-	ended time.Time
+	in       sessionStartInput
+	plan     sessionPlan
+	created  time.Time
+	marks    []stageMark
+	phase    string
+	clone    string         // its clone job's id, once there is one
+	launched bool           // its session is being asked for: too late to stop
+	ended    time.Time      // when the phase became one that has ended
+	vm       *startMachine  // the VM it made, once its code is in it
+	project  string         // the project it starts in, once that is there
+	failure  createFailure  // why it failed; of a stopped one only the sentence, which says what it left behind
+	session  map[string]any // {id, agent_id, title, machine, agent, model, effort}
+	applied  []startApplied
+	already  bool
 }
 
-// add registers st under key, unless a start is there already: that one is returned, with fresh false. A fresh start
-// must be run or dropped, and its run must call active.Done. It is errStartLimit when key's account already has
-// maxStartsRunning starts starting.
-func (r *sessionStarts) add(key string, st sessionStart) (sessionStart, bool, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for k, h := range r.starts {
-		if h.st.State != startStarting && time.Since(h.ended) > cloneKept {
-			delete(r.starts, k)
+func startKey(uid int64, requestID string) string {
+	return strconv.FormatInt(uid, 10) + "/" + requestID
+}
+
+func (h *heldStart) copied() heldStart {
+	c := *h
+	c.marks = slices.Clone(h.marks)
+	return c
+}
+
+// answer is the start as MCP, Gaffer and the machine's command read it, who know of no pause and no stop.
+func (h heldStart) answer() sessionStart {
+	st := sessionStart{RequestID: h.in.RequestID, State: h.phase, Where: h.plan.where, From: h.plan.from,
+		Sentence: h.failure.Sentence, Session: h.session, Applied: h.applied, Already: h.already}
+	switch h.phase {
+	case startPaused, startStopping:
+		st.State = startStarting
+	case startStopped:
+		st.State, st.Sentence = startFailed, sentenceStartStopped
+	case startStarted:
+		return st
+	}
+	for _, m := range h.marks {
+		switch m.Stage {
+		case stageVM, stageConnect, stageClone, stageSkills:
+			st.Stage = m.Stage
 		}
 	}
-	if h := r.starts[key]; h != nil {
-		return h.st, false, nil
+	return st
+}
+
+// add registers h under key, unless a start is there already: that one is returned, with fresh false. A fresh start
+// must be run or dropped, and its run must call active.Done. It is errStartLimit when key's account already has
+// maxStartsRunning starts that have not ended.
+func (r *sessionStarts) add(key string, h heldStart) (heldStart, bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.forget(time.Now())
+	if held := r.starts[key]; held != nil {
+		return held.copied(), false, nil
 	}
 	if r.closed {
-		return sessionStart{}, false, errClonesClosed
+		return heldStart{}, false, errClonesClosed
 	}
 	account, _, _ := strings.Cut(key, "/")
 	running := 0
-	for k, h := range r.starts {
-		if h.st.State == startStarting && strings.HasPrefix(k, account+"/") {
+	for k, held := range r.starts {
+		if startRunning(held.phase) && strings.HasPrefix(k, account+"/") {
 			running++
 		}
 	}
 	if running >= maxStartsRunning {
-		return sessionStart{}, false, errStartLimit
+		return heldStart{}, false, errStartLimit
 	}
 	if r.starts == nil {
 		r.starts = map[string]*heldStart{}
 	}
-	r.starts[key] = &heldStart{st: st}
+	r.starts[key] = &h
 	r.active.Add(1)
-	return st, true, nil
+	return h.copied(), true, nil
 }
 
-func (r *sessionStarts) get(key string) (sessionStart, bool) {
+// forget drops the ended starts whose time is up at now, and the oldest of an account that has too many. Callers hold mu.
+func (r *sessionStarts) forget(now time.Time) {
+	ended := map[string][]string{}
+	for k, h := range r.starts {
+		if startRunning(h.phase) {
+			continue
+		}
+		kept := cloneKept
+		if h.phase == startFailed {
+			kept = startFailedKept
+		}
+		if now.Sub(h.ended) > kept {
+			delete(r.starts, k)
+			continue
+		}
+		account, _, _ := strings.Cut(k, "/")
+		ended[account] = append(ended[account], k)
+	}
+	for _, keys := range ended {
+		slices.SortFunc(keys, func(a, b string) int { return r.starts[a].ended.Compare(r.starts[b].ended) })
+		for _, k := range keys[:max(0, len(keys)-maxStartsEnded)] {
+			delete(r.starts, k)
+		}
+	}
+}
+
+// sweep is forget for the worker: an account that starts nothing more has its old starts dropped too.
+func (r *sessionStarts) sweep(now time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.forget(now)
+}
+
+func (r *sessionStarts) get(key string) (heldStart, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if h := r.starts[key]; h != nil {
-		return h.st, true
+		return h.copied(), true
 	}
-	return sessionStart{}, false
+	return heldStart{}, false
+}
+
+// listed is uid's starts that have no session to list in their place, newest first: those still to end, and those
+// that failed.
+func (r *sessionStarts) listed(uid int64) []heldStart {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []heldStart
+	for k, h := range r.starts {
+		if strings.HasPrefix(k, startKey(uid, "")) && (startRunning(h.phase) || h.phase == startFailed) {
+			out = append(out, h.copied())
+		}
+	}
+	slices.SortFunc(out, func(a, b heldStart) int { return b.created.Compare(a.created) })
+	return out
 }
 
 // startKnown reports whether uid already has a start under request id: asking again then reads it and starts nothing.
 func (s *server) startKnown(uid int64, requestID string) bool {
-	_, ok := s.sessionStarts.get(strconv.FormatInt(uid, 10) + "/" + requestID)
+	_, ok := s.sessionStarts.get(startKey(uid, requestID))
 	return ok
 }
 
@@ -133,14 +261,19 @@ func (r *sessionStarts) drop(key string) {
 	r.active.Done()
 }
 
-func (r *sessionStarts) update(key string, change func(*sessionStart)) {
+// update changes the start under key, if it is still held and has not ended: what its runner learns after that changes
+// nothing. It is the only way a held start's phase changes, and notes when that ended it.
+func (r *sessionStarts) update(key string, change func(*heldStart)) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if h := r.starts[key]; h != nil {
-		change(&h.st)
-		if h.st.State != startStarting {
-			h.ended = time.Now()
-		}
+	h := r.starts[key]
+	if h == nil || !startRunning(h.phase) {
+		return
+	}
+	change(h)
+	if !startRunning(h.phase) {
+		h.ended = time.Now()
+		r.forget(h.ended)
 	}
 }
 
@@ -164,16 +297,26 @@ func (s *server) sessionStartAnswer(st sessionStart) sessionStart {
 }
 
 // sessionPlan is a start that passed every check: the machine, where it runs, a clone to wait for first (into a VM,
-// or of a repository on the machine), and the chat, whose folder is known now unless a clone makes it.
+// or of a repository on the machine), and the launch, whose folder is known now unless a clone makes it.
 type sessionPlan struct {
 	agent, host string
 	where       string
 	from        string // a VM start's: github or folder
 	job         *cloneJob
-	create      terminalproto.Create
+	asleep      bool // the machine is a VM shut down with its disk kept, to be woken first
+	launch      terminalLaunch
 	// onMachine is how to start on the machine itself, for a VM the start chose without being asked, so that a VM the
 	// machine then refuses says it as a refusal at planning would.
 	onMachine string
+}
+
+// shape is what the start is made of, as its steps show it.
+func (p sessionPlan) shape() startShape {
+	shell := p.launch.Tool == ""
+	if j := p.job; j != nil {
+		return startShape{Code: !j.empty, Clone: !j.empty, Skills: j.vm && !j.empty && !shell, Shell: shell}
+	}
+	return startShape{Code: p.launch.Dir != "" || p.launch.ProjectID != "", Shell: shell}
 }
 
 // onMachineHint is how the caller starts on host itself: the command's flag, or MCP's and Gaffer's where.
@@ -198,58 +341,101 @@ func (s *server) startAgentSession(uid int64, in sessionStartInput) (sessionStar
 	if !startRequestID.MatchString(in.RequestID) {
 		return refused("The request id is not 32 lowercase hexadecimal characters.")
 	}
-	key := strconv.FormatInt(uid, 10) + "/" + in.RequestID
-	if st, ok := s.sessionStarts.get(key); ok {
+	answer := func(h heldStart) (sessionStart, error) {
+		st := h.answer()
 		st.Already = st.Already || in.FromTurn
 		return s.sessionStartAnswer(st), nil
 	}
-	// Starts are held in memory, and their request ids in the store: one a restart lost is never planned afresh, or a
-	// second VM would be made.
-	if reserved, err := s.st.SessionStartReservedFor(uid, in.RequestID); err != nil {
+	h, held, err := s.startHeld(uid, in.RequestID)
+	switch {
+	case errors.Is(err, errStartRestarted):
+		return sessionStart{}, err
+	case err != nil:
 		return refused("reet could not read its starts just now. Try again.")
-	} else if reserved {
-		return sessionStart{}, errors.New(sentenceStartRestarted)
-	}
-	if in.ReadOnly {
+	case held:
+		return answer(h)
+	case in.ReadOnly:
 		return refused("reet no longer holds that start. Ask again with a new request_id to start one.")
 	}
 	plan, sentence := s.planSessionStart(uid, in)
 	if sentence != "" {
 		return refused(sentence)
 	}
-	st, fresh, err := s.sessionStarts.add(key, sessionStart{RequestID: in.RequestID, State: startStarting, Where: plan.where, From: plan.from})
-	if errors.Is(err, errStartLimit) {
-		return refused(strconv.Itoa(maxStartsRunning) + " sessions of yours are starting already. Ask again once one has started.")
+	h, fresh, err := s.holdStart(uid, in, plan)
+	switch {
+	case errors.Is(err, errStartLimit):
+		return refused(sentenceStartLimit())
+	case errors.Is(err, errCloneLimit):
+		return refused(sentenceCloneLimit)
+	case errors.Is(err, errStartUnsaved):
+		return refused("reet could not save the start just now. Try again.")
+	case err != nil:
+		return refused(sentenceShuttingDown)
+	case !fresh:
+		return answer(h)
 	}
-	if err != nil {
-		return refused("reet is shutting down.")
+	return s.sessionStartAnswer(h.answer()), nil
+}
+
+func sentenceStartLimit() string {
+	return strconv.Itoa(maxStartsRunning) + " sessions of yours are starting already. Ask again once one has started."
+}
+
+// startHeld is uid's start under requestID, if it is held. Starts are held in memory, and their request ids in the
+// store: one a restart lost is errStartRestarted, never planned afresh, or a second VM would be made.
+func (s *server) startHeld(uid int64, requestID string) (heldStart, bool, error) {
+	// In this order: a start is held before its id is reserved, so an id found reserved whose start is then not held
+	// was lost, and is not the same ask being taken at this moment.
+	reserved, err := s.st.SessionStartReservedFor(uid, requestID)
+	if h, ok := s.sessionStarts.get(startKey(uid, requestID)); ok {
+		return h, true, nil
 	}
-	if !fresh {
-		st.Already = st.Already || in.FromTurn
-		return s.sessionStartAnswer(st), nil
+	if err == nil && reserved {
+		err = errStartRestarted
+	}
+	return heldStart{}, false, err
+}
+
+// holdStart holds a planned start under its request id and runs it. Held already, the start there is answered and
+// fresh is false. An error means that nothing is held and nothing was asked of a machine.
+func (s *server) holdStart(uid int64, in sessionStartInput, plan sessionPlan) (h heldStart, fresh bool, err error) {
+	key, now := startKey(uid, in.RequestID), time.Now()
+	h = heldStart{in: in, plan: plan, created: now, phase: startStarting}
+	if !plan.asleep && (plan.job == nil || !plan.job.vm) {
+		h.marks = []stageMark{{"there", now}}
+	}
+	if plan.job == nil {
+		h.project = plan.launch.ProjectID
+	}
+	h, fresh, err = s.sessionStarts.add(key, h)
+	if err != nil || !fresh {
+		return h, false, err
 	}
 	if err := s.st.ReserveSessionStartFor(uid, in.RequestID); err != nil {
 		s.sessionStarts.drop(key)
-		return refused("reet could not save the start just now. Try again.")
+		return heldStart{}, false, fmt.Errorf("%w: %w", errStartUnsaved, err)
 	}
 	jobID := ""
 	if plan.job != nil {
 		id, _, freshClone, err := s.clones.start(*plan.job)
 		if err != nil {
-			s.sessionStarts.drop(key)
+			// In this order: an id reserved for a start that is not held reads as one a restart lost.
 			_ = s.st.ForgetSessionStartFor(uid, in.RequestID)
-			if errors.Is(err, errCloneLimit) {
-				return refused(sentenceCloneLimit)
-			}
-			return refused("reet is shutting down.")
+			s.sessionStarts.drop(key)
+			return heldStart{}, false, err
+		}
+		jobID = id
+		stopped := false
+		s.sessionStarts.update(key, func(h *heldStart) { h.clone, stopped = id, h.phase == startStopping })
+		if stopped {
+			s.clones.stop(id) // The stop came before there was a clone to end: told before it runs, it makes no VM.
 		}
 		if freshClone {
 			go s.runClone(id, *plan.job)
 		}
-		jobID = id
 	}
-	go s.runSessionStart(uid, key, jobID, plan)
-	return s.sessionStartAnswer(st), nil
+	go s.runSessionStart(uid, key, jobID, h)
+	return h, true, nil
 }
 
 // planSessionStart checks everything a start can be refused for before a machine is asked, and words the refusal.
@@ -345,7 +531,7 @@ func (s *server) planSessionStart(uid int64, in sessionStartInput) (sessionPlan,
 	}
 	choice := vmChoiceFor(machine.Host, caps, repo, project.ID != "", false, false, project.Name)
 	plan := sessionPlan{agent: machine.ID, host: machine.Host, where: in.Where,
-		create: terminalproto.Create{Tool: strings.ToLower(in.Tool), Model: in.Model, Effort: in.Effort, Prompt: in.Prompt}}
+		launch: terminalLaunch{AgentID: machine.ID, RequestID: in.RequestID, Tool: strings.ToLower(in.Tool), Model: in.Model, Effort: in.Effort, Prompt: in.Prompt, Structured: true}}
 	// A start that names no place runs in a VM, and one that cannot is refused, never moved onto the machine: that is
 	// asked for by name, so a session never runs on the machine itself without the person choosing it.
 	switch {
@@ -390,62 +576,260 @@ func (s *server) planSessionStart(uid int64, in sessionStartInput) (sessionPlan,
 		plan.job = &cloneJob{uid: uid, agent: machine.ID, owner: owner, repo: name, temporary: true, host: machine.ID}
 		return plan, ""
 	}
-	plan.create.Dir, plan.create.ProjectID = firstOf(project.Dir, in.Folder), project.ID
+	plan.launch.Dir, plan.launch.ProjectID = firstOf(project.Dir, in.Folder), project.ID
 	return plan, ""
 }
 
-// runSessionStart waits for the start's clone, if it has one, and then starts the chat where the clone put the code.
-func (s *server) runSessionStart(uid int64, key, cloneID string, plan sessionPlan) {
+// startFromBrowser is startAgentSession for the signed-in browser, whose start carries everything its form does. It
+// answers the start as the page reads it, and whether this call began it. Its error is one terminalCreateError answers,
+// in the words of the clone and create routes, and leaves nothing held.
+func (s *server) startFromBrowser(uid int64, in sessionStartInput) (view startView, fresh bool, err error) {
+	if !startRequestID.MatchString(in.RequestID) {
+		return startView{}, false, terminalproto.ErrInvalid
+	}
+	h, held, err := s.startHeld(uid, in.RequestID)
+	switch {
+	case errors.Is(err, errStartRestarted):
+		return startView{}, false, &projectRefusal{http.StatusConflict, "start_restarted", "", sentenceStartNotHeld, ""}
+	case err != nil:
+		return startView{}, false, folderRefusal(err, "")
+	case held:
+		return s.startViewOf(&h, false), false, nil
+	}
+	plan, err := s.planBrowserStart(uid, in)
+	if err != nil {
+		return startView{}, false, err
+	}
+	h, fresh, err = s.holdStart(uid, in, plan)
+	switch {
+	case errors.Is(err, errStartLimit):
+		return startView{}, false, &projectRefusal{http.StatusTooManyRequests, "start_limit", "", sentenceStartLimit(), ""}
+	case errors.Is(err, errStartUnsaved):
+		return startView{}, false, folderRefusal(err, "")
+	case err != nil:
+		return startView{}, false, cloneNotTaken(err)
+	}
+	return s.startViewOf(&h, false), fresh, nil
+}
+
+// planBrowserStart checks what can be known without asking a machine, as the clone route and the create route do.
+func (s *server) planBrowserStart(uid int64, in sessionStartInput) (sessionPlan, error) {
+	launch := in.Launch
+	launch.RequestID = in.RequestID
+	plan := sessionPlan{agent: launch.AgentID, where: in.Where, launch: launch}
+	if in.Where != "vm" && in.Where != "machine" {
+		return plan, &projectRefusal{http.StatusUnprocessableEntity, "where_unknown", "where", `Where is "vm" or "machine".`, ""}
+	}
+	if in.Where == "machine" && in.Repo == "" && in.From == "" && !in.Empty {
+		create, err := s.resolveLaunch(uid, launch)
+		if err != nil {
+			return plan, err
+		}
+		plan.host = s.machineHost(uid, launch.AgentID)
+		vm, _, isVM := s.vmHostOf(uid, launch.AgentID)
+		if plan.asleep = isVM && vm.KeptAt != 0; plan.asleep {
+			// What it can start is known once it is back.
+			return plan, s.terminals.CheckLaunch(create)
+		}
+		return plan, s.terminals.CheckCreate(uid, launch.AgentID, in.RequestID, create)
+	}
+	if launch.Resume || launch.ResumeACP != "" || len(launch.With) > 0 {
+		return plan, &projectRefusal{http.StatusUnprocessableEntity, "not_in_a_new_place", "", "To continue an earlier session or link other projects, start on the machine itself.", ""}
+	}
+	job, refusal := s.checkClone(uid, cloneAsk{Host: launch.AgentID, Repo: in.Repo, Like: launch.ProjectID, From: in.From, Temporary: true, VM: in.Where == "vm", Empty: in.Empty})
+	if refusal != nil {
+		return plan, refusal
+	}
+	job.shell = launch.Tool == ""
+	plan.job, plan.agent, plan.host = &job, job.agent, s.machineHost(uid, job.agent)
+	switch {
+	case job.copy:
+		plan.from = "folder"
+	case job.vm && !job.empty:
+		plan.from = "github"
+	}
+	// The folder is not there yet: its home is a VM's here, wherever it will be. A clone is a repository project, so an
+	// agent in it gets a worktree, which a base needs.
+	launch.Dir, launch.Worktree, launch.Project = strings.Replace(job.dir(), "~", terminalproto.VMGuestHome, 1), "", ""
+	if !job.copy && !job.empty && !job.shell {
+		launch.Worktree, launch.Project = worktreeRunToken(in.RequestID), "project"
+	}
+	create, err := launchCreate(launch)
+	if err != nil {
+		return plan, err
+	}
+	if err := s.terminals.CheckLaunch(create); err != nil {
+		return plan, err
+	}
+	if create.Structured && s.st.ChatOffFor(uid, create.Tool) {
+		// The other thing that the account refuses, whatever the machine can do.
+		return plan, terminalbroker.ErrChatOff
+	}
+	return plan, nil
+}
+
+// runSessionStart brings the start h, held under key, to its session: it waits for its clone or wakes its VM, and then
+// starts the session where the code is.
+func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 	defer s.sessionStarts.active.Done()
-	failed := func(sentence string) {
-		s.sessionStarts.update(key, func(st *sessionStart) { st.State, st.Sentence = startFailed, sentence })
+	note := func(stage string, at time.Time) {
+		s.sessionStarts.update(key, func(h *heldStart) { h.marks = append(h.marks, stageMark{stage, at}) })
+	}
+	left := "" // what it leaves behind, in a sentence, when a person stops it
+	failed := func(why createFailure) {
+		s.sessionStarts.update(key, func(h *heldStart) {
+			if h.phase == startStopping {
+				// Whatever else went wrong since is no news to whoever stopped it.
+				h.phase, h.failure = startStopped, createFailure{Sentence: left}
+				return
+			}
+			h.phase, h.failure = startFailed, why
+		})
 	}
 	ctx := s.baseContext()
-	agent, host, create := plan.agent, plan.host, plan.create
+	plan, launch, host, fromBrowser := h.plan, h.plan.launch, h.plan.host, h.in.By == "browser"
 	if cloneID != "" {
-		job, err := s.awaitClone(ctx, uid, cloneID, func(stage string) {
-			s.sessionStarts.update(key, func(st *sessionStart) { st.Stage = stage })
+		job, err := s.awaitClone(ctx, uid, cloneID, func(j cloneJob) {
+			s.sessionStarts.update(key, func(h *heldStart) { h.marks = j.marks })
 		})
-		switch {
-		case err != nil && job.code == "vm_unsupported":
-			// The machine refused the VM before making one, as when VMs were turned off since it last reported.
-			failed(err.Error() + plan.onMachine + " Nothing was started.")
-			return
-		case err != nil && (job.code == "vm_locked" || job.code == "vm_busy"):
-			failed(err.Error() + " Nothing was started.")
-			return
-		case err != nil:
-			failed(err.Error())
+		if err != nil {
+			left = job.left
+			why := createFailure{Code: job.code, Sentence: err.Error()}
+			switch {
+			case fromBrowser:
+				if errors.Is(err, context.Canceled) {
+					why.Sentence = sentenceShuttingDown
+				}
+			case job.code == "vm_unsupported":
+				// The machine refused the VM before making one, as when VMs were turned off since it last reported.
+				why.Sentence += plan.onMachine + " Nothing was started."
+			case job.code == "vm_locked" || job.code == "vm_busy":
+				why.Sentence += " Nothing was started."
+			}
+			failed(why)
 			return
 		}
-		// A copied project has no worktree: createReviewedChat leaves its sessions in the copy.
-		agent, create.Dir, create.ProjectID = job.project.Host, job.project.Dir, job.project.ID
-		host = firstOf(s.machineHost(uid, agent), host)
+		// A copied project has no worktree: isolateWorktree leaves its sessions in the copy.
+		launch.AgentID, launch.Dir, launch.ProjectID = job.project.Host, job.project.Dir, job.project.ID
+		launch.Worktree, launch.Project = "", ""
+		h.project = job.project.ID
+		if job.vm {
+			// Its record may be out of reach, and what is said of the VM must not name its host instead.
+			h.vm = &startMachine{launch.AgentID, firstOf(s.machineHost(uid, launch.AgentID), job.vmName+"."+plan.host)}
+		}
+		host = firstOf(s.machineHost(uid, launch.AgentID), host)
+		s.sessionStarts.update(key, func(held *heldStart) {
+			held.project, held.vm = h.project, h.vm
+			held.marks = append(held.marks, stageMark{"cloned", job.ended})
+			if held.phase == startStopping {
+				return // The stop cut the wait for its skills short: it came no further.
+			}
+			if job.withoutSkills {
+				held.marks = append(held.marks, stageMark{"noskills", job.ended})
+			}
+			held.marks = append(held.marks, stageMark{"ready", job.ended})
+		})
 	}
-	_, requestID, _ := strings.Cut(key, "/")
-	out, err := s.createReviewedChat(ctx, uid, agent, host, requestID, create)
-	if err != nil && plan.where == "vm" {
-		// The VM is there, so "nothing was started" would not be true. It is the VM's temporary project, which the
-		// clean-up removes with the VM (bringing back a copy's work first) once nothing has used it for a while.
-		why := strings.TrimSpace(strings.NewReplacer("Nothing was started.", "", "No session was started.", "").Replace(err.Error()))
-		failed("reet made the reet microVM " + host + ", but the session could not start in it. " + why + " reet removes the VM by itself once nothing has used it for a while.")
+	if plan.asleep {
+		if why := s.wakeKeptVM(ctx, uid, launch.AgentID); why != "" {
+			failed(createFailure{Code: "vm_not_started", Field: "agentId", Sentence: why})
+			return
+		}
+		note("there", time.Now())
+	}
+	if !s.sessionStarts.beginLaunch(key) {
+		if h.vm != nil {
+			left = s.endStartVM(uid, &h)
+		}
+		failed(createFailure{})
 		return
 	}
-	if err != nil {
-		failed(err.Error())
+	if ctx.Err() != nil {
+		failed(createFailure{Sentence: sentenceShuttingDown})
 		return
 	}
-	session, _ := out["session"].(map[string]any)
-	applied, _ := out["applied"].([]startApplied)
-	s.sessionStarts.update(key, func(st *sessionStart) {
-		st.State, st.Stage, st.Session, st.Applied = startStarted, "", session, applied
-		st.Already = out["already_started"] == true
+	asked, stages := time.Now(), 0
+	var out startOutcome
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if fromBrowser {
+			out = s.browserSession(ctx, uid, host, launch)
+		} else {
+			out = s.reviewedSession(ctx, uid, host, launch, plan.where == "vm")
+		}
+	}()
+	for waiting := true; waiting; {
+		select {
+		case <-done:
+			waiting = false
+		case <-time.After(vmLookEvery):
+		}
+		// The machine's own stages, copied as they come: the broker forgets them long before the start goes.
+		for reported := s.terminals.LaunchProgress(uid, launch.AgentID, launch.RequestID); stages < len(reported); stages++ {
+			note(string(reported[stages].Stage), reported[stages].At)
+		}
+	}
+	if out.failure != nil {
+		if plan.job == nil && stages == 0 {
+			// A machine that is there and names no stages: only the refusal says that the last step was reached.
+			note("ready", asked)
+		}
+		failed(*out.failure)
+		return
+	}
+	s.sessionStarts.update(key, func(h *heldStart) {
+		h.phase, h.session, h.applied, h.already = startStarted, out.session, out.applied, out.already
 	})
 }
 
-// awaitClone follows uid's clone job id until it ends, telling stage each step it reaches. A clone that failed is
-// returned with its sentence as the error; the clone runs on under the server when ctx ends first.
-func (s *server) awaitClone(ctx context.Context, uid int64, id string, stage func(string)) (cloneJob, error) {
+// startOutcome is what became of the session a start asked for: the session, or why there is none.
+type startOutcome struct {
+	session map[string]any
+	applied []startApplied
+	already bool
+	failure *createFailure
+}
+
+// browserSession starts a browser's session exactly as the create route does, and fails in its words.
+func (s *server) browserSession(ctx context.Context, uid int64, host string, launch terminalLaunch) startOutcome {
+	session, err := s.createFromLaunch(ctx, uid, launch)
+	if err != nil {
+		why := s.createFailureOf(err, uid, launch.AgentID, launch.Tool)
+		return startOutcome{failure: &why}
+	}
+	// As the browser reads that route's answer: the machine took the request, and nothing runs there.
+	if session.State == terminalproto.Lost || session.State == terminalproto.Ended {
+		if launch.Tool == "" {
+			return startOutcome{failure: &createFailure{Sentence: sentenceShellLost}}
+		}
+		return startOutcome{failure: &createFailure{Sentence: sentenceAgentLost}}
+	}
+	return startOutcome{session: map[string]any{"id": session.ID, "agent_id": launch.AgentID, "title": session.Title, "machine": host, "agent": launch.Tool, "model": launch.Model, "effort": launch.Effort}}
+}
+
+// reviewedSession starts any other caller's session, as a chat that asks before it acts.
+func (s *server) reviewedSession(ctx context.Context, uid int64, host string, launch terminalLaunch, inVM bool) startOutcome {
+	out, err := s.createReviewedChat(ctx, uid, launch.AgentID, host, launch.RequestID,
+		terminalproto.Create{Tool: launch.Tool, Model: launch.Model, Effort: launch.Effort, Prompt: launch.Prompt, Dir: launch.Dir, ProjectID: launch.ProjectID})
+	if err != nil {
+		sentence := err.Error()
+		if inVM {
+			// The VM is there, so "nothing was started" would not be true. It is the VM's temporary project, which the
+			// clean-up removes with the VM (bringing back a copy's work first) once nothing has used it for a while.
+			why := strings.TrimSpace(strings.NewReplacer("Nothing was started.", "", "No session was started.", "").Replace(sentence))
+			sentence = "reet made the reet microVM " + host + ", but the session could not start in it. " + why + " reet removes the VM by itself once nothing has used it for a while."
+		}
+		return startOutcome{failure: &createFailure{Sentence: sentence}}
+	}
+	session, _ := out["session"].(map[string]any)
+	applied, _ := out["applied"].([]startApplied)
+	return startOutcome{session: session, applied: applied, already: out["already_started"] == true}
+}
+
+// awaitClone follows uid's clone job id until it ends, giving reached the job at each stage it comes to. A clone that
+// failed is returned with its sentence as the error; the clone runs on under the server when ctx ends first.
+func (s *server) awaitClone(ctx context.Context, uid int64, id string, reached func(cloneJob)) (cloneJob, error) {
 	at := ""
 	for {
 		j, ok := s.clones.lookup(uid, id)
@@ -454,7 +838,7 @@ func (s *server) awaitClone(ctx context.Context, uid int64, id string, stage fun
 		}
 		if j.stage != at && j.stage != "" {
 			at = j.stage
-			stage(at)
+			reached(j)
 		}
 		switch j.state {
 		case cloneDone:

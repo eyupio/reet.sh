@@ -1,5 +1,5 @@
-// The Lists page: one collection surface, honest chip counts, the search and the saved
-// layout, on a desktop and on a phone.
+// The Lists page: the person's own lists first, honest filter counts, the search, the remembered choices, each list's ⋯
+// menu and adding a list from an address, on a desktop and on a phone. Then the page of one list.
 import { chromium, expect } from '@playwright/test'
 import { openWorkspace, owner, skill, skillsPageOf } from './helpers/workspace.mjs'
 
@@ -26,6 +26,18 @@ const open = options => openWorkspace(browser, { routes: routes(), ...options })
 const count = page => page.getByRole('region', { name: 'Your lists' }).getByRole('status').first()
 const chip = (page, name) => page.getByRole('group', { name: 'Show lists' }).getByRole('button', { name })
 const rows = page => page.locator('a.list')
+const names = page => rows(page).locator('h2').allTextContents()
+// A list's ⋯ menu, opened, and the text of each thing in it.
+const openMenu = async (page, name) => {
+  await page.getByRole('button', { name: `More for ${name}`, exact: true }).click()
+  return page.getByRole('menu', { name: `More for ${name}`, exact: true })
+}
+const inMenu = async (page, name) => {
+  const items = await (await openMenu(page, name)).getByRole('menuitem').allTextContents()
+  await page.keyboard.press('Escape')
+  return items
+}
+const viewer = { user: { ...owner, id: 9, role: 'viewer' } }
 
 try {
   // The panel holds one count from the API, and each scope chip says how many lists pressing it shows.
@@ -66,7 +78,31 @@ try {
     await context.close()
   }
 
-  // A search narrows both the rows and what each chip promises, and the empty result can be recovered from.
+  // The page leads with the lists: at 1440 px the first one starts near the top, the header holds the two ways to add with
+  // the main one last, and the community is a quiet link under the lists.
+  if (run('leads with the lists')) {
+    const { context, page, errors } = await open({ width: 1440, height: 900 })
+    await page.goto(`${base}/shared`)
+    await expect(rows(page)).toHaveCount(5)
+    expect((await rows(page).first().boundingBox()).y, 'top of the first list').toBeLessThanOrEqual(280)
+    await expect(page.locator('.page-heading').getByRole('button')).toHaveText(['Add from an address', 'Create a list'])
+    const [last, community] = [await rows(page).last().boundingBox(), page.getByRole('main').getByRole('link', { name: 'Explore community' })]
+    await expect(community).toHaveAttribute('href', '/community')
+    expect((await community.boundingBox()).y).toBeGreaterThan(last.y + last.height)
+    // The toolbar is one row.
+    const middles = []
+    for (const control of [page.getByLabel('Search lists'), chip(page, /^All/), chip(page, /^Legacy/), page.getByLabel('Sort by'), page.getByRole('button', { name: 'Rows' })]) {
+      const box = await control.boundingBox()
+      middles.push(box.y + box.height / 2)
+    }
+    expect(Math.max(...middles) - Math.min(...middles), 'the toolbar controls share one row').toBeLessThanOrEqual(2)
+    await expect(rows(page).nth(2)).toContainText('Alex Morgan, can view')
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // A search narrows both the rows and what each chip promises, and a search or a filter that leaves nothing has one way
+  // back that clears both.
   if (run('search and honest counts')) {
     const { context, page, errors } = await open({ width: 1440 })
     await page.goto(`${base}/shared`)
@@ -81,28 +117,283 @@ try {
 
     await page.getByLabel('Search lists').fill('zzz')
     await expect(count(page)).toHaveText('0 of 5 lists')
-    await expect(page.getByRole('heading', { name: 'Nowt matches just yet.' })).toBeVisible()
-    await page.getByRole('button', { name: 'Clear filters' }).click()
+    await expect(page.getByText('No lists match.')).toBeVisible()
+    await page.getByLabel('Search lists').fill('launch')
+    await chip(page, /^Mine/).click()
+    await expect(page.getByText('No lists match.')).toBeVisible()
+    await page.getByRole('button', { name: 'Show all lists' }).click()
+    await expect(page.getByLabel('Search lists')).toHaveValue('')
+    await expect(chip(page, /^All/)).toHaveAttribute('aria-pressed', 'true')
     await expect(count(page)).toHaveText('5 lists')
     await expect(rows(page)).toHaveCount(5)
     expect(errors).toEqual([])
     await context.close()
   }
 
-  // The layout choice rides the existing key, survives a reload, and never hides a record.
-  if (run('saved layout')) {
+  // The filter, the order and the layout are kept for the account; the search is not.
+  if (run('remembered choices')) {
     const { context, page, errors } = await open({ width: 1440 })
     await page.goto(`${base}/shared`)
+    await expect(rows(page)).toHaveCount(5)
+    expect(await names(page)).toEqual(['Team essentials', 'Writing and research', 'Launch checklist', 'Design reviews', 'Unlisted: client kit'])
+    await page.getByLabel('Sort by').selectOption({ label: 'Name' })
+    expect(await names(page)).toEqual(['Design reviews', 'Launch checklist', 'Team essentials', 'Unlisted: client kit', 'Writing and research'])
+    await page.getByLabel('Sort by').selectOption({ label: 'Most skills' })
+    await chip(page, /^Mine/).click()
     await page.getByRole('button', { name: 'Cards' }).click()
-    await expect(page.getByRole('button', { name: 'Cards' })).toHaveAttribute('aria-pressed', 'true')
-    await expect(page.getByRole('region', { name: 'Your lists' }).locator('.cards')).toBeVisible()
-    expect(await page.evaluate(() => localStorage.getItem('reet-lists-layout'))).toBe('cards')
+    await expect(page.locator('.lists.cards')).toBeVisible()
+    await page.getByLabel('Search lists').fill('kit')
+    await expect(rows(page)).toHaveCount(1)
     await page.reload()
-    await expect(count(page)).toHaveText('5 lists')
+    await expect(count(page)).toHaveText('3 of 5 lists')
+    await expect(page.getByLabel('Search lists')).toHaveValue('')
+    await expect(chip(page, /^Mine/)).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByLabel('Sort by')).toHaveValue('skills')
+    await expect(page.getByRole('button', { name: 'Cards' })).toHaveAttribute('aria-pressed', 'true')
+    expect(await names(page)).toEqual(['Team essentials', 'Unlisted: client kit', 'Writing and research'])
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // The layout this browser kept before choices were kept for each account still opens the page, and is left as it was.
+  if (run('the layout kept before')) {
+    const { context, page } = await open({ width: 1440 })
+    await context.addInitScript(() => { if (!localStorage.getItem('reet-lists-layout')) localStorage.setItem('reet-lists-layout', 'cards') })
+    await page.goto(`${base}/shared`)
     await expect(page.getByRole('button', { name: 'Cards' })).toHaveAttribute('aria-pressed', 'true')
     await page.getByRole('button', { name: 'Rows' }).click()
-    expect(await page.evaluate(() => localStorage.getItem('reet-lists-layout'))).toBe('rows')
+    await page.reload()
+    await expect(page.getByRole('button', { name: 'Rows' })).toHaveAttribute('aria-pressed', 'true')
+    expect(await page.evaluate(() => localStorage.getItem('reet-lists-layout'))).toBe('cards')
+    await context.close()
+  }
+
+  // A kept filter for lists that are no longer there opens the page on all of them.
+  if (run('a kept filter with no lists left')) {
+    const { context, page } = await open({ width: 1440, routes: routes({ lists: lists.filter(l => l.visibility !== 'members') }) })
+    await context.addInitScript(() => localStorage.setItem('reet.lists.1', '{"scope":"legacy","sort":"name","layout":"rows"}'))
+    await page.goto(`${base}/shared`)
+    await expect(count(page)).toHaveText('4 lists')
+    await expect(chip(page, /^Legacy/)).toHaveCount(0)
+    await expect(chip(page, /^All/)).toHaveAttribute('aria-pressed', 'true')
+    await context.close()
+  }
+
+  // ⋯ on a list offers what the person may do with it, and nothing else.
+  if (run('row menu')) {
+    const slugged = lists.map(l => ({ ...l, slug: `list-${l.id}` }))
+    const all = ['Open', 'Copy link', 'Add all to my library', 'Settings', 'People']
+    const without = (...gone) => all.filter(item => !gone.includes(item))
+    {
+      const { context, page, errors } = await open({ width: 1440, routes: routes({ lists: [...slugged, { ...slugged[2], id: 6, name: 'No address', slug: '' }, { ...slugged[2], id: 7, name: 'Run by an admin', role: 'admin' }] }) })
+      await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+      await page.goto(`${base}/shared`)
+      expect(await inMenu(page, 'Team essentials'), 'a team list has no address').toEqual(without('Copy link'))
+      expect(await inMenu(page, 'Writing and research'), 'a personal list has no people').toEqual(without('Copy link', 'People'))
+      expect(await inMenu(page, 'Launch checklist'), "someone else's public list").toEqual(without('Settings', 'People'))
+      expect(await inMenu(page, 'Design reviews'), 'an editor does not manage the list').toEqual(without('Copy link', 'Settings', 'People'))
+      expect(await inMenu(page, 'Unlisted: client kit')).toEqual(all)
+      expect(await inMenu(page, 'No address')).toEqual(without('Copy link', 'Settings', 'People'))
+      expect(await inMenu(page, 'Run by an admin')).toEqual(all)
+
+      const menu = await openMenu(page, 'Unlisted: client kit')
+      for (const [name, href] of [['Open', '/lists/5'], ['Settings', '/lists/5?open=settings'], ['People', '/lists/5?open=people']]) {
+        await expect(menu.getByRole('menuitem', { name, exact: true })).toHaveAttribute('href', href)
+      }
+      await menu.getByRole('menuitem', { name: 'Copy link' }).click()
+      await expect(page.getByText('Copied the link to Unlisted: client kit.')).toBeVisible()
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${base}/l/list-5`)
+      expect(errors).toEqual([])
+      await context.close()
+    }
+    // With link sharing off, an unlisted list's address opens nothing, so it is not offered; a public list's still works.
+    {
+      const { context, page } = await open({ width: 1440, routes: routes({ lists: slugged, linkEnabled: false }) })
+      await page.goto(`${base}/shared`)
+      expect(await inMenu(page, 'Unlisted: client kit')).toEqual(without('Copy link'))
+      expect(await inMenu(page, 'Launch checklist')).toContain('Copy link')
+      await context.close()
+    }
+    // A viewer reads: nothing to add, create or manage, even on a list of their own.
+    {
+      const { context, page } = await open({ width: 1440, status: viewer, routes: routes({ userId: 9, lists: [...slugged, { ...slugged[0], id: 6, ownerId: 9, name: 'Mine to read' }] }) })
+      await page.goto(`${base}/shared`)
+      expect(await inMenu(page, 'Launch checklist')).toEqual(['Open', 'Copy link'])
+      expect(await inMenu(page, 'Mine to read')).toEqual(['Open'])
+      await expect(page.locator('.page-heading').getByRole('button')).toHaveCount(0)
+      await context.close()
+    }
+    // A browser that refuses the clipboard: the address is shown to copy by hand, and closing it goes back to the button.
+    {
+      const { context, page } = await open({ width: 1440, routes: routes({ lists: slugged }) })
+      await context.addInitScript(() => {
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('refused')) } })
+        document.execCommand = () => false
+      })
+      await page.goto(`${base}/shared`)
+      await (await openMenu(page, 'Launch checklist')).getByRole('menuitem', { name: 'Copy link' }).click()
+      const byHand = page.getByRole('dialog', { name: 'Link to Launch checklist' })
+      await expect(byHand.getByRole('textbox')).toHaveValue(`${base}/l/list-3`)
+      await expect(page.getByText(/^Copied/)).toHaveCount(0)
+      await byHand.getByRole('button', { name: 'Close', exact: true }).click()
+      await expect(page.getByRole('button', { name: 'More for Launch checklist' })).toBeFocused()
+      await context.close()
+    }
+  }
+
+  // Add all to my library from a list's menu asks the same question as the list's own page, counts the same skills and
+  // says the same thing after. A list that can't be read says so and offers Try again.
+  if (run('add all from a row')) {
+    const entries = ['pdf', 'docx', 'xlsx'].map(name => ({ ...skill(name), useCount: 0, memberCount: 1, note: '' }))
+    const detail = { ...lists[0], skills: entries, members: [], linkEnabled: true, canEdit: true, canManage: true, canTransfer: true }
+    const scene = async over => {
+      const sent = []
+      const answers = { ...routes({ lists: [...lists, { ...lists[0], id: 6, name: 'Nothing in it', skillCount: 0 }] }), '/api/v2/lists/1': detail, '/api/v2/skills': skillsPageOf([], 'active', { machines: 3 }),
+        '/api/v2/lists/1/add-to-shelf': request => { sent.push(request.postDataJSON()); return { added: 2 } }, ...over }
+      return { ...(await openWorkspace(browser, { width: 1440, routes: answers })), sent }
+    }
+    const addAll = async page => (await openMenu(page, 'Team essentials')).getByRole('menuitem', { name: 'Add all to my library' }).click()
+    {
+      const mine = { ...skill('pdf'), id: 'other/repo/pdf', source: 'other/repo', status: 'active' }
+      const { context, page, errors, sent } = await scene({ '/api/skills': { skills: [mine], counts: { all: 1, liked: 0, active: 1, archived: 0 } } })
+      await page.goto(`${base}/shared`)
+      await addAll(page)
+      const ask = page.getByRole('dialog', { name: 'Put 2 skills on all 3 machines?' })
+      await expect(ask).toBeVisible()
+      await ask.getByRole('button', { name: 'Cancel' }).click()
+      await expect(page.getByRole('button', { name: 'More for Team essentials' })).toBeFocused()
+      expect(sent).toEqual([])
+      await addAll(page)
+      await ask.getByRole('radio', { name: /^Archived/ }).check()
+      await page.getByRole('dialog', { name: 'Add 2 skills to your library as Archived?' }).getByRole('button', { name: 'Add all', exact: true }).click()
+      await expect(page.getByText('Added 2 skills to your library as Archived · kept off your machines')).toBeVisible()
+      expect(sent).toEqual([{ status: 'archived' }])
+      await expect((await openMenu(page, 'Nothing in it')).getByRole('menuitem', { name: 'Add all to my library' })).toBeDisabled()
+      expect(errors).toEqual([])
+      await context.close()
+    }
+    // Everything is in the library already: it says so and asks nothing.
+    {
+      const { context, page, sent } = await scene({ '/api/skills': { skills: entries, counts: { all: 3, liked: 0, active: 3, archived: 0 } } })
+      await page.goto(`${base}/shared`)
+      await addAll(page)
+      await expect(page.getByText('Every skill was already in your library. Nothing changed.')).toBeVisible()
+      await expect(page.getByRole('dialog')).toHaveCount(0)
+      expect(sent).toEqual([])
+      await context.close()
+    }
+    {
+      let fail = true
+      const { context, page, sent } = await scene({ '/api/v2/lists/1': () => (fail ? { status: 500, json: { error: 'could not read that list' } } : detail) })
+      await page.goto(`${base}/shared`)
+      await addAll(page)
+      const alert = page.getByRole('alert')
+      await expect(alert).toContainText('Could not add Team essentials to your library: could not read that list')
+      await expect(rows(page), 'the lists stay').toHaveCount(6)
+      // A second failure is said again, not lost with the first.
+      await alert.getByRole('button', { name: 'Try again' }).click()
+      await page.waitForTimeout(400)
+      await expect(alert).toContainText('could not read that list')
+      fail = false
+      await alert.getByRole('button', { name: 'Try again' }).click()
+      await expect(page.getByRole('dialog', { name: 'Put 3 skills on all 3 machines?' })).toBeVisible()
+      await expect(alert).toHaveCount(0)
+      expect(sent).toEqual([])
+      await context.close()
+    }
+  }
+
+  // One message at a time: a success never covers a failure's Try again, whichever of the two comes last. While one Add all
+  // runs, no other list offers it.
+  for (const name of ['one message at a time', 'one add all at a time']) if (run(name)) {
+    let release
+    const gate = new Promise(resolve => { release = resolve })
+    const { context, page } = await openWorkspace(browser, { width: 1440, gates: { '/api/v2/lists/1': gate },
+      routes: { ...routes({ lists: lists.map(l => ({ ...l, slug: `list-${l.id}` })) }), '/api/v2/lists/1': () => ({ status: 500, json: { error: 'could not read that list' } }) } })
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    await page.goto(`${base}/shared`)
+    const item = async (list, label) => (await openMenu(page, list)).getByRole('menuitem', { name: label })
+    await (await item('Team essentials', 'Add all to my library')).click()
+    if (name === 'one add all at a time') {
+      await expect(await item('Launch checklist', 'Add all to my library')).toBeDisabled()
+      release()
+      await expect(page.getByRole('alert')).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(await item('Launch checklist', 'Add all to my library')).toBeEnabled()
+    } else {
+      const copied = page.getByText('Copied the link to Launch checklist.')
+      await (await item('Launch checklist', 'Copy link')).click()
+      await expect(copied).toBeVisible()
+      release()
+      await expect(page.getByRole('alert')).toBeVisible()
+      await expect(copied, 'a later failure takes the success away').toHaveCount(0, { timeout: 1000 })
+      await (await item('Launch checklist', 'Copy link')).click()
+      await expect(copied).toBeVisible()
+      await expect(page.getByRole('alert'), 'a new action takes the failure away').toHaveCount(0, { timeout: 1000 })
+    }
+    await context.close()
+  }
+
+  // Settings and People in that menu open the list with that part showing, once: a reload is the plain page. A person who
+  // may not manage the list, or a list with no people, gets the plain page too.
+  if (run('open a part of a list')) {
+    const detail = over => ({ ...lists[0], id: 7, skills: [], members: [{ id: 1, name: 'Sam', email: 's@e.test', role: 'owner' }], audience: { people: [], excluded: [] }, linkEnabled: true, canEdit: true, canManage: true, canTransfer: true, ...over })
+    for (const [part, over, shown] of [
+      ['settings', {}, 'List settings'],
+      ['people', {}, 'People'],
+      ['people', { visibility: 'personal' }, ''],
+      ['settings', { canManage: false, canEdit: false, role: 'viewer' }, ''],
+      ['people', { canManage: false, canEdit: false, role: 'viewer' }, ''],
+      ['other', {}, ''],
+    ]) {
+      const why = `?open=${part} ${JSON.stringify(over)}`
+      const { context, page, errors } = await openWorkspace(browser, { width: 1440, routes: { '/api/v2/lists/7': detail(over) } })
+      await page.goto(`${base}/lists/7?open=${part}`)
+      await expect(page.getByRole('heading', { level: 1, name: 'Team essentials' })).toBeVisible()
+      await expect(page).toHaveURL(`${base}/lists/7`)
+      const panels = page.locator('section.panel')
+      if (shown) {
+        await expect(panels.getByRole('heading', { name: shown, exact: true }), why).toBeVisible()
+        await page.reload()
+        await expect(page.getByRole('heading', { level: 1, name: 'Team essentials' })).toBeVisible()
+      }
+      await expect(panels, why).toHaveCount(0)
+      expect(errors).toEqual([])
+      await context.close()
+    }
+  }
+
+  // With no lists at all there is one sentence and one way to start; a viewer is only told what will appear.
+  if (run('no lists')) {
+    const none = routes({ lists: [] })
+    const { context, page, errors } = await openWorkspace(browser, { width: 1440, routes: none })
+    await page.goto(`${base}/shared`)
+    await expect(count(page)).toHaveText('No lists')
+    await expect(page.getByText('Keep the skills you use together in a list, for yourself or to share.')).toBeVisible()
+    await expect(page.getByLabel('Search lists')).toHaveCount(0)
+    await expect(page.getByRole('main').getByRole('link', { name: 'Explore community' })).toHaveCount(1)
+    await page.getByRole('region', { name: 'Your lists' }).getByRole('button', { name: 'Create a list' }).click()
+    await expect(page.getByRole('dialog', { name: 'Start a list' })).toBeVisible()
     expect(errors).toEqual([])
+    await context.close()
+    const read = await openWorkspace(browser, { width: 390, touch: true, status: viewer, routes: none })
+    await read.page.goto(`${base}/shared`)
+    await expect(read.page.getByText('Lists other people share with you appear here.')).toBeVisible()
+    await expect(read.page.getByRole('button', { name: 'Create a list' })).toHaveCount(0)
+    await read.context.close()
+  }
+
+  // A failed read says what happened and can be tried again; until the lists are read, no filter claims a count.
+  if (run('failed read')) {
+    let fail = true
+    const { context, page } = await openWorkspace(browser, { width: 1440, routes: { '/api/v2/lists': () => (fail ? { status: 500, json: { error: 'could not read the lists' } } : routes()['/api/v2/lists']) } })
+    await page.goto(`${base}/shared`)
+    await expect(page.getByRole('alert')).toContainText('could not read the lists')
+    await expect(chip(page, 'All')).toHaveText('All')
+    fail = false
+    await page.getByRole('button', { name: 'Try again' }).click()
+    await expect(count(page)).toHaveText('5 lists')
+    await expect(chip(page, /^All/)).toHaveText(/All\s*5/)
     await context.close()
   }
 
@@ -119,9 +410,11 @@ try {
         expect(box.height, `chip height at ${width}px`).toBeGreaterThanOrEqual(44)
         expect(box.x + box.width, `chip right edge at ${width}px`).toBeLessThanOrEqual(width)
       }
-      for (const name of ['Rows', 'Cards']) {
-        const box = await page.getByRole('button', { name }).boundingBox()
+      for (const [name, control] of [['Rows', page.getByRole('button', { name: 'Rows' })], ['Cards', page.getByRole('button', { name: 'Cards' })], ['Sort by', page.getByLabel('Sort by')],
+        ['Add from an address', page.getByRole('button', { name: 'Add from an address' })], ['Create a list', page.getByRole('button', { name: 'Create a list' })], ['the menu', page.getByRole('button', { name: 'More for Team essentials' })]]) {
+        const box = await control.boundingBox()
         expect(box.height, `${name} height at ${width}px`).toBeGreaterThanOrEqual(44)
+        expect(box.x + box.width, `${name} right edge at ${width}px`).toBeLessThanOrEqual(width)
       }
       const row = await rows(page).last().boundingBox()
       expect(row.height, `last row height at ${width}px`).toBeGreaterThanOrEqual(44)
@@ -271,8 +564,8 @@ try {
       await context.close()
     }
   }
-  // A writer pastes the address of a list from another reet, previews it, and adds it to the library as Active or
-  // Archived, as Add all does. A viewer is not offered the control.
+  // A writer opens Add from an address, pastes the address of a list from another reet, previews it, and adds it to the
+  // library as Active or Archived, as Add all does. A viewer is not offered it.
   if (run('add a list from an address')) {
     const address = 'https://skills.example.org/l/design-ui-picks-4f2a9c1e'
     const row = (name, kind, source, onShelf = false) => ({ name, kind, source, onShelf })
@@ -296,24 +589,28 @@ try {
         '/api/v2/lists/import': request => { sent.add.push(request.postDataJSON()); return say.add() } }
       return { ...(await openWorkspace(browser, { width: 1440, ...options, routes: answered })), sent }
     }
-    const field = page => page.getByLabel('Add a list from an address')
+    const opener = page => page.getByRole('button', { name: 'Add from an address', exact: true })
+    const box = page => page.getByRole('dialog', { name: 'Add from an address' })
+    const field = page => box(page).getByLabel('Address of the list')
     const previewButton = page => page.getByRole('button', { name: /^(Preview|Reading…)$/ })
-    const form = page => page.locator('form', { has: field(page) })
+    const form = page => box(page).locator('form')
     const start = async page => {
       await page.goto(`${base}/shared`)
       await expect(count(page)).toHaveText('5 lists')
+      await opener(page).click()
       await field(page).fill(address)
       await previewButton(page).click()
     }
-    const addButton = (page, n) => page.getByRole('button', { name: `Add ${n}`, exact: true })
-    const dialog = page => page.getByRole('dialog')
+    const addButton = (page, n) => box(page).getByRole('button', { name: `Add ${n}`, exact: true })
+    // The Active or Archived question, over the first dialog.
+    const dialog = page => page.getByRole('dialog').filter({ has: page.getByRole('radio') })
 
     // A viewer cannot add a list, so the page does not offer it; a writer's page does.
     {
       const { context, page, errors } = await scene({}, { status: { user: { ...owner, role: 'viewer' } } })
       await page.goto(`${base}/shared`)
       await expect(count(page)).toHaveText('5 lists')
-      await expect(field(page)).toHaveCount(0)
+      await expect(opener(page)).toHaveCount(0)
       await expect(page.getByRole('button', { name: 'Create a list' })).toHaveCount(0)
       expect(errors).toEqual([])
       await context.close()
@@ -325,7 +622,8 @@ try {
       const { context, page, errors, sent } = await scene()
       await page.goto(`${base}/shared`)
       await expect(count(page)).toHaveText('5 lists')
-      await expect(page.getByRole('button', { name: 'Create a list' }).first()).toBeVisible()
+      await opener(page).click()
+      await expect(field(page)).toBeFocused()
       await expect(previewButton(page)).toBeDisabled()
       await field(page).fill(`  ${address}  `)
       await previewButton(page).click()
@@ -346,6 +644,10 @@ try {
       await expect(items.nth(1)).toContainText('✓ In your library')
       await expect(items.nth(0)).not.toContainText('In your library')
       await expect(page.getByText('1 could not be added: broken-one')).toBeVisible()
+      // Escape closes it, and focus is back on the button that opened it.
+      await page.keyboard.press('Escape')
+      await expect(box(page)).toHaveCount(0)
+      await expect(opener(page)).toBeFocused()
       expect(errors).toEqual([])
       await context.close()
     }
@@ -428,8 +730,8 @@ try {
       await start(page)
       const alert = form(page).getByRole('alert')
       await expect(alert).toHaveText('could not read that list')
-      const [box, input] = [await alert.boundingBox(), await field(page).boundingBox()]
-      expect(box.y, 'the sentence sits under the field').toBeGreaterThanOrEqual(input.y + input.height)
+      const [said, input] = [await alert.boundingBox(), await field(page).boundingBox()]
+      expect(said.y, 'the sentence sits under the field').toBeGreaterThanOrEqual(input.y + input.height)
       await expect(page.getByRole('heading', { name: 'Design UI picks' })).toHaveCount(0)
       refuse = false
       await previewButton(page).click()
@@ -457,6 +759,7 @@ try {
       const adding = new Promise(resolve => { addAnswer = resolve })
       const { context, page } = await scene({}, { gates: { '/api/v2/lists/import/preview': reading, '/api/v2/lists/import': adding } })
       await page.goto(`${base}/shared`)
+      await opener(page).click()
       await field(page).fill(address)
       await previewButton(page).click()
       await expect(page.getByRole('button', { name: 'Reading…' })).toBeDisabled()
@@ -465,6 +768,10 @@ try {
       await addButton(page, '5 skills').click()
       await dialog(page).getByRole('button', { name: 'Add 5 skills', exact: true }).click()
       await expect(page.getByRole('button', { name: 'Adding…' })).toBeDisabled()
+      // The dialog stays until the answer is in, so what was added is always said. Chrome closes a dialog on the second Escape.
+      await page.keyboard.press('Escape')
+      await page.keyboard.press('Escape')
+      await expect(box(page)).toBeVisible()
       addAnswer()
       await expect(page.getByRole('status').filter({ hasText: 'Added 5 skills.' })).toBeVisible()
       await context.close()
@@ -476,11 +783,12 @@ try {
       const { context, page, errors } = await scene({ preview: () => ({ json: long }) }, { width, height: 812, touch: true })
       await page.goto(`${base}/shared`)
       await expect(count(page)).toHaveText('5 lists')
+      await opener(page).click()
       await field(page).fill(address)
       for (const [name, locator] of [['field', field(page)], ['Preview', previewButton(page)]]) {
-        const box = await locator.boundingBox()
-        expect(box.height, `${name} height at ${width}px`).toBeGreaterThanOrEqual(44)
-        expect(box.x + box.width, `${name} right edge at ${width}px`).toBeLessThanOrEqual(width)
+        const at = await locator.boundingBox()
+        expect(at.height, `${name} height at ${width}px`).toBeGreaterThanOrEqual(44)
+        expect(at.x + at.width, `${name} right edge at ${width}px`).toBeLessThanOrEqual(width)
       }
       await previewButton(page).click()
       await expect(page.getByRole('heading', { name: 'Design UI picks' })).toBeVisible()
@@ -488,6 +796,8 @@ try {
       expect(add.height, `Add height at ${width}px`).toBeGreaterThanOrEqual(44)
       expect(add.x + add.width, `Add right edge at ${width}px`).toBeLessThanOrEqual(width)
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `document width at ${width}px`).toBe(true)
+      // Nothing in the dialog is wider than its own box (the address scrolls inside its field).
+      expect(await box(page).evaluate(el => [el, ...el.querySelectorAll('*:not(input)')].filter(n => n.scrollWidth > n.clientWidth + 1 && !getComputedStyle(n).display.startsWith('inline')).map(n => n.className)), `too wide in the dialog at ${width}px`).toEqual([])
       expect(errors).toEqual([])
       await context.close()
     }
@@ -495,4 +805,4 @@ try {
 } finally {
   await browser.close()
 }
-console.log('Lists: one surface, honest chip counts, a recoverable empty search, a saved layout and a phone toolbar.')
+console.log('Lists: the lists come first, counts are honest, choices are remembered, each list has its menu, and a list is added from an address.')

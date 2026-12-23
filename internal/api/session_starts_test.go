@@ -387,13 +387,13 @@ func TestAnAccountHasAtMost32StartsStarting(t *testing.T) {
 	f := serverStarts(t, vmCloneHost{})
 	for i := range maxStartsRunning {
 		key := strconv.FormatInt(f.uid, 10) + "/" + strconv.Itoa(i)
-		if _, fresh, err := f.srv.s.sessionStarts.add(key, sessionStart{State: startStarting}); !fresh || err != nil {
+		if _, fresh, err := f.srv.s.sessionStarts.add(key, heldStart{phase: startStarting}); !fresh || err != nil {
 			t.Fatal(fresh, err)
 		}
 		t.Cleanup(func() { f.srv.s.sessionStarts.drop(key) })
 	}
 	// Another account's starts are its own.
-	if _, fresh, err := f.srv.s.sessionStarts.add(strconv.FormatInt(f.uid+1, 10)+"/x", sessionStart{State: startStarting}); !fresh || err != nil {
+	if _, fresh, err := f.srv.s.sessionStarts.add(strconv.FormatInt(f.uid+1, 10)+"/x", heldStart{phase: startStarting}); !fresh || err != nil {
 		t.Fatal(fresh, err)
 	}
 	t.Cleanup(func() { f.srv.s.sessionStarts.drop(strconv.FormatInt(f.uid+1, 10) + "/x") })

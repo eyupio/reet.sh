@@ -6,11 +6,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/eyupio/reet.sh/internal/ref"
 )
+
+// ErrListChanged means a new order does not name the skills the list shows now.
+var ErrListChanged = errors.New("list changed")
 
 // SharedList is one named set of skills a team keeps together.
 type SharedList struct {
@@ -37,6 +41,8 @@ type ListSkill struct {
 	AddedByName string `json:"addedByName,omitempty"`
 	UseCount    int    `json:"useCount"`
 	MemberCount int    `json:"memberCount"`
+	// AddedAt is when the skill joined the list; public answers leave it out.
+	AddedAt int64 `json:"addedAt,omitempty"`
 	// ListCount is how many public lists hold the skill; only the Community answer sets it.
 	ListCount int `json:"listCount,omitempty"`
 }
@@ -375,7 +381,7 @@ func (s *Store) listSkills(listID int64) ([]ListSkill, error) { return listSkill
 func listSkillsFrom(query environmentQuerier, listID int64) ([]ListSkill, error) {
 	rows, err := query.Query(`SELECT s.id,s.source,s.slug,s.source_type,s.url,s.name,s.description,'',
 		s.installs,s.installs_week,s.trend,0,0,0,s.created_at,s.updated_at,
-		ls.note,COALESCE(ls.added_by,0),COALESCE(u.name,'')
+		ls.note,COALESCE(ls.added_by,0),COALESCE(u.name,''),ls.added_at
 		FROM list_skills ls JOIN skills s ON s.id=ls.skill_id
 		LEFT JOIN users u ON u.id=ls.added_by
 		WHERE ls.list_id=? AND s.hidden=0 ORDER BY ls.position ASC, ls.added_at ASC, lower(s.name)`, listID)
@@ -390,7 +396,7 @@ func listSkillsFrom(query environmentQuerier, listID int64) ([]ListSkill, error)
 		var trend string
 		if err := rows.Scan(&k.ID, &k.Source, &k.Slug, &k.SourceType, &k.URL, &k.Name, &k.Description, &k.Notes,
 			&k.Installs, &k.InstallsWeek, &trend, &liked, &bookmarked, &used, &k.CreatedAt, &k.UpdatedAt,
-			&k.Note, &k.AddedBy, &k.AddedByName); err != nil {
+			&k.Note, &k.AddedBy, &k.AddedByName, &k.AddedAt); err != nil {
 			return nil, err
 		}
 		if trend != "" {
@@ -491,16 +497,67 @@ func (s *Store) UpdateListSkillNote(listID int64, skillID, note string) error {
 	return err
 }
 
-func (s *Store) RemoveListSkill(listID int64, skillID string) error {
-	res, err := s.db.Exec(`DELETE FROM list_skills WHERE list_id=? AND skill_id=?`, listID, skillID)
-	if err != nil {
+// RemoveListSkill takes the skills off the list: all of them, or none when one is not on it.
+func (s *Store) RemoveListSkill(listID int64, ids ...string) error {
+	return s.withTx(func(tx *sql.Tx) error {
+		for _, id := range ids {
+			res, err := tx.Exec(`DELETE FROM list_skills WHERE list_id=? AND skill_id=?`, listID, id)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n == 0 {
+				return ErrNotFound
+			}
+		}
+		_, err := tx.Exec(`UPDATE lists SET updated_at=? WHERE id=?`, now(), listID)
 		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	_, err = s.db.Exec(`UPDATE lists SET updated_at=? WHERE id=?`, now(), listID)
-	return err
+	})
+}
+
+// SetListOrder puts the list's shown skills in the order of ids, which must name each of them once. Hidden skills keep
+// their order, after the shown ones.
+func (s *Store) SetListOrder(listID int64, ids []string) error {
+	return s.withTx(func(tx *sql.Tx) error {
+		rows, err := tx.Query(`SELECT ls.skill_id,s.hidden FROM list_skills ls JOIN skills s ON s.id=ls.skill_id
+			WHERE ls.list_id=? ORDER BY ls.position ASC, ls.added_at ASC, lower(s.name)`, listID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		shown := map[string]bool{}
+		hidden := []string{}
+		for rows.Next() {
+			var id string
+			var isHidden bool
+			if err := rows.Scan(&id, &isHidden); err != nil {
+				return err
+			}
+			if isHidden {
+				hidden = append(hidden, id)
+			} else {
+				shown[id] = true
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(ids) != len(shown) {
+			return ErrListChanged
+		}
+		for _, id := range ids {
+			if !shown[id] {
+				return ErrListChanged
+			}
+			delete(shown, id) // a repeated id is not found the second time
+		}
+		for i, id := range slices.Concat(ids, hidden) {
+			if _, err := tx.Exec(`UPDATE list_skills SET position=? WHERE list_id=? AND skill_id=?`, i, listID, id); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec(`UPDATE lists SET updated_at=? WHERE id=?`, now(), listID)
+		return err
+	})
 }
 
 // AddListMember adds a person to a list, refusing a duplicate owner row.
@@ -597,8 +654,9 @@ func (s *Store) TransferList(listID, targetID int64) error {
 
 // AddListToShelf adds missing list skills to the library with status, Active
 // or Archived, and reports how many were added. A skill whose name the library
-// already has is left as it is.
-func (s *Store) AddListToShelf(userID, listID int64, status string) (int, error) {
+// already has is left as it is. With ids only those are added, and none when one
+// is not on the list.
+func (s *Store) AddListToShelf(userID, listID int64, status string, ids ...string) (int, error) {
 	rows, err := s.db.Query(`SELECT s.id,s.source,s.slug,s.source_type,s.url
 		FROM list_skills ls JOIN skills s ON s.id=ls.skill_id WHERE ls.list_id=?`, listID)
 	if err != nil {
@@ -618,6 +676,16 @@ func (s *Store) AddListToShelf(userID, listID int64, status string) (int, error)
 		return 0, err
 	}
 	rows.Close()
+	if len(ids) > 0 {
+		want := map[string]bool{}
+		for _, id := range ids {
+			want[id] = true
+		}
+		items = slices.DeleteFunc(items, func(r ref.Ref) bool { return !want[r.ID] })
+		if len(items) != len(want) {
+			return 0, ErrNotFound
+		}
+	}
 	added, _, err := s.AddRefsToShelf(userID, items, status)
 	return added, err
 }
@@ -716,6 +784,7 @@ func (s *Store) PublicListFor(slug string) (ListDetail, error) {
 		for i := range d.Skills {
 			d.Skills[i].AddedBy = 0
 			d.Skills[i].AddedByName = ""
+			d.Skills[i].AddedAt = 0
 			d.Skills[i].UseCount = 0
 			d.Skills[i].MemberCount = 0
 		}

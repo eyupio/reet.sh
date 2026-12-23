@@ -1122,27 +1122,56 @@ func (b *Broker) CreateSession(ctx context.Context, uid int64, agent, request st
 	return b.CreateSessionReserved(ctx, uid, agent, request, in, nil)
 }
 
-// CreateSessionReserved is CreateSession with a hook that runs once, after this
-// call reserved a new session and before the machine is asked to start it (a
-// replay of a request already reserved does not run it). When the hook fails,
-// the reservation is failed, nothing is sent and the hook's error is returned.
-func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, request string, in terminalproto.Create, reserved func(store.TerminalSession) error) (store.TerminalSession, bool, error) {
+// checkLaunchShape refuses a launch that no machine could start.
+func checkLaunchShape(in terminalproto.Create) error {
 	// A launch is checked in full before any peer state, so a malformed or
 	// refused launch never reserves a session or reaches the connector.
 	// An agent no connector starts (disabled or unknown) is refused as such,
 	// not as a malformed request.
 	if in.Tool != "" && !terminalproto.ValidToolV2(in.Tool) {
-		return store.TerminalSession{}, false, ErrToolUnavailable
+		return ErrToolUnavailable
 	}
 	// Before Validate, which would call a chat for such an agent malformed.
 	if in.Structured && in.Tool != "" && !terminalproto.ReviewedChatTool(in.Tool) {
-		return store.TerminalSession{}, false, ErrNoChatForTool
+		return ErrNoChatForTool
 	}
 	if launchRequested(in) && in.Validate() != nil {
-		return store.TerminalSession{}, false, terminalproto.ErrInvalid
+		return terminalproto.ErrInvalid
 	}
 	if terminalproto.PromptNeedsWords(in.Tool, in.Prompt) {
-		return store.TerminalSession{}, false, ErrPromptUnsupported
+		return ErrPromptUnsupported
+	}
+	return nil
+}
+
+// CheckLaunch refuses what can be refused of a launch before there is a machine to start it on. checkCreate does not
+// call it: with no request id to look up, a request already recorded would be refused once YOLO is switched off.
+func (b *Broker) CheckLaunch(in terminalproto.Create) error {
+	if err := checkLaunchShape(in); err != nil {
+		return err
+	}
+	if in.Yolo && !b.yoloAllowed() {
+		return ErrYoloNotAllowed
+	}
+	if in.Yolo && !terminalproto.ToolTakesYolo(in.Tool) {
+		return ErrLaunchOptionUnsupported
+	}
+	return nil
+}
+
+// CheckCreate is the error CreateSession would refuse this create with before it reserves a session, or nil. It
+// reserves and sends nothing. What is only found on reserving can still refuse a create that passed: a project or VM
+// that is being removed (the start gate), and the session limit.
+func (b *Broker) CheckCreate(uid int64, agent, request string, in terminalproto.Create) error {
+	_, _, err := b.checkCreate(uid, agent, request, in)
+	return err
+}
+
+// checkCreate is every check of a create before its reservation. It returns the machine's peer, and the create as
+// that machine takes it.
+func (b *Broker) checkCreate(uid int64, agent, request string, in terminalproto.Create) (*Peer, terminalproto.Create, error) {
+	if err := checkLaunchShape(in); err != nil {
+		return nil, in, err
 	}
 	if in.Yolo {
 		// The account's Allow YOLO setting is checked before the machine is
@@ -1152,10 +1181,10 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 		switch {
 		case errors.Is(lookupErr, store.ErrRemoteNotFound):
 			if !b.yoloAllowed() {
-				return store.TerminalSession{}, false, ErrYoloNotAllowed
+				return nil, in, ErrYoloNotAllowed
 			}
 		case lookupErr != nil:
-			return store.TerminalSession{}, false, lookupErr
+			return nil, in, lookupErr
 		}
 	}
 	if in.ResumeACP != "" {
@@ -1165,30 +1194,30 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 		if errors.Is(lookupErr, store.ErrRemoteNotFound) {
 			ok, err := b.st.CanResumeACPToolSessionFor(uid, agent, in.Tool, in.ResumeACP, in.Dir)
 			if err != nil {
-				return store.TerminalSession{}, false, err
+				return nil, in, err
 			}
 			if !ok {
-				return store.TerminalSession{}, false, ErrACPResumeNotFound
+				return nil, in, ErrACPResumeNotFound
 			}
 		} else if lookupErr != nil {
-			return store.TerminalSession{}, false, lookupErr
+			return nil, in, lookupErr
 		}
 	}
 	p, err := b.peer(uid, agent, true)
 	if err != nil {
-		return store.TerminalSession{}, false, err
+		return nil, in, err
 	}
 	if in.ResumeACP != "" {
 		// An account that turned this chat off is told so, not that the machine cannot continue it.
 		if in.Structured && b.st.ChatOffFor(uid, in.Tool) {
-			return store.TerminalSession{}, false, ErrChatOff
+			return nil, in, ErrChatOff
 		}
 		caps, err := b.st.RemoteCapabilitiesFor(uid, agent)
 		if err != nil || caps.Generation != p.Generation {
-			return store.TerminalSession{}, false, ErrOffline
+			return nil, in, ErrOffline
 		}
 		if chat, ok := caps.Capabilities.ChatAgent(in.Tool); !ok || !chat.History {
-			return store.TerminalSession{}, false, ErrACPHistoryUnsupported
+			return nil, in, ErrACPHistoryUnsupported
 		}
 	}
 	// A request id the controller already reserved is answered from that
@@ -1198,17 +1227,17 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 	_, lookupErr := b.st.TerminalOperationFor(uid, agent, "create", request)
 	if launchRequested(in) && lookupErr != nil {
 		if in.Structured && b.st.ChatOffFor(uid, in.Tool) {
-			return store.TerminalSession{}, false, ErrChatOff
+			return nil, in, ErrChatOff
 		}
 		caps, err := b.st.RemoteCapabilitiesFor(uid, agent)
 		if err != nil || caps.Generation != p.Generation {
-			return store.TerminalSession{}, false, ErrOffline
+			return nil, in, ErrOffline
 		}
 		if in.Yolo && !terminalproto.ToolTakesYolo(in.Tool) {
-			return store.TerminalSession{}, false, ErrLaunchOptionUnsupported
+			return nil, in, ErrLaunchOptionUnsupported
 		}
 		if in.Yolo && !caps.Capabilities.Yolo {
-			return store.TerminalSession{}, false, ErrYoloRefused
+			return nil, in, ErrYoloRefused
 		}
 		// An option no version of the agent takes is refused before any version
 		// check, so it is never answered with "update reet".
@@ -1217,29 +1246,29 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 		badProvider := in.Provider != "" && !(in.Structured && terminalproto.ToolTakesProvider(in.Tool) || !in.Structured && terminalproto.ToolTakesTerminalProvider(in.Tool))
 		badChatEffort := in.Structured && in.Effort != "" && !terminalproto.ChatTakesEffort(in.Tool)
 		if badEffort || badModel || badProvider || badChatEffort {
-			return store.TerminalSession{}, false, ErrLaunchOptionUnsupported
+			return nil, in, ErrLaunchOptionUnsupported
 		}
 		needsV2 := in.Base != "" || (!in.Structured && in.Effort != "") ||
 			(in.Tool != "" && !terminalproto.ValidTool(in.Tool))
 		if needsV2 && !caps.Capabilities.AgentsV2 {
-			return store.TerminalSession{}, false, ErrLaunchOptionUnsupported
+			return nil, in, ErrLaunchOptionUnsupported
 		}
 		// Options the agent's preset has no mapping for are refused here, not
 		// by the machine after a session is reserved.
 		needsStartOptions := in.Structured && in.Effort != ""
 		if needsStartOptions && !caps.Capabilities.ACPStartOptions {
-			return store.TerminalSession{}, false, ErrLaunchOptionNeedsReet
+			return nil, in, ErrLaunchOptionNeedsReet
 		}
 		// A provider is a Cline session's billing source. A chat sends it only to
 		// a machine that negotiated acp-provider-v1, a terminal session only to
 		// one that negotiated terminal-provider-v1; an older one refuses it.
 		if in.Provider != "" && !(in.Structured && caps.Capabilities.ACPProvider || !in.Structured && caps.Capabilities.TerminalProvider) {
-			return store.TerminalSession{}, false, ErrLaunchOptionNeedsReet
+			return nil, in, ErrLaunchOptionNeedsReet
 		}
 		// A level beyond low, medium and high goes only to a machine that
 		// negotiated effort-levels-v1; an older one refuses it as invalid.
 		if !in.Structured && !terminalproto.BasicEffort(in.Effort) && !caps.Capabilities.EffortLevels {
-			return store.TerminalSession{}, false, ErrLaunchOptionNeedsReet
+			return nil, in, ErrLaunchOptionNeedsReet
 		}
 		// reet's own MCP server goes only to a machine that negotiated
 		// session-mcp, and only for a chat; an older one would refuse the
@@ -1249,45 +1278,57 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 		}
 		// A peer without resume-v1 is never sent the resume field.
 		if in.Resume && !caps.Capabilities.Resume {
-			return store.TerminalSession{}, false, ErrResumeUnsupported
+			return nil, in, ErrResumeUnsupported
 		}
 		// A peer without worktree-v1 is never sent the worktree fields, and the
 		// launch is not started without its worktree.
 		if in.Structured && worktreeRequested(in) && !caps.Capabilities.ACPWorktree {
-			return store.TerminalSession{}, false, ErrACPWorktreeUnsupported
+			return nil, in, ErrACPWorktreeUnsupported
 		}
 		if worktreeRequested(in) && !caps.Capabilities.Worktree {
-			return store.TerminalSession{}, false, ErrWorktreeUnsupported
+			return nil, in, ErrWorktreeUnsupported
 		}
 		if in.With != "" && !caps.Capabilities.With {
-			return store.TerminalSession{}, false, ErrWithUnsupported
+			return nil, in, ErrWithUnsupported
 		}
 		if _, ok := caps.Capabilities.ChatAgent(in.Tool); in.Structured && !ok {
-			return store.TerminalSession{}, false, ErrACPUnsupported
+			return nil, in, ErrACPUnsupported
 		}
 		chat, ok := caps.Capabilities.ChatAgent(in.Tool)
 		validResume := ok && chat.History
 		if in.ResumeACP != "" && !validResume {
-			return store.TerminalSession{}, false, ErrACPHistoryUnsupported
+			return nil, in, ErrACPHistoryUnsupported
 		}
 		deskShell := in.Desk != (terminalproto.DeskRef{})
 		if in.Tool == "" && (in.Dir != "" || deskShell) {
 			// A desk reference reaches only a machine that negotiated
 			// desk-shell-v1, a folder only one with shell-dir-v1.
 			if deskShell && !caps.Capabilities.DeskShell {
-				return store.TerminalSession{}, false, ErrDeskShellUnsupported
+				return nil, in, ErrDeskShellUnsupported
 			}
 			if in.Dir != "" && !caps.Capabilities.ShellDir {
-				return store.TerminalSession{}, false, ErrShellDirUnsupported
+				return nil, in, ErrShellDirUnsupported
 			}
 		} else {
 			if !caps.Capabilities.Launch {
-				return store.TerminalSession{}, false, ErrLaunchUnsupported
+				return nil, in, ErrLaunchUnsupported
 			}
 			if in.Tool != "" && !slices.Contains(caps.Capabilities.Tools, in.Tool) {
-				return store.TerminalSession{}, false, ErrToolNotInstalled
+				return nil, in, ErrToolNotInstalled
 			}
 		}
+	}
+	return p, in, nil
+}
+
+// CreateSessionReserved is CreateSession with a hook that runs once, after this
+// call reserved a new session and before the machine is asked to start it (a
+// replay of a request already reserved does not run it). When the hook fails,
+// the reservation is failed, nothing is sent and the hook's error is returned.
+func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, request string, in terminalproto.Create, reserved func(store.TerminalSession) error) (store.TerminalSession, bool, error) {
+	p, in, err := b.checkCreate(uid, agent, request, in)
+	if err != nil {
+		return store.TerminalSession{}, false, err
 	}
 	var s store.TerminalSession
 	var created bool

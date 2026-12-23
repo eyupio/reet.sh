@@ -7,8 +7,8 @@ and plan cards in a fixed order on Usage.
 The design is in
 [2026-12-23-lists-setups-skills-usage-design.md](../../superpowers/specs/2026-12-23-lists-setups-skills-usage-design.md).
 It was approved on 23 December 2026. The build plan, in 13 tasks, is
-[2026-12-23-lists-setups-skills-usage.md](../../superpowers/plans/2026-12-23-lists-setups-skills-usage.md). **Nothing in
-it is built yet.** Decided by the person who asked: rework each page rather
+[2026-12-23-lists-setups-skills-usage.md](../../superpowers/plans/2026-12-23-lists-setups-skills-usage.md). What has been built since is in
+[PAGES-1](PAGES-1.md). Decided by the person who asked: rework each page rather
 than restyle or merge them; include the single-list page, Cline usage and Skill insights; ask for the publishing username
 only when publishing; keep a new draft off machines until it is switched on.
 

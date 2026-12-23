@@ -231,6 +231,14 @@ test('a comparison older than the setup is not shown as how a machine stands', (
   assert.equal(f.comparedAt(savedSetup([compared('a', 'same', { checkedAt: 9 })], { updatedAt: 10 })), 0)
 })
 
+test('a machine left by a save over the setup has no comparison date', () => {
+  const left = { agentId: 'a-a', host: 'a', state: 'left_out', code: 'saved_over' }
+  const saved = savedSetup([left, compared('b', 'same', { checkedAt: 20 })], { updatedAt: 10 })
+  assert.equal(f.savedMachines(saved).find(({ host }) => host === 'a').words, 'not checked, the setup has changed since')
+  assert.equal(f.comparedAt(saved), 20)
+  assert.equal(f.comparedAt(savedSetup([left], { updatedAt: 10 })), 0)
+})
+
 test('the comparison is as old as its oldest answer', () => {
   // Reviewing one machine again does not make the others' answers newer.
   assert.equal(f.comparedAt(savedSetup([compared('a', 'same', { checkedAt: 500 }), compared('b', 'differs', { checkedAt: 20 })])), 20)

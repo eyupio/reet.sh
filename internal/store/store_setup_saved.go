@@ -51,6 +51,10 @@ type SavedSetup struct {
 // that was, not a comparison.
 const SavedSetupFilesChanged = "files_changed"
 
+// SavedSetupSavedOver is the code of a machine whose answer was about what the
+// setup held before it was saved over. Its CheckedAt is 0: there is none.
+const SavedSetupSavedOver = "saved_over"
+
 // SavedSetupMachine is how one machine stood the last time it was compared with
 // a saved setup: same, differs, or left_out (Code says why it was not checked).
 type SavedSetupMachine struct {
@@ -58,7 +62,7 @@ type SavedSetupMachine struct {
 	Host      string `json:"host"`
 	State     string `json:"state"`
 	Code      string `json:"code"`
-	CheckedAt int64  `json:"checkedAt"`
+	CheckedAt int64  `json:"checkedAt,omitempty"`
 }
 
 func (s *Store) migrateSetupSaved() error {
@@ -195,8 +199,9 @@ func (s *Store) savedSetupMachines(q interface {
 // A machine keeps its newest answer: one dated before the row already there is
 // let go, whether that row is a later comparison or a copy's. A row dated later
 // than now is from a clock that has since stepped back, and gives way. With
-// replace set, the setup's other rows are dropped first, so a setup saved over
-// starts from its own review. A row's CheckedAt of 0 means now.
+// replace set, the setup was saved over: what its machines answered no longer
+// holds, so they are left out as saved_over, with no date, until rows says more.
+// A machine with no row stays new. A CheckedAt of 0 in rows means now.
 //
 // shortcut: compared on request and after a copy only; add a timer when people ask for unattended drift alerts
 func (s *Store) SetSavedSetupMachinesFor(uid int64, savedID string, rows []SavedSetupMachine, replace bool) error {
@@ -208,7 +213,7 @@ func (s *Store) SetSavedSetupMachinesFor(uid int64, savedID string, rows []Saved
 			return err
 		}
 		if replace {
-			if _, err := tx.Exec(`DELETE FROM setup_saved_machines WHERE user_id=? AND saved_id=?`, uid, savedID); err != nil {
+			if _, err := tx.Exec(`UPDATE setup_saved_machines SET state='left_out',code='`+SavedSetupSavedOver+`',checked_at=0 WHERE user_id=? AND saved_id=?`, uid, savedID); err != nil {
 				return err
 			}
 		}

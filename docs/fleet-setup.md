@@ -148,8 +148,9 @@ viewer can save one, list them and delete them.
 
 The controller also remembers how each enrolled machine stood the last time it was compared with the setup (table
 `setup_saved_machines`: `same`, `differs`, or `left_out` with the code that says why it was not checked). Saving writes
-the machines of the review it was saved from, and the machine it was read from as `same`; saving over a name starts
-again from that review. Every review of a saved setup updates the machines it reviewed. Nothing compares on a timer.
+the machines of the review it was saved from, and the machine it was read from as `same`; saving over a name leaves
+every machine it remembered `left_out` with the code `saved_over` and no `checkedAt`, apart from those the new review
+answers, so none of them counts as new. Every review of a saved setup updates the machines it reviewed. Nothing compares on a timer.
 `checkedAt` is when that review began. One from before the setup's `updatedAt` was made against files it no longer
 holds, so the Setups page shows that machine as not checked. A machine keeps its newest answer: a review that began
 before the one remembered, and answers after it, changes nothing. An answer dated later than now (the
@@ -291,8 +292,9 @@ a saved setup, with the names and sizes of its files and never their text.
 ```
 
 `machines` lists enrolled machines only; `state` is `same`, `differs` or `left_out`. The `code` of one left out is that
-of the review, or `files_changed` when a copy or an undo may have changed the machine since it was compared (`checkedAt`
-is then when that was).
+of the review, `files_changed` when a copy or an undo may have changed the machine since it was compared (`checkedAt`
+is then when that was), or `saved_over` when the setup was saved over and the machine has not been compared since (there
+is then no `checkedAt`).
 
 `replace: true` overwrites the saved setup of that name (compared without regard to case) and keeps its id. The review
 stays held. `GET` answers `{"saved": [...]}`, newest first. `PATCH` takes exactly one of `{"name": "..."}`, which

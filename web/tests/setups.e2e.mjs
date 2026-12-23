@@ -141,8 +141,8 @@ try {
       await next(page, 'Next: what to keep')
 
       // The machine itself is the only one asked, and every file it sent starts ticked.
-      expect(world.reads).toEqual([{ agentId: 'a-studio', targets: ['a-studio'] }])
       await expect(currentStep(page)).toContainText('What to keep')
+      expect(world.reads).toEqual([{ agentId: 'a-studio', targets: ['a-studio'] }])
       await expect(dialog.getByRole('status').filter({ hasText: 'Step 2 of 3' })).toHaveText('Step 2 of 3: What to keep')
       const boxes = dialog.getByRole('checkbox')
       await expect(boxes).toHaveCount(2)
@@ -204,6 +204,7 @@ try {
       await expect(name).toHaveValue('Work')
       world.answers.push(taken)
       await next(page, 'Save setup')
+      await expect(dialog.getByRole('button', { name: 'Save over it' })).toBeVisible()
       expect(world.saves.every(body => !body.replace)).toBe(true)
       await next(page, 'Save over it')
 
@@ -260,8 +261,8 @@ try {
     await expect(dialog.getByRole('alert')).toHaveText('That review has expired. Read the source machine again.')
     const reads = world.reads.length
     await next(page, 'Next: what to keep')
-    expect(world.reads).toHaveLength(reads + 1)
     await next(page, 'Next: name it')
+    expect(world.reads).toHaveLength(reads + 1)
     await expect(dialog.getByRole('textbox', { name: 'Name' })).toHaveValue(long)
     await next(page, 'Save setup')
     await expect(dialog.getByRole('heading', { name: `Saved as ${long}.` })).toBeVisible()
@@ -394,17 +395,31 @@ try {
   // The keyboard keeps its place through a failure.
   if (run('save a setup focus')) {
     const world = saveWorld()
-    let fails = 3
-    const { context, page, errors } = await open({ terminalMachines: saveMachines(), routes: { ...saveRoutes(world), '/api/v2/terminal/machines': () => (fails-- > 0 ? { status: 500, json: { error: 'raw' } } : { json: { machines: saveMachines() } }) } })
+    let fails = 3, reads = 0
+    const retry = gate()
+    const machines = async () => {
+      reads++
+      const n = fails--
+      // The third failure is the first Try again: held, so the case decides when that try ends.
+      if (n === 1) await retry.wait
+      return n > 0 ? { status: 500, json: { error: 'raw' } } : { json: { machines: saveMachines() } }
+    }
+    const { context, page, errors } = await open({ terminalMachines: saveMachines(), routes: { ...saveRoutes(world), '/api/v2/terminal/machines': machines } })
     await page.goto(`${base}/setups`)
     await page.getByRole('button', { name: 'Save a setup', exact: true }).first().click()
     const dialog = saveDialog(page)
     const again = dialog.getByRole('button', { name: 'Try again' })
     await expect(again).toBeVisible()
     await again.press('Enter')
-    await expect.poll(() => fails).toBe(0)
+    await expect(again).toHaveAttribute('aria-busy', 'true')
+    // A press while it tries is not taken, and the focus stays.
+    await again.press('Enter')
+    await expect(again).toBeFocused()
+    retry.open()
+    await expect(again).toHaveAttribute('aria-busy', 'false')
     await expect(dialog.getByRole('alert')).toBeVisible()
     await expect(again).toBeFocused()
+    expect(reads).toBe(3)
     await again.press('Enter')
     const studio = dialog.getByRole('radio', { name: 'studio' })
     await expect(studio).toBeFocused()

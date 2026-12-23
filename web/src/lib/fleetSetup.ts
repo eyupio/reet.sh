@@ -75,8 +75,8 @@ export type SavedMachine = { agentId: string; host: string; state: 'same' | 'dif
 
 const MACHINE_ORDER: SavedMachine['state'][] = ['new', 'differs', 'same', 'unchecked']
 
-// An answer from before the setup was last saved over says nothing about what it holds now.
-const current = (saved: SavedFleetSetup, machine: { checkedAt: number }) => machine.checkedAt >= saved.updatedAt
+// An answer from before the setup was last saved over says nothing about what it holds now. One with no date is such an answer.
+const current = (saved: SavedFleetSetup, machine: { checkedAt?: number }) => (machine.checkedAt ?? 0) >= saved.updatedAt
 
 /** The machines of a saved setup, those with something to do first. */
 export function savedMachines(saved: SavedFleetSetup): SavedMachine[] {
@@ -97,7 +97,7 @@ export function savedMachines(saved: SavedFleetSetup): SavedMachine[] {
 /** When the machines shown were compared: the oldest answer among them, as reviewing one machine renews only its own. 0 for
  *  never, or when none of the answers holds any more. A copy that changed a machine is dated too, but it is no comparison. */
 export function comparedAt(saved: SavedFleetSetup): number {
-  const times = (saved.machines ?? []).filter((machine) => current(saved, machine) && machine.code !== 'files_changed').map((machine) => machine.checkedAt)
+  const times = (saved.machines ?? []).filter((machine) => current(saved, machine) && machine.code !== 'files_changed').map((machine) => machine.checkedAt!)
   return times.length ? Math.min(...times) : 0
 }
 

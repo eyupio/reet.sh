@@ -395,7 +395,8 @@ func (s *server) setupFleetSource(w http.ResponseWriter, r *http.Request) {
 	for _, m := range machines {
 		read.machines[m.AgentID] = m
 	}
-	if in.SavedID != "" && !filtered {
+	// A caller who left part way makes every machine not heard from look like it failed.
+	if in.SavedID != "" && !filtered && r.Context().Err() == nil {
 		// Remember how each machine stood, so the Setups page can say which differ.
 		// A review of only some files would make every machine look different.
 		if err := s.st.SetSavedSetupMachinesFor(uid, saved.ID, savedMachineRows(read.machines, began), false); err != nil {

@@ -283,7 +283,7 @@ export async function steerFleetSetupBatch(batchId: string, step: 'abandon' | `m
 }
 /** A reviewed setup kept on the controller under a name; its text never comes back, only the names and sizes of its files. */
 /** How one machine stood the last time it was compared with a saved setup. `left_out` carries the code that says why it was not checked. */
-export type SavedFleetSetupMachine = { agentId: string; host: string; state: 'same' | 'differs' | 'left_out'; code: string; checkedAt: number }
+export type SavedFleetSetupMachine = { agentId: string; host: string; state: 'same' | 'differs' | 'left_out'; code: string; checkedAt?: number }
 export type SavedFleetSetup = { id: string; name: string; sourceHost: string; readAt: number; items: FleetSetupItem[]; forNewMachines: boolean; createdAt: number; updatedAt: number; machines: SavedFleetSetupMachine[]; newMachines?: { agentId: string; host: string }[] }
 /** Keep a held review under a name. A name already in use is a 409 `setup_saved_exists` unless `replace` is true. */
 export async function saveFleetSetup(readId: string, name: string, replace = false, signal?: AbortSignal): Promise<SavedFleetSetup> {

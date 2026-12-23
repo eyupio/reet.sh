@@ -125,12 +125,12 @@ func TestSavedSetupKeepsWhichMachinesDiffer(t *testing.T) {
 	if err != nil || len(one.Machines) != 2 || one.Machines[0].State != "same" || one.Machines[1].State != "left_out" || one.Machines[1].Code != "offline" {
 		t.Fatalf("update: %+v %v", one.Machines, err)
 	}
-	// With replace the setup's other rows go first.
+	// With replace the other machines' answers no longer hold, and have no date.
 	if err := s.SetSavedSetupMachinesFor(uid, saved.ID, []SavedSetupMachine{{AgentID: b.ID, State: "same"}}, true); err != nil {
 		t.Fatal(err)
 	}
 	one, _, _ = s.SavedSetupItemsFor(uid, saved.ID)
-	if len(one.Machines) != 1 || one.Machines[0].AgentID != b.ID || one.Machines[0].State != "same" || one.Machines[0].Code != "" {
+	if len(one.Machines) != 2 || one.Machines[0].Code != SavedSetupSavedOver || one.Machines[0].CheckedAt != 0 || one.Machines[1].AgentID != b.ID || one.Machines[1].State != "same" || one.Machines[1].Code != "" {
 		t.Fatalf("replace: %+v", one.Machines)
 	}
 	// A state outside the three is refused, another person's saved setup is not found.

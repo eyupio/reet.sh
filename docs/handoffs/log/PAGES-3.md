@@ -33,6 +33,9 @@ Setups part of the [plan](../../superpowers/plans/2026-12-23-lists-setups-skills
   (`setupMachinesChangedTx` in `internal/store`). So the page, another tab and MCP all say it was not checked. A failure
   counts unless the driver never sent the copy (`content_expired`, `apply_unsupported`), so a machine that refused a copy
   is not checked either. A machine without an answer keeps having none, and stays new.
+- Saving over a setup keeps a row for every machine it remembered, `left_out` with the code `saved_over` and no date,
+  so none of them is called new. The save's own review replaces the rows it answers.
+- A comparison whose caller left part way is not remembered, on the page's route or over MCP.
 - The page shows a machine as not checked when its comparison is older than the setup's `updatedAt`, and "compared" gives
   the oldest answer shown, as reviewing one machine renews only that machine's. A copy is dated too, and is not counted.
 - The page compares the setup a copy was made from again. If another setup is being compared then, it waits its turn.

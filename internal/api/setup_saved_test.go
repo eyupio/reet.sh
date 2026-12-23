@@ -1,9 +1,12 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -278,14 +281,98 @@ func TestSavedSetupRemembersWhichMachinesDiffer(t *testing.T) {
 	if got = savedMachines(t, f, saved.ID); len(got) != 4 {
 		t.Fatalf("a partial review dropped rows: %+v", got)
 	}
-	// Saving over "work" from a review of machine2 only starts from that review: the source and machine2 are left.
+	// Saving over "work" from a review of machine2 only answers for the source and machine2; the others' answers no longer hold.
 	over := f.review(t, 0, 2)
 	if w := f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/saved", fmt.Sprintf(`{"readId":%q,"name":"work","replace":true}`, over.ReadID)); w.Code != http.StatusCreated {
 		t.Fatalf("replace: %d %s", w.Code, w.Body.String())
 	}
 	got = savedMachines(t, f, saved.ID)
-	if len(got) != 2 || got["machine0"].State != "same" || got["machine2"].State != "same" {
+	if len(got) != 4 || got["machine0"].State != "same" || got["machine2"].State != "same" || got["machine1"].Code != store.SavedSetupSavedOver || got["machine3"].Code != store.SavedSetupSavedOver {
 		t.Fatalf("after saving over: %+v", got)
+	}
+}
+
+// Saving over a setup does not make the machines it remembered new again. Their
+// answers no longer hold, and carry no date until they are compared.
+func TestSetupSavedOverKeepsItsMachines(t *testing.T) {
+	f := setupFleetFixture(t, 4)
+	for i := range 4 {
+		f.connect(t, i, machine(planFor(false)))
+	}
+	saved := saveReview(t, f, f.review(t, 0, 1, 2), "work")
+	if w := f.request(t, f.cookie, http.MethodPatch, "/api/v2/setup/saved/"+saved.ID, `{"forNewMachines":true}`); w.Code != http.StatusOK {
+		t.Fatalf("offer: %d %s", w.Code, w.Body.String())
+	}
+	over := f.review(t, 0, 0)
+	if w := f.request(t, f.cookie, http.MethodPost, "/api/v2/setup/saved", fmt.Sprintf(`{"readId":%q,"name":"work","replace":true}`, over.ReadID)); w.Code != http.StatusCreated {
+		t.Fatalf("replace: %d %s", w.Code, w.Body.String())
+	}
+	body := f.request(t, f.cookie, http.MethodGet, "/api/v2/setup/saved", "").Body.String()
+	var list struct{ Saved []store.SavedSetup }
+	if err := json.Unmarshal([]byte(body), &list); err != nil || len(list.Saved) != 1 {
+		t.Fatalf("list: %v %s", err, body)
+	}
+	if got := list.Saved[0].NewMachines; len(got) != 1 || got[0].Host != "machine3" {
+		t.Fatalf("new machines: %+v", got)
+	}
+	got := savedMachines(t, f, saved.ID)
+	for _, host := range []string{"machine1", "machine2"} {
+		if m := got[host]; m.State != "left_out" || m.Code != store.SavedSetupSavedOver || m.CheckedAt != 0 {
+			t.Fatalf("%s: %+v", host, m)
+		}
+	}
+	if strings.Contains(body, `"checkedAt":0`) {
+		t.Fatalf("a date that is none was sent: %s", body)
+	}
+	listed, err := setupMCPAs(t, f, f.uid, "reet_list_setups", map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(listed)
+	if strings.Contains(string(raw), `"checked_at":0`) || !strings.Contains(string(raw), `"code":"saved_over"`) {
+		t.Fatalf("mcp: %s", raw)
+	}
+}
+
+// A caller who leaves part way through a comparison says nothing about the
+// machines that had not answered, so what was remembered stays.
+func TestSetupFleetComparisonLeftPartWayKeepsTheAnswers(t *testing.T) {
+	f := setupFleetFixture(t, 2)
+	leave := func() {}
+	f.connect(t, 0, machine(planFor(false)))
+	f.connect(t, 1, func(in terminalproto.SetupFleet) terminalproto.SetupFleetResult {
+		leave()
+		return machine(planFor(false))(in)
+	})
+	saved := saveReview(t, f, f.review(t, 0, 1), "work")
+	before := savedMachines(t, f, saved.ID)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	leave = func() { cancel(); time.Sleep(200 * time.Millisecond) }
+	r := httptest.NewRequest(http.MethodPost, "/api/v2/setup/fleet/source", strings.NewReader(fmt.Sprintf(`{"savedId":%q,"compare":true}`, saved.ID))).WithContext(ctx)
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Origin", "https://reet.example")
+	r.AddCookie(&http.Cookie{Name: sessionCookie, Value: f.cookie})
+	f.srv.ServeHTTP(httptest.NewRecorder(), r)
+	if after := savedMachines(t, f, saved.ID); !maps.Equal(before, after) {
+		t.Fatalf("page: %+v, was %+v", after, before)
+	}
+
+	// The same over MCP, where the call's context ends with its caller's: the
+	// browser's tool route and Gaffer. (The /mcp transport lets the call finish.)
+	user, ok, err := f.st.UserByID(f.uid)
+	if err != nil || !ok {
+		t.Fatalf("user: %v %v", ok, err)
+	}
+	ctx, cancel = context.WithCancel(context.Background())
+	called := false
+	leave = func() { called = true; cancel(); time.Sleep(200 * time.Millisecond) }
+	access := mcpAccess{User: user, Connection: store.MCPConnection{ID: 7, Scope: "read"}}
+	if _, err := f.srv.s.executeMCP(ctx, nil, access, "", "reet_compare_setup", map[string]any{"setup_id": saved.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if after := savedMachines(t, f, saved.ID); !called || !maps.Equal(before, after) {
+		t.Fatalf("mcp: called %v: %+v, was %+v", called, after, before)
 	}
 }
 

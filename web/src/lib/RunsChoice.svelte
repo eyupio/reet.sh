@@ -14,9 +14,9 @@
 {#if choice && !choice.offer}
  <p class="hint">{choice.why}</p>
 {:else if choice}
- <div class="field approvals" role="radiogroup" aria-labelledby={`${id}-runs-label`} aria-describedby={`${id}-runs-why`}>
+ <div class="field" role="radiogroup" aria-labelledby={`${id}-runs-label`} aria-describedby={`${id}-runs-why`}>
   <span class="legend" id={`${id}-runs-label`}>Runs</span>
-  <div class="approval-choices">
+  <div class="segmented">
    <label class:on={inVM}><input type="radio" name={`${id}-runs`} value="vm" checked={inVM} {disabled} onchange={() => onchange({ onMachine: false, from })} />In a reet microVM</label>
    {#if !choice.only}<label class:on={onMachine}><input type="radio" name={`${id}-runs`} value="machine" checked={onMachine} {disabled} onchange={() => onchange({ onMachine: true, from })} />On the machine</label>{/if}
   </div>
@@ -24,9 +24,9 @@
  </div>
  <!-- One source is no choice: it stays the value and the group is not drawn. -->
  {#if inVM && choice.sources.length > 1}
-  <div class="field approvals" role="radiogroup" aria-labelledby={`${id}-from-label`} aria-describedby={[...choice.sources.filter(source => source.off).map(source => `${id}-from-off-${source.id}`), describedby].filter(Boolean).join(' ') || undefined}>
+  <div class="field" role="radiogroup" aria-labelledby={`${id}-from-label`} aria-describedby={[...choice.sources.filter(source => source.off).map(source => `${id}-from-off-${source.id}`), describedby].filter(Boolean).join(' ') || undefined}>
    <span class="legend" id={`${id}-from-label`}>Code</span>
-   <div class="approval-choices">
+   <div class="segmented">
     {#each choice.sources as source (source.id)}
      <label class:on={from === source.id} class:off={!!source.off}><input type="radio" name={`${id}-from`} value={source.id} checked={from === source.id} disabled={disabled || !!source.off} onchange={() => onchange({ onMachine, from: source.id })} />{source.label}</label>
     {/each}
@@ -37,16 +37,10 @@
 {/if}
 
 <style>
- /* The label sits beside its choices: two short groups then take two rows, not four. */
+ /* The label sits beside its choices: two short groups then take two rows, not four. A form whose labels share a column
+    names its width. */
  .field { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; }
- .legend { min-width: 2.75rem; font-size: 0.875rem; font-weight: 600; color: var(--ink); }
+ .legend { box-sizing: border-box; width: var(--legend, 2.75rem); font-size: 0.875rem; font-weight: 600; color: var(--ink); }
+ .segmented { flex: 1 1 0; max-width: 360px; }
  .hint { flex: 1 0 100%; margin: 0; color: var(--muted); font-size: 0.875rem; line-height: 1.5; }
- .approval-choices { display: flex; gap: 8px; flex-wrap: wrap; }
- .approval-choices label { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); font-size: 0.875rem; cursor: pointer; }
- .approval-choices label.on { border-color: var(--accent); background: var(--tint); }
- .approval-choices label.off { opacity: .55; cursor: not-allowed; }
- .approval-choices label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
- @media (pointer: coarse) { .approval-choices label { min-height: 44px; } }
- /* Both choices on one row of a phone. */
- @media (max-width: 500px) { .approval-choices { gap: 6px; } .approval-choices label { padding-inline: 8px; } }
 </style>

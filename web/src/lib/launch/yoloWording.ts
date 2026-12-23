@@ -46,3 +46,24 @@ export function yoloModeMeaning(mode: string, name: string, legacy = false): str
   if (mode === 'agent') return `${name} decides for itself what needs your approval. YOLO is on, but it does not answer there: a request ${name} still raises is left to you.`
   return null
 }
+
+/**
+ * The start form's one line about approvals, true for the choice made. `name` is the agent's display name, `modes` the modes its chat
+ * descriptor lists on that machine.
+ */
+export function approvalsLine(tool: string, name: string, chat: boolean, yolo: boolean, modes?: readonly string[]): string {
+  if (!tool) return ''
+  if (yolo) {
+    if (tool !== 'codex') return `${name} edits files and runs commands without asking you.`
+    return chat ? 'reet says yes wherever Codex asks you. In “Let Codex decide”, a request Codex still raises is left to you.'
+      : 'Codex edits files and runs commands without asking you, and its sandbox is off.'
+  }
+  if (!chat) return `${name}'s own prompts apply.`
+  if (tool === 'cline') return 'Cline asks before it reads a file, edits one or runs a command.'
+  if (tool === 'antigravity') return `${name} follows its configured permission rules. Approval requests appear in the chat.`
+  if (tool !== 'codex') return `${name} asks before it edits a file or runs a command.`
+  if (!modes?.length) return 'Codex asks you according to its approvals mode, and in the mode where it decides for itself it may not ask at all.'
+  return codexModesPredate2x(modes)
+    ? 'Codex starts in the mode where it runs commands inside its sandbox and asks before one leaves it. You can switch it to let Codex decide for itself, in which case you may not be asked.'
+    : 'Codex starts read only and asks before it changes a file. You can switch it to change files in the folder without asking, or to let Codex decide for itself, in which case you may not be asked.'
+}

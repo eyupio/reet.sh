@@ -9,6 +9,8 @@
  let view=$state<'list'|'edit'|'delete'|'detail'>('list'),editing=$state<TerminalCommand|null>(null),name=$state(''),command=$state(''),description=$state(''),conflict=$state(false),search=$state<HTMLInputElement>()
  let menu=$state<{item:TerminalCommand;x:number;y:number}|null>(null),menuEl=$state<HTMLDivElement>(),menuTrigger=$state<HTMLElement|null>(null)
  let alive=true;const abort=new AbortController()
+// A desk's side panel lists them too (DeskPanel).
+ const changed=()=>dispatchEvent(new Event('reet:saved-commands'))
  const needsReview=(text:string)=>/[\r\n\t]/.test(text)
  const filtered=$derived(items.filter(item=>`${item.name} ${item.command} ${item.description}`.toLowerCase().includes(query.toLowerCase())))
  const valid=$derived(name.trim().length>0&&Array.from(name.trim()).length<=80&&command.trim().length>0&&new TextEncoder().encode(command).length<=16384&&Array.from(description).length<=500)
@@ -49,8 +51,8 @@
  function editFromMenu(){if(!menu)return;const item=menu.item;closeMenu(false);edit(item)}
  function askRemove(item:TerminalCommand){closeMenu(false);editing=item;error='';notice='';conflict=false;view='delete'}
  function removeFromMenu(){if(menu)askRemove(menu.item)}
- async function save(){if(busy||!valid)return;busy=true;error='';try{const result=await saveCommand({name,command,description},editing||undefined);if(!alive)return;items=[...items.filter(item=>item.id!==result.id),result].sort((a,b)=>a.name.localeCompare(b.name));view='list';notice='Saved to your account.'}catch(e){if(alive)failed(e)}finally{if(alive)busy=false}}
- async function remove(){if(busy||!editing)return;const item=editing;busy=true;error='';try{await removeCommand(item);if(!alive)return;items=items.filter(existing=>existing.id!==item.id);view='list';notice='Command removed.'}catch(e){if(alive)failed(e)}finally{if(alive)busy=false}}
+ async function save(){if(busy||!valid)return;busy=true;error='';try{const result=await saveCommand({name,command,description},editing||undefined);changed();if(!alive)return;items=[...items.filter(item=>item.id!==result.id),result].sort((a,b)=>a.name.localeCompare(b.name));view='list';notice='Saved to your account.'}catch(e){if(alive)failed(e)}finally{if(alive)busy=false}}
+ async function remove(){if(busy||!editing)return;const item=editing;busy=true;error='';try{await removeCommand(item);changed();if(!alive)return;items=items.filter(existing=>existing.id!==item.id);view='list';notice='Command removed.'}catch(e){if(alive)failed(e)}finally{if(alive)busy=false}}
  async function loadLatest(){const id=editing?.id;await refresh();const latest=items.find(item=>item.id===id);if(latest)edit(latest);else{view='list';error='This command is no longer in your library.'}}
  async function copy(text:string){try{await navigator.clipboard.writeText(text);notice='Command copied.'}catch{error='Clipboard access was denied. Select and copy the command text.'}}
 </script>

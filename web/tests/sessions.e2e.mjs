@@ -17,8 +17,8 @@ const report = cpu => ({cpuPercent:{value:cpu},memory:{totalBytes:{value:4},avai
 const caps = os => ({protocolVersion:1,os,osUser:'dev',terminalEnabled:true,terminalControl:true,healthEnabled:true,readiness:'ready',launch:true,tools:['claude','codex'],worktree:true,browse:true,branches:true,agentsV2:true})
 // studio and server report now; desk does not.
 const health = () => ({serverNow:Date.now(),machines:[
- {agentId:'a1',host:'studio',state:'connected',capabilities:caps('linux'),connection:{connected:true,reportFresh:true,missedProbes:0,reconnects:0,path:'direct',report:report(38)}},
- {agentId:'a2',host:'server',state:'connected',capabilities:caps('linux'),connection:{connected:true,reportFresh:true,missedProbes:0,reconnects:0,path:'direct',report:report(12)}},
+ {agentId:'a1',host:'studio',state:'connected',capabilities:caps('linux'),connection:{connected:true,reportFresh:true,reportAt:Date.now(),missedProbes:0,reconnects:0,path:'direct',report:report(38)}},
+ {agentId:'a2',host:'server',state:'connected',capabilities:caps('linux'),connection:{connected:true,reportFresh:true,reportAt:Date.now(),missedProbes:0,reconnects:0,path:'direct',report:report(12)}},
  {agentId:'a3',host:'desk',state:'unreachable',capabilities:caps('darwin'),connection:{connected:false,reportFresh:false,missedProbes:4,reconnects:2,path:'direct'}},
 ]})
 const tmachines = [
@@ -55,7 +55,7 @@ const sync = () => ({environments:[],machines:[],agents:[{id:'a1',host:'studio',
 const changedPaths = Array.from({length:23}, (_, i) => i < 3 ? ['internal/terminalproto/browse.go','internal/terminalhost/browse.go','docs/terminal-launch.md'][i] : `web/src/file${i}.ts`)
 
 async function open(options={}) {
- const box = {sessions:options.sessions ?? sessions(), projects:options.projects ?? projects(), fail:false, writes:[], commands:[], hold:null, status:[], sockets:[], lists:0,
+ const box = {sessions:options.sessions ?? sessions(), projects:options.projects ?? projects(), fail:false, writes:[], commands:[], hold:null, status:[], sockets:[], lists:0, creates:[], starting:null, refuse:null, elsewhere:new Set(),
   desks:options.desks ?? [], desksFail:!!options.desksFail}
  const routes = {
   '/api/v2/sync/skills': {active:1,activity:[],work:{},machines:[{agentId:'a1',host:'studio',state:'ok',lastSeen:Date.now()-3*MIN,failed:[],waiting:[]}]},
@@ -63,7 +63,19 @@ async function open(options={}) {
   '/api/v2/gaffer/outcomes': () => ({outcomes: options.outcomes ?? []}),
   '/api/v2/machines/health': () => box.fail ? {status:500,json:{error:'down'}} : health(),
   '/api/v2/terminal/machines': () => box.fail ? {status:500,json:{error:'down'}} : {machines:options.machines ?? tmachines},
-  '/api/v2/terminal/sessions': async () => { box.lists++; if (box.hold) await box.hold; return box.fail ? {status:500,json:{error:'down'}} : {sessions:box.sessions} },
+  '/api/v2/terminal/sessions': async request => {
+   // A shell asked for: refused as `box.refuse` says, held while `box.starting` is unsettled, else it joins the list.
+   if (request.method() === 'POST') {
+    const body = request.postDataJSON()
+    box.creates.push(body)
+    if (box.starting) await box.starting
+    const refused = box.refuse?.(body)
+    if (refused) return refused
+    const made = session(`made${box.creates.length}`, body.agentId, body.title, 0, {createdAt:Date.now(),updatedAt:Date.now(),...(body.dir ? {dir:body.dir} : {})})
+    box.sessions = [made, ...box.sessions]
+    return made
+   }
+   box.lists++; if (box.hold) await box.hold; return box.fail ? {status:500,json:{error:'down'}} : {sessions:box.sessions} },
   '/api/v2/terminal/commands': request => {
    if (request.method() === 'GET') return {commands:box.commands}
    const item = {...request.postDataJSON(), id:`c${box.commands.length + 1}`, revision:1}
@@ -84,7 +96,17 @@ async function open(options={}) {
   if (location.search.includes('session=')) localStorage.setItem('reet-terminal-layout:1:context', JSON.stringify({open:true,width:320}))
  })
  // An open session's terminal: a ticket, then a socket that says it is ready.
- await opened.context.routeWebSocket('**/api/v2/terminal/socket', socket => { box.sockets.push(socket); socket.onMessage(message => { if (typeof message === 'string' && JSON.parse(message).ticket) { socket.send('{"type":"ready"}'); socket.send(Buffer.from('ready> ')) } }) })
+ await opened.context.routeWebSocket('**/api/v2/terminal/socket', socket => {
+  box.sockets.push(socket)
+  socket.sizes = []
+  socket.typed = ''
+  socket.onMessage(message => {
+   if (typeof message !== 'string') { socket.typed += Buffer.from(message).toString(); return }
+   const {ticket, type, cols, rows} = JSON.parse(message)
+   if (type === 'resize') socket.sizes.push(`${cols}x${rows}`)
+   if (ticket) { socket.session = ticket.replace('sessions-fixture-', ''); socket.send('{"type":"ready"}'); socket.send(Buffer.from('ready> ')) }
+  })
+ })
  // A Gaffer chat's stream: window.__chatStream.emit(type, data) plays the controller's events into the open chat. With
  // chatHold the stream stays connecting until window.__chatStream.start(...events) opens it and replays those events.
  if (options.chat) await opened.page.addInitScript(hold => {
@@ -111,7 +133,11 @@ async function open(options={}) {
  })
  await opened.page.route('**/api/v2/terminal/sessions/*/*', async route => {
   const request = route.request(), parts = new URL(request.url()).pathname.split('/'), id = decodeURIComponent(parts.at(-2)), kind = parts.at(-1)
-  if (kind === 'attachments') return route.fulfill({json:{ticket:'sessions-fixture-ticket01'}})
+  if (kind === 'attachments') {
+   if (box.elsewhere.has(id) && !request.postDataJSON().takeover) return route.fulfill({status:409, json:{error:'attached elsewhere'}})
+   box.elsewhere.delete(id)
+   return route.fulfill({json:{ticket:`sessions-fixture-${id}`}})
+  }
   box.writes.push({kind,id,body:request.postDataJSON()})
   // A switch between Gaffer and the OpenCode TUI: the test's own answer (box.mode), else done (204) and the row follows.
   if (kind === 'mode') {
@@ -775,7 +801,7 @@ try {
    await page.goto(`${base}/sessions?view=terminal`)
    const resume = page.getByLabel('Running sessions').getByRole('button').filter({hasText:'Watch the deploy'})
    await tone(resume.locator('.status-mark'))
-   await expect(resume.locator('.status-ring, .ended-dot')).toHaveCount(0)
+   await expect(resume.locator('.status-ring, .dot')).toHaveCount(0)
    await expect(resume).toContainText('Stopped waiting')
    await expect(resume.locator('.vh')).toHaveText(`. ${line}`)
    await shot(page.getByLabel('Running sessions'),'resume-list')
@@ -961,11 +987,191 @@ try {
   await expect(newSession.getByRole('button',{name:'Agent session'})).toBeVisible()
   await expect(newSession.getByRole('button',{name:'Terminal session'})).toBeVisible()
   await newSession.getByRole('button',{name:'← Back',exact:true}).click()
-  // Open tabs are held in memory. Return markers store only time and sequence, with ids in their keys.
-  expect(await page.evaluate(() => Object.keys(sessionStorage).every(k => k.startsWith('reet-session-visit:')))).toBe(true)
+  // Open tabs are kept for this browser tab as ids alone. Return markers store only time and sequence, with ids in their keys.
+  const kept = await page.evaluate(() => Object.entries(sessionStorage).filter(([k]) => !k.startsWith('reet-session-visit:')))
+  expect(kept.map(([k]) => k.split(':')[0])).toEqual(['reet-session-tabs'])
+  for (const id of JSON.parse(kept[0][1])) expect(id).toMatch(/^s\d+$/)
   const stored = await page.evaluate(() => Object.entries(localStorage).map(([k,v]) => k + '=' + v).join('\n'))
   for (const word of ['s1','s2','s4','Refactor','browse','tabs']) expect(stored).not.toContain(word)
   expect(new URL(page.url()).searchParams.get('session')).toBe('s2')
+  expect(errors).toEqual([])
+  await context.close()
+ }
+
+ // Sessions in the terminal client's frame, as a desk is: the panel of machines from the top bar down to the status bar,
+ // one row of open sessions, one for the session and its tools, then the terminal.
+ const shell = (over={}) => session('sh1','a1','platform shell',5*MIN,{dir:'/home/dev/platform',...over})
+ const bar = page => page.locator('.status-bar')
+ const machinesOf = page => page.locator('#terminal-sessions').getByRole('region',{name:'Machines'})
+ if (run('the terminal client frame')) {
+  for (const theme of ['light','dark']) {
+   const {context,page,errors} = await open({width:1440,height:900,theme,sessions:[shell(),...sessions()]})
+   await page.goto(`${base}/sessions?agent=a1&session=s2`)
+   await expect(page.locator('.pane')).toHaveAttribute('data-connection-state','live')
+   const top = await page.locator('.pane .xterm-screen').evaluate(el => Math.round(el.getBoundingClientRect().top))
+   expect(top, 'terminal text starts at').toBeLessThanOrEqual(150)
+   // One toolbar, with the terminal's tools; the terminal draws no header, tools or footer of its own while it is live.
+   await expect(page.getByRole('toolbar')).toHaveCount(1)
+   const tools = page.getByRole('toolbar',{name:'Terminal tools for Add browse-v1 protocol'})
+   for (const name of ['Search','Compose','Saved commands','Recent history']) await expect(tools.getByRole('button',{name,exact:true})).toBeEnabled()
+   await expect(page.locator('.terminal-toolbar')).toHaveCount(0)
+   await expect(page.locator('.pane > header, .pane > footer')).toHaveCount(0)
+   await expect(screen(page).locator('.sub')).toHaveText('Claude Code on studio · sonnet · started 2 hours ago')
+   // The status bar: where typing goes, that machine's readings, how approvals are answered, and the connection.
+   await expect(bar(page).locator('.host')).toHaveText('studio')
+   await expect(bar(page).locator('.folder')).toHaveText('~/.reet/worktrees/reet/reet/0f1e2d3c4b5a6978')
+   await expect(bar(page)).toContainText('CPU 38%')
+   await expect(bar(page)).toContainText('Approvals: Ask me')
+   await expect(bar(page)).toContainText('Live')
+   const [panelBox,rowBox,barBox] = [await page.locator('#terminal-sessions').boundingBox(), await page.locator('.workspace-toolbar').boundingBox(), await bar(page).boundingBox()]
+   expect(Math.abs(panelBox.y-rowBox.y), 'the panel starts level with the row').toBeLessThanOrEqual(1)
+   expect(Math.abs(panelBox.y+panelBox.height-barBox.y), 'the panel ends at the status bar').toBeLessThanOrEqual(1)
+   expect(rowBox.x, 'the row stands beside the panel').toBeGreaterThanOrEqual(panelBox.x+panelBox.width)
+   expect([Math.round(rowBox.height),Math.round((await screen(page).locator('.identity-row').boundingBox()).height),Math.round(barBox.height)]).toEqual([45,44,30])
+   // The rest of the terminal's tools are in words in the session's menu, with what the terminal's own header held.
+   await page.getByRole('button',{name:'Session actions',exact:true}).click()
+   for (const name of ['Earlier output','Copy','Copy the screen','Select text','Paste','Interrupt','Prompts','Appearance','Maximise','Disconnect','Help & shortcuts']) await expect(actions(page).getByRole('button',{name,exact:true})).toBeVisible()
+   await actions(page).getByRole('button',{name:'Interrupt',exact:true}).click()
+   await expect(actions(page)).toHaveCount(0)
+   await expect.poll(() => page.evaluate(() => document.activeElement?.className)).toContain('xterm-helper-textarea')
+   // A plain shell has no agent, so nothing about approvals.
+   await machinesOf(page).getByRole('button',{name:'Open platform shell'}).click()
+   await expect(bar(page).locator('.folder')).toHaveText('~/platform')
+   await expect(bar(page)).toContainText('Live')
+   await expect(bar(page)).not.toContainText('Approvals')
+   await expect(screen(page).locator('.sub')).toHaveText('Shell on studio · started 2 hours ago')
+   if (shots) { await mkdir(shots,{recursive:true}); await page.screenshot({path:`${shots}/session-frame-${theme}.png`}) }
+   expect(errors).toEqual([])
+   await context.close()
+  }
+ }
+
+ if (run('a terminal says why it stopped, and nothing moves while it reconnects')) {
+  const {context,page,errors,box} = await open({width:1440,height:900,sessions:[shell(),...sessions()]})
+  await page.goto(`${base}/sessions?agent=a1&session=sh1`)
+  const pane = page.locator('.pane'), head = pane.locator(':scope > header')
+  await expect(pane).toHaveAttribute('data-connection-state','live')
+  const screenBox = () => pane.locator('.xterm-screen').evaluate(el => { const b = el.getBoundingClientRect(); return [Math.round(b.top),Math.round(b.height)] })
+  const before = await screenBox()
+  // A dropped connection: the word and Retry now stand over the corner, so the shell keeps its size, and it comes back alone.
+  let release
+  box.hold = new Promise(resolve => { release = resolve })
+  await box.sockets.at(-1).close()
+  await expect(head.getByRole('button',{name:'Retry now'})).toBeVisible()
+  await expect(bar(page)).toContainText('Reconnecting')
+  expect(await screenBox()).toEqual(before)
+  box.hold = null; release()
+  await expect(pane).toHaveAttribute('data-connection-state','live')
+  await expect(head).toHaveCount(0)
+  expect(await screenBox()).toEqual(before)
+  // Coming back asks for one repaint, a row less and then the same size again. Any other size would be a shell resized.
+  const rows = await pane.locator('.xterm-rows > div').count()
+  await expect.poll(() => box.sockets.at(-1).sizes.map(size => Number(size.split('x')[1]))).toEqual([rows-1,rows])
+  // Disconnect is in the menu; the header is back with the way to return.
+  await page.getByRole('button',{name:'Session actions',exact:true}).click()
+  await actions(page).getByRole('button',{name:'Disconnect',exact:true}).click()
+  await expect(head).toContainText('Disconnected')
+  // Taken over in another window: the header says so, and Continue here brings it back.
+  box.elsewhere.add('sh1')
+  await head.getByRole('button',{name:'Reconnect',exact:true}).click()
+  await expect(head).toContainText('Open elsewhere')
+  await expect(bar(page)).toContainText('Open elsewhere')
+  await head.getByRole('button',{name:'Continue here'}).click()
+  await expect(pane).toHaveAttribute('data-connection-state','live')
+  await expect(head).toHaveCount(0)
+  // Maximised it stands alone, so it has its own header and tools until it is put back.
+  await pane.locator('.xterm-screen').click()
+  await page.keyboard.press('Alt+Shift+M')
+  await expect(pane).toHaveClass(/maximised/)
+  await expect(head).toBeVisible()
+  await expect(pane.locator('.terminal-toolbar')).toBeVisible()
+  await page.keyboard.press('Alt+Shift+M')
+  await expect(head).toHaveCount(0)
+  expect(errors).toEqual([])
+  await context.close()
+ }
+
+ if (run('a machine in the panel opens a shell')) {
+  const {context,page,errors,box} = await open({width:1440,height:900,sessions:[shell(),...sessions()]})
+  await page.goto(`${base}/sessions?agent=a2&session=s4`)
+  const machines = machinesOf(page)
+  await expect(machines.getByRole('button',{name:/^New shell on /})).toHaveCount(3)
+  // Two quick presses start one shell. With no folder used there yet it opens in the home folder.
+  let let_go
+  box.starting = new Promise(resolve => { let_go = resolve })
+  const server = machines.getByRole('button',{name:'New shell on server'})
+  await server.click()
+  await expect(server).toHaveAttribute('aria-busy','true')
+  await server.click()
+  box.starting = null; let_go()
+  await expect(page).toHaveURL(/session=made1/)
+  await expect(page.locator('.pane')).toHaveAttribute('data-connection-state','live')
+  expect(box.creates.map(c => [c.agentId,c.dir ?? ''])).toEqual([['a2','']])
+  // Its tab closed, the shell runs on and is found again under its machine.
+  await page.getByRole('navigation',{name:'Open sessions'}).getByRole('button',{name:'Close Terminal',exact:true}).click()
+  await expect(page).not.toHaveURL(/session=made1/)
+  const again = machines.getByRole('list',{name:'Shells on server'}).getByRole('button',{name:'Open Terminal'})
+  await again.click()
+  await expect(page).toHaveURL(/session=made1/)
+  expect(box.writes.filter(w => w.kind === 'end')).toEqual([])
+  // A machine used before opens in the folder last used there; when that folder has gone, in the home folder, and says so.
+  box.refuse = body => body.dir ? {status:422,json:{error:'That folder is not there any more.',code:'folder_gone'}} : null
+  await machines.getByRole('button',{name:'New shell on studio'}).click()
+  await expect(page).toHaveURL(/session=made3/)
+  expect(box.creates.slice(1).map(c => [c.agentId,c.dir ?? ''])).toEqual([['a1','/home/dev/platform'],['a1','']])
+  await expect(page.getByText('That folder could not be opened, so this shell is in the home folder.')).toBeVisible()
+  // One that is not connected says why and starts nothing.
+  await machines.getByRole('button',{name:'New shell on desk'}).click()
+  await expect(page.getByRole('alert')).toContainText('desk')
+  expect(box.creates).toHaveLength(3)
+  expect(errors).toEqual([])
+  await context.close()
+ }
+
+ if (run('a panel row gives the title its whole width')) {
+  const {context,page,errors} = await open({width:1440,height:900,defaultGroup:true})
+  await page.goto(`${base}/sessions?agent=a1&session=s2`)
+  const row = sidebarRow(page,'Refactor the store layer'), name = row.locator('strong')
+  expect(await name.evaluate(el => el.scrollWidth <= el.clientWidth), 'the title is not cut').toBe(true)
+  // Running is what the dot says; any other state is in words. The line is one line beside its Terminal mark.
+  await expect(row.locator('small')).toHaveText('studio',{ignoreCase:true})
+  await expect(row).toHaveAccessibleName(/Running/i)
+  await expect(sidebarRow(page,'Docs pass').locator('small')).toContainText('studio · exited',{ignoreCase:true})
+  expect((await row.locator('small').boundingBox()).height, 'one line').toBeLessThan(26)
+  const [title,facts] = [await name.boundingBox(), await row.locator('small').boundingBox()]
+  expect(facts.y, 'machine and state stand under the title').toBeGreaterThanOrEqual(title.y+title.height-1)
+  // Where the panel is narrow the mark goes under the machine's name, which is never broken inside a word.
+  await page.setViewportSize({width:800,height:1000})
+  await expect.poll(async () => (await row.boundingBox()).width).toBeGreaterThan(0)
+  await page.addStyleTag({content:'.session-row{max-width:150px}'})
+  expect(await row.locator('small').evaluate(el => { const r = document.createRange(); r.selectNodeContents(el); return new Set([...r.getClientRects()].map(b => Math.round(b.top))).size }), 'the machine is on one line').toBe(1)
+  // Its menu button waits for the pointer or the keyboard, and takes no room from the title.
+  const menu = page.getByRole('button',{name:'Actions for Refactor the store layer'})
+  await expect(menu).toHaveCSS('opacity','0')
+  await row.hover()
+  await expect(menu).toHaveCSS('opacity','1')
+  expect(errors).toEqual([])
+  await context.close()
+ }
+
+ if (run('the row acts on the main terminal while one is open beside it')) {
+  const {context,page,errors,box} = await open({width:1440,height:900,sessions:[shell(),...sessions()]})
+  await context.grantPermissions(['clipboard-read','clipboard-write'])
+  await page.goto(`${base}/sessions?agent=a1&session=sh1`)
+  await expect(page.locator('.pane')).toHaveAttribute('data-connection-state','live')
+  await page.getByRole('button',{name:'Session actions',exact:true}).click()
+  await actions(page).getByRole('button',{name:'Terminal beside'}).click()
+  const beside = page.locator('.side-terminal .pane')
+  await expect(beside).toHaveAttribute('data-connection-state','live')
+  await expect(beside.locator('.terminal-toolbar')).toBeVisible()
+  await beside.locator('.xterm-screen').click()
+  await page.evaluate(() => navigator.clipboard.writeText('uptime'))
+  await page.getByRole('button',{name:'Session actions',exact:true}).click()
+  await actions(page).getByRole('button',{name:'Paste',exact:true}).click()
+  const typed = id => box.sockets.filter(s => s.session === id).map(s => s.typed).join('')
+  await expect.poll(() => typed('sh1')).toContain('uptime')
+  expect(typed('made1')).not.toContain('uptime')
+  await expect(bar(page).locator('.folder')).toHaveText('~/platform')
   expect(errors).toEqual([])
   await context.close()
  }
@@ -1117,14 +1323,14 @@ try {
   await expect(other).toHaveAttribute('title','This session started in the agent’s TUI, so a chat cannot pick up its conversation.')
   await expect(page.locator('.pane')).toBeVisible()
   // The header: agent · model · started, the state in words with its source, and no step count or progress bar (R10).
-  await expect(screen(page).locator('.sub')).toHaveText('Claude Code · sonnet · started 2 hours ago')
+  await expect(screen(page).locator('.sub')).toHaveText('Claude Code on studio · sonnet · started 2 hours ago')
   const pill = screen(page).locator('.pill')
   await expect(pill).toContainText('Running')
   await expect(pill).toHaveAttribute('title',"From the session's state")
   await expect(screen(page).locator('progress, [role=progressbar]')).toHaveCount(0)
   await expect(screen(page)).not.toContainText(/Step \d/)
   await expect(screen(page).getByRole('group',{name:'Approvals'})).toHaveCount(0)
-  await expect(screen(page).locator('.approvals')).toHaveText('Approvals: Ask me')
+  await expect(bar(page).locator('.approvals')).toHaveText('Approvals: Ask me')
   await expect(panel(page).locator('.decisions')).toHaveText('Asked in the terminal.')
   // Management actions remain reachable in the named actions sheet.
   await expect(screen(page).getByRole('button',{name:'Rename…',exact:true})).toBeVisible()
@@ -1260,7 +1466,7 @@ try {
   await expect(pill).toHaveText(/^Working\W*from terminal activity$/)
   // The Approvals line and the decisions follow the new mode: the terminal's own line, asked in the terminal.
   await expect(screen(page).getByRole('group',{name:'Approvals'})).toHaveCount(0)
-  await expect(screen(page).locator('.approvals')).toHaveText('Approvals: Ask me')
+  await expect(bar(page).locator('.approvals')).toHaveText('Approvals: Ask me')
   await expect(panel(page).locator('.decisions')).toHaveText('Asked in the terminal.')
   // And back: Gaffer loads the conversation again.
   box.mode = null
@@ -1453,7 +1659,7 @@ try {
    const besideName = async (row, name, where) => {
     const title = row.locator(name), mark = row.locator('.iface')
     expect(await title.evaluate(el => el.scrollWidth > el.clientWidth), `${where}: the long title is clipped at ${width}px`).toBe(true)
-    expect(await mark.evaluate(el => !el.closest('.title, .ended-name')), `${where}: the mark is not inside the clipped name`).toBe(true)
+    expect(await mark.evaluate((el, name) => !el.closest(name), name), `${where}: the mark is not inside the clipped name`).toBe(true)
     const [t, m] = [await title.boundingBox(), await mark.boundingBox()]
     expect(m.x, `${where}: the mark starts after the name's box at ${width}px`).toBeGreaterThanOrEqual(t.x + t.width - 1)
     expect(m.width, `${where}: the mark keeps its width at ${width}px`).toBeGreaterThan(30)
@@ -1492,7 +1698,7 @@ try {
    }
    // The workspace's sessions panel, docked on a desktop and a drawer on a phone; its row's name says it too.
    await page.goto(`${base}/sessions?agent=a1&session=s9`)
-   if (phone) await page.locator('.workspace-actions').getByRole('button',{name:/^(Sessions|Show sessions)/}).click()
+   if (phone) await page.getByRole('button',{name:'Sessions panel',exact:true}).click()
    const side = page.getByRole('navigation',{name:'Terminal sessions'})
    await marked(side.locator('button.session-row').filter({hasText:'Chat about the store'}), 'Chat', 'Sessions panel')
    await marked(side.locator('button.session-row').filter({hasText:'Refactor the store layer'}), 'Terminal', 'Sessions panel')
@@ -1506,7 +1712,7 @@ try {
    await marked(resume.getByRole('button').filter({hasText:'Refactor the store layer'}), 'Terminal', 'Resume list')
    const longResume = resume.getByRole('button').filter({hasText:LONG})
    await marked(longResume, 'Chat', 'Resume list')
-   await besideName(longResume, '.ended-name', 'Resume list')
+   await besideName(longResume, '.name', 'Resume list')
    await noSideways('Resume list')
    expect(errors).toEqual([])
    await context.close()
@@ -1659,7 +1865,7 @@ try {
   await panel(page).getByText('Skills & session decisions',{exact:true}).click()
   await expect(panel(page).locator('.decisions')).toContainText('YOLO: the agent asked not to be prompted; the launch is audited.')
   await expect(panel(page).locator('.decisions').getByRole('link')).toHaveAttribute('href','/activity')
-  await expect(screen(page).locator('.approvals')).toHaveText('Approvals: YOLO')
+  await expect(bar(page).locator('.approvals')).toHaveText('Approvals: YOLO')
   // A session that is not YOLO says the terminal asks.
   await sidebarRow(page, 'Add browse-v1 protocol').click()
   await openActions(page)

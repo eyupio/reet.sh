@@ -7,6 +7,7 @@
   import { listDesks, type DeskSummary } from './lib/desks/api'
   import { syncRedirect } from './lib/sync/legacyRoutes'
   import { PAGE_GROUP } from './lib/shell/pageNav'
+  import { paletteHost } from './lib/shell/paletteHost.svelte'
   import { onAttentionChanged, signalAttentionChanged } from './lib/attentionSignal'
   import { listFolderProjects, markSessionSeen, sessionHref, terminalMachines, terminalSessions, listProjectWork, type FolderProject, type ProjectWork } from './lib/terminal/api'
   import { sessionOwners, titleWithAttention } from './lib/home'
@@ -304,6 +305,8 @@
     for (const host of new Set(shelfMachines.map(machine => machine.host))) items.push({ kind: 'machine', label: host, detail: 'Machine', href: `/machines?machine=${encodeURIComponent(host)}` })
     return items
   })
+  paletteHost.jump = jumpItems
+  $effect(() => { paletteHost.live = jumpLive })
 
   function fail(e: unknown) {
     if (e instanceof UnauthorizedError) {
@@ -832,7 +835,7 @@
     {#await pages.Desks()}
       <RouteSkeleton variant={deskOpen ? 'workspace' : 'cards'} />
     {:then { default: Page }}
-      <Page userId={currentUser?.id ?? 0} onsignedout={fail} onscreen={open => (deskOpen = open)} />
+      <Page nav={barTabs} userId={currentUser?.id ?? 0} onsignedout={fail} onscreen={open => (deskOpen = open)} />
     {:catch}
       <PageLoadError />
     {/await}
@@ -1053,6 +1056,6 @@
     .site-nav a { flex: none; justify-content: center; border: 1px solid var(--line); }
   }
   @media (pointer: coarse) { .site-nav a, .entry-link { min-height: 44px; } }
-  main.terminal-layout { max-width: none; padding: 8px 12px; min-height: 0; flex: 1; }
+  main.terminal-layout { max-width: none; padding: 0; min-height: 0; flex: 1; }
   @media(max-width: 700px) { main.terminal-layout { padding: 4px 8px; } }
 </style>

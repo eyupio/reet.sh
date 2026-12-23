@@ -1,5 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
+  import { get } from 'svelte/store'
+  import { fontFor, LINE_HEIGHT, look } from '../terminal/appearance'
   import { initialFontSize, PHONE_TOUCH } from '../terminal/sizing'
   import { clamp, fits, layout, leaves, separators, setRatio, type Rect, type Split, type Tab } from './tree'
 
@@ -49,14 +51,13 @@
 
   /** One terminal cell in pixels, for the terminal's font size as this browser has it. */
   function cell(): { w: number; h: number } {
-    let size = 14
-    try { size = initialFontSize(localStorage.getItem('reet-terminal-font'), matchMedia(PHONE_TOUCH).matches) } catch { /* the default size */ }
+    const { font, spacing } = get(look), size = font ?? initialFontSize(null, matchMedia(PHONE_TOUCH).matches)
     const ctx = document.createElement('canvas').getContext('2d')
     if (!ctx) return { w: size * 0.6, h: size * 1.2 }
-    ctx.font = `${size}px "DejaVu Sans Mono", "SFMono-Regular", Consolas, monospace`
+    ctx.font = `${size}px ${fontFor('tight')}`
     const m = ctx.measureText('W')
     const h = (m.fontBoundingBoxAscent ?? size * 0.95) + (m.fontBoundingBoxDescent ?? size * 0.25)
-    return { w: m.width, h: Math.ceil(h) }
+    return { w: m.width, h: Math.floor(Math.ceil(h) * LINE_HEIGHT[spacing]) }
   }
   /** Whether a pane at this place still holds 20 × 8 cells once its own chrome is taken off. */
   function roomy(r: Rect, c = cell()): boolean {

@@ -206,7 +206,23 @@ test('a machine card says plainly when the terminal list does not know the machi
   assert.equal(readiness(undefined), 'Choose an enrolled machine.')
 })
 
-const { terminalShortcut } = await import(url(transpile('keyboard')))
+const shortcutsURL = url(transpile('shortcuts').replace("'svelte/store'", JSON.stringify(import.meta.resolve('svelte/store'))))
+const { defaults: defaultKeys } = await import(shortcutsURL)
+const { terminalShortcut } = await import(url(transpile('keyboard').replace("'./shortcuts'", `'${shortcutsURL}'`)))
+test('a Copy or Search that has been changed is on its own key alone, and copying selected text stays', () => {
+  const key = (name, code, changes = {}) => ({ type:'keydown',key:name,code,ctrlKey:true,metaKey:false,shiftKey:true,altKey:false,...changes })
+  const now = {...defaultKeys(false),copy:{ctrl:false,alt:true,shift:true,meta:false,code:'KeyC'},search:{ctrl:true,alt:false,shift:true,meta:false,code:'KeyG'}}
+  assert.equal(terminalShortcut(key('Ç','KeyC',{ctrlKey:false,altKey:true}),false,false,now),'copy')
+  assert.equal(terminalShortcut(key('g','KeyG'),false,false,now),'search')
+  assert.equal(terminalShortcut(key('c','KeyC'),true,false,now),'terminal')
+  assert.equal(terminalShortcut(key('f','KeyF'),false,false,now),'terminal')
+  assert.equal(terminalShortcut(key('c','KeyC',{shiftKey:false}),true,false,now),'copy')
+  assert.equal(terminalShortcut(key('c','KeyC',{shiftKey:false}),false,false,now),'terminal')
+  assert.equal(terminalShortcut(key('g','KeyG',{type:'keyup'}),false,false,now),'terminal')
+  // Where they come, both are found by letter: another keyboard layout has C and F on other keys.
+  assert.equal(terminalShortcut(key('c','KeyI'),false,false),'copy')
+  assert.equal(terminalShortcut(key('f','KeyY'),false,false),'search')
+})
 test('terminal shortcuts preserve interrupts and editor keys while using native paste exactly once', () => {
   const key = (name, changes = {}) => ({ type:'keydown',key:name,ctrlKey:true,metaKey:false,shiftKey:false,altKey:false,...changes })
   assert.equal(terminalShortcut(key('c'),false,false),'terminal')

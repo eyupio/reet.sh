@@ -26,7 +26,7 @@ test('width clamps 240..480', () => {
   assert.equal(p.clampPanelWidth(Number.NaN, 1400), p.PANEL_DEFAULT)
   // An unmeasured container (0) only has the absolute limits.
   assert.equal(p.clampPanelWidth(470, 0), 470)
-  assert.equal(p.PANEL_DEFAULT, 280)
+  assert.equal(p.PANEL_DEFAULT, 248)
   assert.equal(p.MINI_WIDTH, 64)
 })
 
@@ -95,11 +95,11 @@ test('a tablet docks by default from 768 px: no saved Keep open means on there, 
   assert.equal(p.panelDocks(834, p.readLayout('{"open":true,"mode":"full","width":280,"pinned":false}').pinned), false)
   assert.equal(p.defaultPanelWidth(834), 240)
   assert.equal(p.defaultPanelWidth(959), 240)
-  assert.equal(p.defaultPanelWidth(960), 280)
-  assert.equal(p.defaultPanelWidth(1360), 280)
+  assert.equal(p.defaultPanelWidth(960), 248)
+  assert.equal(p.defaultPanelWidth(1360), 248)
   // The default stores no Keep open: it stays decided by the screen until the person chooses.
   assert.deepEqual(p.defaultLayout(834), { open: true, mode: 'full', width: 240 })
-  assert.deepEqual(p.defaultLayout(1360), { open: true, mode: 'full', width: 280 })
+  assert.deepEqual(p.defaultLayout(1360), { open: true, mode: 'full', width: 248 })
 })
 
 test('expanding the rail on a tablet or desktop keeps the panel docked (Keep open turns on)', () => {

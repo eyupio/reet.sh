@@ -96,8 +96,9 @@ ended, or one on an older machine, offers **Continue in Gaffer with history…**
 conversation into a new session row. The conditions, deadlines and limits are in
 [structured sessions](https://github.com/eyupio/reet.sh/blob/main/docs/structured-sessions.md).
 
-For a plain shell, **New session**, the workspace’s **✦ Start a new Terminal session**, and the
-sidebar machine menu’s **Terminal** open the terminal settings page. Choose its machine, enter an
+For a plain shell, press a machine in the Sessions panel or its card on the start page: it starts there at once, in
+the folder last used. To choose the folder, **New session** and **In a folder…** in the machine's menu open the
+terminal settings page. Choose its machine, enter an
 absolute folder path (or leave it empty for that machine’s home folder), and, if you like, name the
 session before pressing **New terminal**. Left empty, the name is Terminal, followed by the folder’s last
 part when you chose one (Terminal · api); the field shows it as you type the folder. Changing draft settings or closing the page leaves the current session
@@ -114,9 +115,8 @@ account; the controller and machines no longer count live sessions.
 ## Where to start it
 
 - **Sessions → New agent session.** It appears under **Your sessions** in the sessions sidebar,
-  in a machine's menu next to **New terminal**, and as **✦ Start a new agent session** in the empty
-  or ended workspace beside **✦ Start a new Terminal session** and, where the account has
-  Gaffer, **✦ New Factory outcome**. Each opens a full page with Back and Cancel.
+  as **Start an agent…** in a machine's menu, on the start page beside, where the account has Gaffer,
+  **New Factory outcome**, and in the [command palette](desks.md#the-command-palette). Each opens a full page with Back and Cancel.
   The machine you were on is preselected; the project is still a deliberate choice. On success the new
   session opens in the workspace.
 - **Machines → Start an agent** on every enrolled machine's card. While the machine isn't ready the

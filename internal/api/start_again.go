@@ -1,0 +1,150 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+	"slices"
+	"time"
+
+	"github.com/eyupio/reet.sh/internal/store"
+)
+
+// What a person does with a start that has ended. They try a failed one again, from where it got to; or they dismiss it.
+
+var errRetryUnavailable = &projectRefusal{http.StatusConflict, "retry_unavailable", "", "This start can't be tried again.", ""}
+
+// canRetry reports whether the start h can be tried again. Any caller but the browser asks again by itself.
+func (h *heldStart) canRetry() bool { return h.phase == startFailed && h.in.By == "browser" }
+
+// canCopy reports whether the start h, which could not get its project's code from GitHub into its VM, can be tried
+// again with a copy of the project's folder. It asks no machine.
+func (s *server) canCopy(h *heldStart) bool {
+	job := h.plan.job
+	if !h.canRetry() || h.plan.from != "github" || job == nil || h.project != "" {
+		return false
+	}
+	p, err := s.st.FolderProjectFor(job.uid, h.plan.launch.ProjectID)
+	if err != nil {
+		return false
+	}
+	caps, err := s.st.RemoteCapabilitiesFor(job.uid, p.Host)
+	if err != nil {
+		return false
+	}
+	choice := vmChoiceFor(h.plan.host, &caps.Capabilities, firstOf(p.Origin, p.Remote), true, false, false, p.Name)
+	return choice.Offer && choice.Off["folder"] == ""
+}
+
+// retryStart tries uid's failed start id again under requestID, and answers the new start and whether this call began
+// it. from is "folder" for a copy of the project's folder (canCopy), or empty. The old start goes once the new one is
+// held, and is left as it was when it cannot be.
+func (s *server) retryStart(uid int64, id, requestID, from string) (startView, bool, error) {
+	// In this order: a start that this same retry has replaced already goes only once the new one is held.
+	old, found := s.sessionStarts.get(startKey(uid, id))
+	if view, held, err := s.browserStartHeld(uid, requestID); held || err != nil {
+		return view, false, err
+	}
+	switch {
+	case !found:
+		return startView{}, false, errStartNotHeld
+	case !old.canRetry() || from != "" && (from != "folder" || !s.canCopy(&old)):
+		return startView{}, false, errRetryUnavailable
+	}
+	h, err := s.planRetry(uid, &old, requestID, from)
+	if err != nil {
+		return startView{}, false, err
+	}
+	h, fresh, err := s.hold(uid, h)
+	if err != nil {
+		return startView{}, false, startNotTaken(err)
+	}
+	return s.startViewOf(&h, false), fresh, nil
+}
+
+// planRetry is the start that tries old again under requestID, planned from as far as old got. It holds what old was
+// first asked with, so that a later try can still begin from nothing.
+func (s *server) planRetry(uid int64, old *heldStart, requestID, from string) (heldStart, error) {
+	in := old.in
+	in.RequestID, in.Launch.RequestID = requestID, requestID
+	if from != "" {
+		in.From, in.Launch.Base = from, "" // a copy gets no worktree, which a base is for
+	}
+	ask := in
+	ask.Launch.Yolo = old.plan.launch.Yolo // off once its person let go of it
+	h := heldStart{in: in, plan: old.plan, created: time.Now(), vm: old.vm, project: old.project, replaces: startKey(uid, old.in.RequestID)}
+	h.plan.launch = ask.Launch
+	if old.unanswered != nil {
+		// Its agent may be running. The very create that was sent goes again, under its own id, and the broker answers it
+		// from its record: nothing is planned or asked about, or it would be another create and make a second agent.
+		sent := *old.unanswered
+		if op, err := s.st.TerminalOperationFor(uid, sent.AgentID, "create", sent.RequestID); err == nil && op.Create != nil {
+			sent.desk = &op.Create.Desk // What its machine can do with a desk pane may have changed since.
+		}
+		h.plan.again, h.plan.asks, h.plan.asleep = &sent, false, false
+		h.launched = true // too late to stop, as it was the first time
+		h.marks = []stageMark{{"there", h.created}, {"cloned", h.created}}
+		if slices.ContainsFunc(old.marks, func(m stageMark) bool { return m.Stage == "noskills" }) {
+			h.marks = append(h.marks, stageMark{"noskills", h.created})
+		}
+		h.marks = append(h.marks, stageMark{"ready", h.created})
+		return h, nil
+	}
+	if old.plan.job != nil && old.project != "" {
+		p, err := s.st.FolderProjectFor(uid, old.project)
+		switch {
+		case err == nil:
+			// Its code is in place, so it is planned as a start in that project where it is. What the person chose, and the
+			// VM that was made for it, stay the start's own.
+			ask.Where, ask.From, ask.Repo, ask.Empty = "machine", "", "", false
+			ask.Launch.startIn(p)
+			there, err := s.planBrowserStart(uid, ask)
+			h.plan.again, h.plan.asks, h.plan.asleep, h.plan.unskilled = &there.launch, there.asks, there.asleep, there.unskilled
+			return h, err
+		case !errors.Is(err, store.ErrFolderProjectNotFound):
+			return h, folderRefusal(err, "") // It may be there yet, and a second VM is not made on a guess.
+		}
+	}
+	agents, err := s.st.SyncAgentsWithVMsFor(uid)
+	if err != nil {
+		return h, folderRefusal(err, "") // Its VM may be there yet, and is not said to have gone.
+	}
+	h.vmRemade = old.vm != nil && !slices.ContainsFunc(agents, func(a store.SyncAgent) bool { return a.ID == old.vm.AgentID && a.GoneAt == 0 })
+	h.vm, h.project = nil, ""
+	h.plan, err = s.planBrowserStart(uid, ask)
+	return h, err
+}
+
+// createUnanswered reports whether what became of launch, which has just failed, is not known: its create is on record,
+// and its machine has not said that no agent runs for it. That is more than the errors terminalbroker.Unheard knows:
+// a machine may also answer that it cannot say, or be out of reach when it is asked again.
+func (s *server) createUnanswered(uid int64, launch *terminalLaunch) bool {
+	open, err := s.st.TerminalCreateOpenFor(uid, launch.AgentID, launch.RequestID)
+	return open || err != nil
+}
+
+// takeOver has a new start take the place of the one it tries again, old: from here on there is only the new one. It is
+// held, and nothing can refuse it any more. old is empty for a start that tries none again.
+func (r *sessionStarts) takeOver(old string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.starts, old)
+}
+
+// dismissStart lets go of uid's start id, once it has ended. One that is not held has gone already. Whoever but the
+// browser asked for it can still read how it ended, for as long as after any other end.
+func (s *server) dismissStart(uid int64, id string) error {
+	r, key := &s.sessionStarts, startKey(uid, id)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	h := r.starts[key]
+	switch {
+	case h == nil:
+	case startRunning(h.phase):
+		return &projectRefusal{http.StatusConflict, "start_running", "", "This start is still running. Stop it first.", ""}
+	case h.in.By == "browser":
+		delete(r.starts, key)
+	default:
+		h.dismissed = true
+	}
+	return nil
+}

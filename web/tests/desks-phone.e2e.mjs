@@ -55,6 +55,12 @@ const api = async route => {
   else if (path.endsWith('/command-history')) data = { entries: [], sources: [], truncated: false, skipped: 0 }
   else if (path.endsWith('/attachments')) data = { ticket: `ticket-${path.split('/').at(-2)}` }
   else if (path === '/api/v2/desks' && method === 'GET') data = { desks: [summary(desk)] }
+  else if (/^\/api\/v2\/terminal\/sessions\/[^/]+$/.test(path) && method === 'PATCH') {
+    const id = decodeURIComponent(path.split('/').at(-1)), { title } = request.postDataJSON()
+    sessions = sessions.map(s => s.id === id ? { ...s, title } : s)
+    data = { ok: true }
+  }
+  else if (path === '/api/v2/terminal/commands') data = { commands: [{ id: 'c1', name: 'Tail the app log', command: 'tail -f app.log', description: '', version: 1, createdAt: 1, updatedAt: 1 }] }
   else if (path === '/api/v2/skills/new' && method === 'GET') data = { newOnMachines: [] }
   else if (/^\/api\/v2\/desks\/[^/]+\/panes\/[^/]+\/reopen$/.test(path) && method === 'POST') {
     const pid = decodeURIComponent(path.split('/')[6]), body = request.postDataJSON()
@@ -121,7 +127,10 @@ try {
     // Nothing that splits, lays out or types into every pane.
     for (const name of ['Layout', 'Type in all panes', 'Split right', 'Split down', 'Zoom']) await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0)
     await expect(page.getByRole('separator')).toHaveCount(0)
-    await page.locator('.desk-pane[data-pane="pane-c"] .more').tap()
+    await page.getByRole('button', { name: 'More actions' }).tap()
+    for (const name of ['Split on another machine…', 'Theatre view']) await expect(page.getByRole('menuitem', { name })).toHaveCount(0)
+    await expect(page.getByRole('menuitemcheckbox', { name: 'Type in all panes' })).toHaveCount(0)
+    await page.getByRole('menuitem', { name: 'Pane actions…' }).tap()
     const menu = page.getByRole('menu', { name: 'Actions for gamma' })
     await expect(menu.getByRole('menuitem', { name: 'Rename' })).toBeVisible()
     for (const name of ['Split right', 'Split down', 'Zoom', 'Swap with…', 'Move to tab…']) await expect(menu.getByRole('menuitem', { name })).toHaveCount(0)
@@ -150,6 +159,93 @@ try {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await context.close()
     console.log('ok - a phone shows one pane and chips')
+  }
+
+  // ── the drawer: the way out, the readings, machines, sessions and commands ──
+  {
+    reset()
+    ;({ context, page } = await phonePage())
+    sessions.push({ ...running('sess-pay', 'Make payment retries safe'), tool: 'claude', attention: 'waiting', pendingPermission: { permissionId: 'p1' } })
+    await page.goto(`${base}/desks/desk-split`)
+    const open = page.getByRole('button', { name: 'Side panel' }), panel = page.getByRole('complementary', { name: 'Machines, sessions and commands' })
+    await expect(page.locator('.desk-pane:visible .xterm-screen')).toBeVisible()
+    await expect(panel).toHaveCount(0)
+    await open.tap()
+    await expect(panel).toBeVisible()
+    // It holds the focus, and the desk behind it cannot be reached.
+    expect(await page.evaluate(() => !!document.activeElement?.closest('#desk-panel'))).toBe(true)
+    await expect(panel.getByRole('navigation', { name: 'Pages' }).getByRole('link')).toHaveText(['Home', 'Sessions', 'Factory', 'Desks', 'Machines'])
+    await expect(panel.getByRole('region', { name: /^Terminal target and resources for studio/ })).toBeVisible()
+    await expect(panel.getByRole('button', { name: /Make payment retries safe/ })).toContainText('Needs you')
+    // A finger cannot hover, so the row's own buttons are there; splitting is not.
+    await expect(panel.getByRole('button', { name: 'More for studio' })).toBeVisible()
+    await expect(panel.getByRole('button', { name: /^Split with a shell/ })).toHaveCount(0)
+    for (const target of await panel.locator('a, button').all()) expect((await target.boundingBox()).height, await target.textContent()).toBeGreaterThanOrEqual(44)
+    expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    if (shots) for (const theme of ['light', 'dark']) { await page.evaluate(t => { document.documentElement.dataset.theme = t }, theme); await page.waitForTimeout(400); await page.screenshot({ path: `${shots}/desk-drawer-phone-${theme}.png` }) }
+    await page.keyboard.press('Escape')
+    await expect(panel).toHaveCount(0)
+    await expect(open).toBeFocused()
+    // A press beside it closes it too, and a page in it leads away.
+    await open.tap()
+    await page.touchscreen.tap(380, 500)
+    await expect(panel).toHaveCount(0)
+    await open.tap()
+    await panel.getByRole('button', { name: /Make payment retries safe/ }).tap()
+    await expect(panel).toHaveCount(0)
+    await expect(page.locator('.bar').getByRole('tab', { name: /Make payment retries safe/ })).toHaveAttribute('aria-selected', 'true')
+    await open.tap()
+    await panel.getByRole('button', { name: 'All desks' }).tap()
+    await expect(page).toHaveURL(/\/desks$/)
+    await context.close()
+    console.log('ok - the drawer on a phone has the way out, machines, sessions and commands')
+  }
+
+  // ── the terminal gets the height of a phone ──
+  {
+    reset()
+    ;({ context, page } = await phonePage())
+    await page.setViewportSize({ width: 390, height: 844 })
+    sessions = sessions.map(s => s.id === 'sess-b' ? { ...s, tool: 'claude', attention: 'waiting', pendingPermission: { permissionId: 'p1' } } : s)
+    await page.goto(`${base}/desks/desk-split`)
+    const text = page.locator('.desk-pane[data-pane="pane-a"] .xterm-screen')
+    await expect(text).toBeVisible()
+    await expect.poll(() => text.evaluate(el => Math.round(el.getBoundingClientRect().top)), 'terminal text starts at').toBeLessThanOrEqual(160)
+    // One row: the panel, the name, Search, Saved commands and the rest behind More actions. The site's bar is away.
+    await expect(page.locator('.site-header')).toBeHidden()
+    const bar = page.getByRole('toolbar', { name: 'Terminal tools for alpha' })
+    await expect(bar.getByRole('button')).toHaveCount(3)
+    for (const name of ['Search', 'Saved commands', 'More actions']) {
+      const box = await bar.getByRole('button', { name, exact: true }).boundingBox()
+      expect(box.height, name).toBeGreaterThanOrEqual(44)
+      expect(box.width, name).toBeGreaterThanOrEqual(44)
+    }
+    // No header on the pane: what needs the person is on its chip.
+    await expect(page.locator('.desk-pane:visible .ph')).toHaveCount(0)
+    await expect(page.getByRole('group', { name: 'Panes on this tab' }).getByRole('button', { name: 'beta' })).toContainText('Waiting')
+    // More actions holds the rest, each at least 44 px, and leads to the pane's own menu.
+    await bar.getByRole('button', { name: 'More actions' }).tap()
+    const menu = page.getByRole('menu', { name: 'More actions' })
+    for (const name of ['Compose', 'Recent history', 'Paste', 'Appearance', 'Rename', 'Delete']) expect((await menu.getByRole('menuitem', { name, exact: true }).boundingBox()).height, name).toBeGreaterThanOrEqual(44)
+    await expect(menu.getByRole('menuitemcheckbox', { name: 'Earlier output' })).toBeVisible()
+    await menu.getByRole('menuitem', { name: 'Pane actions…' }).tap()
+    const own = page.getByRole('menu', { name: 'Actions for alpha' })
+    await own.getByRole('menuitem', { name: 'Rename' }).tap()
+    // Renaming shows the pane's header for as long as it takes.
+    const field = page.getByRole('textbox', { name: 'Pane name' })
+    await expect(field).toBeFocused()
+    await field.fill('api server')
+    await field.press('Enter')
+    await expect(page.locator('.desk-pane:visible .ph')).toHaveCount(0)
+    await expect(page.getByRole('group', { name: 'Panes on this tab' }).getByRole('button', { name: 'api server' })).toBeVisible()
+    if (shots) for (const theme of ['light', 'dark']) { await page.evaluate(t => { document.documentElement.dataset.theme = t }, theme); await page.waitForTimeout(400); await page.screenshot({ path: `${shots}/desk-row-phone-${theme}.png` }) }
+    // A tab of one pane has no chips, so its header is what says it is waiting.
+    desk.doc.tabs[0] = { ...desk.doc.tabs[0], root: leaf('pane-b'), active: 'pane-b', panes: { 'pane-b': paneOf('pane-b', 'beta', 'sess-b') } }
+    await page.evaluate(() => sessionStorage.clear())
+    await page.goto(`${base}/desks/desk-split`)
+    await expect(page.locator('.desk-pane:visible .ph .word')).toContainText('Waiting')
+    await context.close()
+    console.log('ok - on a phone the terminal starts high and one row holds the tools')
   }
 
   // ── the saved tree is unchanged after a phone visit ──
@@ -190,16 +286,15 @@ try {
     await expect(chips.getByRole('button', { name: 'alpha' })).toBeVisible()
     const height = async locator => (await locator.boundingBox()).height
     const targets = [
-      ['all desks', page.getByRole('button', { name: 'All desks' })],
+      ['side panel', page.getByRole('button', { name: 'Side panel' })],
       ['desk name', page.getByRole('button', { name: 'split desk, switch desk' })],
-      ['desk menu', page.getByRole('button', { name: 'Desk menu' })],
+      ['more actions', page.getByRole('button', { name: 'More actions' })],
       ['tab', page.getByRole('tab', { name: 'deploy', exact: true })],
       ['tab menu', page.getByRole('button', { name: 'Actions for tab deploy' })],
       ['new tab', page.getByRole('button', { name: 'New tab' })],
       ['chip', chips.getByRole('button', { name: 'beta' })],
-      ['pane menu', page.locator('.desk-pane[data-pane="pane-a"] .more')],
-      ['theatre', page.getByRole('button', { name: 'Theatre view' })],
-      ['compose', page.getByRole('button', { name: 'Compose' })],
+      ['search', page.getByRole('button', { name: 'Search', exact: true })],
+      ['saved commands', page.getByRole('button', { name: 'Saved commands' })],
     ]
     for (const [what, locator] of targets) expect(await height(locator), what).toBeGreaterThanOrEqual(44)
     // The + menu, and a card's actions.
@@ -215,7 +310,7 @@ try {
     console.log('ok - targets are at least 44 px')
   }
 
-  // A failed save remains visible at phone width, and All desks is one tap away.
+  // A failed save remains visible at phone width, and All desks is first in the drawer.
   {
     reset()
     failSave = true
@@ -227,8 +322,8 @@ try {
     await name.fill('Staging')
     await name.press('Enter')
     await expect(page.getByText('Not saved yet', { exact: true }).filter({ visible: true })).toBeVisible()
-    await expect(page.getByRole('region', { name: 'Terminal target and resources for studio' })).toContainText('No readings')
     if (shots) { await mkdir(shots, { recursive: true }); await page.screenshot({ path: `${shots}/desk-phone-unsaved.png` }) }
+    await page.getByRole('button', { name: 'Side panel' }).tap()
     await page.getByRole('button', { name: 'All desks' }).tap()
     await expect(page).toHaveURL(/\/desks$/)
     await context.close()
@@ -244,18 +339,29 @@ try {
     await page.routeWebSocket('**/api/v2/terminal/socket', socketStub)
     await page.goto(`${base}/desks/desk-split`)
     await expect(page.locator('.desk-pane .xterm-screen')).toHaveCount(3)
-    // The toolbar wraps rather than hide its last controls: Theatre view is on screen without scrolling, and pressed.
-    const tools = page.locator('.desk-toolbar .tools')
-    const theatre = page.getByRole('button', { name: 'Theatre view' })
+    // The panes share the width, so the panel waits to be asked for and opens over them; Sessions keeps its own choice.
+    const side = page.getByRole('button', { name: 'Side panel' }), panel = page.getByRole('complementary', { name: 'Machines, sessions and commands' })
+    await expect(panel).toHaveCount(0)
+    const wide = (await page.locator('.desk-pane[data-pane="pane-c"]').boundingBox()).width
+    await side.tap()
+    await expect(panel).toBeVisible()
+    expect((await page.locator('.desk-pane[data-pane="pane-c"]').boundingBox()).width).toBe(wide)
+    await panel.getByRole('button', { name: 'Close the panel' }).tap()
+    await expect(panel).toHaveCount(0)
+    expect(await page.evaluate(() => localStorage.getItem('reet-terminal-layout:1'))).toBe(null)
+    // Every tool is on screen at both widths: Compose and Recent history give way to the tabs, and nothing runs off the end.
+    const theatre = page.getByRole('button', { name: 'Exit theatre view' })
     for (const width of [820, 1100]) {
       await page.setViewportSize({ width, height: 1180 })
-      await expect(theatre).toBeInViewport({ ratio: 1 })
-      expect(await tools.evaluate(el => el.scrollWidth <= el.clientWidth), `toolbar at ${width}`).toBe(true)
+      for (const name of ['Search', 'Saved commands', 'Split right', 'Split down', 'Zoom', 'Layout', 'More actions']) await expect(page.getByRole('toolbar').getByRole('button', { name, exact: true }), `${name} at ${width}`).toBeInViewport({ ratio: 0.95 })
+      expect(await page.locator('.drow').evaluate(el => el.scrollWidth <= el.clientWidth), `the row at ${width}`).toBe(true)
     }
     await page.setViewportSize({ width: 820, height: 1180 })
+    await page.getByRole('button', { name: 'More actions' }).tap()
+    await page.getByRole('menuitem', { name: 'Theatre view' }).tap()
+    await expect(theatre).toBeInViewport({ ratio: 0.95 })
     await theatre.tap()
-    await expect(page.getByRole('button', { name: 'Exit theatre view' })).toHaveAttribute('aria-pressed', 'true')
-    await page.getByRole('button', { name: 'Exit theatre view' }).tap()
+    await expect(theatre).toHaveCount(0)
     // A half-width pane's key bar scrolls sideways within the pane, so every key can be reached.
     for (const id of ['pane-a', 'pane-b']) {
       const p = page.locator(`.desk-pane[data-pane="${id}"]`), keys = p.locator('.mobile-keys')

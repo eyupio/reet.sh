@@ -44,6 +44,7 @@ func (s *server) registerTerminalRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v2/terminal/sessions", s.terminal(s.terminalCreate))
 	mux.HandleFunc("POST /api/v2/terminal/starts", s.terminal(s.terminalStart))
 	mux.HandleFunc("GET /api/v2/terminal/starts/{id}", s.terminalAccess(s.terminalStartRead, true))
+	mux.HandleFunc("POST /api/v2/terminal/starts/{id}/stop", s.terminal(s.terminalStartStop))
 	mux.HandleFunc("PATCH /api/v2/terminal/sessions/{id}", s.terminal(s.terminalRename))
 	mux.HandleFunc("POST /api/v2/terminal/sessions/{id}/end", s.terminal(s.terminalEnd))
 	mux.HandleFunc("POST /api/v2/terminal/sessions/{id}/answer", s.terminal(s.terminalAnswer))

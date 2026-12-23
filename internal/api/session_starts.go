@@ -112,18 +112,20 @@ type sessionStarts struct {
 // heldStart is one start and how far it is. in, plan and created are as they were when it was held; the rest changes
 // under the registry's lock, through update, and is read from a copy.
 type heldStart struct {
-	in      sessionStartInput
-	plan    sessionPlan
-	created time.Time
-	marks   []stageMark
-	phase   string
-	ended   time.Time      // when the phase became one that has ended
-	vm      *startMachine  // the VM it made, once its code is in it
-	project string         // the project it starts in, once that is there
-	failure createFailure  // why it failed
-	session map[string]any // {id, agent_id, title, machine, agent, model, effort}
-	applied []startApplied
-	already bool
+	in       sessionStartInput
+	plan     sessionPlan
+	created  time.Time
+	marks    []stageMark
+	phase    string
+	clone    string         // its clone job's id, once there is one
+	launched bool           // its session is being asked for: too late to stop
+	ended    time.Time      // when the phase became one that has ended
+	vm       *startMachine  // the VM it made, once its code is in it
+	project  string         // the project it starts in, once that is there
+	failure  createFailure  // why it failed; of a stopped one only the sentence, which says what it left behind
+	session  map[string]any // {id, agent_id, title, machine, agent, model, effort}
+	applied  []startApplied
+	already  bool
 }
 
 func startKey(uid int64, requestID string) string {
@@ -259,17 +261,17 @@ func (r *sessionStarts) drop(key string) {
 	r.active.Done()
 }
 
-// update changes the start under key, if it is still held. It is the only way a held start's phase changes, and notes
-// when that ended it.
+// update changes the start under key, if it is still held and has not ended: what its runner learns after that changes
+// nothing. It is the only way a held start's phase changes, and notes when that ended it.
 func (r *sessionStarts) update(key string, change func(*heldStart)) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	h := r.starts[key]
-	if h == nil {
+	if h == nil || !startRunning(h.phase) {
 		return
 	}
 	change(h)
-	if h.ended.IsZero() && !startRunning(h.phase) {
+	if !startRunning(h.phase) {
 		h.ended = time.Now()
 		r.forget(h.ended)
 	}
@@ -426,6 +428,11 @@ func (s *server) holdStart(uid int64, in sessionStartInput, plan sessionPlan) (h
 			go s.runClone(id, *plan.job)
 		}
 		jobID = id
+		stopped := false
+		s.sessionStarts.update(key, func(h *heldStart) { h.clone, stopped = id, h.phase == startStopping })
+		if stopped {
+			s.clones.stop(id) // The stop came before there was a clone to end.
+		}
 	}
 	go s.runSessionStart(uid, key, jobID, h)
 	return h, true, nil
@@ -668,8 +675,16 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 	note := func(stage string, at time.Time) {
 		s.sessionStarts.update(key, func(h *heldStart) { h.marks = append(h.marks, stageMark{stage, at}) })
 	}
+	left := "" // what it leaves behind, in a sentence, when a person stops it
 	failed := func(why createFailure) {
-		s.sessionStarts.update(key, func(h *heldStart) { h.phase, h.failure = startFailed, why })
+		s.sessionStarts.update(key, func(h *heldStart) {
+			if h.phase == startStopping {
+				// Whatever else went wrong since is no news to whoever stopped it.
+				h.phase, h.failure = startStopped, createFailure{Sentence: left}
+				return
+			}
+			h.phase, h.failure = startFailed, why
+		})
 	}
 	ctx := s.baseContext()
 	plan, launch, host, fromBrowser := h.plan, h.plan.launch, h.plan.host, h.in.By == "browser"
@@ -678,6 +693,7 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 			s.sessionStarts.update(key, func(h *heldStart) { h.marks = j.marks })
 		})
 		if err != nil {
+			left = job.left
 			why := createFailure{Code: job.code, Sentence: err.Error()}
 			switch {
 			case fromBrowser:
@@ -696,17 +712,21 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 		// A copied project has no worktree: isolateWorktree leaves its sessions in the copy.
 		launch.AgentID, launch.Dir, launch.ProjectID = job.project.Host, job.project.Dir, job.project.ID
 		launch.Worktree, launch.Project = "", ""
+		if job.vm {
+			// Its record may be out of reach, and what is said of the VM must not name its host instead.
+			h.vm = &startMachine{launch.AgentID, firstOf(s.machineHost(uid, launch.AgentID), job.vmName+"."+plan.host)}
+		}
 		host = firstOf(s.machineHost(uid, launch.AgentID), host)
-		s.sessionStarts.update(key, func(h *heldStart) {
-			h.marks = append(h.marks, stageMark{"cloned", job.ended})
+		s.sessionStarts.update(key, func(held *heldStart) {
+			held.project, held.vm = job.project.ID, h.vm
+			held.marks = append(held.marks, stageMark{"cloned", job.ended})
+			if held.phase == startStopping {
+				return // The stop cut the wait for its skills short: it came no further.
+			}
 			if job.withoutSkills {
-				h.marks = append(h.marks, stageMark{"noskills", job.ended})
+				held.marks = append(held.marks, stageMark{"noskills", job.ended})
 			}
-			h.marks = append(h.marks, stageMark{"ready", job.ended})
-			h.project = job.project.ID
-			if job.vm {
-				h.vm = &startMachine{launch.AgentID, host}
-			}
+			held.marks = append(held.marks, stageMark{"ready", job.ended})
 		})
 	}
 	if plan.asleep {
@@ -715,6 +735,13 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 			return
 		}
 		note("there", time.Now())
+	}
+	if !s.sessionStarts.beginLaunch(key) {
+		if h.vm != nil {
+			left = s.endStartVM(uid, &h)
+		}
+		failed(createFailure{})
+		return
 	}
 	if ctx.Err() != nil {
 		failed(createFailure{Sentence: sentenceShuttingDown})

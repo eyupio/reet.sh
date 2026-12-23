@@ -66,8 +66,9 @@ func (s *server) newVMName(uid int64, host string) string {
 // the job's machine for a VM and waits for the VM's own agent to connect. On
 // success the job's machine is the VM. A VM the host said it made, and that
 // then cannot be used, is removed before the failure is returned; anything
-// less certain is left alone and named.
-func (s *server) vmForClone(id string, job *cloneJob) (vm, host store.SyncAgent, code, sentence string) {
+// less certain is left alone and named. ctx ends its waits, and never a call
+// that asks the host for the VM.
+func (s *server) vmForClone(ctx context.Context, id string, job *cloneJob) (vm, host store.SyncAgent, code, sentence string) {
 	uid := job.uid
 	if agents, err := s.st.SyncAgentsFor(uid); err == nil {
 		for _, a := range agents {
@@ -95,13 +96,17 @@ func (s *server) vmForClone(id string, job *cloneJob) (vm, host store.SyncAgent,
 	}
 	var result terminalproto.VMMakeResult
 	var err error
-	s.untilNotBusy(func() bool {
+	s.untilNotBusy(ctx, func() bool {
 		ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.VMMakeCallTimeout)
 		defer cancel()
 		result, err = s.terminals.MakeVM(ctx, uid, host.ID, req)
 		return err == nil && result.Reason == terminalproto.VMMakeBusy
 	})
-	unknown := host.Host + " did not answer in time, so " + name + " may still be there. Look under " + host.Host + " on Machines."
+	unknown := func() (store.SyncAgent, store.SyncAgent, string, string) {
+		sentence := host.Host + " did not answer in time, so " + name + " may still be there. Look under " + host.Host + " on Machines."
+		s.clones.leaves(id, sentence)
+		return vm, host, "vm_unknown", sentence
+	}
 	switch {
 	case errors.Is(err, terminalbroker.ErrLocked):
 		return vm, host, "vm_locked", host.Host + " is locked. Unlock it on the machine first."
@@ -109,7 +114,7 @@ func (s *server) vmForClone(id string, job *cloneJob) (vm, host store.SyncAgent,
 		return vm, host, "vm_unsupported", sentenceNoVMs(host.Host)
 	case err != nil:
 		// Not heard from, perhaps after it had acted: nothing is removed by name on a guess.
-		return vm, host, "vm_unknown", unknown
+		return unknown()
 	case result.Reason == terminalproto.VMMakeDenied:
 		return vm, host, "vm_unsupported", sentenceNoVMs(host.Host)
 	case result.Reason == terminalproto.VMMakeBusy:
@@ -117,7 +122,7 @@ func (s *server) vmForClone(id string, job *cloneJob) (vm, host store.SyncAgent,
 	case result.Reason == terminalproto.VMMakeFailed:
 		return vm, host, "vm_failed", host.Host + " could not start a VM. " + result.Detail
 	case result.Reason != "":
-		return vm, host, "vm_unknown", unknown
+		return unknown()
 	}
 	// Made: from here it is this job's to remove.
 	if vms, err := s.st.VMsOf(uid, host.ID); err == nil {
@@ -130,16 +135,16 @@ func (s *server) vmForClone(id string, job *cloneJob) (vm, host store.SyncAgent,
 	s.clones.named(id, name)
 	s.event(uid, "ui", "vm-make", "", map[string]string{"agent": vm.ID, "vm": name, "host": host.Host})
 	failed := func(code, sentence string) (store.SyncAgent, store.SyncAgent, string, string) {
-		return vm, host, code, s.vmLeft(uid, vm.ID, name, host, sentence)
+		return vm, host, code, s.vmUnused(id, uid, vm.ID, name, host, sentence)
 	}
 	s.clones.stage(id, stageConnect)
 	deadline := time.Now().Add(vmConnectWait)
-	for vm.ID == "" || !s.terminals.Ready(uid, vm.ID) {
-		if vm.ID == "" || !time.Now().Before(deadline) || s.baseContext().Err() != nil {
+	for vm.ID == "" || s.clones.isStopped(id) || !s.terminals.Ready(uid, vm.ID) {
+		if vm.ID == "" || !time.Now().Before(deadline) || ctx.Err() != nil {
 			return failed("vm_connect", name+" started on "+host.Host+" and did not connect.")
 		}
 		select {
-		case <-s.baseContext().Done():
+		case <-ctx.Done():
 		case <-time.After(min(vmLookEvery, vmConnectWait)):
 		}
 	}
@@ -153,23 +158,39 @@ func (s *server) vmForClone(id string, job *cloneJob) (vm, host store.SyncAgent,
 	return vm, host, "", ""
 }
 
-// untilNotBusy asks a host again, for a while, as long as ask says it was busy with another VM.
-func (s *server) untilNotBusy(ask func() (busy bool)) {
-	for deadline := time.Now().Add(vmBusyWait); ask() && time.Now().Before(deadline) && s.baseContext().Err() == nil; {
+// untilNotBusy asks a host again, for a while and until ctx ends, as long as ask says it was busy with another VM.
+func (s *server) untilNotBusy(ctx context.Context, ask func() (busy bool)) {
+	for deadline := time.Now().Add(vmBusyWait); ask() && time.Now().Before(deadline); {
 		select {
-		case <-s.baseContext().Done():
+		case <-ctx.Done():
+			return
 		case <-time.After(vmBusyEvery):
 		}
 	}
 }
 
-// vmLeft removes a VM a start made and cannot use, and returns the start's
-// failure sentence, which names the VM when it is still there. A server that
+// vmUnused removes the VM the clone job id made and cannot use, and returns
+// the job's failure sentence, which names the VM when it is still there.
+func (s *server) vmUnused(id string, uid int64, vmID, name string, host store.SyncAgent, sentence string) string {
+	because := "its start failed"
+	if s.clones.isStopped(id) {
+		because = startWasStopped
+	}
+	left := s.vmLeft(uid, vmID, name, host, because)
+	if left == "" {
+		return sentence
+	}
+	s.clones.leaves(id, left)
+	return sentence + " " + left
+}
+
+// vmLeft removes a VM a start made and has no use for, because being why, and
+// returns the sentence that names the VM when it is still there. A server that
 // is closing asks nothing.
-func (s *server) vmLeft(uid int64, id, name string, host store.SyncAgent, sentence string) string {
+func (s *server) vmLeft(uid int64, id, name string, host store.SyncAgent, because string) string {
 	busy := host.Host + " is busy with another VM. Try again in a moment."
 	why := busy
-	s.untilNotBusy(func() bool {
+	s.untilNotBusy(s.baseContext(), func() bool {
 		if s.baseContext().Err() == nil {
 			why = s.removeVM(uid, id, name, host)
 		}
@@ -177,16 +198,21 @@ func (s *server) vmLeft(uid int64, id, name string, host store.SyncAgent, senten
 	})
 	if why == "" {
 		_ = s.st.VMMade(uid, host.ID, name)
-		s.event(uid, "ui", "vm-destroy", "", map[string]string{"agent": id, "vm": name, "host": host.Host, "because": "its start failed"})
-		return sentence
+		s.event(uid, "ui", "vm-destroy", "", map[string]string{"agent": id, "vm": name, "host": host.Host, "because": because})
+		return ""
 	}
-	return sentence + " " + name + " is still on " + host.Host + ": destroy it on Machines."
+	return sentenceVMLeft(name, host.Host)
+}
+
+func sentenceVMLeft(name, machine string) string {
+	return name + " is still on " + machine + ": destroy it on Machines."
 }
 
 // vmAwaitSkills waits a short while for a new VM's first skills report, so a
 // session started in it has its skills. Only a VM that follows the library
-// is waited for. It reports whether the wait ran out with nothing reported.
-func (s *server) vmAwaitSkills(id string, uid int64, vm store.SyncAgent) (without bool) {
+// is waited for. It reports whether the wait ran out, or ctx ended, with
+// nothing reported.
+func (s *server) vmAwaitSkills(ctx context.Context, id string, uid int64, vm store.SyncAgent) (without bool) {
 	if vm.SkillPolicy != store.SkillPolicyLegacy || vm.Paused {
 		return false
 	}
@@ -196,11 +222,11 @@ func (s *server) vmAwaitSkills(id string, uid int64, vm store.SyncAgent) (withou
 		if reported, err := s.st.SkillReportedFor(uid, vm.ID); err == nil && reported {
 			return false
 		}
-		if !time.Now().Before(deadline) || s.baseContext().Err() != nil {
+		if !time.Now().Before(deadline) || ctx.Err() != nil {
 			return true
 		}
 		select {
-		case <-s.baseContext().Done():
+		case <-ctx.Done():
 		case <-time.After(min(vmLookEvery, vmSkillsWait)):
 		}
 	}

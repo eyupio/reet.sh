@@ -124,7 +124,7 @@ func (p pipelineVMs) removeLeft(uid int64, host, name string) {
 		}
 		for _, a := range agents {
 			if a.ID == host {
-				p.s.vmLeft(uid, vm.ID, name, a, "")
+				p.s.vmLeft(uid, vm.ID, name, a, "its start failed")
 			}
 		}
 	}

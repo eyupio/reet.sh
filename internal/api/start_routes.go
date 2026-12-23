@@ -36,11 +36,13 @@ type startView struct {
 	VM         *startMachine `json:"vm,omitempty"`
 	ProjectID  string        `json:"projectId,omitempty"`
 	Steps      []startStep   `json:"steps"`
-	// Why it failed, as the create and clone routes say it. Code and Field are empty where they name none.
+	// Why it failed, as the create and clone routes say it. Code and Field are empty where they name none. A stopped one
+	// has a Sentence only when it left something behind.
 	Code      string          `json:"code,omitempty"`
 	Field     string          `json:"field,omitempty"`
 	Sentence  string          `json:"sentence,omitempty"`
 	Detail    string          `json:"detail,omitempty"`
+	CanStop   bool            `json:"canStop"`
 	Session   *startSession   `json:"session,omitempty"`
 	CreatedAt int64           `json:"createdAt"` // Unix ms, as every time here
 	Now       int64           `json:"now"`       // the server's clock, which the steps' times are read against
@@ -55,6 +57,7 @@ func (s *server) startViewOf(h *heldStart, whole bool) startView {
 		Structured: launch.Structured, Machine: startMachine{h.plan.agent, h.plan.host}, VM: h.vm, ProjectID: h.project,
 		Steps: startSteps(h.plan.shape(), h.created, h.marks, h.phase, h.ended),
 		Code:  h.failure.Code, Field: h.failure.Field, Sentence: h.failure.Sentence, Detail: h.failure.Detail,
+		CanStop:   (h.phase == startStarting || h.phase == startPaused) && !h.launched,
 		CreatedAt: h.created.UnixMilli(), Now: time.Now().UnixMilli()}
 	dir := launch.Dir
 	if job != nil {
@@ -115,8 +118,19 @@ func (s *server) terminalStart(w http.ResponseWriter, r *http.Request) {
 func (s *server) terminalStartRead(w http.ResponseWriter, r *http.Request) {
 	h, held := s.sessionStarts.get(startKey(s.uid(r), r.PathValue("id")))
 	if !held {
-		writeErrCode(w, http.StatusNotFound, "start_not_held", "", sentenceStartNotHeld, "")
+		errStartNotHeld.write(w)
 		return
 	}
 	writeJSON(w, http.StatusOK, s.startViewOf(&h, true))
+}
+
+// terminalStartStop stops one of the account's starts, whoever asked for it.
+func (s *server) terminalStartStop(w http.ResponseWriter, r *http.Request) {
+	uid := s.uid(r)
+	view, err := s.stopStart(uid, r.PathValue("id"))
+	if err != nil {
+		s.terminalCreateError(w, err, uid, "", "")
+		return
+	}
+	writeJSON(w, http.StatusOK, view)
 }

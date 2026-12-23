@@ -76,11 +76,18 @@ type cloneJob struct {
 	// withoutSkills: the VM follows the library and had reported no skills
 	// when the wait for them ran out.
 	withoutSkills bool
-	state         cloneState
-	project       store.FolderProject // when done
-	code          string              // when failed
-	sentence      string              // when failed
-	ended         time.Time
+	// stopped: the start this VM was for was stopped, and cancel ends the
+	// job's waits and its clone call once it runs.
+	stopped bool
+	cancel  context.CancelFunc
+	// left: what a failed job left on its host, in a sentence that is part
+	// of its own; "" when nothing is left.
+	left     string
+	state    cloneState
+	project  store.FolderProject // when done
+	code     string              // when failed
+	sentence string              // when failed
+	ended    time.Time
 }
 
 // repoClones holds the clone jobs of every account in memory. Each job runs
@@ -174,6 +181,50 @@ func (c *repoClones) named(id, name string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.jobs[id].vmName = name
+}
+
+// leaves records what a clone that failed left on its host.
+func (c *repoClones) leaves(id, sentence string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.jobs[id].left = sentence
+}
+
+// waits gives job id the context of its waits and its clone call: it ends with
+// server, or when the job is stopped, which it may have been already.
+func (c *repoClones) waits(id string, server context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(server)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.jobs[id].cancel = cancel
+	if c.jobs[id].stopped {
+		cancel()
+	}
+	return ctx, cancel
+}
+
+// stop has a clone into a VM end early, because its start was stopped: its
+// waits and its clone call end now, while a host that is making the VM is
+// waited for, or nobody would know of the VM. A clone on the machine itself
+// runs on. What the job does about its VM is runClone's.
+func (c *repoClones) stop(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	j := c.jobs[id]
+	if j == nil || !j.vm {
+		return
+	}
+	j.stopped = true
+	if j.cancel != nil {
+		j.cancel()
+	}
+}
+
+// isStopped reports whether stop reached job id.
+func (c *repoClones) isStopped(id string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.jobs[id].stopped
 }
 
 // noSkills records that a clone into a VM ended before the VM's skills came.
@@ -396,10 +447,12 @@ func sentenceRepoCloneOld(machine string) string {
 // lifetime, bounded by the clone's own deadline.
 func (s *server) runClone(id string, job cloneJob) {
 	defer s.clones.active.Done()
+	ctx, cancel := s.clones.waits(id, s.baseContext())
+	defer cancel()
 	failed := func(code, sentence string) { s.clones.finish(id, store.FolderProject{}, code, sentence) }
 	var vm store.SyncAgent
 	if job.vm {
-		made, host, code, sentence := s.vmForClone(id, &job)
+		made, host, code, sentence := s.vmForClone(ctx, id, &job)
 		if code != "" {
 			failed(code, sentence)
 			return
@@ -412,13 +465,13 @@ func (s *server) runClone(id string, job cloneJob) {
 				// It is gone by the time this is read, and its sign-ins are its host's to hand it.
 				sentence = name + " has no GitHub sign-in that can read " + job.owner + "/" + job.repo + ". Give " + host.Host + "'s VMs one with reet agent vm signin set GH_TOKEN there, then try again."
 			}
-			s.clones.finish(id, store.FolderProject{}, code, s.vmLeft(job.uid, vm.ID, name, host, sentence))
+			s.clones.finish(id, store.FolderProject{}, code, s.vmUnused(id, job.uid, vm.ID, name, host, sentence))
 		}
 	}
 	// A copy is in the VM once it runs. An empty VM stands in for no project, so it has no branch.
 	result := terminalproto.RepoCloneResult{Dir: job.dir(), DefaultBranch: job.like.BaseBranch}
 	if !job.copy && !job.empty {
-		ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.RepoCloneCallTimeout)
+		ctx, cancel := context.WithTimeout(ctx, terminalbroker.RepoCloneCallTimeout)
 		defer cancel()
 		var err error
 		result, err = s.terminals.CloneRepo(ctx, job.uid, job.agent, terminalproto.RepoClone{Owner: job.owner, Repo: job.repo})
@@ -431,6 +484,12 @@ func (s *server) runClone(id string, job cloneJob) {
 			return
 		}
 	}
+	// The one place that decides between the two ends of a stopped clone: here
+	// the job still removes its VM, and once the project is saved the start does.
+	if s.clones.isStopped(id) {
+		failed("stopped", sentenceStartStopped)
+		return
+	}
 	saved, refusal := s.saveCloned(job, result)
 	if refusal != nil {
 		failed(refusal.code, refusal.sentence)
@@ -441,7 +500,7 @@ func (s *server) runClone(id string, job cloneJob) {
 		_ = s.st.VMMade(job.uid, job.host, name) // it has its project: from here the VM is the person's
 	}
 	// A plain terminal starts no agent, so it does not wait for the VM's skills.
-	if job.vm && !job.empty && !job.shell && s.vmAwaitSkills(id, job.uid, vm) {
+	if job.vm && !job.empty && !job.shell && s.vmAwaitSkills(ctx, id, job.uid, vm) {
 		s.clones.noSkills(id)
 	}
 	s.clones.finish(id, saved, "", "")

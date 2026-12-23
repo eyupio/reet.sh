@@ -208,6 +208,11 @@ func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
 // not the account's.
 func (s *server) vmHostOf(uid int64, id string) (vm, host store.SyncAgent, ok bool) {
 	agents, _ := s.st.SyncAgentsWithVMsFor(uid)
+	return vmAndHost(agents, id)
+}
+
+// vmAndHost is vmHostOf for a caller that must know whether the list could be read.
+func vmAndHost(agents []store.SyncAgent, id string) (vm, host store.SyncAgent, ok bool) {
 	for _, a := range agents {
 		if a.ID == id && a.GoneAt == 0 {
 			vm = a
@@ -440,7 +445,7 @@ func (s *server) startKeptVM(asked context.Context, uid int64, name string, host
 	}
 	var result terminalproto.VMMakeResult
 	var err error
-	s.untilNotBusy(func() bool {
+	s.untilNotBusy(s.baseContext(), func() bool {
 		// Not a request's: a browser that leaves does not stop the machine.
 		ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.VMMakeCallTimeout)
 		defer cancel()

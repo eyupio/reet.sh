@@ -25,8 +25,9 @@ var ErrNamespaceTaken = errors.New("that username is already taken")
 var ErrNamespaceSet = errors.New("your publishing username is already set")
 var ErrHostedNameTaken = errors.New("you already have a skill with that name")
 
-// ErrHostedChanged refuses a save or a rename based on an older version of the skill than the one reet holds.
-var ErrHostedChanged = errors.New("This skill was changed somewhere else since you opened it, so nothing was saved. Open it again to see that version.")
+// ErrHostedChanged refuses a save or a rename based on another version of the skill than the one reet holds, or on one of a
+// skill it holds no longer.
+var ErrHostedChanged = errors.New("This skill was changed, renamed or deleted somewhere else since you opened it, so nothing was saved. Load your skills again to see what reet has now.")
 
 // DefaultHostedPrefix keeps reet-hosted names recognisable next to skills
 // imported from elsewhere. An empty prefix turns the behaviour off.
@@ -48,7 +49,8 @@ type HostedSkill struct {
 	Status string `json:"status,omitempty"`
 	ItemID string `json:"itemId,omitempty"`
 	// New is said by a save of a skill its writer has not saved before, which is refused when they have one of that
-	// name. In any other save UpdatedAt is the version it is based on. Neither is said by a client that checks nothing.
+	// name. In any other save UpdatedAt is the version it is based on, and it is refused when reet has another one or no
+	// such skill. Neither is said by a client that checks nothing.
 	New bool `json:"new,omitempty"`
 }
 
@@ -341,6 +343,9 @@ func (s *Store) SaveHostedSkill(userID int64, sk HostedSkill) (HostedSkill, erro
 					return err
 				}
 				if live = it.deletedAt == 0; !live {
+					if sk.UpdatedAt != 0 {
+						return ErrHostedChanged
+					}
 					if err = undeleteSkillItemTx(tx, userID, it); err != nil {
 						return err
 					}
@@ -358,6 +363,8 @@ func (s *Store) SaveHostedSkill(userID int64, sk HostedSkill) (HostedSkill, erro
 					return err
 				}
 			}
+		} else if sk.UpdatedAt != 0 {
+			return ErrHostedChanged
 		} else {
 			// A new written skill cannot take a name the library already has.
 			own, err := libraryAliasID(tx, userID, "hosted", sk.Slug)

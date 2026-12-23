@@ -95,6 +95,8 @@ test('the save bar says where the text stands', () => {
   row({ dirty: true }, 'Unsaved changes', ['save', 'publish'])
   row({ dirty: true, missing: 'Say when an agent should use it to save this' }, 'Say when an agent should use it to save this', ['save', 'publish'])
   row({}, 'Saved', ['publish'])
+  row({ revived: true }, 'This skill had been deleted somewhere else, so it was saved again as a draft.', ['publish'])
+  row({ revived: true, dirty: true }, 'Unsaved changes', ['save', 'publish'])
   row({ published: true, dirty: true }, 'Unsaved changes. The public page still shows the last version.', ['update'])
   row({ published: true }, 'Published', ['view'])
   row({ dirty: true, failed: 'No connection' }, 'No connection', ['save', 'publish'])

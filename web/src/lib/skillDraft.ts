@@ -94,12 +94,12 @@ export function readyToPublish(d: Draft): { says: string; ok: boolean }[] {
 }
 
 /** What the save bar says and offers. missing is missingFromDraft's sentence; elsewhere: reet holds a version made somewhere
- *  else, which a save replaces. The page adds how long ago after Saved. */
-export function saveBar(s: { published: boolean; saved: boolean; dirty: boolean; busy: boolean; failed: string; missing: string; elsewhere: boolean }): { says: string; actions: ('save' | 'publish' | 'update' | 'view')[] } {
+ *  else, which a save replaces; revived: the last save wrote a skill again that had been deleted somewhere else. The page adds how long ago after Saved. */
+export function saveBar(s: { published: boolean; saved: boolean; dirty: boolean; busy: boolean; failed: string; missing: string; elsewhere: boolean; revived: boolean }): { says: string; actions: ('save' | 'publish' | 'update' | 'view')[] } {
   const changed = s.dirty || !s.saved
   const [says, actions]: [string, ('save' | 'publish' | 'update' | 'view')[]] = s.published
     ? changed ? ['Unsaved changes. The public page still shows the last version.', ['update']] : ['Published', ['view']]
-    : changed ? ['Unsaved changes', ['save', 'publish']] : ['Saved', ['publish']]
+    : changed ? ['Unsaved changes', ['save', 'publish']] : [s.revived ? 'This skill had been deleted somewhere else, so it was saved again as a draft.' : 'Saved', ['publish']]
   const over = changed && s.elsewhere ? `This skill was changed somewhere else since you opened it. Saving replaces that version${s.published ? ' and the public page' : ''}. To read it first, open this skill in another tab.` : ''
   return { says: s.busy ? 'Saving…' : s.failed || (changed && s.missing) || over || says, actions: over ? [actions[0]] : actions }
 }

@@ -177,7 +177,8 @@ func (s *server) hostedSave(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	newSkill := !existed && profile.HostedPrefix != ""
+	// A save that names a version is of no new skill: the store refuses it when that skill has gone.
+	newSkill := !existed && sk.UpdatedAt == 0 && profile.HostedPrefix != ""
 	if newSkill && !strings.HasPrefix(sk.Slug, profile.HostedPrefix) {
 		writeErr(w, 400, "skill names must start with "+profile.HostedPrefix+" — change the prefix in Account → Profile")
 		return

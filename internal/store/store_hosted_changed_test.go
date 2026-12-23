@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -99,31 +100,58 @@ func TestARenameIsBasedOnAVersionToo(t *testing.T) {
 	}
 }
 
-// A skill deleted since is not a conflict: its text is written again, off the machines, whichever way it was deleted.
-func TestASaveOfADeletedSkillWritesItAgainOffTheMachines(t *testing.T) {
+// A save based on a version of a skill that has gone since is refused, and brings nothing back. Written as new, or by a
+// client that says nothing, it is a draft of its own.
+func TestASaveBringsNoSkillBackUnasked(t *testing.T) {
 	for name, remove := range map[string]func(*Store, int64, HostedSkill) error{
-		"from Write a skill": func(s *Store, uid int64, sk HostedSkill) error { return s.DeleteHostedSkill(uid, sk.Slug, "") },
-		"from Skills": func(s *Store, uid int64, sk HostedSkill) error {
+		"deleted": func(s *Store, uid int64, sk HostedSkill) error { return s.DeleteHostedSkill(uid, sk.Slug, "") },
+		"deleted, not purged": func(s *Store, uid int64, sk HostedSkill) error {
 			return s.DeleteSkillsFor(uid, []string{sk.ItemID}, true, time.Now())
 		},
+		"renamed": func(s *Store, uid int64, sk HostedSkill) error {
+			_, err := s.RenameHostedSkill(uid, sk.Slug, "neat", ref.Ref{}, ref.Ref{}, sk.UpdatedAt)
+			return err
+		},
 	} {
-		for _, fresh := range []bool{false, true} {
+		for _, fresh := range []bool{true, false} {
 			s := newStore(t)
 			uid, _ := s.DefaultOwner()
-			first := mustSaveHosted(t, s, uid, draftFixture("tidy", "One", SkillActive))
-			mustSaveHosted(t, s, uid, draftFixture("tidy", "Two", SkillActive))
-			if err := remove(s, uid, first); err != nil {
+			if err := s.ClaimPublishingUsername(uid, "writer"); err != nil {
+				t.Fatal(err)
+			}
+			public := draftFixture("tidy", "One", SkillActive)
+			public.Published = true
+			base := mustSaveHosted(t, s, uid, public)
+			if err := remove(s, uid, base); err != nil {
 				t.Fatal(name, err)
+			}
+			before, err := s.HostedSkillsFor(uid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, body := range []string{"One", "Two"} {
+				sk := draftFixture("tidy", body, SkillArchived)
+				sk.UpdatedAt, sk.Published = base.UpdatedAt, true
+				if _, err := s.SaveHostedSkill(uid, sk); !errors.Is(err, ErrHostedChanged) {
+					t.Errorf("%s, then saved with %q: %v", name, body, err)
+				}
+			}
+			if after, err := s.HostedSkillsFor(uid); err != nil || !reflect.DeepEqual(after, before) {
+				t.Errorf("%s: a refused save left %+v %v, want %+v", name, after, err, before)
+			}
+			if _, err := s.PublishedHostedSkill("writer", "tidy"); !errors.Is(err, ErrNotFound) {
+				t.Errorf("%s: the public page came back: %v", name, err)
 			}
 			sk := draftFixture("tidy", "Three", SkillArchived)
 			sk.New = fresh
-			if !fresh {
-				sk.UpdatedAt = first.UpdatedAt
-			}
-			if again, err := s.SaveHostedSkill(uid, sk); err != nil || again.Status != SkillArchived || !strings.Contains(again.Content, "Three") {
-				t.Errorf("deleted %s, new %v: %+v %v", name, fresh, again, err)
+			if again, err := s.SaveHostedSkill(uid, sk); err != nil || again.Status != SkillArchived || again.Published || !strings.Contains(again.Content, "Three") {
+				t.Errorf("%s, written again with new %v: %+v %v", name, fresh, again, err)
 			}
 		}
+	}
+	// It is read by scripts too, and has to be true of a skill that is gone.
+	if !strings.Contains(ErrHostedChanged.Error(), "changed, renamed or deleted") {
+		t.Error(ErrHostedChanged)
 	}
 }
 

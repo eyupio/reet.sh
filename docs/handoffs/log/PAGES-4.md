@@ -23,8 +23,9 @@ tasks 8 and 9 of the [plan](../../superpowers/plans/2026-12-23-lists-setups-skil
 - A written skill whose copy could not be made says why (`SkillHealth.reason`), on the Skills page and in the editor, with a
   retry where one can help (`noRetry` when only a new name can). Before, an Active one said "Getting the files" for ever.
 - A save says which version it is based on (`updatedAt`) or that the skill is `new`, and is refused in its own transaction
-  when reet holds another version (409 `hosted_skill_changed`) or that name (409 `hosted_name_taken`). `updatedAt` moves only
-  with the text, the files or `published`, so the same text sent again is the save already made. Said by neither: as before.
+  when reet holds another version or no such skill any more (409 `hosted_skill_changed`), or has that name (409
+  `hosted_name_taken`). `updatedAt` moves only with the text, the files or `published`, so the same text sent again is the
+  save already made. Said by neither: as before.
 - A save refuses a supporting file whose name the copy would refuse, by the copy's own check (`skillbundle.FromContents`).
 - Adding a skill from a list brings back one that was deleted, instead of counting it as there until the purge.
 
@@ -45,8 +46,8 @@ tasks 8 and 9 of the [plan](../../superpowers/plans/2026-12-23-lists-setups-skil
   then shows what the server answered. On a published skill it only changes the status: unsaved text is never published by
   it, and the machines get the last saved version.
 - The page's changes go one at a time (`inTurn` in `written.ts`), so none is made with what an earlier one was about to
-  change. A skill changed somewhere else keeps the words here and offers **Save over it**; one deleted somewhere else is
-  written again, off the machines.
+  change. A skill changed or renamed somewhere else keeps the words here and offers **Save over it**; one deleted somewhere
+  else is written again as a draft, off the machines, and the save bar says so.
 - What is typed during a save stays and counts as unsaved. A save that answers after the person has opened another skill
   updates the list only.
 - Where a skill stands comes from the two reads of the Skills page. When they fail or are slow the list and the editor work
@@ -57,7 +58,6 @@ tasks 8 and 9 of the [plan](../../superpowers/plans/2026-12-23-lists-setups-skil
 
 **Known limits:**
 
-- A skill renamed in another tab and then saved here under its old name is written again as a second skill, off the machines.
 - A script that sends no `updatedAt`, and a new skill from a page opened before this change, can still replace newer text.
 - A file with both kinds of line end gets one kind once its text is changed here.
 

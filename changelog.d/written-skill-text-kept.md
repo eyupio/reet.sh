@@ -4,5 +4,6 @@
   Skills page and in Write a skill, with a button to try again where that can help, and a file name that some machine cannot
   hold is refused when you save instead of keeping the skill off your machines without a word.
 - **A save never quietly replaces newer writing**: if a skill was changed in another tab or on another computer since you
-  opened it, Write a skill keeps your words, tells you, and asks before it saves over the other version. A new skill can't
-  take the name of one you made in the meantime, and deleting one skill no longer closes another you are writing.
+  opened it, Write a skill keeps your words, tells you, and asks before it saves over the other version. If it was deleted
+  there, your words are saved as a new draft and never go back on the public page by themselves. A new skill can't take the
+  name of one you made in the meantime, and deleting one skill no longer closes another you are writing.

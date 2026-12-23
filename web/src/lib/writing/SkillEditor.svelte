@@ -95,6 +95,8 @@
   let failed = $state('')
   // reet holds a version made somewhere else, and `kept` is that one.
   let elsewhere = $state(false)
+  // The last save wrote the skill again, as it had been deleted somewhere else.
+  let revived = $state(false)
   // What it resolves to is the skill as saved, or null when it was not.
   let saving = $state.raw<Promise<HostedSkill | null> | null>(null)
   // A save can answer after the person has gone to another skill, when the props are that skill's.
@@ -105,7 +107,7 @@
   let minutes = $state(0)
   $effect(() => { const timer = setInterval(() => minutes++, 30_000); return () => clearInterval(timer) })
   const ago = $derived.by(() => { void minutes; const age = elapsed(savedAt); return age === 'just now' ? age : `${age} ago` })
-  const saveState = $derived(saveBar({ published, saved: !!skill, dirty, busy: !!saving, failed, missing: missing?.says ?? '', elsewhere }))
+  const saveState = $derived(saveBar({ published, saved: !!skill, dirty, busy: !!saving, failed, missing: missing?.says ?? '', elsewhere, revived }))
   const LABELS = { save: 'Save draft', publish: 'Publish…', update: 'Save and update public page', view: 'View public page' }
 
   const id = $props.id()
@@ -135,7 +137,7 @@
   export async function save(publish = false): Promise<HostedSkill | null> {
     while (saving) await saving
     if (!sendable()) return null
-    // Always said: were the skill gone by now, it would be written again, and that is off the machines.
+    // Always said: were the skill gone by now, it would be written again, and that is a draft off the machines.
     const sent: Sent = { draft, description, status: !skill && wanted ? 'active' : 'archived', publish, was: skill?.slug ?? '' }, from = skill
     saving = inTurn(() => send(sent, from))
     try { return await saving } finally {
@@ -160,12 +162,13 @@
         // The new name was the whole change.
         if (!sent.publish && renamed.content === text.content && sameFiles(renamed.files, text.files)) saved = renamed
       }
-      saved ??= await saveHostedSkill({ ...text, description: sent.description, status: sent.status, published: sent.publish || !!was?.published, createdAt: 0, updatedAt: base, ...(was ? {} : { new: true }) })
+      saved ??= await saveHostedSkill({ ...text, description: sent.description, status: sent.status, published: sent.publish || !!was?.published, createdAt: 0, ...(was ? { updatedAt: base } : { updatedAt: 0, new: true }) })
       // What was typed since the press stays, and is unsaved.
       if (draft === text) kept = draft = textOf(saved)
       else kept = { ...text, slug: saved.slug }
       base = saved.updatedAt
       elsewhere = false
+      revived = again && !from
       savedAt = Date.now()
       onsaved(saved, sent.was, here)
       return saved
@@ -179,8 +182,10 @@
           onsaved(found, sent.was, here && (!!from || mine))
           if (from || mine) sent.was = found.slug
         }
-        // Mine: only the answer was lost. Gone: it was deleted somewhere else, and is written again.
-        if (!again && (mine || (found === null && from))) return send(sent, found, true)
+        // Only the answer was lost.
+        if (!again && mine) return send(sent, found, true)
+        // Deleted somewhere else: written again, and public only once that is asked for again.
+        if (!again && found === null && from) return send({ ...sent, publish: false }, null, true)
         if (found && !mine) {
           if (from) elsewhere = true
           else { failed = TAKEN; if (here) void focusOn('name') }
@@ -194,15 +199,16 @@
   }
   // The text of a save that failed. reet may have it even so.
   let lost: Draft | null = null
-  /** The skill as reet has it now, whatever its name, or for a new one the skill that has its name. */
+  /** The skill as reet has it now, whatever its name, or else the skill that has its name. */
   async function newest(from: HostedSkill | null, name: string): Promise<HostedSkill | null> {
     const { skills } = await getHosting()
-    return skills.find(other => (from?.itemId ? other.itemId === from.itemId : other.slug === (from?.slug ?? name))) ?? null
+    return skills.find(other => !!from?.itemId && other.itemId === from.itemId) ?? skills.find(other => other.slug === (from?.slug ?? name)) ?? null
   }
-  // Whether a version of the skill holds only what this page had or sent. A rename writes its line, and its line ends.
+  // Whether a version of the skill holds only what this page had or sent, under a name it had or sent. A rename writes its
+  // line, and its line ends.
   function isMine(found: HostedSkill, from: HostedSkill | null) {
     const nameless = (content: string) => content.replaceAll('\r\n', '\n').replace(/^name[ \t]*:.*$/m, '')
-    return found.published === !!from?.published && [lost, kept].some(text => !!text && nameless(text.content) === nameless(found.content) && sameFiles(text.files, found.files))
+    return [from?.slug, lost?.slug].includes(found.slug) && found.published === !!from?.published && [lost, kept].some(text => !!text && nameless(text.content) === nameless(found.content) && sameFiles(text.files, found.files))
   }
   async function press(action: 'save' | 'publish' | 'update') {
     if (saving) return

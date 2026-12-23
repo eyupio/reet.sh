@@ -40,5 +40,11 @@ func TestASaveSaysWhatItIsBasedOn(t *testing.T) {
 	if public.Before != second.UpdatedAt || public.UpdatedAt <= public.Before {
 		t.Fatalf("published: %+v after %+v", public, second)
 	}
-	send("POST", one+"/rename", `{"name":"reet-two"`+base(public.UpdatedAt)+`}`, 200, "")
+	renamed := send("POST", one+"/rename", `{"name":"reet-two"`+base(public.UpdatedAt)+`}`, 200, "")
+	// Its old name is no skill's now, and an old page brings none back, whether or not the name would do for a new one.
+	send("PUT", one, text("Mine", base(renamed.UpdatedAt)+`,"published":true`), 409, "hosted_skill_changed")
+	send("PUT", "/api/v2/hosting/skills/one", strings.Replace(text("Mine", base(renamed.UpdatedAt)), "reet-one", "one", 1), 409, "hosted_skill_changed")
+	if _, raw := e.owner(t, "GET", "/api/v2/hosting", ""); strings.Count(raw, `"slug"`) != 1 {
+		t.Fatal(raw)
+	}
 }

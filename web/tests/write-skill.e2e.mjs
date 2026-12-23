@@ -29,16 +29,16 @@ const serve = ({ username = 'sam', prefix = '', skills = [], answers = {}, healt
   const page = status => skillsPageOf(world.skills.map(rowOf), status)
   const find = slug => world.skills.find(s => s.slug === slug)
   const put = (was, skill) => { world.skills = [...world.skills.filter(s => s.slug !== was && s.slug !== skill.slug), skill]; return skill }
-  // A skill's time is its version. A save or a rename based on another one is refused, and so is a new skill with a name in
-  // use, unless the text is held already: that is the same save again.
+  // A skill's time is its version. A save or a rename based on another one is refused, or on one of a skill that has gone, and
+  // so is a new skill with a name in use, unless the text is held already: that is the same save again.
   let clock = now
   const next = () => (clock = Math.max(Date.now(), clock + 1))
   const same = (held, body) => ['content', 'published', 'files'].every(key => JSON.stringify(held[key]) === JSON.stringify(body[key]))
-  const changed = (held, body) => (body.updatedAt && body.updatedAt !== held.updatedAt ? refuse('This skill was changed somewhere else since you opened it, so nothing was saved. Open it again to see that version.', 409, 'hosted_skill_changed') : null)
+  const changed = (held, body) => (body.updatedAt && body.updatedAt !== held?.updatedAt ? refuse('This skill was changed, renamed or deleted somewhere else since you opened it, so nothing was saved.', 409, 'hosted_skill_changed') : null)
   const save = (slug, { new: fresh, ...body }) => {
     const held = find(slug)
     if (held && same(held, body)) return held
-    const clash = held && (fresh ? refuse('you already have a skill with that name', 409, 'hosted_name_taken') : changed(held, body))
+    const clash = fresh && held ? refuse('you already have a skill with that name', 409, 'hosted_name_taken') : changed(held, body)
     return clash || put(slug, { ...body, updatedAt: next(), itemId: held?.itemId ?? `item-${slug}`, status: held?.status ?? body.status ?? 'active' })
   }
   const did = async (name, body, reply) => {
@@ -733,27 +733,77 @@ try {
     await context.close()
   }
 
-  // A skill deleted somewhere else is written again by the next save, off the machines, whatever it was before.
+  // A skill deleted somewhere else is written again by the next save, as a draft and off the machines, whatever it was before,
+  // and the page says so.
   if (run('written again')) {
-    const server = serve({ skills: three().map(s => ({ ...s, status: 'active' })) })
-    const { context, page, errors } = await open(server)
-    await page.goto(`${base}/hosting?edit=release-notes`)
+    const said = 'This skill had been deleted somewhere else, so it was saved again as a draft.'
+    let server = serve({ skills: three().map(s => ({ ...s, status: 'active' })), answers: { save: n => (n === 4 ? LOST : undefined) } })
+    let { context, page, errors } = await open(server)
+    const gone = slug => { server.world.skills = server.world.skills.filter(s => s.slug !== slug) }
+    await page.goto(`${base}/hosting?edit=code-review`)
     await expect(machines(page)).toBeChecked()
-    server.world.skills = server.world.skills.filter(s => s.slug !== 'release-notes')
+    gone('code-review')
     await words(page).fill('# Half written\n')
+    await press(page, 'Save and update public page').click()
+    await expect(bar(page).getByRole('status')).toHaveText(said)
+    await expect(bar(page).getByRole('button')).toHaveText(['Publish…'])
+    await expect(page.locator('.page-heading')).toContainText('Draft')
+    await expect(machines(page)).not.toBeChecked()
+    expect(server.find('code-review')).toMatchObject({ status: 'archived', published: false, content: expect.stringContaining('# Half written') })
+    // Said until the next change. When the answer to the new skill is lost, the next press goes on with it.
+    gone('code-review')
+    await words(page).fill('# Half\n')
+    await press(page, 'Save draft').click()
+    await expect(bar(page).getByRole('alert')).toContainText('Bad gateway')
+    await words(page).fill('# Half again\n')
     await press(page, 'Save draft').click()
     await expect(bar(page)).toContainText('Saved just now')
-    await expect(machines(page)).not.toBeChecked()
+    expect(server.find('code-review')).toMatchObject({ status: 'archived', published: false, content: expect.stringContaining('# Half again') })
+    // Confirmed as public while it was being deleted, it is a draft all the same: the person did not know.
+    await page.goto('about:blank')
+    await page.goto(`${base}/hosting?edit=release-notes`)
+    await press(page, 'Publish…').click()
+    gone('release-notes')
+    await page.getByRole('dialog', { name: 'Publish this skill?' }).getByRole('button', { name: 'Publish' }).click()
+    await expect(bar(page).getByRole('status')).toHaveText(said)
     expect(server.find('release-notes')).toMatchObject({ status: 'archived', published: false })
     // Under another name it is the same, and the new name is not asked of a skill that is not there.
-    server.world.skills = server.world.skills.filter(s => s.slug !== 'release-notes')
+    gone('release-notes')
+    await words(page).fill('# Half written\n')
     await field(page, 'Name').fill('notes')
     await press(page, 'Rename and save').click()
     await expect(title(page, 'notes')).toBeVisible()
-    await expect(bar(page)).toContainText('Saved just now')
+    await expect(bar(page).getByRole('status')).toHaveText(said)
     expect(server.find('notes')).toMatchObject({ status: 'archived', content: md('notes', 'release-notes does one job.', '# Half written\n') })
     expect(errors).toEqual([])
     await context.close()
+  }
+
+  // Renamed somewhere else it is still one skill, whether or not its words changed too, and the name it was given there is not
+  // taken back unless that is chosen.
+  if (run('renamed elsewhere')) {
+    for (const text of ['Do it.', 'Theirs.']) {
+      const server = serve({ skills: three() })
+      const { context, page, errors } = await open(server)
+      await page.goto(`${base}/hosting?edit=code-review`)
+      await expect(words(page)).toHaveValue(/Do it/)
+      server.elsewhere('code-review', { slug: 'reviews', content: server.find('code-review').content.replace('name: code-review', 'name: reviews').replace('Do it.', text) })
+      await words(page).fill('# Mine\n')
+      await press(page, 'Save and update public page').click()
+      await expect(bar(page).getByRole('alert')).toContainText('This skill was changed somewhere else')
+      await expect(title(page, 'reviews')).toBeVisible()
+      await expect(page).toHaveURL(/\?edit=reviews$/)
+      await expect(words(page)).toHaveValue('# Mine\n')
+      expect(server.world.skills.map(s => s.slug).sort()).toEqual(['incident-writeup', 'release-notes', 'reviews'])
+      expect(server.find('reviews').content).toContain(text)
+      await field(page, 'Name').fill('reviews')
+      await press(page, 'Save over it').click()
+      await expect(bar(page)).toContainText('Published')
+      expect(server.world.skills).toHaveLength(3)
+      expect(server.find('reviews')).toMatchObject({ itemId: 'item-code-review', published: true, content: expect.stringContaining('# Mine') })
+      expect(errors).toEqual([])
+      await context.close()
+    }
   }
 
   // Changed somewhere else since it was opened: the save is refused, the words stay, and saving over it is said and chosen.
@@ -949,6 +999,22 @@ try {
       expect(errors).toEqual([])
       await context.close()
     }
+
+    // Given its old name back after such a rename, it is still the one skill.
+    server = serve({ skills: three(), answers: { rename: n => (n === 1 ? LOST : undefined) } });
+    ({ context, page, errors } = await open(server))
+    await page.goto(`${base}/hosting?edit=release-notes`)
+    await field(page, 'Name').fill('notes')
+    await press(page, 'Rename and save').click()
+    await expect(bar(page).getByRole('alert')).toContainText('Bad gateway')
+    await field(page, 'Name').fill('release-notes')
+    await words(page).fill('# Mine\n')
+    await press(page, 'Save draft').click()
+    await expect(bar(page)).toContainText('Saved just now')
+    expect(server.world.skills).toHaveLength(3)
+    expect(server.find('release-notes')).toMatchObject({ itemId: 'item-release-notes', content: expect.stringContaining('# Mine') })
+    expect(errors).toEqual([])
+    await context.close()
 
     // Signed out meanwhile, the words stay where they are and the page says how to go on.
     server = serve({ skills: three(), answers: { save: n => (n === 1 ? refuse('missing or wrong token', 401) : undefined) } });

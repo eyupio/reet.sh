@@ -55,13 +55,14 @@ test('a header that cannot be read simply is edited as the plain file, and never
 
 test('a header another line of which cannot be YAML is edited as the plain file', () => {
   const licence = value => md.replace('license: MIT', `license: ${value}`)
-  for (const bad of ['a: b', 'a:', '"MIT', "'MIT", '"MIT" or later', "'it's'", '[a, b', '{a: b', '[a]]', '["a]', '[a # b]', '- MIT', '@me', '% done', '`MIT`', '*.md']) {
+  for (const bad of ['a: b', 'a:', '"MIT', "'MIT", '"MIT" or later', "'it's'", '[a, b', '{a: b', '[a]]', '["a]', '[a # b]', '[filename] [format]', '[a] b', '{a: b} c', '- MIT', '@me', '% done', '`MIT`', '*.md']) {
     assert.equal(readDraft(licence(bad)), null, bad)
     assert.equal(writeDraft(licence(bad), { name: 'neat' }), licence(bad))
   }
-  for (const good of ['', 'MIT # see: the file', '# see: the file', 'https://example.com', '12:30', "it's", '"a: b" # c', '"\\x41 \\" ["', "'it''s: ['", '[a, "]", b] # [', "[it's, that's]", '{a: [b, c]}', '&x a', '!!str a',
+  for (const good of ['', 'MIT # see: the file', '# see: the file', 'https://example.com', '12:30', "it's", '"a: b" # c', '"\\x41 \\" ["', "'it''s: ['", '[a, "]", b] # [', "[it's, that's]", '{a: [b, c]}', '[a, b]', '[a, [b, c]]', '{a: [b], c: d}', '[[a] , [b]]', '&x a', '!!str a',
     '\n  owner: sam', '\n- a\n- b', '|\n  a: b\n  "c', '>-\n  a: [', '"MIT\n  or later"', '[a,\n  b]'])
     assert.deepEqual(readDraft(licence(good))?.also, ['license', 'metadata'], good)
+  assert.equal(readDraft(md.replace('license: MIT', 'argument-hint: [filename] [format]')), null)
 })
 
 test('a quoted value is read as it was written, here and on import', () => {

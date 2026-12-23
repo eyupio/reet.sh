@@ -14,7 +14,8 @@ function canBeYaml(value: string, goesOn: boolean): boolean {
     if (goesOn) return true
     const rest = value.replace(/"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'/g, '').replace(/(?:^|\s)#.*$/, '').trim()
     const count = (bracket: RegExp) => rest.match(bracket)?.length
-    return /^(?:[[{].*[\]}])?$/.test(rest) && !/[[{,:]\s*["']/.test(rest) && count(/[[{]/g) === count(/[\]}]/g)
+    // The second test: nothing but a bracket, a comma or a colon follows a closed bracket, so not `[file] [format]`.
+    return /^(?:[[{].*[\]}])?$/.test(rest) && !/[\]}]\s*[^\]},:\s]/.test(rest) && !/[[{,:]\s*["']/.test(rest) && count(/[[{]/g) === count(/[\]}]/g)
   }
   return /^[|>&!#]/.test(value) || !/^[\]},%@`*]|^[-?:](?:\s|$)|:(?:\s|$)/.test(value.replace(/\s#.*$/, ''))
 }

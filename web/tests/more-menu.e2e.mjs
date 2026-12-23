@@ -1,4 +1,4 @@
-// The ⋯ menu on its own fixture page (tests/fixtures/more-menu.html): its name and state, the keyboard, links, and where it opens.
+// The ⋯ menu on its own fixture page (tests/fixtures/more-menu.html): its name and state, the keyboard, links, where it opens, and scrolling.
 import { chromium, expect } from '@playwright/test'
 import { startHarness } from './helpers/harness.mjs'
 
@@ -63,6 +63,40 @@ try {
     await context.close()
   }
 
+  // The menu does not follow its button, so it closes when the page scrolls the button away, and focus goes back to the
+  // button without moving the page. A button that stays where it is keeps its menu.
+  {
+    const { context, page } = await open({ viewport: { width: 900, height: 600 } })
+    const top = page.getByRole('button', { name: 'Actions for Top', exact: true })
+    const menus = page.getByRole('menu')
+    await top.click()
+    await expect(menus).toBeVisible()
+    await page.mouse.move(300, 300)
+    await page.mouse.wheel(0, 400)
+    await expect(menus).toHaveCount(0)
+    await expect(top).toBeFocused()
+    await expect.poll(() => page.evaluate(() => scrollY)).toBe(400)
+    await page.getByRole('button', { name: 'Actions for Foot', exact: true }).click()
+    await expect(menus).toBeVisible()
+    await page.mouse.wheel(0, 200)
+    await expect.poll(() => page.evaluate(() => scrollY)).toBe(600)
+    await expect(menus).toBeVisible()
+    await context.close()
+  }
+
+  // In a window too short for it the menu itself scrolls, and stays open while it does.
+  {
+    const { context, page } = await open({ viewport: { width: 390, height: 140 } })
+    await page.getByRole('button', { name: 'Actions for Top', exact: true }).click()
+    const menu = page.getByRole('menu')
+    const box = await menu.boundingBox()
+    await page.mouse.move(box.x + 40, box.y + 40)
+    await page.mouse.wheel(0, 60)
+    await expect.poll(() => menu.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+    await expect(menu).toBeVisible()
+    await context.close()
+  }
+
   // At the foot of a phone's window it opens above the button, on screen, with targets a thumb can hit.
   {
     const { context, page } = await open({ viewport: { width: 390, height: 700 }, hasTouch: true, isMobile: true })
@@ -78,7 +112,7 @@ try {
     await context.close()
   }
   expect(errors).toEqual([])
-  console.log('More menu: named, keyboard driven, links work, and it stays clear of its button.')
+  console.log('More menu: named, keyboard driven, links work, it stays clear of its button and closes when the page scrolls.')
 } finally {
   await browser.close()
   await harness.close()

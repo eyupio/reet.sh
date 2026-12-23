@@ -424,6 +424,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /api/v2/lists/{id}/skills/bulk", s.addListSkills)
 	mux.HandleFunc("PATCH /api/v2/lists/{id}/skills", s.updateListSkill)
 	mux.HandleFunc("DELETE /api/v2/lists/{id}/skills", s.removeListSkill)
+	mux.HandleFunc("PUT /api/v2/lists/{id}/order", s.setListOrder)
 	mux.HandleFunc("POST /api/v2/lists/{id}/delete", s.deleteListConfirmed)
 	mux.HandleFunc("POST /api/v2/lists/{id}/members", s.addListMember)
 	mux.HandleFunc("PATCH /api/v2/lists/{id}/members", s.updateListMember)

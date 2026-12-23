@@ -5,7 +5,7 @@ import ts from 'typescript'
 
 const compile = name => ts.transpileModule(readFileSync(new URL(name, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
 const {
-  LIST_SCOPES, filterLists, listAccessLabel, listCountLabel, listScopeCounts, matchesListScope, matchesListSearch,
+  LIST_SCOPES, filterLists, listAccessLabel, listCountLabel, listScopeCounts, matchesListScope, matchesListSearch, sortLists,
 } = await import(`data:text/javascript;base64,${Buffer.from(compile('./lists.ts')).toString('base64')}`)
 
 const list = (over = {}) => ({
@@ -68,10 +68,11 @@ test('a legacy scope with no lists can be left out of the chips', () => {
 test('ownership is said once, with the access that differs from it', () => {
   assert.equal(listAccessLabel(lists[0], 1), 'Owned by you')
   assert.equal(listAccessLabel({ ...lists[0], role: 'owner' }, 1), 'Owned by you')
-  assert.equal(listAccessLabel(lists[2], 1), 'By Alex Morgan · Can view')
-  assert.equal(listAccessLabel(lists[3], 1), 'By Alex Morgan · Can edit')
-  assert.equal(listAccessLabel({ ...lists[2], role: 'admin' }, 1), 'By Alex Morgan · Admin access')
-  assert.equal(listAccessLabel({ ...lists[2], ownerName: '', role: 'viewer' }, 1), 'Shared with you · Can view')
+  assert.equal(listAccessLabel(lists[2], 1), 'Alex Morgan, can view')
+  assert.equal(listAccessLabel(lists[3], 1), 'Alex Morgan, can edit')
+  assert.equal(listAccessLabel({ ...lists[2], role: 'admin' }, 1), 'Alex Morgan, admin access')
+  assert.equal(listAccessLabel({ ...lists[2], role: 'reader' }, 1), 'Alex Morgan')
+  assert.equal(listAccessLabel({ ...lists[2], ownerName: '', role: 'viewer' }, 1), 'Shared with you, can view')
   assert.equal(listAccessLabel({ ...lists[2], ownerName: '', role: undefined }, 1), 'Shared with you')
 })
 
@@ -80,4 +81,16 @@ test('the count says N or N of M, and says none plainly', () => {
   assert.equal(listCountLabel(1, 1), '1 list')
   assert.equal(listCountLabel(5, 5), '5 lists')
   assert.equal(listCountLabel(2, 5), '2 of 5 lists')
+})
+
+test('lists sort by when they changed, by name or by how many skills they hold', () => {
+  const some = [
+    list({ id: 1, name: 'gamma', skillCount: 4, updatedAt: 30 }),
+    list({ id: 2, name: 'Beta', skillCount: 4, updatedAt: 10 }),
+    list({ id: 3, name: 'alpha', skillCount: 9, updatedAt: 20 }),
+  ]
+  assert.deepEqual(sortLists(some, 'updated').map((l) => l.id), [1, 3, 2])
+  assert.deepEqual(sortLists(some, 'name').map((l) => l.name), ['alpha', 'Beta', 'gamma'], 'case is ignored')
+  assert.deepEqual(sortLists(some, 'skills').map((l) => l.name), ['alpha', 'Beta', 'gamma'], 'ties go by name')
+  assert.deepEqual(some.map((l) => l.id), [1, 2, 3], 'the answer the API sent is left as it was')
 })

@@ -44,7 +44,7 @@
 </div>
 
 <style>
-  .page-head { margin-bottom: 24px; padding-bottom: 16px; border-bottom: 1px solid var(--line-soft); }
+  .page-head { margin-bottom: 20px; }
   /* Named areas, so the actions line up with the title's baseline; a part a page does not have takes no height. */
   .page-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'group group' 'title actions' 'lede lede' 'meta meta'; align-items: baseline; column-gap: 24px; }
   .group { grid-area: group; margin: 0; color: var(--muted); font: 400 0.875rem/1.4 var(--mono); letter-spacing: 0.01em; overflow-wrap: anywhere; }
@@ -56,14 +56,14 @@
   .lede { grid-area: lede; margin: 0; color: var(--muted); max-width: 66ch; overflow-wrap: anywhere; font-size: 0.875rem; line-height: 1.55; }
   .meta { grid-area: meta; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; color: var(--muted); font-size: 0.875rem; font-variant-numeric: tabular-nums; }
   .actions { grid-area: actions; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  /* The row sits above the header's hairline, so it brings no rule or spacing of its own. */
+  /* The row is part of the header, so it brings no rule or spacing of its own. */
   .row { margin-bottom: 12px; }
   .row.below { margin: 12px 0 0; }
   .row :global(nav) { border-bottom: 0; padding-bottom: 0; margin: 0; }
-  /* First in the header, the row's first word lines up with the title, not its pill. */
-  @media (min-width: 1001px) { .row:not(.below) { margin-left: -12px; } }
+  /* First in the header, the row's first word lines up with the title, not its pill. It sits close under the top bar, so a
+     page's own content starts about 200 px down. */
+  @media (min-width: 1001px) { .row:not(.below) { margin: -20px 0 8px -12px; } }
   @media (max-width: 1000px) {
-    .page-head { margin-bottom: 16px; padding-bottom: 12px; }
     .page-heading { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'group' 'title' 'lede' 'meta' 'actions'; }
     .actions { margin-top: 12px; }
     h1 { font-size: 1.5rem; }

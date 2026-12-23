@@ -3,11 +3,15 @@ package api
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/eyupio/reet.sh/internal/store"
 )
+
+// maxListSkillIDs is how many skills one request may name, as the bulk add route has it.
+const maxListSkillIDs = 100
 
 func listIDFrom(r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -259,12 +263,21 @@ func (s *server) removeListSkill(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "you can read this list but not change it")
 		return
 	}
-	skillID := strings.TrimSpace(r.URL.Query().Get("id"))
-	if skillID == "" {
+	ids := r.URL.Query()["id"]
+	if len(ids) > maxListSkillIDs {
+		writeErrCode(w, http.StatusBadRequest, errInvalidArgument, "id", "choose between 1 and 100 skills", "")
+		return
+	}
+	for i := range ids {
+		ids[i] = strings.TrimSpace(ids[i])
+	}
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	if len(ids) == 0 || ids[0] == "" {
 		writeErr(w, http.StatusBadRequest, "choose a skill")
 		return
 	}
-	if err := s.st.RemoveListSkill(access.List.ID, skillID); err != nil {
+	if err := s.st.RemoveListSkill(access.List.ID, ids...); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeErr(w, http.StatusNotFound, "that skill is not on this list")
 			return
@@ -272,7 +285,36 @@ func (s *server) removeListSkill(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.eventRequest(r, "list-skill-remove", skillID, map[string]any{"list": access.List.Name, "id": access.List.ID})
+	for _, id := range ids {
+		s.eventRequest(r, "list-skill-remove", id, map[string]any{"list": access.List.Name, "id": access.List.ID})
+	}
+	s.writeListDetail(w, r, access.List.ID)
+}
+
+func (s *server) setListOrder(w http.ResponseWriter, r *http.Request) {
+	access, ok := s.listAccess(w, r)
+	if !ok {
+		return
+	}
+	if !access.CanEdit {
+		writeErr(w, http.StatusForbidden, "you can read this list but not change it")
+		return
+	}
+	var in struct {
+		IDs []string `json:"ids"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	// No count limit: the ids must be exactly the list's own, however long it is.
+	if err := s.st.SetListOrder(access.List.ID, in.IDs); errors.Is(err, store.ErrListChanged) {
+		writeErrCode(w, http.StatusConflict, "list_changed", "", "This list changed. Reload to see it as it is now.", "")
+		return
+	} else if err != nil {
+		writeFault(w, "could not reorder that list", err)
+		return
+	}
+	s.eventRequest(r, "list-update", "", map[string]any{"list": access.List.Name, "id": access.List.ID})
 	s.writeListDetail(w, r, access.List.ID)
 }
 
@@ -428,9 +470,10 @@ func (s *server) addListToShelf(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Status is what the list's new skills start as: active, the default, or
-	// archived.
+	// archived. IDs picks some of the list's skills; left out, all are added.
 	var in struct {
-		Status string `json:"status"`
+		Status string   `json:"status"`
+		IDs    []string `json:"ids"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -442,7 +485,15 @@ func (s *server) addListToShelf(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "status must be active or archived")
 		return
 	}
-	n, err := s.st.AddListToShelf(s.uid(r), access.List.ID, in.Status)
+	if in.IDs != nil && (len(in.IDs) == 0 || len(in.IDs) > maxListSkillIDs) {
+		writeErrCode(w, http.StatusBadRequest, errInvalidArgument, "ids", "choose between 1 and 100 skills", "Leave ids out to add them all.")
+		return
+	}
+	n, err := s.st.AddListToShelf(s.uid(r), access.List.ID, in.Status, in.IDs...)
+	if errors.Is(err, store.ErrNotFound) {
+		writeErr(w, http.StatusNotFound, "that skill is not on this list")
+		return
+	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

@@ -130,16 +130,6 @@ export const copy = {
     reet: "Get crackin' and add summat.",
     surface: 'empty',
   },
-  'empty.search.title': {
-    standard: 'No results match your search.',
-    reet: 'Nowt matches just yet.',
-    surface: 'empty',
-  },
-  'empty.search.body': {
-    standard: 'Try another search or clear your filters.',
-    reet: 'Have another go, or clear your filters.',
-    surface: 'empty',
-  },
   'empty.machines.title': {
     standard: 'No machines connected yet.',
     reet: 'Nowt connected yet.',

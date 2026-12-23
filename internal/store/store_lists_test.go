@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/eyupio/reet.sh/internal/ref"
@@ -212,5 +213,107 @@ func TestListImportListIDBySlug(t *testing.T) {
 		if _, err := s.ListIDBySlug(slug); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("%q: %v", slug, err)
 		}
+	}
+}
+
+// listOf makes an owner's list holding the named skills, in that order.
+func listOf(t *testing.T, s *Store, ids ...string) (int64, int64) {
+	t.Helper()
+	u, err := s.CreateUser("order-owner@example.com", "owner", "owner", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.CreateList(u.ID, "Picks", "", "private")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		r, err := ref.Parse(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = s.EnsureSkill(r); err != nil {
+			t.Fatal(err)
+		}
+		if err = s.AddListSkill(list.ID, id, "", u.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return u.ID, list.ID
+}
+
+func wantListOrder(t *testing.T, s *Store, listID int64, want ...string) {
+	t.Helper()
+	skills, err := s.listSkills(listID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := []string{}
+	for _, k := range skills {
+		got = append(got, k.ID)
+		if k.AddedAt == 0 {
+			t.Fatalf("%s has no added date", k.ID)
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("list reads %v, want %v", got, want)
+	}
+}
+
+func TestSetListOrder(t *testing.T) {
+	s := newStore(t)
+	a, b, c, h := "o/r/a", "o/r/b", "o/r/c", "o/r/h"
+	_, list := listOf(t, s, a, h, b, c)
+	hide := func(hidden int) {
+		if _, err := s.db.Exec(`UPDATE skills SET hidden=? WHERE id=?`, hidden, h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hide(1)
+	if err := s.SetListOrder(list, []string{c, a, b}); err != nil {
+		t.Fatal(err)
+	}
+	wantListOrder(t, s, list, c, a, b)
+	for name, ids := range map[string][]string{
+		"missing": {a, b}, "extra": {a, b, c, "o/r/x"}, "repeated": {a, a, b}, "hidden": {a, b, h},
+	} {
+		if err := s.SetListOrder(list, ids); !errors.Is(err, ErrListChanged) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		wantListOrder(t, s, list, c, a, b)
+	}
+	hide(0)
+	wantListOrder(t, s, list, c, a, b, h)
+}
+
+func TestRemoveSeveralListSkills(t *testing.T) {
+	s := newStore(t)
+	a, b, c := "o/r/a", "o/r/b", "o/r/c"
+	_, list := listOf(t, s, a, b, c)
+	if err := s.RemoveListSkill(list, a, "o/r/x"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("an id not on the list: %v", err)
+	}
+	wantListOrder(t, s, list, a, b, c)
+	if err := s.RemoveListSkill(list, a, c); err != nil {
+		t.Fatal(err)
+	}
+	wantListOrder(t, s, list, b)
+}
+
+func TestAddSomeOfAListToTheShelf(t *testing.T) {
+	s := newStore(t)
+	a, b, c := "o/r/a", "o/r/b", "o/r/c"
+	user, list := listOf(t, s, a, b, c)
+	if n, err := s.AddListToShelf(user, list, SkillActive, a, "o/r/x"); !errors.Is(err, ErrNotFound) || n != 0 {
+		t.Fatalf("an id not on the list: %d %v", n, err)
+	}
+	if have, err := s.ShelfHas(user, []string{a, b, c}); err != nil || len(have) != 0 {
+		t.Fatalf("a refused add added: %v %v", have, err)
+	}
+	if n, err := s.AddListToShelf(user, list, SkillActive, a, c, a); err != nil || n != 2 {
+		t.Fatalf("added %d: %v", n, err)
+	}
+	if have, err := s.ShelfHas(user, []string{a, b, c}); err != nil || !have[a] || have[b] || !have[c] {
+		t.Fatalf("shelf: %v %v", have, err)
 	}
 }

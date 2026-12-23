@@ -670,8 +670,8 @@ func (s *Store) AddFor(userID int64, r ref.Ref, f Patch) (Skill, error) {
 
 // AddWithStatusFor is AddFor with the library status the person chose,
 // active or archived, applied in the same transaction. A skill new to the
-// library starts with it and was never anything else, so it has no grace
-// period; one the library has moves to it as Archive or Restore would.
+// library, or brought back to it, starts with it and has no grace period; one
+// the library has moves to it as Archive or Restore would.
 func (s *Store) AddWithStatusFor(userID int64, r ref.Ref, f Patch, status string) (Skill, error) {
 	if !validLibraryStatus(status) {
 		return Skill{}, ErrPrivateSkillInvalid
@@ -729,9 +729,11 @@ func (s *Store) upsertForRevive(userID int64, id, source, slug, typ, url, name s
 			}
 		}
 		if revive {
-			if err := reviveShelfItemTx(tx, userID, id); err != nil {
+			revived, err := reviveShelfItemTx(tx, userID, id)
+			if err != nil {
 				return err
 			}
+			fresh = fresh || revived
 		}
 		if status != "" {
 			item, err := libraryAliasID(tx, userID, "shelf", id)
@@ -746,6 +748,7 @@ func (s *Store) upsertForRevive(userID int64, id, source, slug, typ, url, name s
 				return err
 			}
 			if fresh {
+				// It was not in the library a moment ago, so machines keep no earlier status for the grace period.
 				_, err = tx.Exec(`UPDATE library_items SET prev_status='' WHERE user_id=? AND id=?`, userID, item)
 			}
 			return err

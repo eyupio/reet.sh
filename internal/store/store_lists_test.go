@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/ref"
 )
@@ -315,5 +316,105 @@ func TestAddSomeOfAListToTheShelf(t *testing.T) {
 	}
 	if have, err := s.ShelfHas(user, []string{a, b, c}); err != nil || !have[a] || have[b] || !have[c] {
 		t.Fatalf("shelf: %v %v", have, err)
+	}
+}
+
+// A skill deleted from the library keeps its shelf row until the purge, so a list offers it again and adding it from
+// the list, or from an imported one, brings it back as adding it anywhere else does.
+func TestAddingADeletedSkillFromAListBringsItBack(t *testing.T) {
+	const id = "vercel-labs/skills/find-skills"
+	for _, late := range []bool{false, true} {
+		for _, status := range []string{SkillActive, SkillArchived} {
+			s := newStore(t)
+			user, list := listOf(t, s, id)
+			item := importedItem(t, s, user, id)
+			if _, err := s.SetSkillContentFor(user, item.id, contentFiles("find-skills", "Find."), PrivateSkillOrigin{Kind: "original"}); err != nil {
+				t.Fatal(err)
+			}
+			// Machines were told to take it off long enough ago to have done it.
+			deletedAt := time.Now().Add(-2 * SkillGrace)
+			if late {
+				deletedAt = time.Now().Add(-SkillUndoWindow - time.Second)
+			}
+			if err := s.DeleteSkillsFor(user, []string{item.id}, false, deletedAt); err != nil {
+				t.Fatal(err)
+			}
+			if have, err := s.ShelfHas(user, []string{id}); err != nil || have[id] {
+				t.Fatalf("a deleted skill reads as in the library: %v %v", have, err)
+			}
+			if n, err := s.AddListToShelf(user, list, status, id); err != nil || n != 1 {
+				t.Fatalf("late=%v %s: added %d: %v", late, status, n, err)
+			}
+			if have, err := s.ShelfHas(user, []string{id}); err != nil || !have[id] {
+				t.Fatalf("the skill added again is not in the library: %v %v", have, err)
+			}
+			var live []skillStateRow
+			for _, r := range skillStatesNamed(t, s, user, "find-skills") {
+				if r.deletedAt == 0 {
+					live = append(live, r)
+				}
+			}
+			if len(live) != 1 || live[0].status != status {
+				t.Fatalf("late=%v %s: library %+v", late, status, live)
+			}
+			if !late && (live[0].id != item.id || live[0].revision == "") {
+				t.Fatalf("inside the window the same skill comes back with its copy: %+v", live[0])
+			}
+			// One added as Archived is never sent to a machine as Active, not even for the grace period.
+			if active, _ := desiredNames(desiredAt(t, s, user, time.Now())); status == SkillArchived && len(active) != 0 {
+				t.Fatalf("late=%v: machines were told to install %v", late, active)
+			}
+			if n, err := s.AddListToShelf(user, list, status); err != nil || n != 0 {
+				t.Fatalf("a skill that is there was added again: %d %v", n, err)
+			}
+		}
+	}
+}
+
+// Its name may have been taken since: then it stays deleted, and is counted as left out.
+func TestAddingADeletedSkillWhoseNameIsTaken(t *testing.T) {
+	s := newStore(t)
+	const id = "vercel-labs/skills/find-skills"
+	user, _ := listOf(t, s, id)
+	item := importedItem(t, s, user, id)
+	if err := s.DeleteSkillsFor(user, []string{item.id}, true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddFor(user, mustRef(t, "a/b/find-skills"), Patch{}); err != nil {
+		t.Fatal(err)
+	}
+	if added, skipped, err := s.AddRefsToShelf(user, []ref.Ref{mustRef(t, id)}, SkillActive); err != nil || added != 0 || skipped != 1 {
+		t.Fatalf("added %d, skipped %d: %v", added, skipped, err)
+	}
+}
+
+// A list does not show a written skill that is a draft again or was deleted from Write a skill, so Add all leaves it
+// where it is.
+func TestAddAllLeavesOutWhatTheListDoesNotShow(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	savedWrittenSkill(t, s, uid, "demo", true)
+	public, err := ref.ParseAt("https://reet.example.com/writer/demo", "reet.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.AddFor(uid, public, Patch{}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.CreateList(uid, "Picks", "", "private")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.AddListSkill(list.ID, public.ID, "", uid); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.DeleteHostedSkill(uid, "demo", public.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.AddListToShelf(uid, list.ID, SkillActive); err != nil || n != 0 {
+		t.Fatalf("added %d: %v", n, err)
+	}
+	if r := skillStateNamed(t, s, uid, "demo"); r.deletedAt == 0 {
+		t.Fatalf("Add all brought back a skill the list does not show: %+v", r)
 	}
 }

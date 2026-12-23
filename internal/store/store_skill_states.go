@@ -647,42 +647,43 @@ func undeleteShelfItemTx(tx *sql.Tx, uid int64, shelfID string) error {
 // a person adds it again before the purge: inside SkillUndoWindow the item
 // itself is undeleted, with its copy and status; after it, the row stands for
 // a fresh Active item of its name, and the old one is purged alone. A name a
-// live skill has taken meanwhile is refused with ErrSkillNameTaken.
-func reviveShelfItemTx(tx *sql.Tx, uid int64, shelfID string) error {
+// live skill has taken meanwhile is refused with ErrSkillNameTaken. It says
+// whether there was a deleted skill to bring back.
+func reviveShelfItemTx(tx *sql.Tx, uid int64, shelfID string) (bool, error) {
 	var item string
 	err := tx.QueryRow(`SELECT i.id FROM library_aliases a JOIN library_items i ON i.user_id=a.user_id AND i.id=a.item_id WHERE a.user_id=? AND a.kind='shelf' AND a.reference=? AND i.deleted_at>0`, uid, shelfID).Scan(&item)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	it, err := skillStateItemTx(tx, uid, item)
 	if err != nil {
-		return err
+		return false, err
 	}
 	taken, err := skillNameTakenTx(tx, uid, it.itemType, it.name, it.id)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if taken {
-		return ErrSkillNameTaken
+		return false, ErrSkillNameTaken
 	}
 	if it.deletedAt > skillUndoNow()-SkillUndoWindow.Milliseconds() {
-		return undeleteSkillItemTx(tx, uid, it)
+		return true, undeleteSkillItemTx(tx, uid, it)
 	}
 	fresh, err := privateSkillRandomID()
 	if err != nil {
-		return err
+		return false, err
 	}
 	at := now()
 	if _, err = tx.Exec(`INSERT INTO library_items(user_id,id,item_type,name,status,origin,created_at,updated_at) SELECT ?,?,'skill',k.slug,'active',CASE WHEN k.source<>'' AND k.source_type<>'local' THEN 'imported' ELSE 'machine' END,?,? FROM skills k WHERE k.id=?`, uid, fresh, at, at, shelfID); err != nil {
-		return err
+		return false, err
 	}
 	if _, err = tx.Exec(`UPDATE library_aliases SET item_id=? WHERE user_id=? AND kind='shelf' AND reference=?`, fresh, uid, shelfID); err != nil {
-		return err
+		return false, err
 	}
-	return dropSkillRemovalTx(tx, uid, it)
+	return true, dropSkillRemovalTx(tx, uid, it)
 }
 
 // UndeleteSkillsFor brings deleted items back within SkillUndoWindow of their

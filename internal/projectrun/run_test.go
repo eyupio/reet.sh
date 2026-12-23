@@ -995,11 +995,13 @@ func TestResumeWaitsForAMachineWithoutBlockingTheOthers(t *testing.T) {
 }
 
 func TestARetryPassDoesNotInheritTheResumeWait(t *testing.T) {
+	t.Parallel()
+	const resumeWait = 2 * time.Second
 	f := newFixture(t)
 	f.broker.setReady(f.server, false) // keeps the resume pass busy
 	f.broker.answer = func(s sent) answer { return answer{kind: before, err: store.ErrTerminalCapacity} }
 	r := f.run(t, f.project(t, true, [2]string{f.server, "/a/0"}, [2]string{f.laptop, "/a/1"}))
-	o := f.orchestrator(t, func(c *Config) { c.ResumeWait = 400 * time.Millisecond; c.StartWait = time.Millisecond })
+	o := f.orchestrator(t, func(c *Config) { c.ResumeWait = resumeWait; c.StartWait = time.Millisecond })
 	if err := o.Resume(); err != nil {
 		t.Fatal(err)
 	}
@@ -1008,14 +1010,18 @@ func TestARetryPassDoesNotInheritTheResumeWait(t *testing.T) {
 		return member(run, 1).State == store.RunMemberFailed
 	})
 	f.broker.setReady(f.laptop, false)
-	began := time.Now()
 	if _, err := o.Retry(f.uid, r.ID, 1); err != nil {
 		t.Fatal(err)
 	}
+	// The retry pass follows the resume pass, which ends as the server's member fails, and waits StartWait, not another
+	// ResumeWait. Timed from there, only the retry pass counts, and a slow machine has a second to spare.
+	waitFor(t, "the server member to fail", func() bool {
+		run, _ := f.st.RunFor(f.uid, r.ID)
+		return member(run, 0).State == store.RunMemberFailed
+	})
+	began := time.Now()
 	got := settle(t, o, f.st, f.uid, r.ID)
-	// The retry pass follows the resume pass (~400ms) and waits StartWait, not
-	// another ResumeWait.
-	if m := member(got, 1); m.Code != CodeMachineUnavailable || time.Since(began) > 650*time.Millisecond {
+	if m := member(got, 1); m.Code != CodeMachineUnavailable || time.Since(began) > resumeWait/2 {
 		t.Fatal(m, time.Since(began))
 	}
 }

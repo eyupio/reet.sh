@@ -12,3 +12,5 @@
 .gaffer-rig .skull { transform-origin: 196px 400px; transition-duration: 240ms; }
 .gaffer-rig .cap { transform-origin: 196px 150px; transition-duration: 200ms; }
 .gaffer-rig.still, .gaffer-rig.still .part { transition: none; }
+/* `still` arrives a few frames after the browser learns of a changed setting; this does not wait for it. */
+@media (prefers-reduced-motion: reduce) { .gaffer-rig, .gaffer-rig .part { transition: none; } }

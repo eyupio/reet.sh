@@ -194,10 +194,9 @@ func (s *Store) savedSetupMachines(q interface {
 // SetSavedSetupMachinesFor records how machines stood against a saved setup.
 // A machine keeps its newest answer: one dated before the row already there is
 // let go, whether that row is a later comparison or a copy's. A row dated later
-// than now is from a clock that has since stepped back, and gives way.
-// With replace set,
-// the setup's other rows are dropped first, so a setup saved over starts from
-// its own review. A row's CheckedAt of 0 means now.
+// than now is from a clock that has since stepped back, and gives way. With
+// replace set, the setup's other rows are dropped first, so a setup saved over
+// starts from its own review. A row's CheckedAt of 0 means now.
 //
 // shortcut: compared on request and after a copy only; add a timer when people ask for unattended drift alerts
 func (s *Store) SetSavedSetupMachinesFor(uid int64, savedID string, rows []SavedSetupMachine, replace bool) error {

@@ -210,14 +210,19 @@ export function machineExcluded(machine: Pick<FleetSetupMachine, 'code' | 'reaso
   }
 }
 
-/** Why a machine's setup can't be asked for, to be saved; '' when it can. */
-export function saveBlockedReason(machine: Pick<TerminalMachine, 'ready' | 'locked' | 'capabilities'>): string {
+/** Why a machine's setup can't be asked for, to be saved; '' when it can. `otherwise` says why a machine is not ready
+ *  when the copy dialog has no truer words. `listSays`: some machine in the list says it can be read. */
+export function saveBlockedReason(machine: Pick<TerminalMachine, 'ready' | 'locked' | 'kept' | 'serverEnabled' | 'capabilities'>, otherwise: string, listSays: boolean): string {
   const caps = machine.capabilities
-  const code = caps?.os === 'windows' ? 'platform'
-    : machine.locked || caps?.locked ? 'locked'
-    : caps && !caps.terminalEnabled ? 'terminal_off'
-    : machine.ready ? '' : 'offline'
-  return code && machineExcluded({ code })
+  if (caps?.os === 'windows') return machineExcluded({ code: 'platform' })
+  if (machine.locked || caps?.locked) return machineExcluded({ code: 'locked' })
+  if (caps && !caps.terminalEnabled) return machineExcluded({ code: 'terminal_off' })
+  if (!machine.ready) {
+    const offline = caps?.terminalControl && machine.serverEnabled !== false && !machine.kept && !caps.readiness?.endsWith('_unavailable')
+    return offline ? machineExcluded({ code: 'offline' }) : otherwise
+  }
+  // shortcut: the server omits a false setupRead, so an old reet is only known beside a newer one; alone it is refused at the read.
+  return listSays && !caps?.setupRead ? 'Update reet on that machine to read its setup.' : ''
 }
 
 export function machineStateLabel(machine: Pick<FleetSetupMachine, 'state'>): string {

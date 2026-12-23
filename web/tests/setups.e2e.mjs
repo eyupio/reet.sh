@@ -102,7 +102,9 @@ const saveRoutes = world => {
       world.reads.push(body)
       await world.reading?.wait
       if (world.refused?.[body.agentId]) return world.refused[body.agentId]
-      const kept = body.items ? readFiles.filter(file => body.items.some(item => item.name === file.name)) : readFiles
+      const there = world.files ?? readFiles
+      const kept = body.items ? there.filter(file => body.items.some(item => item.name === file.name)) : there
+      if (!kept.length) return { status: 400, json: { code: 'setup_request_invalid', field: 'items', error: 'Choose at least one file to copy.' } }
       return { json: { readId: `read-${world.reads.length}`, expiresAt: now + 900_000, source: { agentId: body.agentId, host: body.agentId.slice(2), readAt: now }, items: kept, leftOut: [{ agent: 'codex', kind: 'instructions', name: 'AGENTS.md', reason: 'symlink' }], machines: [] } }
     },
   }
@@ -112,6 +114,8 @@ const saveDialog = page => page.getByRole('dialog', { name: 'Save a setup' })
 const next = (page, name) => saveDialog(page).getByRole('button', { name, exact: true }).click()
 const currentStep = page => saveDialog(page).locator('[aria-current="step"]')
 const taken = { status: 409, json: { error: 'A saved setup called Work already exists. Save over it, or choose another name.', code: 'setup_saved_exists' } }
+// On the screen and not under anything: what is at its middle is it.
+const reachable = locator => locator.evaluate(node => { const box = node.getBoundingClientRect(); return node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)) })
 // Nothing under 14 px anywhere in the dialog.
 const tiny = area => area.evaluate(root => [...root.querySelectorAll('*')].filter(node => node.getClientRects().length && !node.closest('.vh') && [...node.childNodes].some(child => child.nodeType === 3 && child.textContent.trim()) && parseFloat(getComputedStyle(node).fontSize) < 14).map(node => node.textContent.trim()))
 
@@ -307,6 +311,186 @@ try {
     await expect(dialog).toHaveCount(0)
     await expect(opener).toBeFocused()
     await expect.poll(() => world.compares).toEqual([{ savedId: 's-new', compare: true }])
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // Why something did not happen is said where the person is, however long the list is.
+  if (run('save a setup reasons in view')) {
+    const many = count => Array.from({ length: count }, (_, i) => terminalMachine(`a-host${i}`, `host${i}`, true))
+    const long = Array.from({ length: 40 }, (_, i) => ({ ...files[0], name: `agent-${i}.md` }))
+    for (const shape of [{ width: 1440, height: 900 }, { width: 390, height: 844, touch: true }, { width: 320, height: 568, touch: true }]) {
+      const world = saveWorld()
+      world.refused = { 'a-host0': { status: 422, json: { error: "reet won't copy settings.json (claude): it looks like it holds a credential.", code: 'setup_credential' } } }
+      const { context, page, errors } = await open({ ...shape, terminalMachines: many(30), routes: saveRoutes(world) })
+      await page.goto(`${base}/setups`)
+      const dialog = saveDialog(page)
+      const openSave = () => page.getByRole('button', { name: 'Save a setup', exact: true }).first().click()
+      await openSave()
+      await next(page, 'Next: what to keep')
+      await expect(dialog.getByRole('alert')).toContainText('holds a credential')
+      expect(await reachable(dialog.getByRole('alert')), 'refusal').toBe(true)
+
+      world.refused = null
+      await next(page, 'Next: what to keep')
+      await next(page, 'Next: name it')
+      await dialog.getByRole('textbox', { name: 'Name' }).fill('Work')
+      world.answers.push({ status: 410, json: { error: 'raw', code: 'setup_read_expired' } })
+      await next(page, 'Save setup')
+      await expect(dialog.getByRole('alert')).toContainText('has expired')
+      expect(await reachable(dialog.getByRole('alert')), 'expired').toBe(true)
+
+      // Some of the ticked files have gone: nothing is saved.
+      world.files = long
+      await next(page, 'Next: what to keep')
+      await dialog.getByRole('checkbox').nth(1).uncheck()
+      await next(page, 'Next: name it')
+      world.files = long.filter(file => file.name !== 'agent-5.md')
+      const saves = world.saves.length
+      await next(page, 'Save setup')
+      await expect(dialog.getByRole('alert')).toHaveText('Some of those files are no longer on host0, so nothing was saved. Check what to keep.')
+      await expect(currentStep(page)).toContainText('What to keep')
+      await expect(dialog.getByRole('checkbox')).toHaveCount(39)
+      expect(await reachable(dialog.getByRole('alert')), 'some gone').toBe(true)
+      expect(world.saves).toHaveLength(saves)
+
+      // All of them have.
+      await dialog.getByRole('checkbox').first().uncheck()
+      await next(page, 'Next: name it')
+      world.files = [{ ...files[1], name: 'other.json' }]
+      await next(page, 'Save setup')
+      await expect(dialog.getByRole('alert')).toHaveText('The files you ticked are no longer on host0, so nothing was saved. Press Next to see what it has now.')
+      await expect(currentStep(page)).toContainText('Machine')
+      expect(world.saves).toHaveLength(saves)
+      await next(page, 'Next: what to keep')
+      await expect(dialog.locator('li.file')).toHaveText([/other\.json/])
+      expect(await fits(page)).toBe(true)
+      expect(errors).toEqual([])
+      await context.close()
+    }
+  }
+
+  // Nothing of the list shows, or can be pressed, under the foot.
+  if (run('save a setup foot')) {
+    for (const shape of [{ width: 390, height: 664, touch: true }, { width: 1440, height: 600 }]) {
+      const world = { ...saveWorld(), files: Array.from({ length: 12 }, (_, i) => ({ ...files[0], name: `agent-${i}.md` })) }
+      const { context, page, errors } = await open({ ...shape, terminalMachines: saveMachines(), routes: saveRoutes(world) })
+      await page.goto(`${base}/setups`)
+      await page.getByRole('button', { name: 'Save a setup', exact: true }).first().click()
+      await next(page, 'Next: what to keep')
+      await expect(saveDialog(page).getByRole('checkbox')).toHaveCount(12)
+      const under = await page.evaluate(() => {
+        const body = document.querySelector('dialog[open] [data-shell-body]').getBoundingClientRect()
+        return [0.1, 0.5, 0.9].flatMap(across => [2, 8, 18].map(up => !!document.elementFromPoint(body.left + body.width * across, body.bottom - up)?.closest('[data-shell-foot]')))
+      })
+      expect(under).toEqual(Array(9).fill(true))
+      expect(errors).toEqual([])
+      await context.close()
+    }
+  }
+
+  // The keyboard keeps its place through a failure.
+  if (run('save a setup focus')) {
+    const world = saveWorld()
+    let fails = 3
+    const { context, page, errors } = await open({ terminalMachines: saveMachines(), routes: { ...saveRoutes(world), '/api/v2/terminal/machines': () => (fails-- > 0 ? { status: 500, json: { error: 'raw' } } : { json: { machines: saveMachines() } }) } })
+    await page.goto(`${base}/setups`)
+    await page.getByRole('button', { name: 'Save a setup', exact: true }).first().click()
+    const dialog = saveDialog(page)
+    const again = dialog.getByRole('button', { name: 'Try again' })
+    await expect(again).toBeVisible()
+    await again.press('Enter')
+    await expect.poll(() => fails).toBe(0)
+    await expect(dialog.getByRole('alert')).toBeVisible()
+    await expect(again).toBeFocused()
+    await again.press('Enter')
+    const studio = dialog.getByRole('radio', { name: 'studio' })
+    await expect(studio).toBeFocused()
+    await expect(dialog.getByRole('radiogroup', { name: 'Machine to read' })).toBeVisible()
+
+    world.reading = gate()
+    world.refused = { 'a-studio': { status: 409, json: { error: 'busy', code: 'setup_busy' } } }
+    await studio.press('Enter')
+    // While it reads, another choice is not taken.
+    await studio.press('ArrowDown')
+    await expect(studio).toBeChecked()
+    world.reading.open()
+    await expect(dialog.getByRole('alert')).toBeVisible()
+    await expect(studio).toBeFocused()
+    world.reading = null
+    world.refused = null
+    await studio.press('Enter')
+    await next(page, 'Next: name it')
+    const name = dialog.getByRole('textbox', { name: 'Name' })
+    await name.fill('Work')
+    world.answers.push(taken, { status: 500, json: { error: 'The setup could not be saved.' } })
+    await name.press('Enter')
+    await dialog.getByRole('button', { name: 'Save over it' }).press('Enter')
+    await expect(dialog.getByRole('alert')).toHaveText('The setup could not be saved.')
+    await expect(name).toBeFocused()
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // A save that fails after the dialog closed is said on the page, and one that works leaves a second dialog's tab alone.
+  if (run('save a setup late')) {
+    const world = saveWorld(savedSetup('s1', 'Work'))
+    const { context, page, errors } = await open({ terminalMachines: saveMachines(), routes: saveRoutes(world) })
+    await page.goto(`${base}/setups?tab=copies`)
+    const opener = page.getByRole('button', { name: 'Save a setup', exact: true })
+    const dialog = saveDialog(page)
+    const saveAs = async name => {
+      await opener.click()
+      await next(page, 'Next: what to keep')
+      await next(page, 'Next: name it')
+      await dialog.getByRole('textbox', { name: 'Name' }).fill(name)
+      await next(page, 'Save setup')
+    }
+    world.saving = gate()
+    world.answers.push(taken)
+    await saveAs('Work')
+    await expect.poll(() => world.saves.length).toBe(1)
+    await page.keyboard.press('Escape')
+    world.saving.open()
+    await expect(page.getByRole('alert')).toHaveText(/Work was not saved\. A saved setup with that name already exists\./)
+    await expect(page.getByRole('button', { name: 'Save over it' })).toHaveCount(0)
+
+    world.saving = gate()
+    await saveAs('First')
+    await expect.poll(() => world.saves.length).toBe(2)
+    await page.keyboard.press('Escape')
+    await opener.click()
+    await expect(dialog.getByRole('radio').first()).toBeVisible()
+    world.saving.open()
+    await expect(tab(page, 'Saved setups')).toHaveText('Saved setups 2')
+    expect(world.compares).toEqual([])
+    await page.keyboard.press('Escape')
+    await expect(opener).toBeFocused()
+    await expect(tab(page, 'Recent copies')).toHaveAttribute('aria-selected', 'true')
+    // The comparison the open dialog held back still runs.
+    await expect.poll(() => world.compares).toEqual([{ savedId: 's-new', compare: true }])
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // An old reet and a machine without tmux are listed with what to do, and Save over it is in reach on the smallest screen.
+  if (run('save a setup cannot')) {
+    const world = saveWorld()
+    const with_ = (id, host, ready, capabilities) => { const machine = terminalMachine(id, host, ready, true); return { ...machine, capabilities: { ...machine.capabilities, ...capabilities } } }
+    const machines = [with_('a-studio', 'studio', true, { setupRead: true }), with_('a-old', 'old', true, {}), with_('a-tmux', 'tmuxless', false, { readiness: 'tmux_unavailable' })]
+    const { context, page, errors } = await open({ width: 320, height: 420, touch: true, terminalMachines: machines, routes: saveRoutes(world) })
+    await page.goto(`${base}/setups`)
+    await page.getByRole('button', { name: 'Save a setup', exact: true }).first().click()
+    const dialog = saveDialog(page)
+    await expect(dialog.locator('li.cannot')).toHaveText([/old\s*Update reet on that machine to read its setup\./, /tmuxless\s*Run reet agent terminal setup on this machine/])
+    await next(page, 'Next: what to keep')
+    await next(page, 'Next: name it')
+    await dialog.getByRole('textbox', { name: 'Name' }).fill('Work')
+    world.answers.push(taken)
+    await next(page, 'Save setup')
+    await expect(dialog.getByRole('button', { name: 'Save over it' })).toBeVisible()
+    expect(await reachable(dialog.getByRole('button', { name: 'Save over it' }))).toBe(true)
+    expect(await small(dialog)).toEqual([])
     expect(errors).toEqual([])
     await context.close()
   }

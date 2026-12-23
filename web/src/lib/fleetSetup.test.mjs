@@ -271,11 +271,19 @@ test('a file the source left out says why in plain words', () => {
 })
 
 test('a machine whose setup cannot be asked for says why', () => {
-  const caps = { os: 'linux', terminalEnabled: true }
-  assert.equal(f.saveBlockedReason({ ready: true, capabilities: caps }), '')
-  assert.equal(f.saveBlockedReason({ ready: false, capabilities: caps }), "That machine isn't connected.")
-  assert.equal(f.saveBlockedReason({ ready: false }), "That machine isn't connected.")
-  assert.equal(f.saveBlockedReason({ ready: false, capabilities: { ...caps, terminalEnabled: false } }), 'Terminal access is off on that machine.')
-  assert.equal(f.saveBlockedReason({ ready: false, locked: true, capabilities: caps }), 'That machine is locked.')
-  assert.match(f.saveBlockedReason({ ready: true, capabilities: { ...caps, os: 'windows' } }), /Linux and macOS/)
+  const caps = { os: 'linux', terminalEnabled: true, terminalControl: true, readiness: 'ready', setupRead: true }
+  const why = (machine, tells = true) => f.saveBlockedReason(machine, 'what to do', tells)
+  assert.equal(why({ ready: true, capabilities: caps }), '')
+  assert.equal(why({ ready: false, capabilities: caps }), "That machine isn't connected.")
+  assert.equal(why({ ready: false, capabilities: { ...caps, terminalEnabled: false } }), 'Terminal access is off on that machine.')
+  assert.equal(why({ ready: false, locked: true, capabilities: caps }), 'That machine is locked.')
+  assert.match(why({ ready: true, capabilities: { ...caps, os: 'windows' } }), /Linux and macOS/)
+  // Connected or not, "isn't connected" would be untrue of these.
+  for (const machine of [{}, { capabilities: { ...caps, readiness: 'tmux_unavailable' } }, { capabilities: { ...caps, readiness: 'supervisor_unavailable' } }, { capabilities: { ...caps, terminalControl: false } }, { serverEnabled: false, capabilities: caps }, { kept: true, capabilities: caps }]) {
+    assert.equal(why({ ready: false, ...machine }), 'what to do', JSON.stringify(machine))
+  }
+  const old = { ready: true, capabilities: { ...caps, setupRead: undefined } }
+  assert.equal(why(old), 'Update reet on that machine to read its setup.')
+  // No machine in the list says it can: the server may not send the field, so none is held back for lack of it.
+  assert.equal(why(old, false), '')
 })

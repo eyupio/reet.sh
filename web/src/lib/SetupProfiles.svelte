@@ -215,16 +215,20 @@
   }
 
   // Also for a save that finishes after the dialog has closed: it is listed and compared, and nothing else moves.
-  function onsaved(answer: SavedFleetSetup) {
+  // `open` is false for a dialog that has closed, so it moves nothing for one opened since.
+  function onsaved(answer: SavedFleetSetup, open: boolean) {
     owed.add(answer.id)
-    if (saveOpen) justSaved = answer.name
+    if (open) justSaved = answer.name
     changed((list) => (list.some((item) => item.id === answer.id) ? list.map((item) => (item.id === answer.id ? answer : item)) : [answer, ...list]))
     compareOwed()
   }
 
   async function closeSave() {
     saveOpen = false
-    if (!justSaved) return closeDialog()
+    if (!justSaved) {
+      await closeDialog()
+      return compareOwed()
+    }
     pick('saved')
     await tick()
     panel?.querySelector<HTMLElement>(`[data-saved="${CSS.escape(justSaved)}"] button`)?.focus()
@@ -350,7 +354,7 @@
 {#if copyRunning}<p class="notice"><span role="status">A setup copy is in progress.</span> <button class="btn" type="button" onclick={() => (copying = {})}>Open it</button></p>{/if}
 {#if offered && added.length}<p class="notice"><span role="status">{addedNames} {added.length === 1 ? 'is new and has' : 'are new and have'} not had {offered.name} yet.</span> <button class="btn" type="button" onclick={() => (copying = { saved: offered.id, to: added.map((machine) => machine.agentId) })}>Review<span class="vh"> {offered.name} on {addedNames}</span></button></p>{/if}
 {#if copying}<FleetSetup {timeZone} {dateFormat} saved={copying?.saved} to={copying?.to} open={copying?.batch} onclose={closedCopy} />{/if}
-{#if saveOpen}<SaveSetup onclose={closeSave} {onsaved} oncopy={copySaved} />{/if}
+{#if saveOpen}<SaveSetup onclose={closeSave} {onsaved} onfailed={(name, why) => fail(`${name} was not saved. ${why}`)} oncopy={copySaved} />{/if}
 
 {#snippet tabs()}
   <div class="tabs" role="tablist" aria-label="Setups" tabindex="-1" onkeydown={tabKeys}>

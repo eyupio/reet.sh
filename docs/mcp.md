@@ -556,7 +556,8 @@ Setups page.
   bytes, `offered_to_new_machines`, `machines` as they stood the last time they were compared, and `new_machines`) and
   the account's setup `profiles` (`name`, `revision`, `updated_at`). A machine that a copy or an undo may have changed
   since is `left_out` with the code `files_changed` until it is compared again, and one not compared since the setup was
-  saved over is `left_out` with the code `saved_over` and has no `checked_at`. Nothing is asked of a machine.
+  saved over is `left_out` with the code `saved_over` and has no `checked_at` (a comparison that began before the save and
+  answered after it is still listed as `same` or `differs`, with its old `checked_at`). Nothing is asked of a machine.
 - `reet_compare_setup` takes a `setup_id` and, optionally, up to 100 `machine_ids`. It asks each machine for its plan
   against the whole saved setup and answers each machine's `state` (`same`, `differs` or `left_out`, with a `code` and
   `reason` for one left out) and, for each file, its `state` and the `fields` that would change. No diff line,

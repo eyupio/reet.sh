@@ -35,7 +35,8 @@ Setups part of the [plan](../../superpowers/plans/2026-12-23-lists-setups-skills
   is not checked either. A machine without an answer keeps having none, and stays new.
 - Saving over a setup keeps a row for every machine it remembered, `left_out` with the code `saved_over` and no date,
   so none of them is called new. The save's own review replaces the rows it answers.
-- A comparison whose caller left part way is not remembered, on the page's route or over MCP.
+- A comparison left part way is not remembered on the page's route, the browser's tool route or Gaffer's; over `/mcp` it
+  runs to its end and its answers are kept.
 - The page shows a machine as not checked when its comparison is older than the setup's `updatedAt`, and "compared" gives
   the oldest answer shown, as reviewing one machine renews only that machine's. A copy is dated too, and is not counted.
 - The page compares the setup a copy was made from again. If another setup is being compared then, it waits its turn.

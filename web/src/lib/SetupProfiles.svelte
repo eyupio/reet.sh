@@ -126,8 +126,10 @@
   let notice = $state('')
   let failed = $state.raw<{ text: string; retry?: () => void } | null>(null)
   // Its buttons can hold the focus when it goes.
+  // Saves that failed after their dialog closed, by setup name (one name whatever its case). Saving that name ends it.
+  let unsaved = $state.raw<Record<string, string>>({})
   function unsay() {
-    void keepFocus(() => { failed = null; notice = '' })
+    void keepFocus(() => { failed = null; notice = ''; unsaved = {} })
   }
   function say(text: string) {
     if (failed) failed = { ...failed, text: `${failed.text} ${text}` }
@@ -224,8 +226,8 @@
   // `open` is false for a dialog that has closed, so it moves nothing for one opened since.
   function onsaved(answer: SavedFleetSetup, open: boolean) {
     owed.add(answer.id)
-    // Also a failure that landed under this dialog, from one closed before it.
-    if (open) { unsay(); justSaved = answer.name }
+    wasSaved(answer.name)
+    if (open) justSaved = answer.name
     changed((list) => (list.some((item) => item.id === answer.id) ? list.map((item) => (item.id === answer.id ? answer : item)) : [answer, ...list]))
     compareOwed()
   }
@@ -249,9 +251,15 @@
   }
 
   // A save whose dialog has closed. The list is read again, as the server may have kept it all the same.
-  function onfailed(sentence: string) {
-    fail(sentence)
+  function onfailed(name: string, sentence: string) {
+    unsaved = { ...unsaved, [name.toLowerCase()]: sentence }
+    notice = ''
     void saved.load()
+  }
+
+  function wasSaved(name: string) {
+    const { [name.toLowerCase()]: _, ...rest } = unsaved
+    void keepFocus(() => (unsaved = rest))
   }
 
   // The button that opened Rename or What's inside, which has the focus back when it closes.
@@ -366,7 +374,7 @@
 {#if canWrite && !accounts}<p class="muted">Copying a setup to other machines needs an account.</p>{/if}
 {#if copyRunning}<p class="notice"><span role="status">A setup copy is in progress.</span> <button class="btn" type="button" onclick={() => openCopy({})}>Open it</button></p>{/if}
 {#if offered && added.length}<p class="notice"><span role="status">{addedNames} {added.length === 1 ? 'is new and has' : 'are new and have'} not had {offered.name} yet.</span> <button class="btn" type="button" onclick={() => openCopy({ saved: offered.id, to: added.map((machine) => machine.agentId) })}>Review<span class="vh"> {offered.name} on {addedNames}</span></button></p>{/if}
-{#if copying}<FleetSetup {timeZone} {dateFormat} saved={copying?.saved} to={copying?.to} open={copying?.batch} onclose={closedCopy} />{/if}
+{#if copying}<FleetSetup {timeZone} {dateFormat} saved={copying?.saved} to={copying?.to} open={copying?.batch} onclose={closedCopy} onsaved={wasSaved} />{/if}
 {#if saveOpen}<SaveSetup onclose={closeSave} {onsaved} {onfailed} oncopy={copySaved} />{/if}
 
 {#snippet tabs()}
@@ -416,8 +424,8 @@
   </CollectionPanel>
 </div>
 
-<FeedbackToast message={failed?.text ?? ''} tone="bad" duration={0} actionLabel={failed?.retry && 'Try again'} onaction={() => failed?.retry?.()} ondismiss={unsay} />
-<FeedbackToast message={notice} ondismiss={unsay} />
+<FeedbackToast message={[failed?.text, ...Object.values(unsaved)].filter(Boolean).join(' ')} tone="bad" duration={0} actionLabel={failed?.retry && 'Try again'} onaction={() => failed?.retry?.()} ondismiss={unsay} />
+<FeedbackToast message={notice} ondismiss={() => (notice = '')} />
 
 {#if inside}
   <WorkspaceDialog title={`What's inside ${inside.name}`} onclose={closeDialog}>

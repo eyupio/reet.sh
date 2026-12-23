@@ -57,7 +57,7 @@
     setupItemId,
   } from './fleetSetup'
 
-  let { onclose, timeZone = '', dateFormat = 'locale', saved = '', to = undefined, open = '' }: { /** Given the saved setup that a copy was started from here, or ''. */ onclose: (copiedFrom: string) => void; timeZone?: string; dateFormat?: string; saved?: string; to?: string[]; open?: string } = $props()
+  let { onclose, timeZone = '', dateFormat = 'locale', saved = '', to = undefined, open = '', onsaved }: { /** Given the saved setup that a copy was started from here, or ''. */ onclose: (copiedFrom: string) => void; timeZone?: string; dateFormat?: string; saved?: string; to?: string[]; open?: string; onsaved?: (name: string) => void } = $props()
   const id = $props.id()
   // The copy this dialog was opened on; Start another copy lets go of it.
   // svelte-ignore state_referenced_locally
@@ -191,6 +191,7 @@
       const saved = await saveFleetSetup(review.readId, name, replace)
       savedLine = savedAsLine(saved.name, host)
       saveName = ''
+      onsaved?.(saved.name)
     } catch (caught) {
       savedLine = ''
       saveError = setupErrorMessage(caught, "That setup couldn't be saved.")

@@ -10,7 +10,7 @@
     /** Also called for a save that finishes after the dialog has closed, with `open` false. */
     onsaved: (saved: SavedFleetSetup, open: boolean) => void
     /** A save that was pressed and failed after the dialog closed. */
-    onfailed: (sentence: string) => void
+    onfailed: (name: string, sentence: string) => void
     oncopy: (savedId: string) => void
   } = $props()
 
@@ -121,12 +121,12 @@
           await read(kept)
         } catch (caught) {
           held = null
-          if (closed) return onfailed(unsent)
+          if (closed) return onfailed(called, unsent)
           // The server's refusal of a list that matches nothing: it sends none of the ticked files.
           const none = (caught as { code?: string })?.code === 'setup_request_invalid'
           return go(0, none ? `reet can no longer read the files you ticked on ${host}, so nothing was saved. Press Next to see what it has now.` : refusal(caught))
         }
-        if (closed) return onfailed(unsent)
+        if (closed) return onfailed(called, unsent)
         // A file can have gone or turned unreadable since the first read, and a save must not hold less than was ticked.
         const gone = keys.filter((key) => !held!.keys.includes(key))
         if (gone.length) {
@@ -142,8 +142,9 @@
     } catch (caught) {
       const code = (caught as { code?: string })?.code
       const problem = setupErrorMessage(caught, "That setup couldn't be saved.")
-      // The page has no Save over it to offer. With no code the answer was lost or was not the server's, and it may have saved.
-      if (closed) return onfailed(!code ? `reet couldn't tell whether ${called} was saved. Look for it under Saved setups.`
+      // The page has no Save over it to offer. A 4xx is a refusal; after no answer or a 5xx it may have saved.
+      const status = (caught as { status?: number })?.status ?? 0
+      if (closed) return onfailed(called, status < 400 || status >= 500 ? `reet couldn't tell whether ${called} was saved. Look for it under Saved setups.`
         : `${called} was not saved. ${code === 'setup_saved_exists' ? 'A saved setup with that name already exists.' : problem}`)
       if (code === 'setup_read_expired') {
         held = null

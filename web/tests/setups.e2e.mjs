@@ -90,8 +90,11 @@ const saveRoutes = world => {
       await world.saving?.wait
       const answer = world.answers.shift()
       if (answer) return answer
-      const made = savedSetup('s-new', body.name, { sourceHost: 'studio', readAt: now, updatedAt: now, machines: [] })
-      world.saved = [made, ...world.saved.filter(item => item.name !== body.name)]
+      // Names are one regardless of case, and saving over one keeps its id.
+      const same = item => item.name.toLowerCase() === body.name.toLowerCase()
+      const id = world.saved.find(same)?.id ?? (world.saved.some(item => item.id === 's-new') ? `s-new-${world.saves.length}` : 's-new')
+      const made = savedSetup(id, body.name, { sourceHost: 'studio', readAt: now, updatedAt: now, machines: [] })
+      world.saved = [made, ...world.saved.filter(item => !same(item))]
       // Kept, and the answer lost on its way back.
       if (world.lost) return { status: 502, json: { error: 'Bad gateway' } }
       return { status: 201, json: made }
@@ -508,7 +511,52 @@ try {
     await expect(opener).toBeFocused()
     await expect(tab(page, 'Recent copies')).toHaveAttribute('aria-selected', 'true')
     // The comparison the open dialog held back still runs.
-    await expect.poll(() => world.compares).toEqual([{ savedId: 's-new', compare: true }])
+    await expect.poll(() => world.compares).toEqual([{ savedId: 's-new-3', compare: true }])
+
+    // A failure that lands under the copy dialog goes when that name is saved there, and not for another name.
+    const copy = page.getByRole('dialog', { name: 'Copy a setup to other machines' })
+    const alert = page.getByRole('alert')
+    world.saving = gate()
+    world.answers.push(taken)
+    await saveAs('Work')
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: 'Copy to other machines', exact: true }).first().click()
+    await expect(copy).toBeVisible()
+    world.saving.open()
+    await expect(alert).toContainText('Work was not saved.')
+    await copy.getByLabel('Copy from').selectOption({ label: 'studio' })
+    await copy.getByRole('button', { name: 'Read setup' }).click()
+    for (const [name, left] of [['Other', 1], ['work', 0]]) {
+      await copy.getByRole('textbox', { name: 'Name' }).fill(name)
+      await copy.getByRole('button', { name: 'Save setup' }).click()
+      await expect(copy.getByText(`Saved as ${name}`)).toBeVisible()
+      await expect(alert).toHaveCount(left)
+    }
+    await page.getByRole('button', { name: 'Close copy a setup' }).click()
+
+    // Under a second Save dialog, saving another name leaves it.
+    world.saving = gate()
+    world.answers.push(taken)
+    await saveAs('Alpha')
+    await page.keyboard.press('Escape')
+    await opener.click()
+    world.saving.open()
+    await expect(alert).toContainText('Alpha was not saved.')
+    await next(page, 'Next: what to keep')
+    await next(page, 'Next: name it')
+    await dialog.getByRole('textbox', { name: 'Name' }).fill('Beta')
+    await next(page, 'Save setup')
+    await expect(dialog.getByRole('heading', { name: 'Saved as Beta.' })).toBeVisible()
+    await expect(alert).toContainText('Alpha was not saved.')
+    await next(page, 'Done')
+
+    // A refusal with no code is still a refusal.
+    world.saving = gate()
+    world.answers.push({ status: 403, json: { error: 'terminal access denied' } })
+    await saveAs('Gamma')
+    await page.keyboard.press('Escape')
+    world.saving.open()
+    await expect(alert).toContainText('Gamma was not saved. terminal access denied')
     expect(errors).toEqual([])
     await context.close()
   }

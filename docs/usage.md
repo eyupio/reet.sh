@@ -1,19 +1,53 @@
 # Usage
 
-**More → Usage** shows what is left on provider accounts and what your agents reported using. It is available to
-accounts that can start sessions.
+**More → Usage** shows what your agents used, where it went, and what each provider plan has left, on one page. It is
+available to accounts that can start sessions.
+
+## Running low
+
+When a plan has 15% or less left, a card at the top says so: the plan with least left first, three at most, then how many
+more there are. Press one to go to that plan under **Plan limits**. Nothing low, no cards. A figure kept from an earlier
+reading is never called low.
+
+## The period
+
+**Today**, **7 days**, **30 days** and **90 days** use the time zone in your profile and start at local midnight. The
+browser remembers your choice for your account. The first card shows:
+
+- **Tokens**, and for 7 and 30 days how that compares with the same number of days before, up to the same time of day.
+  The comparison appears only when reet has records for the whole of that earlier period.
+- **Sessions**. A session that changed agents counts once here, and under each of its agents below.
+- **Reasoning** and **Cost agents reported**, only when an agent reported them. Two currencies are never added together.
+- **Tokens a day**, a bar for each day. Point at a day, tap it, or move along with the arrow keys, Home and End to read
+  its figure. **Show as a table** lists every day in full. Today has no chart.
+
+90 days is as long as reet keeps reports.
+
+## Where it went
+
+The same tokens by **Agent**, **Model**, **Machine** or **Project**: how many, the share of the whole, and the cost the
+agents reported. An agent's row counts sessions; the others count reports, which is what the controller has for them.
+Press a heading to sort by it, and again for the other way round. On a narrow screen, sorting is under **Sort**. Costs
+in more than one currency can't be put in order, so that heading then can't be pressed.
+
+**Choose a row** to see its sessions: those whose latest agent, model, machine or project it is, because that is all a
+session records. A session that changed model counts under each one in the table, and only its last one in the list. The
+choice is let go when you pick another grouping, or a period the row is not in.
+
+Agents that reported nothing are named underneath, with the reason. **Gaffer's model requests** has its own section when
+Gaffer made any.
 
 ## Plan limits
 
-The page opens on **Plan limits**. Each agent shows the signed-in provider accounts reet can read, with the remaining
-allowance and reset time for each window. The connector named under a reading is where it was checked. The allowance
-applies to the provider account or workspace and can include use on other machines. **Check plan limits** asks the
-connected machines to read again. Provider backoff still applies.
+One row for each provider account reet can read, with what is left of each window and when it starts again. The machine
+named under a reading is where it was checked. The allowance belongs to the provider account or workspace, so it can
+include use on other machines. **Check plan limits** asks the connected machines to read again; a provider that asked
+reet to slow down is still given its time.
 
-A remaining allowance can appear before an agent has run a reet session. If reet cannot find the sign-in, read the
-provider, or refresh a past reset, the page explains the state. It labels saved figures **Last known**. Where a stable
-account or workspace identifier is available, the same account on two machines appears once. When it is not available,
-a reading may be listed by its source. See [agent sign-ins and plan limits](agent-accounts.md).
+A plan can appear before its agent has run a session in reet. A figure kept from an earlier reading is labelled **Last
+known**. Agents with nothing to read are listed at the end with the reason. Where a stable account or workspace
+identifier is available, the same account on two machines appears once. When it is not, a reading may be listed for each
+machine. See [agent sign-ins and plan limits](agent-accounts.md).
 
 **Ollama Cloud** is read on the machine like the agents' plans: reet asks the Ollama app running there, which
 answers for the account it is signed in to, or uses an `OLLAMA_API_KEY` in the connector's environment. It shows
@@ -21,36 +55,35 @@ what is left of the included credits with their renewal date, or the session and
 Purchased credits are a sum of money, not a share of an allowance, and are not shown. Nothing is set on the
 controller for this.
 
-The plan chips on Home, Sessions, chat and Factory link back here. **Settings → Agents → Usage** also links here.
+The plan chips on Home, Sessions, chat and Factory link to this page, and so does **Settings → Agents → Usage**.
 
-## Activity
+## Sessions in this period
 
-**Today**, **7 days** and **30 days** use the time zone in your profile and start at local midnight. The browser
-remembers your choice. The page shows the agent totals, daily reports, the latest sessions behind the figures
-and Gaffer’s own requests. Counts from a session that changed agents can contribute to multiple agent rows while
-the overall session count includes that session once.
+Each session's latest reported agent and model, its tokens, how much of its context was left and when it was last active.
+A stage's session is marked **Factory**. A session removed from the history keeps its title. The first 20 are shown, with
+a button for the rest. The controller sends the latest 200, and the page says when there are more.
 
-Agent activity is ranked by reported input and output tokens. Under an agent's tokens, a row also shows **Reasoning**
-and a cost **as reported by the agent** when the agent reported them, and nothing at all when it did not: never a zero
-or a dash. Grouped rows and the line under the title say the same, and a cost is shown one currency at a time, so
-two currencies are never added into one figure. Agents with no reported activity can be expanded.
-The session list shows each session's latest reported agent and model. It does not allocate earlier tokens to that
-latest model. A stage's session is marked **Factory**. A removed session keeps its title. The list includes up to
-200 sessions and says when there are more. The separate Gaffer section covers its own model calls.
+## Read from the controller
 
-## Sources
+What the controller reads for itself, which can include work already counted above and work done outside reet. The section
+is read when you scroll to it. **Details** opens a source in place.
 
-**OpenCode on the controller** and **Cline on the controller** use the selected dates and profile time zone.
-These figures come from those agents’ local history, which can include work already counted in **Activity** or
-work done outside reet. OpenCode shows the cost it recorded. Cline shows its token counts.
+- **Cline** and **OpenCode** come from those agents' own history on the machine the controller runs on, read as the user
+  the controller runs as, for the period you chose and in your time zone. Another machine's history is not read: a chat
+  there counts only through what it reported. OpenCode shows the cost it recorded; Cline shows token counts only. An
+  OpenCode store whose layout this version of reet does not know is not shown as no usage: the row says it could not be
+  read, and why.
+- **Cline's Details** can switch from **This period** to **All recorded days**, and lists the folders read. **Refresh**
+  reads them again.
+- **Ollama Cloud** appears only when the controller has its own `OLLAMA_API_KEY`. It shows that account's requests, spend
+  and tokens for the provider's own rolling window, with the exact interval in UTC. The provider reports 30 days at most,
+  so with 90 days chosen the row says **Last 30 days**.
 
-Both are read only on the machine the controller itself runs on, as the user the controller runs as. Another machine's
-OpenCode or Cline history is not read, and a chat there counts only through what it reported, in **Activity**. An
-OpenCode store whose layout this version of reet does not know is not shown as no usage: the card says it could not be
-read, and why.
+## Addresses
 
-**Ollama Cloud activity** appears only when the controller has its own `OLLAMA_API_KEY`. It shows that account’s spend, requests and token totals for the provider’s own
-rolling window. The card shows the exact interval in UTC. That scope can include work outside this reet instance.
+`/usage?by=model` (or `machine`, or `project`) opens on that grouping. `?view=activity`, `?view=plans` and
+`?view=sources` open at **Where it went**, **Plan limits** and **Read from the controller**. `/usage/cline` opens with
+Cline's details on all its recorded days.
 
 ## What the figures are, and their limits
 
@@ -88,24 +121,25 @@ figure an agent reported, not a bill.
   pipeline is still counted, but is no longer marked Factory or counted as a Factory stage.
 - **Gaffer's figures go when a Gaffer conversation is deleted.**
 - **Counts are kept for at least 90 days.** Rows older than 90 days are removed the next time that account reports
-  usage (a few hundred at a time), so an account that reports nothing keeps its older rows until then. The 30-day
-  view is always complete once reet has counted for 30 days.
+  usage (a few hundred at a time), so an account that reports nothing keeps its older rows until then. A period is
+  complete once reet has counted for that long; until then the page says since when it has.
 - Removing a session from the history, forgetting its machine or revoking the machine does not remove what it
   reported; deleting your account does.
 
-## Cline usage
+## Cline's history
 
-The **Cline usage** bookmark also opens the standalone history on the controller with all available UTC days.
-Both history views show input, output, cache-write and cache-read tokens and how many records were skipped. For
-Cline that count is of the selected period; a file that cannot be read has no date, so it is counted in every period.
+Cline's details show input, output, cache-write and cache-read tokens by model and by day, and how many records were
+skipped. All recorded days are UTC days; a period uses your time zone. The skipped count is of the days shown; a file that
+cannot be read has no date, so it is counted in every period.
 
 It reads the VS Code, Cursor and VSCodium extension task folders, plus `CLINE_DIR/data` (or `~/.cline/data`).
 `CLINE_DATA_DIR` replaces those defaults. It tolerates missing folders, truncated sessions and malformed files, and
-reads usage fields from those records. The plan reader uses the connector's Cline sign-in separately. Only completed requests count: partial requests, subagent entries, deleted
-requests and entries without counters are skipped; a request whose model Cline did not record is grouped under
-*Unknown model*. Where compaction removed per-message detail, the
-session's manifest total is attributed to the session start. Cost is not shown, because reet has no reliable model pricing to check it.
-The page reads `GET /api/v2/usage/cline` with the same account browser check as the Usage page.
+reads usage fields from those records. The plan reader uses the connector's Cline sign-in separately. Only completed
+requests count: partial requests, subagent entries, deleted requests and entries without counters are skipped; a request
+whose model Cline did not record is grouped under *Unknown model*. Where compaction removed per-message detail, the
+session's manifest total is attributed to the session start. Cost is not shown, because reet has no reliable model
+pricing to check it.
+The row reads `GET /api/v2/usage/cline`, with the same account browser check as the rest of the page.
 
 ## For administrators
 

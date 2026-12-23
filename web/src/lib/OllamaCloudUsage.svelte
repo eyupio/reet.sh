@@ -7,13 +7,16 @@
     localUnavailable, rangeForPeriod, readAnswer, retryText, spendText, tokenText, windowLabel,
     type OllamaCloudAnswer,
   } from './ollamaCloudUsage'
+  import SourceRow from './usage/SourceRow.svelte'
   import type { UsagePeriod } from './usage'
 
-  let { period, onsignedout }: { period: UsagePeriod; onsignedout?: (e: unknown) => void } = $props()
+  let { period, open = $bindable(false), onsignedout }: { period: UsagePeriod; open?: boolean; onsignedout?: (e: unknown) => void } = $props()
 
   let answer = $state<OllamaCloudAnswer | null>(null)
   let loading = $state(true)
   let sequence = 0
+  const range = $derived(rangeForPeriod(period))
+  const used = $derived(answer?.state === 'ok' && answer.totals && answer.totals.requestCount > 0 ? answer.totals : null)
   const refused = (e: unknown) => e instanceof TerminalError && e.status === 401
   const inputText = $derived.by(() => {
     const totals = answer?.totals
@@ -24,7 +27,7 @@
   })
 
   $effect(() => {
-    const asked = rangeForPeriod(period)
+    const asked = range
     const mine = new AbortController()
     const turn = ++sequence
     answer = null
@@ -47,34 +50,34 @@
   })
 </script>
 
+{#snippet sentence()}<p class="detail" data-ollama-sentence>{answer!.sentence}{#if answer!.state === 'rate_limited' && answer!.retryAfter}{` ${retryText(answer!.retryAfter)}`}{/if}</p>{/snippet}
+{#snippet provided()}{#if answer && windowLabel(answer)}<p class="detail window">Provider window · {windowLabel(answer)}</p>{/if}{/snippet}
+{#snippet figures()}
+  {@render sentence()}
+  <dl class="figures">
+    <div><dt>Requests</dt><dd>{used!.requestCount.toLocaleString('en-GB')}</dd></div>
+    <div><dt>Spend</dt><dd>{used!.usageUsd === undefined ? 'Not reported' : spendText(used!.usageUsd)}</dd></div>
+    <div><dt>Input tokens</dt><dd>{inputText}</dd></div>
+    <div><dt>Output tokens</dt><dd>{used!.outputTokens === undefined ? 'Not reported' : tokenText(used!.outputTokens)}</dd></div>
+  </dl>
+  {@render provided()}
+{/snippet}
+
 <!-- An instance with no Ollama key of its own shows nothing here: the account is read on the machines, under Plan limits. -->
 {#if answer?.state !== 'no_key'}
-<section class="ollama" aria-labelledby="ollama-cloud" data-ollama-cloud>
-  <h2 id="ollama-cloud">Ollama Cloud activity</h2>
-  {#if answer}
-    <p class="sentence" data-ollama-sentence>{answer.sentence}{#if answer.state === 'rate_limited' && answer.retryAfter} {retryText(answer.retryAfter)}{/if}</p>
-    {#if answer.state === 'ok' && answer.totals && answer.totals.requestCount > 0}
-      <dl class="figures">
-        <div><dt>Requests</dt><dd>{answer.totals.requestCount.toLocaleString('en-GB')}</dd></div>
-        <div><dt>Spend</dt><dd>{answer.totals.usageUsd === undefined ? 'Not reported' : spendText(answer.totals.usageUsd)}</dd></div>
-        <div><dt>Input tokens</dt><dd>{inputText}</dd></div>
-        <div><dt>Output tokens</dt><dd>{answer.totals.outputTokens === undefined ? 'Not reported' : tokenText(answer.totals.outputTokens)}</dd></div>
-      </dl>
-    {/if}
-    {#if windowLabel(answer)}<p class="window">Provider window · {windowLabel(answer)}</p>{/if}
-  {:else if loading}
-    <p class="sentence">Reading Ollama Cloud usage…</p>
-  {/if}
-</section>
+  <SourceRow name="Ollama Cloud" label={period === 'quarter' ? 'Last 30 days' : ''} bind:open details={used ? figures : undefined} data-ollama-cloud>
+    {#snippet summary()}
+      {#if used}<p>{used.requestCount.toLocaleString('en-GB')} {used.requestCount === 1 ? 'request' : 'requests'}{used.usageUsd === undefined ? '' : ` · ${spendText(used.usageUsd)}`}</p>
+      {:else if answer}{@render sentence()}{@render provided()}
+      {:else if loading}<p class="detail">Reading Ollama Cloud usage…</p>{/if}
+    {/snippet}
+  </SourceRow>
 {/if}
 
 <style>
-  .ollama { min-width: 0; margin-bottom: 28px; padding: 14px 16px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--card); }
-  h2 { margin: 0 0 12px; font: 600 1.05rem/1.3 var(--sans); }
-  .sentence { margin: 0; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
-  .figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 10px 16px; margin: 12px 0 0; }
+  .figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 10px 16px; margin: 12px 0; }
   .figures div { min-width: 0; }
   dt { color: var(--muted); font-size: 14px; }
-  dd { margin: 2px 0 0; font: 600 1rem/1.3 var(--sans); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-  .window { margin: 10px 0 0; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+  dd { margin: 2px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .window { font-variant-numeric: tabular-nums; }
 </style>

@@ -6,15 +6,10 @@ import { limitLines, planEntries, readAgo, type AccountLimit, type AgentAccount,
 import { modelLabel } from './models'
 
 export type UsagePeriod = 'today' | 'week' | 'month' | 'quarter'
-export type UsageView = 'plans' | 'activity' | 'sources'
 export type UsageRange = { from: number; to: number; tz: string }
-export const USAGE_VIEWS: { id: UsageView; label: string }[] = [
-  { id: 'plans', label: 'Plan limits' }, { id: 'activity', label: 'Activity' }, { id: 'sources', label: 'Sources' },
-]
+/** The section each `?view=` names: the page was three views once, and those addresses are still about. */
+export const VIEW_SECTIONS: Record<string, string> = { activity: 'usage-where', plans: 'usage-plans', sources: 'usage-sources' }
 
-export function usageView(value: string | null): UsageView {
-  return value === 'activity' || value === 'sources' ? value : 'plans'
-}
 export const PERIODS: { id: UsagePeriod; label: string; days: number }[] = [
   { id: 'today', label: 'Today', days: 1 }, { id: 'week', label: '7 days', days: 7 }, { id: 'month', label: '30 days', days: 30 },
   // As long as the controller keeps reports.
@@ -95,11 +90,13 @@ export function sourceRangeQuery(range?: UsageRange): string {
 }
 
 /** A day in the person's own order and zone, short: "18 Nov". */
-export function dayLabel(at: number, timeZone: string, dateFormat = 'locale'): string {
+export function dayLabel(at: number, timeZone: string, dateFormat = 'locale', year = false): string {
   const locale = dateFormat === 'mdy' ? 'en-US' : dateFormat === 'ymd' ? 'sv-SE' : 'en-GB'
-  const options: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' }
+  const options: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', ...(year ? { year: 'numeric' } : {}) }
   try { return new Date(at).toLocaleDateString(locale, { ...options, timeZone: timeZone || undefined }) } catch { return new Date(at).toLocaleDateString(locale, options) }
 }
+/** The same for a day the controller has already put in the person's zone ("2026-11-27"). */
+export const dateLabel = (date: string, dateFormat = 'locale', year = false) => dayLabel(Date.parse(date), 'UTC', dateFormat, year)
 
 const spent = (a: { input: number; output: number }) => (a.input || 0) + (a.output || 0)
 
@@ -131,21 +128,26 @@ export function changeWords(now: UsageAnswer, before: UsageAnswer | null, period
   return percent ? `${change > 0 ? 'up' : 'down'} ${percent}% on ${earlier}` : `the same as ${earlier}`
 }
 
-/** The line under the page's title: the period's total, and since when reet has counted when the period starts before. */
-export function totalsLine(answer: UsageAnswer, timeZone: string, dateFormat = 'locale'): string {
-  if (!answer.since) return 'Nothing has been counted yet. reet counts what your agents report from now on.'
-  const total = answer.agents.reduce((sum, a) => sum + spent(a), 0)
-  // The controller's own count of the period's sessions; adding up the agents' would count a session whose agent
-  // changed once for each.
-  const sessions = typeof answer.sessionCount === 'number' ? answer.sessionCount : answer.agents.reduce((sum, a) => sum + (a.sessions || 0), 0)
-  const since = answer.since > answer.from ? ` · counted since ${dayLabel(answer.since, timeZone, dateFormat)}` : ''
-  if (!total && !sessions) return `No tokens reported in this period${since}`
-  // Reasoning adds up; a cost adds up within its own currency only.
-  const thought = answer.agents.reduce((sum, a) => sum + (a.thought || 0), 0)
+/** The period as figures. The sessions are the controller's own count: adding up the agents' would count a session whose
+ *  agent changed once for each. Reasoning adds up; a cost adds up within its own currency only. */
+export function totalsOf(answer: UsageAnswer): { tokens: number; sessions: number; thought: number; cost: string } {
   const priced = new Map<string, number>()
   for (const agent of answer.agents) for (const cost of agent.costs ?? []) priced.set(cost.currency, (priced.get(cost.currency) ?? 0) + cost.micros)
-  const cost = costLine([...priced].sort(([a], [b]) => a < b ? -1 : 1).map(([currency, micros]) => ({ currency, micros })))
-  return `${tokens(total)} ${total === 1 ? 'token' : 'tokens'} across ${plural(sessions, 'session')}${thought ? ` · Reasoning ${tokens(thought)}` : ''}${cost ? ` · ${cost}` : ''}${since}`
+  return {
+    tokens: answer.agents.reduce((sum, a) => sum + spent(a), 0),
+    sessions: typeof answer.sessionCount === 'number' ? answer.sessionCount : answer.agents.reduce((sum, a) => sum + (a.sessions || 0), 0),
+    thought: answer.agents.reduce((sum, a) => sum + (a.thought || 0), 0),
+    cost: costList([...priced].sort(([a], [b]) => a < b ? -1 : 1).map(([currency, micros]) => ({ currency, micros }))),
+  }
+}
+
+/** The period in one sentence, with since when reet has counted when the period starts before. */
+export function totalsLine(answer: UsageAnswer, timeZone: string, dateFormat = 'locale'): string {
+  if (!answer.since) return 'Nothing has been counted yet. reet counts what your agents report from now on.'
+  const { tokens: total, sessions, thought, cost } = totalsOf(answer)
+  const since = answer.since > answer.from ? ` · counted since ${dayLabel(answer.since, timeZone, dateFormat)}` : ''
+  if (!total && !sessions) return `No tokens reported in this period${since}`
+  return `${tokens(total)} ${total === 1 ? 'token' : 'tokens'} across ${plural(sessions, 'session')}${thought ? ` · Reasoning ${tokens(thought)}` : ''}${cost ? ` · Cost ${cost} as reported by the agent` : ''}${since}`
 }
 
 /** What one agent used in the period: the figure itself (the most prominent thing for an agent with no plan to read),
@@ -162,14 +164,7 @@ export function agentTokens(agent: UsageAgent): { figure: string; line: string; 
   return agent.reports === 'retired' ? { ...used, note: `reet no longer starts ${agent.name}. These figures are from sessions it ran before.` } : used
 }
 
-/** What a group (a model, machine or project) used, in the same words as an agent's row. */
-export function groupFigures(row: UsageGroup): { detail: string; cost?: string } {
-  const detail = `${plural(row.turns, 'report')} · ${tokenDetail(row)}`
-  const cost = costLine(row.costs)
-  return cost ? { detail, cost } : { detail }
-}
-
-export type UsageRow = { key: string; name: string; tokens: number; share: number; count: number; counted: string; detail: string; cost: string; micros: number | null }
+export type UsageRow = { key: string; name: string; tokens: number; share: number; count: number; detail: string; cost: string; micros: number | null }
 
 /** Where the period's tokens went, the largest first. By agent, only those with something to show: one that runs only in
  *  a terminal, or used nothing, has no row. `micros` is what cost sorts by: null for a row with no cost, and for every
@@ -178,9 +173,9 @@ export type UsageRow = { key: string; name: string; tokens: number; share: numbe
  *  (`answer.by`), there is nothing to say of them. The page says it is reading then, never that nothing was used. */
 export function usageRows(answer: UsageAnswer, by: UsageGroupBy): UsageRow[] {
   const found = by === 'agent'
-    ? answer.agents.filter(agent => agentTokens(agent).figure).map(agent => ({ key: agent.tool, name: agent.name, from: agent, count: agent.sessions, counted: plural(agent.sessions, 'session'), detail: [stages(agent.factoryStages), tokenDetail(agent)].filter(Boolean).join(' · ') }))
+    ? answer.agents.filter(agent => agentTokens(agent).figure).map(agent => ({ key: agent.tool, name: agent.name, from: agent, count: agent.sessions, detail: [stages(agent.factoryStages), tokenDetail(agent)].filter(Boolean).join(' · ') }))
     // Groups for another grouping are the last answer's, still on screen while the new one is read.
-    : (answer.by === by ? answer.groups ?? [] : []).map(group => ({ key: group.key, name: by === 'model' && group.key ? modelLabel(group.name) : group.name, from: group, count: group.turns, counted: plural(group.turns, 'report'), detail: tokenDetail(group) }))
+    : (answer.by === by ? answer.groups ?? [] : []).map(group => ({ key: group.key, name: by === 'model' && group.key ? modelLabel(group.name) : group.name, from: group, count: group.turns, detail: tokenDetail(group) }))
   const total = found.reduce((sum, row) => sum + spent(row.from), 0)
   const oneCurrency = new Set(found.flatMap(row => (row.from.costs ?? []).map(cost => cost.currency))).size === 1
   return found.map(({ from, ...row }) => ({
@@ -188,6 +183,38 @@ export function usageRows(answer: UsageAnswer, by: UsageGroupBy): UsageRow[] {
     cost: from.costs?.length ? costList(from.costs) : '',
     micros: oneCurrency && from.costs?.length ? from.costs[0].micros : null,
   })).sort((a, b) => b.tokens - a.tokens)
+}
+
+/** A row's share of the period, for beside its bar: something is never shown as 0%. */
+export const shareText = (share: number) => share > 0 && share < 0.005 ? 'under 1%' : `${Math.round(share * 100)}%`
+
+export type UsageSort = { key: string; desc: boolean }
+/** A column that sorts. `kind` says which way round is asked for first, and what the two ways are called. */
+export type UsageColumn = { key: string; label: string; kind: 'text' | 'number' | 'date' }
+export const SORT_ORDERS: Record<UsageColumn['kind'], { first: string; other: string }> = {
+  text: { first: 'A to Z', other: 'Z to A' }, number: { first: 'Most first', other: 'Least first' }, date: { first: 'Latest first', other: 'Oldest first' },
+}
+/** A copy of the rows in order of one value. A row without one comes last whichever way round it is, and equal rows stay as
+ *  they came. */
+export function sortRows<T>(rows: T[], value: (row: T) => string | number | null, desc: boolean): T[] {
+  const none = (v: string | number | null) => v === null || v === ''
+  return [...rows].sort((a, b) => {
+    const x = value(a), y = value(b)
+    if (none(x) || none(y)) return Number(none(x)) - Number(none(y))
+    const order = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'en-GB', { numeric: true, sensitivity: 'base' })
+    return desc ? -order : order
+  })
+}
+
+/** Agents with nothing to show, those with the same reason on one line. `names` is '' when the reason names the agent. */
+export function sameWhy(agents: { tool: string; name: string; why: string }[]): { tools: string; names: string; why: string }[] {
+  const lines = new Map<string, typeof agents>()
+  for (const agent of agents) lines.set(agent.why, [...(lines.get(agent.why) ?? []), agent])
+  return [...lines].map(([why, those]) => ({
+    tools: those.map(agent => agent.tool).join(' '),
+    names: why.includes(those[0].name) ? '' : new Intl.ListFormat('en-GB', { style: 'long', type: 'conjunction' }).format(those.map(agent => agent.name)),
+    why: those.length > 1 ? why.replace("this agent's plan", "these agents' plans") : why,
+  }))
 }
 
 /** The sessions a row stands for: those whose latest agent, model, machine or project it is, which is all a session records. */

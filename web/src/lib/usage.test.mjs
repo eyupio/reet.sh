@@ -104,12 +104,7 @@ test('an agent that reports reasoning tokens and a cost shows them under their o
   assert.equal(u.agentTokens(agent({ input: 0, output: 0, sessions: 0, costs: [{ currency: 'USD', micros: 5_000 }] })).cost, 'Cost US$0.005 as reported by the agent')
 })
 
-test('a group, and the period as a whole, say the same things in the same words', () => {
-  const group = (over = {}) => ({ key: 'm', name: 'made-up', input: 60_000, output: 5_000, cached: 2_000, turns: 4, ...over })
-  assert.deepEqual(u.groupFigures(group()), { detail: '4 reports · Input 60k · Output 5,000 · Cached (read and written) 2,000' })
-  assert.deepEqual(u.groupFigures(group({ turns: 1, cached: 0, thought: 300, costs: [{ currency: 'USD', micros: 2_000_000 }] })), {
-    detail: '1 report · Input 60k · Output 5,000 · Reasoning 300', cost: 'Cost US$2.00 as reported by the agent',
-  })
+test('the period as a whole says cost and reasoning in the same words', () => {
   const answer = (agents, over = {}) => ({ from: Date.UTC(2026, 10, 12), to: Date.UTC(2026, 10, 19), since: Date.UTC(2026, 10, 14, 9), agents, gaffer: [], sessions: [], more: false, ...over })
   const a = (over = {}) => ({ tool: 'opencode', name: 'OpenCode', reports: 'chat', input: 900, output: 99, cached: 0, sessions: 1, factoryStages: 0, ...over })
   // Two agents priced in the same currency add; one in another currency stays apart. No cost, no clause.
@@ -293,10 +288,10 @@ test('where it went: agents that used something, largest first, with the figures
     used(0, { tool: 'old', name: 'Old Agent', reports: 'retired', sessions: 1, costs: [{ currency: 'USD', micros: 5_000 }] }),
   ]), 'agent')
   assert.deepEqual(rows.map(r => r.key), ['claude', 'codex', 'old'])
-  assert.deepEqual(rows[0], { key: 'claude', name: 'Claude Code', tokens: 300, share: 0.75, count: 4, counted: '4 sessions', detail: '3 Factory stages · Input 250 · Output 50 · Reasoning 7', cost: 'US$2.00', micros: 2_000_000 })
+  assert.deepEqual(rows[0], { key: 'claude', name: 'Claude Code', tokens: 300, share: 0.75, count: 4, detail: '3 Factory stages · Input 250 · Output 50 · Reasoning 7', cost: 'US$2.00', micros: 2_000_000 })
   assert.equal(rows.reduce((sum, r) => sum + r.share, 0), 1)
   assert.deepEqual([rows[1].cost, rows[1].micros], ['', null])
-  assert.deepEqual([rows[2].counted, rows[2].tokens, rows[2].share, rows[2].micros], ['1 session', 0, 0, 5_000])
+  assert.deepEqual([rows[2].count, rows[2].tokens, rows[2].share, rows[2].micros], [1, 0, 0, 5_000])
   assert.deepEqual(u.usageRows(report([]), 'agent'), [])
   assert.equal(u.usageRows(report([used(0)]), 'agent')[0].share, 0)
 })
@@ -306,14 +301,14 @@ test('where it went: models, machines and projects count reports, and two curren
   const answer = report([], { by: 'model', groups: [
     group('', 'No model', 100),
     group('claude-opus-4-1', 'claude-opus-4-1', 300, { cached: 9, costs: [{ currency: 'GBP', micros: 500_000 }, { currency: 'USD', micros: 1_250_000 }] }),
-    group('m', 'made-up', 0, { turns: 1, costs: [{ currency: 'USD', micros: 1 }] }),
+    group('m', 'made-up', 0, { turns: 1, thought: 300, costs: [{ currency: 'USD', micros: 1 }] }),
   ] })
   const rows = u.usageRows(answer, 'model')
   assert.deepEqual(rows.map(r => r.key), ['claude-opus-4-1', '', 'm'])
   assert.equal(rows[1].name, 'No model')
   assert.equal(rows[0].name, (await import(models)).modelLabel('claude-opus-4-1'))
-  assert.deepEqual([rows[0].counted, rows[0].detail, rows[0].cost], ['4 reports', 'Input 300 · Output 0 · Cached (read and written) 9', '£0.50 and US$1.25'])
-  assert.equal(rows[2].counted, '1 report')
+  assert.deepEqual([rows[0].count, rows[0].detail, rows[0].cost], [4, 'Input 300 · Output 0 · Cached (read and written) 9', '£0.50 and US$1.25'])
+  assert.deepEqual([rows[2].count, rows[2].detail], [1, 'Input 0 · Output 0 · Reasoning 300'])
   assert.deepEqual(rows.map(r => r.micros), [null, null, null])
   assert.equal(u.usageRows(report([], { by: 'machine', groups: [group('a', 'studio', 1, { costs: [{ currency: 'USD', micros: 3 }] })] }), 'machine')[0].micros, 3)
   // An answer for another grouping, or none, has nothing to show under this one.
@@ -330,4 +325,51 @@ test('a chosen row lists the sessions whose latest agent, model, machine or proj
   assert.deepEqual(ids('machine', 'a1'), ['1'])
   assert.deepEqual(ids('project', ''), ['2'])
   assert.deepEqual(ids('project', 'gone'), [])
+})
+
+test('the period as figures: tokens, sessions, reasoning and each currency on its own', () => {
+  const agents = [used(900, { output: 99, thought: 40, costs: [{ currency: 'USD', micros: 1_000_000 }] }), used(0, { sessions: 1, costs: [{ currency: 'GBP', micros: 500_000 }, { currency: 'USD', micros: 250_000 }] })]
+  assert.deepEqual(u.totalsOf(report(agents)), { tokens: 999, sessions: 5, thought: 40, cost: '£0.50 and US$1.25' })
+  // The controller's own count, where it gives one, has a session whose agent changed once.
+  assert.equal(u.totalsOf(report(agents, { sessionCount: 4 })).sessions, 4)
+  assert.deepEqual(u.totalsOf(report([])), { tokens: 0, sessions: 0, thought: 0, cost: '' })
+})
+
+test('sorting puts a row with nothing to sort by last, whichever way round, and leaves equal rows as they came', () => {
+  const rows = [{ id: 'a', cost: 5 }, { id: 'b', cost: null }, { id: 'c', cost: 9 }, { id: 'd', cost: 5 }, { id: 'e', cost: 0 }]
+  const ids = (list) => list.map(row => row.id).join('')
+  assert.equal(ids(u.sortRows(rows, row => row.cost, true)), 'cadeb')
+  assert.equal(ids(u.sortRows(rows, row => row.cost, false)), 'eadcb')
+  assert.equal(ids(rows), 'abcde')
+  const names = [{ id: 'Beta 10' }, { id: '' }, { id: 'alpha' }, { id: 'Beta 9' }]
+  assert.deepEqual(u.sortRows(names, row => row.id, false).map(row => row.id), ['alpha', 'Beta 9', 'Beta 10', ''])
+  assert.deepEqual(u.sortRows(names, row => row.id, true).map(row => row.id), ['Beta 10', 'Beta 9', 'alpha', ''])
+})
+
+test('agents with nothing to show for one reason share a line, in the order they came', () => {
+  assert.deepEqual(u.sameWhy([
+    { tool: 'codex', name: 'Codex', why: 'No sign-in found on studio.' },
+    { tool: 'claude', name: 'Claude Code', why: "Claude Code's provider asked reet to slow down." },
+    { tool: 'cline', name: 'Cline', why: 'No sign-in found on studio.' },
+    { tool: 'ollama', name: 'Ollama Cloud', why: 'No sign-in found on studio.' },
+  ]), [
+    { tools: 'codex cline ollama', names: 'Codex, Cline and Ollama Cloud', why: 'No sign-in found on studio.' },
+    // A sentence that names its agent needs no name before it.
+    { tools: 'claude', names: '', why: "Claude Code's provider asked reet to slow down." },
+  ])
+  // The one sentence that speaks of "this agent" speaks of them all once it stands for several.
+  const unread = tool => ({ tool, name: tool, why: u.planSentence(tool, tool, [{ host: 'studio', reads: true, terminalOff: false, answer: { state: 'read', accounts: [] } }], now) })
+  assert.equal(u.sameWhy([unread('a')])[0].why, "reet can't read this agent's plan.")
+  assert.equal(u.sameWhy([unread('a'), unread('b')])[0].why, "reet can't read these agents' plans.")
+  assert.deepEqual(u.sameWhy([]), [])
+})
+
+test('a share of the whole is a whole percentage, and never 0% for something', () => {
+  assert.deepEqual([0, 0.0004, 0.005, 0.054, 0.75, 1].map(u.shareText), ['0%', 'under 1%', '1%', '5%', '75%', '100%'])
+})
+
+test('a day is named in the person’s own order, with its year where there is room', () => {
+  assert.equal(u.dateLabel('2026-11-27', 'dmy'), '27 Nov')
+  assert.equal(u.dateLabel('2026-11-27', 'dmy', true), '27 Nov 2026')
+  assert.equal(u.dateLabel('2026-11-27', 'mdy', true), 'Nov 27, 2026')
 })

@@ -1,6 +1,6 @@
-// The Cline usage page's words: the range of days read, the totals, the model
-// labels and the sentences for an empty history or skipped records. Pure so the
-// page and its unit test share one wording.
+// The words of Cline's row on the Usage page: the range of days read, the
+// totals, the model labels and the sentences for an empty history or skipped
+// records. Pure so the row and its unit test share one wording.
 export const UNKNOWN_MODEL = 'Unknown model'
 
 export type ClineTotals = { input: number; output: number; cacheWrite: number; cacheRead: number; total: number }
@@ -23,7 +23,7 @@ export function modelLabel(model: string | undefined): string {
   return model && model.trim() ? model : UNKNOWN_MODEL
 }
 
-/** A YYYY-MM-DD day as "27 Nov 2026". The Opencode page uses it too. */
+/** A YYYY-MM-DD day as "27 Nov 2026". OpenCode's row uses it too. */
 export function dayLabel(date: string): string {
   const [year, month, day] = date.split('-').map(Number)
   if (!year || !month || !day) return date

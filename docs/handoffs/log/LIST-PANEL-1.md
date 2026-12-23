@@ -38,3 +38,11 @@ Decided here, worth knowing.
 
 Not done: labels and notes on machines (the owner did not want them), saved named views, resizing the panel, choosing
 columns, and dragging to reorder.
+
+Checked: the unit tests (1,752 pass), `svelte-check` (no errors or warnings), the build, the design detector (its one
+finding, an older bar down the side of a note in the opened skill, is now a full border), and screenshots at 1440, 1240,
+820 and 390 px, light and dark, with the panel open, the menus open and rows ticked. The 42 browser suites that open
+either page passed before the change and pass after it, with their steps moved to where things now are. New:
+`web/tests/list-panel.e2e.mjs` (the panel at four widths, remembered views and shared addresses, several at once, the
+keyboard) and `web/src/lib/listView.test.mjs`. Not checked: a real touch device, a screen reader, a fleet of more than
+12 machines, and the Go suite, which no Go change here touches (CI runs it).

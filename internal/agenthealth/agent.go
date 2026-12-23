@@ -77,6 +77,7 @@ type AgentConfig struct {
 	repoClone          bool
 	repoCloneRemove    bool
 	repoCloneFetch     bool
+	repoCloneDetail    bool
 	repoList           bool
 	agentAccounts      bool
 	accountIdentity    bool
@@ -1275,6 +1276,7 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.repoClone = terminalproto.SupportsRepoClone(advertised)
 	cfg.repoCloneRemove = terminalproto.SupportsRepoCloneRemove(advertised)
 	cfg.repoCloneFetch = terminalproto.SupportsRepoCloneFetch(advertised)
+	cfg.repoCloneDetail = terminalproto.ParseFeatures(advertised).Has(terminalproto.RepoCloneDetailFeature)
 	cfg.repoList = terminalproto.SupportsRepoList(advertised)
 	cfg.agentAccounts = terminalproto.SupportsAgentAccounts(advertised)
 	cfg.accountIdentity = cfg.agentAccounts && terminalproto.ParseFeatures(advertised).Has(terminalproto.AgentAccountIdentityFeature)
@@ -1433,6 +1435,9 @@ func terminalFeatures(cfg AgentConfig) string {
 	}
 	if cfg.repoCloneFetch {
 		features = append(features, terminalproto.RepoCloneFetchFeature)
+	}
+	if cfg.repoCloneDetail {
+		features = append(features, terminalproto.RepoCloneDetailFeature)
 	}
 	if cfg.repoList {
 		features = append(features, terminalproto.RepoListFeature)

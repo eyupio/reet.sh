@@ -57,6 +57,11 @@ func SupportsRepoCloneFetch(features string) bool {
 	return false
 }
 
+// RepoCloneDetailFeature is advertised by a controller that understands a
+// RepoCloneResult with Detail set. It is its own token because a controller
+// without it decodes strictly and would refuse the field.
+const RepoCloneDetailFeature = "repo-clone-detail-v1"
+
 // ghOwner matches a GitHub owner (user or organization) segment: letters,
 // digits and hyphens, at most 39 characters, never starting or ending with a
 // hyphen.
@@ -175,10 +180,13 @@ func (r RepoCloneReason) stateReason() bool {
 
 // RepoCloneResult answers a RepoClone. With Reason set nothing was cloned and
 // every other field is empty; otherwise Dir is the repository folder.
+// Detail is git's own line on a clone that failed for no other reason, sent
+// only to a controller that advertised repo-clone-detail-v1.
 // Adopted says the folder was already a clone of the repository and was
 // kept; Marked says the reet marker is present in it.
 type RepoCloneResult struct {
 	Reason        RepoCloneReason `json:"reason,omitempty"`
+	Detail        string          `json:"detail,omitempty"`
 	Dir           string          `json:"dir,omitempty"`
 	DefaultBranch string          `json:"defaultBranch,omitempty"`
 	Adopted       bool            `json:"adopted,omitempty"`
@@ -187,6 +195,9 @@ type RepoCloneResult struct {
 
 func (RepoCloneResult) kind() string { return "repo_clone_result" }
 func (r RepoCloneResult) valid() bool {
+	if r.Detail != "" && (r.Reason != RepoCloneFailed || !validWorktreeDetail(r.Detail)) {
+		return false
+	}
 	if r.Reason != "" {
 		return r.Reason.valid() && !r.Reason.removeOnly() && r.Dir == "" && r.DefaultBranch == "" && !r.Adopted && !r.Marked
 	}

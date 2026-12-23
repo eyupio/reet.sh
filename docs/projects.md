@@ -158,6 +158,9 @@ it came from (`origin`, `owner/name`) and that reet cloned it (`cloned`). No Git
 the controller. A folder already there that is a clone of the same repository is used as it is; a
 folder there that is anything else is refused and left alone.
 
+A clone that the network fails, or that GitHub drops part way, is tried twice more, after 2 and then 5 seconds. One
+that still fails ends with git's own reason: "Couldn't clone owner/name on studio. Git said: …".
+
 A clone can take minutes (10 at most). While it runs the form gives way to "Cloning owner/name on
 studio… You can close this; the project appears when it's done." with **Close**; closing does not stop
 the clone. The page reads the clone every two seconds while Home (or the Sessions screen or Factory,

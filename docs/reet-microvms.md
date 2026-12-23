@@ -93,6 +93,9 @@ An OpenCode chat on one of these providers (OpenCode's own aside) is refused in 
 OpenCode settings hold an `apiKey`, as a `--setup` script may write, is not refused. Models a template's own
 `/etc/opencode/opencode.json` names stay, and what it says of one comes before what this machine's OpenCode knows.
 
+An agent session opened while its VM is still taking its sign-ins waits for them, for up to 30 seconds. That matters for
+a VM started with `reet agent vm start`, which reet lists before they are there.
+
 Without `GH_TOKEN` a VM can clone public repositories only and cannot push. Without a sign-in for its agent, the
 agent in a VM starts signed out.
 

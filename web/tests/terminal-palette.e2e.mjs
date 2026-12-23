@@ -79,6 +79,17 @@ try {
     await page.keyboard.press('Escape')
     await expect(palette(page)).toHaveCount(0); await inTerminal(page)
     expect(inputs.join('')).toBe('')
+    // Its key pressed again as it closes opens it again, and is never left to the shell.
+    await page.keyboard.press('Alt+Shift+KeyP'); await expect(field(page)).toBeFocused()
+    await page.evaluate(async () => {
+      for (let press = 0; press < 2; press++) {
+        document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyP', key: 'P', altKey: true, shiftKey: true, bubbles: true, cancelable: true }))
+        for (let turn = 0; turn < 5; turn++) await null
+      }
+    })
+    await page.waitForTimeout(200)
+    await expect(field(page)).toBeFocused(); expect(inputs.join('')).toBe('')
+    await page.keyboard.press('Escape'); await expect(palette(page)).toHaveCount(0); await inTerminal(page)
     // What cannot be done says why, and does nothing.
     await page.keyboard.press('Alt+Shift+KeyP'); await page.keyboard.type('zoom')
     await expect(option(page, /^Zoom/)).toHaveAttribute('aria-disabled', 'true')
@@ -164,8 +175,8 @@ try {
   }
 
   if (run('elsewhere')) {
-    // On any other page the Jump box is the one it was, and the key does nothing.
-    const { page, context, errors } = await open({ path: '/skills' })
+    // On any other page the Jump box is the one it was, and the key does nothing. (Skills and Machines have a / of their own.)
+    const { page, context, errors } = await open({ path: '/desks' })
     const jump = page.getByRole('combobox', { name: 'Jump to a session, project, skill or machine' })
     await expect(jump).toBeVisible()
     await page.keyboard.press('Alt+Shift+KeyP')

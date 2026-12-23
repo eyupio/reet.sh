@@ -18,7 +18,8 @@ page.on('pageerror', error => errors.push(error.message))
 const pane = page.locator('.pane')
 const screen = page.locator('.xterm-accessibility-tree')
 async function live() { await expect(pane).toHaveAttribute('data-connection-state', 'live', { timeout: 20000 }) }
-async function focusTerminal() { await page.getByRole('region',{name:'Remote terminal screen',exact:true}).click() }
+// What is typed before the terminal is live is dropped, and a session just chosen is still connecting.
+async function focusTerminal() { await live(); await page.getByRole('region',{name:'Remote terminal screen',exact:true}).click() }
 async function command(text) { await focusTerminal(); await page.keyboard.type(text); await page.keyboard.press('Enter') }
 async function state() { return page.evaluate(async () => (await fetch('/_test/state')).json()) }
 const title=page.locator('.session-screen .title')

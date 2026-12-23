@@ -52,7 +52,9 @@ try{
       const options=w.page.getByRole('dialog',{name:'Chat options',exact:true})
       const layout=async name=>{await chat.getByRole('button',{name:'Chat options',exact:true}).click();await options.getByRole('button',{name,exact:true}).click();await w.page.keyboard.press('Escape');await expect(options).toBeHidden()}
       // The open panel rests above the session composer and any other dock beneath it, as the launcher does.
-      const floor=()=>chat.evaluate(el=>parseFloat(getComputedStyle(el).getPropertyValue('--launcher-clearance'))||40)
+      // It rests 40 px above the foot of the page, and above the status bar where there is one.
+      const rest=40+await w.page.evaluate(()=>parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--status-bar'))||0)
+      const floor=async()=>await chat.evaluate(el=>parseFloat(getComputedStyle(el).getPropertyValue('--launcher-clearance')))||rest
       const panelClear=()=>chat.evaluate(el=>{const a=el.getBoundingClientRect();return [...document.querySelectorAll('[data-floating-clearance]:not([data-floating-clearance=avoid]):not([data-floating-clearance=controls])')].map(node=>node.getBoundingClientRect()).filter(r=>r.width&&r.height).every(dock=>a.bottom<=dock.top||a.top>=dock.bottom||a.right<=dock.left||a.left>=dock.right)})
       if(width>=768&&height>500){
         await expect(chat.getByRole('group',{name:'Gaffer panel size',exact:true})).toHaveCount(0)
@@ -64,9 +66,9 @@ try{
         await w.page.evaluate(()=>document.getElementById('high-region').remove())
         for(const [name,remWidth,remHeight]of [['Compact',24,32],['Default',28,42],['Expanded',46,52]]){
           await layout(name)
-          const rect=await chat.boundingBox();expect(Math.abs(rect.width-Math.min(remWidth*16,width-32))).toBeLessThan(2);const lift=await floor()-40;expect(Math.abs(rect.height-Math.max(Math.min(remHeight*16,height-64)-lift,Math.min(416,height-64-lift)))).toBeLessThan(2)
+          const rect=await chat.boundingBox();expect(Math.abs(rect.width-Math.min(remWidth*16,width-32))).toBeLessThan(2);const lift=await floor()-rest;expect(Math.abs(rect.height-Math.max(Math.min(remHeight*16,height-24-rest)-lift,Math.min(416,height-24-rest-lift)))).toBeLessThan(2)
           // The foot comes up; the top stays where the preset alone would put it, so nothing new is covered.
-          if(Math.min(remHeight*16,height-64)-lift>=416)expect(Math.abs(rect.y-(height-40-Math.min(remHeight*16,height-64)))).toBeLessThan(2)
+          if(Math.min(remHeight*16,height-24-rest)-lift>=416)expect(Math.abs(rect.y-(height-rest-Math.min(remHeight*16,height-24-rest)))).toBeLessThan(2)
           expect(await panelClear()).toBe(true)
         }
         await chat.evaluate(el=>{el.style.width='370px';el.style.height='440px'})

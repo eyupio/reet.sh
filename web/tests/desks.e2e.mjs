@@ -2195,9 +2195,9 @@ try {
     await expect(find).toBeFocused()
     await page.waitForTimeout(400)
     await find.fill('needle')
-    await expect(pane('pane-a').getByText('1 / 1000', { exact: true })).toBeVisible()
+    await expect(pane('pane-a').getByText('1 / 1000+', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Previous match', exact: true }).click()
-    await expect(pane('pane-a').getByText('1000 matches', { exact: true })).toBeVisible()
+    await expect(pane('pane-a').getByText('1000+ matches', { exact: true })).toBeVisible()
     // Escape works from the search controls, not only from its field.
     await page.keyboard.press('Escape')
     await expect(find).toHaveCount(0)

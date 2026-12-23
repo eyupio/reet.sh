@@ -60,9 +60,17 @@
     })
     return () => life.abort()
   })
+  // The page is told at once: the browser's own close event comes a moment later, and a key pressed in between would go to
+  // the shell.
+  let over = false
+  function close() {
+    if (over) return
+    over = true
+    dialog?.close(); onclose()
+  }
   function pick(item: PaletteItem | undefined) {
     if (!item || item.off) return
-    dialog?.close(); onclose()
+    close()
     void tick().then(item.run)
   }
   function move(to: number) {
@@ -72,7 +80,7 @@
   }
   function onkeydown(event: KeyboardEvent) {
     if (event.isComposing) return
-    if (shortcutFor(event, $shortcuts) === 'palette') dialog?.close()
+    if (shortcutFor(event, $shortcuts) === 'palette') close()
     else if (event.key === 'ArrowDown') move(found.indexOf(chosen) + 1)
     else if (event.key === 'ArrowUp') move(found.indexOf(chosen) - 1)
     else if (event.key === 'Enter' && event.target instanceof HTMLInputElement) pick(chosen)
@@ -82,14 +90,14 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<dialog bind:this={dialog} aria-label="Commands" use:shell {onkeydown} onclose={onclose} onclick={event => { if (event.target === dialog) dialog?.close() }}>
+<dialog bind:this={dialog} aria-label="Commands" use:shell {onkeydown} onclose={close} oncancel={event => { event.preventDefault(); close() }} onclick={event => { if (event.target === dialog) close() }}>
   <div class="box" data-shell-card>
     <div class="find" data-shell-head>
       <TerminalIcon name="search" />
       <input type="text" role="combobox" aria-label="Find a command, machine, desk, session, project or skill" placeholder="Jump or run anything" autocomplete="off" autocapitalize="off" spellcheck="false"
         aria-expanded={found.length > 0} aria-controls={`${id}-list`} aria-autocomplete="list" aria-activedescendant={chosen ? optionId(chosen) : undefined}
         bind:value={query} oninput={() => (picked = '')} />
-      <button type="button" class="shut" aria-label="Close" data-shell-close onclick={() => dialog?.close()}>✕</button>
+      <button type="button" class="shut" aria-label="Close" data-shell-close onclick={close}>✕</button>
     </div>
     <div class="list" id={`${id}-list`} role="listbox" aria-label="Commands" data-shell-body>
       {#each groups as group (group.name)}

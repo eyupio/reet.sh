@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -394,7 +396,7 @@ func TestImagesGoWithTheirStart(t *testing.T) {
 		for i := range maxStartsEnded {
 			f.keeps(t, id, "a zebra")
 			key := startKey(f.uid, strconv.Itoa(i))
-			if _, fresh, err := r.add(key, heldStart{phase: startStarting}); !fresh || err != nil {
+			if _, fresh, err := r.add(key, heldStart{in: sessionStartInput{By: "browser"}, phase: startStarting}); !fresh || err != nil {
 				t.Fatal(fresh, err)
 			}
 			r.active.Done()
@@ -536,6 +538,20 @@ func TestImagesSurviveAFailureForTheRetry(t *testing.T) {
 		b.starts(t, b.triedAgain(t, id, ""), f.agent)
 		f.keepsNone(t)
 	})
+	t.Run("once the machine refused the whole request", func(t *testing.T) {
+		f := serverStarts(t, vmCloneHost{caps: takesUploads})
+		f.mu.Lock()
+		f.upload = func(string, terminalproto.Message, terminalproto.Upload) terminalproto.Body {
+			return terminalproto.Result{Code: terminalproto.Denied}
+		}
+		f.mu.Unlock()
+		b := f.browser()
+		id := b.startsWith(t, f.agent, onStudio(), "a zebra")
+		if got := b.fails(t, id, "machine_refused"); got.Sentence != "That machine refused to start the agent. Check the machine, then try again." {
+			t.Fatalf("the start: %+v", got)
+		}
+		f.keeps(t, id, "a zebra")
+	})
 	t.Run("and a retry that is refused", func(t *testing.T) {
 		f := serverStarts(t, vmCloneHost{caps: vmReady, guest: takesUploads})
 		f.takesImages(t)
@@ -566,7 +582,7 @@ func TestAnUncertainStartKeepsItsImages(t *testing.T) {
 		id := f.browser().startsWith(t, f.agent, onStudio(), "a zebra")
 		f.waitCreates(t, 1)
 		f.peers[f.agent].Close()
-		if got := f.browser().fails(t, id, ""); !got.Uncertain || len(got.Images) != 1 {
+		if got := f.browser().neverHears(t, id); len(got.Images) != 1 {
 			t.Fatalf("the start: %+v", got)
 		}
 		f.keeps(t, id, "a zebra")
@@ -809,7 +825,7 @@ func TestImagesTravelInTheAgentsStep(t *testing.T) {
 					}
 					for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
 						h, _ := f.srv.s.sessionStarts.get(startKey(f.uid, id))
-						view := f.srv.s.startViewOf(&h, false)
+						view := f.srv.s.startViewOf(f.uid, &h, false)
 						if last := view.Steps[len(view.Steps)-1]; last.State == "running" && last.Stage == string(stage) {
 							break
 						}
@@ -1244,6 +1260,52 @@ func TestImagesAtTheSameMoment(t *testing.T) {
 		})
 		f.keepsNone(t)
 	})
+}
+
+// A start that is held and fails while another image for it is written has its images by then, and does not let go of
+// them to make room for that one.
+func TestAStartMakesNoRoomForItself(t *testing.T) {
+	const size = 80 << 10 // more than a pipe holds, so a write waits for its reader
+	imageLimits(t, 2*size, 2*size)
+	f := serverStarts(t, vmCloneHost{})
+	r, id := &f.srv.s.sessionStarts, cloneID()
+	key := startKey(f.uid, id)
+	for _, k := range []string{key, startKey(f.uid, cloneID())} {
+		if err := r.images.put(k, 0, "image/png", make([]byte, size)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pipe := filepath.Join(f.dir, "start-images", fmt.Sprintf("%d-%s", f.uid, id), "1.part")
+	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	put, opened := make(chan error, 1), make(chan *os.File, 1)
+	go func() { put <- r.images.put(key, 1, "image/png", make([]byte, size)) }()
+	go func() {
+		file, _ := os.Open(pipe)
+		opened <- file
+	}()
+	var writing *os.File
+	select {
+	case writing = <-opened:
+		defer writing.Close()
+	case err := <-put:
+		t.Fatal("it was refused before it was written: ", err)
+	}
+	if _, fresh, err := r.add(key, heldStart{in: sessionStartInput{RequestID: id, By: "browser", Images: 1}, phase: startStarting}); !fresh || err != nil {
+		t.Fatal(fresh, err)
+	}
+	r.active.Done()
+	r.update(key, func(h *heldStart) { h.phase = startFailed })
+	if _, err := io.Copy(io.Discard, writing); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-put; err != errImagesFull {
+		t.Errorf("the image was answered %v", err)
+	}
+	if h, _ := r.get(key); h.imagesGone || !f.imageOf(id) {
+		t.Fatalf("the start let go of its images: gone %v, kept %v", h.imagesGone, f.imageOf(id))
+	}
 }
 
 // The same start posted twice at once has its images once, and the second is told of the first even when that has

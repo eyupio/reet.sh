@@ -142,6 +142,7 @@ func (im *startImages) put(key string, n int, mime string, data []byte) error {
 	if sizes[key]-im.sets[key].files[n].Size+len(data) > maxStartImageBytes {
 		return errImagesTooLarge
 	}
+	delete(sizes, key) // It makes no room for itself: a start may be held under key by now, and have failed.
 	if im.folder == nil {
 		return errImagesUnkept
 	}
@@ -303,11 +304,12 @@ func (h *heldStart) keepsImages() bool {
 }
 
 // ownsImages reports whether a start has the images under key: the one of that key, or one that tries it again and is
-// about to take them over.
+// about to take them over. Nobody can add to those of a deleted account either.
 func (r *sessionStarts) ownsImages(key string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.starts[key] != nil || r.triedAgain(key)
+	account, _, _ := strings.Cut(key, "/")
+	return r.starts[key] != nil || r.triedAgain(key) || r.gone[account]
 }
 
 // giveUpImages has the oldest failed starts among those of sizes let go of their images, until need bytes are free, and
@@ -362,7 +364,7 @@ func (s *server) sendImages(ctx context.Context, uid int64, key string, h *heldS
 		return // A create that is sent again names those its machine was sent the first time.
 	}
 	fail := func(err error) {
-		why := s.createFailureOf(err, uid, launch.AgentID, launch.Tool)
+		why := s.startFailureOf(err, uid, launch)
 		if ctx.Err() != nil {
 			why = createFailure{Sentence: sentenceShuttingDown}
 		}

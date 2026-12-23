@@ -22,6 +22,8 @@ The HTTP Factory bodies are what `web/src/lib/GafferOutcome.svelte` (`planBody`)
 crew suggestion in the browser (`workOrderCrew`) and sends the limits the person last used, which the dialog remembers in browser storage.
 Desk, machine, project and backlog starts are all Start an agent's HTTP route with different bodies. Templates and pathways reach the
 same create route as New Factory outcome. Neither was replayed separately.
+`POST /api/v2/terminal/starts` takes Start an agent's body too and creates through the same function (`createFromLaunch`), once
+the code is there ([Starts the server carries](../terminal-launch.md#starts-the-server-carries)). It was not replayed here.
 
 ## What matched
 

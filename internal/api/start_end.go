@@ -22,6 +22,9 @@ const startWasStopped = "its start was stopped"
 // startPauseWait is how long a start waits for an answer.
 var startPauseWait = 2 * time.Hour
 
+// accountStopWait is how long the deletion of an account waits for the microVMs of its starts to go.
+var accountStopWait = 15 * time.Second
+
 // What a start asks about.
 const (
 	pauseSkills = "skills" // its VM had none of the library's
@@ -52,6 +55,9 @@ func (r *sessionStarts) beginLaunch(key string) bool {
 		return false
 	}
 	h.launched = true
+	if h.plan.launch.Structured {
+		h.reachLastStep(false) // Its machine names no stages of a chat, which is asked for once all before it is there.
+	}
 	return true
 }
 
@@ -117,7 +123,19 @@ func (s *server) stopStart(uid int64, id string) (startView, error) {
 	if h.clone != "" {
 		s.clones.stop(h.clone)
 	}
-	return s.startViewOf(&h, false), nil
+	return s.startViewOf(uid, &h, false), nil
+}
+
+// stopStarts stops every start of uid's that can be stopped, and waits, up to wait, until the microVMs made for them are
+// gone: once the account is, nothing can be asked of the machines that they are on.
+func (s *server) stopStarts(uid int64, wait time.Duration) {
+	stopping := func(h heldStart) bool { return h.phase == startStopping }
+	for _, h := range s.sessionStarts.listed(uid) {
+		_, _ = s.stopStart(uid, h.in.RequestID)
+	}
+	for deadline := time.Now().Add(wait); time.Now().Before(deadline) && slices.ContainsFunc(s.sessionStarts.listed(uid), stopping); {
+		time.Sleep(vmLookEvery)
+	}
 }
 
 // askFirst settles, before the agent of launch is started in its VM, what its person did not choose: whether it goes on
@@ -144,7 +162,7 @@ func (s *server) askFirst(ctx context.Context, uid int64, key string, launch *te
 	}
 	ask := func(kind, sentence string) (goesOn bool) {
 		if err := refusal(false); err != nil {
-			fail(s.createFailureOf(err, uid, launch.AgentID, launch.Tool))
+			fail(s.startFailureOf(err, uid, launch))
 			return false
 		}
 		return s.pauseStart(ctx, key, kind, sentence)
@@ -231,6 +249,10 @@ func (s *server) pauseStart(ctx context.Context, key, kind, sentence string) boo
 // person was asked: an answer that comes twice, or from a second tab, is no answer to the next question.
 func (s *server) answerStart(uid int64, id, pause string) (startView, error) {
 	key, answered := startKey(uid, id), false
+	arrived := false // its skills, since it was asked about them
+	if h, _ := s.sessionStarts.get(key); pause == pauseSkills {
+		arrived, _ = s.st.SkillReportedFor(uid, h.agent())
+	}
 	s.sessionStarts.update(key, func(h *heldStart) {
 		if h.pause == nil || h.pause.Kind != pause {
 			return
@@ -239,7 +261,10 @@ func (s *server) answerStart(uid int64, id, pause string) (startView, error) {
 		switch pause {
 		case pauseSkills:
 			now := time.Now()
-			h.marks = append(h.marks, stageMark{"noskills", now}, stageMark{"ready", now})
+			if !arrived {
+				h.marks = append(h.marks, stageMark{"noskills", now})
+			}
+			h.marks = append(h.marks, stageMark{"ready", now})
 		case pauseYOLO:
 			h.plan.launch.Yolo = false
 		}
@@ -251,7 +276,7 @@ func (s *server) answerStart(uid int64, id, pause string) (startView, error) {
 	case !answered:
 		return startView{}, &projectRefusal{http.StatusConflict, "pause_over", "", "That question has been answered or is no longer asked.", ""}
 	}
-	return s.startViewOf(&h, false), nil
+	return s.startViewOf(uid, &h, false), nil
 }
 
 // endStartVM is endStoppedVM for the stopped start h once its code is in its VM.
@@ -275,13 +300,14 @@ func (s *server) endStoppedVM(uid int64, id, name string, host store.SyncAgent, 
 		ever, err := s.st.TerminalSessionEverOn(uid, id)
 		agents, unread := s.st.SyncAgentsWithVMsFor(uid)
 		projects, unlisted := s.st.ListFolderProjectsFor(uid)
+		_, uncounted := s.st.GafferOutcomesFor(uid)
 		hosted := slices.ContainsFunc(agents, func(a store.SyncAgent) bool { return a.ID == host.ID })
 		recorded := slices.ContainsFunc(agents, func(a store.SyncAgent) bool {
 			return a.GoneAt == 0 && (a.ID == id || id == "" && a.ParentID == host.ID && strings.HasPrefix(a.Host, name+"."))
 		})
 		because := ""
 		switch {
-		case !claimed || err != nil || unread != nil || unlisted != nil || !hosted || id == "" && recorded:
+		case !claimed || err != nil || unread != nil || unlisted != nil || own != "" && uncounted != nil || !hosted || id == "" && recorded:
 			// It may be in use, its project is being removed already, its host was removed from reet, and its record with
 			// it, or its record was not read when it was made: it is named and not touched.
 			return true, sentenceVMLeft(name, host.Host)

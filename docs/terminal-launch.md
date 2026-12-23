@@ -3,7 +3,8 @@
 A launch request asks a machine to start one of its installed agent CLIs (`claude`,
 `codex`, `opencode`, `cline`, `antigravity`, `copilot`) in a chosen folder, with an optional model and an
 optional opening prompt, instead of the plain login shell that a terminal session
-starts today. It is an optional field set on the existing create-session call.
+starts today. It is an optional field set on the existing create-session call
+and on [a start that the server carries](#starts-the-server-carries).
 Nothing changes for a plain shell: the arguments the connector gives tmux for a
 create without a tool are byte-identical to before.
 
@@ -163,6 +164,9 @@ agent turns that path into an image attachment: the path is text, and the agent 
 model decide what to do with it. Per-agent image-path behaviour at the pinned
 versions has not been checked, so the interface says it is a path. See
 [terminal workspace](terminal-workspace.md) for the upload limits and privacy.
+[A start that the server carries](#starts-the-server-carries) is different: the
+server holds its images, sends them to the machine just before the agent starts and
+adds their paths to the opening prompt.
 
 With no model the `--model <model>` pair is left out; with no prompt the prompt
 part is left out. Claude Code's row was re-confirmed against its 2.1.319 captured help; the other rows were
@@ -232,10 +236,17 @@ reported. If a tool listed in `tools` disappears before the start, the person se
 the folder sentence; the session still ends `lost` and is never shown as running.
 A session whose launch was refused is recorded as `lost`, and a replay of that
 request id returns the same refusal without contacting the machine.
+[A start that the server carries](#starts-the-server-carries) is refused with the same
+codes and sentences. One that fails later has a code and a sentence of its own for what
+is answered here with a status and no code.
 
 Viewers, API and MCP tokens, and legacy auth modes are blocked by the existing
-terminal access checks, exactly as for a plain create. The session limits (24 live sessions
-on a machine, 64 across an account, enforced by the browser) and the local consent check are unchanged.
+terminal access checks, exactly as for a plain create. The local consent check is unchanged.
+
+Two things limit how many sessions may be live. A machine runs at most 32, terminals and
+chats counted together, and refuses the next one: 409 with no code and "terminal session
+limit reached". The browser workspace stops earlier by itself, at 24 on a machine and 64
+across the account. The controller counts none.
 
 ## Idempotency
 
@@ -243,6 +254,9 @@ The whole `Create` is the idempotency key: the controller stores its JSON with t
 create request, and the connector compares the whole value on a retry. The same
 request id with the same fields returns the same session and starts nothing
 second. The same request id with any changed field, launch or not, is a 409.
+
+[A start that the server carries](#starts-the-server-carries) is known by its id
+alone: the same id answers the start that is held, whatever else the request says.
 
 ## Where the prompt is kept
 
@@ -253,19 +267,228 @@ the audit trail, to logs or to browser storage. It is on the command line of the
 agent process, so other users of that machine can see it in the process list.
 Secrets do not belong in a prompt.
 
+The prompt of [a start that the server carries](#starts-the-server-carries) is only
+in the server's memory until the start asks the machine for its session.
+
 ## Audit
 
 A launch writes one audit event, action `terminal-launch`, source `ui`, with the
 detail `machine` (the agent id), `host`, `tool`, `model` and `dir`. The prompt is
 never included. The event is written only when the call that learned the session
 had started is a create with a tool; a replay of a known outcome and a refusal
-write nothing.
+write nothing. [A start that the server carries](#starts-the-server-carries) writes
+it when its session begins, and a `terminal-upload` event, with the type and a size
+bucket, for each image it sends to the machine.
+
+## Starts the server carries
+
+A start is everything between the press and the session: get the code, in a new reet
+microVM or on the machine, look at the skills, send the images, start the agent or the
+terminal. The server holds it under a request id and runs it by itself, so it goes on
+when the page that asked for it is closed. The code is `session_starts.go` and
+`start_*.go` in `internal/api`.
+
+| `by` | Asked for with | Can pause | Can be tried again | Takes images and messages |
+| --- | --- | --- | --- | --- |
+| `browser` | `POST /api/v2/terminal/starts` | An agent in a microVM | Yes | Images for an agent, messages for a chat |
+| `mcp` | `reet_start_agent_session` on an MCP connection | No | No | No |
+| `gaffer` | The same tool, called by Gaffer | No | No | No |
+| `machine` | `reet agent session start` | No | No | No |
+
+The account's browser can read, stop and dismiss all four. Only a `browser` start can
+carry YOLO or trust. The other callers read their own starts in a shorter form, in
+which a stopped start is `failed`.
+
+The create route (`POST /api/v2/terminal/sessions`) and the clone route
+(`POST /api/v2/folder-projects/from-github`) hold no start. The web pages still use
+those two.
+
+### Routes of a start
+
+The routes are under `/api/v2/terminal/starts`. "The start" is its state, its steps and
+what can be done with it. Only `GET {id}` adds `launch` (the prompt and the choices),
+`images` and `messages`.
+
+| Route | Takes | Answers | Refuses with |
+| --- | --- | --- | --- |
+| `POST` | The create route's body, with `where` (`vm` or `machine`), `repo`, `from` (`github` or `folder`), `empty`, and `images`, the number of images sent before it | 202 the start; 200 when the id is held already | 409 `start_restarted`, `images_missing`; 422 `where_unknown`, `not_in_a_new_place` (it continues a session or links other projects), `empty_for_terminal` (an agent in an empty microVM); 429 `start_limit`, `clone_limit`; 500 `server_error`; 503 `server_closing`; the checks below |
+| `GET {id}` | | 200 the whole start | 404 `start_not_held` |
+| `POST {id}/stop` | | 200 the start | 404 `start_not_held`; 409 `start_ended` (it started or failed), `start_too_late` (its session has been asked for) |
+| `POST {id}/answer` | `pause`: the question it answers, `skills` or `yolo` | 200 the start, which goes on without them | 404 `start_not_held`; 409 `pause_over` |
+| `POST {id}/retry` | `requestId`: a new id; `from`: `folder` to copy the project's folder, when `canCopy` is true. No other choice can be changed | 202 the new start, which replaces the old; 200 when the new id is held already | 404 `start_not_held`; 409 `start_restarted`, `retry_unavailable`, `images_gone`; 429 `start_limit`, `clone_limit`; 500 `server_error`; 503 `server_closing`; the checks below |
+| `POST {id}/dismiss` | | 204, also when it is not held | 409 `start_running` |
+| `POST {id}/messages` | `id`: 16 to 128 letters, digits, `-` and `_`; `text` | 200 the start; the same `id` again is the same message | 404 `start_not_held`; 409 `chat_only`, `messages_full`, `start_ended` (with the start under `start`, whose session is where to send it) |
+| `PUT {id}/images/{n}` | One image, before the start is posted; `n` counts from 0 | 204 | 408 `upload_slow`; 409 `images_taken`, `start_restarted`; 413 `upload_too_large`, `images_too_large`, `images_full`; 415 `upload_type`; 429 `upload_busy`, `upload_rate_limited`; 500 `images_unkept`, `server_error` |
+| `GET {id}/images/{n}` | | 200 the image | 404 with no code |
+
+Each can also refuse with no code: 400 (malformed), 403 (the terminal access checks), and
+415 for a `POST` that is not `application/json`, even one with no body. `GET {id}`,
+`GET {id}/images/{n}` and `dismiss` work while terminals are switched off on the server.
+
+A start's id is 32 lower-case hexadecimal characters, so a UUID with hyphens is a 400. An
+id that was used and is no longer held is `start_restarted`, whether or not the server
+restarted.
+
+`POST` and `retry` first check what can be known without asking a machine, and then hold
+nothing when they refuse:
+
+- **With no code to get**, as the create route does: 400 `desk_invalid`;
+  403 `yolo_not_allowed`; 404 `project_not_found`, `acp_resume_not_found`; 409
+  `vm_destroyed`, `machine_locked`, `yolo_refused` (not in a microVM, which asks),
+  `launch_unsupported`, `launch_option_unsupported`, `launch_option_needs_update`,
+  `resume_unsupported`, `worktree_unsupported`, `acp_worktree_unsupported`,
+  `with_unsupported`, `shell_dir_unsupported`, `acp_unavailable`,
+  `acp_history_unsupported`, `chat_off`; 422 `project_machine_mismatch`,
+  `project_folder_mismatch`, `with_invalid`, `tool_unavailable`, `no_chat_for_tool`,
+  `tool_not_installed`, `prompt_unsupported`, `prompt_too_long`; 503 with no code when
+  the machine is offline.
+- **In a new microVM, or with a repository to clone**, as the clone route does: 404
+  `project_not_found`; 409 `project_limit`, `vm_locked`, `machine_offline`,
+  `vm_unsupported`, `repo_clone_unsupported`, `vm_copy_unsupported`; 422
+  `empty_needs_vm`, `from_unknown`, `copy_needs_project`, `like_needs_vm`, `no_github`,
+  `invalid_repo`, `unknown_machine`. From the first list also `desk_invalid`,
+  `yolo_not_allowed`, `launch_option_unsupported`, `chat_off`, `tool_unavailable`,
+  `no_chat_for_tool`, `prompt_unsupported` and `prompt_too_long`.
+- **With images, when `where` is `machine`**: 409 `machine_locked`, `uploads_off`,
+  `upload_unsupported`; 503 `machine_unavailable`.
+
+What is only found later fails the start, with the `code`, `field`, `sentence` and
+`detail` that those routes and the upload routes give. Two codes are a start's own:
+`pause_expired` and `images_gone`.
+
+A start is read without the status of those answers, so for what they say with a status
+and no code a `browser` start has a code and a sentence for a person:
+`machine_unavailable` (the machine cannot be reached, or never said what became of the
+session), `session_limit`, `request_changed`, `unknown_machine`, `machine_refused` and
+`invalid_launch`. `code` is empty, with a sentence all the same, when the machine took the
+request and nothing runs there, and when the server is closing. The other callers' starts
+have no code for a session that did not start, and say why in the words that caller is
+given.
+
+### States and steps
+
+`state` is `starting`, `paused` (`pause` holds the question and until when it is asked),
+`stopping` (the microVM it made is being dealt with), `started`, `failed` or `stopped`.
+`canStop`, `canRetry` and `canCopy` say what can be done now.
+
+A start asks `skills` when its microVM has reported none of the library's skills, and
+`yolo` when its microVM, or by now the account, does not take YOLO. It can ask both, one
+after the other.
+
+`endedAt` is when it started, failed or was stopped, in Unix milliseconds. For one that
+started that is when its session was there: messages that waited are handed over after it,
+and until they are the start is still `starting`.
+
+`session` names the session from the moment it is asked for, so also while a start is
+`uncertain`. It is absent once nothing came of the session.
+
+`GET /api/v2/terminal/sessions` lists starts under `starts`: those that have not ended,
+and, until they are dismissed, those that failed and those that started and still hold a
+message that the chat's queue refused. Any other is read by its id only. A start's
+session may be in the same answer: the two are one, and `session` names it.
+
+| Step | A start has it when | `stage` can be |
+| --- | --- | --- |
+| `machine` | Always | `vm`, `connect`, for a new microVM |
+| `code` | It starts in a folder or a project, or gets its code first | `clone`, also for a copy; `resolving`, `worktree`, where there was no code to get and no images are sent |
+| `skills` | An agent starts in a new microVM, or in one that follows the library and has reported no skills | `skills` |
+| `agent` or `shell` | Always | `starting`, `confirming`; `resolving`, `worktree`, where they are not the code's |
+
+A step is `waiting`, `running`, `done`, `skipped` (the start went on without skills), or
+`paused`, `failed` or `stopped` where the start is. `stage` is the newest of a step that
+is not done.
+
+A step carries `began` once the step before it is done, and `ended` once it is over
+itself, in Unix milliseconds. It carries neither:
+
+- when both are the same moment, as for a machine that was there already;
+- when the server does not know them: a machine that reports no launch stages of an agent
+  in a terminal never says when a folder that was there already was ready, so once the
+  session is there neither `code` nor `agent` has a time.
+
+No machine reports the launch stages of a chat. Once a chat is asked for, all before it is
+`done`, and the `agent` step runs from then on, with a worktree that is made for it.
+
+The last step also covers sending the images. It ends when the start does (`endedAt`), and
+handing over the messages is no part of its time.
+
+Skills that came while the start asked about them are `done` once it is answered, and not
+`skipped`.
+
+### Limits of a start
+
+| What | At most | Kept |
+| --- | --- | --- |
+| Starts that have not ended | 32 an account, however they were asked for | Until they end |
+| Starts that have ended | 50 an account; those that no browser asked for go first, and of each kind the oldest | A failed one, and one with a message that the chat's queue refused, 24 hours; any other 10 minutes |
+| Clones and new microVMs at work | 5 an account, with those of the clone route | |
+| An unanswered question | | 2 hours, then the start fails with `pause_expired` |
+| Images | 20 a start, 5 MiB each, 50 MiB a start, 200 MiB an account | 1 hour for a start to take them; then until its session has started, it is stopped or it is no longer held |
+| Uploads | 20 a minute and 2 at once for an account, with those to sessions and machines; 2 minutes to send one | |
+| Messages | 10 a start, 8,000 bytes each | Until the chat's queue has them |
+| Ids | | 30 days |
+
+Old starts and images are cleared every 5 minutes, so they may be there a little longer.
+Dismissing a `browser` start drops it at once. Dismissing another only takes it off the
+list: its caller can read it until 10 minutes after it ended. When an account's images
+are full, its oldest failed starts, but no `uncertain` one, give up theirs and can no
+longer be tried again.
+
+### What a start keeps where
+
+| What | Where |
+| --- | --- |
+| The start, its prompt, choices and steps, and its messages | Memory |
+| Its id | The database (`session_start_requests`), from the moment it is held |
+| Its images | Files in `start-images` beside the database, readable only by the server's user |
+| A new microVM and its temporary project | The database, with their audit events, as they are made |
+| The session, with the prompt and the paths of the images in it | The database, when the machine is asked for it |
+| Messages for the chat | The chat's queue in the database, once the agent is there |
+
+A restart takes every start with its prompt, its messages and its images. A session that
+was asked for is still under Sessions. A microVM that has its project is cleaned up as
+any temporary one; one that has none yet is destroyed after an hour, unless something
+uses it. A server that closes while it hands over messages puts the rest in the chat's
+queue.
+
+Deleting an account stops its starts, waits up to 15 seconds for the microVMs they made to
+go, and then drops its other starts and its images. What is still going after that stays
+on the person's machine, as their other sessions and microVMs do: a microVM that takes
+longer to make or to remove, a clone onto the machine itself that was running, and an
+agent whose session had been asked for.
+
+A backup of the server is a copy of the database. It has the ids and the sessions, and
+none of what is only in memory or in `start-images`.
+
+### What may surprise
+
+- **`uncertain`**: the machine was asked for the session and never said what became of
+  it, so an agent may be running. `sentence` says that reet lost touch with the machine,
+  and that Try again finds out. Try again checks nothing and sends that very create
+  again, under its first id, so there is no second agent. If the agent was running, the
+  start has its session. If no session runs, because none began or because it has ended
+  since, that try fails and says that it is not running, and the next press starts one.
+  Such a try cannot be stopped.
+- **Another microVM**: a start that failed keeps its microVM once the code is in it, and
+  Try again starts there. If its project there has gone, Try again makes a new microVM.
+  `vmRemade` says that the first one had gone too.
+- **YOLO stays off** in every later try, once its person let the start go on without it.
+  Skills are looked at again, and may be asked about again.
+- **A microVM can outlive a stop.** A stop removes the one the start made, unless a
+  session was ever started in it, another start or a Factory outcome uses it, or somebody
+  added or kept a project in it. It also stays when reet cannot find out or its host
+  cannot remove it. `sentence` then names it. A microVM that the person chose, and a clone
+  on the machine itself, are left alone.
 
 ## Known limits
 
-- If a machine is downgraded after a launch was recorded, replaying that request
-  id gets the 409 update sentence rather than the stored session, because the
-  capability check runs before the reservation lookup.
+- If a machine is downgraded after a launch was recorded, replaying that request id is
+  still answered from the record: the broker looks the id up before it checks what the
+  machine can do. The machine has to be connected. A chat that continues an earlier one
+  is one exception: its machine is checked first, so a replay gets the 409 update
+  sentence. A plain terminal in a desk pane is the other: replayed through the create
+  route on a machine that no longer has `desk-shell-v1`, it is sent without its pane, no
+  longer matches the record and gets 409.
 - Audit is written at most once in practice, but if the reply to the first create
   is lost, that attempt is not audited and the retry that resolves it is. Two
   concurrent retries racing on exactly that path could both write an event; this is

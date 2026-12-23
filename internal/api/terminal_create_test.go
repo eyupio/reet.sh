@@ -160,3 +160,27 @@ func TestImagesJoinTheOpeningPromptAfterTheTitle(t *testing.T) {
 		t.Fatal("the machine was asked", f.sent())
 	}
 }
+
+// A start is read without the status of the create route's answer, so what that route leaves to its status is said to a
+// person here. All else is said as the route says it.
+func TestWhatAStartFailsWithIsSaidToAPerson(t *testing.T) {
+	f := launchAPIFixture(t, launchCaps())
+	for _, tc := range []struct {
+		err  error
+		want createFailure
+	}{
+		{terminalbroker.ErrOffline, createFailure{Code: "machine_unavailable", Sentence: "That machine is reconnecting. Try again in a moment."}},
+		{terminalbroker.ErrMachineTimeout, createFailure{Code: "machine_unavailable", Sentence: "That machine is reconnecting. Try again in a moment."}},
+		{store.ErrTerminalCapacity, createFailure{Code: "session_limit", Sentence: "That machine is at its limit of live terminals and chats. End one and try again."}},
+		{store.ErrTerminalConflict, createFailure{Code: "request_changed", Sentence: "That request changed. Start it again."}},
+		{terminalbroker.ErrConflict, createFailure{Code: "request_changed", Sentence: "That request changed. Start it again."}},
+		{store.ErrRemoteNotFound, createFailure{Code: "unknown_machine", Sentence: "That machine isn't enrolled on this account."}},
+		{uploadFailure{terminalbroker.ErrDenied}, createFailure{Code: "machine_refused", Sentence: "That machine refused to start the agent. Check the machine, then try again."}},
+		{terminalproto.ErrInvalid, createFailure{Code: "invalid_launch", Sentence: "reet couldn't send that start request. Check the Project's settings and try again."}},
+		{terminalbroker.ErrYoloRefused, createFailure{Code: "yolo_refused", Sentence: "That machine doesn't accept YOLO sessions."}},
+	} {
+		if got := f.srv.s.startFailureOf(tc.err, f.uid, &terminalLaunch{AgentID: f.agent.ID, RequestID: terminalbroker.ID(), Tool: "claude"}); got != tc.want {
+			t.Errorf("%v: %+v, want %+v", tc.err, got, tc.want)
+		}
+	}
+}

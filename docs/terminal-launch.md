@@ -236,8 +236,9 @@ reported. If a tool listed in `tools` disappears before the start, the person se
 the folder sentence; the session still ends `lost` and is never shown as running.
 A session whose launch was refused is recorded as `lost`, and a replay of that
 request id returns the same refusal without contacting the machine.
-[A start that the server carries](#starts-the-server-carries) is refused, or fails
-later, with the same codes and sentences.
+[A start that the server carries](#starts-the-server-carries) is refused with the same
+codes and sentences. One that fails later has a code and a sentence of its own for what
+is answered here with a status and no code.
 
 Viewers, API and MCP tokens, and legacy auth modes are blocked by the existing
 terminal access checks, exactly as for a plain create. The session limits (24 live sessions
@@ -348,8 +349,17 @@ nothing when they refuse:
   `upload_unsupported`; 503 `machine_unavailable`.
 
 What is only found later fails the start, with the `code`, `field`, `sentence` and
-`detail` that those routes and the upload routes give. `code` is empty where they give
-none. Two codes are a start's own: `pause_expired` and `images_gone`.
+`detail` that those routes and the upload routes give. Two codes are a start's own:
+`pause_expired` and `images_gone`.
+
+A start is read without the status of those answers, so for what they say with a status
+and no code a `browser` start has a code and a sentence for a person:
+`machine_unavailable` (the machine cannot be reached, or never said what became of the
+session), `session_limit`, `request_changed`, `unknown_machine`, `machine_refused` and
+`invalid_launch`. `code` is empty, with a sentence all the same, when the machine took the
+request and nothing runs there, and when the server is closing. The other callers' starts
+have no code for a session that did not start, and say why in the words that caller is
+given.
 
 ### States and steps
 
@@ -380,9 +390,12 @@ A step carries `began` once the step before it is done, and `ended` once it is o
 itself, in Unix milliseconds. It carries neither:
 
 - when both are the same moment, as for a machine that was there already;
-- when the server does not know them: a machine that reports no launch stages never says
-  when a folder that was there already was ready, so once the session is there neither
-  `code` nor `agent` has a time.
+- when the server does not know them: a machine that reports no launch stages of an agent
+  in a terminal never says when a folder that was there already was ready, so once the
+  session is there neither `code` nor `agent` has a time.
+
+No machine reports the launch stages of a chat. Once a chat is asked for, all before it is
+`done`, and the `agent` step runs from then on, with a worktree that is made for it.
 
 The last step also covers sending the images and handing over the messages.
 
@@ -428,10 +441,12 @@ none of what is only in memory or in `start-images`.
 ### What may surprise
 
 - **`uncertain`**: the machine was asked for the session and never said what became of
-  it, so an agent may be running. Try again checks nothing and sends that very create
+  it, so an agent may be running. `sentence` says that reet lost touch with the machine,
+  and that Try again finds out. Try again checks nothing and sends that very create
   again, under its first id, so there is no second agent. If the agent was running, the
-  start has its session. If nothing came of it, that try fails and says so, and the next
-  press starts an agent. Such a try cannot be stopped.
+  start has its session. If no session runs, because none began or because it has ended
+  since, that try fails and says that it is not running, and the next press starts one.
+  Such a try cannot be stopped.
 - **Another microVM**: a start that failed keeps its microVM once the code is in it, and
   Try again starts there. If its project there has gone, Try again makes a new microVM.
   `vmRemade` says that the first one had gone too.

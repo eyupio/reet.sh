@@ -385,7 +385,7 @@ func TestNothingIsAskedThatNoAnswerSettles(t *testing.T) {
 		if status, _, raw := b.replies(t, id, "skills"); status != http.StatusOK {
 			t.Fatal(status, raw)
 		}
-		failed(t, f, id, "", "terminal machine is reconnecting; retry after it reconnects", "machine done, code done, skills skipped, agent failed")
+		failed(t, f, id, "machine_unavailable", "That machine is reconnecting. Try again in a moment.", "machine done, code done, skills skipped, agent failed")
 	})
 	t.Run("a stop that came first", func(t *testing.T) {
 		f := serverStarts(t, vmCloneHost{})

@@ -55,6 +55,9 @@ func (r *sessionStarts) beginLaunch(key string) bool {
 		return false
 	}
 	h.launched = true
+	if h.plan.launch.Structured {
+		h.reachLastStep(false) // Its machine names no stages of a chat, which is asked for once all before it is there.
+	}
 	return true
 }
 
@@ -159,7 +162,7 @@ func (s *server) askFirst(ctx context.Context, uid int64, key string, launch *te
 	}
 	ask := func(kind, sentence string) (goesOn bool) {
 		if err := refusal(false); err != nil {
-			fail(s.createFailureOf(err, uid, launch.AgentID, launch.Tool))
+			fail(s.startFailureOf(err, uid, launch))
 			return false
 		}
 		return s.pauseStart(ctx, key, kind, sentence)

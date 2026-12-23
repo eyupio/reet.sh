@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"reflect"
 	"regexp"
@@ -626,6 +627,7 @@ func TestTheStepsOfABrowserStartOnAMachineThatIsThere(t *testing.T) {
 		{"started, with stages", agent, []terminalproto.LaunchStage{terminalproto.StageResolving, terminalproto.StageStarting}, running, "machine done, code done, agent done", "agent", "", ""},
 		{"refused, no stages", agent, nil, terminalproto.Result{Code: terminalproto.LaunchFailed}, "machine done, code done, agent failed", "agent", "folder_unavailable", "That folder isn't available on that machine."},
 		{"refused while it found the folder", agent, []terminalproto.LaunchStage{terminalproto.StageResolving}, terminalproto.Result{Code: terminalproto.LaunchFailed}, "machine done, code failed, agent waiting", "code", "folder_unavailable", "That folder isn't available on that machine."},
+		{"at its limit", agent, nil, terminalproto.Result{Code: terminalproto.Capacity}, "machine done, code done, agent failed", "agent", "session_limit", "That machine is at its limit of live terminals and chats. End one and try again."},
 		{"lost", agent, nil, lost, "machine done, code done, agent failed", "agent", "", lostAgent},
 		{"a lost shell", map[string]any{}, nil, lost, "machine done, shell failed", "shell", "", lostShell},
 	} {
@@ -659,6 +661,95 @@ func TestTheStepsOfABrowserStartOnAMachineThatIsThere(t *testing.T) {
 			steps := stepsOf(got)
 			if strings.ReplaceAll(steps, " timed", "") != c.steps || c.timed == "" && strings.Contains(steps, "timed") || c.timed != "" && !regexp.MustCompile(c.timed+` \w+ timed`).MatchString(steps) {
 				t.Errorf("its steps: %s\nwant %s, timed %q", steps, c.steps, c.timed)
+			}
+		})
+	}
+}
+
+// A chat's machine says nothing of how far it is, but the server knows that all before the chat is there once it asks
+// for it. From then on it is the agent that is waited for, and that has a time.
+func TestTheStepsOfAChatInAFolderThatIsThere(t *testing.T) {
+	quickLooks(t)
+	type start func(t *testing.T) (f *browseAPI, agent string)
+	caps := cloneRemoveCaps()
+	chatting(&caps)
+	studio := func(t *testing.T) (*browseAPI, string) {
+		f := serverStarts(t, vmCloneHost{caps: func(caps *terminalproto.Capabilities) { caps.RepoClone = true }})
+		return f, f.agent
+	}
+	worktree := map[string]any{"worktree": worktreeTestRun, "project": worktreeTestProject}
+	for name, c := range map[string]struct {
+		in     start
+		extra  map[string]any
+		asks   bool   // about its skills, before the chat is asked for
+		before string // the steps before the agent's
+	}{
+		"on the machine itself":             {studio, nil, false, "machine done, code done"},
+		"on the machine itself, a worktree": {studio, worktree, false, "machine done, code done"},
+		"in a VM its person named": {func(t *testing.T) (*browseAPI, string) {
+			f := serverStarts(t, vmCloneHost{caps: vmReady})
+			vm := f.addVM(t, f.agent, "vm-1")
+			f.connect(t, vm.ID, caps)
+			return f, vm.ID
+		}, nil, false, "machine done, code done"},
+		"in a VM that is woken first": {func(t *testing.T) (*browseAPI, string) {
+			f, vm, _ := keptVM(t, vmAgainCaps())
+			f.answering(func(terminalproto.Body) terminalproto.Body {
+				time.Sleep(5 * time.Millisecond) // so that the Machine step's end is not its beginning
+				f.connect(t, vm.ID, caps)
+				return terminalproto.VMMakeResult{}
+			})
+			return f, vm.ID
+		}, nil, false, "machine done timed, code done"},
+		"in a VM whose skills are asked about": {func(t *testing.T) (*browseAPI, string) {
+			f, vm := followsLibraryVM(t)
+			f.peers[vm.ID].Close()
+			f.connect(t, vm.ID, caps)
+			return f, vm.ID
+		}, nil, true, "machine done, code done, skills skipped timed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, agent := c.in(t)
+			b, ask := f.browser(), aChat()
+			maps.Copy(ask, c.extra)
+			// asked is the start id while its chat is asked for, the nth time that a machine is.
+			asked := func(id string, n int) {
+				t.Helper()
+				if c.asks {
+					b.pausesOn(t, id, "skills", "Its skills had not arrived.", "machine done, code done, skills paused, agent waiting")
+					time.Sleep(5 * time.Millisecond) // so that the step's end is not its beginning
+					if status, _, raw := b.replies(t, id, "skills"); status != http.StatusOK {
+						t.Fatal(status, raw)
+					}
+				}
+				f.waitCreates(t, n)
+				got := b.listed(t)[0]
+				if steps := stepsOf(got); steps != c.before+", agent running" || got.Steps[len(got.Steps)-1].Began == 0 {
+					t.Errorf("while its chat is asked for: %s, %+v", steps, got.Steps)
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			goOn := f.createsWait(t, refusesTheLaunch)
+			id := b.startBegins(t, agent, ask)
+			asked(id, 1)
+			goOn()
+			if steps := stepsOf(b.fails(t, id, "folder_unavailable")); steps != c.before+", agent failed timed" {
+				t.Errorf("once it was refused: %s", steps)
+			}
+			// It is as far when it is tried again. A VM that was woken is awake by now.
+			c.before = strings.Replace(c.before, "machine done timed", "machine done", 1)
+			goOn = f.createsWait(t, func(create terminalproto.Create) terminalproto.Body {
+				running := terminalproto.SessionChanged{State: terminalproto.Running}
+				if create.Worktree != "" {
+					running.WorktreePath, running.WorktreeRepo = worktreeTestPath, "site"
+				}
+				return running
+			})
+			id = b.triedAgain(t, id, "")
+			asked(id, 2)
+			goOn()
+			if steps := stepsOf(b.starts(t, id, agent)); steps != c.before+", agent done timed" {
+				t.Errorf("once it runs: %s", steps)
 			}
 		})
 	}

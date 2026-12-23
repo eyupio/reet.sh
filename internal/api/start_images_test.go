@@ -538,6 +538,20 @@ func TestImagesSurviveAFailureForTheRetry(t *testing.T) {
 		b.starts(t, b.triedAgain(t, id, ""), f.agent)
 		f.keepsNone(t)
 	})
+	t.Run("once the machine refused the whole request", func(t *testing.T) {
+		f := serverStarts(t, vmCloneHost{caps: takesUploads})
+		f.mu.Lock()
+		f.upload = func(string, terminalproto.Message, terminalproto.Upload) terminalproto.Body {
+			return terminalproto.Result{Code: terminalproto.Denied}
+		}
+		f.mu.Unlock()
+		b := f.browser()
+		id := b.startsWith(t, f.agent, onStudio(), "a zebra")
+		if got := b.fails(t, id, "machine_refused"); got.Sentence != "That machine refused to start the agent. Check the machine, then try again." {
+			t.Fatalf("the start: %+v", got)
+		}
+		f.keeps(t, id, "a zebra")
+	})
 	t.Run("and a retry that is refused", func(t *testing.T) {
 		f := serverStarts(t, vmCloneHost{caps: vmReady, guest: takesUploads})
 		f.takesImages(t)
@@ -568,7 +582,7 @@ func TestAnUncertainStartKeepsItsImages(t *testing.T) {
 		id := f.browser().startsWith(t, f.agent, onStudio(), "a zebra")
 		f.waitCreates(t, 1)
 		f.peers[f.agent].Close()
-		if got := f.browser().fails(t, id, ""); !got.Uncertain || len(got.Images) != 1 {
+		if got := f.browser().neverHears(t, id); len(got.Images) != 1 {
 			t.Fatalf("the start: %+v", got)
 		}
 		f.keeps(t, id, "a zebra")

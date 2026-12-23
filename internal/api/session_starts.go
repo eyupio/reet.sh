@@ -69,6 +69,8 @@ const (
 	sentenceShellLost    = "That machine didn't open the terminal. Check its terminal settings on that machine and try again."
 	// sentenceSessionOver answers a create that is sent again. Whether its session ever ran is not always known.
 	sentenceSessionOver = "The session that was asked for before is not running. Try again starts a new one."
+	// sentenceNeverHeard is that of a start that is uncertain.
+	sentenceNeverHeard = "reet lost touch with that machine and does not know what became of the session. Try again finds out."
 )
 
 var startRequestID = regexp.MustCompile(`^[a-f0-9]{32}$`)
@@ -1033,8 +1035,8 @@ type startOutcome struct {
 	failure *createFailure
 }
 
-// browserSession starts a browser's session exactly as the create route does, and fails in its words. again says that
-// its create was sent before.
+// browserSession starts a browser's session exactly as the create route does. again says that its create was sent
+// before.
 func (s *server) browserSession(ctx context.Context, uid int64, host string, launch terminalLaunch, again bool) startOutcome {
 	session, err := s.createFromLaunch(ctx, uid, launch)
 	// The create of a session that has closed and was removed from history matches none any more.
@@ -1042,13 +1044,13 @@ func (s *server) browserSession(ctx context.Context, uid int64, host string, lau
 		return startOutcome{failure: &createFailure{Sentence: sentenceSessionOver}}
 	}
 	if err != nil {
-		why := s.createFailureOf(err, uid, launch.AgentID, launch.Tool)
+		why := s.startFailureOf(err, uid, &launch)
 		return startOutcome{failure: &why}
 	}
 	if session.State == terminalproto.Creating {
 		// Its machine has the create and has not said what became of it. The route's page waits for that; a start says
 		// what is known.
-		why := s.createFailureOf(terminalbroker.ErrOffline, uid, launch.AgentID, launch.Tool)
+		why := s.startFailureOf(terminalbroker.ErrOffline, uid, &launch)
 		return startOutcome{failure: &why}
 	}
 	// As the browser reads that route's answer: the machine took the request, and nothing runs there.

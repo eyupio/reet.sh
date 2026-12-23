@@ -77,6 +77,16 @@ func (f *launchAPI) fails(t *testing.T, id, code string) startView {
 	return got
 }
 
+// neverHears reads start id until it has failed without knowing what became of its session, and checks that it says so.
+func (f *launchAPI) neverHears(t *testing.T, id string) startView {
+	t.Helper()
+	got := f.fails(t, id, "machine_unavailable")
+	if !got.Uncertain || got.Sentence != "reet lost touch with that machine and does not know what became of the session. Try again finds out." {
+		t.Fatalf("the start: %+v", got)
+	}
+	return got
+}
+
 // starts reads start id until it has started on agent.
 func (f *launchAPI) starts(t *testing.T, id, agent string) startView {
 	t.Helper()
@@ -346,9 +356,7 @@ func TestTryAgainAfterALostReplyKeepsOneAgent(t *testing.T) {
 				agent = f.onlyVM(t).ID
 			}
 			f.peers[agent].Close()
-			if got := b.fails(t, id, ""); !got.Uncertain || got.Sentence != noReply {
-				t.Fatalf("the start: %+v", got)
-			}
+			b.neverHears(t, id)
 			f.creating(nil)
 			return f, b, id, agent
 		}
@@ -426,9 +434,7 @@ func TestTryAgainAfterALostReplyKeepsOneAgent(t *testing.T) {
 			f, b, id, agent := lost(t)
 			for range 2 {
 				id = b.triedAgain(t, id, "")
-				if got := b.fails(t, id, ""); !got.Uncertain || got.Sentence != noReply {
-					t.Fatalf("the start: %+v", got)
-				}
+				b.neverHears(t, id)
 			}
 			if sent := f.createsSent(); len(sent) != 1 {
 				t.Fatalf("asked for %+v", sent)
@@ -462,9 +468,7 @@ func TestTryAgainAfterALostReplyKeepsOneAgent(t *testing.T) {
 				return terminalproto.Result{Code: terminalproto.Unavailable}
 			})
 			id := b.startBegins(t, f.agent, place.ask())
-			if got := b.fails(t, id, ""); !got.Uncertain {
-				t.Fatalf("the start: %+v", got)
-			}
+			b.neverHears(t, id)
 			if place.vm {
 				agent = f.onlyVM(t).ID
 			}
@@ -484,7 +488,7 @@ func TestTryAgainAfterALostReplyKeepsOneAgent(t *testing.T) {
 		f.waitCreates(t, 1)
 		gone := f.onlyVM(t)
 		f.peers[gone.ID].Close()
-		b.fails(t, id, "")
+		b.neverHears(t, id)
 		if err := f.st.MarkVMGone(f.uid, gone.ID); err != nil {
 			t.Fatal(err)
 		}
@@ -523,9 +527,7 @@ func (f *browseAPI) losesTheReply(t *testing.T, ask map[string]any) string {
 	id := f.browser().startBegins(t, f.agent, ask)
 	f.waitCreates(t, 1)
 	f.peers[f.agent].Close()
-	if got := f.browser().fails(t, id, ""); !got.Uncertain {
-		t.Fatalf("the start: %+v", got)
-	}
+	f.browser().neverHears(t, id)
 	f.creating(nil)
 	return id
 }
@@ -677,9 +679,7 @@ func TestTryAgainSaysThatTheSessionBeforeIsNotRunning(t *testing.T) {
 		if code, _, raw := b.do(t, b.cookie, "POST", "/api/v2/terminal/sessions/"+session+"/archive", map[string]any{}); code != http.StatusOK {
 			t.Fatal(code, raw)
 		}
-		if got := b.fails(t, b.triedAgain(t, id, ""), ""); !got.Uncertain || got.Sentence == over {
-			t.Fatalf("the start: %+v", got)
-		}
+		b.neverHears(t, b.triedAgain(t, id, ""))
 	})
 }
 
@@ -697,9 +697,7 @@ func TestTryAgainIsNotStartedWhileItsSessionIsStarting(t *testing.T) {
 		b = f.browser()
 		for range 2 {
 			id = b.triedAgain(t, id, "")
-			if got := b.fails(t, id, ""); !got.Uncertain || got.Sentence != noReply {
-				t.Fatalf("the start: %+v", got)
-			}
+			b.neverHears(t, id)
 		}
 		return f, b, id
 	}
@@ -728,7 +726,7 @@ func TestTryAgainIsNotStartedWhileItsSessionIsStarting(t *testing.T) {
 		terminalbroker.WorktreeCallTimeout = 50 * time.Millisecond
 		f.creating(func(terminalproto.Create) terminalproto.Body { return nil })
 		id := b.startBegins(t, f.agent, inVM())
-		if got := b.fails(t, id, ""); !got.Uncertain || len(f.createsSent()) != 1 {
+		if got := b.neverHears(t, id); len(f.createsSent()) != 1 {
 			t.Fatalf("the start: %+v", got)
 		}
 		terminalbroker.WorktreeCallTimeout = ordinary
@@ -745,8 +743,9 @@ func TestTryAgainIsNotStartedWhileItsSessionIsStarting(t *testing.T) {
 			t.Fatal(err)
 		}
 		// The broker keeps no late refusal. That the agent is not there is what the machine says when it is asked next.
-		got := b.fails(t, id, "")
+		got := b.startEnds(t, id)
 		if got.Uncertain {
+			b.neverHears(t, id)
 			id = b.triedAgain(t, id, "")
 			got = b.fails(t, id, "")
 		}
@@ -796,9 +795,7 @@ func TestAStartIsUncertainWhenItsAccountWasSwitchedOff(t *testing.T) {
 			f.srv.s.sessionStarts.active.Wait()
 			switched(false)
 			id = h.in.RequestID
-			if got := b.fails(t, id, ""); !got.Uncertain {
-				t.Fatalf("the start: %+v", got)
-			}
+			b.neverHears(t, id)
 			f.creating(nil)
 			f.reports(t, terminalproto.Running)
 			f.connect(t, f.agent, repoCloneCaps())
@@ -836,9 +833,7 @@ func TestAnUncertainStartIsLetGoOf(t *testing.T) {
 	id := b.startBegins(t, f.agent, inNamedVM())
 	f.waitCreates(t, 1)
 	f.peers[f.agent].Close()
-	if got := b.fails(t, id, ""); !got.Uncertain {
-		t.Fatalf("the start: %+v", got)
-	}
+	b.neverHears(t, id)
 	f.creating(nil)
 	f.connect(t, f.agent, repoCloneCaps())
 	before := len(f.sentRequests())
@@ -914,7 +909,7 @@ func TestTryAgainAsksAboutSkillsAgain(t *testing.T) {
 		f.waitCreates(t, 1)
 		vm := f.onlyVM(t)
 		f.peers[vm.ID].Close()
-		b.fails(t, id, "")
+		b.neverHears(t, id)
 		f.reports(t, terminalproto.Running)
 		f.connect(t, vm.ID, repoCloneCaps())
 		got := b.starts(t, b.triedAgain(t, id, ""), vm.ID)
@@ -949,7 +944,7 @@ func TestAStartIsUncertainWhileItsVMCannotBeWoken(t *testing.T) {
 	id := b.startBegins(t, vm.ID, ask)
 	f.waitCreates(t, 1)
 	f.peers[vm.ID].Close()
-	b.fails(t, id, "")
+	b.neverHears(t, id)
 	if err := f.st.MarkVMKept(f.uid, vm.ID, vmKeptBecause, 1<<30, time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}

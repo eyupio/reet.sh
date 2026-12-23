@@ -510,9 +510,7 @@ func TestMessagesGoWithARetry(t *testing.T) {
 		f.waitCreates(t, 1)
 		f.browser().told(t, id, "first")
 		f.peers[f.agent].Close()
-		if got := f.browser().fails(t, id, ""); !got.Uncertain {
-			t.Fatalf("the start: %+v", got)
-		}
+		f.browser().neverHears(t, id)
 		f.browser().mustHold(t, id, "first")
 		f.creating(nil)
 		return f, id

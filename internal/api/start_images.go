@@ -364,7 +364,7 @@ func (s *server) sendImages(ctx context.Context, uid int64, key string, h *heldS
 		return // A create that is sent again names those its machine was sent the first time.
 	}
 	fail := func(err error) {
-		why := s.createFailureOf(err, uid, launch.AgentID, launch.Tool)
+		why := s.startFailureOf(err, uid, launch)
 		if ctx.Err() != nil {
 			why = createFailure{Sentence: sentenceShuttingDown}
 		}

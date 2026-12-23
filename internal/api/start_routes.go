@@ -36,8 +36,8 @@ type startView struct {
 	VM         *startMachine `json:"vm,omitempty"`
 	ProjectID  string        `json:"projectId,omitempty"`
 	Steps      []startStep   `json:"steps"`
-	// Why it failed, as the create and clone routes say it. Code and Field are empty where they name none. A stopped one
-	// has a Sentence only when it left something behind.
+	// Why it failed, as the create and clone routes say it, and startFailureOf where the first gives no code. Code and
+	// Field are empty where none is named. A stopped one has a Sentence only when it left something behind.
 	Code      string          `json:"code,omitempty"`
 	Field     string          `json:"field,omitempty"`
 	Sentence  string          `json:"sentence,omitempty"`

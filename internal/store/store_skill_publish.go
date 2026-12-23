@@ -15,6 +15,10 @@ type SkillPublishProblem struct{ Reason string }
 
 func (p SkillPublishProblem) Error() string { return p.Reason }
 
+// ErrPublishUsername refuses to publish before the person has claimed the
+// name every public address starts with. Drafts do not need one.
+var ErrPublishUsername = SkillPublishProblem{"Choose a publishing username first; it is the first part of every public address."}
+
 // SkillPublished is a library skill's public page after Publish or Unpublish:
 // its name in the owner's hosted skills ("" when it has none) and whether it
 // is public.
@@ -56,6 +60,9 @@ func (s *Store) PublishSkillFor(uid int64, item string, public bool) (SkillPubli
 			return err
 		}
 		if hosted && origin == "written" {
+			if err = publishUsernameTx(tx, uid); err != nil {
+				return err
+			}
 			out = SkillPublished{Slug: slug, Published: true, Written: true}
 			_, err = tx.Exec(`UPDATE hosted_skills SET published=1,updated_at=? WHERE user_id=? AND slug=?`, now(), uid, slug)
 			return err
@@ -110,6 +117,17 @@ func refreshHostedTx(tx *sql.Tx, uid int64, item string) error {
 	return err
 }
 
+// publishUsernameTx is ErrPublishUsername while the person has no publishing
+// username.
+func publishUsernameTx(tx *sql.Tx, uid int64) error {
+	var username string
+	err := tx.QueryRow(`SELECT username FROM publishers WHERE user_id=?`, uid).Scan(&username)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrPublishUsername
+	}
+	return err
+}
+
 // itemHostedSlugTx is the item's name in the owner's hosted skills, when it
 // has a hosted skill.
 func itemHostedSlugTx(tx *sql.Tx, uid int64, item string) (string, bool, error) {
@@ -135,15 +153,6 @@ func hostedHeadTx(tx *sql.Tx, uid int64, item, slug string) (sk HostedSkill, bun
 	}
 	if bundle == "" || revision == "" {
 		err = SkillPublishProblem{fmt.Sprintf("reet has no copy of %s yet, so there is nothing to publish.", name)}
-		return
-	}
-	var username string
-	err = tx.QueryRow(`SELECT username FROM publishers WHERE user_id=?`, uid).Scan(&username)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && username == "") {
-		err = SkillPublishProblem{"Choose a publishing username in Write a skill first; it is the first part of every public address."}
-		return
-	}
-	if err != nil {
 		return
 	}
 	rev, err := privateSkillRevision(tx, uid, bundle, revision, true)
@@ -180,6 +189,9 @@ func hostedHeadTx(tx *sql.Tx, uid int64, item, slug string) (sk HostedSkill, bun
 // than a skill of its own.
 func hostedFromHeadTx(tx *sql.Tx, uid int64, item, slug string, published bool) error {
 	sk, bundle, revision, digest, err := hostedHeadTx(tx, uid, item, slug)
+	if err == nil && published {
+		err = publishUsernameTx(tx, uid)
+	}
 	if err != nil {
 		return err
 	}

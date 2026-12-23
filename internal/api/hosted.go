@@ -147,8 +147,8 @@ func (s *server) hostedSave(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	if username == "" {
-		writeErr(w, 400, "claim a publishing username first")
+	if sk.Published && username == "" {
+		writeErrCode(w, 400, errUsernameNeeded, "published", store.ErrPublishUsername.Error(), "")
 		return
 	}
 	profile, err := s.st.ProfileFor(s.uid(r))
@@ -297,17 +297,18 @@ func (s *server) hostedRename(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	if username == "" {
-		writeErr(w, 400, "claim a publishing username first")
-		return
-	}
-	oldRef, oldErr := s.ownHostedRef(r, username, slug)
-	// The new name stays at the address the row has.
-	host, _, _ := strings.Cut(oldRef.Source, "/")
-	newRef, newErr := ref.ParseAt(strings.TrimSuffix(oldRef.URL, slug)+name, host)
-	if oldErr != nil || newErr != nil || newRef.SourceType != "hosted" {
-		writeErr(w, 400, "that skill name cannot be used")
-		return
+	// Without a username the skill has no public address to move.
+	var oldRef, newRef ref.Ref
+	if username != "" {
+		var oldErr, newErr error
+		oldRef, oldErr = s.ownHostedRef(r, username, slug)
+		// The new name stays at the address the row has.
+		host, _, _ := strings.Cut(oldRef.Source, "/")
+		newRef, newErr = ref.ParseAt(strings.TrimSuffix(oldRef.URL, slug)+name, host)
+		if oldErr != nil || newErr != nil || newRef.SourceType != "hosted" {
+			writeErr(w, 400, "that skill name cannot be used")
+			return
+		}
 	}
 	renamed, err := s.st.RenameHostedSkill(s.uid(r), slug, name, oldRef, newRef)
 	if errors.Is(err, store.ErrNotFound) {

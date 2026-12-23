@@ -832,7 +832,8 @@ export async function originalChanges(id: string): Promise<OriginalChanges> {
 export async function updateFromOriginal(id: string, digest: string, revision: string): Promise<{ updated: boolean; edited: boolean; publicProblem?: string }> {
   return (await req(`/api/v2/skills/${encodeURIComponent(id)}/original`, { method: 'POST', body: json({ digest, revision }) })).json()
 }
-/** Publish or Unpublish a library skill. It throws an ApiError with code 'not-publishable' and the reason when it can't. */
+/** Publish or Unpublish a library skill. It throws an ApiError with the reason when it can't: code 'username-needed'
+ *  while the person has no publishing username, else 'not-publishable'. */
 export async function publishSkill(id: string, isPublic: boolean): Promise<{ published: boolean; publicUrl: string }> {
   return (await req(`/api/v2/skills/${encodeURIComponent(id)}/publish`, { method: 'POST', body: json({ public: isPublic }) })).json()
 }
@@ -1702,7 +1703,7 @@ export async function endOtherProfileSessions(): Promise<{ ended: number }> {
   return (await req('/api/v2/profile/sessions/end-others', { method: 'POST', body: json({}) })).json()
 }
 
-export type HostedSkill = { slug: string; description: string; content: string; files: Record<string, string>; published: boolean; createdAt: number; updatedAt: number }
+export type HostedSkill = { slug: string; description: string; content: string; files: Record<string, string>; published: boolean; createdAt: number; updatedAt: number; /** Its library entry. In a save, status is what a new skill starts with, active when left out; it is ignored for one that exists. */ status?: 'active' | 'archived'; itemId?: string }
 export type Hosting = { username: string; prefix: string; skills: HostedSkill[] }
 export async function getHosting(): Promise<Hosting> { return (await req('/api/v2/hosting')).json() }
 export async function claimPublishingUsername(username: string): Promise<Hosting> {

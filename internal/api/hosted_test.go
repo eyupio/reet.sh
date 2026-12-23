@@ -641,3 +641,106 @@ func TestHostedIndexNamesNoExecutableItDoesNotServe(t *testing.T) {
 		t.Fatalf("index: %d %s", code, body)
 	}
 }
+
+// Only publishing needs a username, on both routes that publish, and a draft started off the machines stays off until
+// the Skills page's own route switches it on.
+func TestHostedDraftNeedsNoUsernameAndStartsWithItsStatus(t *testing.T) {
+	e := newReconcileEnv(t)
+	expect := func(method, path, body string, want int) string {
+		t.Helper()
+		code, out := e.owner(t, method, path, body)
+		if code != want {
+			t.Fatalf("%s %s: %d %s; want %d", method, path, code, out, want)
+		}
+		return out
+	}
+	body := func(name, more string) string {
+		return `{"content":"---\nname: ` + name + `\ndescription: A skill.\n---\n\nInstructions.\n","files":{}` + more + `}`
+	}
+	type saved struct {
+		Slug, Status, ItemID string
+		Published            bool
+	}
+	read := func(raw string) (sk saved) {
+		t.Helper()
+		if err := json.Unmarshal([]byte(raw), &sk); err != nil {
+			t.Fatal(err)
+		}
+		return sk
+	}
+	sent := func() []string {
+		t.Helper()
+		d, err := e.st.DesiredSkillsFor(e.uid, time.Now().Add(store.SkillGrace))
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := []string{}
+		for _, a := range d.Active {
+			names = append(names, a.Name)
+		}
+		return names
+	}
+	const username = `"error":"Choose a publishing username first; it is the first part of every public address."`
+	if out := expect("PUT", "/api/v2/hosting/skills/reet-one", body("reet-one", `,"published":true`), 400); !strings.Contains(out, `"code":"username-needed"`) || !strings.Contains(out, username) {
+		t.Fatal(out)
+	}
+	expect("PUT", "/api/v2/hosting/skills/reet-one", body("reet-one", `,"status":"x"`), 400)
+	one := read(expect("PUT", "/api/v2/hosting/skills/reet-one", body("reet-one", `,"status":"archived"`), 200))
+	if one.Status != "archived" || one.ItemID == "" || one.Published {
+		t.Fatalf("draft: %+v", one)
+	}
+	if out := expect("POST", "/api/v2/skills/"+one.ItemID+"/publish", `{"public":true}`, 409); !strings.Contains(out, `"code":"username-needed"`) || !strings.Contains(out, username) {
+		t.Fatal(out)
+	}
+	expect("POST", "/api/v2/hosting/skills/reet-one/rename", `{"name":"bare"}`, 400)
+	if two := read(expect("POST", "/api/v2/hosting/skills/reet-one/rename", `{"name":"reet-two"}`, 200)); two.Slug != "reet-two" || two.ItemID != one.ItemID || two.Status != "archived" {
+		t.Fatalf("renamed: %+v", two)
+	}
+	var hosting struct{ Skills []saved }
+	if json.Unmarshal([]byte(expect("GET", "/api/v2/hosting", "", 200)), &hosting) != nil || len(hosting.Skills) != 1 || hosting.Skills[0].ItemID != one.ItemID || hosting.Skills[0].Status != "archived" {
+		t.Fatalf("hosting: %+v", hosting)
+	}
+	if got := sent(); len(got) != 0 {
+		t.Fatalf("machines were sent %v", got)
+	}
+	// Edited from the library, the draft has no public page to have fallen behind.
+	revision := struct{ Revision string }{}
+	json.Unmarshal([]byte(expect("GET", "/api/v2/skills/"+one.ItemID+"/content", "", 200)), &revision)
+	files, _ := json.Marshal([]skillbundle.ContentFile{{Path: "SKILL.md", Data: []byte("---\nname: reet-two\ndescription: A skill.\n---\n\nFrom the library.\n")}})
+	if out := expect("PUT", "/api/v2/skills/"+one.ItemID+"/content", `{"revision":"`+revision.Revision+`","files":`+string(files)+`}`, 200); strings.Contains(out, "publicProblem") {
+		t.Fatal(out)
+	}
+	if out := expect("GET", "/api/v2/hosting", "", 200); !strings.Contains(out, "From the library.") {
+		t.Fatalf("Write a skill kept the text from before: %s", out)
+	}
+
+	// Publishing changes who can read it, never what the machines have.
+	expect("POST", "/api/v2/hosting/username", `{"username":"writer"}`, 200)
+	for _, public := range []string{"true", "false", "true"} {
+		expect("POST", "/api/v2/skills/"+one.ItemID+"/publish", `{"public":`+public+`}`, 200)
+	}
+	three := read(expect("PUT", "/api/v2/hosting/skills/reet-three", body("reet-three", `,"published":true,"status":"archived"`), 200))
+	if !three.Published || three.Status != "archived" {
+		t.Fatalf("saved published and off: %+v", three)
+	}
+	for _, sk := range []saved{one, three} {
+		if it := e.item(t, sk.ItemID); it.Status != "archived" {
+			t.Fatalf("publishing switched it on: %+v", it)
+		}
+	}
+	if got := sent(); len(got) != 0 {
+		t.Fatalf("publishing sent machines %v", got)
+	}
+	// The library entry is the owner's business, not a reader's.
+	for _, path := range []string{"/writer/reet-three", "/writer/reet-three/.well-known/agent-skills/index.json"} {
+		_, page := do(t, e.srv, "GET", path, "")
+		if !strings.Contains(page, "reet-three") || strings.Contains(page, "itemId") || strings.Contains(page, three.ItemID) || strings.Contains(page, `"status"`) || strings.Contains(page, "archived") {
+			t.Fatalf("%s: %s", path, page)
+		}
+	}
+	expect("POST", "/api/v2/skills/status", `{"ids":["`+three.ItemID+`"],"status":"active"}`, 200)
+	d, err := e.st.DesiredSkillsFor(e.uid, time.Now().Add(2*store.SkillGrace))
+	if err != nil || len(d.Active) != 1 || d.Active[0].Name != "reet-three" || len(d.Remove) != 0 {
+		t.Fatalf("switched on: %+v %v", d, err)
+	}
+}

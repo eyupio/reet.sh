@@ -37,6 +37,10 @@ type HostedSkill struct {
 	Published   bool              `json:"published"`
 	CreatedAt   int64             `json:"createdAt"`
 	UpdatedAt   int64             `json:"updatedAt"`
+	// Status and ItemID are the skill's library entry, told to its owner only. In a save Status is what a new or
+	// deleted skill starts with, active when empty; it is ignored for one that exists.
+	Status string `json:"status,omitempty"`
+	ItemID string `json:"itemId,omitempty"`
 }
 
 // ValidHostedName follows the Agent Skills name format.
@@ -124,6 +128,9 @@ func ValidateHostedSkill(sk *HostedSkill) error {
 	if !ValidHostedName(sk.Slug) {
 		return errors.New("skill names must use lowercase letters, numbers and single hyphens (up to 64 characters)")
 	}
+	if sk.Status != "" && !validLibraryStatus(sk.Status) {
+		return errors.New("status must be active or archived")
+	}
 	if err := validateSkillContent(sk, func(md string) bool { return md == sk.Slug }); err != nil {
 		return err
 	}
@@ -203,10 +210,10 @@ func validateSkillContent(sk *HostedSkill, sameName func(string) bool) error {
 	return nil
 }
 
-func scanHosted(row interface{ Scan(...any) error }) (HostedSkill, error) {
+func scanHosted(row interface{ Scan(...any) error }, more ...any) (HostedSkill, error) {
 	var sk HostedSkill
 	var files string
-	err := row.Scan(&sk.Slug, &sk.Description, &sk.Content, &files, &sk.Published, &sk.CreatedAt, &sk.UpdatedAt)
+	err := row.Scan(append([]any{&sk.Slug, &sk.Description, &sk.Content, &files, &sk.Published, &sk.CreatedAt, &sk.UpdatedAt}, more...)...)
 	if err != nil {
 		return sk, err
 	}
@@ -216,26 +223,38 @@ func scanHosted(row interface{ Scan(...any) error }) (HostedSkill, error) {
 
 const hostedCols = `slug,description,content,files,published,created_at,updated_at`
 
+// ownHostedCols is hostedCols of hosted_skills h with the library entry each skill is, for its owner only.
+const ownHostedCols = hostedCols + `,COALESCE((SELECT i.id FROM ` + hostedItem + `),''),COALESCE((SELECT i.status FROM ` + hostedItem + `),'')`
+
+const hostedItem = `library_aliases a JOIN library_items i ON i.user_id=a.user_id AND i.id=a.item_id WHERE a.user_id=h.user_id AND a.kind='hosted' AND a.reference=h.slug`
+
+func scanOwnHosted(row interface{ Scan(...any) error }) (HostedSkill, error) {
+	var item, status string
+	sk, err := scanHosted(row, &item, &status)
+	sk.ItemID, sk.Status = item, status
+	return sk, err
+}
+
 // hostedNotDeleted leaves out a written skill whose library item is deleted
 // and waiting out its undo window, so its public page goes at once.
-const hostedNotDeleted = `NOT EXISTS(SELECT 1 FROM library_aliases a JOIN library_items i ON i.user_id=a.user_id AND i.id=a.item_id WHERE a.user_id=h.user_id AND a.kind='hosted' AND a.reference=h.slug AND i.deleted_at<>0)`
+const hostedNotDeleted = `NOT EXISTS(SELECT 1 FROM ` + hostedItem + ` AND i.deleted_at<>0)`
 
 // hostedWritten leaves out the public page of a library skill the person did
 // not write (an import or a machine's skill they published from the Skills
 // page): that skill is its library entry, not a skill of Write a skill's.
-const hostedWritten = `NOT EXISTS(SELECT 1 FROM library_aliases a JOIN library_items i ON i.user_id=a.user_id AND i.id=a.item_id WHERE a.user_id=h.user_id AND a.kind='hosted' AND a.reference=h.slug AND i.origin<>'written')`
+const hostedWritten = `NOT EXISTS(SELECT 1 FROM ` + hostedItem + ` AND i.origin<>'written')`
 
 // HostedSkillsFor is the skills the person wrote in Write a skill, drafts
 // included. The public pages of other library skills are not among them.
 func (s *Store) HostedSkillsFor(userID int64) ([]HostedSkill, error) {
-	rows, err := s.db.Query(`SELECT `+hostedCols+` FROM hosted_skills h WHERE user_id=? AND `+hostedNotDeleted+` AND `+hostedWritten+` ORDER BY slug`, userID)
+	rows, err := s.db.Query(`SELECT `+ownHostedCols+` FROM hosted_skills h WHERE user_id=? AND `+hostedNotDeleted+` AND `+hostedWritten+` ORDER BY slug`, userID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []HostedSkill{}
 	for rows.Next() {
-		sk, err := scanHosted(rows)
+		sk, err := scanOwnHosted(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -244,16 +263,20 @@ func (s *Store) HostedSkillsFor(userID int64) ([]HostedSkill, error) {
 	return out, rows.Err()
 }
 
+// SaveHostedSkill writes the skill, a draft or public. Only a public one needs
+// a publishing username.
 func (s *Store) SaveHostedSkill(userID int64, sk HostedSkill) (HostedSkill, error) {
 	if err := ValidateHostedSkill(&sk); err != nil {
 		return sk, err
 	}
-	username, err := s.PublishingUsername(userID)
-	if err != nil {
-		return sk, err
-	}
-	if username == "" {
-		return sk, errors.New("claim a publishing username first")
+	if sk.Published {
+		username, err := s.PublishingUsername(userID)
+		if err != nil {
+			return sk, err
+		}
+		if username == "" {
+			return sk, ErrPublishUsername
+		}
 	}
 	files, err := json.Marshal(sk.Files)
 	if err != nil {
@@ -279,6 +302,11 @@ func (s *Store) SaveHostedSkill(userID int64, sk HostedSkill) (HostedSkill, erro
 					if err = undeleteSkillItemTx(tx, userID, it); err != nil {
 						return err
 					}
+					if sk.Status != "" {
+						if err = setSkillStatusTx(tx, userID, it, sk.Status, time.Now()); err != nil {
+							return err
+						}
+					}
 				}
 			} else if !errors.Is(err, sql.ErrNoRows) {
 				return err
@@ -299,12 +327,25 @@ func (s *Store) SaveHostedSkill(userID int64, sk HostedSkill) (HostedSkill, erro
 		}
 		_, err := tx.Exec(`INSERT INTO hosted_skills(user_id,slug,description,content,files,published,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)
  ON CONFLICT(user_id,slug) DO UPDATE SET description=excluded.description,content=excluded.content,files=excluded.files,published=excluded.published,updated_at=excluded.updated_at`, userID, sk.Slug, sk.Description, sk.Content, string(files), sk.Published, at, at)
-		return err
+		if err != nil {
+			return err
+		}
+		id, err := libraryAliasID(tx, userID, "hosted", sk.Slug)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if exists == 0 && sk.Status == SkillArchived {
+			// Not a change of status, which would ask machines to remove a skill they never had: see writtenNeverOn.
+			if _, err = tx.Exec(`UPDATE library_items SET status=? WHERE user_id=? AND id=?`, SkillArchived, userID, id); err != nil {
+				return err
+			}
+		}
+		return settleArchivedTx(tx, userID, id)
 	})
 	if err != nil {
 		return sk, err
 	}
-	saved, err := scanHosted(s.db.QueryRow(`SELECT `+hostedCols+` FROM hosted_skills WHERE user_id=? AND slug=?`, userID, sk.Slug))
+	saved, err := scanOwnHosted(s.db.QueryRow(`SELECT `+ownHostedCols+` FROM hosted_skills h WHERE user_id=? AND slug=?`, userID, sk.Slug))
 	if err != nil {
 		return saved, err
 	}
@@ -450,14 +491,15 @@ func renameHostedContent(content, name string) string {
 }
 
 // RenameHostedSkill changes a hosted skill's slug and keeps the frontmatter
-// name in sync, so the bundle remains valid after the URL changes.
+// name in sync, so the bundle remains valid after the URL changes. oldRef and
+// newRef are its public addresses, empty when the person has no username.
 func (s *Store) RenameHostedSkill(userID int64, slug, newSlug string, oldRef, newRef ref.Ref) (HostedSkill, error) {
 	if !ValidHostedName(newSlug) {
 		return HostedSkill{}, errors.New("skill names must use lowercase letters, numbers and single hyphens (up to 64 characters)")
 	}
 	var renamed HostedSkill
 	err := s.withTx(func(tx *sql.Tx) error {
-		old, err := scanHosted(tx.QueryRow(`SELECT `+hostedCols+` FROM hosted_skills WHERE user_id=? AND slug=?`, userID, slug))
+		old, err := scanOwnHosted(tx.QueryRow(`SELECT `+ownHostedCols+` FROM hosted_skills h WHERE user_id=? AND slug=?`, userID, slug))
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -504,7 +546,8 @@ func (s *Store) RenameHostedSkill(userID int64, slug, newSlug string, oldRef, ne
 		if _, err := tx.Exec(`UPDATE library_aliases SET reference=? WHERE user_id=? AND kind='hosted' AND reference=?`, newSlug, userID, slug); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE library_items SET name=?,updated_at=? WHERE user_id=? AND id=(SELECT item_id FROM library_aliases WHERE user_id=? AND kind='hosted' AND reference=?)`, newSlug, at, userID, userID, newSlug); err != nil {
+		// No machine has an Archived skill by its new name, so it is off from the start there: see writtenNeverOn.
+		if _, err := tx.Exec(`UPDATE library_items SET name=?,updated_at=?,prev_status=CASE status WHEN 'archived' THEN '' ELSE prev_status END,status_at=CASE status WHEN 'archived' THEN 0 ELSE status_at END WHERE user_id=? AND id=(SELECT item_id FROM library_aliases WHERE user_id=? AND kind='hosted' AND reference=?)`, newSlug, at, userID, userID, newSlug); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`INSERT INTO hosted_skills(user_id,slug,description,content,files,published,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)`,
@@ -528,7 +571,7 @@ func (s *Store) RenameHostedSkill(userID int64, slug, newSlug string, oldRef, ne
 				return err
 			}
 		}
-		renamed = HostedSkill{Slug: newSlug, Description: old.Description, Content: content, Files: old.Files, Published: old.Published, CreatedAt: old.CreatedAt, UpdatedAt: at}
+		renamed = HostedSkill{Slug: newSlug, Description: old.Description, Content: content, Files: old.Files, Published: old.Published, CreatedAt: old.CreatedAt, UpdatedAt: at, Status: old.Status, ItemID: old.ItemID}
 		return nil
 	})
 	if err != nil || slug == newSlug {

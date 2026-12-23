@@ -111,6 +111,7 @@ function parseScalar(raw: string): string {
   const value = raw.trim()
   if (!value) return ''
   if (value.startsWith('"') && value.endsWith('"')) {
+    try { return JSON.parse(value) } catch { /* YAML has escapes JSON does not */ }
     return value.slice(1, -1).replace(/\\n/g, '\n').replace(/\\"/g, '"').replace(/\\\\/g, '\\')
   }
   if (value.startsWith("'") && value.endsWith("'")) {

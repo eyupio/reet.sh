@@ -124,7 +124,8 @@ func (s *server) skillContentSave(w http.ResponseWriter, r *http.Request) {
 
 // skillPublish is POST /api/v2/skills/{item}/publish, body {"public":bool}:
 // Publish and Unpublish on the opened skill. It answers whether the skill is
-// public and its public address, or 409 with why it cannot be published.
+// public and its public address, or 409 with why it cannot be published: code
+// username-needed when all it needs is a publishing username.
 func (s *server) skillPublish(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Public *bool `json:"public"`
@@ -144,6 +145,10 @@ func (s *server) skillPublish(w http.ResponseWriter, r *http.Request) {
 	out, err := s.st.PublishSkillFor(uid, item, *in.Public)
 	if err != nil {
 		var problem store.SkillPublishProblem
+		if errors.Is(err, store.ErrPublishUsername) {
+			writeErrCode(w, 409, errUsernameNeeded, "public", store.ErrPublishUsername.Error(), "")
+			return
+		}
 		if errors.As(err, &problem) {
 			writeErrCode(w, 409, "not-publishable", "public", problem.Reason, "")
 			return

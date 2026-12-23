@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import test from 'node:test'
+import ts from 'typescript'
+
+const compile = file => ts.transpileModule(fs.readFileSync(new URL(file, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
+const url = code => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`
+const skillImport = url(compile('./skillImport.ts'))
+const { parseFrontmatter } = await import(skillImport)
+const { TEMPLATES, missingFromDraft, readDraft, readyToPublish, saveBar, writeDraft } = await import(url(compile('./skillDraft.ts').replace(`'./skillImport'`, `'${skillImport}'`)))
+
+const md = '---\nname: tidy\nlicense: MIT\ndescription: Tidy things.\nmetadata:\n  owner: sam\n---\n\n# Tidy\n'
+
+test('the fields are read from a simple header, and what else it sets is pointed out', () => {
+  assert.deepEqual(readDraft(md), { name: 'tidy', description: 'Tidy things.', also: ['license', 'metadata'], body: '# Tidy\n' })
+  assert.deepEqual(readDraft(md.replaceAll('\n', '\r\n')), readDraft(md))
+  assert.equal(readDraft(md.replace('Tidy things.', "'it''s'")).description, "it's")
+  // A field that is not there yet is empty, and writing it adds the line.
+  assert.equal(readDraft('---\nname: tidy\n---\nBody').description, '')
+  assert.equal(writeDraft('---\nname: tidy\n---\ndescription: in the text', { description: 'New.' }), '---\ndescription: New.\nname: tidy\n---\ndescription: in the text')
+})
+
+test('only the line that was asked for changes', () => {
+  assert.equal(writeDraft(md, {}), md)
+  assert.equal(writeDraft(md, { name: 'tidy', description: 'Tidy things.', body: '# Tidy\n' }), md)
+  assert.ok(writeDraft(md, { description: 'Use when: "x"' }).includes('\nlicense: MIT\n'))
+  assert.equal(writeDraft(md, { description: 'Costs $1 and $&.' }), md.replace('Tidy things.', () => 'Costs $1 and $&.'))
+  assert.equal(writeDraft(md.replaceAll('\n', '\r\n'), { name: 'neat' }), md.replace('name: tidy', 'name: neat').replaceAll('\n', '\r\n'))
+  assert.equal(writeDraft(md.replaceAll('\n', '\r\n'), { body: 'One\nTwo' }), md.replace('# Tidy\n', 'One\nTwo').replaceAll('\n', '\r\n'))
+})
+
+test('every field reads back as it was typed', () => {
+  for (const d of ['Use when: "x" # y', "it's", '- dash', 'back\\slash n', 'back\\new', 'ends in a colon:', 'a #tag', 'half typed ', '"quoted"', '[a]', 'true', '123', 'null', '~', 'Été', ''])
+    assert.equal(readDraft(writeDraft(md, { description: d })).description, d)
+  assert.equal(readDraft(writeDraft(md, { description: 'two\nlines' })).description, 'two lines')
+  assert.equal(readDraft(writeDraft(md, { name: '123' })).name, '123')
+  for (const body of ['', 'One', '\n\nOne', '---\nname: x\n---\n'])
+    for (const file of [md, md.replace('---\n\n', '---\n')])
+      assert.equal(readDraft(writeDraft(file, { body })).body, body)
+  // YAML reads these values as something other than text, so they are quoted.
+  for (const d of ['true', '123', 'null', 'a: b', 'a #b']) assert.ok(writeDraft(md, { description: d }).includes(`description: ${JSON.stringify(d)}\n`), d)
+})
+
+test('a header that cannot be read simply is edited as the plain file, and never rewritten', () => {
+  for (const bad of [
+    '# no header', '---\nname: tidy\ndescription: Not closed.\n',
+    md.replace('Tidy things.', '>\n  Tidy\n  things.'), md.replace('Tidy things.', 'Tidy\n  things.'), md.replace('Tidy things.', '\n  Tidy things.'), md.replace('Tidy things.', 'Tidy\n\n  things.'),
+    md.replace('Tidy things.', 'Tidy things. # a note'), md.replace('Tidy things.', '"Tidy" # a note'), md.replace('Tidy things.', '"\\x41"'), md.replace('Tidy things.', '*other'), md.replace('Tidy things.', 'Use when: tidying'),
+    md.replace('license: MIT', 'name: twice'), md.replace('name: tidy', '"name": tidy'), md.replace('name: tidy', 'name:tidy'), '---\n  name: tidy\n  description: Tidy.\n---\n\nBody\n',
+  ]) {
+    assert.equal(readDraft(bad), null, bad)
+    assert.equal(writeDraft(bad, { name: 'neat', description: 'New.', body: 'New.' }), bad)
+  }
+})
+
+test('a quoted value is read as it was written, here and on import', () => {
+  assert.equal(parseFrontmatter(md.replace('Tidy things.', '"back\\\\new \\u00e9"')).fields.description, 'back\\new é')
+  assert.equal(parseFrontmatter(md.replace('Tidy things.', '"\\x41 \\"b\\""')).fields.description, '\\x41 "b"')
+})
+
+test('what is missing is said field by field, in the order of the page', () => {
+  const whole = { slug: 'tidy', description: 'Tidy things.', body: 'x' }
+  assert.equal(missingFromDraft(whole), null)
+  assert.equal(missingFromDraft({ slug: 'tidy', description: '', body: 'x' }).says, 'Say when an agent should use it to save this')
+  assert.deepEqual(missingFromDraft({ slug: '', description: '', body: '' }), { field: 'name', says: 'Give it a name to save this' })
+  for (const slug of ['Tidy', 'a--b', '-a', 'a'.repeat(65)]) assert.equal(missingFromDraft({ ...whole, slug }).field, 'name', slug)
+  assert.equal(missingFromDraft({ ...whole, description: ' ' }).field, 'description')
+  // The server counts bytes.
+  assert.equal(missingFromDraft({ ...whole, description: 'é'.repeat(512) }), null)
+  assert.equal(missingFromDraft({ ...whole, description: 'é'.repeat(513) }).field, 'description')
+  assert.deepEqual(missingFromDraft({ ...whole, body: '\n ' }), { field: 'body', says: 'Write some instructions to save this' })
+})
+
+test('the save bar says where the text stands', () => {
+  const draft = { published: false, saved: true, dirty: false, busy: false, failed: '', missing: '' }
+  const row = (more, says, actions) => assert.deepEqual(saveBar({ ...draft, ...more }), { says, actions })
+  row({ dirty: true }, 'Unsaved changes', ['save', 'publish'])
+  row({ dirty: true, missing: 'Say when an agent should use it to save this' }, 'Say when an agent should use it to save this', ['save', 'publish'])
+  row({}, 'Saved', ['publish'])
+  row({ published: true, dirty: true }, 'Unsaved changes. The public page still shows the last version.', ['update'])
+  row({ published: true }, 'Published', ['view'])
+  row({ dirty: true, failed: 'No connection' }, 'No connection', ['save', 'publish'])
+  row({ published: true, dirty: true, failed: 'No connection' }, 'No connection', ['update'])
+  // A new skill nobody has saved is not saved, touched or not.
+  row({ saved: false }, 'Unsaved changes', ['save', 'publish'])
+  row({ published: true, dirty: true, missing: 'Write some instructions to save this' }, 'Write some instructions to save this', ['update'])
+  row({ dirty: true, busy: true }, 'Saving…', ['save', 'publish'])
+})
+
+test('a template is ready to publish once its prompts are replaced', () => {
+  assert.deepEqual(TEMPLATES.map(t => t.name), ['Blank', 'Checklist', 'Reviewer', 'Writer'])
+  for (const template of TEMPLATES) {
+    const draft = readDraft(writeDraft('---\nname: tidy\ndescription: Tidy things.\n---\n\n', { body: template.body }))
+    assert.equal(draft.body, template.body)
+    const ready = body => readyToPublish({ slug: draft.name, description: draft.description, body })
+    assert.deepEqual(ready(template.body).map(r => r.ok), [true, true, false], template.id)
+    // One prompt left is still one too many; a link of the person's own is not a prompt.
+    const prompts = template.body.match(/\[[^\]\n]+\]/g) ?? []
+    if (prompts.length) assert.equal(ready(`Done. ${prompts.at(-1)}`)[2].ok, false)
+    assert.deepEqual(ready(prompts.reduce((text, p) => text.replace(p, '[A guide](https://example.com)'), template.body || 'Tidy up.')).map(r => r.ok), [true, true, true], template.id)
+  }
+  assert.deepEqual(readyToPublish({ slug: '', description: '', body: '' }).map(r => r.ok), [false, false, false])
+})

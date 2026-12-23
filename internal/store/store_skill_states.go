@@ -286,14 +286,22 @@ func (s *Store) moveShelfOrganisation(tx *sql.Tx, uid int64, from, to string) er
 	return s.removeShelfTx(tx, uid, from, false)
 }
 
+// writtenNeverOn is a written skill that started off the machines and has had
+// that status since: no machine was ever sent it under its name. A folder of
+// that name on a machine is not reet's, so the skill never puts its name on
+// the removal list. A status that changed has a status_at, and what the
+// skill-states upgrade archived has an upgraded_from.
+const writtenNeverOn = `(origin='written' AND status='archived' AND status_at=0 AND upgraded_from='')`
+
 type skillStateItem struct {
 	id, itemType, name, status, revision string
 	version, deletedAt                   int64
+	neverOn                              bool // writtenNeverOn
 }
 
 func skillStateItemTx(tx *sql.Tx, uid int64, id string) (skillStateItem, error) {
 	it := skillStateItem{id: id}
-	err := tx.QueryRow(`SELECT item_type,name,status,revision_id,version,deleted_at FROM library_items WHERE user_id=? AND id=?`, uid, id).Scan(&it.itemType, &it.name, &it.status, &it.revision, &it.version, &it.deletedAt)
+	err := tx.QueryRow(`SELECT item_type,name,status,revision_id,version,deleted_at,`+writtenNeverOn+` FROM library_items WHERE user_id=? AND id=?`, uid, id).Scan(&it.itemType, &it.name, &it.status, &it.revision, &it.version, &it.deletedAt, &it.neverOn)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrPrivateSkillMissing
 	}
@@ -392,6 +400,14 @@ func setSkillStatusTx(tx *sql.Tx, uid int64, it skillStateItem, status string, a
 	return dropSkillRemovalTx(tx, uid, it)
 }
 
+// settleArchivedTx ends an Archived item's grace period, in which machines are
+// still sent it as Active: a person changed what it holds or what it is
+// called, and that must not reach them.
+func settleArchivedTx(tx *sql.Tx, uid int64, id string) error {
+	_, err := tx.Exec(`UPDATE library_items SET prev_status='' WHERE user_id=? AND id=? AND status=?`, uid, id, SkillArchived)
+	return err
+}
+
 // dropSkillRemovalTx takes an item's name off the removal list. The list holds
 // skill names only, so an item of another type with the same name leaves it.
 func dropSkillRemovalTx(tx *sql.Tx, uid int64, it skillStateItem) error {
@@ -423,7 +439,7 @@ func shelfStageStatusTx(tx *sql.Tx, uid int64, skill, status string, at time.Tim
 }
 
 func addSkillRemovalTx(tx *sql.Tx, uid int64, it skillStateItem, reason string, at int64) error {
-	if it.itemType != LibrarySkill || (reason == "archived" && it.revision == "") {
+	if it.itemType != LibrarySkill || it.neverOn || (reason == "archived" && it.revision == "") {
 		return nil
 	}
 	_, err := tx.Exec(`INSERT INTO skill_removals(user_id,name,reason,created_at) VALUES(?,?,?,?) ON CONFLICT(user_id,name) DO UPDATE SET name=excluded.name,reason=excluded.reason,created_at=excluded.created_at`, uid, it.name, reason, at)
@@ -491,7 +507,7 @@ func (s *Store) DeleteSkillsFor(uid int64, ids []string, noCopyConfirmed bool, a
 }
 
 // deleteSkillItemTx marks a live item deleted and puts its name on the
-// removal list.
+// removal list, unless it was never on the machines (writtenNeverOn).
 func deleteSkillItemTx(tx *sql.Tx, uid int64, it skillStateItem, at time.Time) error {
 	if _, err := tx.Exec(`UPDATE library_items SET deleted_at=? WHERE user_id=? AND id=?`, at.UnixMilli(), uid, it.id); err != nil {
 		return err
@@ -726,6 +742,9 @@ func undeleteSkillItemTx(tx *sql.Tx, uid int64, it skillStateItem) error {
 	}
 	if _, err = tx.Exec(`UPDATE library_items SET deleted_at=0 WHERE user_id=? AND id=?`, uid, it.id); err != nil {
 		return err
+	}
+	if it.neverOn {
+		return nil // a row of its name is not its own
 	}
 	if err = dropSkillRemovalTx(tx, uid, it); err != nil {
 		return err

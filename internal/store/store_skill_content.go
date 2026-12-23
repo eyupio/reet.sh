@@ -525,6 +525,11 @@ func (s *Store) setSkillContent(uid int64, item string, files []skillbundle.Cont
 		if err := attachLibraryBundle(tx, uid, item, result); err != nil {
 			return err
 		}
+		if origin.Kind == "edit" {
+			if err := settleArchivedTx(tx, uid, item); err != nil {
+				return err
+			}
+		}
 		// Only a copy landing (fetched or captured) says where the skill came from.
 		ref := ""
 		if origin.Kind == "original" || origin.Kind == "capture" {
@@ -557,7 +562,7 @@ func skillCopyLandedTx(tx *sql.Tx, uid int64, item, originRef string, copied boo
 	if !copied {
 		return nil
 	}
-	_, err := tx.Exec(`INSERT INTO skill_removals(user_id,name,reason,created_at) SELECT user_id,name,'archived',? FROM library_items WHERE user_id=? AND id=? AND item_type=? AND status=? AND deleted_at=0 AND revision_id<>'' ON CONFLICT DO NOTHING`, now(), uid, item, LibrarySkill, SkillArchived)
+	_, err := tx.Exec(`INSERT INTO skill_removals(user_id,name,reason,created_at) SELECT user_id,name,'archived',? FROM library_items WHERE user_id=? AND id=? AND item_type=? AND status=? AND deleted_at=0 AND revision_id<>'' AND NOT `+writtenNeverOn+` ON CONFLICT DO NOTHING`, now(), uid, item, LibrarySkill, SkillArchived)
 	return err
 }
 

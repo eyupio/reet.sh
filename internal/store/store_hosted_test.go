@@ -3,8 +3,10 @@ package store
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/ref"
 )
@@ -387,6 +389,295 @@ func TestLibraryCopyRuleIsTheOneTheSaveUses(t *testing.T) {
 	} {
 		if err := ValidateLibrarySkillCopy(c.folder, []byte(c.md)); (err == nil) != c.ok {
 			t.Errorf("%s: err=%v, want ok=%v", c.folder, err, c.ok)
+		}
+	}
+}
+
+// draftFixture is a skill as Write a skill sends it, with the status its switch stands for.
+func draftFixture(name, body, status string) HostedSkill {
+	sk := canonicalHostedFixture(name, body)
+	sk.Status = status
+	return sk
+}
+
+func mustSaveHosted(t *testing.T, s *Store, uid int64, sk HostedSkill) HostedSkill {
+	t.Helper()
+	saved, err := s.SaveHostedSkill(uid, sk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return saved
+}
+
+// neverSent fails when machines were told to install name at any moment from now to well past the grace period.
+func neverSent(t *testing.T, s *Store, uid int64, name, when string) {
+	t.Helper()
+	now := time.Now()
+	for _, after := range []time.Duration{0, SkillGrace / 2, SkillGrace, time.Hour} {
+		if active, _ := desiredNames(desiredAt(t, s, uid, now.Add(after))); slices.Contains(active, name) {
+			t.Fatalf("%s: %s after it, machines are told to install %v", when, after, active)
+		}
+	}
+}
+
+// Only publishing needs a username. A draft saved without one has its private copy and its library entry, keeps both
+// when it is renamed, edited from the library and published once a name is claimed.
+func TestADraftNeedsNoUsername(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	published := draftFixture("tidy", "First", "")
+	published.Published = true
+	if _, err := s.SaveHostedSkill(uid, published); !errors.Is(err, ErrPublishUsername) {
+		t.Fatalf("saved public without a username: %v", err)
+	}
+	if ok, err := s.HostedSkillExists(uid, "tidy"); err != nil || ok {
+		t.Fatal("the refused save kept something", err)
+	}
+	saved := mustSaveHosted(t, s, uid, draftFixture("tidy", "First", ""))
+	item := skillStateNamed(t, s, uid, "tidy")
+	if saved.ItemID != item.id || saved.Status != SkillActive || item.bundle == "" || item.revision == "" {
+		t.Fatalf("saved %+v, item %+v", saved, item)
+	}
+	var sources int
+	if err := s.db.QueryRow(`SELECT count(*) FROM hosted_sync_sources WHERE user_id=? AND slug='tidy' AND bundle_id=?`, uid, item.bundle).Scan(&sources); err != nil || sources != 1 {
+		t.Fatalf("private sources: %d %v", sources, err)
+	}
+	if _, err := s.PublishSkillFor(uid, item.id, true); !errors.Is(err, ErrPublishUsername) {
+		t.Fatalf("published without a username: %v", err)
+	}
+	renamed, err := s.RenameHostedSkill(uid, "tidy", "neat", ref.Ref{}, ref.Ref{})
+	if err != nil || renamed.ItemID != item.id || renamed.Status != SkillActive {
+		t.Fatalf("renamed: %+v %v", renamed, err)
+	}
+	if got := skillStateNamed(t, s, uid, "neat"); got.id != item.id {
+		t.Fatalf("the rename made another item: %+v", got)
+	}
+	// Edited through its library entry, the draft Write a skill opens follows.
+	if _, err = s.SetSkillContentFor(uid, item.id, contentFiles("neat", "Second"), PrivateSkillOrigin{Kind: "edit"}); err != nil {
+		t.Fatal(err)
+	}
+	hosted, err := s.HostedSkillsFor(uid)
+	if err != nil || len(hosted) != 1 || !strings.Contains(hosted[0].Content, "Second") || hosted[0].ItemID != item.id || hosted[0].Status != SkillActive {
+		t.Fatalf("written skills: %+v %v", hosted, err)
+	}
+	if err = s.ClaimPublishingUsername(uid, "writer"); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := s.PublishSkillFor(uid, item.id, true); err != nil || !out.Published {
+		t.Fatalf("publish: %+v %v", out, err)
+	}
+	if _, err = s.PublishedHostedSkill("writer", "neat"); err != nil {
+		t.Fatal(err)
+	}
+	if items, err := s.LibraryFor(uid); err != nil || len(items) != 1 {
+		t.Fatalf("library: %+v %v", items, err)
+	}
+}
+
+// A draft saved off the machines reaches none until it is switched on, and nothing is asked of them.
+func TestANewDraftStartsOffTheMachines(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	reportAgent(t, s, uid, "elitebook")
+	saved := mustSaveHosted(t, s, uid, draftFixture("tidy", "Half", SkillArchived))
+	if saved.Status != SkillArchived || saved.ItemID == "" || skillStateNamed(t, s, uid, "tidy").revision == "" {
+		t.Fatalf("saved: %+v", saved)
+	}
+	neverSent(t, s, uid, "tidy", "a new draft that is off")
+	mustSaveHosted(t, s, uid, draftFixture("tidy", "More", SkillArchived))
+	neverSent(t, s, uid, "tidy", "saved again")
+	if r := skillRemovals(t, s, uid); len(r) != 0 {
+		t.Fatalf("machines are asked to remove a skill they never had: %+v", r)
+	}
+	on := time.Now()
+	if err := s.SetSkillStatusFor(uid, []string{saved.ItemID}, SkillActive, on); err != nil {
+		t.Fatal(err)
+	}
+	if active, _ := desiredNames(desiredAt(t, s, uid, on.Add(SkillGrace/2))); len(active) != 0 {
+		t.Fatalf("sent inside the grace period: %v", active)
+	}
+	if active, _ := desiredNames(desiredAt(t, s, uid, on.Add(SkillGrace))); !reflect.DeepEqual(active, []string{"tidy"}) {
+		t.Fatalf("switched on, machines are sent %v", active)
+	}
+}
+
+func TestASaveWithoutAStatusIsActive(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	if saved := mustSaveHosted(t, s, uid, draftFixture("tidy", "Done", "")); saved.Status != SkillActive {
+		t.Fatalf("saved: %+v", saved)
+	}
+	if active, _ := desiredNames(desiredAt(t, s, uid, time.Now())); !reflect.DeepEqual(active, []string{"tidy"}) {
+		t.Fatalf("machines are sent %v", active)
+	}
+	if _, err := s.SaveHostedSkill(uid, draftFixture("other", "Done", "parked")); err == nil {
+		t.Fatal("an unknown status was accepted")
+	}
+}
+
+// The client sends whole records back, so a save of a skill that exists never moves it.
+func TestStatusIsIgnoredForASkillThatExists(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	mustSaveHosted(t, s, uid, draftFixture("on", "One", SkillActive))
+	mustSaveHosted(t, s, uid, draftFixture("off", "One", SkillArchived))
+	if saved := mustSaveHosted(t, s, uid, draftFixture("on", "Two", SkillArchived)); saved.Status != SkillActive {
+		t.Fatalf("a save switched a skill off: %+v", saved)
+	}
+	if saved := mustSaveHosted(t, s, uid, draftFixture("off", "Two", SkillActive)); saved.Status != SkillArchived {
+		t.Fatalf("a save switched a skill on: %+v", saved)
+	}
+	neverSent(t, s, uid, "off", "a skill that is off")
+}
+
+// A skill deleted and written again starts with the status of the save, wherever it was deleted from: one that was on
+// must not go back to the machines, half written, as a draft that is off. Machines may still hold what they had, so
+// its name stays on the removal list.
+func TestWritingADeletedSkillAgainUsesTheStatus(t *testing.T) {
+	for from, remove := range map[string]func(*Store, int64, string, time.Time) error{
+		"Skills": func(s *Store, uid int64, item string, at time.Time) error {
+			return s.DeleteSkillsFor(uid, []string{item}, false, at)
+		},
+		"Write a skill": func(s *Store, uid int64, _ string, _ time.Time) error {
+			return s.DeleteHostedSkill(uid, "tidy", "")
+		},
+	} {
+		// Deleted a moment ago, and long enough ago that machines have taken it off.
+		for _, ago := range []time.Duration{0, 2 * SkillGrace} {
+			for _, body := range []string{"On", "Half"} { // the text as it was, and new text
+				s := newStore(t)
+				uid, _ := s.DefaultOwner()
+				item := mustSaveHosted(t, s, uid, draftFixture("tidy", "On", "")).ItemID
+				if err := remove(s, uid, item, time.Now().Add(-ago)); err != nil {
+					t.Fatal(err)
+				}
+				if ago > 0 {
+					if _, err := s.db.Exec(`UPDATE library_items SET deleted_at=? WHERE user_id=? AND id=?`, time.Now().Add(-ago).UnixMilli(), uid, item); err != nil {
+						t.Fatal(err)
+					}
+				}
+				saved := mustSaveHosted(t, s, uid, draftFixture("tidy", body, SkillArchived))
+				if saved.Status != SkillArchived {
+					t.Fatalf("%s: %+v", from, saved)
+				}
+				var live skillStateRow
+				for _, r := range skillStatesNamed(t, s, uid, "tidy") {
+					if r.deletedAt == 0 {
+						live = r
+					}
+				}
+				for _, after := range []time.Duration{0, SkillGrace / 2, SkillGrace, time.Hour} {
+					for _, a := range desiredAt(t, s, uid, time.Now().Add(after)).Active {
+						if a.Item == live.id {
+							t.Fatalf("%s, deleted %s ago: %s after the save, machines are sent %+v", from, ago, after, a)
+						}
+					}
+				}
+				if _, ok := skillRemovals(t, s, uid)["tidy"]; !ok {
+					t.Fatalf("%s: machines that still hold it are not asked to remove it", from)
+				}
+				if _, remove := desiredNames(desiredAt(t, s, uid, time.Now().Add(time.Hour))); !reflect.DeepEqual(remove, []string{"tidy"}) {
+					t.Fatalf("%s: machines are told to remove %v", from, remove)
+				}
+			}
+		}
+	}
+	// Without a status a restored skill keeps the one it had; with one it can start on.
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	for _, c := range []struct{ had, sent, want string }{
+		{SkillActive, "", SkillActive}, {SkillArchived, "", SkillArchived}, {SkillArchived, SkillActive, SkillActive},
+	} {
+		name := "was-" + c.had + "-" + c.sent + "x"
+		item := mustSaveHosted(t, s, uid, draftFixture(name, "One", c.had)).ItemID
+		if err := s.DeleteSkillsFor(uid, []string{item}, false, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if saved := mustSaveHosted(t, s, uid, draftFixture(name, "Two", c.sent)); saved.ItemID != item || saved.Status != c.want {
+			t.Fatalf("%+v: %+v", c, saved)
+		}
+	}
+}
+
+// A machine may have a skill of its own by the name of a draft that has never been on the machines. reet never put it
+// there, so deleting the draft, bringing it back or renaming it must not take it off.
+func TestADraftThatWasNeverOnLeavesAMachinesOwnSkillAlone(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	alone := func(when string) {
+		t.Helper()
+		if r := skillRemovals(t, s, uid); len(r) != 0 {
+			t.Fatalf("%s: machines are asked to remove %+v", when, r)
+		}
+	}
+	item := mustSaveHosted(t, s, uid, draftFixture("tidy", "Half", SkillArchived)).ItemID
+	if err := s.DeleteSkillsFor(uid, []string{item}, false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	alone("deleted from Skills")
+	if err := s.UndeleteSkillsFor(uid, []string{item}); err != nil {
+		t.Fatal(err)
+	}
+	alone("brought back")
+	if _, err := s.RenameHostedSkill(uid, "tidy", "neat", ref.Ref{}, ref.Ref{}); err != nil {
+		t.Fatal(err)
+	}
+	alone("renamed")
+	// Its private copy can fail to be made, and land later through the library.
+	if _, err := s.db.Exec(`UPDATE library_items SET bundle_id='',revision_id='' WHERE user_id=? AND id=?`, uid, item); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetSkillContentFor(uid, item, contentFiles("neat", "First copy"), PrivateSkillOrigin{Kind: "edit"}); err != nil {
+		t.Fatal(err)
+	}
+	alone("given its first copy")
+	if err := s.DeleteHostedSkill(uid, "neat", ""); err != nil {
+		t.Fatal(err)
+	}
+	alone("deleted from Write a skill")
+
+	// One that has been on is taken off under the name machines had it by, and only that one.
+	item = mustSaveHosted(t, s, uid, draftFixture("used", "Done", "")).ItemID
+	if err := s.SetSkillStatusFor(uid, []string{item}, SkillArchived, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RenameHostedSkill(uid, "used", "spent", ref.Ref{}, ref.Ref{}); err != nil {
+		t.Fatal(err)
+	}
+	neverSent(t, s, uid, "spent", "renamed just after it was switched off")
+	if err := s.DeleteHostedSkill(uid, "spent", ""); err != nil {
+		t.Fatal(err)
+	}
+	if r := skillRemovals(t, s, uid); len(r) != 1 || r["used"].Reason != "deleted" {
+		t.Fatalf("removals: %+v", r)
+	}
+}
+
+// Machines keep a skill for the grace period after it is switched off, so an Undo sends nothing. Text saved in that
+// time is saved in reet only.
+func TestTextSavedJustAfterSwitchingOffIsNotSent(t *testing.T) {
+	for how, save := range map[string]func(*Store, int64, string) error{
+		"Write a skill": func(s *Store, uid int64, _ string) error {
+			_, err := s.SaveHostedSkill(uid, draftFixture("tidy", "Half", ""))
+			return err
+		},
+		"its library entry": func(s *Store, uid int64, item string) error {
+			_, err := s.SetSkillContentFor(uid, item, contentFiles("tidy", "Half"), PrivateSkillOrigin{Kind: "edit"})
+			return err
+		},
+	} {
+		s := newStore(t)
+		uid, _ := s.DefaultOwner()
+		item := mustSaveHosted(t, s, uid, draftFixture("tidy", "Done", "")).ItemID
+		if err := s.SetSkillStatusFor(uid, []string{item}, SkillArchived, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if err := save(s, uid, item); err != nil {
+			t.Fatal(err)
+		}
+		neverSent(t, s, uid, "tidy", how)
+		if _, remove := desiredNames(desiredAt(t, s, uid, time.Now().Add(SkillGrace))); !reflect.DeepEqual(remove, []string{"tidy"}) {
+			t.Fatalf("%s: machines are told to remove %v", how, remove)
 		}
 	}
 }

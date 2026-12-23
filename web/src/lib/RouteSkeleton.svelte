@@ -31,7 +31,9 @@
       <div class="structure" aria-hidden="true">
         <div class="workspace-content">
           <div class="head"><i class="eyebrow"></i><i class="title"></i></div>
-          <div class="columns">{#each [1, 2, 3] as column (column)}<div class="column"><i class="eyebrow"></i><div class="tile"><i></i><i class="short"></i></div><div class="tile"><i></i><i class="short"></i></div></div>{/each}</div>
+          <div class="lead">
+            {#each ['main', 'side'] as part (part)}<div class="column"><i class="eyebrow"></i><div class="tile"><i></i><i class="short"></i></div><div class="tile"><i></i><i class="short"></i></div></div>{/each}
+          </div>
         </div>
       </div>
     {:else if variant === 'welcome'}
@@ -68,7 +70,7 @@
   .home .structure { grid-template-columns: minmax(0, 1fr); min-height: inherit; gap: 0; }
   .home .workspace-content { padding: 20px 24px; }
   .workspace-content { padding: 24px; display: flex; flex-direction: column; gap: 24px; min-width: 0; }
-  .columns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  .lead { display: grid; grid-template-columns: minmax(0, 1fr) clamp(288px, 22%, 340px); gap: 48px; }
   .column { display: grid; align-content: start; gap: 16px; }
   .tile { display: grid; gap: 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); padding: 20px; min-height: 145px; align-content: start; }
   .load-slow { position: fixed; bottom: 80px; inset-inline: 16px; margin: auto; width: fit-content; max-width: calc(100% - 32px); padding: 12px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); z-index: 65; font-size: 0.875rem; }
@@ -76,6 +78,7 @@
     i, .button { background: linear-gradient(90deg, var(--line), var(--line-soft), var(--line)); background-size: 200% 100%; animation: route-shimmer 1.8s ease-in-out infinite; }
   }
   @keyframes route-shimmer { to { background-position: -200% 0; } }
-  @media (max-width: 850px) { .hero { grid-template-columns: 1fr; gap: 30px; } .columns { grid-template-columns: 1fr; } .column:not(:first-child) { display: none; } }
+  @media (max-width: 850px) { .hero { grid-template-columns: 1fr; gap: 30px; } }
+  @media (max-width: 1099px) { .lead { grid-template-columns: minmax(0, 1fr); } .column:not(:first-child) { display: none; } }
   @media (max-width: 650px) { .workspace-content { padding: 16px; } .home .workspace-content { padding: 14px 16px; } .title { height: 32px; } .auth-card, .preview { padding: 22px; } }
 </style>

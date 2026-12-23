@@ -66,7 +66,7 @@ try {
       // Once nothing is followed, nothing waits.
       f.box.rows=[]
       await w.page.evaluate(()=>window.dispatchEvent(new Event('reet:gaffer-goals-changed')))
-      await expect(heading.locator('.counts')).toHaveText('0 waiting for you')
+      await expect(heading.locator('.counts')).toHaveText('All quiet')
       await expect(waiting).toContainText('Nothing is waiting for you.')
       await expect(w.page.locator('.problem')).toHaveCount(0)
       // Home read the goals and made no write, and never touched Gaffer's providers or conversations.
@@ -154,12 +154,12 @@ try {
     await expect(page.getByText('Factory · Plan 1 of 2',{exact:true}).first()).toBeVisible()
     // Continue working's row keeps a long Factory badge clear of the state word beside it instead of letting the badge
     // run over it; the title still gets room to be read.
-    await page.getByRole('button',{name:'Continue working',exact:true}).click()
+    await page.getByRole('button',{name:'List',exact:true}).click()
     const resume=page.getByRole('region',{name:'Continue working',exact:true}),resumeBadge=resume.locator('.badge.factory').first()
     await expect(resumeBadge).toBeVisible()
     expect(await page.evaluate(()=>{const b=document.querySelector('.badge.factory'),s=b.closest('li').querySelector('.state');return {clear:b.getBoundingClientRect().right<=s.getBoundingClientRect().left,readable:b.closest('.name').querySelector('.title').getBoundingClientRect().width>0}}),'the Factory badge stays clear of the state word').toEqual({clear:true,readable:true})
     await expect(waiting.getByRole('button',{name:/^Waiting for you /})).toContainText('· 1')
-    await expect(page.getByRole('button',{name:/^Factory, working without you /})).toContainText('Release review')
+    await expect(page.getByRole('region',{name:'Factory, working without you',exact:true})).toContainText('Release review')
     await expect(page.getByRole('button',{name:'Needs you: 1',exact:true})).toBeVisible()
     await expect(page).toHaveTitle(/^\(1\) /)
     await page.getByRole('button',{name:'Needs you: 1',exact:true}).click()

@@ -10,8 +10,7 @@ html[data-app-shell] #main-content ~ footer { max-width: none; width: 100%; }
 .session-board .stage { background: transparent; }
 .session-board .idea-badge { border-radius: 6px; background: color-mix(in srgb, var(--info) 11%, var(--card)); color: var(--info); border-color: color-mix(in srgb, var(--info) 25%, var(--line)); }
 .session-board .session-card h4 { font-size: 15px; line-height: 1.45; }
-.session-board .viewbar { margin-bottom: 4px; }
-.session-board .views { padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-sunk); }
+.session-board .views { padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-sunk); }
 .session-board .views button { border-radius: 6px; }
 .session-board .views button.selected { background: var(--card); }
 .session-board .view-count { border-radius: 4px; }

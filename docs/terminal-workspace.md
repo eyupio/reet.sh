@@ -20,8 +20,10 @@ skill row carries its saved sync intent, and choosing it brings that card into v
 
 **What Home shows today.** Home was reworked on 17 November 2026: it opens on **Waiting for you**, one list of the
 Factory pipelines and sessions that need you (see [the session board](session-board.md)), and the old Needs you part is
-now that list, with the fleet strip folded into the closed **Your machines** section. The table below describes the
-parts as first built; where it says Needs you, read Waiting for you.
+now that list. Since 23 December 2026 the work leads (Waiting for you, then **Your work** as a List or a Board) and side
+panels stand beside it on a wide screen: Your machines (the fleet strip), Factory working without you, Plans and On your
+Desks, which **Customise** shows, hides and orders. The table below describes the parts as first built; where it says
+Needs you, read Waiting for you, and for In flight, the List.
 
 | Part | What it shows, and from where | Arrives with |
 | --- | --- | --- |
@@ -34,10 +36,10 @@ parts as first built; where it says Needs you, read Waiting for you.
 
 Viewers, single-token and open sign-ins get the fleet strip only. Those sign-ins cannot read sessions, so the cards
 show no session count rather than a false 0. Home refreshes every 15 seconds while the tab is visible. If a refresh
-fails, it keeps what it last read and says so. The only value it stores in the browser is the Group by choice, under
-`reet.home.groupBy.<account>`.
+fails, it keeps what it last read and says so. It stores only how you like the page in the browser, for each account:
+Group by, the view, which sections are open and what Customise set (`reet.home.layout.<account>`).
 
-On a tablet and a phone the page is one column: Waiting for you, then the views, then Your machines; the project rail is on the
+On a tablet and a phone the page is one column: Waiting for you, then Your work, then the side panels; the project rail is on the
 Sessions screen. Every target there is at least 44 px. In flight's rows open the session screen and say the state with
 the words its header pill uses. The phone's launch bar has a one-line prompt, a round 48 px Start and one summary line with
 **Change**; the tablet's has the shorter sentence with its own Change. Checks:

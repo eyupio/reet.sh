@@ -375,7 +375,7 @@ try {
     // Home's Continue working and the Sessions list can be grouped by attention: what needs you, then problems, then
     // what is done, then what is still going. The four choices fit a 360 px phone.
     const { page, context, errors } = await open({ width: 360, height: 640, path: '/' })
-    await page.getByRole('button', { name: 'Continue working' }).first().click()
+    await page.getByRole('button', { name: 'List' }).first().click()
     const choice = page.getByRole('radiogroup', { name: 'Group by' })
     await expect(choice.getByRole('radio')).toHaveCount(4)
     await choice.getByText('Priority', { exact: true }).click()

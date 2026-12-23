@@ -120,9 +120,10 @@ func (s *server) adminUserDelete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	s.stopStarts(target.ID, accountStopWait)
+	// Read after that wait, in which more may have come.
 	ids, _ := s.st.UserSessionIDs(target.ID)
 	machines, _ := s.st.SyncAgentsWithVMsFor(target.ID)
-	s.stopStarts(target.ID, accountStopWait)
 	if err := s.st.DeleteUser(target.ID); err != nil {
 		writeErr(w, 500, err.Error())
 		return

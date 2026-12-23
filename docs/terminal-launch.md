@@ -454,7 +454,8 @@ queue.
 Deleting an account stops its starts, waits up to 15 seconds for the microVMs they made to
 go, and then drops its other starts and its images. What is still going after that stays
 on the person's machine, as their other sessions and microVMs do: a microVM that takes
-longer to make or to remove, and an agent whose session had been asked for.
+longer to make or to remove, a clone onto the machine itself that was running, and an
+agent whose session had been asked for.
 
 A backup of the server is a copy of the database. It has the ids and the sessions, and
 none of what is only in memory or in `start-images`.
@@ -484,8 +485,10 @@ none of what is only in memory or in `start-images`.
 - If a machine is downgraded after a launch was recorded, replaying that request id is
   still answered from the record: the broker looks the id up before it checks what the
   machine can do. The machine has to be connected. A chat that continues an earlier one
-  is the exception: its machine is checked first, so a replay gets the 409 update
-  sentence.
+  is one exception: its machine is checked first, so a replay gets the 409 update
+  sentence. A plain terminal in a desk pane is the other: replayed through the create
+  route on a machine that no longer has `desk-shell-v1`, it is sent without its pane, no
+  longer matches the record and gets 409.
 - Audit is written at most once in practice, but if the reply to the first create
   is lost, that attempt is not audited and the retry that resolves it is. Two
   concurrent retries racing on exactly that path could both write an event; this is

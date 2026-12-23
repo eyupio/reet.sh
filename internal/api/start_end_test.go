@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/auth"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
@@ -1047,6 +1048,28 @@ func TestDeletingAnAccountTakesItsStarts(t *testing.T) {
 		f.deletesAccount(t)
 		gone(t, f)
 		f.keepsNone(t)
+	})
+	t.Run("with a machine and a sign-in that came as its VM was ended", func(t *testing.T) {
+		f := skillsVMFixture(t)
+		b := f.browser()
+		b.startAt(t, b.startBegins(t, f.agent, inVM()), stageSkills)
+		var late, cookie string
+		f.answering(func(body terminalproto.Body) terminalproto.Body {
+			if _, ends := body.(terminalproto.VMEnd); ends {
+				late, cookie = f.addMachine(t, "late", browseCaps()), terminalLogin(t, f.st, f.uid)
+			}
+			return terminalproto.VMEndResult{}
+		})
+		var signedOut []string
+		f.srv.s.afterSessionsEnded = func(ids []string) { signedOut = ids }
+		f.deletesAccount(t)
+		gone(t, f)
+		if late == "" || f.srv.s.terminals.Ready(f.uid, late) {
+			t.Errorf("the machine %q is still connected", late)
+		}
+		if !slices.Contains(signedOut, auth.HashToken(cookie)) {
+			t.Errorf("the late sign-in was not cut: %v", signedOut)
+		}
 	})
 	t.Run("not waiting for ever for a VM that will not go", func(t *testing.T) {
 		wait := accountStopWait

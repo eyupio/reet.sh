@@ -9,10 +9,8 @@
   // A skill, opened: where it is on each machine, its tags and lists, where it came from, its notes and what to do with
   // it. Nothing here chooses machines: it reports them. Each write goes through the page (the props below), which keeps
   // the row and says what happened; a refusal shows here, beside what was pressed.
-  let { row, id, canWrite, accounts = false, machines = 0, tagNames = [], onlike, onnotes, ontag, onlist, onpublish, onuseversion, onoriginal, onputback, onerror }: {
+  let { row, canWrite, accounts = false, machines = 0, tagNames = [], onlike, onnotes, ontag, onlist, onpublish, onuseversion, onoriginal, onputback, onerror }: {
     row: SkillRow
-    /** The detail's element id, which the name's aria-controls names. */
-    id: string
     canWrite: boolean
     /** Library history is an accounts-mode feature; a token or open instance gets a line saying so. */
     accounts?: boolean
@@ -358,7 +356,7 @@
   const TONES: Record<string, string> = { ok: 'ok', installing: 'work', removing: 'work', offline: 'work', failed: 'bad', blocked: 'bad', off: 'off' }
 </script>
 
-<div class="detail" {id}>
+<div class="detail">
   {#if row.editedOn}
     <div class="edited" role="group" aria-label="Edited on a machine">
       <p>{row.name} was edited on {row.editedOn.host}; reet's copy put back.</p>
@@ -601,7 +599,7 @@
   .row-acts, .uses { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .detail :global(.btn) { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; border-radius: 10px; }
   .detail :global(.btn[aria-disabled='true']) { opacity: 0.6; cursor: progress; }
-  .behind { margin: 0; padding: 8px 10px; border-left: 3px solid var(--warn); border-radius: 6px; background: color-mix(in srgb, var(--warn) 10%, var(--card)); color: var(--ink); font-size: 0.875rem; line-height: 1.45; overflow-wrap: anywhere; }
+  .behind { margin: 0; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--line)); border-radius: 6px; background: color-mix(in srgb, var(--warn) 10%, var(--card)); color: var(--ink); font-size: 0.875rem; line-height: 1.45; overflow-wrap: anywhere; }
   .problem { margin: 0; color: var(--bad); font-size: 0.875rem; overflow-wrap: anywhere; }
   .history { gap: 8px; width: 100%; padding-top: 14px; border-top: 1px solid var(--line-soft); }
   .history-head { display: flex; align-items: center; gap: 4px 16px; flex-wrap: wrap; }
@@ -618,6 +616,11 @@
   @media (max-width: 1000px) {
     .cols { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .cols > .stack:last-child { grid-column: 1 / -1; }
+  }
+  /* Beside the list the panel is a phone's width or a little more; its foot is where the Ask Gaffer button rests. */
+  @media (min-width: 1200px) {
+    .detail { padding: 0 20px 84px; }
+    .cols { grid-template-columns: minmax(0, 1fr); gap: 20px; }
   }
   @media (max-width: 700px) {
     .detail { padding: 0 16px 16px; }

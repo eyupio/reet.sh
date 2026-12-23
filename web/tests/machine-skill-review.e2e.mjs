@@ -1,6 +1,6 @@
 import { chromium, expect } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
-import { openWorkspace } from './helpers/workspace.mjs'
+import { openMachine, openWorkspace } from './helpers/workspace.mjs'
 
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
 const shots = process.env.REET_UI_SCREENSHOTS
@@ -63,7 +63,8 @@ try {
         continue
       }
       expect(compared).toEqual([])
-      const review = card('studio-travel').getByText('Review skills on this machine',{exact:true})
+      await openMachine(card('studio-travel'))
+      const review = card('studio-travel').getByRole('tab',{name:/^Skills/})
       await expect(review).toBeVisible()
       if (width<500) expect((await review.boundingBox()).height).toBeGreaterThanOrEqual(44)
       await review.focus()
@@ -108,21 +109,7 @@ try {
       await expect(card('studio-travel').getByText('studio-only-pending',{exact:true})).toHaveCount(0)
       await expect(card('studio-travel').getByText('This view does not verify a restorable copy.',{exact:true})).toBeVisible()
       await expect(card('studio').getByText('studio-only-pending',{exact:true})).toBeHidden()
-      await card('workshop').getByText('Review skills on this machine',{exact:true}).click()
-      await expect(card('workshop').getByText('No sync report for this enrolment.',{exact:true})).toBeVisible()
-      await expect(card('workshop').getByText('Skill sync not confirmed',{exact:true})).toBeVisible()
-      await expect(card('workshop').getByText('wrong-enrolment',{exact:true})).toHaveCount(0)
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
-      if (width === 390) {
-        await card('studio').getByText('Review skills on this machine',{exact:true}).click()
-        const copy = card('studio').getByRole('button',{name:'Choose a skill to copy'})
-        await copy.click()
-        const dialog = page.getByRole('dialog',{name:'Bring a machine skill into reet'})
-        await expect(dialog.getByRole('combobox',{name:'Source install location'})).toHaveValue('studio-agents')
-        await expect(dialog.getByRole('option',{name:'studio-checks',exact:true})).toHaveCount(1)
-        await dialog.getByRole('button',{name:'Close skill imports'}).click()
-        await expect(dialog).toHaveCount(0)
-      }
       expect(writes).toEqual([])
       expect(errors).toEqual([])
       if (shots) await card('studio-travel').screenshot({path:shots+'/after-'+width+'-'+theme+'.png'})
@@ -133,6 +120,22 @@ try {
       await versions.getByText('Preview a first sync',{exact:true}).click()
       await expect(versions.getByText(/No file actions can be previewed/)).toBeVisible()
 
+      // Another machine takes its place, on the same tab, and says nothing of the first one's.
+      await openMachine(card('workshop'))
+      await expect(card('studio-travel').getByRole('tab')).toHaveCount(0)
+      await expect(card('workshop').getByText('No sync report for this enrolment.',{exact:true})).toBeVisible()
+      await expect(card('workshop').getByText('Skill sync not confirmed',{exact:true})).toBeVisible()
+      await expect(card('workshop').getByText('wrong-enrolment',{exact:true})).toHaveCount(0)
+      if (width === 390) {
+        await openMachine(card('studio'),'Skills')
+        const copy = card('studio').getByRole('button',{name:'Choose a skill to copy'})
+        await copy.click()
+        const dialog = page.getByRole('dialog',{name:'Bring a machine skill into reet'})
+        await expect(dialog.getByRole('combobox',{name:'Source install location'})).toHaveValue('studio-agents')
+        await expect(dialog.getByRole('option',{name:'studio-checks',exact:true})).toHaveCount(1)
+        await dialog.getByRole('button',{name:'Close skill imports'}).click()
+        await expect(dialog).toHaveCount(0)
+      }
       expect(writes).toEqual([])
     } finally { await context.close() }
   }
@@ -160,8 +163,7 @@ try {
         page.on('request', r => { if (['POST','PUT','PATCH','DELETE'].includes(r.method()) && new URL(r.url()).pathname !== '/api/v2/profile') writes.push([new URL(r.url()).pathname,r.postDataJSON()]) })
         await page.goto(base+'/machines')
         const card = n => page.getByRole('article',{name:n,exact:true})
-        const review = card('studio').getByText('Review skills on this machine',{exact:true})
-        await review.click()
+        await openMachine(card('studio'),'Skills')
         const settings = card('studio').getByRole('region',{name:'Skill settings'})
         const select = settings.getByRole('combobox',{name:'Skill mode'})
         if (readOnly) {
@@ -190,8 +192,10 @@ try {
         if (width >= 500) await expect(save).toBeFocused()
         await expect(select.getByRole('option',{name:'Existing sync'})).toHaveCount(0)
         expect(writes).toEqual([['/api/v2/sync/skills/policy',{agentId:'studio-id',expected:'legacy',policy:'backup-only'}]])
-        await card('studio-travel').getByText('Review skills on this machine',{exact:true}).click()
+        await openMachine(card('studio-travel'),'Skills')
         await expect(card('studio-travel').getByRole('combobox',{name:'Skill mode'})).toHaveValue('scan-only')
+        await openMachine(card('studio'),'Skills')
+        await expect(select).toHaveValue('backup-only')
         await expect(card('studio').getByText('Choose a skill to copy',{exact:true})).toBeVisible()
         expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
         if (shots) await settings.screenshot({path:shots+'/policy-after-'+width+'-'+theme+'.png'})

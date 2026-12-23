@@ -30,7 +30,7 @@ Machines using **Existing sync** follow your Active and Archived skills. New enr
 2. Add a skill by link or write one. New skills start Active. Community **Save** and a list's **Add all** offer Active or Archived before saving.
 3. Open **Sync** to see each machine's progress. No separate sync plan needs saving or approving.
 
-An Active skill applies to machines using **Existing sync**. New machines start in **Scan only**. Use **Machines → Review skills on this machine** to choose **Backup only** for reviewed private copies, or **Follow Core** to preview the saved Core set. Saving the mode never installs, replaces or removes skills, and never enables local file permission. Lists, tags and likes organise skills; they do not choose destinations.
+An Active skill applies to machines using **Existing sync**. New machines start in **Scan only**. On **Machines**, open a machine and its **Skills** tab to choose **Backup only** for reviewed private copies, or **Follow Core** to preview the saved Core set. Saving the mode never installs, replaces or removes skills, and never enables local file permission. Lists, tags and likes organise skills; they do not choose destinations.
 
 ## Choose the Core set
 
@@ -38,7 +38,7 @@ Open **Skills → Core skills** and choose the exact saved versions. Core starts
 does not change Active or Archived status, move an existing pin to a new version, or send files to
 a machine. Library items without saved files are not available to select.
 
-Open **Machines → Review skills on this machine → Core preview** to see whether each version
+Open a machine on **Machines**, then **Skills → Core preview**, to see whether each version
 matches the last complete shared-folder scan, could be added or updated, or needs review. Skills outside Core
 stay as they are. Under a machine's **Core preview**, select up to eight missing skills and
 confirm once. Every choice shows its exact revision and destination. The
@@ -69,7 +69,7 @@ A skill that reet did not install waits under **Skills → New on a machine**, a
 - **Keep** takes a private copy from that machine and makes it Active. Other machines receive it once the capture succeeds.
 - **Archive** keeps it in reet and takes it off machines.
 
-**Import a machine skill…** on **Machines** saves a private copy after you review its files. It lands **Archived** and does not install anything. You can pin that saved revision in **Core** and confirm an addition on one machine without activating it. **Restore** or **Keep** makes it Active for machines using Existing sync; that is a different action.
+**Import a machine skill…**, in the **More** (⋯) menu at the top of **Machines**, saves a private copy after you review its files. It lands **Archived** and does not install anything. You can pin that saved revision in **Core** and confirm an addition on one machine without activating it. **Restore** or **Keep** makes it Active for machines using Existing sync; that is a different action.
 
 On a machine using Existing sync, an Archived skill that reappears is removed again. A Deleted skill that reappears on a machine is removed again until every machine using Existing sync has confirmed the deletion, or for 30 days if one stays offline. After that it is treated as new, so you decide again. An inventory scan alone never adds a skill to your library.
 
@@ -118,7 +118,7 @@ Per-machine skill selections, exact sets, list-based plans, preview/approve jobs
 
 ## Preview a first sync
 
-Open **Machines → Review skills on this machine → Preview a first sync**. This shows the machine’s last reported
+Open a machine on **Machines**, then **Skills → Preview a first sync**. This shows the machine’s last reported
 access and the saved versions Reet could compare in `~/.agents/skills`. It uses active saved skills as a starting
 point. **Could add** means no skill with that name was reported there; the machine must still check the path.
 Conflicts need review, not replacement. Local-only skills are left alone in this preview.

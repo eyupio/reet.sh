@@ -43,6 +43,23 @@ export function machineMatchesSearch(machine: Machine, query: string): boolean {
   const haystack = `${machine.host} ${(machine.aliases ?? []).join(' ')} ${skills}`.toLowerCase()
   return term.split(/\s+/).every(word => haystack.includes(word))
 }
+
+export type FleetSort = 'look' | 'name' | 'seen' | 'disk'
+/** What a machine is sorted by: `look` is lowest for one that needs a person, `disk` is its free bytes, null when unread. */
+export type FleetPlace = { host: string; look: number; seen: number; disk: number | null }
+export function fleetOrder(sort: FleetSort): (a: FleetPlace, b: FleetPlace) => number {
+  const byName = (a: FleetPlace, b: FleetPlace) => a.host.localeCompare(b.host, undefined, { sensitivity: 'base' })
+  switch (sort) {
+    case 'name': return byName
+    case 'seen': return (a, b) => b.seen - a.seen || byName(a, b)
+    // Two unread disks differ by NaN, which falls through to the name.
+    case 'disk': return (a, b) => (a.disk ?? Infinity) - (b.disk ?? Infinity) || byName(a, b)
+    default: return (a, b) => a.look - b.look || byName(a, b)
+  }
+}
+
+export const OS_NAMES: Record<string, string> = { linux: 'Linux', darwin: 'macOS', windows: 'Windows' }
+
 export function inventory(groups: SyncEnvironment[]): SyncSkill[] {
   return [...new Map(groups.flatMap(g => g.skills ?? []).map(s => [s.id, s])).values()].sort((a, b) => a.name.localeCompare(b.name))
 }

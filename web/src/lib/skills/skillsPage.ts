@@ -46,6 +46,33 @@ export function healthLine(h: SkillHealth, status?: SkillRow['status']): { text:
   }
 }
 
+/** Where a skill came from, in a few words. A link is a reference only; reet installs its own copy. */
+export function sourceLabel(row: SkillRow): string {
+  if (row.originKind === 'written') return 'written by you'
+  if (row.originKind === 'kept') return row.origin ? `kept from ${row.origin}` : 'kept from a machine'
+  try { return new URL(row.origin).hostname.replace(/^www\./, '') } catch { return row.origin }
+}
+/** The same as a heading or a choice: a sentence takes a capital, a site's name does not. */
+export const sourceTitle = (label: string) => label.replace(/^(written|kept) /, word => word[0].toUpperCase() + word.slice(1))
+
+export type SkillGrouping = 'none' | 'tag' | 'list' | 'source'
+export type SkillGroup = { key: string; title: string; rows: SkillRow[] }
+/** The rows under a heading each, in their own order. A skill with two tags is under both; the ones with none come last. */
+export function groupRows(rows: SkillRow[], by: SkillGrouping): SkillGroup[] {
+  if (by === 'none') return rows.length ? [{ key: '', title: '', rows }] : []
+  const none = by === 'tag' ? 'No tag' : by === 'list' ? 'On no list' : 'Elsewhere'
+  const groups = new Map<string, SkillGroup>()
+  for (const row of rows) {
+    const under = by === 'tag' ? row.tags.map(t => [t.name, t.name]) : by === 'list' ? row.lists.map(l => [String(l.id), l.name]) : [[sourceLabel(row), sourceTitle(sourceLabel(row))]]
+    for (const [key, title] of under.length ? under : [['', '']]) {
+      const group = groups.get(key) ?? { key, title: title || none, rows: [] }
+      group.rows.push(row)
+      groups.set(key, group)
+    }
+  }
+  return [...groups.values()].sort((a, b) => Number(!a.key) - Number(!b.key) || a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }))
+}
+
 /** Whether a skill's Retry has Copy without it beside it: a file reet will not hold stopped its copy. */
 export function canCopyWithout(h: SkillHealth): boolean {
   return (h.state === 'fetch-failed' || h.state === 'copy-failed') && h.canSkipFile === true

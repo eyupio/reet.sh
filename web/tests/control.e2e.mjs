@@ -1,6 +1,7 @@
 // UI contract checks use synthetic inventories; store tests verify real queue/approval semantics.
 import { chromium, expect } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
+import { openMachine } from './helpers/workspace.mjs'
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
 const browser = await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium',args:['--no-sandbox']})
 const context = await browser.newContext({viewport:{width:1440,height:1080}})
@@ -71,8 +72,7 @@ try {
  await expect(page).toHaveURL(`${base}/`)
  if(process.env.REET_UI_SCREENSHOTS)await mkdir(process.env.REET_UI_SCREENSHOTS,{recursive:true})
  await page.goto(`${base}/machines`)
- await page.getByText('Agents on this machine',{exact:true}).first().click()
- await page.getByText('Agents on this machine',{exact:true}).last().click()
+ await openMachine(page.getByRole('article',{name:'dev-laptop'}),'Agents')
  expect(writes).toEqual([])
  await noOverflow()
  // The update card speaks about the machine as it is now: a finished update is one line, not its steps.
@@ -85,6 +85,8 @@ try {
  await expect(laptop.getByRole('checkbox',{name:'Update automatically'})).toHaveCount(0)
  // A failure keeps its steps, folded, because the step it stopped at is where diagnosis starts.
  const server=page.getByRole('article',{name:'build-server'}), serverUpdates=server.getByRole('region',{name:'reet updates for build-server'})
+ // It needs a person, so it is on the machine's first tab.
+ await openMachine(server,'Overview')
  await expect(serverUpdates).toContainText('Update did not finish')
  await expect(serverUpdates.getByText('Verifying the checksum and build')).toBeHidden()
  await serverUpdates.getByText('Show the steps').click()

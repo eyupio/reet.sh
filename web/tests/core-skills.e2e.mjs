@@ -1,6 +1,6 @@
 import { chromium, expect } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
-import { openWorkspace } from './helpers/workspace.mjs'
+import { openMachine, openWorkspace } from './helpers/workspace.mjs'
 
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
 const shots = process.env.REET_UI_SCREENSHOTS
@@ -115,7 +115,7 @@ try {
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
       await panel.getByRole('link',{name:'Preview Core on a machine'}).click()
       const card = page.getByRole('article',{name:'laptop',exact:true})
-      await card.getByText('Review skills on this machine',{exact:true}).click()
+      await openMachine(card,'Skills')
       const preview = card.getByRole('region',{name:'Core preview',exact:true})
       await expect(preview.getByText(/This machine is set to Follow Core/)).toBeVisible()
       const actions = preview.getByRole('list',{name:viewer?'Core skill actions':'Core skills to add'})

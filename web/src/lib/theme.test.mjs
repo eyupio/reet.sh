@@ -69,7 +69,7 @@ test('the focus ring meets 3:1 on every surface in both palettes', () => {
 
 test('the pressed Liked filter uses token contrast, not a literal white', () => {
   const page = readFileSync(join(web, 'src/lib/skills/SkillsPage.svelte'), 'utf8')
-  assert.match(page, /\.toggle\.liked\[aria-pressed='true'\] \{ background: var\(--tint\); color: var\(--ink\); border-color: var\(--heart\); \}/)
+  assert.match(page, /\.liked\[aria-pressed='true'\] \{ background: var\(--tint\); color: var\(--ink\); border-color: var\(--heart\); \}/)
 })
 
 // Every block in app.css that sets the palette must set it exactly as TOKENS says, so the stylesheet and the checked values cannot drift.

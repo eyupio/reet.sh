@@ -68,6 +68,8 @@ try {
       const { page, context } = await machinesPage({ width, height: 700, touch: true })
       await page.goto(`${base}/machines`)
       await expect(page.locator('.gaffer-launcher')).toBeVisible()
+      // The rows and what their skills are doing arrive after the launcher, which moves in the frames that follow them.
+      await expect(page.getByRole('button', { name: /^In sync/ })).toBeVisible()
       for (let y = 0; y <= 600; y += 60) {
         const hidden = await page.evaluate(async y => {
           scrollTo(0, y)

@@ -69,8 +69,8 @@ async function workspace(width = 1440, theme = 'light', touch = false, entry = '
 }
 // The board's New session now starts now in the Start an agent dialog; backlog items are planned from the Backlog column.
 async function openComposer(page) {
-  const board = page.getByRole('button', { name: /^Board/ })
-  if (await board.count() && await board.getAttribute('aria-pressed') !== 'true') await board.click()
+  const all = page.getByRole('button', { name: 'All', exact: true })
+  if (await all.count() && await all.getAttribute('aria-pressed') !== 'true') await all.click()
   await page.getByRole('button', { name: 'Add session to backlog', exact: true }).click()
 }
 
@@ -354,7 +354,7 @@ try {
   await page.reload(); await expect(page.getByRole('button',{name:/^Active/})).toHaveAttribute('aria-pressed','true'); await expect(page.locator('.session-card')).toHaveCount(2)
   await page.getByRole('button', { name: /^Finished/ }).click(); await expect(page.locator('.session-card')).toHaveCount(2)
   await page.screenshot({path:'../work/screenshots/session-finished-focus.png',fullPage:true})
-  await page.getByRole('button', { name: 'Board', exact: true }).click()
+  await page.getByRole('button', { name: 'All', exact: true }).click()
   await page.getByRole('searchbox', { name: 'Search sessions' }).fill('keyboard')
   await expect(page.locator('.session-card')).toHaveCount(1)
   await page.getByRole('button', { name: 'Clear search' }).click()

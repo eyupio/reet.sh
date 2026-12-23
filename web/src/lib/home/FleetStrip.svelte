@@ -10,13 +10,15 @@
   // worktrees reet made and has not removed) and the skills line from the last finished sync check. A card opens that
   // machine on Machines. Its + offers what to start there (a session, a project on the machine, or a terminal); its ⋮ menu
   // offers the same plus opening the machine and its sync. The pills report what the last scan says is installed.
-  let { cards, sessions, addHref, loaded, onnew, onproject, onterminal }: {
+  let { cards, sessions, addHref, loaded, stacked = false, onnew, onproject, onterminal }: {
     cards: FleetCard[]
     /** False on the read-only Home: those sign-ins cannot read sessions, so no count is shown rather than a false 0. */
     sessions: boolean
     /** Where Add a machine goes, or null when this sign-in cannot add one. */
     addHref: string | null
     loaded: boolean
+    /** Slim rows for Home's side panel rather than cards side by side: the name, what runs there, its CPU and memory. */
+    stacked?: boolean
     /** Start a session on this machine (writer only); absent on the read-only Home. */
     onnew?: (card: FleetCard, opener: HTMLElement) => void
     /** Add a project on this machine (writer only). */
@@ -108,7 +110,7 @@
 
 <svelte:window onpointerdown={outside} />
 
-<section class="fleet" aria-label="Your machines">
+<section class="fleet" class:stacked aria-label="Your machines">
   <div class="cards">
     {#each cards as c (c.agentId)}
       <div class="slot" role="group" aria-label={`${c.name} machine`} oncontextmenu={(event) => contextMenu(event, c)}>
@@ -279,5 +281,41 @@
     .head { padding-right: 0; }
     .add { flex: none; flex-direction: row; padding: 0 16px; }
     .add svg { width: 16px; height: 16px; }
+  }
+
+  /* Rows in Home's side panel, at every width: later than the rules above, so they win. What a row leaves out (the
+     installed counts, the worktrees, a calm disk) is still in its accessible name and on Machines. */
+  .stacked .cards { flex-direction: column; gap: 0; margin: 0; padding: 0; overflow: visible; mask-image: none; -webkit-mask-image: none; }
+  .stacked .slot { flex: none; }
+  .stacked .slot + .slot, .stacked .slot + .add { border-top: 1px solid var(--line-soft); }
+  .stacked .card { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 4px 6px; min-height: 0; padding: 10px 4px; border: 0; border-radius: 8px; background: none; }
+  .stacked .slot .card:hover .name { text-decoration: underline; }
+  .stacked .card:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .stacked :is(.head, .resources, .foot) { grid-column: 1 / -1; }
+  .stacked .head { min-height: 26px; padding-right: 64px; }
+  .stacked .name { flex: 0 1 auto; }
+  .stacked .status.online, .stacked .os, .stacked .pills, .stacked .caption, .stacked .unavailable, .stacked .worktrees, .stacked .skills:not(.warn) { display: none; }
+  .stacked .foot { display: flex; padding-left: 16px; }
+  .stacked .foot:not(:has(.warn)) { display: none; }
+  .stacked .sessions { gap: 4px; padding-left: 16px; color: var(--muted); font-size: 14px; }
+  .stacked .figure { font: inherit; font-variant-numeric: tabular-nums; }
+  .stacked .chip-note { display: inline; font-size: 14px; color: var(--muted); }
+  .stacked .resources { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 16px; padding-left: 16px; }
+  .stacked .metric:nth-child(3):not(:has(.warn)) { display: none; }
+  .stacked .bar { height: 4px; }
+  /* Nothing read: the words take the whole line, and there is no empty bar under them. */
+  .stacked .bar:empty { display: none; }
+  .stacked .resources:not(:has(.bar > span)) { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .stacked .quick, .stacked .more { top: 10px; display: grid; width: 26px; height: 26px; transform: none; border-color: transparent; background: none; }
+  .stacked .quick { right: 0; }
+  .stacked .more { right: 30px; }
+  .stacked .quick:hover, .stacked .more:hover, .stacked .quick[aria-expanded='true'], .stacked .more[aria-expanded='true'] { border-color: var(--line); background: var(--card); }
+  .stacked .add { display: flex; align-items: center; flex: none; flex-direction: row; justify-content: flex-start; gap: 8px; min-height: 40px; padding: 8px 4px; font-size: 14px; }
+  .stacked .add svg { width: 16px; height: 16px; }
+  @media (pointer: coarse) {
+    .stacked .quick, .stacked .more { top: 1px; width: 44px; height: 44px; }
+    .stacked .more { right: 48px; }
+    .stacked .head { padding-right: 96px; }
+    .stacked .add { min-height: 44px; }
   }
 </style>

@@ -1,15 +1,15 @@
 # Session board
 
-![Home: what is waiting for you in one list, then the session board with Backlog, Active and Finished columns](images/workspace/home-desktop-light-fcbc5529e109.png){ .screen-light width="1100" }
+![Home: what is waiting for you in one list, your work on a board of Backlog, Active and Finished columns, and your machines in a panel beside them](images/workspace/home-desktop-light-303d0831900f.png){ .screen-light width="1100" }
 
-![Home in the dark theme: what is waiting for you, then the session board](images/workspace/home-desktop-dark-5a1ac3708354.png){ .screen-dark width="1100" }
+![Home in the dark theme: what is waiting for you, then the session board](images/workspace/home-desktop-dark-0e43f467f52c.png){ .screen-dark width="1100" }
 
 <details markdown="1">
 <summary>Phone view</summary>
 
-![Home on a phone: what is waiting for you, each as a card with its buttons](images/workspace/home-phone-light-b6e0e0d6d5b1.png){ .screen-light width="390" height="844" }
+![Home on a phone: what is waiting for you, each as a card with its buttons](images/workspace/home-phone-light-99c15db056ff.png){ .screen-light width="390" height="844" }
 
-![Home on a phone in the dark theme](images/workspace/home-phone-dark-e6ab2f1d11e6.png){ .screen-dark width="390" height="844" }
+![Home on a phone in the dark theme](images/workspace/home-phone-dark-55ee9b8c00e5.png){ .screen-dark width="390" height="844" }
 
 </details>
 
@@ -21,7 +21,7 @@ most things can be answered without opening anything. On a wide screen an entry 
 row; on a tablet or phone it is a card. A pipeline shows its stages and, when Gaffer
 advised, what it recommends. **Details** opens the pipeline on the Factory page. A
 session that has simply finished is not in this list; it is marked **not seen yet** in
-Continue working and on the board until you have looked. A Gaffer goal that needs
+the list and on the board until you have looked. A Gaffer goal that needs
 your review on a session with no pipeline is an entry too. The bell, the number in
 the page title and this list count by the same rule on every page; with a project
 chosen, this list shows that project's entries while the bell and the title still
@@ -29,10 +29,11 @@ count everything. A question the agent of a pipeline asks stays in the list besi
 the pipeline's merge or decision unless that decision is the one that answers it. If
 the Factory or Gaffer's goals cannot be read, Home says so and keeps what it last
 read. When an entry leaves after you answer it or mark it seen, the focus moves to
-the next entry (or the one before it).
+the next entry (or the one before it). Only the entry at the top has a filled button;
+the rest are outlined, so the one to deal with first stands out.
 
-Sessions on a [desk](desks.md) are not on Home, whatever state they are in: Continue
-working, the planning board, the count of open sessions, **Waiting for you** and the
+Sessions on a [desk](desks.md) are not on Home, whatever state they are in: the list
+and the board under **Your work**, the count of open sessions, **Waiting for you** and the
 bell leave them out, and the desk is where you see them. The Sessions page and its
 session panel leave them out too, whatever state they are in. A Factory
 pipeline's stage in hand is listed, marked with
@@ -41,36 +42,42 @@ pipeline on the Factory page is the item that says what became of them. If the
 desks or the Factory cannot be read, Home and Sessions show the sessions they
 could not rule out; a session the listing marks as on a desk stays out anyway.
 
-Two more sections sit under it and start closed: **Factory, working without you**
-(the pipelines that are running by themselves, each a link to its place on the
-Factory page) and **Your machines**. Every section says what is inside when it is
-closed, and your browser remembers which are open; only **Waiting for you** is open
-the first time. **Projects** narrows the list: the rail on a wide screen, a
-**Projects** button on a tablet or phone.
+**Your work** comes next, as a **List** or a **Board**; Home remembers which you chose.
 
-Under those, the **Continue working** and **Planning board** views are as they were.
+Beside them, on a wide screen, side panels keep the rest in view: **Your machines**,
+**Factory, working without you** (the pipelines that are running by themselves, each a
+link to its place on the Factory page), **Plans** (what is left of the plans your agents
+report) and **On your Desks**. A panel with nothing to show is not there. On a smaller
+screen the panels follow your work. Sections start open, say what is inside when you
+close them, and your browser remembers which are open. **Projects** narrows the list:
+the rail on a wide screen, a **Projects** button on a tablet or phone.
 
-In **Continue working**, a session's details (the arrow beside it) say what was asked
+**Customise**, at the top of Home, changes the page as you choose: show or hide each side
+panel, move it up or down, and pick **Comfortable** or **Compact** rows. **Reset to
+standard** puts it back. The choices are kept in this browser for each account.
+**Waiting for you** always comes first and cannot be hidden.
+
+In the **List**, a session's details (the arrow beside it) say what was asked
 and what the session's state means for its result. A finished agent says it has finished;
 reet has not checked the result, so read the reply and review any changes before you rely
 on them. A failed or ended session is said plainly, and a session that is part of a Factory
 delivery says that Factory reviews the result before it is accepted, that merging is a
 separate approval, and links to **Review it in Factory**. Finished sessions leave this list
 after a day; **All session history** is always at its foot.
-The planning board organises session work into **Backlog**, **Active**, and **Finished**. Use
-Board to see all three columns, or choose a stage to focus on that stage alone.
+The **Board** organises session work into **Backlog**, **Active**, and **Finished**. Use
+**All** to see all three columns, or choose a stage to focus on that stage alone.
 View, sort order, and compact cards are remembered in this browser per account.
 **New session** starts now and opens the standard **Start an agent** dialog, the
 same one the project rail, the machine cards, Machines and Sessions use; a
 session to plan instead is added from the Backlog column's **+** or
 **Plan a session**.
 
-When **Continue working** has no sessions to show, **Start work** offers
+When the **List** has no sessions to show, **Start work** offers
 **Work with an agent** for a direct session and, where available, **Deliver a change**
 to review a Factory plan. **Open terminal** opens the terminal dialog.
 Opening a dialog starts no work and makes no model request.
 **Save for later** opens the planning composer on the board, and closing
-it returns keyboard focus to **Planning board**.
+it returns keyboard focus to **Board**.
 
 On Home, **Start an agent** also offers **Save for later** and
 **deliver it as a reviewed change** under the opening prompt. Each takes what

@@ -70,7 +70,7 @@
   const wake = $derived(item.archived ? undefined : item.need?.choices.find(choice => choice.id === 'controller-prompt'))
   const detailsLabel = $derived(`Details and other actions for ${item.title}`)
 
-  const ROW_MIN = 720
+  const ROW_MIN = 600
   let holderWidth = $state(0)
   // Before the first measurement a row stays a row, so a wide list does not flash as cards.
   const wide = $derived(holderWidth === 0 || holderWidth >= ROW_MIN)
@@ -183,9 +183,10 @@
   .what .title{display:inline}
   .where{color:var(--muted);font-size:0.875rem}
   .orch{display:flex;min-width:0}
+  /* Narrower, the chip sits over the title rather than beside it, so the words keep a readable width, and the stages take
+     the room under the buttons. */
   @container (max-width:899px){
-    .row{grid-template-columns:var(--col-chip,124px) minmax(0,1fr) var(--col-actions,248px);grid-template-areas:'chip text actions' 'chip stages actions';row-gap:8px}
-    .stagecell{max-width:var(--col-stages,180px)}
+    .row{grid-template-columns:minmax(0,1fr) var(--col-actions,248px);grid-template-areas:'chip actions' 'text actions' 'text stages';grid-template-rows:auto auto 1fr;row-gap:6px}
   }
   .line{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;min-width:0}
   .chip{flex:none;padding:2px 10px;border-radius:999px;border:1px solid var(--line-strong);font-size:0.875rem;font-weight:600;white-space:nowrap}

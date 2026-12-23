@@ -124,7 +124,7 @@ async function scene(options={}) {
  const opened = await openWorkspace(browser, {width:options.width ?? 1280, height:options.height ?? 900, theme:options.theme ?? 'light', touch:!!options.touch,
   status:options.status, sync:sync(), inventory:{environments:[scope()],machines:sync().machines}, routes})
  await opened.page.addInitScript(() => { if (localStorage.getItem('reet.rail.collapsed') === null) localStorage.setItem('reet.rail.collapsed', '0') })
- // Home keeps Your machines in a folded section: open it as a person would.
+ // Your machines can be folded on Home: open it as a person would.
  await opened.page.addInitScript(() => { setInterval(() => { for (const b of document.querySelectorAll('button[aria-expanded="false"]')) if ((b.textContent || '').trim().startsWith('Your machines')) b.click() }, 100) })
  await opened.page.exposeFunction('__sawBaseConfirm', () => { box.confirms++ })
  await opened.page.addInitScript(() => {

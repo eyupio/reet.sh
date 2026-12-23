@@ -64,7 +64,7 @@ try {
    if(width!==320)await page.screenshot({path:`${shots}/compact-board-${width}-${theme}.png`,fullPage:true})
    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
    // Continue is bounded globally, even across sixty different project groups.
-   await page.getByRole('button',{name:'Continue working',exact:true}).click()
+   await page.getByRole('button',{name:'List',exact:true}).click()
    const flight=page.getByRole('region',{name:'Continue working',exact:true})
    await expect(flight.locator('.summary')).toHaveCount(5)
    await flight.getByRole('button',{name:/^Show details for /}).first().click();await expect(flight.locator('.item-details:visible')).toHaveCount(1)
@@ -74,7 +74,7 @@ try {
    await flight.getByRole('button',{name:'Show fewer',exact:true}).click();await expect(flight.locator('.summary')).toHaveCount(5)
    if(width!==320)await page.screenshot({path:`${shots}/compact-continue-${width}-${theme}.png`,fullPage:true})
    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
-   await page.getByRole('button',{name:'Planning board',exact:true}).click()
+   await page.getByRole('button',{name:'Board',exact:true}).click()
    await board.getByRole('button',{name:'Compact cards',exact:true}).click();await expect(board.getByRole('button',{name:'Compact cards',exact:true})).toHaveAttribute('aria-pressed','false')
    await page.reload();await expect(page.getByRole('button',{name:'Compact cards',exact:true})).toHaveAttribute('aria-pressed','false')
    expect(writes).toEqual([]);expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])

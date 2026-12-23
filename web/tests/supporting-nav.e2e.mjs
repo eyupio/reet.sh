@@ -136,6 +136,11 @@ try {
     await expect(software).toBeVisible()
     await expect(row.getByRole('button', { name: 'Software', exact: true })).toHaveCount(0)
     await expect(page.locator('.page-head').getByRole('navigation', { name: 'Machines', exact: true })).toHaveCount(1)
+    // Actions sit level with the title on a desktop.
+    const title = await page.getByRole('heading', { level: 1 }).boundingBox()
+    const action = await software.boundingBox()
+    const middle = action.y + action.height / 2
+    expect(middle > title.y && middle < title.y + title.height, `action middle ${middle} within the title's line`).toBe(true)
     // Software is an action: it opens its dialog and does not navigate.
     await software.click()
     const dialog = page.getByRole('dialog', { name: 'Fleet software' })
@@ -198,13 +203,13 @@ try {
     await context.close()
   }
 
-  // Account: the label, the person as the one h1, and Account's own section row.
+  // Account: the section as the one h1, its own section row under the avatar, and no label (the row is named for it).
   if (run('account')) {
     const { context, page, errors } = await open({})
     await page.goto(`${base}/account/profile`)
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1)
     await expect(page.getByRole('heading', { level: 1, name: 'Profile', exact: true })).toBeVisible()
-    await expect(page.locator('.page-heading').getByText('Personal settings', { exact: true })).toBeVisible()
+    await expect(page.locator('.page-head .eyebrow')).toHaveCount(0)
     const row = page.getByRole('navigation', { name: 'Personal settings', exact: true })
     await expect(row).toHaveCount(1)
     await expect(row.getByRole('link', { name: 'Profile' })).toHaveAttribute('aria-current', 'page')
@@ -395,6 +400,8 @@ try {
     const software = page.locator('.page-heading').getByRole('button', { name: 'Software', exact: true })
     await expect(software).toBeVisible()
     expect((await software.boundingBox()).height).toBeGreaterThanOrEqual(44)
+    const title = await page.getByRole('heading', { level: 1 }).boundingBox()
+    expect((await software.boundingBox()).y, 'action below the title on a phone').toBeGreaterThanOrEqual(title.y + title.height)
     await software.click()
     await expect(page.getByRole('dialog', { name: 'Fleet software' })).toBeVisible()
     await expect(fold).not.toHaveAttribute('open', '')

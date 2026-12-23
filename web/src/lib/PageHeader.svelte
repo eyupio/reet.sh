@@ -11,7 +11,7 @@
     titleId?: string
     sections?: SectionItem[]
     sectionsLabel?: string
-    /** Account only: its avatar sits above the row, so the label and title come first. */
+    /** Account only: its avatar sits above the row, so the title comes first. */
     rowBelow?: boolean
     meta?: Snippet
     actions?: Snippet
@@ -34,7 +34,7 @@
 <div class="page-head">
   {#if !rowBelow}{@render siblings()}{/if}
   <header class="page-heading">
-    {#if label && (groupHref || rowBelow || !row)}<!-- `eyebrow` is a hook for the browser suites. --><p class="group eyebrow">{#if groupHref}<a href={groupHref}>{label}</a>{:else}{label}{/if}</p>{/if}
+    {#if label && (groupHref || !row)}<!-- `eyebrow` is a hook for the browser suites. --><p class="group eyebrow">{#if groupHref}<a href={groupHref}>{label}</a>{:else}{label}{/if}</p>{/if}
     <h1 id={titleId}>{title}</h1>
     {#if lede}<p class="lede">{lede}</p>{/if}
     {#if meta}<div class="meta">{@render meta()}</div>{/if}

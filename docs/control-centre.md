@@ -39,7 +39,7 @@ actions, appearance, account commands and close defaults.
 
 1. Connect a machine from Home or Machines. Install/authenticate the CLI,
    scan its agent scopes, and enroll its background agent for remote jobs.
-2. Maintain skills in the Skills library, or create owned skills in Host skills.
+2. Maintain skills in the Skills library, or create owned skills in Write a skill.
    Bring selected machine skills into reet from Sync. Existing notes survive.
 3. Choose a source in Sync: library/list, published skills, or another machine's
    reported scope. Choose a machine or All machines, then select agent scopes.

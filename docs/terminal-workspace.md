@@ -10,7 +10,7 @@ left out or says so in words.
 **Jump to a session, project, skill or machine** (on a desk and in Sessions the same box opens the
 [command palette](desks.md#the-command-palette)), the bell and the account menu. Activity is a section of the account page at
 `/account/activity`; the old `/activity` address opens it. The account menu holds **More**:
-Setups, Sync, Lists, Community, Support, Teams & organisations and Host skills. An open instance has no
+Setups, Sync, Lists, Community, Support, Teams & organisations and Write a skill. An open instance has no
 account menu, so it keeps More in the top bar. A tablet (651–1099 px) keeps
 Home, Sessions, Factory, Desks and Machines in the top bar, with **More** beside them for the rest and a search
 button for Jump. A phone has a slim top bar (logo, search, bell, account) and a 64 px bottom tab bar: Home, Sessions,

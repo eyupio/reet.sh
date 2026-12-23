@@ -240,11 +240,11 @@ The installer downloads a GitHub release, verifies its SHA-256 checksum, and ins
 
 ## Hosting your own skills
 
-Open **More → Host skills** and claim a permanent publishing username. Create a skill using the editor or upload an existing `SKILL.md`. Its YAML frontmatter must contain a `name` matching the skill's URL name and a `description` (up to 1024 bytes). Add instructions below the frontmatter. Supporting files are optional; paths can be edited to preserve folders such as `scripts/` and `references/`. Each bundle can contain up to 100 supporting files and 2 MiB total.
+Open **More → Write a skill** and press **New skill**: start blank, from a template, or from an existing `SKILL.md`. Give it a name, say when an agent should use it (up to 1024 bytes) and write the instructions. reet keeps the YAML frontmatter for you; **Edit as plain SKILL.md** in the ⋯ menu shows the whole file, just as it is. Supporting files are optional and go in the **Files** tab; paths can be edited to preserve folders such as `scripts/` and `references/`. Each bundle can contain up to 100 supporting files and 2 MiB total. A file name that some machine cannot hold, such as one with `:` in it, is refused with the reason.
 
 New hosted skills take the name prefix from **Account → Profile** (`reet-` by default, changeable or disablable). Imported folders use the same prefix. Skill names can be renamed later; the public URL and install command move with the name, and shelf, list and tag references follow the new identity.
 
-Skills are private drafts until you select **Publish publicly** and save. New written skills start Active. Publishing also puts the skill in the shared catalogue; publication and Active/Archived status are separate choices. A published skill has a public page at `https://reet.sh/username/skill-name`, with this install command:
+A new skill is a private draft that needs no username, and it stays off your machines until you switch on **On my machines**. That switch is the skill's Active/Archived status in your library, and publishing is a separate choice: **Publish…** asks for a permanent publishing username the first time, and puts the skill in the shared catalogue. A published skill has a public page at `https://reet.sh/username/skill-name`, with this install command:
 
 ```sh
 npx skills@1.7.4 add https://reet.sh/username/skill-name
@@ -252,7 +252,7 @@ npx skills@1.7.4 add https://reet.sh/username/skill-name
 
 The commands reet copies out name the `skills` CLI version reet itself runs and tests with. Use `npx skills add` before the URL; `npx https://…` alone is not a skills CLI command. Self-hosted instances use their own hostname. Scoped Agent Skills discovery endpoints below the public URL let the CLI download `SKILL.md` and all supporting files. You can also paste the URL or its install command into the shelf.
 
-Uncheck **Publish publicly** and save to unpublish, or delete the skill to remove its files. Both stop future downloads immediately; existing installations remain on users' machines. Disabled author accounts stop serving public skills. Publishing usernames cannot change or be reused after account deletion, so old links cannot be claimed by another account. Skill hosting follows the instance's normal write permissions; viewers cannot publish. Bundles live in `reet.db` and are covered by whole-instance database backups. Shelf JSON exports and personal shelf backups contain skill references, not authored bundles.
+Choose **Unpublish** in the skill's ⋯ menu, or delete the skill to remove its files. Both stop future downloads immediately; existing installations remain on users' machines. Disabled author accounts stop serving public skills. Publishing usernames cannot change or be reused after account deletion, so old links cannot be claimed by another account. Skill hosting follows the instance's normal write permissions; viewers cannot publish. Bundles live in `reet.db` and are covered by whole-instance database backups. Shelf JSON exports and personal shelf backups contain skill references, not authored bundles.
 
 ## Skills that fit the work
 

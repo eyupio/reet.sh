@@ -1,6 +1,6 @@
 // A written skill appears once on the Skills page, as yours, whether it is a
 // draft or published: writing it made it a library skill. The authoring page
-// names the machines for every skill.
+// says where each skill stands on the machines.
 import { chromium, expect } from '@playwright/test'
 import { openWorkspace, skill, skillRow, skillsPageOf } from './helpers/workspace.mjs'
 
@@ -12,7 +12,7 @@ const now = Date.now()
 const host = new URL(base).host
 const id = slug => `hosted/${host}/sam/${slug}`
 const asShelf = sk => ({ ...skill(sk.slug), id: id(sk.slug), source: `${host}/sam`, sourceType: 'hosted', slug: sk.slug, name: sk.slug, url: `${base}/sam/${sk.slug}`, description: sk.description, createdAt: now, updatedAt: now })
-const asHosted = (slug, published) => ({ slug, description: `${slug} description`, content: `---\nname: ${slug}\ndescription: ${slug} description\n---\nbody`, files: {}, published, createdAt: now, updatedAt: now })
+const asHosted = (slug, published) => ({ slug, description: `${slug} description`, content: `---\nname: ${slug}\ndescription: ${slug} description\n---\nbody`, files: {}, published, createdAt: now, updatedAt: now, status: 'active', itemId: `item-${slug}` })
 const scope = { id: 'dev-laptop-agents', host: 'dev-laptop', agent: 'agents', name: 'dev-laptop', skills: [], skillCount: 0, complete: true, scannedAt: now, lastSeen: now, os: 'linux', arch: 'amd64', version: 'test' }
 const sync = {
   environments: [scope],
@@ -26,12 +26,10 @@ try {
   if (run('one row and Machines')) {
     let hosted = [asHosted('reet-published', true), asHosted('reet-draft', false)]
     let shelf = [asShelf(hosted[0])]
-    const saveHosted = request => {
-      const body = request.postDataJSON()
-      hosted = hosted.map(item => item.slug === body.slug ? body : item)
-      shelf = shelf.filter(item => item.id !== id(body.slug))
-      if (body.published) shelf = [...shelf, asShelf(body)]
-      return body
+    const unpublish = () => {
+      hosted = hosted.map(item => ({ ...item, published: false }))
+      shelf = []
+      return { published: false, publicUrl: '' }
     }
     const { context, page, errors, state } = await openWorkspace(browser, {
       width: 1280, sync, hosting: { username: 'sam', prefix: 'reet-', skills: hosted },
@@ -39,8 +37,7 @@ try {
         '/api/skills': () => ({ skills: shelf, counts: { all: shelf.length, liked: 0, active: 0, archived: 0 } }),
         '/api/environments': { environments: [], machines: [] },
         '/api/v2/hosting': () => ({ username: 'sam', prefix: 'reet-', skills: hosted }),
-        '/api/v2/hosting/skills/reet-draft': saveHosted,
-        '/api/v2/hosting/skills/reet-published': saveHosted,
+        '/api/v2/skills/item-reet-published/publish': unpublish,
         '/api/v2/skills': request => skillsPageOf(hosted.map(h => skillRow(h.slug, { shelfId: h.published ? id(h.slug) : '', originKind: 'written', origin: '', yours: true, published: h.published, description: h.description })), new URL(request.url()).searchParams.get('status') || 'active'),
       },
     })
@@ -55,11 +52,14 @@ try {
     await expect(page.getByRole('heading', { name: /Your drafts/ })).toHaveCount(0)
 
     await page.goto(`${base}/hosting`)
-    await expect(page.getByText('Machines follow its library status. See Skills or Sync for progress.', { exact: false })).not.toHaveCount(0)
+    for (const slug of ['reet-published', 'reet-draft']) await expect(page.locator('a.skill').filter({ hasText: slug })).toContainText(/on .*machine/i)
 
-    await page.locator('.skill-choice').filter({ hasText: 'reet-published' }).click()
-    await page.locator('.publish input[type=checkbox]').uncheck()
-    await page.locator('.save-dock').getByRole('button', { name: 'Save draft', exact: true }).click()
+    await page.locator('a.skill').filter({ hasText: 'reet-published' }).click()
+    await expect(page.getByRole('switch', { name: 'On my machines' })).toBeChecked()
+    await page.getByRole('button', { name: 'More for reet-published' }).click()
+    await page.getByRole('menuitem', { name: 'Unpublish' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Unpublish' }).click()
+    await expect(page.locator('.page-heading')).toContainText('Draft')
     // Unpublished, it is still the one row.
     await page.goto(`${base}/skills`)
     await expect(page.locator('[data-skill="item-reet-published"]')).toHaveCount(1)
@@ -72,4 +72,4 @@ try {
 } finally {
   await browser.close()
 }
-console.log('Written skill record: each written skill once on the Skills page as yours, draft or published, and Machines on the authoring page.')
+console.log('Written skill record: each written skill once on the Skills page as yours, draft or published, and where it stands on the authoring page.')

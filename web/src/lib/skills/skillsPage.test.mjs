@@ -8,7 +8,7 @@ const compile = name => ts.transpileModule(readFileSync(new URL(name, import.met
 const dataUrl = code => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`
 const install = dataUrl(compile('../install.ts'))
 const page = await import(dataUrl(compile('./skillsPage.ts').replace(/(['"])\.\.\/install\1/, JSON.stringify(install))))
-const { arrivedOn, pausedSentence, savedSkillNotice, healthLine, toastText, focusAfterRemoval, deleteConfirm, onMachines, copyPrompt, installCommandFor, syncSentence, matchesSearch, historyWhat, historyLine, versionDay } = page
+const { arrivedOn, pausedSentence, healthLine, toastText, focusAfterRemoval, deleteConfirm, onMachines, copyPrompt, installCommandFor, syncSentence, matchesSearch, historyWhat, historyLine, versionDay } = page
 
 const h = (state, o = {}) => ({ state, pending: 0, total: 0, hosts: [], machines: [], ...o })
 const row = (o = {}) => ({ id: 'x', name: 'demo', description: 'Demo.', yours: false, published: false, hasCopy: true, origin: 'https://github.com/o/r', health: h('ok'), ...o })
@@ -203,13 +203,6 @@ test('matchesSearch finds what export finds', () => {
   for (const q of ['', '  ', 'bing', 'BING', 'toolkit/seo', 'webmaster tools', 'client sites', 'tag:seo', 'tag:SEO bing', 'tag:"research work"', 'tag:seo tag:"research work"']) yes(q)
   // A tag's name is found with tag:, not as a word; words are matched as one phrase, in order.
   for (const q of ['research', 'tools webmaster', 'tag:missing', 'tag:seo nothing-like-it', 'tag:research']) no(q)
-})
-
-test('a published skill is in the library as Active, not To test', () => {
-  assert.equal(savedSkillNotice(false, true), "Skill published. It's in your library as Active and goes to machines using Existing sync.")
-  assert.match(savedSkillNotice(true, true), /^Renamed and published\..* It's in your library as Active and goes to machines using Existing sync\.$/)
-  assert.equal(savedSkillNotice(false, false), 'Draft saved. Only you can see it.')
-  for (const renamed of [false, true]) for (const published of [false, true]) assert.doesNotMatch(savedSkillNotice(renamed, published), /To test/)
 })
 
 test('pausedSentence names a paused machine, or counts several, and says nothing when none is paused', () => {

@@ -24,6 +24,7 @@ machines-fleet
 list-panel
 machine-vm-host
 written-skill-record
+write-skill
 setups
 inbox
 admin-users

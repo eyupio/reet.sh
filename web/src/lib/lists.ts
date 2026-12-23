@@ -20,7 +20,7 @@ export function matchesListScope(list: SharedList, scope: string, ownerId: numbe
 }
 
 /** Every word of the search must appear, in any order. */
-const hasEveryWord = (text: string, query: string) => query.trim().toLowerCase().split(/\s+/).every((word) => text.toLowerCase().includes(word))
+export const hasEveryWord = (text: string, query: string) => query.trim().toLowerCase().split(/\s+/).every((word) => text.toLowerCase().includes(word))
 
 /** A search reads names, descriptions and owners. */
 export function matchesListSearch(list: SharedList, query: string): boolean {

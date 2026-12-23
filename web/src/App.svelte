@@ -780,9 +780,9 @@
     <p class="notice bad" role="alert">Could not check how this instance signs in. Reload the page to try again.</p>
   {:else if isHosting}
     {#await pages.Hosting()}
-      <RouteSkeleton variant="form" />
+      <RouteSkeleton variant="rows" />
     {:then { default: Page }}
-      <Page {canWrite} {timeZone} {dateFormat} />
+      <Page userId={currentUser?.id ?? 0} {canWrite} {timeZone} {dateFormat} />
     {:catch}
       <PageLoadError />
     {/await}

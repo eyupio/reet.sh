@@ -239,13 +239,6 @@ export function matchesSearch(row: Pick<SkillRow, 'name' | 'shelfId' | 'descript
   return [row.name, row.shelfId, row.description, row.notes].some(field => (field ?? '').toLowerCase().includes(needle))
 }
 
-/** What Write a skill says after a save: a published skill is in the library as Active, so it goes to machines using Existing sync. */
-export function savedSkillNotice(renamed: boolean, published: boolean): string {
-  const library = "It's in your library as Active and goes to machines using Existing sync."
-  if (renamed) return published ? `Renamed and published. The public URL and install command changed; existing installs are untouched. ${library}` : 'Renamed. Update any private links you shared.'
-  return published ? `Skill published. ${library}` : 'Draft saved. Only you can see it.'
-}
-
 /** When a skill came into the library, as the opened skill shows it beside where it came from: "12 Nov", with the year
  *  when it is not this year's; '' without a date. */
 export function arrivedOn(ts: number | undefined, now = Date.now()): string {

@@ -66,13 +66,11 @@ func (s *Store) CompareSharedSkillFilesFor(uid int64, agent string, at time.Time
 	return out, err
 }
 
-// followedFolders are the agents whose home skills folders follow the library:
-// managedFolders in internal/scan/reconcile.go.
-var followedFolders = []string{"agents", "claude", "cursor", "opencode"}
-
 // libraryFollow says what the connector's pass would do on a machine that
-// followed the library: activeSkill and the removals in
-// internal/scan/reconcile.go. A folder its last report leaves out is empty.
+// followed the library, as far as its last report can tell. A folder the
+// report leaves out is empty. A file, or a folder without a SKILL.md, is never
+// in a scan, but the pass moves one under an Active or removed skill's name to
+// the backups too.
 func libraryFollow(tx *sql.Tx, uid int64, agent string, at time.Time, paused bool) (LibraryFollow, error) {
 	out := LibraryFollow{State: "not_reported", Add: []string{}, Replace: []string{}, Remove: []LibraryFollowRemoval{}}
 	rows, err := tx.Query(`SELECT o.agent,o.project,o.received_at,o.skills,o.complete,COALESCE(sc.complete,0),sc.inventory_revision IS NOT o.inventory_revision
@@ -97,7 +95,7 @@ func libraryFollow(tx *sql.Tx, uid int64, agent string, at time.Time, paused boo
 			return out, err
 		}
 		total += len(skills)
-		if project != "" || !slices.Contains(followedFolders, folder) {
+		if project != "" || !slices.ContainsFunc(managedSkillFolders, func(m struct{ folder, agent string }) bool { return m.agent == folder }) {
 			continue
 		}
 		folders[folder] = map[string][]contentobs.Skill{}
@@ -147,6 +145,16 @@ func libraryFollow(tx *sql.Tx, uid int64, agent string, at time.Time, paused boo
 	if err != nil {
 		return out, err
 	}
+	lists := libraryFollowLists(desired, folders)
+	lists.State, lists.ReportedAt = out.State, out.ReportedAt
+	return lists, nil
+}
+
+// libraryFollowLists compares the skills in a machine's followed folders, by
+// agent and folded name, with the desired state, by the rules of activeSkill
+// and the removals in internal/scan/reconcile.go.
+func libraryFollowLists(desired DesiredState, folders map[string]map[string][]contentobs.Skill) LibraryFollow {
+	out := LibraryFollow{Add: []string{}, Replace: []string{}, Remove: []LibraryFollowRemoval{}}
 	// Claude Code keeps the name synced for itself, so the pass never touches it there.
 	reserved := func(folder, key string) bool { return folder == "claude" && key == "synced" }
 	known := map[string]bool{}
@@ -160,16 +168,16 @@ func libraryFollow(tx *sql.Tx, uid int64, agent string, at time.Time, paused boo
 			continue // the pass refuses it
 		}
 		add, replace := false, false
-		for _, folder := range followedFolders {
-			if reserved(folder, key) {
+		for _, m := range managedSkillFolders {
+			if reserved(m.agent, key) {
 				continue
 			}
-			held, there := folders[folder]
+			held, there := folders[m.agent]
 			switch copies := held[key]; {
 			case len(copies) == 0:
 				// The pass makes the shared folder, and Claude Code's and OpenCode's where that agent is, but never
 				// Cursor's: an empty one may not exist.
-				add = add || folder == "agents" || there && (folder != "cursor" || len(held) > 0)
+				add = add || m.agent == "agents" || there && (m.agent != "cursor" || len(held) > 0)
 			case len(copies) > 1 || !comparableObservation(copies[0]) || copies[0].Digest != want.Digest:
 				// The pass leaves an unreadable copy alone if it can read it and it matches. The report can't tell.
 				replace = true
@@ -183,9 +191,15 @@ func libraryFollow(tx *sql.Tx, uid int64, agent string, at time.Time, paused boo
 	}
 	for _, gone := range desired.Remove {
 		key := skillNameFold(gone.Name)
+		if known[key] {
+			continue
+		}
 		known[key] = true
-		if slices.ContainsFunc(followedFolders, func(folder string) bool { return !reserved(folder, key) && len(folders[folder][key]) > 0 }) {
-			out.Remove = append(out.Remove, LibraryFollowRemoval(gone))
+		for folder, held := range folders {
+			if !reserved(folder, key) && len(held[key]) > 0 {
+				out.Remove = append(out.Remove, LibraryFollowRemoval(gone))
+				break
+			}
 		}
 	}
 	for _, held := range folders {
@@ -196,7 +210,7 @@ func libraryFollow(tx *sql.Tx, uid int64, agent string, at time.Time, paused boo
 			}
 		}
 	}
-	return out, nil
+	return out
 }
 
 func compareSharedSkillFiles(tx *sql.Tx, uid int64, agent string, at time.Time, out *SharedSkillComparison) error {

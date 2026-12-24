@@ -298,6 +298,16 @@ func TestLibraryFollowNamesWhatWouldChange(t *testing.T) {
 			t.Fatalf("Archived synced in %s: %+v / %v", tc.folder, got.Library, err)
 		}
 	}
+	// The removal list ignores case in ASCII letters only, the pass in every letter.
+	for _, name := range []string{"École", "école"} {
+		if _, err := s.db.Exec(`INSERT INTO skill_removals(user_id,name,reason,created_at) VALUES(?,?,'archived',1)`, uid, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record(folders{"agents": {demo, notes, observed("école", other)}})
+	if got, err := s.CompareSharedSkillFilesFor(uid, a.ID, time.Now()); err != nil || len(got.Library.Remove) != 1 || !SameSkillName(got.Library.Remove[0].Name, "école") || got.Library.Leave != 0 {
+		t.Fatalf("one skill on the removal list twice: %+v / %v", got.Library, err)
+	}
 }
 
 func TestLibraryFollowSaysWhenItCannotCompare(t *testing.T) {

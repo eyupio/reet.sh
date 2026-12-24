@@ -59,7 +59,8 @@ says why, and **Try again** works once Skills has installed it. Such a skill
 that reaches a stage by a match, a tag or the crew's verify skills, rather than
 a pin, is attached only where the agent that will start the stage already reads
 it on the outcome's machine, and is otherwise left off as a skill that does not
-fit is. That agent is the stage's own, else its tier's in your crew, else the
+fit is. For pipelines in microVMs that is the machine that hosts them, as the
+microVMs are not made yet; each is checked for itself when a stage starts. That agent is the stage's own, else its tier's in your crew, else the
 outcome's. A pathway or the crew's verify skills can be saved with such a
 skill: the start checks whether it can be read. The pathway editor's skill
 shelf lists it, counting the few hundred bytes of the line that names its

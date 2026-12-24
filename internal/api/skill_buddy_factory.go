@@ -143,14 +143,11 @@ type stageWhere struct {
 // outcomeWhere is the stageWhere of an outcome started in project with tool.
 func (s *server) outcomeWhere(uid int64, project, tool string) stageWhere {
 	fp, err := s.st.FolderProjectFor(uid, project)
-	if err != nil || fp.Host == "" {
-		return stageWhere{tool: tool}
-	}
-	host, err := s.st.ResolveMachineHostFor(uid, fp.Host)
 	if err != nil {
 		return stageWhere{tool: tool}
 	}
-	return stageWhere{host: host, tool: tool}
+	// A project's Host is its machine's id, not its name.
+	return s.existingOutcomeWhere(uid, fp.Host, tool)
 }
 
 // existingOutcomeWhere is the stageWhere of a saved outcome.

@@ -6,7 +6,6 @@ import (
 
 	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/skillbuddy"
-	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
@@ -85,15 +84,16 @@ func (s *server) stageSkillReachOn(uid int64, host, tool, name string) string {
 	if host == "" {
 		return name + " needs its installed copy, and this outcome's machine is not one of your machines."
 	}
-	// The first folder an agent reads is its own; an OpenCode chat reads no other.
-	vm, there, err := s.st.VMSkillFor(uid, host, store.SkillFoldersReadBy(tool)[0], name)
+	vm, _, copies, err := s.st.VMSkillsFor(uid, host)
 	if err != nil {
 		return name + " needs its installed copy, and what that machine has installed could not be read. Try again."
 	}
-	if there {
-		return ""
-	}
 	if vm {
+		for _, c := range copies {
+			if strings.EqualFold(c.Name, name) && newSkillFolderAgents[c.Folder] == root {
+				return ""
+			}
+		}
 		// Skills shows no VM. One that goes on lacking the skill is likely from a template with no folder for its agent.
 		_, machine, _ := strings.Cut(host, ".")
 		return name + " is not installed for " + terminalproto.ToolName(tool) + " on " + host + " yet. Try again in a moment. If it is still not there, run reet agent vm prepare on " + machine + " and start a new outcome."

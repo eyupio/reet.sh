@@ -355,9 +355,14 @@ func TestAMatchedLargeSkillIsAttachedOnlyWhereItsAgentCanReadIt(t *testing.T) {
 	if code, _, raw := f.do(t, f.cookie, "PUT", "/api/v2/profile/skill-preferences", string(body)); code != 200 {
 		t.Fatalf("pin: %d %s", code, raw)
 	}
+	project, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: f.agent.ID, Dir: "/work/export"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	plan := func() []gaffer.OutcomeSession {
 		sessions := []gaffer.OutcomeSession{{Title: "Export", Prompt: "Add the export endpoint.", Criteria: []string{"It exports."}, Stages: []gaffer.OutcomeStageInput{{Kind: "code"}, {Kind: "review"}, {Kind: "pr"}}}}
-		f.srv.s.resolveStageSkills(f.uid, "Export the data", sessions, stageWhere{host: f.agent.Host, tool: "claude"})
+		// As a start does: the project names its machine by id.
+		f.srv.s.resolveStageSkills(f.uid, "Export the data", sessions, f.srv.s.outcomeWhere(f.uid, project.ID, "claude"))
 		return sessions
 	}
 	verifyOf := func(sessions []gaffer.OutcomeSession) gaffer.OutcomeStageInput {

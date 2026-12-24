@@ -103,8 +103,12 @@ func (s *server) hostedUsername(w http.ResponseWriter, r *http.Request) {
 	}
 	name := strings.ToLower(strings.TrimSpace(in.Username))
 	if err := s.st.ClaimPublishingUsername(s.uid(r), name); err != nil {
+		if errors.Is(err, store.ErrNamespaceTaken) {
+			writeErrCode(w, http.StatusConflict, errUsernameTaken, "username", err.Error(), "")
+			return
+		}
 		code := http.StatusBadRequest
-		if errors.Is(err, store.ErrNamespaceTaken) || errors.Is(err, store.ErrNamespaceSet) {
+		if errors.Is(err, store.ErrNamespaceSet) {
 			code = http.StatusConflict
 		}
 		writeErr(w, code, err.Error())

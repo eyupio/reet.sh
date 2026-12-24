@@ -50,9 +50,10 @@ export class Unsure extends Error {}
 /** What to say of a change that failed: why it was refused, or that nobody knows. */
 export const outcome = (e: unknown, refused: string, unknown: string) => (e instanceof Unsure ? `reet could not be reached, so ${unknown}` : `${refused}: ${reason(e)}`)
 
-/** How the Publish dialog's switch starts: on for a first publish, and as it is now for a skill that was public before. That one
- *  has a public place on the shelf for good. A skill whose row was not read, or that came from somewhere else, can't be told. */
-export const publishesOn = (row?: Pick<SkillRow, 'status' | 'shelfId'>) => row?.status === 'active' || !row?.shelfId.startsWith('hosted/')
+/** How the Publish dialog's switch starts for a skill that reet holds: on for a first publish, and as it is now for one that was
+ *  public before. That one has a public place on the shelf for good. Without a shelfId, as its row was not read, nobody knows, and
+ *  it starts as it is now. One that came from somewhere else can't be told either, and starts on. */
+export const publishesOn = (status: SkillRow['status'], shelfId = 'hosted/') => status === 'active' || !shelfId.startsWith('hosted/')
 
 /** What a skill says, under which name, and who gets it. */
 export type Version = Pick<HostedSkill, 'slug' | 'content' | 'files' | 'published' | 'status'>

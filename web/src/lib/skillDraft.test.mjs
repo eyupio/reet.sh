@@ -130,6 +130,10 @@ test('the save bar says where the text stands', () => {
   // Its new name went through before the words were refused.
   row({ ...theirs, moved: true, active: true }, `The new name is saved, but not your other changes. ${over('Saving over it puts your words on your machines.')}`, ['save'], 'warn')
   row({ moved: true }, 'Saved', ['publish'])
+  // It was taken off the machines for a publish that was then refused, whatever refused it.
+  row({ ...theirs, off: true }, `This skill is off your machines now. ${over('Saving replaces that version.')}`, ['save'], 'warn')
+  row({ dirty: true, off: true, failed: 'No connection' }, 'This skill is off your machines now. No connection', ['save', 'publish'], 'bad')
+  row({ off: true }, 'Saved', ['publish'])
   // This page's own change, which it had been told had failed.
   row({ dirty: true, news: 'ours', published: true }, 'Your last change did reach reet. Saving now puts your words on the public page.', ['update'], 'warn')
   row({ dirty: true, news: 'ours', active: true }, 'Your last change did reach reet. Saving now puts your words on your machines.', ['save'], 'warn')

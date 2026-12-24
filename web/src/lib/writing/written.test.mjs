@@ -96,11 +96,12 @@ test('what became of a change is said as far as it is known', () => {
 })
 
 test('publishing puts a skill on the machines the first time, and leaves it where it is after that', () => {
-  const placed = { status: 'archived', shelfId: 'hosted/reet.example/sam/tidy' }
-  assert.equal(publishesOn({ ...placed, shelfId: '' }), true)
-  assert.equal(publishesOn(placed), false)
-  assert.equal(publishesOn({ ...placed, status: 'active' }), true)
-  // One from somewhere else has a place on the shelf of its own, which says nothing of a publish; nor does a row not read.
-  assert.equal(publishesOn({ ...placed, shelfId: 'demo/toolkit/tidy' }), true)
-  assert.equal(publishesOn(undefined), true)
+  assert.equal(publishesOn('archived', ''), true)
+  assert.equal(publishesOn('archived', 'hosted/reet.example/sam/tidy'), false)
+  assert.equal(publishesOn('active', 'hosted/reet.example/sam/tidy'), true)
+  // One from somewhere else has a place on the shelf of its own, which says nothing of a publish.
+  assert.equal(publishesOn('archived', 'demo/toolkit/tidy'), true)
+  // Its row was not read, so nobody knows whether this is the first: it stays where it is.
+  assert.equal(publishesOn('archived'), false)
+  assert.equal(publishesOn('active'), true)
 })

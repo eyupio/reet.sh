@@ -56,8 +56,9 @@
   /** The skill as reet has it now, whatever its name, or else the one of this name; null when there is none. */
   async function newest(skill: HostedSkill | null, name: string) {
     behind = true
-    const { skills } = await getHosting()
+    const { skills, username: now } = await getHosting()
     behind = false
+    username = now // it may have been chosen in another tab, where the skill was then published
     return skills.find(other => !!skill?.itemId && other.itemId === skill.itemId) ?? skills.find(other => other.slug === name) ?? null
   }
   const put = (skill: HostedSkill, was = skill.slug) => (skills = [...skills.filter(other => other.slug !== skill.slug && other.slug !== was), skill])
@@ -213,12 +214,12 @@
   }
   function menuFor(skill: HostedSkill): MenuItem[] {
     return [
-      ...(skill.published ? [
+      ...(skill.published && username ? [
         { label: 'View public page', href: `/${username}/${skill.slug}`, newTab: true },
         { label: 'Copy install command', run: () => void copy('install command', skill, `npx ${SKILLS_CLI} add ${publicPage(skill)}`) },
         { label: 'Copy prompt', run: () => void copy('prompt', skill, copyPrompt({ name: skill.slug, description: skill.description, published: true, publicUrl: publicPage(skill) })) },
-        { label: 'Unpublish', run: () => (unpublishing = skill) },
       ] : []),
+      ...(skill.published ? [{ label: 'Unpublish', run: () => (unpublishing = skill) }] : []),
       { label: 'Delete skill', danger: true, run: () => (deleting = skill) },
     ]
   }

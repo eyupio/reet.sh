@@ -7,13 +7,16 @@
   import OnMachines from './OnMachines.svelte'
   import { answerLost, inTurn, reason } from './written'
 
-  let { name, username, files, on, onpublish, onclaimed, oncancel }: {
+  let { name, username, files, on, cancelLabel = 'Keep as a draft', onanswer, onpublish, onclaimed, oncancel }: {
     name: string
     username: string
     /** How many files go with the SKILL.md, or null when that could not be read. */
     files: number | null
-    /** How the switch starts: see publishesOn. */
+    /** How the switch stands. How it starts: see publishesOn. */
     on: boolean
+    cancelLabel?: string
+    /** The person used the switch. */
+    onanswer: (on: boolean) => void
     /** Resolves once this dialog is closed. Rejects when the skill was not published, with a sentence that says so. */
     onpublish: (onMachines: boolean) => Promise<void>
     /** The person has this username now. `username` follows it. */
@@ -24,8 +27,6 @@
   const id = $props.id()
   let typed = $state('')
   const wanted = $derived(typed.trim().toLowerCase())
-  // svelte-ignore state_referenced_locally
-  let machines = $state(on)
   let busy = $state(false)
   let claimed = false
   let problem = $state('')
@@ -48,17 +49,18 @@
       take(name)
       return true
     } catch (e) {
-      const status = (e as { status?: number }).status, lost = answerLost(e)
+      const { status, code } = e as { status?: number; code?: string }, lost = answerLost(e)
       if (status === 400) { problem = "That username can't be used. Choose another."; return false }
+      if (code === 'username-taken') { problem = 'That username is taken. Choose another.'; return false }
       if (!lost && status !== 409) { problem = `Your username is not set: ${reason(e)}`; return false }
-      // The name may be the person's all the same: taken by this press, or by one whose answer was lost.
+      // The person may have a username all the same: taken by this press, or by one whose answer was lost.
       const now = await getHosting().catch(() => null)
       if (now?.username) {
         take(now.username)
         if (now.username === name) return true
         problem = `Your username is ${now.username} already, and it can't be changed. Press Publish to go on with it.`
-      } else if (!now) problem = `reet could not be reached, so ${name} may or may not be your username now. Try again to find out.`
-      else problem = lost ? `Your username is not set: ${reason(e)}` : 'That username is taken. Choose another.'
+      } else if (now) problem = `Your username is not set: ${reason(e)}`
+      else problem = lost ? `reet could not be reached, so ${name} may or may not be your username now. Try again to find out.` : 'You have a username already, but reet could not be reached to show it. Try again.'
       return false
     }
   }
@@ -68,7 +70,7 @@
     busy = true
     problem = ''
     try {
-      if (username || await claim()) await onpublish(machines)
+      if (username || await claim()) await onpublish(on)
     } catch (e) {
       // Only what was done here is said here. The page says the rest, where the person can see what it is about.
       if (!claimed) oncancel()
@@ -100,10 +102,10 @@
       <li>Anyone can read and install the instructions{files === null ? ' and the files with them' : files ? ` and ${files}\u00a0${files === 1 ? 'file' : 'files'}` : ''}.</li>
       <li>You can unpublish it at any time.</li>
     </ul>
-    <OnMachines on={machines} {busy} words={machines ? 'Install it on every machine that follows your library' : 'Leave it off your machines'} onchange={to => (machines = to)} />
+    <OnMachines {on} {busy} words={on ? 'Install it on every machine that follows your library' : 'Leave it off your machines'} onchange={onanswer} />
     {#if username && problem}<p class="bad" role="alert">{problem}</p>{/if}
     <div class="foot" data-shell-foot>
-      <button type="button" class="btn quiet" disabled={busy} onclick={oncancel}>Keep as a draft</button>
+      <button type="button" class="btn quiet" disabled={busy} onclick={oncancel}>{cancelLabel}</button>
       <button class="btn primary" bind:this={button} aria-disabled={busy} aria-busy={busy}>{busy ? 'Publishing…' : 'Publish'}</button>
     </div>
   </form>

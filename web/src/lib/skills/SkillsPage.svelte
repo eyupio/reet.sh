@@ -222,8 +222,9 @@
   // The rows leave the tab in view for the other one.
   async function move(ids: string[], to: Tab) {
     const from = page.tab
-    await page.writePage(() => setSkillStatus(ids, to, from), from, ids)
-    if (openRow && ids.includes(openRow.id)) openAt = ''
+    const leaves = to !== from
+    await page.writePage(() => setSkillStatus(ids, to, from), from, leaves ? ids : [])
+    if (leaves && openRow && ids.includes(openRow.id)) openAt = ''
     void read(other(from), true)
     readAfterGrace()
   }
@@ -410,55 +411,59 @@
     } catch (e) {
       if (!isPublic || !(e instanceof ApiError) || e.code !== 'username-needed') refuse(e)
       const files = await getSkillContent(row.id).then(({ files }) => files.filter(file => file.path !== 'SKILL.md').length, () => null)
-      await new Promise<void>(done => { publishing = { row, files, username: '', status: row.status, order: shownOrder(), done } })
+      await new Promise<void>(done => { publishing = { row, files, username: '', on: publishesOn(row.status, row.shelfId), unsure: false, el: rowEl(row.id), order: shownOrder(), done } })
     }
   }
   // Publishing without a username: the dialog of Write a skill asks for one, and the row has its answer once that is closed.
-  // `status` is where the skill is by now: the dialog may have moved it, and then its row has left the tab.
-  let publishing = $state.raw<{ row: SkillRow; files: number | null; username: string; status: Tab; order: string[]; done: () => void } | null>(null)
+  // `on` is how its switch stands, and `unsure` that nobody knows whether the last press published the skill.
+  let publishing = $state.raw<{ row: SkillRow; files: number | null; username: string; on: boolean; unsure: boolean; el: HTMLElement | null; order: string[]; done: () => void } | null>(null)
   async function closePublish(text = '') {
-    const { row, status, order, done } = publishing!, moved = status !== row.status
+    const { row, unsure, el, order, done } = publishing!
     publishing = null
     done()
-    if (text || moved) say(text || `${row.name} is off your machines. It was not published.`)
-    if (moved) await refocus(order, [row.id], keepAct())
+    if (unsure) {
+      text = `reet could not be reached, so ${row.name} may or may not be published. This page shows which once reet answers.`
+      for (const { id } of TABS) void read(id, true)
+    }
+    if (text) say(text)
+    await tick()
+    // The row has the focus back by itself, unless it went to the other tab, or went and came back.
+    const now = rowEl(row.id)
+    if (!now) await refocus(order, [row.id], keepAct())
+    else if (now !== el) await focusRow(row.id, keepAct())
   }
-  // A change whose answer was lost: the row, when it was made all the same. Throws why it was not, or Unsure when reet can't
-  // be asked.
+  // After a change that failed: the row, when reet has it as asked all the same. Throws why it does not, or Unsure when nobody
+  // knows.
   async function madeAnyway(e: unknown, id: string, made: (row: SkillRow) => boolean) {
-    if (!answerLost(e)) throw e
-    const pages = await Promise.all(TABS.map(t => loadSkillsPage(t.id))).catch(() => { throw new Unsure() })
+    const pages = await Promise.all(TABS.map(t => loadSkillsPage(t.id))).catch(() => { throw answerLost(e) ? new Unsure() : e })
     const row = pages.flatMap(({ skills }) => skills).find(row => row.id === id)
     if (!row || !made(row)) throw e
     return row
   }
   async function publishAs(on: boolean) {
     const { row } = publishing!, status = on ? 'active' : 'archived'
-    const place = async () => {
-      try { await move([row.id], status) } catch (e) {
-        await madeAnyway(e, row.id, now => now.status === status)
-        openAt = ''
-        await Promise.all(TABS.map(t => read(t.id, true)))
-      }
-      publishing = { ...publishing!, status }
-    }
-    // Off the machines before it is public, and on them after: what the person did not send there does not get there.
-    if (!on && publishing!.status === 'active') try { await place() } catch (e) {
-      throw new Error(outcome(e, 'This skill was not published, as it could not be taken off your machines', 'this skill may or may not be on your machines. It was not published.'))
-    }
+    // Public first, so a refusal leaves the machines as they are: they follow these same files already.
     try {
       await setPublic(row, true).catch(async e => {
         const { published, publicUrl } = await madeAnyway(e, row.id, now => now.published)
         page.setRow(row.id, { published, publicUrl })
       })
     } catch (e) {
+      publishing = { ...publishing!, unsure: e instanceof Unsure }
       throw new Error(outcome(e, 'This skill was not published', 'this skill may or may not be published. Try again to find out.'))
     }
-    let more = 'Anyone can install it from its public page.'
-    if (on && publishing!.status === 'archived') try {
-      await place()
-      more = page.machines ? 'It is on its way to your machines too.' : 'It is Active now too.'
-    } catch (e) { more = outcome(e, 'It could not be put on your machines', 'it may or may not be on your machines.') }
+    publishing = { ...publishing!, unsure: false }
+    let more = status === row.status ? 'Anyone can install it from its public page.'
+      : on ? (page.machines ? 'It is on its way to your machines too.' : 'It is Active now too.')
+      : page.machines ? 'It is coming off your machines.' : 'It is Archived now.'
+    // Said whatever the row says: it may have been moved somewhere else since the dialog opened.
+    try {
+      await move([row.id], status).catch(async e => {
+        await madeAnyway(e, row.id, now => now.status === status)
+        if (status !== page.tab) openAt = ''
+        await Promise.all(TABS.map(t => read(t.id, true)))
+      })
+    } catch (e) { more = outcome(e, `It could not be ${on ? 'put on' : 'taken off'} your machines`, 'it may or may not be on your machines.') }
     await closePublish(`Published ${row.name}. ${more}`)
   }
   async function useVersion(row: SkillRow) {
@@ -903,8 +908,8 @@
 {/if}
 
 {#if publishing}
-  <PublishSkill name={publishing.row.name} username={publishing.username} files={publishing.files} on={publishesOn(publishing.row)}
-    onpublish={publishAs} onclaimed={username => (publishing = publishing && { ...publishing, username })} oncancel={() => void closePublish()} />
+  <PublishSkill name={publishing.row.name} username={publishing.username} files={publishing.files} on={publishing.on} cancelLabel="Cancel"
+    onanswer={on => (publishing = publishing && { ...publishing, on })} onpublish={publishAs} onclaimed={username => (publishing = publishing && { ...publishing, username })} oncancel={() => void closePublish()} />
 {/if}
 
 {#if reviewOpen}

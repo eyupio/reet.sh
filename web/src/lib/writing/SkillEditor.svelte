@@ -101,12 +101,12 @@
     const slug = short && prefix ? `${prefix}${short}` : short
     change({ slug, content: writeDraft(draft.content, { name: slug }) })
   }
-  // The prefix was changed on another page: a skill not saved yet takes the new one. One that is saved keeps its name, and the
-  // page says that it has no such prefix.
+  // The prefix was changed on another page: a skill not saved yet takes the new one, once the Publish dialog, which shows its
+  // address, is closed. One that is saved keeps its name, and the page says that it has no such prefix.
   // svelte-ignore state_referenced_locally
   let hadPrefix = prefix
   $effect(() => {
-    if (prefix === hadPrefix) return
+    if (publishing || prefix === hadPrefix) return
     const was = hadPrefix
     hadPrefix = prefix
     if (!skill && draft.slug.startsWith(was)) setName(draft.slug.slice(was.length))
@@ -121,6 +121,8 @@
   let news = $state<'' | 'theirs' | 'ours'>('')
   // The save that failed, or was stopped, had given the skill its new name by then.
   let moved = $state(false)
+  // It was taken off the machines for a publish that then failed, or was stopped.
+  let off = $state(false)
   // The last save wrote the skill again, as it had been deleted somewhere else.
   let revived = $state(false)
   // What it resolves to is the skill as saved, or null when it was not.
@@ -133,7 +135,7 @@
   let minutes = $state(0)
   $effect(() => { const timer = setInterval(() => minutes++, 30_000); return () => clearInterval(timer) })
   const ago = $derived.by(() => { void minutes; const age = elapsed(savedAt); return age === 'just now' ? age : `${age} ago` })
-  const saveState = $derived(saveBar({ published, active: skill?.status === 'active', saved: !!skill, dirty, busy: !!saving, failed, missing: missing?.says ?? '', news, moved, becomes: renaming ? draft.slug : '', revived, doubt }))
+  const saveState = $derived(saveBar({ published, active: skill?.status === 'active', saved: !!skill, dirty, busy: !!saving, failed, missing: missing?.says ?? '', news, moved, off, becomes: renaming ? draft.slug : '', revived, doubt }))
   const LABELS = { save: 'Save draft', publish: 'Publish…', update: 'Save and update public page', view: 'View public page' }
 
   const id = $props.id()
@@ -147,7 +149,7 @@
   /** Whether it can be sent. If not, the bar says why and the field to change has the focus. */
   function sendable(): boolean {
     failed = ''
-    moved = false
+    moved = off = false
     if (missing) { void focusOn(missing.field); return false }
     if (nameDiffers) failed = `SKILL.md says name: ${contentName}, but this skill is ${draft.slug}. Make them match to save: use the Match name button under the name, or edit the header.`
     else if (prefix && !draft.slug.startsWith(prefix) && draft.slug !== skill?.slug) failed = `Skill names must start with ${prefix}. Add the prefix or change it in Account → Profile.`
@@ -174,8 +176,9 @@
     saving = inTurn(() => send(sent, from))
     let saved: HostedSkill | null = null
     try { saved = await saving } finally { saving = null }
-    // A skill that reet had already keeps its place, whatever the save says. turn() sees to it itself.
-    if (saved && saved.status !== status && (publish ? saved.published : !from) && !turning) await place(saved, status)
+    // A skill that reet had already keeps its place, whatever the save says. turn() sees to it itself. A plain save takes nothing
+    // off the machines: it may have been put there somewhere else.
+    if (saved && saved.status !== status && (publish ? saved.published : !from && status === 'active') && !turning) await place(saved, status)
     await tick()
     // The button pressed may have gone with what it did.
     if (document.activeElement === document.body) bar?.focus()
@@ -275,12 +278,17 @@
     if (action !== 'publish') await save()
     else if (sendable()) {
       opener = document.activeElement as HTMLElement
-      publishing = { name: draft.slug, on: publishesOn(row && { ...row, status: on ? 'active' : 'archived' }) }
+      publishing = { name: draft.slug, on: !skill || publishesOn(on ? 'active' : 'archived', wasPublic ? undefined : row?.shelfId) }
     }
   }
 
-  // The Publish dialog is open, on the skill of this name, with its switch starting so.
+  // The Publish dialog is open, on the skill of this name, with its switch starting so unless the person has answered it before.
   let publishing = $state.raw<{ name: string; on: boolean } | null>(null)
+  // Their last answer, until a publish goes through or they use the page's own switch.
+  let answer = $state<boolean | null>(null)
+  // Its row may be from before a publish made here.
+  let wasPublic = false
+  $effect(() => { if (published) wasPublic = true })
   let opener: HTMLElement | null = null
   // Why the last publish failed, when there is nothing to see on the page before it is tried again.
   let unpublished = ''
@@ -292,13 +300,27 @@
   }
   async function publish(on: boolean) {
     await turned // a press on the page's own switch, before this one
-    // Off its machines before it has the words, so they never get there.
-    if (!on && skill?.status === 'active') try { await onstatus(skill, 'archived') } catch (e) {
-      failed = unpublished = outcome(e, 'This skill was not published, as it could not be taken off your machines', 'this skill may or may not be on your machines. It was not published.')
-      throw new Error(unpublished)
+    if (!skill && prefix !== hadPrefix) {
+      await closePublish() // which gives it the new name
+      failed = `Your prefix was changed, so this skill is ${draft.slug} now. It was not published.`
+      return
     }
-    await save({ on })
-    if (unpublished) throw new Error(unpublished)
+    let took = off
+    // Off its machines before it has the words, so they never get there.
+    if (!on && skill?.status === 'active') try {
+      await onstatus(skill, 'archived')
+      took = true
+    } catch (e) {
+      // One that was deleted is on no machine, and the save sees to the rest.
+      if (!(e instanceof ApiError && e.status === 404)) {
+        failed = unpublished = outcome(e, 'This skill was not published, as it could not be taken off your machines', 'this skill may or may not be on your machines. It was not published.')
+        throw new Error(unpublished)
+      }
+    }
+    const saved = await save({ on })
+    if (saved?.published) answer = null
+    else off = took
+    if (unpublished) throw new Error(saveState.says)
     await closePublish()
   }
 
@@ -321,6 +343,8 @@
     turning = true
     wanted = to
     refused = failed = ''
+    off = false
+    answer = null
     try {
       let target = skill
       if (saving) {
@@ -480,8 +504,8 @@
       {:else}<p><span role="status">{saveState.says}</span>{#if saveState.says === 'Saved'}{' '}<span>{ago}</span>{/if}</p>{/if}
       <div class="buttons">
         {#each saveState.actions as action (action)}
-          {#if action === 'view'}<a class="btn" href={`/${username}/${skill?.slug}`} target="_blank" rel="noopener noreferrer">{LABELS.view}</a>
-          {:else}
+          {#if action === 'view' && username}<a class="btn" href={`/${username}/${skill?.slug}`} target="_blank" rel="noopener noreferrer">{LABELS.view}</a>
+          {:else if action !== 'view'}
             <button type="button" class="btn" class:primary={action !== 'save'} aria-disabled={!!saving} aria-busy={!!saving && action !== 'publish'} onclick={() => press(action)}>{action === 'publish' ? LABELS.publish : news === 'theirs' ? 'Save over it' : renaming ? 'Rename and save' : LABELS[action]}</button>
           {/if}
         {/each}
@@ -491,7 +515,7 @@
 </div>
 
 {#if publishing}
-  <PublishSkill name={publishing.name} {username} files={Object.keys(draft.files).length} on={publishing.on} onpublish={publish} {onclaimed} oncancel={closePublish} />
+  <PublishSkill name={publishing.name} {username} files={Object.keys(draft.files).length} on={answer ?? publishing.on} onanswer={to => (answer = to)} onpublish={publish} {onclaimed} oncancel={closePublish} />
 {/if}
 {#if replacing !== null}
   <ConfirmDialog title="Replace what you have written?" body="The file takes the place of everything written here, which is not saved. Your supporting files stay." confirmLabel="Replace it" danger oncancel={() => (replacing = null)} onconfirm={() => replace(replacing!)} />

@@ -62,14 +62,20 @@ tasks 8, 9 and 10 of the [plan](../../superpowers/plans/2026-12-23-lists-setups-
   it, and so does the Skills page when `/publish` answers `username-needed`. With a username the Skills page keeps its own
   short confirm, which changes nothing about the machines.
 - Its switch is the person's answer to who gets the words. It starts on for a first publish and as the skill is now for one
-  that was public before: `publishesOn` tells by the row's `shelfId`, which is `hosted/…` for good after a first publish. A
-  row that was not read, or a skill that came from somewhere else, can't be told, and starts on.
-- Off in the dialog takes an active skill off the machines **before** the publish, and on puts it there **after**, by the
-  status route: `/publish` and a save never change the status of a skill that exists. When only that last step fails the
-  bar says that it is published and that it could not be put on the machines.
-- A username whose answer was lost, or that is refused with 409, is read again before anything is said: it may have been
-  taken by that very press. The dialog stays open only when a username was claimed and the publish then failed. Every other
-  failure closes it, so that the bar's sentence is read before Publish… can be pressed again.
+  that was public before: `publishesOn` tells by the row's `shelfId`, which is `hosted/…` for good after a first publish. When
+  the row was not read nobody knows which it is, and it starts as the skill is now. A skill that came from somewhere else
+  can't be told either, and starts on. An answer given in the editor's dialog is kept until a publish goes through.
+- In the editor, off takes an active skill off the machines **before** the publish, as the words are new, and on puts it there
+  **after**. The Skills page publishes first and sets the status once, after it: the machines follow those same files
+  already, and a refused publish moves nothing. Both use the status route: `/publish` and a save never change the status of a
+  skill that exists. What went through before a refusal is said with it, on the bar or the page.
+- A username whose answer was lost, or that is refused because one is set, is read again before anything is said: it may have
+  been taken by that very press. One that is another person's has the code `username-taken`, and nothing needs reading.
+- The dialog stays open only when a username was claimed and the publish then failed. Every other failure closes it, so that
+  the page's sentence is read before Publish… can be pressed again. Left after a publish nobody knows the end of, the Skills
+  page says so and reads both tabs.
+- What the dialog shows is what is published. A prefix changed in another tab waits until it is closed, and a publish pressed
+  in between is stopped, with the new name said.
 - A change whose answer was lost and could not be looked up is never told as a fact: `Unsure` and `outcome` in `written.ts`
   make the sentence, and the header leaves out Draft or Published until that is known.
 - The save bar moves up with the end of the page, and the toast rests above it wherever it is (`clearance` is measured from
@@ -79,8 +85,8 @@ tasks 8, 9 and 10 of the [plan](../../superpowers/plans/2026-12-23-lists-setups-
 
 - A script that sends no `updatedAt`, and a new skill from a page opened before this change, can still replace newer text.
 - A file with both kinds of line end gets one kind once its text is changed here.
-
 - Publish on the Skills page with a username does not look a lost answer up. Reading the page again shows what it is.
+- A skill renamed in another tab while the Skills page's dialog is open is published under its new name.
 
 **Still to come**, as in the plan: saving a setup from the browser, the Usage rules and page with
 Cline, Skill insights, docs and the last look.
@@ -93,9 +99,11 @@ touch targets at 320 px and 390 px. One skill was taken from draft to delete aga
 saved without a username, a file name refused, switched on and off, renamed, published, unpublished, deleted.
 
 For the Publish dialog, on its last build: `npm run check`, every unit test of the client, and the suites above with
-`account-profile`, `core-skills`, `skills-new` and `lists`. No Go changed. A real server with a new database and two accounts
+`account-profile`, `core-skills`, `skills-new` and `lists`. A real server with a new database and two accounts
 without a username: a first publish with the keyboard alone, a reserved and a taken name, published off the machines, a skill
-switched on in another tab and one deleted while the dialog was open, and a publish from the Skills page.
+switched on in another tab and one deleted while the dialog was open, and a publish from the Skills page. After its review:
+the skills, publishing, `phone-dialogs`, `setups` and `usage` suites again, the hosting tests of `internal/api`, and a real
+server with two tabs for a prefix changed under the dialog, a lost publish that was then left, and a machines read that failed.
 
 **Not checked:** the other browser suites, the rest of `internal/api`, the whole Go suite with `-race`, a real
 machine getting a written skill, a screen reader, Safari, Firefox or a real phone.

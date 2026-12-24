@@ -55,8 +55,13 @@ func TestHostedSkillsPublicationAndOwnership(t *testing.T) {
 	expect(alice.ID, "POST", "/api/v2/hosting/username", map[string]string{"username": "api"}, 400)
 	expect(alice.ID, "POST", "/api/v2/hosting/username", map[string]string{"username": "docs"}, 400)
 	expect(alice.ID, "POST", "/api/v2/hosting/username", map[string]string{"username": "alice"}, 200)
-	expect(bob.ID, "POST", "/api/v2/hosting/username", map[string]string{"username": "alice"}, 409)
-	expect(alice.ID, "POST", "/api/v2/hosting/username", map[string]string{"username": "new-name"}, 409)
+	// A page that can't read reet afterwards still knows whose name it is: only another person's has the code.
+	if body := expect(bob.ID, "POST", "/api/v2/hosting/username", map[string]string{"username": "alice"}, 409); !strings.Contains(body, `"code":"username-taken"`) {
+		t.Fatalf("a taken username: %s", body)
+	}
+	if body := expect(alice.ID, "POST", "/api/v2/hosting/username", map[string]string{"username": "new-name"}, 409); strings.Contains(body, "username-taken") {
+		t.Fatalf("a second username: %s", body)
+	}
 	expect(bob.ID, "POST", "/api/v2/hosting/username", map[string]string{"username": "bob"}, 200)
 	sk := store.HostedSkill{Content: "---\nname: reet-demo\ndescription: |\n  A hosted skill.\n---\n\nFollow these instructions. <script>alert(1)</script>\n", Files: map[string][]byte{"references/help.md": []byte("Supporting text"), "assets/data.bin": {0, 1, 255}}}
 	expect(alice.ID, "PUT", "/api/v2/hosting/skills/reet-demo", sk, 200)

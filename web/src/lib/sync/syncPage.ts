@@ -41,9 +41,12 @@ export function pageSentence(work: SkillWork, machines: number, notAutoSyncing =
   return /[.…]$/.test(text) ? text : `${text}.`
 }
 
+/** "118 Active skills go", for the lede. With none Active it gives no number. */
+export const activeGo = (active: number): string => `${active ? `${active} ` : ''}Active ${active === 1 ? 'skill goes' : 'skills go'}`
+
 /** The page's lede: the one rule, with how many skills it puts on each machine, and a paused machine said once. */
 export function ledeText(active: number, work: SkillWork): string {
-  const rule = `Your ${active} Active ${active === 1 ? 'skill goes' : 'skills go'} onto machines that follow your library. Archived ones come off those machines.`
+  const rule = `Your ${activeGo(active)} onto machines that follow your library. Archived ones come off those machines.`
   const paused = pausedSentence(work)
   return paused ? `${rule} ${paused.slice(0, -1)}, so reet leaves ${(work.paused ?? 0) > 1 ? 'their' : 'its'} skills as they are.` : rule
 }

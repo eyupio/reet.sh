@@ -776,7 +776,7 @@ try {
  // following the library nothing promises one.
  if (run('history words')) {
   for (const [status, machines, ask, done] of [
-   ['archived', 3, 'It stays off your machines; it goes on them when you restore it. The current version stays in history.', 'Put back the version from 3 Nov. It stays off your machines until you restore it.'],
+   ['archived', 3, 'It stays off machines that follow your library until you restore it. The current version stays in history.', 'Put back the version from 3 Nov. It stays off machines that follow your library until you restore it.'],
    ['active', 0, 'The current version stays in history.', 'Put back the version from 3 Nov.'],
    ['active', 3, 'It goes to machines that follow your library; the current version stays in history.', 'Put back the version from 3 Nov. Machines that follow your library get it when they next check in.'],
   ]) {

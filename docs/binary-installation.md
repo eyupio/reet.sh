@@ -49,18 +49,17 @@ curl -fsSL https://raw.githubusercontent.com/eyupio/reet.sh/main/scripts/install
 
 This verifies and installs the binary, saves the connection, asks for the
 enrolment code that page made (hidden input; it works once, for 15 minutes),
-enables skill sync and installs the native sync service. The machine keeps only
-its own id and secret, never a personal API token. It
-creates a shared skills folder on a blank machine, and one for an installed Claude Code or OpenCode. No browser needs to
-remain open.
+and installs the native background service. The machine keeps only its own id and
+secret, never a personal API token. No browser needs to remain open.
 
 A new machine starts in **Scan only**: reet lists the skills it finds there and
 installs none. To put your library on it, open it on **Machines** and choose
-**Follow library** on its **Skills** tab, which first says what it would change. To
-put only chosen skills there, add them to **Skills → Core skills**, set the machine
-to **Follow Core** and confirm them. A skill you write stays in reet until you
-switch on **On my machines**; machines that follow your library then install it,
-and its later versions, by themselves. See
+**Follow library** on its **Skills** tab, which first says what it would change and
+gives the command that lets reet change skills there, `reet agent allow-apply on`.
+To put only chosen skills there, add them to **Skills → Core skills**, set the
+machine to **Follow Core** and confirm them. A skill you write stays in reet until
+you switch on **On my machines**; machines that follow your library then install
+it, and its later versions, by themselves. See
 [Sync skills between machines](sync-skills-between-machines.md).
 
 Adding `--terminal` to that command also lets the site start sessions on the

@@ -17,7 +17,7 @@ const h = (state, over = {}) => ({state, pending:0, total:3, hosts:[], machines:
 
 // Every health state, the line it reads, its tone, and whether it offers Retry.
 const states = [
- ['ok', h('ok'), 'On all 3 machines', 'ok', false],
+ ['ok', h('ok'), 'On 3 machines', 'ok', false],
  ['installing', h('installing', {pending:2}), 'Installing on 2 of 3', 'work', false],
  ['removing', h('removing', {pending:1, hosts:['ThinkPad']}), 'Coming off ThinkPad', 'work', false],
  // Retry asks the machine it failed on to try it again on its next poll.

@@ -27,8 +27,10 @@ rest of reet went on saying that every machine follows the library. This is the
 
 **Worth knowing:**
 
-- `machines` on the Skills page counts the machines that follow the library, not all of them. So do "On all 3 machines" on
-  a skill's row and the question Add all asks.
+- `machines` on the Skills page counts the machines that follow the library, not all of them. So do "On 3 machines" on a
+  skill's row and the question Add all asks.
+- A delete promises a backup only where a machine that follows the library has the skill, so `onMachines` in
+  `web/src/lib/skills/skillsPage.ts` is false for any skill whose health is `off`, an Active one included.
 - **New on a machine** lists only what machines that follow the library reported.
 - The words for MCP tools are in `mcp/src/server.ts`. `internal/api/mcp_tools.json` and `docs/cli-reference.md` are
   generated; do not edit them by hand.
@@ -56,7 +58,7 @@ rest of reet went on saying that every machine follows the library. This is the
 its link check. On the built page: `machine-skill-review`, `machines-fleet`, `core-skills`, `machine-import`,
 `machine-vm-host`, `write-skill`, `skill-open`, `skill-card`, `skills-new`, `skills-prune`, `first-skills`, `community`,
 `lists`, `chat`, `terminal-organisation`, `sync-page`, `add-machine`, `first-machine`, `account-profile`, `session-board`, `navigation`,
-`supporting-nav` and `empty-states`. The changed places were looked at 390 px dark and 1440 px light.
+`supporting-nav`, `empty-states` and `written-skill-record`. The changed places were looked at 390 px dark and 1440 px light.
 
 **Not checked:** the other browser suites, Safari, Firefox, a real phone, a screen reader, and the page against a real
 machine with a large library.

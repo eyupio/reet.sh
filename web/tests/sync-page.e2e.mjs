@@ -93,6 +93,24 @@ try {
   passed.push('sentence')
  }
 
+ // With no machine following, the lede says how to choose one, with the way there.
+ if (run('none-follows')) {
+  for (const [active, go] of [[118, 'your 118 Active skills go'], [1, 'your 1 Active skill goes'], [0, 'your Active skills go']]) {
+   const w = world()
+   w.work = noWork
+   w.active = active
+   w.machines = [machine('a-think', 'ThinkPad', 'scan-only', {skillPolicy:'scan-only'}), machine('a-elite', 'Elitebook', 'backup-only', {skillPolicy:'backup-only'})]
+   const {context, page, errors} = await open({}, w)
+   await expect(page.getByRole('heading', {level:1})).toHaveText('No machine follows your library.')
+   const lede = page.locator('main .lede')
+   await expect(lede).toHaveText(`Choose Follow library on a machine's Skills tab in Machines, and ${go} on it.`)
+   await expect(lede.getByRole('link', {name:'Machines', exact:true})).toHaveAttribute('href', '/machines')
+   expect(errors).toEqual([])
+   await context.close()
+  }
+  passed.push('none-follows')
+ }
+
  // One row per machine, each with its line; what failed says why; the activity is newest first.
  if (run('rows')) {
   const {context, page, errors, state} = await open()

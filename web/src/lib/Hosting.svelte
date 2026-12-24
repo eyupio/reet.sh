@@ -445,7 +445,7 @@
 {#if deleting}
   {@const row = machines.get(deleting.itemId ?? '')}
   <ConfirmDialog title={`Delete ${deleting.slug}?`} confirmLabel="Delete skill" danger oncancel={() => (deleting = null)} onconfirm={remove}
-    body={`${(row && deleteConfirm([row])?.body) ?? 'This permanently deletes your writing and its supporting files, and takes the skill off your machines.'}${deleting.published ? ' Its public page and install command stop working; copies other people installed stay with them.' : ''}`} />
+    body={`${(row && deleteConfirm([row])?.body) ?? 'This permanently deletes your writing and its supporting files, and takes the skill off machines that follow your library.'}${deleting.published ? ' Its public page and install command stop working; copies other people installed stay with them.' : ''}`} />
 {/if}
 {#if unpublishing}
   <ConfirmDialog title={`Unpublish ${unpublishing.slug}?`} confirmLabel="Unpublish" oncancel={() => (unpublishing = null)} onconfirm={unpublish}

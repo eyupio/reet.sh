@@ -179,9 +179,9 @@ if [ -n "$server_url" ]; then
     # shellcheck disable=SC2086
     if "$install_dir/reet" agent service install $sync_only; then
       if [ -z "$sync_only" ]; then
-        printf 'Automatic startup is configured for skill sync and sessions.\n'
+        printf 'Automatic startup is configured for the reet agent and sessions.\n'
       else
-        printf 'Automatic startup is configured for skill sync.\n'
+        printf 'Automatic startup is configured for the reet agent.\n'
       fi
     else
       printf 'Native service setup was unavailable. Starting in the background; run reet agent run again after login or reboot.\n'

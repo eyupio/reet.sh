@@ -15,7 +15,7 @@ export function healthLine(h: SkillHealth, status?: SkillRow['status']): { text:
   const line = (text: string, tone: Tone, retry = false) => ({ text, tone, retry })
   switch (h.state) {
     case 'ok':
-      return line(h.total === 1 ? 'On 1 machine' : `On all ${h.total} machines`, 'ok')
+      return line(h.total === 1 ? 'On 1 machine' : `On ${h.total} machines`, 'ok')
     case 'installing':
       return line(`Installing on ${h.pending} of ${h.total}`, 'work')
     case 'removing':
@@ -38,7 +38,7 @@ export function healthLine(h: SkillHealth, status?: SkillRow['status']): { text:
       return line(h.reason || "Couldn't fetch the files", 'bad', !h.noRetry)
     case 'off':
       // An Active skill is off every machine only when none installs skills by itself now.
-      return line(status === 'active' ? 'No machine installs it by itself' : 'Off every machine', 'off')
+      return line(status === 'active' ? 'No machine installs it by itself' : 'Kept in reet', 'off')
     case 'untouched':
       return line(`Saved in reet, not installed. Still on ${where}.`, 'off')
     default:
@@ -118,14 +118,15 @@ export function focusAfterRemoval(order: string[], removed: string[]): string | 
 }
 
 /**
- * Whether a skill is on any machine: an Active one is, and so is an Archived one still coming off, or one reet is
- * copying or could not copy, which stays on its machine until it is deleted. A written one that is left alone was never
- * on them: the copy there is a skill of the machine's own by the same name, which a delete leaves too.
+ * Whether a skill is on, or on its way to, a machine that follows the library, where a delete takes it off and leaves a
+ * backup. An Active one is unless its health is `off`, when no machine follows. So is an Archived one still coming off,
+ * or one reet is copying or could not copy, which stays on its machine until it is deleted. A written one that is left
+ * alone was never on them: the copy there is a skill of the machine's own by the same name, which a delete leaves too.
  */
 export function onMachines(r: Pick<SkillRow, 'status' | 'health' | 'yours'>): boolean {
   // A written skill whose newer text could not be copied says so before how the older one is coming off.
   const stuck = r.health?.state === 'fetch-failed' && r.health.machines.some(m => m.state !== 'off')
-  return stuck || r.status !== 'archived' || (r.health?.state === 'untouched' ? !r.yours : ['removing', 'offline', 'failed', 'blocked', 'copying', 'copy-failed'].includes(r.health?.state))
+  return stuck || (r.status !== 'archived' && r.health?.state !== 'off') || (r.health?.state === 'untouched' ? !r.yours : ['removing', 'offline', 'failed', 'blocked', 'copying', 'copy-failed'].includes(r.health?.state))
 }
 
 function nameList(names: string[]): string {
@@ -143,26 +144,27 @@ export function deleteConfirm(rows: SkillRow[]): { title: string; body: string; 
   if (!written.length && !noCopy.length) return null
   const title = rows.length === 1 ? `Delete ${rows[0].name}?` : `Delete ${rows.length} skills?`
   const links = written.filter(r => r.published)
-  const backup = 'each machine keeps a backup for 30 days'
+  const following = 'machines that follow your library'
+  const backup = 'each keeps a backup for 30 days'
   const parts: string[] = []
   if (rows.length === 1) {
     if (written.length) parts.push('You wrote this one.')
     if (noCopy.length) parts.push('reet has no copy of this skill.')
     const writing = links.length ? 'your writing and its public link' : 'your writing'
-    const fromMachines = onMachines(rows[0]) ? `${links.length ? ',' : ''} and the skill from your machines; ${backup}` : ''
+    const fromMachines = onMachines(rows[0]) ? `${links.length ? ',' : ''} and the skill from ${following}; ${backup}` : ''
     if (written.length && noCopy.length) parts.push(`Deleting removes ${writing}${fromMachines}.`)
     else if (written.length) parts.push(`Deleting it removes ${writing}${fromMachines}.`)
-    else if (onMachines(rows[0])) parts.push(`Deleting removes it from your machines; ${backup}.`)
-    else parts.push("Deleting removes it. It's already off your machines.")
+    else if (onMachines(rows[0])) parts.push(`Deleting removes it from ${following}; ${backup}.`)
+    else parts.push('Deleting removes it.')
   } else {
     if (written.length) parts.push(`You wrote ${nameList(written.map(r => r.name))}.`)
     if (noCopy.length) parts.push(`reet has no copy of ${nameList(noCopy.map(r => r.name))}.`)
     // Only the skills on a machine come off one, and only those leave a backup there.
     const on = rows.filter(onMachines)
     const along = !written.length ? '' : links.length ? `, along with your writing and the public links of ${nameList(links.map(r => r.name))}` : ', along with your writing'
-    if (on.length === rows.length) parts.push(`Deleting removes them from your machines${along}; ${backup}.`)
-    else if (on.length) parts.push(`Deleting removes them${along}. ${nameList(on.map(r => r.name))} ${on.length === 1 ? 'comes' : 'come'} off your machines; ${backup}.`)
-    else parts.push(`Deleting removes them${along}. They're already off your machines.`)
+    if (on.length === rows.length) parts.push(`Deleting removes them from ${following}${along}; ${backup}.`)
+    else if (on.length) parts.push(`Deleting removes them${along}. ${nameList(on.map(r => r.name))} ${on.length === 1 ? 'comes' : 'come'} off ${following}; ${backup}.`)
+    else parts.push(`Deleting removes them${along}.`)
   }
   return { title, body: parts.join(' '), writtenConfirmed: written.length > 0, noCopyConfirmed: noCopy.length > 0 }
 }

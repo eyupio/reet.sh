@@ -9,7 +9,7 @@ const dataUrl = code => `data:text/javascript;base64,${Buffer.from(code).toStrin
 const install = dataUrl(compile('../install.ts'))
 const skills = dataUrl(compile('../skills/skillsPage.ts').replace(/(['"])\.\.\/install\1/, JSON.stringify(install)))
 const page = await import(dataUrl(compile('./syncPage.ts').replace(/(['"])\.\.\/skills\/skillsPage\1/, JSON.stringify(skills))))
-const { ago, groupActivity, activityText, machineLine, pageSentence, ledeText, reachText, copyKindLabel, copyDiffText, differingOwnCopy } = page
+const { activeGo, ago, groupActivity, activityText, machineLine, pageSentence, ledeText, reachText, copyKindLabel, copyDiffText, differingOwnCopy } = page
 
 const now = Date.UTC(2026, 10, 19, 12, 0, 0)
 const min = 60_000, hour = 60 * min, day = 24 * hour
@@ -40,6 +40,10 @@ test('the page says one sentence', () => {
 test('the lede counts the Active skills and names a paused machine', () => {
   assert.equal(ledeText(118, work()), "Your 118 Active skills go onto machines that follow your library. Archived ones come off those machines.")
   assert.equal(ledeText(1, work({ paused: 1, pausedHost: 'build-box' })), "Your 1 Active skill goes onto machines that follow your library. Archived ones come off those machines. Sync is paused on build-box, so reet leaves its skills as they are.")
+  // The same count ends the lede when no machine follows; a new library has none to count.
+  assert.equal(activeGo(118), '118 Active skills go')
+  assert.equal(activeGo(1), '1 Active skill goes')
+  assert.equal(activeGo(0), 'Active skills go')
 })
 
 test('each machine has a line for its state', () => {

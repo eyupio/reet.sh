@@ -12,7 +12,7 @@
   import { describeError } from '../contentReview'
   import { formatWhen } from '../time'
   import { REMOVE_MACHINE_BODY } from '../machines'
-  import { activityText, ago, agoInText, andList, differingOwnCopy, groupActivity, ledeText, machineLine, pageSentence, reachText } from './syncPage'
+  import { activeGo, activityText, ago, agoInText, andList, differingOwnCopy, groupActivity, ledeText, machineLine, pageSentence, reachText } from './syncPage'
 
   // Sync: one sentence for every machine, a row per machine and what the machines did lately. A machine set to Follow
   // library does so unless it is paused; the mode is chosen on Machines. A machine that failed a skill offers Retry,
@@ -50,6 +50,7 @@
   const machines = $derived(data?.machines ?? [])
   const notAutoSyncing = $derived(machines.filter(machine => machine.skillPolicy && machine.skillPolicy !== 'legacy').length)
   const title = $derived(data ? pageSentence(data.work, machines.length, notAutoSyncing) : 'Sync')
+  const noneFollows = $derived(machines.length > 0 && notAutoSyncing === machines.length)
   const lede = $derived(data ? (machines.length ? ledeText(data.active, data.work) : 'New machines start in Scan only. Choose a skill mode in Machines.') : '')
   const activity = $derived(groupActivity(data?.activity ?? []))
 
@@ -164,7 +165,9 @@
   })
 </script>
 
-<PageHeader group="Machines" {title} {lede} {sections} sectionsLabel="Machines">
+{#snippet choose()}Choose Follow library on a machine's Skills tab in <a href="/machines">Machines</a>, and your {activeGo(data?.active ?? 0)} on it.{/snippet}
+
+<PageHeader group="Machines" {title} lede={noneFollows ? choose : lede} {sections} sectionsLabel="Machines">
   <!-- Software is an action beside the title, as on Machines. -->
   {#snippet actions()}{#if accounts && canWrite}<button type="button" class="btn software" onclick={() => (softwareOpen = true)}>Software</button>{/if}{/snippet}
 </PageHeader>

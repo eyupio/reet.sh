@@ -20,7 +20,7 @@
   onMount(()=>{let disposed=false;if(terminals&&accounts&&canWrite)void import('./terminal/TerminalWorkspace.svelte').then(module=>{if(!disposed)TerminalView=module.default}).catch(()=>{if(!disposed)error='Could not load the terminal workspace. Refresh this page to retry.'});return()=>{disposed=true}})
 </script>
 {#snippet header(tools: Snippet)}
-  <PageHeader group="Machines" groupHref={focus ? '/machines' : undefined} title={focus || "Machines"} lede={focus ? "Inspect this machine's install locations and health, or continue in its terminal." : "The computers and servers your agents run on. Reet keeps their skills in sync."}
+  <PageHeader group="Machines" groupHref={focus ? '/machines' : undefined} title={focus || "Machines"} lede={focus ? "Inspect this machine's install locations and health, or continue in its terminal." : "The computers and servers your agents run on. Choose on each one's Skills tab what reet does with its skills."}
     sections={[{ label: 'Inventory & connection', href: '/machines', current: true }, { label: 'Sync', href: '/sync', current: false }]} sectionsLabel="Machines">
     <!-- Software is an action, not a place: beside the title at every width, so a phone does not open the folded menu first. -->
     {#snippet actions()}{#if accounts && canWrite}<button type="button" class="btn software" onclick={() => (softwareOpen = true)}>Software</button>{/if}{@render tools()}{/snippet}

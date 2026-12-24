@@ -19,7 +19,7 @@ try {
    await expect(page.getByLabel('Add a skill',{exact:true})).toBeVisible()
    await expect(page.getByRole('link',{name:'Sync all machines'}), `no Sync all machines at ${width}px`).toHaveCount(0)
    await expect(page.getByRole('button',{name:'Sync all machines'}), `no Sync all machines at ${width}px`).toHaveCount(0)
-   await expect(page.locator('main .lede')).toHaveText('Everything Active goes on each machine that follows your library. Archive a skill to keep it here and off your machines. Delete it to remove it from reet.')
+   await expect(page.locator('main .lede')).toHaveText('Everything Active goes on each machine that follows your library. Archive a skill to keep it here and off those machines. Delete it to remove it from reet.')
    // The line about the machines opens Sync, which reads them as this line does.
    await expect(page.locator('main .sync-chip')).toHaveText('No machine follows your library')
    await expect(page.getByRole('link',{name:'No machine follows your library'})).toHaveAttribute('href','/sync')

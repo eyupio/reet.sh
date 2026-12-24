@@ -69,7 +69,7 @@ reet agent run
 
 `--env` is the name you will see in the UI. Use a name you recognise, such as `hetzner-vps` or `studio`.
 
-`--allow-apply` is optional and off by default. It lets this machine execute sync plans that a person approves in the web UI. Without it, scans and previews still work, but remote apply reports a failure without changing files. You can change it later with `reet agent allow-apply on` or `off` on the machine. Only the machine itself can turn it on.
+`--allow-apply` is optional and off by default. It lets reet install and remove skills on this machine. A new machine starts in Scan only, so nothing changes until you choose **Follow library** on its **Skills** tab in **Machines**. Without it, the machine still reports its skills and nothing on it is changed. You can change it later with `reet agent allow-apply on` or `off` on the machine. Only the machine itself can turn it on.
 
 Keep `reet agent run` under your usual process supervisor if it should survive logout. `reet agent status` and `reet doctor` help when it does not report in.
 

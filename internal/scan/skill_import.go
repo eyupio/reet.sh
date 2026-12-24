@@ -290,7 +290,7 @@ func runAgentSkillImport(args []string, in io.Reader, out io.Writer, version str
 		return errors.New("invalid import receipt; resolve the original request ID before another import")
 	}
 	if *bundle == "" {
-		fmt.Fprintf(out, "Imported as Archived. Nothing was installed or removed.\nRestore it on the Skills page to install it on your machines.\nBundle: %s\nRevision: %s\n", result.Bundle.ID, result.Revision.ID)
+		fmt.Fprintf(out, "Imported as Archived. Nothing was installed or removed.\nRestore it on the Skills page to install it on machines that follow your library.\nBundle: %s\nRevision: %s\n", result.Bundle.ID, result.Revision.ID)
 		return nil
 	}
 	fmt.Fprintf(out, "Imported privately. Bundle: %s\nRevision: %s\n", result.Bundle.ID, result.Revision.ID)

@@ -482,7 +482,11 @@ func runAgentInput(args []string, in io.Reader, out io.Writer, version string) e
 			}
 		}
 		fmt.Fprintf(out, "Enrolled %s. Private configuration: %s\nRun reet agent run --config %q to report this machine's skills. Remote apply enabled: %t\n", c.Host, *config, *config, c.AllowApply)
-		fmt.Fprintln(out, "A new machine starts in Scan only, so no skills change yet. To have it follow your library, choose Follow library on its Skills tab in Machines.")
+		fmt.Fprint(out, "A new machine starts in Scan only, so no skills change yet. To have it follow your library, choose Follow library on its Skills tab in Machines.")
+		if !c.AllowApply {
+			fmt.Fprintf(out, " Then run reet agent allow-apply on --config %q here.", *config)
+		}
+		fmt.Fprintln(out)
 		if !*skipTerminalSetup {
 			OfferTerminalHostSetup(TerminalSetupOptions{Config: *config, Version: version}, in, out)
 			// A second local opt-in, asked only where the first was given.

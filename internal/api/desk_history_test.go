@@ -162,3 +162,39 @@ func TestDeskDeleteWithShellsForgetsEndedPane(t *testing.T) {
 		}
 	}
 }
+
+// A lost shell leaves Sessions when its pane closes or its desk is deleted, and its machine is still asked to remove the
+// pane's history after that.
+func TestALostShellLeavesSessionsAndItsPaneHistoryGoes(t *testing.T) {
+	for _, closing := range []bool{true, false} {
+		f := launchAPIFixture(t, reopenCaps(true, true))
+		session := startShell(t, f)
+		id, version := reopenDesk(t, f, "shell", session, "")
+		caps, err := f.st.RemoteCapabilitiesFor(f.uid, f.agent.ID)
+		if err == nil {
+			err = f.st.ObserveTerminalStateFor(f.uid, f.agent.ID, session, caps.Generation, terminalproto.Lost, nil)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		var code int
+		var raw string
+		if closing {
+			code, _, raw = f.do(t, f.cookie, "PATCH", "/api/v2/desks/"+id, map[string]any{"expect": version, "doc": map[string]any{"tabs": []any{}}})
+			if code == 200 {
+				code, _, raw = f.do(t, f.cookie, "POST", "/api/v2/terminal/sessions/"+session+"/end", map[string]any{"requestId": terminalbroker.ID(), "removeHistory": false, "factoryOutcome": "", "forgetDesk": true})
+			}
+		} else {
+			code, _, raw = f.do(t, f.cookie, "DELETE", "/api/v2/desks/"+id, map[string]any{"expect": version, "endSessions": true})
+		}
+		if code != 200 {
+			t.Fatal(code, raw)
+		}
+		if ends := f.sentEnds(); len(ends) != 1 || !ends[0].ForgetDesk {
+			t.Fatalf("closing %v: ends %+v", closing, ends)
+		}
+		if archived, err := f.st.TerminalArchivedFor(f.uid, session); err != nil || !archived {
+			t.Fatalf("closing %v: still in Sessions (%v)", closing, err)
+		}
+	}
+}

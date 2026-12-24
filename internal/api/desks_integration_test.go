@@ -472,6 +472,53 @@ func TestReopenFolderGone(t *testing.T) {
 	}
 }
 
+// A desk shell never reaches Home or Sessions: not while it is lost in its pane, not once a reopen has replaced it, and
+// not the shell of a reopen that never started.
+func TestReopenLeavesNoDeskShellInTheListing(t *testing.T) {
+	f := launchAPIFixture(t, reopenCaps(true, true))
+	lose := func(id string) {
+		t.Helper()
+		caps, err := f.st.RemoteCapabilitiesFor(f.uid, f.agent.ID)
+		if err == nil {
+			err = f.st.ObserveTerminalStateFor(f.uid, f.agent.ID, id, caps.Generation, terminalproto.Lost, nil)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	offDesk := func(when string) {
+		t.Helper()
+		list, err := f.st.TerminalSessionsForListing(f.uid, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range list {
+			if !s.OnDesk {
+				t.Errorf("%s, Home lists %q (%s)", when, s.Title, s.State)
+			}
+		}
+	}
+	old := startShell(t, f)
+	id, version := reopenDesk(t, f, "shell", old, "/home/tester/app")
+	lose(old)
+	offDesk("while the shell is lost")
+
+	code, out, raw := f.do(t, f.cookie, "POST", reopenPath(id), map[string]any{"expect": version})
+	if code != 200 {
+		t.Fatal(code, raw)
+	}
+	offDesk("after the reopen")
+
+	lose(out["session"].(map[string]any)["id"].(string))
+	f.reply = func(terminalproto.Create) terminalproto.Body {
+		return terminalproto.Result{Code: terminalproto.LaunchFailed, Detail: terminalproto.FolderGone}
+	}
+	if code, out, raw := f.do(t, f.cookie, "POST", reopenPath(id), map[string]any{"expect": version + 1}); code != 409 || out["code"] != "folder_gone" {
+		t.Fatal(code, raw)
+	}
+	offDesk("after a reopen that failed")
+}
+
 // A machine without desk-shell-v1 is sent no desk reference: the folder goes
 // as Dir under shell-dir-v1, and without that either it is refused.
 func TestReopenOnOlderMachine(t *testing.T) {

@@ -10,7 +10,7 @@ What changed.
 - `start=<request id>` in the address opens a start on its session's page: `SessionScreen` with `starting`, and `StartView` and
   `StartDetails` where the chat and the context panel will be. Its row is in the sidebar, in the place of its session's.
 - `UserBubble.svelte` is the chat's own message, moved out of `ChatPane` so that a start's prompt is drawn by the same code.
-- The server archives the session of a create that its machine refused, just before the start fails (`archiveRefused`).
+- The server archives the session of a create that its machine refused, just before the start fails (`unlistRefused`).
 - A start in a new microVM names the saved project that it was asked for, as `askedProjectId`, until it has its own.
 
 Worth knowing.
@@ -34,9 +34,13 @@ Worth knowing.
   repository. The sidebar has the row under that name, and in its own project's group once that is listed.
 - The id of a Try again is kept (`retries` in `TerminalWorkspace`). When its answer is lost and the old start is gone, the page
   reads that id, or finds it in the listing, before it says that reet no longer holds the start.
-- A create on record as `failed` with the code `not_found` was not refused: that is what an observed `lost` or `ended` writes. Its
-  session stays listed, as it can come back, and the failed start goes on naming it (`askedSession`), for the page to show one row.
-  So a session that a start names need not run: only `started` says that it did.
-- An agent's start may ask twice, the second time without the starred effort. The first, refused, is archived too when the second
-  starts.
-- The clean-up of microVMs counts every session on one as use of it, also those out of history (`newestSessionOn`).
+- A start names the session it asked for whatever became of it, unless its machine refused (`askedSession`), for the page to show
+  one row. So a session that is named need not run: only `started` says that it did. A create on record as `failed` with
+  `not_found` was not refused: that is what an observed `lost` or `ended` writes, and its session stays listed.
+- An agent's start may ask twice, the second time without the starred effort. The first leaves the list as the second is asked
+  for, and `plan.again` is then the second, which the start names and is uncertain about.
+- An agent, Gaffer or a machine is told that a session did not start when its machine answered with a refusal the broker has no
+  error for, or with a lost session: such a start counted as started before. When the create was never answered they are told that
+  the agent may have started, or they would ask for a second one.
+- The clean-up of microVMs counts every session on one as use of it, also those out of history (`NewestTerminalSessionOn`), and
+  keeps a microVM whose sessions cannot be read.

@@ -20,7 +20,7 @@
   import FleetPlanMeters from '../FleetPlanMeters.svelte'
   import { onAttentionChanged } from '../attentionSignal'
   import CopyButton from '../CopyButton.svelte'
-  import { createTerminal, folderProjectList, machineHealth, readiness, sessionHref, terminalFleet, terminalSessions, updateFolderProject, type FolderProject, type HealthResponse, type LaunchRequest, type TerminalMachine, type TerminalSession } from './api'
+  import { answerStart, createTerminal, dismissStart, folderProjectList, machineHealth, readiness, sessionHref, stopStart, terminalFleet, terminalSessions, updateFolderProject, type FolderProject, type HealthResponse, type LaunchRequest, type SessionStart, type TerminalMachine, type TerminalSession } from './api'
   import type { ProjectColour } from '../projectColour'
   import { projectRunning, sessionTabTitle } from '../home'
   import { offDesks, type DeskRef } from '../home/deskSessions'
@@ -29,6 +29,9 @@
   import TerminalPane, { type TerminalActions } from './TerminalPane.svelte'
   import MachineList from './MachineList.svelte'
   import StartPage from './StartPage.svelte'
+  import StartSteps from './StartSteps.svelte'
+  import { startRefusal, type StartAction } from './starts'
+  import { watchStart } from './watchStart'
   import StatusBar from './StatusBar.svelte'
   import CommandPalette from './CommandPalette.svelte'
   import { toolItems, toolKeys, type PaletteItem } from './palette'
@@ -108,6 +111,9 @@
   let projects = $state<FolderProject[] | undefined>()
   let selectedAgent = $state(new URLSearchParams(location.search).get('agent') || '')
   let selectedSession = $state(new URLSearchParams(location.search).get('session') || '')
+  // A start the server runs (start=<id>), whose steps stand where its session will.
+  let selectedStart = $state(new URLSearchParams(location.search).get('start') || '')
+  let startView = $state.raw<SessionStart>(), startLost = $state(''), startBusy = $state(false), startReads = $state(0)
   // The machine card's Open terminal action (?open=1) is read before remember() rewrites the address, and acted on once.
   const openTerminalIntent = wantsOpenTerminal(location.search)
   const openTerminalLinkedSession = new URLSearchParams(location.search).has('session')
@@ -322,7 +328,36 @@
     }
   }
 
-  function remember() { const url=new URL(location.href);if(!selectedAgent&&!selectedSession&&!url.searchParams.has('view'))return;url.searchParams.set('view','terminal');url.searchParams.delete('theatre');url.searchParams.delete('open');url.searchParams.delete('from');if(openingTerminal)url.searchParams.set('new','shell');else url.searchParams.delete('new');if(selectedAgent)url.searchParams.set('agent',selectedAgent);else url.searchParams.delete('agent');if(selectedSession)url.searchParams.set('session',selectedSession);else url.searchParams.delete('session');history.replaceState(null,'',url) }
+  function remember() { const url=new URL(location.href);if(!selectedAgent&&!selectedSession&&!url.searchParams.has('view'))return;url.searchParams.set('view','terminal');url.searchParams.delete('theatre');url.searchParams.delete('open');url.searchParams.delete('from');if(openingTerminal)url.searchParams.set('new','shell');else url.searchParams.delete('new');if(selectedAgent)url.searchParams.set('agent',selectedAgent);else url.searchParams.delete('agent');if(selectedSession)url.searchParams.set('session',selectedSession);else url.searchParams.delete('session');if(!selectedStart)url.searchParams.delete('start');history.replaceState(null,'',url) }
+  function showStart(view:SessionStart){
+    if(view.requestId!==selectedStart)return
+    startLost=''
+    const before=startView?.requestId===view.requestId?startView:undefined
+    // A read that was asked for before a press may come after its answer, and is the older of the two.
+    if(before&&view.now<before.now)return
+    // Only a read has what the start was asked with. The answer to a press does not, and leaves it as it was.
+    startView=view.launch||!before?view:{...view,launch:before.launch,images:before.images,messages:before.messages}
+  }
+  $effect(()=>{
+    void startReads
+    if(!selectedStart)return
+    const watching=new AbortController()
+    watchStart(selectedStart,{signal:watching.signal,onview:showStart,ongone:()=>{selectedStart='';startView=undefined;startLost='';remember()},onlost:e=>{startLost=e instanceof TerminalError&&e.status<500?startRefusal(e):'reet cannot be reached. Trying again…'}})
+    return()=>watching.abort()
+  })
+  async function actOnStart(action:StartAction){
+    const id=selectedStart
+    startBusy=true;error=''
+    try{
+      if(action==='stop')showStart(await stopStart(id))
+      else if(action==='answer'&&startView?.pause)showStart(await answerStart(id,startView.pause.kind))
+      else if(action==='dismiss'){await dismissStart(id);location.assign('/sessions?view=terminal');return}
+    }catch(e){
+      // One that has moved on meanwhile, as in another tab, is read again and shows what became of it.
+      if(!(e instanceof TerminalError&&['start_not_held','start_ended','start_too_late','pause_over'].includes(e.code||'')))error=startRefusal(e)
+    }
+    startBusy=false;startReads++
+  }
   onMount(()=>{
     const showSession=(event:Event)=>{
       if(!(event instanceof CustomEvent)||typeof event.detail!=='string')return
@@ -346,7 +381,7 @@
     if(sessionLive(selectedSession)){followSeen=selectedSession;return}
     if(followOn&&follow&&followSeen===selectedSession)goFollow()
   })
-  function chooseSession(item: TerminalSession) { openingTerminal='';selectedAgent=item.agentId;selectedSession=item.id;title=creations[selectedAgent]?.title||'Shell';error='';folderNote='';remember();sidePanel.closeDrawer() }
+  function chooseSession(item: TerminalSession) { openingTerminal='';selectedStart='';startView=undefined;startLost='';selectedAgent=item.agentId;selectedSession=item.id;title=creations[selectedAgent]?.title||'Shell';error='';folderNote='';remember();sidePanel.closeDrawer() }
   // Open terminal on a machine (?open=1) is one action: join a usable session, or start one plain shell. It runs once,
   // after the first listing read, and never on a deep link that already names a session.
   function openTerminalFromCard(){
@@ -406,7 +441,7 @@
       if(removedAfterClose&&selectedSession===selectionBeforeRefresh){selectedSession='';remember()}
       if(nextHealth.data){health=nextHealth.data;receivedAt=performance.now();elapsed=0}
       const openingAgent = firstLoad && !selectedSession ? openingTerminal : ''
-      if(firstLoad&&!selectedSession&&!openingAgent)selectedSession=listed.find(item=>item.agentId===selectedAgent&&item.state==='running')?.id||''
+      if(firstLoad&&!selectedSession&&!openingAgent&&!selectedStart)selectedSession=listed.find(item=>item.agentId===selectedAgent&&item.state==='running')?.id||''
       remember()
       if(firstLoad)openTerminalFromCard()
       if(openingAgent)void openMachineTerminal(openingAgent)
@@ -1004,6 +1039,8 @@
             {/if}
           {/key}
         </SessionScreen>
+      {:else if selectedStart}
+        <div class="start-stage">{#if startView}<StartSteps start={startView} frame={startView.structured ? 'card' : 'terminal'} project={projects?.find(p => p.id === (startView?.launch?.projectId || startView?.projectId))?.name} busy={startBusy} lost={startLost} onact={action => void actOnStart(action)} />{:else if startLost}<div class="empty" role="status"><p>{startLost}</p></div>{/if}</div>
       {:else}
         <StartPage heading={startWords.heading} lede={startWords.lede} ondetails={selectedAgent && !selectedSession && setup ? () => detailsOpen = true : undefined} running={resumeSessions} rows={machineList} {machines} {sessionsOn} health={healthIssue ? undefined : health} now={serverNow} {starting}
           factory={!!$gafferChatEntry} agentOff={accountActive >= SESSIONS_PER_ACCOUNT} hostOf={agent => known.find(item => item.agentId === agent)?.host || 'Unavailable machine'}
@@ -1083,6 +1120,7 @@ reet agent service install</pre><CopyButton text={'reet agent stop\nreet agent s
   .details-toggle{display:inline-flex;align-items:center;gap:7px;min-height:30px;padding:4px 10px;font-size:14px;border-color:var(--line-soft);background:none;color:var(--muted)}.details-toggle[aria-expanded=true]{color:var(--ink);background:var(--tint)}
   .link::before{content:'';display:inline-block;width:7px;height:7px;margin-right:6px;border-radius:50%;background:var(--muted)}.link[data-live]::before{background:var(--status-working)}.approvals.yolo{color:var(--warn)}
   .workspace-body{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);flex:1;min-height:0;position:relative}.workspace-body.docked{grid-template-columns:var(--panel-width) 8px minmax(0,1fr)}.workspace-body.docked .workspace-main{border-left:1px solid var(--line-soft)}.terminal-stage{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden}.terminal-stage :global(.pane:not(.maximised)){flex:1;min-height:0;border:0;border-radius:0;box-shadow:none}.empty{display:flex;flex-direction:column;align-items:center;justify-content:safe center;text-align:center;padding:24px;flex:1;min-height:0;overflow:auto;color:var(--muted)}.empty-icon{font:500 2.2rem var(--mono);color:var(--accent-text)}.empty .unread-why{color:var(--bad);overflow-wrap:anywhere}.empty[role=status] p{max-width:60ch}.empty h2{font:500 1.6rem var(--serif);color:var(--ink);margin:12px 0}.empty>p{font-size:0.875rem;max-width:55ch;margin:0 0 20px}.create-form{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;width:100%;text-align:left;align-items:start}.create-form label{display:grid;gap:6px;font-size:0.875rem}.create-form input,.create-form select{width:100%;min-width:0}.create-form p{grid-column:1/-1;font-size:0.875rem;color:var(--muted);line-height:1.5;margin:0 0 16px;font-variant-numeric:tabular-nums}.workspace-notice{margin:0;padding:8px 12px;background:var(--tint);font-size:0.875rem;flex-shrink:0;display:flex;align-items:center;gap:8px;justify-content:space-between}.workspace-notice button{border:0;background:none;text-decoration:underline;cursor:pointer;white-space:nowrap;color:inherit;font:inherit}.bad{color:var(--bad)}.dialog-copy,.setup-notice p,.shortcut-help p{font-size:0.875rem;color:var(--muted);line-height:1.6;margin:0}.setup-notice{border:1px solid var(--line);border-left:3px solid var(--accent);padding:12px;border-radius:8px}.setup-notice pre{font-size:0.875rem;white-space:pre-wrap;overflow-wrap:anywhere}h3{font-size:0.875rem;margin:0 0 8px}.shortcut-help p+p{margin-top:8px}
+  .start-stage{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;align-items:center;padding:clamp(14px,2.5vw,24px)}
   .creation-error{color:var(--bad)!important}
 
   .end-options{display:grid;gap:12px;margin-top:16px;font-size:0.875rem}.end-options .option{display:grid;gap:4px}.end-options label{display:flex;align-items:flex-start;gap:8px;line-height:1.5;cursor:pointer}.end-options input{flex:none;width:16px;height:16px;min-height:0;margin:2px 0 0;padding:0;border:0;background:none;accent-color:var(--accent)}.end-options p,.end-options a{margin:0;font-size:0.875rem;line-height:1.6;color:var(--muted)}.end-options p{margin-left:24px}.end-options a{justify-self:start;color:var(--accent-text)}.factory-end{margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:8px}.factory-end legend{padding:0 4px;font-size:0.875rem;font-weight:600;overflow-wrap:anywhere}.factory-end .option+.option{margin-top:8px}

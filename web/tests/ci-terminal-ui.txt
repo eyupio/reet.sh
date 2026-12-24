@@ -56,6 +56,7 @@ start-agent
 start-agent-source
 terminal-start
 open-terminal
+start-page
 terminal-workspace
 terminal-lifecycle
 terminal-organisation

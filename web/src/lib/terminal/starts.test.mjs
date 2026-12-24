@@ -1,0 +1,234 @@
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import ts from 'typescript'
+
+const compile = name => ts.transpileModule(readFileSync(new URL(name, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
+const asURL = source => `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
+const apiURL = asURL(compile('./api.ts'))
+const launch = compile('../agentLaunch.ts')
+  .replace("from './catalogue'", `from '${asURL(compile('../catalogue.ts'))}'`)
+  .replace("from './clineSource'", `from '${asURL(compile('../clineSource.ts'))}'`)
+const api = await import(apiURL)
+const s = await import(asURL(compile('./starts.ts').replace("from '../agentLaunch'", `from '${asURL(launch)}'`).replace("from './api'", `from '${apiURL}'`)))
+
+const start = (over = {}) => ({ requestId: 'r1', state: 'starting', by: 'browser', title: 'Fix it', tool: 'opencode', where: 'vm', structured: true, machine: { agentId: 'm1', host: 'studio' }, steps: [], canStop: true, canRetry: false, canCopy: false, createdAt: 1000, now: 2000, ...over })
+const vm = { agentId: 'v1', host: 'quiet-fox.studio' }
+const step = (name, state, over = {}) => ({ name, state, ...over })
+
+test('the Machine step', () => {
+  const fresh = start(), made = start({ vm })
+  assert.equal(s.stepText(fresh, step('machine', 'waiting')), 'A new reet microVM on studio')
+  assert.equal(s.stepText(fresh, step('machine', 'running', { stage: 'vm' })), 'Starting a reet microVM on studio…')
+  assert.equal(s.stepText(fresh, step('machine', 'running', { stage: 'connect' })), 'Waiting for the microVM to connect…')
+  assert.equal(s.stepText(fresh, step('machine', 'done')), 'A reet microVM is running on studio')
+  assert.equal(s.stepText(made, step('machine', 'done')), 'quiet-fox is running on studio')
+  const machine = start({ where: 'machine' })
+  assert.equal(s.stepText(machine, step('machine', 'waiting')), 'studio')
+  assert.equal(s.stepText(machine, step('machine', 'running')), 'Reaching studio…')
+  assert.equal(s.stepText(machine, step('machine', 'done')), 'studio is connected')
+})
+
+test('the Code step', () => {
+  const github = start({ repo: 'eyupio/reet.sh', from: 'github' })
+  assert.equal(s.stepText(github, step('code', 'waiting')), 'Clone eyupio/reet.sh')
+  assert.equal(s.stepText(github, step('code', 'running', { stage: 'clone' })), 'Cloning eyupio/reet.sh from GitHub…')
+  assert.equal(s.stepText(github, step('code', 'done')), 'eyupio/reet.sh is cloned')
+  const copy = start({ from: 'folder' })
+  assert.equal(s.stepText(copy, step('code', 'waiting'), 'site'), 'Copy site')
+  assert.equal(s.stepText(copy, step('code', 'waiting')), 'Copy the folder')
+  assert.equal(s.stepText(copy, step('code', 'running', { stage: 'clone' }), 'site'), 'Copying site…')
+  assert.equal(s.stepText(copy, step('code', 'running')), 'Copying the folder…')
+  assert.equal(s.stepText(copy, step('code', 'done'), 'site'), 'site is copied')
+  assert.equal(s.stepText(copy, step('code', 'done')), 'The folder is copied')
+  const there = start({ where: 'machine' })
+  assert.equal(s.stepText(there, step('code', 'waiting'), 'site'), 'Open site')
+  assert.equal(s.stepText(there, step('code', 'waiting')), 'Open the folder')
+  assert.equal(s.stepText(there, step('code', 'running', { stage: 'worktree' }), 'site'), 'Making a worktree…')
+  assert.equal(s.stepText(there, step('code', 'running', { stage: 'resolving' }), 'site'), 'Opening site…')
+  assert.equal(s.stepText(there, step('code', 'running')), 'Opening the folder…')
+  assert.equal(s.stepText(there, step('code', 'done'), 'site'), 'site is ready')
+  assert.equal(s.stepText(there, step('code', 'done')), 'The folder is ready')
+})
+
+test('the Skills and Agent steps, a shell, and a step that failed or asks', () => {
+  const one = start(), told = start({ launch: { prompt: 'Fix it' } })
+  assert.equal(s.stepText(one, step('skills', 'waiting')), 'Fetch your skills')
+  assert.equal(s.stepText(one, step('skills', 'running')), 'Fetching your skills…')
+  assert.equal(s.stepText(one, step('skills', 'done')), 'Your skills are there')
+  assert.equal(s.stepText(one, step('skills', 'skipped')), 'Started without your skills')
+  assert.equal(s.stepText(told, step('agent', 'waiting')), 'Start OpenCode and send your prompt')
+  assert.equal(s.stepText(one, step('agent', 'waiting')), 'Start OpenCode')
+  assert.equal(s.stepText(one, step('agent', 'running', { stage: 'confirming' })), 'Waiting for OpenCode to answer…')
+  assert.equal(s.stepText(one, step('agent', 'running', { stage: 'starting' })), 'Starting OpenCode…')
+  assert.equal(s.stepText(one, step('agent', 'done')), 'OpenCode is running')
+  const shell = start({ tool: '' })
+  assert.equal(s.stepText(shell, step('shell', 'waiting')), 'Start the terminal')
+  assert.equal(s.stepText(shell, step('shell', 'running')), 'Starting the terminal…')
+  assert.equal(s.stepText(shell, step('shell', 'done')), 'The terminal is running')
+  assert.equal(s.stepText(start({ sentence: 'No room.' }), step('code', 'failed')), 'No room.')
+  assert.equal(s.stepText(start({ pause: { kind: 'yolo', sentence: 'No YOLO here.', until: 1 } }), step('agent', 'paused')), 'No YOLO here.')
+  assert.equal(s.stepText(start({ sentence: 'The clone stays.' }), step('agent', 'stopped')), 'Start OpenCode')
+})
+
+test('heading, pill and sidebar line', () => {
+  const ready = start({ state: 'started', endedAt: 73_000, steps: [step('machine', 'done'), step('code', 'done'), step('skills', 'done'), step('agent', 'done')], vm })
+  const words = [
+    [start(), 'Getting OpenCode ready', 'Starting'],
+    [start({ state: 'paused' }), 'Getting OpenCode ready', 'Needs an answer'],
+    [start({ state: 'stopping' }), 'Stopping…', 'Stopping'],
+    [start({ state: 'failed' }), 'OpenCode did not start', 'Not started'],
+    [start({ state: 'stopped' }), 'Stopped before OpenCode started', 'Stopped'],
+    [ready, 'Ready in 1 min 12 s. microVM, code, skills and OpenCode.', ''],
+  ]
+  for (const [one, heading, pill] of words) {
+    assert.equal(s.startHeading(one), heading)
+    assert.equal(s.startWord(one), pill)
+  }
+  assert.equal(s.startHeading(start({ state: 'failed', uncertain: true })), 'reet lost touch with studio')
+  assert.equal(s.startHeading(start({ state: 'failed', tool: '' })), 'The terminal did not start')
+  assert.equal(s.startWord(start({ state: 'failed', uncertain: true })), 'Lost touch')
+  assert.equal(s.startLine(start({ state: 'failed', uncertain: true })), 'Lost touch')
+
+  const running = (name, over) => start({ ...over, steps: [step(name, 'running')] })
+  assert.equal(s.startLine(running('machine')), 'Starting · microVM')
+  assert.equal(s.startLine(running('machine', { where: 'machine' })), 'Starting · machine')
+  assert.equal(s.startLine(running('code', { repo: 'a/b' })), 'Starting · cloning')
+  assert.equal(s.startLine(running('code', { from: 'folder' })), 'Starting · copying')
+  assert.equal(s.startLine(running('code')), 'Starting · code')
+  assert.equal(s.startLine(running('skills')), 'Starting · skills')
+  assert.equal(s.startLine(running('agent')), 'Starting · agent')
+  assert.equal(s.startLine(running('shell', { tool: '' })), 'Starting · terminal')
+  assert.equal(s.startLine(start({ state: 'paused' })), 'Needs an answer')
+  assert.equal(s.startLine(start({ state: 'stopping' })), 'Stopping')
+  assert.equal(s.startLine(start({ state: 'failed' })), 'Not started')
+  assert.equal(s.startLine(start({ state: 'stopped' })), '')
+  assert.equal(s.startLine(ready), '')
+})
+
+test('times', () => {
+  assert.equal(s.clock(27_400), '0:27')
+  assert.equal(s.clock(3_909_000), '1:05:09')
+  assert.equal(s.clock(-5000), '0:00')
+  assert.equal(s.took(21_900), '21 s')
+  assert.equal(s.took(72_000), '1 min 12 s')
+  assert.equal(s.took(3_840_000), '1 h 4 min')
+  assert.equal(s.stepTime(step('code', 'waiting'), 9000), '')
+  assert.equal(s.stepTime(step('code', 'done', { began: 1000, ended: 22_000 }), 99_000), '21 s')
+  assert.equal(s.stepTime(step('code', 'running', { began: 1000 }), 28_400), '0:27')
+})
+
+test('the ready line names what was made', () => {
+  const done = steps => start({ state: 'started', where: 'machine', endedAt: 22_000, steps })
+  assert.equal(s.readyLine(done([step('machine', 'done'), step('code', 'done'), step('agent', 'done')])), 'Ready in 21 s. code and OpenCode.')
+  assert.equal(s.readyLine(done([step('machine', 'done'), step('skills', 'skipped'), step('agent', 'done')])), 'Ready in 21 s. OpenCode.')
+})
+
+test('what can be done with a start', () => {
+  const actions = over => s.startActions(start({ canStop: false, ...over }))
+  const failed = over => actions({ state: 'failed', canRetry: true, ...over })
+  assert.deepEqual(actions({ canStop: true }), ['stop'])
+  assert.deepEqual(actions({}), [])
+  assert.deepEqual(actions({ state: 'paused', canStop: true, pause: { kind: 'skills' } }), ['answer', 'stop'])
+  assert.deepEqual(failed({ canCopy: true }), ['retry', 'copy', 'change', 'dismiss'])
+  assert.deepEqual(failed({ uncertain: true }), ['retry', 'sessions', 'dismiss'])
+  assert.deepEqual(failed({ uncertain: true, canRetry: false }), ['sessions', 'dismiss'])
+  for (const code of ['project_exists', 'tool_not_installed', 'acp_trust_required', 'prompt_too_long', 'yolo_not_allowed', 'yolo_refused', 'tool_unavailable', 'no_chat_for_tool', 'launch_option_unsupported', 'launch_option_needs_update']) {
+    assert.deepEqual(failed({ code }), ['change', 'dismiss'], code)
+  }
+  assert.deepEqual(failed({ canRetry: false }), ['change', 'dismiss'])
+  assert.deepEqual(actions({ state: 'failed', by: 'mcp' }), ['dismiss'])
+  assert.deepEqual(actions({ state: 'stopped' }), ['change', 'dismiss'])
+  assert.deepEqual(actions({ state: 'stopped', by: 'machine' }), ['dismiss'])
+  assert.deepEqual(actions({ state: 'started' }), [])
+  assert.deepEqual(actions({ state: 'stopping' }), [])
+})
+
+test('a start and its session are one row', () => {
+  const session = id => ({ id })
+  const starts = ['starting', 'failed', 'started', 'stopped'].map(state => start({ requestId: state, state, session: { id: `s-${state}` } }))
+  const rows = s.startRows(starts, [session('s-starting'), session('s-failed'), session('s-started'), session('other')])
+  assert.deepEqual(rows.starts.map(one => one.requestId), ['starting', 'failed'])
+  assert.deepEqual(rows.sessions.map(one => one.id), ['s-started', 'other'])
+})
+
+test('the stand-in session', () => {
+  const stand = s.standIn(start({ vm, projectId: 'p1' }))
+  assert.equal(stand.id, 'start:r1')
+  assert.equal(stand.state, 'creating')
+  assert.equal(stand.agentId, 'v1')
+  assert.equal(stand.title, 'Fix it')
+})
+
+test('why a start was refused', () => {
+  const refused = (status, code, message) => s.startRefusal(new api.TerminalError(status, message, code))
+  assert.equal(refused(429, 'start_limit', 'Too many starts.'), 'Too many starts.')
+  assert.equal(refused(503, 'server_closing', 'reet is closing.'), 'reet is closing.')
+  assert.equal(refused(409, 'project_limit', 'You have 100 projects.'), 'You have 100 projects.')
+  assert.equal(refused(409, 'launch_unsupported', 'raw'), 'Update reet on that machine to start agents.')
+  assert.equal(refused(401, 'start_limit', 'raw'), "You've been signed out. Sign in again to continue.")
+  assert.equal(s.startRefusal(new TypeError('failed to fetch')), "That didn't reach reet. Check your connection, then try again.")
+})
+
+// fetchReplying stubs fetch with one answer and records every request.
+function fetchReplying(status, body) {
+  const calls = []
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, init, headers: new Headers(init.headers) })
+    return new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+  }
+  return calls
+}
+
+test('the listing carries starts, from a server that has them', async () => {
+  let calls = fetchReplying(200, { sessions: [1], starts: [2] })
+  assert.deepEqual(await api.terminalInventory(undefined, 'a b'), { sessions: [1], starts: [2] })
+  assert.equal(calls[0].url, '/api/v2/terminal/sessions?session=a%20b')
+  fetchReplying(200, { sessions: [1] })
+  assert.deepEqual(await api.terminalInventory(), { sessions: [1], starts: [] })
+  assert.deepEqual(await api.terminalSessions(), [1])
+})
+
+test('the calls of a start', async () => {
+  let calls = fetchReplying(202, {})
+  await api.postStart({ agentId: 'm1', requestId: 'r1', title: 'T', where: 'vm', repo: 'a/b', from: 'github', images: 2, tool: 'claude', prompt: 'two words', dir: '', yolo: false, structured: true })
+  assert.equal(calls[0].url, '/api/v2/terminal/starts')
+  assert.deepEqual(JSON.parse(calls[0].init.body), { agentId: 'm1', requestId: 'r1', title: 'T', cols: 100, rows: 30, tool: 'claude', prompt: 'two words', structured: true, where: 'vm', repo: 'a/b', from: 'github', images: 2 })
+  const sent = async (run, method, path, body) => {
+    calls = fetchReplying(200, {})
+    await run()
+    assert.equal(calls[0].url, `/api/v2/terminal/starts/${path}`)
+    assert.equal(calls[0].init.method, method)
+    assert.deepEqual(calls[0].init.body && JSON.parse(calls[0].init.body), body)
+    assert.equal(calls[0].init.credentials, 'same-origin')
+  }
+  await sent(() => api.readStart('r1'), undefined, 'r1', undefined)
+  // The server takes only a JSON POST, even with nothing in it.
+  await sent(() => api.stopStart('r1'), 'POST', 'r1/stop', {})
+  await sent(() => api.answerStart('r1', 'yolo'), 'POST', 'r1/answer', { pause: 'yolo' })
+  await sent(() => api.retryStart('r1', 'r2'), 'POST', 'r1/retry', { requestId: 'r2' })
+  await sent(() => api.retryStart('r1', 'r2', 'folder'), 'POST', 'r1/retry', { requestId: 'r2', from: 'folder' })
+  await sent(() => api.dismissStart('r1'), 'POST', 'r1/dismiss', {})
+  await sent(() => api.messageStart('r1', 'm1', 'hello'), 'POST', 'r1/messages', { id: 'm1', text: 'hello' })
+})
+
+test("a start's pictures go and come as bytes", async () => {
+  const image = new Blob(['png'], { type: 'image/png' })
+  let calls = fetchReplying(204)
+  await api.putStartImage('r1', 0, image)
+  assert.equal(calls[0].url, '/api/v2/terminal/starts/r1/images/0')
+  assert.equal(calls[0].init.method, 'PUT')
+  assert.equal(calls[0].init.body, image)
+  assert.equal(calls[0].headers.get('Content-Type'), 'image/png')
+  fetchReplying(429, { error: 'Two images are already uploading.', code: 'upload_busy' })
+  await assert.rejects(api.putStartImage('r1', 1, image), e => e instanceof api.TerminalError && e.code === 'upload_busy' && e.status === 429)
+  calls = fetchReplying(200, 'bytes')
+  assert.equal(await (await api.startImage('r1', 3)).text(), '"bytes"')
+  assert.equal(calls[0].url, '/api/v2/terminal/starts/r1/images/3')
+})
+
+test('an id and an address', () => {
+  assert.match(api.newStartId(), /^[0-9a-f]{32}$/)
+  assert.notEqual(api.newStartId(), api.newStartId())
+  assert.equal(api.startHref(start()), '/sessions?view=terminal&agent=m1&start=r1')
+})

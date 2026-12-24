@@ -106,6 +106,17 @@ export async function terminalRequest(path: string, init: RequestInit = {}): Pro
   }
   return response
 }
+async function uploadRefusal(response: Response): Promise<TerminalError> {
+  let message = 'The terminal connection is unavailable.', code: string | undefined, detail: string | undefined, field: string | undefined
+  try {
+    const body = await response.json()
+    if (typeof body?.error === 'string' && body.error) message = body.error
+    if (typeof body?.code === 'string' && body.code) code = body.code
+    if (typeof body?.detail === 'string' && body.detail) detail = body.detail
+    if (typeof body?.field === 'string' && body.field) field = body.field
+  } catch { /* fixed fallback */ }
+  return new TerminalError(response.status, message, code, detail, field)
+}
 /** Upload one image body as sent by the browser. It never goes through
  *  terminalRequest, which forces a JSON Content-Type on every body. */
 export async function terminalUpload(session: string, image: Blob, signal?: AbortSignal): Promise<{ path: string; reference: string }> {
@@ -117,18 +128,7 @@ export async function terminalUpload(session: string, image: Blob, signal?: Abor
     cache: 'no-store',
     signal,
   })
-  if (!response.ok) {
-    let message = 'The terminal connection is unavailable.', code: string | undefined, detail: string | undefined, field: string | undefined, worktree: UnsavedWorktree | undefined
-    try {
-      const body = await response.json()
-      if (typeof body?.error === 'string' && body.error) message = body.error
-      if (typeof body?.code === 'string' && body.code) code = body.code
-      if (typeof body?.detail === 'string' && body.detail) detail = body.detail
-      if (typeof body?.field === 'string' && body.field) field = body.field
-      if (code === 'worktree_unsaved' && typeof body?.worktree?.fingerprint === 'string') worktree = { changed: Number(body.worktree.changed) || 0, unpushed: Number(body.worktree.unpushed) || 0, paths: Array.isArray(body.worktree.paths) ? body.worktree.paths.map(String) : [], fingerprint: body.worktree.fingerprint }
-    } catch { /* fixed fallback */ }
-    throw new TerminalError(response.status, message, code, detail, field)
-  }
+  if (!response.ok) throw await uploadRefusal(response)
   const path = decodeURIComponent(response.headers.get('X-Reet-Upload-Path') ?? '')
   const reference = decodeURIComponent(response.headers.get('X-Reet-Upload-Reference') ?? '')
   if (!reference) throw new TerminalError(response.status, 'The upload did not return a path.')
@@ -146,18 +146,7 @@ export async function launchUpload(agentId: string, image: Blob, signal?: AbortS
     cache: 'no-store',
     signal,
   })
-  if (!response.ok) {
-    let message = 'The terminal connection is unavailable.', code: string | undefined, detail: string | undefined, field: string | undefined, worktree: UnsavedWorktree | undefined
-    try {
-      const body = await response.json()
-      if (typeof body?.error === 'string' && body.error) message = body.error
-      if (typeof body?.code === 'string' && body.code) code = body.code
-      if (typeof body?.detail === 'string' && body.detail) detail = body.detail
-      if (typeof body?.field === 'string' && body.field) field = body.field
-      if (code === 'worktree_unsaved' && typeof body?.worktree?.fingerprint === 'string') worktree = { changed: Number(body.worktree.changed) || 0, unpushed: Number(body.worktree.unpushed) || 0, paths: Array.isArray(body.worktree.paths) ? body.worktree.paths.map(String) : [], fingerprint: body.worktree.fingerprint }
-    } catch { /* fixed fallback */ }
-    throw new TerminalError(response.status, message, code, detail, field)
-  }
+  if (!response.ok) throw await uploadRefusal(response)
   const reference = decodeURIComponent(response.headers.get('X-Reet-Upload-Reference') ?? '')
   if (!reference) throw new TerminalError(response.status, 'The upload did not return a path.')
   return { path: decodeURIComponent(response.headers.get('X-Reet-Upload-Path') ?? ''), reference }
@@ -305,10 +294,14 @@ export async function deleteSavedFleetSetup(id: string, signal?: AbortSignal): P
 }
 export type TerminalControllerStatus={configured:boolean;available:boolean;reason:string}
 export async function terminalControllerStatus(signal?:AbortSignal):Promise<TerminalControllerStatus>{return (await terminalRequest('/api/v2/terminal/status',{signal})).json()}
-export async function terminalSessions(signal?: AbortSignal, include?: string): Promise<TerminalSession[]> { return (await (await terminalRequest(`/api/v2/terminal/sessions${include ? `?session=${encodeURIComponent(include)}` : ''}`, { signal })).json()).sessions }
-export async function createTerminal(agentId: string, requestId: string, title: string, cols = 100, rows = 30, signal?: AbortSignal, launch?: LaunchRequest): Promise<TerminalSession> {
-  // A plain create stays byte-identical to before: the launch keys are added only when they have a value.
-  const body: Record<string, unknown> = { agentId, requestId, title, cols, rows }
+export async function terminalInventory(signal?: AbortSignal, include?: string): Promise<{ sessions: TerminalSession[]; starts: SessionStart[] }> {
+  const body = await (await terminalRequest(`/api/v2/terminal/sessions${include ? `?session=${encodeURIComponent(include)}` : ''}`, { signal })).json()
+  return { sessions: body.sessions, starts: body.starts ?? [] }
+}
+export async function terminalSessions(signal?: AbortSignal, include?: string): Promise<TerminalSession[]> { return (await terminalInventory(signal, include)).sessions }
+// A plain create stays byte-identical to before: the launch keys are added only when they have a value.
+function launchBody(launch: LaunchRequest | undefined): Record<string, unknown> {
+  const body: Record<string, unknown> = {}
   for (const key of ['tool', 'model', 'dir', 'prompt', 'projectId', 'base', 'effort', 'provider', 'worktree', 'project'] as const) if (launch?.[key]) body[key] = launch[key]
   if (launch?.pullLatest !== undefined) body.pullLatest = launch.pullLatest
   if (launch?.with?.length) body.with = launch.with
@@ -319,6 +312,10 @@ export async function createTerminal(agentId: string, requestId: string, title: 
   if (launch?.resumeAcp) body.resumeAcp = launch.resumeAcp
   if (launch?.tool && launch.titleOrigin) body.titleOrigin = launch.titleOrigin
   if (launch?.deskPane) body.deskPane = launch.deskPane
+  return body
+}
+export async function createTerminal(agentId: string, requestId: string, title: string, cols = 100, rows = 30, signal?: AbortSignal, launch?: LaunchRequest): Promise<TerminalSession> {
+  const body: Record<string, unknown> = { agentId, requestId, title, cols, rows, ...launchBody(launch) }
   return (await terminalRequest('/api/v2/terminal/sessions', { method: 'POST', signal, body: JSON.stringify(body) })).json()
 }
 export async function terminalTicket(session: string, cols: number, rows: number, takeover: boolean, signal?: AbortSignal, nativeView = false): Promise<string> { return (await (await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(session)}/attachments`, { method: 'POST', body: JSON.stringify({ cols, rows, takeover, ...(nativeView ? { nativeView: true } : {}) }), signal })).json()).ticket }
@@ -330,6 +327,43 @@ export async function machineHealth(signal?: AbortSignal): Promise<HealthRespons
 export async function renameTerminal(id: string, title: string): Promise<void> { await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(id)}`, { method:'PATCH', body:JSON.stringify({title}) }) }
 /** `forgetDesk` is End the shell on a desk pane: the pane is gone for good, so a desk-shell-v1 machine also removes that pane's own command history. Take off this desk does not send it. */
 export async function endTerminal(id: string, requestId: string, removeHistory=false, factoryOutcome='', forgetDesk=false): Promise<void> { await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(id)}/end`, { method:'POST', body:JSON.stringify(forgetDesk?{requestId,removeHistory,factoryOutcome,forgetDesk}:{requestId,removeHistory,factoryOutcome}) }) }
+// A start is everything between the press and the session, which the server carries by itself (docs/terminal-launch.md).
+export type StartStep = { name: 'machine' | 'code' | 'skills' | 'agent' | 'shell'; state: 'waiting' | 'running' | 'paused' | 'done' | 'skipped' | 'failed' | 'stopped'; stage?: string; began?: number; ended?: number }
+export type StartPause = { kind: 'skills' | 'yolo'; sentence: string; until: number }
+export type StartMessage = { id: string; text: string; failed?: boolean }
+export type StartImage = { mime: string; size: number }
+export type StartMachine = { agentId: string; host: string }
+/** What a start was asked with, as the server holds it: every key is there, empty when it was not set. */
+export type StartLaunch = { agentId: string; requestId: string; title: string; cols: number; rows: number; tool: string; base: string; pullLatest: boolean | null; effort: string; provider: string; yolo: boolean; resume: boolean; model: string; dir: string; prompt: string; worktree: string; project: string; projectId: string; structured: boolean; trust: boolean; resumeAcp: string; titleOrigin: string; deskPane: string; with: { projectId: string; label: string }[] | null }
+export type SessionStart = { requestId: string; state: 'starting' | 'paused' | 'stopping' | 'started' | 'failed' | 'stopped'; by: 'mcp' | 'gaffer' | 'machine' | 'browser'; title: string; tool: string; where: 'vm' | 'machine'; from?: 'github' | 'folder'; repo?: string; structured: boolean; machine: StartMachine; vm?: StartMachine; projectId?: string; steps: StartStep[]
+  code?: string; field?: string; sentence?: string; detail?: string; pause?: StartPause; canStop: boolean; canRetry: boolean; canCopy: boolean; uncertain?: boolean; vmRemade?: boolean; session?: { id: string; agentId: string; title: string }
+  /** Unix ms, as every time of a start; `now` is the server's clock, which the steps' times are read against. */
+  createdAt: number; endedAt?: number; now: number
+  /** Only `readStart` gives these three. */
+  launch?: StartLaunch; images?: StartImage[]; messages?: StartMessage[] }
+export type StartAsk = LaunchRequest & { agentId: string; requestId: string; title: string; where: 'vm' | 'machine'; repo?: string; from?: 'github' | 'folder'; images?: number }
+const startPath = (id: string): string => `/api/v2/terminal/starts/${encodeURIComponent(id)}`
+// The server takes only a JSON POST, so one with nothing to say sends {}.
+async function startPost(path: string, body: unknown = {}, signal?: AbortSignal): Promise<Response> { return terminalRequest(path, { method: 'POST', body: JSON.stringify(body), signal }) }
+export async function postStart(ask: StartAsk, signal?: AbortSignal): Promise<SessionStart> {
+  const { agentId, requestId, title, where, repo, from, images } = ask
+  return (await startPost('/api/v2/terminal/starts', { agentId, requestId, title, cols: 100, rows: 30, ...launchBody(ask), where, ...(repo ? { repo } : {}), ...(from ? { from } : {}), ...(images ? { images } : {}) }, signal)).json()
+}
+export async function readStart(id: string, signal?: AbortSignal): Promise<SessionStart> { return (await terminalRequest(startPath(id), { signal })).json() }
+export async function stopStart(id: string): Promise<SessionStart> { return (await startPost(`${startPath(id)}/stop`)).json() }
+export async function answerStart(id: string, pause: 'skills' | 'yolo'): Promise<SessionStart> { return (await startPost(`${startPath(id)}/answer`, { pause })).json() }
+export async function retryStart(id: string, requestId: string, from?: 'folder'): Promise<SessionStart> { return (await startPost(`${startPath(id)}/retry`, { requestId, from })).json() }
+export async function dismissStart(id: string): Promise<void> { await startPost(`${startPath(id)}/dismiss`) }
+export async function messageStart(id: string, messageId: string, text: string): Promise<SessionStart> { return (await startPost(`${startPath(id)}/messages`, { id: messageId, text })).json() }
+/** Picture `n` of a start that is about to be posted. Its bytes go as `launchUpload` sends them. */
+export async function putStartImage(id: string, n: number, image: Blob, signal?: AbortSignal): Promise<void> {
+  const response = await fetch(`${startPath(id)}/images/${n}`, { method: 'PUT', body: image, headers: new Headers({ 'Content-Type': image.type }), credentials: 'same-origin', cache: 'no-store', signal })
+  if (!response.ok) throw await uploadRefusal(response)
+}
+export async function startImage(id: string, n: number, signal?: AbortSignal): Promise<Blob> { return (await terminalRequest(`${startPath(id)}/images/${n}`, { signal })).blob() }
+export const startHref = (start: Pick<SessionStart, 'machine' | 'requestId'>): string => `/sessions?view=terminal&agent=${encodeURIComponent(start.machine.agentId)}&start=${encodeURIComponent(start.requestId)}`
+/** 32 lower-case hex characters, the only id a start takes. */
+export const newStartId = (): string => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
 /** The address that opens one session (R17). Only ids go in the address. */
 export const sessionHref = (session: Pick<TerminalSession, 'agentId' | 'id'>): string => `/sessions?agent=${encodeURIComponent(session.agentId)}&session=${encodeURIComponent(session.id)}`
 export function terminalClosed(state: SessionState): boolean { return ['ended','exited','lost'].includes(state) }

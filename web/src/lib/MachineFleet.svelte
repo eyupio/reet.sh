@@ -147,6 +147,7 @@
   const asked = $derived(`${view.show} ${view.sort} ${view.q}`)
   function hold(host: string) {
     if (held?.host === host && held.asked === asked) return
+    held = undefined // the machine being left settles first, so the row counted is the one this machine then has
     const at = shownMachines.findIndex(machine => sameHost(machine.host, host))
     held = at < 0 ? undefined : { host, asked, at }
     if (held) chosen = host
@@ -205,15 +206,16 @@
     chosen = ''
     soloShut = true
     if (wide.current) view.panel = 'closed'
-    // Its row, or the one now in its place when the filter leaves it out.
+    // Its row, or the one now in its place when the filter leaves it out, or the way back when it was the last.
     void tick().then(() => {
       const rows = [...(list?.querySelectorAll<HTMLElement>('[data-row]') ?? [])]
-      ;(rows.find(row => row.dataset.row === host) ?? rows[Math.min(at, rows.length - 1)])?.focus({ preventScroll: true })
+      ;(rows.find(row => row.dataset.row === host) ?? rows[Math.min(at, rows.length - 1)] ?? clear)?.focus({ preventScroll: true })
     })
   }
 
   let list = $state<HTMLElement>()
   let search = $state<HTMLInputElement>()
+  let clear = $state<HTMLButtonElement>()
   function pageKeys(event: KeyboardEvent) {
     if (closeKey(event)) {
       const menu = document.querySelector<HTMLElement>('details.sync-menu[open] > summary')
@@ -568,7 +570,7 @@
     const focused = document.activeElement
     const panel = list?.querySelector('.split-detail .panel'), scrolled = panel?.scrollTop ?? 0
     queueMicrotask(() => {
-      if (panel && panel.scrollTop !== scrolled) panel.scrollTop = scrolled
+      if (panel && scrolled && !panel.scrollTop) panel.scrollTop = scrolled // only a reset: the browser keeps the place itself when something is added above
       if (document.activeElement === document.body && focused instanceof HTMLElement && list?.contains(focused)) focused.focus({ preventScroll: true })
     })
   })
@@ -705,7 +707,7 @@
   {:else if machines.length}
     <div class="fleet-empty">
       <p>{view.q.trim() ? `No machine here matches “${view.q}”.` : 'No machine matches that status.'}</p>
-      <button type="button" class="btn" onclick={clearFilters}>Clear filters</button>
+      <button type="button" class="btn" bind:this={clear} onclick={clearFilters}>Clear filters</button>
     </div>
   {/if}
   {#if !storagePressed}{@render controllerStorage()}{/if}

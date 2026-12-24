@@ -477,10 +477,10 @@ try {
     // The clock stands still, so the page reads its machines again only when `poll` says. The sync read answers as the
     // server does: the mode's name for every mode but Follow library, which is `ok` or `installing` from the save on.
     const fleet = async (width, theme, hosts, mode, path='/machines', state={}) => {
-      const my = {modes:Object.fromEntries(hosts.map(host=>[host,mode])), state, writes:[]}
+      const my = {modes:Object.fromEntries(hosts.map(host=>[host,mode])), state, locked:'', writes:[]}
       const scope = host => ({...makeGroup(host,1),complete:true})
       const {page, context, errors} = await openWorkspace(browser, {width, theme, touch:width<500, routes:{
-        '/api/v2/sync':() => ({...sync, environments:hosts.map(scope), machines:hosts.map(host=>({host,groups:[scope(host)],skillCount:2})), agents:hosts.map(host=>({...makeAgent(host),skillPolicy:my.modes[host]}))}),
+        '/api/v2/sync':() => ({...sync, environments:hosts.map(scope), machines:hosts.map(host=>({host,groups:[scope(host)],skillCount:2})), agents:hosts.map(host=>({...makeAgent(host),skillPolicy:my.modes[host],locked:host === my.locked}))}),
         '/api/v2/sync/skills':() => ({active:1,work:{},activity:[],machines:hosts.map(host=>({agentId:host+'-id',host,skillPolicy:my.modes[host],online:true,lastSeen:now,waiting:[],failed:[],
           state:my.modes[host] === 'legacy' ? my.state[host] || 'ok' : my.modes[host]}))}),
         '/api/v2/sync/skills/compare':() => library({add:['one']}),
@@ -615,10 +615,51 @@ try {
           await expect(select('charlie')).toHaveValue('backup-only')
           expect(await panel.evaluate(el => el.scrollTop)).toBe(scrolled)
           await row('bravo').click()
-          await rows(['delta','echo','alpha','charlie','bravo'])
+          await rows(['delta','echo','alpha','bravo','charlie'])
           await expect(row('bravo')).toBeFocused()
           await expect(row('bravo')).toHaveAttribute('aria-expanded','true')
           expect(my.writes).toEqual([])
+          expect(errors).toEqual([])
+        } finally { await context.close() }
+      }
+      // Set one machine, go down to the next, and so on: each is reached in turn, though the one left goes from the filter or, without it, to the end.
+      for (const path of ['/machines?show=policy','/machines']) {
+        const hosts = ['alpha','bravo','charlie','delta','echo'], filtered = path !== '/machines'
+        const {page, context, errors, card, rows, row, poll, save, still} = await fleet(width, theme, hosts, 'scan-only', path)
+        try {
+          for (const [i, host] of hosts.entries()) {
+            await expect(row(host)).toHaveAttribute('aria-expanded', width > 1200 || i ? 'true' : 'false')
+            await rows([...hosts.slice(i), ...filtered ? [] : hosts.slice(0,i)])
+            await save(host,'legacy','Follow library')
+            await poll()
+            await expect(card(host).locator('.status')).toHaveText('Skills in sync')
+            await still(host, follows(host))
+            await row(host).focus()
+            if (host === 'echo') break
+            await page.keyboard.press('ArrowDown')
+            if (width < 1200) await page.keyboard.press('Enter') // there the arrows only move
+            await expect(row(hosts[i+1])).toBeFocused()
+          }
+          // The last one the filter showed leaves nothing but the way back.
+          await page.keyboard.press('Escape')
+          await rows(filtered ? [] : hosts)
+          await expect(filtered ? page.getByRole('button',{name:'Clear filters'}) : row('echo')).toBeFocused()
+          expect(errors).toEqual([])
+        } finally { await context.close() }
+      }
+      // Something new above what the person is looking at in the panel: the browser keeps it under the pointer.
+      if (width > 1200) {
+        const {my, page, context, errors, card, poll, select} = await fleet(width, theme, ['alpha','bravo'], 'scan-only')
+        try {
+          await page.setViewportSize({width,height:500})
+          await openMachine(card('alpha'),'Skills')
+          const top = () => select('alpha').evaluate(el => Math.round(el.getBoundingClientRect().top))
+          expect(await page.locator('.split-detail .panel').evaluate(el => { el.scrollTop = 120; return el.scrollTop })).toBe(120)
+          const before = await top()
+          my.locked = 'alpha'
+          await poll()
+          await expect(card('alpha').locator('[data-locked]')).toHaveCount(1)
+          await expect.poll(top).toBe(before)
           expect(errors).toEqual([])
         } finally { await context.close() }
       }

@@ -77,3 +77,10 @@ or a real phone, and a screen reader. No Go code changed, so the Go suite was no
 - The Activity case in `navigation.e2e.mjs` failed just after midnight; its page's clock is pinned to midday.
 - **Left as it is:** on a phone, the foot of Save a setup grows with a refusal and can cover the chosen machine's row.
   Clearing it needs the row scrolled once the message is in, not CSS alone.
+
+**Checked for the last task:** `check.sh`, `go vet ./...`, and on the final build the suites `usage`, `navigation`,
+`supporting-nav`, `skill-buddy`, `setups`, `fleet-setup`, `lists`, `account-profile`, `chat-usage`, `empty-states`,
+`loading-width`, `phone-zoom` and `phone-dialogs`. Lists, one list, Setups, Usage, Cline usage and Skill insights were
+looked at 1440 px and 390 px, light and dark, against made-up answers, and each one's main control was reached by Tab.
+No Go code changed, so the Go tests were not run. Not checked: a real controller, Safari, Firefox, a real phone or a
+screen reader. Skill insights still writes its receipt times in the device's own format, not the profile's.

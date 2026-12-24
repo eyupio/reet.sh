@@ -1,11 +1,33 @@
 import { refusalText, toolName } from '../agentLaunch'
-import { refusalSentence, type SessionStart, type StartStep, type TerminalMachine, type TerminalSession } from './api'
+import { refusalSentence, type SessionStart, type StartMessage, type StartStep, type TerminalMachine, type TerminalSession } from './api'
 
 // The words and rules of a start's page and its row in the sidebar. Pure: no DOM, no fetch.
 
 export type StartAction = 'retry' | 'copy' | 'change' | 'answer' | 'stop' | 'dismiss' | 'sessions' | 'open'
 
 export type StartPicture = { url: string; name: string }
+
+/** What is written to a start and has not reached it. */
+export type StartWriting = {
+  text: string
+  /** Why it was not taken. */
+  problem: string
+  /** The message it was last sent as. Its id is kept until the start is known to have it: sent again, it is the same one. */
+  message?: StartMessage
+  /** The answer to that is still out, and until it has come it is not known where the text belongs. */
+  out?: Promise<void>
+  /** That answer was lost, so the start may have the message. */
+  unsure?: boolean
+}
+/** The id that the text was sent under, while the start is not known to have it. */
+export const sentAs = ({ text, message }: StartWriting): string | undefined => message?.text === text.trim() ? message.id : undefined
+/** The start has its message. */
+export function reached(writing: StartWriting) {
+  if (sentAs(writing)) writing.text = ''
+  writing.message = undefined; writing.unsure = false; writing.problem = ''
+}
+/** Under what is in a box already, neither of which may be lost. */
+export const addedTo = (draft: string, text: string): string => draft && text ? `${draft}\n\n${text}` : draft || text
 
 /** What the page of a start leaves to the chat that takes its place: what was written, and where everything stood. */
 export type StartLeft = {
@@ -78,9 +100,15 @@ export function startWord(start: SessionStart): string {
 /** The colour of its pill and its row, as a session's status. */
 export const startTone = (start: SessionStart) => (({ starting: 'starting', paused: 'waiting', stopping: 'starting', started: 'starting', failed: 'failed', stopped: 'ended' }) as const)[start.state]
 
-/** A start that the server let go of, as it is shown: one that was under way when it was last seen began its session, or a restart ended it. */
-export const letGo = (last: SessionStart): SessionStart => last.endedAt !== undefined ? last
-  : { ...last, state: 'failed', uncertain: !!last.session, code: last.session ? undefined : 'start_restarted' }
+// The server lets go of a start this long after it has started.
+const KEPT_MS = 10 * 60_000
+/** A start that the server let go of, as it is shown, last seen `ago` ms before. One that was under way then began its session, or
+ *  a restart ended it, which is certain only while the server would still hold one that had started since. */
+export function letGo(last: SessionStart, ago: number): SessionStart {
+  if (last.endedAt !== undefined) return last
+  const uncertain = !!last.session || ago >= KEPT_MS
+  return { ...last, state: 'failed', uncertain, code: uncertain ? undefined : 'start_restarted' }
+}
 
 export function startLine(start: SessionStart): string {
   if (start.state === 'stopped') return '' // not listed

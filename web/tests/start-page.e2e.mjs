@@ -77,6 +77,12 @@ const says = async (page, ...events) => {
 }
 const chatOf = (text = startView().launch.prompt) => [['reset', { truncated: false }], ['chat', { seq: 1, kind: 'user', text }], ['chat', { seq: 2, kind: 'status', state: 'working' }]]
 const talk = { routes: there, before: streamed }
+/** The same, where the box of the session's chat has a draft from before. */
+const drafted = draft => ({ ...talk, before: async page => {
+  await streamed(page)
+  if (draft) await page.addInitScript(chat => { localStorage['reet.drafts.v1'] ??= JSON.stringify([{ u: 1, s: 's1', at: Date.now(), chat }]) }, draft)
+} })
+const under = (draft, text) => draft ? `${draft}\n\n${text}` : text
 const boxOf = page => page.getByRole('textbox', { name: 'Message OpenCode', exact: true })
 const queuedOf = page => page.locator('.start-view').getByRole('region', { name: 'Queued messages' })
 const lineOf = page => page.locator('.chat-pane .start-ready')
@@ -893,6 +899,30 @@ try {
     await context.close()
   }
 
+  // A page that was hidden for longer than reet keeps a start that has started: it cannot say that reet restarted.
+  {
+    const hideable = async page => {
+      await page.clock.install()
+      await page.addInitScript(() => {
+        let state = 'visible'
+        Object.defineProperty(document, 'visibilityState', { get: () => state })
+        window.show = now => { state = now ? 'visible' : 'hidden'; document.dispatchEvent(new Event('visibilitychange')) }
+      })
+    }
+    const { context, page, card, drop, errors } = await open({ width: 1440, sessions: [its()], routes: there, before: hideable }, 'code', [one('code')])
+    await page.evaluate(() => window.show(false))
+    drop('code')
+    await page.clock.fastForward('11:00')
+    await page.evaluate(() => window.show(true))
+    await expect(card).toHaveCount(0)
+    await expect(page.locator('.start-stage')).toContainText(NOT_HELD)
+    expect(await page.locator('.start-stage').locator('a, button').evaluateAll(all => all.map(one => one.textContent.trim()))).toEqual(['Sessions'])
+    await expect(pill(page)).toHaveText('Lost touch')
+    await expect(boxOf(page)).not.toBeEditable()
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
   // A start that an agent asked for: its steps and Stop, no message where it has no prompt, and nothing to write in.
   {
     const { context, page, card, seen } = await open({ width: 390, touch: true }, 'agent', [one('agent', { by: 'mcp', vm, steps: stepsAt('skills'), launch: { ...startView().launch, prompt: '' } })])
@@ -966,6 +996,7 @@ try {
     await expect(card.getByRole('heading', { level: 2 })).toHaveText('OpenCode did not start')
     await expect(waiting.getByRole('listitem')).toHaveCount(10)
     await expect(box).not.toBeEditable()
+    await expect(box).not.toHaveAttribute('placeholder')
     await expect(box).toHaveValue('One too many')
     await expect(queue).toBeDisabled()
     await expect(page.locator('.start-view')).toContainText('Off until you try again.')
@@ -1100,6 +1131,26 @@ try {
     await context.close()
   }
 
+  // A picture that could not be read on the start's page is the one that the chat has under its own name.
+  {
+    const kept = { order: ['/up/b.png'], map: { '/up/b.png': { n: 'b.png', u: `data:image/png;base64,${picture.toString('base64')}` } } }
+    const { context, page, step, errors } = await open({ ...talk, width: 1440, session: its(), before: async page => {
+      await streamed(page)
+      await page.addInitScript(kept => { localStorage['reet.chat.thumbs.v1'] = JSON.stringify(kept) }, kept)
+      await page.route(/\/images\/\d$/, route => route.request().url().endsWith('0') ? route.fulfill({ contentType: 'image/png', body: picture }) : route.fulfill({ status: 404 }))
+    } }, 'code', [one('code', { images: [{ mime: 'image/png', size: 70 }, { mime: 'image/png', size: 70 }] })])
+    const shown = page.locator('.row.user .bubble').getByRole('img')
+    await expect(shown).toHaveCount(1)
+    const url = await shown.getAttribute('src')
+    step('code', begun({ images: undefined }))
+    await expect(page).toHaveURL(theirAddress)
+    await says(page, ...chatOf(`${startView().launch.prompt}\n\nImages: /up/a.png /up/b.png`))
+    await expect(shown).toHaveCount(2)
+    expect([await shown.first().getAttribute('src'), await shown.last().getAttribute('alt')]).toEqual([url, 'b.png'])
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
   // A message that comes too late: its text is in the chat's composer, and is not sent by itself.
   {
     const { context, page, step, seen, errors } = await open({ ...talk, width: 1440, sessions, session: its() }, 'code', [one('code')])
@@ -1130,28 +1181,155 @@ try {
     await context.close()
   }
 
-  // The session comes while the answer to a message is still out. The page waits for it: with the answer the message is the
-  // chat's, and without one the text goes over, to be sent under the id that it had.
-  for (const answered of [true, false]) {
-    const { context, page, card, step, seen, hold, lose, queue, errors } = await open({ ...talk, width: 1440, session: its() }, 'code')
-    const box = boxOf(page), waiting = page.getByRole('region', { name: 'Queued messages' })
+  // The session comes while the answer to a message is still out. The page waits for it, and asks once more where it was
+  // lost: a start says whether it ever had a message. Only one that it had not, or that it says nothing of, goes over.
+  for (const [what, asked, over] of [['answered', 1, false], ['its answer lost', 2, false], ['never there', 1, true], ['no answer at all', 2, true]]) {
+    const { context, page, card, step, seen, hold, lose, queue, errors } = await open({ ...talk, width: 1440, sessions, session: its() }, 'code')
+    const box = boxOf(page), waiting = page.getByRole('region', { name: 'Queued messages' }), tried = []
     let release
-    hold('messages', new Promise(done => { release = done }))
-    if (!answered) lose('messages')
+    const until = new Promise(done => { release = done })
+    page.on('request', request => { if (/\/messages$/.test(request.url())) tried.push(request.postDataJSON()) })
+    if (what === 'never there') await page.route(/\/messages$/, async route => { await until; return route.abort() }, { times: 1 })
+    else hold('messages', until)
+    if (asked > 1) lose('messages', what === 'no answer at all' ? 2 : 1)
     await box.fill('And check the linter')
     await box.press('Enter')
-    await expect.poll(() => seen.messages.length).toBe(1)
+    await expect.poll(() => tried.length).toBe(1)
     step('code', begun())
     await expect(card.getByRole('heading', { level: 2 })).toHaveText('Ready in 1 min 12 s. microVM, code, skills and OpenCode.')
     await page.waitForTimeout(500)
-    expect(page.url()).toBe(address('code'))
+    expect(page.url(), what).toBe(address('code'))
     release()
+    await expect(page, what).toHaveURL(theirAddress)
+    await says(page, ...chatOf())
+    await expect(box, what).toHaveValue(over ? 'And check the linter' : '')
+    expect(tried, what).toEqual(Array(what === 'answered' ? 1 : 2).fill(tried[0]))
+    expect(seen.messages, what).toHaveLength(asked)
+    if (!over) await expect(waiting, what).toContainText('And check the linter')
+    else if (what === 'never there') expect(queue.items, what).toEqual([])
+    if (over) { await box.press('Enter'); await expect(box, what).toHaveValue('') }
+    expect(queue.items, what).toEqual([expect.objectContaining({ id: tried[0].id, text: 'And check the linter' })])
+    expect(errors, what).toEqual([])
+    await context.close()
+  }
+
+  // What was typed to a start stays with it while another session is open, and so does the id of a message that did not
+  // arrive. Once its session is there it is in that chat, however that is opened, under what was in its box already.
+  for (const [draft, way] of [['', 'its row'], ['A draft from before', 'its row'], ['A draft from before', 'its address']]) {
+    const what = `${draft || 'no draft'}, ${way}`, lost = []
+    const { context, page, step, seen } = await open({ ...drafted(draft), width: 1440, sessions, session: its() }, 'code', [one('code')])
+    const box = boxOf(page), theirRow = rowOf(page).getByRole('button').first()
+    const away = async () => { await rowOf(page, 'Tidy the import screen').getByRole('button').first().click(); await expect(page).toHaveURL(/s-tidy/); await expect(box, what).toHaveValue('') }
+    await page.route(/\/messages$/, route => { lost.push(route.request().postDataJSON()); return route.abort() }, { times: 1 })
+    await box.fill('And check the linter')
+    await box.press('Enter')
+    await expect(page.locator('.start-view').getByRole('alert')).toContainText("That didn't reach reet.")
+    await away()
+    await theirRow.click()
+    await expect(box, what).toHaveValue('And check the linter')
+    await box.press('Enter')
+    await expect(queuedOf(page).getByRole('listitem')).toHaveText(['And check the linter'])
+    expect(seen.messages.map(sent => sent.message), what).toEqual(lost)
+    await box.fill('Then the docs')
+    await away()
+    step('code', begun())
+    await page.getByRole('button', { name: 'Refresh status' }).click()
+    await expect(theirRow, what).toHaveAccessibleName(/, running$/)
+    if (way === 'its address') await page.goto(theirAddress)
+    else await theirRow.click()
     await expect(page).toHaveURL(theirAddress)
     await says(page, ...chatOf())
-    await expect(waiting).toContainText('And check the linter')
-    await expect(box).toHaveValue(answered ? '' : 'And check the linter')
-    if (!answered) { await box.press('Enter'); await expect(box).toHaveValue('') }
-    expect(queue.items.map(item => item.text)).toEqual(['And check the linter'])
+    await expect(box, what).toHaveValue(under(draft, 'Then the docs'))
+    // It went over once.
+    await box.fill('')
+    await away()
+    await theirRow.click()
+    await expect(page).toHaveURL(theirAddress)
+    await page.waitForTimeout(300)
+    await expect(box, what).toHaveValue('')
+    await context.close()
+  }
+
+  // The session's own row, opened while the answer to a message is out: with a refusal the text goes into the chat's box,
+  // under what is typed there by then, and after what is being sent from there.
+  for (const [refused, sends] of [[true, false], [true, true], [false, false]]) {
+    const { context, page, step, seen, hold, queue, errors } = await open({ ...talk, width: 1440, sessions, session: its() }, 'code', [one('code')])
+    const box = boxOf(page), theirRow = rowOf(page).getByRole('button').first()
+    let release
+    hold('messages', new Promise(done => { release = done }))
+    if (refused) await meanwhile(page, /\/messages$/, () => step('code', begun()))
+    await box.fill('And check the linter')
+    await box.press('Enter')
+    await expect.poll(() => seen.messages.length).toBe(1)
+    if (!refused) step('code', begun())
+    await expect(theirRow).toHaveAccessibleName(/, running$/)
+    await theirRow.click()
+    await expect(page).toHaveURL(theirAddress)
+    await says(page, ...chatOf())
+    await box.fill('Typed meanwhile')
+    await box.evaluate(input => input.setSelectionRange(5, 5))
+    let sent
+    if (sends) {
+      const until = new Promise(done => { sent = done })
+      await page.route(/\/chat\/queue$/, async route => { if (route.request().method() === 'POST') await until; return route.fallback() })
+      await box.press('Enter')
+      await expect(box).toBeDisabled()
+    }
+    release()
+    if (sends) {
+      await expect(box).toHaveValue('Typed meanwhile\n\nAnd check the linter')
+      sent()
+      await expect(box).toHaveValue('And check the linter')
+      expect(queue.items.map(item => item.text)).toEqual(['Typed meanwhile'])
+      expect(errors).toEqual([])
+      await context.close()
+      continue
+    }
+    if (refused) await expect(box).toHaveValue('Typed meanwhile\n\nAnd check the linter')
+    else await expect(page.getByRole('region', { name: 'Queued messages' })).toContainText('And check the linter')
+    if (!refused) await expect(box).toHaveValue('Typed meanwhile')
+    expect(await box.evaluate(input => [input.selectionStart, input.selectionEnd, input === document.activeElement])).toEqual([5, 5, true])
+    expect(queue.items.map(item => item.text)).toEqual(refused ? [] : ['And check the linter'])
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // A start whose page does not turn into its session by itself: what was typed before is in the chat all the same.
+  for (const [draft, way] of [['', 'its row'], ['A draft from before', 'its row'], ['', 'Open session'], ['A draft from before', 'Open session'], ['A draft from before', 'the link of one that was let go']]) {
+    const what = `${draft || 'no draft'}, ${way}`
+    const { context, page, card, step, drop, errors } = await open({ ...drafted(draft), width: 1440, sessions, session: its() }, 'code', [one('code')])
+    const box = boxOf(page)
+    await box.fill('And check the linter')
+    if (way.startsWith('the link')) {
+      step('code', { vm, session: theirs, steps: stepsAt('agent') })
+      await expect(card.getByRole('listitem').last()).toContainText('Starting OpenCode')
+      drop('code')
+      await page.locator('.gone').getByRole('link', { name: 'Open session' }).click()
+    } else {
+      step('code', states.uncertain)
+      await page.getByRole('button', { name: 'Refresh status' }).click()
+      await expect(button(card, 'Open session')).toBeVisible()
+      await (way === 'its row' ? rowOf(page).getByRole('button').first() : button(card, 'Open session')).click()
+    }
+    await expect(page).toHaveURL(/agent=v1&session=s1/)
+    await says(page, ...chatOf())
+    await expect(box, what).toHaveValue(under(draft, 'And check the linter'))
+    expect(errors, what).toEqual([])
+    await context.close()
+  }
+
+  // The page becomes a session whose chat has a draft: that comes first, and the cursor stays in what is typed.
+  {
+    const { context, page, step, errors } = await open({ ...drafted('A draft from before'), width: 1440, session: its() }, 'code', [one('code')])
+    const box = boxOf(page)
+    await box.fill('and check the li')
+    await box.evaluate(input => input.setSelectionRange(3, 3))
+    step('code', begun())
+    await expect(page).toHaveURL(theirAddress)
+    await expect(box).toHaveValue('A draft from before\n\nand check the li')
+    await expect(box).toBeFocused()
+    await page.keyboard.type(',')
+    await expect(box).toHaveValue('A draft from before\n\nand, check the li')
     expect(errors).toEqual([])
     await context.close()
   }
@@ -1174,25 +1352,29 @@ try {
     await page.reload()
     await says(page, ...chatOf())
     queue.refuse = 'the queue is full; send or remove a message first'
-    await again.click()
+    await again.press('Enter')
     await expect(line.getByRole('alert')).toContainText(/queue is full/i)
+    await expect(again).toBeFocused()
     for (const text of texts) await expect(line).toContainText(text)
     expect(seen.dismissed).toEqual([])
-    await again.click()
+    await again.press('Enter')
     await expect.poll(() => seen.dismissed).toEqual([idOf('code')])
     expect(queue.items.map(({ id, text }) => ({ id, text }))).toEqual([kept, ...sent])
     await expect(line).toHaveCount(0)
+    await expect(boxOf(page)).toBeFocused()
     await expect(page.locator('.row.user .bubble')).toHaveCount(1)
     expect(errors).toEqual([])
     await context.close()
   }
 
-  // An agent in a terminal: the steps give way to the terminal, with no line.
+  // An agent in a terminal: the steps give way to the terminal, with no line. Its prompt's pictures are nowhere, so they are not read.
   {
+    const pictures = []
     const { context, page, card, step, errors } = await open({ width: 1440, routes: there, session: its({ structured: false }), before: async page => {
+      await page.route(/\/images\/\d$/, route => { pictures.push(route.request().url()); return route.fulfill({ contentType: 'image/png', body: picture }) })
       await page.route('**/api/v2/terminal/sessions/*/attachments', route => route.fulfill({ json: { ticket: 'start-page-ticket-0001' } }))
       await page.context().routeWebSocket('**/api/v2/terminal/socket', socket => { socket.onMessage(message => { if (typeof message === 'string' && JSON.parse(message).ticket) { socket.send('{"type":"ready"}'); socket.send(Buffer.from('ready> ')) } }) })
-    } }, 'code', [one('code', { structured: false })])
+    } }, 'code', [one('code', { structured: false, images: [{ mime: 'image/png', size: 70 }] })])
     await expect(card).toHaveClass(/terminal/)
     await expect(page.getByRole('textbox', { name: /^Message/ })).toHaveCount(0)
     step('code', begun())
@@ -1200,6 +1382,7 @@ try {
     await expect(page.locator('.xterm')).toBeVisible()
     await expect(card).toHaveCount(0)
     await expect(page.getByText(/Ready in/)).toHaveCount(0)
+    expect(pictures).toEqual([])
     expect(errors).toEqual([])
     await context.close()
   }
@@ -1274,7 +1457,7 @@ try {
 
   // serveStarts answers as internal/api does where a suite could easily be told otherwise.
   {
-    const { context, page, step } = await open({ width: 1440 }, 'code')
+    const session = its(), { context, page, step, queue } = await open({ width: 1440, session }, 'code')
     const ask = (path, body) => page.evaluate(async ([path, body]) => {
       const answer = await fetch(`/api/v2/terminal/starts${path}`, body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       return { status: answer.status, start: await answer.json() }
@@ -1310,6 +1493,18 @@ try {
     expect([await say('code', m(11)), await say('code', m(10)), await say('terminal', m(1)), await say('failed gone', m(1))]).toEqual([[409, 'messages_full'], [200, undefined], [409, 'chat_only'], [404, 'start_not_held']])
     step('code', begun())
     expect([await say('code', m(1)), await say('code', m(11))]).toEqual([[200, undefined], [409, 'start_ended']])
+    // The chat's queue has them now: each id once, ten that wait, none that is empty or too long, and none where nothing runs.
+    const queued = (id, text = 'Hello') => page.evaluate(async body => {
+      const answer = await fetch('/api/v2/terminal/sessions/s1/chat/queue', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      return [answer.status, (await answer.json()).error]
+    }, { id, text })
+    const invalid = [400, 'invalid terminal request']
+    expect([await queued('short'), await queued(m(12), ' '), await queued(m(12), 'é'.repeat(4001))]).toEqual([invalid, invalid, invalid])
+    expect([await queued(m(1)), await queued(m(12))]).toEqual([[200, undefined], [409, 'the queue is full; send or remove a message first']])
+    queue.items[0].state = 'sent'
+    expect([await queued(m(12)), queue.items.length]).toEqual([[200, undefined], 11])
+    session.state = 'ended'
+    expect(await queued(m(1))).toEqual([409, 'that reet session is not running'])
     await context.close()
   }
   console.log('Start page passed: every state at 390 and 1440 px, light and dark, both frames; clocks, steps, screen reader, motion, touch, focus, the buttons and lost reads; its session\'s page, its row, trying again and what reet has let go of; what is written to it, and the page becoming its session\'s.')

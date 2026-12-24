@@ -206,12 +206,25 @@ test('what the project of a start is called', () => {
   assert.equal(s.projectName(start(), projects), '')
 })
 
+test('what is written to a start', () => {
+  const message = { id: 'm1', text: 'Hello' }, lost = { text: ' Hello ', problem: 'Lost', message, unsure: true }
+  assert.deepEqual([s.sentAs(lost), s.sentAs({ ...lost, text: 'Hello there' }), s.sentAs({ text: '', problem: '' })], ['m1', undefined, undefined])
+  // The start has the message: what was typed since stays.
+  const after = text => { const writing = { ...lost, text }; s.reached(writing); return [writing.text, s.sentAs(writing), writing.problem, writing.unsure] }
+  assert.deepEqual([after(' Hello '), after('Hello there')], [['', undefined, '', false], ['Hello there', undefined, '', false]])
+  assert.deepEqual([s.addedTo('A draft', 'Hello'), s.addedTo('', 'Hello'), s.addedTo('A draft', '')], ['A draft\n\nHello', 'Hello', 'A draft'])
+})
+
 test('a start that the server let go of', () => {
-  const said = one => { const last = s.letGo(one); return [s.startWord(last), s.startTone(last), last.code] }
+  const minutes = n => n * 60000
+  const said = (one, ago = 1000) => { const last = s.letGo(one, ago); return [s.startWord(last), s.startTone(last), last.code] }
   assert.deepEqual(said(start()), ['Not started', 'failed', 'start_restarted'])
   assert.deepEqual(said(start({ session: { id: 's1' } })), ['Lost touch', 'failed', undefined])
+  // One that started is let go of after ten minutes: last seen before that, it may be running.
+  assert.deepEqual(said(start(), minutes(10) - 1), ['Not started', 'failed', 'start_restarted'])
+  assert.deepEqual(said(start(), minutes(10)), ['Lost touch', 'failed', undefined])
   const over = start({ state: 'failed', endedAt: 3, code: 'invalid_repo' })
-  assert.equal(s.letGo(over), over)
+  assert.equal(s.letGo(over, minutes(20)), over)
 })
 
 test('the newer view of a start', () => {

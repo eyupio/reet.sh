@@ -40,27 +40,37 @@ export function startView(over = {}) {
  * new start is held with beyond the usual, or a refusal, `{ status, json }`. `session` is listed once a start names it, and
  * `sessions` always. `machines` has the names of the machines a start may be posted to. `step(id, change)` changes a held
  * start, `drop(id)` lets go of it, as a restart does, and `lose(action)` does what the next such press asks and loses the
- * answer, which `hold(action, until)` gives late; `seen` has what the page sent. A start that becomes `started` hands its
- * messages to the queue of `session`, `queue`, but for those that `step` says `failed`; `queue.refuse` has what the queue
- * answers the next message, if it is not taken.
+ * answer, or those of the next `times`, which `hold(action, until)` gives late; `seen` has what the page sent. A start that
+ * becomes `started` hands its messages to the queue of `session`, `queue`, but for those that `step` says `failed`;
+ * `queue.refuse` has what the queue answers the next message, if it is not taken.
  */
 export async function serveStarts(page, { starts = [], onpost, session, sessions = [], machines = [{ agentId: 'a1', host: 'studio' }] } = {}) {
-  const held = new Map(starts.map(start => [start.requestId, start])), images = new Map(), losing = new Set(), holding = new Map()
+  const held = new Map(starts.map(start => [start.requestId, start])), images = new Map(), losing = new Map(), holding = new Map()
   const seen = { posts: [], stops: [], answers: [], retries: [], messages: [], images: [], dismissed: [], queued: [] }
   // The ids that each start has had, which it keeps when the messages are gone, and the chat's queue, which keeps its own.
   const had = new Map(starts.map(start => [start.requestId, new Set((start.messages ?? []).map(m => m.id))]))
   const queue = { items: [], had: new Set(), refuse: undefined }
-  const enqueue = ({ id, text, images = [] }) => { if (!queue.had.has(id)) { queue.had.add(id); queue.items.push({ id, text, images, state: 'queued', intent: 'wait', revision: 1, note: '' }) } }
+  const fair = ({ id, text }) => /^[\w-]{16,128}$/.test(id) && !!text.trim() && Buffer.byteLength(text) <= 8000
+  // Why the queue does not take a message, or nothing when it has it.
+  const enqueue = ({ id, text, images = [] }) => {
+    if (session?.state !== 'running') return { status: 409, json: { error: 'that reet session is not running' } }
+    if (!fair({ id, text })) return { status: 400, json: { error: 'invalid terminal request' } }
+    if (queue.had.has(id)) return
+    if (queue.items.filter(item => item.state !== 'sent' && item.state !== 'removed').length >= 10) return { status: 409, json: { error: 'the queue is full; send or remove a message first' } }
+    queue.had.add(id)
+    queue.items.push({ id, text, images, state: 'queued', intent: 'wait', revision: 1, note: '' })
+  }
   const step = (id, change) => {
     const { canStop, canRetry, endedAt, ...was } = held.get(id), next = startView({ ...was, ...change })
     if (next.state === 'started') {
-      next.messages?.filter(m => !m.failed).forEach(enqueue)
-      next.messages = next.messages?.filter(m => m.failed)
+      next.messages = next.messages?.flatMap(m => m.failed || enqueue(m) ? [{ ...m, failed: true }] : [])
     }
     if (!next.messages?.length) delete next.messages
     held.set(id, next)
     return next
   }
+  let there = false // The session is there from when a start names it, whatever becomes of the start.
+  const begun = () => there ||= !!session && [...held.values()].some(start => start.session?.id === session.id)
   const running = start => ['starting', 'paused', 'stopping'].includes(start.state)
   const whole = start => ({ ...start, now: Date.now() })
   const brief = ({ launch, images, messages, ...start }) => whole(start)
@@ -107,7 +117,7 @@ export async function serveStarts(page, { starts = [], onpost, session, sessions
     },
     messages(id, start, message) {
       seen.messages.push({ id, message })
-      if (!/^[\w-]{16,128}$/.test(message.id) || !message.text.trim() || Buffer.byteLength(message.text) > 8000) return { status: 400, json: { error: 'invalid terminal request' } }
+      if (!fair(message)) return { status: 400, json: { error: 'invalid terminal request' } }
       if (!had.has(id)) had.set(id, new Set())
       const ids = had.get(id) // Ten in all, also those that the chat has by now.
       if (ids.has(message.id)) return ok(brief(start))
@@ -156,24 +166,24 @@ export async function serveStarts(page, { starts = [], onpost, session, sessions
     const reply = answer(), until = holding.get(action)
     holding.delete(action)
     await until
-    await (losing.delete(action) ? route.abort() : route.fulfill(reply))
+    const lost = losing.get(action) ?? 0
+    losing.set(action, lost - 1)
+    await (lost > 0 ? route.abort() : route.fulfill(reply))
   })
-  let there = false // The session is there from when a start names it, whatever becomes of the start.
   await page.route(/\/api\/v2\/terminal\/sessions(\?|$)/, route => {
     const asked = new URL(route.request().url()).searchParams.get('session')
     const all = [...held.values()], waits = start => running(start) || start.state === 'failed' || start.messages?.some(m => m.failed)
-    there ||= !!session && all.some(start => start.session?.id === session.id)
-    return route.fulfill({ json: { sessions: [...sessions, ...(there ? [session] : [])], starts: all.filter(start => waits(start) || (start.state === 'started' && start.session?.id === asked)).map(brief) } })
+    return route.fulfill({ json: { sessions: [...sessions, ...(begun() ? [session] : [])], starts: all.filter(start => waits(start) || (start.state === 'started' && start.session?.id === asked)).map(brief) } })
   })
   if (session) await page.route(`**/api/v2/terminal/sessions/${session.id}/chat/queue`, route => {
     if (route.request().method() === 'POST') {
       const body = route.request().postDataJSON(), refused = queue.refuse
       seen.queued.push(body)
       queue.refuse = undefined
-      if (refused) return route.fulfill({ status: 409, json: { error: refused } })
-      enqueue(body)
+      const no = refused ? { status: 409, json: { error: refused } } : enqueue(body)
+      if (no) return route.fulfill(no)
     }
     return route.fulfill({ json: { queue: queue.items } })
   })
-  return { seen, queue, step, drop: id => held.delete(id), lose: action => losing.add(action), hold: (action, until) => holding.set(action, until) }
+  return { seen, queue, step, drop: id => { begun(); held.delete(id) }, lose: (action, times = 1) => losing.set(action, times), hold: (action, until) => holding.set(action, until) }
 }

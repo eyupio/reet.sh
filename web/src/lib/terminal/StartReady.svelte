@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte'
   import Sentence from '../Sentence.svelte'
   import type { SessionStart } from './api'
   import StartSteps from './StartSteps.svelte'
@@ -17,11 +18,14 @@
   const id = $props.id()
   const line = $derived(readyLine(start)), time = $derived(line.indexOf('. ') + 1)
   const lost = $derived(start.messages?.filter(message => message.failed) ?? [])
-  let shown = $state(false), busy = $state(false), problem = $state('')
+  let shown = $state(false), busy = $state(false), problem = $state(''), button = $state<HTMLButtonElement>()
   async function again() {
+    const focused = button === document.activeElement
     busy = true; problem = ''
     problem = await onagain()
     busy = false
+    await tick()
+    if (focused) button?.focus() // which it lost while it was off
   }
 </script>
 
@@ -37,7 +41,7 @@
       <p id={`${id}-lost`} class="why">{lostLine(start, lost.length)}</p>
       {#each lost as message (message.id)}<p class="text">{message.text}</p>{/each}
       {#if problem}<p class="problem" role="alert"><Sentence text={problem} /></p>{/if}
-      <button type="button" class="btn" disabled={busy} aria-busy={busy || undefined} onclick={() => void again()}>{lost.length > 1 ? 'Send them again' : 'Send it again'}</button>
+      <button type="button" class="btn" bind:this={button} disabled={busy} aria-busy={busy || undefined} onclick={() => void again()}>{lost.length > 1 ? 'Send them again' : 'Send it again'}</button>
     </div>
   {/if}
 </div>

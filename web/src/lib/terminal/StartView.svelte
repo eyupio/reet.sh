@@ -8,14 +8,16 @@
   import ChatComposer from './ChatComposer.svelte'
   import ImageLightbox from './ImageLightbox.svelte'
   import StartSteps from './StartSteps.svelte'
-  import { messageNote, START_MESSAGE_BYTES, startTone, startWord, takesMessages, type StartAction, type StartLeft, type StartPicture } from './starts'
+  import { messageNote, reached, sentAs, START_MESSAGE_BYTES, startTone, startWord, takesMessages, type StartAction, type StartLeft, type StartPicture, type StartWriting } from './starts'
   import UserBubble from './UserBubble.svelte'
 
   // What stands where a session's chat or terminal will: the prompt as its first message, the steps under it, and for a
   // chat the box to write in. One instance is one start with every later try of it, whose pictures are the same.
-  let { start, runs = false, project, busy = false, lost = '', gone = false, onact, onsend }: {
+  let { start, writing, runs = false, project, busy = false, lost = '', gone = false, onact, onsend }: {
     /** Undefined before the first answer. */
     start?: SessionStart
+    /** What is written to it, which outlives this page. */
+    writing: StartWriting
     /** `sessionRuns` of it. */
     runs?: boolean
     project?: string
@@ -24,13 +26,14 @@
     /** The server no longer holds it; `start` is what was last seen of it, by `letGo`. */
     gone?: boolean
     onact: (action: StartAction) => void
-    /** Sends a message to it. It answers why it was refused, '' once it is held, and nothing where the start has moved on. */
-    onsend?: (message: StartMessage) => Promise<string | undefined>
+    /** Sends `writing.message` to it, and says there what became of it. */
+    onsend: () => Promise<void>
   } = $props()
 
   let pictures = $state.raw<(StartPicture | null)[]>(), left = false
   let lightbox = $state<{ items: StartPicture[]; index: number } | null>(null)
-  const request = $derived(start?.requestId), count = $derived(start?.images?.length ?? 0)
+  // A terminal shows no prompt, and so no pictures of it.
+  const request = $derived(start?.requestId), count = $derived(start?.structured ? start.images?.length ?? 0 : 0)
   // Decoded before it is drawn, so that it has its height at once.
   async function picture(of: string, n: number, signal: AbortSignal): Promise<StartPicture | null> {
     let url = ''
@@ -68,50 +71,44 @@
   $effect.pre(() => { if (gone && stage?.contains(document.activeElement)) void tick().then(() => notice?.focus({ preventScroll: true })) })
 
   const id = $props.id()
-  let text = $state(''), input = $state<HTMLTextAreaElement>(), sending = $state(false), problem = $state('')
-  // One id for each message, kept until it is known whether the message is held: pressed again, it is the same one.
-  let attempt: StartMessage | undefined
+  let input = $state<HTMLTextAreaElement>()
+  const sending = $derived(!!writing.out)
   const takes = $derived(!!start && !gone && takesMessages(start))
   // A started one has only those that its chat did not take, and its session is about to have the page.
-  let waited: StartMessage[] = []
-  const waiting = $derived(start?.state === 'started' ? waited : waited = start?.messages ?? [])
+  let waiting = $state.raw<StartMessage[]>([])
+  $effect.pre(() => { if (start?.state !== 'started') waiting = start?.messages ?? [] })
   // Its answer was lost, but the start has it.
   $effect(() => {
-    const theirs = start?.messages, out = sending
-    if (!out && attempt && theirs?.some(message => message.id === attempt?.id)) held()
+    const theirs = start?.messages, { message, out } = writing
+    if (!out && message && theirs?.some(their => their.id === message.id)) untrack(() => reached(writing))
   })
-  function held() {
-    if (untrack(() => text.trim()) === attempt?.text) text = ''
-    attempt = undefined; problem = ''
-  }
   async function send() {
-    const words = text.trim()
-    if (!words || !takes || sending || !onsend) return
-    problem = messageProblem(words, START_MESSAGE_BYTES)
-    if (problem) return
-    if (attempt?.text !== words) attempt = { id: crypto.randomUUID(), text: words }
-    sending = true
-    const answer = await onsend(attempt)
-    if (answer === '') held()
-    else problem = answer ?? ''
-    sending = false
-    if (answer !== '') return
+    const now = writing, words = now.text.trim()
+    if (!words || !takes || sending) return
+    now.problem = messageProblem(words, START_MESSAGE_BYTES)
+    if (now.problem) return
+    if (!sentAs(now)) now.message = { id: crypto.randomUUID(), text: words }
+    await onsend()
+    if (now.message) return
     await tick()
     stage?.scrollTo({ top: stage.scrollHeight })
+  }
+  // What is written here goes to its chat first.
+  function follow(event: MouseEvent) {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return
+    event.preventDefault(); onact('open')
   }
   function keydown(event: KeyboardEvent) {
     if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return
     event.preventDefault(); void send()
   }
 
-  /** Whether the answer to a message is still out: until it has come, it is not known where the text belongs. */
-  export const isSending = (): boolean => sending
   /** What the chat that takes its place goes on with. Its pictures are the chat's from here on. */
   export function leave(): StartLeft {
     left = true
     const { scrollTop = 0, scrollHeight = 0, clientHeight = 0 } = stage ?? {}
     return {
-      text, sentAs: attempt && attempt.text === text.trim() ? attempt.id : undefined,
+      text: writing.text, sentAs: sentAs(writing),
       cursor: [input?.selectionStart ?? 0, input?.selectionEnd ?? 0, input?.selectionDirection ?? 'none'], scroll: input?.scrollTop ?? 0, focused: !!input && input === document.activeElement,
       top: scrollTop, atEnd: scrollHeight - scrollTop - clientHeight < 80, pictures: pictures ?? [],
     }
@@ -142,16 +139,16 @@
       <div class="gone" tabindex="-1" bind:this={notice}>
         <p>{restarted ? 'reet restarted while this was starting.' : 'reet no longer holds this start. If its session began, it is under Sessions.'}</p>
         {#if restarted && start?.by === 'browser'}<button type="button" class="btn primary" onclick={() => onact('change')}>Change the setup</button>
-        {:else if start?.session}<a class="btn" href={sessionHref(start.session)}>Open session</a>
+        {:else if start?.session}<a class="btn" href={sessionHref(start.session)} onclick={follow}>Open session</a>
         {:else}<a class="btn" href="/sessions">Sessions</a>{/if}
       </div>
     {:else if lost && !drawn}<p class="lost">{lost}</p>{/if}</div>
   </div>
   {#if start?.launch && start.structured && start.by === 'browser'}
     <!-- Read only while it is off: what is in it stays, to be read, copied or sent later, and so does the cursor. -->
-    <ChatComposer {id} label={`Message ${toolName(start.tool)}`} bind:value={text} bind:input placeholder={`Add anything you forgot. ${toolName(start.tool)} reads it after your prompt.`} readonly={!takes || sending} onkeydown={keydown} aria-describedby={`${id}-note`}>
-      {#snippet above()}{#if problem}<p class="problem" role="alert"><Sentence text={problem} /></p>{/if}{/snippet}
-      {#snippet actions()}<button type="button" class="btn primary" disabled={!takes || sending || !text.trim()} aria-busy={sending || undefined} onclick={() => void send()}>{sending ? 'Sending…' : 'Queue'}</button>{/snippet}
+    <ChatComposer {id} label={`Message ${toolName(start.tool)}`} bind:value={writing.text} bind:input placeholder={takes ? `Add anything you forgot. ${toolName(start.tool)} reads it after your prompt.` : undefined} readonly={!takes || sending} onkeydown={keydown} aria-describedby={`${id}-note`}>
+      {#snippet above()}{#if writing.problem}<p class="problem" role="alert"><Sentence text={writing.problem} /></p>{/if}{/snippet}
+      {#snippet actions()}<button type="button" class="btn primary" disabled={!takes || sending || !writing.text.trim()} aria-busy={sending || undefined} onclick={() => void send()}>{sending ? 'Sending…' : 'Queue'}</button>{/snippet}
       {#snippet below()}<p class="note" id={`${id}-note`}>{messageNote(start)}</p>{/snippet}
     </ChatComposer>
   {/if}

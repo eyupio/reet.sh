@@ -27,9 +27,14 @@ Worth knowing.
 - `web/tests/helpers/starts.mjs` answers the routes of a start as the server does. A change to a route's answer changes both.
 - 'Change the setup' is drawn and does nothing until task 8.
 - The page goes on to the session once the session is listed and no message is on its way. With an answer still out it is not
-  known whether the text belongs to the start or in the chat's box.
-- What was typed goes over with its cursor and focus, and with the id it was sent under if that answer was lost, so the chat's
-  queue does not take it twice. `StartLeft` has all of it, and only the chat that opens at that moment gets it.
+  known whether the text belongs to the start or in the chat's box. If that answer is lost, the page sends the message once more
+  under its id (`unsettled` in `TerminalWorkspace`): the start says 200 if it ever had it, and `start_ended` if not. Only then
+  does the text go over.
+- If the second answer is lost too, nobody knows whether the agent has the message. The text goes over with its id, so the chat's
+  queue does not take it twice as long as that chat stays open and the text is sent as it is. Edited, or after a reload or a look
+  at another session, it is a new message, and the agent may then get it twice.
+- What was typed goes over with its cursor and focus. `StartLeft` has all of it, and only the chat that opens at that moment gets
+  it. A draft that the chat had comes first, then an empty line, then what was typed.
 - Nothing may move when the page turns: the header, the strip under it, the prompt and the box are as high for a start as for a
   chat. A change to the height of one of them in `SessionScreen`, `ChatPane` or `StartView` needs the same in the other;
   `start-page.e2e.mjs` measures every frame. The chat that follows a start begins at the top (`.log.still`), any other at the end.
@@ -38,10 +43,16 @@ Worth knowing.
   listing does not have it, or its line would come and go. In a session that is opened by its row, from a start that the page
   did not see through, the line comes with the next listing, up to 15 s later.
 - Only a read says which messages the chat did not take, so the page reads the start of an open session once (`startsRead`).
-- A chat's queue knows an id for as long as its session is there. Sending a message again under its id is always safe.
+- A chat's queue knows an id for as long as its session is there, so a message can be sent again under its id. The page has that
+  id only as said above: a chat's draft is kept without one.
 - A box takes 8,000 bytes for a start and 2,000 for a chat. A longer text that goes over stays in the box, and the chat says so.
-- What is typed on a start's page is not kept when another session is opened before it has started: nothing of a start is stored
-  in the browser.
+- What is typed on a start's page is kept in the page's memory (`writings` in `TerminalWorkspace`), so it is still there after a
+  look at another session. Once the start's session is there it goes to that chat: into its box, or into its draft while the chat
+  is not open. Nothing of a start itself is stored in the browser, so what is typed is lost with the document: by a reload, and
+  by Home, the Factory and the Sessions list, which each load a new one. It is lost too when the start's page was left and the
+  tab then hidden until the server let go of the start, ten minutes after it had started: nothing names its session any more.
+- The page says that reet restarted only when it last read the start less than ten minutes before. After that the start may have
+  begun its session and been let go of.
 - `startRows` decides which of a start and its session has the row. A failed start, certain or not, gives way once its session is
   listed as anything but `creating` or `lost`, because the server settles neither.
 - In `TerminalWorkspace` a derived value that chooses between the session and the start reads both every time. While a session's

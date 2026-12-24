@@ -34,7 +34,7 @@ import AgentModeControl from './AgentModeControl.svelte'
 import ChatQueue from './ChatQueue.svelte'
 import CopyButton from '../CopyButton.svelte'
 import { keepDraft, restoreDraft } from './drafts'
-import type { StartLeft } from './starts'
+import { addedTo, type StartLeft } from './starts'
 import InlinePromptMenu from '../prompts/InlinePromptMenu.svelte'
 import PromptPicker from '../prompts/PromptPicker.svelte'
 import { PromptMenu } from '../prompts/promptMenu.svelte'
@@ -517,7 +517,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  const rows = $derived(first && !chat.items.includes(first as ChatItem) ? [first as ChatItem, ...chat.items] : chat.items)
  /** The pictures of a message; those of the prompt are the ones that the page of its start had. */
  function picturesOf(item: ChatItem, refs: string[]) {
-  if (item === first && left?.pictures.length) return left.pictures.map((preview, i) => ({ ref: `Picture ${i + 1}`, preview }))
+  if (item === first && left?.pictures.length) return left.pictures.map((preview, i) => ({ ref: `Picture ${i + 1}`, preview: preview ?? (refs[i] ? previewFor(refs[i]) : null) }))
   return refs.map(ref => ({ ref, preview: previewFor(ref) }))
  }
  function noteImages(files: File[]) {
@@ -544,6 +544,13 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
   event.preventDefault(); noteImages(files)
  }
  function removeImage(id: number) { images = removePicture(images, id); attachNote = '' }
+ /** Adds what was written to the start of this chat under what is in the box. */
+ export function add(text: string, id?: string) {
+  const had = draft, { selectionStart = 0, selectionEnd = 0 } = composerInput ?? {}
+  draft = addedTo(had, text)
+  if (id && !had) queueAttempt = { signature: JSON.stringify([text.trim(), []]), id }
+  if (had) void tick().then(() => composerInput?.setSelectionRange(selectionStart, selectionEnd))
+ }
  /** Send a message and its pictures now, or queue it while the agent is busy. */
  async function send() {
   dictate?.stop()
@@ -555,12 +562,13 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
   const seq = ++noteSeq
   const kind = working || queued.length ? 'queued' : 'sent'
   if (!liveControls && (working || queued.length)) { queueCurrent(text); void noteUnlisted(text, seq, kind); return }
-  const sendingImages = images.slice()
+  const sendingImages = images.slice(), whole = draft
   const ok = await deliver(text, sendingImages)
   if (!ok) return
   const sent = new Set(sendingImages.map(image => image.id))
   held.keep(sendingImages)
-  draft = ''; images = images.filter(image => !sent.has(image.id)); attachNote = ''; nearBottom = true
+  draft = draft.startsWith(whole) ? draft.slice(whole.length).replace(/^\n\n/, '') : '' // what `add` put there meanwhile stays
+  images = images.filter(image => !sent.has(image.id)); attachNote = ''; nearBottom = true
   void noteUnlisted(text, seq, kind)
   await scrollToEnd()
  }

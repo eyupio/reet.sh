@@ -20,7 +20,7 @@
   import FleetPlanMeters from '../FleetPlanMeters.svelte'
   import { onAttentionChanged } from '../attentionSignal'
   import CopyButton from '../CopyButton.svelte'
-  import { answerStart, chatEnqueue, createTerminal, dismissStart, folderProjectList, machineHealth, messageStart, newStartId, readiness, readStart, retryStart, sessionHref, stopStart, terminalFleet, terminalInventory, updateFolderProject, type FolderProject, type HealthResponse, type LaunchRequest, type SessionStart, type StartMessage, type TerminalMachine, type TerminalSession } from './api'
+  import { answerStart, chatEnqueue, createTerminal, dismissStart, folderProjectList, machineHealth, messageStart, newStartId, readiness, readStart, retryStart, sessionHref, stopStart, terminalFleet, terminalInventory, updateFolderProject, type FolderProject, type HealthResponse, type LaunchRequest, type SessionStart, type TerminalMachine, type TerminalSession } from './api'
   import type { ProjectColour } from '../projectColour'
   import { projectRunning, sessionTabTitle } from '../home'
   import { offDesks, type DeskRef } from '../home/deskSessions'
@@ -32,7 +32,7 @@
   import StartDetails from './StartDetails.svelte'
   import StartReady from './StartReady.svelte'
   import StartView from './StartView.svelte'
-  import { letGo, newerView, projectName, sessionRuns, standIn, startRefusal, startRows, startTone, startVMs, startWord, type StartAction, type StartLeft } from './starts'
+  import { addedTo, letGo, newerView, projectName, reached, sentAs, sessionRuns, standIn, startRefusal, startRows, startTone, startVMs, startWord, type StartAction, type StartLeft, type StartWriting } from './starts'
   import { watchStart } from './watchStart'
   import StatusBar from './StatusBar.svelte'
   import CommandPalette from './CommandPalette.svelte'
@@ -119,15 +119,21 @@
   // A start the server runs (start=<id>), whose steps stand where its session will. A session in the address goes before it.
   let selectedStart = $state(!new URLSearchParams(location.search).get('session') && new URLSearchParams(location.search).get('start') || '')
   // `startGone` is the last one the server let go of, `startPage` counts those opened, and `retries` has the id of the next try of each.
-  let startLost = $state(''), startBusy = $state(false), startReads = $state(0), startGone = $state(''), startPage = $state(0)
+  let startLost = $state(''), startBusy = $state(false), startReads = $state(0), startGone = $state(''), startGoneAfter = $state(0), startPage = $state(0)
   const retries = new Map<string,string>()
   // `startListed` is the last start that had started before a listing was asked for, and `startLeft` what the page of a start
   // left to its session's chat. `startsRead` are those that were read since they started, for only a read has all of one.
   let startPane = $state<StartView>(), startListed = $state(''), startLeft = $state.raw<StartLeft>()
   const startsRead = new Set<string>()
+  // What is written to each start that was opened, by its id, and to the one on this page. In memory alone: another page of
+  // the app is another document, which has none of it.
+  const writings = new Map<string,StartWriting>()
+  function writingOf(id:string){const held=writings.get(id);if(held)return held;const made=$state<StartWriting>({text:'',problem:''});writings.set(id,made);return made}
+  // svelte-ignore state_referenced_locally
+  let startWriting = $state.raw(writingOf(selectedStart)), chatPane = $state<ChatPane>()
   // Each of these reads all it is made of every time. A component that goes may run them once more with the values from
   // before, and what they did not read then would not change them any more.
-  const startView = $derived.by(()=>{const id=selectedStart,gone=startGone,start=starts.find(item=>item.requestId===id);return start&&gone===id?letGo(start):start})
+  const startView = $derived.by(()=>{const id=selectedStart,gone=startGone,start=starts.find(item=>item.requestId===id);return start&&gone===id?letGo(start,startGoneAfter):start})
   // The machine card's Open terminal action (?open=1) is read before remember() rewrites the address, and acted on once.
   const openTerminalIntent = wantsOpenTerminal(location.search)
   const openTerminalLinkedSession = new URLSearchParams(location.search).has('session')
@@ -352,8 +358,10 @@
   }
 
   function remember() { const url=new URL(location.href);if(!selectedAgent&&!selectedSession&&!url.searchParams.has('view'))return;url.searchParams.set('view','terminal');url.searchParams.delete('theatre');url.searchParams.delete('open');url.searchParams.delete('from');if(openingTerminal)url.searchParams.set('new','shell');else url.searchParams.delete('new');if(selectedAgent)url.searchParams.set('agent',selectedAgent);else url.searchParams.delete('agent');if(selectedSession)url.searchParams.set('session',selectedSession);else url.searchParams.delete('session');if(selectedStart)url.searchParams.set('start',selectedStart);else url.searchParams.delete('start');history.replaceState(null,'',url) }
+  let startClock=0 // how far this clock is ahead of the server's
   // What a read or a press answered: of two views the server's clock says which is the newer.
   function holdStart(view:SessionStart){
+    startClock=Date.now()-view.now
     const held=starts.find(item=>item.requestId===view.requestId)
     starts=held?starts.map(item=>item===held?newerView(held,view):item):[view,...starts]
     if(view.state==='started')void refresh()
@@ -364,7 +372,7 @@
     if(!id)return
     const watching=new AbortController()
     const watch=(which:string,onview:(view:SessionStart)=>void,ongone:()=>void)=>watchStart(which,{signal:watching.signal,onview:view=>{startLost='';onview(view)},ongone,onlost:e=>{startLost=e instanceof TerminalError&&e.status<500?startRefusal(e):'reet cannot be reached. Trying again…'}})
-    const gone=()=>{startGone=id;startLost='';void refresh()}
+    const gone=()=>{const last=starts.find(item=>item.requestId===id);startGoneAfter=last?Date.now()-startClock-last.now:0;startGone=id;startLost='';void refresh()}
     // One that is held no more may have been tried again by a press whose answer was lost.
     watch(id,holdStart,()=>{const next=retries.get(id);if(next)watch(next,view=>goOn(id,view),gone);else gone()})
     return()=>watching.abort()
@@ -372,51 +380,81 @@
   // An open start that has started is its session from the moment that is listed. One that a listing asked for later does not
   // have was archived since, and is opened as any that has gone.
   $effect(()=>{
-    const start=startView,pane=startPane,all=sessions,listed=startListed
-    if(start?.state!=='started'||!start.session||!start.launch||!pane||pane.isSending())return
+    const start=startView,pane=startPane,all=sessions,listed=startListed,writing=startWriting
+    if(start?.state!=='started'||!start.session||!start.launch||!pane||unsettled(start.requestId,writing))return
     if(listed===start.requestId||all.some(item=>item.id===start.session?.id))untrack(()=>becomeSession(start.session!,pane))
   })
   function becomeSession(session:Pick<TerminalSession,'id'|'agentId'>,pane:StartView){
     const left=pane.leave(),focused=!left.focused&&workspace?.querySelector('.start-view')?.contains(document.activeElement)
+    const draft=left.text&&restoreDraft(session.id)?.chat
+    if(draft){
+      const text=addedTo(draft,left.text),by=text.length-left.text.length,[start,end,direction]=left.cursor
+      Object.assign(left,{text,sentAs:undefined,cursor:[start+by,end+by,direction]})
+    }
     if(left.text)keepDraft(session.id,{chat:left.text})
+    startWriting.text=''
     openSession(session)
     startLeft=left
     if(focused)void focusPanel('.start-ready button')
     void tick().then(()=>{startLeft=undefined}) // only the chat that opens now goes on with it
   }
+  // What was written to a start whose page has been left goes to its session's chat once that is there: into its box, or
+  // while it is not open into its draft, which is there whichever way it is opened.
   $effect(()=>{
-    const id=opened?.requestId
-    if(!id||startsRead.has(id))return
+    const here=selectedStart,open=session,chat=chatPane,all=sessions
+    for(const start of starts){
+      const id=start.requestId,writing=writings.get(id),theirs=start.session?.id
+      if(!writing?.text||!theirs||id===here||!(start.state==='started'||sessionRuns(start,all))||unsettled(id,writing))continue
+      if(open?.id!==theirs)untrack(()=>toDraft(theirs,writing))
+      else if(chat)untrack(()=>{chat.add(writing.text,sentAs(writing));writing.text=''})
+    }
+  })
+  function toDraft(session:string,writing:StartWriting){
+    if(writing.text)keepDraft(session,{chat:addedTo(restoreDraft(session)?.chat??'',writing.text)})
+    writing.text=''
+  }
+  $effect(()=>{const id=opened?.requestId;if(id)readStarted(id)})
+  function readStarted(id:string){
+    if(startsRead.has(id))return
     startsRead.add(id)
     // One that cannot be read now is tried again with the next listing.
     void readStart(id).then(holdStart,e=>{if(!(e instanceof TerminalError&&e.status===404))startsRead.delete(id)})
-  })
-  async function sendToStart(message:StartMessage):Promise<string|undefined>{
-    const id=selectedStart
-    try{
-      const view=await messageStart(id,message.id,message.text), {launch,images,messages=[]}=starts.find(item=>item.requestId===id)??{}
+  }
+  /** What has to end before it is known where the text belongs, if anything does. A message whose answer was lost is sent once
+   *  more under its id, for the start says whether it ever had it. */
+  function unsettled(id:string,writing:StartWriting):Promise<void>|undefined{
+    return writing.out??(writing.unsure&&sentAs(writing)?untrack(()=>sendToStart(id,writing,true)):undefined)
+  }
+  function sendToStart(id:string,writing:StartWriting,again=false):Promise<void>{
+    const message=writing.message!
+    writing.unsure=false;writing.problem=''
+    return writing.out=messageStart(id,message.id,message.text).then(view=>{
+      const {launch,images,messages=[]}=starts.find(item=>item.requestId===id)??{}
       holdStart({...view,launch,images,messages:[...messages.filter(item=>item.id!==message.id),message]})
-      return ''
-    }catch(e){
+      reached(writing)
+    },e=>{
+      writing.unsure=!again&&!(e instanceof TerminalError&&e.status<500)
       // It has moved on: a read says where to.
-      if(e instanceof TerminalError&&['start_ended','start_not_held'].includes(e.code||'')){startReads++;return}
-      return startRefusal(e)
-    }
+      if(e instanceof TerminalError&&['start_ended','start_not_held'].includes(e.code||''))startReads++
+      else if(!again)writing.problem=startRefusal(e)
+    }).finally(()=>{writing.out=undefined})
   }
   /** Gives the messages that did not reach it to its chat once more, under the ids they had, and lets go of the start. */
   async function sendLost(start:SessionStart):Promise<string>{
+    const focused=workspace?.querySelector('.start-ready')?.contains(document.activeElement)
     try{
       for(const message of start.messages??[])if(message.failed)await chatEnqueue(start.session!.id,message.id,message.text,[])
       await dismissStart(start.requestId).catch(e=>{if(!(e instanceof TerminalError&&e.status===404))throw e})
     }catch(e){return e instanceof TerminalError?e.message:startRefusal(e)}
     inventoryVersion++;starts=starts.filter(item=>item.requestId!==start.requestId);void refresh()
+    if(focused)void focusPanel('.chat-pane .composer-input') // the line goes, with the button
     return ''
   }
   function openStart(start:SessionStart){if(selectedStart!==start.requestId)startPage++;showStart(start)}
   function showStart(start:SessionStart){
     if(!starts.some(item=>item.requestId===start.requestId))starts=[start,...starts]
     if(selectedStart!==start.requestId){startLost='';startBusy=false}
-    openingTerminal='';selectedSession='';selectedAgent=start.machine.agentId;selectedStart=start.requestId;error='';folderNote='';remember();sidePanel.closeDrawer()
+    openingTerminal='';selectedSession='';selectedAgent=start.machine.agentId;selectedStart=start.requestId;startWriting=writingOf(start.requestId);error='';folderNote='';remember();sidePanel.closeDrawer()
   }
   // Goes on with a new try of the start `id` in its place. What it was asked with is the same, and only a read has that.
   function goOn(id:string,view:SessionStart){
@@ -425,23 +463,26 @@
     // A listing may have gone on with it already when the answer to the press comes, which is older then.
     const held=starts.find(item=>item.requestId===view.requestId)
     starts=[{launch,images,messages,...newerView(held,view)},...starts.filter(item=>item.requestId!==id&&item.requestId!==view.requestId)]
+    const writing=writings.get(id)
+    if(writing){writings.set(view.requestId,writing);writings.delete(id)}
     if(selectedStart===id)showStart(view)
   }
   async function actOnStart(action:StartAction){
     if(action==='change')return
     if(action==='sessions'){location.assign('/sessions?view=terminal');return}
-    if(action==='open'){
-      const theirs=startView?.session,text=startPane?.leave().text
-      if(theirs&&text)keepDraft(theirs.id,{chat:text})
-      if(theirs)location.assign(sessionHref(theirs))
-      return
-    }
     const id=selectedStart
     startBusy=true;error=''
+    if(action==='open'){
+      const theirs=startView!.session!,writing=startWriting
+      while(unsettled(id,writing))await writing.out
+      if(selectedStart!==id)return
+      toDraft(theirs.id,writing);location.assign(sessionHref(theirs))
+      return
+    }
     try{
       if(action==='stop')holdStart(await stopStart(id))
       else if(action==='answer'){if(startView?.pause)holdStart(await answerStart(id,startView.pause.kind))}
-      else if(action==='dismiss'){await dismissStart(id);if(selectedStart===id)location.assign('/sessions?view=terminal');else void refresh();return}
+      else if(action==='dismiss'){await dismissStart(id);if(selectedStart===id)location.assign('/sessions?view=terminal');else{writings.delete(id);void refresh()}return}
       else{
         // Pressed again after an answer that was lost, it asks for the same new start.
         const next=retries.get(id)??newStartId();retries.set(id,next)
@@ -526,7 +567,8 @@
       const selectionBeforeRefresh=selectedSession
       const removedAfterClose=sessions.find(item=>item.id===selectedSession)?.removeHistory&&!nextSessions.some(item=>item.id===selectedSession)
       if(firstLoad&&fromPush&&selectedSession&&!nextSessions.some(item=>item.id===selectedSession)){location.replace('/sessions?view=list&gone=1');return}
-      machines=nextMachines.machines;vmList=nextMachines.vms;sessions=nextSessions;starts=[...next.starts.map(view=>newerView(starts.find(item=>item.requestId===view.requestId),view)),...starts.filter(item=>(item.requestId===selectedStart||(item.state==='started'&&item.session?.id!==askedFor&&next.sessions.some(their=>their.id===item.session?.id)))&&!next.starts.some(view=>view.requestId===item.requestId))];startListed=begun;listingLoaded=true;healthIssue=nextHealth.error;now=Date.now()
+      machines=nextMachines.machines;vmList=nextMachines.vms;sessions=nextSessions;starts=[...next.starts.map(view=>newerView(starts.find(item=>item.requestId===view.requestId),view)),...starts.filter(item=>(item.requestId===selectedStart||(item.state==='started'&&item.session?.id!==askedFor&&next.sessions.some(their=>their.id===item.session?.id)))&&!next.starts.some(view=>view.requestId===item.requestId))];startListed=begun;listingLoaded=true;for(const [id,{text}] of writings)if(text&&!starts.some(item=>item.requestId===id))readStarted(id) // a listing for another session does not say that it has started
+      healthIssue=nextHealth.error;now=Date.now()
       // The session says which machine it is on, not the link: a Factory link names a microVM's host, a Usage link none.
       selectedAgent=sessions.find(item=>item.id===selectedSession)?.agentId??selectedAgent
       // A desk read that fails keeps the last list and says nothing; the listing's own onDesk mark still keeps one out.
@@ -1124,7 +1166,7 @@
             {/if}
           {/snippet}
           {#if !session}
-            {#key startPage}<StartView bind:this={startPane} start={startView} runs={startRuns} project={startProject} busy={startBusy} lost={startLost} gone={startGone === selectedStart} onact={action => void actOnStart(action)} onsend={sendToStart} />{/key}
+            {#key startPage}<StartView bind:this={startPane} start={startView} writing={startWriting} runs={startRuns} project={startProject} busy={startBusy} lost={startLost} gone={startGone === selectedStart} onact={action => void actOnStart(action)} onsend={() => sendToStart(selectedStart, startWriting)} />{/key}
           {:else}
           {#if setup || session.state === 'end_requested'}<div class="workspace-notice" role="status">{#if session.state === 'end_requested'}End requested. Waiting for this machine to confirm; the shell still counts towards its limit.{:else}<Sentence text={setup} />{/if}<button onclick={() => detailsOpen = true}>View details</button></div>{/if}
           {#if terminalClosed(session.state) && reattach[session.id]?.phase !== 'pending'}<div class="workspace-notice ended-banner" role="status"><span>This session has ended. Its output stays below.</span><span class="ended-banner-actions">{#if !session.structured}<button type="button" disabled={!machines.length || accountActive>=SESSIONS_PER_ACCOUNT} onclick={event=>openAgentStart(session.agentId,event.currentTarget)}>Start a new agent session</button>{/if}<button type="button" disabled={!machines.length || busy} onclick={()=>openTerminalStart()}>New terminal</button></span></div>{/if}
@@ -1133,7 +1175,7 @@
             {#if session.structured}
               {@const reattachable = reconnectable(session)}
               <div class="session-presentation" data-session-presentation="chat" hidden={presentation !== 'chat'} inert={presentation !== 'chat'}>
-              <ChatPane {session} opening={opened?.launch ? { prompt: opened.launch.prompt, line: startedLine, left: startLeft } : undefined} locked={machine?.locked?SESSION_LOCKED:''} project={projects?.find(p => p.id === session.projectId)} planLimits={machine?.capabilities?.agentAccounts===true} planHost={machine?.host??''} usageNote={usageUpdateNote(machine?.capabilities, machine?.host??'')} liveControls={machine?.capabilities?.acpLiveControls??false} reattach={reattach[session.id]} onreattach={reattachable || reattach[session.id] ? () => void reattachSession(session, { auto: false }) : undefined} ontrustreattach={reattachable || reattach[session.id] ? () => void reattachSession(session, { auto: false, trust: true }) : undefined} continuation={continuing[session.id]} oncontinue={continuation?.chat?()=>void continueSession(session):undefined} continueNote={newVMOffered?newVMNote(session):''} continueLabel={newVMOffered?'Continue in a new reet microVM':''} continueOff={actionBusy||accountActive>=SESSIONS_PER_ACCOUNT||!(newVMOffered||machine?.ready||machine?.kept)||machine?.serverEnabled===false} onnewchat={opener=>openAgentStart(session.agentId,opener)} onterminal={()=>sessionScreen?.showTerminal?.()} terminal={sessionScreen?.getTerminalWay?.()} newChatOff={actionBusy||!machines.length||accountActive>=SESSIONS_PER_ACCOUNT} onstate={(state, progress) => { insightChat = { id: session.id, state, progress } }} onbusy={busy => { chatBusy = { id: session.id, busy } }} uploadsSupported={machine?.capabilities?.uploads??false} uploadsOff={machine?.capabilities?.uploadsOff??false} acpImages={structuredAgent(machine?.capabilities, session.tool)?.images??false} acpModel={structuredAgent(machine?.capabilities, session.tool)?.model??false} agentModes={structuredAgent(machine?.capabilities, session.tool)?.modes??[]} />
+              <ChatPane bind:this={chatPane} {session} opening={opened?.launch ? { prompt: opened.launch.prompt, line: startedLine, left: startLeft } : undefined} locked={machine?.locked?SESSION_LOCKED:''} project={projects?.find(p => p.id === session.projectId)} planLimits={machine?.capabilities?.agentAccounts===true} planHost={machine?.host??''} usageNote={usageUpdateNote(machine?.capabilities, machine?.host??'')} liveControls={machine?.capabilities?.acpLiveControls??false} reattach={reattach[session.id]} onreattach={reattachable || reattach[session.id] ? () => void reattachSession(session, { auto: false }) : undefined} ontrustreattach={reattachable || reattach[session.id] ? () => void reattachSession(session, { auto: false, trust: true }) : undefined} continuation={continuing[session.id]} oncontinue={continuation?.chat?()=>void continueSession(session):undefined} continueNote={newVMOffered?newVMNote(session):''} continueLabel={newVMOffered?'Continue in a new reet microVM':''} continueOff={actionBusy||accountActive>=SESSIONS_PER_ACCOUNT||!(newVMOffered||machine?.ready||machine?.kept)||machine?.serverEnabled===false} onnewchat={opener=>openAgentStart(session.agentId,opener)} onterminal={()=>sessionScreen?.showTerminal?.()} terminal={sessionScreen?.getTerminalWay?.()} newChatOff={actionBusy||!machines.length||accountActive>=SESSIONS_PER_ACCOUNT} onstate={(state, progress) => { insightChat = { id: session.id, state, progress } }} onbusy={busy => { chatBusy = { id: session.id, busy } }} uploadsSupported={machine?.capabilities?.uploads??false} uploadsOff={machine?.capabilities?.uploadsOff??false} acpImages={structuredAgent(machine?.capabilities, session.tool)?.images??false} acpModel={structuredAgent(machine?.capabilities, session.tool)?.model??false} agentModes={structuredAgent(machine?.capabilities, session.tool)?.modes??[]} />
               </div>
               {#if terminalMounted[session.id]}
                 <div class="session-presentation" data-session-presentation="terminal" hidden={presentation !== 'terminal'} inert={presentation !== 'terminal'}>
@@ -1148,7 +1190,7 @@
           {/if}
         </SessionScreen>
       {:else if selectedStart}
-        <StartView lost={startLost} gone={startGone === selectedStart} onact={action => void actOnStart(action)} />
+        <StartView writing={startWriting} lost={startLost} gone={startGone === selectedStart} onact={action => void actOnStart(action)} onsend={() => sendToStart(selectedStart, startWriting)} />
       {:else}
         <StartPage heading={startWords.heading} lede={startWords.lede} ondetails={selectedAgent && !selectedSession && setup ? () => detailsOpen = true : undefined} running={resumeSessions} rows={machineList} {machines} {sessionsOn} health={healthIssue ? undefined : health} now={serverNow} {starting}
           factory={!!$gafferChatEntry} agentOff={accountActive >= SESSIONS_PER_ACCOUNT} hostOf={agent => known.find(item => item.agentId === agent)?.host || 'Unavailable machine'}

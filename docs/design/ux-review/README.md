@@ -347,7 +347,7 @@ existing `lists`, `setups`, `spaces`, `usage`, `inbox` and `skill-buddy` browser
 | Setups | Reviewed, no findings. List, count, search, selection and phone layout. |
 | Your lists | Reviewed, no findings. Scope chips, search, empty result and saved layout. |
 | A shared list and a public link | Reviewed, no findings. Rows, counts, missing-list and phone layout. |
-| Usage and Cline usage | Reviewed, no findings. Agent blocks, plan windows, period switch, empty and failed read. |
+| Usage, with Cline usage (now part of it) | Reviewed, no findings. Agent blocks, plan windows, period switch, empty and failed read. |
 | Skill insights | Reviewed, no findings. Recommendations, empty and phone layout. |
 | Teams & organisations | Reviewed, no findings. Scope counts, folded management and create form. |
 | Support and a support ticket | Reviewed, no findings. Queue, filters, conversation and notes. |

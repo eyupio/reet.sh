@@ -196,8 +196,9 @@ Open **Setups** and press **Copy to other machines**. You need a signed-in accou
    everything as it is. If you reload the page the copy in progress is offered again.
 
 The page itself has three tabs, and the address keeps the open one (`?tab=copies`, `?tab=command-line`). It opens on
-**Saved setups**, unless you have none and the command line has some. Without accounts, and for a viewer, it is only what
-came from the command line.
+**Saved setups**, unless you have none and the command line has some. Without accounts, for a viewer, and while the server's
+remote terminals are off (its default), it is only what came from the command line, with no tabs; with them off the page
+says that saved setups and recent copies need them.
 
 **Save a setup**, at the top of the page, keeps one machine's setup without starting a copy, in three steps: the machine
 (one that can't be read is listed with why), what to keep (each file with its size, all ticked), and a name. Only that

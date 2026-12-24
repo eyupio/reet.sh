@@ -3,11 +3,11 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import ts from 'typescript'
 
-// ollamaCloudUsage.ts borrows its token formatter from gafferOutcome.ts, which is self-contained, so it is compiled
-// on its own and handed over in place of the relative import.
+// ollamaCloudUsage.ts borrows its token formatter from gafferOutcome.ts, and its dates from time.ts. Both are
+// self-contained, so each is compiled on its own and handed over in place of the relative import.
 const compile = file => ts.transpileModule(readFileSync(new URL(file, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
 const url = code => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`
-const source = compile('./ollamaCloudUsage.ts').replace(`'./gafferOutcome'`, `'${url(compile('./gafferOutcome.ts'))}'`)
+const source = compile('./ollamaCloudUsage.ts').replace(`'./gafferOutcome'`, `'${url(compile('./gafferOutcome.ts'))}'`).replace(`'./time'`, `'${url(compile('./time.ts'))}'`)
 const o = await import(url(source))
 
 const ok = (over = {}) => ({
@@ -20,6 +20,8 @@ test('each period asks for its provider range, and an unknown one asks for the d
   assert.equal(o.rangeForPeriod('today'), '24h')
   assert.equal(o.rangeForPeriod('week'), '7d')
   assert.equal(o.rangeForPeriod('month'), '30d')
+  // 30 days is the most Ollama Cloud reports.
+  assert.equal(o.rangeForPeriod('quarter'), '30d')
   assert.equal(o.rangeForPeriod('nonsense'), '24h')
 })
 
@@ -49,7 +51,8 @@ test('a local unavailable answer has no figures and says so', () => {
 })
 
 test('the window is the provider\'s own, in UTC', () => {
-  assert.equal(o.windowLabel(ok()), '27 Nov 00:00–28 Nov 00:30 UTC')
+  assert.equal(o.windowLabel(ok(), 'dmy'), '27 Nov 00:00–28 Nov 00:30 UTC')
+  assert.equal(o.windowLabel(ok(), 'mdy'), 'Nov 27 00:00–Nov 28 00:30 UTC')
   assert.equal(o.windowLabel(ok({ from: undefined })), '')
 })
 

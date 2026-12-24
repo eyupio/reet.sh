@@ -3,7 +3,7 @@
   import { onMount } from 'svelte'
   import { ApiError, listEvents, UnauthorizedError, type Event } from './api'
   import { eventCategory, eventLabel, eventRemedy, eventTitle, EVENT_CATEGORIES, type EventCategory } from './events'
-  import { elapsed } from './time'
+  import { dayLabel, elapsed } from './time'
   import { listProjects, projectRuns, terminalMachines, terminalSessions, TerminalError, type TerminalMachine, type TerminalSession } from './terminal/api'
   import { runSummary, type ProjectRun } from './projects'
   import RunView from './RunView.svelte'
@@ -67,7 +67,7 @@
       if (list) list.push(e)
       else days.set(key, [e])
     }
-    return [...days].map(([key, list]) => ({ key, label: dayLabel(list[0].at), events: list }))
+    return [...days].map(([key, list]) => ({ key, label: heading(list[0].at), events: list }))
   })
   const categoryLabel = (id: EventCategory) => EVENT_CATEGORIES.find(c => c.id === id)?.label ?? 'Account'
 
@@ -178,18 +178,11 @@
       return date.toISOString().slice(0, 10)
     }
   }
-  function dayLabel(ts: number) {
+  function heading(ts: number) {
     const key = dayKey(ts)
     if (key === dayKey(Date.now())) return 'Today'
     if (key === dayKey(Date.now() - DAY)) return 'Yesterday'
-    const sameYear = key.slice(0, 4) === dayKey(Date.now()).slice(0, 4)
-    const locale = dateFormat === 'dmy' ? 'en-GB' : dateFormat === 'mdy' ? 'en-US' : dateFormat === 'ymd' ? 'sv-SE' : undefined
-    const options: Intl.DateTimeFormatOptions = { weekday: 'long', day: 'numeric', month: 'long', ...(sameYear ? {} : { year: 'numeric' }), ...(timeZone ? { timeZone } : {}) }
-    try {
-      return new Date(ts).toLocaleDateString(locale, options)
-    } catch {
-      return new Date(ts).toLocaleDateString(undefined, options)
-    }
+    return dayLabel(ts, timeZone, dateFormat, key.slice(0, 4) !== dayKey(Date.now()).slice(0, 4), true)
   }
   function clock(ts: number) {
     try {

@@ -166,7 +166,7 @@ try {
    await expect(more).toBeVisible()
    const links = await more.getByRole('link').allInnerTexts()
    // Neither Control (folded into Home and Machines) nor Activity (in the account) is under More any more.
-   expect(links.map(t=>t.replace(/\s+/g,' ').trim())).toEqual(['Skills','Prompts','Setups','Lists','Write a skill','Skill insights','Usage','Cline usage','Teams & organisations','Community','Support','Documentation','Personal settings Applies to your account','Instance administration Applies to everyone on this instance'])
+   expect(links.map(t=>t.replace(/\s+/g,' ').trim())).toEqual(['Skills','Prompts','Setups','Lists','Write a skill','Skill insights','Usage','Teams & organisations','Community','Support','Documentation','Personal settings Applies to your account','Instance administration Applies to everyone on this instance'])
    // Where the account menu is only a circle, More lists both kinds of settings and says who each applies to.
    await expect(more.getByRole('region',{name:'Settings'}).getByRole('link')).toHaveCount(2)
    await expect(more.getByRole('link',{name:'Personal settings'})).toHaveAttribute('href','/account/profile')
@@ -283,10 +283,10 @@ try {
   await tabs(page).getByRole('button',{name:'More',exact:true}).click()
   const more = page.getByRole('navigation',{name:'More pages'})
   const names = await more.getByRole('link').allInnerTexts()
-  expect(names.map(t=>t.trim())).toEqual(['Prompts','Setups','Lists','Write a skill','Skill insights','Usage','Cline usage','Teams & organisations','Community','Support','Documentation'])
+  expect(names.map(t=>t.trim())).toEqual(['Prompts','Setups','Lists','Write a skill','Skill insights','Usage','Teams & organisations','Community','Support','Documentation'])
   await expect(more.getByRole('region',{name:'Skills & tools'}).getByRole('link')).toHaveText(['Prompts','Setups','Lists','Write a skill','Skill insights'])
   await expect(more.getByRole('region',{name:'Help & community'}).getByRole('link')).toHaveText(['Community','Support','Documentation'])
-  await expect(more.getByRole('region',{name:'Workspace'}).getByRole('link')).toHaveText(['Usage','Cline usage','Teams & organisations'])
+  await expect(more.getByRole('region',{name:'Workspace'}).getByRole('link')).toHaveText(['Usage','Teams & organisations'])
   const hrefs = [...await tabs(page).getByRole('link').evaluateAll(els=>els.map(e=>e.getAttribute('href'))), ...await more.getByRole('link').evaluateAll(els=>els.map(e=>e.getAttribute('href')))]
   for (const former of ['/machines','/sessions','/skills','/profiles','/shared','/community','/support','/spaces','/hosting'])
    expect(hrefs, `${former} is reachable`).toContain(former)
@@ -385,8 +385,11 @@ try {
  // Activity is the account's list, newest first, grouped by day and filterable; the old /activity address goes to the
  // account section without a reload, and an instance without accounts keeps its own Activity page.
  if (run('/activity lists the account activity')) {
-  const events = [{id:3,at:Date.now()-30000,source:'ui',action:'project-delete',detail:JSON.stringify({name:'Site'})},{id:2,at:Date.now()-120000,source:'ui',action:'project-create',detail:JSON.stringify({name:'Site',members:2})},{id:1,at:Date.now()-180000,source:'ui',action:'add',detail:JSON.stringify({name:'Toolkit'})}]
+  // Midday, on the page's clock too: an entry from half a minute ago is not "Today" just after midnight.
+  const noon = new Date().setUTCHours(12,0,0,0)
+  const events = [{id:3,at:noon-30000,source:'ui',action:'project-delete',detail:JSON.stringify({name:'Site'})},{id:2,at:noon-120000,source:'ui',action:'project-create',detail:JSON.stringify({name:'Site',members:2})},{id:1,at:noon-180000,source:'ui',action:'add',detail:JSON.stringify({name:'Toolkit'})}]
   const {context,page,errors} = await open({width:1440,routes:{'/api/events':{events}}})
+  await page.clock.setFixedTime(noon)
   await page.goto(`${base}/account/profile`)
   // Activity sits in the Data & activity dropdown of Account's row.
   const accountRow = page.getByRole('navigation',{name:'Personal settings',exact:true})

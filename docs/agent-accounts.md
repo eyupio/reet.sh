@@ -25,7 +25,7 @@ whatever each machine reports. Every other agent has no plan figure: reet cannot
   alarm. A mouse over the chips, or keyboard focus on them, lists every account's windows; a click or a tap opens
   **Plan limits**: per account its agent, plan and address, then each window with when it resets and a meter, which
   machine read it and how long ago, and why if the latest read failed, with **See all usage**, which opens the
-  [Usage page](usage.md). Escape or a click elsewhere closes it.
+  [Usage page](usage.md) at its plans. Escape or a click elsewhere closes it.
   - **Home**, in the page head beside the counts, and the **Sessions** toolbar: every account across your machines.
     The same account signed in on two machines is one allowance, so it is one chip, from the machine that read it
     last. More than fit fold into **+N**; the panel lists them all.

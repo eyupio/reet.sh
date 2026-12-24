@@ -1,7 +1,7 @@
 // The supporting pages share one quiet header: a row of the other pages in the same group with the current one marked,
 // then the menu name as the one h1. A page with no such row, or one that links back to its parent, has a label instead.
 import { chromium, expect } from '@playwright/test'
-import { openWorkspace } from './helpers/workspace.mjs'
+import { active, openWorkspace } from './helpers/workspace.mjs'
 
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] })
@@ -277,13 +277,13 @@ try {
 
   // The other pages: one h1 that is the menu name, and the row, first, with the current page marked.
   const pages = [
-    { name: 'setups', path: '/profiles', title: 'Setups', group: 'Skills & tools', current: 'Setups', others: ['Lists', 'Write a skill'] },
+    { name: 'setups', path: '/profiles', title: 'Setups', group: 'Skills & tools', current: 'Setups', others: ['Lists', 'Write a skill'], status: active, tabs: 3 },
     { name: 'write a skill', path: '/hosting', title: 'Write a skill', group: 'Skills & tools', current: 'Write a skill', others: ['Setups', 'Lists'] },
     { name: 'support', path: '/support', title: 'Support', group: 'Help & community', current: 'Support', others: ['Community'], routes: { '/api/v2/tickets': { tickets: [] }, '/api/v2/groups': { groups: [] } } },
     { name: 'teams', path: '/spaces', title: 'Teams & organisations', group: 'Workspace', current: 'Teams & organisations', others: ['Usage'], routes: { '/api/v2/groups': { groups: [] } } },
   ]
   for (const item of pages) if (run(item.name)) {
-    const { context, page, errors } = await open({ routes: item.routes })
+    const { context, page, errors } = await open({ routes: item.routes, ...(item.status ? { terminalStatus: item.status } : {}) })
     await page.goto(`${base}${item.path}`)
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1)
     await expect(page.getByRole('heading', { level: 1, name: item.title, exact: true })).toBeVisible()
@@ -294,6 +294,7 @@ try {
     await expect(row.locator('.desktop [aria-current="page"]')).toHaveCount(1)
     for (const other of item.others) await expect(row.getByRole('link', { name: other, exact: true })).not.toHaveAttribute('aria-current', 'page')
     await expect(page.locator('.page-heading').getByRole('navigation')).toHaveCount(0)
+    if (item.tabs) await expect(page.getByRole('tab')).toHaveCount(item.tabs)
     expect(errors).toEqual([])
     await context.close()
   }
@@ -362,7 +363,7 @@ try {
     await writer.page.goto(`${base}/spaces`)
     await expect(writer.page.getByRole('heading', { level: 1, name: 'Teams & organisations', exact: true })).toBeVisible()
     await rowFirst(writer.page, 'Workspace')
-    await expect(writer.page.locator('.page-head').getByRole('navigation', { name: 'Workspace' }).getByRole('link')).toHaveText(['Usage', 'Cline usage', 'Teams & organisations'])
+    await expect(writer.page.locator('.page-head').getByRole('navigation', { name: 'Workspace' }).getByRole('link')).toHaveText(['Usage', 'Teams & organisations'])
     expect(writer.errors).toEqual([])
     await writer.context.close()
     // A viewer has no Sessions, so no Usage: Teams alone in Workspace, the label and no row.

@@ -98,6 +98,65 @@ func TestARenameIsBasedOnAVersionToo(t *testing.T) {
 	if err != nil || renamed.UpdatedAt <= second.UpdatedAt {
 		t.Fatalf("renamed: %+v %v", renamed, err)
 	}
+	// Deleted and not purged yet, there is no skill to rename: it would be listed under neither name, and then purged.
+	if err := s.DeleteSkillsFor(uid, []string{renamed.ItemID}, true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for _, base := range []int64{renamed.UpdatedAt, 0} {
+		if again, err := s.RenameHostedSkill(uid, "neat", "neater", ref.Ref{}, ref.Ref{}, base); !errors.Is(err, ErrNotFound) {
+			t.Errorf("a deleted skill was renamed on %d: %+v %v", base, again, err)
+		}
+	}
+	if there, err := s.HostedSkillExists(uid, "neater"); err != nil || there {
+		t.Errorf("the refused rename left a skill: %v %v", there, err)
+	}
+}
+
+// The words of a save go to machines only when its page shows that they do. Shown off and switched on since, that is
+// another version; shown on and switched off since, nothing goes anywhere and the answer says so.
+func TestASaveNeverPutsWordsOnMachinesItsPageShowsItOff(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	held := mustSaveHosted(t, s, uid, draftFixture("tidy", "One", SkillArchived))
+	turn := func(status string) {
+		t.Helper()
+		if err := s.SetSkillStatusFor(uid, []string{held.ItemID}, status, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save := func(body, shown string, base int64) (HostedSkill, error) {
+		sk := draftFixture("tidy", body, shown)
+		sk.UpdatedAt = base
+		return s.SaveHostedSkill(uid, sk)
+	}
+	turn(SkillActive)
+	if got, err := save("Half a sent", SkillArchived, held.UpdatedAt); !errors.Is(err, ErrHostedChanged) {
+		t.Errorf("half-written words went on the machines: %+v %v", got, err)
+	}
+	if all, err := s.HostedSkillsFor(uid); err != nil || len(all) != 1 || !strings.Contains(all[0].Content, "One") || all[0].UpdatedAt != held.UpdatedAt {
+		t.Errorf("a refused save left %+v %v", all, err)
+	}
+	// The same words are there already, so nothing new goes: the answer says where they are.
+	if got, err := save("One", SkillArchived, held.UpdatedAt); err != nil || got.Status != SkillActive {
+		t.Errorf("the same words: %+v %v", got, err)
+	}
+	two, err := save("Two", SkillActive, held.UpdatedAt)
+	if err != nil || two.Status != SkillActive {
+		t.Fatalf("shown on: %+v %v", two, err)
+	}
+	turn(SkillArchived)
+	three, err := save("Three", SkillActive, two.UpdatedAt)
+	if err != nil || three.Status != SkillArchived {
+		t.Fatalf("shown on, off by now: %+v %v", three, err)
+	}
+	// A client that names no version, or no status, is served as it was.
+	turn(SkillActive)
+	if _, err := save("Four", "", three.UpdatedAt); err != nil {
+		t.Errorf("no status: %v", err)
+	}
+	if got, err := save("Five", SkillArchived, 0); err != nil || got.Status != SkillActive {
+		t.Errorf("no version: %+v %v", got, err)
+	}
 }
 
 // A save based on a version of a skill that has gone since is refused, and brings nothing back. Written as new, or by a

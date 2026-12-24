@@ -45,7 +45,8 @@ type HostedSkill struct {
 	CreatedAt   int64             `json:"createdAt"`
 	UpdatedAt   int64             `json:"updatedAt"`
 	// Status and ItemID are the skill's library entry, told to its owner only. In a save Status is what a new or
-	// deleted skill starts with, active when empty; it is ignored for one that exists.
+	// deleted skill starts with, active when empty. For one that exists it changes nothing: beside UpdatedAt it is what
+	// its page shows, and a save that shows it off machines is refused when it is on them.
 	Status string `json:"status,omitempty"`
 	ItemID string `json:"itemId,omitempty"`
 	// New is said by a save of a skill its writer has not saved before, which is refused when they have one of that
@@ -291,15 +292,16 @@ const hostedUpsert = `INSERT INTO hosted_skills(user_id,slug,description,content
  ON CONFLICT(user_id,slug) DO UPDATE SET description=excluded.description,content=excluded.content,files=excluded.files,published=excluded.published,
  updated_at=CASE WHEN content=excluded.content AND files=excluded.files AND published=excluded.published THEN updated_at ELSE max(excluded.updated_at,updated_at+1) END`
 
-// hostedOvertaken refuses the save sk when it would replace a version its writer has not seen. A save of what is held
-// already is one sent again because its answer was lost.
+// hostedOvertaken refuses the save sk when it would replace a version its writer has not seen, or put its words on
+// machines when they were shown the skill as off them. A save of what is held already is one sent again because its
+// answer was lost.
 func hostedOvertaken(held, sk HostedSkill) error {
 	switch {
 	case held.Content == sk.Content && held.Published == sk.Published && maps.EqualFunc(held.Files, sk.Files, bytes.Equal):
 		return nil
 	case sk.New:
 		return ErrHostedNameTaken
-	case sk.UpdatedAt != 0 && sk.UpdatedAt != held.UpdatedAt:
+	case sk.UpdatedAt != 0 && (sk.UpdatedAt != held.UpdatedAt || sk.Status == SkillArchived && held.Status != SkillArchived):
 		return ErrHostedChanged
 	}
 	return nil
@@ -327,7 +329,7 @@ func (s *Store) SaveHostedSkill(userID int64, sk HostedSkill) (HostedSkill, erro
 	at := now()
 	saved := sk
 	err = s.withTx(func(tx *sql.Tx) error {
-		held, err := scanHosted(tx.QueryRow(`SELECT `+hostedCols+` FROM hosted_skills WHERE user_id=? AND slug=?`, userID, sk.Slug))
+		held, err := scanOwnHosted(tx.QueryRow(`SELECT `+ownHostedCols+` FROM hosted_skills h WHERE user_id=? AND slug=?`, userID, sk.Slug))
 		exists := err == nil
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
@@ -590,6 +592,9 @@ func (s *Store) RenameHostedSkill(userID int64, slug, newSlug string, oldRef, ne
 		if own != "" {
 			if oldItem, err = skillStateItemTx(tx, userID, own); err != nil {
 				return err
+			}
+			if oldItem.deletedAt != 0 {
+				return ErrNotFound
 			}
 		}
 		files, err := json.Marshal(old.Files)

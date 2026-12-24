@@ -40,6 +40,9 @@ func TestASaveSaysWhatItIsBasedOn(t *testing.T) {
 	if public.Before != second.UpdatedAt || public.UpdatedAt <= public.Before {
 		t.Fatalf("published: %+v after %+v", public, second)
 	}
+	// Shown off the machines and switched on since is another version as well.
+	send("POST", "/api/v2/skills/status", `{"ids":["`+hosting.Skills[0].ItemID+`"],"status":"active"}`, 200, "")
+	send("PUT", one, text("Mine", base(public.UpdatedAt)+`,"published":true,"status":"archived"`), 409, "hosted_skill_changed")
 	renamed := send("POST", one+"/rename", `{"name":"reet-two"`+base(public.UpdatedAt)+`}`, 200, "")
 	// Its old name is no skill's now, and an old page brings none back, whether or not the name would do for a new one.
 	send("PUT", one, text("Mine", base(renamed.UpdatedAt)+`,"published":true`), 409, "hosted_skill_changed")
@@ -47,4 +50,7 @@ func TestASaveSaysWhatItIsBasedOn(t *testing.T) {
 	if _, raw := e.owner(t, "GET", "/api/v2/hosting", ""); strings.Count(raw, `"slug"`) != 1 {
 		t.Fatal(raw)
 	}
+	// Deleted on the Skills page it is not purged yet, and is no skill to rename.
+	send("POST", "/api/v2/skills/delete", `{"ids":["`+hosting.Skills[0].ItemID+`"],"writtenConfirmed":true}`, 200, "")
+	send("POST", "/api/v2/hosting/skills/reet-two/rename", `{"name":"reet-three"`+base(renamed.UpdatedAt)+`}`, 404, "")
 }

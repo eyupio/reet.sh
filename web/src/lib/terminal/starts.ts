@@ -51,6 +51,8 @@ export function startHeading(start: SessionStart): string {
 
 /** The pill; '' for a started one, which has its session's. */
 export function startWord(start: SessionStart): string {
+  // Its agent may be running, so it is not said to have not started.
+  if (start.state === 'failed' && start.uncertain) return 'Lost touch'
   return { starting: 'Starting', paused: 'Needs an answer', stopping: 'Stopping', failed: 'Not started', stopped: 'Stopped', started: '' }[start.state]
 }
 

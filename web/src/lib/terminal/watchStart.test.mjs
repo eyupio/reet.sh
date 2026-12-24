@@ -12,9 +12,11 @@ const show = state => { document.visibilityState = state; document.dispatchEvent
 const settle = () => new Promise(resolve => setImmediate(resolve))
 const tick = async ms => { mock.timers.tick(ms); await settle() }
 
+const watching = []
 // watch reads the answers in turn, repeating the last; an Error is thrown.
 function watch(...answers) {
   const log = { reads: 0, views: [], gone: [], lost: 0, controller: new AbortController() }
+  watching.push(log.controller)
   watchStart('r1', {
     signal: log.controller.signal,
     read: async id => {
@@ -30,7 +32,7 @@ function watch(...answers) {
   return log
 }
 const failure = status => Object.assign(new Error('no'), { status })
-const fake = run => async () => { mock.timers.enable({ apis: ['setTimeout'] }); try { await run() } finally { mock.timers.reset(); show('visible') } }
+const fake = run => async () => { mock.timers.enable({ apis: ['setTimeout'] }); try { await run() } finally { watching.splice(0).forEach(one => one.abort()); mock.timers.reset(); show('visible') } }
 
 test('reads at once, then each second while it runs and every five while paused, until it has ended', fake(async () => {
   for (const end of ['failed', 'stopped', 'started']) {
@@ -66,6 +68,17 @@ test('never two reads at once, and nothing left once aborted', fake(async () => 
   await settle()
   show('visible'); await tick(60_000)
   assert.deepEqual([log.reads, log.views], [1, []])
+}))
+
+test('coming back between two ticks keeps to one chain of reads', fake(async () => {
+  const log = watch({ state: 'starting' })
+  await settle(); await tick(500)
+  show('visible'); await settle(); assert.equal(log.reads, 2)
+  // In halves: one long tick fires a leftover timer and the new one during the same read, which hides the leftover.
+  await tick(500); assert.equal(log.reads, 2)
+  await tick(500); assert.equal(log.reads, 3)
+  log.controller.abort()
+  await tick(60_000); assert.equal(log.reads, 3)
 }))
 
 test('a 404 says once that it is gone, with the newest view', fake(async () => {

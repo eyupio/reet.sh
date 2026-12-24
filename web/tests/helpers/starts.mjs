@@ -102,6 +102,9 @@ export async function serveStarts(page, { starts = [], onpost, onimage, session,
   const notHeld = () => no(404, 'start_not_held', GONE)
   const restarted = () => no(409, 'start_restarted', GONE)
   const invalid = () => ({ status: 400, json: { error: 'invalid terminal request' } })
+  // What a post is refused with where the other routes have only a status.
+  const unfit = () => no(400, 'invalid_launch', "reet couldn't send that start request. Check the Project's settings and try again.")
+  const away = () => no(503, 'machine_unavailable', 'That machine is reconnecting. Try again in a moment.')
   const hex = id => /^[0-9a-f]{32}$/.test(id)
   // The step that `start` is at becomes `state`.
   const turned = (start, state, over) => start.steps.map(s => s.state === 'running' || s.state === 'paused' ? { ...s, state, ...over } : s)
@@ -118,15 +121,18 @@ export async function serveStarts(page, { starts = [], onpost, onimage, session,
   const uploadsRefused = ({ where, images, agentId }) => {
     if (!images || where !== 'machine') return
     const machine = machines.find(m => m.agentId === agentId), caps = machine?.capabilities
-    if (!caps) return no(503, 'machine_unavailable', 'That machine is reconnecting. Try again in a moment.')
+    if (!caps) return away()
     if (isLocked(machine)) return no(409, 'machine_locked', LOCKED)
     if (!caps.uploads) return caps.uploadsOff ? no(409, 'uploads_off', 'Image uploads are off on this machine.') : no(409, 'upload_unsupported', 'Update reet on that machine to attach images.')
   }
+  /** Why a prompt has no room for its pictures, which are named under it on the machine's own paths: longer than what stands for
+   *  them here. */
+  const promptRefused = ({ prompt = '', images }) => {
+    if (images && Buffer.byteLength(`${prompt.trimEnd()}\n\nImage: '/reet/image'`) > 8000) return no(422, 'prompt_too_long', 'The image paths push the opening prompt past 8,000 bytes. Shorten the prompt or remove an image.', { field: 'prompt' })
+  }
   /** What is wrong with a launch wherever it starts. */
   const launchRefused = ({ tool = '', prompt = '', base, worktree, trust, structured, yolo, images }) => {
-    if (base && !worktree || trust && !structured) return invalid()
-    // Its images are named under it, on the machine's own paths, which are longer than what stands for them here.
-    if (Buffer.byteLength(images ? `${prompt.trimEnd()}\n\nImage: '/reet/image'` : prompt) > 8000) return images ? no(422, 'prompt_too_long', 'The image paths push the opening prompt past 8,000 bytes. Shorten the prompt or remove an image.', { field: 'prompt' }) : invalid()
+    if (base && !worktree || trust && !structured || Buffer.byteLength(prompt) > 8000) return unfit()
     if (!images && WORDS.has(tool) && prompt && !/[ \n]/.test(prompt)) return no(422, 'prompt_unsupported', 'Write the opening prompt as at least two words.', { field: 'prompt' })
     if (yolo && !account.yolo) return no(403, 'yolo_not_allowed', 'An owner or admin can allow YOLO for this account in Settings.')
   }
@@ -134,6 +140,8 @@ export async function serveStarts(page, { starts = [], onpost, onimage, session,
   const createRefused = body => {
     const { agentId, projectId, dir = '', tool, structured, worktree, base, yolo, effort, provider, with: others } = body
     const project = projects.find(p => p.id === projectId), machine = machines.find(m => m.agentId === agentId), caps = machine?.capabilities ?? {}
+    const long = promptRefused(body)
+    if (long) return long
     if (machine?.gone) return no(409, 'vm_destroyed', `${machine.host} is gone.`, { field: 'agentId' })
     if (projectId && !project) return no(404, 'project_not_found', "That project isn't on this account.", { field: 'projectId' })
     if (project && project.host !== agentId) return no(422, 'project_machine_mismatch', 'That project is on another machine. Start the session on its machine.', { field: 'projectId' })
@@ -141,7 +149,7 @@ export async function serveStarts(page, { starts = [], onpost, onimage, session,
     const refused = uploadsRefused(body) ?? launchRefused(body)
     if (refused) return refused
     if (isLocked(machine)) return no(409, 'machine_locked', LOCKED)
-    if (!machine?.ready) return { status: 503, json: { error: 'terminal machine is reconnecting; retry after it reconnects' } }
+    if (!machine?.ready) return away()
     // A microVM that takes no YOLO is asked about once the start is held.
     if (yolo && !caps.yolo && !machine.parentId) return no(409, 'yolo_refused', "That machine doesn't accept YOLO sessions.")
     if ((base || effort && !structured) && !caps.agentsV2) return no(409, 'launch_option_unsupported', 'Update reet on that machine to use that option.')
@@ -178,11 +186,12 @@ export async function serveStarts(page, { starts = [], onpost, onimage, session,
     if (!vm && !caps.repoClone) return no(409, 'repo_clone_unsupported', `Update reet on ${host} to add projects from GitHub. It also needs git and the GitHub CLI.`)
     if (copy && !caps.vmHost?.copy) return no(409, 'vm_copy_unsupported', caps.projectWork ? `Run reet agent vm prepare on ${host} again to copy folders into VMs.` : `Update reet on ${host} to copy folders into VMs.`)
     if (empty && tool) return no(422, 'empty_for_terminal', 'An empty microVM is for a plain terminal. Choose a repository for the agent to work in.', { field: 'empty' })
-    return launchRefused({ ...body, worktree: !copy && !empty && !!tool })
+    return promptRefused(body) ?? launchRefused({ ...body, worktree: !copy && !empty && !!tool })
   }
-  /** Why a post is not taken. What only a machine knows fails the start later. */
+  /** Why a post is not taken. What only a machine knows fails the start later. The server can also say chat_off, tool_unavailable,
+   *  no_chat_for_tool, project_limit and clone_limit, which are not looked at here: a suite answers those with `onpost`. */
   const postRefused = body => {
-    if (body.images !== undefined && !(Number.isInteger(body.images) && body.images >= 0 && body.images <= 20) || body.images && !body.tool) return invalid()
+    if (body.images !== undefined && !(Number.isInteger(body.images) && body.images >= 0 && body.images <= 20) || body.images && !body.tool) return unfit()
     if (body.where !== 'vm' && body.where !== 'machine') return no(422, 'where_unknown', 'Where is "vm" or "machine".', { field: 'where' })
     return body.where === 'machine' && !body.repo && !body.from && !body.empty ? createRefused(body) : cloneRefused(body)
   }
@@ -268,7 +277,8 @@ export async function serveStarts(page, { starts = [], onpost, onimage, session,
       const body = request.postDataJSON()
       if (!id) {
         seen.posts.push(body)
-        if (Object.keys(body).some(key => !FIELDS.has(key)) || !hex(body.requestId)) return invalid()
+        if (Object.keys(body).some(key => !FIELDS.has(key))) return invalid()
+        if (!hex(body.requestId)) return unfit()
         if (held.has(body.requestId)) return ok(brief(held.get(body.requestId)))
         if (used.has(body.requestId)) return restarted()
         const refused = postRefused(body), over = refused ?? onpost?.(body)

@@ -65,7 +65,7 @@ async function open({width, height = 900, theme, extra, answers = [], routes = {
  if (terminal) return {...opened, dialog:page.getByRole('region', {name:'New terminal session', exact:true}), seen}
  const dialog = page.getByRole('region', {name:'Start an agent', exact:true})
  await dialog.getByRole('combobox', {name:'Project', exact:true}).selectOption({label:'A repository from GitHub…'})
- return {...opened, dialog, server, posts:server.seen.posts, machines:theirs, account, seen}
+ return {...opened, dialog, server, posts:server.seen.posts, machines:theirs, listed:machines, account, seen}
 }
 const able = {uploads:true, vmMake:true, vmEnd:true, vmHost:{...limits, signIns:['GH_TOKEN']}}
 const runs = dialog => dialog.getByRole('radiogroup', {name:'Runs', exact:true})
@@ -104,6 +104,11 @@ const chat = {acp:true, acpStartOptions:true, acpWorktree:true, acpAgents:[{tool
 const site = {...project, id:'fp-site', host:A, machine:'studio', dir:'/home/u/site', baseBranch:'develop', origin:undefined, cloned:undefined, temporary:undefined, remote:'acme/site'}
 const notes = {...site, id:'fp-notes', dir:'/home/u/notes', name:'notes', remote:undefined}
 const saved = {known:[site, notes]}
+/** Wide and high enough for a finger, on a page that is touched. */
+async function fingertip(target) {
+ const {width, height} = await target.boundingBox()
+ expect(Math.min(width, height), 'at least 44 px both ways').toBeGreaterThanOrEqual(44)
+}
 const image = name => ({name, mimeType:'image/png', buffer:picture})
 const attach = (dialog, ...names) => dialog.locator('input[type=file]').setInputFiles(names.map(image))
 
@@ -210,8 +215,54 @@ try {
    expect(errors).toEqual([])
   } finally { await context.close() }
  }
- // A repository that is a project there already, whose own agent is another: the start is that agent's, and the YOLO that was
- // confirmed for the first goes. With a chat it asks for the trust that nobody gave.
+ // A press waits while the form looks whether the repository is a project there by now, and the page may read its machines again
+ // meanwhile. When that moves the agent, the kind of session or where it runs, nothing is posted: the form says what it is now,
+ // with the keyboard on it, and the trust that another agent needs is asked for. The next press starts that.
+ const waits = [
+  [{...chat, tools:['claude','opencode']}, {tools:['opencode']}, 'The agent is now OpenCode: press Start again if that is right.', ['combobox', 'Agent'], {tool:'opencode', structured:true, trust:true, where:'machine'}],
+  [{...chat, tools:['claude']}, {acpAgents:[{tool:'claude',adapter:'claude-agent-acp',state:'available'}]}, 'The session is now a chat: press Start again if that is right.', ['combobox', 'Session'], {structured:true, where:'machine'}],
+  [{}, able, 'The session now runs in a new reet microVM on studio: press Start again if that is right.', ['radio', 'In a reet microVM'], {where:'vm'}],
+  [{}, {launch:false}, '', ['combobox', 'Machine'], {where:'machine'}],
+ ]
+ for (const [extra, becomes, sentence, [role, name], then] of waits) {
+  let held, answer
+  const {page, context, dialog, listed, machines, posts, errors} = await open({width:1440, theme:'light', extra, routes:{'/api/v2/folder-projects': async () => { const until = held; held = undefined; await until; return {projects:[],savedWaiting:0} }}})
+  try {
+   await dialog.getByRole('combobox', {name:'Repository', exact:true}).fill('acme/site')
+   await say(dialog)
+   held = new Promise(resolve => { answer = resolve })
+   await start(dialog).click()
+   await expect(status(dialog)).toHaveText('Looking for acme/site on studio…')
+   for (const machine of [listed[0], machines[0]]) Object.assign(machine.capabilities, becomes)
+   const reads = page.waitForResponse(response => response.url().endsWith('/api/v2/terminal/machines'))
+   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+   await reads
+   const it = dialog.getByRole(role, {name, exact:true})
+   if (sentence) await expect(it).toHaveCount(1)
+   if (then.tool) await expect(it).toHaveValue(then.tool)
+   answer()
+   await expect(status(dialog)).toHaveText(sentence)
+   await expect(it).toBeFocused()
+   expect(posts, 'nothing is posted that was not pressed for').toEqual([])
+   if (!sentence) {
+    await expect(dialog.getByText('Update reet on this machine to start agents.', {exact:true})).toBeVisible()
+    for (const machine of [listed[0], machines[0]]) machine.capabilities.launch = true
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+   }
+   await start(dialog).click()
+   if (then.trust) {
+    await expect(status(dialog)).toHaveText('Tick “I trust this folder” to start the chat.')
+    expect(posts).toEqual([])
+    await dialog.getByRole('checkbox', {name:/^I trust this folder/}).check()
+    await start(dialog).click()
+   }
+   await onItsPage(page, dialog, posts)
+   expect(posts).toEqual([post({...then, repo:'acme/site'})])
+   expect(errors).toEqual([])
+  } finally { await context.close() }
+ }
+ // A repository that is a project there already, whose own agent is another: that agent is not the one that was pressed for, so
+ // the form says which it is now, and the YOLO that was confirmed for the first is gone. A chat asks for the trust that nobody gave.
  for (const asks of [false, true]) {
   const there = {...project, id:'fp-old', host:A, machine:'studio', dir:'/home/dev/reet/repos/acme/site', defaultTool:asks ? 'opencode' : 'codex', origin:'acme/site'}
   const {page, context, dialog, posts} = await open({width:1440, theme:'light', extra:{yolo:true, ...chat, tools:['claude','codex','opencode']}, known:[there]})
@@ -219,6 +270,12 @@ try {
    await expect(dialog.getByRole('combobox', {name:'Agent', exact:true})).toHaveValue('claude')
    await yolo(page, dialog, 'studio')
    await startOn(dialog)
+   await expect(status(dialog)).toHaveText(`The agent is now ${asks ? 'OpenCode' : 'Codex'}: press Start again if that is right.`)
+   await expect(dialog.getByRole('combobox', {name:'Agent', exact:true})).toBeFocused()
+   await expect(dialog.getByRole('combobox', {name:'Project', exact:true})).toHaveValue('fp-old')
+   await expect(dialog.getByRole('radio', {name:'Ask me', exact:true})).toBeChecked()
+   expect(posts).toEqual([])
+   await start(dialog).click()
    if (asks) {
     await expect(status(dialog)).toHaveText('Tick “I trust this folder” to start the chat.')
     const trust = dialog.getByRole('checkbox', {name:/^I trust this folder/})
@@ -287,7 +344,7 @@ try {
  // reet let go of that start before the next press: it is said, with the way to Sessions. What is started after that is another
  // start, which the person asks for.
  {
-  const {page, context, dialog, server, posts} = await open({width:1440, theme:'light', extra:able})
+  const {page, context, dialog, server, posts} = await open({width:390, theme:'light', extra:able})
   try {
    server.lose('post')
    await startOn(dialog)
@@ -295,7 +352,9 @@ try {
    server.drop(posts[0].requestId)
    await again(dialog).click()
    await expect(status(dialog)).toContainText('reet no longer holds this start. If its session began, it is under Sessions.')
-   await expect(status(dialog).getByRole('link', {name:'Open Sessions', exact:true})).toHaveAttribute('href', '/sessions?view=terminal')
+   const sessions = status(dialog).getByRole('link', {name:'Open Sessions', exact:true})
+   await expect(sessions).toHaveAttribute('href', '/sessions?view=terminal')
+   await fingertip(sessions)
    expect(posts[1]).toEqual(posts[0])
    await start(dialog).click()
    await onItsPage(page, dialog, posts)
@@ -339,6 +398,37 @@ try {
    expect(errors).toEqual([])
   } finally { await context.close() }
  }
+ // A machine that has just gone is a refusal like any other, for the server says so: nothing is held, so every choice is still
+ // there and can be changed, and the next press is another request.
+ {
+  const {page, context, dialog, server, machines, posts, errors} = await open({width:1440, theme:'light', extra:{...able, ...chat, tools:['claude','opencode'], yolo:true}, ...saved})
+  try {
+   await pick(dialog, 'fp-site')
+   await onMachine(dialog)
+   await agentIs(dialog, 'opencode')
+   const trust = dialog.getByRole('checkbox', {name:/^I trust this folder/}), words = dialog.getByRole('textbox', {name:/Opening prompt/})
+   await trust.check()
+   await yolo(page, dialog, 'studio')
+   await say(dialog)
+   await attach(dialog, 'one.png')
+   machines[0].ready = false
+   await start(dialog).click()
+   await expect(status(dialog)).toHaveText('That machine is reconnecting. Try again in a moment.')
+   await expect(dialog.getByRole('combobox', {name:'Machine', exact:true})).toBeFocused()
+   for (const yes of [trust, dialog.getByRole('radio', {name:'YOLO', exact:true}), runs(dialog).getByRole('radio', {name:'On the machine', exact:true})]) await expect(yes).toBeChecked()
+   await expect(dialog.getByRole('button', {name:'Remove one.png', exact:true})).toBeEnabled()
+   await expect(words).toHaveValue('tidy the readme')
+   await words.fill('tidy the tests')
+   machines[0].ready = true
+   await start(dialog).click()
+   await onItsPage(page, dialog, posts)
+   const first = post({tool:'opencode', structured:true, trust:true, yolo:true, where:'machine', dir:site.dir, projectId:'fp-site', images:1})
+   expect(posts).toEqual([first, {...first, title:'Tidy the tests', prompt:'tidy the tests'}])
+   expect(posts[1].requestId).not.toBe(posts[0].requestId)
+   expect(server.seen.images.map(one => one.id)).toEqual(posts.map(body => body.requestId))
+   expect(errors).toEqual([])
+  } finally { await context.close() }
+ }
  // After a refusal of YOLO, Ask me is one press away, and another agent asks again: neither sends a yes that is not there.
  for (const other of [false, true]) {
   const {page, context, dialog, account, posts} = await open({width:1440, theme:'light', extra:{...able, yolo:true}})
@@ -364,9 +454,12 @@ try {
    await dialog.getByRole('combobox', {name:'Repository', exact:true}).fill('acme/site')
    await say(dialog)
    await attach(dialog, 'one.png', 'two.png', 'three.png')
+   if (!leaves) await fingertip(dialog.getByRole('button', {name:'Remove one.png', exact:true}))
    await start(dialog).click()
    const sent = () => server.seen.images.map(one => one.n)
    await expect(status(dialog)).toHaveText('Sending picture 2 of 3…')
+   // What cannot be changed meanwhile all looks it.
+   for (const locked of [dialog.getByRole('combobox', {name:'Project', exact:true}), dialog.getByRole('combobox', {name:'Repository', exact:true}), dialog.getByRole('textbox', {name:/Opening prompt/}), dialog.locator('.attachments li').first()]) await expect(locked).toHaveCSS('opacity', '0.7')
    await expect.poll(sent).toEqual([0, 1])
    if (shots && !leaves) await page.screenshot({path:`${shots}/vm-start-pictures.png`})
    await page.clock.runFor(4000)

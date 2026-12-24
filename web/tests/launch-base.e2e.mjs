@@ -16,13 +16,14 @@ const START = 'abc1234def5678901234567890abcdef12345678'
 const AHEAD = "main on studio has commits GitHub doesn't have. This session starts from the local main (abc1234)."
 const caps = (extra = {}) => ({protocolVersion:1,os:'linux',osUser:'dev',terminalEnabled:true,terminalControl:true,healthEnabled:true,readiness:'ready',launch:true,
  worktree:true,agentsV2:true,yolo:true,branches:true,browse:true,models:true,tools:['claude','codex'],...extra})
-// `ready` is read on every machine read, so a test can take a machine out of service while a dialog is open.
+// `ready` is read on every machine read, so a test can take a machine out of service, or give studio other `caps`, while a dialog
+// is open.
 const tmachines = (ready={}) => [
- {agentId:'a1',host:'studio',ready:ready.a1 !== false,serverEnabled:true,capabilities:caps()},
+ {agentId:'a1',host:'studio',ready:ready.a1 !== false,serverEnabled:true,capabilities:caps(ready.caps)},
  {agentId:'a2',host:'desk',ready:ready.a2 !== false,serverEnabled:true,capabilities:caps()},
 ]
 const health = (ready={}) => ({serverNow:Date.now(),machines:[
- {agentId:'a1',host:'studio',state:ready.a1 === false ? 'unreachable' : 'connected',capabilities:caps()},
+ {agentId:'a1',host:'studio',state:ready.a1 === false ? 'unreachable' : 'connected',capabilities:caps(ready.caps)},
  {agentId:'a2',host:'desk',state:ready.a2 === false ? 'unreachable' : 'connected',capabilities:caps()},
 ]})
 const fproject = (id, name, dir, over={}) => ({id,host:'a1',machine:'studio',dir,name,isRepo:true,baseBranch:'',worktreeDefault:'inherit',colour:'',defaultTool:'',defaultModel:'',
@@ -362,6 +363,35 @@ try {
   await confirm(page).getByRole('button',{name:'Start session'}).click()
   await expect.poll(() => box.posts.length).toBe(1)
   expect(box.posts[0]).toMatchObject({agentId:'a2', dir:'/home/dev/site', base:'develop', projectId:'fp4'})
+  expect(errors).toEqual([])
+  await context.close()
+ }
+
+ // Nor on another agent: the machine loses the one that was pressed for while it is asked about the base, or while the question
+ // is open. Nothing starts, and the form says which agent it would be now.
+ if (run('a wait never ends in another agent')) for (const open of [false, true]) {
+  const ready = {}
+  let held, answer
+  const {page, context, errors, box} = await scene({ready, check:async () => { await held; return aheadFor({}) }})
+  const dialog = await openStartAgent(page)
+  const agent = dialog.getByRole('combobox',{name:'Agent',exact:true})
+  await expect(agent).toHaveValue('claude')
+  await dialog.getByRole('textbox',{name:/Opening prompt/}).fill('Tidy the readme')
+  if (!open) held = new Promise(resolve => { answer = resolve })
+  await dialog.getByRole('button',{name:'Start',exact:true}).click()
+  if (open) await expect(confirm(page)).toBeVisible()
+  else await expect(dialog.getByText('Checking where this starts on studio…',{exact:true})).toBeVisible()
+  ready.caps = {tools:['codex']}
+  await reread(page)
+  await expect(agent).toHaveValue('codex')
+  if (open) await confirm(page).getByRole('button',{name:'Start session',exact:true}).click()
+  else answer()
+  await expect(dialog.getByRole('status').filter({hasText:'The agent is now Codex: press Start again if that is right.'})).toBeVisible()
+  await expect(agent).toBeFocused()
+  expect([box.posts, box.confirms], 'neither a start nor a question about it').toEqual([[], open ? 1 : 0])
+  await dialog.getByRole('button',{name:'Start',exact:true}).click()
+  await confirm(page).getByRole('button',{name:'Start session',exact:true}).click()
+  await expect.poll(() => box.posts.map(body => body.tool)).toEqual(['codex'])
   expect(errors).toEqual([])
   await context.close()
  }

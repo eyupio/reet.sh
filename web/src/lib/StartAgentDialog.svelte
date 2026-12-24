@@ -144,8 +144,9 @@
  // that cannot be answered never holds the start up or says anything. `baseAsked` is what the open question is about and
  // `baseYes` what was confirmed, both as `baseKey` (machine, folder, base and agent): the yes is spent by the press that
  // read it, and a start whose own key differs is asked again, so it can never follow the person to another repository.
+ // `basePressed` is what the press that asked was for, which may not be what the form has by the time of the yes.
  let baseOpen = $state(false), baseText = $state(''), baseHost = $state(''), checking = $state(false)
- let baseAsked = '', baseYes = ''
+ let baseAsked = '', baseYes = '', basePressed: Pressed | undefined
  const life = new AbortController()
 
  // The project's own defaults (read once) and the account's: resolved with the catalogue's agent gate, never as a list read.
@@ -416,7 +417,7 @@
  }
  function cancelBase() { baseOpen = false; baseText = ''; baseAsked = ''; void focusAfter(() => startButton) }
  // The yes is for exactly what was asked about, and for the press that follows it.
- async function confirmBase() { baseOpen = false; baseText = ''; baseYes = baseAsked; baseAsked = ''; await tick(); await start() }
+ async function confirmBase() { baseOpen = false; baseText = ''; baseYes = baseAsked; baseAsked = ''; await tick(); await start(basePressed) }
  function cancelYolo() { yoloOpen = false; yoloChosen = false; yoloPending = false; void focusAfter(() => yoloRadio) }
  function startYolo() { if (!yoloCanStart(yoloGateList)) return; yoloChosen = true; yoloPending = false; yoloOpen = false; edited() }
  const launchProvider = $derived(launchSource(chosenTool, structured, machine?.capabilities, chosenSource) || terminalSource(chosenTool, structured, machine?.capabilities, chosenSource))
@@ -726,35 +727,52 @@
  function rememberSourceDefault(saved: string) {
   accountDefaults = { ...(accountDefaults ?? {}), defaultClineSource: saved }
  }
+ // What a press is for. The page reads its machines again while the press waits for an answer, and that can move each of these.
+ const shown = () => ({ machine: agentId, vm: inVM, tool: chosenTool, chat: structured })
+ type Pressed = ReturnType<typeof shown>
+ /** What would start now in place of what was `pressed` for, with its field. */
+ function moved(pressed: Pressed): { is: string; at: HTMLElement | null | undefined } | undefined {
+  if (agentId !== pressed.machine) return { is: `The machine is now ${machine?.host}`, at: machineSelect }
+  if (inVM !== pressed.vm) return { is: `The session now runs ${inVM ? 'in a new reet microVM ' : ''}on ${machine?.host}`, at: form?.querySelector<HTMLElement>(`[name="${CSS.escape(`${id}-runs`)}"]:checked`) }
+  if (chosenTool !== pressed.tool) return { is: `The agent is now ${toolName(chosenTool)}`, at: field('tool') }
+  if (structured !== pressed.chat) return { is: `The session is now ${structured ? 'a chat' : `the ${toolName(chosenTool)} TUI`}`, at: field('session') ?? field('tool') }
+ }
+ /** Whether what was `pressed` for cannot start, or not without another press. The form says why, with the keyboard there. It is
+  *  asked at the press and again after everything the press waited for. */
+ function stopped(pressed: Pressed): boolean {
+  if (projectBlocked || blocked) { (projectBlocked ? projectSelect : machineSelect)?.focus(); return true }
+  const other = moved(pressed)
+  if (other) { failed = true; invalidMessage = true; message = `${other.is}: press Start again if that is right.`; (other.at ?? startButton)?.focus(); return true }
+  return mistaken()
+ }
  // A mistake the dialog already shows stops a start where it stands, with the field it is in.
  function mistaken(): boolean {
+  if (githubVisible && !ghParsed) { ghLeft = true; failed = true; invalidMessage = true; message = ghRepo.trim() ? 'Write the repository as owner/name, or paste its github.com link.' : 'Choose a repository, or type owner/name.'; field('gh-repo')?.focus(); return true }
   const invalid = modelError ? ['model', modelError] : effortError ? ['effort', effortError] : dirError ? ['dir', dirError] : promptError ? ['prompt', promptError] : null
   if (invalid) { failed = true; message = invalid[1]!; invalidMessage = true; field(invalid[0]!)?.focus(); return true }
   if (imageReason) { failed = true; field('prompt')?.focus(); return true }
   if (trustNeeded && !asked.trust) { failed = true; invalidMessage = true; message = 'Tick “I trust this folder” to start the chat.'; field('trust')?.focus(); return true }
   return false
  }
- /** Chooses the project that the repository already is on its machine, with the agent, model and thinking of that project, as
-  *  when it is chosen by hand. False when it is none there. The projects are read again, as one may have come since the page
-  *  read them. */
- async function chooseItsProject(repo: string): Promise<boolean> {
+ /** Chooses the project that the repository already is on its machine, if it is one, with the agent, model and thinking of that
+  *  project, as when it is chosen by hand. The projects are read again, as one may have come since the page read them. */
+ async function chooseItsProject(repo: string, pressed: Pressed) {
   let there = repoProject(allProjects, { host: agentId, repo })
   if (!there) {
    message = `Looking for ${repo} on ${machine?.host}…`
    // When this cannot be read the start is posted as it is, and says so itself if the project is there.
    try { there = repoProject(await listFolderProjects(life.signal), { host: agentId, repo }) } catch { /* as above */ }
-   if (!there || life.signal.aborted) return false
+   if (!there || life.signal.aborted) return
    const id = there.id
    if (!allProjects.some(p => p.id === id)) added = [...added, there]
   }
-  const trusted = asked.trust, wanted = chosenTool
+  const trusted = asked.trust
   projectSel = there.id
   message = `Reading ${there.name}…`
   await loadProject(there.id)
   await tick()
   // The word given for this code is for the folder that it turns out to be in.
-  if (trusted && chosenTool === wanted) trustedFor = trustKey
-  return true
+  if (trusted && !moved(pressed)) trustedFor = trustKey
  }
  /** Sends the images of the start `id` to the server, where they wait for it. False when one was refused, or the dialog closed. */
  async function sendImages(id: string): Promise<boolean> {
@@ -784,7 +802,7 @@
   sending = false
   return !life.signal.aborted
  }
- async function start() {
+ async function start(pressed = shown()) {
   if (busy || sending || checking || life.signal.aborted) return
   pickerOpen = false
   attempted = true
@@ -793,21 +811,19 @@
    // The yes belongs to this press: it is taken and let go here, before anything can bail, so nothing that happens next
    // (a machine that stopped taking sessions, a project list that reloaded) can spend it on another start.
    const yes = baseYes; baseYes = ''
-   if (projectBlocked || blocked || !machine) return
-   if (githubVisible && !ghParsed) { ghLeft = true; failed = true; invalidMessage = true; message = ghRepo.trim() ? 'Write the repository as owner/name, or paste its github.com link.' : 'Choose a repository, or type owner/name.'; field('gh-repo')?.focus(); return }
    // The errors are derived, so they already count this attempt; no await here, or a second press could slip past the busy guard.
-   if (mistaken()) return
+   if (stopped(pressed) || !machine) return
    if (ghParsed && githubVisible && !inVM) {
     checking = true; failed = false; invalidMessage = false
-    const there = await chooseItsProject(`${ghParsed.owner}/${ghParsed.repo}`)
+    await chooseItsProject(`${ghParsed.owner}/${ghParsed.repo}`, pressed)
     checking = false; message = ''
     if (life.signal.aborted) return
     await tick()
-    if (there) return start()
-    if (blocked) return
+    if (stopped(pressed)) return
    }
    const launch: LaunchRequest & { tool: string } = { tool: chosenTool, titleOrigin: titleOriginFor(prompt) }
-   if (structured) { launch.structured = true; if (chatNeedsTrust(chosenTool)) launch.trust = true }
+   if (structured) launch.structured = true
+   if (trustNeeded && asked.trust) launch.trust = true
    if (model) launch.model = model
    if (effort) launch.effort = effort as NonNullable<LaunchRequest['effort']>
    if (launchProvider) launch.provider = launchProvider
@@ -856,7 +872,9 @@
     const say = await baseQuestion(agent, host, launch, saved, life.signal, undefined, true)
     checking = false; message = ''
     if (life.signal.aborted) return
-    if (say) { baseText = say; baseHost = host; baseAsked = baseKey(agent, launch); baseOpen = true; return }
+    await tick()
+    if (stopped(pressed)) return
+    if (say) { baseText = say; baseHost = host; baseAsked = baseKey(agent, launch); basePressed = pressed; baseOpen = true; return }
    }
    operation = { ask: asks, host, plan: steps }
    failed = false; invalidMessage = false
@@ -1234,6 +1252,8 @@
  /* A phone zooms into a field under 16 px when it is focused; `font: inherit` above would otherwise beat app.css's rule. */
  @media (max-width: 560px) { select, input:not([type=radio],[type=checkbox]), textarea, .picker { font-size: 16px; } }
  textarea { resize: vertical; min-height: 80px; }
+ /* As the browser itself dims a disabled select. */
+ textarea:disabled, .attachments li:has(button:disabled) { opacity: .7; }
  [aria-invalid='true'] { border-color: var(--bad); }
  .approvals { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 4px; }
  .approvals .legend { font-size: 0.875rem; font-weight: 600; }
@@ -1265,6 +1285,7 @@
  .attachments span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
  .attachments button { min-width: 28px; display: inline-grid; place-items: center; border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 18px; }
  .attachments button:disabled { cursor: default; opacity: .55; }
+ @media (pointer: coarse) { .attachments button, .status a { display: inline-grid; place-items: center; min-width: 44px; min-height: 44px; } }
  .count { font-variant-numeric: tabular-nums; }
  .count.over { color: var(--bad); }
  .reason { margin: 0; color: var(--bad); font-size: 0.875rem; line-height: 1.5; }

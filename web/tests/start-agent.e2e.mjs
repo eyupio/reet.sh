@@ -669,6 +669,7 @@ try{
  refused.push({status:401,json:{error:'unauthorized'}})
  await p.start.click()
  await expect(page.getByRole('heading',{name:'Sign in to your workspace'})).toBeVisible()
+ landedOn=body(-1).requestId // refused, so it has no page: the next one that lands is another
  // An enrolled machine the terminal list does not know yet is said plainly, not as a choice to make.
  scopes.push(scope('fresh-box','/srv/fresh','s9'));agents.push({id:'connector-fresh00000001',host:'fresh-box',version:'dev',paused:false,autoUpdate:false,lastSeen:Date.now()})
  await page.goto(`${base}/machines`)
@@ -1466,7 +1467,8 @@ try{
  await landed()
  expect(body(-1)).toEqual({agentId:A,requestId:body(-1).requestId,title:'Tidy the readme',cols:100,rows:30,tool:'claude',prompt:'tidy the readme',titleOrigin:'prompt',where:'machine',repo:'acme/site'})
  // Once it is a project it is used as it is: nothing is cloned a second time.
- // Its own default agent applies, as when it is chosen by hand: the start waits for the project's read.
+ // Its own default agent applies, as when it is chosen by hand. That is not the agent that was pressed for, so it takes a press
+ // of its own.
  GH_PROJECT.defaultTool='codex'
  saveProjects(GH_PROJECT)
  d=await openAt(A);p=parts(d)
@@ -1477,13 +1479,14 @@ try{
  await expect(p.plan).toHaveText(['dev-laptop','New worktree of /home/dev/reet/repos/acme/site, from main','Claude Code, in a terminal'])
  await p.prompt.fill('tidy the readme again')
  const reusePosts=posts.length
- const reuseHold=deferred();server.hold('post',reuseHold.promise)
  await p.start.click()
- await expect.poll(()=>posts.length).toBe(reusePosts+1)
- // The project brought its own agent, and the plan says so.
+ await expect(d.getByText('The agent is now Codex: press Start again if that is right.',{exact:true})).toBeVisible()
+ await expect(p.agent).toBeFocused()
  await expect(p.plan).toHaveText(['dev-laptop','New worktree of /home/dev/reet/repos/acme/site, from main','Codex, in a terminal'])
- reuseHold.resolve()
+ expect(posts.length).toBe(reusePosts)
+ await p.start.click()
  await landed()
+ expect(posts.length).toBe(reusePosts+1)
  expect(body(-1)).toEqual({agentId:A,requestId:body(-1).requestId,title:'Tidy the readme again',cols:100,rows:30,tool:'codex',dir:GH_PROJECT.dir,prompt:'tidy the readme again',projectId:'fp-gh',base:'main',worktree:expect.stringMatching(/^[0-9a-f]{32}$/),project:'site',titleOrigin:'prompt',where:'machine'})
  GH_PROJECT.defaultTool=''
  saveProjects()

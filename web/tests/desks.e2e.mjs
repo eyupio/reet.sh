@@ -1773,6 +1773,8 @@ try {
     tp.on('pageerror', error => errors.push(error.message))
     await tp.route('**/api/**', api)
     await tp.routeWebSocket('**/api/v2/terminal/socket', socketStub)
+    Object.assign(machines[0].capabilities, { launch: true, tools: ['claude'], agentsV2: true })
+    await serveStarts(tp, { sessions: null, machines: () => machines })
     await tp.goto(`${base}/desks/desk-prod`)
     const ttabs = tp.locator('.bar .tabs')
     await expect(ttabs.getByRole('tab', { name: 'deploy', exact: true })).toBeVisible()
@@ -1788,6 +1790,14 @@ try {
     ]) expect(await heights(locator), what).toBeGreaterThanOrEqual(44)
     // A short tab name still makes a tab at least 44 px wide.
     expect((await ttabs.getByRole('tab', { name: 'db', exact: true }).boundingBox()).width, 'short tab').toBeGreaterThanOrEqual(44)
+    // A start that runs, with the way to its page.
+    await tp.getByRole('button', { name: 'New tab' }).click()
+    await tp.getByRole('menuitem', { name: 'Start an agent…' }).click()
+    const form = tp.getByRole('region', { name: 'Start an agent', exact: true })
+    await form.getByLabel('Project').selectOption({ label: 'No project — start in a folder' })
+    await form.getByRole('button', { name: 'Start', exact: true }).click()
+    const way = await tp.getByRole('status').getByRole('link', { name: 'Open it' }).boundingBox()
+    expect(Math.min(way.width, way.height), 'Open it').toBeGreaterThanOrEqual(44)
     await tp.evaluate(() => localStorage.removeItem('reet.desks.last.1'))
     await tp.goto(`${base}/desks`)
     const title = tp.getByRole('link', { name: 'prod deploy' })
@@ -3815,6 +3825,41 @@ try {
     await expect(line).toHaveCount(0)
     expect(desks.get('desk-prod').doc.tabs).toHaveLength(4)
     console.log('ok - A start from a desk that fails says so')
+    // Another desk is opened while two still start: they are read no more, so that reet tells the person what becomes of them, and
+    // the desk that is opened says where they will be. Neither desk gets a tab for them.
+    const theirs = []
+    for (const words of ['Sweep the logs', 'Tidy the readme']) {
+      await page.getByRole('button', { name: 'New tab' }).click()
+      await page.getByRole('menuitem', { name: 'Start an agent…' }).click()
+      await dialog.getByRole('textbox', { name: /Opening prompt/ }).fill(words)
+      await dialog.getByRole('button', { name: 'Start', exact: true }).click()
+      await expect(page.getByRole('status').filter({ hasText: `Starting “${words}”…` })).toBeVisible()
+      theirs.push(starts.seen.posts.at(-1).requestId)
+    }
+    const goTo = async (from, to) => {
+      await page.getByRole('button', { name: `${from}, switch desk` }).click()
+      await page.getByRole('menuitem', { name: to }).click()
+      await expect(page.getByRole('heading', { name: to, level: 1 })).toBeVisible()
+    }
+    const reads = [], read = request => { if (request.method() === 'GET' && theirs.some(id => request.url().endsWith(`/starts/${id}`))) reads.push(request.url()) }
+    await goTo('prod deploy', 'split desk')
+    page.on('request', read)
+    const left = page.getByRole('status').filter({ hasText: 'is still starting. It will be in Sessions.' })
+    await expect(left).toHaveText([/^“Sweep the logs” is still starting\. It will be in Sessions\. Open it/, /^“Tidy the readme” is still starting\. It will be in Sessions\. Open it/])
+    expect(await left.getByRole('link', { name: 'Open it' }).evaluateAll(all => all.map(link => link.getAttribute('href')))).toEqual(theirs.map(id => `/sessions?view=terminal&agent=${agent}&start=${id}`))
+    await left.first().getByRole('button', { name: 'Dismiss' }).click()
+    await expect(left).toHaveCount(1)
+    startThere(agent)
+    await page.waitForTimeout(2500) // two of the reads there would have been
+    expect(reads, 'a start of a desk that was left is read no more').toEqual([])
+    await goTo('split desk', 'prod deploy')
+    await expect(left).toHaveCount(0)
+    await quiet()
+    expect(reads).toEqual([])
+    page.off('request', read)
+    expect(desks.get('desk-prod').doc.tabs, 'the desk it was pressed on').toHaveLength(4)
+    expect(desks.get('desk-split').doc.tabs).toHaveLength(splitDesk().doc.tabs.length)
+    console.log('ok - A start that is left with its desk is read no more, and the next desk says where it will be')
   }
 
   // ── A VM session started from a desk is on the desk, named for its host ──

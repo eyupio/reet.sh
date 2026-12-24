@@ -944,21 +944,24 @@ try {
   }
 
   // The first page of Sessions, which is all that a phone shows of the list: the starts stand over what runs, in the words
-  // of their rows, and each opens its page. A start that failed is not counted as running.
+  // of their rows, and each opens its page. A start that failed is not running, and stands in a list of its own under them.
   for (const width of [390, 1440]) {
     const { context, page, step, errors } = await open({ width, touch: width === 390, sessions: sessions.slice(0, 1), session: its(), routes: there }, 'code', [one('code'), one('failed', { ...states.failed, title: 'Write the release notes' })])
-    const list = page.getByRole('region', { name: 'Running sessions' })
+    const list = page.getByRole('region', { name: 'Running sessions' }), failed = page.getByRole('region', { name: 'Not started' }), rows = page.locator('.running button')
     await page.goto(`${base}/sessions?view=terminal`)
     await expect(list.getByRole('heading')).toHaveText('Running · 2')
-    await expect(list.getByRole('button')).toHaveText([/^\s*Fix the flaky importer test\s*Chat\s*studio · Starting · cloning$/, /^\s*Write the release notes\s*Chat\s*studio · Not started$/, /^\s*Tidy the import screen/])
-    expect(await list.getByRole('button').evaluateAll(all => all.map(row => row.dataset.status))).toEqual(['starting', 'failed', 'working'])
-    if (width === 390) for (const row of await list.getByRole('button').all()) expect((await row.boundingBox()).height).toBeGreaterThanOrEqual(44)
+    await expect(list.getByRole('button')).toHaveText([/^\s*Fix the flaky importer test\s*Chat\s*studio · Starting · cloning$/, /^\s*Tidy the import screen/])
+    await expect(failed.getByRole('heading')).toHaveText('Not started')
+    await expect(failed.getByRole('button')).toHaveText([/^\s*Write the release notes\s*Chat\s*studio · Not started$/])
+    expect(await rows.evaluateAll(all => all.map(row => row.dataset.status)), 'the failed one is last').toEqual(['starting', 'working', 'failed'])
+    if (width === 390) for (const row of await rows.all()) expect((await row.boundingBox()).height).toBeGreaterThanOrEqual(44)
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
     if (shots) await page.screenshot({ path: `${shots}/start-first-page-${width}.png` })
     // Its session takes the row's place.
     step('code', begun())
-    await expect(list.getByRole('button')).toHaveText([/^\s*Write the release notes/, /^\s*(Fix the flaky importer test|Tidy the import screen)/, /^\s*(Fix the flaky importer test|Tidy the import screen)/], { timeout: 15000 })
-    await list.getByRole('button', { name: /^Write the release notes/ }).click()
+    await expect(list.getByRole('button', { name: /^Fix the flaky importer test/ })).toHaveAttribute('data-status', 'working', { timeout: 15000 })
+    await expect(list.getByRole('button')).toHaveCount(2)
+    await failed.getByRole('button').click()
     await expect(page).toHaveURL(address('failed'))
     await expect(page.locator('.start-steps')).toContainText(refused)
     expect(errors).toEqual([])
@@ -967,7 +970,20 @@ try {
   {
     const { context, page } = await open({ width: 390, touch: true }, 'failed', [one('failed', states.failed)])
     await page.goto(`${base}/sessions?view=terminal`)
-    await expect(page.getByRole('region', { name: 'Running sessions' }).getByRole('heading')).toHaveText('Not started')
+    await expect(page.getByRole('region', { name: 'Not started' }).getByRole('button')).toHaveCount(1)
+    await expect(page.getByRole('region', { name: 'Running sessions' })).toHaveCount(0)
+    await context.close()
+  }
+  // However many failed, the session that waits for its person is there: each list has its own places, and counts what it left out.
+  {
+    const nine = Array.from({ length: 9 }, (_, i) => one(`failed-${i}`, states.failed))
+    const { context, page } = await open({ width: 390, touch: true, sessions: [working('s2', 'Tidy the import screen', { attention: 'waiting' })] }, 'failed-0', nine)
+    await page.goto(`${base}/sessions?view=terminal`)
+    const list = page.getByRole('region', { name: 'Running sessions' }), failed = page.getByRole('region', { name: 'Not started' })
+    await expect(list.getByRole('button')).toHaveText([/^\s*Tidy the import screen\s*Chat\s*studio · Needs you$/])
+    await expect(list.getByText(/more in the sessions panel/)).toHaveCount(0)
+    await expect(failed.getByRole('button')).toHaveCount(8)
+    await expect(failed.getByText('1 more in the sessions panel.', { exact: true })).toBeVisible()
     await context.close()
   }
 

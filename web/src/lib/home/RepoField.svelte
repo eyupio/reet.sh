@@ -117,6 +117,8 @@
   .combo { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
   input { width: 100%; min-width: 0; height: 42px; min-height: 42px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: 14px var(--mono); }
   input::placeholder { color: var(--faint); }
+  /* As the browser itself dims a disabled select. */
+  input:disabled { opacity: .7; }
   .options { max-height: min(280px, 45vh); overflow: auto; margin: 0; padding: 4px;
     list-style: none; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--card-raised, var(--card)); box-shadow: var(--shadow); }
   .options[hidden] { display: none; }

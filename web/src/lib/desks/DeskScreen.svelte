@@ -108,7 +108,7 @@
     auto?.retire()
     // Nothing of the desk being left carries over: its dialogs, menus, offers, failures and notices go with it.
     desk = null; failure = ''; saveState = 'saved'; typeAll = null; askAll = false; localTab = readTab(deskId)
-    offered = {}; failures = {}; closing = null; choosing = null; menu = null; reopenNotice = ''; notice = ''; reopening = {}; agentStarts = []
+    offered = {}; failures = {}; closing = null; choosing = null; menu = null; reopenNotice = ''; notice = ''; reopening = {}
     adding = null; addingOn = ''; moving = null; remoteSplit = null; agentStart = null; addingRunning = null; combining = null
     continueIds.clear(); attempts.clear()
     const mine = createAutosave({
@@ -133,7 +133,12 @@
       failure = e instanceof TerminalError && e.status === 404 ? 'That desk is not on this account any more.' : READ_FAILED
     })
   }
-  $effect(() => { start(id) })
+  $effect(() => {
+    watching = new AbortController()
+    start(id)
+    // Nobody looks at the starts of a desk that is left, so they are read no more: the server then tells how they end.
+    return () => { watching.abort(); leftStarts = agentStarts; agentStarts = [] }
+  })
   /** `/desks/<id>#<pane>` opens the desk at that pane; `#<session>` at the pane holding that session (Home and the bell
    *  link a waiting shell so). A pane or shell no longer on the desk opens it as it is, and says so. */
   function openAt(loaded: Desk) {
@@ -205,7 +210,6 @@
     document.addEventListener('focusin', fit)
     document.addEventListener('focusout', fit)
     return () => {
-      life.abort()
       cancelAnimationFrame(fitFrame)
       document.removeEventListener('focusin', fit)
       document.removeEventListener('focusout', fit)
@@ -530,16 +534,18 @@
     agentStart = { opener, host, projects, projectId: projects.find(p => p.host === host && !!dir && p.dir === dir)?.id ?? '' }
   }
   // The server starts it, so its session comes later than the press. Until then a line says so, with the way to its page.
-  const life = new AbortController()
+  let watching: AbortController
   let agentStarts = $state<SessionStart[]>([])
+  // Those that still ran when the desk before this one was left.
+  let leftStarts = $state<SessionStart[]>([])
   function agentStarting(begun: SessionStart) {
-    const mine = auto, id = begun.requestId, name = `“${begun.title}”`
+    const id = begun.requestId, name = `“${begun.title}”`, { signal } = watching
     agentStarts = [...agentStarts, begun]
     const over = (why = '') => { agentStarts = agentStarts.filter(item => item.requestId !== id); if (why) notice = why }
     watchStart(id, {
-      signal: life.signal,
+      signal,
       onview: view => {
-        if (view.state === 'started') void agentThere(view, mine).then(over)
+        if (view.state === 'started') void agentThere(view, signal).then(over)
         else if (view.state === 'failed') over(`${name}: ${startHeading(view)}. ${view.sentence ?? ''} It is in Sessions.`)
         else if (view.state === 'stopped') over()
         else agentStarts = agentStarts.map(item => item.requestId === id ? view : item)
@@ -549,23 +555,22 @@
     })
   }
   /** Puts the session of a start on the desk it was pressed on. What went wrong, if that could not be done. */
-  async function agentThere(start: SessionStart, mine: Autosave | undefined): Promise<string> {
+  async function agentThere(start: SessionStart, signal: AbortSignal): Promise<string> {
     const its = start.session!.id
-    const created = await terminalInventory(AbortSignal.any([life.signal, AbortSignal.timeout(15000)]), its).then(now => now.sessions.find(item => item.id === its), () => undefined)
-    if (life.signal.aborted) return ''
+    const created = await terminalInventory(AbortSignal.any([signal, AbortSignal.timeout(15000)]), its).then(now => now.sessions.find(item => item.id === its), () => undefined)
+    if (signal.aborted) return ''
     if (!created) return `“${start.title}” started, but it could not be read just now. It is in Sessions.`
-    agentStarted(created, mine)
+    agentStarted(created)
     return ''
   }
-  function agentStarted(created: TerminalSession, mine: Autosave | undefined) {
+  function agentStarted(created: TerminalSession) {
     fresh = [...fresh.filter(x => x.id !== created.id), created]
     onrefresh()
     const pane = paneFor(created), t = tabFor(pane)
     // A chat is not a terminal, so a pane cannot show it.
     if (created.structured) { notice = `“${pane.name}” started as a chat, which a desk pane can't show. It is in Sessions.`; return }
-    if (!mine || auto !== mine || !desk) { notice = `“${pane.name}” started, but its desk is no longer open. It is in Sessions.`; return }
     change({ kind: 'addTab', tab: t })
-    if (!desk.doc.tabs.some(x => x.id === t.id)) { notice = `“${pane.name}” started, but there was no room for a tab. It is in Sessions.`; return }
+    if (!desk?.doc.tabs.some(x => x.id === t.id)) { notice = `“${pane.name}” started, but there was no room for a tab. It is in Sessions.`; return }
     // Shown in this window, and saved with the tab as the one the desk was last worked in.
     showTab(t.id)
     change({ kind: 'active', tab: t.id })
@@ -1326,6 +1331,7 @@
     {/if}
     {#if reopenNotice}<p class="notice done" role="status">{reopenNotice} <button type="button" class="btn quiet" onclick={() => (reopenNotice = '')}>Dismiss</button></p>{/if}
     {#each agentStarts as start (start.requestId)}<p class="notice done" role="status">{start.state === 'paused' ? `“${start.title}” needs an answer before it goes on.` : `Starting “${start.title}”…`} <a href={startHref(start)}>Open it</a></p>{/each}
+    {#each leftStarts as start (start.requestId)}<p class="notice done" role="status">“{start.title}” is still starting. It will be in Sessions. <a href={startHref(start)}>Open it</a> <button type="button" class="btn quiet" onclick={() => (leftStarts = leftStarts.filter(item => item !== start))}>Dismiss</button></p>{/each}
     {#if notice}<p class="notice bad" role="alert">{notice} <button type="button" class="btn quiet" onclick={() => (notice = '')}>Dismiss</button></p>{/if}
     {#if typeAll}<p class="stripe" role="status">Typing in {typeAll.set.length} panes on this tab. Turns off when you change tab.</p>{/if}
     {#if phone && activeTab && ids.length > 1}
@@ -1565,6 +1571,8 @@
   @media (pointer: coarse) { .drow { height: 48px; } .dname, .tools .btn { min-height: 44px; } .more { width: 44px; height: 44px; } }
   .notice { flex: none; margin: 0; padding: 6px 14px; background: color-mix(in srgb, var(--info) 14%, var(--bg)); border-bottom: 1px solid var(--line-soft); color: var(--ink); font-size: 14px; }
   .notice.done { display: flex; align-items: center; gap: 8px; }
+  .notice a { flex: none; }
+  @media (pointer: coarse) { .notice a { display: grid; place-items: center; min-width: 44px; min-height: 44px; } }
   .notice.tpl { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
   .notice.bad { background: color-mix(in srgb, var(--bad) 12%, var(--bg)); display: flex; align-items: center; gap: 8px; }
   .area { flex: 1; min-height: 0; display: flex; padding: 0; background: var(--line-soft); }

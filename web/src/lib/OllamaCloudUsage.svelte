@@ -71,7 +71,7 @@
     {#snippet summary()}
       {#if used}<p>{used.requestCount.toLocaleString('en-GB')} {used.requestCount === 1 ? 'request' : 'requests'}{used.usageUsd === undefined ? '' : ` · ${spendText(used.usageUsd)}`}</p>{@render provided()}
       {:else if answer?.state === 'ok'}{@render sentence()}{@render provided()}
-      {:else if answer}<div class="failed">{@render sentence()}<TryAgain busy={loading} to="usage-ollama" onretry={() => void load()} /></div>
+      {:else if answer}<div class="failed" role="alert">{@render sentence()}<TryAgain busy={loading} to="usage-ollama" onretry={() => void load()} /></div>
       {:else if loading}<p class="detail">Reading Ollama Cloud usage…</p>{/if}
     {/snippet}
   </SourceRow>

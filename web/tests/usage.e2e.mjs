@@ -92,6 +92,20 @@ const press = (page, group, name) => page.getByRole('group', { name: group }).ge
 // An answer that waits until the test lets it go.
 const held = () => { let release; const answer = new Promise(resolve => { release = resolve }); return { answer, release } }
 // Pressed as a keyboard presses it, so that where the focus goes can be followed.
+// What a screen reader is told as it happens: text that changes in a live region while the region is on. Each call gives what
+// was told since the one before.
+const listen = async page => {
+  await page.evaluate(() => {
+    window.told = []
+    new MutationObserver(all => {
+      for (const { target } of all) {
+        const region = (target.nodeType === 1 ? target : target.parentElement)?.closest('[aria-live], [role=status], [role=alert]')
+        if (region && region.getAttribute('aria-live') !== 'off') window.told.push(region.textContent.trim())
+      }
+    }).observe(document.body, { subtree: true, childList: true, characterData: true })
+  })
+  return () => page.evaluate(() => [...new Set(window.told.splice(0))])
+}
 const enter = async button => { await button.focus(); await button.press('Enter') }
 const noSideways = page => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
 
@@ -802,9 +816,12 @@ try {
       const again = await open({ width, touch, theme, path: '/usage?view=sources', cloud: async range => { if (++reads === 3) await wait.answer; return answers[reads - 1](range) } })
       const cloudRow = again.page.locator('[data-ollama-cloud]'), retry = cloudRow.getByRole('button', { name: 'Try again' })
       await expect(retry).toBeVisible()
+      // As with every failed read here, both the first failure and a second one are told.
+      const alert = cloudRow.getByRole('alert')
+      await expect(alert.locator('p')).toHaveText('Ollama Cloud asked reet to slow down. Try again in 2 minutes.')
       await again.page.screenshot({ path: `${shots}/ollama-again-${width}-${theme}.png` })
       await enter(retry)
-      await expect(cloudRow.locator('[data-ollama-sentence]')).not.toContainText('slow down')
+      await expect(alert.locator('p')).toContainText('could not be read just now')
       await expect(retry).toBeFocused()
       await retry.press('Enter')
       const trying = cloudRow.getByRole('button', { name: 'Trying…' })
@@ -1087,7 +1104,6 @@ try {
   }
 
   if (run('announcements')) {
-    // What a screen reader is told as it happens: text that changes in a live region while the region is on.
     let input = 100_000
     const { page, context } = await open({ path: '', usage: (from, to) => { const answer = figures(from, to); answer.agents[0].input = input += 100_000; return answer } })
     await page.clock.install({ time: now })
@@ -1095,16 +1111,7 @@ try {
     const tokens = page.locator('[data-total=tokens]'), totals = page.locator('[data-usage-totals]')
     await expect(tokens).toHaveText('210k')
     await expect(page.locator('[data-usage-plan-agent]')).toHaveCount(6)
-    await page.evaluate(() => {
-      window.told = []
-      new MutationObserver(all => {
-        for (const { target } of all) {
-          const region = (target.nodeType === 1 ? target : target.parentElement)?.closest('[aria-live], [role=status], [role=alert]')
-          if (region && region.getAttribute('aria-live') !== 'off') window.told.push(region.textContent.trim())
-        }
-      }).observe(document.body, { subtree: true, childList: true, characterData: true })
-    })
-    const told = () => page.evaluate(() => [...new Set(window.told.splice(0))])
+    const told = await listen(page)
     for (const figure of ['310k', '410k']) {
       await page.clock.runFor(61_000)
       await expect(tokens).toHaveText(figure)
@@ -1122,6 +1129,68 @@ try {
     await expect(totals).toContainText(await tokens.textContent())
     expect(await told()).toEqual([])
     await context.close()
+    // Who heard that usage could not be read hears the figures when the minute's refresh brings them.
+    let down = true
+    const again = await open({ path: '', usage: (from, to) => down ? { status: 503, json: { error: 'down' } } : figures(from, to) })
+    await again.page.clock.install({ time: now })
+    await again.page.goto(`${base}/usage`)
+    const alert = again.page.getByRole('alert')
+    await expect(alert).toContainText('Usage could not be read.')
+    const heard = await listen(again.page)
+    down = false
+    await again.page.clock.runFor(61_000)
+    await expect(alert).toHaveCount(0)
+    expect(await heard(), 'after a first read that failed').toEqual(['100k tokens across 2 sessions'])
+    down = true
+    await press(again.page, 'Period', '7 days')
+    await expect(alert).toContainText('The figures below are from the last read, for another period.')
+    await heard()
+    down = false
+    await again.page.clock.runFor(61_000)
+    await expect(alert).toHaveCount(0)
+    expect(await heard(), 'after another period that failed').toEqual(['1.6M tokens across 21 sessions'])
+    await again.page.clock.runFor(61_000)
+    expect(await heard()).toEqual([])
+    await again.context.close()
+  }
+
+  if (run('another period after a failure')) {
+    for (const [width, touch, theme] of [[1440, false, 'light'], [390, true, 'dark']]) {
+      let down = false, wait
+      const { page, context } = await open({ width, touch, theme, path: '', usage: async (from, to) => { await wait?.answer; return down ? { status: 503, json: { error: 'down' } } : figures(from, to) } })
+      await page.clock.install({ time: now })
+      await page.goto(`${base}/usage`)
+      const alert = page.getByRole('alert'), activity = page.locator('.activity').first(), dates = page.locator('[data-usage-dates]')
+      await expect(row(page, 'claude')).toBeVisible()
+      const today = await dates.textContent()
+      down = true
+      await page.clock.runFor(61_000)
+      await expect(alert).toContainText('Usage could not be read.')
+      // That failure says nothing of the period pressed next. Its figures are being read, and those of today, under today's
+      // date, are dimmed until they are here.
+      wait = held()
+      await press(page, 'Period', '7 days')
+      await expect(page.locator('[data-usage-totals]')).toHaveText('Reading usage for the last 7 days…')
+      await expect(alert).toHaveCount(0)
+      await expect(activity).toHaveAttribute('aria-busy', 'true')
+      await expect(activity).toHaveCSS('opacity', '0.6')
+      await expect(dates).toHaveText(today)
+      await page.screenshot({ path: `${shots}/period-held-${width}-${theme}.png` })
+      // When it fails too, that is said anew.
+      wait.release()
+      await expect(alert.locator('p')).toHaveText('Usage could not be read. The figures below are from the last read, for another period.')
+      await expect(alert.getByRole('button', { name: 'Try again' })).toBeVisible()
+      await expect(activity).toHaveCSS('opacity', '0.6')
+      // And the next one starts clean again.
+      down = false
+      wait = held()
+      await press(page, 'Period', '30 days')
+      await expect(alert).toHaveCount(0)
+      wait.release()
+      await expect(page.locator('[data-total=tokens]')).toHaveText('1.6M')
+      await expect(activity).toHaveCSS('opacity', '1')
+      await context.close()
+    }
   }
 
   if (run('keyboard focus')) {

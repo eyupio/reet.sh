@@ -34,7 +34,7 @@
   let by = $state(readView(FIRST, { by: GROUPINGS.map(g => g.id) }, location.search).by)
   let chosen = $state<string | null>(null)
   let answer = $state<UsageAnswer | null>(null), answerPeriod = $state<UsagePeriod | null>(null)
-  // `refreshing`: the last read was the minute's own, which nobody asked for.
+  // `refreshing`: the last read was the minute's own, which nobody asked for or waits for.
   let loading = $state(true), refreshing = $state(false), failed = $state(false)
   // The period before, and which one it is and when it was read.
   let then = $state<UsageAnswer | null>(null), thenKey = '', thenAt = 0
@@ -69,7 +69,7 @@
     request?.abort()
     const mine = request = new AbortController(), turn = ++sequence
     if (!quiet) loading = true
-    refreshing = quiet
+    refreshing = quiet && !failed
     const asked = period, range = periodRange(asked, timeZone, Date.now())
     try {
       const next = await usageFor(range.from, range.to, AbortSignal.any([life.signal, mine.signal]), zone, by)
@@ -136,6 +136,7 @@
   function choose(next: UsagePeriod) {
     if (next === period) return
     period = next
+    failed = false
     keepPeriod(store(), userId, next)
     now = Date.now()
     void load()
@@ -220,8 +221,8 @@
     </div>
   {/if}
 
-  <!-- The period in one sentence, said when the person asks for another and not at each minute's refresh. The figures below
-       show it, so it is seen only when it is all there is. -->
+  <!-- The period in one sentence, said when the person asks for another and when figures come after a failure, not at each
+       minute's refresh. The figures below show it, so it is seen only when it is all there is. -->
   <div class:nothing class:panel={nothing}>
     <p class:vh={!nothing} data-usage-totals aria-live={refreshing ? 'off' : 'polite'}>{#if answer && !stale}{totals}{:else if loading}Reading usage for {periodName}…{/if}</p>
     {#if nothing || (failed && !answer)}<p class="detail" data-usage-dates>{coversLine(range, zone, dateFormat)}</p>{/if}

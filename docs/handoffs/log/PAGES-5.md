@@ -90,9 +90,16 @@ screen reader. Skill insights' receipt times are now written in the profile's or
 
 ## After the review of the whole group
 
-- A source, a grouping or a plan read that fails on Usage always has **Try again** (`usage/TryAgain.svelte`). It stays until there
-  is an answer and then hands the focus to the heading named by its `to`; use it for any new read on the page.
-- The page's totals sentence is a live region only for a read the person asked for, not for the minute's refresh.
+- A read that fails on Usage (the page's own, a grouping, the plans or a source) always has **Try again**
+  (`usage/TryAgain.svelte`), inside a `role="alert"`. It stays until there is an answer and then hands the focus to the
+  heading named by its `to`; use it for any new read on the page. Under **Where it went** it goes as soon as it is pressed:
+  the waiting rows take its place, and the focus moves then.
+- The page's totals sentence is a live region only for a read the person asked for, not for the minute's refresh, unless
+  the last read failed: then the figures that refresh brings are told too.
+- Choosing another period clears a failure of the one before. The old figures are dimmed until the new ones are here.
+- **Go changed now**: one check in the Ollama Cloud client (`internal/ollamacloud/client.go`). A read its caller left (the
+  browser cancels one when the period changes) is no longer remembered as a failure for 30 s. A timeout, a broken
+  connection and a refusal still are. That package's tests and the API's Ollama tests ran with `-race`.
 - **See all usage** opens `/usage?view=plans`, from the plan panel and from Settings, Agents.
 - A plan's reset is rounded to whole hours before it is split into days (`resetsIn` in `agentAccounts.ts`), wherever it is shown.
 - A day without reports reads "no reports" on the chart, and the dates and zone stand on the page with nothing reported or read.

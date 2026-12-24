@@ -18,7 +18,7 @@ The Go toolchain is not installed in this environment (`go: command not found`),
 2. **`internal/api/admin_users.go:91-103`** — Disabling an account ends sessions and tokens but does not stop in-flight session starts; delete does call `stopStarts` (`admin_users.go:123`).
 3. **`internal/api/profile.go:179-225`** — `profileSave` writes the account name before validating later fields such as `theme` and `dateFormat`, so a rejected request can still change the name.
 4. **`internal/api/profile.go:80-121`** — The viewer check covers only `name`, `defaultClineSource` and `chatAgents`; a read-only viewer can still change launch defaults, Gaffer standing/auto-merge, worktree defaults and Factory remove modes.
-5. **`internal/api/admin_settings.go:107-161`** — Several settings are written one at a time before later fields are validated; the same non-atomic multi-key pattern appears in `yolo_settings.go`, `branch_prune_settings.go`, `maintenance.go` and `software_mirror.go`.
+5. **`internal/api/admin_settings.go:107-161`** — `adminSettings` writes several settings before validating `pruneServerEnvironmentsDays`; the multi-key handlers in `yolo_settings.go`, `branch_prune_settings.go`, `maintenance.go` and `software_mirror.go` also write keys one at a time without a transaction.
 
 ## Findings
 
@@ -70,19 +70,11 @@ The handler updates the account name via `UpdateUserName` at line 186 before it 
 
 **Where:** `internal/api/admin_settings.go:107-161`, `internal/api/yolo_settings.go:64-73`, `internal/api/branch_prune_settings.go:64-78`, `internal/api/maintenance.go:112-130`, `internal/api/software_mirror.go:99-117`
 
-`adminSettings` writes `refresh_enabled`, `topics_enabled`, `link_lists_enabled` and `rollup_individual` before validating `pruneServerEnvironmentsDays` (line 151). Passing an out-of-range prune value returns `400` after the earlier settings are already stored. The other handlers iterate a `map[string]string` and call `SetSetting` once per key, so a failure part-way leaves an inconsistent set (for example `terminal_allow_yolo` set without its audit timestamp, or mirror enabled with a stale preference).
+`adminSettings` writes `refresh_enabled`, `topics_enabled`, `link_lists_enabled` and `rollup_individual` before validating `pruneServerEnvironmentsDays` (line 151). Passing an out-of-range prune value returns `400` after the earlier settings are already stored. The other listed handlers validate their inputs first (including `maintenance.go`) but iterate a `map[string]string` and call `SetSetting` once per key, so a database failure part-way can leave an inconsistent set (for example `terminal_allow_yolo` set without its audit timestamp, or mirror enabled with a stale preference).
 
-**Suggested fix:** validate all inputs before writing, then add a store helper that writes all keys in one transaction (`INSERT ... ON CONFLICT` or a batch statement) and use it from these handlers.
+**Suggested fix:** validate all inputs before writing (as `maintenance.go` already does), then add a store helper that writes all keys in one transaction (`INSERT ... ON CONFLICT` or a batch statement) and use it from these handlers.
 
-#### 6. Backup copy leaks file descriptors while walking a tree
-
-**Where:** `internal/scan/backups.go:311-355` (`defer in.Close()` at line 342)
-
-`copyTree` uses `filepath.WalkDir` and defers closing each source file inside the callback. The deferred closes do not run until the callback finishes walking the whole tree, so every copied regular file stays open until `copyTree` returns. A large skill tree can exhaust the process's file-descriptor limit and fail the backup with an unrelated error; even below the limit it holds unnecessary handles during a long copy.
-
-**Suggested fix:** close the source file in a small helper per file (or explicitly close after `io.Copy`) so only one source file is open at a time.
-
-#### 7. S3 `Get` silently truncates bodies without `Content-Length`
+#### 6. S3 `Get` silently truncates bodies without `Content-Length`
 
 **Where:** `internal/objectstore/s3.go:436-453`
 
@@ -90,31 +82,31 @@ The handler updates the account name via `UpdateUserName` at line 186 before it 
 
 **Suggested fix:** read with `io.LimitReader(resp.Body, MaxObjectBytes+1)`, return an explicit error when more than `MaxObjectBytes` bytes arrive, and keep the existing size check for early rejection.
 
-#### 8. Browser MCP tool list and call path do not share one allow-list
+#### 7. Browser MCP tool list and call path do not share one allow-list
 
-**Where:** `internal/api/mcp_browser.go:36-58` and `60-93`; compare `internal/api/mcp_server.go:65-85`
+**Where:** `internal/api/mcp_browser.go:36-58` and `60-108`; compare `internal/api/mcp_server.go:65-85`
 
 `mcpToolsFor` excludes `mcpSetupTool` tools for viewers at `mcp_server.go:77`, but `mcpBrowserTools` filters only worker, context, factory and buddy tools, so a viewer is offered setup tools that `executeMCPSetups` then rejects (`internal/api/mcp_setups.go:25-28`). More importantly, `mcpBrowserCall` validates only the JSON schema and never checks whether the named tool would have been offered by `mcpToolsFor(access)`; it relies on each dispatcher to re-check role and scope. Today `reet_compare_setup` is marked `readOnlyHint: true` and can be called from a read-scope connection even though it contacts machines and writes remembered comparison rows (`internal/api/mcp_setups.go:137-146`).
 
 **Suggested fix:** derive the permitted tool set once from `mcpToolsFor(access)` and enforce that same check in both `mcpBrowserTools` and `mcpBrowserCall`; treat compare as a write or explicitly document its persistent side effect for read connections.
 
-#### 9. Email address validation accepts addresses that mail delivery rejects
+#### 8. Email address validation accepts addresses that mail delivery rejects
 
-**Where:** `internal/api/auth_handlers.go:76-80`, `internal/api/auth_handlers.go:151-155`, `internal/api/invites.go:26-30`; contrast `internal/mail/message.go:60-70`
+**Where:** `internal/api/auth_handlers.go:76-80`, `internal/api/auth_handlers.go:151-155`, `internal/api/invites.go:26-30`, `internal/api/sso.go:376`; contrast `internal/mail/message.go:60-70`
 
-Account setup, signup and invitation validate only `strings.Contains(email, "@")` and a length cap, so values like `a@` or `not@valid@example` are accepted and stored. When an invite or password-reset message is later rendered, `mail.Encode` uses `net/mail.ParseAddress` and returns a `PermanentError`, which the queue records as bounced. The person then has an account that can never receive password-reset or notification email.
+Account setup, signup, invitation and SSO auto-creation validate only `strings.Contains(email, "@")` and a length cap, so values like `a@` or `not@valid@example` are accepted and stored. When an invite or password-reset message is later rendered, `mail.Encode` uses `net/mail.ParseAddress` and returns a `PermanentError`, which the queue records as bounced. The person then has an account that can never receive password-reset or notification email.
 
-**Suggested fix:** share one address parser using `mail.ParseAddress` (requiring a bare address with non-empty local and domain parts and no whitespace) across setup, signup, invite and join, and reject invalid addresses before creating the account or invite.
+**Suggested fix:** share one address parser using `mail.ParseAddress` (requiring a bare address with non-empty local and domain parts and no whitespace) across setup, signup, invite and SSO, and reject invalid addresses before creating the account or invite. (`join` reuses the invite's stored address, so it needs no separate parse.)
 
-#### 10. Direct test coverage is missing for two small trust-boundary packages
+#### 9. No direct package tests for two small trust-boundary packages
 
-**Where:** `internal/skillbackup/skillbackup.go`, `internal/ownfolders/ownfolders.go` (no `_test.go` files in either package)
+**Where:** `internal/skillbackup/copy.go`, `internal/ownfolders/ownfolders.go` (no `_test.go` files in either package)
 
-`skillbackup.Read` and `Check` validate portable recovery copies before files are written, and `ownfolders.ValidName`/`Has` gate which machine skill-folder names may be removed. Both are small and currently have no package-level tests; their behaviour is only exercised indirectly, if at all. A regression in path/name validation here would be easy to miss.
+`skillbackup.Read` and `Check` validate portable recovery copies before files are written, and `ownfolders.ValidName`/`Has` gate which machine skill-folder names may be removed. Both are small and have no package-level tests. Their behaviour is exercised indirectly: `internal/scan/skill_recovery_test.go` and `internal/api/skill_history_test.go` cover recovery round-trips and a tampered copy, and `internal/scan/own_copy_test.go` plus the API own-copy tests cover traversal, hidden names and wrong folders. The remaining gaps are direct cases such as a wrong version, missing fields, blocked file types and oversized input.
 
-**Suggested fix:** add table-driven tests for invalid recovery copies (wrong version, missing fields, digest mismatch, blocked files, oversized input) and for `ownfolders.Has`/`ValidName` path and name edge cases.
+**Suggested fix:** add table-driven tests in each package for those edges; the existing scan and API tests already catch the main tampering and traversal regressions.
 
 ### Nit
 
-- `internal/api/profile.go:275` and equivalent code elsewhere use the older `strings.TrimSpace` validation style rather than one shared profile validation helper; not a defect by itself, but it is why the checks above are easy to split across the handler.
+- `internal/api/profile.go:100-105` and equivalent code elsewhere use the older `strings.TrimSpace` validation style rather than one shared profile validation helper; not a defect by itself, but it is why the checks above are easy to split across the handler.
 - The repository documents a number of intentional limits in `shortcut:` comments, notably `internal/vmhost/host.go:55` (root-hosted VMs sharing the `nobody` user), `internal/vmhost/work.go:417` (git settings keys copied into a VM) and `internal/vmegress/proxy.go:506` (no half-close in the proxy). These are documented trade-offs, not newly discovered defects.

@@ -23,8 +23,9 @@ Motion is behind `prefers-reduced-motion: no-preference`, and every colour comes
 
 **Checked.** `npm run build` (vite), `npx svelte-check --tsconfig ./tsconfig.json` (0 errors, 0 warnings), `npm test`
 (173 test files passed, including the 61 in `gafferOutcome.test.mjs` with new launch phase, tone and trail cases, and
-`theme.test.mjs` with no literal colours in components), and `impeccable detect --json --changed` (clean).
+`theme.test.mjs` with no literal colours in components), `impeccable detect --json --changed` (clean), and
+`tests/gaffer-outcome.e2e.mjs` against a fresh preview build (passed, with the results and planning screenshots looked
+at in light desktop and dark phone). The existing text contracts the outcome tests assert (progress step wording,
+result line, session list item text, step labels) are unchanged.
 
-**Not checked.** Playwright screenshots and the browser suite: this worktree has no Chromium binary. The existing
-text contracts the outcome tests assert (progress step wording, result line, session list item text, step labels) were
-kept unchanged.
+**Not checked.** The other Playwright browser suites and a live machine; no Go files changed.

@@ -1725,15 +1725,7 @@
         {#if record.state === 'stopped' && record.note}<p class="hint">{record.note}</p>{/if}
         {#if watchError}<p class="warning" role="alert">{watchError}</p>{/if}
         <ul class="results" aria-label="Outcome sessions">
-          {#each record.sessions as item, index (item.key)}
-            {@const phase = outcomeLaunchPhase(item)}
-            <li class:failed={item.state === 'failed' || item.state === 'unfollowed' || item.state === 'cancelled'} data-phase={phase} data-status={outcomeLaunchTone(item, phase)} style={`--i:${index}`}>
-              <span class="phase-mark" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d={phasePath(phase)}/></svg></span>
-              <div class="result-text"><strong>{item.title}</strong><span>{item.note}</span></div>
-              {#if item.sessionId}<a href={`/sessions?agent=${encodeURIComponent(record.agentId)}&session=${encodeURIComponent(item.sessionId)}`}>Open session<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 10h10M10.5 6l4 4-4 4"/></svg></a>{/if}
-              <span class="journey" aria-hidden="true"><i></i><i></i><i></i></span>
-            </li>
-          {/each}
+          {#each record.sessions as item, index (item.key)}{@const phase = outcomeLaunchPhase(item)}<li class:failed={item.state === 'failed' || item.state === 'unfollowed' || item.state === 'cancelled'} data-phase={phase} data-status={outcomeLaunchTone(item, phase)} style={`--i:${index}`}><span class="phase-mark" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d={phasePath(phase)}/></svg></span><div class="result-text"><strong>{item.title}</strong>{' '}<span>{item.note}</span></div>{#if item.sessionId}{' '}<a href={`/sessions?agent=${encodeURIComponent(record.agentId)}&session=${encodeURIComponent(item.sessionId)}`}>Open session<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 10h10M10.5 6l4 4-4 4"/></svg></a>{/if}<span class="journey" aria-hidden="true"><i></i><i></i><i></i></span></li>{/each}
         </ul>
         {#if done}<p class="hint">Each session has its own goal naming this outcome, and its own budget. The floor groups them under the outcome; only you mark a goal complete.</p>
           <div class="actions"><button class="btn primary" type="button" onclick={() => onclose()}>Back to the Factory</button></div>
@@ -2346,7 +2338,7 @@
     .results li[data-phase='vm'] .journey i:nth-child(1),.results li[data-phase='vm-wait'] .journey i:nth-child(1),.results li[data-phase='session'] .journey i:nth-child(2),.results li[data-phase='stage'] .journey i:nth-child(3){animation:journey-flow 1.6s linear infinite}
     .launch-result:not(.done) .launch-meter::after{animation:meter-sheen 1.9s linear infinite}
     .launch-trail li.active .trail-node{animation:trail-pulse 1.8s ease-in-out infinite}
-    @keyframes result-in{from{opacity:0;transform:translateY(8px) scale(.985)}}
+    @keyframes result-in{from{transform:translateY(8px) scale(.985)}}
     @keyframes phase-spin{to{transform:rotate(360deg)}}
     @keyframes phase-breathe{50%{transform:scale(1.08)}}
     @keyframes journey-flow{to{background-position:-220% 0}}

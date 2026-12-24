@@ -34,3 +34,29 @@ test('formatWhen falls back for no timestamp and an unknown zone', () => {
   assert.equal(formatWhen(0), '')
   assert.match(formatWhen(at, 'Not/AZone', 'dmy'), /2026/)
 })
+
+test('year, month, day is written in figures, with English words for a day that has no year', () => {
+  assert.equal(formatWhen(at, 'UTC', 'ymd'), '2026-11-03 12:34')
+  assert.equal(formatWhen(Date.UTC(2026, 0, 5, 0, 7), 'UTC', 'ymd'), '2026-01-05 00:07')
+  assert.equal(formatWhen(at, 'America/New_York', 'ymd'), '2026-11-03 07:34')
+  assert.equal(dayLabel(at, 'UTC', 'ymd', true), '2026-11-03')
+  assert.equal(dayLabel(at, 'UTC', 'ymd'), 'Nov 3')
+  assert.equal(dayLabel('2026-11-27', 'UTC', 'ymd', true), '2026-11-27')
+  assert.equal(dayLabel(Date.UTC(2026, 10, 3, 2), 'America/New_York', 'ymd', true), '2026-11-02')
+  // The long form is a heading over a day's events: figures when it says the year, words when it does not.
+  assert.equal(dayLabel(at, 'UTC', 'ymd', true, true), '2026-11-03')
+  assert.equal(dayLabel(at, 'UTC', 'ymd', false, true), 'Nov 3')
+  assert.equal(dayLabel('', 'UTC', 'ymd', true), '')
+  assert.match(formatWhen(at, 'Not/AZone', 'ymd'), /^2026-11-0[34] \d\d:\d\d$/)
+  assert.match(dayLabel(at, 'Not/AZone', 'ymd', true), /^2026-11-0[34]$/)
+})
+
+test('the other orders read as they did, with and without the year and the time', () => {
+  for (const [order, locale] of [['dmy', 'en-GB'], ['mdy', 'en-US'], ['locale', undefined]]) {
+    const read = options => new Date(at).toLocaleString(locale, { timeZone: 'UTC', ...options })
+    assert.equal(formatWhen(at, 'UTC', order), read({ dateStyle: 'medium', timeStyle: 'short' }))
+    assert.equal(dayLabel(at, 'UTC', order), new Date(at).toLocaleDateString(locale, { timeZone: 'UTC', day: 'numeric', month: 'short' }))
+    assert.equal(dayLabel(at, 'UTC', order, true), new Date(at).toLocaleDateString(locale, { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' }))
+    assert.equal(dayLabel(at, 'UTC', order, false, true), new Date(at).toLocaleDateString(locale, { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' }))
+  }
+})

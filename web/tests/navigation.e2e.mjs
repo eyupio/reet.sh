@@ -385,8 +385,11 @@ try {
  // Activity is the account's list, newest first, grouped by day and filterable; the old /activity address goes to the
  // account section without a reload, and an instance without accounts keeps its own Activity page.
  if (run('/activity lists the account activity')) {
-  const events = [{id:3,at:Date.now()-30000,source:'ui',action:'project-delete',detail:JSON.stringify({name:'Site'})},{id:2,at:Date.now()-120000,source:'ui',action:'project-create',detail:JSON.stringify({name:'Site',members:2})},{id:1,at:Date.now()-180000,source:'ui',action:'add',detail:JSON.stringify({name:'Toolkit'})}]
+  // Midday, on the page's clock too: an entry from half a minute ago is not "Today" just after midnight.
+  const noon = new Date().setUTCHours(12,0,0,0)
+  const events = [{id:3,at:noon-30000,source:'ui',action:'project-delete',detail:JSON.stringify({name:'Site'})},{id:2,at:noon-120000,source:'ui',action:'project-create',detail:JSON.stringify({name:'Site',members:2})},{id:1,at:noon-180000,source:'ui',action:'add',detail:JSON.stringify({name:'Toolkit'})}]
   const {context,page,errors} = await open({width:1440,routes:{'/api/events':{events}}})
+  await page.clock.setFixedTime(noon)
   await page.goto(`${base}/account/profile`)
   // Activity sits in the Data & activity dropdown of Account's row.
   const accountRow = page.getByRole('navigation',{name:'Personal settings',exact:true})

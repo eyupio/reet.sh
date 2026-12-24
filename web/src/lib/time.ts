@@ -24,12 +24,23 @@ export function elapsed(ts: number): string {
 
 
 
-// The person's own date order (Personal settings), and the device's when they chose none.
-const orderOf = (dateFormat: string) => dateFormat === 'dmy' ? 'en-GB' : dateFormat === 'mdy' ? 'en-US' : dateFormat === 'ymd' ? 'sv-SE' : undefined
+// The person's own date order (Personal settings), and the device's when they chose none. "Year, month, day" is written
+// in figures (see `figures`), and in English words where there is no year: no locale gives both.
+const orderOf = (dateFormat: string) => dateFormat === 'dmy' ? 'en-GB' : dateFormat === 'mdy' || dateFormat === 'ymd' ? 'en-US' : undefined
+
+/** "2026-11-03 14:05" in the zone, or in the device's when the zone is unknown. */
+function figures(at: Date, timeZone: string): string {
+  const options: Intl.DateTimeFormatOptions = { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }
+  let parts: Intl.DateTimeFormatPart[]
+  try { parts = new Intl.DateTimeFormat('en-GB', { ...options, timeZone: timeZone || undefined }).formatToParts(at) } catch { parts = new Intl.DateTimeFormat('en-GB', options).formatToParts(at) }
+  const part = (type: string) => parts.find(p => p.type === type)?.value
+  return `${part('year')}-${part('month')}-${part('day')} ${part('hour')}:${part('minute')}`
+}
 
 /** One absolute timestamp for a title: the person's date order and time zone, without seconds. */
 export function formatWhen(ts: number, timeZone = '', dateFormat = 'locale'): string {
   if (!ts) return ''
+  if (dateFormat === 'ymd') return figures(new Date(ts), timeZone)
   const options: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'short' }
   if (timeZone) options.timeZone = timeZone
   try {
@@ -39,12 +50,14 @@ export function formatWhen(ts: number, timeZone = '', dateFormat = 'locale'): st
   }
 }
 
-/** A day in the same order: "18 Nov", or "18 Nov 2026" with `year`. A date the controller has already put in a zone
- *  ("2026-11-18") goes with the zone 'UTC'. */
-export function dayLabel(day: number | string, timeZone = '', dateFormat = 'locale', year = false): string {
+/** A day in the same order: "18 Nov", or "18 Nov 2026" with `year`; `long` is a heading's "Wednesday 18 November".
+ *  A date the controller has already put in a zone ("2026-11-18") goes with the zone 'UTC'. */
+export function dayLabel(day: number | string, timeZone = '', dateFormat = 'locale', year = false, long = false): string {
   const at = new Date(day)
   if (Number.isNaN(at.getTime())) return String(day)
-  const options: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', ...(year ? { year: 'numeric' } : {}) }
+  if (dateFormat === 'ymd' && year) return figures(at, timeZone).slice(0, 10)
+  const month = long && dateFormat !== 'ymd' ? 'long' : 'short'
+  const options: Intl.DateTimeFormatOptions = { day: 'numeric', month, ...(month === 'long' ? { weekday: 'long' } : {}), ...(year ? { year: 'numeric' } : {}) }
   try { return at.toLocaleDateString(orderOf(dateFormat), { ...options, timeZone: timeZone || undefined }) } catch { return at.toLocaleDateString(orderOf(dateFormat), options) }
 }
 

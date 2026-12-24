@@ -425,6 +425,29 @@ try {
     await other.context.close()
   }
 
+  if (run('long absence')) {
+    // A tab that slept for hours reads the new figures while its comparison is as old as the sleep: that one is dropped,
+    // and nothing is said until the period before has been read again.
+    const noon = new Date(now).setUTCHours(12, 0, 0, 0)
+    let befores = 0
+    const { page, context, errors } = await open({ path: '', usage: (from, to) => {
+      if (to < noon - day && ++befores > 1) return new Promise(() => {})
+      const answer = figures(from, to, { since: noon - 90 * day })
+      if (to < noon - day) answer.agents[0].input = 700_000
+      return answer
+    } })
+    await page.clock.install({ time: noon })
+    await page.goto(`${base}/usage`)
+    await press(page, 'Period', '7 days')
+    await expect(page.locator('[data-usage-change]')).toHaveText('Up 33% on the 7 days before')
+    await page.clock.fastForward(10 * hour)
+    await expect.poll(() => befores).toBe(2)
+    await expect(page.locator('[data-usage-change]')).toHaveCount(0)
+    await expect(page.locator('[data-total=tokens]')).toHaveText('1.6M')
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
   if (run('growing figures')) {
     // The figures grow with each minute's refresh, and the comparison with them, from one read of the period before.
     // The clock starts at midday: at midnight the seven days move on, and the seven before them are read for that too.

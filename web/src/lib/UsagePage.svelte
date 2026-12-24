@@ -92,7 +92,8 @@
     if (key && key === thenKey && at - thenAt < 60 * REFRESH) return
     earlier?.abort()
     const mine = earlier = new AbortController()
-    if (key !== thenKey) then = null
+    // One well past its hour was read before the page slept: it would be wrong beside figures read now.
+    if (key !== thenKey || at - thenAt > 90 * REFRESH) then = null
     thenKey = key; thenAt = at
     if (!before || !key) return
     try {

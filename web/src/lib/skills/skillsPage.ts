@@ -37,8 +37,8 @@ export function healthLine(h: SkillHealth, status?: SkillRow['status']): { text:
     case 'fetch-failed':
       return line(h.reason || "Couldn't fetch the files", 'bad', !h.noRetry)
     case 'off':
-      // An Active skill is off every machine only when no machine is following the library.
-      return line(status === 'active' ? 'No machine is following your library yet' : 'Off every machine', 'off')
+      // An Active skill is off every machine only when none uses Existing sync.
+      return line(status === 'active' ? 'No machine installs it by itself yet' : 'Off every machine', 'off')
     case 'untouched':
       return line(`Saved in reet, not installed. Still on ${where}.`, 'off')
     default:
@@ -112,12 +112,13 @@ export function focusAfterRemoval(order: string[], removed: string[]): string | 
 
 /**
  * Whether a skill is on any machine: an Active one is, and so is an Archived one still coming off, or one reet is
- * copying or could not copy, which stays on its machine until it is deleted.
+ * copying or could not copy, which stays on its machine until it is deleted. A written one that is left alone was never
+ * on them: the copy there is a skill of the machine's own by the same name, which a delete leaves too.
  */
-export function onMachines(r: Pick<SkillRow, 'status' | 'health'>): boolean {
+export function onMachines(r: Pick<SkillRow, 'status' | 'health' | 'yours'>): boolean {
   // A written skill whose newer text could not be copied says so before how the older one is coming off.
   const stuck = r.health?.state === 'fetch-failed' && r.health.machines.some(m => m.state !== 'off')
-  return stuck || r.status !== 'archived' || ['removing', 'offline', 'failed', 'blocked', 'copying', 'copy-failed', 'untouched'].includes(r.health?.state)
+  return stuck || r.status !== 'archived' || (r.health?.state === 'untouched' ? !r.yours : ['removing', 'offline', 'failed', 'blocked', 'copying', 'copy-failed'].includes(r.health?.state))
 }
 
 function nameList(names: string[]): string {

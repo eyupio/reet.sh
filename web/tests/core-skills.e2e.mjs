@@ -1,6 +1,6 @@
 import { chromium, expect } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
-import { openMachine, openWorkspace } from './helpers/workspace.mjs'
+import { openMachine, openWorkspace, skillRow, skillsPageOf } from './helpers/workspace.mjs'
 
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
 const shots = process.env.REET_UI_SCREENSHOTS
@@ -321,5 +321,24 @@ try {
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
     } finally { await context.close() }
   }
-  console.log('Core skills: empty, exact draft, keyboard and touch, stale refusal, viewer, exact-machine, explicit batch, per-skill receipts and reviewed restore.')
+  // Write a skill links to this part by its address: it is open and in view, however long the list above it takes to come.
+  for (const [width, address] of [[1440, '/skills#core-skills'], [390, '/skills#core-skills'], [390, '/skills?core=1']]) {
+    let release
+    const until = new Promise(resolve => { release = resolve })
+    const rows = Array.from({length:40},(_,i) => skillRow('skill-'+i))
+    const {context,page,errors} = await openWorkspace(browser,{width,height:844,touch:width<500,routes:{
+      '/api/v2/skills': async r => { await until; return skillsPageOf(rows,new URL(r.url()).searchParams.get('status') || 'active',{machines:0}) },
+      [path]: () => ({status:200,json:{version:0,members:[],options:[]}}),
+    }})
+    await page.goto(base+address)
+    const panel = page.locator('#core-skills')
+    await expect(panel.getByText(/Core is empty/)).toBeAttached()
+    release()
+    await expect(page.locator('[data-skill="item-skill-39"]')).toBeAttached()
+    await expect(panel.locator('summary')).toBeInViewport({ratio:1})
+    await expect(panel.getByText(/Core is empty/)).toBeInViewport()
+    expect(errors).toEqual([])
+    await context.close()
+  }
+  console.log('Core skills: opened by its address, empty, exact draft, keyboard and touch, stale refusal, viewer, exact-machine, explicit batch, per-skill receipts and reviewed restore.')
 } finally { await browser.close() }

@@ -300,7 +300,7 @@ try {
  const LOST = {status:502, json:{error:'Bad gateway'}}
  const file = path => ({path, data:'eA==', executable:false})
  const nameless = async (tabName, name, answers = {}) => {
-  const f = await open({edit: w => { w.rows.push(skillRow('tidy', {originKind:'written', origin:'', yours:true, shelfId:'', status:'archived'})) }})
+  const f = await open({edit: w => { w.machines = answers.machines; w.rows.push(skillRow('tidy', {originKind:'written', origin:'', yours:true, shelfId:'', status:'archived'})) }})
   const {page, w} = f
   let username = ''
   const asked = {status:0, publish:0}
@@ -328,6 +328,18 @@ try {
   await page.getByRole('dialog', {name:`Publish ${name}?`}).getByRole('button', {name:'Publish', exact:true}).click()
   const ask = page.getByRole('dialog', {name:`Publish ${name}`, exact:true})
   return {...f, detail, button, ask, as:ask.getByRole('textbox', {name:'Choose your publishing username'}), on:ask.getByRole('switch', {name:'On my machines'}), go:ask.getByRole('button', {name:'Publish', exact:true}), kinds:() => w.posts.map(([kind]) => kind)}
+ }
+ // No machine installs a skill by itself: the dialog says so here too, and the way on.
+ if (run('publish, no machine follows')) {
+  const t = await nameless('', 'seo-cluster', {machines:0})
+  await expect(t.on).toBeChecked()
+  await expect(t.on).toHaveAccessibleDescription(/^No machine installs skills by itself yet: .* Publish it, add it to Core skills/)
+  await expect(t.ask.getByRole('link', {name:'Core skills'})).toHaveAttribute('href', '/skills#core-skills')
+  await t.on.click()
+  await expect(t.on).toHaveAccessibleDescription('Leave it off your machines')
+  expect(t.errors).toEqual([])
+  await t.context.close()
+  passed.push('publish, no machine follows')
  }
  if (run('publish without a username')) {
   // One on the machines: it stays there, and the dialog left alone changes nothing.
@@ -576,11 +588,12 @@ try {
   const box = page.getByRole('textbox', {name:'SKILL.md'})
   await expect(box).toHaveValue(md)
   await expect(page.getByText('scripts/run.sh')).toBeVisible()
+  await expect(page.locator('.panel-head .hint')).toHaveText('Saving makes a new version. It goes on machines using Existing sync. The version before stays in its history.')
   await box.fill(md + 'Keep clusters small.\n')
   await page.getByRole('button', {name:'Save', exact:true}).click()
   // The save is a success; the public page that could not follow is a warning of its own, never inside the success.
   const good = page.locator('.notice.good')
-  await expect(good).toHaveText("Sorted. Saved seo-cluster; it goes on every machine, and the version before stays in its history.")
+  await expect(good).toHaveText('Sorted. Saved seo-cluster. It goes on machines using Existing sync. The version before stays in its history.')
   const warn = page.locator('.item-editor .notice.warn').filter({hasText:'The public page still shows the version before: it needs a description.'})
   await expect(warn).toBeVisible()
   // Each notice wears its tone: green for done, amber for a warning, red for a refusal, in the app's own colours.
@@ -598,11 +611,28 @@ try {
   await expect(warning).toHaveCount(0)
   await box.fill(md.replace('name: seo-cluster', 'name: seo-groups'))
   await expect(warning).toBeVisible()
-  await expect(page.getByRole('status').filter({hasText:'Saving keeps it seo-cluster on every machine'})).toBeVisible()
+  await expect(page.getByRole('status').filter({hasText:'Saving keeps it seo-cluster; changing the name here does not rename it.'})).toBeVisible()
   // A published skill's page stops following it while the names differ.
-  await expect(page.getByRole('status').filter({hasText:'Saving keeps it seo-cluster on every machine'})).toContainText('Its public page stops following it until the names match.')
+  await expect(page.getByRole('status').filter({hasText:'Saving keeps it seo-cluster; changing'})).toContainText('Its public page stops following it until the names match.')
   expect(errors).toEqual([])
   await context.close()
+  // What a save does is said for the status it has; while that is not known, nothing is.
+  for (const [edit, where] of [
+   [w => { w.rows = w.rows.map(r => r.name === 'seo-cluster' ? {...r, status:'archived'} : r) }, 'It is Archived, so it stays in reet. '],
+   [w => { w.machines = 0 }, 'No machine installs it by itself yet. '],
+   [null, ''],
+  ]) {
+   const f = await open({edit: edit ?? undefined})
+   await f.page.route('**/api/v2/skills/item-seo-cluster/content', route => route.fulfill({json:route.request().method() === 'GET' ? {id:'item-seo-cluster', name:'seo-cluster', revision:'rev-1', files:[{path:'SKILL.md', data:b64(md), executable:false}]} : {revision:'rev-2'}}))
+   if (!edit) await f.page.route('**/api/v2/skills?status=*', route => route.fulfill({status:500, json:{error:'no'}}))
+   await f.page.goto(`${base}/hosting?item=item-seo-cluster`)
+   await expect(f.page.locator('.panel-head .hint')).toHaveText(`Saving makes a new version. ${where}The version before stays in its history.`)
+   await f.page.getByRole('textbox', {name:'SKILL.md'}).fill(md + 'More.\n')
+   await f.page.getByRole('button', {name:'Save', exact:true}).click()
+   await expect(f.page.locator('.notice.good')).toHaveText(`Sorted. Saved seo-cluster. ${where}The version before stays in its history.`)
+   expect(f.errors).toEqual([])
+   await f.context.close()
+  }
   // On a phone, light and dark: nothing under 14 px, 44 px targets, no sideways scroll.
   for (const theme of ['light', 'dark']) {
    const f = await openWorkspace(browser, {width:390, height:844, theme, touch:true, routes:routes(world())})

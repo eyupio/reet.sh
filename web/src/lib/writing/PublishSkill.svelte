@@ -7,11 +7,13 @@
   import OnMachines from './OnMachines.svelte'
   import { answerLost, inTurn, reason } from './written'
 
-  let { name, username, files, on, cancelLabel = 'Keep as a draft', onanswer, onpublish, onclaimed, oncancel }: {
+  let { name, username, files, following, on, cancelLabel = 'Keep as a draft', onanswer, onpublish, onclaimed, oncancel }: {
     name: string
     username: string
     /** How many files go with the SKILL.md, or null when that could not be read. */
     files: number | null
+    /** How many machines use Existing sync, or null while that is not known. */
+    following: number | null
     /** How the switch stands. How it starts: see publishesOn. */
     on: boolean
     cancelLabel?: string
@@ -102,7 +104,7 @@
       <li>Anyone can read and install the instructions{files === null ? ' and the files with them' : files ? ` and ${files}\u00a0${files === 1 ? 'file' : 'files'}` : ''}.</li>
       <li>You can unpublish it at any time.</li>
     </ul>
-    <OnMachines {on} {busy} words={on ? 'Install it on every machine that follows your library' : 'Leave it off your machines'} onchange={onanswer} />
+    <OnMachines {on} {busy} words={on ? 'Install it on machines using Existing sync' : 'Leave it off your machines'} alone={on && following === 0 ? 'Publish it, add it to' : ''} onchange={onanswer} />
     {#if username && problem}<p class="bad" role="alert">{problem}</p>{/if}
     <div class="foot" data-shell-foot>
       <button type="button" class="btn quiet" disabled={busy} onclick={oncancel}>{cancelLabel}</button>

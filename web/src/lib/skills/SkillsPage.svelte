@@ -883,7 +883,7 @@
     {/if}
   </div>
 
-  <CoreSkills {canWrite} />
+  <CoreSkills {canWrite} ready={page.loaded} />
 </div>
 
 {#if selecting && canWrite}
@@ -908,7 +908,7 @@
 {/if}
 
 {#if publishing}
-  <PublishSkill name={publishing.row.name} username={publishing.username} files={publishing.files} on={publishing.on} cancelLabel="Cancel"
+  <PublishSkill name={publishing.row.name} username={publishing.username} files={publishing.files} following={page.machines} on={publishing.on} cancelLabel="Cancel"
     onanswer={on => (publishing = publishing && { ...publishing, on })} onpublish={publishAs} onclaimed={username => (publishing = publishing && { ...publishing, username })} oncancel={() => void closePublish()} />
 {/if}
 

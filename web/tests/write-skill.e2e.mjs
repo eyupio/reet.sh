@@ -23,13 +23,13 @@ const at = state => ({ state, pending: 0, total: 3, hosts: [], machines: [] })
 
 // The routes the page uses, answered as the server does, with every write kept in `sent`. `answers` replaces one: it gets
 // how many times it was asked, and may wait or refuse. `health` is what a skill's machines say.
-// `before`: the skills that were public once, and are not now.
-const serve = ({ username = 'sam', prefix = '', skills = [], answers = {}, health = {}, before = [] } = {}) => {
+// `before`: the skills that were public once, and are not now. `following`: how many machines use Existing sync.
+const serve = ({ username = 'sam', prefix = '', skills = [], answers = {}, health = {}, before = [], following = 3 } = {}) => {
   const world = { username, prefix, skills }, sent = []
   // A skill has a public address of its own from its first publish on, which its row on the Skills page keeps.
   const placed = new Set(skills.filter(s => s.published || before.includes(s.slug)).map(s => s.itemId))
-  const rowOf = s => skillRow(s.slug, { id: s.itemId, shelfId: placed.has(s.itemId) ? `hosted/reet.example/sam/${s.slug}` : '', status: s.status, originKind: 'written', origin: '', yours: true, published: s.published, health: health[s.slug] ?? at(s.status === 'active' ? 'ok' : 'off') })
-  const page = status => skillsPageOf(world.skills.map(rowOf), status)
+  const rowOf = s => skillRow(s.slug, { id: s.itemId, shelfId: placed.has(s.itemId) ? `hosted/reet.example/sam/${s.slug}` : '', status: s.status, originKind: 'written', origin: '', yours: true, published: s.published, health: health[s.slug] ?? at(s.status === 'active' && following ? 'ok' : 'off') })
+  const page = status => skillsPageOf(world.skills.map(rowOf), status, { machines: following })
   const find = slug => world.skills.find(s => s.slug === slug)
   const put = (was, skill) => { if (skill.published) placed.add(skill.itemId); world.skills = [...world.skills.filter(s => s.slug !== was && s.slug !== skill.slug), skill]; return skill }
   // A skill's time is its version. A save or a rename based on another one is refused, or on one of a skill that has gone, and
@@ -361,13 +361,96 @@ try {
       await expect(page.locator('main').getByRole('alert')).toHaveCount(0)
       await rows(page).filter({ hasText: 'code-review' }).click()
       await expect(machines(page)).toBeChecked()
-      await expect(card(page)).toContainText('Goes on every machine that follows your library')
+      await expect(card(page)).toContainText('Goes on machines using Existing sync')
       await words(page).fill('# Still works\n')
       await press(page, 'Save and update public page').click()
       await expect(bar(page)).toContainText('Published')
       expect(quiet.names()).toEqual(['save'])
       expect(errors).toEqual([])
       await context.close()
+    }
+  }
+
+  // A machine that is added starts in Scan only, so on a new instance none installs a skill by itself. The switch says so
+  // wherever it is on, and the way on, in a new tab so that no words are lost.
+  if (run('no machine follows')) {
+    const line = first => `No machine installs skills by itself yet: new machines start in Scan only. ${first} Core skills, then confirm the install on a machine set to Follow Core.`
+    const says = (scope, first) => expect(scope.locator('.on-machines p, .switch p').first()).toContainText(line(first))
+    const core = scope => scope.getByRole('link', { name: 'Core skills' })
+    const server = serve({ following: 0 })
+    const { context, page, errors } = await open(server)
+    await page.goto(`${base}/hosting?new`)
+    await words(page).fill('Sweep.')
+    await expect(card(page)).toContainText('Stays in reet until you switch this on')
+    await expect(core(page)).toHaveCount(0)
+    await machines(page).click()
+    await says(page, 'Save it, add it to')
+    await expect(core(page)).toHaveAccessibleDescription('Opens in a new tab')
+    const [tabOfIts] = await Promise.all([context.waitForEvent('page'), core(page).click()])
+    expect(tabOfIts.url()).toBe(`${base}/skills#core-skills`)
+    await tabOfIts.close()
+    await expect(words(page)).toHaveValue('Sweep.')
+    await fill(page, 'tidy', 'Use it on Fridays.')
+    await press(page, 'Save draft').click()
+    await expect(bar(page)).toContainText('Saved just now')
+    await says(page, 'Add it to')
+    await expect(machines(page)).toBeChecked()
+    // The dialog, whose switch is on for a first publish.
+    await press(page, 'Publish…').click()
+    const { ask, on } = inDialog(page, 'tidy')
+    await expect(on).toBeChecked()
+    await says(ask, 'Publish it, add it to')
+    await expect(core(ask)).toHaveAttribute('target', '_blank')
+    await on.click()
+    await expect(on).toHaveAccessibleDescription('Leave it off your machines')
+    await expect(core(ask)).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(ask).toHaveCount(0)
+    await machines(page).click()
+    await expect(card(page)).toContainText('Saved in reet, not on your machines')
+    await expect(core(page)).toHaveCount(0)
+    await machines(page).click()
+    await says(page, 'Add it to')
+    // A row has room for less.
+    await page.goto(`${base}/hosting`)
+    await expect(row(page, 'tidy')).toContainText('No machine installs it by itself yet')
+    await page.goto(`${base}/hosting?import`)
+    await expect(card(page)).toContainText('Saved in reet, not on your machines')
+    await machines(page).click()
+    await says(page, 'Import them, add them to')
+    await expect(core(page)).toHaveAttribute('href', '/skills#core-skills')
+    expect(errors).toEqual([])
+    await context.close()
+
+    // What went wrong with it is said first.
+    const reason = 'reet has no room for a copy of release-notes to give your machines.'
+    const failed = await open(serve({ following: 0, skills: [written('release-notes', { status: 'active' })], health: { 'release-notes': { ...at('fetch-failed'), reason } } }))
+    await failed.page.goto(`${base}/hosting?edit=release-notes`)
+    await expect(card(failed.page)).toContainText(reason)
+    await expect(core(failed.page)).toHaveCount(0)
+    await failed.context.close()
+
+    // While the number is not known, or some machine does install it, there is no such claim.
+    for (const answers of [{ machines: () => refuse('no', 500) }, {}]) {
+      const quiet = await open(serve({ answers }))
+      await quiet.page.goto(`${base}/hosting?new`)
+      await machines(quiet.page).click()
+      await expect(machines(quiet.page)).toHaveAccessibleDescription('Goes on machines using Existing sync when you save it')
+      await quiet.page.goto(`${base}/hosting?import`)
+      await machines(quiet.page).click()
+      await expect(machines(quiet.page)).toHaveAccessibleDescription('Every skill you import goes on machines using Existing sync')
+      await quiet.context.close()
+    }
+
+    // On a phone the link has room for a finger, and the line fits.
+    for (const theme of ['light', 'dark']) {
+      const phone = await open(serve({ following: 0, skills: [written('release-notes', { status: 'active' })] }), { width: 390, height: 844, theme, touch: true })
+      await phone.page.goto(`${base}/hosting?edit=release-notes`)
+      await says(phone.page, 'Add it to')
+      expect((await core(phone.page).boundingBox()).height).toBeGreaterThanOrEqual(44)
+      expect(await phone.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+      expect(phone.errors).toEqual([])
+      await phone.context.close()
     }
   }
 
@@ -1362,7 +1445,7 @@ try {
     await expect(ask).toContainText('Anyone can read and install the instructions and 1 file.')
     await expect(ask).toContainText('You can unpublish it at any time.')
     await expect(on).toBeChecked()
-    await expect(on).toHaveAccessibleDescription('Install it on every machine that follows your library')
+    await expect(on).toHaveAccessibleDescription('Install it on machines using Existing sync')
     // Left by the button, by Escape and by ✕: nothing is sent, and the focus is back where it was.
     for (const leave of [() => ask.getByRole('button', { name: 'Keep as a draft' }).click(), () => page.keyboard.press('Escape'), () => ask.getByRole('button', { name: /^Close/ }).click()]) {
       await as.fill('sam')
@@ -2036,8 +2119,19 @@ try {
     await page.goto('about:blank')
     await page.goto(`${base}/hosting?edit=release-notes`)
     await expect(title(page, 'release-notes')).toBeVisible()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    // One that was renamed or deleted: the list, and why it is not that skill.
+    const gone = page.getByRole('alert').filter({ hasText: 'That skill is not here any more. It may have been renamed or deleted.' })
     await page.goto(`${base}/hosting?edit=not-there`)
     await expect(rows(page)).toHaveCount(3)
+    await expect(gone).toBeVisible()
+    await gone.getByRole('button').click()
+    await rows(page).filter({ hasText: 'release-notes' }).click()
+    await expect(title(page, 'release-notes')).toBeVisible()
+    await expect(gone).toHaveCount(0)
+    await page.goBack()
+    await expect(rows(page)).toHaveCount(3)
+    await expect(gone).toBeVisible()
     await page.goto(`${base}/hosting?import`)
     await expect(title(page, 'Import skills')).toBeVisible()
     expect(errors).toEqual([])

@@ -13,6 +13,9 @@ read-only account, so no session begins. Two problems were not in the report, an
   Gaffer's own access is always `write`, so it now asks `canWrite` alone.
 - `profileSave` wrote the name before it had checked the other fields, and `adminSettings` wrote its switches before it
   had checked the number of days. Both check first now.
+- `web/tests/start-page.e2e.mjs` waits for the page's fonts before it measures. It failed once here, on a page this does
+  not change: its first measurement was in the fallback font, whose letters are 0.0014 px wider at 14 px, and the next in
+  IBM Plex Mono. Holding the font back for 800 ms failed it with the same widths, and passes with the wait.
 
 **Checked.** A test for each, failing before its change, and the whole `internal/api` suite, without the race detector.
 

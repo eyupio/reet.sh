@@ -29,6 +29,8 @@ tasks 8, 9 and 10 of the [plan](../../superpowers/plans/2026-12-23-lists-setups-
   the text, the files or `published`, so the same text sent again is the save already made. Said by neither: as before.
 - A save refuses a supporting file whose name the copy would refuse, by the copy's own check (`skillbundle.FromContents`).
 - Adding a skill from a list brings back one that was deleted, instead of counting it as there until the purge.
+- A rename that names no version keeps the skill's version, so a page from before versions can save its words after it. The
+  library entry and the removal list still get the time of the rename.
 
 **What changed on the page:**
 
@@ -49,6 +51,13 @@ tasks 8, 9 and 10 of the [plan](../../superpowers/plans/2026-12-23-lists-setups-
   through. Pressed off on a new skill that an earlier save had put there with its answer lost, it comes off with the next
   save, and words changed since are saved only after that. A switch nobody pressed moves nothing, as the skill may have been
   switched on in another tab.
+- The switch is for machines using Existing sync, and no machine added today can use it. The Skills page's `machines` counts
+  the machines that install skills by themselves now: on Existing sync, not paused, and on this skills protocol. When it is 0
+  and no machine is paused or waiting for an update (of its own or of reet), the switch, Import and the Publish dialog say
+  that no machine installs skills by itself yet and link to `/skills#core-skills`. When one is, or the page was not read, they
+  give no such advice (`followers`): following it would mean leaving Existing sync, which can't be chosen again. Setting a
+  machine to Follow Core installs nothing either: each addition is confirmed on that machine, and the line says so.
+- `onMachines` does not count `untouched` for a written skill: that copy is the machine's own, and a delete leaves it there.
 - The page's changes go one at a time (`inTurn` in `written.ts`), so none is made with what an earlier one was about to
   change. A skill changed, renamed or switched on somewhere else keeps the words here and offers **Save over it**, and the
   bar says where the words go: the public page, the machines, another name. The draft takes over a name given there, unless
@@ -94,6 +103,8 @@ tasks 8, 9 and 10 of the [plan](../../superpowers/plans/2026-12-23-lists-setups-
   row has the old name until it is read again.
 - A save that waits until a new skill is off the machines saves the words as they are by then, so what is typed meanwhile
   goes with it.
+- A paused machine counts whatever its mode, so a paused one on Scan only also hides the way to Core skills. The line stays
+  after a skill was added there, as the page does not read Core.
 - A new skill whose first save was lost, with reet out of reach, and that is given another name before the next save, is two
   skills. The first keeps its name, its text and its place on or off the machines, whatever the switch says by then.
 
@@ -113,5 +124,11 @@ server with two tabs for a prefix changed under the dialog, a lost publish that 
 After its second review: `write-skill`, `skill-open`, `first-skills` and `written-skill-record`, every unit test of the client,
 and the skills, hosting and sync tests of `internal/api`. After its third: the unit tests, `write-skill` and `skill-open`.
 
-**Not checked:** the other browser suites, the rest of `internal/api`, the whole Go suite with `-race`, a real
-machine getting a written skill, a screen reader, Safari, Firefox or a real phone.
+The whole change was then read once more and used on a real server with a real agent on Existing sync, with a database written
+by main, and with main's page left open over the upgrade. On the finished work: `npm run check`,
+`go vet ./...`, all of `internal/store`, `internal/skillbundle` and `internal/api`, and 25 browser suites, the ones named here
+among them. `lists` failed once and showed a race in the test itself (the library was changed before the question's read was
+answered), which is fixed. After the last change: `npm run check` and the eight suites that read these pages.
+
+**Not checked:** the whole Go suite with `-race` (left to CI), older command-line versions against the new server, a screen
+reader, Safari, Firefox or a real phone.

@@ -22,6 +22,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/eyupio/reet.sh/internal/auth"
+	"github.com/eyupio/reet.sh/internal/notify"
 	"github.com/eyupio/reet.sh/internal/privateconn"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/store/storetest"
@@ -79,7 +80,7 @@ func browseAPIFixture(t *testing.T, caps terminalproto.Capabilities) *browseAPI 
 	if _, err := st.CreateAPIToken(uid, "owner", auth.HashToken("fixture-owner")); err != nil {
 		t.Fatal(err)
 	}
-	srv := New(st, deadFetcher(t), "", WithAuthMode(AuthAccounts), WithRemoteTerminals(true), WithPublicURL("https://reet.example"))
+	srv := New(st, deadFetcher(t), "", WithAuthMode(AuthAccounts), WithRemoteTerminals(true), WithPublicURL("https://reet.example"), WithNotify(&notify.Service{Store: st}))
 	t.Cleanup(func() { srv.Close() })
 	f := &browseAPI{srv: srv, st: st, dir: dir, uid: uid, cookie: terminalLogin(t, st, uid), peers: map[string]*terminalbroker.Peer{}}
 	f.agent = f.addMachine(t, "studio", caps)

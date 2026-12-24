@@ -130,10 +130,10 @@ func (s *server) stopStart(uid int64, id string) (startView, error) {
 // gone: once the account is, nothing can be asked of the machines that they are on.
 func (s *server) stopStarts(uid int64, wait time.Duration) {
 	stopping := func(h heldStart) bool { return h.phase == startStopping }
-	for _, h := range s.sessionStarts.listed(uid) {
+	for _, h := range s.sessionStarts.listed(uid, "") {
 		_, _ = s.stopStart(uid, h.in.RequestID)
 	}
-	for deadline := time.Now().Add(wait); time.Now().Before(deadline) && slices.ContainsFunc(s.sessionStarts.listed(uid), stopping); {
+	for deadline := time.Now().Add(wait); time.Now().Before(deadline) && slices.ContainsFunc(s.sessionStarts.listed(uid, ""), stopping); {
 		time.Sleep(vmLookEvery)
 	}
 }
@@ -165,7 +165,7 @@ func (s *server) askFirst(ctx context.Context, uid int64, key string, launch *te
 			fail(s.startFailureOf(err, uid, launch))
 			return false
 		}
-		return s.pauseStart(ctx, key, kind, sentence)
+		return s.pauseStart(ctx, uid, key, kind, sentence)
 	}
 	if unskilled {
 		if !ask(pauseSkills, "Its skills had not arrived.") {
@@ -208,9 +208,9 @@ func (h *heldStart) reachLastStep(unskilled bool) {
 	h.marks = append(h.marks, stageMark{"ready", at})
 }
 
-// pauseStart has the start under key ask its person about kind, and waits until something ends that: an answer, a stop,
+// pauseStart has uid's start under key ask its person about kind, and waits until something ends that: an answer, a stop,
 // the time running out or the server closing. It reports whether the start goes on, which only an answer has it do.
-func (s *server) pauseStart(ctx context.Context, key, kind, sentence string) bool {
+func (s *server) pauseStart(ctx context.Context, uid int64, key, kind, sentence string) bool {
 	now := time.Now()
 	pause := startPause{Kind: kind, Sentence: sentence, Until: now.Add(startPauseWait).UnixMilli(), over: make(chan struct{})}
 	paused := false
@@ -227,6 +227,7 @@ func (s *server) pauseStart(ctx context.Context, key, kind, sentence string) boo
 	if !paused {
 		return false
 	}
+	s.tellOfStart(uid, key)
 	var why createFailure
 	select {
 	case <-pause.over:

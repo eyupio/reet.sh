@@ -387,9 +387,10 @@ func (s *server) deskDelete(w http.ResponseWriter, r *http.Request) {
 				}
 			case terminalproto.Ended, terminalproto.Exited, terminalproto.Lost:
 				// A shell that already ended still has its pane's history on
-				// a desk-shell-v1 machine: the end removes only that, and
-				// leaves the session in Sessions as it was. An older machine
-				// keeps no such file, so nothing is sent to it.
+				// a desk-shell-v1 machine: the end removes only that. Whether
+				// the session left Sessions was settled with the desk
+				// (DeleteDeskFor). An older machine keeps no such file, so
+				// nothing is sent to it.
 				caps, err := s.st.RemoteCapabilitiesFor(uid, sess.AgentID)
 				if err == nil && caps.Capabilities.DeskShell {
 					_ = deskEndSession(s, r.Context(), uid, sid, terminalbroker.ID(), false)

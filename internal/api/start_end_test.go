@@ -1077,13 +1077,20 @@ func TestDeletingAnAccountTakesItsStarts(t *testing.T) {
 		t.Cleanup(func() { accountStopWait = wait })
 		f := skillsVMFixture(t)
 		b := f.browser()
-		b.startAt(t, b.startBegins(t, f.agent, inVM()), stageSkills)
+		id := b.startBegins(t, f.agent, inVM())
+		b.startAt(t, id, stageSkills)
 		f.answering(func(terminalproto.Body) terminalproto.Body { return nil })
+		// The end is sent before the account goes: afterwards nothing is asked of its machines.
+		b.stopBegins(t, id)
+		waitUntil(t, "the VM's end", func() bool { return len(f.ended()) > 0 })
 		began := time.Now()
 		f.deletesAccount(t)
-		if took := time.Since(began); took > 10*time.Second || len(f.ended()) != 1 {
-			t.Errorf("it took %v, ended %+v", took, f.ended())
+		if took := time.Since(began); took > 10*time.Second {
+			t.Errorf("it took %v", took)
 		}
 		gone(t, f)
+		if ended := f.ended(); len(ended) != 1 {
+			t.Errorf("ended %+v", ended)
+		}
 	})
 }

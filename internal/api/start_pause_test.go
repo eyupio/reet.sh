@@ -821,7 +821,7 @@ func TestOneThingEndsAPause(t *testing.T) {
 		var goesOn bool
 		var answered, stopped error
 		var runner, all sync.WaitGroup
-		runner.Go(func() { goesOn = s.pauseStart(ctx, key, "yolo", noYOLOThere) })
+		runner.Go(func() { goesOn = s.pauseStart(ctx, f.uid, key, "yolo", noYOLOThere) })
 		for deadline := time.Now().Add(5 * time.Second); ; {
 			if h, _ := s.sessionStarts.get(key); h.phase != startStarting {
 				break

@@ -330,3 +330,89 @@ func endTerminal(t *testing.T, s *Store, uid int64, agent, session string, gener
 		t.Fatal(err)
 	}
 }
+
+// A reopen removes the stopped plain shell it replaces from history. One the person ended stays, and so do an agent's
+// session, as its conversation can still be continued, and one whose worktree is still there.
+func TestReopenDeskPaneArchivesOnlyTheReplacedShell(t *testing.T) {
+	for _, tc := range []struct {
+		name, set string
+		archived  bool
+	}{
+		{"lost shell", `state='lost'`, true},
+		{"exited shell", `state='exited'`, true},
+		{"ended shell", `state='ended'`, false},
+		{"running shell", `state='running'`, false},
+		{"agent", `state='lost',tool='claude'`, false},
+		{"worktree", `state='lost',worktree_path='/w'`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, uid, a, c := terminalFixture(t)
+			old, next := createTerminal(t, s, uid, a, c), createTerminal(t, s, uid, a, c)
+			if _, err := s.db.Exec(`UPDATE terminal_sessions SET `+tc.set+` WHERE id=?`, old.ID); err != nil {
+				t.Fatal(err)
+			}
+			d := mustDesk(t, s, uid, Desk{Name: "A", Doc: deskDoc(a.ID, old.ID)})
+			got, err := s.ReopenDeskPaneFor(uid, d.ID, "p1", next.ID, d.Version)
+			if err != nil || got.Doc.Tabs[0].Panes["p1"].Session != next.ID {
+				t.Fatalf("%+v %v", got, err)
+			}
+			if archived, err := s.TerminalArchivedFor(uid, old.ID); err != nil || archived != tc.archived {
+				t.Fatalf("archived %v, want %v (%v)", archived, tc.archived, err)
+			}
+			if archived, err := s.TerminalArchivedFor(uid, next.ID); err != nil || archived {
+				t.Fatalf("the new shell was archived: %v %v", archived, err)
+			}
+		})
+	}
+}
+
+// A shell that stopped by itself leaves history with its pane, when the pane closes or its desk is deleted. One the person
+// ended stays, as their Terminal history default says, and so does one that is still running, an agent's or one with a worktree.
+func TestAStoppedShellLeavesHistoryWithItsPane(t *testing.T) {
+	s, uid, a, c := terminalFixture(t)
+	states := []struct {
+		set      string
+		archived bool
+	}{
+		{`state='lost'`, true},
+		{`state='exited'`, true},
+		{`state='ended'`, false},
+		{`state='running'`, false},
+		{`state='lost',tool='claude'`, false},
+		{`state='lost',worktree_path='/w'`, false},
+	}
+	for name, leave := range map[string]func(Desk) error{
+		"close": func(d Desk) error {
+			d.Doc = deskDoc(a.ID)
+			_, err := s.UpdateDeskFor(uid, d, d.Version)
+			return err
+		},
+		"delete": func(d Desk) error { return s.DeleteDeskFor(uid, d.ID, d.Version) },
+	} {
+		var ids []string
+		for _, st := range states {
+			id := createTerminal(t, s, uid, a, c).ID
+			if _, err := s.db.Exec(`UPDATE terminal_sessions SET `+st.set+` WHERE id=?`, id); err != nil {
+				t.Fatal(err)
+			}
+			ids = append(ids, id)
+		}
+		d := mustDesk(t, s, uid, Desk{Name: name, Doc: deskDoc(a.ID, ids...)})
+		d.Name += " it" // a save that keeps the panes removes nothing
+		d, err := s.UpdateDeskFor(uid, d, d.Version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if archived, _ := s.TerminalArchivedFor(uid, ids[0]); archived {
+			t.Fatal("a shell still in its pane was removed")
+		}
+		if err := leave(d); err != nil {
+			t.Fatal(err)
+		}
+		for i, st := range states {
+			if archived, err := s.TerminalArchivedFor(uid, ids[i]); err != nil || archived != st.archived {
+				t.Errorf("%s, %s: archived %v (%v)", name, st.set, archived, err)
+			}
+		}
+	}
+}

@@ -379,12 +379,23 @@ after the other.
 started that is when its session was there: messages that waited are handed over after it,
 and until they are the start is still `starting`.
 
+A `browser` start that fails, or asks something, tells its person when its page has not read
+it in the 10 seconds after: they may have left while it ran. They get a notification in reet
+that opens the start's page, never an email ([Notifications](notifications.md)). It names
+the agent and the repository or folder, and not the start's title, which may be the prompt's
+words. Only `GET {id}` counts as the page reading it, and the listing does not. Nobody is
+told of a start that was answered, stopped, dismissed or tried again in that time, of one
+that started, or while the server closes. The other callers' starts tell nobody, as whoever
+asked reads how they went.
+
 `session` names the session from the moment it is asked for, so also while a start is
 `uncertain`. It is absent once nothing came of the session.
 
 `GET /api/v2/terminal/sessions` lists starts under `starts`: those that have not ended,
 and, until they are dismissed, those that failed and those that started and still hold a
-message that the chat's queue refused. Any other is read by its id only. A start's
+message that the chat's queue refused. Asked with `?session=<id>`, the listing also
+names the start that began that session, until it is dismissed or let go of, so that a
+page can say again how it went. Any other is read by its id only. A start's
 session may be in the same answer: the two are one, and `session` names it.
 
 | Step | A start has it when | `stage` can be |
@@ -444,6 +455,7 @@ longer be tried again.
 | A new microVM and its temporary project | The database, with their audit events, as they are made |
 | The session, with the prompt and the paths of the images in it | The database, when the machine is asked for it |
 | Messages for the chat | The chat's queue in the database, once the agent is there |
+| What its person is told of it: the agent, the repository or folder, and the start's sentence or question | The database, as a [notification](notifications.md), which stays when the start goes |
 
 A restart takes every start with its prompt, its messages and its images. A session that
 was asked for is still under Sessions. A microVM that has its project is cleaned up as
@@ -457,8 +469,8 @@ on the person's machine, as their other sessions and microVMs do: a microVM that
 longer to make or to remove, a clone onto the machine itself that was running, and an
 agent whose session had been asked for.
 
-A backup of the server is a copy of the database. It has the ids and the sessions, and
-none of what is only in memory or in `start-images`.
+A backup of the server is a copy of the database. It has the ids, the sessions and
+the notifications, and none of what is only in memory or in `start-images`.
 
 ### What may surprise
 

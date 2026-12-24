@@ -319,7 +319,8 @@ func (s *server) terminalLaunchProgress(w http.ResponseWriter, r *http.Request) 
 
 func (s *server) terminalSessions(w http.ResponseWriter, r *http.Request) {
 	uid := s.uid(r)
-	sessions, err := s.st.TerminalSessionsForListing(uid, r.URL.Query().Get("session"))
+	asked := r.URL.Query().Get("session")
+	sessions, err := s.st.TerminalSessionsForListing(uid, asked)
 	if err != nil {
 		terminalError(w, err)
 		return
@@ -328,7 +329,7 @@ func (s *server) terminalSessions(w http.ResponseWriter, r *http.Request) {
 		s.terminals.ApplyChatAttention(uid, &sessions[i])
 		s.terminals.ApplyTerminalQuestion(uid, &sessions[i])
 	}
-	writeJSON(w, 200, map[string]any{"sessions": sessions, "starts": s.startsListed(uid)})
+	writeJSON(w, 200, map[string]any{"sessions": sessions, "starts": s.startsListed(uid, asked)})
 }
 func (s *server) terminalCreate(w http.ResponseWriter, r *http.Request) {
 	var in terminalLaunch

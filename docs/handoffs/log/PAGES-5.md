@@ -85,5 +85,16 @@ or a real phone, and a screen reader. No Go code changed, so the Go suite was no
 `loading-width`, `phone-zoom` and `phone-dialogs`. Lists, one list, Setups, Usage, Cline usage and Skill insights were
 looked at 1440 px and 390 px, light and dark, against made-up answers, and each one's main control was reached by Tab.
 No Go code changed, so the Go tests were not run. Not checked: a real controller, Safari, Firefox, a real phone or a
-screen reader. Skill insights' receipt times are
-now written in the profile's order and zone, and its accent words use `--accent-text` (6.4 to 1 on the dark card, was 2.7).
+screen reader. Skill insights' receipt times are now written in the profile's order and zone, and its accent words use
+`--accent-text` (6.4 to 1 on the dark card, was 2.7).
+
+## After the review of the whole group
+
+- A source, a grouping or a plan read that fails on Usage always has **Try again** (`usage/TryAgain.svelte`). It stays until there
+  is an answer and then hands the focus to the heading named by its `to`; use it for any new read on the page.
+- The page's totals sentence is a live region only for a read the person asked for, not for the minute's refresh.
+- **See all usage** opens `/usage?view=plans`, from the plan panel and from Settings, Agents.
+- A plan's reset is rounded to whole hours before it is split into days (`resetsIn` in `agentAccounts.ts`), wherever it is shown.
+- A day without reports reads "no reports" on the chart, and the dates and zone stand on the page with nothing reported or read.
+- **Left for later:** the OpenCode and Ollama Cloud rows give no age on a page left open; a Cline read over 15 s says "signal
+  timed out"; two workspaces of one account name give two identical low cards; at 200% text on a phone Tokens and Share overlap.

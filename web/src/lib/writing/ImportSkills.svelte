@@ -9,7 +9,7 @@
   let { skills, prefix, following, unsaved = $bindable(false), onsaved, ondone }: {
     skills: HostedSkill[]
     prefix: string
-    /** How many machines use Existing sync, or null while that is not known. */
+    /** How many machines install skills by themselves: see followers. Null too while the page was not read. */
     following: number | null
     /** Skills are chosen here that leaving would drop. */
     unsaved?: boolean

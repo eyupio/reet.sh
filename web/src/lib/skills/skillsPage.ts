@@ -37,7 +37,7 @@ export function healthLine(h: SkillHealth, status?: SkillRow['status']): { text:
     case 'fetch-failed':
       return line(h.reason || "Couldn't fetch the files", 'bad', !h.noRetry)
     case 'off':
-      // An Active skill is off every machine only when none uses Existing sync.
+      // An Active skill is off every machine only when none installs skills by itself now.
       return line(status === 'active' ? 'No machine installs it by itself' : 'Off every machine', 'off')
     case 'untouched':
       return line(`Saved in reet, not installed. Still on ${where}.`, 'off')
@@ -45,6 +45,13 @@ export function healthLine(h: SkillHealth, status?: SkillRow['status']): { text:
       return line('Checking', 'work')
   }
 }
+
+/**
+ * How many machines install Active skills by themselves now, or null when none does but one would: its sync is paused, or it
+ * or reet needs an update. Leaving Existing sync for Core is no way on for that one.
+ */
+export const followers = ({ machines, work }: { machines: number; work: MachineWork }): number | null =>
+  machines || (work.paused || work.needsUpdate || work.needsNewerController ? null : 0)
 
 /** Where a skill came from, in a few words. A link is a reference only; reet installs its own copy. */
 export function sourceLabel(row: SkillRow): string {

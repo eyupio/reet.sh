@@ -6,7 +6,7 @@
 // lists the skill's saved versions and Put back makes an earlier one current again, after asking.
 import { chromium, expect } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
-import { openWorkspace, owner, skillRow, skillsPageOf } from './helpers/workspace.mjs'
+import { noWork, openWorkspace, owner, skillRow, skillsPageOf } from './helpers/workspace.mjs'
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
 const browser = await chromium.launch({headless:true, executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args:['--no-sandbox']})
 // REET_E2E_ONLY=<section> runs one section, so each can be watched failing before its fix.
@@ -44,7 +44,7 @@ function world() {
 }
 
 function routes(w) {
- const page = status => skillsPageOf(w.rows, status, {machines:w.machines ?? 3})
+ const page = status => skillsPageOf(w.rows, status, {machines:w.machines ?? 3, work:w.work})
  const post = (kind, req) => { const b = req.postDataJSON(); w.posts.push([kind, b]); return b }
  return {
   '/api/v2/skills': req => { w.gets.push(['page', Date.now()]); return page(new URL(req.url()).searchParams.get('status') || 'active') },
@@ -300,7 +300,7 @@ try {
  const LOST = {status:502, json:{error:'Bad gateway'}}
  const file = path => ({path, data:'eA==', executable:false})
  const nameless = async (tabName, name, answers = {}) => {
-  const f = await open({edit: w => { w.machines = answers.machines; w.rows.push(skillRow('tidy', {originKind:'written', origin:'', yours:true, shelfId:'', status:'archived'})) }})
+  const f = await open({edit: w => { w.machines = answers.machines; w.work = answers.work; w.rows.push(skillRow('tidy', {originKind:'written', origin:'', yours:true, shelfId:'', status:'archived'})) }})
   const {page, w} = f
   let username = ''
   const asked = {status:0, publish:0}
@@ -341,6 +341,10 @@ try {
   await expect(t.on).toHaveAccessibleDescription('Leave it off your machines')
   expect(t.errors).toEqual([])
   await t.context.close()
+  // One that is paused would, once it is resumed: nothing sends the person away from Existing sync.
+  const held = await nameless('', 'seo-cluster', {machines:0, work:{...noWork, paused:1, pausedHost:'ThinkPad'}})
+  await expect(held.on).toHaveAccessibleDescription('Install it on machines using Existing sync')
+  await held.context.close()
   passed.push('publish, no machine follows')
  }
  if (run('publish without a username')) {
@@ -676,6 +680,7 @@ try {
   for (const [edit, where] of [
    [w => { w.rows = w.rows.map(r => r.name === 'seo-cluster' ? {...r, status:'archived'} : r) }, 'It is Archived, so it stays in reet. '],
    [w => { w.machines = 0 }, 'No machine installs it by itself. '],
+   [w => { w.machines = 0; w.work = {...noWork, paused:1, pausedHost:'ThinkPad'} }, 'No machine installs it by itself. '],
    [null, ''],
   ]) {
    const f = await open({edit: edit ?? undefined})

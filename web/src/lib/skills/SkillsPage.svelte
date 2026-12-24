@@ -16,7 +16,7 @@
   import SkillsBulkBar from './SkillsBulkBar.svelte'
   import UndoToast, { type UndoMessage } from './UndoToast.svelte'
   import { addListSkill, addListSkills, addSkill, addSkillTags, ApiError, deleteSkills, getSkillContent, loadSkillsPage, patchSkill, publishSkill, retryMachineSkills, retrySkill, setSkillStatus, skillNotice, tagSkills, undeleteSkills, UnauthorizedError, updateFromOriginal, useMachineVersion, type ListRef, type SkillRow } from '../api'
-  import { deleteConfirm, focusAfterRemoval, groupRows, onMachines, pausedSentence, retryText, sourceTitle, syncSentence, toastText, type SkillGrouping } from './skillsPage'
+  import { deleteConfirm, focusAfterRemoval, followers, groupRows, onMachines, pausedSentence, retryText, sourceTitle, syncSentence, toastText, type SkillGrouping } from './skillsPage'
   import { other, SkillsPageState, TABS, type Sort, type Tab } from './skillsState.svelte'
   import { skillsExport } from './exportFilters.svelte'
 
@@ -913,7 +913,7 @@
 {/if}
 
 {#if publishing}
-  <PublishSkill name={publishing.row.name} username={publishing.username} files={publishing.files} following={page.machines} on={publishing.on} cancelLabel="Cancel"
+  <PublishSkill name={publishing.row.name} username={publishing.username} files={publishing.files} following={followers(page)} on={publishing.on} cancelLabel="Cancel"
     onanswer={on => (publishing = publishing && { ...publishing, on })} onpublish={publishAs} onclaimed={username => (publishing = publishing && { ...publishing, username })} oncancel={() => void closePublish()} />
 {/if}
 

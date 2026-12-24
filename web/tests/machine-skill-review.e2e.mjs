@@ -477,12 +477,12 @@ try {
     // The clock stands still, so the page reads its machines again only when `poll` says. The sync read answers as the
     // server does: the mode's name for every mode but Follow library, which is `ok` or `installing` from the save on.
     const fleet = async (width, theme, hosts, mode, path='/machines', state={}) => {
-      const my = {modes:Object.fromEntries(hosts.map(host=>[host,mode])), state, locked:'', writes:[]}
+      const my = {modes:Object.fromEntries(hosts.map(host=>[host,mode])), state, hosts, locked:'', writes:[]}
       const scope = host => ({...makeGroup(host,1),complete:true})
       const {page, context, errors} = await openWorkspace(browser, {width, theme, touch:width<500, routes:{
-        '/api/v2/sync':() => ({...sync, environments:hosts.map(scope), machines:hosts.map(host=>({host,groups:[scope(host)],skillCount:2})), agents:hosts.map(host=>({...makeAgent(host),skillPolicy:my.modes[host],locked:host === my.locked}))}),
-        '/api/v2/sync/skills':() => ({active:1,work:{},activity:[],machines:hosts.map(host=>({agentId:host+'-id',host,skillPolicy:my.modes[host],online:true,lastSeen:now,waiting:[],failed:[],
-          state:my.modes[host] === 'legacy' ? my.state[host] || 'ok' : my.modes[host]}))}),
+        '/api/v2/sync':() => ({...sync, environments:my.hosts.map(scope), machines:my.hosts.map(host=>({host,groups:[scope(host)],skillCount:2})), agents:my.hosts.map(host=>({...makeAgent(host),skillPolicy:my.modes[host] || mode,locked:host === my.locked}))}),
+        '/api/v2/sync/skills':() => ({active:1,work:{},activity:[],machines:my.hosts.map(host=>({agentId:host+'-id',host,skillPolicy:my.modes[host] || mode,online:true,lastSeen:now,waiting:[],failed:[],
+          state:(my.modes[host] || mode) === 'legacy' ? my.state[host] || 'ok' : my.modes[host] || mode}))}),
         '/api/v2/sync/skills/compare':() => library({add:['one']}),
         '/api/v2/sync/skills/policy':r => {
           const {agentId, expected, policy} = r.postDataJSON()
@@ -596,8 +596,8 @@ try {
           expect(errors).toEqual([])
         } finally { await context.close() }
       }
-      // Two machines fail while the person is choosing a mode on a third: they pass it, and the choice keeps the focus and
-      // its place in the panel.
+      // Two machines fail while the person is choosing a mode on a third: what was below it stays below, and the choice
+      // keeps the focus and its place in the panel.
       {
         const {my, page, context, errors, rows, row, poll, select} = await fleet(width, theme, ['alpha','bravo','charlie','delta','echo'], 'legacy')
         try {
@@ -610,7 +610,7 @@ try {
           expect(scrolled).toBe(width > 1200 ? 60 : 0) // under its row on a phone, where the page scrolls
           my.state = {delta:'failed',echo:'failed'}
           await poll()
-          await rows(['delta','echo','charlie','alpha','bravo'])
+          await rows(['charlie','delta','echo','alpha','bravo'])
           await expect(select('charlie')).toBeFocused()
           await expect(select('charlie')).toHaveValue('backup-only')
           expect(await panel.evaluate(el => el.scrollTop)).toBe(scrolled)
@@ -622,28 +622,114 @@ try {
           expect(errors).toEqual([])
         } finally { await context.close() }
       }
-      // Set one machine, go down to the next, and so on: each is reached in turn, though the one left goes from the filter or, without it, to the end.
-      for (const path of ['/machines?show=policy','/machines']) {
+      // Set one machine, go on to the next, and so on. Each is reached in turn, by the arrows and by a click, whether the one
+      // left has finished before the person moves on or only after, when it goes from the filter or to the end of the list.
+      for (const path of ['/machines?show=policy','/machines']) for (const by of ['keys','click']) for (const late of [false,true]) {
         const hosts = ['alpha','bravo','charlie','delta','echo'], filtered = path !== '/machines'
-        const {page, context, errors, card, rows, row, poll, save, still} = await fleet(width, theme, hosts, 'scan-only', path)
+        const {my, page, context, errors, card, rows, row, poll, save, still} = await fleet(width, theme, hosts, 'scan-only', path)
         try {
           for (const [i, host] of hosts.entries()) {
+            if (late) {
+              my.state = Object.fromEntries(hosts.slice(0,i).map(host=>[host,'ok']))
+              await poll()
+              if (i) await expect(row(host)).toBeFocused()
+            }
             await expect(row(host)).toHaveAttribute('aria-expanded', width > 1200 || i ? 'true' : 'false')
             await rows([...hosts.slice(i), ...filtered ? [] : hosts.slice(0,i)])
+            if (late) my.state[host] = 'installing'
             await save(host,'legacy','Follow library')
             await poll()
-            await expect(card(host).locator('.status')).toHaveText('Skills in sync')
+            await expect(card(host).locator('.status')).toHaveText(late ? 'Installing skills…' : 'Skills in sync')
             await still(host, follows(host))
             await row(host).focus()
             if (host === 'echo') break
-            await page.keyboard.press('ArrowDown')
-            if (width < 1200) await page.keyboard.press('Enter') // there the arrows only move
+            if (by === 'click') await row(hosts[i+1]).click()
+            else await page.keyboard.press('ArrowDown')
+            if (by === 'keys' && width < 1200) await page.keyboard.press('Enter') // there the arrows only move
             await expect(row(hosts[i+1])).toBeFocused()
           }
           // The last one the filter showed leaves nothing but the way back.
           await page.keyboard.press('Escape')
-          await rows(filtered ? [] : hosts)
+          await rows(filtered ? [] : late ? ['echo',...hosts.slice(0,4)] : hosts)
           await expect(filtered ? page.getByRole('button',{name:'Clear filters'}) : row('echo')).toBeFocused()
+          expect(errors).toEqual([])
+        } finally { await context.close() }
+      }
+      // A machine added while one is open is below it when it sorts there, so the arrows reach that one too.
+      {
+        const {my, page, context, errors, rows, row, poll} = await fleet(width, theme, ['alpha','charlie'], 'scan-only')
+        try {
+          await row('charlie').click()
+          my.hosts = ['alpha','bravo','charlie','delta']
+          await poll()
+          await rows(['alpha','bravo','charlie','delta'])
+          await page.keyboard.press('ArrowDown')
+          await expect(row('delta')).toBeFocused()
+          expect(errors).toEqual([])
+        } finally { await context.close() }
+      }
+      // Going up from one that failed: it takes its own place first, so the one opened is not put above its neighbours.
+      {
+        const {my, context, errors, rows, row, poll} = await fleet(width, theme, ['alpha','bravo','charlie'], 'legacy')
+        try {
+          await row('charlie').click()
+          my.state.charlie = 'failed'
+          await poll()
+          await rows(['alpha','bravo','charlie'])
+          await row('bravo').click()
+          await rows(['charlie','alpha','bravo'])
+          await expect(row('bravo')).toBeFocused()
+          expect(errors).toEqual([])
+        } finally { await context.close() }
+      }
+      // On a phone the detail is in the page, under its row, and beside the list its panel scrolls. Either way it stays under
+      // the thumb while machines below it fail and the ones above it go. A tap gives no focus in every browser, so that is
+      // not what it hangs on.
+      for (const [above, focus] of [[2,true],[5,true],[5,false]]) {
+        const hosts = ['alpha','bravo','charlie','delta','echo','fern','golf','hotel'].slice(0, above + 3), open = hosts[above]
+        const {my, page, context, errors, rows, poll, select, card} = await fleet(width, theme, hosts, 'scan-only')
+        try {
+          await openMachine(card(open),'Skills')
+          if (focus) await select(open).focus()
+          else await page.evaluate(() => document.activeElement.blur())
+          await page.locator('.split-detail .panel').evaluate(el => { el.scrollTop = 60 })
+          await page.locator(`[data-row="${hosts[above-2]}"]`).evaluate(el => scrollTo(0, scrollY + el.getBoundingClientRect().top - 80))
+          const top = () => select(open).evaluate(el => el.getBoundingClientRect().top)
+          const before = await top()
+          expect(before).toBeLessThan(812)
+          my.modes = {...my.modes,[hosts[above+1]]:'legacy',[hosts[above+2]]:'legacy'}
+          my.state = {[hosts[above+1]]:'failed',[hosts[above+2]]:'failed'}
+          await poll()
+          await expect(card(hosts[above+2]).locator('.status')).toHaveText(/^Skill sync failed/)
+          expect(Math.abs(await top() - before)).toBeLessThanOrEqual(1) // rows have part pixels, the page scrolls in whole ones
+          await rows([...hosts.slice(above), ...hosts.slice(0,above)])
+          if (focus) await expect(select(open)).toBeFocused()
+          expect(errors).toEqual([])
+        } finally { await context.close() }
+      }
+      // The rows move up as a finished machine leaves, so the second half of a double-click lands on the row after: it does nothing there.
+      if (width > 1200) {
+        const {page, context, errors, card, rows, row, poll, save} = await fleet(width, theme, ['alpha','bravo','charlie','delta'], 'scan-only', '/machines?show=policy')
+        try {
+          await save('alpha','legacy','Follow library')
+          await poll()
+          await expect(card('alpha').locator('.status')).toHaveText('Skills in sync')
+          await page.evaluate(() => scrollTo(0, 0))
+          const terminal = await card('charlie').getByRole('link',{name:'Open terminal'}).boundingBox(), gone = await card('alpha').boundingBox()
+          await page.mouse.dblclick(terminal.x + 20, terminal.y + terminal.height - 2 - gone.height)
+          await rows(['bravo','charlie','delta'])
+          await expect(row('bravo')).toHaveAttribute('aria-expanded','true')
+          await expect(page).toHaveURL(/\/machines\?/)
+          // Used fast, the rest of the row still does what it is for.
+          await page.getByRole('button',{name:'Select',exact:true}).click()
+          const box = page.getByRole('checkbox',{name:'Select charlie'})
+          await box.dblclick()
+          await expect(box).not.toBeChecked()
+          await box.click({clickCount:3})
+          await expect(box).toBeChecked()
+          await card('delta').locator('summary').dblclick()
+          await card('delta').getByRole('menuitem',{name:'Commands…'}).click()
+          await expect(page.getByRole('dialog')).toBeVisible()
           expect(errors).toEqual([])
         } finally { await context.close() }
       }
@@ -675,7 +761,7 @@ try {
           await select('bravo').focus()
           my.state = {alpha:'failed',bravo:'failed'}
           await poll()
-          await rows(['bravo','alpha'])
+          await rows(['alpha','bravo'])
           await expect(row('bravo')).toHaveAttribute('aria-expanded','true')
           await expect(select('bravo')).toBeFocused()
           expect(errors).toEqual([])

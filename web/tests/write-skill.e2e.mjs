@@ -604,9 +604,16 @@ try {
     // A file added again replaces the one with its name, and says so.
     await add(file('logo.bin', bytes))
     await expect(panel).toContainText('Replaced logo.bin')
+    // A name that every object has by itself is a name like any other.
+    await add(file('constructor', 'one'), file('__proto__', 'two'))
+    await expect(panel.getByRole('status')).toHaveText('Added 2 files.')
+    await expect(paths).toHaveCount(4)
+    await panel.getByRole('textbox', { name: 'Path for constructor' }).fill('toString')
+    await page.keyboard.press('Enter')
+    await expect(panel.getByRole('alert')).toHaveCount(0)
     await press(page, 'Save draft').click()
     await expect(bar(page)).toContainText('Saved just now')
-    expect(server.saves()[0].files).toEqual({ 'logo.bin': bytes.toString('base64'), 'scripts/check.sh': Buffer.from('echo ok').toString('base64') })
+    expect(Object.entries(server.saves()[0].files)).toEqual([['logo.bin', bytes.toString('base64')], ['scripts/check.sh', Buffer.from('echo ok').toString('base64')], ['toString', Buffer.from('one').toString('base64')], ['__proto__', Buffer.from('two').toString('base64')]])
     expect(errors).toEqual([])
     await context.close()
   }

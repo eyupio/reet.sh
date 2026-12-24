@@ -13,6 +13,8 @@
 
   const id = $props.id()
   const list = $derived(Object.entries(files))
+  // Not `in`: every object has a constructor, and a file can be called that.
+  const has = (path: string) => Object.hasOwn(files, path)
   const size = $derived(textSize(content) + list.reduce((sum, [, data]) => sum + sizeOf(data), 0))
   let filePicker = $state<HTMLInputElement>()
   let adder = $state<HTMLButtonElement>()
@@ -26,14 +28,13 @@
     const chosen = collected.filter(({ path }) => !path.includes('/') || importablePath(path))
     if (!chosen.length || reading) return
     const names = new Set([...Object.keys(files), ...chosen.map(({ path }) => path)])
-    const total = chosen.reduce((sum, { path, file }) => sum + file.size - (path in files ? sizeOf(files[path]) : 0), size)
+    const total = chosen.reduce((sum, { path, file }) => sum + file.size - (has(path) ? sizeOf(files[path]) : 0), size)
     if (names.size > MAX_SUPPORTING_FILES) { filesFailed = 'A skill can have at most 100 supporting files, so nothing was added.'; return }
     if (total > MAX_BUNDLE_BYTES) { filesFailed = 'A skill can be at most 2 MiB with its files, so nothing was added.'; return }
     reading = true
     try {
-      const added: typeof files = {}
-      for (const { path, file } of chosen) added[path] = toBase64(new Uint8Array(await file.arrayBuffer()))
-      const replaced = Object.keys(added).filter(path => path in files)
+      const added = Object.fromEntries(await Promise.all(chosen.map(async ({ path, file }) => [path, toBase64(new Uint8Array(await file.arrayBuffer()))])))
+      const replaced = Object.keys(added).filter(has)
       filesSaid = replaced.length ? `Replaced ${replaced.join(', ')}.` : `Added ${chosen.length} ${chosen.length === 1 ? 'file' : 'files'}.`
       onchange({ ...files, ...added })
     } catch (e) {
@@ -45,7 +46,7 @@
   function renameFile(event: Event, was: string) {
     const input = event.currentTarget as HTMLInputElement, name = input.value.trim()
     filesFailed = filesSaid = ''
-    if (!name || (name !== was && name in files)) {
+    if (!name || (name !== was && has(name))) {
       filesFailed = name ? `Another file has that path already, so ${was} keeps its own.` : `A file needs a path, so ${was} keeps its own.`
       input.value = was
     } else onchange(Object.fromEntries(list.map(([path, data]) => [path === was ? name : path, data])))

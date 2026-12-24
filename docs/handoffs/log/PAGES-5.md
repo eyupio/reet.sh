@@ -26,9 +26,10 @@ running out, how much went, where) took three presses to put together. This is t
   read, or at once for an address that names them. They walk files on the controller's disk or ask a provider, so opening
   the page does not start them. They read again only for another period.
 - **Plans: an ordinary read can ask a machine too**, as before. Opening the page and each minute's refresh read
-  `GET /api/v2/machines/{id}/accounts`, which gives the controller's kept answer while it is under five minutes old and
-  otherwise asks the machine, if it is online (`machineAccounts` in `internal/api/accounts.go`). **Check plan limits** has
-  every machine read again, however new the kept answer is.
+  `GET /api/v2/machines/{id}/accounts`, which gives the controller's kept answer while it is under five minutes old, no
+  window in it has reset since it was read and every signed-in plan's limits were asked for; otherwise it asks the machine,
+  if it is online (`machineAccounts` and `answeredLimits` in `internal/api/accounts.go`). **Check plan limits** has every
+  machine read again, however new the kept answer is.
 - **Gaffer's requests are counted apart from the agents' reports**, and `since` covers the reports only. So Gaffer's section
   shows for an account whose agents have reported nothing, and the sentence there speaks of the agents.
 - **Every date is written by `time.ts`** (`dayLabel`, or `formatWhen` with its time), in the order the person chose, or the
@@ -46,7 +47,9 @@ running out, how much went, where) took three presses to put together. This is t
 **Limits:**
 
 - The running-low cards come once the plans have been read, and move the page down when they do.
-- The period before ends at the time of day it was read, so it can be up to an hour short of the figures beside it.
+- The period before ends at the time of day it was read, so it can be up to an hour short of the figures beside it, and the
+  percentage can be off by more than an hour's share when that hour held a burst. One more than 90 minutes old (a tab that
+  slept) is dropped until it has been read again.
 - Printed without scrolling down first, **Read from the controller** has no figures: they are read when it comes near.
 - The list of sessions is the latest 200 the controller sends, folded at 20. A chosen row can have used sessions that are
   not among them, and the page says how many it is showing.
@@ -59,3 +62,18 @@ terminals switched off were compared with the page before.
 
 **Not checked:** a real controller with real machines (the browser suites answer every request themselves), Safari, Firefox
 or a real phone, and a screen reader. No Go code changed, so the Go suite was not run.
+
+**The last task of the pull request (24 December):**
+
+- **Skill insights** says Skills & tools and is as wide as its header. Its two text links are 44 px on coarse pointers.
+- **Year, month, day** was written with Swedish words ("3 nov. 2026"). `time.ts` now writes `2026-11-03 14:05`,
+  `2026-11-03`, and `Nov 3` for a day without its year; the preview in Personal settings and Activity's day headings use
+  the same rule. So in this order an Activity heading in the current year reads `Nov 3`, without a weekday. The other
+  orders are unchanged.
+- **Setups with remote terminals off** (the default) opened on Saved setups with an error: every fleet route answers 403
+  then. The page reads `/api/v2/terminal/status` first and, when terminals are unavailable, shows the command line's setups
+  with no tabs or buttons and one sentence saying what the rest needs. The browser suites that open Setups now say their
+  server has terminals on.
+- The Activity case in `navigation.e2e.mjs` failed just after midnight; its page's clock is pinned to midday.
+- **Left as it is:** on a phone, the foot of Save a setup grows with a refusal and can cover the chosen machine's row.
+  Clearing it needs the row scrolled once the message is in, not CSS alone.

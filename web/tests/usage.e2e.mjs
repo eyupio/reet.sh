@@ -113,7 +113,8 @@ try {
   if (run('every agent')) {
     const { page, context, errors, state, reads, asked, sourceReads } = await open()
     // Allowances and activity are read together, each machine once. This is the ordinary read: the controller answers from
-    // what it kept, and has the machine read again only when that is more than five minutes old.
+    // what it kept, and has the machine read again only when that is more than five minutes old, a window in it has reset
+    // since, or its limits were never asked for.
     await expect(page.locator('[data-usage-plan-agent]')).toHaveCount(6) // Ollama Cloud among them, an account that is not an agent
     await expect(row(page, 'claude')).toBeVisible()
     expect(reads.toSorted()).toEqual(['a1', 'a2'])

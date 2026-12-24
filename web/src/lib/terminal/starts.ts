@@ -217,7 +217,29 @@ export function startRows(starts: SessionStart[], sessions: TerminalSession[]): 
 export function newerView(held: SessionStart | undefined, view: SessionStart): SessionStart {
   if (!held) return view
   const [before, after] = view.now < held.now ? [view, held] : [held, view]
-  return after.launch || !before.launch ? after : { ...after, launch: before.launch, images: before.images, messages: before.messages }
+  // The server says no more of its pictures once it needs them no more.
+  if (after.launch) return before.images && !after.images ? { ...after, images: before.images } : after
+  return before.launch ? { ...after, launch: before.launch, images: before.images, messages: before.messages } : after
+}
+
+/** What the start form was filled in with for a start. */
+export type StartForm = {
+  agentId: string; projectId: string; repo: string; dir: string; inVM: boolean; from?: 'github' | 'folder'
+  /** The microVM that its code reached, with the project that the code is there. */
+  keptVM?: { agentId: string; host: string; projectId: string }
+  tool: string; structured: boolean; model: string; effort: string; provider: string; base: string; pullLatest?: boolean
+  with: { projectId: string; label: 'change' | 'reference' }[]; prompt: string; yolo: boolean; trust: boolean
+}
+export function formOf({ launch, machine, vm, projectId, ...start }: SessionStart): StartForm {
+  return {
+    agentId: launch?.agentId || machine.agentId, projectId: launch?.projectId ?? '',
+    // That of a saved project follows from the project.
+    repo: launch?.projectId ? '' : start.repo ?? '',
+    dir: launch?.dir ?? '', inVM: start.where === 'vm', from: start.from, keptVM: vm && projectId ? { ...vm, projectId } : undefined,
+    tool: launch?.tool || start.tool, structured: launch?.structured ?? start.structured, model: launch?.model ?? '', effort: launch?.effort ?? '', provider: launch?.provider ?? '',
+    base: launch?.base ?? '', pullLatest: launch?.pullLatest ?? undefined, with: (launch?.with ?? []) as StartForm['with'],
+    prompt: launch?.prompt ?? '', yolo: !!launch?.yolo, trust: !!launch?.trust,
+  }
 }
 
 /** What the session page draws from while there is no session yet. */

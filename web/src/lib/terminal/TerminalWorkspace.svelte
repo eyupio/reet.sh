@@ -10,7 +10,7 @@
  import type { ChatState } from '../chat'
  import type { ChatProgressState } from '../gafferProgress'
   import { nativeTerminalView, type NativeViewInfo } from './api'
-  import { onMount, tick, untrack } from 'svelte'
+  import { onMount, tick, untrack, type ComponentProps } from 'svelte'
   import {getProfile,getSyncState,saveProfile,type Machine} from '../api'
   import { titleFor, toolName, validateDir } from '../agentLaunch'
   import { usageUpdateNote } from '../chatUsage'
@@ -20,7 +20,7 @@
   import FleetPlanMeters from '../FleetPlanMeters.svelte'
   import { onAttentionChanged } from '../attentionSignal'
   import CopyButton from '../CopyButton.svelte'
-  import { answerStart, chatEnqueue, createTerminal, dismissStart, folderProjectList, machineHealth, messageStart, newStartId, readiness, readStart, retryStart, sessionHref, stopStart, terminalFleet, terminalInventory, updateFolderProject, type FolderProject, type HealthResponse, type LaunchRequest, type SessionStart, type StartMessage, type TerminalMachine, type TerminalSession } from './api'
+  import { answerStart, chatEnqueue, createTerminal, dismissStart, folderProjectList, machineHealth, messageStart, newStartId, readiness, readStart, retryStart, sessionHref, startImage, stopStart, terminalFleet, terminalInventory, updateFolderProject, type FolderProject, type HealthResponse, type LaunchRequest, type SessionStart, type StartMessage, type TerminalMachine, type TerminalSession } from './api'
   import type { ProjectColour } from '../projectColour'
   import { projectRunning, sessionTabTitle } from '../home'
   import { offDesks, type DeskRef } from '../home/deskSessions'
@@ -32,7 +32,7 @@
   import StartDetails from './StartDetails.svelte'
   import StartReady from './StartReady.svelte'
   import StartView from './StartView.svelte'
-  import { addedTo, letGo, newerView, projectName, reached, sentAs, sessionRuns, standIn, startRefusal, startRows, startTone, startVMs, startWord, type StartAction, type StartLeft, type StartWriting } from './starts'
+  import { addedTo, formOf, letGo, newerView, projectName, reached, sentAs, sessionRuns, standIn, startRefusal, startRows, startTone, startVMs, startWord, type StartAction, type StartLeft, type StartWriting } from './starts'
   import { watchStart } from './watchStart'
   import StatusBar from './StatusBar.svelte'
   import CommandPalette from './CommandPalette.svelte'
@@ -221,7 +221,9 @@
   // same choice with that project's machine and folder already in hand, so either answer belongs to the project.
   let newSessionOpen=$state(false),newSessionProject=$state<FolderProject|null>(null),newSessionOpener=$state<HTMLElement|null>(null)
   // The Start an agent dialog, with the button that opened it, and the folders the machines have reported (read when it opens).
-  let agentStart=$state<{agent:string;opener:HTMLElement|null;projectId?:string}|null>(null),agentFolders=$state<Machine[]|undefined>(),folderRead=0
+  let agentStart=$state.raw<{agent:string;opener:HTMLElement|null;projectId?:string;again?:ComponentProps<typeof StartAgentDialog>['again']}|null>(null),agentFolders=$state<Machine[]|undefined>(),folderRead=0
+  // A start on a microVM is set up again there: its form has that one too, which no other form offers.
+  const formMachines=$derived([...machines,...vmList.filter(vm=>vm.agentId===agentStart?.again?.form.agentId&&!vm.gone)])
   // Add a project from the session panel: the same dialog as Home, without leaving the terminal.
   let addingProject=$state<{opener:HTMLElement|null}|null>(null)
   let action = $state<'rename'|'end'|'archive'|null>(null), actionSession = $state(''), rename = $state(''), actionTitle = $state(''), actionState = $state<TerminalSession['state']>('ended'), actionBusy = $state(false)
@@ -467,6 +469,7 @@
     if(selectedStart!==start.requestId){startLost='';startBusy=false}
     openingTerminal='';selectedSession='';selectedAgent=start.machine.agentId;selectedStart=start.requestId;startWriting=writingOf(start.requestId);error='';folderNote='';remember();sidePanel.closeDrawer()
   }
+  function moveWriting(from:string,to:string,writing:Writing){writings.set(to,writing);writings.delete(from);writing.moveTo(to)}
   // Goes on with a new try of the start `id` in its place. What it was asked with is the same, and only a read has that.
   function goOn(id:string,view:SessionStart){
     inventoryVersion++
@@ -475,13 +478,38 @@
     const held=starts.find(item=>item.requestId===view.requestId)
     starts=[{launch,images,messages,...newerView(held,view)},...starts.filter(item=>item.requestId!==id&&item.requestId!==view.requestId)]
     const writing=writings.get(id)
-    if(writing){writings.set(view.requestId,writing);writings.delete(id);writing.moveTo(view.requestId)}
+    if(writing)moveWriting(id,view.requestId,writing)
     if(selectedStart===id)showStart(view)
+  }
+  /** Opens the form over the page of the start `id`, filled in as it was asked for, with what it holds. */
+  async function changeSetup(id:string){
+    if(startBusy||agentStart||accessDenied)return
+    // The keyboard goes back there when the form is closed.
+    const opener=document.activeElement as HTMLElement|null
+    startBusy=true;error=''
+    try{
+      const writing=startWriting
+      while(unsettled(id,writing))await writing.out
+      // Its row in a listing says nothing of what it was asked with, nor of the messages that it holds by now.
+      await readStart(id).then(holdStart,e=>{if(!startView?.launch&&!(e instanceof TerminalError&&e.status===404))throw e})
+      // A message that it turns out to have leaves the box.
+      await tick()
+      if(selectedStart!==id)return
+      const start=startView!,{images=[],messages=[]}=start
+      const read=(await Promise.all(images.map((_,n)=>startImage(id,n).then(image=>new File([image],`picture ${n+1}`,{type:image.type}),()=>null)))).filter(image=>image!==null)
+      if(selectedStart!==id)return
+      // One that cannot be tried again had pictures, which made room for others. A page opened since does not know how many.
+      const unknown=start.state==='failed'&&!start.canRetry&&start.code!=='start_restarted'&&!images.length
+      openAgentStart('',null)
+      agentStart={agent:'',opener,again:{form:formOf(start),images:read,lost:unknown?Infinity:images.length-read.length,
+        messages:messages.filter(message=>!message.failed).map(({id,text})=>({id,text})),old:id,typed:!!writing.text.trim()}}
+    }catch(e){if(selectedStart===id)error=startRefusal(e)}
+    finally{if(selectedStart===id)startBusy=false}
   }
   // Back may bring this page as it was left, from the browser's cache, so its buttons must not stay off.
   function leaveStart(href:string){startBusy=false;location.assign(href)}
   async function actOnStart(action:StartAction){
-    if(action==='change')return
+    if(action==='change'){void changeSetup(selectedStart);return}
     if(action==='sessions'){location.assign('/sessions?view=terminal');return}
     const id=selectedStart
     startBusy=true;error=''
@@ -777,7 +805,12 @@
   // row follows at once, so the pane swaps, and the listing is read again (an older read in flight is discarded).
   function modeSwitched(id:string,to:'terminal'|'chat'){inventoryVersion++;sessions=sessions.map(item=>item.id===id?{...item,structured:to==='chat'}:item);void refresh()}
   // A start from the form joins the list as a new shell does, and the workspace switches to its page.
-  function agentStarted(start:SessionStart){inventoryVersion++;showCreate=false;openStart(start);void refresh()}
+  function agentStarted(start:SessionStart){
+    // What was written to the start that it takes the place of goes with the person. A terminal has no box for it.
+    const old=agentStart?.again?.old,writing=old&&writings.get(old)
+    if(old&&writing&&(start.structured||!writing.text.trim())){writing.problem='';moveWriting(old,start.requestId,writing)}
+    inventoryVersion++;showCreate=false;openStart(start);void refresh()
+  }
   // The Machine page's Open terminal always starts a new plain shell on the selected machine. It never reuses or selects
   // an agent session already running there, so repeated use keeps adding shells beside the agent's own session.
   // A failed attempt keeps the intent in the address: reloading tries a shell again instead of silently selecting the
@@ -1235,7 +1268,7 @@
 {#if newSessionOpen}<NewSessionChoice project={newSessionProject?.name ?? ''} machine={newSessionProject ? newSessionProject.machine || startMachine?.host || '' : startMachine?.host || ''} factory={!!$gafferChatEntry}
   onchoose={kind => void chooseNewSession(kind)} onclose={() => { newSessionOpen = false; newSessionProject = null; newSessionOpener = null }} />{/if}
 {#if showCreate}<LaunchPage title="New terminal session" onback={() => showCreate = false}>{#if error}<p class="dialog-copy" role="alert">{error}</p>{/if}{@render createForm()}</LaunchPage>{/if}
-{#if agentStart}<StartAgentDialog {machines} {projects} snapshot={agentFolders} initialAgent={agentStart.agent} projectId={agentStart.projectId ?? ''} opener={agentStart.opener} onstarted={agentStarted} onaddmachine={()=>location.assign('/machines#add-machine')} onclose={closeAgentStart} />{/if}
+{#if agentStart && !(agentStart.again && loading)}<StartAgentDialog machines={formMachines} {projects} snapshot={agentFolders} initialAgent={agentStart.agent} projectId={agentStart.projectId ?? ''} again={agentStart.again} opener={agentStart.opener} onstarted={agentStarted} onaddmachine={()=>location.assign('/machines#add-machine')} onclose={closeAgentStart} />{/if}
 {#if addingProject}<AddProjectDialog {machines} opener={addingProject.opener} onadded={projectAdded} onsignedout={()=>{accessDenied=true;addingProject=null}} onclose={()=>addingProject=null} />{/if}
 {#if keysOpen}<ShortcutsDialog onclose={()=>{keysOpen=false}}/>{/if}
 {#if detailsOpen}<WorkspaceDialog title="Machine & terminal details" onclose={() => detailsOpen = false}>

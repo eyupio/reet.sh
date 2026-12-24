@@ -22,8 +22,8 @@
  import ClineSourceSelect from './ClineSourceSelect.svelte'
  import { createFavouriteModels } from './favouriteModels'
  import { agentDefaults, defaultLabel, modelOptions, modelStatus, resolveLaunchDefaults, starLabel, type MachineModels, type ModelFavourite } from './models'
- import { getFolderProject, listFolderProjects, machineModels, newStartId, postStart, putStartImage, readiness, refreshMachineModels, TerminalError, type FolderProject, type LaunchRequest, type SessionStart, type StartAsk, type TerminalMachine } from './terminal/api'
- import { startRefusal } from './terminal/starts'
+ import { dismissStart, getFolderProject, listFolderProjects, machineModels, messageStart, newStartId, postStart, putStartImage, readiness, refreshMachineModels, TerminalError, type FolderProject, type LaunchRequest, type SessionStart, type StartAsk, type TerminalMachine } from './terminal/api'
+ import { startRefusal, type StartForm } from './terminal/starts'
  import { formatImageSize, imageFiles, MAX_IMAGES, MAX_IMAGE_TOTAL_BYTES, validateImage } from './terminal/upload'
  import { MAX_PROMPT_BYTES, cleanModel, holdEffort, folderChoices, keptLine, modelSuggestions, preselect, refusalField, refusalText, rekey, startPlan, type PlanStep, promptTitle, titleOriginFor, titleFor, toolChoices, toolName, validateDir, validateModel, validatePrompt } from './agentLaunch'
  import { projectSlug } from './launchBar'
@@ -50,7 +50,7 @@
  // folder and a prompt; the machine decides the program and its flags. Nothing here is kept in browser storage or the URL, and
  // the prompt lives only in this component: it is cleared when the dialog closes.
  // opener is the element the person pressed to open this, which gets focus back on close.
- let { machines, snapshot, projects = [], initialAgent = '', projectId = '', initialPrompt = '', opener = null, vms = true, delivery = false, onhandoff, onstarted, onleavefailed, onaddmachine, onsignedout, onclose }: {
+ let { machines, snapshot, projects = [], initialAgent = '', projectId = '', initialPrompt = '', again, opener = null, vms = true, delivery = false, onhandoff, onstarted, onleavefailed, onaddmachine, onsignedout, onclose }: {
   /** The machines from /api/v2/terminal/machines, with their readiness and launch capabilities. */
   machines: TerminalMachine[]
   /** The machines' reported folders (from the sync state), or undefined while they are unknown: the home folder and a typed path still work. */
@@ -66,6 +66,11 @@
   projectId?: string
   /** An opening prompt to start from, such as a task the first-session guide suggests: editable, and sent only by Start. */
   initialPrompt?: string
+  /** A start that did not come to a session, to be set up again and started in its place: what it was asked with, its pictures
+   *  and how many of them are gone (Infinity when nobody knows), the messages that wait with it, and its id. `typed` says that
+   *  there is text for it that was not sent, which only a chat has a box for. Given once: what the form opens with is its. A
+   *  start on a microVM needs that one among `machines`. */
+  again?: { form: StartForm; images: File[]; lost: number; messages: { id: string; text: string }[]; old: string; typed?: boolean }
   /** Whether this account can hand work to Factory, for Deliver it as a reviewed change and a pasted work order. */
   delivery?: boolean
   /** Takes the prompt and project elsewhere instead of starting: to Save for later, or to Factory. The dialog closes
@@ -91,12 +96,14 @@
  const OTHER = '\u0000other', TYPED = '\u0000typed', NO_PROJECT = '\u0000folder', GITHUB = '\u0000github'
  let form = $state<HTMLFormElement>(), projectSelect = $state<HTMLSelectElement>(), machineSelect = $state<HTMLSelectElement>(), modelButton = $state<HTMLButtonElement>(), effortSelect = $state<HTMLSelectElement>()
  let startButton = $state<HTMLButtonElement>()
+ // What a start was asked with counts as the person's own choices, so that nothing that is read later replaces one.
+ const before = untrack(() => again), was = before?.form
  // The project is a required choice. An action that starts from a project opens with it already chosen; every other
  // opening starts on the placeholder, and "No project" is an explicit choice that reveals the folder fields.
  // svelte-ignore state_referenced_locally
  const openingProject = projectId ? projects.find(p => p.id === projectId) : undefined
  // svelte-ignore state_referenced_locally
- let projectSel = $state(projectId)
+ let projectSel = $state(was ? was.projectId || (was.repo ? GITHUB : NO_PROJECT) : projectId)
  // A repository picked From GitHub that turns out to be a project there, though the page did not know it: the start that
  // follows is an ordinary start on that project.
  let added = $state<FolderProject[]>([])
@@ -104,36 +111,41 @@
  const pickedProject = $derived(allProjects.find(p => p.id === projectSel))
  // svelte-ignore state_referenced_locally
  const opening = preselect(machines, openingProject?.host || initialAgent || '')
- let agentId = $state(opening.agentId)
+ let agentId = $state(was?.agentId ?? opening.agentId)
  const usingProject = $derived(!!pickedProject)
  const folderVisible = $derived(projectSel === NO_PROJECT)
  const githubVisible = $derived(projectSel === GITHUB)
- let ghRepo = $state(''), ghLeft = $state(false)
+ let ghRepo = $state(was?.repo ?? ''), ghLeft = $state(false)
  const ghParsed = $derived(parseGitHubRepo(ghRepo))
  const ghProblem = $derived(githubVisible && ghLeft && ghRepo.trim() !== '' && !ghParsed ? 'Write the repository as owner/name, or paste its github.com link.' : '')
+ // A folder that its machine did not report was typed, and can be mended.
  // svelte-ignore state_referenced_locally
- let tool = $state(''), modelChoice = $state(''), modelOther = $state(''), effort = $state(''), folderChoice = $state(''), typedDir = $state(''), prompt = $state(initialPrompt), structured = $state(false), sessionTouched = $state(false)
+ const wasTyped = !!was?.dir && projectSel === NO_PROJECT && !folderChoices(machines.find(m => m.agentId === was.agentId), snapshot).some(f => f.path === was.dir)
+ // svelte-ignore state_referenced_locally
+ let tool = $state(was?.tool ?? ''), modelChoice = $state(was?.model ?? ''), modelOther = $state(''), effort = $state(was?.effort ?? ''), folderChoice = $state(wasTyped ? TYPED : projectSel === NO_PROJECT && was?.dir || ''), typedDir = $state(wasTyped ? was.dir : ''), prompt = $state(was?.prompt ?? initialPrompt), structured = $state(!!was?.structured), sessionTouched = $state(!!was)
  // The machine's live folder browser, opened from the Folder field. It is one browse session per dialog (the machine
  // answers a second request at once otherwise), and nothing about it is kept once the dialog closes.
  let browseOpen = $state(false)
  const browseSession = crypto.randomUUID()
  // Images pasted or picked before a start live only in this dialog; each goes to the server before the start is posted.
  type Attachment = { id: number; file: File; preview: string }
- let attachments = $state<Attachment[]>([]), attachmentSeq = 0
+ let attachmentSeq = 0
+ const attached = (file: File): Attachment => ({ id: ++attachmentSeq, file, preview: URL.createObjectURL(file) })
+ let attachments = $state<Attachment[]>((before?.images ?? []).map(attached)), lost = $state(before?.lost ?? 0)
  // An agent, model or thinking level the person chose survives a late project/profile/favourite read for the same agent.
  // svelte-ignore state_referenced_locally
- let explicitTool = $state(CATALOGUE.some(agent => agent.id === initialAgent) ? initialAgent : '')
- let explicitModel = $state(false), explicitEffort = $state(false)
+ let explicitTool = $state(was?.tool || (CATALOGUE.some(agent => agent.id === initialAgent) ? initialAgent : ''))
+ let explicitModel = $state(!!was), explicitEffort = $state(!!was)
  // A thinking level the chat could not take, set aside so a switch back to the TUI can restore it.
  let heldEffort = ''
  // The Cline billing source: the person's own choice (an empty one is Cline's own), kept apart from the saved default.
- let sourceChoice = $state(''), explicitSource = $state(false)
+ let sourceChoice = $state(was?.provider ?? ''), explicitSource = $state(!!was)
  let attempted = $state(false), busy = $state(false), message = $state(''), failed = $state(false)
  // The status line holds an attempt's validation message only until the person edits a field: it never outlives the mistake it named.
  let invalidMessage = false
  // One attempt: the request id and the exact start. Kept while its outcome is unknown, so Retry asks about the same start
  // and a lost reply can never start a second agent. Dropped only when the server has definitely refused it.
- type Operation = { ask: StartAsk & { tool: string }; host: string; plan: PlanStep[] }
+ type Operation = { ask: StartAsk & { tool: string }; host: string; plan: PlanStep[]; kept: boolean }
  let operation = $state<Operation | null>(null)
  // Its images are on their way to the server, and nothing is posted yet: the dialog can still be closed.
  let sending = $state(false)
@@ -153,7 +165,7 @@
  let projectData = $state<FolderProject | null>(null)
  let accountDefaults = $state<{ defaultTool?: string; defaultModel?: string; defaultEffort?: string; defaultClineSource?: string; defaultBaseBranch?: string; worktreesByDefault?: boolean; pullLatestByDefault?: boolean } | null>(null)
  // The person's answer for this one start, or null to use the project's setting, then the account's.
- let latestOverride = $state<boolean | null>(null)
+ let latestOverride = $state<boolean | null>(was?.pullLatest ?? null)
  // What the latest-code control last read, so the start's own question reuses it instead of fetching twice.
  let latestState = $state<BaseState | null>(null), latestStateKey = $state('')
  // Favourites and the chosen machine's list are helpers only: a failed read changes the status line and nothing else.
@@ -167,24 +179,41 @@
 
  const machine = $derived(machines.find(m => m.agentId === agentId))
  // Where the session runs: in a fresh VM unless the person says otherwise, wherever the machine offers one.
- let onMachine = $state(false)
+ let onMachine = $state(!!was && !was.inVM)
  // The repository on GitHub of a saved project, which a VM clones for itself: where reet cloned it from, or what its
  // machine reported of the folder.
  const projectRepo = $derived(pickedProject?.origin || pickedProject?.remote || '')
  const runs = $derived(vms ? vmChoice(machine, { repo: githubVisible ? 'github' : projectRepo, folder: !!pickedProject && !githubVisible, project: pickedProject?.name }) : undefined)
  // Where the VM's code comes from; it goes back to the choice's own pick when the machine or project changes.
- let from = $state<RunsSource>('github')
- $effect(() => { void agentId; void projectSel; untrack(() => { if (!locked) { onMachine = false; from = runs?.from ?? 'github' } }) })
+ let from = $state<RunsSource>(was?.from ?? 'github')
+ // The machine and project are those that the form was filled in with, and neither was ever changed.
+ let asBefore = $state(!!was)
+ // svelte-ignore state_referenced_locally
+ let runsFor = was ? agentId + projectSel : ''
+ $effect(() => {
+  const place = agentId + projectSel
+  untrack(() => {
+   if (place === runsFor) return
+   runsFor = place; asBefore = false
+   if (!locked) { onMachine = false; from = runs?.from ?? 'github' }
+  })
+ })
  // A pick that is off, as when the machine reports late that it can copy, or no longer can, moves to the choice's own:
- // a start never sends a source that is off.
- const pickOff = $derived(!!runs?.sources.some(s => s.id === from && s.off))
- $effect(() => { if (pickOff) untrack(() => { if (!locked && runs) from = runs.from }) })
+ // a start never sends a source that is off. One that the form was filled in with stays, and stops the press.
+ const pickOff = $derived(runs?.sources.find(s => s.id === from && s.off)?.off)
+ $effect(() => { if (pickOff) untrack(() => { if (!locked && runs && !(asBefore && from === was?.from)) from = runs.from }) })
  const inVM = $derived(!!runs?.offer && (!onMachine || !!runs.only))
+ // The microVM that the code of the start before reached, while the choices are the ones it was made for.
+ let vmGone = $state(false), codeThere: FolderProject | undefined
+ const kept = $derived(asBefore && inVM && !vmGone && from === was?.from && (!githubVisible || !!ghParsed && `${ghParsed.owner}/${ghParsed.repo}` === was.repo) ? was.keptVM : undefined)
+ const keptName = $derived(kept?.host.split('.')[0] ?? '')
  // A saved project started in a VM is cloned afresh there, so nothing about its folder on the machine applies.
  const savedInVM = $derived(inVM && !githubVisible)
  const choices = $derived(toolChoices(machine))
+ // The machine's first agent stands in for one that it does not have, but not for the one the form was filled in with.
+ const standIn = $derived(was && explicitTool === was.tool ? '' : choices.find(c => c.available)?.id ?? '')
  // While a request is held or its outcome unknown, the tool is the one it asked for: a machine-list refresh can't change it.
- const chosenTool = $derived(operation ? operation.ask.tool : choices.find(c => c.id === tool && c.available)?.id ?? choices.find(c => c.available)?.id ?? '')
+ const chosenTool = $derived(operation ? operation.ask.tool : choices.find(c => c.id === tool && c.available)?.id ?? standIn)
  // What the chosen machine last said of its agents' sign-ins, so a start that the agent would refuse for want of one can
  // be said first. It is a hint: the read is never waited for and never holds a start up, and a machine that cannot say
  // shows nothing.
@@ -212,7 +241,7 @@
  const resolvedDefaults = $derived.by(() => {
   const chosen = sourceShown ? chosenSource : undefined
   const base = resolveLaunchDefaults({ explicitAgent: explicitTool, project: projectData, account: accountDefaults, availableAgents, chosenSource: chosen })
-  const agent = base.agent && availableAgents.includes(base.agent) ? base.agent : availableAgents[0] ?? ''
+  const agent = base.agent && availableAgents.includes(base.agent) ? base.agent : standIn
   const next = agent === '' ? { agent: '', model: '', effort: '' }
    : agent === base.agent ? base
    : resolveLaunchDefaults({ explicitAgent: agent, project: projectData, account: accountDefaults, availableAgents, chosenSource: chosen })
@@ -223,7 +252,7 @@
  })
  // A new machine or agent re-resolves the model and thinking to the defaults: no blank select and no earlier choice coming back
  // for the wrong agent. The folder is the machine's, so it stays when only a new reading of that machine moves the agent.
- let choiceKey = ''
+ let choiceKey = was ? was.agentId + '\u0000' + was.tool : ''
  // The resolved agent (not the raw radio) is what re-resolves: a late project or profile read that names a different
  // agent must move the choice too, not only its model.
  const desiredKey = $derived(agentId + '\u0000' + resolvedDefaults.agent)
@@ -234,6 +263,8 @@
   if (operation) return
   untrack(() => {
    const here = choiceKey.startsWith(agentId + '\u0000')
+   // With no agent there, as while the machine reconnects, the choices wait for one.
+   if (here && !defaults.agent) return
    const next = rekey({ key: choiceKey, model: modelChoice, folder: folderChoice, effort }, key, { model: defaults.model, effort: defaults.effort, folder: here ? folderChoice : '' })
    if (next.key === choiceKey) return
    choiceKey = next.key
@@ -264,7 +295,9 @@
  // A chat takes an effort only when this agent's descriptor offers it. Cline's chat offers no effort, so switching to Gaffer
  // clears its terminal thinking choice rather than blocking Start with an option the chat does not have. The level is held
  // aside, and comes back when the person switches to the TUI again, unless they chose another effort or agent meanwhile.
+ // The level that the form was filled in with is not set aside: the form says that it is not offered.
  $effect(() => {
+  if (!chosenTool || was && effort === was.effort && structured === was.structured && chosenTool === was.tool) return
   const next = holdEffort(heldEffort, effort, structured, effortOptions)
   heldEffort = next.held
   if (next.effort !== effort) effort = next.effort
@@ -282,11 +315,12 @@
  const chatCapable = $derived(!!structuredAgent(machine?.capabilities, chosenTool))
  // OpenCode is a chat by default when the machine offers ACP; the checkbox is
  // the explicit terminal escape hatch. A machine or agent change starts over.
- let chatKey = ''
+ let chatKey = was ? was.agentId + '\u0000' + was.tool : ''
  $effect(() => {
+  if (!chosenTool) return
   const key = agentId + '\u0000' + chosenTool
   if (key !== chatKey) { chatKey = key; sessionTouched = false }
-  if (!chatCapable) { sessionTouched = false; structured = false; return }
+  if (!chatCapable) { if (untrack(() => structured)) { sessionTouched = false; structured = false } return }
   if (!sessionTouched) structured = true
  })
  const modelLabel = $derived(modelChoice === OTHER ? cleanModel(modelOther) || 'Other…' : modelChoice || (structured ? `${chatToolName(chosenTool)}’s configured model` : 'Agent default'))
@@ -328,13 +362,14 @@
  const promptBytes = $derived(new TextEncoder().encode(prompt).length)
  // Why nothing can start, in the order the choices are made: the project first, then the machine it runs on.
  const projectBlocked = $derived(!projectSel ? 'Choose a project, or choose No project to start in a folder.' : projectSel !== NO_PROJECT && projectSel !== GITHUB && !pickedProject ? 'Choose a project.' : '')
+ const NO_AGENT = 'Choose an agent.', anyAgent = $derived(choices.some(c => c.available))
  const blocked = $derived.by(() => {
   if (!machine) return machines.some(m => m.ready) ? 'Choose a machine.' : 'No machine is ready for terminals right now.'
   const why = readiness(machine)
   if (why) return why
   if (!machine.capabilities?.launch) return 'Update reet on this machine to start agents.'
   if (githubVisible && !machine.capabilities?.repoClone) return `${machine.host} can't clone from GitHub. It needs a current reet, git and the GitHub CLI.`
-  if (!chosenTool) return 'None of the agents reet can start is installed on this machine.'
+  if (!chosenTool) return anyAgent ? NO_AGENT : 'None of the agents reet can start is installed on this machine.'
   return ''
  })
  const modelError = $derived(modelChoice === OTHER ? (cleanModel(modelOther) === '' ? (attempted ? 'Type a model name, or choose Agent default.' : '') : validateModel(modelOther) ?? '') : '')
@@ -357,10 +392,10 @@
    if (bytes + file.size > MAX_IMAGE_TOTAL_BYTES) { reasons.push('Those images are larger than 50 MiB together.'); break }
    const check = validateImage({ type: file.type, size: file.size })
    if (!check.ok) { reasons.push(check.reason === 'empty' ? 'That image is empty.' : check.reason === 'size' ? 'That image is larger than 5 MiB.' : 'Attach a PNG, JPEG, GIF or WebP image.'); continue }
-   accepted.push({ id: ++attachmentSeq, file, preview: URL.createObjectURL(file) })
+   accepted.push(attached(file))
    count++; bytes += file.size
   }
-  if (accepted.length) attachments = [...attachments, ...accepted]
+  if (accepted.length) { attachments = [...attachments, ...accepted]; lost = Number.isFinite(lost) ? Math.max(0, lost - accepted.length) : 0 }
   message = reasons.length === 1 ? reasons[0] : reasons.length ? `${reasons.length} images were refused. ${reasons[0]}` : ''
  }
  function removeImage(id: number) {
@@ -376,7 +411,7 @@
  }
  // YOLO: the account setting, the confirmation, and whether this start was confirmed. It is never remembered; changing the
  // machine or the agent drops it, because the confirmation named them.
- let yoloSetting = $state<YoloSetting | null>(null), yoloOpen = $state(false), yoloChosen = $state(false), yoloPending = $state(false), yoloFailed = $state(false)
+ let yoloSetting = $state<YoloSetting | null>(null), yoloOpen = $state(false), yoloChosen = $state(!!was?.yolo), yoloPending = $state(false), yoloFailed = $state(false)
  let yoloRadio = $state<HTMLInputElement>()
  const yoloSelected = $derived(operation ? !!operation.ask.yolo : yoloChosen || yoloPending)
  // Why YOLO cannot even be offered. A machine that refuses it is named here too, since this dialog has one machine in view.
@@ -400,9 +435,23 @@
    { label: 'Works in the folder you chose', ok: true, warning: true, detail: 'Secrets in that folder are readable to the agent. Use a throwaway worktree if unsure.' },
   ]
  })
- // The yes named the machine or its new VM, the agent and the kind of session: another of any of them asks again.
- $effect(() => { agentId; chosenTool; structured; inVM; untrack(() => { yoloChosen = false }) })
- $effect(() => { if (yoloWhy) untrack(() => { yoloChosen = false; yoloPending = false }) })
+ // The yes named the machine or its new VM, the agent and the kind of session: another of any of them asks again. While that
+ // machine has no agent there, as when it reconnects, none of them is another yet.
+ let yesFor: unknown[] = was ? [was.agentId, !was.inVM, was.inVM, was.structured, was.tool] : []
+ $effect(() => {
+  const now = [agentId, onMachine, inVM, structured, chosenTool]
+  if ((chosenTool ? now : now.slice(0, 2)).every((it, n) => it === yesFor[n])) return
+  yesFor = now
+  yoloChosen = false
+ })
+ // A yes that the form was filled in with was given for that project and folder, so another of either asks again as well. The
+ // project that a press finds its repository to be is the same place.
+ const yesKey = $derived(JSON.stringify([projectSel, adHocDir, githubVisible ? ghRepo.trim() : '']))
+ // svelte-ignore state_referenced_locally
+ let yesPlace = was?.yolo ? yesKey : ''
+ $effect(() => { if (yesKey !== yesPlace && !locked && yesPlace) { yesPlace = ''; yoloChosen = false } })
+ // A yes that the form was filled in with stands until the account's setting has been read.
+ $effect(() => { if (yoloWhy) { yoloPending = false; if (yoloSetting && chosenTool) yoloChosen = false } })
  // YOLO picked before a machine and agent are named waits for them, then asks for its confirmation.
  $effect(() => {
   if (!yoloPending || yoloOpen || locked || yoloWhy || !machine || !chosenTool) return
@@ -421,19 +470,20 @@
  // The yes is for exactly what was asked about, and for the press that follows it.
  async function confirmBase() { baseOpen = false; baseText = ''; baseYes = baseAsked; baseAsked = ''; await tick(); await start(basePressed) }
  function cancelYolo() { yoloOpen = false; yoloChosen = false; yoloPending = false; void focusAfter(() => yoloRadio) }
- function startYolo() { if (!yoloCanStart(yoloGateList)) return; yoloChosen = true; yoloPending = false; yoloOpen = false; edited() }
+ function startYolo() { if (!yoloCanStart(yoloGateList)) return; yoloChosen = true; yesPlace = ''; yoloPending = false; yoloOpen = false; edited() }
  const launchProvider = $derived(launchSource(chosenTool, structured, machine?.capabilities, chosenSource) || terminalSource(chosenTool, structured, machine?.capabilities, chosenSource))
  // A chat that runs what the folder brings with it needs the person's word for that folder. The word is held with
  // everything it was given for, so another machine, agent, project or folder asks again, and so does leaving the VM.
  const trustKey = $derived(JSON.stringify([agentId, chosenTool, projectSel, dir, githubVisible ? ghRepo.trim() : '', inVM, from]))
- let trustedFor = $state('')
+ // svelte-ignore state_referenced_locally
+ let trustedFor = $state(was?.trust ? JSON.stringify([was.agentId, was.tool, projectSel, was.inVM ? dir : was.dir, was.repo, was.inVM, from]) : '')
  // What the notes below the prompt are about: a held request is what was asked for, whatever the machine offers since.
  const asked = $derived(operation ? { tool: operation.ask.tool, chat: !!operation.ask.structured, yolo: !!operation.ask.yolo, trust: !!operation.ask.trust }
   : { tool: chosenTool, chat: structured, yolo: yoloChosen, trust: trustedFor === trustKey })
  const trustNeeded = $derived(asked.chat && chatNeedsTrust(asked.tool))
  // A YOLO that still waits for its confirmation has changed nothing yet.
  const approvals = $derived(!operation && yoloPending ? 'Starts only after a confirmation.' : approvalsLine(asked.tool, toolName(asked.tool), asked.chat, asked.yolo, structuredAgent(machine?.capabilities, asked.tool)?.modes))
- const kept = $derived(asked.tool ? keptLine(asked.tool, asked.chat, prompt !== '') : '')
+ const keptNote = $derived(asked.tool ? keptLine(asked.tool, asked.chat, prompt !== '') : '')
 
  // The machine's list follows the machine and agent. A read failure is a status line: suggestions, Other and Start stay.
  function failedModels(tool: string, sentence: string, previous: MachineModels | null): MachineModels {
@@ -628,11 +678,11 @@
   return workFolder(pickedProject, true)
  })
  // A held request keeps the steps that it was pressed on.
- const plan = $derived(operation ? operation.plan : startPlan({ host: machine?.host ?? '', newVM: inVM, code, tool: chosenTool, chat: structured, source: launchProvider }))
+ const plan = $derived(operation ? operation.plan : startPlan({ host: kept ? `${keptName} on ${machine?.host}` : machine?.host ?? '', newVM: inVM && !kept, code: kept ? `Already in ${keptName}` : code, tool: chosenTool, chat: structured, source: launchProvider }))
  // Other projects on this machine the agent may also work in or read (with-dirs-v1). Terminal agents only: a chat has one folder.
  // A pick for a project that no longer fits (another machine, another main project) is simply not in withChosen, so nothing resets it.
  const MAX_WITH = 4
- let withPicks = $state<Record<string, 'change' | 'reference' | undefined>>({})
+ let withPicks = $state<Record<string, 'change' | 'reference' | undefined>>(Object.fromEntries(was?.with.map(p => [p.projectId, p.label]) ?? []))
  const withOffered = $derived(usingProject && !savedInVM && !structured && machine?.capabilities?.with ? allProjects.filter(p => p.id !== pickedProject?.id && p.host === machine.agentId) : [])
  const withChosen = $derived(withOffered.filter(p => withPicks[p.id]).slice(0, MAX_WITH))
  function toggleWith(id: string, on: boolean) { withPicks = { ...withPicks, [id]: on ? 'change' : undefined } }
@@ -651,7 +701,13 @@
   edited(); void applyPromptSuggestions(result.prompt, result.unresolved)
   void tick().then(() => { promptInput?.focus(); promptInput?.setSelectionRange(out.caret, out.caret) })
  }
- function selectTool(next: string) { if (locked) return; explicitTool = next; tool = next; folderChoice = ''; typedDir = ''; browseOpen = false; edited() }
+ function selectTool(next: string) {
+  if (locked) return
+  explicitTool = next; tool = next; browseOpen = false
+  // The folder that the form was filled in with is the person's own choice, and another agent works in it as well.
+  if (!was) { folderChoice = ''; typedDir = '' }
+  edited()
+ }
 
  // The project is read once for its own defaults; a failure falls back to the account and favourites.
  let projectReadSeq = 0
@@ -732,6 +788,11 @@
  // What a press is for. The page reads its machines again while the press waits for an answer, and that can move each of these.
  const shown = () => ({ machine: agentId, vm: inVM, tool: chosenTool, chat: structured })
  type Pressed = ReturnType<typeof shown>
+ // The machine may no longer offer a microVM or a chat that the form was filled in with, or only a microVM. The first press then
+ // says what it is now, as for anything that moved, and the next one is for that.
+ let vmTold = !was, chatTold = !was?.structured
+ const pressedFor = (): Pressed => ({ ...shown(), ...(!vmTold && asBefore && onMachine === !was!.inVM ? { vm: was!.inVM } : {}),
+  ...(!chatTold && !chatCapable && agentId === was!.agentId && chosenTool === was!.tool ? { chat: true } : {}) })
  /** What would start now in place of what was `pressed` for, with its field. */
  function moved(pressed: Pressed): { is: string; at: HTMLElement | null | undefined } | undefined {
   if (agentId !== pressed.machine) return { is: `The machine is now ${machine?.host}`, at: machineSelect }
@@ -742,14 +803,15 @@
  /** Whether what was `pressed` for cannot start, or not without another press. The form says why, with the keyboard there. It is
   *  asked at the press and again after everything the press waited for. */
  function stopped(pressed: Pressed): boolean {
-  if (projectBlocked || blocked) { (projectBlocked ? projectSelect : machineSelect)?.focus(); return true }
+  if (projectBlocked || blocked) { (projectBlocked ? projectSelect : blocked === NO_AGENT ? field('tool') : machineSelect)?.focus(); return true }
   const other = moved(pressed)
-  if (other) { failed = true; invalidMessage = true; message = `${other.is}: press Start again if that is right.`; (other.at ?? startButton)?.focus(); return true }
+  if (other) { if (inVM !== pressed.vm) vmTold = true; else chatTold = true; failed = true; invalidMessage = true; message = `${other.is}: press Start again if that is right.`; (other.at ?? startButton)?.focus(); return true }
   return mistaken()
  }
  // A mistake the dialog already shows stops a start where it stands, with the field it is in.
  function mistaken(): boolean {
   if (githubVisible && !ghParsed) { ghLeft = true; failed = true; invalidMessage = true; message = ghRepo.trim() ? 'Write the repository as owner/name, or paste its github.com link.' : 'Choose a repository, or type owner/name.'; field('gh-repo')?.focus(); return true }
+  if (inVM && !kept && pickOff) { failed = true; invalidMessage = true; message = pickOff; form?.querySelector<HTMLElement>(`[name="${CSS.escape(`${id}-from`)}"]:enabled`)?.focus(); return true }
   const invalid = modelError ? ['model', modelError] : effortError ? ['effort', effortError] : dirError ? ['dir', dirError] : promptError ? ['prompt', promptError] : null
   if (invalid) { failed = true; message = invalid[1]!; invalidMessage = true; field(invalid[0]!)?.focus(); return true }
   if (imageReason) { failed = true; field('prompt')?.focus(); return true }
@@ -775,13 +837,14 @@
   await tick()
   // The word given for this code is for the folder that it turns out to be in.
   if (trusted && !moved(pressed)) trustedFor = trustKey
+  if (yesPlace) yesPlace = yesKey
  }
  /** Sends the images of the start `id` to the server, where they wait for it. False when one was refused, or the dialog closed. */
- async function sendImages(id: string): Promise<boolean> {
+ async function sendImages(id: string, note: string): Promise<boolean> {
   sending = true
   const files = attachments.map(item => item.file)
   for (let n = 0; n < files.length; n++) {
-   message = files.length === 1 ? 'Sending the picture…' : `Sending picture ${n + 1} of ${files.length}…`
+   message = note + (files.length === 1 ? 'Sending the picture…' : `Sending picture ${n + 1} of ${files.length}…`)
    // The server takes so many a minute, and says when that is reached.
    for (const until = Date.now() + 90_000; ;) {
     try { await putStartImage(id, n, files[n], life.signal); break }
@@ -804,7 +867,25 @@
   sending = false
   return !life.signal.aborted
  }
- async function start(pressed = shown()) {
+ const VM_GONE = 'The microVM from before had gone, so reet makes another. '
+ /** Reads the project that the code is in the microVM from before, whose folder a start there names. It goes with its microVM. */
+ async function readThere(id: string) {
+  try { codeThere = await getFolderProject(id, life.signal) }
+  catch (e) { if (e instanceof TerminalError && e.status === 404) vmGone = true; else throw e }
+ }
+ /** Gives the new start what the one before still held, and lets go of that one once nothing is left with it. */
+ async function takeOver(begun: SessionStart) {
+  if (!before) return
+  try {
+   for (const { id, text } of before.messages) {
+    // The same id is the same message, so one whose answer was lost is asked about once more.
+    await messageStart(begun.requestId, id, text).catch(e => { if (definite(e)) throw e; return messageStart(begun.requestId, id, text) })
+   }
+   if (begun.structured || !before.typed) await dismissStart(before.old, AbortSignal.timeout(15000))
+  } catch { /* it stays among the starts, with what it holds */ }
+ }
+ /** `note` goes before what is said while it starts. */
+ async function start(pressed = pressedFor(), note = '') {
   if (busy || sending || checking || life.signal.aborted) return
   pickerOpen = false
   attempted = true
@@ -823,6 +904,18 @@
     await tick()
     if (stopped(pressed)) return
    }
+   if (kept && !codeThere) {
+    checking = true; failed = false; invalidMessage = false
+    message = `Looking for ${keptName}…`
+    let unread: unknown
+    try { await readThere(kept.projectId) } catch (e) { unread = e }
+    checking = false; message = ''
+    if (life.signal.aborted) return
+    await tick()
+    if (stopped(pressed)) return
+    if (unread) { failed = true; message = startRefusal(unread); return }
+    if (vmGone) note = VM_GONE
+   }
    const launch: LaunchRequest & { tool: string } = { tool: chosenTool, titleOrigin: titleOriginFor(prompt) }
    if (structured) launch.structured = true
    if (trustNeeded && asked.trust) launch.trust = true
@@ -830,14 +923,17 @@
    if (effort) launch.effort = effort as NonNullable<LaunchRequest['effort']>
    if (launchProvider) launch.provider = launchProvider
    if (prompt) launch.prompt = prompt
-   if (yoloChosen && !yoloWhy) launch.yolo = true
+   if (yoloChosen && !(yoloSetting && yoloWhy)) launch.yolo = true
    if (launchesInWorktree && latestOverride !== null) launch.pullLatest = latestOverride
-   const host = machine.host, agent = machine.agentId, chosenProject = pickedProject, repo = githubVisible && ghParsed ? `${ghParsed.owner}/${ghParsed.repo}` : ''
+   // In the microVM that has the code, that is a project like any other, whose worktree and base the server sees to.
+   const there = kept && codeThere
+   const host = there ? keptName : machine.host, agent = there ? kept.agentId : machine.agentId, chosenProject = there || pickedProject, folder = there ? there.dir : dir, repo = githubVisible && ghParsed ? `${ghParsed.owner}/${ghParsed.repo}` : ''
    // Its code is not there yet, in a new microVM or a clone: the server knows the folder once it is, names a session that has
    // no prompt after it, and makes its worktree. There is nothing to check its base against either.
-   const comes = inVM || !!repo
-   const place: Partial<StartAsk> = { where: inVM ? 'vm' : 'machine' }
-   if (repo) place.repo = repo
+   const comes = !there && (inVM || !!repo)
+   const place: Partial<StartAsk> = { where: inVM && !there ? 'vm' : 'machine' }
+   if (there) { launch.dir = folder; launch.projectId = there.id }
+   else if (repo) place.repo = repo
    else if (inVM && chosenProject) {
     launch.projectId = chosenProject.id
     place.from = from
@@ -859,12 +955,12 @@
      if (base) launch.base = base
     }
    }
-   const asks = { ...launch, ...place, where: place.where!, agentId: agent, requestId: newStartId(), title: promptTitle(prompt) || (comes ? '' : titleFor(chosenTool, dir)), images: attachments.length }
+   const asks = { ...launch, ...place, where: place.where!, agentId: agent, requestId: newStartId(), title: promptTitle(prompt) || (comes ? '' : titleFor(chosenTool, folder)), images: attachments.length }
    const steps = plan
    // Starting from GitHub's latest means the base check has nothing to warn about: the worktree is cut from GitHub's
    // commit, whatever the machine's own branch holds.
    const startsLatest = latestOverride === null ? startsFromLatest(chosenProject, accountDefaults ?? {}) : latestOverride
-   if (!comes && !startsLatest && yes !== baseKey(agent, launch)) {
+   if (!comes && !there && !startsLatest && yes !== baseKey(agent, launch)) {
     // Before the images and before the start: a no leaves nothing behind. The confirmation's button starts it.
     checking = true; failed = false; invalidMessage = false
     message = `Checking where this starts on ${host}…`
@@ -878,15 +974,17 @@
     if (stopped(pressed)) return
     if (say) { baseText = say; baseHost = host; baseAsked = baseKey(agent, launch); basePressed = pressed; baseOpen = true; return }
    }
-   operation = { ask: asks, host, plan: steps }
+   operation = { ask: asks, host, plan: steps, kept: !!there }
    failed = false; invalidMessage = false
-   if (!await sendImages(asks.requestId)) return
+   if (!await sendImages(asks.requestId, note)) return
   }
   const op = operation
   busy = true; failed = false; invalidMessage = false
-  message = `Starting ${toolName(op.ask.tool)} on ${op.host}…`
+  message = `${note}Starting ${toolName(op.ask.tool)} on ${op.host}…`
   try {
    const begun = await postStart(op.ask, AbortSignal.any([life.signal, AbortSignal.timeout(15000)]))
+   if (life.signal.aborted) return
+   await takeOver(begun)
    if (life.signal.aborted) return
    for (const item of attachments) URL.revokeObjectURL(item.preview)
    attachments = []
@@ -908,6 +1006,8 @@
    busy = false
    if (definite(e)) {
     operation = null
+    // Nothing was started, and the choices are still for a microVM with that code.
+    if (op.kept && (e.status === 404 || e.code === 'vm_destroyed')) { vmGone = true; failed = false; return start(pressed, VM_GONE) }
     message = startRefusal(e)
     if (e.code === 'start_restarted') restarted = message
     if (e.status === 401 && onsignedout) { const out = onsignedout; shutdown(false); onclose(); out(new UnauthorizedError()); return }
@@ -949,7 +1049,10 @@
   void favs.load()
   void loadAccount()
   void loadYolo()
-  if (projectId) void loadProject(projectId)
+  const opens = was ? was.projectId : projectId
+  if (opens) void loadProject(opens)
+  // Before the press, so that the form does not name a microVM that has gone. A read that fails is made again by the press.
+  if (kept) void readThere(kept.projectId).then(() => { if (vmGone && !locked) { message = VM_GONE.trim(); invalidMessage = true } }, () => {})
   return () => { stopLeaving(); life.abort(); prompt = ''; for (const item of attachments) URL.revokeObjectURL(item.preview); coarse.removeEventListener?.('change', readPointer) }
  })
 </script>
@@ -965,7 +1068,7 @@
     <div class="group-head"><h2 id={`${id}-where`}>Where it works</h2>{#if onaddmachine}<button type="button" class="linklike add-machine" onclick={addMachine}>Add a machine</button>{/if}</div>
    <div class="field">
     <label for={`${id}-project`}>Project</label>
-    <select id={`${id}-project`} bind:this={projectSelect} value={projectSel} aria-required="true" aria-describedby={projectBlocked ? `${id}-project-error` : undefined} onchange={(event) => pickProject((event.currentTarget as HTMLSelectElement).value)}>
+    <select id={`${id}-project`} bind:this={projectSelect} value={pickedProject || folderVisible || githubVisible ? projectSel : ''} aria-required="true" aria-describedby={projectBlocked ? `${id}-project-error` : undefined} onchange={(event) => pickProject((event.currentTarget as HTMLSelectElement).value)}>
      <option value="" disabled>Choose a project</option>
      {#each allProjects as item (item.id)}<option value={item.id} disabled={item.id !== projectSel && !projectReady(item)}>{item.name}{item.machine ? ` · ${item.machine}` : ''}{projectReady(item) ? '' : ' · machine not ready'}</option>{/each}
      <option value={GITHUB}>A repository from GitHub…</option>
@@ -975,11 +1078,11 @@
    </div>
    <div class="field">
     <label for={`${id}-machine`}>Machine</label>
-    <select id={`${id}-machine`} bind:this={machineSelect} value={agentId} aria-required="true" aria-describedby={blocked ? `${id}-blocked` : undefined} onchange={(event) => pickMachine((event.currentTarget as HTMLSelectElement).value)}>
+    <select id={`${id}-machine`} bind:this={machineSelect} value={machine ? agentId : ''} aria-required="true" aria-describedby={blocked ? `${id}-blocked` : undefined} onchange={(event) => pickMachine((event.currentTarget as HTMLSelectElement).value)}>
      {#if !machine}<option value="" disabled>Choose a machine</option>{/if}
      {#each machines as item (item.agentId)}<option value={item.agentId} disabled={!item.ready}>{item.host}{item.ready ? '' : ' · not ready'}</option>{/each}
     </select>
-    {#if blocked}<p class="reason" class:hint={blocked === 'Choose a machine.'} id={`${id}-blocked`}><Sentence text={blocked} /></p>
+    {#if blocked && blocked !== NO_AGENT}<p class="reason" class:hint={blocked === 'Choose a machine.'} id={`${id}-blocked`}><Sentence text={blocked} /></p>
     {/if}
    </div>
    {#if githubVisible}
@@ -1017,7 +1120,7 @@
      {/if}
     </div>
    {/if}
-   <RunsChoice {id} choice={blocked && !runs?.offer ? undefined : runs} describedby={savedInVM && from === 'github' ? `${id}-clone-hint` : ''} host={machine?.host ?? ''} {onMachine} {from} disabled={locked} onchange={next => { onMachine = next.onMachine; from = next.from; edited() }} />
+   <RunsChoice {id} choice={blocked && !runs?.offer ? undefined : kept && runs ? { ...runs, line: `Starts in ${keptName}, which has the code.` } : runs} describedby={savedInVM && from === 'github' ? `${id}-clone-hint` : ''} host={machine?.host ?? ''} {onMachine} {from} disabled={locked} onchange={next => { onMachine = next.onMachine; from = next.from; edited() }} />
    {#if savedInVM && pickedProject && from === 'github'}<p class="hint" id={`${id}-clone-hint`}>{pickedProject.baseBranch ? `The agent works on a branch from ${pickedProject.baseBranch}. ` : ''}Work in {pickedProject.dir} that isn't on GitHub is not in the clone. reet destroys the microVM once its sessions are done, unless the clone holds work that isn't on GitHub.</p>{/if}
    {#if launchesInWorktree && !savedInVM}
     <LatestCodeChoice agentId={machine!.agentId} host={machine!.host} dir={pickedProject!.dir} base={launchBranch}
@@ -1050,10 +1153,11 @@
     <div class="group-head"><h2 id={`${id}-who`}>Who does it</h2></div>
    <div class="field">
     <label for={`${id}-tool`}>Agent</label>
-    <select id={`${id}-tool`} value={chosenTool} disabled={!choices.some(c => c.available)} onchange={(event) => selectTool((event.currentTarget as HTMLSelectElement).value)}>
-     {#if !chosenTool}<option value="" disabled>No agent available</option>{/if}
+    <select id={`${id}-tool`} value={chosenTool} aria-describedby={blocked === NO_AGENT ? `${id}-no-agent` : undefined} disabled={!choices.some(c => c.available)} onchange={(event) => selectTool((event.currentTarget as HTMLSelectElement).value)}>
+     {#if !chosenTool}<option value="" disabled>{anyAgent ? 'Choose an agent' : 'No agent available'}</option>{/if}
      {#each choices as choice (choice.id)}<option value={choice.id} disabled={!choice.available}>{choice.name}{choice.available ? '' : ` · ${choice.reason}`}</option>{/each}
     </select>
+    {#if blocked === NO_AGENT}<p class="reason hint" id={`${id}-no-agent`}>{NO_AGENT}</p>{/if}
    </div>
 
    {#if chatCapable}
@@ -1132,6 +1236,7 @@
       {/each}
      </ul>
     {/if}
+    {#if lost}<p class="hint gone-pictures"><span aria-hidden="true">!</span> {lost === 1 ? '1 picture is gone. Attach it again.' : `${Number.isFinite(lost) ? lost : 'The'} pictures are gone. Attach them again.`}</p>{/if}
     {#if imageReason}<p class="reason" id={`${id}-image-error`}>{imageReason}</p>{/if}
     {#if promptError && !offerOrder}<p class="reason" id={`${id}-prompt-error`}>{promptError}</p>{/if}
     {#if lackingNamed.length && machine && chosenTool}<p class="hint missing-skills" role="status" data-missing-skills><span aria-hidden="true">!</span> {machine.host} does not have these skills for {toolName(chosenTool)} yet: {lackingNamed.join(', ')}. The agent will not find them.</p>{/if}
@@ -1158,7 +1263,7 @@
    {#if trustNeeded}
     <label class="trust"><input id={`${id}-trust`} type="checkbox" checked={asked.trust} disabled={locked} aria-invalid={attempted && !asked.trust ? 'true' : undefined} onchange={(event) => { trustedFor = event.currentTarget.checked ? trustKey : '' }} /><span>{chatTrustText(asked.tool)}</span></label>
    {/if}
-   {#if kept}<p class="hint">{kept}</p>{/if}
+   {#if keptNote}<p class="hint">{keptNote}</p>{/if}
    </div>
   </fieldset>
 
@@ -1176,7 +1281,7 @@
   <BaseConfirm sentence={baseText} host={baseHost} oncancel={cancelBase} onstart={() => void confirmBase()} />
  {/if}
  {#if yoloOpen && machine}
-  <YoloDialog gates={yoloGateList} tool={chosenTool} {structured} machine={inVM ? `a new reet microVM on ${machine.host}` : machine.host} oncancel={cancelYolo} onstart={startYolo} />
+  <YoloDialog gates={yoloGateList} tool={chosenTool} {structured} machine={inVM ? `a ${kept ? '' : 'new '}reet microVM on ${machine.host}` : machine.host} oncancel={cancelYolo} onstart={startYolo} />
  {/if}
  {#if skillOpen}
   <SkillPromptPicker opener={skillButton ?? null} sheet={touch} missing={lacking} where={lackingWhere} oninsert={useSkill} onclose={() => { skillOpen = false }} />
@@ -1293,7 +1398,7 @@
  .reason { margin: 0; color: var(--bad); font-size: 0.875rem; line-height: 1.5; }
  /* A choice not made yet is the next step, not a mistake: it reads as guidance until something is actually wrong. */
  .reason.hint { color: var(--muted); }
- .missing-skills { color: var(--warn); }
+ .missing-skills, .gone-pictures { color: var(--warn); }
  /* What is happening gets the row of its buttons, under the plan. */
  .launch-foot:has(.status:not(:empty)) .launch-say { flex-basis: 100%; }
  .status.bad { color: var(--bad); }

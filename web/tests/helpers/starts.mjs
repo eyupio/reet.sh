@@ -51,7 +51,7 @@ export function startView(over = {}) {
  * `onpost(body)` is then what a new start is held with beyond the usual, or a refusal, `{ status, json }`, and
  * `onimage({ id, n, tries })` a refusal of a picture. `session` is listed once a start names it, and `sessions` always, or
  * the suite's own route lists them all where that is null. `step(id, change)` changes a held start,
- * `drop(id)` lets go of it, as a restart does, and `lose(action)` does what the next such press asks and loses the answer,
+ * `drop(id)` lets go of it and of its pictures, as a restart does, and `lose(action)` does what the next such press asks and loses the answer,
  * or those of the next `times`, which `hold(action, until)` gives late (the action of a post is `post`); `seen` has what
  * the page sent. A start that becomes `started` hands its messages to the queue of `session`, `queue`, but for those that
  * `step` says `failed`; `queue.refuse` has what the queue answers the next message, if it is not taken.
@@ -76,6 +76,7 @@ export async function serveStarts(page, { starts = [], onpost, onimage, session,
     queue.had.add(id)
     queue.items.push({ id, text, images, state: 'queued', intent: 'wait', revision: 1, note: '' })
   }
+  const forget = id => { for (const key of images.keys()) if (key.startsWith(`${id}/`)) images.delete(key) }
   const step = (id, change) => {
     const { canStop, canRetry, endedAt, ...was } = held.get(id), next = startView({ ...was, ...change })
     if (next.state === 'started') {
@@ -86,7 +87,7 @@ export async function serveStarts(page, { starts = [], onpost, onimage, session,
     // Its pictures are its machine's by now, or nobody's.
     if (next.state === 'started' || next.state === 'stopped') {
       delete next.images
-      for (const key of images.keys()) if (key.startsWith(`${id}/`)) images.delete(key)
+      forget(id)
     }
     held.set(id, next)
     return next
@@ -142,7 +143,7 @@ export async function serveStarts(page, { starts = [], onpost, onimage, session,
     const project = projects.find(p => p.id === projectId), machine = machines.find(m => m.agentId === agentId), caps = machine?.capabilities ?? {}
     const long = promptRefused(body)
     if (long) return long
-    if (machine?.gone) return no(409, 'vm_destroyed', `${machine.host} is gone.`, { field: 'agentId' })
+    if (machine?.gone) return no(409, 'vm_destroyed', `${machine.host} was destroyed, so nothing can start on it. What its sessions said is still here to read.`, { field: 'agentId' })
     if (projectId && !project) return no(404, 'project_not_found', "That project isn't on this account.", { field: 'projectId' })
     if (project && project.host !== agentId) return no(422, 'project_machine_mismatch', 'That project is on another machine. Start the session on its machine.', { field: 'projectId' })
     if (project && project.dir !== dir) return no(422, 'project_folder_mismatch', "That isn't the project's folder. Start the session in the project's folder.", { field: 'dir' })
@@ -239,6 +240,8 @@ export async function serveStarts(page, { starts = [], onpost, onimage, session,
       used.add(body.requestId)
       had.set(body.requestId, had.get(id))
       held.delete(id)
+      for (const [key, image] of images) if (key.startsWith(`${id}/`)) images.set(body.requestId + key.slice(32), image)
+      forget(id)
       return ok(brief(held.get(body.requestId)), 202)
     },
     messages(id, start, message) {
@@ -305,6 +308,7 @@ export async function serveStarts(page, { starts = [], onpost, onimage, session,
         seen.dismissed.push(id)
         if (start && running(start)) return no(409, 'start_running', 'This start is still running. Stop it first.')
         held.delete(id)
+        forget(id)
         return { status: 204 }
       }
       return start || action === 'retry' ? actions[action](id, start, body) : notHeld()
@@ -335,5 +339,5 @@ export async function serveStarts(page, { starts = [], onpost, onimage, session,
     }
     return route.fulfill({ json: { queue: queue.items } })
   })
-  return { seen, queue, step, drop: id => { begun(); held.delete(id) }, lose: (action, times = 1) => losing.set(action, times), hold: (action, until) => holding.set(action, until) }
+  return { seen, queue, step, drop: id => { begun(); held.delete(id); forget(id) }, lose: (action, times = 1) => losing.set(action, times), hold: (action, until) => holding.set(action, until) }
 }

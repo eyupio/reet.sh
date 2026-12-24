@@ -431,6 +431,21 @@ func TestLibraryFollowSaysWhenItCannotCompare(t *testing.T) {
 		check("a newer scan of "+folder[0]+" "+folder[1]+" that did not finish", time.Now(), "incomplete")
 		scan(folder[0], folder[1], true)
 	}
+	// A folder made since the report is not in it, and may hold what the pass would replace.
+	for folder, states := range map[string][2]string{"claude": {"incomplete", "not_reported"}, "codex": {"compared", "compared"}} {
+		for i, complete := range []bool{false, true} {
+			record(map[string][]contentobs.Skill{"claude /work": {}})
+			if _, err := s.db.Exec(`UPDATE content_observation_scopes SET received_at=received_at-1000`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.db.Exec(`UPDATE environment_scans SET scanned_at=1`); err != nil {
+				t.Fatal(err)
+			}
+			check("a folder last scanned before the report", time.Now(), "compared")
+			scan(folder, "", complete)
+			check(fmt.Sprintf("%s's folder made since the report, scan finished %v", folder, complete), time.Now(), states[i])
+		}
+	}
 	record(map[string][]contentobs.Skill{})
 	scan("codex", "", false)
 	check("no report since a scan that did not finish", time.Now().Add(stale), "incomplete")

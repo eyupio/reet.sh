@@ -68,9 +68,9 @@ func (s *Store) CompareSharedSkillFilesFor(uid int64, agent string, at time.Time
 
 // libraryFollow says what the connector's pass would do on a machine that
 // followed the library, as far as its last report can tell. A folder the
-// report leaves out is empty. A file, or a folder without a SKILL.md, is never
-// in a scan, but the pass moves one under an Active or removed skill's name to
-// the backups too.
+// report leaves out is empty, unless a scan has found it since. A file, or a
+// folder without a SKILL.md, is never in a scan, but the pass moves one under
+// an Active or removed skill's name to the backups too.
 func libraryFollow(tx *sql.Tx, uid int64, agent string, at time.Time, paused bool) (LibraryFollow, error) {
 	out := LibraryFollow{State: "not_reported", Add: []string{}, Replace: []string{}, Remove: []LibraryFollowRemoval{}}
 	rows, err := tx.Query(`SELECT o.agent,o.project,o.received_at,o.skills,o.complete,COALESCE(sc.complete,0),sc.inventory_revision IS NOT o.inventory_revision
@@ -113,6 +113,16 @@ func libraryFollow(tx *sql.Tx, uid int64, agent string, at time.Time, paused boo
 	}
 	if err := rows.Err(); err != nil {
 		return out, err
+	}
+	for _, m := range managedSkillFolders { // one made since the report is not in it
+		if _, there := folders[m.agent]; there || superseded {
+			continue
+		}
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sync_agents a JOIN environments e ON e.user_id=a.user_id AND e.host=a.host COLLATE NOCASE
+			JOIN environment_scans sc ON sc.env_id=e.id
+			WHERE a.user_id=? AND a.id=? AND e.agent=? AND e.project='' AND sc.scanned_at>?)`, uid, agent, m.agent, out.ReportedAt).Scan(&superseded); err != nil {
+			return out, err
+		}
 	}
 	switch {
 	case paused:

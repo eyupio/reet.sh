@@ -25,6 +25,8 @@ rest of reet went on saying that every machine follows the library. This is the
   `too_many`, `stale` or `paused`), `reportedAt`, the names under `add`, `replace` and `remove` (each with its reason),
   and how many it would `leave`. It is worked out by `libraryFollow` in `internal/store/store_skill_compare.go`, for the
   four folders the machine's own pass goes through.
+- A followed folder that a scan has found since the last report makes that report too old to compare. The connector sends
+  no new report while any folder's scan fails, so the folder would otherwise be taken as empty for five minutes.
 - A content report with no folders leaves one row that names no folder (agent and project are empty). Without it a
   machine with no skills folder looked as if it had never reported.
 

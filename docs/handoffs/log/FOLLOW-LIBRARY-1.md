@@ -14,6 +14,8 @@ rest of reet went on saying that every machine follows the library. This is the
   off. The button stays off, with the reason above it, until a recent complete scan has been read.
 - The words everywhere else say "machines that follow your library", and what to do when none does. The switch in Write a
   skill now sends a person to Machines, not to Core skills.
+- In the Machines list the open machine keeps its place while it is being used, so going down the list after each save
+  reaches every machine. It settles when they leave it, or change the search, the status or the sort.
 
 **What changed on the server:**
 
@@ -37,6 +39,11 @@ rest of reet went on saying that every machine follows the library. This is the
 - The words for MCP tools are in `mcp/src/server.ts`. `internal/api/mcp_tools.json` and `docs/cli-reference.md` are
   generated; do not edit them by hand.
 - An unreadable copy of an Active skill is listed under Replace, though the machine leaves it alone if its files match.
+- `web/src/lib/MachineFleet.svelte` holds the open machine above the ones that were below it (`held.below`), not at a row
+  number: rows above it leave on a later poll. When the order changes it also scrolls the open detail back to where it
+  was, as the browser follows another row when the open one is moved (on a phone the form jumped off the screen). It does
+  not when the person changed the search, status or sort. A repeat click on a row's header is ignored, because the rows
+  can move under a double-click.
 
 **Limits:** what the list can't tell a person, as the guide says too, under
 [What Follow library does first](../../sync-skills-between-machines.md#what-follow-library-does-first):
@@ -60,20 +67,27 @@ The delete dialog has limits too:
 - An Archived skill whose files could not be fetched says only "Deleting removes it.", though a machine that has it takes
   it off.
 
+The Machines list, sorted by free space with every machine's number changing at every poll, can still pass a machine over
+when going down it.
+
 **Left for later:**
 
 - A skill folder with an invisible character in its name makes the connector refuse its whole report. This is older than
   this change.
 - Naming files without a `SKILL.md`, and getting past a broken link, both need a change to the connector.
+- On a phone, when a search that hid the open machine is cleared and that machine then fails before its form has been
+  touched, the form can still jump. `stay` in `MachineFleet.svelte` compares with `held`, which is empty then.
 - "Sync on" stands beside a Scan only machine on Sync. The switch only pauses, so it reads oddly there.
 
 **Checked:** `go vet ./...`; all of `internal/store`, `internal/api`, `internal/scan`, `internal/setup`,
-`internal/cliui`, `cmd/...`, `scripts` and `web`; a real server and a real agent going from Scan only to Follow library and back
-(`FollowsTheLibrary` in `internal/scan`); the MCP tests; every web unit test and `svelte-check`; the strict docs build and
-its link check. On the built page: `machine-skill-review`, `machines-fleet`, `core-skills`, `machine-import`,
-`machine-vm-host`, `write-skill`, `skill-open`, `skill-card`, `skills-new`, `skills-prune`, `first-skills`, `community`,
-`lists`, `chat`, `terminal-organisation`, `sync-page`, `add-machine`, `first-machine`, `account-profile`, `session-board`, `navigation`,
-`supporting-nav`, `empty-states` and `written-skill-record`. The changed places were looked at 390 px dark and 1440 px light.
+`internal/cliui`, `cmd/...`, `scripts` and `web`; a real server and a real agent going from Scan only to Follow library
+and back (`FollowsTheLibrary` in `internal/scan`), and what they answer either side of the 512 limit (170 and 171 skills
+in each of three folders); the MCP tests; every web unit test and `svelte-check`; the strict docs build and its link
+check. On the built page: `machine-skill-review`, `machines-fleet`, `core-skills`, `machine-import`, `machine-vm-host`,
+`write-skill`, `skill-open`, `skill-card`, `skills-new`, `skills-prune`, `first-skills`, `community`, `lists`, `chat`,
+`terminal-organisation`, `sync-page`, `add-machine`, `first-machine`, `account-profile`, `session-board`, `navigation`,
+`supporting-nav`, `empty-states`, `written-skill-record`, `list-panel`, `machines-search`, `vm-session`, `vm-start` and
+`start-agent`. The changed places were looked at 390 px dark and 1440 px light.
 
-**Not checked:** the other browser suites, Safari, Firefox, a real phone, a screen reader, and the page against a real
-machine with a large library.
+**Not checked:** the other browser suites, Safari, Firefox, a real phone, a screen reader, and a machine whose reet is
+newer than the server.

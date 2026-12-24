@@ -328,6 +328,7 @@ try {
             ['paused', cannot('paused','paused'), PAUSED],
             ['needs-update', {...changes(),preview:{...changes().preview,access:'needs-update'}}, "Update reet on studio first. This version can't follow a library."],
             ['needs-newer-controller', {...changes(),preview:{...changes().preview,access:'needs-newer-controller'}}, 'This reet server is older than reet on studio. Update the server first.'],
+            ['unknown', cannot('invented'), "reet can't say what would change on studio. Reload this page."],
           ]) {
             await select.selectOption('scan-only')
             await expect(heading).toHaveCount(0)

@@ -26,6 +26,9 @@ test('a machine can follow only from a comparison that is not old', () => {
   assert.match(followBlocked('laptop', look('compared'), true), /out of date/)
   assert.equal(followBlocked('laptop', look('compared'), true), followBlocked('laptop', look('stale'), false))
 })
+test('a state this page does not know, from a newer server, is never saved', () => {
+  for (const old of [false, true]) assert.equal(followBlocked('laptop', look('invented'), old), "reet can't say what would change on laptop. Reload this page.")
+})
 test('each reason it cannot be saved is said in words, a reet too old or too new before the scan', () => {
   assert.equal(followBlocked('laptop', look('too_many'), false), "reet can compare up to 512 skills across the folders on laptop, and it has more. It can't say what would change, so this can't be saved.")
   for (const state of ['not_reported', 'incomplete', 'paused']) assert.match(followBlocked('laptop', look(state), false), /laptop/, state)

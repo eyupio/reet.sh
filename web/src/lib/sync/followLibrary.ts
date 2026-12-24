@@ -11,11 +11,14 @@ export function followBlocked(host: string, { library, preview }: FollowLook, ol
   if (preview.access === 'needs-update') return `Update reet on ${host} first. This version can't follow a library.`
   if (preview.access === 'needs-newer-controller') return `This reet server is older than reet on ${host}. Update the server first.`
   switch (library.state === 'compared' && old ? 'stale' : library.state) {
+    case 'compared': return
     case 'paused': return `Sync is paused on ${host}. Turn it back on first.`
     case 'not_reported': return `reet hasn't had a full scan of ${host} yet, so it can't say what would change. It scans every minute while it is connected.`
     case 'incomplete': return `reet couldn't read every skills folder on ${host}, so it can't say what would change. Look for Incomplete scan under What Reet saw.`
     case 'too_many': return `reet can compare up to 512 skills across the folders on ${host}, and it has more. It can't say what would change, so this can't be saved.`
     case 'stale': return `The last scan of ${host} is out of date. This can be saved once it reports again.`
+    // A newer server may send a state this page does not know.
+    default: return `reet can't say what would change on ${host}. Reload this page.`
   }
 }
 

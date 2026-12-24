@@ -46,9 +46,11 @@ rest of reet went on saying that every machine follows the library. This is the
 - A broken link in any skills folder a machine scans, a project's included, stops its report. The state is `incomplete`
   and the mode can't be chosen until the link is mended.
 - The connector reports up to 512 skills (`contentobs.MaxSkills`), counted over every folder and project on the machine.
-  When that cuts a followed folder short the state is `too_many` and the mode can't be chosen. About 128 Active skills in
-  all four folders are enough, so a machine that follows and leaves may not be able to come back from the page. Raising
-  it needs a change to the connector, and to the server's check of its report.
+  When that cuts a followed folder short the state is `too_many` and the mode can't be chosen. It is `too_many` too when
+  a followed folder holds a skill reet can't read and the limit is reached anywhere on the machine, as the report can't
+  show whether that folder was cut short. About 128 Active skills in all four folders are enough, so a machine that
+  follows and leaves may not be able to come back from the page. Raising the limit needs a change to the connector, and
+  to the server's check of its report.
 - A host's VMs take its mode and are not in its list. The page says so.
 
 The delete dialog has limits too:

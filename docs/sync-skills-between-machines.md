@@ -63,7 +63,7 @@ Before you save, the page says how many skills it would add and names the ones i
 
 - A file, or a folder without a `SKILL.md`, is moved to the kept copies too if it has the name of a skill you have, archived or deleted. The page can't name it.
 - A broken link in any skills folder reet scans, Codex's and your projects' included, stops the machine's report. The page can't name anything, or save the choice, until the link is mended.
-- reet compares up to 512 skills on a machine, counted over every folder and project it scans. If that cuts one of the four folders short, the page can't say what would change, or save the choice. About 128 Active skills in all four folders are enough to reach it, so a machine that follows your library and leaves it may not be able to come back from the page.
+- reet compares up to 512 skills on a machine, counted over every folder and project it scans. If that cuts one of the four folders short, the page can't say what would change, or save the choice. The same goes when one of the four holds a skill reet can't read and the limit is reached anywhere on the machine, as reet can't tell whether that folder was cut short. About 128 Active skills in all four folders are enough to reach it, so a machine that follows your library and leaves it may not be able to come back from the page.
 - A machine's VMs take its mode. They are not in the list.
 
 ## Choose the Core set

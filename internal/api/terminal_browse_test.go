@@ -54,6 +54,11 @@ type browseAPI struct {
 	// machine says runs on it when it is asked what does.
 	create func(terminalproto.Create) terminalproto.Body
 	alive  []terminalproto.SessionSnapshot
+	// upload takes the images that a machine is sent, once takesImages has set it.
+	upload func(agent string, m terminalproto.Message, in terminalproto.Upload) terminalproto.Body
+	// chatControl answers what a chat's queue asks its machine before it hands a message over, which never answers for nil.
+	// Until a test sets it the machine says that it is busy, and what is queued stays so.
+	chatControl func() terminalproto.Body
 }
 
 func browseCaps() terminalproto.Capabilities {
@@ -137,6 +142,21 @@ func (f *browseAPI) connect(t *testing.T, agent string, caps terminalproto.Capab
 			reply.Body = terminalproto.SessionChanged{State: terminalproto.Running}
 			if create != nil {
 				if reply.Body = create(op); reply.Body == nil {
+					return nil
+				}
+			}
+		case terminalproto.Upload:
+			f.mu.Lock()
+			upload := f.upload
+			f.mu.Unlock()
+			reply.Body = upload(agent, m, op)
+		case *terminalproto.ACPControl:
+			f.mu.Lock()
+			control := f.chatControl
+			f.mu.Unlock()
+			reply.Body = terminalproto.Result{Code: terminalproto.Conflict}
+			if control != nil {
+				if reply.Body = control(); reply.Body == nil {
 					return nil
 				}
 			}

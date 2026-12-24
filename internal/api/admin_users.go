@@ -120,6 +120,8 @@ func (s *server) adminUserDelete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	s.stopStarts(target.ID, accountStopWait)
+	// Read after that wait, in which more may have come.
 	ids, _ := s.st.UserSessionIDs(target.ID)
 	machines, _ := s.st.SyncAgentsWithVMsFor(target.ID)
 	if err := s.st.DeleteUser(target.ID); err != nil {
@@ -132,6 +134,8 @@ func (s *server) adminUserDelete(w http.ResponseWriter, r *http.Request) {
 			s.terminals.Revoke(target.ID, a.ID)
 		}
 	}
+	s.stopStarts(target.ID, 0) // One may have come meanwhile, and would wait for an answer that nobody can give.
+	s.sessionStarts.forgetAccount(target.ID)
 	s.eventRequest(r, "user-delete", "", map[string]any{"name": target.Name, "email": target.Email})
 	w.WriteHeader(http.StatusNoContent)
 }

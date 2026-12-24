@@ -3,10 +3,12 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalbroker"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
@@ -62,7 +64,7 @@ type terminalLaunch struct {
 		Label     string `json:"label"`
 	} `json:"with"`
 	// images are uploaded files the opening prompt names, each by its path on the machine. The route takes none: the
-	// browser writes them into the prompt it sends.
+	// browser writes them into the prompt it sends. A start has them once its machine does (sendImages).
 	images []string
 	// desk is set for a create that is sent again, to what it was sent with: DeskPane would be read by what the machine
 	// can do now, and another create is a conflict.
@@ -152,4 +154,30 @@ func (s *server) createFailureOf(err error, uid int64, agent, tool string) creat
 	var reply struct{ Code, Field, Error, Detail string }
 	_ = json.Unmarshal(capture.body.Bytes(), &reply)
 	return createFailure{Code: reply.Code, Field: reply.Field, Sentence: reply.Error, Detail: reply.Detail}
+}
+
+// startFailureOf is why the start of launch failed with err. It says what the create route does, but what that route
+// leaves to its answer's status, which nobody who reads a start has, gets a code and a sentence for a person.
+func (s *server) startFailureOf(err error, uid int64, launch *terminalLaunch) createFailure {
+	why := s.createFailureOf(err, uid, launch.AgentID, launch.Tool)
+	switch {
+	case why.Code != "":
+		return why
+	case s.createUnanswered(uid, launch):
+		return createFailure{Code: "machine_unavailable", Sentence: sentenceNeverHeard}
+	case errors.Is(err, store.ErrTerminalCapacity):
+		why.Code = "session_limit"
+	case errors.Is(err, store.ErrRemoteNotFound):
+		why.Code = "unknown_machine"
+	case errors.Is(err, terminalbroker.ErrDenied):
+		why.Code = "machine_refused"
+	case errors.Is(err, terminalproto.ErrInvalid):
+		why.Code = "invalid_launch"
+	case errors.Is(err, terminalbroker.ErrConflict), errors.Is(err, store.ErrTerminalConflict):
+		return createFailure{Code: "request_changed", Sentence: "That request changed. Start it again."}
+	default:
+		why.Code = "machine_unavailable"
+	}
+	why.Sentence = runMemberSentences[why.Code]
+	return why
 }

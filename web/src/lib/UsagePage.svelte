@@ -1,56 +1,67 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import PageHeader from './PageHeader.svelte'
-  import { modelLabel } from './models'
   import Skeleton from './Skeleton.svelte'
-  import AgentMark from './AgentMark.svelte'
-  import OpencodeUsage from './OpencodeUsage.svelte'
-  import ClineUsagePage from './ClineUsagePage.svelte'
-  import OllamaCloudUsage from './OllamaCloudUsage.svelte'
   import { UnauthorizedError } from './api'
-  import { readAgo } from './agentAccounts'
-  import { dayLabel as sourceDayLabel } from './clineUsage'
+  import { readView, showInAddress } from './listView'
+  import { modelLabel } from './models'
   import { machinePlans } from './planLimits'
-  import { formatWhen } from './time'
   import { chatToolName, terminalMachines, TerminalError, usageFor } from './terminal/api'
   import {
-    GROUPINGS, PERIODS, USAGE_VIEWS, agentPlans, agentTokens, contextLeftText, dayLabel, groupFigures, keepPeriod, periodRange, planLines, planNote, planSentence, readPeriod, usageView,
-    sessionHref, sessionTitle, tokens, totalsLine, type MachinePlanRead, type UsageAnswer, type UsageGroupBy, type UsagePeriod, type UsageView,
+    GROUPINGS, PERIODS, VIEW_SECTIONS, agentPlans, changeWords, coversLine, keepPeriod, lowPlans, periodBefore, periodRange, readPeriod, sessionsOf, tokens, totalsLine, usageRows,
+    type MachinePlanRead, type UsageAnswer, type UsageGroupBy, type UsagePeriod,
   } from './usage'
+  import ControllerSources from './usage/ControllerSources.svelte'
+  import PlanLimits from './usage/PlanLimits.svelte'
+  import RunningLow from './usage/RunningLow.svelte'
+  import TryAgain from './usage/TryAgain.svelte'
+  import UsageBreakdown from './usage/UsageBreakdown.svelte'
+  import UsageSessions from './usage/UsageSessions.svelte'
+  import UsageTrend from './usage/UsageTrend.svelte'
 
-  let { userId = 0, timeZone = '', dateFormat = 'locale', onsignedout }: {
-    userId?: number; timeZone?: string; dateFormat?: string; onsignedout?: (e: unknown) => void
+  // Usage: what is running low, what the agents used and where it went, what each plan has left, and what the controller
+  // reads for itself. This file reads, keeps the address and says what failed; the parts in ./usage draw.
+  let { userId = 0, timeZone = '', dateFormat = 'locale', cline = false, onsignedout }: {
+    userId?: number; timeZone?: string; dateFormat?: string; /** /usage/cline: Cline's details, on all recorded days. */ cline?: boolean; onsignedout?: (e: unknown) => void
   } = $props()
 
   const REFRESH = 60_000
   const planTools = ['claude', 'codex', 'opencode', 'cline', 'antigravity', 'copilot', 'ollama']
-  const currentView = () => typeof location === 'undefined' ? 'plans' : usageView(new URL(location.href).searchParams.get('view'))
+  const FIRST: { by: UsageGroupBy } = { by: 'agent' }
   const store = () => { try { return localStorage } catch { return undefined } }
 
   let period = $state<UsagePeriod>(untrack(() => readPeriod(store(), userId)))
-  let selected = $state<UsageView>(untrack(currentView))
-  let by = $state<UsageGroupBy>('agent')
+  let by = $state(readView(FIRST, { by: GROUPINGS.map(g => g.id) }, location.search).by)
+  let chosen = $state<string | null>(null)
   let answer = $state<UsageAnswer | null>(null), answerPeriod = $state<UsagePeriod | null>(null)
-  let loading = $state(true), failed = $state(false)
-  let machines = $state<MachinePlanRead[] | null>(null), machinesFailed = $state(false), plansLoading = $state(false)
+  // `refreshing`: the last read was the minute's own, which nobody asked for or waits for.
+  let loading = $state(true), refreshing = $state(false), failed = $state(false)
+  // The period before, and which one it is and when it was read.
+  let then = $state<UsageAnswer | null>(null), thenKey = '', thenAt = 0
+  let machines = $state<MachinePlanRead[] | null>(null), machinesFailed = $state(false), checking = $state(false), plansLoading = false, plansSequence = 0
   let now = $state(Date.now()), readAt = 0
-  let narrow = $state(typeof matchMedia === 'function' && matchMedia('(max-width: 699px)').matches)
+  let page = $state<HTMLElement>()
 
   const life = new AbortController()
   let request: AbortController | undefined, sequence = 0
+  let earlier: AbortController | undefined
   const refused = (e: unknown) => e instanceof TerminalError && e.status === 401
   const signOut = () => { life.abort(); onsignedout?.(new UnauthorizedError()) }
 
-  const range = $derived({ ...periodRange(period, timeZone, now), tz: timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' })
-  const dates = $derived(`${dayLabel(range.from, range.tz, dateFormat)}${period === 'today' ? '' : ` to ${dayLabel(range.to - 1, range.tz, dateFormat)}`} · ${range.tz}`)
-  const ranked = $derived([...(answer?.agents ?? [])].sort((a, b) => (b.input + b.output) - (a.input + a.output)))
-  const active = $derived(ranked.filter(agent => agent.sessions || agent.cached || agent.input || agent.output))
-  const inactive = $derived(ranked.filter(agent => !active.includes(agent)))
+  const zone = $derived(timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
+  const range = $derived({ ...periodRange(period, timeZone, now), tz: zone })
   const planRows = $derived(planTools.map(tool => ({ tool, name: chatToolName(tool), entries: machines ? agentPlans(tool, machines, now) : [] })))
-  const peak = $derived(Math.max(1, ...(answer?.days ?? []).map(day => day.input + day.output)))
+  const low = $derived(lowPlans(planRows, now))
   const stale = $derived(answer !== null && answerPeriod !== period)
+  // From the figures on screen, so the words move when they do.
+  const change = $derived(answer && answerPeriod ? changeWords(answer, then, answerPeriod) : '')
   const totals = $derived(answer ? totalsLine(answer, timeZone, dateFormat) : '')
-  const periodName = $derived(PERIODS.find(p => p.id === period)?.label ?? 'Today')
+  const nothing = $derived(answer !== null && !answer.since)
+  const rows = $derived(answer ? usageRows(answer, by) : [])
+  const row = $derived(rows.find(r => r.key === chosen))
+  // The figures on screen are still grouped by something else.
+  const regrouping = $derived(by !== 'agent' && answer?.by !== by)
+  const periodName = $derived(period === 'today' ? 'today' : `the last ${PERIODS.find(p => p.id === period)!.label}`)
   const nameOf = (tool: string) => answer?.agents.find(a => a.tool === tool)?.name ?? tool
 
   /** Reads the period's figures. A quiet read (the minute's refresh) keeps what is shown when it fails. */
@@ -58,11 +69,15 @@
     request?.abort()
     const mine = request = new AbortController(), turn = ++sequence
     if (!quiet) loading = true
+    refreshing = quiet && !failed
     const asked = period, range = periodRange(asked, timeZone, Date.now())
     try {
-      const next = await usageFor(range.from, range.to, AbortSignal.any([life.signal, mine.signal]), timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', by)
+      const next = await usageFor(range.from, range.to, AbortSignal.any([life.signal, mine.signal]), zone, by)
       if (turn !== sequence) return
       answer = next; answerPeriod = asked; failed = false; readAt = Date.now()
+      // A row that used nothing in this period has no sessions to show either.
+      if (!rows.some(r => r.key === chosen)) chosen = null
+      void compare(next, asked)
     } catch (e) {
       if (life.signal.aborted || mine.signal.aborted || turn !== sequence) return
       if (refused(e)) { signOut(); return }
@@ -73,10 +88,31 @@
     }
   }
 
-  /** Reads which machines report sign-ins and each one's last answer, as the plan chips do. */
-  async function loadPlans(refresh = false) {
-    if (plansLoading) return
-    plansLoading = true
+  /** Reads the period before the one just read, at most once an hour while that stays the same. The page never waits for
+   *  it, and says nothing when it can't be read or reet was not counting yet; one that failed is tried with the next read. */
+  async function compare(next: UsageAnswer, asked: UsagePeriod) {
+    const at = Date.now(), before = periodBefore(asked, timeZone, at), key = before && next.since && next.since <= before.from ? `${asked} ${before.from}` : ''
+    if (key && key === thenKey && at - thenAt < 60 * REFRESH) return
+    earlier?.abort()
+    const mine = earlier = new AbortController()
+    // One well past its hour was read before the page slept: it would be wrong beside figures read now.
+    if (key !== thenKey || at - thenAt > 90 * REFRESH) then = null
+    thenKey = key; thenAt = at
+    if (!before || !key) return
+    try {
+      const read = await usageFor(before.from, before.to, AbortSignal.any([life.signal, mine.signal]))
+      if (!mine.signal.aborted) then = read
+    } catch {
+      if (!mine.signal.aborted) { then = null; thenKey = '' }
+    }
+  }
+
+  /** Reads which machines report sign-ins and each one's last answer, as the plan chips do. `refresh` has them read again.
+   *  One a person pressed for is shown on its button, and takes over from the minute's own. */
+  async function loadPlans(refresh = false, pressed = refresh) {
+    if (checking || (plansLoading && !pressed)) return
+    const turn = ++plansSequence
+    plansLoading = true; checking = pressed
     try {
       const list = await terminalMachines(life.signal)
       const reads = await Promise.all(list.map(async machine => {
@@ -85,381 +121,218 @@
         const previous = readsSignIns && !kept ? machines?.find(row => row.agentId === machine.agentId)?.answer : null
         return { agentId: machine.agentId, host: machine.host, reads: readsSignIns, terminalOff: machine.capabilities?.terminalEnabled === false, answer: kept ?? (previous ? { ...previous, state: 'failed' as const, sentence: 'The connector could not refresh this reading.' } : null), error: readsSignIns && kept === null }
       }))
-      if (life.signal.aborted) return
+      if (life.signal.aborted || turn !== plansSequence) return
       machines = reads; machinesFailed = false; now = Date.now()
     } catch (e) {
-      if (life.signal.aborted) return
+      if (life.signal.aborted || turn !== plansSequence) return
       if (refused(e)) { signOut(); return }
       machinesFailed = true
       if (machines) machines = machines.map(row => ({ ...row, answer: row.answer ? { ...row.answer, state: 'failed', sentence: 'reet could not check the connector.' } : null }))
     } finally {
-      plansLoading = false
+      if (turn === plansSequence) plansLoading = checking = false
     }
   }
 
   function choose(next: UsagePeriod) {
     if (next === period) return
     period = next
+    failed = false
     keepPeriod(store(), userId, next)
     now = Date.now()
-    if (selected === 'activity') void load()
+    void load()
   }
 
   function group(next: UsageGroupBy) {
     if (next === by) return
     by = next
+    chosen = null
+    showInAddress(FIRST, { by })
     void load()
   }
 
-  /** A model's stored name in words; machines and projects arrive named, or as "No machine" and "No project". */
-  const groupName = (name: string) => by === 'model' ? (name === 'No model' ? name : modelLabel(name)) : name
-
-  function show(next: UsageView) {
-    if (next === selected) return
-    selected = next
-    const url = new URL(location.href)
-    if (next === 'plans') url.searchParams.delete('view')
-    else url.searchParams.set('view', next)
-    history.replaceState(history.state, '', url)
-    now = Date.now()
-    if (next === 'activity') void load()
-    if (next === 'plans') void loadPlans()
+  /** Takes the person, and their keyboard, to a place further down (or back up) the page. */
+  async function go(to: string) {
+    await tick()
+    const place = page?.querySelector<HTMLElement>(to)
+    place?.focus({ preventScroll: true })
+    place?.scrollIntoView({ block: place.matches('h2') ? 'start' : 'center' })
   }
 
+  function pick(key: string) {
+    chosen = chosen === key ? null : key
+    if (chosen !== null) void go('#usage-sessions')
+  }
+
+  /** Shows every session again, back at the row that was chosen, so the next one is at hand. */
+  function unpick() {
+    const from = `[data-usage-row="${CSS.escape(chosen ?? '')}"] .pick`
+    chosen = null
+    void go(from)
+  }
+
+  // An address can name a section. What stands above it is still being read, so the section is brought back into view each
+  // time the page changes height, until the person moves or the first minute is over.
+  let aim = $state(untrack(() => cline) ? VIEW_SECTIONS.sources : VIEW_SECTIONS[new URLSearchParams(location.search).get('view') ?? ''] ?? '')
+  $effect(() => {
+    if (!aim || !page) return
+    const place = document.getElementById.bind(document, aim), stop = () => { aim = '' }
+    const grown = new ResizeObserver(() => place()?.scrollIntoView())
+    grown.observe(page)
+    const moves = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const
+    for (const move of moves) addEventListener(move, stop, { capture: true, passive: true })
+    return () => { grown.disconnect(); for (const move of moves) removeEventListener(move, stop, { capture: true }) }
+  })
+
   onMount(() => {
-    if (selected === 'activity') void load()
-    if (selected === 'plans') void loadPlans()
-    const media = typeof matchMedia === 'function' ? matchMedia('(max-width: 699px)') : null
-    const width = () => { narrow = media?.matches ?? false }
-    media?.addEventListener?.('change', width)
+    void load()
+    void loadPlans()
     // A quiet refresh each minute while the page is in view, and on coming back to it after a minute or more away.
-    const tick = () => {
+    const refresh = () => {
       if (document.visibilityState !== 'visible') return
       now = Date.now()
-      if (selected === 'activity' && !loading) void load(true)
-      if (selected === 'plans') void loadPlans()
+      if (!loading) void load(true)
+      void loadPlans()
     }
-    const timer = setInterval(tick, REFRESH)
-    const visible = () => { if (document.visibilityState === 'visible' && Date.now() - readAt >= REFRESH) tick() }
+    // A tab nobody has seen yet keeps the section its address names, for when they come to it.
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') aim = ''; refresh() }, REFRESH)
+    const visible = () => { if (document.visibilityState === 'visible' && Date.now() - readAt >= REFRESH) refresh() }
     document.addEventListener('visibilitychange', visible)
-    return () => { life.abort(); request?.abort(); clearInterval(timer); document.removeEventListener('visibilitychange', visible); media?.removeEventListener?.('change', width) }
+    return () => { life.abort(); request?.abort(); clearInterval(timer); document.removeEventListener('visibilitychange', visible) }
   })
 </script>
 
-<PageHeader title="Usage">
-  {#snippet actions()}
-    <div class="periods" role="group" aria-label="Usage view">
-      {#each USAGE_VIEWS as view (view.id)}
-        <button type="button" class="period" aria-pressed={selected === view.id} onclick={() => show(view.id)}>{view.label}</button>
-      {/each}
-    </div>
-  {/snippet}
-</PageHeader>
-
-{#if selected !== 'plans'}
-  <div class="range-tools">
-    <div class="periods" role="group" aria-label="Period">
-      {#each PERIODS as choice (choice.id)}
-        <button type="button" class="period" aria-pressed={period === choice.id} onclick={() => choose(choice.id)}>{choice.label}</button>
-      {/each}
-    </div>
-    <p>{dates}</p>
-    {#if selected === 'activity'}
-      <div class="periods" role="group" aria-label="Group by">
-        {#each GROUPINGS as choice (choice.id)}
-          <button type="button" class="period" aria-pressed={by === choice.id} onclick={() => group(choice.id)}>{choice.label}</button>
+<div class="usage" bind:this={page}>
+  <PageHeader title="Usage" titleId="usage-title" lede="What your agents used, and what each plan has left.">
+    {#snippet actions()}
+      <div class="periods" role="group" aria-label="Period">
+        {#each PERIODS as choice (choice.id)}
+          <button type="button" class="period" aria-pressed={period === choice.id} onclick={() => choose(choice.id)}>{choice.label}</button>
         {/each}
       </div>
-    {/if}
-  </div>
-{/if}
+    {/snippet}
+  </PageHeader>
 
-{#if selected === 'plans'}
-  <div class="plan-heading">
-    <p>Allowances apply to each provider account. The machine shown is where reet read it.</p>
-    <button type="button" class="btn quiet" disabled={plansLoading} onclick={() => void loadPlans(true)}>{plansLoading ? 'Checking…' : 'Check plan limits'}</button>
-  </div>
-  <div class="plan-grid">
-    {#each planRows as row (row.tool)}
-      <section class="card plan-card" data-usage-plan-agent={row.tool} aria-labelledby={`usage-plan-${row.tool}`}>
-        <h2 id={`usage-plan-${row.tool}`}><AgentMark tool={row.tool} size={20} />{row.name}</h2>
-        {#each row.entries as entry (entry.key)}
-          {@const note = planNote(entry, row.name, now)}
-          <div class="plan" class:stale={entry.stale} data-plan={entry.account.account ?? entry.host}>
-            {#if entry.account.account || entry.account.plan || entry.stale}
-              <p class="who">
-                {#if entry.account.account}<span class="account">{entry.account.account}</span>{/if}
-                {#if entry.account.plan}<span class="pill">{entry.account.plan[0].toUpperCase() + entry.account.plan.slice(1)} plan</span>{/if}
-                {#if entry.stale}<span class="pill">Last known</span>{/if}
-              </p>
-            {/if}
-            <ul class="windows" aria-label={`${row.name} plan left`}>
-              {#each planLines(entry, now) as line (line.key)}
-                <li class:low={line.low && !entry.stale} class:expired={line.expired}>
-                  <span class="words">{line.words}</span>
-                  <span class="meter" role="meter" aria-label={`${line.name} left`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={line.left} aria-valuetext={`${entry.stale || line.expired ? 'Last known ' : ''}${line.left}% left`}><span style:width={line.left > 0 ? `max(4px, ${line.left}%)` : '0'}></span></span>
-                </li>
-              {/each}
-            </ul>
-            <p class="source">Provider reading via {entry.host}{readAgo(entry.account.limitsAt, now) ? ` ${readAgo(entry.account.limitsAt, now)}` : ''}.</p>
-            {#if note}<p class="source" data-plan-note>{note}</p>{/if}
-          </div>
-        {:else}
-          {#if machines}<p class="why" data-plan-why>{planSentence(row.tool, row.name, machines, now)}</p>
-          {:else if machinesFailed}<p class="why" data-plan-why>reet could not read your machines’ sign-ins.</p>
-          {:else}<p class="why muted">Reading sign-ins…</p>{/if}
-        {/each}
-      </section>
-    {/each}
-  </div>
-{:else if selected === 'sources'}
-  <p class="source-intro">Controller history may include work outside reet.</p>
-  <OllamaCloudUsage {period} {onsignedout} />
-  {#key range.from + ':' + range.to + ':' + range.tz}
-    <OpencodeUsage {range} {onsignedout} />
-    <ClineUsagePage embedded {range} {onsignedout} />
-  {/key}
-{:else}
-<p class="totals" data-usage-totals aria-live="polite">{#if answer && !stale}{totals}{:else if loading}Reading usage for {periodName.toLowerCase() === 'today' ? 'today' : `the last ${periodName}`}…{/if}</p>
+  <RunningLow plans={low} onpick={key => void go(`[data-plan-key="${CSS.escape(key)}"]`)} onmore={() => void go('#usage-plans')} />
 
-{#if failed}
-  <div class="notice bad" role="alert">
-    <p>Usage could not be read.{#if answer} The figures below are from the last read{stale ? ', for another period' : ''}.{/if}</p>
-    <button type="button" class="btn" onclick={() => void load()} disabled={loading}>{loading ? 'Trying…' : 'Try again'}</button>
-  </div>
-{/if}
+  {#if failed && (!answer || stale || !regrouping)}
+    <div class="notice" role="alert">
+      <p>Usage could not be read.{#if answer}{' '}The figures below are from the last read{stale ? ', for another period' : ''}.{/if}</p>
+      <TryAgain busy={loading} to="usage-title" onretry={() => void load()} />
+    </div>
+  {/if}
 
-{#if !answer && loading}
-  <Skeleton label="Reading usage…" shape="cards" count={3} height="160px" />
-{:else if answer}
-  {@const view = answer}
-  <div class="body" class:dim={stale} aria-busy={loading}>
-    {#if view.days && view.days.length > 1 && view.days.some(day => day.reports)}
-      <details class="trend">
-        <summary>Reported tokens by day</summary>
-        <table>
-          <thead><tr><th scope="col">Day</th><th scope="col" class="num">Reported tokens</th><th scope="col"><span class="sr-only">Relative volume</span></th></tr></thead>
-          <tbody>
-            {#each view.days as day (day.date)}
-              <tr>
-                <th scope="row">{sourceDayLabel(day.date)}</th>
-                <td class="num">{day.reports ? tokens(day.input + day.output) : 'No reports'}</td>
-                <td class="bar-cell"><span class="day-bar" aria-hidden="true" style:width={`${100 * (day.input + day.output) / peak}%`}></span></td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </details>
-    {/if}
-    {#if view.by && view.by !== 'agent' && view.by === by}
-      <section class="agents" data-usage-groups={view.by} aria-labelledby="usage-groups">
-        <h2 id="usage-groups">Reported tokens by {by}</h2>
-        {#if view.groups?.length}
-          <ul class="agent-rows">
-            {#each view.groups as row (row.key)}
-              {@const figures = groupFigures(row)}
-              <li data-usage-group={row.key}>
-                <h3>{groupName(row.name)}</h3>
-                <div data-tokens>
-                  <strong data-figure>{tokens(row.input + row.output)} {row.input + row.output === 1 ? 'token' : 'tokens'}</strong>
-                  <p class="detail">{figures.detail}</p>
-                  {#if figures.cost}<p class="detail" data-cost>{figures.cost}</p>{/if}
-                </div>
+  <!-- The period in one sentence, said when the person asks for another and when figures come after a failure, not at each
+       minute's refresh. The figures below show it, so it is seen only when it is all there is. -->
+  <div class:nothing class:panel={nothing}>
+    <p class:vh={!nothing} data-usage-totals aria-live={refreshing ? 'off' : 'polite'}>{#if answer && !stale}{totals}{:else if loading}Reading usage for {periodName}…{/if}</p>
+    {#if nothing || (failed && !answer)}<p class="detail" data-usage-dates>{coversLine(range, zone, dateFormat)}</p>{/if}
+    {#if nothing}<a class="btn" href="/sessions">Open Sessions</a>{/if}
+  </div>
+
+  {#if !answer && loading}
+    <Skeleton label="Reading usage…" shape="rows" count={6} />
+  {:else if answer}
+    <div class="activity" class:dim={stale} aria-busy={loading}>
+      {#if !nothing}
+        <UsageTrend {answer} {change} {zone} {dateFormat} longest={answerPeriod === 'quarter'} />
+        <UsageBreakdown {answer} {rows} {by} {chosen} reading={regrouping} {loading} {failed} onby={group} onchoose={pick} onretry={() => void load()} />
+      {/if}
+      {#if answer.gaffer.length}
+        <section data-usage-gaffer aria-labelledby="usage-gaffer">
+          <div class="head"><h2 id="usage-gaffer">Gaffer’s model requests</h2></div>
+          <ul class="panel models">
+            {#each answer.gaffer as model (`${model.provider}/${model.model}`)}
+              <li>
+                <span class="model">{model.provider}{#if model.model}{` · ${modelLabel(model.model)}`}{/if}</span>
+                <span class="num">{tokens(model.input + model.output)} {model.input + model.output === 1 ? 'token' : 'tokens'}</span>
+                <span class="detail">{model.replies.toLocaleString('en-GB')} {model.replies === 1 ? 'reply' : 'replies'} · Input {tokens(model.input)} · Output {tokens(model.output)}</span>
               </li>
             {/each}
           </ul>
-        {:else}
-          <p class="line">No tokens were reported in this period.</p>
-        {/if}
-      </section>
-    {:else}
-    <section class="agents" aria-labelledby="usage-agents">
-      <h2 id="usage-agents">Agent activity in reet</h2>
-      {#if active.length}
-        <ul class="agent-rows">{#each active as agent (agent.tool)}{@render activity(agent)}{/each}</ul>
+        </section>
       {/if}
-      {#if inactive.length}
-        <details class="inactive" open={!active.length}>
-          <summary>Agents with no reported activity</summary>
-          <ul class="agent-rows">{#each inactive as agent (agent.tool)}{@render activity(agent)}{/each}</ul>
-        </details>
-      {/if}
-    </section>
-    {/if}
-
-    <section class="card gaffer" data-usage-gaffer aria-labelledby="usage-gaffer">
-      <h2 id="usage-gaffer">Gaffer’s model requests</h2>
-      {#if view.gaffer.length}
-        <ul class="models">
-          {#each view.gaffer as row (`${row.provider}/${row.model}`)}
-            <li>
-              <span class="model">{row.provider}{#if row.model}{` · ${modelLabel(row.model)}`}{/if}</span>
-              <span class="num">{tokens(row.input + row.output)} {row.input + row.output === 1 ? 'token' : 'tokens'}</span>
-              <span class="detail">{row.replies.toLocaleString('en-GB')} {row.replies === 1 ? 'reply' : 'replies'} · Input {tokens(row.input)} · Output {tokens(row.output)}</span>
-            </li>
-          {/each}
-        </ul>
-      {:else}
-        <p class="line">Gaffer made no model requests in this period.</p>
-      {/if}
-    </section>
-
-    <section class="sessions" data-usage-sessions aria-labelledby="usage-sessions">
-      <h2 id="usage-sessions">Sessions in this period</h2>
-      {#if !view.sessions.length}
-        <p class="line">No session reported tokens in this period.</p>
-      {:else if narrow}
-        <ul class="cards" aria-labelledby="usage-sessions">
-          {#each view.sessions as row (row.id)}
-            {@const href = sessionHref(row)}
-            {@const context = contextLeftText(row)}
-            <li class="card row" data-session={row.id}>
-              <p class="title">
-                {#if href}<a {href}>{sessionTitle(row, nameOf(row.tool))}</a>{:else}<span>{sessionTitle(row, nameOf(row.tool))}</span>{/if}
-                {#if row.factory}<span class="mark">Factory</span>{/if}
-              </p>
-              {#if row.archived}<p class="removed">Removed from history</p>{/if}
-              <p class="meta">{nameOf(row.tool)}{row.model ? ` · ${modelLabel(row.model)}` : ''}{row.host ? ` · ${row.host}` : ''}</p>
-              <dl>
-                <div><dt>Tokens</dt><dd class="num">{tokens(row.input + row.output)}</dd></div>
-                <div><dt>Context</dt><dd class="num">{context || '—'}</dd></div>
-                <div><dt>Last activity</dt><dd>{formatWhen(row.lastAt, timeZone, dateFormat)}</dd></div>
-              </dl>
-            </li>
-          {/each}
-        </ul>
-      {:else}
-        <div class="table-wrap">
-          <table aria-labelledby="usage-sessions">
-            <thead>
-              <tr><th scope="col">Session</th><th scope="col">Latest agent</th><th scope="col">Latest model</th><th scope="col">Machine</th><th scope="col" class="num">Tokens</th><th scope="col" class="num">Context left</th><th scope="col">Last activity</th></tr>
-            </thead>
-            <tbody>
-              {#each view.sessions as row (row.id)}
-                {@const href = sessionHref(row)}
-                <tr data-session={row.id}>
-                  <th scope="row" class="title">
-                    {#if href}<a {href}>{sessionTitle(row, nameOf(row.tool))}</a>{:else}<span>{sessionTitle(row, nameOf(row.tool))}</span>{/if}
-                    {#if row.factory}<span class="mark">Factory</span>{/if}
-                    {#if row.archived}<span class="removed">removed from history</span>{/if}
-                  </th>
-                  <td>{nameOf(row.tool)}</td>
-                  <td class="model">{modelLabel(row.model) || '—'}</td>
-                  <td>{row.host || '—'}</td>
-                  <td class="num">{tokens(row.input + row.output)}</td>
-                  <td class="num">{contextLeftText(row) || '—'}</td>
-                  <td class="when">{formatWhen(row.lastAt, timeZone, dateFormat)}</td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-        </div>
-      {/if}
-      {#if view.more}<p class="more">Showing the latest {view.sessions.length} sessions; more reported tokens in this period.</p>{/if}
-    </section>
-  </div>
-{/if}
-
-<p class="closing">Activity covers reports received from reet sessions. Counts are kept for 90 days. Plain terminals and usage while disconnected can leave gaps.</p>
-{/if}
-
-{#snippet activity(agent: UsageAnswer['agents'][number])}
-  {@const used = agentTokens(agent)}
-  <li data-usage-agent={agent.tool}>
-    <h3><AgentMark tool={agent.tool} size={18} /><span>{agent.name}</span></h3>
-    <div data-tokens>
-      {#if used.figure}<strong data-figure>{used.figure}</strong>{/if}
-      <p class="line">{used.line}</p>
-      {#if used.detail}<p class="detail">{used.detail}</p>{/if}
-      {#if used.cost}<p class="detail" data-cost>{used.cost}</p>{/if}
-      {#if used.note}<p class="detail" data-retired>{used.note}</p>{/if}
     </div>
-  </li>
-{/snippet}
+  {/if}
+
+  <PlanLimits rows={planRows} {machines} failed={machinesFailed} {checking} {now} oncheck={refresh => void loadPlans(refresh, true)} />
+
+  {#if answer && !nothing}
+    <div class="activity" class:dim={stale} aria-busy={loading}>
+      <UsageSessions sessions={row ? sessionsOf(answer.sessions, by, row.key) : answer.sessions} listed={answer.sessions.length} more={answer.more} only={row ? { by, name: row.name } : null}
+        {nameOf} {timeZone} {dateFormat} onclear={unpick} />
+      <p class="closing">These figures cover reports received from reet sessions. Counts are kept for 90 days. Plain terminals and usage while disconnected can leave gaps.</p>
+    </div>
+  {/if}
+
+  <ControllerSources {period} {range} {dateFormat} {cline} wanted={aim === VIEW_SECTIONS.sources} placed={Boolean((answer || failed) && (machines || machinesFailed))} {onsignedout} />
+</div>
 
 <style>
-  .periods { display: inline-flex; padding: 3px; gap: 2px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
-  .period { min-height: 36px; padding: 0 14px; border: 0; border-radius: 7px; background: none; color: var(--muted); font: 500 14px/1 var(--sans); cursor: pointer; white-space: nowrap; }
-  .period:hover { color: var(--ink); background: var(--tint); }
-  .period[aria-pressed=true] { background: var(--ink); color: var(--bg); }
-  .period:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  @media (pointer: coarse) { .period { min-height: 44px; } }
-
-  .totals { min-height: 1.5em; margin: -8px 0 20px; color: var(--ink); font: 500 1rem/1.5 var(--sans); font-variant-numeric: tabular-nums; }
-  .notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 20px; padding: 10px 12px; border: 1px solid var(--bad); border-radius: 8px; background: var(--card); }
-  .notice p { margin: 0; color: var(--bad); font-size: 14px; }
-  .body.dim { opacity: .6; }
-  h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font: 600 1.05rem/1.3 var(--sans); }
-  h3 { display: flex; align-items: center; gap: 8px; margin: 0; font: 600 1rem/1.3 var(--sans); }
-  .agents, .gaffer, .sessions { margin-bottom: 28px; }
-  .plan-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 12px; }
-  .card { min-width: 0; padding: 14px 16px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--card); }
-  .plan-card { display: grid; align-content: start; gap: 12px; }
-  .plan-card h2 { margin: 0; }
-  .plan { display: grid; gap: 6px; }
-  .who { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0; min-width: 0; }
-  .account { min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
-  .pill { flex: none; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 14px; line-height: 20px; }
-  .windows { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-  .windows li { display: grid; gap: 4px; }
-  .words { font-size: 14px; font-variant-numeric: tabular-nums; }
-  .meter { display: block; height: 4px; border-radius: 4px; background: var(--line); overflow: hidden; }
-  .meter > span { display: block; height: 100%; border-radius: 4px; background: var(--good); }
-  .windows li.low .words { color: var(--warn); font-weight: 600; }
-  .windows li.low .meter > span { background: var(--warn); }
-  .plan.stale .words, .windows li.expired .words { color: var(--muted); font-weight: 500; }
-  .plan.stale .meter > span, .windows li.expired .meter > span { background: var(--muted); }
-  .source, .why, .detail, .more, .removed { margin: 0; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
-  .why { color: var(--ink); }
-  .why.muted { color: var(--muted); }
-  .line { margin: 0; font-variant-numeric: tabular-nums; }
-  .muted { color: var(--muted); }
-
-  .models { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
-  .models li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; }
-  .models .model { min-width: 0; overflow-wrap: anywhere; }
+  .nothing { display: grid; justify-items: start; gap: 12px; margin-bottom: 28px; padding: 20px; }
+  .nothing p { margin: 0; }
+  /* The dates alone, after a first read that failed. */
+  div:not(.nothing) > .detail { margin-bottom: 28px; }
+  .dim { opacity: .6; }
+  .models { display: grid; margin: 0; padding: 0; list-style: none; }
+  .models li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 12px 16px; }
+  .models li + li { border-top: 1px solid var(--line-soft); }
+  .model { min-width: 0; font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
+  .models .num { font-size: 14px; }
   .models .detail { grid-column: 1 / -1; font-variant-numeric: tabular-nums; }
-  .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .closing { max-width: 72ch; margin: -12px 0 28px; color: var(--muted); font-size: 14px; line-height: 1.55; }
 
-  .table-wrap { overflow-x: auto; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--card); }
-  table { width: 100%; border-collapse: collapse; font-size: 14px; }
-  thead th { padding: 10px 12px; border-bottom: 1px solid var(--line); color: var(--muted); font-weight: 600; text-align: left; white-space: nowrap; }
-  thead th.num { text-align: right; }
-  tbody th, tbody td { padding: 10px 12px; border-bottom: 1px solid var(--line-soft); vertical-align: top; text-align: left; font-weight: 400; }
-  tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
-  tbody td.num { text-align: right; }
-  .title { min-width: 9rem; overflow-wrap: anywhere; font-weight: 500; }
-  td.model { white-space: nowrap; color: var(--muted); }
-  td.when { min-width: 7rem; color: var(--muted); }
-  .title a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
-  .title a:hover { text-decoration-color: currentColor; }
-  .title a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
-  .mark { display: inline-block; margin-left: 6px; padding: 0 7px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 14px; line-height: 20px; font-weight: 500; vertical-align: 1px; }
-  .title .removed { display: block; font-weight: 400; }
+  /* What the parts in ./usage and the controller's three sources share: one card, one table, one meter. */
+  :where(.usage) :global {
+    section { margin-bottom: 28px; }
+    .panel { min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+    .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: 40px; margin: 0 0 8px; }
+    h2 { margin: 0; font: 600 1.05rem/1.3 var(--sans); scroll-margin-top: 16px; }
+    h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; margin: 0; font: 600 14px/1.5 var(--sans); overflow-wrap: anywhere; }
+    h4 { display: flex; align-items: baseline; gap: 8px; margin: 20px 0 8px; font: 600 14px/1.3 var(--sans); }
+    .intro { margin: -4px 0 12px; color: var(--muted); font-size: 14px; }
+    .detail { margin: 0; color: var(--muted); font-size: 14px; font-weight: 400; overflow-wrap: anywhere; }
+    .line { margin: 0; padding: 14px 16px; font-size: 14px; }
+    .muted { color: var(--muted); }
+    .bad { color: var(--bad); }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-  .cards { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
-  .row .title { margin: 0; min-width: 0; }
-  .row .title a { display: inline-flex; align-items: center; min-height: 44px; }
-  .row .meta { margin: 2px 0 0; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
-  .row dl { display: grid; grid-template-columns: repeat(3, minmax(0, auto)); justify-content: space-between; gap: 8px 12px; margin: 10px 0 0; }
-  .row dl div { min-width: 0; }
-  .row dt { color: var(--muted); font-size: 14px; }
-  .row dd { margin: 0; font-size: 14px; font-variant-numeric: tabular-nums; text-align: left; white-space: normal; }
+    .periods { display: inline-flex; flex-wrap: wrap; max-width: 100%; padding: 3px; gap: 2px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+    .period { min-height: 36px; padding: 0 14px; border: 0; border-radius: 7px; background: none; color: var(--muted); font: 500 14px/1 var(--sans); cursor: pointer; white-space: nowrap; }
+    .period:hover { color: var(--ink); background: var(--tint); }
+    .period[aria-pressed=true] { background: var(--ink); color: var(--bg); }
 
-  .range-tools, .plan-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 0 0 16px; }
-  .range-tools p, .plan-heading p, .source-intro { margin: 0; color: var(--muted); font-size: 14px; }
-  .source-intro { margin-bottom: 16px; }
-  .plan-heading button, .inactive summary, .trend summary { min-height: 44px; }
-  .agent-rows { list-style: none; padding: 0; margin: 0; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--card); }
-  .agent-rows li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 8px 14px; align-items: start; padding: 10px 14px; }
-  .agent-rows li + li { border-top: 1px solid var(--line-soft); }
-  .agent-rows strong { font-variant-numeric: tabular-nums; }
-  .inactive { margin: 6px 0 0; }
-  .inactive summary, .trend summary { align-content: center; cursor: pointer; }
-  .trend { margin: 0 0 12px; }
-  .trend table { max-width: 640px; }
-  .bar-cell { width: 40%; }
-  .day-bar { display: block; height: 8px; border-radius: 4px; background: var(--accent); }
-  .closing { max-width: 72ch; margin: 8px 0 0; color: var(--muted); font-size: 14px; line-height: 1.55; }
-  @media (max-width: 420px) { .row dl { grid-template-columns: 1fr 1fr; } }
+    .notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 16px; padding: 10px 12px; border: 1px solid var(--bad); border-radius: 8px; background: var(--card); }
+    .notice p { margin: 0; color: var(--bad); font-size: 14px; }
+
+    .meter { display: block; height: 4px; border-radius: 4px; background: var(--line); overflow: hidden; }
+    .meter > span { display: block; height: 100%; border-radius: 4px; }
+
+    .table-wrap { overflow-x: auto; }
+    .table-wrap.boxed { border: 1px solid var(--line-soft); border-radius: 8px; }
+    .boxed tbody th { min-width: 116px; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    thead th { padding: 10px 16px; border-bottom: 1px solid var(--line); color: var(--muted); font-weight: 600; text-align: left; white-space: nowrap; }
+    tbody th, tbody td { padding: 12px 16px; border-bottom: 1px solid var(--line-soft); font-weight: 400; text-align: left; vertical-align: top; }
+    tbody tr:last-child > * { border-bottom: 0; }
+    th.num, td.num { text-align: right; }
+
+    .cards { margin: 0; padding: 0; list-style: none; }
+    .cards li { min-width: 0; padding: 12px 16px 14px; }
+    .cards li + li { border-top: 1px solid var(--line-soft); }
+    .cards dl { display: grid; gap: 8px 12px; margin: 8px 0 0; font-size: 14px; }
+    .cards dt { color: var(--muted); }
+    .cards dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
+    /* What there is nothing to show for, and why. */
+    .reasons { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line-soft); color: var(--muted); font-size: 14px; }
+    .reasons li { display: flex; flex-wrap: wrap; gap: 0 8px; padding: 10px 16px; overflow-wrap: anywhere; }
+    .reasons li + li { padding-top: 0; }
+    .reasons strong { font-weight: 600; }
+
+    .source p { margin: 0; font-size: 14px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .failed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+    .btn[aria-disabled=true] { opacity: .6; cursor: progress; }
+    @media (pointer: coarse) { .period, .btn { min-height: 44px; } }
+    @media (max-width: 360px) { .period { padding: 0 9px; } }
+  }
 </style>

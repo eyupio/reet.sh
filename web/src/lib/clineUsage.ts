@@ -1,6 +1,8 @@
-// The Cline usage page's words: the range of days read, the totals, the model
-// labels and the sentences for an empty history or skipped records. Pure so the
-// page and its unit test share one wording.
+// The words of Cline's row on the Usage page: the range of days read, the
+// totals, the model labels and the sentences for an empty history or skipped
+// records. Pure so the row and its unit test share one wording.
+import { dayLabel } from './time'
+
 export const UNKNOWN_MODEL = 'Unknown model'
 
 export type ClineTotals = { input: number; output: number; cacheWrite: number; cacheRead: number; total: number }
@@ -23,16 +25,10 @@ export function modelLabel(model: string | undefined): string {
   return model && model.trim() ? model : UNKNOWN_MODEL
 }
 
-/** A YYYY-MM-DD day as "27 Nov 2026". The Opencode page uses it too. */
-export function dayLabel(date: string): string {
-  const [year, month, day] = date.split('-').map(Number)
-  if (!year || !month || !day) return date
-  return new Date(Date.UTC(year, month - 1, day)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
-}
-
-export function rangeSentence(report: ClineUsage): string {
+export function rangeSentence(report: ClineUsage, dateFormat?: string): string {
   if (!report.from || !report.to) return ''
-  return report.from === report.to ? dayLabel(report.from) : `${dayLabel(report.from)} to ${dayLabel(report.to)}`
+  const first = dayLabel(report.from, 'UTC', dateFormat, true)
+  return report.from === report.to ? first : `${first} to ${dayLabel(report.to, 'UTC', dateFormat, true)}`
 }
 
 export function totalsLine(report: ClineUsage): string {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatWhen } from './time'
+  import { dayLabel, formatWhen } from './time'
   import { gafferAnimations, gafferCompact } from './gafferMotion'
   import { onMount } from 'svelte'
   import CollectionPanel from './CollectionPanel.svelte'
@@ -346,20 +346,6 @@
     tokenSearch = ''
     tokenScope = 'all'
   }
-
-  function sampleDate(): string {
-    const opts: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', year: 'numeric' }
-    if (profileForm.timezone) opts.timeZone = profileForm.timezone
-    const d = new Date()
-    try {
-      if (profileForm.dateFormat === 'dmy') return d.toLocaleDateString('en-GB', opts)
-      if (profileForm.dateFormat === 'mdy') return d.toLocaleDateString('en-US', opts)
-      if (profileForm.dateFormat === 'ymd') return d.toLocaleDateString('sv-SE', opts)
-      return d.toLocaleDateString(undefined, opts)
-    } catch {
-      return d.toLocaleDateString(undefined, opts)
-    }
-  }
 </script>
 
 {#snippet tokenForm()}
@@ -436,7 +422,7 @@
                 <option value="mdy">Month, day, year</option>
                 <option value="ymd">Year, month, day</option>
               </select>
-              <small>Today reads {sampleDate()}.</small>
+              <small>Today reads {dayLabel(Date.now(), profileForm.timezone, profileForm.dateFormat, true)}.</small>
             </label>
           </div>
         </fieldset>

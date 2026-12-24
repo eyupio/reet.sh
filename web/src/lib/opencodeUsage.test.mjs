@@ -5,9 +5,8 @@ import ts from 'typescript'
 
 const compile = file => ts.transpileModule(readFileSync(new URL(file, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
 const url = code => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`
-// opencodeUsage.ts shares the day wording with the Cline page, whose module has no imports.
-const u = await import(url(compile('./opencodeUsage.ts').replace("'./clineUsage'", JSON.stringify(url(compile('./clineUsage.ts'))))))
-const { dayLabel } = await import(url(compile('./clineUsage.ts')))
+// opencodeUsage.ts takes its dates from time.ts, which has no imports.
+const u = await import(url(compile('./opencodeUsage.ts').replace("'./time'", JSON.stringify(url(compile('./time.ts'))))))
 
 const tokens = (over = {}) => ({ input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, ...over })
 
@@ -23,10 +22,10 @@ test('small costs keep their decimals and empty costs are zero', () => {
   assert.equal(u.money(null), '$0.00')
 })
 
-test('a day is written in UTC and a range names its first and last day', () => {
-  assert.equal(dayLabel('2026-11-27'), '27 Nov 2026')
-  assert.equal(u.rangeLabel(Date.UTC(2026, 10, 27), Date.UTC(2026, 10, 28)), '27 Nov 2026 to 28 Nov 2026')
-  assert.equal(u.rangeLabel(Date.UTC(2026, 10, 27), Date.UTC(2026, 10, 27, 23)), '27 Nov 2026')
+test('a range names its first and last day, in the person’s zone and order', () => {
+  assert.equal(u.rangeLabel(Date.UTC(2026, 10, 27), Date.UTC(2026, 10, 28), 'UTC', 'dmy'), '27 Nov 2026 to 28 Nov 2026')
+  assert.equal(u.rangeLabel(Date.UTC(2026, 10, 27), Date.UTC(2026, 10, 28), 'America/New_York', 'mdy'), 'Nov 26, 2026 to Nov 27, 2026')
+  assert.equal(u.rangeLabel(Date.UTC(2026, 10, 27), Date.UTC(2026, 10, 27, 23), 'UTC', 'dmy'), '27 Nov 2026')
   assert.equal(u.rangeLabel(0, 0), '')
 })
 
@@ -36,7 +35,7 @@ test('the summary line gives the tokens, the stored cost and the days covered', 
     days: [{ date: '2026-11-27' }, { date: '2026-11-28' }], models: [],
     tokens: tokens({ input: 15, output: 8, reasoning: 2, cacheRead: 3, cacheWrite: 1 }), cost: 1.5, messages: 3, skipped: 0,
   }
-  assert.equal(u.summaryLine(usage), '29 tokens · $1.50 across 2 days, 27 Nov 2026 to 28 Nov 2026')
+  assert.equal(u.summaryLine(usage, 'UTC', 'dmy'), '29 tokens · $1.50 across 2 days, 27 Nov 2026 to 28 Nov 2026')
   assert.equal(u.summaryLine({ ...usage, messages: 0 }), '')
 })
 

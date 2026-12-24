@@ -269,6 +269,7 @@ func newServer(st *store.Store, f meta.Fetcher, token string, opts ...Option) *s
 		skillCopyRunning: map[int64]bool{}, skillCopyAgain: map[int64]bool{},
 		originalTTL: skillOriginalTTL,
 	}
+	s.sessionStarts.images.open(st.Path(), &s.sessionStarts)
 	s.refreshHosted = st.RefreshHostedSkillFor
 	for _, opt := range opts {
 		opt(s)

@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/auth"
-	"github.com/eyupio/reet.sh/internal/notify"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
@@ -75,7 +74,6 @@ func TestALookupByIdStillFindsAVM(t *testing.T) {
 	}
 
 	// A VM that stays away is not reported as a machine offline.
-	srv.s.notify = &notify.Service{Store: st}
 	if _, err := st.BeginRemoteConnectionFor(uid, vm.ID, terminalbroker.ID(), terminalproto.Capabilities{ProtocolVersion: 1, OS: "linux", OSUser: "test", TerminalEnabled: true, TerminalControl: true, HealthEnabled: true, Readiness: terminalproto.Ready}); err != nil {
 		t.Fatal(err)
 	}

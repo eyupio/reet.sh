@@ -61,9 +61,10 @@ try {
 
  // Setups with none saved: the steps lead; how they are stored is there when wanted.
  if (run('setups')) {
-  const {context,page} = await open({width:1440})
-  await page.goto(`${base}/profiles`)
-  await expect(page.getByRole('heading',{name:'No setups yet.'})).toBeVisible()
+  const {context,page} = await open({width:1440,terminalStatus:active})
+  await page.goto(`${base}/profiles?tab=command-line`)
+  await expect(page.getByRole('tab')).toHaveCount(3)
+  await expect(page.getByText('No setups from the command line yet.')).toBeVisible()
   await expect(page.getByText('reet setup profile save work')).toBeVisible()
   await expect(page.getByText(/The synced profile is metadata/)).toBeHidden()
   await page.getByText('How setups are stored',{exact:true}).click()

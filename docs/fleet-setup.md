@@ -148,8 +148,20 @@ viewer can save one, list them and delete them.
 
 The controller also remembers how each enrolled machine stood the last time it was compared with the setup (table
 `setup_saved_machines`: `same`, `differs`, or `left_out` with the code that says why it was not checked). Saving writes
-the machines of the review it was saved from, and the machine it was read from as `same`; saving over a name starts
-again from that review. Every review of a saved setup updates the machines it reviewed. Nothing compares on a timer.
+the machines of the review it was saved from, and the machine it was read from as `same`; saving over a name leaves
+every machine it remembered `left_out` with the code `saved_over` and no `checkedAt`, apart from those the new review
+answers, so none of them counts as new. Every review of a saved setup updates the machines it reviewed. Nothing compares on a timer.
+`checkedAt` is when that review began. One from before the setup's `updatedAt` was made against files it no longer
+holds, so the Setups page shows that machine as not checked. A machine keeps its newest answer: a review that began
+before the one remembered, and answers after it, changes nothing. An answer dated later than now (the
+server's clock stepped back) gives way to a new one.
+
+A copy or an undo that may have changed a machine ends what every saved setup of that person remembered of it: each
+answer becomes `left_out` with the code `files_changed`, and its `checkedAt` is when the copy or the undo ended. That
+is a copy that was applied, one that failed after it was sent, one skipped or abandoned after its answer was lost, one
+the controller stopped in the middle of, and an undo that finished, stopped part way or lost its answer. A machine the
+copy never reached keeps its answer, and so does one that refused an undo. A setup with no answer for the machine keeps
+having none, so a new machine stays new. The next review of that machine answers for it again.
 
 A machine's read must fit in one control message: about 60 KB of instruction and settings
 text in all. When it does not, the largest file is left out (reason `too_large`) until the rest fits, so one large file
@@ -167,26 +179,43 @@ Open **Setups** and press **Copy to other machines**. You need a signed-in accou
 1. Choose the machine under **Copy from** and press **Read setup**. Nothing is written. With one machine and no other
    to copy to, its setup can still be read and saved. A saved setup is chosen from the
    same list (under **Saved setups**, above **Machines**) and reviewed with **Review setup**; the machine it came from
-   does not need to be online. **Copy to machines** on a saved setup on the Setups page opens the dialog on it.
+   does not need to be online. **Copy to…** beside a saved setup on the Setups page opens the dialog on it.
 2. Check what would be copied (each file by its plain name and size), then each other machine: **Ready** machines list every
    file as Create, Merge, Unchanged or Blocked, the settings fields that change and the instruction lines added and
    removed. **Already the same** and **Left out** machines say why. A machine where the copy would let agents do more
    without asking carries a warning that names what widens. What counts: Claude Code permissions; Codex approval_policy,
    sandbox_mode and tools; OpenCode permission, share, instructions, default_agent, autoupdate and its provider lists.
    To keep the setup, type a name under **Save this setup on the controller** and press **Save setup**. The review stays
-   open, so you can still start a copy. The Setups page lists saved setups above the profiles, each with where and when
-   it was read, its number of files and **Delete**, which asks first. Deleting one does not change any machine. Under each
-   it says on how many machines it is the same, which differ and which were not checked. **Compare with machines**
-   reviews it against every machine and updates that line; **Review and copy** beside a differing machine opens the dialog
-   on that machine alone. A copy made from a saved setup compares again when its dialog is closed.
+   open, so you can still start a copy.
 3. Tick the machines (ready ones start ticked) and put them in order with the arrows, or **Leave out** the ones you don't
    want. Press **Copy to N machines**.
 4. The question names the source machine and when it was read, and each machine in order with what happens to it. It asks
    you to type `copy` only when a chosen machine would widen what agents may do.
 5. Follow the copy. On a failure it stops: **Retry**, **Skip and continue** or **Abandon copy**. Each finished machine has
    **Undo copy**, which puts back the files from the machine's rollback copy, or says that a file changed since and leaves
-   everything as it is. If you reload the page the copy in progress is offered again. Past copies are listed on the
-   Setups page under **Recent copies**, newest first, from any browser: **Open** one to follow it or undo a machine.
+   everything as it is. If you reload the page the copy in progress is offered again.
+
+The page itself has three tabs, and the address keeps the open one (`?tab=copies`, `?tab=command-line`). It opens on
+**Saved setups**, unless you have none and the command line has some. Without accounts, for a viewer, and while the server's
+remote terminals are off (its default), it is only what came from the command line, with no tabs; with them off the page
+says that saved setups and recent copies need them.
+
+**Save a setup**, at the top of the page, keeps one machine's setup without starting a copy, in three steps: the machine
+(one that can't be read is listed with why), what to keep (each file with its size, all ticked), and a name. Only that
+machine is read. Saving under a name already in use is refused until you press **Save over it**. The last step offers
+**Copy to other machines**, and the page compares the new setup with your machines when the dialog closes.
+
+- **Saved setups**: each with where and when it was read, its number of files and how each machine stood when it was last
+  compared, with how long ago that was. A machine that `matches` or `differs` did so then; one that is `not checked` says
+  why. **Compare again** asks every machine. **Review** beside a machine opens the dialog on that machine alone. A copy
+  made from a saved setup compares that setup again when its dialog is closed; every other setup says of the machine
+  that its files may have changed since, and so does every setup after an undo, until you compare it. The ⋯ menu shows what
+  is inside (file names and sizes, never the text), renames the setup, offers it to new machines, one setup at a time,
+  and deletes it, which asks first and changes no machine. A setup that is offered lists each new machine until it has
+  been compared or copied to, and a line above the tabs names those machines on every tab, with a **Review** of them all.
+- **Recent copies**: past copies, newest first, from any browser. **Open** one to follow it or undo a machine.
+- **From the command line**: what `reet setup profile push` keeps, as a table, with the command that makes one. Choose a
+  name for its contents, restore commands, revisions and exclusions.
 
 ## HTTP API
 
@@ -204,6 +233,10 @@ source, so the machine the setup came from is reviewed like any other; `source` 
 and an empty `agentId`. A saved setup is checked again as a read is: a `422 setup_saved_invalid` says it holds
 something this version of reet won't copy, and `404 setup_saved_not_found` that it is gone. `targets` is optional;
 without it every enrolled machine except the source is reviewed (at most 100).
+
+`"compare": true`, only with `savedId` (`400 setup_request_invalid` otherwise), asks how the machines stand against the
+saved setup and remembers it. No review is held, so the one a person has open stays good, and the answer has no
+`readId` or `expiresAt`. The page's **Compare** sends it.
 
 Response `200`:
 
@@ -247,7 +280,7 @@ Errors: `404 machine_not_found`; `409 setup_unsupported`, `setup_offline`,
 `413 setup_too_large`; `422 setup_credential` (names the file and agent);
 `502 setup_read_invalid`, `setup_failed`; `504 setup_timed_out`.
 
-### `POST /api/v2/setup/saved`, `GET /api/v2/setup/saved`, `DELETE /api/v2/setup/saved/{id}`
+### `POST /api/v2/setup/saved`, `GET /api/v2/setup/saved`, `PATCH` and `DELETE /api/v2/setup/saved/{id}`
 
 `POST` keeps a held review under a name. Request: `{"readId": "...", "name": "work", "replace": false}`. Response `201`:
 a saved setup, with the names and sizes of its files and never their text.
@@ -259,10 +292,15 @@ a saved setup, with the names and sizes of its files and never their text.
  "machines": [{"agentId": "...", "host": "laptop", "state": "differs", "code": "", "checkedAt": 1764000000000}]}
 ```
 
-`machines` lists enrolled machines only; `state` is `same`, `differs` or `left_out`.
+`machines` lists enrolled machines only; `state` is `same`, `differs` or `left_out`. The `code` of one left out is that
+of the review, `files_changed` when a copy or an undo may have changed the machine since it was compared (`checkedAt`
+is then when that was), or `saved_over` when the setup was saved over and the machine has not been compared since (there
+is then no `checkedAt`).
 
 `replace: true` overwrites the saved setup of that name (compared without regard to case) and keeps its id. The review
-stays held. `GET` answers `{"saved": [...]}`, newest first. `DELETE` answers `204`. Errors: `410 setup_read_expired`,
+stays held. `GET` answers `{"saved": [...]}`, newest first. `PATCH` takes exactly one of `{"name": "..."}`, which
+renames the saved setup, and `{"forNewMachines": true}`, which offers it to new machines (or stops with `false`), and
+answers the saved setup; both or neither is `400 setup_request_invalid`. `DELETE` answers `204`. Errors: `410 setup_read_expired`,
 `409 setup_saved_exists` (a name already in use and no `replace`), `409 setup_saved_limit` (the account already has 50
 saved setups and this would be a new one), `422 setup_saved_name` (no name, or more than 64
 characters) and `404 setup_saved_not_found`.

@@ -1,0 +1,1 @@
+- **Skill insights sits with Skills & tools**: it says so, and its content is as wide as its header.

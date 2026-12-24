@@ -132,7 +132,7 @@ func TestAVMWithoutItsSkillsWaitsForAnAnswer(t *testing.T) {
 		if starts, _ := out["starts"].([]any); len(starts) != 1 || !strings.Contains(raw, `"pause":{"kind":"skills","sentence":"Its skills had not arrived.","until":`) || strings.Contains(raw, launchTestPrompt) {
 			t.Errorf("the listing: %s", raw)
 		}
-		// They came after all: what was asked stays asked.
+		// They came after all: what was asked stays asked, and the answer finds them.
 		f.reportsSkills(t, f.onlyVM(t))
 		time.Sleep(30 * time.Millisecond)
 		b.pausesOn(t, id, "skills", missing, "machine done, code done, skills paused, agent waiting")
@@ -140,10 +140,10 @@ func TestAVMWithoutItsSkillsWaitsForAnAnswer(t *testing.T) {
 			t.Fatalf("it started before it was answered: %+v", creates)
 		}
 		status, view, raw := b.replies(t, id, "skills")
-		if status != http.StatusOK || view.Pause != nil || !strings.Contains(stepsOf(view), "skills skipped timed, agent") || view.Launch != nil {
+		if status != http.StatusOK || view.Pause != nil || !strings.Contains(stepsOf(view), "skills done timed, agent") || view.Launch != nil {
 			t.Fatal(status, raw)
 		}
-		if got := b.startEnds(t, id); got.State != "started" || !strings.Contains(stepsOf(got), "skills skipped timed, agent done") {
+		if got := b.startEnds(t, id); got.State != "started" || !strings.Contains(stepsOf(got), "skills done timed, agent done") {
 			t.Fatalf("once answered: %+v", got)
 		}
 		if creates := f.createsSent(); len(creates) != 1 {
@@ -199,10 +199,11 @@ func TestAVMWithoutItsSkillsWaitsForAnAnswer(t *testing.T) {
 		}
 		f.reportsSkills(t, vm)
 		id := plan.launch.RequestID
-		if _, _, err := f.srv.s.holdStart(f.uid, sessionStartInput{RequestID: id, By: "browser"}, plan); err != nil {
+		if _, _, err := f.srv.s.hold(f.uid, heldStart{in: sessionStartInput{RequestID: id, By: "browser"}, plan: plan, created: time.Now().Add(-time.Minute)}); err != nil {
 			t.Fatal(err)
 		}
-		if got := f.browser().startEnds(t, id); got.State != "started" || strings.ReplaceAll(stepsOf(got), " timed", "") != "machine done, code done, skills done, agent done" {
+		// Nothing had to be waited for, so only the agent says how long it took.
+		if got := f.browser().startEnds(t, id); got.State != "started" || stepsOf(got) != "machine done, code done, skills done, agent done timed" {
 			t.Fatalf("the start: %+v", got)
 		}
 	})
@@ -384,7 +385,7 @@ func TestNothingIsAskedThatNoAnswerSettles(t *testing.T) {
 		if status, _, raw := b.replies(t, id, "skills"); status != http.StatusOK {
 			t.Fatal(status, raw)
 		}
-		failed(t, f, id, "", "terminal machine is reconnecting; retry after it reconnects", "machine done, code done, skills skipped, agent failed")
+		failed(t, f, id, "machine_unavailable", "That machine is reconnecting. Try again in a moment.", "machine done, code done, skills skipped, agent failed")
 	})
 	t.Run("a stop that came first", func(t *testing.T) {
 		f := serverStarts(t, vmCloneHost{})

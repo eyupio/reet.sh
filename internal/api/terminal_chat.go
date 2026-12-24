@@ -488,6 +488,11 @@ func (s *server) terminalChatPreview(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	writeImage(w, mime, data)
+}
+
+// writeImage answers with an image that a person or an agent sent, as nothing but an image.
+func writeImage(w http.ResponseWriter, mime string, data []byte) {
 	w.Header().Set("Content-Type", mime)
 	w.Header().Set("Content-Disposition", "inline")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")

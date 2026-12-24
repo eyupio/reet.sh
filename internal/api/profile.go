@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -132,6 +133,7 @@ func (s *server) profileSave(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	before := profile
 	// Check the launch defaults as they will be stored: the incoming values
 	// plus the saved row. A refused save changes nothing, including fields it
 	// did not touch. Rows written before these rules may still hold a model
@@ -302,6 +304,17 @@ func (s *server) profileSave(w http.ResponseWriter, r *http.Request) {
 			profile.ChatAgents[tool] = on
 		}
 		detail["chatAgents"] = *in.ChatAgents
+	}
+	if user.Role == "viewer" {
+		// Its page sends the whole form, so only a value that would change is refused.
+		looks := before
+		looks.Theme, looks.Timezone, looks.DateFormat = profile.Theme, profile.Timezone, profile.DateFormat
+		looks.ShelfView, looks.CardsExpanded = profile.ShelfView, profile.CardsExpanded
+		looks.GafferAnimations, looks.GafferCompact = profile.GafferAnimations, profile.GafferCompact
+		if !reflect.DeepEqual(looks, profile) {
+			writeErr(w, http.StatusForbidden, "read-only accounts can change how reet looks to them, but not the settings for sessions, the Factory or publishing")
+			return
+		}
 	}
 	// Nothing is refused from here on, so the name and the profile are saved together.
 	if name != user.Name {

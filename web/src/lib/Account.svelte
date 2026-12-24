@@ -375,7 +375,7 @@
         <button type="submit" form="profile-form" class="btn primary" disabled={busy === 'profile'}>{busy === 'profile' ? 'Saving…' : 'Save profile'}</button>
       {/snippet}
       {#snippet toolbar()}
-        <p class="note">These preferences apply to your account and follow you across browsers.</p>
+        <p class="note">These preferences apply to your account and follow you across browsers. {#if !canWrite}This account is read-only, so only Appearance can be changed.{/if}</p>
       {/snippet}
       <form id="profile-form" class="profile-form" onsubmit={save}>
         <fieldset>
@@ -426,7 +426,7 @@
             </label>
           </div>
         </fieldset>
-        <fieldset>
+        <fieldset disabled={!canWrite}>
           <legend>Terminal and Factory</legend>
           <div class="grid2">
             <label class="wide"><span>When stopping a terminal session</span>
@@ -443,7 +443,7 @@
             </label>
           </div>
         </fieldset>
-        <fieldset>
+        <fieldset disabled={!canWrite}>
           <legend>Publishing</legend>
           <div class="grid2">
             <div class="wide field"><span>Your skill name prefix</span>

@@ -674,6 +674,13 @@ func (b *Broker) peer(uid int64, agent string, ready bool) (*Peer, error) {
 	}
 	return p, nil
 }
+
+// Connected reports whether the machine has a control connection, ready for requests or not.
+func (b *Broker) Connected(uid int64, agent string) bool {
+	_, err := b.peer(uid, agent, false)
+	return err == nil
+}
+
 func (b *Broker) Ready(uid int64, agent string) bool {
 	_, err := b.peer(uid, agent, true)
 	return err == nil

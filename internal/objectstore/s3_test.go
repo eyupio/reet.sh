@@ -76,3 +76,26 @@ func TestNewRejectsIncompleteConfig(t *testing.T) {
 }
 
 func boolPtr(value bool) *bool { return &value }
+
+// A store that names no length for an object too large to read is refused, not cut short.
+func TestGetRefusesAnObjectItCannotReadWhole(t *testing.T) {
+	size := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.(http.Flusher).Flush() // so that the answer names no length
+		_, _ = w.Write(bytes.Repeat([]byte("x"), size))
+	}))
+	defer server.Close()
+	client, err := New(Config{Endpoint: server.URL, Bucket: "bucket", AccessKey: "key", SecretKey: "secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.maxObject = 64
+	size = 64
+	if body, err := client.Get(context.Background(), "just-fits"); err != nil || len(body) != size {
+		t.Fatalf("an object of the largest size: %d bytes, %v", len(body), err)
+	}
+	size = 65
+	if body, err := client.Get(context.Background(), "too-large"); err == nil || !strings.Contains(err.Error(), "larger than this build can read") {
+		t.Fatalf("one byte more: %d bytes, %v", len(body), err)
+	}
+}

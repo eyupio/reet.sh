@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
@@ -38,7 +39,7 @@ func (s *server) messageStart(uid int64, id string, m startMessage) (startView, 
 	if err != nil && err != errStartEnded {
 		return startView{}, err
 	}
-	return s.startViewOf(&h, false), err
+	return s.startViewOf(uid, &h, false), err
 }
 
 // holdMessage is messageStart for the start under key. Whether m is in time is decided under the lock that sendMessages
@@ -68,6 +69,7 @@ func (r *sessionStarts) holdMessage(key string, m startMessage) (heldStart, erro
 // refuses stays with the start and does not hold back the next.
 func (s *server) sendMessages(ctx context.Context, uid int64, key string, out startOutcome) {
 	session, _ := out.session["id"].(string)
+	there := time.Now()
 	last, refused := "", error(nil) // the id of the one that was sent last, and what the queue said to it
 	for {
 		var next startMessage
@@ -84,7 +86,8 @@ func (s *server) sendMessages(ctx context.Context, uid int64, key string, out st
 					return
 				}
 			}
-			h.phase, h.session, h.applied, h.already = startStarted, out.session, out.applied, out.already
+			// The time that the messages took is not the start's.
+			h.phase, h.ended, h.session, h.applied, h.already = startStarted, there, out.session, out.applied, out.already
 		})
 		if next.ID == "" {
 			return

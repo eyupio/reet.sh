@@ -658,6 +658,12 @@ func pauseWork(ctx context.Context, tx *sql.Tx, gaffer int) ([]string, error) {
 			return nil, err
 		}
 		const active = `batch_id IN(SELECT id FROM setup_batches WHERE state IN('pending','running','stopped'))`
+		// A copy that was out when the backup was made may have changed its machine.
+		if tableExists(ctx, tx, "setup_saved_machines") {
+			if err := setupMachinesChangedTx(tx, `(state='running' OR `+setupAnswerLostSQL+`) AND `+active); err != nil {
+				return nil, err
+			}
+		}
 		for _, stmt := range []string{
 			`UPDATE setup_batch_members SET state='skipped',code='` + PausedByRestore + `',updated_at=? WHERE state IN('pending','running','failed') AND ` + active,
 			`UPDATE setup_batches SET state='abandoned',updated_at=? WHERE state IN('pending','running','stopped')`,

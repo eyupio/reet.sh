@@ -62,7 +62,7 @@ func (s *server) retryStart(uid int64, id, requestID, from string) (startView, b
 	if err != nil {
 		return startView{}, false, startNotTaken(err)
 	}
-	return s.startViewOf(&h, false), fresh, nil
+	return s.startViewOf(uid, &h, false), fresh, nil
 }
 
 // planRetry is the start that tries old again under requestID, planned from as far as old got. It holds what old was

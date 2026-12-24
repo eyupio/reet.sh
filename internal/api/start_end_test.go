@@ -1,16 +1,20 @@
 package api
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/auth"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
@@ -603,6 +607,24 @@ func TestAStopThatCannotLookForItsVMNamesIt(t *testing.T) {
 			stopped(t, f, id)
 		})
 	}
+	t.Run("what the Factory works on cannot be read", func(t *testing.T) {
+		f := skillsVMFixture(t)
+		b := f.browser()
+		id := b.startBegins(t, f.agent, inVM())
+		b.startAt(t, id, stageSkills)
+		db, err := sql.Open("sqlite", "file:"+filepath.Join(f.st.Path(), "reet.db")+"?_pragma=busy_timeout(5000)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if _, err := db.Exec(`ALTER TABLE gaffer_outcomes RENAME TO unreadable`); err != nil {
+			t.Fatal(err)
+		}
+		b.stopBegins(t, id)
+		if got, want := b.stopEnds(t, id), f.vmAsked(t)+" is still on studio: destroy it on Machines."; got.Sentence != want || len(f.ended()) != 0 {
+			t.Fatalf("the start: %+v, ended %+v\nwant %q", got, f.ended(), want)
+		}
+	})
 }
 
 func TestAStoppedMCPStartSaysSo(t *testing.T) {
@@ -917,4 +939,151 @@ func TestAStopAndTheLaunchNeverBothWin(t *testing.T) {
 		}
 	}
 	t.Logf("%d of 200 stops were in time", stops)
+}
+
+// deletesAccount has another owner delete the fixture's account.
+func (f *browseAPI) deletesAccount(t *testing.T) {
+	t.Helper()
+	owner, err := f.st.CreateUser("starts-owner@example.test", "Owner", "owner", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.UpdateUserRole(f.uid, "member"); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, raw := f.browser().do(t, terminalLogin(t, f.st, owner.ID), "DELETE", "/api/v2/admin/users?id="+strconv.FormatInt(f.uid, 10), ""); code != http.StatusNoContent {
+		t.Fatal(code, raw)
+	}
+}
+
+// Everything that a start holds goes with its account: nobody can read it, stop it or dismiss it any more.
+func TestDeletingAnAccountTakesItsStarts(t *testing.T) {
+	gone := func(t *testing.T, f *browseAPI) {
+		t.Helper()
+		f.srv.s.sessionStarts.active.Wait()
+		r := &f.srv.s.sessionStarts
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		for key, h := range r.starts {
+			if strings.HasPrefix(key, startKey(f.uid, "")) {
+				t.Errorf("still held: %s, %+v", h.phase, h.in)
+			}
+		}
+	}
+	t.Run("those that have ended, and images", func(t *testing.T) {
+		f := serverStarts(t, vmCloneHost{caps: takesUploads})
+		f.takesImages(t)
+		b := f.browser()
+		goOn := f.createsWait(t, nil)
+		started := b.startBegins(t, f.agent, aChat())
+		b.told(t, started, "first") // which this machine's chats have no queue for
+		goOn()
+		b.starts(t, started, f.agent)
+		f.creating(refusesTheLaunch)
+		b.fails(t, b.startsWith(t, f.agent, onStudio(), "a zebra"), "folder_unavailable")
+		waiting := b.attached(t, "a quokka")
+		other, err := f.st.CreateUser("starts-other@example.test", "Other", "member", "hash")
+		if err != nil {
+			t.Fatal(err)
+		}
+		theirs, r := startKey(other.ID, cloneID()), &f.srv.s.sessionStarts
+		if err := r.images.put(theirs, 0, "image/png", anImage("an okapi")); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := r.add(theirs, heldStart{phase: startFailed, ended: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+		r.active.Done()
+		f.deletesAccount(t)
+		gone(t, f)
+		if _, held := r.get(theirs); !held {
+			t.Error("another account's start went too")
+		}
+		// One that was on its way comes only now.
+		if err := r.images.put(startKey(f.uid, waiting), 1, "image/png", anImage("late")); err == nil {
+			t.Error("an image was kept for an account that is gone")
+		}
+		if kept := f.imagesKept(t); len(kept) != 1 || kept[imageFile(theirs, 0)] != "an okapi" {
+			t.Errorf("still kept: %v", kept)
+		}
+	})
+	t.Run("one that makes a VM, which goes too", func(t *testing.T) {
+		f := skillsVMFixture(t)
+		b := f.browser()
+		b.startAt(t, b.startBegins(t, f.agent, inVM()), stageSkills)
+		f.deletesAccount(t)
+		gone(t, f)
+		if ended := f.ended(); !reflect.DeepEqual(ended, []terminalproto.VMEnd{{Name: f.vmAsked(t)}}) {
+			t.Errorf("ended %+v", ended)
+		}
+	})
+	t.Run("one that waits for an answer, in a VM of the person's own", func(t *testing.T) {
+		f, vm := followsLibraryVM(t)
+		id := f.browser().startBegins(t, vm.ID, inNamedVM())
+		f.browser().pausesOn(t, id, "skills", "Its skills had not arrived.", "machine done, code done, skills paused, agent waiting")
+		f.deletesAccount(t)
+		gone(t, f)
+		if ended := f.ended(); len(ended) != 0 {
+			t.Errorf("ended %+v", ended)
+		}
+	})
+	t.Run("one whose session is asked for", func(t *testing.T) {
+		f := serverStarts(t, vmCloneHost{})
+		f.creating(func(terminalproto.Create) terminalproto.Body { return nil })
+		f.browser().startBegins(t, f.agent, onStudio())
+		f.waitCreates(t, 1)
+		f.deletesAccount(t) // Its machine's connection goes with the account, and the wait for an answer with that.
+		gone(t, f)
+	})
+	t.Run("one that came as the others were stopped", func(t *testing.T) {
+		f := skillsVMFixture(t)
+		b := f.browser()
+		b.startAt(t, b.startBegins(t, f.agent, inVM()), stageSkills)
+		f.answering(func(body terminalproto.Body) terminalproto.Body {
+			if _, ends := body.(terminalproto.VMEnd); ends {
+				f.heldWith(t, startPaused, 10, nil)
+			}
+			return terminalproto.VMEndResult{}
+		})
+		f.deletesAccount(t)
+		gone(t, f)
+		f.keepsNone(t)
+	})
+	t.Run("with a machine and a sign-in that came as its VM was ended", func(t *testing.T) {
+		f := skillsVMFixture(t)
+		b := f.browser()
+		b.startAt(t, b.startBegins(t, f.agent, inVM()), stageSkills)
+		var late, cookie string
+		f.answering(func(body terminalproto.Body) terminalproto.Body {
+			if _, ends := body.(terminalproto.VMEnd); ends {
+				late, cookie = f.addMachine(t, "late", browseCaps()), terminalLogin(t, f.st, f.uid)
+			}
+			return terminalproto.VMEndResult{}
+		})
+		var signedOut []string
+		f.srv.s.afterSessionsEnded = func(ids []string) { signedOut = ids }
+		f.deletesAccount(t)
+		gone(t, f)
+		if late == "" || f.srv.s.terminals.Ready(f.uid, late) {
+			t.Errorf("the machine %q is still connected", late)
+		}
+		if !slices.Contains(signedOut, auth.HashToken(cookie)) {
+			t.Errorf("the late sign-in was not cut: %v", signedOut)
+		}
+	})
+	t.Run("not waiting for ever for a VM that will not go", func(t *testing.T) {
+		wait := accountStopWait
+		accountStopWait = 20 * time.Millisecond
+		t.Cleanup(func() { accountStopWait = wait })
+		f := skillsVMFixture(t)
+		b := f.browser()
+		b.startAt(t, b.startBegins(t, f.agent, inVM()), stageSkills)
+		f.answering(func(terminalproto.Body) terminalproto.Body { return nil })
+		began := time.Now()
+		f.deletesAccount(t)
+		if took := time.Since(began); took > 10*time.Second || len(f.ended()) != 1 {
+			t.Errorf("it took %v, ended %+v", took, f.ended())
+		}
+		gone(t, f)
+	})
 }

@@ -79,17 +79,21 @@ async function open(options, world) {
 }
 const openDialog = async (page, shot) => {
   await page.goto(`${base}/profiles`)
-  await page.getByRole('button', { name: 'Copy to other machines', exact: true }).waitFor()
+  // The header's: a page with no saved setups has the same button in the empty tab.
+  const button = page.locator('header').getByRole('button', { name: 'Copy to other machines', exact: true })
+  await button.waitFor()
   if (shot) await capture(page, shot)
-  await page.getByRole('button', { name: 'Copy to other machines', exact: true }).click()
+  await button.click()
   const dialog = page.getByRole('dialog', { name: 'Copy a setup to other machines' })
   await expect(dialog).toBeVisible()
   return dialog
 }
+const savedTab = page => page.getByRole('tabpanel', { name: /^Saved setups/ })
+const recentTab = page => page.getByRole('tabpanel', { name: /^Recent copies/ })
 // A finished copy is found again in the list of recent copies, from any browser, and opened from there.
 const openRecent = async (page, host = 'Studio') => {
-  await page.goto(`${base}/profiles`)
-  const recent = page.getByRole('region', { name: 'Recent copies' })
+  await page.goto(`${base}/profiles?tab=copies`)
+  const recent = recentTab(page)
   await recent.getByRole('button', { name: new RegExp(`^Open.*${host}`) }).first().click()
   const dialog = page.getByRole('dialog', { name: 'Copy a setup to other machines' })
   await expect(dialog).toBeVisible()
@@ -323,27 +327,30 @@ try {
       }
       expect(await notOverflowing(page)).toBe(true)
 
-      // Closing the dialog brings the saved setup into the page, above the profiles.
+      // Closing the dialog brings the saved setup into the page.
       await dialog.getByRole('button', { name: 'Close copy a setup' }).click()
-      const list = page.getByRole('region', { name: 'Saved setups' })
-      await expect(list.getByRole('heading', { name: 'Saved setups' })).toBeVisible()
-      await expect(list.locator('li[data-saved="WORK"]')).toContainText('Read from Studio on Dec 1, 2026')
+      const list = savedTab(page)
+      await expect(page.getByRole('tab', { name: 'Saved setups 1', exact: true })).toBeVisible()
+      await expect(list.locator('li[data-saved="WORK"]')).toContainText('Read from Studio')
+      await expect(list.locator('li[data-saved="WORK"] time').first()).toHaveAttribute('title', /^Dec 1, 2026/)
       await expect(list.locator('li[data-saved="WORK"]')).toContainText('3 files')
       await expect(list).toContainText('A saved setup stays on the controller, and in its backups, until you delete it.')
       await capture(page, `fleet-setup-saved-list-${width}-${theme}`)
       // Deleting asks first, and Cancel keeps it.
-      await list.getByRole('button', { name: 'Delete WORK' }).click()
+      await list.getByRole('button', { name: 'More for WORK' }).click()
+      await page.getByRole('menuitem', { name: 'Delete setup' }).click()
       const ask = page.getByRole('dialog', { name: 'Delete WORK?', exact: true })
       await expect(ask).toContainText('Delete the saved setup WORK? Machines keep the files they already have.')
       await ask.getByRole('button', { name: 'Cancel', exact: true }).click()
       await expect(list.locator('li[data-saved="WORK"]')).toBeVisible()
       expect(requests.deleted).toEqual([])
       world.saved = [savedSetup('s1', 'WORK')]
-      await list.getByRole('button', { name: 'Delete WORK' }).click()
+      await list.getByRole('button', { name: 'More for WORK' }).click()
+      await page.getByRole('menuitem', { name: 'Delete setup' }).click()
       await page.getByRole('dialog', { name: 'Delete WORK?', exact: true }).getByRole('button', { name: 'Delete', exact: true }).click()
       await expect.poll(() => requests.deleted).toEqual(['DELETE'])
       await expect(list.locator('li[data-saved="WORK"]')).toHaveCount(0)
-      await expect(list.getByRole('status')).toContainText('Deleted the saved setup WORK.')
+      await expect(page.getByRole('status').filter({ hasText: 'Deleted the saved setup WORK.' })).toBeVisible()
       expect(await notOverflowing(page)).toBe(true)
       expect(errors).toEqual([])
       await context.close()
@@ -414,7 +421,7 @@ try {
 
       // From the Setups page: the dialog opens on that saved setup and reviews it at once.
       requests.source.length = 0
-      await page.getByRole('region', { name: 'Saved setups' }).getByRole('button', { name: 'Copy to machines from WORK' }).click()
+      await savedTab(page).getByRole('button', { name: 'Copy to… from WORK' }).click()
       dialog = page.getByRole('dialog', { name: 'Copy a setup to other machines' })
       await expect(dialog.getByRole('region', { name: 'What would be copied' })).toBeVisible()
       await expect(dialog).toContainText('Uses the copy saved on the controller. Studio does not need to be online.')
@@ -720,7 +727,7 @@ try {
   }
 
   // The Setups page lists recent copies, newest first, each as "From <host>, <date>" with the sentence that says how it ended
-  // and an Open button; an empty list shows no section. Open starts the dialog on that copy, not on the one in progress.
+  // and an Open button; an empty list says what will be there. Open starts the dialog on that copy, not on the one in progress.
   if (run('recent copies')) {
     for (const width of [390, 1280]) {
       const done = batch('done', applied(0, 'a-laptop', 'Laptop'), applied(1, 'a-build', 'Build server'))
@@ -729,7 +736,8 @@ try {
       const world = { review: review(), active: null, recent: [done, older], poll: () => done }
       const { context, page, errors } = await open(shape(width, 'light'), world)
       await page.goto(`${base}/profiles`)
-      const recent = page.getByRole('region', { name: 'Recent copies' })
+      await page.getByRole('tab', { name: 'Recent copies 2', exact: true }).click()
+      const recent = recentTab(page)
       await expect(recent).toBeVisible()
       const rows = recent.locator('li[data-recent]')
       await expect(rows).toHaveCount(2)
@@ -751,11 +759,11 @@ try {
       expect(errors).toEqual([])
       await context.close()
     }
-    // With nothing to list, the section is not there.
+    // With nothing to list, the tab says so.
     const { context, page, errors } = await open(shape(1280, 'light'), { review: review() })
-    await page.goto(`${base}/profiles`)
-    await page.getByRole('button', { name: 'Copy to other machines', exact: true }).waitFor()
-    await expect(page.getByRole('region', { name: 'Recent copies' })).toHaveCount(0)
+    await page.goto(`${base}/profiles?tab=copies`)
+    await expect(recentTab(page)).toContainText('Each copy to other machines is listed here, to follow or undo.')
+    await expect(recentTab(page).locator('li[data-recent]')).toHaveCount(0)
     expect(errors).toEqual([])
     await context.close()
   }

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -66,6 +67,10 @@ const (
 	sentenceShuttingDown = "reet is shutting down."
 	sentenceAgentLost    = "That machine didn't start the agent. Check its terminal settings on that machine and try again."
 	sentenceShellLost    = "That machine didn't open the terminal. Check its terminal settings on that machine and try again."
+	// sentenceSessionOver answers a create that is sent again. Whether its session ever ran is not always known.
+	sentenceSessionOver = "The session that was asked for before is not running. Try again starts a new one."
+	// sentenceNeverHeard is that of a start that is uncertain.
+	sentenceNeverHeard = "reet lost touch with that machine and does not know what became of the session. Try again finds out."
 )
 
 var startRequestID = regexp.MustCompile(`^[a-f0-9]{32}$`)
@@ -73,7 +78,8 @@ var startRequestID = regexp.MustCompile(`^[a-f0-9]{32}$`)
 const (
 	// maxStartsRunning is how many starts one account may have that have not ended, on machines and in VMs alike.
 	maxStartsRunning = 32
-	// maxStartsEnded is how many ended starts one account has held for it; the oldest go first.
+	// maxStartsEnded is how many ended starts one account has held for it. Of more the oldest go, those that no browser
+	// started first.
 	maxStartsEnded = 50
 	// startFailedKept is how long a failed start can still be read, and tried again, and one whose chat's queue refused
 	// a message. Any other that ended is kept for cloneKept, as a clone job is.
@@ -109,7 +115,8 @@ type sessionStarts struct {
 	closed bool
 	active sync.WaitGroup
 	images startImages
-	done   []string // the starts whose images unlock deletes
+	done   []string        // the starts whose images unlock deletes
+	gone   map[string]bool // the accounts that were deleted, whose ids no other account gets
 }
 
 // heldStart is one start and how far it is. in, plan and created are as they were when it was held, but for YOLO, which
@@ -124,7 +131,7 @@ type heldStart struct {
 	pause    *startPause    // what it asks, exactly while it is paused
 	clone    string         // its clone job's id, once there is one
 	launched bool           // its session is being asked for: too late to stop
-	ended    time.Time      // when the phase became one that has ended
+	ended    time.Time      // when the phase became one that has ended; of a started one, when its session was there
 	vm       *startMachine  // the VM it made, once its code is in it
 	project  string         // the project it starts in, once that is there
 	failure  createFailure  // why it failed; of a stopped one only the sentence, which says what it left behind
@@ -142,6 +149,14 @@ type heldStart struct {
 
 func startKey(uid int64, requestID string) string {
 	return strconv.FormatInt(uid, 10) + "/" + requestID
+}
+
+// agent is the machine that h's session is on: the VM that it made, or the machine it named.
+func (h *heldStart) agent() string {
+	if h.vm != nil {
+		return h.vm.AgentID
+	}
+	return h.plan.agent
 }
 
 func (h *heldStart) copied() heldStart {
@@ -244,8 +259,14 @@ func (r *sessionStarts) unlock() {
 	}
 }
 
-// forget drops the ended starts whose time is up at now, and the oldest of an account that has too many. Callers hold
-// mu, and give it back with unlock.
+// waits reports whether the start h has ended with something that its person has still to see: that it failed, or a
+// message that is nowhere else.
+func (h *heldStart) waits() bool {
+	return (h.phase == startFailed || h.lostMessage()) && !h.dismissed
+}
+
+// forget drops the ended starts whose time is up at now, and the oldest of an account that has too many, a browser's
+// own last. Callers hold mu, and give it back with unlock.
 func (r *sessionStarts) forget(now time.Time) {
 	ended := map[string][]string{}
 	for k, h := range r.starts {
@@ -253,20 +274,49 @@ func (r *sessionStarts) forget(now time.Time) {
 			continue
 		}
 		kept := cloneKept
-		if (h.phase == startFailed || h.lostMessage()) && !h.dismissed {
+		if h.waits() {
 			kept = startFailedKept
 		}
-		if now.Sub(h.ended) > kept {
+		account, _, _ := strings.Cut(k, "/")
+		if now.Sub(h.ended) > kept || r.gone[account] {
 			r.letGo(k)
 			continue
 		}
-		account, _, _ := strings.Cut(k, "/")
 		ended[account] = append(ended[account], k)
 	}
 	for _, keys := range ended {
-		slices.SortFunc(keys, func(a, b string) int { return r.starts[a].ended.Compare(r.starts[b].ended) })
+		mine := func(k string) int {
+			if r.starts[k].in.By == "browser" {
+				return 1
+			}
+			return 0
+		}
+		slices.SortFunc(keys, func(a, b string) int {
+			return cmp.Or(mine(a)-mine(b), r.starts[a].ended.Compare(r.starts[b].ended))
+		})
 		for _, k := range keys[:max(0, len(keys)-maxStartsEnded)] {
 			r.letGo(k)
+		}
+	}
+}
+
+// forgetAccount lets go of all that uid, whose account was deleted, has here: its images, its ended starts, and each of
+// the others once it has ended.
+func (r *sessionStarts) forgetAccount(uid int64) {
+	account := strconv.FormatInt(uid, 10)
+	r.mu.Lock()
+	if r.gone == nil {
+		r.gone = map[string]bool{}
+	}
+	r.gone[account] = true
+	r.forget(time.Now())
+	r.unlock()
+	// After that, as an image that came before it may be about to be kept.
+	r.images.mu.Lock()
+	defer r.images.mu.Unlock()
+	for key := range r.images.sets {
+		if strings.HasPrefix(key, account+"/") {
+			r.images.remove(key)
 		}
 	}
 }
@@ -289,14 +339,16 @@ func (r *sessionStarts) get(key string) (heldStart, bool) {
 	return heldStart{}, false
 }
 
-// listed is uid's starts that have no session to list in their place, newest first: those still to end, and those
-// that failed and were not dismissed.
+// listed is uid's starts that the listing shows beside its sessions, newest first: those still to end, and those that
+// ended with something to see yet. The session of one may be listed too, from the moment that it is asked for: they are
+// one, and the start's view names it. The listing reads its sessions before its starts, so a session that comes
+// meanwhile is only in the next listing.
 func (r *sessionStarts) listed(uid int64) []heldStart {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var out []heldStart
 	for k, h := range r.starts {
-		if strings.HasPrefix(k, startKey(uid, "")) && (startRunning(h.phase) || h.phase == startFailed && !h.dismissed) {
+		if strings.HasPrefix(k, startKey(uid, "")) && (startRunning(h.phase) || h.waits()) {
 			out = append(out, h.copied())
 		}
 	}
@@ -334,11 +386,14 @@ func (r *sessionStarts) update(key string, change func(*heldStart)) {
 		h.pause = nil
 	}
 	if !startRunning(h.phase) {
-		h.ended = time.Now()
+		now := time.Now()
+		if h.ended.IsZero() {
+			h.ended = now
+		}
 		if !h.keepsImages() {
 			r.done = append(r.done, key)
 		}
-		r.forget(h.ended)
+		r.forget(now)
 	}
 }
 
@@ -702,7 +757,7 @@ func (s *server) startFromBrowser(uid int64, in sessionStartInput) (view startVi
 	if fresh {
 		images.trim(key, in.Images)
 	}
-	return s.startViewOf(&h, false), fresh, nil
+	return s.startViewOf(uid, &h, false), fresh, nil
 }
 
 // browserStartHeld is startHeld for the browser, with the start as the page reads it.
@@ -717,7 +772,7 @@ func (s *server) browserStartHeld(uid int64, requestID string) (view startView, 
 	case err != nil:
 		return startView{}, false, folderRefusal(err, "")
 	case held:
-		return s.startViewOf(&h, false), true, nil
+		return s.startViewOf(uid, &h, false), true, nil
 	}
 	return startView{}, false, nil
 }
@@ -918,7 +973,7 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 	if plan.unskilled {
 		if reported, _ := s.st.SkillReportedFor(uid, launch.AgentID); reported {
 			unskilled = false
-			note("ready", time.Now())
+			s.sessionStarts.update(key, func(h *heldStart) { h.reachLastStep(false) })
 		}
 	}
 	if plan.asks {
@@ -942,7 +997,7 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 	go func() {
 		defer close(done)
 		if fromBrowser {
-			out = s.browserSession(ctx, uid, host, launch)
+			out = s.browserSession(ctx, uid, host, launch, h.launched)
 		} else {
 			out = s.reviewedSession(ctx, uid, host, launch, plan.where == "vm")
 		}
@@ -980,17 +1035,22 @@ type startOutcome struct {
 	failure *createFailure
 }
 
-// browserSession starts a browser's session exactly as the create route does, and fails in its words.
-func (s *server) browserSession(ctx context.Context, uid int64, host string, launch terminalLaunch) startOutcome {
+// browserSession starts a browser's session exactly as the create route does. again says that its create was sent
+// before.
+func (s *server) browserSession(ctx context.Context, uid int64, host string, launch terminalLaunch, again bool) startOutcome {
 	session, err := s.createFromLaunch(ctx, uid, launch)
+	// The create of a session that has closed and was removed from history matches none any more.
+	if again && (session.State == terminalproto.Lost || session.State == terminalproto.Ended || errors.Is(err, store.ErrTerminalConflict) && !s.createUnanswered(uid, &launch)) {
+		return startOutcome{failure: &createFailure{Sentence: sentenceSessionOver}}
+	}
 	if err != nil {
-		why := s.createFailureOf(err, uid, launch.AgentID, launch.Tool)
+		why := s.startFailureOf(err, uid, &launch)
 		return startOutcome{failure: &why}
 	}
 	if session.State == terminalproto.Creating {
 		// Its machine has the create and has not said what became of it. The route's page waits for that; a start says
 		// what is known.
-		why := s.createFailureOf(terminalbroker.ErrOffline, uid, launch.AgentID, launch.Tool)
+		why := s.startFailureOf(terminalbroker.ErrOffline, uid, &launch)
 		return startOutcome{failure: &why}
 	}
 	// As the browser reads that route's answer: the machine took the request, and nothing runs there.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"strconv"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/setup"
 	"github.com/eyupio/reet.sh/internal/store"
@@ -44,7 +45,10 @@ func (s *server) mcpListSetups(uid int64) (map[string]any, error) {
 		for _, m := range rows {
 			row := map[string]any{"id": m.AgentID, "name": m.Host}
 			if checked {
-				row["state"], row["checked_at"] = m.State, m.CheckedAt
+				row["state"] = m.State
+				if m.CheckedAt != 0 {
+					row["checked_at"] = m.CheckedAt
+				}
 				if m.Code != "" {
 					row["code"] = m.Code
 				}
@@ -97,6 +101,7 @@ func (s *server) mcpCompareSetup(ctx context.Context, access mcpAccess, args map
 	if !s.terminalEnabled() {
 		return nil, errors.New("Comparing setups needs terminal access, which this reet does not have turned on.")
 	}
+	began := time.Now().UnixMilli()
 	saved, raw, err := s.st.SavedSetupItemsFor(uid, id)
 	if errors.Is(err, store.ErrSavedSetupNotFound) {
 		return nil, errors.New("That saved setup doesn't exist. Use reet_list_setups for the ids.")
@@ -134,9 +139,12 @@ func (s *server) mcpCompareSetup(ctx context.Context, access mcpAccess, args map
 	for _, m := range reviewed {
 		rows[m.AgentID] = m
 	}
-	// The whole saved setup was reviewed, so the answer is remembered.
-	if err := s.st.SetSavedSetupMachinesFor(uid, saved.ID, savedMachineRows(rows), false); err != nil {
-		log.Printf("saved setup %s: remember machines: %v", saved.ID, err)
+	// The whole saved setup was reviewed, so the answer is remembered. A caller who
+	// left part way makes every machine not heard from look like it failed.
+	if ctx.Err() == nil {
+		if err := s.st.SetSavedSetupMachinesFor(uid, saved.ID, savedMachineRows(rows, began), false); err != nil {
+			log.Printf("saved setup %s: remember machines: %v", saved.ID, err)
+		}
 	}
 	s.event(uid, "mcp", "mcp-call", "", map[string]any{"connection": access.Connection.Name, "tool": "reet_compare_setup", "saved": saved.Name, "machines": len(reviewed)})
 	machines := []any{}

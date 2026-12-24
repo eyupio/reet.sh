@@ -36,8 +36,8 @@ type startView struct {
 	VM         *startMachine `json:"vm,omitempty"`
 	ProjectID  string        `json:"projectId,omitempty"`
 	Steps      []startStep   `json:"steps"`
-	// Why it failed, as the create and clone routes say it. Code and Field are empty where they name none. A stopped one
-	// has a Sentence only when it left something behind.
+	// Why it failed, as the create and clone routes say it, and startFailureOf where the first gives no code. Code and
+	// Field are empty where none is named. A stopped one has a Sentence only when it left something behind.
 	Code      string          `json:"code,omitempty"`
 	Field     string          `json:"field,omitempty"`
 	Sentence  string          `json:"sentence,omitempty"`
@@ -49,16 +49,17 @@ type startView struct {
 	Uncertain bool            `json:"uncertain,omitempty"` // its machine was asked for the session and never said what became of it
 	VMRemade  bool            `json:"vmRemade,omitempty"`  // the VM of the start it tries again had gone, so it makes another
 	Session   *startSession   `json:"session,omitempty"`
-	CreatedAt int64           `json:"createdAt"` // Unix ms, as every time here
-	Now       int64           `json:"now"`       // the server's clock, which the steps' times are read against
+	CreatedAt int64           `json:"createdAt"`         // Unix ms, as every time here
+	EndedAt   int64           `json:"endedAt,omitempty"` // of a started one, when its session was there; the messages that waited went after that
+	Now       int64           `json:"now"`               // the server's clock, which the steps' times are read against
 	Launch    *terminalLaunch `json:"launch,omitempty"`
 	Images    []startImage    `json:"images,omitempty"`   // those it holds yet, with Launch
 	Messages  []startMessage  `json:"messages,omitempty"` // those its chat's queue does not have, with Launch
 }
 
-// startViewOf is h, a copy of a held start, as the browser reads it. whole adds what the start was asked with, its
-// prompt included, which only its own page reads.
-func (s *server) startViewOf(h *heldStart, whole bool) startView {
+// startViewOf is h, a copy of a held start of uid's, as the browser reads it. whole adds what the start was asked with,
+// its prompt included, which only its own page reads.
+func (s *server) startViewOf(uid int64, h *heldStart, whole bool) startView {
 	launch, job := h.plan.launch, h.plan.job
 	view := startView{RequestID: h.in.RequestID, State: h.phase, By: h.in.By, Tool: launch.Tool, Where: h.plan.where, From: h.plan.from,
 		Structured: launch.Structured, Machine: startMachine{h.plan.agent, h.plan.host}, VM: h.vm, ProjectID: h.project,
@@ -71,6 +72,9 @@ func (s *server) startViewOf(h *heldStart, whole bool) startView {
 		Uncertain: h.unanswered != nil,
 		VMRemade:  h.vmRemade,
 		CreatedAt: h.created.UnixMilli(), Now: time.Now().UnixMilli()}
+	if !h.ended.IsZero() {
+		view.EndedAt = h.ended.UnixMilli()
+	}
 	dir := launch.Dir
 	if job != nil {
 		dir = job.dir()
@@ -84,6 +88,8 @@ func (s *server) startViewOf(h *heldStart, whole bool) startView {
 		agent, _ := h.session["agent_id"].(string)
 		title, _ := h.session["title"].(string)
 		view.Session = &startSession{id, agent, title}
+	} else {
+		view.Session = s.askedSession(uid, h)
 	}
 	if whole {
 		view.Launch, view.Messages = &launch, h.unsentMessages()
@@ -91,11 +97,28 @@ func (s *server) startViewOf(h *heldStart, whole bool) startView {
 	return view
 }
 
+// askedSession is the session that uid's start h has asked for while it is not known what becomes of it, as the create
+// on record names it, or nil. A create that is known to have come to nothing has none.
+func (s *server) askedSession(uid int64, h *heldStart) *startSession {
+	if h.unanswered == nil && (!h.launched || h.phase != startStarting) {
+		return nil
+	}
+	request := h.in.RequestID
+	if h.plan.again != nil {
+		request = h.plan.again.RequestID // the id of the create that was sent first, when it is sent again
+	}
+	op, err := s.st.TerminalOperationFor(uid, h.agent(), "create", request)
+	if err != nil || op.State == "failed" || op.Create == nil {
+		return nil
+	}
+	return &startSession{op.SessionID, h.agent(), op.Create.Title}
+}
+
 // startsListed is uid's starts for the session listing, without what they were asked with.
 func (s *server) startsListed(uid int64) []startView {
 	views := []startView{}
 	for _, h := range s.sessionStarts.listed(uid) {
-		views = append(views, s.startViewOf(&h, false))
+		views = append(views, s.startViewOf(uid, &h, false))
 	}
 	return views
 }
@@ -134,13 +157,14 @@ func writeStart(w http.ResponseWriter, view startView, fresh bool) {
 
 // terminalStartRead gives its owner a start back whole, prompt and choices included.
 func (s *server) terminalStartRead(w http.ResponseWriter, r *http.Request) {
-	key := startKey(s.uid(r), r.PathValue("id"))
+	uid := s.uid(r)
+	key := startKey(uid, r.PathValue("id"))
 	h, held := s.sessionStarts.get(key)
 	if !held {
 		errStartNotHeld.write(w)
 		return
 	}
-	view := s.startViewOf(&h, true)
+	view := s.startViewOf(uid, &h, true)
 	view.Images = s.sessionStarts.images.list(key)
 	writeJSON(w, http.StatusOK, view)
 }
@@ -188,11 +212,7 @@ func (s *server) terminalStartRetry(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// In the words of terminalStart, which knows the machine and the agent. A refused start is held as it was.
 		old, _ := s.sessionStarts.get(startKey(uid, id))
-		agent := old.plan.agent
-		if old.vm != nil {
-			agent = old.vm.AgentID
-		}
-		s.terminalCreateError(w, err, uid, agent, old.plan.launch.Tool)
+		s.terminalCreateError(w, err, uid, old.agent(), old.plan.launch.Tool)
 		return
 	}
 	writeStart(w, view, fresh)

@@ -59,11 +59,7 @@ func (s *server) setupSavedCreate(w http.ResponseWriter, r *http.Request) {
 	_, existed := s.savedSetupNamed(uid, in.Name)
 	saved, err := s.st.SaveSetupFor(uid, in.Name, read.source, items, summary, in.Replace)
 	switch {
-	case errors.Is(err, store.ErrSavedSetupName):
-		writeErrCode(w, http.StatusUnprocessableEntity, "setup_saved_name", "name", "Give the setup a name of up to 64 characters.", "")
-		return
-	case errors.Is(err, store.ErrSavedSetupExists):
-		writeErrCode(w, http.StatusConflict, "setup_saved_exists", "name", "A saved setup called "+strings.TrimSpace(in.Name)+" already exists. Save over it, or choose another name.", "")
+	case writeSavedSetupNameErr(w, err, in.Name, "Save over it, or choose another name."):
 		return
 	case errors.Is(err, store.ErrSavedSetupLimit):
 		writeErrCode(w, http.StatusConflict, "setup_saved_limit", "", fmt.Sprintf("You have %d saved setups. Delete one to save another.", store.SavedSetupMax), "")
@@ -74,7 +70,7 @@ func (s *server) setupSavedCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	// A setup saved over starts from its own review: the machine it was read
 	// from has the same files, and each machine reviewed is as it was found.
-	rows := savedMachineRows(read.machines)
+	rows := savedMachineRows(read.machines, 0)
 	if read.source.AgentID != "" {
 		rows = append(rows, store.SavedSetupMachine{AgentID: read.source.AgentID, State: "same"})
 	}
@@ -82,7 +78,7 @@ func (s *server) setupSavedCreate(w http.ResponseWriter, r *http.Request) {
 		log.Printf("saved setup %s: remember machines: %v", saved.ID, err)
 	}
 	if latest, _, err := s.st.SavedSetupItemsFor(uid, saved.ID); err == nil {
-		saved.Machines = latest.Machines
+		saved.Machines, saved.NewMachines = latest.Machines, latest.NewMachines
 	}
 	action := "save"
 	if existed {
@@ -92,13 +88,30 @@ func (s *server) setupSavedCreate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, saved)
 }
 
+// writeSavedSetupNameErr answers a name the store refused, and says whether err
+// was one. Saving and renaming share it; advice is what can be done about a
+// taken name.
+func writeSavedSetupNameErr(w http.ResponseWriter, err error, name, advice string) bool {
+	switch {
+	case errors.Is(err, store.ErrSavedSetupName):
+		writeErrCode(w, http.StatusUnprocessableEntity, "setup_saved_name", "name", "Give the setup a name of up to 64 characters.", "")
+	case errors.Is(err, store.ErrSavedSetupExists):
+		writeErrCode(w, http.StatusConflict, "setup_saved_exists", "name", "A saved setup called "+strings.TrimSpace(name)+" already exists. "+advice, "")
+	default:
+		return false
+	}
+	return true
+}
+
 // savedMachineRows turns a review's machines into what a saved setup remembers:
 // ready is differs, unchanged is same, excluded is left_out with its code. The
-// machine a setup was read from is not a row here: it was never compared.
-func savedMachineRows(machines map[string]setupMachine) []store.SavedSetupMachine {
+// machine a setup was read from is not a row here: it was never compared. at is
+// from before the setup was read, so that one saved over meanwhile is newer
+// than its comparison; 0 is now.
+func savedMachineRows(machines map[string]setupMachine, at int64) []store.SavedSetupMachine {
 	rows := make([]store.SavedSetupMachine, 0, len(machines))
 	for _, m := range machines {
-		row := store.SavedSetupMachine{AgentID: m.AgentID}
+		row := store.SavedSetupMachine{AgentID: m.AgentID, CheckedAt: at}
 		switch m.State {
 		case "ready":
 			row.State = "differs"
@@ -138,21 +151,30 @@ func (s *server) setupSavedList(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"saved": list})
 }
 
-// setupSavedUpdate turns the offer of a saved setup to new machines on or off.
-// Turning one on turns the person's others off.
+// setupSavedUpdate renames a saved setup, or turns its offer to new machines on
+// or off: one of the two. Turning an offer on turns the person's others off.
 func (s *server) setupSavedUpdate(w http.ResponseWriter, r *http.Request) {
 	uid := s.uid(r)
 	id := r.PathValue("id")
 	var in struct {
-		ForNewMachines *bool `json:"forNewMachines"`
+		Name           *string `json:"name"`
+		ForNewMachines *bool   `json:"forNewMachines"`
 	}
 	decoder := json.NewDecoder(io.LimitReader(r.Body, 4<<10))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&in); err != nil || in.ForNewMachines == nil {
-		writeErrCode(w, http.StatusBadRequest, "setup_request_invalid", "", "Choose whether to offer this setup to new machines.", "")
+	if err := decoder.Decode(&in); err != nil || (in.Name == nil) == (in.ForNewMachines == nil) {
+		writeErrCode(w, http.StatusBadRequest, "setup_request_invalid", "", "Choose one change: a new name, or the offer to new machines.", "")
 		return
 	}
-	err := s.st.SetSavedSetupForNewMachinesFor(uid, id, *in.ForNewMachines)
+	var err error
+	if in.Name != nil {
+		err = s.st.RenameSavedSetupFor(uid, id, *in.Name)
+		if writeSavedSetupNameErr(w, err, *in.Name, "Choose another name.") {
+			return
+		}
+	} else {
+		err = s.st.SetSavedSetupForNewMachinesFor(uid, id, *in.ForNewMachines)
+	}
 	var saved store.SavedSetup
 	if err == nil {
 		saved, _, err = s.st.SavedSetupItemsFor(uid, id)
@@ -165,7 +187,11 @@ func (s *server) setupSavedUpdate(w http.ResponseWriter, r *http.Request) {
 		terminalError(w, err)
 		return
 	}
-	s.event(uid, eventSource(r), "setup-saved", "", map[string]any{"action": "offer", "name": saved.Name, "forNewMachines": saved.ForNewMachines})
+	detail := map[string]any{"action": "offer", "name": saved.Name, "forNewMachines": saved.ForNewMachines}
+	if in.Name != nil {
+		detail = map[string]any{"action": "rename", "name": saved.Name}
+	}
+	s.event(uid, eventSource(r), "setup-saved", "", detail)
 	writeJSON(w, http.StatusOK, saved)
 }
 

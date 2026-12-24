@@ -341,8 +341,12 @@ func loadSetupBatchMember(q softwareBatchQuerier, uid int64, batchID string, pos
 // the machine finds its own completed journal if the first apply went through.
 func (s *Store) ResumeSetupBatches() ([]PendingSoftwareBatch, error) {
 	err := s.withTx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`UPDATE setup_batch_members SET state='pending',updated_at=?
-			WHERE state='running' AND batch_id IN (SELECT id FROM setup_batches WHERE state IN ('pending','running'))`, now()); err != nil {
+		// The apply may have gone through, and the next try may never reach the machine.
+		const left = `state='running' AND batch_id IN (SELECT id FROM setup_batches WHERE state IN ('pending','running'))`
+		if err := setupMachinesChangedTx(tx, left); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE setup_batch_members SET state='pending',updated_at=? WHERE `+left, now()); err != nil {
 			return err
 		}
 		_, err := tx.Exec(`UPDATE setup_batches SET state='pending',updated_at=? WHERE state='running'`, now())
@@ -421,7 +425,8 @@ func (s *Store) SetupBatchMemberStart(uid int64, batchID string, position int) (
 
 // SetSetupBatchMemberState records a running member's outcome: applied with
 // the machine's journal id, failed with a code, or skipped with a code for a
-// machine the apply never reached. The batch is then settled.
+// machine the apply never reached. The batch is then settled. An apply that was
+// sent ends what saved setups remember of that machine.
 func (s *Store) SetSetupBatchMemberState(uid int64, batchID string, position int, state, code, journal string) error {
 	if state != SoftwareMemberApplied && state != SoftwareMemberFailed && state != SoftwareMemberSkipped {
 		return fmt.Errorf("%w: an outcome is applied, failed or skipped", ErrSetupBatchMemberNotRunning)
@@ -443,6 +448,11 @@ func (s *Store) SetSetupBatchMemberState(uid int64, batchID string, position int
 				return err
 			}
 			return ErrSetupBatchMemberNotRunning
+		}
+		// The driver fails a member with these two codes before it sends anything.
+		if err := setupMachinesChangedTx(tx, `batch_id=? AND user_id=? AND position=?
+			AND (state='applied' OR state='failed' AND code NOT IN ('content_expired','apply_unsupported'))`, batchID, uid, position); err != nil {
+			return err
 		}
 		return settleSetupBatchTx(tx, uid, batchID)
 	})
@@ -485,6 +495,9 @@ func (s *Store) SkipSetupBatchMember(uid int64, batchID string, position int) er
 		if err := tx.QueryRow(`SELECT code FROM setup_batch_members WHERE batch_id=? AND user_id=? AND position=?`, batchID, uid, position).Scan(&code); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
+		if err := setupMachinesChangedTx(tx, setupAnswerLostSQL+` AND batch_id=? AND user_id=? AND position=?`, batchID, uid, position); err != nil {
+			return err
+		}
 		if err := moveSetupMember(tx, uid, batchID, position, SoftwareMemberFailed, SoftwareMemberSkipped, code, ErrSetupBatchMemberNotFailed); err != nil {
 			return err
 		}
@@ -523,19 +536,26 @@ func (s *Store) AbandonSetupBatch(uid int64, batchID string) (SetupBatch, error)
 	return out, err
 }
 
-// skipSetupMembersSQL skips a batch's waiting and failed members with a code.
-// A member that failed on a lost connection or a timeout keeps its own code:
-// its copy may have been written, and the person is told to look on the
-// machine.
-const skipSetupMembersSQL = `UPDATE setup_batch_members SET
-	code=CASE WHEN state='failed' AND code IN ('connection_lost','timed_out') THEN code ELSE ? END,
-	state='skipped',updated_at=?
-	WHERE batch_id=? AND user_id=? AND state IN ('pending','failed')`
+// setupAnswerLostSQL is a member that failed on a lost connection or a timeout:
+// its copy may have been written.
+const setupAnswerLostSQL = `state='failed' AND code IN ('connection_lost','timed_out')`
+
+// skipSetupMembersTx skips a batch's waiting and failed members with a code. A
+// member whose answer was lost keeps its own code, and the person is told to
+// look on the machine.
+func skipSetupMembersTx(tx *sql.Tx, uid int64, batchID, code string) error {
+	if err := setupMachinesChangedTx(tx, setupAnswerLostSQL+` AND batch_id=? AND user_id=?`, batchID, uid); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`UPDATE setup_batch_members SET code=CASE WHEN `+setupAnswerLostSQL+` THEN code ELSE ? END,state='skipped',updated_at=?
+		WHERE batch_id=? AND user_id=? AND state IN ('pending','failed')`, code, now(), batchID, uid)
+	return err
+}
 
 // endSetupBatchTx abandons a batch: waiting and failed members are skipped
 // with code, and the copied text is deleted.
 func endSetupBatchTx(tx *sql.Tx, uid int64, batchID, code string) error {
-	if _, err := tx.Exec(skipSetupMembersSQL, code, now(), batchID, uid); err != nil {
+	if err := skipSetupMembersTx(tx, uid, batchID, code); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`UPDATE setup_batches SET state='abandoned',updated_at=? WHERE id=? AND user_id=?`, now(), batchID, uid); err != nil {
@@ -577,15 +597,25 @@ func settleSetupBatchTx(tx *sql.Tx, uid int64, batchID string) error {
 // SetSetupBatchMemberUndone records that an applied member's copy was undone.
 // It is allowed once, whatever state the batch is in.
 func (s *Store) SetSetupBatchMemberUndone(uid int64, batchID string, position int) error {
-	res, err := s.db.Exec(`UPDATE setup_batch_members SET undone_at=?,updated_at=?
-		WHERE batch_id=? AND user_id=? AND position=? AND state='applied' AND journal<>'' AND undone_at=0`, now(), now(), batchID, uid, position)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n != 1 {
-		return ErrSetupBatchNotUndoable
-	}
-	return nil
+	return s.withTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`UPDATE setup_batch_members SET undone_at=?,updated_at=?
+			WHERE batch_id=? AND user_id=? AND position=? AND state='applied' AND journal<>'' AND undone_at=0`, now(), now(), batchID, uid, position)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return ErrSetupBatchNotUndoable
+		}
+		return setupMachinesChangedTx(tx, `batch_id=? AND user_id=? AND position=?`, batchID, uid, position)
+	})
+}
+
+// SetupBatchMemberMayHaveChanged ends what saved setups remember of a member's
+// machine after an undo that stopped part way or whose answer was lost.
+func (s *Store) SetupBatchMemberMayHaveChanged(uid int64, batchID string, position int) error {
+	return s.withTx(func(tx *sql.Tx) error {
+		return setupMachinesChangedTx(tx, `batch_id=? AND user_id=? AND position=?`, batchID, uid, position)
+	})
 }
 
 // PurgeSetupBatchContent deletes copied text that must not be kept any
@@ -628,7 +658,7 @@ func (s *Store) PurgeSetupBatchContent(at int64) (int, error) {
 				}
 			} else {
 				if active {
-					if _, err := tx.Exec(skipSetupMembersSQL, "expired", now(), e.id, e.uid); err != nil {
+					if err := skipSetupMembersTx(tx, e.uid, e.id, "expired"); err != nil {
 						return err
 					}
 				}

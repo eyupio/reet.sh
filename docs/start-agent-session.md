@@ -110,7 +110,8 @@ Only an account in accounts mode with a write role sees the entry points, just a
 shells. Viewers, API and MCP tokens and legacy sign-in modes don't see them. The server refuses them
 too. The usual terminal rules still apply: the rollout flag, the canonical origin, the machine's
 local consent. The browser workspace also stops a start at 24 live sessions on a machine or 64 across the
-account; the controller and machines no longer count live sessions.
+account. A machine itself runs at most 32, terminals and chats counted together, and the controller
+counts none.
 
 ## Where to start it
 

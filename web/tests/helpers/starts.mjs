@@ -2,7 +2,8 @@
 // internal/api/start_routes.go and docs/terminal-launch.md. Nothing moves by itself: a test moves a start on with `step`.
 const START = 'a'.repeat(32), ago = seconds => Date.now() - seconds * 1000
 const TOOK = { machine: 21000, code: 27000, skills: 4000, agent: 9000, shell: 2000 }
-const STAGE = { machine: 'vm', code: 'clone', skills: 'skills', agent: 'starting', shell: 'starting' }
+// A chat's machine names no stage of its agent.
+const STAGE = { machine: 'vm', code: 'clone', skills: 'skills', shell: 'starting' }
 
 /** The steps of a start that is at step `at`, which is `state`: those before it are done, those after it wait. */
 export function stepsAt(at, { state = 'running', began = ago(48), names = ['machine', 'code', 'skills', 'agent'] } = {}) {
@@ -10,19 +11,23 @@ export function stepsAt(at, { state = 'running', began = ago(48), names = ['mach
   let time = began
   return names.map((name, i) => {
     if (i > now) return { name, state: 'waiting' }
-    const step = { name, state: i < now ? 'done' : state, began: time }
-    if (step.state === 'running') return { ...step, stage: STAGE[name] }
-    return step.state === 'paused' ? step : { ...step, ended: time += TOOK[name] }
+    if (i < now || state === 'done') return { name, state: 'done', began: time, ended: time += TOOK[name] }
+    return { name, state, stage: STAGE[name], began: time, ...(state === 'running' || state === 'paused' ? {} : { ended: time + TOOK[name] }) }
   })
 }
 
-/** A whole start, as `GET {id}` gives it: by default one from the browser, in a new microVM, 27 s into its clone. */
+/**
+ * A whole start, as `GET {id}` gives it: by default one from the browser, in a new microVM, 27 s into its clone. What can
+ * be done with it follows from where it is, unless `over` says so.
+ */
 export function startView(over = {}) {
   const createdAt = over.createdAt ?? over.steps?.[0].began ?? ago(48), steps = over.steps ?? stepsAt('code', { began: createdAt })
-  const ended = ['started', 'failed', 'stopped'].includes(over.state)
+  const { state = 'starting', by = 'browser' } = over, ended = ['started', 'failed', 'stopped'].includes(state)
   return {
-    requestId: START, state: 'starting', by: 'browser', title: 'Fix the flaky importer test', tool: 'opencode', where: 'vm', from: 'github', repo: 'acme/site', structured: true,
-    machine: { agentId: 'a1', host: 'studio' }, canStop: !ended, canRetry: over.state === 'failed', canCopy: false, createdAt, now: Date.now(), steps,
+    requestId: START, state, by, title: 'Fix the flaky importer test', tool: 'opencode', where: 'vm', from: 'github', repo: 'acme/site', structured: true,
+    machine: { agentId: 'a1', host: 'studio' }, canCopy: false,
+    // Once its last step runs, its session is asked for.
+    canStop: state === 'paused' || state === 'starting' && steps.at(-1).state !== 'running', canRetry: state === 'failed' && by === 'browser', createdAt, now: Date.now(), steps,
     ...(ended ? { endedAt: steps.findLast(step => step.ended)?.ended } : {}),
     launch: { agentId: 'a1', requestId: START, title: '', cols: 100, rows: 30, tool: 'opencode', base: '', pullLatest: null, effort: 'high', provider: '', yolo: false, resume: false, model: 'deepseek-v4.1-flash', dir: '',
       prompt: 'Fix the flaky importer test and open a pull request. It fails about one run in five on CI, always in the date rows.', worktree: '', project: '', projectId: '', structured: true, trust: false, resumeAcp: '', titleOrigin: '', deskPane: '', with: null },
@@ -33,12 +38,17 @@ export function startView(over = {}) {
 /**
  * Answers every route of a start on `page` from `starts`, and the session listing with them. `onpost(body)` is what a
  * new start is held with beyond the usual, or a refusal, `{ status, json }`. `session` is listed once a start names it.
- * `step(id, change)` changes a held start; `seen` has what the page sent.
+ * `machines` has the names of the machines a start may be posted to. `step(id, change)` changes a held start; `seen` has
+ * what the page sent.
  */
-export async function serveStarts(page, { starts = [], onpost, session } = {}) {
+export async function serveStarts(page, { starts = [], onpost, session, machines = [{ agentId: 'a1', host: 'studio' }] } = {}) {
   const held = new Map(starts.map(start => [start.requestId, start])), images = new Map()
   const seen = { posts: [], stops: [], answers: [], retries: [], messages: [], images: [], dismissed: [] }
-  const step = (id, change) => { held.set(id, { ...held.get(id), ...change }); return held.get(id) }
+  const step = (id, change) => {
+    const { canStop, canRetry, endedAt, ...was } = held.get(id)
+    held.set(id, startView({ ...was, ...change }))
+    return held.get(id)
+  }
   const running = start => ['starting', 'paused', 'stopping'].includes(start.state)
   const whole = start => ({ ...start, now: Date.now() })
   const brief = ({ launch, images, messages, ...start }) => whole(start)
@@ -47,10 +57,12 @@ export async function serveStarts(page, { starts = [], onpost, session } = {}) {
   const notHeld = () => no(404, 'start_not_held', 'reet no longer holds this start. If its session began, it is under Sessions.')
   // The step that `start` is at becomes `state`.
   const turned = (start, state, over) => start.steps.map(s => s.state === 'running' || s.state === 'paused' ? { ...s, state, ...over } : s)
-  // A new start begins at its machine, and forgets how the one it follows ended.
-  const fresh = (from, over) => {
-    const createdAt = Date.now(), steps = stepsAt('machine', { began: createdAt, names: from.steps?.map(s => s.name) })
-    return startView({ ...from, state: 'starting', createdAt, steps, code: undefined, sentence: undefined, detail: undefined, uncertain: undefined, endedAt: undefined, canStop: true, canRetry: false, canCopy: false, ...over })
+  // A start that begins now, at the first step that is not over already: a machine that is there takes no time, nor does
+  // what a start that is tried again had in place.
+  const fresh = ({ steps, code, sentence, detail, uncertain, endedAt, canStop, canRetry, canCopy, session, ...from }) => {
+    const createdAt = Date.now(), first = from.vm ? steps.length - 1 : from.where === 'vm' ? 0 : 1
+    return startView({ ...from, ...(uncertain ? { session } : {}), state: 'starting', createdAt, steps: steps.map(({ name, state }, i) =>
+      i < first ? { name, state: state === 'skipped' ? state : 'done' } : i > first ? { name, state: 'waiting' } : { name, state: 'running', began: createdAt }) })
   }
 
   const actions = {
@@ -59,22 +71,24 @@ export async function serveStarts(page, { starts = [], onpost, session } = {}) {
       if (start.state === 'started' || start.state === 'failed') return no(409, 'start_ended', 'This start has already ended.')
       if (start.state === 'starting' && !start.canStop) return no(409, 'start_too_late', 'The session is already starting, so it is too late to stop it here. End it once it is open.')
       const at = Date.now()
-      if (start.state === 'starting' || start.state === 'paused') step(id, { canStop: false, pause: undefined,
-        ...(start.where === 'vm' ? { state: 'stopping', steps: turned(start, 'running') } : { state: 'stopped', endedAt: at, steps: turned(start, 'stopped', { ended: at }) }) })
+      if (start.state === 'starting' || start.state === 'paused') step(id, { pause: undefined,
+        ...(start.where === 'vm' ? { state: 'stopping', steps: turned(start, 'running') } : { state: 'stopped', steps: turned(start, 'stopped', { ended: at }) }) })
       return ok(brief(held.get(id)))
     },
     answer(id, start, { pause }) {
       seen.answers.push({ id, pause })
       if (start.pause?.kind !== pause) return no(409, 'pause_over', 'That question has been answered or is no longer asked.')
       const at = Date.now(), last = start.steps.at(-1)
-      const steps = pause === 'yolo' ? turned(start, 'running') : [...turned(start, 'skipped', { ended: at }).slice(0, -1), { ...last, state: 'running', stage: 'starting', began: at }]
-      return ok(brief(step(id, { state: 'starting', pause: undefined, steps })))
+      return ok(brief(step(id, { state: 'starting', pause: undefined, ...(pause === 'yolo'
+        ? { steps: turned(start, 'running'), launch: { ...start.launch, yolo: false } }
+        : { steps: [...turned(start, 'skipped', { stage: undefined, ended: at }).slice(0, -1), { ...last, state: 'running', began: at }] }) })))
     },
     retry(id, start, body) {
       seen.retries.push({ id, ...body })
-      if (held.has(body.requestId)) return ok(brief(held.get(body.requestId)))
+      if (held.has(body.requestId)) return ok(brief(held.get(body.requestId))) // The start it tries again may have gone.
+      if (!start) return notHeld()
       if (!start.canRetry || (body.from && !start.canCopy)) return no(409, 'retry_unavailable', "This start can't be tried again.")
-      held.set(body.requestId, fresh(start, { requestId: body.requestId, ...(body.from ? { from: body.from, repo: undefined } : {}) }))
+      held.set(body.requestId, fresh({ ...start, requestId: body.requestId, ...(body.from ? { from: body.from, repo: undefined } : {}) }))
       held.delete(id)
       return ok(brief(held.get(body.requestId)), 202)
     },
@@ -108,7 +122,11 @@ export async function serveStarts(page, { starts = [], onpost, session } = {}) {
         const over = onpost?.(body)
         if (over?.status) return over
         const { where, from, repo, images: sent, ...launch } = body
-        held.set(body.requestId, fresh({ requestId: body.requestId, title: body.title, tool: body.tool ?? '', where, from, repo, structured: !!body.structured, launch: { ...startView().launch, ...launch } }, over))
+        const { requestId, agentId, title, tool = '', structured = false, dir, projectId } = body, code = from || repo || dir || projectId
+        const names = ['machine', ...(code ? ['code'] : []), ...(code && tool && where === 'vm' ? ['skills'] : []), tool ? 'agent' : 'shell']
+        held.set(requestId, fresh({ requestId, title, tool, where, from, repo, structured, machine: { agentId, host: machines.find(m => m.agentId === agentId)?.host },
+          steps: names.map(name => ({ name })), launch: { ...startView().launch, ...launch } }))
+        if (over) step(requestId, over)
         return ok(brief(held.get(body.requestId)), 202)
       }
       if (action === 'dismiss') {
@@ -117,7 +135,7 @@ export async function serveStarts(page, { starts = [], onpost, session } = {}) {
         held.delete(id)
         return { status: 204 }
       }
-      return start ? actions[action](id, start, body) : notHeld()
+      return start || action === 'retry' ? actions[action](id, start, body) : notHeld()
     }
     await route.fulfill(answer())
   })

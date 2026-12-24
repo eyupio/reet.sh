@@ -113,7 +113,7 @@
   let selectedSession = $state(new URLSearchParams(location.search).get('session') || '')
   // A start the server runs (start=<id>), whose steps stand where its session will.
   let selectedStart = $state(new URLSearchParams(location.search).get('start') || '')
-  let startView = $state.raw<SessionStart>(), startLost = $state(false), startBusy = $state(false), startReads = $state(0)
+  let startView = $state.raw<SessionStart>(), startLost = $state(''), startBusy = $state(false), startReads = $state(0)
   // The machine card's Open terminal action (?open=1) is read before remember() rewrites the address, and acted on once.
   const openTerminalIntent = wantsOpenTerminal(location.search)
   const openTerminalLinkedSession = new URLSearchParams(location.search).has('session')
@@ -329,13 +329,20 @@
   }
 
   function remember() { const url=new URL(location.href);if(!selectedAgent&&!selectedSession&&!url.searchParams.has('view'))return;url.searchParams.set('view','terminal');url.searchParams.delete('theatre');url.searchParams.delete('open');url.searchParams.delete('from');if(openingTerminal)url.searchParams.set('new','shell');else url.searchParams.delete('new');if(selectedAgent)url.searchParams.set('agent',selectedAgent);else url.searchParams.delete('agent');if(selectedSession)url.searchParams.set('session',selectedSession);else url.searchParams.delete('session');if(!selectedStart)url.searchParams.delete('start');history.replaceState(null,'',url) }
-  // A read that was asked for before a press may come after its answer, and is the older of the two.
-  function showStart(view:SessionStart){if(view.requestId!==selectedStart)return;if(!startView||startView.requestId!==view.requestId||view.now>=startView.now)startView=view;startLost=false}
+  function showStart(view:SessionStart){
+    if(view.requestId!==selectedStart)return
+    startLost=''
+    const before=startView?.requestId===view.requestId?startView:undefined
+    // A read that was asked for before a press may come after its answer, and is the older of the two.
+    if(before&&view.now<before.now)return
+    // Only a read has what the start was asked with. The answer to a press does not, and leaves it as it was.
+    startView=view.launch||!before?view:{...view,launch:before.launch,images:before.images,messages:before.messages}
+  }
   $effect(()=>{
     void startReads
     if(!selectedStart)return
     const watching=new AbortController()
-    watchStart(selectedStart,{signal:watching.signal,onview:showStart,ongone:()=>{selectedStart='';startView=undefined;remember()},onlost:()=>{startLost=true}})
+    watchStart(selectedStart,{signal:watching.signal,onview:showStart,ongone:()=>{selectedStart='';startView=undefined;remember()},onlost:e=>{startLost=e instanceof TerminalError&&e.status<500?startRefusal(e):'reet cannot be reached. Trying again…'}})
     return()=>watching.abort()
   })
   async function actOnStart(action:StartAction){
@@ -347,7 +354,7 @@
       else if(action==='dismiss'){await dismissStart(id);location.assign('/sessions?view=terminal');return}
     }catch(e){
       // One that has moved on meanwhile, as in another tab, is read again and shows what became of it.
-      if(!(e instanceof TerminalError&&['start_not_held','start_ended','pause_over'].includes(e.code||'')))error=startRefusal(e)
+      if(!(e instanceof TerminalError&&['start_not_held','start_ended','start_too_late','pause_over'].includes(e.code||'')))error=startRefusal(e)
     }
     startBusy=false;startReads++
   }
@@ -374,7 +381,7 @@
     if(sessionLive(selectedSession)){followSeen=selectedSession;return}
     if(followOn&&follow&&followSeen===selectedSession)goFollow()
   })
-  function chooseSession(item: TerminalSession) { openingTerminal='';selectedStart='';startView=undefined;selectedAgent=item.agentId;selectedSession=item.id;title=creations[selectedAgent]?.title||'Shell';error='';folderNote='';remember();sidePanel.closeDrawer() }
+  function chooseSession(item: TerminalSession) { openingTerminal='';selectedStart='';startView=undefined;startLost='';selectedAgent=item.agentId;selectedSession=item.id;title=creations[selectedAgent]?.title||'Shell';error='';folderNote='';remember();sidePanel.closeDrawer() }
   // Open terminal on a machine (?open=1) is one action: join a usable session, or start one plain shell. It runs once,
   // after the first listing read, and never on a deep link that already names a session.
   function openTerminalFromCard(){
@@ -1031,7 +1038,7 @@
           {/key}
         </SessionScreen>
       {:else if selectedStart}
-        <div class="start-stage">{#if startView}<StartSteps start={startView} frame={startView.structured ? 'card' : 'terminal'} project={projects?.find(p => p.id === (startView?.launch?.projectId || startView?.projectId))?.name} busy={startBusy} lost={startLost} onact={action => void actOnStart(action)} />{/if}</div>
+        <div class="start-stage">{#if startView}<StartSteps start={startView} frame={startView.structured ? 'card' : 'terminal'} project={projects?.find(p => p.id === (startView?.launch?.projectId || startView?.projectId))?.name} busy={startBusy} lost={startLost} onact={action => void actOnStart(action)} />{:else if startLost}<div class="empty" role="status"><p>{startLost}</p></div>{/if}</div>
       {:else}
         <StartPage heading={startWords.heading} lede={startWords.lede} ondetails={selectedAgent && !selectedSession && setup ? () => detailsOpen = true : undefined} running={resumeSessions} rows={machineList} {machines} {sessionsOn} health={healthIssue ? undefined : health} now={serverNow} {starting}
           factory={!!$gafferChatEntry} agentOff={accountActive >= SESSIONS_PER_ACCOUNT} hostOf={agent => known.find(item => item.agentId === agent)?.host || 'Unavailable machine'}

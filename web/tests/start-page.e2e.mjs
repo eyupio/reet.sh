@@ -25,8 +25,10 @@ const states = {
   remade: { vmRemade: true, steps: stepsAt('machine') },
   long: { ...long, state: 'failed', steps: stepsAt('skills', { state: 'failed' }), sentence: `The microVM ${long.vm.host} went away before your skills were there.` },
   longcode: { ...long, vm: undefined },
-  agent: { by: 'mcp', vm, steps: stepsAt('agent'), canStop: false },
+  agent: { by: 'mcp', vm, steps: stepsAt('agent') },
   shell: { tool: '', structured: false, launch: { ...startView().launch, tool: '', prompt: '' }, steps: stepsAt('code', { names: ['machine', 'code', 'shell'] }) },
+  stopping: { state: 'stopping', vm, steps: stepsAt('skills') },
+  skipped: { vm, steps: stepsAt('agent').map(step => step.name === 'skills' ? { ...step, state: 'skipped' } : step) },
   terminal: { structured: false },
   termfail: { structured: false, state: 'failed', steps: stepsAt('code', { state: 'failed' }), code: 'invalid_repo', sentence: refused, canCopy: true },
   termlong: { ...long, vm: undefined, structured: false },
@@ -40,7 +42,7 @@ const address = name => `${base}/sessions?view=terminal&agent=a1&start=${idOf(na
 async function open(options, name, held = starts()) {
   const { before, ...rest } = options
   const opened = await openWorkspace(browser, { height: 900, routes, ...rest })
-  const server = await serveStarts(opened.page, { starts: held })
+  const server = await serveStarts(opened.page, { starts: held, machines: [machine, terminalMachine('a2', 'attic', true)] })
   await before?.(opened.page)
   await opened.page.goto(address(name))
   const card = opened.page.locator('.start-steps')
@@ -51,6 +53,8 @@ const rows = card => card.locator('ol > li')
 const button = (card, name) => card.getByRole('button', { name, exact: true })
 /** The buttons of the card, in order. */
 const buttons = card => card.getByRole('button').allTextContents()
+/** Has something happen to a start just before the page's next request to `path` is answered, as from another tab. */
+const meanwhile = (page, path, happens) => page.route(path, route => { happens(); return route.fallback() }, { times: 1 })
 /** Where everything on the card is, to see that nothing moved. */
 const places = card => card.evaluate(node => [node, ...node.querySelectorAll('h2, li, .mark, .text, .foot, button')].map(item => { const { x, y, width, height } = item.getBoundingClientRect(); return [item.className || item.tagName, x, y, width, height].join(' ') }))
 const tops = card => rows(card).evaluateAll(items => items.map(item => Math.round(item.getBoundingClientRect().top * 10) / 10))
@@ -67,6 +71,8 @@ async function fits(page, card, what) {
       range.selectNodeContents(item)
       const right = Math.max(box.right, range.getBoundingClientRect().right)
       if (box.width && (right > edge.right + 0.5 || box.left < edge.left - 0.5)) bad.push(`${item.tagName}.${item.className} reaches ${right} of ${edge.right}`)
+      // A time may stand on two lines, "1 min" and "21 s", and never leaves a number without its unit.
+      if (item.matches('.time') && range.getClientRects().length > item.textContent.split(' ').length) bad.push(`${item.textContent} is broken up`)
       if (item.textContent.trim() && box.width && parseFloat(getComputedStyle(item).fontSize) < 14 && !item.closest('code')) bad.push(`${item.className} is ${getComputedStyle(item).fontSize}`)
     }
     return bad
@@ -141,6 +147,19 @@ try {
     await expect(card.locator('.foot')).toContainText('vm-42e0 is still on studio: destroy it on Machines.')
     expect(await buttons(card)).toEqual(['Change the setup', 'Dismiss'])
 
+    await expect(card.getByRole('status')).toHaveText('Stopped before OpenCode started. vm-42e0 is still on studio: destroy it on Machines.')
+
+    await see('stopping')
+    await heading('Stopping…', /^\d:\d\d$/)
+    await at(2, '3', 'Fetching your skills…', /^\d:\d\d$/)
+    await expect(card.locator('.foot')).toHaveText('You can leave this page. reet carries on.')
+    expect(await buttons(card)).toEqual([])
+
+    await see('skipped')
+    await at(2, '·', 'Started without your skills', '4 s')
+    await at(3, '4', 'Starting OpenCode…', /^\d:\d\d$/)
+    expect(await buttons(card)).toEqual([]) // its session is asked for, so it is too late to stop
+
     await see('ready')
     await heading('Ready in 1 min 1 s. microVM, code, skills and OpenCode.')
     await at(3, '✓', 'OpenCode is running', '9 s')
@@ -182,24 +201,41 @@ try {
     await context.close()
   }
 
-  // Nothing moves when a clock ticks, nor when a step ends: the rows stay where they were, and the time is the server's.
-  for (const width of [390, 1440]) for (const structured of [true, false]) {
-    const { context, card, step } = await open({ width, touch: width === 390 }, 'code', [startView({ requestId: idOf('code'), structured, createdAt: Date.now() - 48000 })])
+  // Nothing moves when a clock ticks, when a step ends, when Stop goes or when reet cannot be reached: each row stays where
+  // it was, and the card is as high as it was.
+  for (const width of [390, 820, 1440]) await Promise.all([true, false].map(async structured => {
+    const { context, page, card, step } = await open({ width, touch: width < 1440 }, 'code', [startView({ requestId: idOf('code'), structured, createdAt: Date.now() - 48000 })])
+    const what = `${width} px, ${structured ? 'card' : 'terminal'}`, foot = card.locator('.foot')
     const time = rows(card).nth(1).locator('.time'), before = await places(card), was = await time.textContent()
     await expect(time).not.toHaveText(was)
     const next = await time.textContent()
     await expect(time).not.toHaveText(next)
-    expect(await places(card), `${width}: a tick`).toEqual(before)
-    const top = await tops(card)
-    const began = Date.now() - 48000
-    for (const at of ['machine', 'code', 'skills', 'agent']) {
-      step('code', { steps: stepsAt(at, { began }), canStop: at !== 'agent' })
-      await expect(rows(card).nth(['machine', 'code', 'skills', 'agent'].indexOf(at))).toHaveAttribute('aria-current', 'step')
-      expect(await tops(card), `${width}: the rows at ${at}`).toEqual(top)
+    expect(await places(card), `${what}: a tick`).toEqual(before)
+    const began = Date.now() - 108000, high = async () => [(await card.boundingBox()).height, (await foot.boundingBox()).height]
+    let lost = false
+    await page.route(/\/api\/v2\/terminal\/starts\//, route => lost ? route.abort() : route.fallback())
+    for (const host of ['PROD_Snicket', long.machine.host]) {
+      let top, height
+      for (const at of ['machine', 'code', 'skills', 'agent']) {
+        const steps = stepsAt(at, { began })
+        // A machine that took over a minute, whose time is the widest there is.
+        if (at !== 'machine') steps[0].ended = began + 81000
+        step('code', { machine: { agentId: 'a1', host }, steps })
+        await expect(rows(card).nth(['machine', 'code', 'skills', 'agent'].indexOf(at))).toHaveAttribute('aria-current', 'step')
+        await expect(rows(card).first().locator('.text')).toContainText(host)
+        if (at === 'machine') [top, height] = [await tops(card), await high()]
+        expect([await tops(card), await high()], `${what}, ${host}: at ${at}`).toEqual([top, height])
+        if (host === long.machine.host || at !== 'code' && at !== 'agent') continue
+        lost = true
+        await expect(foot).toContainText('reet cannot be reached. Trying again…')
+        expect([await tops(card), await high()], `${what}, ${host}: lost at ${at}`).toEqual([top, height])
+        lost = false
+        await expect(foot).toContainText('You can leave this page.')
+      }
+      await expect(button(card, 'Stop')).toHaveCount(0)
     }
-    await expect(button(card, 'Stop')).toHaveCount(0)
     await context.close()
-  }
+  }))
 
   // A computer whose clock is five minutes off, either way, shows the server's times.
   for (const off of [300000, -300000]) {
@@ -222,7 +258,7 @@ try {
     step('code', { steps: stepsAt('code') })
     await expect(live).toHaveText('Cloning acme/site from GitHub…')
     await page.waitForTimeout(2200)
-    step('code', { state: 'failed', canStop: false, canRetry: true, endedAt: Date.now(), sentence: refused, steps: stepsAt('code', { state: 'failed' }) })
+    step('code', states.failed)
     await expect(live).toHaveText(`OpenCode did not start. ${refused}`)
     expect(await page.evaluate(() => window.heard)).toEqual(['Cloning acme/site from GitHub…', `OpenCode did not start. ${refused}`])
     await context.close()
@@ -244,6 +280,33 @@ try {
     await context.close()
   }
 
+  // A button that goes by itself takes no focus with it: the box that comes has it, or the heading. It is never taken from
+  // anything outside the card.
+  {
+    const { context, page, card, step } = await open({ width: 1440 }, 'code')
+    const heading = card.getByRole('heading', { level: 2 }), slow = { timeout: 9000 } // a paused start is read every 5 s
+    const cloning = { state: 'starting', pause: undefined, vm: undefined, steps: stepsAt('code') }
+    const again = async () => { step('code', cloning); await page.goto(address('code')); await button(card, 'Stop').focus() }
+    await again()
+    step('code', { steps: stepsAt('agent') })
+    await expect(heading).toBeFocused()
+    await again()
+    step('code', states.failed)
+    await expect(button(card, 'Try again')).toBeFocused()
+    await again()
+    step('code', states.skills)
+    await expect(button(card, 'Start without them')).toBeFocused()
+    step('code', { ...cloning, vm, steps: stepsAt('agent') })
+    await expect(heading).toBeFocused(slow)
+    await again()
+    const outside = page.getByRole('button', { name: 'New session', exact: true })
+    await outside.focus()
+    step('code', states.failed)
+    await expect(button(card, 'Try again')).toBeVisible()
+    await expect(outside).toBeFocused()
+    await context.close()
+  }
+
   // The buttons: what each sends, with the keyboard, and where the focus is afterwards.
   {
     const { context, page, card, seen, step, errors } = await open({ width: 1440 }, 'skills')
@@ -255,27 +318,32 @@ try {
     expect(seen.answers).toEqual([{ id: idOf('skills'), pause: 'skills' }])
     await expect(heading).toBeFocused()
 
-    // A stop that is refused says why, and can be pressed again.
-    const late = 'The session is already starting, so it is too late to stop it here. End it once it is open.'
+    // The answer to a press does not have what the start was asked with, and the words that say so stay.
     await page.goto(address('code'))
-    await page.route(/\/stop$/, route => route.fulfill({ status: 409, json: { error: late, code: 'start_too_late', message: late } }), { times: 1 })
-    await button(card, 'Stop').click()
-    await expect(page.getByRole('alert')).toContainText(late)
-    await expect(button(card, 'Stop')).toBeEnabled()
-
+    const last = rows(card).nth(3).locator('.text')
+    await last.evaluate(node => { window.words = []; new MutationObserver(() => window.words.push(node.textContent.trim())).observe(node, { childList: true, characterData: true, subtree: true }) })
     await button(card, 'Stop').press('Enter')
-    await expect(page.getByRole('alert')).toHaveCount(0)
     await expect(heading).toHaveText('Stopping…')
     await expect(heading).toBeFocused()
+    await expect(last).toHaveText('Start OpenCode and send your prompt')
+    expect(await page.evaluate(() => window.words)).toEqual([])
     expect(await buttons(card)).toEqual([])
     expect(seen.stops).toEqual([idOf('code')])
-    step('code', { state: 'stopped', endedAt: Date.now(), steps: stepsAt('code', { state: 'stopped' }) })
+    step('code', { state: 'stopped', steps: stepsAt('code', { state: 'stopped' }) })
     await expect(heading).toHaveText('Stopped before OpenCode started')
+
+    // Too late to stop: its row says that the session is starting, and there is no error.
+    step('code', { state: 'starting', steps: stepsAt('code') })
+    await page.goto(address('code'))
+    await meanwhile(page, /\/stop$/, () => step('code', { steps: stepsAt('agent') }))
+    await button(card, 'Stop').click()
+    await expect(rows(card).nth(3).locator('.text')).toHaveText('Starting OpenCode…')
+    await expect(button(card, 'Stop')).toHaveCount(0)
+    await expect(page.getByRole('alert')).toHaveCount(0)
 
     // Answered in another tab first: the page shows what became of it, and no error.
     await page.goto(address('yolo'))
-    await expect(button(card, 'Start, asking me first')).toBeVisible()
-    step('yolo', { state: 'starting', pause: undefined, steps: stepsAt('agent'), canStop: false })
+    await meanwhile(page, /\/answer$/, () => step('yolo', { state: 'starting', pause: undefined, steps: stepsAt('agent') }))
     await button(card, 'Start, asking me first').click()
     await expect(rows(card).nth(3)).toHaveAttribute('aria-current', 'step')
     await expect(page.getByRole('alert')).toHaveCount(0)
@@ -289,14 +357,56 @@ try {
     await context.close()
   }
 
-  // reet cannot be reached: the card says so where it said that the page can be left, and nothing moves.
+  // A read that fails is said on the page, the first one too, which has no card yet to say it on: a connection that is
+  // lost, or a server that is down, in one sentence, and what reet refuses in its own.
   {
-    const { context, page, card } = await open({ width: 1440 }, 'code', [startView({ requestId: idOf('code') })])
-    const before = await places(card)
-    await page.route(/\/api\/v2\/terminal\/starts\//, route => route.abort())
-    await expect(card.locator('.foot')).toContainText('reet cannot be reached. Trying again…')
-    expect(await places(card)).toEqual(before)
+    const { context, page, card } = await open({ width: 390, touch: true }, 'code', [startView({ requestId: idOf('code') })])
+    const cut = route => route.abort(), down = route => route.fulfill({ status: 500, body: 'no' })
+    const refuse = route => route.fulfill({ status: 403, json: { error: 'terminal access requires an active browser session' } })
+    let answer = route => route.fallback()
+    await page.route(/\/api\/v2\/terminal\/starts\//, route => answer(route))
+    for (const [fails, words] of [[cut, 'reet cannot be reached. Trying again…'], [down, 'reet cannot be reached. Trying again…'], [refuse, 'Something changed. Check again.']]) {
+      answer = route => route.fallback()
+      await expect(card.locator('.foot')).toContainText('You can leave this page.')
+      answer = fails
+      await expect(card.locator('.foot')).toContainText(words)
+      await page.goto(address('code'))
+      await expect(page.locator('.start-stage').getByRole('status')).toHaveText(words)
+      await expect(card).toHaveCount(0)
+      answer = route => route.fallback()
+      await expect(card).toBeVisible()
+    }
     await context.close()
   }
-  console.log('Start page passed: every state at 390 and 1440 px, light and dark, both frames; clocks, steps, screen reader, motion, touch and the buttons.')
+
+  // serveStarts answers as internal/api does where a suite could easily be told otherwise.
+  {
+    const { context, page, step } = await open({ width: 1440 }, 'code')
+    const ask = (path, body) => page.evaluate(async ([path, body]) => {
+      const answer = await fetch(`/api/v2/terminal/starts${path}`, body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      return { status: answer.status, start: await answer.json() }
+    }, [path, body])
+    const drawn = start => start.steps.map(({ name, state }) => `${name} ${state}`)
+    const again = { requestId: idOf('again') }
+    expect((await ask(`/${idOf('failed')}/retry`, again)).status).toBe(202)
+    expect((await ask(`/${idOf('failed')}/retry`, again)).status).toBe(200)
+    // The create that was sent goes again, so nothing comes before the agent and it is too late to stop.
+    const { start: sent } = await ask(`/${idOf('uncertain')}/retry`, { requestId: idOf('sent again') })
+    expect([drawn(sent), sent.canStop, sent.session?.id]).toEqual([['machine done', 'code done', 'skills done', 'agent running'], false, 's1'])
+    step('yolo', { launch: { ...startView().launch, yolo: true } })
+    await ask(`/${idOf('yolo')}/answer`, { pause: 'yolo' })
+    expect((await ask(`/${idOf('yolo')}`)).start.launch.yolo).toBe(false)
+    const posted = async over => { const { start } = await ask('', { requestId: idOf(`post ${over.tool}${over.where}`), agentId: 'a2', title: '', ...over }); return [start.machine, drawn(start)] }
+    const a2 = { agentId: 'a2', host: 'attic' }
+    expect(await posted({ tool: 'claude', where: 'vm', from: 'github', repo: 'acme/site' })).toEqual([a2, ['machine running', 'code waiting', 'skills waiting', 'agent waiting']])
+    expect(await posted({ tool: '', where: 'vm', from: 'github', repo: 'acme/site' })).toEqual([a2, ['machine running', 'code waiting', 'shell waiting']])
+    expect(await posted({ tool: 'claude', where: 'machine', dir: '~/site' })).toEqual([a2, ['machine done', 'code running', 'agent waiting']])
+    expect(await posted({ tool: '', where: 'machine' })).toEqual([a2, ['machine done', 'shell running']])
+    const stages = async name => (await ask(`/${idOf(name)}`)).start.steps.map(step => step.stage)
+    expect(await stages('skills')).toEqual([undefined, undefined, 'skills', undefined])
+    expect(await stages('trust')).toEqual([undefined, undefined, undefined, undefined]) // a chat's machine names none
+    expect(await stages('termfail')).toEqual([undefined, 'clone', undefined, undefined])
+    await context.close()
+  }
+  console.log('Start page passed: every state at 390 and 1440 px, light and dark, both frames; clocks, steps, screen reader, motion, touch, focus, the buttons and lost reads.')
 } finally { await browser.close() }

@@ -49,7 +49,7 @@ test('healthLine words every state', () => {
   for (const s of ['ok', 'installing', 'removing', 'failed', 'offline', 'blocked', 'copying', 'copy-failed', 'getting', 'fetch-failed', 'off', 'untouched']) {
     assert.notEqual(healthLine(h(s)).text, '', s)
   }
-  assert.equal(healthLine(h('off'), 'active').text, 'No machine is following your library yet')
+  assert.equal(healthLine(h('off'), 'active').text, 'No machine installs it by itself yet')
   assert.equal(healthLine(h('off'), 'active').tone, 'off')
   assert.equal(healthLine(h('off'), 'archived').text, 'Off every machine')
   assert.equal(healthLine(h('needs-update')).text, 'Checking')
@@ -134,6 +134,11 @@ test('deleteConfirm says which of several skills come off the machines, and neve
   const stuck = state => [row({ name: 'a', yours: true, status: 'archived', health: h('fetch-failed', { reason: 'no room', machines: [{ host: 'pi', state }] }) })]
   assert.match(deleteConfirm(stuck('removing')).body, /each machine keeps a backup for 30 days\.$/)
   assert.doesNotMatch(deleteConfirm(stuck('off')).body, /backup/)
+  // A draft that was never on them, and a machine has a skill of its own by that name: deleting the draft leaves that one alone.
+  const never = row({ name: 'a', yours: true, status: 'archived', health: h('untouched', { hosts: ['laptop'] }) })
+  assert.equal(onMachines(never), false)
+  assert.equal(deleteConfirm([never]).body, 'You wrote this one. Deleting it removes your writing.')
+  assert.equal(deleteConfirm([never, row({ name: 'b', yours: true })]).body, 'You wrote a and b. Deleting removes them, along with your writing. b comes off your machines; each machine keeps a backup for 30 days.')
   // One Archived skill reet has no copy of, off every machine.
   assert.equal(deleteConfirm([row({ hasCopy: false, status: 'archived', health: off })]).body, "reet has no copy of this skill. Deleting removes it. It's already off your machines.")
   // An Archived skill reet could not copy stays on its machine until it is deleted.

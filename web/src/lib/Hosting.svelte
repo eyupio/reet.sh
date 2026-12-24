@@ -102,11 +102,16 @@
 
   // Where each skill stands on the machines, from the Skills page's own reads. It is extra: without it the page works.
   let machines = $state.raw(new Map<string, SkillRow>())
+  // How many machines install Active skills by themselves (Existing sync). Null while that is not known.
+  let following = $state<number | null>(null)
   let reads = 0
   async function readMachines() {
     const mine = ++reads
     const pages = await Promise.all((['active', 'archived'] as const).map(status => loadSkillsPage(status).catch(() => null)))
-    if (mine === reads && pages.some(Boolean)) machines = new Map(pages.flatMap(page => page?.skills ?? []).map(row => [row.id, row]))
+    const some = pages.find(Boolean)
+    if (mine !== reads || !some) return
+    machines = new Map(pages.flatMap(page => page?.skills ?? []).map(row => [row.id, row]))
+    following = some.machines
   }
 
   onMount(() => {
@@ -126,6 +131,7 @@
     const params = new URLSearchParams(location.search), wanted = params.get('edit') ?? ''
     unsaved = false
     slug = skills.some(skill => skill.slug === wanted) ? wanted : ''
+    if (wanted && !slug) say('That skill is not here any more. It may have been renamed or deleted.', true)
     view = slug || (params.has('new') && canWrite) ? { kind: 'edit', start: blankSkill() } : params.has('import') && canWrite ? { kind: 'import' } : { kind: 'list' }
   }
   const here = () => location.pathname + location.search
@@ -254,6 +260,7 @@
     if (page) {
       reads++ // a read that began before this one knows less
       machines = new Map([...machines, ...page.skills.map(row => [row.id, row] as const)])
+      following = page.machines
     } else void readMachines()
     put({ ...(latest(skill) ?? skill), status: (page && machines.get(skill.itemId ?? '')?.status) ?? status })
   })
@@ -317,6 +324,11 @@
   let itemPublicProblem = $state('')
   const itemFiles = $derived(item ? item.files.filter(f => f.path !== 'SKILL.md') : [])
   const itemDirty = $derived(itemText !== itemBase)
+  // Where a save goes, for the status it has. Nothing is claimed while that is not known.
+  const itemGoes = $derived.by(() => {
+    const status = machines.get(itemId)?.status
+    return !status ? '' : status === 'archived' ? 'It is Archived, so it stays in reet. ' : following === 0 ? 'No machine installs it by itself yet. ' : 'It goes on machines using Existing sync. '
+  })
   // The front matter's name does not rename the skill: machines keep it under the library's name.
   const itemContentName = $derived(item ? (parseFrontmatter(itemText)?.fields.name ?? '').trim() : '')
   const itemNameDiffers = $derived(!!item && itemContentName !== '' && itemContentName !== item.name)
@@ -328,6 +340,7 @@
   }
   async function loadItem(id: string) {
     itemId = id
+    void readMachines()
     try {
       item = await getSkillContent(id)
       const md = item.files.find(f => f.path === 'SKILL.md')
@@ -346,7 +359,7 @@
       const out = await saveSkillContent(item.id, item.revision, files)
       item = { ...item, revision: out.revision, files }
       itemBase = itemText
-      itemNotice = `Sorted. Saved ${item.name}; it goes on every machine, and the version before stays in its history.`
+      itemNotice = `Sorted. Saved ${item.name}. ${itemGoes}The version before stays in its history.`
       itemPublicProblem = out.publicProblem ?? ''
     } catch (e) {
       itemError = e instanceof Error ? e.message : String(e)
@@ -368,7 +381,7 @@
       <div class="panel-head">
         <div>
           <h2 id="item-heading">Edit {item?.name ?? 'skill'}</h2>
-          <p class="hint">Saving makes a new version that goes on every machine. The version before stays in its history.</p>
+          <p class="hint">Saving makes a new version. {itemGoes}The version before stays in its history.</p>
         </div>
         <a class="btn quiet" href="/skills">Back to Skills</a>
       </div>
@@ -381,7 +394,7 @@
             <label for="item-content">SKILL.md</label>
             <textarea id="item-content" bind:value={itemText} rows="18" required spellcheck="false" disabled={itemBusy}></textarea>
             <p class="hint">Keep <code>name: {item.name}</code> in the front matter: each machine keeps the skill under that name.</p>
-            {#if itemNameDiffers}<p class="notice warn" role="status">SKILL.md says name: {itemContentName}, but this skill is {item.name}. Saving keeps it {item.name} on every machine; changing the name here does not rename it.{#if item.published} Its public page stops following it until the names match.{/if}</p>{/if}
+            {#if itemNameDiffers}<p class="notice warn" role="status">SKILL.md says name: {itemContentName}, but this skill is {item.name}. Saving keeps it {item.name}; changing the name here does not rename it.{#if item.published} Its public page stops following it until the names match.{/if}</p>{/if}
           </div>
           {#if itemFiles.length}
             <div class="form-block">
@@ -397,12 +410,12 @@
   {/if}
 {:else if view.kind === 'edit'}
   {#key view}
-    <SkillEditor bind:this={editor} skill={open} start={view.start} row={machines.get(open?.itemId ?? '')} {username} {prefix} taken={skills.map(skill => skill.slug)} {canWrite} titleId={TITLE} menu={open && canWrite ? menuFor(open) : []}
+    <SkillEditor bind:this={editor} skill={open} start={view.start} row={machines.get(open?.itemId ?? '')} {following} {username} {prefix} taken={skills.map(skill => skill.slug)} {canWrite} titleId={TITLE} menu={open && canWrite ? menuFor(open) : []}
       bind:unsaved bind:clearance {latest} {newest} onsaved={saved} onstatus={setStatus} onretry={retry} onclaimed={name => (username = name)} onprefix={() => (prefixAsked = true)} />
   {/key}
 {:else if view.kind === 'import'}
   <PageHeader group="Write a skill" groupHref="/hosting" titleId={TITLE} title="Import skills" lede="Bring in skills you already have as files." />
-  <ImportSkills {skills} {prefix} bind:unsaved onsaved={skill => put(skill)} ondone={message => { say(message); void readMachines(); void go('/hosting') }} />
+  <ImportSkills {skills} {prefix} {following} bind:unsaved onsaved={skill => put(skill)} ondone={message => { say(message); void readMachines(); void go('/hosting') }} />
 {:else}
   <PageHeader group="Skills & tools" titleId={TITLE} title="Write a skill" lede="Teach your agents something once. Keep it on your machines, or publish it for anyone to install.">
     {#snippet actions()}

@@ -54,3 +54,26 @@ func TestASaveSaysWhatItIsBasedOn(t *testing.T) {
 	send("POST", "/api/v2/skills/delete", `{"ids":["`+hosting.Skills[0].ItemID+`"],"writtenConfirmed":true}`, 200, "")
 	send("POST", "/api/v2/hosting/skills/reet-two/rename", `{"name":"reet-three"`+base(renamed.UpdatedAt)+`}`, 404, "")
 }
+
+// A page left open from before versions sends none with a rename, and the one it had read with the words after it.
+func TestAPageFromBeforeVersionsRenamesAndSaves(t *testing.T) {
+	e := newReconcileEnv(t)
+	const save = "/api/v2/hosting/skills/"
+	text := func(name, body string, at int64) string {
+		return fmt.Sprintf(`{"slug":%q,"content":"---\nname: %s\ndescription: A skill.\n---\n\n%s\n","files":{},"published":false,"createdAt":1,"updatedAt":%d}`, name, name, body, at)
+	}
+	var read struct{ UpdatedAt int64 }
+	code, raw := e.owner(t, "PUT", save+"reet-one", text("reet-one", "One", 0))
+	if err := json.Unmarshal([]byte(raw), &read); code != 200 || err != nil {
+		t.Fatal(code, raw, err)
+	}
+	if code, raw = e.owner(t, "POST", save+"reet-one/rename", `{"name":"reet-two"}`); code != 200 {
+		t.Fatal(code, raw)
+	}
+	if code, raw = e.owner(t, "PUT", save+"reet-two", text("reet-two", "Two", read.UpdatedAt)); code != 200 || !strings.Contains(raw, "Two") {
+		t.Fatalf("the words typed with the new name: %d %s", code, raw)
+	}
+	if code, raw = e.owner(t, "PUT", save+"reet-one", text("reet-one", "Mine", read.UpdatedAt)); code != 409 || !strings.Contains(raw, `"hosted_skill_changed"`) {
+		t.Fatalf("a tab with the old name: %d %s", code, raw)
+	}
+}

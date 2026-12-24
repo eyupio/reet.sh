@@ -6,9 +6,11 @@
   import { reason } from './written'
   import { chosenFiles, droppedFiles, formatSize, importablePath, readText, toBase64, type Dropped } from './files'
 
-  let { skills, prefix, unsaved = $bindable(false), onsaved, ondone }: {
+  let { skills, prefix, following, unsaved = $bindable(false), onsaved, ondone }: {
     skills: HostedSkill[]
     prefix: string
+    /** How many machines use Existing sync, or null while that is not known. */
+    following: number | null
     /** Skills are chosen here that leaving would drop. */
     unsaved?: boolean
     onsaved: (skill: HostedSkill) => void
@@ -110,7 +112,7 @@
   </div>
   <input class="vh" bind:this={filePicker} type="file" multiple accept=".md,.markdown,text/markdown" tabindex="-1" aria-hidden="true" onchange={event => void load(chosenFiles(event))} />
   <input class="vh" bind:this={folderPicker} type="file" multiple webkitdirectory tabindex="-1" aria-hidden="true" onchange={event => void load(chosenFiles(event))} />
-  <div class="on-machines"><OnMachines {on} {busy} words={on ? 'Every skill you import goes on every machine that follows your library' : 'Saved in reet, not on your machines'} onchange={to => (on = to)} /></div>
+  <div class="on-machines"><OnMachines {on} {busy} words={on ? 'Every skill you import goes on machines using Existing sync' : 'Saved in reet, not on your machines'} alone={on && following === 0 ? 'Import them, add them to' : ''} onchange={to => (on = to)} /></div>
   {#if error}<p class="problem" role="alert">{error}</p>{/if}
   {#if notice}<p role="status">{notice}</p>{/if}
   {#if bundles.length}

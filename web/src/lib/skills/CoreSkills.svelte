@@ -6,8 +6,12 @@
   type Option = { item: string; name: string; head: string; revisions: { id: string; savedAt: number }[] }
   type Core = { version: number; members: Member[]; options: Option[] }
   const url = '/api/v2/sync/skills/core'
-  let { canWrite }: { canWrite: boolean } = $props()
+  // ready: the list above it has come.
+  let { canWrite, ready }: { canWrite: boolean; ready: boolean } = $props()
+  // The address asks for this part.
+  let asked = $state(new URLSearchParams(location.search).get('core') === '1' || location.hash === '#core-skills')
   let open = $state(false)
+  let panel = $state<HTMLDetailsElement>()
   let core = $state<Core>()
   let draft = $state<Member[]>([])
   let picked = $state('')
@@ -83,15 +87,20 @@
   }
 
   onMount(() => {
-    if (new URLSearchParams(location.search).get('core') === '1') {
+    if (asked) {
       open = true
       void load()
-      document.getElementById('core-skills')?.scrollIntoView({block: 'nearest'})
     }
+  })
+  // Once, when what is above it and in it has come: both move it.
+  $effect(() => {
+    if (!asked || !ready || !(core || problem)) return
+    asked = false
+    panel?.scrollIntoView({block: 'start'})
   })
 </script>
 
-<details id="core-skills" class="core" {open} ontoggle={event => { open = event.currentTarget.open; if (open && !core && !problem) void load() }}>
+<details id="core-skills" class="core" bind:this={panel} {open} ontoggle={event => { open = event.currentTarget.open; if (open && !core && !problem) void load() }}>
   <summary><strong>Core skills</strong><span>{core ? `${core.members.length} saved` : 'Choose what belongs in Core'}</span></summary>
   <div class="body">
     <p>Choose exact saved versions for machines that will follow Core. Saving this list does not change Active or Archived skills, grant access, or change files.</p>

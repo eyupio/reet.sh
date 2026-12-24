@@ -22,12 +22,14 @@
 
   type Draft = { slug: string; content: string; files: Record<string, string> }
 
-  let { skill, start, row, username, prefix, taken, canWrite, titleId, menu, unsaved = $bindable(false), clearance = $bindable(0), latest, newest, onsaved, onstatus, onretry, onclaimed, onprefix }: {
+  let { skill, start, row, following, username, prefix, taken, canWrite, titleId, menu, unsaved = $bindable(false), clearance = $bindable(0), latest, newest, onsaved, onstatus, onretry, onclaimed, onprefix }: {
     /** The skill as reet holds it, or null until a new one is saved. */
     skill: HostedSkill | null
     start: Start
     /** Its row on the Skills page, when that could be read. */
     row?: SkillRow
+    /** How many machines use Existing sync, or null while that is not known. */
+    following: number | null
     username: string
     prefix: string
     taken: string[]
@@ -342,11 +344,13 @@
   const on = $derived(turning || !skill ? wanted : skill.status === 'active')
   const machineWords = $derived.by(() => {
     if (refused) return refused
-    if (!skill) return on ? 'Goes on your machines when you save it' : 'Stays in reet until you switch this on'
-    if (turning) return on ? 'Going on your machines…' : 'Coming off your machines…'
+    if (!skill) return on ? 'Goes on machines using Existing sync when you save it' : 'Stays in reet until you switch this on'
+    if (turning) return on ? 'Switching on…' : 'Coming off your machines…'
     if (line?.text) return `${MARKS[line.tone]} ${line.text}`
-    return on ? 'Goes on every machine that follows your library' : 'Saved in reet, not on your machines'
+    return on ? 'Goes on machines using Existing sync' : 'Saved in reet, not on your machines'
   })
+  // What went wrong with it, or is under way, is said first.
+  const alone = $derived(on && following === 0 && !refused && !turning && (!line?.text || line.tone === 'off') ? (skill ? 'Add it to' : 'Save it, add it to') : '')
   async function turn(to: boolean) {
     const status = to ? 'active' : 'archived'
     turning = true
@@ -494,7 +498,7 @@
 
     {#if canWrite}
       <section class="card on-machines" aria-label="Machines">
-        <OnMachines {on} busy={turning} words={machineWords} bad={!!refused || (!turning && line?.tone === 'bad')} onchange={to => { if (!turning) turned = turn(to) }} />
+        <OnMachines {on} busy={turning} words={machineWords} {alone} bad={!!refused || (!turning && line?.tone === 'bad')} onchange={to => { if (!turning) turned = turn(to) }} />
         <!-- Only for the copy reet itself makes: what failed on a machine is tried again on the Skills page. -->
         {#if line?.retry && row?.health.state === 'fetch-failed'}<button type="button" class="btn" aria-disabled={retrying} aria-busy={retrying} onclick={retry}>Try again</button>{/if}
       </section>
@@ -526,7 +530,7 @@
 </div>
 
 {#if publishing}
-  <PublishSkill name={publishing.name} {username} files={Object.keys(draft.files).length} on={answer ?? publishing.on} onanswer={to => (answer = to)} onpublish={publish} {onclaimed} oncancel={closePublish} />
+  <PublishSkill name={publishing.name} {username} {following} files={Object.keys(draft.files).length} on={answer ?? publishing.on} onanswer={to => (answer = to)} onpublish={publish} {onclaimed} oncancel={closePublish} />
 {/if}
 {#if replacing !== null}
   <ConfirmDialog title="Replace what you have written?" body="The file takes the place of everything written here, which is not saved. Your supporting files stay." confirmLabel="Replace it" danger oncancel={() => (replacing = null)} onconfirm={() => replace(replacing!)} />

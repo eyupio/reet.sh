@@ -603,6 +603,11 @@ func (s *Store) RenameHostedSkill(userID int64, slug, newSlug string, oldRef, ne
 		}
 		content := renameHostedContent(old.Content, newSlug)
 		at := max(now(), old.UpdatedAt+1)
+		// A page from before versions names none here, and goes on with the one it had read: its words come next.
+		version := at
+		if base == 0 {
+			version = old.UpdatedAt
+		}
 		// Move the logical identity before inserting the new display slug. The
 		// insert trigger reuses it; deleting the old slug cannot retire it.
 		if _, err := tx.Exec(`UPDATE library_aliases SET reference=? WHERE user_id=? AND kind='hosted' AND reference=?`, newSlug, userID, slug); err != nil {
@@ -613,7 +618,7 @@ func (s *Store) RenameHostedSkill(userID int64, slug, newSlug string, oldRef, ne
 			return err
 		}
 		if _, err := tx.Exec(`INSERT INTO hosted_skills(user_id,slug,description,content,files,published,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)`,
-			userID, newSlug, old.Description, content, string(files), old.Published, old.CreatedAt, at); err != nil {
+			userID, newSlug, old.Description, content, string(files), old.Published, old.CreatedAt, version); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`DELETE FROM hosted_skills WHERE user_id=? AND slug=?`, userID, slug); err != nil {
@@ -633,7 +638,7 @@ func (s *Store) RenameHostedSkill(userID int64, slug, newSlug string, oldRef, ne
 				return err
 			}
 		}
-		renamed = HostedSkill{Slug: newSlug, Description: old.Description, Content: content, Files: old.Files, Published: old.Published, CreatedAt: old.CreatedAt, UpdatedAt: at, Status: old.Status, ItemID: old.ItemID}
+		renamed = HostedSkill{Slug: newSlug, Description: old.Description, Content: content, Files: old.Files, Published: old.Published, CreatedAt: old.CreatedAt, UpdatedAt: version, Status: old.Status, ItemID: old.ItemID}
 		return nil
 	})
 	if err != nil || slug == newSlug {

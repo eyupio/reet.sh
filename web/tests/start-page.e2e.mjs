@@ -80,8 +80,14 @@ const talk = { routes: there, before: streamed }
 /** The same, where the box of the session's chat has a draft from before. */
 const drafted = draft => ({ ...talk, before: async page => {
   await streamed(page)
-  if (draft) await page.addInitScript(chat => { localStorage['reet.drafts.v1'] ??= JSON.stringify([{ u: 1, s: 's1', at: Date.now(), chat }]) }, draft)
+  if (draft) await page.addInitScript(chat => {
+    if (sessionStorage.drafted) return
+    sessionStorage.drafted = 'once'
+    localStorage['reet.drafts.v1'] = JSON.stringify([{ u: 1, s: 's1', at: Date.now(), chat }])
+  }, draft)
 } })
+/** The drafts that the browser keeps: of what, and the text. */
+const keptOf = page => page.evaluate(() => JSON.parse(localStorage['reet.drafts.v1'] ?? '[]').map(one => [one.s, one.chat]))
 const under = (draft, text) => draft ? `${draft}\n\n${text}` : text
 const boxOf = page => page.getByRole('textbox', { name: 'Message OpenCode', exact: true })
 const queuedOf = page => page.locator('.start-view').getByRole('region', { name: 'Queued messages' })
@@ -1250,6 +1256,89 @@ try {
     await context.close()
   }
 
+  // What is typed to a start is kept as any chat's draft is, so it is there after Home, the Factory and the Sessions list,
+  // which are other documents, and after a reload. What was sent is not, and nothing is left of a start that was dismissed.
+  {
+    const { context, page, card, step, seen, errors } = await open({ width: 1440, routes: there }, 'code', [one('code')])
+    const box = boxOf(page)
+    const leave = async name => { await page.getByRole('link', { name, exact: true }).first().click(); await page.waitForURL(url => !url.search.includes('start=')) }
+    await box.fill('And check the linter')
+    for (const name of ['Home', 'Factory', 'Sessions']) {
+      await leave(name)
+      await (name === 'Sessions' ? rowOf(page).getByRole('button').first().click() : page.goBack())
+      await expect(box, name).toHaveValue('And check the linter')
+      await expect(page).toHaveURL(new RegExp(`start=${idOf('code')}`))
+    }
+    await page.reload()
+    await expect(box).toHaveValue('And check the linter')
+    await box.press('Enter')
+    await expect(box).toHaveValue('')
+    await page.reload()
+    await expect(queuedOf(page).getByRole('listitem')).toHaveText(['And check the linter'])
+    await expect(box).toHaveValue('')
+    expect(await keptOf(page)).toEqual([])
+    // Try again takes it along to the start that it makes.
+    await box.fill('Then the docs')
+    step('code', states.failed)
+    await button(card, 'Try again').click()
+    await expect(box).toBeEditable()
+    const next = seen.retries[0].requestId
+    await expect.poll(() => keptOf(page)).toEqual([[next, 'Then the docs']])
+    await page.reload()
+    await expect(box).toHaveValue('Then the docs')
+    step(next, states.failed)
+    await button(card, 'Dismiss').click()
+    await page.waitForURL(url => !url.search.includes('start='))
+    expect(await keptOf(page)).toEqual([])
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // The page of a start was left for another document, and its session began meanwhile: its chat has what was typed, once.
+  for (const [draft, way] of [['', 'its row'], ['A draft from before', 'its row'], ['A draft from before', 'its address']]) {
+    const what = `${draft || 'no draft'}, ${way}`
+    const { context, page, step, errors } = await open({ ...drafted(draft), width: 1440, sessions, session: its() }, 'code', [one('code')])
+    const box = boxOf(page), text = under(draft, 'And check the linter')
+    await box.fill('And check the linter')
+    await page.goto(base)
+    step('code', begun())
+    if (way === 'its address') await page.goto(theirAddress)
+    else {
+      await page.goto(`${base}/sessions?view=terminal&agent=a1&session=s-tidy`)
+      await rowOf(page).getByRole('button').first().click()
+      await page.getByRole('button', { name: 'Refresh status' }).click() // or up to 15 s later
+    }
+    await expect(page).toHaveURL(theirAddress)
+    await says(page, ...chatOf())
+    await expect(box, what).toHaveValue(text)
+    await expect.poll(() => keptOf(page), what).toEqual([['s1', text]])
+    await page.reload()
+    await says(page, ...chatOf())
+    await expect(lineOf(page)).toBeVisible()
+    await expect(box, what).toHaveValue(text)
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // A failed start whose session runs may still be open in another tab, so a page that did not open it leaves its text there
+  // until the chat is opened.
+  {
+    const { context, page, step, errors } = await open({ ...talk, width: 1440, sessions, session: its() }, 'code', [one('code')])
+    await boxOf(page).fill('And check the linter')
+    step('code', states.uncertain)
+    await expect(boxOf(page)).not.toBeEditable()
+    await page.goto(`${base}/sessions?view=terminal&agent=a1&session=s-tidy`)
+    await expect(rowOf(page).getByRole('button').first()).toHaveAccessibleName(/, running$/)
+    await page.waitForTimeout(500)
+    expect(await keptOf(page)).toEqual([[idOf('code'), 'And check the linter']])
+    await rowOf(page).getByRole('button').first().click()
+    await expect(page).toHaveURL(theirAddress)
+    await expect(boxOf(page)).toHaveValue('And check the linter')
+    await expect.poll(() => keptOf(page)).toEqual([['s1', 'And check the linter']])
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
   // The session's own row, opened while the answer to a message is out: with a refusal the text goes into the chat's box,
   // under what is typed there by then, and after what is being sent from there.
   for (const [refused, sends] of [[true, false], [true, true], [false, false]]) {
@@ -1314,6 +1403,7 @@ try {
     await expect(page).toHaveURL(/agent=v1&session=s1/)
     await says(page, ...chatOf())
     await expect(box, what).toHaveValue(under(draft, 'And check the linter'))
+    await expect.poll(() => keptOf(page), what).toEqual([['s1', under(draft, 'And check the linter')]])
     expect(errors, what).toEqual([])
     await context.close()
   }
@@ -1330,6 +1420,7 @@ try {
     await expect(box).toBeFocused()
     await page.keyboard.type(',')
     await expect(box).toHaveValue('A draft from before\n\nand, check the li')
+    await expect.poll(() => keptOf(page)).toEqual([['s1', 'A draft from before\n\nand, check the li']])
     expect(errors).toEqual([])
     await context.close()
   }

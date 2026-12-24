@@ -20,7 +20,7 @@
   import FleetPlanMeters from '../FleetPlanMeters.svelte'
   import { onAttentionChanged } from '../attentionSignal'
   import CopyButton from '../CopyButton.svelte'
-  import { answerStart, chatEnqueue, createTerminal, dismissStart, folderProjectList, machineHealth, messageStart, newStartId, readiness, readStart, retryStart, sessionHref, stopStart, terminalFleet, terminalInventory, updateFolderProject, type FolderProject, type HealthResponse, type LaunchRequest, type SessionStart, type TerminalMachine, type TerminalSession } from './api'
+  import { answerStart, chatEnqueue, createTerminal, dismissStart, folderProjectList, machineHealth, messageStart, newStartId, readiness, readStart, retryStart, sessionHref, stopStart, terminalFleet, terminalInventory, updateFolderProject, type FolderProject, type HealthResponse, type LaunchRequest, type SessionStart, type StartMessage, type TerminalMachine, type TerminalSession } from './api'
   import type { ProjectColour } from '../projectColour'
   import { projectRunning, sessionTabTitle } from '../home'
   import { offDesks, type DeskRef } from '../home/deskSessions'
@@ -125,10 +125,17 @@
   // left to its session's chat. `startsRead` are those that were read since they started, for only a read has all of one.
   let startPane = $state<StartView>(), startListed = $state(''), startLeft = $state.raw<StartLeft>()
   const startsRead = new Set<string>()
-  // What is written to each start that was opened, by its id, and to the one on this page. In memory alone: another page of
-  // the app is another document, which has none of it.
-  const writings = new Map<string,StartWriting>()
-  function writingOf(id:string){const held=writings.get(id);if(held)return held;const made=$state<StartWriting>({text:'',problem:''});writings.set(id,made);return made}
+  // What is written to a start. Its text is kept as any chat's draft is, under the start's id; the rest is in memory alone.
+  class Writing implements StartWriting {
+    #id=''; #text=$state(''); problem=$state(''); message=$state.raw<StartMessage>(); out=$state.raw<Promise<void>>(); unsure=$state(false)
+    constructor(id:string){this.#id=id;this.#text=restoreDraft(id)?.chat??''}
+    get text(){return this.#text}
+    set text(text:string){this.#text=text;keepDraft(this.#id,{chat:text})}
+    moveTo(id:string){keepDraft(this.#id,{chat:''});this.#id=id;keepDraft(id,{chat:this.#text})}
+  }
+  // Those of the starts that were opened here, or whose chats were, by their ids, and the one of the start on this page.
+  const writings = new Map<string,Writing>()
+  function writingOf(id:string){const held=writings.get(id);if(held)return held;const made=new Writing(id);writings.set(id,made);return made}
   // svelte-ignore state_referenced_locally
   let startWriting = $state.raw(writingOf(selectedStart)), chatPane = $state<ChatPane>()
   // Each of these reads all it is made of every time. A component that goes may run them once more with the values from
@@ -403,9 +410,12 @@
   $effect(()=>{
     const here=selectedStart,open=session,chat=chatPane,all=sessions
     for(const start of starts){
-      const id=start.requestId,writing=writings.get(id),theirs=start.session?.id
-      if(!writing?.text||!theirs||id===here||!(start.state==='started'||sessionRuns(start,all))||unsettled(id,writing))continue
-      if(open?.id!==theirs)untrack(()=>toDraft(theirs,writing))
+      const id=start.requestId,theirs=start.session?.id,shown=open?.id===theirs
+      // One that was not opened here may be open in another tab, which has its text until its chat is opened here.
+      if(!theirs||id===here||!(shown||writings.has(id))||!(start.state==='started'||sessionRuns(start,all)))continue
+      const writing=writingOf(id)
+      if(!writing.text||unsettled(id,writing))continue
+      if(!shown)untrack(()=>toDraft(theirs,writing))
       else if(chat)untrack(()=>{chat.add(writing.text,sentAs(writing));writing.text=''})
     }
   })
@@ -464,7 +474,7 @@
     const held=starts.find(item=>item.requestId===view.requestId)
     starts=[{launch,images,messages,...newerView(held,view)},...starts.filter(item=>item.requestId!==id&&item.requestId!==view.requestId)]
     const writing=writings.get(id)
-    if(writing){writings.set(view.requestId,writing);writings.delete(id)}
+    if(writing){writings.set(view.requestId,writing);writings.delete(id);writing.moveTo(view.requestId)}
     if(selectedStart===id)showStart(view)
   }
   async function actOnStart(action:StartAction){
@@ -482,7 +492,7 @@
     try{
       if(action==='stop')holdStart(await stopStart(id))
       else if(action==='answer'){if(startView?.pause)holdStart(await answerStart(id,startView.pause.kind))}
-      else if(action==='dismiss'){await dismissStart(id);if(selectedStart===id)location.assign('/sessions?view=terminal');else{writings.delete(id);void refresh()}return}
+      else if(action==='dismiss'){await dismissStart(id);writingOf(id).text='';if(selectedStart===id)location.assign('/sessions?view=terminal');else void refresh();return}
       else{
         // Pressed again after an answer that was lost, it asks for the same new start.
         const next=retries.get(id)??newStartId();retries.set(id,next)

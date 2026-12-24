@@ -1,5 +1,6 @@
 // Unsent text kept in this browser so a reload, or a phone browser that discards the tab, does not lose it: the chat
-// composer's draft, the terminal's compose box and the chat's browser-held queue of messages. localStorage only, text only
+// composer's draft, the terminal's compose box and the chat's browser-held queue of messages. What is typed to a chat that
+// is still starting is under the id of its start until the session is there. localStorage only, text only
 // (never images), one entry per session and signed-in account, never sent anywhere. Every read and write is allowed to
 // fail: with storage off, nothing is kept and nothing else changes. The storage rules take the store as an argument so
 // they are unit tested; the few lines at the end hold the timer and the account.

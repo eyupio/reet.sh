@@ -46,11 +46,16 @@ Worth knowing.
 - A chat's queue knows an id for as long as its session is there, so a message can be sent again under its id. The page has that
   id only as said above: a chat's draft is kept without one.
 - A box takes 8,000 bytes for a start and 2,000 for a chat. A longer text that goes over stays in the box, and the chat says so.
-- What is typed on a start's page is kept in the page's memory (`writings` in `TerminalWorkspace`), so it is still there after a
-  look at another session. Once the start's session is there it goes to that chat: into its box, or into its draft while the chat
-  is not open. Nothing of a start itself is stored in the browser, so what is typed is lost with the document: by a reload, and
-  by Home, the Factory and the Sessions list, which each load a new one. It is lost too when the start's page was left and the
-  tab then hidden until the server let go of the start, ten minutes after it had started: nothing names its session any more.
+- What is typed on a start's page is kept as every chat's draft is, by `drafts.ts`, under the start's request id. So it is still
+  there after another session, after a reload, and after Home, the Factory and the Sessions list, which each load a new document.
+  Try again takes it along to the new id, and Dismiss removes it.
+- Once the start's session is there the text goes to that chat, once: into its box, or into its draft while the chat is not open.
+  A document that did not open the start's page leaves the text where it is until the chat is opened, for the page may be open in
+  another tab. It then comes with the listing that names the start, up to 15 s later.
+- What is still lost: text for a start that the server had let go of before anything showed its session again.
+- What became of a message is in memory alone (`writings` in `TerminalWorkspace`). A reload while its answer is out, or after that
+  was lost, leaves the text in the box without its id. If the start has the message it is among the queued ones too, and sent
+  again from the box the agent gets it twice.
 - The page says that reet restarted only when it last read the start less than ten minutes before. After that the start may have
   begun its session and been let go of.
 - `startRows` decides which of a start and its session has the row. A failed start, certain or not, gives way once its session is

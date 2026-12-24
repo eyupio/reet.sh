@@ -115,9 +115,9 @@ func (s *server) askedSession(uid int64, h *heldStart) *startSession {
 }
 
 // startsListed is uid's starts for the session listing, without what they were asked with.
-func (s *server) startsListed(uid int64) []startView {
+func (s *server) startsListed(uid int64, session string) []startView {
 	views := []startView{}
-	for _, h := range s.sessionStarts.listed(uid) {
+	for _, h := range s.sessionStarts.listed(uid, session) {
 		views = append(views, s.startViewOf(uid, &h, false))
 	}
 	return views

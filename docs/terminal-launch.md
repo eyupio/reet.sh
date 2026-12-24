@@ -384,7 +384,9 @@ and until they are the start is still `starting`.
 
 `GET /api/v2/terminal/sessions` lists starts under `starts`: those that have not ended,
 and, until they are dismissed, those that failed and those that started and still hold a
-message that the chat's queue refused. Any other is read by its id only. A start's
+message that the chat's queue refused. Asked with `?session=<id>`, the listing also
+names the start that began that session, until it is dismissed or let go of, so that a
+page can say again how it went. Any other is read by its id only. A start's
 session may be in the same answer: the two are one, and `session` names it.
 
 | Step | A start has it when | `stage` can be |

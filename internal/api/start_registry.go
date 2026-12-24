@@ -268,15 +268,16 @@ func (r *sessionStarts) get(key string) (heldStart, bool) {
 }
 
 // listed is uid's starts that the listing shows beside its sessions, newest first: those still to end, and those that
-// ended with something to see yet. The session of one may be listed too, from the moment that it is asked for: they are
+// ended with something to see yet; and one that started the session that was asked about, if any. The session of one may be listed too, from the moment that it is asked for: they are
 // one, and the start's view names it. The listing reads its sessions before its starts, so a session that comes
 // meanwhile is only in the next listing.
-func (r *sessionStarts) listed(uid int64) []heldStart {
+func (r *sessionStarts) listed(uid int64, session string) []heldStart {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var out []heldStart
 	for k, h := range r.starts {
-		if strings.HasPrefix(k, startKey(uid, "")) && (startRunning(h.phase) || h.waits()) {
+		if strings.HasPrefix(k, startKey(uid, "")) && (startRunning(h.phase) || h.waits() ||
+			session != "" && h.phase == startStarted && !h.dismissed && h.session["id"] == session) {
 			out = append(out, h.copied())
 		}
 	}

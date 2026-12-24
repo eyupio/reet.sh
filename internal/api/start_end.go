@@ -130,10 +130,10 @@ func (s *server) stopStart(uid int64, id string) (startView, error) {
 // gone: once the account is, nothing can be asked of the machines that they are on.
 func (s *server) stopStarts(uid int64, wait time.Duration) {
 	stopping := func(h heldStart) bool { return h.phase == startStopping }
-	for _, h := range s.sessionStarts.listed(uid) {
+	for _, h := range s.sessionStarts.listed(uid, "") {
 		_, _ = s.stopStart(uid, h.in.RequestID)
 	}
-	for deadline := time.Now().Add(wait); time.Now().Before(deadline) && slices.ContainsFunc(s.sessionStarts.listed(uid), stopping); {
+	for deadline := time.Now().Add(wait); time.Now().Before(deadline) && slices.ContainsFunc(s.sessionStarts.listed(uid, ""), stopping); {
 		time.Sleep(vmLookEvery)
 	}
 }

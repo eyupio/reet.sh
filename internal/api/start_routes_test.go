@@ -372,7 +372,7 @@ func TestABrowserStartIsRefusedBeforeItsVMIsMade(t *testing.T) {
 		out["error"] != "An empty microVM is for a plain terminal. Choose a repository for the agent to work in." {
 		t.Errorf("an agent in an empty VM: %d %s", code, raw)
 	}
-	if held := f.srv.s.sessionStarts.listed(f.uid); len(held) != 0 {
+	if held := f.srv.s.sessionStarts.listed(f.uid, ""); len(held) != 0 {
 		t.Errorf("a refused start is held: %+v", held)
 	}
 
@@ -484,6 +484,52 @@ func TestTheSessionListingCarriesStartsWithoutTheirPrompts(t *testing.T) {
 	b.startEnds(t, b.startBegins(t, f.agent, map[string]any{"where": "machine", "tool": "claude", "dir": "/home/tester/app"}))
 	if starts, raw := listed(b.cookie); len(starts) != 1 {
 		t.Fatalf("a started start is listed: %s", raw)
+	}
+}
+
+// So that a page can say again how its start went.
+func TestTheListingNamesTheStartOfTheSessionAskedAbout(t *testing.T) {
+	quickLooks(t)
+	f := serverStarts(t, vmCloneHost{caps: func(caps *terminalproto.Capabilities) { caps.RepoClone = true }})
+	b := f.browser()
+	id := b.startBegins(t, f.agent, aChat())
+	session := b.starts(t, id, f.agent).Session.ID
+	listed := func(cookie, query string) []startView {
+		t.Helper()
+		var all struct{ Starts []startView }
+		if code, _, raw := b.do(t, cookie, "GET", "/api/v2/terminal/sessions"+query, ""); code != 200 || json.Unmarshal([]byte(raw), &all) != nil {
+			t.Fatalf("the listing: %d %s", code, raw)
+		}
+		return all.Starts
+	}
+	if got := listed(b.cookie, ""); len(got) != 0 {
+		t.Fatalf("asked about none: %+v", got)
+	}
+	if got := listed(b.cookie, "?session="+session); len(got) != 1 || got[0].RequestID != id || got[0].State != "started" || got[0].Session == nil || got[0].Session.ID != session {
+		t.Fatalf("asked about its session: %+v", got)
+	}
+	other, err := f.st.CreateUser("starts-asked@example.test", "Other", "member", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := listed(terminalLogin(t, f.st, other.ID), "?session="+session); len(got) != 0 {
+		t.Fatalf("another account's: %+v", got)
+	}
+	b.dismissed(t, id)
+	if got := listed(b.cookie, "?session="+session); len(got) != 0 {
+		t.Fatalf("after dismissal: %+v", got)
+	}
+	// One that another caller started is kept when dismissed, and one whose session has no id is nobody's.
+	for _, h := range []heldStart{{phase: startStarted, session: map[string]any{"id": session}, dismissed: true}, {phase: startStarted, session: map[string]any{"id": ""}}} {
+		if _, _, err := f.srv.s.sessionStarts.add(startKey(f.uid, cloneID()), h); err != nil {
+			t.Fatal(err)
+		}
+		f.srv.s.sessionStarts.active.Done()
+	}
+	for _, query := range []string{"?session=" + session, "?session="} {
+		if got := f.srv.s.sessionStarts.listed(f.uid, strings.TrimPrefix(query, "?session=")); len(got) != 0 {
+			t.Errorf("%q: %+v", query, got)
+		}
 	}
 }
 
@@ -865,7 +911,7 @@ func TestAStartWhoseIDCannotBeSavedKeepsWhy(t *testing.T) {
 	if !errors.Is(err, errStartUnsaved) || !strings.Contains(err.Error(), "closed") {
 		t.Fatalf("the error: %v", err)
 	}
-	if held := f.srv.s.sessionStarts.listed(f.uid); len(held) != 0 {
+	if held := f.srv.s.sessionStarts.listed(f.uid, ""); len(held) != 0 {
 		t.Fatalf("held all the same: %+v", held)
 	}
 }

@@ -1,5 +1,6 @@
 import { chromium, expect } from '@playwright/test'
 import { active, openWorkspace } from './helpers/workspace.mjs'
+import { serveStarts } from './helpers/starts.mjs'
 
 const base=process.env.REET_UI_URL || 'http://127.0.0.1:4173'
 const A='connector-options00000001', S='session-options0000000001', D='draft-options00000000001', now=Date.now()
@@ -26,6 +27,7 @@ try {
    [`/api/v2/terminal/sessions/${S}/chat/controls`]:{controls:{working:false,waiting:false,compacting:false,configuring:false,steering:false,model:'provider/two',options:[{id:'reasoning_effort',category:'thought_level',current:'ultra',values:['low','high','ultra']}]}},
    [`/api/v2/terminal/sessions/${S}/chat/queue`]:{queue:[]},
   }})
+  await serveStarts(page,{sessions:null,machines,projects,onpost:body=>{requests.push(body);sessions.splice(0,sessions.length,made(body));return {state:'started',session:{id:S,agentId:A,title:body.title}}}})
   page.setDefaultTimeout(10000)
   await page.addInitScript(()=>{class Stream{constructor(){this.listeners={};setTimeout(()=>this.onopen?.({}),0)}addEventListener(type,fn){(this.listeners[type]??=[]).push(fn)}close(){}}window.EventSource=Stream})
   async function pickModel(dialog){await dialog.getByRole('button',{name:/^Model:/}).click();await page.getByRole('listbox',{name:'Model',exact:true}).getByRole('option',{name:'provider/two',exact:true}).click()}

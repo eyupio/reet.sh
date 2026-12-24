@@ -2,6 +2,7 @@
 // measures and drawn only from the existing loaders. Synthetic API answers; nothing is started on a machine.
 import { chromium, expect } from '@playwright/test'
 import { openWorkspace, owner } from './helpers/workspace.mjs'
+import { serveStarts } from './helpers/starts.mjs'
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
 const browser = await chromium.launch({headless:true, executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args:['--no-sandbox']})
 // REET_E2E_ONLY=<section> runs one section, so each can be watched failing before its fix.
@@ -128,6 +129,7 @@ async function home(options={}) {
   ...(options.routes ?? {}),
  }
  const opened = await openWorkspace(browser, {width:1440, sync:makeSync(), routes, ...options, routes})
+ await serveStarts(opened.page, {sessions:null, machines:tmachines, projects:() => box.projects, onpost:body => { box.started = body }})
  // Existing project-management cases exercise an explicitly expanded rail.
  // The Continue matrix opts out to verify the new compact default and persistence.
  await opened.page.addInitScript(expanded=>{if(localStorage.getItem('reet.rail.collapsed')===null)localStorage.setItem('reet.rail.collapsed',expanded?'0':'1')}, options.railExpanded !== false)
@@ -315,10 +317,11 @@ try {
   await expect(dialog).toBeVisible()
   await expect(dialog.getByLabel('Project')).toHaveValue('fp1')
   await dialog.getByRole('button',{name:'Start',exact:true}).click()
-  await expect.poll(() => box.createdBody?.projectId ?? null).toBe('fp1')
-  expect(box.createdBody).toMatchObject({agentId:'a1', dir:'/home/dev/store', projectId:'fp1', project:'store-rewrite', base:'main'})
-  expect(box.createdBody.worktree).toMatch(/^[0-9a-f]{32}$/)
-  await expect(page).toHaveURL(/\/sessions\?/)
+  await expect.poll(() => box.started?.projectId ?? null).toBe('fp1')
+  expect(box.started).toMatchObject({where:'machine', agentId:'a1', dir:'/home/dev/store', projectId:'fp1', project:'store-rewrite', base:'main'})
+  expect(box.started.worktree).toMatch(/^[0-9a-f]{32}$/)
+  await expect(page).toHaveURL(`${base}/sessions?view=terminal&agent=a1&start=${box.started.requestId}`)
+  box.started = null
   await page.goto(base)
   // The card's menu does the same from a right-click.
   await rail(page).getByRole('button',{name:/^Store rewrite, /}).click({button:'right'})
@@ -327,7 +330,7 @@ try {
   dialog = page.getByRole('region',{name:'Start an agent',exact:true})
   await expect(dialog).toBeVisible()
   await dialog.getByRole('button',{name:'Start',exact:true}).click()
-  await expect.poll(() => box.createdBody?.projectId ?? null).toBe('fp1')
+  await expect.poll(() => box.started?.projectId ?? null).toBe('fp1')
   await expect(page).toHaveURL(/\/sessions\?/)
   await page.goto(base)
   // The machine's + offers what to start there; New session asks what kind: an agent, a terminal, or a Factory outcome.
@@ -717,8 +720,8 @@ try {
   const start = page.getByRole('region',{name:'Start an agent',exact:true})
   await expect(start.getByLabel('Project')).toHaveValue('fp1')
   await start.getByRole('button',{name:'Start',exact:true}).click()
-  await expect.poll(() => box.created?.id ?? null).not.toBeNull()
-  expect(box.createdBody).toMatchObject({agentId:'a1', dir:'/home/dev/store', projectId:'fp1'})
+  await expect.poll(() => box.started ?? null).not.toBeNull()
+  expect(box.started).toMatchObject({where:'machine', agentId:'a1', dir:'/home/dev/store', projectId:'fp1'})
   await expect(page).toHaveURL(/\/sessions\?/)
   await page.goto(base)
   // The menu: New session here does the same; Move down sends the whole order with the versions read.

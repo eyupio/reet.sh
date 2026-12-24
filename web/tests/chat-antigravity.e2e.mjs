@@ -3,6 +3,7 @@
 import { chromium, expect } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
 import { active, openWorkspace } from './helpers/workspace.mjs'
+import { serveStarts, stepsAt } from './helpers/starts.mjs'
 
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
 const A = 'connector-agy000000000001', S = 'session-agy00000000000001', S2 = 'session-agy00000000000002'
@@ -29,10 +30,7 @@ try {
        state.newSession = { ...session, id: S2, state: 'running' }
        return state.newSession
       }
-      state.create = body
-      if (state.failLogin) return { status: 422, json: { code: 'acp_unavailable', error: login, detail: login } }
-      state.created = true
-      return { ...session, title: state.create.title }
+      return { status: 500, json: { error: 'the form creates no session itself' } }
      }
      return { sessions: state.newSession ? [session, state.newSession] : state.created ? [session] : [] }
     },
@@ -45,6 +43,7 @@ try {
     [`/api/v2/terminal/sessions/${S}/chat/permissions/p2`]: req => { state.deny = req.postDataJSON(); return { answered: true } },
    },
   })
+  const server = await serveStarts(page, { sessions: null, machines: [machine] })
   try {
    await page.addInitScript(() => {
     class FakeEventSource {
@@ -86,16 +85,20 @@ try {
    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
    await dialog.getByRole('combobox', { name: 'Project', exact: true }).selectOption({ label: 'No project — start in a folder' })
    await dialog.getByRole('checkbox', { name: 'I trust this folder; AGY workspace hooks and customizations may run.', exact: true }).check()
-   state.failLogin = true
    await dialog.getByRole('button', { name: 'Start', exact: true }).click()
-   await expect(dialog.getByRole('status')).toContainText(login)
-   const refused = state.create.requestId
-   state.failLogin = false
-   await dialog.getByRole('button', { name: 'Start', exact: true }).click()
+   // Only the machine knows that its sign-in is missing, so that is said on the page of the start, which is tried again there.
+   await expect(page.locator('.start-steps')).toBeVisible()
+   const [ask] = server.seen.posts
+   server.step(ask.requestId, { state: 'failed', steps: stepsAt('agent', { state: 'failed', names: ['machine', 'code', 'agent'] }), code: 'acp_unavailable', sentence: login })
+   await expect(page.locator('.start-steps').getByText(login, { exact: true })).toBeVisible()
+   await page.getByRole('button', { name: 'Try again', exact: true }).click()
+   await expect.poll(() => server.seen.retries.length).toBe(1)
+   state.created = true
+   server.step(server.seen.retries[0].requestId, { state: 'started', session: { id: S, agentId: A, title: name } })
    await page.waitForURL(new RegExp(`session=${S}`))
-   expect(state.create.requestId).not.toBe(refused)
-   expect(state.create).toMatchObject({ tool: 'antigravity', structured: true, trust: true, model: 'gemini-4-argon', effort: 'medium', prompt: 'hello' })
-   expect(state.create).not.toHaveProperty('yolo')
+   expect(server.seen.posts).toHaveLength(1)
+   expect(ask).toMatchObject({ where: 'machine', tool: 'antigravity', structured: true, trust: true, model: 'gemini-4-argon', effort: 'medium', prompt: 'hello' })
+   expect(ask).not.toHaveProperty('yolo')
    await expect(page.getByRole('textbox', { name: `Message ${name}`, exact: true })).toBeVisible()
    await page.waitForFunction(() => window.__chatStream?.url.includes('/chat') && !window.__chatStream.closed && window.__chatStream.listeners.chat?.length)
    await page.evaluate(() => {

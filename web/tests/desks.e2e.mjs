@@ -6,6 +6,7 @@
 // of four at 1440 px in both themes, and three panes receiving Type in all panes at 1440 px in both themes.
 import { chromium, expect } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
+import { serveStarts, stepsAt } from './helpers/starts.mjs'
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
 const shots = process.env.REET_UI_SCREENSHOTS
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] })
@@ -156,7 +157,7 @@ const api = async route => {
     data = sessions.find(x => x.id === id) ?? {}
   }
   else if (path === '/api/v2/terminal/sessions') {
-    if (method === 'GET') data = { sessions: unlisted ? sessions.filter(x => !x.id.startsWith('sess-new-')) : sessions }
+    if (method === 'GET') data = { sessions: unlisted ? sessions.filter(x => !x.id.startsWith('sess-new-') || x.id === url.searchParams.get('session')) : sessions }
     else {
       const body = request.postDataJSON()
       creates.push(body)
@@ -331,7 +332,15 @@ const socketStub = socket => {
     } else if (data.type === 'resize') record?.resizes.push([data.cols, data.rows])
   })
 }
-await page.route('**/api/**', api)
+const starts = await serveStarts(page, { sessions: null, machines: () => [...machines, ...fleetVMs], projects: () => folderProjects })
+/** The last start's session is there, on machine `on`: the listing has it from now. */
+const startThere = on => {
+  const { requestId, title, tool, dir } = starts.seen.posts.at(-1), created = { ...running(`sess-new-${starts.seen.posts.length}`, title), agentId: on, dir: dir || '/home/dev', tool }
+  sessions = [created, ...sessions]
+  starts.step(requestId, { state: 'started', session: { id: created.id, agentId: on, title } })
+  return created.id
+}
+await page.route('**/api/**', route => new URL(route.request().url()).pathname.startsWith('/api/v2/terminal/starts') ? route.fallback() : api(route))
 await page.routeWebSocket('**/api/v2/terminal/socket', socketStub)
 
 const nav = page.getByRole('navigation', { name: 'Main navigation' })
@@ -3780,15 +3789,32 @@ try {
     await expect(dialog.getByLabel('Project')).toHaveValue('fp-reet')
     await dialog.getByRole('button', { name: 'Start', exact: true }).click()
     await expect(dialog).toHaveCount(0)
-    expect(creates).toHaveLength(1)
-    expect(creates[0]).toMatchObject({ agentId: agent, tool: 'claude', projectId: 'fp-reet', dir: '/home/dev/PROD_reet' })
-    expect(creates[0].deskPane).toBeUndefined()
+    expect(creates).toHaveLength(0)
+    expect(starts.seen.posts).toHaveLength(1)
+    const { requestId, title, deskPane, ...posted } = starts.seen.posts[0]
+    expect(posted).toMatchObject({ where: 'machine', agentId: agent, tool: 'claude', projectId: 'fp-reet', dir: '/home/dev/PROD_reet' })
+    expect(deskPane).toBeUndefined()
+    // The desk stays, says what is going on with the way to the start's page, and takes the session once it is there.
+    const line = page.getByRole('status').filter({ hasText: `Starting “${title}”…` })
+    await expect(line.getByRole('link', { name: 'Open it' })).toHaveAttribute('href', `/sessions?view=terminal&agent=${agent}&start=${requestId}`)
+    const its = startThere(agent)
+    await expect(line).toHaveCount(0)
     await expect(page.locator('.desk-pane')).toHaveAttribute('data-state', 'live')
     await expect.poll(() => lastDoc()?.tabs.length).toBe(4)
     const added = lastDoc().tabs.at(-1)
-    expect(Object.values(added.panes)[0]).toMatchObject({ session: 'sess-new-1', kind: 'agent', host: agent })
+    expect(Object.values(added.panes)[0]).toMatchObject({ session: its, kind: 'agent', host: agent })
     expect(lastDoc().active).toBe(added.id)
     console.log('ok - Start an agent from a desk fills the new pane')
+    // One that comes to nothing says so on the desk, which gets no tab for it.
+    await page.getByRole('button', { name: 'New tab' }).click()
+    await page.getByRole('menuitem', { name: 'Start an agent…' }).click()
+    await dialog.getByRole('button', { name: 'Start', exact: true }).click()
+    await expect(line).toBeVisible()
+    starts.step(starts.seen.posts.at(-1).requestId, { state: 'failed', steps: stepsAt('code', { state: 'failed', names: ['machine', 'code', 'agent'] }), code: 'folder_unavailable', sentence: "That folder isn't available on that machine." })
+    await expect(page.getByRole('alert').filter({ hasText: `“${title}”` })).toContainText("That folder isn't available on that machine. It is in Sessions.")
+    await expect(line).toHaveCount(0)
+    expect(desks.get('desk-prod').doc.tabs).toHaveLength(4)
+    console.log('ok - A start from a desk that fails says so')
   }
 
   // ── A VM session started from a desk is on the desk, named for its host ──
@@ -3797,7 +3823,6 @@ try {
     const vm = 'vmagent00000000000001'
     const vmProject = { id: 'fp-vm', host: vm, machine: 'vm-a41f.studio', dir: '/home/ubuntu/reet/repos/acme/site', name: 'site', isRepo: true, baseBranch: 'main', worktreeDefault: 'inherit', defaultTool: '', defaultModel: '', hasStarterPrompt: false, note: '', position: 1, createdAt: 1, updatedAt: 1, version: 1, origin: 'acme/site', cloned: true, temporary: true }
     Object.assign(machines[0].capabilities, { launch: true, tools: ['claude'], agentsV2: true, repoClone: true, vmMake: true, vmEnd: true, vmHost: { maxVMs: 2, cpus: 2, memoryMiB: 4096, diskGiB: 20, signIns: ['GH_TOKEN'] } })
-    cloneReads = [{ state: 'done', project: vmProject }]
     // The sessions read does not list the new session yet: its pane is named from the desk's own record of it.
     unlisted = true
     try {
@@ -3813,10 +3838,10 @@ try {
       folderProjects = [vmProject]
       fleetVMs = [{ ...machines[0], agentId: vm, host: 'vm-a41f.studio', parentId: agent, capabilities: { ...machines[0].capabilities, vmHost: undefined, vmMake: undefined, vmEnd: undefined } }]
       await dialog.getByRole('button', { name: 'Start', exact: true }).click()
-      await expect(dialog).toHaveCount(0, { timeout: 15000 })
-      expect(clones).toMatchObject([{ host: agent, repo: 'acme/site', vm: true }])
-      expect(creates).toHaveLength(1)
-      expect(creates[0].agentId).toBe(vm)
+      await expect(dialog).toHaveCount(0)
+      expect(clones).toEqual([])
+      expect(starts.seen.posts.at(-1)).toMatchObject({ where: 'vm', agentId: agent, repo: 'acme/site' })
+      startThere(vm)
       await expect(page.locator('.desk-pane')).toHaveAttribute('aria-label', /on studio · reet microVM$/)
       unlisted = false
       // New tab does not list the VM as a machine.

@@ -4,6 +4,7 @@
 // follows the saved source.
 import { chromium, expect } from '@playwright/test'
 import { active, openWorkspace } from './helpers/workspace.mjs'
+import { serveStarts } from './helpers/starts.mjs'
 
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
 const A = 'connector-laptop000000001', S = 'session-cline00000000000001', SITE = '/home/dev/work/site'
@@ -11,20 +12,12 @@ const now = Date.now()
 const session = { id: S, agentId: A, title: 'Cline · site', state: 'running', createdAt: now, updatedAt: now, exitCode: null, tool: 'cline', model: '', effort: '', yolo: false, projectId: null, dir: SITE, structured: true, agentMode: 'act' }
 const clineChat = { tool: 'cline', adapter: 'cline', state: 'available', minimumVersion: '3.0.74', history: true, images: true, model: true, approval: true, modes: ['act', 'plan'] }
 const machine = { agentId: A, host: 'dev-laptop', ready: true, serverEnabled: true, capabilities: { protocolVersion: 1, terminalControl: true, os: 'linux', osUser: 'dev', terminalEnabled: true, healthEnabled: true, readiness: 'ready', launch: true, agentsV2: true, models: true, acp: true, acpHistory: true, acpImages: true, acpModel: true, acpApproval: true, acpAgentMode: true, acpLiveControls: true, acpProvider: true, tools: ['cline'], acpAgents: [clineChat] } }
-let savedSource = '', favourites = [], patches = [], refusal = null
+let savedSource = '', favourites = [], patches = []
 
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] })
-const { context, page, state, errors } = await openWorkspace(browser, {
+const { context, page, errors } = await openWorkspace(browser, {
   width: 1360, height: 900, touch: false, terminalStatus: active, terminalMachines: [machine],
   routes: {
-    '/api/v2/terminal/sessions': req => {
-      if (req.method() === 'POST') {
-        state.create = req.postDataJSON()
-        if (refusal) return { status: 409, json: refusal }
-        return { ...session, title: state.create.title, state: 'running' }
-      }
-      return { sessions: state.create && !refusal ? [session] : [] }
-    },
     '/api/v2/folder-projects': { projects: [], savedWaiting: 0 },
     [`/api/v2/machines/${A}/models`]: { tool: 'cline', state: 'unavailable', models: [], more: false, source: '', version: '', fetchedAt: now, checkedAt: now, reason: 'no list', sentence: 'Model list unavailable.' },
     '/api/v2/profile/model-favourites': () => ({ version: 1, favourites }),
@@ -35,6 +28,9 @@ const { context, page, state, errors } = await openWorkspace(browser, {
     },
   },
 })
+// Its machine is there, so a start has its session at once.
+const server = await serveStarts(page, { session, machines: [machine], onpost: () => ({ state: 'started', session: { id: S, agentId: A, title: session.title } }) })
+const posted = () => server.seen.posts.at(-1)
 await page.addInitScript(() => {
   class FakeEventSource {
     constructor(url) { this.url = url; this.listeners = {}; setTimeout(() => this.onopen?.({}), 0) }
@@ -45,7 +41,6 @@ await page.addInitScript(() => {
 })
 
 async function openDialog() {
-  state.create = undefined
   await page.goto(`${base}/sessions?agent=${A}`)
   await page.getByRole('button', { name: 'Start a new session', exact: true }).first().click()
   await page.getByRole('region', { name: 'New session', exact: true }).getByRole('button', { name: 'Agent session', exact: true }).click()
@@ -70,7 +65,7 @@ try {
   await sourceOf(dialog).selectOption('cline-pass')
   await start(dialog)
   await page.waitForURL(new RegExp(`session=${S}`))
-  expect(state.create).toMatchObject({ structured: true, tool: 'cline', provider: 'cline-pass' })
+  expect(posted()).toMatchObject({ structured: true, tool: 'cline', provider: 'cline-pass' })
 
   // Choosing Cline's own choice sends no provider at all.
   dialog = await openDialog()
@@ -78,7 +73,7 @@ try {
   await sourceOf(dialog).selectOption('')
   await start(dialog)
   await page.waitForURL(new RegExp(`session=${S}`))
-  expect(state.create.provider).toBeUndefined()
+  expect(posted().provider).toBeUndefined()
 
   // The star saves the chosen source as the default, and pressing it again clears it.
   dialog = await openDialog()
@@ -96,7 +91,7 @@ try {
   await expect(sourceOf(dialog)).toHaveValue('cline-pass')
   await start(dialog)
   await page.waitForURL(new RegExp(`session=${S}`))
-  expect(state.create.provider).toBe('cline-pass')
+  expect(posted().provider).toBe('cline-pass')
 
   // A saved source reet has no label for (a chat's star saves whatever id Cline reports) is shown as given and still applies:
   // the dialog cannot know what Cline offers, so it never claims the machine lacks it.
@@ -107,7 +102,7 @@ try {
   await expect(dialog.getByText('isn’t available on this machine', { exact: false })).toHaveCount(0)
   await start(dialog)
   await page.waitForURL(new RegExp(`session=${S}`))
-  expect(state.create.provider).toBe('cline-free')
+  expect(posted().provider).toBe('cline-free')
 
   // The default model follows the saved source: it prefills on that source and not on another.
   savedSource = 'cline-pass'; favourites = [{ tool: 'cline', model: 'cline-pass/deepseek-v4', agentDefault: true }]
@@ -119,23 +114,14 @@ try {
   await expect(dialog.getByRole('button', { name: /^Model:/ })).toHaveAccessibleName('Model: cline-pass/deepseek-v4')
   favourites = []
 
-  // Cline's refusal of a source is shown in the dialog, which stays open for another choice.
   savedSource = ''
-  refusal = { error: 'The agent did not use the chosen source, so the chat was not started.', code: 'acp_unavailable' }
-  dialog = await openDialog()
-  await sourceOf(dialog).selectOption('cline-pass')
-  await start(dialog)
-  await expect(dialog.getByText('The agent did not use the chosen source, so the chat was not started.', { exact: false })).toBeVisible()
-  await expect(dialog).toBeVisible()
-  refusal = null
-
   // A machine that did not negotiate acp-provider-v1 offers no Source, and sends no provider.
   machine.capabilities.acpProvider = false
   dialog = await openDialog()
   await expect(sourceOf(dialog)).toHaveCount(0)
   await start(dialog)
   await page.waitForURL(new RegExp(`session=${S}`))
-  expect(state.create.provider).toBeUndefined()
+  expect(posted().provider).toBeUndefined()
 
   // A Cline TUI session takes a source only from a machine that negotiated terminal-provider-v1: acp-provider-v1 is for
   // the chat, and an older connector refuses a provider on a terminal session.
@@ -145,8 +131,8 @@ try {
   await expect(sourceOf(dialog)).toHaveCount(0)
   await start(dialog)
   await page.waitForURL(new RegExp(`session=${S}`))
-  expect(state.create.provider).toBeUndefined()
-  expect(state.create.structured).toBeUndefined()
+  expect(posted().provider).toBeUndefined()
+  expect(posted().structured).toBeUndefined()
 
   machine.capabilities.terminalProvider = true
   dialog = await asTerminal(await openDialog())
@@ -156,8 +142,8 @@ try {
   await expect(dialog.getByRole('list', { name: 'What happens when you press Start', exact: true })).toContainText('Cline using ClinePass')
   await start(dialog)
   await page.waitForURL(new RegExp(`session=${S}`))
-  expect(state.create).toMatchObject({ tool: 'cline', provider: 'cline-pass' })
-  expect(state.create.structured).toBeUndefined()
+  expect(posted()).toMatchObject({ tool: 'cline', provider: 'cline-pass' })
+  expect(posted().structured).toBeUndefined()
 
   // A saved default opens the TUI dialog on that source too, and Cline's own choice sends none.
   savedSource = 'cline-pass'
@@ -166,7 +152,7 @@ try {
   await sourceOf(dialog).selectOption('')
   await start(dialog)
   await page.waitForURL(new RegExp(`session=${S}`))
-  expect(state.create.provider).toBeUndefined()
+  expect(posted().provider).toBeUndefined()
 
   // A machine with terminal-provider-v1 alone offers no source for the chat.
   machine.capabilities.acpProvider = false

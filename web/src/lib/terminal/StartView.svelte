@@ -38,11 +38,12 @@
   async function picture(of: string, n: number, signal: AbortSignal): Promise<StartPicture | null> {
     let url = ''
     try {
-      url = URL.createObjectURL(await startImage(of, n, signal))
+      const file = await startImage(of, n, signal)
+      url = URL.createObjectURL(file)
       const image = new Image()
       image.src = url
       await image.decode()
-      return { url, name: `picture ${n + 1}` }
+      return { url, name: `picture ${n + 1}`, file }
     } catch { URL.revokeObjectURL(url); return null }
   }
   $effect(() => {

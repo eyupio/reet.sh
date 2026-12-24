@@ -366,9 +366,15 @@ export function isolatedLaunch(launch: { tool?: string; dir?: string; resume?: b
   return !!launch.worktree || project?.isRepo === true
 }
 
-/** Which field a definite refusal is about, so focus can go there. */
-export function refusalField(status: number, code?: string): '' | 'machine' | 'tool' | 'folder' | 'prompt' {
-  if (status === 409 && code === 'launch_unsupported') return 'machine'
-  if (status !== 422) return ''
-  return code === 'folder_unavailable' ? 'folder' : code === 'tool_not_installed' ? 'tool' : code === 'prompt_unsupported' ? 'prompt' : ''
+type RefusedField = 'project' | 'machine' | 'repo' | 'folder' | 'tool' | 'prompt' | 'yolo'
+const REFUSED_FIELDS: Record<string, RefusedField> = {
+  projectId: 'project', like: 'project', agentId: 'machine', host: 'machine', repo: 'repo', dir: 'folder', tool: 'tool', prompt: 'prompt',
+}
+const REFUSED_CODES: Record<string, RefusedField> = {
+  machine_locked: 'machine', vm_locked: 'machine', machine_offline: 'machine', machine_unavailable: 'machine', launch_unsupported: 'machine', vm_unsupported: 'machine',
+  vm_copy_unsupported: 'machine', repo_clone_unsupported: 'machine', uploads_off: 'machine', upload_unsupported: 'machine', yolo_not_allowed: 'yolo', yolo_refused: 'yolo',
+}
+/** Which field of the form a definite refusal is about, so focus can go there: the one the server names, else its code's. */
+export function refusalField(code = '', field = ''): '' | RefusedField {
+  return REFUSED_FIELDS[field] ?? REFUSED_CODES[code] ?? ''
 }

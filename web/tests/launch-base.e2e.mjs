@@ -4,6 +4,7 @@
 // every create the page sends is recorded, so a start that was not made is checked as well as one that was.
 import { chromium, expect } from '@playwright/test'
 import { openWorkspace, modelList, modelFavourites, owner } from './helpers/workspace.mjs'
+import { serveStarts } from './helpers/starts.mjs'
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
 const browser = await chromium.launch({headless:true, executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args:['--no-sandbox']})
 // REET_E2E_ONLY=<section> runs one section, so each can be watched failing before its fix.
@@ -86,6 +87,8 @@ async function scene(options={}) {
   ...(options.routes ?? {}),
  }
  const opened = await openWorkspace(browser, {width:options.width ?? 1280, height:options.height ?? 900, theme:options.theme ?? 'light', touch:!!options.touch, sync:sync(), inventory:{environments:[scope()],machines:fleet()}, routes})
+ // What the Start an agent form posts is one more start that the page made.
+ await serveStarts(opened.page, {sessions:null, machines:() => tmachines(ready), projects:() => options.projects ?? fprojects(), onpost:body => { box.posts.push(body) }})
  await opened.page.addInitScript(()=>{if(localStorage.getItem('reet.rail.collapsed')===null)localStorage.setItem('reet.rail.collapsed','0')})
  // Every appearance of the confirmation is recorded here, so a start that was made without being asked about is caught
  // even once the page has moved on to the session.

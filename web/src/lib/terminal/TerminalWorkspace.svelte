@@ -245,6 +245,7 @@
   const resumeSessions = $derived((selectedAgent?listedOwn.filter(item=>['creating','running','end_requested'].includes(item.state)):listedActive)
     .map(item=>({item,status:sessionStatus(item)}))
     .sort((a,b)=>Number(b.status==='waiting')-Number(a.status==='waiting')||b.item.updatedAt-a.item.updatedAt))
+  const resumeStarts = $derived(rows.starts.filter(item=>!selectedAgent||[item.machine.agentId,item.vm?.agentId].includes(selectedAgent)))
   const running = (item: TerminalSession) => ['creating','running','end_requested'].includes(item.state)
   const sessionsOn = (agent: string) => sessions.filter(item => running(item) && (item.agentId === agent || vmList.some(vm => vm.agentId === item.agentId && vm.parentId === agent))).length
   const accountActive = $derived(sessions.filter(item=>['creating','running','end_requested'].includes(item.state)).length)
@@ -300,7 +301,7 @@
   const startWords = $derived(selectedSession
     ? { heading: 'This session has ended', lede: "It's no longer running, so there's nothing to reconnect to. Nothing was started in its place." }
     : selectedAgent && setup ? { heading: machine ? 'Your next shell starts here.' : 'This machine is unavailable', lede: setup }
-    : resumeSessions.length ? { heading: 'Pick up where you left off', lede: '' } : { heading: 'Start a new session', lede: 'Nothing is open right now.' })
+    : resumeSessions.length || resumeStarts.length ? { heading: 'Pick up where you left off', lede: '' } : { heading: 'Start a new session', lede: 'Nothing is open right now.' })
   /** The connection of what is on screen, in the status bar: the terminal's own word, or whether a chat's stream is open. */
   const linkWord = $derived(!session ? '' : presentation==='terminal' ? terminal ? CONNECTION_WORDS[terminal.state] : ''
     : terminalClosed(session.state) || insightChat?.id !== session.id ? '' : { open: 'Live', connecting: 'Connecting', reconnecting: 'Reconnecting' }[insightChat.state.connection])
@@ -775,8 +776,8 @@
   // The machine switched a session between Gaffer and the OpenCode TUI (204, also when it was already there): the
   // row follows at once, so the pane swaps, and the listing is read again (an older read in flight is discarded).
   function modeSwitched(id:string,to:'terminal'|'chat'){inventoryVersion++;sessions=sessions.map(item=>item.id===id?{...item,structured:to==='chat'}:item);void refresh()}
-  // A started agent lands exactly as a new shell does: it joins the list and the workspace switches to it.
-  function agentStarted(item:TerminalSession){inventoryVersion++;if(!terminalClosed(item.state))sessions=[item,...sessions.filter(other=>other.id!==item.id)];showCreate=false;chooseSession(item);void refresh()}
+  // A start from the form joins the list as a new shell does, and the workspace switches to its page.
+  function agentStarted(start:SessionStart){inventoryVersion++;showCreate=false;openStart(start);void refresh()}
   // The Machine page's Open terminal always starts a new plain shell on the selected machine. It never reuses or selects
   // an agent session already running there, so repeated use keeps adding shells beside the agent's own session.
   // A failed attempt keeps the intent in the address: reloading tries a shell again instead of silently selecting the
@@ -1204,9 +1205,9 @@
       {:else if selectedStart}
         <StartView writing={startWriting} lost={startLost} gone={startGone === selectedStart} onact={action => void actOnStart(action)} onsend={() => sendToStart(selectedStart, startWriting)} />
       {:else}
-        <StartPage heading={startWords.heading} lede={startWords.lede} ondetails={selectedAgent && !selectedSession && setup ? () => detailsOpen = true : undefined} running={resumeSessions} rows={machineList} {machines} {sessionsOn} health={healthIssue ? undefined : health} now={serverNow} {starting}
+        <StartPage heading={startWords.heading} lede={startWords.lede} ondetails={selectedAgent && !selectedSession && setup ? () => detailsOpen = true : undefined} running={resumeSessions} starts={resumeStarts} rows={machineList} {machines} {sessionsOn} health={healthIssue ? undefined : health} now={serverNow} {starting}
           factory={!!$gafferChatEntry} agentOff={accountActive >= SESSIONS_PER_ACCOUNT} hostOf={agent => known.find(item => item.agentId === agent)?.host || 'Unavailable machine'}
-          onopen={chooseSession} onshell={agent => void quickShell(agent)} onagent={opener => openAgentStart(selectedAgent, opener)} />
+          onopen={chooseSession} onstart={openStart} onshell={agent => void quickShell(agent)} onagent={opener => openAgentStart(selectedAgent, opener)} />
       {/if}
     </div>
     </div>

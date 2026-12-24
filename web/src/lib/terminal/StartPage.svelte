@@ -2,16 +2,19 @@
   import Sentence from '../Sentence.svelte'
   import InterfaceMark from '../sessions/InterfaceMark.svelte'
   import { HELD_SENTENCE, STOPPED_LINE, heldWork, statusLabel, stoppedWaiting, type SessionStatus } from '../sessionStatus'
-  import type { HealthResponse, TerminalMachine, TerminalSession } from './api'
+  import type { HealthResponse, SessionStart, TerminalMachine, TerminalSession } from './api'
   import { fresh, percent } from './health'
   import type { MachineRow } from './machineRows'
+  import { startLine, startTone } from './starts'
 
   // Sessions with no session open: what is running, to go back to, then a card for each machine, which opens a shell
   // there in one press. New session, in the row above, is the one filled button.
-  let { heading, lede = '', running, rows, machines, sessionsOn, health, now, starting, factory, agentOff, hostOf, onopen, onshell, onagent, ondetails }: {
+  let { heading, lede = '', running, starts, rows, machines, sessionsOn, health, now, starting, factory, agentOff, hostOf, onopen, onstart, onshell, onagent, ondetails }: {
     heading: string
     lede?: string
     running: { item: TerminalSession; status: SessionStatus }[]
+    /** Those whose session is not there yet, which stand over the running ones. */
+    starts: SessionStart[]
     rows: MachineRow[]
     machines: readonly TerminalMachine[]
     /** How many sessions run on a machine, counting those in its microVMs. */
@@ -23,6 +26,7 @@
     agentOff: boolean
     hostOf: (agentId: string) => string
     onopen: (session: TerminalSession) => void
+    onstart: (start: SessionStart) => void
     onshell: (agentId: string) => void
     onagent: (opener: HTMLElement) => void
     /** Machine setup, where the chosen machine needs some. */
@@ -31,6 +35,7 @@
 
   const id = $props.id()
   const SHOWN = 8
+  const live = $derived(running.length + starts.filter(start => start.state !== 'failed').length)
   function facts(row: MachineRow) {
     const reading = health?.machines.find(m => m.agentId === row.agentId)
     const memory = fresh(reading, now) ? percent(reading?.connection?.report?.memory.totalBytes, reading?.connection?.report?.memory.availableBytes) : null
@@ -43,11 +48,18 @@
   <div class="inner">
     <div role="status"><h2>{heading}</h2>{#if lede}<p class="lede"><Sentence text={lede} /></p>{/if}</div>
     {#if ondetails}<button type="button" class="btn" onclick={ondetails}>View setup &amp; connection details</button>{/if}
-    {#if running.length}
+    {#if running.length || starts.length}
       <section aria-label="Running sessions">
-        <h3>Running · {running.length}</h3>
+        <h3>{live ? `Running · ${live}` : 'Not started'}</h3>
         <ul class="running">
-          {#each running.slice(0, SHOWN) as { item, status } (item.id)}
+          {#each starts.slice(0, SHOWN) as start (start.requestId)}
+            <li><button type="button" data-status={startTone(start)} onclick={() => onstart(start)}>
+              <span class="dot" aria-hidden="true"></span>
+              <span class="line"><span class="name">{start.title}</span><InterfaceMark session={start} /></span>
+              <span class="where">{start.vm?.host ?? start.machine.host} · {startLine(start)}</span>
+            </button></li>
+          {/each}
+          {#each running.slice(0, Math.max(0, SHOWN - starts.length)) as { item, status } (item.id)}
             <li><button type="button" data-status={status} data-held={heldWork(item) ? '' : undefined} data-stopped={stoppedWaiting(item) ? '' : undefined} onclick={() => onopen(item)}>
               {#if heldWork(item)}<span class="status-ring" aria-hidden="true"></span>{:else if stoppedWaiting(item)}<span class="status-mark" aria-hidden="true"></span>{:else}<span class="dot" aria-hidden="true"></span>{/if}
               <span class="line"><span class="name">{item.title}</span><InterfaceMark session={item} /></span>
@@ -55,7 +67,7 @@
             </button></li>
           {/each}
         </ul>
-        {#if running.length > SHOWN}<p class="more">{running.length - SHOWN} more in the sessions panel.</p>{/if}
+        {#if running.length + starts.length > SHOWN}<p class="more">{running.length + starts.length - SHOWN} more in the sessions panel.</p>{/if}
       </section>
     {/if}
     <section aria-labelledby={`${id}-shell`}>

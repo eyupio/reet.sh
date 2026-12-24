@@ -1,14 +1,15 @@
 import { chromium, expect } from '@playwright/test'
 import { modelList, modelFavourites } from './helpers/workspace.mjs'
+import { serveStarts } from './helpers/starts.mjs'
 // Start an agent: the dialog from the Terminals workspace and from a machine card, against synthetic API responses. Every
-// create request the page sends is recorded, so what was sent (and that nothing was sent) is checked against the words.
+// start and create the page sends is recorded, so what was sent (and that nothing was sent) is checked against the words.
 const base=process.env.REET_UI_URL||'http://127.0.0.1:4173'
 const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||'/usr/bin/chromium',args:['--no-sandbox']})
 const context=await browser.newContext({viewport:{width:1360,height:900}})
 // The project-specific launch cases exercise an explicitly expanded rail.
 await context.addInitScript(()=>{if(localStorage.getItem('reet.rail.collapsed')===null)localStorage.setItem('reet.rail.collapsed','0')})
 const page=await context.newPage()
-const errors=[],posts=[],unmocked=[],urls=[],uploads=[]
+const errors=[],posts=[],unmocked=[],urls=[]
 page.on('pageerror',e=>errors.push(e.message))
 // This file's phone-width steps use the workspace toolbar, so focus mode starts off, as Exit focus leaves it.
 await page.addInitScript(()=>{if(localStorage.getItem('reet-terminal-layout:1:context:focus')===null)localStorage.setItem('reet-terminal-layout:1:context:focus','0')})
@@ -17,12 +18,13 @@ const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return{p
 
 // Server state.
 const A='connector-laptop000000001',B='connector-oldbox00000001',C='connector-spare000000001'
-const UPLOAD_REF='/home/dev/.local/state/reet/launch-uploads/launch0123456789abcdef/img-0123456789abcdef.png'
 const HOME_A='/home/dev',SITE='/home/dev/work/site'
 let authMode='accounts',viewer=false,machinesFail=false,theme='light',machineReads=0
-let yoloAllowed=true,profileDefaults={},modelsFail=false,favourites=[],folderProjects=[],baseHold=null
+const account={yolo:true},folderProjects=[],sessions=[]
+let profileDefaults={},modelsFail=false,favourites=[],baseHold=null
+const saveProjects=(...all)=>folderProjects.splice(0,Infinity,...all)
 const tmachines=[
- {agentId:A,host:'dev-laptop',ready:true,serverEnabled:true,capabilities:{protocolVersion:1,os:'linux',osUser:'dev',terminalEnabled:true,terminalControl:true,healthEnabled:true,readiness:'ready',launch:true,agentsV2:true,models:true,worktree:true,with:true,browse:true,tools:['claude','codex','gemini','cline']}},
+ {agentId:A,host:'dev-laptop',ready:true,serverEnabled:true,capabilities:{protocolVersion:1,os:'linux',osUser:'dev',terminalEnabled:true,terminalControl:true,healthEnabled:true,readiness:'ready',launch:true,agentsV2:true,models:true,worktree:true,acpWorktree:true,with:true,browse:true,tools:['claude','codex','gemini','cline']}},
  // An older connector: no launch capability. The tools list is there only to show that it is not enough on its own.
  {agentId:B,host:'old-box',ready:true,serverEnabled:true,capabilities:{protocolVersion:1,os:'linux',osUser:'old',terminalEnabled:true,terminalControl:true,healthEnabled:true,readiness:'ready',tools:['claude']}},
  {agentId:C,host:'spare-box',ready:false,serverEnabled:true,capabilities:{protocolVersion:1,os:'linux',osUser:'spare',terminalEnabled:true,terminalControl:true,healthEnabled:true,readiness:'ready',launch:true,tools:['claude']}},
@@ -35,19 +37,20 @@ const scope=(host,project,id)=>({id,host,name:host,kind:'agent',agent:'claude',p
 const scopes=[scope('dev-laptop',SITE,'s1'),scope('dev-laptop',SITE+'/','s2'),scope('dev-laptop','work/relative','s3'),scope('dev-laptop','','s4'),scope('old-box','/srv/old','s5'),scope('spare-box','/srv/spare','s6')]
 const machinesOf=()=>{const by=new Map();for(const s of scopes)by.set(s.host,[...(by.get(s.host)??[]),s]);return[...by].map(([host,groups])=>({host,groups,skillCount:1}))}
 const agents=[A,B,C].map((id,i)=>({id,host:tmachines[i].host,version:'dev',paused:false,autoUpdate:false,lastSeen:Date.now()}))
-let sessions=[]
 const machineSkillReads=[]
 let machineSkillAnswer={skills:[],missing:[],host:'dev-laptop',machineSeen:1}
 const librarySkill=name=>({id:`lib/${name}`,source:'reet',slug:name,sourceType:'local',url:'',name,description:`About ${name}.`,notes:'',installs:0,installsWeek:0,trend:[],liked:false,status:'active',bookmarked:false,used:false})
-const ghStarts=[];let ghReads=0
 const GH_PROJECT={id:'fp-gh',host:A,machine:'dev-laptop',dir:'/home/dev/reet/repos/acme/site',name:'site',isRepo:true,baseBranch:'main',worktreeDefault:'inherit',colour:'',defaultTool:'',defaultModel:'',defaultEffort:'',defaultYolo:false,hasStarterPrompt:false,note:'',position:9,createdAt:now,updatedAt:now,version:1,origin:'acme/site',cloned:true}
-// How the next create is answered: a queue of answers, each 'ok', 'drop', a held promise, or {status, json}.
-const answers=[]
+// How the next start is refused, for what the server's own checks do not come to here: a queue of {status, json}.
+const refused=[]
+const server=await serveStarts(page,{machines:tmachines,projects:folderProjects,sessions,account,onpost:()=>refused.shift()})
+page.on('request',req=>{if(req.method()==='POST'&&/\/terminal\/(starts|sessions)$/.test(req.url()))posts.push(req.postData())})
 const launchEvent={id:7,at:now,source:'ui',action:'terminal-launch',detail:JSON.stringify({machine:A,host:'dev-laptop',tool:'claude',model:'opus',dir:SITE})}
 
 await page.route('**/api/**',async route=>{
  const req=route.request(),path=new URL(req.url()).pathname,method=req.method()
  let data={}
+ if(path.startsWith('/api/v2/terminal/starts')||path==='/api/v2/terminal/sessions'&&method==='GET')return route.fallback()
  if(path==='/api/v2/auth/status')data=authMode==='accounts'?{mode:'accounts',setupRequired:false,bootstrapRequired:false,user:{id:1,name:'Operator',email:'operator@example.test',role:viewer?'viewer':'owner'}}:{mode:authMode,setupRequired:false,bootstrapRequired:false}
  else if(path==='/api/v2/profile')data={user:{id:1,name:'Operator',email:'operator@example.test',role:viewer?'viewer':'owner'},profile:{theme,shelfView:'list',...profileDefaults},sessionCount:1,accounts:authMode==='accounts'}
  else if(path==='/api/v2/profile/model-favourites'){
@@ -66,10 +69,7 @@ await page.route('**/api/**',async route=>{
  else if(path==='/api/v2/machines/health')data={serverNow:Date.now(),machines:[]}
  else if(path==='/api/v2/setup/fleet/batches/active')data=null
  else if(path==='/api/v2/setup/profiles')data={profiles:[]}
- // A repository From GitHub: the machine's list, the clone start and its state (cloning once, then done as a project).
  else if(path==='/api/v2/folder-projects/github-repos')data={repos:[{name:'acme/site',private:true,pushedAt:Math.floor(Date.now()/1000)-3600},{name:'acme/docs',private:false,pushedAt:0}],more:false}
- else if(path==='/api/v2/folder-projects/from-github'&&method==='POST'){ghStarts.push(req.postDataJSON());return route.fulfill({status:202,json:{cloneId:'c1'.repeat(16),dir:'~/reet/repos/acme/site'}})}
- else if(path==='/api/v2/folder-projects/clones/'+'c1'.repeat(16)){ghReads++;data=ghReads<2?{state:'cloning'}:{state:'done',project:GH_PROJECT}}
  // The project's own read arrives late, so a start that did not wait for it would miss the project's defaults.
  else if(path==='/api/v2/folder-projects/'+GH_PROJECT.id){await new Promise(r=>setTimeout(r,600));data=GH_PROJECT}
  else if(path==='/api/v2/folder-projects')data={projects:folderProjects,savedWaiting:0}
@@ -86,39 +86,21 @@ await page.route('**/api/**',async route=>{
  else if(path==='/api/v2/notifications/count')data={unread:0}
  else if(path==='/api/version')data={version:'v1.2.3',commit:'fixture'}
  else if(path==='/api/events')data={events:[launchEvent]}
- else if(path==='/api/v2/terminal/sessions'&&method==='GET')data={sessions}
+ // Only a plain terminal is still made here.
  else if(path==='/api/v2/terminal/sessions'&&method==='POST'){
-  const body=req.postData();posts.push(body)
-  const answer=answers.shift()??'ok'
-  if(answer&&answer.promise){await answer.promise;return reply(route,body)}
-  if(answer==='drop')return route.abort('failed')
-  // A 200 whose session the machine did not start (the broker marks it lost, as when local consent was switched off just before).
-  if(answer&&answer.state){const b=JSON.parse(body);return route.fulfill({json:{id:`session-${b.requestId.replaceAll('-','').slice(0,20)}`,agentId:b.agentId,title:b.title,state:answer.state,createdAt:Date.now(),updatedAt:Date.now(),exitCode:null}})}
-  if(typeof answer==='object')return route.fulfill({status:answer.status,json:answer.json})
-  return reply(route,body)
- }
- else if(path===`/api/v2/machines/${A}/uploads`&&method==='POST'){
-  uploads.push({type:req.headers()['content-type'],body:req.postDataBuffer()})
-  return route.fulfill({status:200,contentType:'application/json',body:'{"uploaded":true}',headers:{
-   'X-Reet-Upload-Path':encodeURIComponent(UPLOAD_REF),
-   'X-Reet-Upload-Reference':encodeURIComponent(UPLOAD_REF),
-  }})
+  const b=req.postDataJSON()
+  data={id:`session-${b.requestId.replaceAll('-','').slice(0,20)}`,agentId:b.agentId,title:b.title,state:'running',createdAt:Date.now(),updatedAt:Date.now(),exitCode:null}
+  sessions.push(data)
  }
  else if(path.endsWith('/attachments'))data={ticket:'fixture-ticket00000000000'}
  else if(path.endsWith('/history'))return route.fulfill({body:''})
  else if(path.endsWith('/command-history'))data={entries:[],sources:[],truncated:false,skipped:0}
- else if(path==='/api/v2/settings/yolo')data={allowed:yoloAllowed,changedBy:'Sam'}
+ else if(path==='/api/v2/settings/yolo')data={allowed:account.yolo,changedBy:'Sam'}
  // The base check answers only while a check holds it, so the dialog can be looked at as it waits.
  else if(baseHold&&path===`/api/v2/machines/${A}/base-check`){await baseHold;data={base:'main',relation:'same',local:'a'.repeat(40),start:'a'.repeat(40)}}
  else{unmocked.push(`${method} ${path}`);return route.fulfill({status:404,json:{error:`Unmocked ${path}`}})}
  await route.fulfill({json:data})
 })
-function reply(route,raw){
- const body=JSON.parse(raw)
- const s={id:`session-${body.requestId.replaceAll('-','').slice(0,20)}`,agentId:body.agentId,title:body.title,state:'running',createdAt:Date.now(),updatedAt:Date.now(),exitCode:null,tool:body.tool}
- if(!sessions.some(x=>x.id===s.id))sessions=[...sessions,s]
- return route.fulfill({json:s})
-}
 await page.routeWebSocket('**/api/v2/terminal/socket',socket=>{socket.onMessage(m=>{if(typeof m==='string'&&JSON.parse(m).ticket)socket.send('{"type":"ready"}')})})
 // Every write to browser storage and every URL the page sets for itself is recorded from before the page loads, and kept by
 // the fixture across page loads (a later write cannot hide an earlier one).
@@ -185,7 +167,17 @@ const settle=()=>page.evaluate(()=>fetch('/api/version').then(r=>r.status))
 // The form submitted without its button, as a second press would: proves the dialog's own guard, not just a disabled button.
 const submitAgain=d=>d.locator('form').evaluate(f=>f.requestSubmit())
 const body=i=>JSON.parse(posts.at(i))
-const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+/** The page of the start that was posted last is open. It is let go of then, as only so many may be under way. */
+let landedOn=''
+const landed=async()=>{
+ await expect.poll(()=>posts.length&&body(-1).requestId!==landedOn).toBe(true)
+ const {requestId,agentId}=body(-1)
+ landedOn=requestId
+ await expect.poll(()=>['view','agent','start'].map(name=>new URL(page.url()).searchParams.get(name))).toEqual(['terminal',agentId,requestId])
+ await expect(page.locator('.start-steps')).toBeVisible()
+ await expect(dialog()).toHaveCount(0)
+ server.step(requestId,{state:'stopped'})
+}
 const LOST="We didn't hear back, so the agent may have started. Check your sessions before starting another. If you close this and start again, a second agent may start."
 const LONG='a'.repeat(7998)+'é'
 const secrets=['fix the failing build please',LONG.slice(0,40),'opus-4.1','gpt-5-codex',SITE,'/home/dev/typed']
@@ -396,7 +388,7 @@ try{
  await expect(d.getByText('That folder path is too long. Use at most 4096 bytes; accented letters and emoji take more than one.',{exact:true})).toBeVisible()
  expect(posts).toHaveLength(0)
 
- // ── A full start: exactly the fields chosen, a request id, and the session opens with its title. ──
+ // ── A full start: exactly the fields chosen, a request id, and its page opens, listed by its title. ──
  await p.folder.selectOption(SITE)
  await pickOtherModel(d,'  opus-4.1  ')
  await p.prompt.fill('fix the failing build please')
@@ -406,12 +398,10 @@ try{
  await expect(d).toHaveCount(0)
  expect(posts).toHaveLength(1)
  const first=body(0)
- expect(first.requestId).toMatch(UUID)
- expect(first).toEqual({agentId:A,requestId:first.requestId,title:'Fix the failing build please',cols:100,rows:30,tool:'claude',model:'opus-4.1',dir:SITE,prompt:'fix the failing build please',titleOrigin:'prompt'})
- const opened=`session-${first.requestId.replaceAll('-','').slice(0,20)}`
- await expect(page).toHaveURL(new RegExp(`[?&]session=${opened}(&|$)`))
+ expect(first.requestId).toMatch(/^[0-9a-f]{32}$/)
+ expect(first).toEqual({agentId:A,requestId:first.requestId,title:'Fix the failing build please',cols:100,rows:30,tool:'claude',model:'opus-4.1',dir:SITE,prompt:'fix the failing build please',titleOrigin:'prompt',where:'machine'})
  await expect(page.locator('#terminal-sessions').locator('.session-row[aria-current="true"]')).toContainText('Fix the failing build please')
- await expect(page.locator('.pane')).toBeVisible()
+ await landed()
 
  // Opened again, the prompt is gone (it lived only in the closed dialog). Escape closes and focus returns to the opener.
  d=await openFromSidebar();p=parts(d)
@@ -440,13 +430,13 @@ try{
  await p.folder.selectOption({label:'Type a path…'})
  await p.path.fill('/home/dev/held')
  await p.prompt.fill('wait for me please')
- const firstHold=deferred();answers.push(firstHold)
+ const firstHold=deferred();server.hold('post',firstHold.promise)
  const sentFirst=posts.length
  await p.start.click()
  await expect(p.starting).toBeDisabled()
  await locked(p)
  await expect(p.close).toBeDisabled()
- await expect(p.status).toHaveText('Starting Claude Code on dev-laptop… this can take a few seconds.')
+ await expect(p.status).toHaveText('Starting Claude Code on dev-laptop…')
  await submitAgain(d)
  await page.keyboard.press('Escape')
  await settle()
@@ -454,14 +444,15 @@ try{
  expect(posts.length).toBe(sentFirst+1)
  firstHold.resolve()
  await expect(d).toHaveCount(0)
- expect(body(-1)).toEqual({agentId:A,requestId:body(-1).requestId,title:'Wait for me please',cols:100,rows:30,tool:'claude',model:'sonnet-4',dir:'/home/dev/held',prompt:'wait for me please',titleOrigin:'prompt'})
+ expect(body(-1)).toEqual({agentId:A,requestId:body(-1).requestId,title:'Wait for me please',cols:100,rows:30,tool:'claude',model:'sonnet-4',dir:'/home/dev/held',prompt:'wait for me please',titleOrigin:'prompt',where:'machine'})
+ await landed()
 
  // ── A lost reply: plain words, Retry focused, the same request id and body; nothing changes while it is in flight. ──
  d=await openFromSidebar();p=parts(d)
  await p.pick('Codex')
  await pickModel(d,'gpt-5-codex')
  await p.prompt.fill('tidy the readme')
- answers.push('drop')
+ server.lose('post')
  await p.start.click()
  await expect(p.status).toHaveText(LOST)
  await expect(p.retry).toBeFocused()
@@ -483,19 +474,19 @@ try{
  await expect(d.locator('.body')).toHaveAttribute('tabindex','0')
  await expect(d.locator('.body')).toHaveAccessibleName('Your choices')
  const lost=posts.at(-1)
- // A 5xx is no answer either.
- answers.push({status:502,json:{error:'Bad gateway'}})
+ // A 502 on the way is no answer either.
+ await page.route('**/api/v2/terminal/starts',route=>route.fulfill({status:502,json:{error:'Bad gateway'}}),{times:1})
  await p.retry.click()
  await expect(p.status).toHaveText(LOST)
  await expect(p.retry).toBeFocused()
  // Held in flight: Close and Escape wait, a second submit sends nothing.
- const hold=deferred();answers.push(hold)
+ const hold=deferred();server.hold('post',hold.promise)
  const sent=posts.length
  await p.retry.click()
  await expect(p.starting).toBeDisabled()
  await expect(p.close).toBeDisabled()
  await locked(p)
- await expect(p.status).toHaveText('Starting Codex on dev-laptop… this can take a few seconds.')
+ await expect(p.status).toHaveText('Starting Codex on dev-laptop…')
  await submitAgain(d);await submitAgain(d)
  await page.keyboard.press('Escape')
  await settle()
@@ -505,57 +496,44 @@ try{
  await expect(d).toHaveCount(0)
  expect(posts.slice(-3)).toEqual([lost,lost,lost])
  tmachines[0].capabilities.tools=['claude','codex','gemini','cline']
- expect(JSON.parse(lost)).toEqual({agentId:A,requestId:JSON.parse(lost).requestId,title:'Tidy the readme',cols:100,rows:30,tool:'codex',model:'gpt-5-codex',prompt:'tidy the readme',titleOrigin:'prompt'})
+ expect(JSON.parse(lost)).toEqual({agentId:A,requestId:JSON.parse(lost).requestId,title:'Tidy the readme',cols:100,rows:30,tool:'codex',model:'gpt-5-codex',prompt:'tidy the readme',titleOrigin:'prompt',where:'machine'})
+ await landed()
 
  // ── Definite refusals: the exact sentence, the field concerned focused, and the next Start is a new request. ──
  d=await openFromSidebar();p=parts(d)
  await p.folder.selectOption({label:'Type a path…'})
  await p.path.fill('/home/dev/typed')
  await p.prompt.fill('look around here')
+ const refusal=(status,code,message,field)=>({status,json:{error:message,code,message,...(field?{field}:{})}})
  const refusals=[
-  {answer:{status:422,json:{error:"That folder isn't available on that machine.",code:'folder_unavailable',message:"That folder isn't available on that machine.",field:'dir'}},text:"That folder isn't available on that machine.",focus:p.path},
-  {answer:{status:422,json:{error:"That agent isn't installed on that machine.",code:'tool_not_installed',message:"That agent isn't installed on that machine.",field:'tool'}},text:"That agent isn't installed on that machine.",focus:p.agent},
-  {answer:{status:422,json:{error:'Write the opening prompt as at least two words.',code:'prompt_unsupported',message:'Write the opening prompt as at least two words.',field:'prompt'}},text:'Write the opening prompt as at least two words.',focus:p.prompt},
-  {answer:{status:409,json:{error:'Update reet on that machine to start agents.',code:'launch_unsupported',message:'Update reet on that machine to start agents.'}},text:'Update reet on that machine to start agents.',focus:p.machine},
-  {answer:{status:409,json:{error:'terminal session limit reached'}},text:'That machine is at its limit of live terminals and chats. End one and try again.',focus:p.start},
-  {answer:{status:409,json:{error:'terminal operation conflicts with current state'}},text:'That request changed. Start it again.',focus:p.start},
-  {answer:{status:403,json:{error:'terminal access denied'}},text:'Something changed. Check again.',focus:p.start},
+  {answer:refusal(422,'project_folder_mismatch',"That isn't the project's folder. Start the session in the project's folder.",'dir'),focus:p.path},
+  {answer:refusal(422,'tool_not_installed',"That agent isn't installed on that machine.",'tool'),focus:p.agent},
+  {answer:refusal(422,'prompt_unsupported','Write the opening prompt as at least two words.','prompt'),focus:p.prompt},
+  {answer:refusal(409,'launch_unsupported','Update reet on that machine to start agents.'),focus:p.machine},
+  {answer:refusal(409,'session_limit','That machine is at its limit of live terminals and chats. End one and try again.'),focus:p.start},
+  {answer:{status:403,json:{error:'terminal access denied'}},text:'Terminal access denied.',focus:p.start},
   {answer:{status:401,json:{error:'unauthorized'}},text:"You've been signed out. Sign in again to continue.",focus:p.start},
  ]
  const ids=[]
  for(const r of refusals){
-  answers.push(r.answer)
+  refused.push(r.answer)
   await p.start.click()
-  await expect(p.status).toHaveText(r.text)
+  await expect(p.status).toHaveText(r.text??r.answer.json.message)
   await expect(r.focus).toBeFocused()
   await expect(p.start).toBeEnabled()
   await expect(p.prompt).toBeEnabled()
   ids.push(body(-1).requestId)
  }
  expect(new Set(ids).size).toBe(refusals.length)
- expect(body(-1)).toEqual({agentId:A,requestId:ids.at(-1),title:'Look around here',cols:100,rows:30,tool:'claude',dir:'/home/dev/typed',prompt:'look around here',titleOrigin:'prompt'})
- // A 200 for a session the machine did not start: a definite outcome, said plainly, no landing, and the next Start is a new request.
- const urlBefore=page.url()
- answers.push({state:'lost'})
- await p.start.click()
- await expect(p.status).toHaveText("That machine didn't start the agent. Check its terminal settings on that machine and try again.")
- await expect(d).toBeVisible()
- await expect(p.start).toBeFocused()
- await expect(p.prompt).toBeEnabled()
- expect(page.url()).toBe(urlBefore)
- const lostId=body(-1).requestId
- answers.push({status:409,json:{error:'terminal operation conflicts with current state'}})
- await p.start.click()
- await expect(p.status).toHaveText('That request changed. Start it again.')
- expect(body(-1).requestId).not.toBe(lostId)
- // A reconnecting machine (503) may still have been asked: it keeps the request, like a lost reply.
- answers.push({status:503,json:{error:'terminal machine is reconnecting; retry after it reconnects'}})
+ expect(body(-1)).toEqual({agentId:A,requestId:ids.at(-1),title:'Look around here',cols:100,rows:30,tool:'claude',dir:'/home/dev/typed',prompt:'look around here',titleOrigin:'prompt',where:'machine'})
+ // A 503 with no word of its own may be a proxy's, and the start may have been taken: it keeps the request, like a lost reply.
+ refused.push({status:503,json:{error:'terminal machine is reconnecting; retry after it reconnects'}})
  await p.start.click()
  await expect(p.status).toHaveText('That machine is reconnecting. Try again in a moment. Check your sessions before starting another. If you close this and start again, a second agent may start.')
  await expect(p.retry).toBeFocused()
  const reconnecting=posts.at(-1)
  await p.retry.click()
- await expect(d).toHaveCount(0)
+ await landed()
  expect(posts.at(-1)).toBe(reconnecting)
 
  // ── The three disabled states. ──
@@ -644,15 +622,14 @@ try{
  await page.keyboard.press('Escape')
  await expect(add).toHaveCount(0)
  await expect(cardEntry('dev-laptop')).toBeFocused()
- // The simplest start: only the tool is sent, and the Terminals page opens on the new session.
+ // The simplest start: only the tool is sent, and the Terminals page opens on the start.
  d=await openFromCard('dev-laptop');p=parts(d)
  await expect(p.machine).toHaveValue(A)
  await p.pick('Codex')
  await p.start.click()
- await expect(page).toHaveURL(/\/sessions\?/)
+ await landed()
  const simple=body(-1)
- expect(posts.at(-1)).toBe(JSON.stringify({agentId:A,requestId:simple.requestId,title:'Codex',cols:100,rows:30,tool:'codex',titleOrigin:'fallback'}))
- await expect(page).toHaveURL(`${base}/sessions?agent=${A}&session=session-${simple.requestId.replaceAll('-','').slice(0,20)}`)
+ expect(posts.at(-1)).toBe(JSON.stringify({agentId:A,requestId:simple.requestId,title:'Codex',cols:100,rows:30,tool:'codex',titleOrigin:'fallback',where:'machine'}))
  // From Terminals, Add a machine goes to the Machines page with Add a machine open, and leaves no marker in the address.
  d=await openFromSidebar()
  await parts(d).notListed.click()
@@ -678,18 +655,18 @@ try{
  expect(await held()).toEqual({url:'/machines',open:true,text:'Starting…',close:true})
  await expect.poll(held,{timeout:9000}).toMatchObject({url:'/machines',open:false})
  expect(posts.length).toBe(postsBefore+1)
- // When it lets go it says what started, with the way to it, as Home does.
- const stalled=body(-1),stalledSession=`session-${stalled.requestId.replaceAll('-','').slice(0,20)}`
+ // When it lets go it says what is starting, with the way to it, as Home does.
+ const stalled=body(-1)
  const said=await page.evaluate(()=>{const n=document.querySelector('.toast');return{text:n?.querySelector('.msg')?.textContent??null,action:n?.querySelector('button.action')?.textContent??null}})
- expect(said).toEqual({text:`Started ${stalled.title} on dev-laptop.`,action:'Open it'})
+ expect(said).toEqual({text:`Starting ${stalled.title} on dev-laptop.`,action:'Open it'})
  await page.unroute(onlyTerminals)
  await page.evaluate(()=>document.querySelector('.toast button.action').click())
- await expect(page).toHaveURL(`${base}/sessions?agent=${A}&session=${stalledSession}`)
+ await landed()
 
  // A 401 from the card's dialog hands over to the sign-in card, as the page's other dialogs do.
  await page.goto(`${base}/machines`)
  d=await openFromCard('dev-laptop');p=parts(d)
- answers.push({status:401,json:{error:'unauthorized'}})
+ refused.push({status:401,json:{error:'unauthorized'}})
  await p.start.click()
  await expect(page.getByRole('heading',{name:'Sign in to your workspace'})).toBeVisible()
  // An enrolled machine the terminal list does not know yet is said plainly, not as a choice to make.
@@ -711,7 +688,7 @@ try{
 
  // ── A project's defaults, from the Projects bar: Cline, its model and high thinking; a machine or agent change
  // re-resolves them, and effort is cleared for an agent that does not take it.
- folderProjects=[projectFixture()]
+ saveProjects(projectFixture())
  await page.goto(`${base}/machines`)
  await page.locator('details.projects-drawer > summary').click()
  const projectEntry=page.getByRole('button',{name:'New session in Site',exact:true})
@@ -746,14 +723,14 @@ try{
  await expect(p.effort).toHaveValue('high')
  await p.effort.selectOption('medium')
  await p.start.click()
- await expect(page).toHaveURL(/\/sessions\?/)
+ await landed()
  const fromProjectsBar=body(-1)
  expect(fromProjectsBar).toMatchObject({agentId:A,tool:'cline',model:'anthropic/claude-sonnet-4-5',effort:'medium',dir:PROJECT_DIR,projectId:PROJECT_ID,project:'site'})
  expect(fromProjectsBar.worktree).toMatch(/^[0-9a-f]{32}$/)
 
  // ── The session panel's project + honours the same project worktree defaults. ──
  profileDefaults={worktreesByDefault:true}
- sessions=[]
+ sessions.length=0
  await page.goto(`${base}/sessions?agent=${A}`)
  const projectPlus=page.locator('#terminal-sessions').getByRole('button',{name:'New session in Site',exact:true})
  await expect(projectPlus).toBeEnabled()
@@ -766,14 +743,14 @@ try{
  await expect(p.folder).toHaveCount(0)
  await expect(p.model).toHaveAccessibleName('Model: anthropic/claude-sonnet-4-5')
  await p.start.click()
- await expect(page).toHaveURL(/\/sessions\?/)
+ await landed()
  const fromPanel=body(-1)
  expect(fromPanel).toMatchObject({agentId:A,dir:PROJECT_DIR,projectId:PROJECT_ID,project:'site'})
  expect(fromPanel.worktree).toMatch(/^[0-9a-f]{32}$/)
 
  // ── The project choice, not the entry point, decides the worktree: a project picked in a dialog that was not opened
  // from one still gets its own worktree. Without this a new session in a project quietly ran in the shared checkout.
- sessions=[]
+ sessions.length=0
  await page.goto(`${base}/sessions?agent=${A}`)
  d=await openFromSidebar(false);p=parts(d)
  await expect(p.project).toHaveValue('')
@@ -781,7 +758,7 @@ try{
  await expect(p.machine).toHaveValue(A)
  await p.chosen('Cline')
  await p.start.click()
- await expect(page).toHaveURL(/\/sessions\?/)
+ await landed()
  const fromPickedProject=body(-1)
  expect(fromPickedProject).toMatchObject({agentId:A,dir:PROJECT_DIR,projectId:PROJECT_ID,project:'site'})
  expect(fromPickedProject.worktree).toMatch(/^[0-9a-f]{32}$/)
@@ -791,11 +768,11 @@ try{
  await p.project.selectOption(PROJECT_ID)
  await p.chosen('Cline')
  await p.start.click()
- await expect(page).toHaveURL(/\/sessions\?/)
+ await landed()
  const fromPickedOnCard=body(-1)
  expect(fromPickedOnCard).toMatchObject({agentId:A,dir:PROJECT_DIR,projectId:PROJECT_ID,project:'site'})
  expect(fromPickedOnCard.worktree).toMatch(/^[0-9a-f]{32}$/)
- folderProjects=[]
+ saveProjects()
 
  // ── The account's defaults reach the dialog without a project, from a machine card and from the workspace. ──
  profileDefaults={defaultTool:'cline',defaultModel:'anthropic/claude-sonnet-4-5',defaultEffort:'medium'}
@@ -842,7 +819,7 @@ try{
  await expect(p.start).toBeEnabled()
  const sentBeforeFail=posts.length
  await p.start.click()
- await expect(page).toHaveURL(/\/sessions\?/)
+ await landed()
  expect(posts.length).toBe(sentBeforeFail+1)
  expect(body(-1)).not.toHaveProperty('model')
  modelsFail=false
@@ -1001,51 +978,50 @@ try{
  await p.prompt.fill('fix the failing build please')
 
  // Busy, then the lost reply with its Retry, then the landing.
- const matrixHold=deferred();answers.push(matrixHold)
+ const matrixHold=deferred();server.hold('post',matrixHold.promise)
  await p.start.click()
  await expect(p.starting).toBeDisabled()
  await sweep('busy, Starting…',[p.starting])
  // The held request answers now; the next one (the lost reply) is dropped.
- matrixHold.resolve();answers.push('drop')
- await expect(d).toHaveCount(0)
+ matrixHold.resolve()
+ await landed()
+ server.lose('post')
  d=await openAt(A);p=parts(d)
  await p.prompt.fill('fix the failing build please')
  await p.start.click()
  await expect(p.status).toHaveText(LOST)
  await sweep('lost reply with Retry',[p.retry])
- const landed=`session-${body(-1).requestId.replaceAll('-','').slice(0,20)}`
  await p.retry.click()
- await expect(d).toHaveCount(0)
- await expect(page).toHaveURL(new RegExp(`[?&]session=${landed}(&|$)`))
- await expect(page.locator('.pane')).toBeVisible()
- await sweep('landing on the new session',[page.locator('.pane')])
+ await expect(page.locator('.start-steps')).toBeVisible()
+ await sweep('landing on the page of the start',[page.locator('.start-steps')])
+ await landed()
 
  // Each kind of refusal, with its field focused.
  d=await openAt(LONG_ID);p=parts(d)
  await p.folder.selectOption(LONG_DIR)
  await p.prompt.fill('look around here')
  for(const r of [
-  {name:'folder refused',answer:{status:422,json:{error:'x',code:'folder_unavailable',message:'x'}},focus:p.folder},
-  {name:'agent not installed',answer:{status:422,json:{error:'x',code:'tool_not_installed',message:'x'}},focus:p.agent},
-  {name:'one-word prompt refused',answer:{status:422,json:{error:'x',code:'prompt_unsupported',message:'x'}},focus:p.prompt},
-  {name:'update reet',answer:{status:409,json:{error:'x',code:'launch_unsupported',message:'x'}},focus:p.machine},
-  {name:'session limit',answer:{status:409,json:{error:'terminal session limit reached'}},focus:p.start},
-  {name:'request changed',answer:{status:409,json:{error:'terminal operation conflicts with current state'}},focus:p.start},
+  {name:'folder refused',answer:refusal(422,'project_folder_mismatch','x','dir'),focus:p.folder},
+  {name:'agent not installed',answer:refusal(422,'tool_not_installed','x','tool'),focus:p.agent},
+  {name:'one-word prompt refused',answer:refusal(422,'prompt_unsupported','x','prompt'),focus:p.prompt},
+  {name:'update reet',answer:refusal(409,'launch_unsupported','x'),focus:p.machine},
+  {name:'session limit',answer:refusal(409,'session_limit','x'),focus:p.start},
+  {name:'a picture that is gone',answer:refusal(409,'images_missing','Not every image arrived. Attach them again.'),focus:p.start},
   {name:'access refused',answer:{status:403,json:{error:'terminal access denied'}},focus:p.start},
   {name:'terminals switched off on the server',answer:{status:403,json:{error:'terminal access is disabled by the server'}},focus:p.start},
  ]){
-  answers.push(r.answer)
+  refused.push(r.answer)
   await p.start.click()
   await expect(p.start).toBeEnabled()
   await expect(r.focus).toBeFocused()
   await sweep(`refusal: ${r.name}`,[r.focus,p.start,p.status])
  }
- answers.push({status:503,json:{error:'terminal machine is reconnecting; retry after it reconnects'}})
+ refused.push({status:503,json:{error:'terminal machine is reconnecting; retry after it reconnects'}})
  await p.start.click()
  await expect(p.retry).toBeFocused()
  await sweep('refusal: reconnecting (kept for retry)',[p.retry,p.status])
  await p.retry.click()
- await expect(d).toHaveCount(0)
+ await landed()
  expect(surfaces.light).toBeTruthy();expect(surfaces.dark).toBeTruthy();expect(surfaces.dark).not.toBe(surfaces.light)   // dark is really applied
  expect(sweeps).toBe(24)
 
@@ -1152,78 +1128,48 @@ try{
  await expect(page.getByRole('heading',{name:'Sessions',exact:true,level:1})).toHaveCount(0)
  await expect(page.getByRole('button',{name:'Start a new session'})).toHaveCount(0)
 
- // An image pasted before a start is uploaded to the machine, and its path joins the opening prompt.
+ // A picture pasted before a start goes to the server under the start's own id, and the prompt is sent as it was typed.
  viewer=false;authMode='accounts'
  tmachines[0].capabilities.uploads=true
- await page.goto(`${base}/sessions?agent=${A}`)
- d=await openFromSidebar();p=parts(d)
- await p.prompt.fill('look at this please')
- await page.evaluate(() => {
-  const image = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], 'shot.png', {type:'image/png'})
+ const paste=name=>page.evaluate(name => {
+  const image = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], name, {type:'image/png'})
   const transfer = new DataTransfer()
   transfer.items.add(image)
   const event = new Event('paste', {bubbles:true, cancelable:true})
   Object.defineProperty(event, 'clipboardData', {value: transfer})
   document.querySelector('.launch-page textarea').dispatchEvent(event)
- })
+ }, name)
+ await page.goto(`${base}/sessions?agent=${A}`)
+ d=await openFromSidebar();p=parts(d)
+ await p.prompt.fill('look at this please')
+ await paste('shot.png')
  await expect(d.getByRole('list',{name:'Images to attach'})).toBeVisible()
  await expect(d.getByText('shot.png',{exact:false})).toBeVisible()
  const imagePosts=posts.length
  await p.start.click()
- await expect(d).toHaveCount(0)
- await expect.poll(()=>posts.length).toBe(imagePosts+1)
- expect(uploads).toHaveLength(1)
- expect(uploads[0].type).toBe('image/png')
- expect(JSON.parse(posts.at(-1)).title).toBe('Look at this please')
- expect(JSON.parse(posts.at(-1)).prompt).toBe(`look at this please\n\nImage: ${UPLOAD_REF}`)
- // The origin comes from the typed task, never from the image paths added to the prompt.
- expect(JSON.parse(posts.at(-1)).titleOrigin).toBe('prompt')
+ await landed()
+ expect(posts.length).toBe(imagePosts+1)
+ expect(server.seen.images).toEqual([{id:body(-1).requestId,n:0,type:'image/png'}])
+ expect(body(-1)).toMatchObject({title:'Look at this please',titleOrigin:'prompt',prompt:'look at this please',images:1})
  // A blank prompt names the session from the agent and folder, and says so: the controller may replace that name once.
+ // With a picture and no words it is the same.
+ for(const pictures of [0,1]){
+  d=await openFromSidebar();p=parts(d)
+  await p.folder.selectOption(SITE)
+  if(pictures)await paste('only.png')
+  await p.start.click()
+  await landed()
+  expect(body(-1)).toEqual({agentId:A,requestId:body(-1).requestId,title:'Claude Code \u00b7 site',cols:100,rows:30,tool:'claude',dir:SITE,titleOrigin:'fallback',where:'machine',...(pictures?{images:pictures}:{})})
+ }
+ // The images are named under the prompt, which must leave room for that: an 8,000-byte prompt with one is refused, and the
+ // dialog keeps both.
  d=await openFromSidebar();p=parts(d)
- await p.folder.selectOption(SITE)
- const blankPosts=posts.length
- await p.start.click()
- await expect(d).toHaveCount(0)
- await expect.poll(()=>posts.length).toBe(blankPosts+1)
- expect(JSON.parse(posts.at(-1))).toMatchObject({tool:'claude',dir:SITE,title:'Claude Code \u00b7 site',titleOrigin:'fallback'})
- expect(JSON.parse(posts.at(-1)).prompt).toBeUndefined()
- // For an image-only launch the CLIENT claims titleOrigin 'fallback': the path the prompt gains is not a task. The real
- // controller ignores the trailing "Image:" line when it derives the title, so it agrees with that claim and stores
- // 'fallback'; this mocked test only records what the client sends.
- d=await openFromSidebar();p=parts(d)
- await p.folder.selectOption(SITE)
- await page.evaluate(() => {
-  const image = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], 'only.png', {type:'image/png'})
-  const transfer = new DataTransfer()
-  transfer.items.add(image)
-  const event = new Event('paste', {bubbles:true, cancelable:true})
-  Object.defineProperty(event, 'clipboardData', {value: transfer})
-  document.querySelector('.launch-page textarea').dispatchEvent(event)
- })
- const onlyPosts=posts.length
- await p.start.click()
- await expect(d).toHaveCount(0)
- await expect.poll(()=>posts.length).toBe(onlyPosts+1)
- expect(JSON.parse(posts.at(-1))).toMatchObject({title:'Claude Code \u00b7 site',titleOrigin:'fallback'})
- expect(JSON.parse(posts.at(-1)).prompt).toContain(UPLOAD_REF)
- // The image paths must fit under the same limit as the prompt: an 8,000-byte prompt plus a path is refused before the
- // session is asked to start, keeping the dialog and the attached image.
- d=await openFromSidebar();p=parts(d)
- await p.prompt.fill(`${'a'.repeat(7950)} b`)
- await page.evaluate(() => {
-  const image = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], 'long.png', {type:'image/png'})
-  const transfer = new DataTransfer()
-  transfer.items.add(image)
-  const event = new Event('paste', {bubbles:true, cancelable:true})
-  Object.defineProperty(event, 'clipboardData', {value: transfer})
-  document.querySelector('.launch-page textarea').dispatchEvent(event)
- })
- const tooLongPosts=posts.length
+ await p.prompt.fill(`${'a'.repeat(7990)} b`)
+ await paste('long.png')
  await p.start.click()
  await expect(p.status).toHaveText('The image paths push the opening prompt past 8,000 bytes. Shorten the prompt or remove an image.')
- await expect(d).toBeVisible()
+ await expect(p.prompt).toBeFocused()
  await expect(d.getByRole('list',{name:'Images to attach'})).toBeVisible()
- expect(posts.length).toBe(tooLongPosts)
  await page.keyboard.press('Escape')
  await expect(d).toHaveCount(0)
  tmachines[0].capabilities.uploads=false
@@ -1233,13 +1179,13 @@ try{
  // The steps before this one left a viewer and a legacy sign-in; this is the owner again, with the machine accepting YOLO.
  viewer=false;authMode='accounts'
  tmachines[0].capabilities.yolo=true
- yoloAllowed=false
+ account.yolo=false
  d=await openAt(A);p=parts(d)
  await p.pick('Cline')
  await expect(d.getByRole('radio',{name:'YOLO',exact:true})).toBeDisabled()
  await expect(d.getByText('An owner or admin can allow YOLO for this account in Settings.')).toBeVisible()
  await page.keyboard.press('Escape')
- yoloAllowed=true
+ account.yolo=true
  d=await openAt(A);p=parts(d)
  await p.pick('Cline')
  const yolo=d.getByRole('radio',{name:'YOLO',exact:true}),askMe=d.getByRole('radio',{name:'Ask me',exact:true}),confirm=page.getByRole('alertdialog')
@@ -1253,7 +1199,8 @@ try{
  await expect(askMe).toBeChecked()
  let yoloPosts=posts.length
  await p.start.click()
- await expect.poll(()=>posts.length).toBe(yoloPosts+1)
+ await landed()
+ expect(posts.length).toBe(yoloPosts+1)
  expect(JSON.parse(posts.at(-1))).not.toHaveProperty('yolo')
  d=await openAt(A);p=parts(d)
  await p.pick('Cline')
@@ -1270,7 +1217,7 @@ try{
  await d.getByRole('radio',{name:'YOLO',exact:true}).click()
  await page.getByRole('alertdialog').getByRole('button',{name:'Start with YOLO'}).click()
  // A reply that never came: the form keeps saying what was asked for, though the machine has since stopped taking YOLO.
- answers.push({status:502,json:{error:'Bad gateway'}})
+ server.lose('post')
  yoloPosts=posts.length
  await p.start.click()
  await expect(p.retry).toBeVisible()
@@ -1283,7 +1230,9 @@ try{
  await expect(d.getByText('Cline edits files and runs commands without asking you.',{exact:true})).toBeVisible()
  tmachines[0].capabilities.yolo=true
  await p.retry.click()
- await expect.poll(()=>posts.length).toBe(yoloPosts+2)
+ await landed()
+ expect(posts.length).toBe(yoloPosts+2)
+ expect(posts.at(-1)).toBe(posts.at(-2))
  expect(JSON.parse(posts.at(-1))).toMatchObject({yolo:true})
  // So does changing between a chat and the agent's own terminal: the confirmation's sentence was about one of them.
  Object.assign(tmachines[0].capabilities,{acp:true,acpAgents:[{tool:'codex',adapter:'codex-acp',state:'available',minimumVersion:'2.6.0'}]})
@@ -1322,8 +1271,8 @@ try{
  await expect(p.prompt).toHaveValue('tidy the readme')
  const earlyYoloPosts=posts.length
  await p.start.click()
- await expect(d).toHaveCount(0)
- await expect.poll(()=>posts.length).toBe(earlyYoloPosts+1)
+ await landed()
+ expect(posts.length).toBe(earlyYoloPosts+1)
  expect(JSON.parse(posts.at(-1))).toMatchObject({prompt:'tidy the readme',yolo:true})
  // A machine that does not accept it says so and keeps Ask me.
  tmachines[0].capabilities.yolo=false
@@ -1349,8 +1298,8 @@ try{
  await expect(d.getByRole('radio',{name:'Ask me',exact:true})).toBeChecked()
  const agyPosts=posts.length
  await p.start.click()
- await expect(d).toHaveCount(0)
- await expect.poll(()=>posts.length).toBe(agyPosts+1)
+ await landed()
+ expect(posts.length).toBe(agyPosts+1)
  expect(JSON.parse(posts.at(-1))).toMatchObject({tool:'antigravity',model:'custom-model',effort:'high',prompt:'update'})
  expect(JSON.parse(posts.at(-1))).not.toHaveProperty('yolo')
  tmachines[0].capabilities.agentsV2=false
@@ -1379,8 +1328,8 @@ try{
  await expect(d.getByRole('radio',{name:'Ask me',exact:true})).toBeChecked()
  const copilotPosts=posts.length
  await p.start.click()
- await expect(d).toHaveCount(0)
- await expect.poll(()=>posts.length).toBe(copilotPosts+1)
+ await landed()
+ expect(posts.length).toBe(copilotPosts+1)
  expect(JSON.parse(posts.at(-1))).toMatchObject({tool:'copilot',model:'typed-model',effort:'medium',prompt:'update'})
  expect(JSON.parse(posts.at(-1))).not.toHaveProperty('yolo')
  expect(JSON.parse(posts.at(-1))).not.toHaveProperty('structured')
@@ -1422,8 +1371,8 @@ try{
  await chatEffort.selectOption('high')
  await p.trust.check()
  await p.start.click()
- await expect(d).toHaveCount(0)
- await expect.poll(()=>posts.length).toBe(chatPosts+1)
+ await landed()
+ expect(posts.length).toBe(chatPosts+1)
  expect(JSON.parse(posts.at(-1))).toMatchObject({tool:'opencode',structured:true,trust:true,effort:'high',prompt:'update the readme'})
  tmachines[0].capabilities.acpStartOptions=false
  d=await openAt(A);p=parts(d)
@@ -1437,7 +1386,7 @@ try{
  // A repository project whose worktrees are switched off still starts in one: the controller isolates any agent start in
  // a saved repository. The latest-code choice is therefore offered, and travels with that worktree, so a folder behind
  // GitHub can still start from GitHub's latest commit.
- folderProjects=[{...projectFixture(),baseBranch:'main',worktreeDefault:'no'}]
+ saveProjects({...projectFixture(),baseBranch:'main',worktreeDefault:'no'})
  d=await openAt(A);p=parts(d)
  await p.project.selectOption(PROJECT_ID)
  await expect(d.getByText('Code for this worktree',{exact:true})).toBeVisible()
@@ -1446,7 +1395,8 @@ try{
  await p.prompt.fill('update the readme')
  const latestPosts=posts.length
  await p.start.click()
- await expect.poll(()=>posts.length).toBe(latestPosts+1)
+ await landed()
+ expect(posts.length).toBe(latestPosts+1)
  const latestBody=JSON.parse(posts.at(-1))
  expect(latestBody).toMatchObject({agentId:A,dir:PROJECT_DIR,base:'main',pullLatest:true,projectId:PROJECT_ID})
  expect(latestBody.worktree).toMatch(/^[0-9a-f]{32}$/)
@@ -1459,7 +1409,8 @@ try{
  await expect(d.getByLabel('Session',{exact:true})).toHaveValue('reet')
  await p.prompt.fill('update the readme')
  await p.start.click()
- await expect.poll(()=>posts.length).toBe(latestPosts+2)
+ await landed()
+ expect(posts.length).toBe(latestPosts+2)
  const latestChat=JSON.parse(posts.at(-1))
  expect(latestChat).toMatchObject({tool:'codex',structured:true,pullLatest:true,projectId:PROJECT_ID})
  expect(latestChat).not.toHaveProperty('worktree')
@@ -1477,12 +1428,13 @@ try{
  await expect(p.prompt).toBeDisabled()
  await expect(d.getByRole('radio',{name:'Ask me',exact:true})).toBeDisabled()
  releaseBase();baseHold=null
- await expect.poll(()=>posts.length).toBe(heldPosts+1)
+ await landed()
+ expect(posts.length).toBe(heldPosts+1)
  expect(JSON.parse(posts.at(-1))).toMatchObject({prompt:'update the readme',projectId:PROJECT_ID})
- folderProjects=[]
+ saveProjects()
 
  // A second saved project on the same machine can join the session, labelled Reference; one on another machine is not offered.
- folderProjects=[projectFixture(),{...projectFixture(),id:'fp2',name:'Docs',dir:'/home/dev/work/docs'},{...projectFixture(),id:'fp3',name:'Elsewhere',host:B,machine:'old-box'}]
+ saveProjects(projectFixture(),{...projectFixture(),id:'fp2',name:'Docs',dir:'/home/dev/work/docs'},{...projectFixture(),id:'fp3',name:'Elsewhere',host:B,machine:'old-box'})
  d=await openAt(A);p=parts(d)
  await p.project.selectOption(PROJECT_ID)
  await d.getByText('Also in this session (optional)').click()
@@ -1493,13 +1445,13 @@ try{
  await p.prompt.fill('compare the two')
  const withPosts=posts.length
  await p.start.click()
- await expect.poll(()=>posts.length).toBe(withPosts+1)
+ await landed()
+ expect(posts.length).toBe(withPosts+1)
  expect(JSON.parse(posts.at(-1))).toMatchObject({projectId:PROJECT_ID,with:[{projectId:'fp2',label:'reference'}]})
- folderProjects=[]
+ saveProjects()
 
- // A repository From GitHub, with no project made first: chosen from the machine's list, cloned and saved as a project
- // as Start is pressed, then started on that project like any other, in its own worktree from its default branch.
- Object.assign(tmachines[0].capabilities,{repoClone:true,repoList:true,worktree:true})
+ // A repository From GitHub, chosen from the machine's list: the start says which, and the machine clones it as the start goes on.
+ Object.assign(tmachines[0].capabilities,{repoClone:true,repoList:true})
  d=await openAt(A);p=parts(d)
  await p.project.selectOption({label:'A repository from GitHub…'})
  await expect(p.folder).toHaveCount(0)
@@ -1510,21 +1462,13 @@ try{
  await expect(d.getByText('reet clones it to ~/reet/repos/acme/site on dev-laptop and starts the agent there. Once its sessions are done reet removes the clone, unless that would lose work.',{exact:true})).toBeVisible()
  await p.pick('Claude Code')
  await p.prompt.fill('tidy the readme')
- const ghPosts=posts.length
  await p.start.click()
- await expect(d.getByText("Cloning acme/site on dev-laptop… This can take a few minutes; the agent starts when it's done.",{exact:true})).toBeVisible()
- await expect(d.getByRole('button',{name:'Cloning…',exact:true})).toBeDisabled()
- await expect.poll(()=>posts.length,{timeout:15000}).toBe(ghPosts+1)
- expect(ghStarts).toEqual([{host:A,repo:'acme/site',name:'',temporary:true}])
- const ghBody=JSON.parse(posts.at(-1))
- expect(ghBody.agentId).toBe(A)
- expect(ghBody.launch??ghBody).toMatchObject({tool:'claude',dir:'/home/dev/reet/repos/acme/site',projectId:'fp-gh',project:'site',base:'main',prompt:'tidy the readme'})
- expect((ghBody.launch??ghBody).worktree).toMatch(/^[0-9a-f]{32}$/)
- await expect(d).toHaveCount(0)
- // Picked again, the project is used as it is: nothing is cloned a second time.
+ await landed()
+ expect(body(-1)).toEqual({agentId:A,requestId:body(-1).requestId,title:'Tidy the readme',cols:100,rows:30,tool:'claude',prompt:'tidy the readme',titleOrigin:'prompt',where:'machine',repo:'acme/site'})
+ // Once it is a project it is used as it is: nothing is cloned a second time.
  // Its own default agent applies, as when it is chosen by hand: the start waits for the project's read.
  GH_PROJECT.defaultTool='codex'
- folderProjects=[...folderProjects,GH_PROJECT]
+ saveProjects(GH_PROJECT)
  d=await openAt(A);p=parts(d)
  await p.project.selectOption({label:'A repository from GitHub…'})
  await d.getByRole('combobox',{name:'Repository',exact:true}).fill('acme/site')
@@ -1533,17 +1477,16 @@ try{
  await expect(p.plan).toHaveText(['dev-laptop','New worktree of /home/dev/reet/repos/acme/site, from main','Claude Code, in a terminal'])
  await p.prompt.fill('tidy the readme again')
  const reusePosts=posts.length
- const reuseHold=deferred();answers.push(reuseHold)
+ const reuseHold=deferred();server.hold('post',reuseHold.promise)
  await p.start.click()
- await expect.poll(()=>posts.length,{timeout:15000}).toBe(reusePosts+1)
+ await expect.poll(()=>posts.length).toBe(reusePosts+1)
  // The project brought its own agent, and the plan says so.
  await expect(p.plan).toHaveText(['dev-laptop','New worktree of /home/dev/reet/repos/acme/site, from main','Codex, in a terminal'])
  reuseHold.resolve()
- const reuseBody=JSON.parse(posts.at(-1))
- expect(reuseBody.launch??reuseBody).toMatchObject({tool:'codex',projectId:'fp-gh',prompt:'tidy the readme again'})
- await expect(d).toHaveCount(0)
+ await landed()
+ expect(body(-1)).toEqual({agentId:A,requestId:body(-1).requestId,title:'Tidy the readme again',cols:100,rows:30,tool:'codex',dir:GH_PROJECT.dir,prompt:'tidy the readme again',projectId:'fp-gh',base:'main',worktree:expect.stringMatching(/^[0-9a-f]{32}$/),project:'site',titleOrigin:'prompt',where:'machine'})
  GH_PROJECT.defaultTool=''
- folderProjects=folderProjects.filter(item=>item.id!=='fp-gh')
+ saveProjects()
  delete tmachines[0].capabilities.repoClone;delete tmachines[0].capabilities.repoList
  // ── Skills the chosen machine and agent do not have: a warning under the prompt, and a disabled row in Use a skill. ──
  machineSkillAnswer={skills:[],missing:['pdf','draft-only'],host:'dev-laptop',machineSeen:1}
@@ -1582,7 +1525,6 @@ try{
  }
  await page.setViewportSize({width:1360,height:900});await page.evaluate(t=>{document.documentElement.dataset.theme=t},theme)
  await page.keyboard.press('Escape')
- expect(ghStarts.length).toBe(1)
  expect(errors).toEqual([])
- console.log(`Start an agent UI passed: the three entry points with the machine preselected and focus returned, agents offered from the shared catalogue (Cline under agents-v2, the old three otherwise, not installed and update reet reasons), the shared model picker with the agent default, the machine list by provider, suggestions, favourites with a working star, Other with cleanModel sent, a project's model and thinking re-resolved on machine and agent changes, the account's defaults without a project, a failed model read as a status line only, the phone picker as a bottom sheet, folder choices and typed paths, prompt rules and byte counter, a pasted image uploaded before the start with its path joined to the opening prompt, the sentence with and without a prompt, exact create bodies (model and effort only when set, plain shells unchanged), the session opened with its title, a lost reply and a 5xx retried with the same id and body while Close and Escape wait and a second submit sends nothing, seven definite refusals with exact sentences, focus and a new id each, a 503 kept for retry, Not listed? from both pages, a failed readiness read said and cleared, nothing in storage or addresses, the Activity line, no entry for viewers or legacy sign-in, and a matrix of 24 states at 1360, 768, 390 and 320px in light and dark with no sideways scroll, nothing past the dialog's edges and each primary action reachable and uncovered, Escape from both entry points at every size returning focus without a request, a reduced-motion run and only numeric recap markers in tab storage. Unmocked: ${[...new Set(unmocked)].join(', ')||'none'}.`)
+ console.log(`Start an agent UI passed: the three entry points with the machine preselected and focus returned, agents offered from the shared catalogue (Cline under agents-v2, the old three otherwise, not installed and update reet reasons), the shared model picker with the agent default, the machine list by provider, suggestions, favourites with a working star, Other with cleanModel sent, a project's model and thinking re-resolved on machine and agent changes, the account's defaults without a project, a failed model read as a status line only, the phone picker as a bottom sheet, folder choices and typed paths, prompt rules and byte counter, a pasted image sent before the start that names it, the sentence with and without a prompt, exact create bodies (model and effort only when set, plain shells unchanged), the page of the start opened and listed by its title, a lost reply and a 5xx retried with the same id and body while Close and Escape wait and a second submit sends nothing, seven definite refusals with exact sentences, focus and a new id each, a 503 kept for retry, Not listed? from both pages, a failed readiness read said and cleared, nothing in storage or addresses, the Activity line, no entry for viewers or legacy sign-in, and a matrix of 24 states at 1360, 768, 390 and 320px in light and dark with no sideways scroll, nothing past the dialog's edges and each primary action reachable and uncovered, Escape from both entry points at every size returning focus without a request, a reduced-motion run and only numeric recap markers in tab storage. Unmocked: ${[...new Set(unmocked)].join(', ')||'none'}.`)
 }finally{await browser.close()}

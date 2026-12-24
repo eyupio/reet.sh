@@ -1,5 +1,6 @@
 import { chromium, expect } from '@playwright/test'
 import { active, openWorkspace } from './helpers/workspace.mjs'
+import { serveStarts } from './helpers/starts.mjs'
 
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
 const A = 'connector-laptop000000001', S = 'session-chat000000000000001', S2 = 'session-chat000000000000002', S3 = 'session-chat000000000000003', SITE = '/home/dev/work/site'
@@ -25,8 +26,7 @@ const { context, page, state, errors } = await openWorkspace(browser, {
           state.resumed = true
           return state.newSession
         }
-        state.create = body
-        return { ...session, title: body.title, state: 'running' }
+        return { status: 500, json: { error: 'the form creates no session itself' } }
       }
       if (state.closed) return { sessions: state.resumed ? [closedSession, state.newSession] : [closedSession] }
       return { sessions: [session] }
@@ -67,6 +67,7 @@ await page.route(`**/api/v2/machines/${A}/uploads`, async route => {
   state.upload = route.request().headers()['content-type']
   await route.fulfill({ status: 200, headers: { 'X-Reet-Upload-Path': encodeURIComponent('/home/dev/launch-uploads/shot.png'), 'X-Reet-Upload-Reference': encodeURIComponent('/home/dev/launch-uploads/shot.png') }, json: { uploaded: 'true' } })
 })
+const server = await serveStarts(page, { sessions: null, machines: [machine], onpost: () => ({ state: 'started', session: { id: S, agentId: A, title: session.title } }) })
 await page.addInitScript(() => {
   class FakeEventSource {
     constructor(url) { this.url = url; this.listeners = {}; this.closed = false; window.__chatStream = this; setTimeout(() => this.onopen?.({}), 0) }
@@ -288,8 +289,8 @@ try {
   await page.evaluate(() => window.__chatStream.emit('chat', { seq: 8.4, kind: 'status', state: 'idle' }))
   await page.waitForTimeout(250)
   expect(state.prompt).toBeNull()
-  expect(state.create).toMatchObject({ structured: true, trust: true, tool: 'opencode', model: 'anthropic/claude-sonnet-4-5', prompt: 'fix the failing build' })
-  expect(state.create.effort).toBeUndefined()
+  expect(server.seen.posts.at(-1)).toMatchObject({ where: 'machine', structured: true, trust: true, tool: 'opencode', model: 'anthropic/claude-sonnet-4-5', prompt: 'fix the failing build' })
+  expect(server.seen.posts.at(-1).effort).toBeUndefined()
 
   // A typed agent question: labelled controls, feedback before sending, the machine's refusal kept on the card, and
   // Skip and Cancel as different answers from Send.

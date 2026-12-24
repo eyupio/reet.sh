@@ -37,6 +37,8 @@ const states = {
 const idOf = name => Buffer.from(name.padEnd(16, '.')).toString('hex')
 const starts = () => Object.entries(states).map(([name, over]) => startView({ requestId: idOf(name), ...over }))
 const machine = terminalMachine('a1', 'studio', true)
+const attic = terminalMachine('a2', 'attic', true)
+Object.assign(attic.capabilities, { launch: true, tools: ['claude'], vmMake: true, vmEnd: true })
 const routes = { '/api/v2/terminal/machines': { machines: [machine] }, '/api/v2/terminal/status': active, '/api/v2/projects': { projects: [] }, '/api/v2/yolo': { allowed: false } }
 const address = name => `${base}/sessions?view=terminal&agent=a1&start=${idOf(name)}`
 // The machine of the sessions that starts turn into, which is a microVM: its chat's controls are live.
@@ -49,7 +51,7 @@ const begun = (over, createdAt = Date.now() - 72000) => ({ state: 'started', vm,
 async function open(options, name, held = starts()) {
   const { before, sessions, session, ...rest } = options
   const opened = await openWorkspace(browser, { height: 900, routes, ...rest })
-  const server = await serveStarts(opened.page, { starts: held, sessions, session, machines: [machine, terminalMachine('a2', 'attic', true)] })
+  const server = await serveStarts(opened.page, { starts: held, sessions, session, machines: [machine, attic] })
   await before?.(opened.page)
   await opened.page.goto(address(name))
   const card = opened.page.locator('.start-steps')
@@ -941,6 +943,34 @@ try {
     await context.close()
   }
 
+  // The first page of Sessions, which is all that a phone shows of the list: the starts stand over what runs, in the words
+  // of their rows, and each opens its page. A start that failed is not counted as running.
+  for (const width of [390, 1440]) {
+    const { context, page, step, errors } = await open({ width, touch: width === 390, sessions: sessions.slice(0, 1), session: its(), routes: there }, 'code', [one('code'), one('failed', { ...states.failed, title: 'Write the release notes' })])
+    const list = page.getByRole('region', { name: 'Running sessions' })
+    await page.goto(`${base}/sessions?view=terminal`)
+    await expect(list.getByRole('heading')).toHaveText('Running · 2')
+    await expect(list.getByRole('button')).toHaveText([/^\s*Fix the flaky importer test\s*Chat\s*studio · Starting · cloning$/, /^\s*Write the release notes\s*Chat\s*studio · Not started$/, /^\s*Tidy the import screen/])
+    expect(await list.getByRole('button').evaluateAll(all => all.map(row => row.dataset.status))).toEqual(['starting', 'failed', 'working'])
+    if (width === 390) for (const row of await list.getByRole('button').all()) expect((await row.boundingBox()).height).toBeGreaterThanOrEqual(44)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    if (shots) await page.screenshot({ path: `${shots}/start-first-page-${width}.png` })
+    // Its session takes the row's place.
+    step('code', begun())
+    await expect(list.getByRole('button')).toHaveText([/^\s*Write the release notes/, /^\s*(Fix the flaky importer test|Tidy the import screen)/, /^\s*(Fix the flaky importer test|Tidy the import screen)/], { timeout: 15000 })
+    await list.getByRole('button', { name: /^Write the release notes/ }).click()
+    await expect(page).toHaveURL(address('failed'))
+    await expect(page.locator('.start-steps')).toContainText(refused)
+    expect(errors).toEqual([])
+    await context.close()
+  }
+  {
+    const { context, page } = await open({ width: 390, touch: true }, 'failed', [one('failed', states.failed)])
+    await page.goto(`${base}/sessions?view=terminal`)
+    await expect(page.getByRole('region', { name: 'Running sessions' }).getByRole('heading')).toHaveText('Not started')
+    await context.close()
+  }
+
   // Writing to an agent that is still starting: a message waits with the start, and is posted once.
   for (const [width, yolo] of [[390, true], [1440, false]]) {
     const { context, page, card, seen, step, lose, errors, state } = await open({ width, touch: width === 390, theme: yolo ? 'dark' : 'light', routes: there }, 'code', [one('code', { launch: { ...startView().launch, yolo } })])
@@ -1153,6 +1183,8 @@ try {
     await says(page, ...chatOf(`${startView().launch.prompt}\n\nImages: /up/a.png /up/b.png`))
     await expect(shown).toHaveCount(2)
     expect([await shown.first().getAttribute('src'), await shown.last().getAttribute('alt')]).toEqual([url, 'b.png'])
+    // The first is kept for this chat too, as one sent from its box is, so it is still there when the chat is opened again.
+    await expect.poll(() => page.evaluate(() => Object.keys(JSON.parse(localStorage['reet.chat.thumbs.v1']).map).sort())).toEqual(['/up/a.png', '/up/b.png'])
     expect(errors).toEqual([])
     await context.close()
   }
@@ -1582,12 +1614,15 @@ try {
     step('yolo', { launch: { ...startView().launch, yolo: true } })
     await ask(`/${idOf('yolo')}/answer`, { pause: 'yolo' })
     expect((await ask(`/${idOf('yolo')}`)).start.launch.yolo).toBe(false)
-    const posted = async over => { const { start } = await ask('', { requestId: idOf(`post ${over.tool}${over.where}`), agentId: 'a2', title: '', ...over }); return [start.machine, drawn(start)] }
+    const posted = async over => { const { start } = await ask('', { requestId: idOf(`${over.tool} ${over.where}`), agentId: 'a2', title: '', ...over }); return [start.machine, drawn(start)] }
     const a2 = { agentId: 'a2', host: 'attic' }
     expect(await posted({ tool: 'claude', where: 'vm', from: 'github', repo: 'acme/site' })).toEqual([a2, ['machine running', 'code waiting', 'skills waiting', 'agent waiting']])
     expect(await posted({ tool: '', where: 'vm', from: 'github', repo: 'acme/site' })).toEqual([a2, ['machine running', 'code waiting', 'shell waiting']])
     expect(await posted({ tool: 'claude', where: 'machine', dir: '~/site' })).toEqual([a2, ['machine done', 'code running', 'agent waiting']])
     expect(await posted({ tool: '', where: 'machine' })).toEqual([a2, ['machine done', 'shell running']])
+    // A post that the server refuses holds nothing.
+    expect((await ask('', { requestId: idOf('refused'), agentId: 'a2', title: '', tool: 'codex', where: 'machine' })).start.code).toBe('tool_not_installed')
+    expect((await ask(`/${idOf('refused')}`)).status).toBe(404)
     const stages = async name => (await ask(`/${idOf(name)}`)).start.steps.map(step => step.stage)
     expect(await stages('skills')).toEqual([undefined, undefined, 'skills', undefined])
     expect(await stages('trust')).toEqual([undefined, undefined, undefined, undefined]) // a chat's machine names none

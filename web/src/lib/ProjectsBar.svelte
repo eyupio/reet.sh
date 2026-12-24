@@ -2,7 +2,7 @@
   import Skeleton from './Skeleton.svelte'
   import { onMount } from 'svelte'
   import { getSyncState, UnauthorizedError, type Machine } from './api'
-  import { folderProjectList, terminalMachines, terminalSessions, TerminalError, updateFolderProject, type FolderProject, type TerminalMachine, type TerminalSession } from './terminal/api'
+  import { folderProjectList, terminalMachines, terminalSessions, TerminalError, updateFolderProject, startHref, type FolderProject, type SessionStart, type TerminalMachine, type TerminalSession } from './terminal/api'
   import StartAgentDialog from './StartAgentDialog.svelte'
   import BranchPruneDialog from './home/BranchPruneDialog.svelte'
   import { projectRunning } from './home'
@@ -66,9 +66,8 @@
       notice = { text: "Couldn't read your machines just now. Try again in a moment." }
     } finally { opening = false }
   }
-  const sessionHref = (session: TerminalSession) => `/sessions?agent=${encodeURIComponent(session.agentId)}&session=${encodeURIComponent(session.id)}`
-  function started(session: TerminalSession): 'leaving' { location.assign(sessionHref(session)); return 'leaving' }
-  function leaveFailed(session: TerminalSession) { notice = { text: `Started ${session.title}, but the page did not open.`, href: sessionHref(session) } }
+  function started(start: SessionStart): 'leaving' { location.assign(startHref(start)); return 'leaving' }
+  function leaveFailed(start: SessionStart) { notice = { text: `Starting ${start.title}, but the page did not open.`, href: startHref(start) } }
   async function saveColour(project: FolderProject, colour: ProjectColour) {
     if ((project.colour || '') === colour) return
     const before = projects ?? []

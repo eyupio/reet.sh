@@ -7,7 +7,9 @@
   import { onMount, tick, untrack } from 'svelte'
   import { projectColourHex, type ProjectColour } from '../projectColour'
   import { sessionStatus } from '../sessionStatus'
-  import { createTerminal, endTerminal, listFolderProjects, markSessionSeen, renameTerminal, SESSIONS_PER_ACCOUNT, SESSIONS_PER_MACHINE, TerminalError, terminalClosed, validTerminalTitle, type FolderProject, type HealthResponse, type TerminalMachine, type TerminalSession } from '../terminal/api'
+  import { createTerminal, endTerminal, listFolderProjects, markSessionSeen, renameTerminal, SESSIONS_PER_ACCOUNT, SESSIONS_PER_MACHINE, startHref, TerminalError, terminalClosed, terminalInventory, validTerminalTitle, type FolderProject, type HealthResponse, type SessionStart, type TerminalMachine, type TerminalSession } from '../terminal/api'
+  import { startHeading } from '../terminal/starts'
+  import { watchStart } from '../terminal/watchStart'
   import { clearedOnView } from '../attention'
   import { signalAttentionChanged } from '../attentionSignal'
   import { gafferSessionContext } from '../gafferContext'
@@ -106,7 +108,7 @@
     auto?.retire()
     // Nothing of the desk being left carries over: its dialogs, menus, offers, failures and notices go with it.
     desk = null; failure = ''; saveState = 'saved'; typeAll = null; askAll = false; localTab = readTab(deskId)
-    offered = {}; failures = {}; closing = null; choosing = null; menu = null; reopenNotice = ''; notice = ''; reopening = {}
+    offered = {}; failures = {}; closing = null; choosing = null; menu = null; reopenNotice = ''; notice = ''; reopening = {}; agentStarts = []
     adding = null; addingOn = ''; moving = null; remoteSplit = null; agentStart = null; addingRunning = null; combining = null
     continueIds.clear(); attempts.clear()
     const mine = createAutosave({
@@ -203,6 +205,7 @@
     document.addEventListener('focusin', fit)
     document.addEventListener('focusout', fit)
     return () => {
+      life.abort()
       cancelAnimationFrame(fitFrame)
       document.removeEventListener('focusin', fit)
       document.removeEventListener('focusout', fit)
@@ -526,14 +529,41 @@
     const host = on || startAgent, dir = on ? '' : startDir
     agentStart = { opener, host, projects, projectId: projects.find(p => p.host === host && !!dir && p.dir === dir)?.id ?? '' }
   }
-  function agentStarted(created: TerminalSession) {
-    const mine = auto
+  // The server starts it, so its session comes later than the press. Until then a line says so, with the way to its page.
+  const life = new AbortController()
+  let agentStarts = $state<SessionStart[]>([])
+  function agentStarting(begun: SessionStart) {
+    const mine = auto, id = begun.requestId, name = `“${begun.title}”`
+    agentStarts = [...agentStarts, begun]
+    const over = (why = '') => { agentStarts = agentStarts.filter(item => item.requestId !== id); if (why) notice = why }
+    watchStart(id, {
+      signal: life.signal,
+      onview: view => {
+        if (view.state === 'started') void agentThere(view, mine).then(over)
+        else if (view.state === 'failed') over(`${name}: ${startHeading(view)}. ${view.sentence ?? ''} It is in Sessions.`)
+        else if (view.state === 'stopped') over()
+        else agentStarts = agentStarts.map(item => item.requestId === id ? view : item)
+      },
+      ongone: () => over(`reet no longer holds the start of ${name}. If its session began, it is in Sessions.`),
+      onlost: () => { /* It is asked again. */ },
+    })
+  }
+  /** Puts the session of a start on the desk it was pressed on. What went wrong, if that could not be done. */
+  async function agentThere(start: SessionStart, mine: Autosave | undefined): Promise<string> {
+    const its = start.session!.id
+    const created = await terminalInventory(AbortSignal.any([life.signal, AbortSignal.timeout(15000)]), its).then(now => now.sessions.find(item => item.id === its), () => undefined)
+    if (life.signal.aborted) return ''
+    if (!created) return `“${start.title}” started, but it could not be read just now. It is in Sessions.`
+    agentStarted(created, mine)
+    return ''
+  }
+  function agentStarted(created: TerminalSession, mine: Autosave | undefined) {
     fresh = [...fresh.filter(x => x.id !== created.id), created]
     onrefresh()
     const pane = paneFor(created), t = tabFor(pane)
     // A chat is not a terminal, so a pane cannot show it.
     if (created.structured) { notice = `“${pane.name}” started as a chat, which a desk pane can't show. It is in Sessions.`; return }
-    if (!mine || !desk) { notice = `“${pane.name}” started, but its desk is no longer open. It is in Sessions.`; return }
+    if (!mine || auto !== mine || !desk) { notice = `“${pane.name}” started, but its desk is no longer open. It is in Sessions.`; return }
     change({ kind: 'addTab', tab: t })
     if (!desk.doc.tabs.some(x => x.id === t.id)) { notice = `“${pane.name}” started, but there was no room for a tab. It is in Sessions.`; return }
     // Shown in this window, and saved with the tab as the one the desk was last worked in.
@@ -1295,6 +1325,7 @@
         <button type="button" class="btn primary" disabled={reopeningAll} aria-busy={reopeningAll || undefined} onclick={() => void reopenAll()}>{reopeningAll ? 'Reopening…' : `Reopen all (${reopenList.length})`}</button></p>
     {/if}
     {#if reopenNotice}<p class="notice done" role="status">{reopenNotice} <button type="button" class="btn quiet" onclick={() => (reopenNotice = '')}>Dismiss</button></p>{/if}
+    {#each agentStarts as start (start.requestId)}<p class="notice done" role="status">{start.state === 'paused' ? `“${start.title}” needs an answer before it goes on.` : `Starting “${start.title}”…`} <a href={startHref(start)}>Open it</a></p>{/each}
     {#if notice}<p class="notice bad" role="alert">{notice} <button type="button" class="btn quiet" onclick={() => (notice = '')}>Dismiss</button></p>{/if}
     {#if typeAll}<p class="stripe" role="status">Typing in {typeAll.set.length} panes on this tab. Turns off when you change tab.</p>{/if}
     {#if phone && activeTab && ids.length > 1}
@@ -1489,7 +1520,7 @@
 
 {#if agentStart}
   <StartAgentDialog {machines} snapshot={undefined} projects={agentStart.projects} initialAgent={agentStart.host} projectId={agentStart.projectId} opener={agentStart.opener} vms={true}
-    onstarted={agentStarted} onsignedout={onsignedout} onclose={() => { const o = agentStart?.opener; agentStart = null; o?.focus() }} />
+    onstarted={agentStarting} onsignedout={onsignedout} onclose={() => { const o = agentStart?.opener; agentStart = null; o?.focus() }} />
 {/if}
 
 {#if addingRunning}

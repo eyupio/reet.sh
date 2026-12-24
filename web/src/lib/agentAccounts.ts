@@ -44,8 +44,10 @@ export function resetsIn(at: number | undefined, now: number): string {
   if (left < MINUTE) return 'resets in under a minute'
   if (Math.round(left / MINUTE) < 60) return `resets in ${Math.round(left / MINUTE)} min`
   // Rounded to the minute first, so 2 h 59.6 min reads 3 h, never 2 h 60 min.
-  if (left < DAY) { const minutes = Math.round(left / MINUTE), h = Math.floor(minutes / 60), m = minutes % 60; return `resets in ${h} h${m ? ` ${m} min` : ''}` }
-  const d = Math.floor(left / DAY), h = Math.round((left - d * DAY) / HOUR)
+  const minutes = Math.round(left / MINUTE)
+  if (minutes < 24 * 60) { const h = Math.floor(minutes / 60), m = minutes % 60; return `resets in ${h} h${m ? ` ${m} min` : ''}` }
+  // And to the hour before the days, so 47 h 55 min reads 2 days, never 1 day 24 h.
+  const hours = Math.round(left / HOUR), d = Math.floor(hours / 24), h = hours % 24
   return `resets in ${d} ${d === 1 ? 'day' : 'days'}${d === 1 && h ? ` ${h} h` : ''}`
 }
 

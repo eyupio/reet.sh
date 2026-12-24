@@ -123,6 +123,12 @@ test('a reset is worded by how far off it is', () => {
   assert.equal(a.resetsIn(now + hour - 20 * 1000, now), 'resets in 1 h')
   assert.equal(a.resetsIn(now + 26 * hour, now), 'resets in 1 day 2 h')
   assert.equal(a.resetsIn(now + 2 * day, now), 'resets in 2 days')
+  // Rounded to the hour before it is split into days, so there is never a day of 24 h, nor a day fewer than the hours make.
+  assert.equal(a.resetsIn(now + 48 * hour - 5 * minute, now), 'resets in 2 days')
+  assert.equal(a.resetsIn(now + 3 * day - 5 * minute, now), 'resets in 3 days')
+  assert.equal(a.resetsIn(now + day + 10 * minute, now), 'resets in 1 day')
+  assert.equal(a.resetsIn(now + day - 20 * 1000, now), 'resets in 1 day')
+  assert.equal(a.resetsIn(now + day - 5 * minute, now), 'resets in 23 h 55 min')
   assert.equal(a.resetsIn(now - minute, now), 'reset due')
   assert.equal(a.resetsIn(0, now), '')
   assert.equal(a.resetsIn(undefined, now), '')

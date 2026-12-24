@@ -342,7 +342,7 @@
     void startReads
     if(!selectedStart)return
     const watching=new AbortController()
-    watchStart(selectedStart,{signal:watching.signal,onview:showStart,ongone:()=>{selectedStart='';startView=undefined;remember()},onlost:e=>{startLost=e instanceof TerminalError&&e.status<500?startRefusal(e):'reet cannot be reached. Trying again…'}})
+    watchStart(selectedStart,{signal:watching.signal,onview:showStart,ongone:()=>{selectedStart='';startView=undefined;startLost='';remember()},onlost:e=>{startLost=e instanceof TerminalError&&e.status<500?startRefusal(e):'reet cannot be reached. Trying again…'}})
     return()=>watching.abort()
   })
   async function actOnStart(action:StartAction){

@@ -60,7 +60,7 @@ export async function serveStarts(page, { starts = [], onpost, session, machines
   // A start that begins now, at the first step that is not over already: a machine that is there takes no time, nor does
   // what a start that is tried again had in place.
   const fresh = ({ steps, code, sentence, detail, uncertain, endedAt, canStop, canRetry, canCopy, session, ...from }) => {
-    const createdAt = Date.now(), first = from.vm ? steps.length - 1 : from.where === 'vm' ? 0 : 1
+    const createdAt = Date.now(), first = from.vm || uncertain ? steps.length - 1 : from.where === 'vm' ? 0 : 1
     return startView({ ...from, ...(uncertain ? { session } : {}), state: 'starting', createdAt, steps: steps.map(({ name, state }, i) =>
       i < first ? { name, state: state === 'skipped' ? state : 'done' } : i > first ? { name, state: 'waiting' } : { name, state: 'running', began: createdAt }) })
   }

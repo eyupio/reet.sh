@@ -203,7 +203,7 @@ try {
 
   // Nothing moves when a clock ticks, when a step ends, when Stop goes or when reet cannot be reached: each row stays where
   // it was, and the card is as high as it was.
-  for (const width of [390, 820, 1440]) await Promise.all([true, false].map(async structured => {
+  await Promise.all([390, 820, 1440].flatMap(width => [true, false].map(async structured => {
     const { context, page, card, step } = await open({ width, touch: width < 1440 }, 'code', [startView({ requestId: idOf('code'), structured, createdAt: Date.now() - 48000 })])
     const what = `${width} px, ${structured ? 'card' : 'terminal'}`, foot = card.locator('.foot')
     const time = rows(card).nth(1).locator('.time'), before = await places(card), was = await time.textContent()
@@ -214,18 +214,20 @@ try {
     const began = Date.now() - 108000, high = async () => [(await card.boundingBox()).height, (await foot.boundingBox()).height]
     let lost = false
     await page.route(/\/api\/v2\/terminal\/starts\//, route => lost ? route.abort() : route.fallback())
-    for (const host of ['PROD_Snicket', long.machine.host]) {
+    for (const host of ['PROD_Snicket', 'Marias-MacBook-Pro-2.local', 'DESKTOP-4F7K2QX.localdomain', long.machine.host]) {
       let top, height
-      for (const at of ['machine', 'code', 'skills', 'agent']) {
+      // Its first row has a sentence for each stage, and one more once the microVM has a name.
+      const [starting, connecting, running, named] = [`Starting a reet microVM on ${host}…`, 'Waiting for the microVM to connect…', `A reet microVM is running on ${host}`, `vm-42e0 is running on ${host}`]
+      for (const [at, words] of [['machine', starting], ['machine', connecting], ['code', running], ['code', named], ['skills', named], ['agent', named]]) {
         const steps = stepsAt(at, { began })
-        // A machine that took over a minute, whose time is the widest there is.
-        if (at !== 'machine') steps[0].ended = began + 81000
-        step('code', { machine: { agentId: 'a1', host }, steps })
+        if (words === connecting) steps[0].stage = 'connect'
+        if (at !== 'machine') steps[0].ended = began + 81000 // over a minute, which takes two lines on a phone
+        step('code', { machine: { agentId: 'a1', host }, vm: words === named ? vm : undefined, steps })
         await expect(rows(card).nth(['machine', 'code', 'skills', 'agent'].indexOf(at))).toHaveAttribute('aria-current', 'step')
-        await expect(rows(card).first().locator('.text')).toContainText(host)
-        if (at === 'machine') [top, height] = [await tops(card), await high()]
-        expect([await tops(card), await high()], `${what}, ${host}: at ${at}`).toEqual([top, height])
-        if (host === long.machine.host || at !== 'code' && at !== 'agent') continue
+        await expect(rows(card).first().locator('.text')).toHaveText(words)
+        if (words === starting) [top, height] = [await tops(card), await high()]
+        expect([await tops(card), await high()], `${what}: ${words} (${at})`).toEqual([top, height])
+        if (host !== 'PROD_Snicket' || words !== running && at !== 'agent') continue
         lost = true
         await expect(foot).toContainText('reet cannot be reached. Trying again…')
         expect([await tops(card), await high()], `${what}, ${host}: lost at ${at}`).toEqual([top, height])
@@ -235,7 +237,7 @@ try {
       await expect(button(card, 'Stop')).toHaveCount(0)
     }
     await context.close()
-  }))
+  })))
 
   // A computer whose clock is five minutes off, either way, shows the server's times.
   for (const off of [300000, -300000]) {
@@ -393,6 +395,9 @@ try {
     // The create that was sent goes again, so nothing comes before the agent and it is too late to stop.
     const { start: sent } = await ask(`/${idOf('uncertain')}/retry`, { requestId: idOf('sent again') })
     expect([drawn(sent), sent.canStop, sent.session?.id]).toEqual([['machine done', 'code done', 'skills done', 'agent running'], false, 's1'])
+    step('again', { state: 'failed', where: 'machine', from: undefined, uncertain: true, session: states.uncertain.session, steps: stepsAt('agent', { state: 'failed', names: ['machine', 'code', 'agent'] }) })
+    const { start: there } = await ask(`/${idOf('again')}/retry`, { requestId: idOf('sent there') })
+    expect([drawn(there), there.canStop]).toEqual([['machine done', 'code done', 'agent running'], false])
     step('yolo', { launch: { ...startView().launch, yolo: true } })
     await ask(`/${idOf('yolo')}/answer`, { pause: 'yolo' })
     expect((await ask(`/${idOf('yolo')}`)).start.launch.yolo).toBe(false)

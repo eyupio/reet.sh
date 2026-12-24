@@ -78,8 +78,10 @@
       + '--line-soft:color-mix(in srgb, var(--ink) 16%, var(--card));--line-strong:color-mix(in srgb, var(--ink) 40%, var(--card));'
   })
 
-  // The longest sentence of a step on its way to the end of it. Its row keeps room for that, so that it is as high all along.
-  const longest = (step: StartStep) => (['waiting', 'running', 'done'] as const).map(state => stepText(start, { ...step, state }, project)).reduce((a, b) => b.length > a.length ? b : a)
+  // Every sentence a step can have on its way to the end of it, at each stage that has its own and before its microVM has a
+  // name. Its row keeps room for all of them, as which of them takes the most lines depends on the width.
+  const sentences = (step: StartStep) => new Set([undefined, 'connect', 'worktree', 'confirming'].flatMap(stage => (['waiting', 'running', 'done'] as const)
+    .flatMap(state => [start, { ...start, vm: undefined }].map(view => stepText(view, { ...step, state, stage }, project)))))
 
   let card: HTMLElement
   let heading: HTMLElement
@@ -118,7 +120,8 @@
       <li class={step.state} aria-current={step === at ? 'step' : undefined}>
         <span class="mark" aria-hidden="true">{#if step.state === 'done'}<span class="status-tick"></span>{:else}{step.state === 'failed' || step.state === 'paused' ? '!' : step.state === 'skipped' ? '·' : i + 1}{/if}</span>
         <span class="name">{NAMES[step.name]}</span>
-        <span class="text" data-room={asks && step === at ? '' : longest(step)}><span id={`${id}-${step.name}`}><Sentence text={stepText(start, step, project)} /></span>
+        <span class="text"><span id={`${id}-${step.name}`}><Sentence text={stepText(start, step, project)} /></span>
+          {#if !asks || step !== at}{#each sentences(step) as text (text)}<span class="room" data-text={text}></span>{/each}{/if}
           {#if step.name === 'machine' && start.vmRemade}<span class="note">The microVM from before had gone, so reet made another.</span>{/if}
           {#if step.state === 'failed' && start.detail}<code>{start.detail}</code>{/if}</span>
         {#if time}<span class="time">{time.replace(/ (?=[a-z])/g, '\u00a0')}</span>{/if}
@@ -148,13 +151,14 @@
   .name { flex: none; width: 60px; color: var(--muted); }
   .time { min-width: var(--time); text-align: right; }
   .text { flex: 1 1 0; display: grid; align-items: center; min-width: 0; }
-  .text > :first-child, .text::after { grid-area: 1 / 1; }
-  .text::after { content: attr(data-room); visibility: hidden; font-weight: 600; }
-  .waiting .text::after { margin-right: calc(var(--time) + var(--gap)); } /* for the time that it has yet to get */
+  .text > :first-child, .room { grid-area: 1 / 1; }
+  .room { visibility: hidden; font-weight: 600; }
+  .room::after { content: attr(data-text); }
+  li:not(:has(.time)) .room { margin-right: calc(var(--time) + var(--gap)); } /* for the time that it has yet to get, if it gets one */
   .note { display: block; color: var(--muted); }
   .done .text, .skipped .text, .stopped .text { color: var(--ink-soft); }
   .done .mark { --status: var(--card); border-color: var(--good); background: var(--good); }
-  .skipped .mark { font-size: 24px; line-height: 1; }
+  .skipped .mark { align-items: start; font-size: 24px; line-height: 20px; } /* The dot is below the middle of its line, and so in that of the ring. */
   .running .mark { border-color: var(--status-starting); color: var(--status-starting); }
   .running .text > :first-child, .failed .text > :first-child, .paused .text > :first-child { color: var(--ink); font-weight: 600; }
   .running .time { color: var(--status-starting); }
@@ -184,6 +188,7 @@
   @container (max-width: 520px) {
     .name { display: none; }
     li { --gap: 12px; --time: 46px; min-height: 44px; }
+    .terminal li:not(.failed) { --time: 6ch; } /* "12 min" */
     .time { width: min-content; overflow-wrap: normal; white-space: normal; }
     ol { gap: 14px; }
     .bar { bottom: -4px; }

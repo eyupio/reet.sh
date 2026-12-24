@@ -91,7 +91,6 @@ const rowKeys = page => page.locator('[data-usage-row]').evaluateAll(all => all.
 const press = (page, group, name) => page.getByRole('group', { name: group }).getByRole('button', { name }).click()
 // An answer that waits until the test lets it go.
 const held = () => { let release; const answer = new Promise(resolve => { release = resolve }); return { answer, release } }
-// Pressed as a keyboard presses it, so that where the focus goes can be followed.
 // What a screen reader is told as it happens: text that changes in a live region while the region is on. Each call gives what
 // was told since the one before.
 const listen = async page => {
@@ -106,6 +105,7 @@ const listen = async page => {
   })
   return () => page.evaluate(() => [...new Set(window.told.splice(0))])
 }
+// Pressed as a keyboard presses it, so that where the focus goes can be followed.
 const enter = async button => { await button.focus(); await button.press('Enter') }
 const noSideways = page => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
 

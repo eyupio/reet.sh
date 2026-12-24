@@ -44,6 +44,8 @@ Worth knowing.
   A document that did not open the start's page leaves the text where it is until the chat is opened, for the page may be open in
   another tab. It then comes with the listing that names the start, up to 15 s later.
 - What is still lost: text for a start that the server had let go of before anything showed its session again.
+- The browser may bring a start's page back as it was left, from its page cache. So a press that leaves the page goes through
+  `leaveStart`, which turns the buttons on again first.
 - What became of a message is in memory alone (`writings` in `TerminalWorkspace`). A reload while its answer is out, or after that
   was lost, leaves the text in the box without its id. If the start has the message it is among the queued ones too, and sent
   again from the box the agent gets it twice.

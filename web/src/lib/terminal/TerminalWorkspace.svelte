@@ -477,6 +477,8 @@
     if(writing){writings.set(view.requestId,writing);writings.delete(id);writing.moveTo(view.requestId)}
     if(selectedStart===id)showStart(view)
   }
+  // Back may bring this page as it was left, from the browser's cache, so its buttons must not stay off.
+  function leaveStart(href:string){startBusy=false;location.assign(href)}
   async function actOnStart(action:StartAction){
     if(action==='change')return
     if(action==='sessions'){location.assign('/sessions?view=terminal');return}
@@ -486,13 +488,13 @@
       const theirs=startView!.session!,writing=startWriting
       while(unsettled(id,writing))await writing.out
       if(selectedStart!==id)return
-      toDraft(theirs.id,writing);location.assign(sessionHref(theirs))
+      toDraft(theirs.id,writing);leaveStart(sessionHref(theirs))
       return
     }
     try{
       if(action==='stop')holdStart(await stopStart(id))
       else if(action==='answer'){if(startView?.pause)holdStart(await answerStart(id,startView.pause.kind))}
-      else if(action==='dismiss'){await dismissStart(id);writingOf(id).text='';if(selectedStart===id)location.assign('/sessions?view=terminal');else void refresh();return}
+      else if(action==='dismiss'){await dismissStart(id);writingOf(id).text='';if(selectedStart===id)leaveStart('/sessions?view=terminal');else void refresh();return}
       else{
         // Pressed again after an answer that was lost, it asks for the same new start.
         const next=retries.get(id)??newStartId();retries.set(id,next)

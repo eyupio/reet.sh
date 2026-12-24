@@ -115,7 +115,7 @@ const travelled = page => page.evaluate(() => {
     return [name, Math.max(...all.map(at => at.includes('of them') ? Infinity : Math.max(...at.split(',').map((n, i) => Math.abs(n - from[i])))))]
   }))
 })
-const sessions = [working('s-tidy', 'Tidy the import screen'), working('s-store', 'Review the store layer', { tool: 'claude', projectId: null })]
+const sessions = [working('s-tidy', 'Tidy the import screen'), working('s-store', 'Review the store layer', { tool: 'claude', projectId: null, createdAt: Date.now() - 7201000 })] // the older one, so first
 const picture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
 /** A picture as high as a bubble lets one be. */
 async function tall() {
@@ -1513,12 +1513,28 @@ try {
     await page.waitForTimeout(1200)
     expect(page.url()).toBe(address('uncertain'))
     await expect(queuedOf(page)).toContainText('And check the linter')
+    // A browser may bring the page back as it was left, so its buttons must not stay off. Playwright turns that off, but a
+    // navigation that is cancelled leaves the page where it is too.
+    const left = [], stay = route => {
+      if (!route.request().isNavigationRequest()) return route.fallback()
+      left.push(route.request().url())
+      return route.abort('aborted')
+    }
+    const pressed = async (name, to) => {
+      await page.route(/\/sessions\?/, stay)
+      await button(card, name).click()
+      await expect.poll(() => left.splice(0)).toEqual([base + to])
+      for (const one of ['Open session', 'Try again', 'Dismiss']) await expect(button(card, one), `${one} after ${name}`).toBeEnabled()
+      await page.unroute(/\/sessions\?/, stay)
+    }
+    await pressed('Open session', '/sessions?agent=v1&session=s1')
     await button(card, 'Open session').click()
     await expect(page).toHaveURL(/agent=v1&session=s1/)
     await expect(boxOf(page)).toBeVisible()
     // The start is still there with its message, one step back.
     await page.goBack()
     await expect(queuedOf(page)).toContainText('And check the linter')
+    await pressed('Dismiss', '/sessions?view=terminal')
     expect(errors).toEqual([])
     await context.close()
   }

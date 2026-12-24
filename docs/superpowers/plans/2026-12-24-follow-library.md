@@ -97,7 +97,7 @@ as `Library LibraryFollow` with `json:"library"`. The lists are never null and a
   - "Replaced and removed files are kept on {host} for 30 days."
   - "{host} must also let reet change its skills. If it does not yet, run this there:" and `reet agent allow-apply on` with the page's copy button.
 - The button says **Follow library** then, and is off (aria-disabled, with the reason beside it) while the comparison is on its way, failed, or not `compared`. The reasons: reading "Looking at what is there…"; failed "Couldn't read what is on {host}. Try again." with a Try again button; `not_reported` and `incomplete` "reet hasn't had a full scan of {host} yet, so it can't say what would change. It scans every minute while it is connected."; `stale` "The last scan of {host} is out of date. This can be saved once it reports again."; `paused` "Sync is paused on {host}. Turn it back on first."
-- When the comparison's `preview.access` is `update` (`SkillsNeedUpdate`), the button is off with "Update reet on {host} first. This version can't follow a library." Check the constant's value in the store.
+- When the comparison's `preview.access` is `needs-update`, the button is off with "Update reet on {host} first. This version can't follow a library."
 - When the machine hosts VMs, one more line: "Its VMs take this mode too. They are not in this list." (find how the page knows a machine's VMs; a VM itself never shows the form, as today).
 - After it is saved: "Saved. {host} follows your library from its next check-in." The other modes keep "Saved. No files changed by this setting."
 - Leaving Follow library no longer warns that it can't be chosen again. It says "Saving stops changes from your library at the next check-in. The skills on {host} stay as they are."

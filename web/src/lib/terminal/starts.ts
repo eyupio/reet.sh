@@ -1,5 +1,5 @@
 import { refusalText, toolName } from '../agentLaunch'
-import { refusalSentence, type SessionStart, type StartStep, type TerminalSession } from './api'
+import { refusalSentence, type SessionStart, type StartStep, type TerminalMachine, type TerminalSession } from './api'
 
 // The words and rules of a start's page and its row in the sidebar. Pure: no DOM, no fetch.
 
@@ -9,6 +9,8 @@ export type StartAction = 'retry' | 'copy' | 'change' | 'answer' | 'stop' | 'dis
 const tool = (start: SessionStart): string => (start.tool ? toolName(start.tool) : 'the terminal')
 const capital = (start: SessionStart): string => (start.tool ? toolName(start.tool) : 'The terminal')
 export const vmName = (start: SessionStart): string => start.vm?.host.split('.')[0] || 'A reet microVM'
+/** What its project is called before it has one: its repository without the owner. */
+export const repoName = (start: SessionStart): string => start.repo?.split('/')[1] ?? ''
 
 export function stepText(start: SessionStart, step: StartStep, project?: string): string {
   if (step.state === 'failed' && start.sentence) return start.sentence
@@ -55,6 +57,9 @@ export function startWord(start: SessionStart): string {
   if (start.state === 'failed' && start.uncertain) return 'Lost touch'
   return { starting: 'Starting', paused: 'Needs an answer', stopping: 'Stopping', failed: 'Not started', stopped: 'Stopped', started: '' }[start.state]
 }
+
+/** The colour of its pill and its row, as a session's status. */
+export const startTone = (start: SessionStart) => (({ starting: 'starting', paused: 'waiting', stopping: 'starting', started: 'starting', failed: 'failed', stopped: 'ended' }) as const)[start.state]
 
 export function startLine(start: SessionStart): string {
   if (start.state === 'stopped') return '' // not listed
@@ -117,22 +122,41 @@ export function startActions(start: SessionStart): StartAction[] {
   }
 }
 
-/** A start and the session it names are one row: the start's until it has started, then the session's. */
+/**
+ * A start and the session it names are one row: the start's until it has started and the session is listed, then the
+ * session's. An uncertain one gives way as soon as its session turns out to run, or nobody would find that.
+ */
 export function startRows(starts: SessionStart[], sessions: TerminalSession[]): { starts: SessionStart[]; sessions: TerminalSession[] } {
-  const shown = starts.filter(start => start.state !== 'started' && start.state !== 'stopped')
+  const shown = starts.flatMap(start => {
+    const theirs = sessions.find(session => session.id === start.session?.id)
+    if (start.state === 'stopped' || (start.uncertain && theirs && theirs.state !== 'creating')) return []
+    if (start.state !== 'started') return [start]
+    return theirs ? [] : [{ ...start, state: 'starting' as const }]
+  })
   const named = new Set(shown.map(start => start.session?.id))
   return { starts: shown, sessions: sessions.filter(session => !named.has(session.id)) }
 }
 
+/** The newer of two views of one start. Only `readStart` gives what it was asked with, which the other answers leave as it was. */
+export function newerView(held: SessionStart | undefined, view: SessionStart): SessionStart {
+  if (!held) return view
+  const [before, after] = view.now < held.now ? [view, held] : [held, view]
+  return after.launch || !before.launch ? after : { ...after, launch: before.launch, images: before.images, messages: before.messages }
+}
+
 /** What the session page draws from while there is no session yet. */
 export function standIn(start: SessionStart): TerminalSession {
-  const { launch } = start
+  const { launch } = start, id = `start:${start.requestId}`
   return {
-    id: `start:${start.requestId}`, agentId: (start.vm ?? start.machine).agentId, title: start.title, state: 'creating',
+    id, agentId: start.vm?.agentId ?? (start.where === 'vm' ? id : start.machine.agentId), title: start.title, state: 'creating',
     createdAt: start.createdAt, updatedAt: start.endedAt ?? start.createdAt, exitCode: null, tool: start.tool, structured: start.structured,
     projectId: start.projectId, model: launch?.model, effort: launch?.effort, provider: launch?.provider, yolo: launch?.yolo,
   }
 }
+
+/** The microVMs of starts, for the names of their machines: also of one that is not made yet, so that the name never changes. */
+export const startVMs = (starts: SessionStart[]): TerminalMachine[] => starts.filter(start => start.where === 'vm')
+  .map(start => ({ agentId: standIn(start).agentId, host: start.vm?.host ?? `.${start.machine.host}`, ready: false, parentId: start.machine.agentId }))
 
 // The codes of a start and of its clone whose sentence is the server's; project_limit is here as refusalText's is about Projects.
 const SERVER_WORDS = new Set(`start_restarted start_not_held start_ended start_too_late start_running start_limit pause_over pause_expired
@@ -146,5 +170,8 @@ const SERVER_WORDS = new Set(`start_restarted start_not_held start_ended start_t
 export function startRefusal(e: unknown): string {
   const { status, code, message } = (e ?? {}) as { status?: number; code?: string; message?: string }
   if (status === undefined) return refusalSentence(e)
-  return status !== 401 && code && SERVER_WORDS.has(code) && message ? message : refusalText(status, code, message)
+  if (status !== 401 && code && SERVER_WORDS.has(code) && message) return message
+  // Whoever may not use terminals is told so in the server's words, which come without a code and as a clause.
+  if (status === 403 && !code && message && !message.includes('disabled by the server')) return `${message[0].toUpperCase()}${message.slice(1).replace(/\.$/, '')}.`
+  return refusalText(status, code, message)
 }

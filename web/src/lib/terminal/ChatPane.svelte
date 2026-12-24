@@ -19,6 +19,7 @@ import Toast from '../Toast.svelte'
 import ConfirmDialog from '../ConfirmDialog.svelte'
 import Markdown from '../Markdown.svelte'
 import ImageLightbox from './ImageLightbox.svelte'
+ import UserBubble from './UserBubble.svelte'
  import ChatPreview from './ChatPreview.svelte'
  import ChatStatus from './ChatStatus.svelte'
  import type { ChatProgressState } from '../gafferProgress'
@@ -44,7 +45,7 @@ import { machinePlans, PLAN_REFRESH } from '../planLimits'
 import { applyInvocation, slashQuery, unknownCommand, nameClosed, unlistedLine, type ChatCommand, type SessionSkill, type SessionSkills } from './skills'
 import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, reattachRetryable } from './reattachState'
  import { loadBinding, loadThumb, makeThumb, saveBinding, saveThumb } from './thumbs'
- import { baseName, chatPromptParts, formatImageSize, imageFiles, MAX_EMBEDDED_IMAGES, MAX_IMAGES } from './upload'
+ import { chatPromptParts, formatImageSize, imageFiles, MAX_EMBEDDED_IMAGES, MAX_IMAGES } from './upload'
  import { createChatStream } from './chatStream'
  import { admitImages, createEchoes, createExpiry, createPictureHold, createQueueDrain, echoOf, imagesRefusal, MAX_CHAT_BYTES, messageProblem, previewsFor, QUEUE_NOTES, removePicture, revokePictures, shownAttachments, uploadPictures, type Picture } from './chatAttachments'
  import { loadModels, pollPlans } from './chatLoaders'
@@ -831,21 +832,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
    {#if item.kind === 'user'}
     {@const att = attachmentsOf(item)}
     {@const shown = att.refs.map(ref => ({ ref, preview: previewFor(ref) }))}
-    {@const gallery = shown.flatMap(entry => entry.preview ? [entry.preview] : [])}
-    <div class="row user"><div class="bubble user" class:has-images={shown.length > 0}>
-     {#if shown.length}
-      <div class="thumbs" class:single={shown.length === 1}>
-       {#each shown as entry (entry.ref)}
-        {#if entry.preview}
-         <button type="button" class="thumb" aria-label={`Preview ${entry.preview.name}`} title="Click to enlarge" onclick={() => openPreview(gallery, gallery.indexOf(entry.preview!))}><img src={entry.preview.url} alt={entry.preview.name} loading="lazy" /><span class="zoom" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" /></svg></span></button>
-        {:else}
-         <span class="thumb ghost" title={entry.ref}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5" /><circle cx="9" cy="10" r="1.6" /><path d="M21 16l-5-5-8 9" /></svg><span>{baseName(entry.ref) || 'Image'}</span></span>
-        {/if}
-       {/each}
-      </div>
-     {/if}
-     {#if att.text}<div class="said">{att.text}</div>{/if}
-    </div></div>
+    <UserBubble text={att.text} images={shown} onpreview={openPreview} />
    {:else if item.kind === 'agent'}
     <div class="row agent">
      <div class="bubble agent">
@@ -1171,7 +1158,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  .star:hover:not(:disabled) { background: var(--tint); color: var(--ink); }
  .star.on { color: var(--accent-text); border-color: color-mix(in srgb, var(--accent) 35%, transparent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
  .star:disabled { opacity: .5; cursor: default; }
- .star:focus-visible, .tile:focus-visible, .thumb:focus-visible, .tile-remove:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+ .star:focus-visible, .tile:focus-visible, .tile-remove:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
  .chat-pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; height: 100%; background: var(--bg); container: chat-pane / inline-size; }
  .chat-status { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 12px; border-bottom: 1px solid var(--line-soft); font-size: 14px; color: var(--muted); background: var(--bg); }
  .chat-live { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
@@ -1205,10 +1192,8 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  .empty p { margin: 0; font-size: 14px; line-height: 1.55; }
  /* Neutral user turns keep long conversations quiet; status and consent retain their semantic colours. */
  .row { display: flex; min-width: 0; }
- .row.user { justify-content: flex-end; margin: 12px 0 2px; }
  .row.agent { justify-content: flex-start; margin: 4px 0 2px; }
  .bubble { min-width: 0; max-width: min(78ch, 100%); }
- .bubble.user { padding: 8px 12px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--card-raised, var(--card)); color: var(--ink); font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
  .bubble.agent { max-width: min(84ch, 100%); padding: 2px 2px 4px; color: var(--ink); font-size: 14px; line-height: 1.65; }
  .notice { margin: 2px 0; padding: 8px 10px; border-left: 2px solid var(--line-strong); border-radius: 0 8px 8px 0; background: var(--bg-sunk); color: var(--ink-soft); font-size: 14px; }
  .notice.unlisted, .notice.kept { border: 1px solid var(--line-strong); border-radius: 8px; }
@@ -1362,23 +1347,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  .tile-remove { position: absolute; top: -6px; right: -6px; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 1px solid var(--line-strong); border-radius: 50%; background: var(--card-raised, var(--card)); color: var(--ink); font-size: 14px; line-height: 1; cursor: pointer; box-shadow: var(--shadow); }
  .tile-remove:hover:not(:disabled) { background: var(--bad); border-color: var(--bad); color: var(--accent-ink); }
  .tile-remove:disabled { opacity: .5; cursor: default; }
- /* Images in a sent message: thumbnails that open larger. */
- .bubble.user.has-images { display: flex; flex-direction: column; gap: 8px; padding: 6px; }
- .bubble.user.has-images .said { padding: 2px 6px 4px; }
- .thumbs { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
- .thumb { position: relative; display: block; width: 112px; height: 112px; padding: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--bg-sunk); cursor: zoom-in; transition: transform .15s var(--ease-out), box-shadow .15s; }
- .thumbs.single .thumb { width: 240px; max-width: 100%; height: auto; max-height: 240px; }
- .thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
- .thumbs.single .thumb img { height: auto; max-height: 240px; object-fit: contain; }
- .thumb:hover { transform: scale(1.015); box-shadow: 0 4px 14px color-mix(in srgb, var(--ink) 18%, transparent); }
- .thumb .zoom { position: absolute; right: 6px; bottom: 6px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; background: color-mix(in srgb, var(--ink) 72%, transparent); color: var(--bg); opacity: 0; transition: opacity .15s; }
- .thumb:hover .zoom, .thumb:focus-visible .zoom { opacity: 1; }
- .thumb .zoom svg { width: 13px; height: 13px; }
- .thumb.ghost { display: inline-flex; align-items: center; gap: 7px; width: auto; height: auto; max-width: 100%; padding: 7px 10px; cursor: default; color: var(--muted); font: 14px var(--mono); }
- .thumb.ghost:hover { transform: none; box-shadow: none; }
- .thumb.ghost svg { width: 16px; height: 16px; flex: none; }
- .thumb.ghost span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
- @media (prefers-reduced-motion: reduce) { .tile, .thumb { transition: none; } .tile:hover, .thumb:hover { transform: none; } }
+ @media (prefers-reduced-motion: reduce) { .tile { transition: none; } .tile:hover { transform: none; } }
  .composer-note { margin: 0 14px 12px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--muted); font-size: 14px; }
  .unsent { display: grid; gap: 8px; }
  .unsent p { margin: 0; }
@@ -1422,7 +1391,6 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
   .log { padding: 12px 12px 16px; }
   /* Notices sit outside the log, so they keep the log's side gutters rather than touching the screen edge. */
   .chat-pane > .notice { margin-inline: 12px; }
-  .row.user .bubble { max-width: 92%; }
   .bubble.agent { font-size: 14px; }
   .tool-head { min-height: 42px; }
   .field-actions .btn { min-height: 40px; }

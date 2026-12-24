@@ -1,5 +1,6 @@
 // A start's page, /sessions?view=terminal&agent=…&start=…: its steps as a card and in a terminal's frame, in every state,
-// at phone and desktop widths, light and dark; what its buttons send; that nothing on it moves but its clocks and its bar.
+// at phone and desktop widths, light and dark; what its buttons send; that nothing on it moves but its clocks and its bar;
+// the session's page around them, the row in the sidebar, and what is said once reet has let go of a start.
 // REET_E2E_SHOTS names a directory for a picture of each state.
 import { chromium, expect } from '@playwright/test'
 import { openWorkspace, terminalMachine, active } from './helpers/workspace.mjs'
@@ -40,15 +41,33 @@ const routes = { '/api/v2/terminal/machines': { machines: [machine] }, '/api/v2/
 const address = name => `${base}/sessions?view=terminal&agent=a1&start=${idOf(name)}`
 
 async function open(options, name, held = starts()) {
-  const { before, ...rest } = options
+  const { before, sessions, session, ...rest } = options
   const opened = await openWorkspace(browser, { height: 900, routes, ...rest })
-  const server = await serveStarts(opened.page, { starts: held, machines: [machine, terminalMachine('a2', 'attic', true)] })
+  const server = await serveStarts(opened.page, { starts: held, sessions, session, machines: [machine, terminalMachine('a2', 'attic', true)] })
   await before?.(opened.page)
   await opened.page.goto(address(name))
   const card = opened.page.locator('.start-steps')
   await expect(card).toBeVisible()
-  return { ...opened, ...server, card, step: (at, change) => server.step(idOf(at), change) }
+  return { ...opened, ...server, card, step: (at, change) => server.step(idOf(at), change), drop: at => server.drop(idOf(at)) }
 }
+const one = (name, over) => startView({ requestId: idOf(name), ...over })
+const TITLE = 'Fix the flaky importer test', NOT_HELD = 'reet no longer holds this start. If its session began, it is under Sessions.'
+const site = { id: 'p1', name: 'site', host: 'a1', machine: 'studio', dir: '/home/dev/site', isRepo: true, baseBranch: 'main', worktreeDefault: 'inherit', pullLatest: 'inherit', colour: 'green', defaultTool: '', defaultModel: '', hasStarterPrompt: false, note: '', position: 0, version: 1, createdAt: 1, updatedAt: 1 }
+const working = (id, title, over) => ({ id, agentId: 'a1', title, state: 'running', attention: 'working', createdAt: Date.now() - 7200000, updatedAt: Date.now() - 60000, exitCode: null, tool: 'opencode', structured: true, projectId: 'p1', ...over })
+const sessions = [working('s-tidy', 'Tidy the import screen'), working('s-store', 'Review the store layer', { tool: 'claude', projectId: null })]
+const picture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
+/** A picture as high as a bubble lets one be. */
+async function tall() {
+  const page = await browser.newPage()
+  const url = await page.evaluate(() => { const canvas = document.createElement('canvas'); canvas.width = canvas.height = 600; return canvas.toDataURL() })
+  await page.close()
+  return Buffer.from(url.split(',')[1], 'base64')
+}
+/** The row of a start or a session in the sidebar, and what is on the page's header. */
+const rowOf = (page, title = TITLE) => page.locator('#terminal-sessions nav[aria-label="Terminal sessions"] li').filter({ has: page.getByRole('button', { name: new RegExp(`^${title}`) }) })
+const pill = page => page.locator('.session-screen .pill')
+/** The colours of the tokens, as the page computes them. */
+const token = (page, name) => page.evaluate(name => { const probe = document.body.appendChild(document.createElement('i')); probe.style.color = `var(${name})`; const { color } = getComputedStyle(probe); probe.remove(); return color }, name)
 const rows = card => card.locator('ol > li')
 const button = (card, name) => card.getByRole('button', { name, exact: true })
 /** The buttons of the card, in order. */
@@ -367,7 +386,7 @@ try {
     const refuse = route => route.fulfill({ status: 403, json: { error: 'terminal access requires an active browser session' } })
     let answer = route => route.fallback()
     await page.route(/\/api\/v2\/terminal\/starts\//, route => answer(route))
-    for (const [fails, words] of [[cut, 'reet cannot be reached. Trying again…'], [down, 'reet cannot be reached. Trying again…'], [refuse, 'Something changed. Check again.']]) {
+    for (const [fails, words] of [[cut, 'reet cannot be reached. Trying again…'], [down, 'reet cannot be reached. Trying again…'], [refuse, 'Terminal access requires an active browser session.']]) {
       answer = route => route.fallback()
       await expect(card.locator('.foot')).toContainText('You can leave this page.')
       answer = fails
@@ -378,6 +397,317 @@ try {
       answer = route => route.fallback()
       await expect(card).toBeVisible()
     }
+    await context.close()
+  }
+
+  // The page is its session's: the header with the title and its line, the pill, the prompt with its pictures as the
+  // first message, the steps under it and the facts in the panel. Nothing of it is a session yet: none is marked as seen,
+  // no setting is read for one, and no button of one is there.
+  for (const [width, theme] of [[390, 'light'], [1440, 'dark']]) {
+    const phone = width === 390, asked = []
+    const { context, page, card, state, errors, step } = await open({ width, theme, touch: phone, sessions, routes: { ...routes, '/api/v2/folder-projects': { projects: [site], savedWaiting: 0 } }, before: async page => {
+      await page.route(/\/images\/\d$/, route => route.fulfill({ contentType: 'image/png', body: picture }))
+      page.on('request', request => asked.push(new URL(request.url()).pathname))
+    } }, 'page', [one('page', { images: [{ mime: 'image/png', size: 70 }, { mime: 'image/png', size: 70 }] })])
+    const screen = page.locator('.session-screen'), bubble = page.locator('.row.user .bubble')
+    await expect(screen.getByRole('heading', { name: TITLE })).toBeVisible()
+    await expect(pill(page)).toHaveText('Starting')
+    await expect(pill(page)).toHaveAttribute('data-status', 'starting')
+    await expect(page).toHaveTitle(`Starting · ${TITLE} · site · reet.sh`)
+    if (!phone) await expect(screen.locator('.sub')).toHaveText('OpenCode on studio · reet microVM · deepseek-v4.1-flash · started just now')
+    await expect(bubble).toHaveText(startView().launch.prompt)
+    await expect(bubble.getByRole('button', { name: /^Preview picture \d$/ })).toHaveCount(2)
+    await bubble.getByRole('button', { name: 'Preview picture 2' }).click()
+    await expect(page.getByRole('dialog', { name: 'Image preview: picture 2' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    const said = await bubble.boundingBox(), steps = await card.boundingBox()
+    expect(steps.y).toBeGreaterThan(said.y + said.height)
+    for (const name of ['Session actions', 'Ask Gaffer', 'Chat', 'Terminal']) await expect(screen.getByRole('button', { name, exact: true })).toHaveCount(0)
+    await expect(screen.getByRole('toolbar')).toHaveCount(0)
+    expect(asked.filter(path => /\/seen$|\/yolo$|\/chat\//.test(path))).toEqual([])
+    await fits(page, screen, `the page at ${width}`)
+
+    // The panel is where the session's is, by the same button. A phone has it behind Exit focus, as for a session.
+    if (phone) await screen.getByRole('button', { name: 'Exit focus mode' }).click()
+    await screen.getByRole('button', { name: 'Session details panel' }).click()
+    const panel = page.locator('#session-details-panel')
+    const facts = () => panel.locator('dl > div').evaluateAll(all => all.map(row => [...row.children].map(item => item.textContent.trim())))
+    await expect(panel.getByRole('heading', { name: "Where it's working" })).toBeVisible()
+    await expect.poll(facts).toEqual([['Machine', 'Not known yet'], ['On', 'studio'], ['Project', 'site'], ['Branch', 'Not known yet']])
+    await expect(panel.locator('.bar')).toHaveCount(2)
+    await expect(panel.getByRole('heading', { name: 'Changed files' })).toBeVisible()
+    await expect(panel).toContainText('Shown once the code is there.')
+    step('page', { vm, projectId: 'p1', steps: stepsAt('skills'), launch: { ...startView().launch, base: 'develop' } })
+    await expect.poll(facts).toEqual([['Machine', 'vm-42e0'], ['On', 'studio'], ['Project', 'site'], ['Branch', 'develop']])
+    if (phone) {
+      await panel.getByRole('button', { name: 'Close details' }).click()
+      await expect(panel).toBeHidden()
+      await screen.getByRole('link', { name: 'Back to sessions' }).click()
+      await expect(page).toHaveURL(`${base}/sessions`)
+    }
+    expect(errors).toEqual([])
+    expect(state.unexpected).toEqual([])
+    await context.close()
+  }
+
+  // The facts of the other kinds of start: the machine itself, an empty microVM that has no branch, a folder of its own.
+  {
+    const { context, page, step } = await open({ width: 1440 }, 'facts', [one('facts', { where: 'machine', projectId: 'p1' })])
+    await page.getByRole('button', { name: 'Session details panel' }).click()
+    const facts = () => page.locator('#session-details-panel dl > div').evaluateAll(all => all.map(row => [...row.children].map(item => item.textContent.trim())))
+    await expect.poll(facts).toEqual([['Machine', 'studio'], ['Project', 'site'], ['Branch', 'Not known yet']])
+    step('facts', { where: 'vm', repo: undefined, projectId: undefined, from: undefined, steps: stepsAt('machine', { names: ['machine', 'agent'] }) })
+    await expect.poll(facts).toEqual([['Machine', 'Not known yet'], ['On', 'studio'], ['Project', 'None']])
+    await context.close()
+  }
+
+  // The row in the sidebar, where its session's will be: a start is found again there from any page, further on.
+  {
+    const { context, page, card, step, errors } = await open({ width: 1440, sessions, routes: { ...routes, '/api/v2/folder-projects': { projects: [site], savedWaiting: 0 } } }, 'code', [
+      one('code', { createdAt: startView().createdAt - 2000 }), one('failed', { title: 'Raise the clone limit', ...states.failed, createdAt: startView().createdAt - 1000, repo: 'acme/tools' }), one('empty', { title: 'Try an idea', repo: undefined, from: undefined, tool: '', structured: false, steps: stepsAt('machine', { names: ['machine', 'shell'] }) })])
+    const row = rowOf(page), failed = rowOf(page, 'Raise the clone limit'), empty = rowOf(page, 'Try an idea')
+    const nav = page.locator('#terminal-sessions nav[aria-label="Terminal sessions"]'), dot = one => one.locator('.session-dot').evaluate(node => getComputedStyle(node).backgroundColor)
+    const groups = () => nav.locator('section').evaluateAll(all => all.map(group => [group.querySelector('h2 .fold')?.textContent.trim() ?? '', ...[...group.querySelectorAll('li strong')].map(title => title.textContent)]))
+    // The address names the start, so the first session that runs there is not opened in its place.
+    expect(page.url()).toBe(address('code'))
+    await expect(row).toHaveClass(/selected/)
+    await expect(row.getByRole('button')).toHaveAttribute('aria-current', 'true')
+    await expect(row.getByRole('button')).toHaveAccessibleName(`${TITLE} on studio · reet microVM, chat, Starting · cloning`)
+    await expect(row.locator('small')).toHaveText('Starting · cloning')
+    expect(await dot(row)).toBe(await token(page, '--status-starting'))
+    await expect(row.locator('.segments > *')).toHaveCount(4)
+    expect(await row.locator('.segments > *').evaluateAll(all => all.map(one => one.className.split(' ')[0]))).toEqual(['done', 'running', 'waiting', 'waiting'])
+    await expect(failed.locator('small')).toHaveText('Not started')
+    expect(await dot(failed)).toBe(await token(page, '--status-failed'))
+    await expect(failed.locator('.segments')).toHaveCount(0)
+    await expect(empty.locator('small')).toHaveText('Starting · microVM')
+    // A start has none of a session's actions, on the row or behind it.
+    await expect(nav.getByRole('button', { name: `Actions for ${TITLE}` })).toHaveCount(0)
+    await row.getByRole('button').click({ button: 'right' })
+    await expect(page.getByRole('menu')).toHaveCount(0)
+
+    // By its project, and by its repository's name until there is one: the heading is the same when the code comes.
+    expect(await groups()).toEqual([['site', 'Tidy the import screen'], ['site', TITLE], ['tools', 'Raise the clone limit'], ['No project', 'Review the store layer', 'Try an idea']])
+    const high = async one => (await one.boundingBox()).height, tall = await high(row)
+    step('code', { vm, projectId: 'p1', steps: stepsAt('skills') })
+    await expect(row.locator('small')).toHaveText('Starting · skills')
+    expect(await groups()).toEqual([['site', 'Tidy the import screen', TITLE], ['tools', 'Raise the clone limit'], ['No project', 'Review the store layer', 'Try an idea']])
+    expect(await high(row)).toBe(tall)
+    expect(await high(row)).toBe(await high(rowOf(page, 'Tidy the import screen')))
+    await page.getByRole('button', { name: /^View options/ }).click()
+    const by = async name => { await page.getByRole('combobox', { name: 'Group sessions' }).selectOption(name); return groups() }
+    expect(await by('machine')).toContainEqual(['studio · reet microVM', TITLE])
+    expect(await by('none')).toEqual([['', 'Review the store layer', 'Tidy the import screen', TITLE, 'Raise the clone limit', 'Try an idea']])
+    expect(await by('status')).toEqual([['running', 'Review the store layer', 'Tidy the import screen'], ['creating', TITLE, 'Try an idea'], ['not started', 'Raise the clone limit']])
+    expect(await by('colour')).toEqual([['No colour', 'Review the store layer', 'Tidy the import screen', TITLE, 'Raise the clone limit', 'Try an idea']])
+    await by('project')
+    // Nothing about a start is kept in the browser.
+    expect(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).not.toContain('start:')
+
+    // To a session and back, with the keyboard: the same start, further on, and the row says so at once.
+    await rowOf(page, 'Tidy the import screen').getByRole('button').first().click()
+    await expect(page).toHaveURL(/[?&]session=s-tidy/)
+    expect(page.url()).not.toContain('start=')
+    await expect(card).toHaveCount(0)
+    await expect(row.locator('small')).toHaveText('Starting · skills')
+    step('code', { steps: stepsAt('agent') })
+    await row.getByRole('button').focus()
+    await page.keyboard.press('Enter')
+    await expect(page).toHaveURL(address('code'))
+    await expect(rows(card).nth(3)).toHaveAttribute('aria-current', 'step')
+    await expect(page.locator('.row.user .bubble')).toHaveText(startView().launch.prompt)
+    await expect(row.locator('small')).toHaveText('Starting · agent')
+    await expect(rowOf(page, 'Tidy the import screen')).not.toHaveClass(/selected/)
+    await failed.getByRole('button').click()
+    await expect(page).toHaveURL(address('failed'))
+    await expect(pill(page)).toHaveText('Not started')
+    await expect(pill(page)).toHaveAttribute('data-status', 'failed')
+    await expect(page).toHaveTitle('Not started · Raise the clone limit · tools · reet.sh')
+    expect(errors).toEqual([])
+
+    // The narrow rail has it too.
+    await page.getByRole('button', { name: 'Shrink sessions to a mini rail' }).click()
+    const rail = page.locator('#terminal-sessions.session-rail').getByRole('button', { name: new RegExp(`^${TITLE}`) })
+    await expect(rail).toHaveAttribute('data-status', 'starting')
+    await rail.click()
+    await expect(page).toHaveURL(address('code'))
+    await context.close()
+  }
+
+  // Its row gives way to its session's: there is never none of the two, and never both.
+  {
+    const theirs = { id: 's1', agentId: 'v1', title: TITLE }
+    const { context, page, step } = await open({ width: 1440, sessions, session: working('s1', TITLE, { agentId: 'v1', createdAt: Date.now() }) }, 'code', [one('code', { vm, steps: stepsAt('agent') })])
+    const row = rowOf(page)
+    await expect(row.locator('small')).toHaveText('Starting · agent')
+    await page.evaluate(title => {
+      window.counts = []
+      const look = () => { const n = [...document.querySelectorAll('#terminal-sessions li strong')].filter(item => item.textContent === title).length; if (window.counts.at(-1) !== n) window.counts.push(n) }
+      look(); new MutationObserver(look).observe(document.body, { childList: true, subtree: true })
+    }, TITLE)
+    step('code', { session: theirs })
+    const listed = page.waitForResponse(/\/terminal\/sessions$/)
+    await page.getByRole('button', { name: 'Refresh status' }).click()
+    expect((await (await listed).json()).sessions).toHaveLength(3)
+    await expect(row.locator('small')).toHaveText('Starting · agent')
+    step('code', { state: 'started', session: theirs, steps: stepsAt('agent', { state: 'done' }) })
+    await expect(row.getByRole('button', { name: `Actions for ${TITLE}` })).toHaveCount(1)
+    expect(await page.evaluate(() => window.counts)).toEqual([1])
+    await context.close()
+  }
+
+  // A reload shows the step that the start is at.
+  {
+    const { context, page, card, step } = await open({ width: 390, touch: true }, 'code', [one('code', { steps: stepsAt('machine') })])
+    for (const [i, name] of ['machine', 'code', 'skills', 'agent'].entries()) {
+      step('code', { vm: i > 1 ? vm : undefined, steps: stepsAt(name) })
+      await page.reload()
+      await expect(rows(card).nth(i)).toHaveAttribute('aria-current', 'step')
+      await expect(pill(page)).toHaveText('Starting')
+    }
+    await context.close()
+  }
+
+  // Pictures are read before the steps under them are drawn, which then stand still. Slow ones are not waited for; one
+  // that cannot be read has its name. Trying again keeps them.
+  {
+    const image = { mime: 'image/png', size: 70 }, high = await tall()
+    let wait = 400
+    const { context, page, card, seen } = await open({ width: 1440, before: page => page.route(/\/images\/\d$/, async route => {
+      await new Promise(done => setTimeout(done, wait))
+      return /\/1$/.test(route.request().url()) ? route.fulfill({ status: 404 }) : route.fulfill({ contentType: 'image/png', body: high })
+    }) }, 'failed', [one('failed', { ...states.failed, images: [image] }), one('two', { title: 'Two pictures', images: [image, image] })])
+    const bubble = page.locator('.row.user .bubble'), top = async () => (await card.boundingBox()).y
+    const at = await top()
+    expect((await bubble.getByRole('img').boundingBox()).height).toBe(238) // and its borders
+    await page.waitForTimeout(300)
+    expect(await top()).toBe(at)
+    const url = await bubble.getByRole('img').getAttribute('src')
+    await button(card, 'Try again').click()
+    await expect(card.getByRole('heading', { level: 2 })).toHaveText('Getting OpenCode ready')
+    await expect.poll(() => seen.retries.length).toBe(1)
+    await expect(bubble.getByRole('img')).toHaveAttribute('src', url)
+    wait = 2500
+    await rowOf(page, 'Two pictures').getByRole('button').click()
+    await expect(page).toHaveURL(address('two'))
+    await expect(bubble).toContainText('Picture 1Picture 2', { timeout: 2000 })
+    await expect(card).toBeVisible()
+    await expect(bubble.getByRole('button')).toHaveCount(1)
+    await expect(bubble).toContainText('Picture 2')
+    await context.close()
+  }
+
+  // Try again and Copy my folder instead go on with the new start in the old one's place. A press whose answer was lost
+  // asks for the same new start again.
+  {
+    const { context, page, card, seen, errors } = await open({ width: 1440 }, 'failed', [one('failed', states.failed)])
+    const heading = card.getByRole('heading', { level: 2 }), lost = [], shown = () => new URL(page.url()).searchParams.get('start')
+    await page.route(/\/retry$/, route => { lost.push(route.request().postDataJSON()); return route.abort() }, { times: 1 })
+    await button(card, 'Try again').click()
+    await expect(page.getByRole('alert')).toContainText("That didn't reach reet. Check your connection, then try again.")
+    expect(page.url()).toBe(address('failed'))
+    await button(card, 'Try again').click()
+    await expect(heading).toHaveText('Getting OpenCode ready')
+    await expect(heading).toBeFocused()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    expect(seen.retries).toEqual([{ id: idOf('failed'), requestId: lost[0].requestId }])
+    expect(shown()).toBe(lost[0].requestId)
+    await expect(page.locator('.row.user .bubble')).toHaveText(startView().launch.prompt)
+    await expect(rowOf(page)).toHaveCount(1)
+    await expect(rowOf(page).locator('small')).toHaveText('Starting · microVM')
+    expect(errors).toEqual([])
+    await context.close()
+  }
+  {
+    const { context, page, card, seen } = await open({ width: 390, touch: true }, 'failed', [one('failed', states.failed)])
+    await button(card, 'Copy my folder instead').click()
+    await expect(rows(card).nth(1).locator('.text')).toHaveText('Copy the folder')
+    expect(seen.retries).toEqual([{ id: idOf('failed'), requestId: new URL(page.url()).searchParams.get('start'), from: 'folder' }])
+    await context.close()
+  }
+
+  // One that reet lost touch with may have begun its session, which is under Sessions.
+  {
+    const { context, page, card } = await open({ width: 1440, sessions }, 'uncertain')
+    await expect(pill(page)).toHaveText('Lost touch')
+    await button(card, 'Sessions').click()
+    await expect(page).toHaveURL(`${base}/sessions?view=terminal`)
+    await expect(card).toHaveCount(0)
+    await context.close()
+  }
+
+  // A start that has moved on when a button is pressed is read again and shows what became of it, with no error.
+  {
+    const { context, page, card, step, drop, errors } = await open({ width: 1440 }, 'code')
+    const codes = [], heading = card.getByRole('heading', { level: 2 })
+    page.on('response', async answer => { if (answer.status() === 409 || answer.status() === 404) codes.push((await answer.json()).code) })
+    const press = async (name, label, path, happens) => {
+      await page.goto(address(name))
+      await meanwhile(page, path, happens)
+      await button(card, label).click()
+    }
+    await press('code', 'Stop', /\/stop$/, () => step('code', states.failed))
+    await expect(heading).toHaveText('OpenCode did not start')
+    await expect.poll(() => codes.splice(0)).toEqual(['start_ended'])
+    step('code', { state: 'starting', steps: stepsAt('code') })
+    await press('code', 'Stop', /\/stop$/, () => step('code', { steps: stepsAt('agent') }))
+    await expect(rows(card).nth(3)).toHaveAttribute('aria-current', 'step')
+    await expect.poll(() => codes.splice(0)).toEqual(['start_too_late'])
+    await press('skills', 'Start without them', /\/answer$/, () => step('skills', { state: 'starting', pause: undefined, steps: stepsAt('agent') }))
+    await expect(rows(card).nth(3)).toHaveAttribute('aria-current', 'step')
+    await expect.poll(() => codes.splice(0)).toEqual(['pause_over'])
+    await press('failed', 'Try again', /\/retry$/, () => step('failed', { canRetry: false }))
+    await expect(button(card, 'Try again')).toHaveCount(0)
+    await expect(button(card, 'Change the setup')).toBeEnabled()
+    await expect.poll(() => codes.splice(0)).toEqual(['retry_unavailable'])
+    expect(page.url()).toBe(address('failed'))
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    await press('uncertain', 'Try again', /\/retry$/, () => drop('uncertain'))
+    await expect(page.locator('.start-stage')).toContainText(NOT_HELD)
+    await expect.poll(() => codes.splice(0)).toEqual(['start_not_held', 'start_not_held'])
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // reet lets go of a start when it restarts, and some time after one has ended. What the page last saw says which.
+  for (const width of [390, 1440]) {
+    const session = { id: 's1', agentId: 'v1', title: TITLE }
+    const { context, page, card, drop, errors } = await open({ width, touch: width === 390, sessions }, 'code', [one('code'), one('asked', { vm, session, steps: stepsAt('agent') }), one('agent', states.agent), one('failed', states.failed)])
+    const stage = page.locator('.start-stage'), let_go = async name => { await page.goto(address(name)); await expect(card).toBeVisible(); drop(name); await expect(card).toHaveCount(0) }
+    const offers = () => stage.locator('a, button:not(.thumb)').evaluateAll(all => all.map(one => [one.textContent.trim(), one.getAttribute('href')]))
+    await let_go('code')
+    await expect(stage).toContainText('reet restarted while this was starting.')
+    expect(await offers()).toEqual([['Change the setup', null]])
+    await expect(page.locator('.session-screen').getByRole('heading', { name: TITLE })).toBeVisible()
+    await expect(page.locator('.row.user .bubble')).toHaveText(startView().launch.prompt)
+    await expect(pill(page)).toHaveText('Not started')
+    if (width === 1440) await expect(rowOf(page)).toHaveCount(3) // the others of this name
+    await let_go('asked')
+    await expect(stage).toContainText(NOT_HELD)
+    expect(await offers()).toEqual([['Open session', '/sessions?agent=v1&session=s1']])
+    await expect(pill(page)).toHaveText('Lost touch')
+    await let_go('agent')
+    await expect(stage).toContainText('reet restarted while this was starting.')
+    expect(await offers()).toEqual([['Sessions', '/sessions']])
+    await page.goto(address('nobody'))
+    await expect(stage).toContainText(NOT_HELD)
+    expect(await offers()).toEqual([['Sessions', '/sessions']])
+    await expect(page.locator('.session-screen')).toHaveCount(0)
+    await expect(page).toHaveURL(address('nobody'))
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // A start that an agent asked for: its steps and Stop, no message where it has no prompt, and nothing to write in.
+  {
+    const { context, page, card, seen } = await open({ width: 390, touch: true }, 'agent', [one('agent', { by: 'mcp', vm, steps: stepsAt('skills'), launch: { ...startView().launch, prompt: '' } })])
+    await expect(card.locator('.foot')).toHaveText('You can leave this page. reet carries on.Stop')
+    await expect(page.locator('.row.user')).toHaveCount(0)
+    await expect(page.getByRole('textbox')).toHaveCount(0)
+    await button(card, 'Stop').click()
+    await expect(pill(page)).toHaveText('Stopping')
+    expect(seen.stops).toEqual([idOf('agent')])
     await context.close()
   }
 
@@ -413,5 +743,5 @@ try {
     expect(await stages('termfail')).toEqual([undefined, 'clone', undefined, undefined])
     await context.close()
   }
-  console.log('Start page passed: every state at 390 and 1440 px, light and dark, both frames; clocks, steps, screen reader, motion, touch, focus, the buttons and lost reads.')
+  console.log('Start page passed: every state at 390 and 1440 px, light and dark, both frames; clocks, steps, screen reader, motion, touch, focus, the buttons and lost reads; its session\'s page, its row, trying again and what reet has let go of.')
 } finally { await browser.close() }

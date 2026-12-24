@@ -10,6 +10,7 @@ const launch = compile('../agentLaunch.ts')
   .replace("from './catalogue'", `from '${asURL(compile('../catalogue.ts'))}'`)
   .replace("from './clineSource'", `from '${asURL(compile('../clineSource.ts'))}'`)
 const api = await import(apiURL)
+const { sessionMachines } = await import(asURL(compile('../vmHost.ts')))
 const s = await import(asURL(compile('./starts.ts').replace("from '../agentLaunch'", `from '${asURL(launch)}'`).replace("from './api'", `from '${apiURL}'`)))
 
 const start = (over = {}) => ({ requestId: 'r1', state: 'starting', by: 'browser', title: 'Fix it', tool: 'opencode', where: 'vm', structured: true, machine: { agentId: 'm1', host: 'studio' }, steps: [], canStop: true, canRetry: false, canCopy: false, createdAt: 1000, now: 2000, ...over })
@@ -150,6 +151,21 @@ test('a start and its session are one row', () => {
   const rows = s.startRows(starts, [session('s-starting'), session('s-failed'), session('s-started'), session('other')])
   assert.deepEqual(rows.starts.map(one => one.requestId), ['starting', 'failed'])
   assert.deepEqual(rows.sessions.map(one => one.id), ['s-started', 'other'])
+  // A started one keeps its row until its session is listed.
+  assert.deepEqual(s.startRows([starts[2]], [session('other')]).starts.map(one => [one.requestId, one.state]), [['started', 'starting']])
+  // One that reet lost touch with gives way to a session that did begin.
+  const unsure = start({ state: 'failed', uncertain: true, session: { id: 's1' } })
+  assert.deepEqual(s.startRows([unsure], [{ id: 's1', state: 'creating' }]), { starts: [unsure], sessions: [] })
+  assert.deepEqual(s.startRows([unsure], [{ id: 's1', state: 'running' }]), { starts: [], sessions: [{ id: 's1', state: 'running' }] })
+})
+
+test('the newer view of a start', () => {
+  const read = start({ now: 5, launch: { prompt: 'Fix it' }, images: [1], messages: [2] }), { launch, images, messages, ...brief } = read
+  assert.equal(s.newerView(undefined, brief), brief)
+  assert.deepEqual(s.newerView(read, { ...brief, now: 6, state: 'stopping' }), { ...read, now: 6, state: 'stopping' })
+  assert.equal(s.newerView(read, { ...brief, now: 4 }), read)
+  // A read that comes after a newer listing still has what the start was asked with.
+  assert.deepEqual(s.newerView({ ...brief, now: 6 }, read), { ...read, now: 6 })
 })
 
 test('the stand-in session', () => {
@@ -158,6 +174,14 @@ test('the stand-in session', () => {
   assert.equal(stand.state, 'creating')
   assert.equal(stand.agentId, 'v1')
   assert.equal(stand.title, 'Fix it')
+  assert.equal(s.standIn(start({ where: 'machine' })).agentId, 'm1')
+})
+
+test('the machine of a start has one name, before its microVM is made and after', () => {
+  const named = starts => sessionMachines([{ agentId: 'm1', host: 'studio' }], s.startVMs(starts), starts.map(s.standIn)).slice(1)
+  assert.deepEqual(named([start()]).map(one => [one.agentId, one.host]), [['start:r1', 'studio · reet microVM']])
+  assert.deepEqual(named([start({ vm })]).map(one => [one.agentId, one.host]), [['v1', 'studio · reet microVM']])
+  assert.deepEqual(named([start({ where: 'machine' })]), [])
 })
 
 test('why a start was refused', () => {
@@ -167,6 +191,8 @@ test('why a start was refused', () => {
   assert.equal(refused(409, 'project_limit', 'You have 100 projects.'), 'You have 100 projects.')
   assert.equal(refused(409, 'launch_unsupported', 'raw'), 'Update reet on that machine to start agents.')
   assert.equal(refused(401, 'start_limit', 'raw'), "You've been signed out. Sign in again to continue.")
+  assert.equal(refused(403, undefined, 'terminal access requires an active browser session'), 'Terminal access requires an active browser session.')
+  assert.equal(refused(403, undefined, 'remote terminals are disabled by the server; monitoring and local shells remain available'), 'Browser terminals are switched off on this server.')
   assert.equal(s.startRefusal(new TypeError('failed to fetch')), "That didn't reach reet. Check your connection, then try again.")
 })
 

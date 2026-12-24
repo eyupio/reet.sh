@@ -9,7 +9,7 @@
 
   // `session` says a session is what is loading, so the page can treat the skeleton as it will the session screen
   // (app.css). Left out, the address decides: the route's own skeleton shows before the workspace knows its session.
-  let { label = 'Loading your sessions', context = true, session = new URLSearchParams(location.search).has('session') }: { label?: string; context?: boolean; session?: boolean } = $props()
+  let { label = 'Loading your sessions', context = true, session = /[?&](session|start)=/.test(location.search) }: { label?: string; context?: boolean; session?: boolean } = $props()
 
   function stored(key: string) {
     try { return localStorage.getItem(key) } catch { return null }

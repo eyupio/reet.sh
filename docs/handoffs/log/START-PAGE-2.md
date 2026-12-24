@@ -7,6 +7,9 @@ What changed.
 
 - `web/src/lib/terminal/starts.ts` has every word, time and rule of a start; `watchStart.ts` reads one until it has ended.
 - `StartSteps.svelte` draws the steps, as a card and in a terminal's frame, from the same rows.
+- `start=<request id>` in the address opens a start on its session's page: `SessionScreen` with `starting`, and `StartView` and
+  `StartDetails` where the chat and the context panel will be. Its row is in the sidebar, in the place of its session's.
+- `UserBubble.svelte` is the chat's own message, moved out of `ChatPane` so that a start's prompt is drawn by the same code.
 
 Worth knowing.
 
@@ -17,3 +20,12 @@ Worth knowing.
 - A row is as high as the tallest sentence it can have, so that none moves while a start goes on. A new stage in `stepText` must
   also be named in `StartSteps`.
 - `web/tests/helpers/starts.mjs` answers the routes of a start as the server does. A change to a route's answer changes both.
+- 'Change the setup' is drawn and does nothing until task 8. A start that has become ready keeps the pill "Starting" until
+  task 6 opens its session.
+- `startRows` decides which of a start and its session has the row. An uncertain start gives way once its session is listed as
+  more than `creating`, because the server never settles one.
+- In `TerminalWorkspace` a derived value that chooses between the session and the start reads both every time. While a session's
+  components go, Svelte runs it once more with the old session; a start that was not read then no longer updates it, and the
+  title stays that of the start before.
+- A start has no project in the listing until its code is there, so its row is under its repository's name and moves to the
+  project then. A copy of a saved project into a microVM has no repository either, and is under "No project" until then.

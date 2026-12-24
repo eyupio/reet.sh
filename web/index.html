@@ -58,7 +58,7 @@
         // A phone opens a session in focus mode unless Exit focus was chosen in this browser: the shell then draws no
         // top bar or toolbar, as the session screen will not (terminal/WorkspaceSkeleton.svelte holds the same rule).
         try {
-          if (document.documentElement.dataset.bootLayout === 'workspace' && bootQuery.has('session')
+          if (document.documentElement.dataset.bootLayout === 'workspace' && (bootQuery.has('session') || bootQuery.has('start'))
             && matchMedia('(max-width:650px), (max-height:500px) and (pointer:coarse) and (orientation:landscape)').matches
             && !Object.keys(localStorage).some(function (key) { return /^reet-terminal-layout:[^:]+:context:focus$/.test(key) && localStorage.getItem(key) === '0' }))
             document.documentElement.dataset.bootFocus = ''

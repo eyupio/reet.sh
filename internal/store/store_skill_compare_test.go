@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
@@ -160,4 +161,203 @@ func TestFirstSkillSyncPreviewIsConditionalAndReadOnly(t *testing.T) {
 	if after := desiredAt(t, s, uid, at.Add(SkillGrace)); !reflect.DeepEqual(before, after) {
 		t.Fatal("preview changed existing fleet policy")
 	}
+}
+
+// followFixture is a machine whose folders have each been scanned, and a
+// library with demo and Notes Active, held Active without content, old
+// Archived and older Deleted. record sends one whole report of the given
+// folders, named "agent" or "agent project".
+func followFixture(t *testing.T) (s *Store, uid int64, a SyncAgent, digest map[string]string, record func(map[string][]contentobs.Skill)) {
+	t.Helper()
+	s, uid, a, _ = observationFixture(t)
+	past := time.Now().Add(-2 * SkillGrace)
+	for _, name := range []string{"demo", "notes", "old", "older"} {
+		item := savedWrittenSkill(t, s, uid, name, false)
+		var err error
+		switch name {
+		case "notes": // a skill kept from a machine may have capitals
+			_, err = s.db.Exec(`UPDATE library_items SET name='Notes' WHERE id=?`, item.id)
+		case "old":
+			err = s.SetSkillStatusFor(uid, []string{item.id}, SkillArchived, past)
+		case "older":
+			err = s.DeleteSkillsFor(uid, []string{item.id}, false, past)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.db.Exec(`INSERT INTO library_items(user_id,id,item_type,name,status,created_at,updated_at) VALUES(?,'held',?,'held',?,1,1)`, uid, LibrarySkill, SkillActive); err != nil {
+		t.Fatal(err)
+	}
+	digest = map[string]string{}
+	for _, want := range desiredAt(t, s, uid, time.Now()).Active {
+		digest[want.Name] = want.Digest
+	}
+	record = func(folders map[string][]contentobs.Skill) {
+		t.Helper()
+		scopes := []contentobs.Scope{}
+		for folder, skills := range folders {
+			agent, project, _ := strings.Cut(folder, " ")
+			if err := s.TouchEnvironmentFor(uid, a.Host, agent, project, ""); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.RecordInventoryFor(uid, EnvironmentIDFor(uid, a.Host, agent, project), true, MachineInfo{}); err != nil {
+				t.Fatal(err)
+			}
+			scope := contentobs.Scope{Agent: agent, Project: project, Complete: true, Skills: append([]contentobs.Skill{}, skills...)}
+			for _, skill := range skills {
+				scope.Complete = scope.Complete && skill.Complete
+			}
+			scopes = append(scopes, scope)
+		}
+		g, err := s.PrepareContentObservationFor(uid, a.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.RecordContentObservationFor(uid, a.ID, contentobs.Report{SchemaVersion: contentobs.Version, ScanID: g.ScanID, ObservedAt: now(), Scopes: scopes}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return
+}
+
+func observed(name, digest string) contentobs.Skill {
+	skill := observationReport(contentobs.Grant{}).Scopes[0].Skills[0]
+	skill.Name, skill.Digest = name, digest
+	return skill
+}
+
+func TestLibraryFollowNamesWhatWouldChange(t *testing.T) {
+	s, uid, a, digest, record := followFixture(t)
+	savedWrittenSkill(t, s, uid, "synced", false)
+	digest["synced"] = desiredAt(t, s, uid, time.Now()).Active[2].Digest
+	other := strings.Repeat("b", 64)
+	demo, notes, synced := observed("demo", digest["demo"]), observed("Notes", digest["Notes"]), observed("synced", digest["synced"])
+	type folders = map[string][]contentobs.Skill
+	all := []contentobs.Skill{demo, notes, synced}
+	for _, tc := range []struct {
+		name    string
+		holds   folders
+		add     []string
+		replace []string
+		remove  []LibraryFollowRemoval
+		leave   int
+	}{
+		{name: "none of the folders", holds: folders{}, add: []string{"demo", "Notes", "synced"}},
+		{name: "only folders that do not follow", holds: folders{"codex": {observed("demo", other), observed("old", other), observed("mine", other)}, "agents /work": {observed("demo", other), observed("mine", other)}},
+			add: []string{"demo", "Notes", "synced"}},
+		{name: "the library already", holds: folders{"agents": all, "claude": {demo, notes}, "opencode": all, "cursor": all}},
+		{name: "missing from the shared folder", holds: folders{"agents": {demo, synced}, "opencode": all}, add: []string{"Notes"}},
+		{name: "missing where Claude Code is", holds: folders{"agents": all, "claude": {}}, add: []string{"demo", "Notes"}},
+		{name: "missing where OpenCode is", holds: folders{"agents": all, "opencode": {demo}}, add: []string{"Notes", "synced"}},
+		{name: "an empty Cursor folder may not exist", holds: folders{"agents": all, "cursor": {}}},
+		{name: "missing from a Cursor folder in use", holds: folders{"agents": all, "cursor": {demo, notes}}, add: []string{"synced"}},
+		{name: "other files in one folder only", holds: folders{"claude": {observed("demo", other)}}, add: []string{"Notes", "synced"}, replace: []string{"demo"}},
+		{name: "several to replace", holds: folders{"agents": {observed("Notes", other), demo, synced}, "opencode": {notes, observed("demo", other), synced}}, replace: []string{"demo", "Notes"}},
+		{name: "two copies that differ in case", holds: folders{"agents": {demo, observed("DEMO", digest["demo"]), notes, synced}}, replace: []string{"demo"}},
+		{name: "one copy in another case", holds: folders{"agents": {observed("DEMO", digest["demo"]), notes, synced}}},
+		{name: "Claude Code's own name", holds: folders{"agents": all, "claude": {demo, notes, observed("synced", other)}}},
+		{name: "Archived and Deleted", holds: folders{"agents": append([]contentobs.Skill{observed("Older", other)}, all...), "claude": {demo, notes, observed("old", other)}},
+			remove: []LibraryFollowRemoval{{Name: "old", Reason: "archived"}, {Name: "older", Reason: "deleted"}}},
+		{name: "skills reet does not manage", holds: folders{"agents": append([]contentobs.Skill{observed("mine", other), observed("caf\u00e9", other), observed("held", other)}, all...), "claude": {demo, notes, observed("Mine", other), observed("cafe\u0301", other)}},
+			leave: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			record(tc.holds)
+			got, err := s.CompareSharedSkillFilesFor(uid, a.ID, time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := LibraryFollow{State: "compared", ReportedAt: got.Library.ReportedAt, Add: append([]string{}, tc.add...), Replace: append([]string{}, tc.replace...), Remove: append([]LibraryFollowRemoval{}, tc.remove...), Leave: tc.leave}
+			if got.Library.ReportedAt == 0 || !reflect.DeepEqual(got.Library, want) {
+				t.Fatalf("got %+v; want %+v", got.Library, want)
+			}
+		})
+	}
+	// Claude Code's own synced folder is not taken off either.
+	if err := s.SetSkillStatusFor(uid, []string{skillStateNamed(t, s, uid, "synced").id}, SkillArchived, time.Now().Add(-2*SkillGrace)); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		folder string
+		remove int
+	}{{"claude", 0}, {"agents", 1}} {
+		record(folders{tc.folder: {demo, notes, synced}})
+		if got, err := s.CompareSharedSkillFilesFor(uid, a.ID, time.Now()); err != nil || len(got.Library.Remove) != tc.remove || got.Library.Leave != 0 {
+			t.Fatalf("Archived synced in %s: %+v / %v", tc.folder, got.Library, err)
+		}
+	}
+}
+
+func TestLibraryFollowSaysWhenItCannotCompare(t *testing.T) {
+	s, uid, a, digest, record := followFixture(t)
+	check := func(when string, at time.Time, state string) LibraryFollow {
+		t.Helper()
+		got, err := s.CompareSharedSkillFilesFor(uid, a.ID, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l := got.Library
+		if l.State != state || (l.ReportedAt == 0) != (state == "not_reported") {
+			t.Fatalf("%s: %+v; want %s", when, l, state)
+		}
+		if state != "compared" {
+			raw, err := json.Marshal(l)
+			if err != nil || !strings.HasSuffix(string(raw), `"add":[],"replace":[],"remove":[],"leave":0}`) {
+				t.Fatalf("%s: %s / %v", when, raw, err)
+			}
+		}
+		return l
+	}
+	grant := func() {
+		t.Helper()
+		if _, err := s.PrepareContentObservationFor(uid, a.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stale := time.Duration(contentobs.FreshMillis+1000) * time.Millisecond
+	check("before any scan", time.Now(), "not_reported")
+	grant()
+	check("while the first scan runs", time.Now(), "not_reported")
+
+	for name, holds := range map[string]map[string][]contentobs.Skill{
+		"a report with no folders": {},
+		"a report with folders":    {"agents": {observed("demo", digest["demo"])}, "claude": {observed("demo", strings.Repeat("b", 64))}},
+		"a report of projects":     {"claude /work": {observed("demo", digest["demo"])}},
+	} {
+		record(holds)
+		first := check(name, time.Now(), "compared")
+		grant()
+		if next := check(name+", next scan granted", time.Now(), "compared"); !reflect.DeepEqual(next, first) {
+			t.Fatalf("%s: granting the next scan changed %+v to %+v", name, first, next)
+		}
+		check(name+", five minutes on", time.Now().Add(stale), "stale")
+		if err := s.ControlSyncAgent(uid, a.ID, "pause"); err != nil {
+			t.Fatal(err)
+		}
+		check(name+", paused", time.Now().Add(stale), "paused")
+		if err := s.ControlSyncAgent(uid, a.ID, "resume"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	unread := observed("mine", "")
+	unread.Complete, unread.Files, unread.Issues = false, 0, []string{"symlink"}
+	record(map[string][]contentobs.Skill{"agents": {observed("demo", digest["demo"])}, "claude": {unread}})
+	check("a skill in Claude Code's folder could not be read", time.Now(), "incomplete")
+	record(map[string][]contentobs.Skill{"agents": {}, "codex": {unread}, "claude /work": {unread}})
+	check("only a folder that does not follow could not be read", time.Now(), "compared")
+
+	record(map[string][]contentobs.Skill{"agents": {}, "claude": {}, "codex": {}})
+	for _, newer := range []struct{ folder, state string }{{"codex", "compared"}, {"claude", "not_reported"}} {
+		if err := s.RecordInventoryFor(uid, EnvironmentIDFor(uid, a.Host, newer.folder, ""), true, MachineInfo{}); err != nil {
+			t.Fatal(err)
+		}
+		check("a newer scan of the "+newer.folder+" folder", time.Now(), newer.state)
+	}
+	record(map[string][]contentobs.Skill{"agents": {}, "claude": {}})
+	if _, err := s.db.Exec(`UPDATE environment_scans SET complete=0 WHERE env_id=?`, EnvironmentIDFor(uid, a.Host, "claude", "")); err != nil {
+		t.Fatal(err)
+	}
+	check("a scan of Claude Code's folder that did not finish", time.Now(), "incomplete")
 }

@@ -4,11 +4,13 @@ package scan
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -376,6 +378,196 @@ func TestSkillsEndToEnd(t *testing.T) {
 	if data, err := os.ReadFile(target); err != nil || string(data) != "user edit after leaving Existing sync" {
 		t.Fatalf("cached plan changed local file: %q / %v", data, err)
 	}
+}
+
+// TestAScanOnlyMachineFollowsTheLibraryOnceChosen enrols a machine as people
+// do, reads what following would change there, chooses it, and checks that the
+// next cycle did that and no more. Then it leaves and comes back.
+func TestAScanOnlyMachineFollowsTheLibraryOnceChosen(t *testing.T) {
+	t.Setenv("REET_TOKEN", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	st, err := storetest.Open(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid, _ := st.DefaultOwner()
+	if _, err = st.CreateAPIToken(uid, "owner", auth.HashToken("e2e-owner")); err != nil {
+		t.Fatal(err)
+	}
+	settled := func() time.Time { return time.Now().Add(-store.SkillGrace - time.Second) }
+	h := api.New(st, meta.Fetcher{}, "", api.WithAuthMode(api.AuthAccounts), api.WithSkillClock(settled))
+	srv := httptest.NewServer(h)
+	t.Cleanup(func() { srv.Close(); h.Close(); st.Close() })
+	call := func(method, path, body string, want int) string {
+		t.Helper()
+		code, out := agentTestRequest(t, srv.URL, method, path, body)
+		if code != want {
+			t.Fatalf("%s %s: %d %s", method, path, code, out)
+		}
+		return out
+	}
+
+	// The library: one skill the machine has not, one it has with other files,
+	// one it has that is Archived.
+	text := func(name, body string) string {
+		return "---\nname: " + name + "\ndescription: For the test\n---\n" + body + "\n"
+	}
+	saved := map[string]store.PrivateSkillResult{}
+	save := func(name, body string) {
+		t.Helper()
+		base := saved[name].Revision.ID
+		out, err := st.SaveLibraryContentFor(uid, saved[name].Bundle.ID, store.PrivateSkillWrite{RequestID: "follow_library_" + name + "_" + body, ExpectedBase: &base, Name: name,
+			Files: []skillbundle.ContentFile{{Path: "SKILL.md", Data: []byte(text(name, body))}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved[name] = out
+	}
+	for _, name := range []string{"missing", "changed", "archived"} {
+		save(name, "reet")
+	}
+	latest := func(name string) store.CoreSkillMember {
+		t.Helper()
+		core, err := st.CoreSkillsFor(uid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range core.Options {
+			if o.Name == name {
+				return store.CoreSkillMember{Item: o.Item, Revision: o.Head}
+			}
+		}
+		t.Fatalf("%s is not in the library", name)
+		return store.CoreSkillMember{}
+	}
+	call("POST", "/api/v2/skills/status", `{"ids":["`+latest("archived").Item+`"],"status":"archived"}`, 200)
+
+	m := e2eMachine{name: "newcomer", home: t.TempDir()}
+	m.config = filepath.Join(m.home, ".config", "reet", "agent.json")
+	t.Setenv("HOME", m.home)
+	for _, name := range []string{"changed", "archived", "own"} {
+		dir := filepath.Join(m.skills(), name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(text(name, "machine")), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Nothing here was changed in the last minute.
+	dateTree(t, m.skills(), time.Now().Add(-2*time.Minute))
+	if err := RunAgent([]string{"enroll", "--server", srv.URL, "--token", "e2e-owner", "--env", m.name, "--config", m.config, "--allow-apply", "--skip-terminal-setup"}, io.Discard, "test"); err != nil {
+		t.Fatal(err)
+	}
+	c, err := loadAgentConfig(m.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cycle := func() {
+		t.Helper()
+		if err := RunAgent([]string{"run", "--once", "--config", m.config}, io.Discard, "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	compare := func() store.SharedSkillComparison {
+		t.Helper()
+		var out store.SharedSkillComparison
+		if err := json.Unmarshal([]byte(call("GET", "/api/v2/sync/skills/compare?agentId="+c.ID, "", 200)), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	would := func(when string, want store.LibraryFollow) {
+		t.Helper()
+		got := compare().Library
+		want.State, want.ReportedAt = "compared", got.ReportedAt
+		if got.ReportedAt == 0 || !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s: following would change %+v; want %+v", when, got, want)
+		}
+	}
+	choose := func(from, to store.SkillPolicy) {
+		t.Helper()
+		call("PATCH", "/api/v2/sync/skills/policy", `{"agentId":"`+c.ID+`","expected":"`+string(from)+`","policy":"`+string(to)+`"}`, 200)
+	}
+	has := func(when, name, body string) {
+		t.Helper()
+		if got, err := os.ReadFile(filepath.Join(m.skills(), name, "SKILL.md")); err != nil || string(got) != text(name, body) {
+			t.Fatalf("%s: %s is %q / %v; want the text %q", when, name, got, err, body)
+		}
+	}
+
+	before := homeTree(t, m.skills())
+	cycle()
+	cycle()
+	if after := homeTree(t, m.skills()); !reflect.DeepEqual(before, after) {
+		t.Fatalf("Scan only changed the skills folder: %v; before %v", after, before)
+	}
+	would("in Scan only", store.LibraryFollow{Add: []string{"missing"}, Replace: []string{"changed"}, Remove: []store.LibraryFollowRemoval{{Name: "archived", Reason: "archived"}}, Leave: 1})
+
+	own := homeTree(t, filepath.Join(m.skills(), "own"))
+	choose(store.SkillPolicyScan, store.SkillPolicyLegacy)
+	cycle()
+	has("after choosing it", "missing", "reet")
+	has("after choosing it", "changed", "reet")
+	if m.present(t, "archived") {
+		t.Fatal("the Archived skill is still on the machine")
+	}
+	if after := homeTree(t, filepath.Join(m.skills(), "own")); !reflect.DeepEqual(own, after) {
+		t.Fatalf("a skill reet does not know changed: %v; before %v", after, own)
+	}
+	kept, err := listBackups(m.home)
+	if err != nil || len(kept) != 2 {
+		t.Fatalf("kept copies: %+v / %v", kept, err)
+	}
+	for _, b := range kept {
+		if got, err := os.ReadFile(filepath.Join(b.Path, "SKILL.md")); err != nil || string(got) != text(b.Name, "machine") || !strings.Contains(b.Path, ".reet-backups") {
+			t.Fatalf("the kept copy of %s at %s is %q / %v", b.Name, b.Path, got, err)
+		}
+	}
+	nothing := store.LibraryFollow{Add: []string{}, Replace: []string{}, Remove: []store.LibraryFollowRemoval{}, Leave: 1}
+	would("once it follows", nothing)
+
+	// Out of it, a change in reet stays in reet. Back in it, the change comes.
+	choose(store.SkillPolicyLegacy, store.SkillPolicyScan)
+	save("missing", "edited")
+	left := homeTree(t, m.skills())
+	cycle()
+	if after := homeTree(t, m.skills()); !reflect.DeepEqual(left, after) {
+		t.Fatalf("a machine that left the library was changed: %v; before %v", after, left)
+	}
+	changed := nothing
+	changed.Replace = []string{"missing"}
+	would("back in Scan only", changed)
+	choose(store.SkillPolicyScan, store.SkillPolicyLegacy)
+	cycle()
+	has("on its return", "missing", "edited")
+
+	// Follow Core gives it an older revision than the library's. Following the
+	// library again brings that one up to date too.
+	choose(store.SkillPolicyLegacy, store.SkillPolicyCore)
+	save("from-core", "pinned")
+	pin := latest("from-core")
+	if err := st.SetCoreSkillsFor(uid, 0, []store.CoreSkillMember{pin}); err != nil {
+		t.Fatal(err)
+	}
+	save("from-core", "newer")
+	cycle()
+	v := compare()
+	add, err := json.Marshal(map[string]any{"agentId": c.ID, "name": "from-core", "revision": pin.Revision, "reportedAt": v.ReportedAt, "version": v.Core.Version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call("POST", "/api/v2/sync/skills/core-add", string(add), 202)
+	cycle()
+	has("from Core", "from-core", "pinned")
+	changed.Replace = []string{"from-core"}
+	would("in Follow Core", changed)
+	dateTree(t, filepath.Join(m.skills(), "from-core"), time.Now().Add(-2*time.Minute))
+	choose(store.SkillPolicyCore, store.SkillPolicyLegacy)
+	cycle()
+	has("back from Core", "from-core", "newer")
+	would("back from Core", nothing)
 }
 
 func onRemovalList(t *testing.T, st *store.Store, uid int64, name string) bool {

@@ -28,13 +28,14 @@ func TestMachineSkillPolicyStopsCachedLegacyDesiredAndKeepsOtherEnrolments(t *te
 	if reply, _ := laptop.poll(t, "", true); reply.Desired != nil || reply.Agent.Paused || reply.Agent.SkillsProtocol == store.CurrentSkillsProtocol {
 		t.Fatalf("new enrolment received skill changes or stopped scanning: %+v", reply)
 	}
-	write := func(agent string, from, to store.SkillPolicy, token string, want int) {
+	write := func(agent string, from, to store.SkillPolicy, token string, want int) string {
 		t.Helper()
 		body, _ := json.Marshal(map[string]any{"agentId": agent, "expected": from, "policy": to})
 		code, raw := doClient(t, e.srv.Client(), e.srv, http.MethodPatch, policyPath, string(body), "X-Reet-Token", token)
 		if code != want {
 			t.Fatalf("set %s to %s: %d %s", agent, to, code, raw)
 		}
+		return strings.TrimSpace(raw)
 	}
 	for _, role := range []string{"viewer", "member"} {
 		u, err := e.st.CreateUser(role+"@policy.invalid", role, role, "")
@@ -64,10 +65,20 @@ func TestMachineSkillPolicyStopsCachedLegacyDesiredAndKeepsOtherEnrolments(t *te
 		}
 	}
 	write(e.agent.ID, store.SkillPolicyLegacy, store.SkillPolicyBackup, "fixture-owner", 409)
-	write(e.agent.ID, store.SkillPolicyCore, store.SkillPolicyLegacy, "fixture-owner", 400)
+	write(e.agent.ID, store.SkillPolicyCore, "follow-library", "fixture-owner", 400)
+	write(e.agent.ID, store.SkillPolicyCore, store.SkillPolicyLegacy, "member-policy", 404)
 	if code, raw := doClient(t, e.srv.Client(), e.srv, http.MethodPatch, policyPath,
 		`{"agentId":"`+e.agent.ID+`","expected":"follow-core","policy":"scan-only"}`,
 		"X-Reet-Agent", e.agent.ID, "X-Reet-Agent-Key", e.secret); code == 200 {
 		t.Fatalf("agent unexpectedly wrote a policy: %s", raw)
+	}
+	// Both are on Follow Core here: one enrolled following the library, one that never did.
+	for _, m := range []reconcileEnv{e, laptop} {
+		if body := write(m.agent.ID, store.SkillPolicyCore, store.SkillPolicyLegacy, "fixture-owner", 200); body != `{"policy":"legacy"}` {
+			t.Fatalf("follow the library: %s", body)
+		}
+		if reply, raw := m.poll(t, "", true); reply.Desired == nil || reply.Desired.Version != original.Desired.Version || reply.Agent.SkillsProtocol != store.CurrentSkillsProtocol {
+			t.Fatalf("a machine set to follow the library was not sent it: %s", raw)
+		}
 	}
 }

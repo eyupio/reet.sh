@@ -19,6 +19,22 @@ type SharedSkillComparison struct {
 	Skills     []SharedSkillMatch    `json:"skills"`
 	Preview    FirstSkillSyncPreview `json:"preview"`
 	Core       CoreSkillPreview      `json:"core"`
+	Library    LibraryFollow         `json:"library"`
+}
+
+// LibraryFollow is what following the library would change on one machine, from its last whole report.
+type LibraryFollow struct {
+	State      string                 `json:"state"` // compared | not_reported | incomplete | stale | paused
+	ReportedAt int64                  `json:"reportedAt,omitempty"`
+	Add        []string               `json:"add"`
+	Replace    []string               `json:"replace"`
+	Remove     []LibraryFollowRemoval `json:"remove"`
+	Leave      int                    `json:"leave"`
+}
+
+type LibraryFollowRemoval struct {
+	Name   string `json:"name"`
+	Reason string `json:"reason"` // archived | deleted, as DesiredRemoval says it
 }
 
 type CoreSkillPreview struct {
@@ -34,14 +50,133 @@ type SharedSkillMatch struct {
 }
 
 // CompareSharedSkillFilesFor reads only the shared home scope for this exact
-// enrolment. Project and other agent folders cannot prove the shared copy
-// exists. An absent, duplicate or superseded inventory cannot prove absence.
+// enrolment, except for Library. Project and other agent folders cannot prove
+// the shared copy exists. An absent, duplicate or superseded inventory cannot
+// prove absence.
 func (s *Store) CompareSharedSkillFilesFor(uid int64, agent string, at time.Time) (SharedSkillComparison, error) {
 	var out SharedSkillComparison
 	err := s.withReadTx(func(tx *sql.Tx) error {
-		return compareSharedSkillFiles(tx, uid, agent, at, &out)
+		if err := compareSharedSkillFiles(tx, uid, agent, at, &out); err != nil {
+			return err
+		}
+		var err error
+		out.Library, err = libraryFollow(tx, uid, agent, at, out.State == "paused")
+		return err
 	})
 	return out, err
+}
+
+// followedFolders are the agents whose home skills folders follow the library:
+// managedFolders in internal/scan/reconcile.go.
+var followedFolders = []string{"agents", "claude", "cursor", "opencode"}
+
+// libraryFollow says what the connector's pass would do on a machine that
+// followed the library: activeSkill and the removals in
+// internal/scan/reconcile.go. A folder its last report leaves out is empty.
+func libraryFollow(tx *sql.Tx, uid int64, agent string, at time.Time, paused bool) (LibraryFollow, error) {
+	out := LibraryFollow{State: "not_reported", Add: []string{}, Replace: []string{}, Remove: []LibraryFollowRemoval{}}
+	rows, err := tx.Query(`SELECT o.agent,o.project,o.received_at,o.skills,o.complete AND COALESCE(sc.complete,0),sc.inventory_revision IS NOT o.inventory_revision
+		FROM content_observation_scopes o JOIN sync_agents a ON a.id=o.agent_id AND a.user_id=o.user_id
+		LEFT JOIN environments e ON e.user_id=a.user_id AND e.host=a.host COLLATE NOCASE AND e.agent=o.agent AND e.project=o.project
+		LEFT JOIN environment_scans sc ON sc.env_id=e.id
+		WHERE o.user_id=? AND o.agent_id=?`, uid, agent)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	folders := map[string]map[string][]contentobs.Skill{} // by folder, then folded name
+	superseded, incomplete := false, false
+	for rows.Next() { // every row is from the last report, so any one says when it came
+		var folder, project, raw string
+		var complete, changed bool
+		if err := rows.Scan(&folder, &project, &out.ReportedAt, &raw, &complete, &changed); err != nil {
+			return out, err
+		}
+		if project != "" || !slices.Contains(followedFolders, folder) {
+			continue
+		}
+		superseded, incomplete = superseded || changed, incomplete || !complete
+		var skills []contentobs.Skill
+		if err := json.Unmarshal([]byte(raw), &skills); err != nil {
+			return out, err
+		}
+		folders[folder] = map[string][]contentobs.Skill{}
+		for _, skill := range skills {
+			key := skillNameFold(skill.Name)
+			folders[folder][key] = append(folders[folder][key], skill)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return out, err
+	}
+	switch {
+	case paused:
+		out.State = "paused"
+	case out.ReportedAt == 0 || superseded:
+		out.ReportedAt = 0
+	case at.UnixMilli()-out.ReportedAt > contentobs.FreshMillis:
+		out.State = "stale"
+	case incomplete:
+		out.State = "incomplete"
+	default:
+		out.State = "compared"
+	}
+	if out.State != "compared" {
+		return out, nil
+	}
+	desired, err := desiredSkills(tx, uid, at)
+	if err != nil {
+		return out, err
+	}
+	// Claude Code keeps the name synced for itself, so the pass never touches it there.
+	reserved := func(folder, key string) bool { return folder == "claude" && key == "synced" }
+	known := map[string]bool{}
+	for _, want := range desired.Active {
+		key := skillNameFold(want.Name)
+		if known[key] {
+			continue
+		}
+		known[key] = true
+		if !validSharedSkillDigest(want.Digest) {
+			continue // the pass refuses it
+		}
+		add, replace := false, false
+		for _, folder := range followedFolders {
+			if reserved(folder, key) {
+				continue
+			}
+			held, there := folders[folder]
+			switch copies := held[key]; {
+			case len(copies) == 0:
+				// The pass makes the shared folder, and Claude Code's and OpenCode's where that agent is, but never
+				// Cursor's: an empty one may not exist.
+				add = add || folder == "agents" || there && (folder != "cursor" || len(held) > 0)
+			case len(copies) > 1 || !comparableObservation(copies[0]) || copies[0].Digest != want.Digest:
+				replace = true
+			}
+		}
+		if replace {
+			out.Replace = append(out.Replace, want.Name)
+		} else if add {
+			out.Add = append(out.Add, want.Name)
+		}
+	}
+	for _, gone := range desired.Remove {
+		key := skillNameFold(gone.Name)
+		known[key] = true
+		if slices.ContainsFunc(followedFolders, func(folder string) bool { return !reserved(folder, key) && len(folders[folder][key]) > 0 }) {
+			out.Remove = append(out.Remove, LibraryFollowRemoval(gone))
+		}
+	}
+	for _, held := range folders {
+		for key := range held {
+			if !known[key] {
+				known[key] = true
+				out.Leave++
+			}
+		}
+	}
+	return out, nil
 }
 
 func compareSharedSkillFiles(tx *sql.Tx, uid int64, agent string, at time.Time, out *SharedSkillComparison) error {

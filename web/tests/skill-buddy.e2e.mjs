@@ -53,6 +53,12 @@ try{
   await expect(w.page.getByRole('heading',{name:'Skill insights',exact:true})).toBeVisible()
   await expect(w.page.getByRole('heading',{name:'Skills you reach for'})).toBeVisible()
   await expect(w.page.locator('.receipt')).toHaveCount(12)
+  // It is in Skills & tools, and its content starts and ends where the header does.
+  await expect(w.page.getByRole('navigation',{name:'Skills & tools',exact:true})).toBeVisible()
+  const [head,body]=await Promise.all(['.page-head','.insights'].map(at=>w.page.locator(at).boundingBox()))
+  expect([body.x,body.width]).toEqual([head.x,head.width])
+  expect(await w.page.evaluate(()=>[...document.querySelectorAll('.page-head *, .insights *')].filter(el=>el.checkVisibility()&&!el.closest('.vh')&&[...el.childNodes].some(n=>n.nodeType===3&&n.textContent.trim())&&parseFloat(getComputedStyle(el).fontSize)<14).map(el=>el.textContent.trim()))).toEqual([])
+  if(width<500)expect(await w.page.evaluate(()=>[...document.querySelectorAll('.insights a, .insights button')].filter(el=>el.getBoundingClientRect().height<44).map(el=>el.textContent.trim().slice(0,40)))).toEqual([])
   await expect(w.page.locator('.usage-number')).toHaveText('1,200 reported input/output tokens across 1 linked session')
   await expect(w.page.locator('.evidence')).toContainText('500 cached tokens reported separately.')
   await w.page.getByRole('button',{name:'Factory stages',exact:true}).click()

@@ -888,7 +888,7 @@
       {/await}
     {/if}
   {:else if isSkillInsights}
-    {#if authMode !== 'accounts' || !canWrite}<PageHeader group="Workspace" title="Sign in with a writer account to see skill insights."/>
+    {#if authMode !== 'accounts' || !canWrite}<PageHeader group="Skills & tools" title="Sign in with a writer account to see skill insights."/>
     {:else}{#await pages.SkillInsights()}<RouteSkeleton variant="cards"/>{:then {default: Page}}<Page/>{:catch}<PageLoadError/>{/await}{/if}
   {:else if isUsage}
     {#if authMode !== 'accounts'}

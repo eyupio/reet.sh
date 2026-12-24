@@ -408,8 +408,8 @@ func TestAScanOnlyMachineFollowsTheLibraryOnceChosen(t *testing.T) {
 		return out
 	}
 
-	// The library: one skill the machine has not, one it has with other files,
-	// one it has that is Archived.
+	// The library: one skill the machine has not, two it has with other files
+	// (one of them linked to a folder elsewhere), one it has that is Archived.
 	text := func(name, body string) string {
 		return "---\nname: " + name + "\ndescription: For the test\n---\n" + body + "\n"
 	}
@@ -424,7 +424,7 @@ func TestAScanOnlyMachineFollowsTheLibraryOnceChosen(t *testing.T) {
 		}
 		saved[name] = out
 	}
-	for _, name := range []string{"missing", "changed", "archived"} {
+	for _, name := range []string{"missing", "changed", "linked", "archived"} {
 		save(name, "reet")
 	}
 	latest := func(name string) store.CoreSkillMember {
@@ -446,8 +446,13 @@ func TestAScanOnlyMachineFollowsTheLibraryOnceChosen(t *testing.T) {
 	m := e2eMachine{name: "newcomer", home: t.TempDir()}
 	m.config = filepath.Join(m.home, ".config", "reet", "agent.json")
 	t.Setenv("HOME", m.home)
-	for _, name := range []string{"changed", "archived", "own"} {
+	elsewhere := filepath.Join(t.TempDir(), "linked")
+	symlink(t, elsewhere, filepath.Join(m.skills(), "linked"))
+	for _, name := range []string{"changed", "linked", "archived", "own"} {
 		dir := filepath.Join(m.skills(), name)
+		if name == "linked" {
+			dir = elsewhere
+		}
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -503,13 +508,17 @@ func TestAScanOnlyMachineFollowsTheLibraryOnceChosen(t *testing.T) {
 	if after := homeTree(t, m.skills()); !reflect.DeepEqual(before, after) {
 		t.Fatalf("Scan only changed the skills folder: %v; before %v", after, before)
 	}
-	would("in Scan only", store.LibraryFollow{Add: []string{"missing"}, Replace: []string{"changed"}, Remove: []store.LibraryFollowRemoval{{Name: "archived", Reason: "archived"}}, Leave: 1})
+	would("in Scan only", store.LibraryFollow{Add: []string{"missing"}, Replace: []string{"changed", "linked"}, Remove: []store.LibraryFollowRemoval{{Name: "archived", Reason: "archived"}}, Leave: 1})
 
-	own := homeTree(t, filepath.Join(m.skills(), "own"))
+	own, target := homeTree(t, filepath.Join(m.skills(), "own")), homeTree(t, elsewhere)
 	choose(store.SkillPolicyScan, store.SkillPolicyLegacy)
 	cycle()
 	has("after choosing it", "missing", "reet")
 	has("after choosing it", "changed", "reet")
+	has("after choosing it", "linked", "reet")
+	if after := homeTree(t, elsewhere); !reflect.DeepEqual(target, after) {
+		t.Fatalf("the folder a skill was linked to changed: %v; before %v", after, target)
+	}
 	if m.present(t, "archived") {
 		t.Fatal("the Archived skill is still on the machine")
 	}
@@ -517,7 +526,7 @@ func TestAScanOnlyMachineFollowsTheLibraryOnceChosen(t *testing.T) {
 		t.Fatalf("a skill reet does not know changed: %v; before %v", after, own)
 	}
 	kept, err := listBackups(m.home)
-	if err != nil || len(kept) != 2 {
+	if err != nil || len(kept) != 3 {
 		t.Fatalf("kept copies: %+v / %v", kept, err)
 	}
 	for _, b := range kept {
@@ -568,6 +577,28 @@ func TestAScanOnlyMachineFollowsTheLibraryOnceChosen(t *testing.T) {
 	cycle()
 	has("back from Core", "from-core", "newer")
 	would("back from Core", nothing)
+
+	// A broken link stops the content report, in a folder that does not follow
+	// and in a project too, though another project is scanned after it.
+	c.Projects = []string{t.TempDir(), t.TempDir()}
+	if err := writePrivate(m.config, c); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{filepath.Join(m.home, ".codex"), filepath.Join(c.Projects[0], ".claude")} {
+		broken := filepath.Join(dir, "skills", "broken")
+		symlink(t, filepath.Join(m.home, "nowhere"), broken)
+		if err := RunAgent([]string{"run", "--once", "--config", m.config}, io.Discard, "test"); err == nil {
+			t.Fatalf("a cycle with %s reported a whole scan", broken)
+		}
+		if got := compare().Library; got.State != "incomplete" {
+			t.Fatalf("with %s: %+v; want incomplete", broken, got)
+		}
+		if err := os.Remove(broken); err != nil {
+			t.Fatal(err)
+		}
+		cycle()
+		would("once the link is gone", nothing)
+	}
 }
 
 func onRemovalList(t *testing.T, st *store.Store, uid int64, name string) bool {

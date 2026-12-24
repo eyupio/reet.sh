@@ -75,7 +75,7 @@ var followedFolders = []string{"agents", "claude", "cursor", "opencode"}
 // internal/scan/reconcile.go. A folder its last report leaves out is empty.
 func libraryFollow(tx *sql.Tx, uid int64, agent string, at time.Time, paused bool) (LibraryFollow, error) {
 	out := LibraryFollow{State: "not_reported", Add: []string{}, Replace: []string{}, Remove: []LibraryFollowRemoval{}}
-	rows, err := tx.Query(`SELECT o.agent,o.project,o.received_at,o.skills,o.complete AND COALESCE(sc.complete,0),sc.inventory_revision IS NOT o.inventory_revision
+	rows, err := tx.Query(`SELECT o.agent,o.project,o.received_at,o.skills,o.complete,COALESCE(sc.complete,0),sc.inventory_revision IS NOT o.inventory_revision
 		FROM content_observation_scopes o JOIN sync_agents a ON a.id=o.agent_id AND a.user_id=o.user_id
 		LEFT JOIN environments e ON e.user_id=a.user_id AND e.host=a.host COLLATE NOCASE AND e.agent=o.agent AND e.project=o.project
 		LEFT JOIN environment_scans sc ON sc.env_id=e.id
@@ -85,26 +85,32 @@ func libraryFollow(tx *sql.Tx, uid int64, agent string, at time.Time, paused boo
 	}
 	defer rows.Close()
 	folders := map[string]map[string][]contentobs.Skill{} // by folder, then folded name
-	superseded, incomplete := false, false
+	superseded, unnamed, partial, total := false, false, false, 0
 	for rows.Next() { // every row is from the last report, so any one says when it came
 		var folder, project, raw string
-		var complete, changed bool
-		if err := rows.Scan(&folder, &project, &out.ReportedAt, &raw, &complete, &changed); err != nil {
+		var complete, scanned, changed bool
+		if err := rows.Scan(&folder, &project, &out.ReportedAt, &raw, &complete, &scanned, &changed); err != nil {
 			return out, err
 		}
-		if project != "" || !slices.Contains(followedFolders, folder) {
-			continue
-		}
-		superseded, incomplete = superseded || changed, incomplete || !complete
 		var skills []contentobs.Skill
 		if err := json.Unmarshal([]byte(raw), &skills); err != nil {
 			return out, err
 		}
+		total += len(skills)
+		if project != "" || !slices.Contains(followedFolders, folder) {
+			continue
+		}
 		folders[folder] = map[string][]contentobs.Skill{}
+		unread := false
 		for _, skill := range skills {
 			key := skillNameFold(skill.Name)
 			folders[folder][key] = append(folders[folder][key], skill)
+			unread = unread || !skill.Complete
 		}
+		superseded = superseded || changed
+		// An unreadable skill keeps its folder from being complete, but is named.
+		unnamed = unnamed || !scanned || !complete && !unread
+		partial = partial || !complete
 	}
 	if err := rows.Err(); err != nil {
 		return out, err
@@ -112,11 +118,24 @@ func libraryFollow(tx *sql.Tx, uid int64, agent string, at time.Time, paused boo
 	switch {
 	case paused:
 		out.State = "paused"
-	case out.ReportedAt == 0 || superseded:
-		out.ReportedAt = 0
-	case at.UnixMilli()-out.ReportedAt > contentobs.FreshMillis:
-		out.State = "stale"
-	case incomplete:
+	case superseded || at.UnixMilli()-out.ReportedAt > contentobs.FreshMillis:
+		// The connector sends no report while a scan of any folder ends in an error, such as a broken link.
+		// reet's own rows are no folder, and never complete.
+		var failing bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sync_agents a JOIN environments e ON e.user_id=a.user_id AND e.host=a.host COLLATE NOCASE
+			JOIN environment_scans sc ON sc.env_id=e.id
+			WHERE a.user_id=? AND a.id=? AND e.agent NOT IN ('reet','reet-server') AND sc.complete=0 AND sc.scanned_at>=?)`, uid, agent, out.ReportedAt).Scan(&failing); err != nil {
+			return out, err
+		}
+		if failing {
+			out.State = "incomplete"
+		} else if !superseded && out.ReportedAt > 0 {
+			out.State = "stale"
+		}
+		if superseded {
+			out.ReportedAt = 0
+		}
+	case unnamed || partial && total == contentobs.MaxSkills:
 		out.State = "incomplete"
 	default:
 		out.State = "compared"
@@ -152,6 +171,7 @@ func libraryFollow(tx *sql.Tx, uid int64, agent string, at time.Time, paused boo
 				// Cursor's: an empty one may not exist.
 				add = add || folder == "agents" || there && (folder != "cursor" || len(held) > 0)
 			case len(copies) > 1 || !comparableObservation(copies[0]) || copies[0].Digest != want.Digest:
+				// The pass leaves an unreadable copy alone if it can read it and it matches. The report can't tell.
 				replace = true
 			}
 		}

@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -227,6 +228,13 @@ func observed(name, digest string) contentobs.Skill {
 	return skill
 }
 
+// unread is a skill the connector named but could not read, such as one linked to a folder elsewhere.
+func unread(name string) contentobs.Skill {
+	skill := observed(name, "")
+	skill.Complete, skill.Files, skill.Issues = false, 0, []string{"root_not_regular_directory"}
+	return skill
+}
+
 func TestLibraryFollowNamesWhatWouldChange(t *testing.T) {
 	s, uid, a, digest, record := followFixture(t)
 	savedWrittenSkill(t, s, uid, "synced", false)
@@ -261,6 +269,9 @@ func TestLibraryFollowNamesWhatWouldChange(t *testing.T) {
 			remove: []LibraryFollowRemoval{{Name: "old", Reason: "archived"}, {Name: "older", Reason: "deleted"}}},
 		{name: "skills reet does not manage", holds: folders{"agents": append([]contentobs.Skill{observed("mine", other), observed("caf\u00e9", other), observed("held", other)}, all...), "claude": {demo, notes, observed("Mine", other), observed("cafe\u0301", other)}},
 			leave: 3},
+		{name: "an unreadable copy of an Active skill", holds: folders{"agents": all, "claude": {unread("demo"), notes}}, replace: []string{"demo"}},
+		{name: "an unreadable copy of an Archived skill", holds: folders{"agents": append([]contentobs.Skill{unread("old")}, all...)}, remove: []LibraryFollowRemoval{{Name: "old", Reason: "archived"}}},
+		{name: "an unreadable copy of a skill reet does not manage", holds: folders{"agents": append([]contentobs.Skill{unread("mine")}, all...)}, leave: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			record(tc.holds)
@@ -298,7 +309,7 @@ func TestLibraryFollowSaysWhenItCannotCompare(t *testing.T) {
 			t.Fatal(err)
 		}
 		l := got.Library
-		if l.State != state || (l.ReportedAt == 0) != (state == "not_reported") {
+		if l.State != state || l.ReportedAt == 0 && (state == "compared" || state == "stale") || l.ReportedAt != 0 && state == "not_reported" {
 			t.Fatalf("%s: %+v; want %s", when, l, state)
 		}
 		if state != "compared" {
@@ -315,8 +326,24 @@ func TestLibraryFollowSaysWhenItCannotCompare(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	scan := func(agent, project string, complete bool) {
+		t.Helper()
+		if err := s.TouchEnvironmentFor(uid, a.Host, agent, project, ""); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.RecordInventoryFor(uid, EnvironmentIDFor(uid, a.Host, agent, project), complete, MachineInfo{}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	stale := time.Duration(contentobs.FreshMillis+1000) * time.Millisecond
+	// reet's own row on a machine is no folder, and never complete.
+	if err := s.RegisterMachineFor(uid, MachineInfo{Host: a.Host}); err != nil {
+		t.Fatal(err)
+	}
 	check("before any scan", time.Now(), "not_reported")
+	scan("codex", "", false)
+	check("a first scan that did not finish", time.Now(), "incomplete")
+	scan("codex", "", true)
 	grant()
 	check("while the first scan runs", time.Now(), "not_reported")
 
@@ -341,20 +368,56 @@ func TestLibraryFollowSaysWhenItCannotCompare(t *testing.T) {
 		}
 	}
 
-	unread := observed("mine", "")
-	unread.Complete, unread.Files, unread.Issues = false, 0, []string{"symlink"}
-	record(map[string][]contentobs.Skill{"agents": {observed("demo", digest["demo"])}, "claude": {unread}})
-	check("a skill in Claude Code's folder could not be read", time.Now(), "incomplete")
-	record(map[string][]contentobs.Skill{"agents": {}, "codex": {unread}, "claude /work": {unread}})
-	check("only a folder that does not follow could not be read", time.Now(), "compared")
-
-	record(map[string][]contentobs.Skill{"agents": {}, "claude": {}, "codex": {}})
-	for _, newer := range []struct{ folder, state string }{{"codex", "compared"}, {"claude", "not_reported"}} {
-		if err := s.RecordInventoryFor(uid, EnvironmentIDFor(uid, a.Host, newer.folder, ""), true, MachineInfo{}); err != nil {
+	// Names may be missing from a folder's list only when more than its unreadable skills keep it from being whole.
+	short := func(folder string) {
+		t.Helper()
+		if _, err := s.db.Exec(`UPDATE content_observation_scopes SET complete=0 WHERE agent=? AND project=''`, folder); err != nil {
 			t.Fatal(err)
 		}
-		check("a newer scan of the "+newer.folder+" folder", time.Now(), newer.state)
 	}
+	record(map[string][]contentobs.Skill{"agents": {observed("demo", digest["demo"])}, "claude": {unread("mine")}})
+	check("a skill in Claude Code's folder could not be read", time.Now(), "compared")
+	record(map[string][]contentobs.Skill{"agents": {observed("demo", digest["demo"])}, "claude": {}, "codex": {}})
+	short("codex")
+	check("a folder that does not follow was cut short", time.Now(), "compared")
+	short("claude")
+	check("Claude Code's folder was cut short", time.Now(), "incomplete")
+	many := make([]contentobs.Skill, contentobs.MaxSkills-1)
+	for i := range many {
+		many[i] = observed(fmt.Sprintf("skill-%d", i), digest["demo"])
+	}
+	record(map[string][]contentobs.Skill{"claude": {unread("mine")}, "claude /work": many[1:]})
+	check("one skill under the limit", time.Now(), "compared")
+	record(map[string][]contentobs.Skill{"claude": {unread("mine")}, "claude /work": many})
+	check("the skill limit, and Claude Code's folder not whole", time.Now(), "incomplete")
+	record(map[string][]contentobs.Skill{"claude": {observed("mine", digest["demo"])}, "claude /work": many})
+	check("the skill limit reached after Claude Code's folder", time.Now(), "compared")
+
+	record(map[string][]contentobs.Skill{"agents": {}, "claude": {}, "codex": {}})
+	scan("codex", "", true)
+	check("a newer scan of a folder that does not follow", time.Now(), "compared")
+	scan("claude", "", true)
+	check("a newer scan of Claude Code's folder", time.Now(), "not_reported")
+	// The connector sends no report after a scan that did not finish, whichever folder stopped it.
+	for _, folder := range [][2]string{{"claude", ""}, {"codex", ""}, {"claude", "/work"}} {
+		record(map[string][]contentobs.Skill{"agents": {}, "claude": {}})
+		scan("claude", "", true)
+		scan(folder[0], folder[1], false)
+		check("a newer scan of "+folder[0]+" "+folder[1]+" that did not finish", time.Now(), "incomplete")
+		scan(folder[0], folder[1], true)
+	}
+	record(map[string][]contentobs.Skill{})
+	scan("codex", "", false)
+	check("no report since a scan that did not finish", time.Now().Add(stale), "incomplete")
+	// A project taken off the machine keeps the last scan it had.
+	record(map[string][]contentobs.Skill{"claude": {}})
+	if _, err := s.db.Exec(`UPDATE environment_scans SET complete=0,scanned_at=1 WHERE env_id<>?`, EnvironmentIDFor(uid, a.Host, "claude", "")); err != nil {
+		t.Fatal(err)
+	}
+	check("an unfinished scan from before the report", time.Now().Add(stale), "stale")
+	scan("claude", "", true)
+	check("an unfinished scan from before the report, and a newer scan", time.Now(), "not_reported")
+
 	record(map[string][]contentobs.Skill{"agents": {}, "claude": {}})
 	if _, err := s.db.Exec(`UPDATE environment_scans SET complete=0 WHERE env_id=?`, EnvironmentIDFor(uid, a.Host, "claude", "")); err != nil {
 		t.Fatal(err)

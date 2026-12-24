@@ -95,7 +95,7 @@ screen reader. Skill insights' receipt times are now written in the profile's or
   heading named by its `to`; use it for any new read on the page. Under **Where it went** it goes as soon as it is pressed:
   the waiting rows take its place, and the focus moves then.
 - The page's totals sentence is a live region only for a read the person asked for, not for the minute's refresh, unless
-  the last read failed: then the figures that refresh brings are told too.
+  the last read failed: then the figures that refresh brings are told too, if they changed.
 - Choosing another period clears a failure of the one before. The old figures are dimmed until the new ones are here.
 - **Go changed now**: one check in the Ollama Cloud client (`internal/ollamacloud/client.go`). A read its caller left (the
   browser cancels one when the period changes) is no longer remembered as a failure for 30 s. A timeout, a broken

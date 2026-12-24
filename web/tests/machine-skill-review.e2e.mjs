@@ -167,7 +167,7 @@ try {
         const settings = card('studio').getByRole('region',{name:'Skill settings'})
         const select = settings.getByRole('combobox',{name:'Skill mode'})
         if (readOnly) {
-          await expect(settings.getByText('Existing sync.',{exact:true})).toBeVisible()
+          await expect(settings.getByText('Follow library.',{exact:true})).toBeVisible()
           await expect(select).toHaveCount(0)
           expect(writes).toEqual([])
           continue
@@ -176,7 +176,7 @@ try {
         await expect(select).toHaveValue('legacy')
         await expect(save).toBeDisabled()
         await select.selectOption('backup-only')
-        await expect(settings.getByText(/Saving stops existing library sync/)).toBeVisible()
+        await expect(settings.getByText('Saving stops changes from your library at the next check-in. The skills on studio stay as they are.',{exact:true})).toBeVisible()
         expect(writes).toEqual([])
         if (width < 500) {
           expect((await select.boundingBox()).height).toBeGreaterThanOrEqual(44)
@@ -190,7 +190,7 @@ try {
         await expect(select).toHaveValue('backup-only')
         await expect(card('studio').getByText('Backup only',{exact:true}).and(card('studio').locator('.status-line strong'))).toBeVisible()
         if (width >= 500) await expect(save).toBeFocused()
-        await expect(select.getByRole('option',{name:'Existing sync'})).toHaveCount(0)
+        expect(await select.getByRole('option').allTextContents()).toEqual(['Scan only','Backup only','Follow Core','Follow library'])
         expect(writes).toEqual([['/api/v2/sync/skills/policy',{agentId:'studio-id',expected:'legacy',policy:'backup-only'}]])
         await openMachine(card('studio-travel'),'Skills')
         await expect(card('studio-travel').getByRole('combobox',{name:'Skill mode'})).toHaveValue('scan-only')
@@ -212,5 +212,258 @@ try {
       } finally { await context.close() }
     }
   }
-  console.log('Machine skill review: desktop/phone, keyboard, exact enrolment, read-only preview, policy save and stale refusal.')
+  if (!process.env.REET_FIRST_SYNC_BASELINE && !process.env.REET_SKILL_REVIEW_BASELINE) {
+    const at = ms => Date.now() - ms
+    const library = (over={}) => ({library:{state:'compared',reportedAt:at(125000),add:[],replace:[],remove:[],leave:0,...over},preview:{machine:'studio',folder:'~/.agents/skills',access:'inventory-only',entries:[]},state:'not_reported',skills:[]})
+    const cannot = (state, access='inventory-only') => { const no = library({state}); if (state === 'not_reported') delete no.library.reportedAt; no.preview.access = access; return no }
+    const changes = library({add:['one','two','three'],replace:['build-helper','release-checks'],remove:[{name:'old-notes',reason:'archived'},{name:'first-draft',reason:'deleted'}],leave:4})
+    const longName = 'name-of-120-' + 'x'.repeat(108)
+    const many = library({replace:[longName,...Array.from({length:39},(_,i)=>'skill-'+String(i+2).padStart(2,'0'))]})
+    // Opens studio's Skills tab. `answer` is what its comparison says next: a value, or a promise the page waits on.
+    // The comparison lower on the tab reads the same address, so the reads counted here start once that one is done.
+    const follow = async (width, theme, {vms, refuse} = {}) => {
+      const my = {answer:library(), reads:0, writes:[], modes:{'studio-id':'scan-only','studio-travel-id':'scan-only','workshop-id':'scan-only'}}
+      const {page, context, errors} = await openWorkspace(browser, {width, theme, touch:width<500, routes:{
+        '/api/v2/sync':() => ({...sync, vms, agents:sync.agents.map(a=>({...a,skillPolicy:my.modes[a.id]}))}),
+        '/api/v2/sync/skills':() => syncSkills,
+        '/api/v2/sync/skills/compare':async () => { my.reads++; return await my.answer },
+        '/api/v2/sync/skills/policy':r => {
+          const body = r.postDataJSON()
+          my.writes.push(body)
+          if (refuse) return {status:409,json:{error:'Changed'}}
+          my.modes = {...my.modes,[body.agentId]:body.policy}
+          return {policy:body.policy}
+        },
+      }})
+      const settings = page.getByRole('article',{name:'studio',exact:true}).getByRole('region',{name:'Skill settings'})
+      const open = async () => {
+        await page.goto(base+'/machines')
+        await openMachine(page.getByRole('article',{name:'studio',exact:true}),'Skills')
+        await expect(page.getByText('No comparable file report for this enrolment yet.',{exact:false})).toBeVisible()
+        my.reads = 0
+      }
+      return {my, page, context, errors, settings, open,
+        select:settings.getByRole('combobox',{name:'Skill mode'}),
+        go:settings.getByRole('button',{name:'Follow library',exact:true}),
+        line:text => settings.getByRole('paragraph').filter({hasText:new RegExp('^'+text+'$')}),
+        heading:settings.getByRole('heading',{name:'What this would do on studio',exact:true}),
+        press:button => width < 500 ? button.tap() : button.press('Enter'),
+        inside:async () => {
+          expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+          expect(await settings.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
+        },
+        shot:async name => { if (shots) await settings.screenshot({path:shots+'/follow-'+name+'-'+width+'-'+theme+'.png'}) },
+      }
+    }
+    const held = () => { let send; const answer = new Promise(resolve => { send = resolve }); return {answer, send} }
+    const NOT_REPORTED = "reet hasn't had a full scan of studio yet, so it can't say what would change. It scans every minute while it is connected."
+    const STALE = 'The last scan of studio is out of date. This can be saved once it reports again.'
+
+    for (const [width, theme] of [[390,'dark'],[390,'light'],[1440,'dark'],[1440,'light']]) {
+      // What would change, by name, then the save.
+      {
+        const {my, page, context, errors, settings, open, select, go, line, heading, press, inside, shot} = await follow(width, theme, {vms:[{id:'vm-a',host:'fern.studio',parentId:'studio-id',lastSeen:now}]})
+        try {
+          await open()
+          const read = held()
+          my.answer = read.answer
+          await select.selectOption('legacy')
+          await expect(heading).toBeVisible()
+          await expect(go).toBeDisabled()
+          await expect(go).toHaveAccessibleDescription('Looking at what is there…')
+          await go.click({force:true})
+          read.send(changes)
+          await expect(settings.getByText('From its scan 2 min ago.',{exact:true})).toBeVisible()
+          for (const text of ['Adds 3 skills','Replaces 2','Takes off 2','Leaves 4 alone']) await expect(line(text)).toBeVisible()
+          expect(await settings.getByRole('listitem').allTextContents()).toEqual(['build-helper','release-checks','old-notes (Archived)','first-draft (Deleted)'])
+          await expect(settings.getByText('A copy whose files already match is left as it is. Replaced and removed files are kept on studio for 30 days.',{exact:true})).toBeVisible()
+          await expect(settings.getByText('This names skills only. A file or folder there without a SKILL.md is moved aside and kept too if it has the name of a skill you have, archived or deleted.',{exact:true})).toBeVisible()
+          await expect(settings.getByText('Its VMs take this mode too. They are not in this list.',{exact:true})).toBeVisible()
+          await expect(settings.getByText('studio must also let reet change its skills. If it does not yet, run this there:',{exact:true})).toBeVisible()
+          await expect(settings.getByText('reet agent allow-apply on',{exact:true})).toBeVisible()
+          await expect(settings.getByText('Only for studio. This does not grant permission to write files on the machine.',{exact:true})).toBeVisible()
+          await expect(settings.getByRole('status').filter({hasText:'Adds 3 skills · Replaces 2 · Takes off 2 · Leaves 4 alone'})).toHaveCount(1)
+          await expect(go).toBeFocused()
+          await expect(settings.getByRole('button',{name:/again/})).toHaveCount(0)
+          await expect(go).toBeEnabled()
+          const copy = settings.getByRole('button',{name:'Copy command'})
+          expect((await go.boundingBox()).y).toBeGreaterThan((await copy.boundingBox()).y)
+          if (width < 500) for (const button of [go, copy]) expect((await button.boundingBox()).height).toBeGreaterThanOrEqual(44)
+          await inside()
+          await shot('changes')
+          expect(my.reads).toBe(1)
+          expect(my.writes).toEqual([])
+          await press(go)
+          await expect(settings.getByRole('status').filter({hasText:'Saved. studio follows your library from its next check-in.'})).toBeVisible()
+          await expect(select).toHaveValue('legacy')
+          await expect(settings.getByRole('button',{name:'Save skill mode'})).toBeFocused()
+          await expect(settings.getByRole('button',{name:'Save skill mode'})).toBeDisabled()
+          await expect(heading).toHaveCount(0)
+          expect(my.writes).toEqual([{agentId:'studio-id',expected:'scan-only',policy:'legacy'}])
+          await shot('saved')
+          expect(errors).toEqual([])
+        } finally { await context.close() }
+      }
+      // Nothing would change; then each reason it can't be saved, and what a new look brings.
+      {
+        const {my, page, context, errors, settings, open, select, go, line, heading, press, inside, shot} = await follow(width, theme)
+        try {
+          await open()
+          my.answer = library({leave:2})
+          await select.selectOption('legacy')
+          await expect(line('No skill there changes now.')).toBeVisible()
+          await expect(line('Leaves 2 alone')).toBeVisible()
+          await expect(settings.getByText('Replaced and removed files are kept on studio for 30 days.',{exact:true})).toBeVisible()
+          await expect(settings.getByText(/^(Adds|Replaces|Takes off) |already match|Its VMs/)).toHaveCount(0)
+          await expect(settings.getByRole('listitem')).toHaveCount(0)
+          await expect(go).toBeEnabled()
+          await shot('nothing')
+          for (const [name, answer, why, again] of [
+            ['not-reported', cannot('not_reported'), NOT_REPORTED, true],
+            ['incomplete', cannot('incomplete'), "reet couldn't read every skills folder on studio, so it can't say what would change. Look for Incomplete scan under What Reet saw.", true],
+            ['stale', cannot('stale'), STALE, true],
+            ['paused', cannot('paused','paused'), 'Sync is paused on studio. Turn it back on first.', false],
+            ['needs-update', {...changes,preview:{...changes.preview,access:'needs-update'}}, "Update reet on studio first. This version can't follow a library.", false],
+          ]) {
+            await select.selectOption('scan-only')
+            await expect(heading).toHaveCount(0)
+            my.answer = answer
+            await select.selectOption('legacy')
+            await expect(settings.getByRole('status').filter({hasText:why})).toHaveCount(1)
+            await expect(settings.getByText(why,{exact:true})).toBeVisible()
+            await expect(go).toHaveAccessibleDescription(why)
+            await expect(go).toBeDisabled()
+            await expect(settings.getByRole('listitem')).toHaveCount(0)
+            await expect(settings.getByText(/kept on studio for 30 days/)).toHaveCount(0)
+            await expect(settings.getByRole('button',{name:'Check again'})).toHaveCount(again ? 1 : 0)
+            await go.click({force:true})
+            await inside()
+            await shot(name)
+          }
+          expect(my.writes).toEqual([])
+
+          // A failure is an alert. Try again keeps the focus while it reads, then its replacement has it.
+          await select.selectOption('scan-only')
+          my.answer = {status:500,json:{error:'No'}}
+          await select.selectOption('legacy')
+          await expect(settings.getByRole('alert')).toHaveText("Couldn't read what is on studio. Try again.")
+          await expect(go).toBeDisabled()
+          await expect(go).toHaveAccessibleDescription("Couldn't read what is on studio. Try again.")
+          await shot('failed')
+          const retry = settings.getByRole('button',{name:'Try again'}), check = settings.getByRole('button',{name:'Check again'})
+          if (width < 500) expect((await retry.boundingBox()).height).toBeGreaterThanOrEqual(44)
+          await retry.focus()
+          let read = held()
+          my.answer = read.answer
+          await press(retry)
+          await expect(settings.getByText('Looking at what is there…',{exact:true})).toBeVisible()
+          await expect(settings.getByRole('alert')).toHaveCount(0)
+          await expect(retry).toBeFocused()
+          read.send({status:500,json:{error:'No'}})
+          await expect(settings.getByRole('alert')).toBeVisible()
+          await expect(retry).toBeFocused()
+          my.answer = cannot('not_reported')
+          await press(retry)
+          await expect(settings.getByText(NOT_REPORTED,{exact:true})).toBeVisible()
+          await expect(check).toBeFocused()
+          await expect(retry).toHaveCount(0)
+          my.answer = changes
+          await press(check)
+          await expect(line('Adds 3 skills')).toBeVisible()
+          await expect(check).toHaveCount(0)
+          await expect(heading).toBeFocused()
+          await expect(go).toBeEnabled()
+
+          // A slow answer that lands after another mode was chosen, or after a newer look, shows nothing.
+          read = held()
+          my.answer = read.answer
+          await select.selectOption('scan-only')
+          await select.selectOption('legacy')
+          await expect(settings.getByText('Looking at what is there…',{exact:true})).toBeVisible()
+          await expect(line('Adds 3 skills')).toHaveCount(0)
+          await select.selectOption('backup-only')
+          read.send(library({add:['late']}))
+          await expect(settings.getByText(/Review and save a private copy/)).toBeVisible()
+          await expect(heading).toHaveCount(0)
+          read = held()
+          my.answer = read.answer
+          await select.selectOption('legacy')
+          await select.selectOption('scan-only')
+          my.answer = library({add:['one','two']})
+          await select.selectOption('legacy')
+          await expect(line('Adds 2 skills')).toBeVisible()
+          read.send(library({add:['late']}))
+          await press(settings.getByRole('button',{name:'Copy command'}))
+          await expect(settings.getByText(/^(Copied|Not copied)$/)).toBeVisible()
+          await expect(line('Adds 2 skills')).toBeVisible()
+          await expect(line('Adds 1 skill')).toHaveCount(0)
+          expect(my.writes).toEqual([])
+          expect(errors).toEqual([])
+        } finally { await context.close() }
+      }
+      // Forty names, one of them 120 characters; then the setting has changed elsewhere, and nothing is said to be saved.
+      {
+        const {my, page, context, errors, settings, open, select, go, press, inside, shot} = await follow(width, theme, {refuse:true})
+        try {
+          await open()
+          my.answer = many
+          await select.selectOption('legacy')
+          const names = settings.getByRole('listitem')
+          await expect(names).toHaveCount(8)
+          await expect(settings.getByText(longName,{exact:true})).toBeVisible()
+          await inside()
+          await shot('many')
+          const all = settings.getByRole('button',{name:'Show all 40'})
+          await expect(all).toHaveAttribute('aria-expanded','false')
+          if (width < 500) expect((await all.boundingBox()).height).toBeGreaterThanOrEqual(44)
+          await all.focus()
+          await press(all)
+          await expect(names).toHaveCount(40)
+          await expect(settings.getByRole('button',{name:'Show fewer'})).toBeFocused()
+          await inside()
+          await shot('many-open')
+          await go.focus()
+          await press(go)
+          await expect(settings.getByRole('alert')).toHaveText('The saved setting could not be confirmed. Reload this page before saving again.')
+          await expect(settings.getByText(/^Saved/)).toHaveCount(0)
+          await expect(go).toBeDisabled()
+          await expect(go).toBeFocused()
+          expect(my.writes).toHaveLength(1)
+          await shot('refused')
+          expect(errors).toEqual([])
+        } finally { await context.close() }
+      }
+      // A list left open until its scan is old says so, and stays until the person looks again.
+      {
+        const {my, page, context, errors, settings, open, select, go, line, heading, press, inside, shot} = await follow(width, theme)
+        try {
+          await page.clock.install()
+          await open()
+          my.answer = changes
+          await select.selectOption('legacy')
+          await expect(go).toBeEnabled()
+          await page.clock.fastForward('06:00')
+          await expect(settings.getByRole('status').filter({hasText:STALE})).toHaveCount(1)
+          await expect(go).toHaveAccessibleDescription(STALE)
+          await expect(go).toBeDisabled()
+          await expect(settings.getByText('From its scan 8 min ago.',{exact:true})).toBeVisible()
+          await expect(line('Replaces 2')).toBeVisible()
+          expect(my.reads).toBe(1)
+          await inside()
+          await shot('old')
+          const check = settings.getByRole('button',{name:'Check again'})
+          await check.focus()
+          my.answer = library({add:['one']})
+          await press(check)
+          await expect(line('Adds 1 skill')).toBeVisible()
+          await expect(line('Replaces 2')).toHaveCount(0)
+          await expect(heading).toBeFocused()
+          await expect(go).toBeEnabled()
+          expect(my.writes).toEqual([])
+          expect(errors).toEqual([])
+        } finally { await context.close() }
+      }
+    }
+  }
+  console.log('Machine skill review: desktop/phone, keyboard, exact enrolment, read-only preview, policy save and stale refusal, and what following the library would change.')
 } finally { await browser.close() }

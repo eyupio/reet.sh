@@ -8,18 +8,18 @@
 
   const copyable = new Set(['agents', 'claude', 'cursor', 'codex', 'opencode'])
 
-  let { groups, report, agentId, host, policy, canWrite, accounts, onpolicy, timeZone, dateFormat, oncopy }:
-    { groups: SyncEnvironment[]; report?: SyncMachine; agentId?: string; host: string; policy?: SkillPolicy; canWrite: boolean; accounts: boolean; onpolicy: () => void; timeZone: string; dateFormat: string; oncopy?: (group: SyncEnvironment) => void } = $props()
+  let { groups, report, agentId, host, policy, hostsVMs, canWrite, accounts, onpolicy, timeZone, dateFormat, oncopy }:
+    { groups: SyncEnvironment[]; report?: SyncMachine; agentId?: string; host: string; policy?: SkillPolicy; hostsVMs: boolean; canWrite: boolean; accounts: boolean; onpolicy: () => void; timeZone: string; dateFormat: string; oncopy?: (group: SyncEnvironment) => void } = $props()
   let changed = $state<{ agentId: string; policy: SkillPolicy; previous: SkillPolicy }>()
   let mode = $derived(changed && changed.agentId === agentId && changed.previous === policy ? changed.policy : policy)
-  let followsExisting = $derived(!mode || mode === 'legacy')
+  let followsLibrary = $derived(!mode || mode === 'legacy')
 </script>
 
 <div class="review">
   {#if agentId}
     {#if mode}
       {#key agentId}
-        <MachineSkillPolicy {agentId} {host} policy={mode} {canWrite} {accounts}
+        <MachineSkillPolicy {agentId} {host} policy={mode} {hostsVMs} {canWrite} {accounts}
           onsaved={next => {
             if (policy) changed = { agentId, policy: next, previous: policy }
             onpolicy()
@@ -52,7 +52,7 @@
     {#if report}
       {#if report.online === false || report.state === 'offline'}<p>Last known only. The machine is offline.</p>{/if}
       {#if report.lastSeen}<p>Connector last seen: <time title={formatWhen(report.lastSeen, timeZone, dateFormat)}>{agoLabel(report.lastSeen)}</time></p>{/if}
-      {#if followsExisting && report.failed.length}
+      {#if followsLibrary && report.failed.length}
         <p class="label">Needs attention</p>
         <ul>
           {#each report.failed as item}
@@ -60,11 +60,11 @@
           {/each}
         </ul>
       {/if}
-      {#if followsExisting && report.waiting.length}
+      {#if followsLibrary && report.waiting.length}
         <p class="label">Waiting for sync</p>
         <ul>{#each report.waiting as name}<li>{name}</li>{/each}</ul>
       {/if}
-      {#if !followsExisting}<p>No automatic skill changes are scheduled under this mode.</p>
+      {#if !followsLibrary}<p>No automatic skill changes are scheduled under this mode.</p>
       {:else if !report.failed.length && !report.waiting.length}<p>No pending changes or failures were listed in this report.</p>{/if}
     {:else}
       <p>{agentId ? 'No sync report for this enrolment.' : 'This machine does not have a connected enrolment here.'}</p>

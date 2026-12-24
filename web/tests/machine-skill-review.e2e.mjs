@@ -216,9 +216,9 @@ try {
     const at = ms => Date.now() - ms
     const library = (over={}) => ({library:{state:'compared',reportedAt:at(125000),add:[],replace:[],remove:[],leave:0,...over},preview:{machine:'studio',folder:'~/.agents/skills',access:'inventory-only',entries:[]},state:'not_reported',skills:[]})
     const cannot = (state, access='inventory-only') => { const no = library({state}); if (state === 'not_reported') delete no.library.reportedAt; no.preview.access = access; return no }
-    const changes = library({add:['one','two','three'],replace:['build-helper','release-checks'],remove:[{name:'old-notes',reason:'archived'},{name:'first-draft',reason:'deleted'}],leave:4})
+    const changes = () => library({add:['one','two','three'],replace:['build-helper','release-checks'],remove:[{name:'old-notes',reason:'archived'},{name:'first-draft',reason:'deleted'}],leave:4})
     const longName = 'name-of-120-' + 'x'.repeat(108)
-    const many = library({replace:[longName,...Array.from({length:39},(_,i)=>'skill-'+String(i+2).padStart(2,'0'))]})
+    const many = () => library({replace:[longName,...Array.from({length:39},(_,i)=>'skill-'+String(i+2).padStart(2,'0'))]})
     // Opens studio's Skills tab. `answer` is what its comparison says next: a value, or a promise the page waits on.
     // The comparison lower on the tab reads the same address, so the reads counted here start once that one is done.
     const follow = async (width, theme, {vms, refuse} = {}) => {
@@ -272,12 +272,12 @@ try {
           await expect(go).toBeDisabled()
           await expect(go).toHaveAccessibleDescription('Looking at what is there…')
           await go.click({force:true})
-          read.send(changes)
+          read.send(changes())
           await expect(settings.getByText('From its scan 2 min ago.',{exact:true})).toBeVisible()
           for (const text of ['Adds 3 skills','Replaces 2','Takes off 2','Leaves 4 alone']) await expect(line(text)).toBeVisible()
           expect(await settings.getByRole('listitem').allTextContents()).toEqual(['build-helper','release-checks','old-notes (Archived)','first-draft (Deleted)'])
           await expect(settings.getByText('A copy whose files already match is left as it is. Replaced and removed files are kept on studio for 30 days.',{exact:true})).toBeVisible()
-          await expect(settings.getByText('This names skills only. A file or folder there without a SKILL.md is moved aside and kept too if it has the name of a skill you have, archived or deleted.',{exact:true})).toBeVisible()
+          await expect(settings.getByText('This names skills only. A file or folder there without a SKILL.md is moved aside and kept too if it has the same name as one of your Active, Archived or Deleted skills.',{exact:true})).toBeVisible()
           await expect(settings.getByText('Its VMs take this mode too. They are not in this list.',{exact:true})).toBeVisible()
           await expect(settings.getByText('studio must also let reet change its skills. If it does not yet, run this there:',{exact:true})).toBeVisible()
           await expect(settings.getByText('reet agent allow-apply on',{exact:true})).toBeVisible()
@@ -323,7 +323,7 @@ try {
             ['incomplete', cannot('incomplete'), "reet couldn't read every skills folder on studio, so it can't say what would change. Look for Incomplete scan under What Reet saw.", true],
             ['stale', cannot('stale'), STALE, true],
             ['paused', cannot('paused','paused'), 'Sync is paused on studio. Turn it back on first.', false],
-            ['needs-update', {...changes,preview:{...changes.preview,access:'needs-update'}}, "Update reet on studio first. This version can't follow a library.", false],
+            ['needs-update', {...changes(),preview:{...changes().preview,access:'needs-update'}}, "Update reet on studio first. This version can't follow a library.", false],
           ]) {
             await select.selectOption('scan-only')
             await expect(heading).toHaveCount(0)
@@ -367,7 +367,7 @@ try {
           await expect(settings.getByText(NOT_REPORTED,{exact:true})).toBeVisible()
           await expect(check).toBeFocused()
           await expect(retry).toHaveCount(0)
-          my.answer = changes
+          my.answer = changes()
           await press(check)
           await expect(line('Adds 3 skills')).toBeVisible()
           await expect(check).toHaveCount(0)
@@ -405,8 +405,9 @@ try {
       {
         const {my, page, context, errors, settings, open, select, go, press, inside, shot} = await follow(width, theme, {refuse:true})
         try {
+          await page.clock.install()
           await open()
-          my.answer = many
+          my.answer = many()
           await select.selectOption('legacy')
           const names = settings.getByRole('listitem')
           await expect(names).toHaveCount(8)
@@ -424,12 +425,19 @@ try {
           await shot('many-open')
           await go.focus()
           await press(go)
-          await expect(settings.getByRole('alert')).toHaveText('The saved setting could not be confirmed. Reload this page before saving again.')
+          const refused = 'The saved setting could not be confirmed. Reload this page before saving again.'
+          await expect(settings.getByRole('alert')).toHaveText(refused)
           await expect(settings.getByText(/^Saved/)).toHaveCount(0)
           await expect(go).toBeDisabled()
           await expect(go).toBeFocused()
+          await expect(go).toHaveAccessibleDescription(refused)
           expect(my.writes).toHaveLength(1)
           await shot('refused')
+          // Only a reload helps now, so an old scan offers no new look.
+          await page.clock.fastForward('06:00')
+          await expect(settings.getByText('From its scan 8 min ago.',{exact:true})).toBeVisible()
+          await expect(settings.getByRole('button',{name:'Check again'})).toHaveCount(0)
+          await expect(go).toHaveAccessibleDescription(refused)
           expect(errors).toEqual([])
         } finally { await context.close() }
       }
@@ -439,7 +447,7 @@ try {
         try {
           await page.clock.install()
           await open()
-          my.answer = changes
+          my.answer = changes()
           await select.selectOption('legacy')
           await expect(go).toBeEnabled()
           await page.clock.fastForward('06:00')
@@ -460,6 +468,175 @@ try {
           await expect(heading).toBeFocused()
           await expect(go).toBeEnabled()
           expect(my.writes).toEqual([])
+          expect(errors).toEqual([])
+        } finally { await context.close() }
+      }
+    }
+
+    // The list around the form. A save, or a read of the machines, must not take the open one from under the person.
+    // The clock stands still, so the page reads its machines again only when `poll` says. The sync read answers as the
+    // server does: the mode's name for every mode but Follow library, which is `ok` or `installing` from the save on.
+    const fleet = async (width, theme, hosts, mode, path='/machines', state={}) => {
+      const my = {modes:Object.fromEntries(hosts.map(host=>[host,mode])), state, writes:[]}
+      const scope = host => ({...makeGroup(host,1),complete:true})
+      const {page, context, errors} = await openWorkspace(browser, {width, theme, touch:width<500, routes:{
+        '/api/v2/sync':() => ({...sync, environments:hosts.map(scope), machines:hosts.map(host=>({host,groups:[scope(host)],skillCount:2})), agents:hosts.map(host=>({...makeAgent(host),skillPolicy:my.modes[host]}))}),
+        '/api/v2/sync/skills':() => ({active:1,work:{},activity:[],machines:hosts.map(host=>({agentId:host+'-id',host,skillPolicy:my.modes[host],online:true,lastSeen:now,waiting:[],failed:[],
+          state:my.modes[host] === 'legacy' ? my.state[host] || 'ok' : my.modes[host]}))}),
+        '/api/v2/sync/skills/compare':() => library({add:['one']}),
+        '/api/v2/sync/skills/policy':r => {
+          const {agentId, expected, policy} = r.postDataJSON()
+          my.writes.push([agentId, expected, policy])
+          my.modes = {...my.modes,[agentId.replace(/-id$/,'')]:policy}
+          return {policy}
+        },
+      }})
+      await page.clock.install()
+      await page.goto(base+path)
+      await expect(page.locator('[data-row]')).toHaveText(hosts)
+      await page.clock.pauseAt(Date.now()+60000)
+      const card = host => page.getByRole('article',{name:host,exact:true})
+      return {my, page, context, errors, card,
+        rows:names => expect(page.locator('[data-row]')).toHaveText(names),
+        row:host => page.locator(`[data-row="${host}"]`),
+        poll:() => page.clock.runFor(5000),
+        select:host => card(host).getByRole('combobox',{name:'Skill mode'}),
+        // Chooses a mode on the machine's Skills tab and saves it with Enter.
+        save:async (host, mode, button='Save skill mode') => {
+          await openMachine(card(host),'Skills')
+          await card(host).getByRole('combobox',{name:'Skill mode'}).selectOption(mode)
+          const go = card(host).getByRole('button',{name:button,exact:true})
+          await expect(go).toBeEnabled()
+          await go.press('Enter')
+        },
+        // The saved machine is still the open one, its receipt can be read and the focus is on the button.
+        still:async (host, receipt) => {
+          await expect(card(host).getByRole('status').filter({hasText:receipt})).toBeVisible()
+          await expect(card(host).getByRole('button',{name:'Save skill mode'})).toBeFocused()
+        },
+        shot:async name => { if (shots) await page.screenshot({fullPage:true,path:shots+'/fleet-'+name+'-'+width+'-'+theme+'.png'}) },
+      }
+    }
+    const follows = host => `Saved. ${host} follows your library from its next check-in.`
+    for (const [width, theme] of [[390,'dark'],[1440,'light']]) {
+      // From the last row, in the order that puts what needs a look first.
+      {
+        const {my, page, context, errors, card, rows, poll, save, still, shot} = await fleet(width, theme, ['alpha','bravo','charlie'], 'scan-only')
+        try {
+          await save('charlie','legacy','Follow library')
+          await expect(card('charlie').locator('.status')).toHaveText(/^Follow library\s*Starts at the next check-in\.$/)
+          await still('charlie', follows('charlie'))
+          await rows(['alpha','bravo','charlie'])
+          await expect(page.getByText(/not confirmed|needs? a look/i)).toHaveCount(0)
+          await shot('saved')
+          my.state.charlie = 'installing'
+          await poll()
+          await expect(card('charlie').locator('.status')).toHaveText('Installing skills…')
+          await still('charlie', follows('charlie'))
+          await rows(['alpha','bravo','charlie'])
+          // What the person asks for themselves settles the list, the open machine with it.
+          await page.getByLabel('Search machines').fill('bravo')
+          await rows(['bravo'])
+          await page.getByLabel('Search machines').fill('')
+          await rows(['charlie','alpha','bravo'])
+          expect(my.writes).toEqual([['charlie-id','scan-only','legacy']])
+          expect(errors).toEqual([])
+        } finally { await context.close() }
+      }
+      // Under a filter the saved machine no longer matches: it stays until it is closed, and the focus goes to the row in its place.
+      {
+        const {my, page, context, errors, card, rows, row, poll, save, still, shot} = await fleet(width, theme, ['alpha','bravo','charlie'], 'scan-only', '/machines?show=policy')
+        try {
+          await save('alpha','legacy','Follow library')
+          await expect(card('alpha').locator('.status')).toHaveText(/^Follow library/)
+          await still('alpha', follows('alpha'))
+          await rows(['alpha','bravo','charlie'])
+          await shot('filtered')
+          await poll()
+          await expect(card('alpha').locator('.status')).toHaveText('Skills in sync')
+          await still('alpha', follows('alpha'))
+          await rows(['alpha','bravo','charlie'])
+          await page.keyboard.press('Escape')
+          await rows(['bravo','charlie'])
+          await expect(row('bravo')).toBeFocused()
+          expect(my.writes).toEqual([['alpha-id','scan-only','legacy']])
+          expect(errors).toEqual([])
+        } finally { await context.close() }
+      }
+      // Leaving Follow library from a lower row; then the setting is changed elsewhere, and back.
+      {
+        const {my, context, errors, card, rows, poll, select, save, still} = await fleet(width, theme, ['alpha','bravo','charlie'], 'legacy')
+        try {
+          await save('charlie','scan-only')
+          await expect(card('charlie').locator('.status')).toHaveText(/^Scan only/)
+          await still('charlie', 'Saved. No files changed by this setting.')
+          await rows(['alpha','bravo','charlie'])
+          await poll()
+          await still('charlie', 'Saved. No files changed by this setting.')
+          await rows(['alpha','bravo','charlie'])
+          my.modes.charlie = 'legacy'
+          await poll()
+          await expect(select('charlie')).toHaveValue('legacy')
+          await expect(card('charlie').getByText(/^Saved\./)).toHaveCount(0)
+          await rows(['alpha','bravo','charlie'])
+          expect(my.writes).toEqual([['charlie-id','legacy','scan-only']])
+          expect(errors).toEqual([])
+        } finally { await context.close() }
+      }
+      {
+        const {my, context, errors, card, poll, select, save, still} = await fleet(width, theme, ['alpha','bravo','charlie'], 'scan-only')
+        try {
+          await save('charlie','legacy','Follow library')
+          await still('charlie', follows('charlie'))
+          my.modes.charlie = 'scan-only'
+          await poll()
+          await expect(card('charlie').locator('.status')).toHaveText(/^Scan only/)
+          await expect(select('charlie')).toHaveValue('scan-only')
+          await expect(card('charlie').getByText(/^Saved\./)).toHaveCount(0)
+          expect(errors).toEqual([])
+        } finally { await context.close() }
+      }
+      // Two machines fail while the person is choosing a mode on a third: they pass it, and the choice keeps the focus and
+      // its place in the panel.
+      {
+        const {my, page, context, errors, rows, row, poll, select} = await fleet(width, theme, ['alpha','bravo','charlie','delta','echo'], 'legacy')
+        try {
+          await page.setViewportSize({width,height:500})
+          await openMachine(page.getByRole('article',{name:'charlie',exact:true}),'Skills')
+          await select('charlie').focus()
+          await select('charlie').selectOption('backup-only')
+          const panel = page.locator('.split-detail .panel')
+          const scrolled = await panel.evaluate(el => { el.scrollTop = 60; return el.scrollTop })
+          expect(scrolled).toBe(width > 1200 ? 60 : 0) // under its row on a phone, where the page scrolls
+          my.state = {delta:'failed',echo:'failed'}
+          await poll()
+          await rows(['delta','echo','charlie','alpha','bravo'])
+          await expect(select('charlie')).toBeFocused()
+          await expect(select('charlie')).toHaveValue('backup-only')
+          expect(await panel.evaluate(el => el.scrollTop)).toBe(scrolled)
+          await row('bravo').click()
+          await rows(['delta','echo','alpha','charlie','bravo'])
+          await expect(row('bravo')).toBeFocused()
+          await expect(row('bravo')).toHaveAttribute('aria-expanded','true')
+          expect(my.writes).toEqual([])
+          expect(errors).toEqual([])
+        } finally { await context.close() }
+      }
+      // The panel's first machine, opened by the page and not used, leaves with its status. The one used after it stays, even when the first is back.
+      if (width > 1200) {
+        const {my, page, context, errors, card, rows, row, poll, select} = await fleet(width, theme, ['alpha','bravo'], 'legacy', '/machines?show=attention', {alpha:'failed',bravo:'failed'})
+        try {
+          await expect(row('alpha')).toHaveAttribute('aria-expanded','true')
+          my.state = {bravo:'failed'}
+          await poll()
+          await rows(['bravo'])
+          await openMachine(card('bravo'),'Skills')
+          await select('bravo').focus()
+          my.state = {alpha:'failed',bravo:'failed'}
+          await poll()
+          await rows(['bravo','alpha'])
+          await expect(row('bravo')).toHaveAttribute('aria-expanded','true')
+          await expect(select('bravo')).toBeFocused()
           expect(errors).toEqual([])
         } finally { await context.close() }
       }

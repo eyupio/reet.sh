@@ -11,7 +11,8 @@
     { id: 'follow-core', name: 'Follow Core', detail: 'Review the versions chosen under Core skills. Saving the mode is preview only; adding a skill needs a separate confirmation.' },
     { id: 'legacy', name: 'Follow library', detail: 'Install and update your Active skills, and take off Archived or Deleted ones, if the machine lets reet change its skills.' },
   ] as const
-  /** As long as the server takes a machine's report (contentobs.FreshMillis). */
+  /** As long as the server takes a machine's report (contentobs.FreshMillis). The page counts from its own read, so a scan
+   *  that was nearly this old then can be up to 10 minutes old when saved from. */
   const FRESH_MS = 5 * 60_000
   const FOLD = 8
   let { agentId, host, policy, hostsVMs, canWrite, accounts, onsaved }:
@@ -19,7 +20,7 @@
   let choice = $state<SkillPolicy>()
   let selected = $derived(choice ?? policy)
   let saving = $state(false)
-  let saved = $state('')
+  let saved = $state<{ policy: SkillPolicy; text: string }>()
   let error = $state('')
   let stale = $state(false)
   let detail = $derived(selected === 'backup-only' && !accounts ? 'Private copies require a signed-in account.' : options.find(option => option.id === selected)?.detail)
@@ -37,7 +38,8 @@
   let heading = $state<HTMLHeadingElement>()
   let againButton = $state<HTMLButtonElement>()
   // How long the page has had it, as this clock can be off from the server's.
-  const blocked = $derived(look && followBlocked(host, look, now - readAt > FRESH_MS))
+  // After a refused save only a reload helps, so nothing about the scan is said to be in the way.
+  const blocked = $derived(look && !stale ? followBlocked(host, look, now - readAt > FRESH_MS) : undefined)
   const why = $derived(reading || !look && !failed ? 'Looking at what is there…' : failed ? `Couldn't read what is on ${host}. Try again.` : blocked?.why ?? '')
   const again = $derived(failed ? 'Try again' : blocked?.again ? 'Check again' : '')
   const lines = $derived(look?.library.state === 'compared' && look.preview.access !== 'needs-update' ? followLines(look.library) : [])
@@ -76,7 +78,7 @@
     if (!canWrite || saving || stale || selected === policy || following && why) return
     const next = selected
     saving = true
-    saved = ''
+    saved = undefined
     error = ''
     try {
       const response = await req('/api/v2/sync/skills/policy', {
@@ -85,7 +87,7 @@
       const result = await response.json() as { policy: SkillPolicy }
       onsaved(result.policy)
       choice = undefined
-      saved = next === 'legacy' ? `Saved. ${host} follows your library from its next check-in.` : 'Saved. No files changed by this setting.'
+      saved = { policy: result.policy, text: next === 'legacy' ? `Saved. ${host} follows your library from its next check-in.` : 'Saved. No files changed by this setting.' }
     } catch (e) {
       stale = !(e instanceof ApiError) || e.status === 409 || e.status === 404
       error = e instanceof ApiError && e.status === 403
@@ -110,7 +112,7 @@
         <select value={selected} aria-describedby={detailID} disabled={saving || stale}
           onchange={event => {
             choice = event.currentTarget.value as SkillPolicy
-            saved = ''
+            saved = undefined
             error = ''
             look = undefined
             failed = false
@@ -139,7 +141,7 @@
               </div>
             {/each}
             <p>{look.library.replace.length ? 'A copy whose files already match is left as it is. ' : ''}Replaced and removed files are kept on {host} for 30 days.</p>
-            <p>This names skills only. A file or folder there without a SKILL.md is moved aside and kept too if it has the name of a skill you have, archived or deleted.</p>
+            <p>This names skills only. A file or folder there without a SKILL.md is moved aside and kept too if it has the same name as one of your Active, Archived or Deleted skills.</p>
             {#if hostsVMs}<p>Its VMs take this mode too. They are not in this list.</p>{/if}
             <p>{host} must also let reet change its skills. If it does not yet, run this there:</p>
             <p class="command"><code>reet agent allow-apply on</code> <CopyButton compact text="reet agent allow-apply on" label="Copy command" /></p>
@@ -152,11 +154,11 @@
         </div>
       {/if}
       <div class="controls">
-        <button class="btn" type="submit" aria-disabled={selected === policy || saving || stale || following && !!why} aria-describedby={following ? `${detailID}-why` : undefined}>{saving ? 'Saving…' : following ? 'Follow library' : 'Save skill mode'}</button>
+        <button class="btn" type="submit" aria-disabled={selected === policy || saving || stale || following && !!why} aria-describedby={stale ? `${detailID}-error` : following ? `${detailID}-why` : undefined}>{saving ? 'Saving…' : following ? 'Follow library' : 'Save skill mode'}</button>
         {#if following && again}<button class="btn" type="button" bind:this={againButton} onclick={() => looks++}>{again}</button>{/if}
       </div>
-      {#if error}<p class="error" role="alert">{error}</p>{/if}
-      <p class="receipt" role="status">{saved}</p>
+      {#if error}<p class="error" role="alert" id={`${detailID}-error`}>{error}</p>{/if}
+      <p class="receipt" role="status">{saved?.policy === policy ? saved.text : ''}</p>
     </form>
   {:else}
     <p><strong>{options.find(option => option.id === policy)?.name}.</strong> {detail}</p>

@@ -10,7 +10,9 @@
 
   let { groups, report, agentId, host, policy, hostsVMs, canWrite, accounts, onpolicy, timeZone, dateFormat, oncopy }:
     { groups: SyncEnvironment[]; report?: SyncMachine; agentId?: string; host: string; policy?: SkillPolicy; hostsVMs: boolean; canWrite: boolean; accounts: boolean; onpolicy: () => void; timeZone: string; dateFormat: string; oncopy?: (group: SyncEnvironment) => void } = $props()
+  // What was saved here, until the page's own read says something else than before it: from then on that read is right.
   let changed = $state<{ agentId: string; policy: SkillPolicy; previous: SkillPolicy }>()
+  $effect(() => { if (changed && changed.previous !== policy) changed = undefined })
   let mode = $derived(changed && changed.agentId === agentId && changed.previous === policy ? changed.policy : policy)
   let followsLibrary = $derived(!mode || mode === 'legacy')
 </script>

@@ -212,6 +212,68 @@ func TestAStageIsNotStartedOnAnAgentThatCannotReachItsSkill(t *testing.T) {
 	}
 }
 
+// A microVM sends no inventory, so its reach is read from its skills report: a
+// stage starts in one that has the skill in its agent's own folder, and is told
+// what to do, which is not to open Skills, where no VM is shown, in one that
+// does not.
+func TestAStageInAVMIsJudgedByTheVMsSkillsReport(t *testing.T) {
+	f := launchAPIFixture(t, startCaps())
+	host, err := f.srv.s.agentMachine(f.uid, f.agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The machine under the VM has it; the VM is judged for itself.
+	installOnMachine(t, f, host, "opencode", "big-audit")
+	vm := enrolTestVM(t, f.st, f.uid, f.agent.ID)
+	f.connect(t, vm, startCaps())
+	report := func(folder, state string) {
+		t.Helper()
+		entries := []store.SkillReportEntry{{Folder: folder, Name: "big-audit", State: state, Digest: strings.Repeat("a", 64)}}
+		if err := f.st.RecordSkillReportFor(f.uid, vm.ID, store.SkillReport{Version: "v1", Entries: entries}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := func() error {
+		t.Helper()
+		_, _, err := outcomeStarter{f.srv.s}.StartOutcomeSession(t.Context(), f.uid, gaffer.OutcomeLaunch{AgentID: vm.ID, RequestID: terminalbroker.ID(), Title: "Review", Tool: "opencode", Dir: "/tmp", Trust: true, Prompt: "Review the code.", InstalledSkills: []string{"big-audit"}})
+		return err
+	}
+	want := "big-audit is not installed for OpenCode on " + vm.Host + " yet. Try again in a moment. If it is still not there, run reet agent vm prepare on " + host + " and start a new outcome."
+	for _, c := range []struct{ what, folder, state string }{
+		{"no report yet", "", ""},
+		{"only in the shared folder, which an OpenCode chat does not read", "~/.agents/skills", "installed"},
+		{"an install that failed", "~/.config/opencode/skills", "failed"},
+	} {
+		if c.folder != "" {
+			report(c.folder, c.state)
+		}
+		if err := start(); err == nil || err.Error() != want {
+			t.Fatalf("%s:\n got %v\nwant %s", c.what, err, want)
+		}
+	}
+	if sent := f.sent(); len(sent) != 0 {
+		t.Fatalf("something was sent to the VM: %+v", sent)
+	}
+	report("~/.config/opencode/skills", "installed")
+	if err := start(); err != nil {
+		t.Fatalf("a VM that reported the skill: %v", err)
+	}
+	if sent := f.sent(); len(sent) != 1 || sent[0].Tool != "opencode" {
+		t.Fatalf("sent: %+v", sent)
+	}
+	// An Archived skill does not count, though the VM still has its copy.
+	items, err := f.st.LibraryFor(f.uid)
+	if err != nil || len(items) != 1 {
+		t.Fatal(items, err)
+	}
+	if err := f.st.SetSkillStatusFor(f.uid, []string{items[0].ID}, store.SkillArchived, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := start(); err == nil || err.Error() != want {
+		t.Fatalf("an Archived skill:\n got %v\nwant %s", err, want)
+	}
+}
+
 // pendingStageOutcome is an outcome on the fixture's machine whose review
 // stage is still to come and is run by tool.
 func pendingStageOutcome(t *testing.T, f *launchAPI, id, tool string, held ...skillbuddy.Skill) store.GafferOutcome {
@@ -304,9 +366,14 @@ func TestAMatchedLargeSkillIsAttachedOnlyWhereItsAgentCanReadIt(t *testing.T) {
 	if code, _, raw := f.do(t, f.cookie, "PUT", "/api/v2/profile/skill-preferences", string(body)); code != 200 {
 		t.Fatalf("pin: %d %s", code, raw)
 	}
+	project, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: f.agent.ID, Dir: "/work/export"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	plan := func() []gaffer.OutcomeSession {
 		sessions := []gaffer.OutcomeSession{{Title: "Export", Prompt: "Add the export endpoint.", Criteria: []string{"It exports."}, Stages: []gaffer.OutcomeStageInput{{Kind: "code"}, {Kind: "review"}, {Kind: "pr"}}}}
-		f.srv.s.resolveStageSkills(f.uid, "Export the data", sessions, stageWhere{host: f.agent.Host, tool: "claude"})
+		// As a start does: the project names its machine by id.
+		f.srv.s.resolveStageSkills(f.uid, "Export the data", sessions, f.srv.s.outcomeWhere(f.uid, project.ID, "claude"))
 		return sessions
 	}
 	verifyOf := func(sessions []gaffer.OutcomeSession) gaffer.OutcomeStageInput {

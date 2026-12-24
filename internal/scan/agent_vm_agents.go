@@ -50,8 +50,10 @@ set -eu
 sudo npm install --global @openai/codex @agentclientprotocol/codex-acp@` + acpagent.CodexAdapterVersion + `
 command -v codex codex-acp
 `},
+	// OpenCode makes its settings folder when it first runs, here as root, and reet puts skills only where it is.
 	{"opencode", `#!/bin/sh
 set -eu
+mkdir -p "$HOME/.config/opencode"
 sudo npm install --global ` + agentsoftware.OpenCodePackage + `@` + agentsoftware.OpenCodeReviewedVersion + `
 command -v opencode
 `},

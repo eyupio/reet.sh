@@ -47,8 +47,11 @@ only for a stage whose agent reads it on that machine: Claude Code from its own
 skills folder, Codex and Cline from the shared `.agents` folder, OpenCode from
 its own. Otherwise the row and the refusal say `<name> is not installed for
 <agent> on <machine> yet. Open Skills to see that machine's progress, then try
-again.` A stage run by Google Antigravity, or another agent reet does not yet
-check, cannot use one. A pin is attached when the plan is approved, before the
+again.` In a reet microVM the skills it last reported are what counts, and the
+sentence says to try again in a moment, or to make the machine's template again
+with `reet agent vm prepare`: a template made before 24 December 2026 has no
+skills folder for OpenCode. A stage run by Google Antigravity, or another agent
+reet does not yet check, cannot use one. A pin is attached when the plan is approved, before the
 stage's agent is known, so the check is made again each time the stage starts,
 for the agent that starts it (after a usage failover or a stage edit too): when
 that agent cannot read the copy, nothing is sent to the machine, the stage
@@ -56,7 +59,8 @@ says why, and **Try again** works once Skills has installed it. Such a skill
 that reaches a stage by a match, a tag or the crew's verify skills, rather than
 a pin, is attached only where the agent that will start the stage already reads
 it on the outcome's machine, and is otherwise left off as a skill that does not
-fit is. That agent is the stage's own, else its tier's in your crew, else the
+fit is. For pipelines in microVMs that is the machine that hosts them, as the
+microVMs are not made yet; each is checked for itself when a stage starts. That agent is the stage's own, else its tier's in your crew, else the
 outcome's. A pathway or the crew's verify skills can be saved with such a
 skill: the start checks whether it can be read. The pathway editor's skill
 shelf lists it, counting the few hundred bytes of the line that names its

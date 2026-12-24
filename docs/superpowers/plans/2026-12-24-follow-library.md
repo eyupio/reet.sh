@@ -64,7 +64,7 @@ as `Library LibraryFollow` with `json:"library"`. The lists are never null and a
 - A folder with no scope in a report that did arrive is empty. A report arrived when the grant's `receipt` is set or any scope row of this machine exists.
 - `State`: `paused` when the machine is paused; `not_reported` when no report arrived, or a present scope's inventory was superseded (`inventory_revision` differs); `stale` past `contentobs.FreshMillis`; `incomplete` when any of the four present scopes or its inventory is not complete; else `compared`.
 - `Replace`: an Active skill, with content, of which one of the folders holds a copy that is not exactly its digest (an unreadable copy counts), or holds two copies whose names differ only in case. Never for `synced` in the `claude` folder.
-- `Add`: an Active skill, with content, that is not in `Replace` and that the `agents` folder does not hold.
+- `Add`: an Active skill, with content, that is not in `Replace` and that a folder the pass would write to does not hold: always `agents`; `claude` and `opencode` when the report has that scope (their agent is there, see `agentHome` in `reconcile_roots.go`); `cursor` when its scope holds at least one skill (the pass never makes that folder, and an empty scope may mean it does not exist). Never for `synced` in the `claude` folder.
 - `Remove`: a name in the desired state's removals that any of the folders holds.
 - `Leave`: names (folded, each once) in the folders that neither the Active list nor the removals speak for.
 
@@ -97,6 +97,8 @@ as `Library LibraryFollow` with `json:"library"`. The lists are never null and a
   - "Replaced and removed files are kept on {host} for 30 days."
   - "{host} must also let reet change its skills. If it does not yet, run this there:" and `reet agent allow-apply on` with the page's copy button.
 - The button says **Follow library** then, and is off (aria-disabled, with the reason beside it) while the comparison is on its way, failed, or not `compared`. The reasons: reading "Looking at what is there…"; failed "Couldn't read what is on {host}. Try again." with a Try again button; `not_reported` and `incomplete` "reet hasn't had a full scan of {host} yet, so it can't say what would change. It scans every minute while it is connected."; `stale` "The last scan of {host} is out of date. This can be saved once it reports again."; `paused` "Sync is paused on {host}. Turn it back on first."
+- When the comparison's `preview.access` is `update` (`SkillsNeedUpdate`), the button is off with "Update reet on {host} first. This version can't follow a library." Check the constant's value in the store.
+- When the machine hosts VMs, one more line: "Its VMs take this mode too. They are not in this list." (find how the page knows a machine's VMs; a VM itself never shows the form, as today).
 - After it is saved: "Saved. {host} follows your library from its next check-in." The other modes keep "Saved. No files changed by this setting."
 - Leaving Follow library no longer warns that it can't be chosen again. It says "Saving stops changes from your library at the next check-in. The skills on {host} stay as they are."
 - The line at the top, "This does not grant permission to write files on the machine.", stays.

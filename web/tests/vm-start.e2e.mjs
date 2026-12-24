@@ -341,6 +341,36 @@ try {
    expect(errors).toEqual([])
   } finally { await context.close() }
  }
+ // The held request is refused, as the machine has lost its agent meanwhile. The form has the other agent then, with that agent's
+ // own model, and the next press starts it so.
+ {
+  let answer = {status:502, json:{error:'bad gateway'}}
+  const {page, context, dialog, listed, machines, posts, errors} = await open({width:1440, theme:'light', extra:{}, known:[{...site, defaultTool:'claude', defaultModel:'opus'}], starts:{onpost:() => answer}})
+  try {
+   await pick(dialog, 'fp-site')
+   const model = dialog.getByRole('button', {name:/^Model:/})
+   await expect(model).toHaveAccessibleName('Model: opus')
+   await say(dialog)
+   await start(dialog).click()
+   await expect(again(dialog)).toBeFocused()
+   for (const machine of [listed[0], machines[0]]) machine.capabilities.tools = ['codex']
+   const reads = page.waitForResponse(response => response.url().endsWith('/api/v2/terminal/machines'))
+   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+   await reads
+   await expect(model).toHaveAccessibleName('Model: opus')
+   answer = undefined
+   await again(dialog).click()
+   await expect(status(dialog)).toHaveText("That agent isn't installed on that machine.")
+   await expect(dialog.getByRole('combobox', {name:'Agent', exact:true})).toHaveValue('codex')
+   await expect(model).toHaveAccessibleName('Model: Agent default')
+   await start(dialog).click()
+   await onItsPage(page, dialog, posts)
+   const first = post({...own, where:'machine', dir:site.dir, projectId:'fp-site', base:'develop', model:'opus'})
+   expect(posts).toEqual([first, first, {...first, tool:'codex', model:undefined}])
+   expect(posts[1].requestId).toBe(posts[0].requestId)
+   expect(errors).toEqual([])
+  } finally { await context.close() }
+ }
  // reet let go of that start before the next press: it is said, with the way to Sessions. What is started after that is another
  // start, which the person asks for.
  {

@@ -3825,8 +3825,8 @@ try {
     await expect(line).toHaveCount(0)
     expect(desks.get('desk-prod').doc.tabs).toHaveLength(4)
     console.log('ok - A start from a desk that fails says so')
-    // Another desk is opened while two still start: they are read no more, so that reet tells the person what becomes of them, and
-    // the desk that is opened says where they will be. Neither desk gets a tab for them.
+    // Another desk is opened while one start waits for an answer and one goes on: they are read no more, so that reet tells the
+    // person what becomes of them, and the desk that is opened says how each stood. Neither desk gets a tab for them.
     const theirs = []
     for (const words of ['Sweep the logs', 'Tidy the readme']) {
       await page.getByRole('button', { name: 'New tab' }).click()
@@ -3842,10 +3842,12 @@ try {
       await expect(page.getByRole('heading', { name: to, level: 1 })).toBeVisible()
     }
     const reads = [], read = request => { if (request.method() === 'GET' && theirs.some(id => request.url().endsWith(`/starts/${id}`))) reads.push(request.url()) }
+    starts.step(theirs[0], { state: 'paused', steps: stepsAt('code', { state: 'paused', names: ['machine', 'code', 'agent'] }), pause: { kind: 'skills', sentence: 'Its skills had not arrived.', until: now + 7200000 } })
+    await expect(page.getByRole('status').filter({ hasText: '“Sweep the logs” needs an answer before it goes on.' })).toBeVisible()
     await goTo('prod deploy', 'split desk')
     page.on('request', read)
-    const left = page.getByRole('status').filter({ hasText: 'is still starting. It will be in Sessions.' })
-    await expect(left).toHaveText([/^“Sweep the logs” is still starting\. It will be in Sessions\. Open it/, /^“Tidy the readme” is still starting\. It will be in Sessions\. Open it/])
+    const left = page.getByRole('status').filter({ hasText: /is still starting|needs an answer/ })
+    await expect(left).toHaveText([/^“Sweep the logs” needs an answer before it goes on\. Open it/, /^“Tidy the readme” is still starting\. It will be in Sessions\. Open it/])
     expect(await left.getByRole('link', { name: 'Open it' }).evaluateAll(all => all.map(link => link.getAttribute('href')))).toEqual(theirs.map(id => `/sessions?view=terminal&agent=${agent}&start=${id}`))
     await left.first().getByRole('button', { name: 'Dismiss' }).click()
     await expect(left).toHaveCount(1)

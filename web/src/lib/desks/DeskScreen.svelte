@@ -538,6 +538,7 @@
   let agentStarts = $state<SessionStart[]>([])
   // Those that still ran when the desk before this one was left.
   let leftStarts = $state<SessionStart[]>([])
+  const standing = (start: SessionStart, going: string) => start.state === 'paused' ? `“${start.title}” needs an answer before it goes on.` : going
   function agentStarting(begun: SessionStart) {
     const id = begun.requestId, name = `“${begun.title}”`, { signal } = watching
     agentStarts = [...agentStarts, begun]
@@ -1330,8 +1331,8 @@
         <button type="button" class="btn primary" disabled={reopeningAll} aria-busy={reopeningAll || undefined} onclick={() => void reopenAll()}>{reopeningAll ? 'Reopening…' : `Reopen all (${reopenList.length})`}</button></p>
     {/if}
     {#if reopenNotice}<p class="notice done" role="status">{reopenNotice} <button type="button" class="btn quiet" onclick={() => (reopenNotice = '')}>Dismiss</button></p>{/if}
-    {#each agentStarts as start (start.requestId)}<p class="notice done" role="status">{start.state === 'paused' ? `“${start.title}” needs an answer before it goes on.` : `Starting “${start.title}”…`} <a href={startHref(start)}>Open it</a></p>{/each}
-    {#each leftStarts as start (start.requestId)}<p class="notice done" role="status">“{start.title}” is still starting. It will be in Sessions. <a href={startHref(start)}>Open it</a> <button type="button" class="btn quiet" onclick={() => (leftStarts = leftStarts.filter(item => item !== start))}>Dismiss</button></p>{/each}
+    {#each agentStarts as start (start.requestId)}<p class="notice done" role="status">{standing(start, `Starting “${start.title}”…`)} <a href={startHref(start)}>Open it</a></p>{/each}
+    {#each leftStarts as start (start.requestId)}<p class="notice done" role="status">{standing(start, `“${start.title}” is still starting. It will be in Sessions.`)} <a href={startHref(start)}>Open it</a> <button type="button" class="btn quiet" onclick={() => (leftStarts = leftStarts.filter(item => item !== start))}>Dismiss</button></p>{/each}
     {#if notice}<p class="notice bad" role="alert">{notice} <button type="button" class="btn quiet" onclick={() => (notice = '')}>Dismiss</button></p>{/if}
     {#if typeAll}<p class="stripe" role="status">Typing in {typeAll.set.length} panes on this tab. Turns off when you change tab.</p>{/if}
     {#if phone && activeTab && ids.length > 1}

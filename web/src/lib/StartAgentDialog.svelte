@@ -221,8 +221,8 @@
    ? resolveLaunchDefaults({ explicitAgent: next.agent, project: projectData, account: accountDefaults, favouriteDefault: favourite, availableAgents, chosenSource: chosen })
    : next
  })
- // A new machine or agent re-resolves the model and thinking to the defaults, and starts the folder afresh: no blank select
- // and no earlier choice coming back for the wrong agent.
+ // A new machine or agent re-resolves the model and thinking to the defaults: no blank select and no earlier choice coming back
+ // for the wrong agent. The folder is the machine's, so it stays when only a new reading of that machine moves the agent.
  let choiceKey = ''
  // The resolved agent (not the raw radio) is what re-resolves: a late project or profile read that names a different
  // agent must move the choice too, not only its model.
@@ -230,14 +230,16 @@
  $effect.pre(() => {
   const key = desiredKey
   const defaults = resolvedDefaults
+  // Nothing that would change the held request is reset while it is held. What moved meanwhile is, once it is let go of.
+  if (operation) return
   untrack(() => {
-   // Nothing that would change the held request is reset while it is held.
-   if (operation) return
-   const next = rekey({ key: choiceKey, model: modelChoice, folder: folderChoice, effort }, key, { model: defaults.model, effort: defaults.effort })
+   const here = choiceKey.startsWith(agentId + '\u0000')
+   const next = rekey({ key: choiceKey, model: modelChoice, folder: folderChoice, effort }, key, { model: defaults.model, effort: defaults.effort, folder: here ? folderChoice : '' })
    if (next.key === choiceKey) return
    choiceKey = next.key
    explicitModel = false; explicitEffort = false; explicitSource = false; sourceChoice = ''; heldEffort = ''
- modelChoice = next.model; effort = next.effort ?? ''; folderChoice = next.folder; modelOther = ''; typedDir = ''; browseOpen = false
+   modelChoice = next.model; effort = next.effort ?? ''; folderChoice = next.folder; modelOther = ''
+   if (!here) { typedDir = ''; browseOpen = false }
    tool = defaults.agent
   })
  })
@@ -649,7 +651,7 @@
   edited(); void applyPromptSuggestions(result.prompt, result.unresolved)
   void tick().then(() => { promptInput?.focus(); promptInput?.setSelectionRange(out.caret, out.caret) })
  }
- function selectTool(next: string) { if (locked) return; explicitTool = next; tool = next; edited() }
+ function selectTool(next: string) { if (locked) return; explicitTool = next; tool = next; folderChoice = ''; typedDir = ''; browseOpen = false; edited() }
 
  // The project is read once for its own defaults; a failure falls back to the account and favourites.
  let projectReadSeq = 0

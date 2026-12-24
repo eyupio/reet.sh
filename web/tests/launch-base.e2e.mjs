@@ -368,7 +368,7 @@ try {
  }
 
  // Nor on another agent: the machine loses the one that was pressed for while it is asked about the base, or while the question
- // is open. Nothing starts, and the form says which agent it would be now.
+ // is open. Nothing starts, and the form says which agent it would be now. The folder that the person typed is still there.
  if (run('a wait never ends in another agent')) for (const open of [false, true]) {
   const ready = {}
   let held, answer
@@ -376,6 +376,9 @@ try {
   const dialog = await openStartAgent(page)
   const agent = dialog.getByRole('combobox',{name:'Agent',exact:true})
   await expect(agent).toHaveValue('claude')
+  await dialog.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'No project — start in a folder'})
+  await dialog.getByRole('combobox',{name:'Folder',exact:true}).selectOption({label:'Type a path…'})
+  await dialog.getByRole('textbox',{name:'Folder path',exact:true}).fill('/home/dev/store')
   await dialog.getByRole('textbox',{name:/Opening prompt/}).fill('Tidy the readme')
   if (!open) held = new Promise(resolve => { answer = resolve })
   await dialog.getByRole('button',{name:'Start',exact:true}).click()
@@ -391,7 +394,7 @@ try {
   expect([box.posts, box.confirms], 'neither a start nor a question about it').toEqual([[], open ? 1 : 0])
   await dialog.getByRole('button',{name:'Start',exact:true}).click()
   await confirm(page).getByRole('button',{name:'Start session',exact:true}).click()
-  await expect.poll(() => box.posts.map(body => body.tool)).toEqual(['codex'])
+  await expect.poll(() => box.posts.map(body => [body.tool, body.dir])).toEqual([['codex', '/home/dev/store']])
   expect(errors).toEqual([])
   await context.close()
  }

@@ -279,7 +279,7 @@ export function formOf(start: SessionStart): StartForm
 
 ### Task 10: Notes, the whole suite, a real run
 
-**Files:** `docs/terminal-launch.md` (the web form now uses the starts; the page), `docs/` pages that describe Start an agent, `changelog.d/start-an-agent-page.md`, `docs/handoffs/log/START-PAGE-3.md` (what parts 4 and 5 need: `StartSteps` with `frame="terminal"`, `standIn`, `openStart`).
+**Files:** `docs/terminal-launch.md` (the web form now uses the starts; the page), `docs/` pages that describe Start an agent, `changelog.d/start-an-agent-page.md`, `docs/handoffs/log/START-PAGE-4.md` (what parts 4 and 5 need: `StartSteps` with `frame="terminal"`, `standIn`, `openStart`).
 
 - [ ] **Step 1:** Write them.
 - [ ] **Step 2:** `npm run check`, `npm run build`, every suite in `ci-terminal-ui.txt`, `go vet ./...`, `go test ./...` in its six shards. Expected: PASS.

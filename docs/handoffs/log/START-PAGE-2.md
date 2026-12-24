@@ -32,5 +32,8 @@ Worth knowing.
 - A start has no project in the listing until its code is there, so its row is under its repository's name and moves to the
   project then. A copy of a saved project into a microVM has no repository either: `askedProjectId` is there to name it by.
 - A create on record as `failed` with the code `not_found` was not refused: that is what an observed `lost` or `ended` writes. Its
-  session stays listed beside the failed start, as it can come back.
+  session stays listed, as it can come back, and the failed start goes on naming it (`askedSession`), for the page to show one row.
+  So a session that a start names need not run: only `started` says that it did.
+- An agent's start may ask twice, the second time without the starred effort. The first, refused, is archived too when the second
+  starts.
 - The clean-up of microVMs counts every session on one as use of it, also those out of history (`newestSessionOn`).

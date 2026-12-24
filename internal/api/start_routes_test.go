@@ -702,7 +702,7 @@ func TestTheStepsOfABrowserStartOnAMachineThatIsThere(t *testing.T) {
 			if c.sentence != "" {
 				want = "failed"
 			}
-			if got.State != want || got.Code != c.code || got.Sentence != c.sentence || (got.Session != nil) != (want == "started") {
+			if got.State != want || got.Code != c.code || got.Sentence != c.sentence || (got.Session != nil) != (want == "started" || c.answer == lost) {
 				t.Errorf("the start: %+v", got)
 			}
 			steps := stepsOf(got)

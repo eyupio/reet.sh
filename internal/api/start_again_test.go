@@ -608,8 +608,10 @@ func TestAStartNamesItsSessionOnceItIsAskedFor(t *testing.T) {
 				t.Fatal("its machine never said that it has no such session")
 			}
 		}
-		if got := listed(t, b); got.RequestID != id || got.Session != nil {
+		if got := listed(t, b); got.RequestID != id {
 			t.Fatalf("the start: %+v", got)
+		} else {
+			named(t, f, got, f.agent)
 		}
 	})
 	t.Run("one that its machine refused", func(t *testing.T) {
@@ -656,7 +658,7 @@ func TestTryAgainSaysThatTheSessionBeforeIsNotRunning(t *testing.T) {
 				}
 			}
 			id = b.triedAgain(t, id, "")
-			if got := b.fails(t, id, ""); got.Uncertain || got.Session != nil || got.Sentence != over || len(f.createsSent()) != 1 {
+			if got := b.fails(t, id, ""); got.Uncertain || (got.Session != nil) != (c.became == "") || got.Sentence != over || len(f.createsSent()) != 1 {
 				t.Fatalf("the start: %+v, asked for %+v", got, f.createsSent())
 			}
 			b.starts(t, b.triedAgain(t, id, ""), f.agent)

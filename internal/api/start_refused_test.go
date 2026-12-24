@@ -136,6 +136,27 @@ func TestTheSessionOfARefusedStartIsNotListed(t *testing.T) {
 			t.Errorf("listed: %+v %v", sessions, err)
 		}
 	})
+	// Its machine refuses the starred effort, and starts it without.
+	t.Run("the first of one that started without its effort", func(t *testing.T) {
+		m := newStartMatrix(t)
+		m.starDefault(t)
+		m.mu.Lock()
+		m.reply = func(op terminalproto.Create) terminalproto.Body {
+			if op.Effort != "" {
+				return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: terminalproto.ACPEffortUnconfirmedDetail}
+			}
+			return terminalproto.SessionChanged{State: terminalproto.Running}
+		}
+		m.mu.Unlock()
+		args := map[string]any{"machine": m.agent.ID, "agent": "opencode", "where": "machine", "folder": matrixDir, "prompt": matrixPrompt}
+		out, err := startAsGafferAndWait(gaffer.WithToolCall(context.Background(), "conversation-1", "turn-1"), m.srv.s, m.uid, args)
+		if err != nil || len(m.sent()) != 2 {
+			t.Fatalf("the start: %v %v, asked for %+v", out, err, m.sent())
+		}
+		if sessions, err := m.st.TerminalSessionsFor(m.uid); err != nil || len(sessions) != 1 || sessions[0].ID != out["session"].(map[string]any)["id"] {
+			t.Errorf("listed: %+v %v, and it started %v", sessions, err, out["session"])
+		}
+	})
 	// What became of the create was not known at first. Asked for it again, its machine's refusal is on record.
 	t.Run("an uncertain one, tried again", func(t *testing.T) {
 		f := serverStarts(t, vmCloneHost{})
@@ -177,10 +198,16 @@ func TestTheSessionOfACreateThatWasNotRefusedStaysListed(t *testing.T) {
 			f := serverStarts(t, vmCloneHost{caps: func(caps *terminalproto.Capabilities) { caps.RepoClone = true }})
 			b := f.browser()
 			f.creating(answers(c.answer))
-			if got := b.startEnds(t, b.startBegins(t, f.agent, c.ask)); got.State != "failed" || got.Sentence != c.sentence {
+			got := b.startEnds(t, b.startBegins(t, f.agent, c.ask))
+			if got.State != "failed" || got.Sentence != c.sentence {
 				t.Fatalf("the start: %+v", got)
 			}
 			b.lists(t, 1, c.state)
+			if sessions, _ := b.rows(t); got.Session == nil || got.Session.ID != sessions[0].ID {
+				t.Errorf("it names %+v, and its session is %+v", got.Session, sessions)
+			}
+			b.dismissed(t, got.RequestID)
+			b.lists(t, 0, c.state)
 		})
 	}
 	t.Run("a chat that comes back", func(t *testing.T) {

@@ -707,6 +707,7 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 		failed(*out.failure)
 		return
 	}
+	s.archiveRefused(uid, launch.AgentID, launch.RequestID) // It may have started without its effort, when asked for again.
 	s.sendMessages(ctx, uid, key, out)
 }
 

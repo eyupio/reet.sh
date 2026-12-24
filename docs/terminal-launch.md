@@ -317,7 +317,7 @@ what can be done with it. Only `GET {id}` adds `launch` (the prompt and the choi
 | `POST {id}/answer` | `pause`: the question it answers, `skills` or `yolo` | 200 the start, which goes on without them | 404 `start_not_held`; 409 `pause_over` |
 | `POST {id}/retry` | `requestId`: a new id; `from`: `folder` to copy the project's folder, when `canCopy` is true. No other choice can be changed | 202 the new start, which replaces the old; 200 when the new id is held already | 404 `start_not_held`; 409 `start_restarted`, `retry_unavailable`, `images_gone`; 429 `start_limit`, `clone_limit`; 500 `server_error`; 503 `server_closing`; the checks below |
 | `POST {id}/dismiss` | | 204, also when it is not held | 409 `start_running` |
-| `POST {id}/messages` | `id`: 16 to 128 letters, digits, `-` and `_`; `text` | 200 the start; the same `id` again is the same message | 404 `start_not_held`; 409 `chat_only`, `messages_full`, `start_ended` (with the start under `start`, whose session is where to send it) |
+| `POST {id}/messages` | `id`: 16 to 128 letters, digits, `-` and `_`; `text` | 200 the start; the same `id` again is the same message | 404 `start_not_held`; 409 `chat_only`, `messages_full`, `start_ended` (with the start under `start`: once that is `started`, its session is where to send it) |
 | `PUT {id}/images/{n}` | One image, before the start is posted; `n` counts from 0 | 204 | 408 `upload_slow`; 409 `images_taken`, `start_restarted`; 413 `upload_too_large`, `images_too_large`, `images_full`; 415 `upload_type`; 429 `upload_busy`, `upload_rate_limited`; 500 `images_unkept`, `server_error` |
 | `GET {id}/images/{n}` | | 200 the image | 404 with no code |
 
@@ -388,8 +388,11 @@ told of a start that was answered, stopped, dismissed or tried again in that tim
 that started, or while the server closes. The other callers' starts tell nobody, as whoever
 asked reads how they went.
 
-`session` names the session from the moment it is asked for, so also while a start is
-`uncertain`. It is absent once nothing came of the session.
+`session` names the session from the moment it is asked for, so that the two can be shown
+as one. A `failed` start goes on naming one that its machine lost or never had, `uncertain`
+or not, so a session that is named need not run: only a `started` start says that it did. It is
+absent when the machine refused the create, and when the session ran and has ended by the
+time that Try again asks for it.
 
 When the machine refused the create, its session is taken out of history before the start
 is seen as failed, so that one refusal is one row. A session whose create the machine

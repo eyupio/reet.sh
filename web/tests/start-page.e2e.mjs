@@ -47,6 +47,7 @@ async function open(options, name, held = starts()) {
   await opened.page.goto(address(name))
   const card = opened.page.locator('.start-steps')
   await expect(card).toBeVisible()
+  await opened.page.evaluate(() => document.fonts.ready) // the fallback font's letters are a hair wider
   return { ...opened, ...server, card, step: (at, change) => server.step(idOf(at), change) }
 }
 const rows = card => card.locator('ol > li')

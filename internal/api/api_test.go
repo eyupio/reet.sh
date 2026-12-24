@@ -9,6 +9,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -598,6 +599,32 @@ func TestAdminStatusAndSettings(t *testing.T) {
 	}
 	if code, b := do(t, srv, "GET", "/api/events?limit=20", ""); code != 200 || !strings.Contains(b, `"action":"settings"`) {
 		t.Fatalf("settings event: %d %s", code, b)
+	}
+}
+
+// A save refused for its number of days changes none of the switches it carried.
+func TestARefusedAdminSettingsSaveChangesNothing(t *testing.T) {
+	srv := newSrv(t, deadFetcher(t), "")
+	settings := func() map[string]any {
+		t.Helper()
+		var status struct{ Settings map[string]any }
+		code, b := do(t, srv, "GET", "/api/admin/status", "")
+		if code != 200 || json.Unmarshal([]byte(b), &status) != nil || len(status.Settings) == 0 {
+			t.Fatalf("status: %d %s", code, b)
+		}
+		return status.Settings
+	}
+	before := settings()
+	in := map[string]any{"instanceName": "Half saved", "pruneServerEnvironmentsDays": 3651}
+	for _, key := range []string{"refreshEnabled", "topicsEnabled", "linkListsEnabled", "rollupIndividual"} {
+		in[key] = before[key] != true
+	}
+	body, _ := json.Marshal(in)
+	if code, b := do(t, srv, "PATCH", "/api/admin/settings", string(body)); code != 400 {
+		t.Fatalf("not refused: %d %s", code, b)
+	}
+	if after := settings(); !reflect.DeepEqual(before, after) {
+		t.Fatalf("a refused save changed the settings:\nbefore %v\nafter  %v", before, after)
 	}
 }
 

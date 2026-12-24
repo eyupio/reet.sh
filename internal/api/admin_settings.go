@@ -103,6 +103,11 @@ func (s *server) adminSettings(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
+	// Checked before anything is saved: a refused save changes nothing.
+	if in.PruneDays != nil && (*in.PruneDays < 0 || *in.PruneDays > 3650) {
+		writeErrCode(w, 400, errInvalidArgument, "pruneServerEnvironmentsDays", "choose 0 to 3650 days", "0 turns automatic pruning off.")
+		return
+	}
 	detail := map[string]any{}
 	if in.RefreshEnabled != nil {
 		value := "0"
@@ -150,10 +155,6 @@ func (s *server) adminSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.PruneDays != nil {
 		days := *in.PruneDays
-		if days < 0 || days > 3650 {
-			writeErrCode(w, 400, errInvalidArgument, "pruneServerEnvironmentsDays", "choose 0 to 3650 days", "0 turns automatic pruning off.")
-			return
-		}
 		if err := s.st.SetSetting("prune_server_environments_days", strconv.Itoa(days)); err != nil {
 			writeErr(w, 500, err.Error())
 			return

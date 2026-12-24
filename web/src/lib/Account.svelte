@@ -568,7 +568,7 @@
   {:else if section === 'machines'}
     <EnvironmentSync {canWrite} accounts {startConnect} timeZone={profile.timezone} dateFormat={profile.dateFormat} onsignedout={onerror} />
   {:else if section === 'sync'}
-    <p>Machines follow your library automatically. <a href="/sync">View sync status</a>.</p>
+    <p>Active skills go on machines that follow your library. <a href="/sync">View sync status</a>.</p>
   {:else if section === 'tokens'}
     {#if !canWrite}
       <p class="muted">Viewer accounts cannot create API tokens.</p>

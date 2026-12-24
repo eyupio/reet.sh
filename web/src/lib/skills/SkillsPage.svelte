@@ -129,22 +129,18 @@
 
   // The machines that need a look and what the rest are doing, as the server counts it over every skill: a deleted one
   // still coming off has left the list but not the machines.
-  // A paused machine is left alone, and said so beside the rest; "No machines yet" only when there are none at all.
+  // A paused machine is left alone, and said so beside the rest; "No machine follows your library" only when none would.
   const paused = $derived(pausedSentence(page.work))
   const sync = $derived.by(() => {
     const work = page.work
     const stuck = !!(work.needsUpdate || work.needsNewerController)
-    if (!work.failed && !work.updating && !stuck && page.machines === 0) return paused ? { text: paused, tone: 'off' } : { text: 'No machines yet', tone: 'off' }
+    if (!work.failed && !work.updating && !stuck && page.machines === 0) return paused ? { text: paused, tone: 'off' } : { text: 'No machine follows your library', tone: 'off' }
     const main = syncSentence(work)
     const text = paused ? `${main}${/[.…]$/.test(main) ? '' : '.'} ${paused}` : main
     return { text, tone: work.failed || stuck ? 'bad' : work.updating ? 'work' : 'ok' }
   })
 
-  const lede = $derived((page.machines === 0
-    ? 'Everything Active goes on each machine you connect. Archive a skill to keep it here and off your machines. Delete it to remove it from reet.'
-    : page.machines === 1
-      ? 'Everything Active is on your machine. Archive a skill to take it off and keep it here. Delete it to remove it from reet.'
-      : `Everything Active is on all ${page.machines} of your machines. Archive a skill to take it off them and keep it here. Delete it to remove it from reet.`)
+  const lede = $derived('Everything Active goes on each machine that follows your library. Archive a skill to keep it here and off your machines. Delete it to remove it from reet.'
     + (paused ? ` ${paused.slice(0, -1)}, so reet leaves ${(page.work.paused ?? 0) > 1 ? 'their' : 'its'} skills as they are.` : ''))
 
   const newHosts = $derived([...new Set(page.newOnMachines.flatMap(n => n.copies.map(c => c.host)))])
@@ -477,7 +473,7 @@
     try {
       const out = await write(() => useMachineVersion(row.id, from.agentId))
       if (out.publicProblem) page.setRow(row.id, { publicProblem: out.publicProblem })
-      say(`Asked ${from.host} for its version of ${row.name}. It goes to machines using Existing sync once it arrives.`)
+      say(`Asked ${from.host} for its version of ${row.name}. It goes to machines that follow your library once it arrives.`)
       readUntilLanded(row.id, from.agentId)
     } catch (e) {
       refuse(e)
@@ -514,7 +510,7 @@
     } catch (e) {
       refuse(e)
     }
-    say(updated ? (page.machines ? `Updated ${row.name} from its original · going to machines using Existing sync` : `Updated ${row.name} from its original.`) : `${row.name} already matches its original.`)
+    say(updated ? (page.machines ? `Updated ${row.name} from its original · going to machines that follow your library` : `Updated ${row.name} from its original.`) : `${row.name} already matches its original.`)
     void read(page.tab, true)
   }
 
@@ -580,7 +576,7 @@
       addInput = ''
       say(!added.created && added.status === 'archived' ? `${added.name} is in your library as Archived. Restore it to put it back on your machines.`
         : !added.created ? `${added.name} is already in your library.`
-        : page.machines ? `Added ${added.name} · going to machines using Existing sync` : `Added ${added.name} to your library.`)
+        : page.machines ? `Added ${added.name} · going to machines that follow your library` : `Added ${added.name} to your library.`)
       await read(page.tab)
       void read(other(page.tab), true)
     } catch (err) {

@@ -55,10 +55,12 @@ creates a shared skills folder on a blank machine, and one for an installed Clau
 remain open.
 
 A new machine starts in **Scan only**: reet lists the skills it finds there and
-installs none. To put skills on it, add them to **Skills → Core skills**, set the
-machine to **Follow Core** and confirm them there. A skill you write stays in reet
-until you switch on **On my machines**; machines using **Existing sync** then
-install it, and its later versions, by themselves. See
+installs none. To put your library on it, open it on **Machines** and choose
+**Follow library** on its **Skills** tab, which first says what it would change. To
+put only chosen skills there, add them to **Skills → Core skills**, set the machine
+to **Follow Core** and confirm them. A skill you write stays in reet until you
+switch on **On my machines**; machines that follow your library then install it,
+and its later versions, by themselves. See
 [Sync skills between machines](sync-skills-between-machines.md).
 
 Adding `--terminal` to that command also lets the site start sessions on the

@@ -362,7 +362,7 @@ try {
       await expect(page.locator('main').getByRole('alert')).toHaveCount(0)
       await rows(page).filter({ hasText: 'code-review' }).click()
       await expect(machines(page)).toBeChecked()
-      await expect(card(page)).toContainText('Goes on machines using Existing sync')
+      await expect(card(page)).toContainText('Goes on machines that follow your library')
       await words(page).fill('# Still works\n')
       await press(page, 'Save and update public page').click()
       await expect(bar(page)).toContainText('Published')
@@ -372,54 +372,54 @@ try {
     }
   }
 
-  // A machine that is added starts in Scan only, so on a new instance none installs a skill by itself. The switch says so
+  // A machine that is added starts in Scan only, so on a new instance none follows the library. The switch says so
   // wherever it is on, and the way on, in a new tab so that no words are lost.
   if (run('no machine follows')) {
-    const line = first => `No machine installs skills by itself yet: new machines start in Scan only. ${first} Core skills, then confirm the install on a machine set to Follow Core.`
+    const line = first => `No machine follows your library yet: new machines start in Scan only. ${first} Machines, then choose Follow library on a machine's Skills tab.`
     const says = (scope, first) => expect(scope.locator('.on-machines p, .switch p').first()).toContainText(line(first))
-    const core = scope => scope.getByRole('link', { name: 'Core skills' })
+    const way = scope => scope.locator('.switch').getByRole('link', { name: 'Machines' })
     const server = serve({ following: 0 })
     const { context, page, errors } = await open(server)
     await page.goto(`${base}/hosting?new`)
     await words(page).fill('Sweep.')
     await expect(card(page)).toContainText('Stays in reet until you switch this on')
-    await expect(core(page)).toHaveCount(0)
+    await expect(way(page)).toHaveCount(0)
     await machines(page).click()
-    await says(page, 'Save it, add it to')
-    await expect(core(page)).toHaveAccessibleDescription('Opens in a new tab')
-    const [tabOfIts] = await Promise.all([context.waitForEvent('page'), core(page).click()])
-    expect(tabOfIts.url()).toBe(`${base}/skills#core-skills`)
+    await says(page, 'Save it, open')
+    await expect(way(page)).toHaveAccessibleDescription('Opens in a new tab')
+    const [tabOfIts] = await Promise.all([context.waitForEvent('page'), way(page).click()])
+    expect(tabOfIts.url()).toBe(`${base}/machines`)
     await tabOfIts.close()
     await expect(words(page)).toHaveValue('Sweep.')
     await fill(page, 'tidy', 'Use it on Fridays.')
     await press(page, 'Save draft').click()
     await expect(bar(page)).toContainText('Saved just now')
-    await says(page, 'Add it to')
+    await says(page, 'Open')
     await expect(machines(page)).toBeChecked()
     // The dialog, whose switch is on for a first publish.
     await press(page, 'Publish…').click()
     const { ask, on } = inDialog(page, 'tidy')
     await expect(on).toBeChecked()
-    await says(ask, 'Publish it, add it to')
-    await expect(core(ask)).toHaveAttribute('target', '_blank')
+    await says(ask, 'Publish it, open')
+    await expect(way(ask)).toHaveAttribute('target', '_blank')
     await on.click()
     await expect(on).toHaveAccessibleDescription('Leave it off your machines')
-    await expect(core(ask)).toHaveCount(0)
+    await expect(way(ask)).toHaveCount(0)
     await page.keyboard.press('Escape')
     await expect(ask).toHaveCount(0)
     await machines(page).click()
     await expect(card(page)).toContainText('Saved in reet, not on your machines')
-    await expect(core(page)).toHaveCount(0)
+    await expect(way(page)).toHaveCount(0)
     await machines(page).click()
-    await says(page, 'Add it to')
+    await says(page, 'Open')
     // A row has room for less.
     await page.goto(`${base}/hosting`)
     await expect(row(page, 'tidy')).toContainText('No machine installs it by itself')
     await page.goto(`${base}/hosting?import`)
     await expect(card(page)).toContainText('Saved in reet, not on your machines')
     await machines(page).click()
-    await says(page, 'Import them, add them to')
-    await expect(core(page)).toHaveAttribute('href', '/skills#core-skills')
+    await says(page, 'Import them, open')
+    await expect(way(page)).toHaveAttribute('href', '/machines')
     expect(errors).toEqual([])
     await context.close()
 
@@ -428,7 +428,7 @@ try {
     const failed = await open(serve({ following: 0, skills: [written('release-notes', { status: 'active' })], health: { 'release-notes': { ...at('fetch-failed'), reason } } }))
     await failed.page.goto(`${base}/hosting?edit=release-notes`)
     await expect(card(failed.page)).toContainText(reason)
-    await expect(core(failed.page)).toHaveCount(0)
+    await expect(way(failed.page)).toHaveCount(0)
     await failed.context.close()
 
     // While the number is not known, or some machine does install it, there is no such claim.
@@ -436,19 +436,19 @@ try {
       const quiet = await open(serve({ answers }))
       await quiet.page.goto(`${base}/hosting?new`)
       await machines(quiet.page).click()
-      await expect(machines(quiet.page)).toHaveAccessibleDescription('Goes on machines using Existing sync once it is saved')
+      await expect(machines(quiet.page)).toHaveAccessibleDescription('Goes on machines that follow your library once it is saved')
       await quiet.page.goto(`${base}/hosting?import`)
       await machines(quiet.page).click()
-      await expect(machines(quiet.page)).toHaveAccessibleDescription('Every skill you import goes on machines using Existing sync')
+      await expect(machines(quiet.page)).toHaveAccessibleDescription('Every skill you import goes on machines that follow your library')
       await quiet.context.close()
     }
 
-    // One is paused, or it or reet needs an update: the way on is not to leave Existing sync, so nothing sends the person there.
+    // One is paused, or it or reet needs an update: it follows already, so nothing sends the person to choose it.
     for (const waiting of ['paused', 'needsUpdate', 'needsNewerController']) {
       const held = await open(serve({ following: 0, work: { ...noWork, [waiting]: 1 } })), of = held.page
       await of.goto(`${base}/hosting?new`)
       await machines(of).click()
-      await expect(card(of)).toContainText('Goes on machines using Existing sync once it is saved')
+      await expect(card(of)).toContainText('Goes on machines that follow your library once it is saved')
       await fill(of, 'tidy', 'Use it on Fridays.')
       await words(of).fill('Sweep.')
       await press(of, 'Save draft').click()
@@ -459,10 +459,10 @@ try {
       await machines(of).click()
       await expect(card(of).getByRole('status')).toHaveText('· No machine installs it by itself')
       await press(of, 'Publish…').click()
-      await expect(inDialog(of, 'tidy').on).toHaveAccessibleDescription('Install it on machines using Existing sync')
+      await expect(inDialog(of, 'tidy').on).toHaveAccessibleDescription('Install it on machines that follow your library')
       await of.goto(`${base}/hosting?import`)
       await machines(of).click()
-      await expect(card(of).getByRole('status')).toHaveText('Every skill you import goes on machines using Existing sync')
+      await expect(card(of).getByRole('status')).toHaveText('Every skill you import goes on machines that follow your library')
       expect(held.errors).toEqual([])
       await held.context.close()
     }
@@ -471,8 +471,8 @@ try {
     for (const theme of ['light', 'dark']) {
       const phone = await open(serve({ following: 0, skills: [written('release-notes', { status: 'active' })] }), { width: 390, height: 844, theme, touch: true })
       await phone.page.goto(`${base}/hosting?edit=release-notes`)
-      await says(phone.page, 'Add it to')
-      expect((await core(phone.page).boundingBox()).height).toBeGreaterThanOrEqual(44)
+      await says(phone.page, 'Open')
+      expect((await way(phone.page).boundingBox()).height).toBeGreaterThanOrEqual(44)
       expect(await phone.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
       expect(phone.errors).toEqual([])
       await phone.context.close()
@@ -1489,7 +1489,7 @@ try {
     await expect(ask).toContainText('Anyone can read and install the instructions and 1 file.')
     await expect(ask).toContainText('You can unpublish it at any time.')
     await expect(on).toBeChecked()
-    await expect(on).toHaveAccessibleDescription('Install it on machines using Existing sync')
+    await expect(on).toHaveAccessibleDescription('Install it on machines that follow your library')
     // Left by the button, by Escape and by ✕: nothing is sent, and the focus is back where it was.
     for (const leave of [() => ask.getByRole('button', { name: 'Keep as a draft' }).click(), () => page.keyboard.press('Escape'), () => ask.getByRole('button', { name: /^Close/ }).click()]) {
       await as.fill('sam')
@@ -1783,7 +1783,7 @@ try {
     await settled(page)
     await expect(ask.getByRole('button', { name: 'Publishing…' })).toBeVisible()
     await expect(on).toBeChecked()
-    await expect(ask).toContainText('Install it on machines using Existing sync')
+    await expect(ask).toContainText('Install it on machines that follow your library')
     gate.release()
     await expect(ask).toHaveCount(0)
     await expect(card(page)).toContainText('On all 3 machines')

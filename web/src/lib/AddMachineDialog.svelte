@@ -201,7 +201,7 @@
   <div>
    <p class="eyebrow" data-shell-aside>Machines</p>
    <h2 id={titleId}>{reenrol ? `Enrol ${reenrol} again` : 'Add a machine'}</h2>
-   <p class="lede" data-shell-aside>{reenrol ? 'Give it a key of its own. Its name and history stay as they are.' : 'Connect once. Reet brings your skill library to this machine and keeps it up to date.'}</p>
+   <p class="lede" data-shell-aside>{reenrol ? 'Give it a key of its own. Its name and history stay as they are.' : 'Connect once. It starts in Scan only, so its skills stay as they are until you choose a mode on its Skills tab.'}</p>
   </div>
   <button type="button" class="btn" onclick={close} aria-label="Close" data-shell-close>Close <Icon name="x" size={14} /></button>
  </header>

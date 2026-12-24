@@ -268,7 +268,7 @@ backup to preserve accounts, lists, teams and sync references.
 }
 
 // syncRemoved is what reet sync says now that machines follow the library.
-const syncRemoved = "reet sync has been removed. Every connected machine now follows your library: archive or restore skills on the Skills page, and machines follow."
+const syncRemoved = "reet sync has been removed. Archive or restore skills on the Skills page, and machines that follow your library keep up."
 
 // printVersion answers the agent update protocol probe before the ordinary
 // version line. The probe lets a newer agent know whether a target build can

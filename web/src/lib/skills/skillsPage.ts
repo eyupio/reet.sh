@@ -48,7 +48,7 @@ export function healthLine(h: SkillHealth, status?: SkillRow['status']): { text:
 
 /**
  * How many machines install Active skills by themselves now, or null when none does but one would: its sync is paused, or it
- * or reet needs an update. Leaving Existing sync for Core is no way on for that one.
+ * or reet needs an update. That one follows already, so nothing sends the person to choose it.
  */
 export const followers = ({ machines, work }: { machines: number; work: MachineWork }): number | null =>
   machines || (work.paused || work.needsUpdate || work.needsNewerController ? null : 0)
@@ -103,7 +103,7 @@ export function toastText(action: 'archived' | 'deleted' | 'restored' | 'kept', 
     case 'restored':
       return `Restored ${what} · going back on ${machines(machineCount)}`
     case 'kept':
-      return `Kept ${what} · going to machines using Existing sync`
+      return `Kept ${what} · going to machines that follow your library`
   }
 }
 

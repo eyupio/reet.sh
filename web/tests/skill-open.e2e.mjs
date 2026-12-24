@@ -335,15 +335,15 @@ try {
  if (run('publish, no machine follows')) {
   const t = await nameless('', 'seo-cluster', {machines:0})
   await expect(t.on).toBeChecked()
-  await expect(t.on).toHaveAccessibleDescription(/^No machine installs skills by itself yet: .* Publish it, add it to Core skills/)
-  await expect(t.ask.getByRole('link', {name:'Core skills'})).toHaveAttribute('href', '/skills#core-skills')
+  await expect(t.on).toHaveAccessibleDescription("No machine follows your library yet: new machines start in Scan only. Publish it, open Machines, then choose Follow library on a machine's Skills tab.")
+  await expect(t.ask.getByRole('link', {name:'Machines'})).toHaveAttribute('href', '/machines')
   await t.on.click()
   await expect(t.on).toHaveAccessibleDescription('Leave it off your machines')
   expect(t.errors).toEqual([])
   await t.context.close()
-  // One that is paused would, once it is resumed: nothing sends the person away from Existing sync.
+  // One that is paused would, once it is resumed: it follows already, so nothing sends the person to choose it.
   const held = await nameless('', 'seo-cluster', {machines:0, work:{...noWork, paused:1, pausedHost:'ThinkPad'}})
-  await expect(held.on).toHaveAccessibleDescription('Install it on machines using Existing sync')
+  await expect(held.on).toHaveAccessibleDescription('Install it on machines that follow your library')
   await held.context.close()
   passed.push('publish, no machine follows')
  }
@@ -649,12 +649,12 @@ try {
   const box = page.getByRole('textbox', {name:'SKILL.md'})
   await expect(box).toHaveValue(md)
   await expect(page.getByText('scripts/run.sh')).toBeVisible()
-  await expect(page.locator('.panel-head .hint')).toHaveText('Saving makes a new version. It goes on machines using Existing sync. The version before stays in its history.')
+  await expect(page.locator('.panel-head .hint')).toHaveText('Saving makes a new version. It goes on machines that follow your library. The version before stays in its history.')
   await box.fill(md + 'Keep clusters small.\n')
   await page.getByRole('button', {name:'Save', exact:true}).click()
   // The save is a success; the public page that could not follow is a warning of its own, never inside the success.
   const good = page.locator('.notice.good')
-  await expect(good).toHaveText('Sorted. Saved seo-cluster. It goes on machines using Existing sync. The version before stays in its history.')
+  await expect(good).toHaveText('Sorted. Saved seo-cluster. It goes on machines that follow your library. The version before stays in its history.')
   const warn = page.locator('.item-editor .notice.warn').filter({hasText:'The public page still shows the version before: it needs a description.'})
   await expect(warn).toBeVisible()
   // Each notice wears its tone: green for done, amber for a warning, red for a refusal, in the app's own colours.
@@ -740,7 +740,7 @@ try {
   // Cancel posts nothing and gives focus back.
   await putBack.click()
   let dialog = page.getByRole('dialog', {name:'Put back the version from 3 Nov?'})
-  await expect(dialog).toContainText('It goes to machines using Existing sync; the current version stays in history.')
+  await expect(dialog).toContainText('It goes to machines that follow your library; the current version stays in history.')
   await dialog.getByRole('button', {name:'Cancel'}).click()
   await expect(dialog).toHaveCount(0)
   await expect(putBack).toBeFocused()
@@ -756,7 +756,7 @@ try {
   await expect(versions.getByRole('listitem').first()).toContainText('Current')
   await expect(versions.getByRole('listitem').nth(1)).toContainText('Edited 12 Nov')
   await expect(versions.getByRole('listitem').nth(1).getByRole('button', {name:'Put back the version from 12 Nov'})).toBeVisible()
-  await expect(detail.getByRole('status').filter({hasText:'Put back the version'})).toHaveText('Put back the version from 3 Nov. Every machine gets it when it next checks in.')
+  await expect(detail.getByRole('status').filter({hasText:'Put back the version'})).toHaveText('Put back the version from 3 Nov. Machines that follow your library get it when they next check in.')
   // A refusal says why beside the history, and the history is read again.
   w.restoreAnswer = {status:409, json:{error:'The skill changed since you opened it. Open it again to see its history now.'}}
   const reads = w.gets.filter(g => g[0] === 'history').length
@@ -778,7 +778,7 @@ try {
   for (const [status, machines, ask, done] of [
    ['archived', 3, 'It stays off your machines; it goes on them when you restore it. The current version stays in history.', 'Put back the version from 3 Nov. It stays off your machines until you restore it.'],
    ['active', 0, 'The current version stays in history.', 'Put back the version from 3 Nov.'],
-   ['active', 3, 'It goes to machines using Existing sync; the current version stays in history.', 'Put back the version from 3 Nov. Every machine gets it when it next checks in.'],
+   ['active', 3, 'It goes to machines that follow your library; the current version stays in history.', 'Put back the version from 3 Nov. Machines that follow your library get it when they next check in.'],
   ]) {
    const {context, page, errors, w} = await open({edit: w => { w.machines = machines; w.rows = w.rows.map(r => r.id === 'item-seo-cluster' ? {...r, status} : r) }})
    if (status === 'archived') await page.getByRole('tab', {name:/^Archived/}).click()

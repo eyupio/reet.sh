@@ -67,7 +67,7 @@ Every account, including viewers, has its own **MCP access** section:
 | --- | --- |
 | Enable / pause all access | Enables or blocks OAuth, bearer credentials and browser tools for your account. |
 | Read only | Search your skills, Archived ones included, with personal notes, tags, inventories, accessible lists and recent activity. |
-| Read & manage | Also add skills, archive, restore or delete them, edit notes and tags, create personal lists and add list skills. Archiving or deleting a skill takes it off every machine. |
+| Read & manage | Also add skills, archive, restore or delete them, edit notes and tags, create personal lists and add list skills. Archiving or deleting a skill takes it off every machine that follows your library. |
 | Pause / resume a client | Blocks or restores that connection without changing its credential. |
 | Manage | Rename a connection, reduce its permissions, or change a manual token's expiry. Manual bearer permissions can also be increased within the account's role; reconnect OAuth clients to renew authorization. |
 | Replace token | Invalidates a manual bearer's old secret immediately and shows one replacement. OAuth clients reconnect through their own sign-in flow. |
@@ -480,11 +480,12 @@ machine is asked anything, and no path, command or session text is included. It 
 and changes nothing.
 
 `reet_get_sync_status` says whether each enrolled machine has caught up with your library: one row per machine with
-its state, the skills that failed there with the reason, and those still waiting, plus the skills found on a machine
-that are not in your library yet (`new_on_machines`). It changes nothing. `reet_sync_action` acts on what it shows:
+its state (for one that does not follow the library, its mode: `scan-only`, `backup-only` or `follow-core`), the skills
+that failed there with the reason, and those still waiting, plus the skills found on a machine that follows the library
+and not in your library yet (`new_on_machines`). It changes nothing. `reet_sync_action` acts on what it shows:
 `action: "retry"` asks one machine (`agent_id`) to try the named failed skills again, `keep` makes skills found on a
-machine Active (installed on every machine) and `archive` makes them Archived (removed from the machines, with a
-backup). A refusal carries the controller's own sentence.
+machine Active (installed on every machine that follows the library) and `archive` makes them Archived (removed from
+those machines, with a backup). A refusal carries the controller's own sentence.
 
 `reet_forget_machine` removes a machine by its exact name, from `reet_list_machines` or `reet_list_environments`: it
 deletes its scan reports and ends its enrolment, so it stops receiving skills until it is enrolled again. It is a dry
@@ -497,17 +498,17 @@ with open sessions is refused unless `force: true`.
 ## Active, Archived and Delete
 
 A skill in your library is **Active**, on every machine that follows the
-library, or **Archived**, kept in reet and on no machine.
+library, or **Archived**, kept in reet and off those machines.
 
 | Tool | What happens on your machines |
 | --- | --- |
 | `reet_list_skills` | Nothing. `status: "active"` or `"archived"` narrows the list, and each skill carries its `status`. A skill with no shelf entry, such as one you wrote and never published, is listed by its library id, with no likes, tags or machines, so a filter on those leaves it out. |
 | `reet_list_archived` | Nothing. Lists Archived skills, each with its library `id`, its `shelfId` (its ID in `reet_list_skills`, where it has one) and `counts` of Active and Archived skills. Its `name` is the skill's folder name, the name machines know it by; `reet_list_skills` shows the display name. |
-| `reet_update_skill` | `status: "archived"` takes the skill off every machine, and each machine keeps a backup for 30 days. `status: "active"` installs it on every machine again. Likes and notes change nothing on machines. |
-| `reet_restore_skill` | Makes an Archived skill Active: it is installed on every machine again. |
+| `reet_update_skill` | `status: "archived"` takes the skill off every machine that follows the library, and each keeps a backup for 30 days. `status: "active"` installs it on them again. Likes and notes change nothing on machines. |
+| `reet_restore_skill` | Makes an Archived skill Active: it is installed again on every machine that follows the library. |
 | `reet_bulk_update_skills` | The same as `reet_update_skill`, for up to 500 skills, with a dry run. An archived skill reet has no copy of is copied in first, as on the Skills page. |
-| `reet_remove_skill` | Deletes the skill: it is removed from every machine, and each machine keeps a backup for 30 days. |
-| `reet_add_skill` | A new skill is Active and installed on every machine, unless `status: "archived"`. |
+| `reet_remove_skill` | Deletes the skill: it is removed from every machine that follows the library, and each keeps a backup for 30 days. |
+| `reet_add_skill` | A new skill is Active and installed on every machine that follows the library, unless `status: "archived"`. |
 
 `reet_update_skill`, `reet_restore_skill` and `reet_remove_skill` take a skill's
 ID from `reet_list_skills` or its library `id` from `reet_list_archived`.
@@ -521,11 +522,11 @@ Delete.
 **Removed tools.** `reet_list_ignored` and `reet_unignore_skill` are gone with
 the ignore list: use `reet_list_archived` and `reet_restore_skill`, since a skill
 you don't want on your machines is now Archived. `reet_list_sync_targets` is
-gone with saved sync plans: every connected machine follows the library, so read
-`reet_list_skills` with `status` instead. Calling a removed tool fails as an
-unknown tool. `reet_list_skills` and `reet_bulk_update_skills` take `status` in
-place of `stage`, and `reet_update_skill` takes `status` in place of `used` and
-`bookmarked`. `reet_remove_skill` no longer takes `ignore`. Skill replies still carry
+gone with saved sync plans: a machine that follows the library gets
+what is Active, so read `reet_list_skills` with `status` instead. Calling a removed
+tool fails as an unknown tool. `reet_list_skills` and `reet_bulk_update_skills` take
+`status` in place of `stage`, and `reet_update_skill` takes `status` in place of
+`used` and `bookmarked`. `reet_remove_skill` no longer takes `ignore`. Skill replies still carry
 `bookmarked` and `used` for the JSON backup; read `status`.
 
 Environment reports can be deleted or merged by ID. Deletes and merges default

@@ -49,7 +49,7 @@ reet agent enroll --env home-lab --allow-apply
 reet agent run
 ```
 
-`--allow-apply` is optional. It lets reet install and remove skills on this machine so it follows your library. Without it, the machine still reports its skills and nothing on it is changed.
+`--allow-apply` is optional. It lets reet install and remove skills on this machine. A new machine starts in Scan only, so nothing changes until you choose **Follow library** on its **Skills** tab in **Machines**. Without it, the machine still reports its skills and nothing on it is changed.
 
 Run `reet agent run` under the machine's normal process supervisor if it should survive logout. `reet agent status` shows whether it is reporting.
 

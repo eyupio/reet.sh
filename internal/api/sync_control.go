@@ -61,7 +61,7 @@ func (s *server) registerSyncControl(mux *http.ServeMux) {
 
 // syncEngineRemoved answers a route of the removed job-based sync.
 func syncEngineRemoved(w http.ResponseWriter, _ *http.Request) {
-	writeErr(w, http.StatusGone, "This was part of the old sync, which is gone: every machine follows your library. Make a skill Active or Archived on the Skills page, and see each machine on the Sync page.")
+	writeErr(w, http.StatusGone, "This was part of the old sync, which is gone: machines that follow your library keep up by themselves. Make a skill Active or Archived on the Skills page, and see each machine on the Sync page.")
 }
 func (s *server) updateSyncAgent(w http.ResponseWriter, r *http.Request) {
 	var in struct {

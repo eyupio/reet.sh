@@ -1,0 +1,62 @@
+## FOLLOW-LIBRARY-1: A machine can be set to follow your library (24 December 2026)
+
+**Why:** Every new machine starts in Scan only, and nothing let a person choose the mode that installs their library. It
+was called Existing sync, was offered only to machines already in it, and could not be chosen again after leaving it. The
+rest of reet went on saying that every machine follows the library. This is the
+[plan](../../superpowers/plans/2026-12-24-follow-library.md), from the
+[design](../../superpowers/specs/2026-12-24-follow-library-design.md).
+
+**What a person gets:**
+
+- **Follow library** in a machine's skill mode, on its Skills tab in Machines, for any machine and as often as they like.
+- Before it can be saved, the page says how many skills it would add there, and names the ones it would replace or take
+  off. The button stays off, with the reason above it, until a recent complete scan has been read.
+- The words everywhere else say "machines that follow your library", and what to do when none does. The switch in Write a
+  skill now sends a person to Machines, not to Core skills.
+
+**What changed on the server:**
+
+- `PATCH /api/v2/sync/skills/policy` accepts `legacy`, the stored value of the mode. The value keeps its name, so there is
+  no migration. New machines still start as `scan-only`.
+- `GET /api/v2/sync/skills/compare` also answers `library`: a `state` (`compared`, `not_reported`, `incomplete`, `stale`
+  or `paused`), `reportedAt`, the names under `add`, `replace` and `remove` (each with its reason), and how many it would
+  `leave`. It is worked out by `libraryFollow` in `internal/store/store_skill_compare.go`, for the four folders the
+  machine's own pass goes through.
+- A content report with no folders leaves one row that names no folder (agent and project are empty). Without it a
+  machine with no skills folder looked as if it had never reported.
+
+**Worth knowing:**
+
+- `machines` on the Skills page counts the machines that follow the library, not all of them. So do "On all 3 machines" on
+  a skill's row and the question Add all asks.
+- **New on a machine** lists only what machines that follow the library reported.
+- The words for MCP tools are in `mcp/src/server.ts`. `internal/api/mcp_tools.json` and `docs/cli-reference.md` are
+  generated; do not edit them by hand.
+- An unreadable copy of an Active skill is listed under Replace, though the machine leaves it alone if its files match.
+
+**Limits:** what the list can't tell a person, as the guide says too, under
+[What Follow library does first](../../sync-skills-between-machines.md#what-follow-library-does-first):
+
+- A file, or a folder without a `SKILL.md`, is in no scan. If it has the name of a skill in the library, archived or
+  deleted, it is moved to the kept copies without being named.
+- A broken link in any skills folder a machine scans, a project's included, stops its report. The state is `incomplete`
+  and the mode can't be chosen until the link is mended.
+- A host's VMs take its mode and are not in its list. The page says so.
+
+**Left for later:**
+
+- A skill folder with an invisible character in its name makes the connector refuse its whole report. This is older than
+  this change.
+- Naming files without a `SKILL.md`, and getting past a broken link, both need a change to the connector.
+- "Sync on" stands beside a Scan only machine on Sync. The switch only pauses, so it reads oddly there.
+
+**Checked:** `go vet ./...`; all of `internal/store`, `internal/api`, `internal/scan`, `internal/setup`,
+`internal/cliui`, `cmd/...`, `scripts` and `web`; a real server and a real agent going from Scan only to Follow library and back
+(`FollowsTheLibrary` in `internal/scan`); the MCP tests; every web unit test and `svelte-check`; the strict docs build and
+its link check. On the built page: `machine-skill-review`, `machines-fleet`, `core-skills`, `machine-import`,
+`machine-vm-host`, `write-skill`, `skill-open`, `skill-card`, `skills-new`, `skills-prune`, `first-skills`, `community`,
+`lists`, `chat`, `terminal-organisation`, `sync-page`, `add-machine`, `first-machine`, `account-profile`, `session-board`, `navigation`,
+`supporting-nav` and `empty-states`. The changed places were looked at 390 px dark and 1440 px light.
+
+**Not checked:** the other browser suites, Safari, Firefox, a real phone, a screen reader, and the page against a real
+machine with a large library.

@@ -1050,7 +1050,7 @@ try {
   await page.goto(`${base}/skills`)
   let chip = page.locator('main .sync-chip')
   await expect(chip).toHaveText('Sync is paused on ThinkPad.')
-  await expect(page.getByText('No machines yet')).toHaveCount(0)
+  await expect(page.getByText('No machine follows your library')).toHaveCount(0)
   await expect(page.locator('main .lede')).toContainText('Sync is paused on ThinkPad')
   expect(errors).toEqual([])
   await context.close()

@@ -9,7 +9,7 @@ Usage: install.sh [--version VERSION] [--dir DIRECTORY] [--server URL --name NAM
 Install reet for Linux or macOS (amd64 or arm64) from GitHub Releases.
   --version VERSION  Install a specific release, e.g. v1.2.3 or dev (default: REET_VERSION or latest)
   --dir DIRECTORY    Install directory (default: REET_INSTALL_DIR or ~/.local/bin)
-  --server URL       Connect to this Reet site and enable shared-library sync
+  --server URL       Connect to this Reet site; a new machine starts in Scan only
   --name NAME        Machine name on that site (required with --server)
   --terminal         Also let this site start sessions on this machine (needs tmux 3.2 or newer)
 
@@ -164,7 +164,7 @@ quote "$install_dir/reet"
 printf ' --version\n\nConnect to an existing site: open Machines on that site, then Connect a machine.\nHost your own site: run reet install --mode native (user service), or --mode compose (Docker).\nFor an existing managed server, use reet upgrade for future updates.\n'
 printf '\nConnect a machine and set up its terminal with: reet agent terminal setup\nThe wizard checks tmux 3.2+, local shell consent and native services. Initial reet install and upgrade also offer connection setup in interactive sessions.\n'
 if [ -n "$server_url" ]; then
-  printf '\nConnecting %s to %s and enabling skill sync…\n' "$machine_name" "$server_url"
+  printf '\nConnecting %s to %s…\n' "$machine_name" "$server_url"
   connect_machine() {
     "$install_dir/reet" configure --url "$server_url" --version "$requested_version"
     "$install_dir/reet" agent enroll --server "$server_url" --env "$machine_name" --if-needed --skip-terminal-setup
@@ -211,5 +211,5 @@ if [ -n "$server_url" ]; then
   else
     connect_machine
   fi
-  printf '\nConnected. Your skill library syncs after the first scan and stays up to date.\n'
+  printf '\nConnected. To choose what reet does with skills on this machine, open its Skills tab in Machines.\n'
 fi

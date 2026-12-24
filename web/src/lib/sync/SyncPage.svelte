@@ -14,8 +14,8 @@
   import { REMOVE_MACHINE_BODY } from '../machines'
   import { activityText, ago, agoInText, andList, differingOwnCopy, groupActivity, ledeText, machineLine, pageSentence, reachText } from './syncPage'
 
-  // Sync: one sentence for every machine, a row per machine and what the machines did lately. Each machine follows the
-  // library unless it is paused; the switch is the only choice a machine has. A machine that failed a skill offers Retry,
+  // Sync: one sentence for every machine, a row per machine and what the machines did lately. A machine set to Follow
+  // library does so unless it is paused; the mode is chosen on Machines. A machine that failed a skill offers Retry,
   // which asks it to try again on its next poll. A machine below the skills protocol is offered the update it needs;
   // one newer than this controller can only wait for the controller. All skill work follows the shared library.
   let { canWrite, accounts = false, timeZone = '', dateFormat = 'locale', onsignedout }: { canWrite: boolean; accounts?: boolean; timeZone?: string; dateFormat?: string; onsignedout?: (e: unknown) => void } = $props()
@@ -263,7 +263,7 @@
         {:else}
           <div class="first">
             <p class="first-title">Start with your first machine.</p>
-            <p class="empty">Connect one and your Active skills go on it, and come off it when you archive them.</p>
+            <p class="empty">Connect one, then choose Follow library on its Skills tab in Machines. Your Active skills go on it, and come off it when you archive them.</p>
             {#if canWrite}<a class="btn primary" href="/machines#add-machine">Add a machine</a>{/if}
           </div>
         {/if}

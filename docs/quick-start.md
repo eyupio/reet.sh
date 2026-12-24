@@ -89,7 +89,7 @@ Someone who already has sessions never sees the guide.
 
 - **Bring some order**
 
-    [Sync skills between machines](sync-skills-between-machines.md): every machine follows your library.
+    [Sync skills between machines](sync-skills-between-machines.md): choose which machines follow your library.
 
 - **Keep the work separate**
 

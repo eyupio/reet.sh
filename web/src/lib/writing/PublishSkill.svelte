@@ -104,7 +104,7 @@
       <li>Anyone can read and install the instructions{files === null ? ' and the files with them' : files ? ` and ${files}\u00a0${files === 1 ? 'file' : 'files'}` : ''}.</li>
       <li>You can unpublish it at any time.</li>
     </ul>
-    <OnMachines {on} {busy} words={on ? 'Install it on machines using Existing sync' : 'Leave it off your machines'} alone={on && following === 0 ? 'Publish it, add it to' : ''} onchange={onanswer} />
+    <OnMachines {on} {busy} words={on ? 'Install it on machines that follow your library' : 'Leave it off your machines'} alone={on && following === 0 ? 'Publish it, open' : ''} onchange={onanswer} />
     {#if username && problem}<p class="bad" role="alert">{problem}</p>{/if}
     <div class="foot" data-shell-foot>
       <button type="button" class="btn quiet" disabled={busy} onclick={oncancel}>{cancelLabel}</button>

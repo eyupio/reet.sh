@@ -344,13 +344,13 @@
   const on = $derived(turning || !skill ? wanted : skill.status === 'active')
   const machineWords = $derived.by(() => {
     if (refused) return refused
-    if (!skill) return on ? 'Goes on machines using Existing sync once it is saved' : 'Stays in reet until you switch this on'
+    if (!skill) return on ? 'Goes on machines that follow your library once it is saved' : 'Stays in reet until you switch this on'
     if (turning) return on ? 'Switching on…' : 'Coming off your machines…'
     if (line?.text) return `${MARKS[line.tone]} ${line.text}`
-    return on ? 'Goes on machines using Existing sync' : 'Saved in reet, not on your machines'
+    return on ? 'Goes on machines that follow your library' : 'Saved in reet, not on your machines'
   })
   // What went wrong with it, or is under way, is said first.
-  const alone = $derived(on && following === 0 && !refused && !turning && (!line?.text || line.tone === 'off') ? (skill ? 'Add it to' : 'Save it, add it to') : '')
+  const alone = $derived(on && following === 0 && !refused && !turning && (!line?.text || line.tone === 'off') ? (skill ? 'Open' : 'Save it, open') : '')
   async function turn(to: boolean) {
     const status = to ? 'active' : 'archived'
     turning = true

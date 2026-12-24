@@ -62,7 +62,7 @@ Enroll a machine and manage its local agent.
 
 - `reet agent enroll` — Enroll with a controller.
 - `reet agent status` — This machine's enrollment and daemon.
-- `reet agent run` — Report this machine's skills and follow your library; backgrounds by default.
+- `reet agent run` — Report this machine's skills, and follow your library if it is set to; backgrounds by default.
 - `reet agent start` — Start the background agent.
 - `reet agent stop` — Stop the background agent.
 - `reet agent restart` — Restart the background agent.
@@ -110,9 +110,10 @@ Read the command reference.
 
 `reet init` and `reet update` alias `install` and `upgrade`.
 
-`reet sync` and `reet agent library-import` are removed. Every connected machine
-follows your library, and a skill found on a machine appears on the Skills page
-under New on a machine. Running either one prints a line saying what replaced it.
+`reet sync` and `reet agent library-import` are removed. Machines that follow your
+library keep up by themselves, and a skill found on one of them appears on the
+Skills page under New on a machine. Running either one prints a line saying what
+replaced it.
 
 The old dashboard is removed. `reet tui` is not a command. The legacy `--tui`
 flag runs the selected CLI command and offers a return home. It does not create

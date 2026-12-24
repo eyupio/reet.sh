@@ -53,7 +53,7 @@ func TestSyncAPIAndIncompleteScan(t *testing.T) {
 	if strings.Contains(body, `"targets"`) || strings.Contains(body, `"runs"`) {
 		t.Fatalf("targets: %s", body)
 	}
-	if code, body = doClient(t, client, srv, "PUT", "/api/v2/sync", `{"sourceId":"`+source+`","targetId":"x"}`, "X-Reet-Token", "tok"); code != 410 || !strings.Contains(body, "every machine follows your library") {
+	if code, body = doClient(t, client, srv, "PUT", "/api/v2/sync", `{"sourceId":"`+source+`","targetId":"x"}`, "X-Reet-Token", "tok"); code != 410 || !strings.Contains(body, "machines that follow your library keep up by themselves") {
 		t.Fatalf("saving a sync target: %d %s", code, body)
 	}
 	res := scan("laptop", `[{"name":"invalid/name"}]`, `[]`)

@@ -380,8 +380,8 @@ three groups:
   read, shown dimmed and not insertable;
 - **New on this machine**: skills reet found there and has not kept yet. Each
   has a **Keep** button, which takes that machine's copy into your library and
-  puts it on every machine. **Review new skills on the Skills page** opens the
-  list.
+  puts it on machines that follow your library. **Review new skills on the
+  Skills page** opens the list.
 
 Which folders count depends on the agent:
 

@@ -35,15 +35,15 @@ export function andList(items: string[]): string {
 /** The page's heading: one sentence for every machine, as the Skills page's header says it. */
 export function pageSentence(work: SkillWork, machines: number, notAutoSyncing = 0): string {
   if (machines === 0) return 'No machines yet.'
-  if (notAutoSyncing === machines) return 'No machines use Existing sync.'
+  if (notAutoSyncing === machines) return 'No machine follows your library.'
   const text = syncSentence(work)
-  if (notAutoSyncing && text === 'Everything is in sync.') return 'Existing sync is up to date.'
+  if (notAutoSyncing && text === 'Everything is in sync.') return 'The machines that follow your library are up to date.'
   return /[.…]$/.test(text) ? text : `${text}.`
 }
 
 /** The page's lede: the one rule, with how many skills it puts on each machine, and a paused machine said once. */
 export function ledeText(active: number, work: SkillWork): string {
-  const rule = `Your ${active} Active ${active === 1 ? 'skill goes' : 'skills go'} onto machines using Existing sync. Archived ones come off those machines.`
+  const rule = `Your ${active} Active ${active === 1 ? 'skill goes' : 'skills go'} onto machines that follow your library. Archived ones come off those machines.`
   const paused = pausedSentence(work)
   return paused ? `${rule} ${paused.slice(0, -1)}, so reet leaves ${(work.paused ?? 0) > 1 ? 'their' : 'its'} skills as they are.` : rule
 }

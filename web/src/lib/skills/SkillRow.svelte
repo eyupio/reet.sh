@@ -44,7 +44,7 @@
   const detailId = $derived(`skill-detail-${row.id}`)
   const source = $derived(sourceLabel(row))
   const note = $derived(row.upgradedFrom === 'parked' ? 'was Parked' : row.upgradedFrom === 'removed' ? 'removed before the upgrade' : '')
-  const machinesWord = $derived(machines === 1 ? 'your machine' : `your ${machines} machines`)
+  const machinesWord = $derived(machines === 1 ? 'the machine that follows your library' : `the ${machines} machines that follow your library`)
 </script>
 
 <li class="row" class:sel={selected} class:open data-skill={row.id}>

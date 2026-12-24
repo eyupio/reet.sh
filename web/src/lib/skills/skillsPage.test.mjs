@@ -78,7 +78,7 @@ test('toastText', () => {
   assert.equal(toastText('archived', ['a', 'b'], 1), 'Archived 2 skills · coming off 1 machine')
   assert.equal(toastText('deleted', ['x'], 3), 'Deleted x · coming off 3 machines')
   assert.equal(toastText('restored', ['x'], 3), 'Restored x · going back on 3 machines')
-  assert.equal(toastText('kept', ['paseo-help'], 3), 'Kept paseo-help · going to machines using Existing sync')
+  assert.equal(toastText('kept', ['paseo-help'], 3), 'Kept paseo-help · going to machines that follow your library')
 })
 
 test('focusAfterRemoval', () => {

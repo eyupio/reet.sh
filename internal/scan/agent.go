@@ -244,7 +244,7 @@ func setAgentHeaders(h http.Header, c agentConfig, version string) {
 
 // ErrLibraryImportRemoved is what reet agent library-import says now that a
 // skill found on a machine is offered on the Skills page instead.
-var ErrLibraryImportRemoved = errors.New("reet agent library-import has been removed. Skills found on a machine now appear on the Skills page under New on a machine, where you keep or archive them.")
+var ErrLibraryImportRemoved = errors.New("reet agent library-import has been removed. Skills found on a machine that follows your library appear on the Skills page under New on a machine, where you keep or archive them.")
 
 // RunAgent enrolls a scanner-only installation and processes typed controller jobs.
 const agentUsage = "usage: reet agent enroll|set-server|follow-moves|start|stop|restart|status|run|restore|allow-apply|lock|unlock|disk-housekeeping|vm|session|terminal|service|skill [--config PATH]; run backgrounds by default; --foreground for debugging"
@@ -338,7 +338,7 @@ func runAgentInput(args []string, in io.Reader, out io.Writer, version string) e
 	servicePrefix := fs.String("service-prefix", "reet", "native service name prefix")
 	remoteStatus := fs.Bool("remote", false, "also request controller status (may wait for the network)")
 	skipTerminalSetup := fs.Bool("skip-terminal-setup", false, "skip the interactive terminal connection wizard after enrollment")
-	allow := fs.Bool("allow-apply", false, "allow reet to install and remove skills on this machine so it follows your library")
+	allow := fs.Bool("allow-apply", false, "allow reet to install and remove skills on this machine (a new machine still starts in Scan only)")
 	ifNeeded := fs.Bool("if-needed", false, "reuse an enrollment for the same site and machine (installer retries)")
 	endSessions := fs.Bool("end-sessions", false, "with lock: also end every session and chat this machine runs, and shut down its VMs")
 	again := fs.Bool("again", false, "enrol this machine again with an enrolment code, keeping every local setting (leaves a personal token behind)")
@@ -481,8 +481,8 @@ func runAgentInput(args []string, in io.Reader, out io.Writer, version string) e
 				return fmt.Errorf("enrolled but could not prepare the shared skills folder: %w", err)
 			}
 		}
-		fmt.Fprintf(out, "Enrolled %s. Private configuration: %s\nRun reet agent run --config %q to report this machine's skills and follow your library. Remote apply enabled: %t\n", c.Host, *config, *config, c.AllowApply)
-		fmt.Fprintln(out, "Your shared skill library will sync after the first scan, including skills you write in reet. New library skills follow automatically.")
+		fmt.Fprintf(out, "Enrolled %s. Private configuration: %s\nRun reet agent run --config %q to report this machine's skills. Remote apply enabled: %t\n", c.Host, *config, *config, c.AllowApply)
+		fmt.Fprintln(out, "A new machine starts in Scan only, so no skills change yet. To have it follow your library, choose Follow library on its Skills tab in Machines.")
 		if !*skipTerminalSetup {
 			OfferTerminalHostSetup(TerminalSetupOptions{Config: *config, Version: version}, in, out)
 			// A second local opt-in, asked only where the first was given.
@@ -875,7 +875,7 @@ func agentCycle(ctx context.Context, c agentConfig, config string, out io.Writer
 			result.Message, restartPath, operationErr = updateAgentBinary(ctx, config, j.ID, j.Revision, version, report)
 		}
 	default:
-		operationErr = fmt.Errorf("this agent no longer runs %q jobs: every machine follows your library, so update the controller to match this agent", j.Kind)
+		operationErr = fmt.Errorf("this agent no longer runs %q jobs; update the controller to match this agent", j.Kind)
 	}
 	if operationErr != nil {
 		result.Status = "failed"

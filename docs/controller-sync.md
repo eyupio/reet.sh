@@ -1,6 +1,6 @@
 # Reet.sh skills and enrolled machines
 
-Machines still using **Existing sync** follow the account's library: Active skills are installed, Archived skills are kept off machines, and Deleted skills are removed. The controller sends saved revisions and digests; the connector reconciles the supported home folders and reports each result. See [the everyday workflow](sync-skills-between-machines.md).
+Machines set to **Follow library** follow the account's library: Active skills are installed, Archived skills are kept off them, and Deleted skills are removed. The controller sends saved revisions and digests; the connector reconciles the supported home folders and reports each result. See [the everyday workflow](sync-skills-between-machines.md).
 
 ## Connect a machine
 
@@ -29,9 +29,16 @@ Then revoke the old personal token from **Account → API tokens** in a signed-i
 
 ## Allow local writes
 
-New enrolments start in **Scan only**, even if local `--allow-apply` was given. An enrolment you already have keeps **Existing sync** until you explicitly switch it. On **Machines**, open the machine and its **Skills** tab, then choose **Scan only**, **Backup only** (reviewed private copies, not scheduled backups), or **Follow Core** (previews the set saved under Skills → Core skills; separate confirmations can add up to eight missing skills, or update one unchanged previously installed skill with a local backup). Changing the mode applies to the next poll and does not interrupt a pass already underway, change local consent, or undo past changes. Once you leave Existing sync, it is not offered as a new mode. An older controller does not recognise these modes; turn off local skill writes before rolling back to it.
+New enrolments start in **Scan only**, even if local `--allow-apply` was given. A machine that already followed your library keeps doing so until you switch it. On **Machines**, open the machine and its **Skills** tab, then choose one of four modes:
 
-A machine using Existing sync must also consent locally to file changes. `--allow-apply` records that consent at enrollment; to change it later, run on the machine:
+- **Scan only** reports the skills there and changes none.
+- **Backup only** also lets you save reviewed private copies. These are not scheduled backups.
+- **Follow Core** previews the set saved under Skills → Core skills. Separate confirmations can add up to eight missing skills, or update one unchanged previously installed skill with a local backup.
+- **Follow library** installs, replaces and removes skills by itself. Its first pass can replace or take off skills already there: see [what Follow library does first](sync-skills-between-machines.md#what-follow-library-does-first).
+
+Changing the mode applies to the next poll. It does not interrupt a pass already underway, change local consent, or undo past changes: leaving Follow library leaves the files as they are, and you can choose it again. An older controller does not recognise these modes; turn off local skill writes before rolling back to it.
+
+A machine set to Follow library must also consent locally to file changes. `--allow-apply` records that consent at enrollment; to change it later, run on the machine:
 
 ```sh
 reet agent allow-apply status
@@ -55,7 +62,7 @@ If a machine needs an update, use its update control or the normal binary upgrad
 
 ## Recover a machine copy
 
-Removals, and replacements of a copy someone edited, are backed up under a dated `.reet-backups` directory beside each managed skills folder. An update of a copy that reet installed and nobody edited leaves no backup. Backups are retained for 30 days. List them on the machine:
+Removals, and replacements of a copy that someone edited or reet did not install, are backed up under a dated `.reet-backups` directory beside each managed skills folder. An update of a copy that reet installed and nobody edited leaves no backup. Backups are retained for 30 days. List them on the machine:
 
 ```sh
 reet agent restore --list
@@ -67,11 +74,11 @@ reet agent restore skill-name --date 2026-11-19
 
 An older job backup can also be restored with `reet agent restore --backup PATH`, using the exact path from the listing. Use the same `--config PATH` when an installation has a custom enrollment file.
 
-A local restore does not change the library. If sync remains enabled, the next reconcile follows reet again. To keep an edit across machines, adopt it with **Use this version** in the opened skill; to recover an earlier library revision, use **History → Put back**. Pause sync before investigating a local backup if you need it left in place.
+A local restore does not change the library. If the machine still follows your library, the next reconcile puts back what reet has. To keep an edit across machines, adopt it with **Use this version** in the opened skill; to recover an earlier library revision, use **History → Put back**. Pause sync before investigating a local backup if you need it left in place.
 
 ## What replaced plans and previews
 
-Existing sync has no per-machine apply prompt. Add to the library, Archive, Restore and Delete express the desired state. Lists and tags organise it. Unknown skills require **Keep** or **Archive** before they join that state.
+Follow library shows what it would do when you choose it, then has no prompt for each change. Add to the library, Archive, Restore and Delete express the desired state. Lists and tags organise it. Unknown skills require **Keep** or **Archive** before they join that state.
 
 The former per-machine pins, ownership adoption and preview APIs are retired. Historical design contracts are not instructions for the current controller. The old `reet sync` and `reet agent library-import` commands explain their replacement without changing files.
 

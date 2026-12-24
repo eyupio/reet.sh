@@ -2,7 +2,9 @@
   import type { Snippet } from 'svelte'
 
   // One source the controller reads: what it holds for the period in a line, and the rest in place under Details.
-  let { name, label = '', summary, details, open = $bindable(false), ...rest }: {
+  let { id, name, label = '', summary, details, open = $bindable(false), ...rest }: {
+    /** The heading's, for the focus to go to. */
+    id: string
     name: string
     /** What the row covers when that is not the period chosen. */
     label?: string
@@ -11,15 +13,14 @@
     open?: boolean
     [data: `data-${string}`]: unknown
   } = $props()
-  const id = $props.id()
 </script>
 
 <li class="source" {...rest}>
-  <h3>{name}{#if label}<span class="detail">{label}</span>{/if}</h3>
+  <h3 {id}>{name}{#if label}<span class="detail">{label}</span>{/if}</h3>
   <div class="summary">{@render summary()}</div>
   {#if details}
-    <button type="button" class="btn" aria-expanded={open} aria-controls={open ? id : undefined} onclick={() => (open = !open)}>Details<span class="vh"> of {name}</span></button>
-    {#if open}<div class="details" {id}>{@render details()}</div>{/if}
+    <button type="button" class="btn" aria-expanded={open} aria-controls={open ? `${id}-details` : undefined} onclick={() => (open = !open)}>Details<span class="vh"> of {name}</span></button>
+    {#if open}<div class="details" id={`${id}-details`}>{@render details()}</div>{/if}
   {/if}
 </li>
 

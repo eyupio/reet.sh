@@ -1,6 +1,7 @@
 <script lang="ts">
   // Ollama Cloud: the instance account's provider total for the period's range. Read independently of the local
   // Usage answer, so a failure there never hides it. Nothing here has a plan balance or a derived total-token line.
+  import { untrack } from 'svelte'
   import { UnauthorizedError } from './api'
   import { terminalRequest, TerminalError } from './terminal/api'
   import {
@@ -8,13 +9,14 @@
     type OllamaCloudAnswer,
   } from './ollamaCloudUsage'
   import SourceRow from './usage/SourceRow.svelte'
+  import TryAgain from './usage/TryAgain.svelte'
   import type { UsagePeriod } from './usage'
 
   let { period, dateFormat, open = $bindable(false), onsignedout }: { period: UsagePeriod; dateFormat?: string; open?: boolean; onsignedout?: (e: unknown) => void } = $props()
 
   let answer = $state<OllamaCloudAnswer | null>(null)
   let loading = $state(true)
-  let sequence = 0
+  let request: AbortController | undefined
   const range = $derived(rangeForPeriod(period))
   const used = $derived(answer?.state === 'ok' && answer.totals && answer.totals.requestCount > 0 ? answer.totals : null)
   const refused = (e: unknown) => e instanceof TerminalError && e.status === 401
@@ -26,27 +28,28 @@
       : `${tokenText(totals.inputTokens)} (${tokenText(totals.cachedInputTokens)} cached)`
   })
 
+  async function load(asked = range) {
+    request?.abort()
+    const mine = request = new AbortController()
+    loading = true
+    try {
+      const response = await terminalRequest(`/api/v2/ollama/usage?range=${asked}`, { signal: mine.signal })
+      const raw = await response.json()
+      if (!mine.signal.aborted) answer = readAnswer(raw) ?? localUnavailable(asked)
+    } catch (e) {
+      if (mine.signal.aborted) return
+      if (refused(e)) { onsignedout?.(new UnauthorizedError()); return }
+      answer = localUnavailable(asked)
+    } finally {
+      if (request === mine) loading = false
+    }
+  }
+  // Another range is another answer.
   $effect(() => {
     const asked = range
-    const mine = new AbortController()
-    const turn = ++sequence
     answer = null
-    loading = true
-    void (async () => {
-      try {
-        const response = await terminalRequest(`/api/v2/ollama/usage?range=${asked}`, { signal: mine.signal })
-        const raw = await response.json()
-        if (turn !== sequence || mine.signal.aborted) return
-        answer = readAnswer(raw) ?? localUnavailable(asked)
-      } catch (e) {
-        if (turn !== sequence || mine.signal.aborted) return
-        if (refused(e)) { onsignedout?.(new UnauthorizedError()); return }
-        answer = localUnavailable(asked)
-      } finally {
-        if (turn === sequence) loading = false
-      }
-    })()
-    return () => { mine.abort() }
+    untrack(() => void load(asked))
+    return () => request?.abort()
   })
 </script>
 
@@ -64,10 +67,11 @@
 
 <!-- An instance with no Ollama key of its own shows nothing here: the account is read on the machines, under Plan limits. -->
 {#if answer?.state !== 'no_key'}
-  <SourceRow name="Ollama Cloud" label={period === 'quarter' ? 'Last 30 days' : ''} bind:open details={used ? figures : undefined} data-ollama-cloud>
+  <SourceRow id="usage-ollama" name="Ollama Cloud" label={period === 'quarter' ? 'Last 30 days' : ''} bind:open details={used ? figures : undefined} data-ollama-cloud>
     {#snippet summary()}
       {#if used}<p>{used.requestCount.toLocaleString('en-GB')} {used.requestCount === 1 ? 'request' : 'requests'}{used.usageUsd === undefined ? '' : ` · ${spendText(used.usageUsd)}`}</p>{@render provided()}
-      {:else if answer}{@render sentence()}{@render provided()}
+      {:else if answer?.state === 'ok'}{@render sentence()}{@render provided()}
+      {:else if answer}<div class="failed">{@render sentence()}<TryAgain busy={loading} to="usage-ollama" onretry={() => void load()} /></div>
       {:else if loading}<p class="detail">Reading Ollama Cloud usage…</p>{/if}
     {/snippet}
   </SourceRow>

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { dayLabel } from '../time'
-  import { tokens, totalsOf, type UsageAnswer, type UsageDay } from '../usage'
+  import { coversLine, tokens, totalsOf, type UsageAnswer, type UsageDay } from '../usage'
 
   // The period in figures, and the tokens of each of its days. Today has one day, so it has no chart.
   let { answer, change, zone, dateFormat, longest }: {
@@ -18,13 +18,9 @@
   const days = $derived(answer.days && answer.days.length > 1 && answer.days.some(used) ? answer.days : [])
   const peak = $derived(days.reduce((most, day) => used(day) > used(most) ? day : most, days[0]))
   const middle = $derived(Math.floor(days.length / 2))
-  const figure = (day: UsageDay) => `${tokens(used(day))} ${used(day) === 1 ? 'token' : 'tokens'}`
+  // A day without a report is not a day with no use: reet may not have been counting yet.
+  const figure = (day: UsageDay) => day.reports ? `${tokens(used(day))} ${used(day) === 1 ? 'token' : 'tokens'}` : 'no reports'
   const date = (day: UsageDay) => dayLabel(day.date, 'UTC', dateFormat, true)
-  const covers = $derived([
-    `${dayLabel(answer.from, zone, dateFormat)}${answer.to - answer.from > 36 * 60 * 60_000 ? ` to ${dayLabel(answer.to - 1, zone, dateFormat)}` : ''}`,
-    zone,
-    ...(answer.since > answer.from ? [`counted since ${dayLabel(answer.since, zone, dateFormat)}`] : []),
-  ].join(' · '))
 
   let asTable = $state(false)
   // The day under the pointer, the one with the focus, and the one Tab comes back to.
@@ -94,7 +90,7 @@
       {/if}
     </div>
   {/if}
-  <p class="covers" data-usage-dates>{covers}{#if longest}<span>reet keeps reports for 90 days.</span>{/if}</p>
+  <p class="covers" data-usage-dates>{coversLine(answer, zone, dateFormat)}{#if longest}<span>reet keeps reports for 90 days.</span>{/if}</p>
 </section>
 
 <style>
@@ -110,7 +106,8 @@
   .top h2 { margin: 0; font-size: 14px; }
   .top p { margin: 0 0 0 auto; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
   .top strong { color: var(--ink); font-weight: 600; }
-  .top .btn { padding-inline: 8px; margin-right: -8px; }
+  /* Its words end where the chart does. */
+  .top .btn { margin-right: -16px; }
   .top h2:has(+ .btn) { margin-right: auto; }
   /* A finger moving along the days reads them, and up or down still scrolls the page. */
   .plot { display: flex; min-height: 150px; margin-top: 8px; border-bottom: 1px solid var(--line-strong); touch-action: pan-y; }

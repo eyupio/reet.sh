@@ -571,7 +571,7 @@
   <section class="usage" data-usage-note aria-labelledby="agents-usage-title">
     <h3 id="agents-usage-title">Usage</h3>
     <p class="muted">{PLAN_LIMITS_HELP}</p>
-    <p class="see"><a href="/usage">See all usage</a><a href={AGENT_ACCOUNTS_DOC_URL} target="_blank" rel="noopener noreferrer">Which agents reet can read<span class="vh"> (opens in a new tab)</span></a></p>
+    <p class="see"><a href="/usage?view=plans">See all usage</a><a href={AGENT_ACCOUNTS_DOC_URL} target="_blank" rel="noopener noreferrer">Which agents reet can read<span class="vh"> (opens in a new tab)</span></a></p>
   </section>
 </section>
 

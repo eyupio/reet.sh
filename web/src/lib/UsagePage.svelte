@@ -8,12 +8,13 @@
   import { machinePlans } from './planLimits'
   import { chatToolName, terminalMachines, TerminalError, usageFor } from './terminal/api'
   import {
-    GROUPINGS, PERIODS, VIEW_SECTIONS, agentPlans, changeWords, keepPeriod, lowPlans, periodBefore, periodRange, readPeriod, sessionsOf, tokens, totalsLine, usageRows,
+    GROUPINGS, PERIODS, VIEW_SECTIONS, agentPlans, changeWords, coversLine, keepPeriod, lowPlans, periodBefore, periodRange, readPeriod, sessionsOf, tokens, totalsLine, usageRows,
     type MachinePlanRead, type UsageAnswer, type UsageGroupBy, type UsagePeriod,
   } from './usage'
   import ControllerSources from './usage/ControllerSources.svelte'
   import PlanLimits from './usage/PlanLimits.svelte'
   import RunningLow from './usage/RunningLow.svelte'
+  import TryAgain from './usage/TryAgain.svelte'
   import UsageBreakdown from './usage/UsageBreakdown.svelte'
   import UsageSessions from './usage/UsageSessions.svelte'
   import UsageTrend from './usage/UsageTrend.svelte'
@@ -33,7 +34,8 @@
   let by = $state(readView(FIRST, { by: GROUPINGS.map(g => g.id) }, location.search).by)
   let chosen = $state<string | null>(null)
   let answer = $state<UsageAnswer | null>(null), answerPeriod = $state<UsagePeriod | null>(null)
-  let loading = $state(true), failed = $state(false)
+  // `refreshing`: the last read was the minute's own, which nobody asked for.
+  let loading = $state(true), refreshing = $state(false), failed = $state(false)
   // The period before, and which one it is and when it was read.
   let then = $state<UsageAnswer | null>(null), thenKey = '', thenAt = 0
   let machines = $state<MachinePlanRead[] | null>(null), machinesFailed = $state(false), checking = $state(false), plansLoading = false, plansSequence = 0
@@ -67,6 +69,7 @@
     request?.abort()
     const mine = request = new AbortController(), turn = ++sequence
     if (!quiet) loading = true
+    refreshing = quiet
     const asked = period, range = periodRange(asked, timeZone, Date.now())
     try {
       const next = await usageFor(range.from, range.to, AbortSignal.any([life.signal, mine.signal]), zone, by)
@@ -198,7 +201,7 @@
 </script>
 
 <div class="usage" bind:this={page}>
-  <PageHeader title="Usage" lede="What your agents used, and what each plan has left.">
+  <PageHeader title="Usage" titleId="usage-title" lede="What your agents used, and what each plan has left.">
     {#snippet actions()}
       <div class="periods" role="group" aria-label="Period">
         {#each PERIODS as choice (choice.id)}
@@ -213,13 +216,15 @@
   {#if failed && (!answer || stale || !regrouping)}
     <div class="notice" role="alert">
       <p>Usage could not be read.{#if answer}{' '}The figures below are from the last read{stale ? ', for another period' : ''}.{/if}</p>
-      <button type="button" class="btn" onclick={() => void load()} disabled={loading}>{loading ? 'Trying…' : 'Try again'}</button>
+      <TryAgain busy={loading} to="usage-title" onretry={() => void load()} />
     </div>
   {/if}
 
-  <!-- The period in one sentence, said when it changes. The figures below show it, so it is seen only when it is all there is. -->
+  <!-- The period in one sentence, said when the person asks for another and not at each minute's refresh. The figures below
+       show it, so it is seen only when it is all there is. -->
   <div class:nothing class:panel={nothing}>
-    <p class:vh={!nothing} data-usage-totals aria-live="polite">{#if answer && !stale}{totals}{:else if loading}Reading usage for {periodName}…{/if}</p>
+    <p class:vh={!nothing} data-usage-totals aria-live={refreshing ? 'off' : 'polite'}>{#if answer && !stale}{totals}{:else if loading}Reading usage for {periodName}…{/if}</p>
+    {#if nothing || (failed && !answer)}<p class="detail" data-usage-dates>{coversLine(range, zone, dateFormat)}</p>{/if}
     {#if nothing}<a class="btn" href="/sessions">Open Sessions</a>{/if}
   </div>
 
@@ -229,7 +234,7 @@
     <div class="activity" class:dim={stale} aria-busy={loading}>
       {#if !nothing}
         <UsageTrend {answer} {change} {zone} {dateFormat} longest={answerPeriod === 'quarter'} />
-        <UsageBreakdown {answer} {rows} {by} {chosen} reading={regrouping} {failed} onby={group} onchoose={pick} onretry={() => void load()} />
+        <UsageBreakdown {answer} {rows} {by} {chosen} reading={regrouping} {loading} {failed} onby={group} onchoose={pick} onretry={() => void load()} />
       {/if}
       {#if answer.gaffer.length}
         <section data-usage-gaffer aria-labelledby="usage-gaffer">
@@ -254,7 +259,7 @@
     <div class="activity" class:dim={stale} aria-busy={loading}>
       <UsageSessions sessions={row ? sessionsOf(answer.sessions, by, row.key) : answer.sessions} listed={answer.sessions.length} more={answer.more} only={row ? { by, name: row.name } : null}
         {nameOf} {timeZone} {dateFormat} onclear={unpick} />
-      <p class="closing">Activity covers reports received from reet sessions. Counts are kept for 90 days. Plain terminals and usage while disconnected can leave gaps.</p>
+      <p class="closing">These figures cover reports received from reet sessions. Counts are kept for 90 days. Plain terminals and usage while disconnected can leave gaps.</p>
     </div>
   {/if}
 
@@ -264,6 +269,8 @@
 <style>
   .nothing { display: grid; justify-items: start; gap: 12px; margin-bottom: 28px; padding: 20px; }
   .nothing p { margin: 0; }
+  /* The dates alone, after a first read that failed. */
+  div:not(.nothing) > .detail { margin-bottom: 28px; }
   .dim { opacity: .6; }
   .models { display: grid; margin: 0; padding: 0; list-style: none; }
   .models li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 12px 16px; }
@@ -288,7 +295,7 @@
     .bad { color: var(--bad); }
     .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-    .periods { display: inline-flex; max-width: 100%; padding: 3px; gap: 2px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+    .periods { display: inline-flex; flex-wrap: wrap; max-width: 100%; padding: 3px; gap: 2px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
     .period { min-height: 36px; padding: 0 14px; border: 0; border-radius: 7px; background: none; color: var(--muted); font: 500 14px/1 var(--sans); cursor: pointer; white-space: nowrap; }
     .period:hover { color: var(--ink); background: var(--tint); }
     .period[aria-pressed=true] { background: var(--ink); color: var(--bg); }
@@ -316,13 +323,14 @@
     .cards dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 
     /* What there is nothing to show for, and why. */
-    .quiet { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line-soft); color: var(--muted); font-size: 14px; }
-    .quiet li { display: flex; flex-wrap: wrap; gap: 0 8px; padding: 10px 16px; overflow-wrap: anywhere; }
-    .quiet li + li { padding-top: 0; }
-    .quiet strong { font-weight: 600; }
+    .reasons { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line-soft); color: var(--muted); font-size: 14px; }
+    .reasons li { display: flex; flex-wrap: wrap; gap: 0 8px; padding: 10px 16px; overflow-wrap: anywhere; }
+    .reasons li + li { padding-top: 0; }
+    .reasons strong { font-weight: 600; }
 
     .source p { margin: 0; font-size: 14px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
     .failed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+    .btn[aria-disabled=true] { opacity: .6; cursor: progress; }
     @media (pointer: coarse) { .period, .btn { min-height: 44px; } }
     @media (max-width: 360px) { .period { padding: 0 9px; } }
   }

@@ -5,6 +5,7 @@
   import { ApiError, req, UnauthorizedError } from './api'
   import { dayLabel } from './time'
   import SourceRow from './usage/SourceRow.svelte'
+  import TryAgain from './usage/TryAgain.svelte'
   import { sourceRangeQuery, type UsageRange } from './usage'
   import {
     modelName, money, summaryLine,
@@ -21,10 +22,10 @@
 
   async function load() {
     loading = true
-    failed = ''
     try {
       const res = await req(`/api/v2/usage/opencode${sourceRangeQuery(range)}`, { signal: life.signal, cache: 'no-store' })
       usage = await res.json()
+      failed = ''
     } catch (e) {
       if (life.signal.aborted) return
       if (e instanceof UnauthorizedError) { onsignedout?.(e); return }
@@ -103,15 +104,15 @@
 
 {#snippet columns()}<th scope="col" class="num">Messages</th><th scope="col" class="num">Input</th><th scope="col" class="num">Output</th><th scope="col" class="num">Reasoning</th><th scope="col" class="num">Cache read</th><th scope="col" class="num">Cache write</th><th scope="col" class="num">Cost</th>{/snippet}
 
-<SourceRow name="OpenCode" bind:open details={usage?.messages ? history : undefined} data-opencode-usage>
+<SourceRow id="usage-opencode" name="OpenCode" bind:open details={usage?.messages ? history : undefined} data-opencode-usage>
   {#snippet summary()}
-    {#if loading && !usage}
-      <p class="detail">Reading opencode's local data…</p>
-    {:else if failed && !usage}
+    {#if failed}
       <div class="failed" role="alert">
         <p class="bad">{failed}.</p>
-        <button type="button" class="btn" onclick={() => void load()} disabled={loading}>{loading ? 'Trying…' : 'Try again'}</button>
+        <TryAgain busy={loading} to="usage-opencode" onretry={() => void load()} />
       </div>
+    {:else if loading}
+      <p class="detail">Reading opencode's local data…</p>
     {:else if !usage?.messages}
       <p class="detail">No OpenCode usage was found{range ? ' in this period' : ''} on the reet controller.</p>
     {:else}

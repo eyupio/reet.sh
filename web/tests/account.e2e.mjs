@@ -261,7 +261,7 @@ try {
     await expect(note).not.toContainText('Claude Code and Codex')
     await expect(note.getByRole('link', {name:/Which agents reet can read/})).toHaveAttribute('href', /docs\/agent-accounts\.md$/)
     await expect(note).not.toContainText('Off until you turn it on')
-    await expect(note.getByRole('link', {name:'See all usage'})).toHaveAttribute('href', '/usage')
+    await expect(note.getByRole('link', {name:'See all usage'})).toHaveAttribute('href', '/usage?view=plans')
     // The chats' own switches are untouched by it.
     await expect(page.getByRole('group', {name:'Chats still being verified'}).getByRole('checkbox', {name:'Claude Code chat'})).not.toBeChecked()
     expect(patches.filter(body => 'planLimits' in body)).toEqual([])

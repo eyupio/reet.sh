@@ -12,14 +12,14 @@ reading is never called low.
 ## The period
 
 **Today**, **7 days**, **30 days** and **90 days** use the time zone in your profile and start at local midnight. The
-browser remembers your choice for your account. Dates are in the order chosen in your profile. The first card shows:
+browser remembers your choice for your account. Dates are in the order chosen in your profile. The period's card shows:
 
 - **Tokens**, and for 7 and 30 days how that compares with the same number of days before, up to the same time of day.
   The comparison appears only when reet has records for the whole of that earlier period.
 - **Sessions**. A session that changed agents counts once here, and under each of its agents below.
 - **Reasoning** and **Cost agents reported**, only when an agent reported them. Two currencies are never added together.
 - **Tokens a day**, a bar for each day. Point at a day, tap it, or move along with the arrow keys, Home and End to read
-  its figure. **Show as a table** lists every day in full. Today has no chart.
+  its figure, or that it has no reports. **Show as a table** lists every day in full. Today has no chart.
 
 90 days is as long as reet keeps reports.
 
@@ -67,7 +67,7 @@ a button for the rest. The controller sends the latest 200, and the page says wh
 ## Read from the controller
 
 What the controller reads for itself, which can include work already counted above and work done outside reet. The section
-is read when you scroll to it. **Details** opens a source in place.
+is read when you scroll to it. **Details** opens a source in place, and one that could not be read has **Try again**.
 
 - **Cline** and **OpenCode** come from those agents' own history on the machine the controller runs on, read as the user
   the controller runs as, for the period you chose and in your time zone. Another machine's history is not read: a chat

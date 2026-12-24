@@ -176,6 +176,42 @@ func TestTheSessionOfARefusedStartIsNotListed(t *testing.T) {
 	})
 }
 
+// Its machine answered, and no agent runs: whoever asked is told so, and not that it started.
+func TestASessionThatIsNotThereHasNotStarted(t *testing.T) {
+	const refused = "That machine refused to start the agent. Check the machine, then try again."
+	for name, c := range map[string]struct {
+		by       string
+		answer   terminalproto.Body
+		sentence string
+		listed   []terminalproto.SessionState
+	}{
+		"denied":            {"mcp", terminalproto.Result{Code: terminalproto.Denied}, refused, nil},
+		"a conflict":        {"gaffer", terminalproto.Result{Code: terminalproto.Conflict}, refused, nil},
+		"failed":            {"machine", terminalproto.Result{Code: terminalproto.Failed}, refused, nil},
+		"not found":         {"mcp", terminalproto.Result{Code: terminalproto.NotFound}, sentenceAgentLost, []terminalproto.SessionState{terminalproto.Lost}},
+		"lost":              {"gaffer", terminalproto.SessionChanged{State: terminalproto.Lost}, sentenceAgentLost, []terminalproto.SessionState{terminalproto.Lost}},
+		"still creating it": {"machine", terminalproto.SessionChanged{State: terminalproto.Creating}, "The session did not start: terminal machine is reconnecting", []terminalproto.SessionState{terminalproto.Creating}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := serverStarts(t, vmCloneHost{caps: vmReady})
+			f.creating(func(terminalproto.Create) terminalproto.Body { return c.answer })
+			in := sessionStartInput{RequestID: cloneID(), Machine: f.agent, ProjectID: f.savedLike(t, "acme/site").ID, Where: "machine", Tool: "opencode", Prompt: "Hi", By: c.by}
+			if got := f.startAndWait(t, in); got.State != "failed" || got.Sentence != c.sentence || got.Session != nil || got.Already {
+				t.Errorf("its caller is told %+v", got)
+			}
+			f.browser().lists(t, 1, c.listed...)
+		})
+	}
+	t.Run("in a VM made for it", func(t *testing.T) {
+		f := serverStarts(t, vmCloneHost{caps: vmReady})
+		f.creating(func(terminalproto.Create) terminalproto.Body { return terminalproto.Result{Code: terminalproto.Denied} })
+		in := sessionStartInput{RequestID: cloneID(), Machine: f.agent, ProjectID: f.savedLike(t, "acme/site").ID, Where: "vm", Tool: "opencode", Prompt: "Hi", By: "mcp"}
+		if got := f.startAndWait(t, in); got.State != "failed" || !strings.Contains(got.Sentence, "could not start in it. "+refused+" reet removes the VM") {
+			t.Errorf("its caller is told %+v", got)
+		}
+	})
+}
+
 // Its machine took the create, or may have: the session can come back when that machine does, and stays in sight.
 func TestTheSessionOfACreateThatWasNotRefusedStaysListed(t *testing.T) {
 	answers := func(body terminalproto.Body) func(terminalproto.Create) terminalproto.Body {

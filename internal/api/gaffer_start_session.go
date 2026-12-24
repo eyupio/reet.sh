@@ -139,6 +139,18 @@ func (s *server) createReviewedChat(ctx context.Context, uid int64, agentID, hos
 		create = plan.Create
 		session, started, err = s.terminals.CreateSession(ctx, uid, agentID, requestID, create)
 	}
+	if err == nil {
+		switch session.State {
+		case terminalproto.Creating:
+			err = terminalbroker.ErrOffline // Its machine has the create and has not said what became of it.
+		case terminalproto.Lost, terminalproto.Ended:
+			// Its machine answered, and nothing runs there. The broker has no error for every refusal.
+			if op, e := s.st.TerminalOperationFor(uid, agentID, "create", requestID); e == nil && op.State == "failed" && op.Code != terminalproto.NotFound {
+				return nil, errors.New(runMemberSentences["machine_refused"])
+			}
+			return nil, errors.New(sentenceAgentLost)
+		}
+	}
 	if err != nil {
 		var trust *terminalbroker.ACPTrustError
 		if errors.As(err, &trust) {

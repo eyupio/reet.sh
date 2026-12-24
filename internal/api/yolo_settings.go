@@ -61,15 +61,13 @@ func (s *server) yoloSettingPut(w http.ResponseWriter, r *http.Request) {
 	}
 	name := s.currentUser(r).Name
 	at := time.Now().UnixMilli()
-	for key, v := range map[string]string{
+	if err := s.st.SetSettings(map[string]string{
 		yoloSettingKey:   value,
 		yoloSettingByKey: name,
 		yoloSettingAtKey: strconv.FormatInt(at, 10),
-	} {
-		if err := s.st.SetSetting(key, v); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
-			return
-		}
+	}); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 	action := "yolo-disallowed"
 	if *in.Allowed {

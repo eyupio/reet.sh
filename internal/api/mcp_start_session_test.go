@@ -144,6 +144,7 @@ func TestAnAskAgainWithAKnownRequestIDReadsTheStartWithoutConfirm(t *testing.T) 
 		t.Fatalf("asking again: %v %v", out, err)
 	}
 	// A known id read with other fields reads the held start and asks nothing of the machines.
+	f.waitHeld(t, 1) // the start asks for its VM in the background; that is not counted against the reads
 	sent, creates := len(f.sentRequests()), len(f.createsSent())
 	args["machine"], args["agent"], args["prompt"] = "elsewhere", "claude", "Something else"
 	out, err = f.mcpStart(t, access, args)

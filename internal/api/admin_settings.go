@@ -108,65 +108,30 @@ func (s *server) adminSettings(w http.ResponseWriter, r *http.Request) {
 		writeErrCode(w, 400, errInvalidArgument, "pruneServerEnvironmentsDays", "choose 0 to 3650 days", "0 turns automatic pruning off.")
 		return
 	}
-	detail := map[string]any{}
-	if in.RefreshEnabled != nil {
-		value := "0"
-		if *in.RefreshEnabled {
-			value = "1"
+	detail, values := map[string]any{}, map[string]string{}
+	for _, flag := range []struct {
+		on        *bool
+		name, key string
+	}{
+		{in.RefreshEnabled, "refreshEnabled", "refresh_enabled"},
+		{in.TopicsEnabled, "topicsEnabled", "topics_enabled"},
+		{in.LinkListsEnabled, "linkListsEnabled", "link_lists_enabled"},
+		{in.RollupIndividual, "rollupIndividual", "rollup_individual"},
+	} {
+		if flag.on != nil {
+			detail[flag.name], values[flag.key] = *flag.on, settingFlag(*flag.on)
 		}
-		if err := s.st.SetSetting("refresh_enabled", value); err != nil {
-			writeErr(w, 500, err.Error())
-			return
-		}
-		detail["refreshEnabled"] = *in.RefreshEnabled
-	}
-	if in.TopicsEnabled != nil {
-		value := "0"
-		if *in.TopicsEnabled {
-			value = "1"
-		}
-		if err := s.st.SetSetting("topics_enabled", value); err != nil {
-			writeErr(w, 500, err.Error())
-			return
-		}
-		detail["topicsEnabled"] = *in.TopicsEnabled
-	}
-	if in.LinkListsEnabled != nil {
-		value := "0"
-		if *in.LinkListsEnabled {
-			value = "1"
-		}
-		if err := s.st.SetSetting("link_lists_enabled", value); err != nil {
-			writeErr(w, 500, err.Error())
-			return
-		}
-		detail["linkListsEnabled"] = *in.LinkListsEnabled
-	}
-	if in.RollupIndividual != nil {
-		value := "0"
-		if *in.RollupIndividual {
-			value = "1"
-		}
-		if err := s.st.SetSetting("rollup_individual", value); err != nil {
-			writeErr(w, 500, err.Error())
-			return
-		}
-		detail["rollupIndividual"] = *in.RollupIndividual
 	}
 	if in.PruneDays != nil {
-		days := *in.PruneDays
-		if err := s.st.SetSetting("prune_server_environments_days", strconv.Itoa(days)); err != nil {
-			writeErr(w, 500, err.Error())
-			return
-		}
-		detail["pruneServerEnvironmentsDays"] = days
+		detail["pruneServerEnvironmentsDays"], values["prune_server_environments_days"] = *in.PruneDays, strconv.Itoa(*in.PruneDays)
 	}
 	if in.InstanceName != nil {
-		if err := s.st.SetSetting("instance_name", strings.TrimSpace(*in.InstanceName)); err != nil {
-			writeErr(w, 500, err.Error())
-			return
-		}
-		detail["instanceName"] = strings.TrimSpace(*in.InstanceName)
+		name := strings.TrimSpace(*in.InstanceName)
+		detail["instanceName"], values["instance_name"] = name, name
+	}
+	if err := s.st.SetSettings(values); err != nil {
+		writeErr(w, 500, err.Error())
+		return
 	}
 	s.eventRequest(r, "settings", "", detail)
 	writeJSON(w, 200, map[string]any{"ok": true})

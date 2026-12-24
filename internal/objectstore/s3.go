@@ -62,6 +62,7 @@ type Client struct {
 	pathStyle bool
 	http      *http.Client
 	now       func() time.Time
+	maxObject int64 // MaxObjectBytes, but for a test
 }
 
 var s3Transport = &http.Transport{
@@ -99,6 +100,7 @@ func New(c Config) (*Client, error) {
 		endpoint: u, bucket: strings.TrimSpace(c.Bucket), region: region,
 		accessKey: strings.TrimSpace(c.AccessKey), secretKey: strings.TrimSpace(c.SecretKey),
 		pathStyle: style, http: httpClient(c.PublicOnly), now: time.Now,
+		maxObject: MaxObjectBytes,
 	}, nil
 }
 
@@ -443,12 +445,15 @@ func (c *Client) Get(ctx context.Context, key string) ([]byte, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	if resp.ContentLength > MaxObjectBytes {
-		return nil, fmt.Errorf("%s is %d bytes, larger than this build can read from a destination (%d); restore it from the copy on this machine instead", key, resp.ContentLength, int64(MaxObjectBytes))
+	if resp.ContentLength > c.maxObject {
+		return nil, fmt.Errorf("%s is %d bytes, larger than this build can read from a destination (%d); restore it from the copy on this machine instead", key, resp.ContentLength, c.maxObject)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxObjectBytes))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, c.maxObject+1))
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", key, err)
+	}
+	if int64(len(body)) > c.maxObject { // a store need not say how large an object is
+		return nil, fmt.Errorf("%s is larger than this build can read from a destination (%d bytes); restore it from the copy on this machine instead", key, c.maxObject)
 	}
 	return body, nil
 }

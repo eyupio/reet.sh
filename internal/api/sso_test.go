@@ -327,10 +327,12 @@ func TestAnEmailTheProviderDoesNotVouchForCreatesNoAccount(t *testing.T) {
 	if loc := e.login(c, p, ""); errorCode(loc) != "email_unverified" {
 		t.Fatalf("unverified = %q", loc)
 	}
-	p = ada("sub-none")
-	p.Email = ""
-	if loc := e.login(c, p, ""); errorCode(loc) != "email_missing" {
-		t.Fatalf("no email = %q", loc)
+	for _, none := range []string{"", "ada@", "ada@home@example.com"} {
+		p = ada("sub-none")
+		p.Email = none
+		if loc := e.login(c, p, ""); errorCode(loc) != "email_missing" {
+			t.Fatalf("the email %q = %q", none, loc)
+		}
 	}
 	if n, _ := e.st.UserCount(); n != 1 {
 		t.Fatalf("accounts = %d", n)

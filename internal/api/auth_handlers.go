@@ -74,7 +74,7 @@ func (s *server) setup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(in.Email))
-	if !strings.Contains(email, "@") || len(email) > 254 {
+	if !store.ValidEmail(email) {
 		writeErr(w, http.StatusBadRequest, "enter a valid email address")
 		return
 	}
@@ -149,7 +149,7 @@ func (s *server) signUp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(in.Email))
-	if !strings.Contains(email, "@") || len(email) > 254 {
+	if !store.ValidEmail(email) {
 		writeErr(w, http.StatusBadRequest, "enter a valid email address")
 		return
 	}

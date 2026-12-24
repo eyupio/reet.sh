@@ -109,11 +109,9 @@ func (s *server) softwareMirrorPut(w http.ResponseWriter, r *http.Request) {
 	if in.Preferred != nil {
 		settings[softwareMirrorFirstKey] = settingFlag(*in.Preferred)
 	}
-	for key, v := range settings {
-		if err := s.st.SetSetting(key, v); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
-			return
-		}
+	if err := s.st.SetSettings(settings); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 	if in.Enabled != nil {
 		action := "software-mirror-off"
@@ -184,7 +182,7 @@ func (s *server) privateSoftwareArtifact(w http.ResponseWriter, r *http.Request)
 		http.NotFound(w, r)
 		return
 	}
-	_, agent, err := s.st.AuthenticateRemoteAgent(r.Header.Get("X-Reet-Agent"), r.Header.Get("X-Reet-Agent-Key"), r.Header.Get("X-Reet-Version"))
+	uid, agent, err := s.st.AuthenticateRemoteAgent(r.Header.Get("X-Reet-Agent"), r.Header.Get("X-Reet-Agent-Key"), r.Header.Get("X-Reet-Version"))
 	if err != nil {
 		refuseMachine(w, err)
 		return
@@ -192,6 +190,12 @@ func (s *server) privateSoftwareArtifact(w http.ResponseWriter, r *http.Request)
 	if agent.ParentID != "" {
 		// A VM's software is its template's; it is not changed from here.
 		writeErr(w, http.StatusForbidden, vmRefusal)
+		return
+	}
+	// No machine sends its token with this request. One enrolled with a token had to send a live one to connect, and
+	// revoking a token closes the connection.
+	if !s.tokenStillLive(r, uid, agent) && !s.terminals.Connected(uid, agent.ID) {
+		writeErr(w, http.StatusForbidden, tokenRefusal)
 		return
 	}
 	select {

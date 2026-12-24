@@ -24,7 +24,7 @@ func (s *server) adminInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(in.Email))
-	if !strings.Contains(email, "@") || len(email) > 254 {
+	if !store.ValidEmail(email) {
 		writeErr(w, 400, "enter a valid email address")
 		return
 	}

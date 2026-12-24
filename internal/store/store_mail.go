@@ -25,6 +25,12 @@ const (
 	MailHeld      = "held"
 )
 
+// ValidEmail says whether email is one address, with no name beside it, that mail can be sent to.
+func ValidEmail(email string) bool {
+	a, err := mail.ParseAddress(email)
+	return err == nil && a.Address == email && len(email) <= 254
+}
+
 // RedactedBody replaces a sign-in message's body once it no longer needs to be
 // sent, so a copy of the database holds no live link.
 const RedactedBody = "(removed after sending: this message carried a sign-in link)"
@@ -561,9 +567,7 @@ func (s *Store) SaveTeamNotify(n TeamNotify, by int64) error {
 		if raw == "" {
 			continue
 		}
-		a, err := mail.ParseAddress(raw)
-		validAddress := err == nil && a.Name == "" && a.Address == raw
-		if !validAddress || !strings.Contains(raw, "@") {
+		if !ValidEmail(raw) {
 			return fmt.Errorf("%q is not an email address", raw)
 		}
 		if seenEmail[raw] {

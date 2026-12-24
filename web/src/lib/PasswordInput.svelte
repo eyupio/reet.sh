@@ -13,7 +13,7 @@
 
 <div class="password-field">
   <input {id} bind:value type={visible ? 'text' : 'password'} {autocomplete} {placeholder} {required} {minlength} aria-describedby={describedby} />
-  <button type="button" aria-controls={id} aria-pressed={visible} aria-label={visible ? 'Hide password' : 'Show password'} onclick={() => (visible = !visible)}>{visible ? 'Hide' : 'Show'}</button>
+  <button type="button" aria-controls={id} aria-label={visible ? 'Hide password' : 'Show password'} onclick={() => (visible = !visible)}>{visible ? 'Hide' : 'Show'}</button>
 </div>
 
 <style>

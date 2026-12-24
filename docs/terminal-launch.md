@@ -340,8 +340,9 @@ nothing when they refuse:
   `with_unsupported`, `shell_dir_unsupported`, `acp_unavailable`,
   `acp_history_unsupported`, `chat_off`; 422 `project_machine_mismatch`,
   `project_folder_mismatch`, `with_invalid`, `tool_unavailable`, `no_chat_for_tool`,
-  `tool_not_installed`, `prompt_unsupported`, `prompt_too_long`; 503 with no code when
-  the machine is offline.
+  `tool_not_installed`, `prompt_unsupported`, `prompt_too_long`. Where the create route
+  has only a status, a start has a code: 503 `machine_unavailable` when the machine is
+  offline, 400 `invalid_launch` for a launch that is not well formed.
 - **In a new microVM, or with a repository to clone**, as the clone route does: 404
   `project_not_found`; 409 `project_limit`, `vm_locked`, `machine_offline`,
   `vm_unsupported`, `repo_clone_unsupported`, `vm_copy_unsupported`; 422

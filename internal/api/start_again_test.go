@@ -18,10 +18,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
-const (
-	cannotRetry = "This start can't be tried again."
-	noReply     = "terminal machine is reconnecting; retry after it reconnects"
-)
+const cannotRetry = "This start can't be tried again."
 
 // again tries start id again under the request id next, as its page does. A refusal's code is read into the view's, and
 // what it says into the view's sentence.
@@ -1226,7 +1223,7 @@ func TestARetryThatIsRefusedLeavesTheStart(t *testing.T) {
 		}
 	}
 	f.peers[vm.ID].Close()
-	refused("the VM is offline", 503, "", noReply)
+	refused("the VM is offline", 503, "machine_unavailable", "That machine is reconnecting. Try again in a moment.")
 	// It is the VM's reet that is too old, not its machine's.
 	f.connect(t, vm.ID, repoCloneCaps())
 	refused("the VM has an older reet", 409, "launch_option_unsupported", "Update reet on that machine to use that option.")

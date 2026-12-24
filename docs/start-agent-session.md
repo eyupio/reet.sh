@@ -428,6 +428,7 @@ moves focus to the field concerned. Your next Start is a new request:
 | One-word prompt for Claude Code or Codex (422 `prompt_unsupported`) | "Write the opening prompt as at least two words." |
 | Machine too old for launch requests (409 `launch_unsupported`) | "Update reet on that machine to start agents." |
 | Session limit (409) | "That machine is at its limit of live terminals and chats. End one and try again." It appears when the machine itself refuses: it runs at most 32 live sessions, terminals and chats counted together. |
+| Machine offline or reconnecting (503 `machine_unavailable`) | "That machine is reconnecting. Try again in a moment." |
 | The same request with different details (409) | "That request changed. Start it again." |
 | Browser terminals switched off on the server (403) | "Browser terminals are switched off on this server." |
 | Signed out (401) | "You've been signed out. Sign in again to continue." On the Machines page the sign-in card then takes over. |
@@ -437,14 +438,11 @@ moves focus to the field concerned. Your next Start is a new request:
 ## When the reply is lost
 
 If no answer comes back (the network drops or the 15 seconds run out), or the server gives any
-reply other than a success or one of the definite refusals above (400, 401, 403, 404, 409 or 422),
+reply other than a success or one of the definite refusals above (a 400, 401, 403, 404, 409 or 422, or a 5xx with a code),
 the dialog can't know whether the agent started. It says:
 
 > We didn't hear back, so the agent may have started. Check your sessions before starting another.
 > If you close this and start again, a second agent may start.
-
-A reconnecting machine (503) says "That machine is reconnecting. Try again in a moment." followed by
-the same last two sentences.
 
 The fields stay locked and the button reads **Try the same request again**. It sends the same
 request id with exactly the same details. A start that already happened is returned, not started

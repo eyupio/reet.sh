@@ -969,12 +969,13 @@ type outcomeStarter struct{ s *server }
 // the words a browser launch would have shown.
 type replyCapture struct {
 	header http.Header
+	status int
 	body   bytes.Buffer
 }
 
 func (c *replyCapture) Header() http.Header         { return c.header }
 func (c *replyCapture) Write(b []byte) (int, error) { return c.body.Write(b) }
-func (c *replyCapture) WriteHeader(int)             {}
+func (c *replyCapture) WriteHeader(status int)      { c.status = status }
 
 // SetOutcomeSessionYolo switches a pipeline's live session between asking and
 // YOLO, through the same gates as the person's own switch in the chat.

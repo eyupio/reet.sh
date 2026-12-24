@@ -638,7 +638,6 @@ func TestAStartNamingAMissingImageIsRefused(t *testing.T) {
 		}
 	}
 	const missing = `{"code":"images_missing","error":"Not every image arrived. Attach them again.","message":"Not every image arrived. Attach them again."}`
-	const invalid = `{"error":"invalid terminal request"}`
 	refused("none came", cloneID(), 1, onStudio(), 409, missing)
 	one := b.attached(t, "a zebra")
 	refused("one of two came", one, 2, onStudio(), 409, missing)
@@ -647,11 +646,11 @@ func TestAStartNamingAMissingImageIsRefused(t *testing.T) {
 	}
 	refused("the middle one is missing", one, 3, onStudio(), 409, missing)
 	refused("two came, and not the first two", one, 2, onStudio(), 409, missing)
-	refused("fewer than none", one, -1, onStudio(), 400, invalid)
-	refused("more than twenty", one, 21, onStudio(), 400, invalid)
+	refused("fewer than none", one, -1, onStudio(), 400, invalidStart)
+	refused("more than twenty", one, 21, onStudio(), 400, invalidStart)
 	shell := map[string]any{"where": "machine", "dir": "/home/tester/site"}
-	refused("a terminal", one, 1, shell, 400, invalid)
-	refused("a terminal in a VM", one, 1, map[string]any{"where": "vm", "empty": true}, 400, invalid)
+	refused("a terminal", one, 1, shell, 400, invalidStart)
+	refused("a terminal in a VM", one, 1, map[string]any{"where": "vm", "empty": true}, 400, invalidStart)
 	if len(f.sentRequests()) != 0 || len(there.sent()) != 0 {
 		t.Fatalf("a machine was asked %+v", f.sentRequests())
 	}

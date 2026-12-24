@@ -139,10 +139,23 @@ func (s *server) terminalStart(w http.ResponseWriter, r *http.Request) {
 	view, fresh, err := s.startFromBrowser(uid, sessionStartInput{RequestID: in.RequestID, Where: in.Where, From: in.From, Repo: in.Repo, Empty: in.Empty, Images: in.Images,
 		By: "browser", Launch: in.terminalLaunch})
 	if err != nil {
-		s.terminalCreateError(w, err, uid, in.AgentID, in.Tool)
+		s.refuseStart(w, err, uid, &in.terminalLaunch)
 		return
 	}
 	writeStart(w, view, fresh)
+}
+
+// refuseStart answers a start that is not taken as the create route would, but with a code and a sentence for a person
+// where that route has only a status: the page takes a 5xx without a code for an answer that was lost.
+func (s *server) refuseStart(w http.ResponseWriter, err error, uid int64, launch *terminalLaunch) {
+	if s.createFailureOf(err, uid, launch.AgentID, launch.Tool).Code != "" {
+		s.terminalCreateError(w, err, uid, launch.AgentID, launch.Tool)
+		return
+	}
+	answer := &replyCapture{header: http.Header{}}
+	s.terminalCreateError(answer, err, uid, launch.AgentID, launch.Tool)
+	why := s.startFailureOf(err, uid, launch)
+	writeErrCode(w, answer.status, why.Code, why.Field, why.Sentence, "")
 }
 
 // writeStart answers a start that is held: 202 when this request began it, 200 when its id was held already.
@@ -211,7 +224,9 @@ func (s *server) terminalStartRetry(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// In the words of terminalStart, which knows the machine and the agent. A refused start is held as it was.
 		old, _ := s.sessionStarts.get(startKey(uid, id))
-		s.terminalCreateError(w, err, uid, old.agent(), old.plan.launch.Tool)
+		launch := old.plan.launch
+		launch.AgentID, launch.RequestID = old.agent(), in.RequestID
+		s.refuseStart(w, err, uid, &launch)
 		return
 	}
 	writeStart(w, view, fresh)

@@ -252,7 +252,11 @@ func TestABrowserStartCarriesWhatItsFormSent(t *testing.T) {
 	})
 }
 
-// What the create and clone routes refuse, a start refuses with the same status and the same bytes, and holds nothing.
+// invalidStart is the answer to a start that is not well formed.
+const invalidStart = `{"code":"invalid_launch","error":"reet couldn't send that start request. Check the Project's settings and try again.","message":"reet couldn't send that start request. Check the Project's settings and try again."}`
+
+// What the create and clone routes refuse with a code, a start refuses with the same status and the same bytes, and it
+// holds nothing.
 func TestABrowserStartIsRefusedAsTheRoutesRefuse(t *testing.T) {
 	f, vm, _, _ := destroyedVM(t)
 	b := f.browser()
@@ -299,8 +303,18 @@ func TestABrowserStartIsRefusedAsTheRoutesRefuse(t *testing.T) {
 	asCreate("a destroyed VM", vm.ID, nil)
 	asCreate("YOLO switched off", f.agent, map[string]any{"yolo": true})
 	asCreate("an agent not installed", f.agent, map[string]any{"tool": "codex"})
-	asCreate("no title", f.agent, map[string]any{"title": strings.Repeat("x", 500)})
-	asCreate("a machine of nobody's", "nope", nil)
+	// What the create route says with a status alone has a code here, and a sentence for a person: the form takes a 5xx
+	// without a code for an answer that was lost.
+	inPlace := func(agent string, extra map[string]any) map[string]any {
+		ask := map[string]any{"where": "machine", "tool": "claude", "dir": "/home/tester/site", "prompt": launchTestPrompt}
+		for k, v := range extra {
+			ask[k] = v
+		}
+		return launchBody(agent, cloneID(), ask)
+	}
+	refused("no title", inPlace(f.agent, map[string]any{"title": strings.Repeat("x", 500)}), 400, invalidStart)
+	const offline = `{"code":"machine_unavailable","error":"That machine is reconnecting. Try again in a moment.","message":"That machine is reconnecting. Try again in a moment."}`
+	refused("a machine of nobody's", inPlace("nope", nil), 503, offline)
 
 	asClone := func(name string, clone, start map[string]any) {
 		t.Helper()
@@ -327,8 +341,8 @@ func TestABrowserStartIsRefusedAsTheRoutesRefuse(t *testing.T) {
 	// Its own refusals, which the routes have no words for.
 	in := func(extra map[string]any) map[string]any { return launchBody(f.agent, cloneID(), extra) }
 	refused("no place", in(nil), 422, `{"code":"where_unknown","error":"Where is \"vm\" or \"machine\".","field":"where","message":"Where is \"vm\" or \"machine\"."}`)
-	refused("images", in(map[string]any{"where": "machine", "images": 1}), 400, `{"error":"invalid terminal request"}`)
-	refused("a request id of another form", launchBody(f.agent, strings.Repeat("Z", 32), map[string]any{"where": "machine"}), 400, `{"error":"invalid terminal request"}`)
+	refused("images", in(map[string]any{"where": "machine", "images": 1}), 400, invalidStart)
+	refused("a request id of another form", launchBody(f.agent, strings.Repeat("Z", 32), map[string]any{"where": "machine"}), 400, invalidStart)
 	for _, extra := range []map[string]any{{"resume": true}, {"resumeAcp": "ses_1"}, {"with": five[:1]}} {
 		extra["where"], extra["repo"], extra["tool"] = "vm", "acme/site", "claude"
 		code, out, raw := b.do(t, b.cookie, "POST", startsPath, in(extra))
@@ -338,7 +352,7 @@ func TestABrowserStartIsRefusedAsTheRoutesRefuse(t *testing.T) {
 	}
 
 	f.peers[f.agent].Close()
-	asCreate("an offline machine", f.agent, nil)
+	refused("an offline machine", inPlace(f.agent, nil), 503, offline)
 	asClone("an offline machine for a VM", map[string]any{"host": f.agent, "repo": "acme/site", "vm": true}, map[string]any{"where": "vm", "repo": "acme/site"})
 	if sent := f.sentRequests(); len(sent) != before {
 		t.Errorf("a refused start reached the machine: %+v", sent[before:])
@@ -362,9 +376,9 @@ func TestABrowserStartIsRefusedBeforeItsVMIsMade(t *testing.T) {
 	refused("YOLO switched off", map[string]any{"yolo": true}, 403, "An owner or admin can allow YOLO for this account in Settings.")
 	refused("an unknown agent", map[string]any{"tool": "pi"}, 422, "reet doesn't start this agent yet.")
 	refused("one word to an agent that could take it for a command", map[string]any{"prompt": "update"}, 422, "Write the opening prompt as at least two words.")
-	refused("a prompt with no agent", map[string]any{"tool": ""}, 400, "invalid terminal request")
+	refused("a prompt with no agent", map[string]any{"tool": ""}, 400, "reet couldn't send that start request. Check the Project's settings and try again.")
 	refused("a bad desk pane", map[string]any{"deskPane": "no pane"}, 400, "That desk pane can't be used.")
-	refused("a base for a copy, which has no worktree", map[string]any{"from": "folder", "base": "main"}, 400, "invalid terminal request")
+	refused("a base for a copy, which has no worktree", map[string]any{"from": "folder", "base": "main"}, 400, "reet couldn't send that start request. Check the Project's settings and try again.")
 	refused("a chat the account has turned off", map[string]any{"structured": true}, 409, chatOffMessage)
 	// It would start without the skills that only a VM with code in it is waited for.
 	empty := map[string]any{"where": "vm", "empty": true, "tool": "claude", "prompt": launchTestPrompt}

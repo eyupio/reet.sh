@@ -7,7 +7,7 @@ const compile = file => ts.transpileModule(fs.readFileSync(new URL(file, import.
 const url = code => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`
 const skillImport = url(compile('./skillImport.ts'))
 const { parseFrontmatter } = await import(skillImport)
-const { TEMPLATES, missingFromDraft, readDraft, readyToPublish, saveBar, writeDraft } = await import(url(compile('./skillDraft.ts').replace(`'./skillImport'`, `'${skillImport}'`)))
+const { TEMPLATES, missingFromDraft, readDraft, readyToPublish, saveBar, underName, writeDraft } = await import(url(compile('./skillDraft.ts').replace(`'./skillImport'`, `'${skillImport}'`)))
 
 const md = '---\nname: tidy\nlicense: MIT\ndescription: Tidy things.\nmetadata:\n  owner: sam\n---\n\n# Tidy\n'
 
@@ -27,6 +27,12 @@ test('only the line that was asked for changes', () => {
   assert.equal(writeDraft(md, { description: 'Costs $1 and $&.' }), md.replace('Tidy things.', () => 'Costs $1 and $&.'))
   assert.equal(writeDraft(md.replaceAll('\n', '\r\n'), { name: 'neat' }), md.replace('name: tidy', 'name: neat').replaceAll('\n', '\r\n'))
   assert.equal(writeDraft(md.replaceAll('\n', '\r\n'), { body: 'One\nTwo' }), md.replace('# Tidy\n', 'One\nTwo').replaceAll('\n', '\r\n'))
+})
+
+test('another name changes the line of the name only, whether or not the fields can show the header', () => {
+  assert.equal(underName(md, 'neat'), md.replace('name: tidy', 'name: neat'))
+  const plain = md.replace('Tidy things.', '>\n  Tidy\n  things.')
+  for (const text of [plain, plain.replaceAll('\n', '\r\n')]) assert.equal(underName(text, 'neat'), text.replace('name: tidy', 'name: neat'))
 })
 
 test('every field reads back as it was typed', () => {
@@ -106,12 +112,20 @@ test('the save bar says where the text stands', () => {
   row({ published: true, dirty: true, missing: 'Write some instructions to save this' }, 'Write some instructions to save this', ['update'])
   row({ dirty: true, busy: true }, 'Saving…', ['save', 'publish'])
   // Changed somewhere else: the one thing to press is the save that replaces that version, and it says what goes with it.
-  const over = page => `This skill was changed somewhere else since you opened it. Saving replaces that version${page}. To read it first, open this skill in another tab.`
-  row({ dirty: true, elsewhere: true }, over(''), ['save'])
-  row({ published: true, dirty: true, elsewhere: true }, over(' and the public page'), ['update'])
-  row({ dirty: true, elsewhere: true, failed: 'No connection' }, 'No connection', ['save'])
-  row({ dirty: true, elsewhere: true, missing: 'Write some instructions to save this' }, 'Write some instructions to save this', ['save'])
-  row({ elsewhere: true }, 'Saved', ['publish'])
+  const over = does => `This skill was changed somewhere else since you opened it. ${does} To read that version first, open it in another tab.`
+  const theirs = { dirty: true, news: 'theirs' }
+  row(theirs, over('Saving replaces that version.'), ['save'])
+  row({ ...theirs, published: true }, over('Saving over it puts your words on the public page.'), ['update'])
+  row({ ...theirs, active: true }, over('Saving over it puts your words on your machines.'), ['save'])
+  row({ ...theirs, published: true, active: true }, over('Saving over it puts your words on the public page and your machines.'), ['update'])
+  row({ ...theirs, becomes: 'neat' }, over('Saving over it names it neat.'), ['save'])
+  row({ ...theirs, becomes: 'neat', active: true }, over('Saving over it names it neat and puts your words on your machines.'), ['save'])
+  row({ ...theirs, failed: 'No connection' }, 'No connection', ['save'])
+  row({ ...theirs, missing: 'Write some instructions to save this' }, 'Write some instructions to save this', ['save'])
+  row({ news: 'theirs' }, 'Saved', ['publish'])
+  // This page's own change, which it had been told had failed.
+  row({ dirty: true, news: 'ours', published: true }, 'Your last change did reach reet. Saving now puts your words on the public page.', ['update'])
+  row({ dirty: true, news: 'ours', active: true }, 'Your last change did reach reet. Saving now puts your words on your machines.', ['save'])
 })
 
 test('a template is ready to publish once its prompts are replaced', () => {

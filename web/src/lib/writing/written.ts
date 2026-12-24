@@ -42,6 +42,20 @@ export function inTurn<T>(change: () => Promise<T>): Promise<T> {
 /** Why something was refused. By name, as the class is in a module this one only takes types from. */
 export const reason = (e: unknown) => (!(e instanceof Error) ? String(e) : e.name === 'UnauthorizedError' ? "You've been signed out. Sign in again in another tab, then try again." : e.message)
 
+/** Whether a change may have been made although it failed: no answer came, or a server on the way gave one. */
+export const answerLost = (e: unknown) => !(e instanceof Error) || (e.name !== 'UnauthorizedError' && (e.name !== 'ApiError' || (e as Error & { status: number }).status >= 500))
+
+/** What a skill says, under which name, and who gets it. */
+export type Version = Pick<HostedSkill, 'slug' | 'content' | 'files' | 'published' | 'status'>
+export const sameFiles = (a: HostedSkill['files'], b: HostedSkill['files']) => a === b || (Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([name, data]) => b[name] === data))
+// A rename writes the name's line, and that line's end.
+const nameless = (content: string) => content.replaceAll('\r\n', '\n').replace(/^name[ \t]*:.*$/m, '')
+/** Whether a version in reet is one this page had or sent. Being off the machines by now makes it no other version. */
+export const isOurs = (found: Version, known: Version[]) => known.some(had =>
+  had.slug === found.slug && had.published === found.published && (had.status === 'active' || found.status !== 'active') && nameless(had.content) === nameless(found.content) && sameFiles(had.files, found.files))
+/** What reet may have once a change was sent whose answer was lost: each version it may have had, and each one changed. */
+export const perhaps = (known: Version[], to: Partial<Version>) => known.reduce((all, had) => (isOurs({ ...had, ...to }, all) ? all : [...all, { ...had, ...to }]), known)
+
 export const MARKS: Record<Tone, string> = { ok: '✓', work: '…', bad: '!', off: '·' }
 
 /** Where a skill stands on the person's machines, as the Skills page says it, or null when that is not known: `row` was not

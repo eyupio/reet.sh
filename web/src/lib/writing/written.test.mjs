@@ -9,7 +9,7 @@ const compile = (name, from = {}) => {
   for (const [path, to] of Object.entries(from)) code = code.replaceAll(`'${path}'`, `'${to}'`)
   return url(code)
 }
-const { inTurn, machineLine, reason, shownWritten, writtenCounts } = await import(compile('./written.ts', {
+const { answerLost, inTurn, isOurs, machineLine, perhaps, reason, shownWritten, writtenCounts } = await import(compile('./written.ts', {
   '../lists': compile('../lists.ts'),
   '../skills/skillsPage': compile('../skills/skillsPage.ts', { '../install': compile('../install.ts') }),
 }))
@@ -60,4 +60,32 @@ test('changes go one at a time, in the order they were asked for, and a refused 
 test('an ended sign-in says how to go on, any other refusal is in its own words', () => {
   assert.match(reason(Object.assign(new Error('missing or wrong token'), { name: 'UnauthorizedError' })), /Sign in again in another tab/)
   assert.equal(reason(new Error('No room.')), 'No room.')
+})
+
+test('a version is this page\'s own when it had or sent that text, under that name, for those readers', () => {
+  const had = skill('tidy', { content: '---\nname: tidy\n---\n\nOne.', files: { 'a.md': 'eA==' } })
+  const ours = (over, known = [had]) => isOurs({ ...had, ...over }, known)
+  assert.equal(ours({}), true)
+  assert.equal(ours({ updatedAt: 9, createdAt: 9, description: 'x' }), true)
+  assert.equal(ours({}, []), false)
+  for (const other of [{ content: '---\nname: tidy\n---\n\nTwo.' }, { files: {} }, { files: { 'a.md': 'eQ==' } }, { slug: 'neat' }, { published: true }, { status: 'active' }]) assert.equal(ours(other), false, JSON.stringify(other))
+  // Off the machines by now: the words go nowhere they were not going.
+  assert.equal(ours({ status: 'archived' }, [{ ...had, status: 'active' }]), true)
+  // A rename writes the name's line, and that line's end.
+  assert.equal(ours({ slug: 'neat', content: '---\r\nname: neat\r\n---\r\n\r\nOne.' }, [{ ...had, slug: 'neat' }]), true)
+})
+
+test('a change whose answer was lost leaves both versions possible, however often it is tried', () => {
+  const had = skill('tidy', { content: 'One.' }), typed = { ...had, content: 'Two.' }
+  let known = perhaps([had, typed], { published: true })
+  assert.deepEqual(known.map(v => [v.content, v.published]), [['One.', false], ['Two.', false], ['One.', true], ['Two.', true]])
+  for (let n = 0; n < 20; n++) known = perhaps(perhaps(known, { published: false }), { status: 'active' })
+  assert.equal(known.length, 8)
+  // A text sent as a draft is not taken for the same text made public somewhere else.
+  assert.equal(isOurs({ ...typed, published: true }, [...perhaps([had], { published: true }), typed]), false)
+})
+
+test('an answer is lost when none came or a server on the way gave one, not when reet refused', () => {
+  const error = (name, status) => Object.assign(new Error('x'), { name, status })
+  assert.deepEqual([error('NetworkError'), error('SyntaxError'), error('ApiError', 502), error('ApiError', 409), error('ApiError', 404), error('UnauthorizedError')].map(answerLost), [true, true, true, false, false, false])
 })

@@ -10,7 +10,7 @@ tasks 8 and 9 of the [plan](../../superpowers/plans/2026-12-23-lists-setups-skil
 - A draft is saved and renamed without a username. Publishing without one is refused with the code `username-needed` (400
   from a save, 409 from `/publish`). A written skill's answers carry `status` and `itemId`, for its owner only.
 - `status` in a save is what a **new** skill starts with. Left out it is `active`, as before, so older clients keep what
-  they had; the page always sends it. For a skill that exists it is ignored: that is the status route's job.
+  they had; the page always sends it. On a skill that exists it changes nothing: that is the status route's job.
 - A draft that was never on asks nothing of machines (`writtenNeverOn`). The agent removes any managed folder whose name is
   on the removal list, even one reet never put there, so deleting or renaming such a draft would have removed a person's
   own skill of that name. Keep and Archive refuse a machine's skill while a draft has its name.
@@ -24,8 +24,9 @@ tasks 8 and 9 of the [plan](../../superpowers/plans/2026-12-23-lists-setups-skil
   retry where one can help (`noRetry` when only a new name can). Before, an Active one said "Getting the files" for ever.
 - A save says which version it is based on (`updatedAt`) or that the skill is `new`, and is refused in its own transaction
   when reet holds another version or no such skill any more (409 `hosted_skill_changed`), or has that name (409
-  `hosted_name_taken`). `updatedAt` moves only with the text, the files or `published`, so the same text sent again is the
-  save already made. Said by neither: as before.
+  `hosted_name_taken`). Beside `updatedAt`, `status` is what the page shows: a save that shows the skill off the machines is
+  refused when it is on them. A deleted skill waiting for the purge can't be renamed. `updatedAt` moves only with
+  the text, the files or `published`, so the same text sent again is the save already made. Said by neither: as before.
 - A save refuses a supporting file whose name the copy would refuse, by the copy's own check (`skillbundle.FromContents`).
 - Adding a skill from a list brings back one that was deleted, instead of counting it as there until the purge.
 
@@ -46,8 +47,12 @@ tasks 8 and 9 of the [plan](../../superpowers/plans/2026-12-23-lists-setups-skil
   then shows what the server answered. On a published skill it only changes the status: unsaved text is never published by
   it, and the machines get the last saved version.
 - The page's changes go one at a time (`inTurn` in `written.ts`), so none is made with what an earlier one was about to
-  change. A skill changed or renamed somewhere else keeps the words here and offers **Save over it**; one deleted somewhere
-  else is written again as a draft, off the machines, and the save bar says so.
+  change. A skill changed, renamed or switched on somewhere else keeps the words here and offers **Save over it**, and the
+  bar says where the words go: the public page, the machines, another name. The draft takes over a name given there, unless
+  one was typed here. One deleted somewhere else is written again as a draft, off the machines, and the bar says so.
+- A change whose answer was lost is looked up at once. When reet can't be read either, the versions it may have made count
+  as this page's own (`isOurs` and `perhaps` in `written.ts`), so none reads as "somewhere else". When one of them put the
+  skill on the public page or the machines, the next save stops once and says so.
 - What is typed during a save stays and counts as unsaved. A save that answers after the person has opened another skill
   updates the list only.
 - Where a skill stands comes from the two reads of the Skills page. When they fail or are slow the list and the editor work

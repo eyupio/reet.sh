@@ -6,21 +6,21 @@
 
 <script lang="ts">
   import { onDestroy, tick } from 'svelte'
-  import { ApiError, getHosting, renameHostedSkill, saveHostedSkill, type HostedSkill, type SkillRow } from '../api'
+  import { ApiError, renameHostedSkill, saveHostedSkill, type HostedSkill, type SkillRow } from '../api'
   import ConfirmDialog from '../ConfirmDialog.svelte'
   import Markdown from '../Markdown.svelte'
   import MoreMenu, { type MenuItem } from '../MoreMenu.svelte'
   import PageHeader from '../PageHeader.svelte'
-  import { missingFromDraft, readDraft, readyToPublish, saveBar, writeDraft } from '../skillDraft'
+  import { missingFromDraft, readDraft, readyToPublish, saveBar, underName, writeDraft } from '../skillDraft'
   import { MAX_BUNDLE_BYTES, MAX_SUPPORTING_FILES, addPrefix, parseFrontmatter, sanitizeSkillName, supportingPathProblem } from '../skillImport'
   import { elapsed } from '../time'
   import OnMachines from './OnMachines.svelte'
   import { chosenFiles, droppedFiles, formatSize, importablePath, readText, sizeOf, textSize, toBase64, type Dropped } from './files'
-  import { MARKS, inTurn, machineLine, reason } from './written'
+  import { MARKS, answerLost, inTurn, isOurs, machineLine, perhaps, reason, sameFiles, type Version } from './written'
 
   type Draft = { slug: string; content: string; files: Record<string, string> }
 
-  let { skill, start, row, username, prefix, taken, canWrite, titleId, menu, unsaved = $bindable(false), clearance = $bindable(0), latest, onsaved, onstatus, onretry, onpublish }: {
+  let { skill, start, row, username, prefix, taken, canWrite, titleId, menu, unsaved = $bindable(false), clearance = $bindable(0), latest, newest, onsaved, onstatus, onretry, onpublish }: {
     /** The skill as reet holds it, or null until a new one is saved. */
     skill: HostedSkill | null
     start: Start
@@ -37,6 +37,8 @@
     clearance?: number
     /** The page's copy of a skill as it is now, or undefined once it was deleted here. */
     latest: (skill: HostedSkill) => HostedSkill | undefined
+    /** The skill as reet has it now, whatever its name, or else the one of this name; null when there is none. */
+    newest: (skill: HostedSkill | null, name: string) => Promise<HostedSkill | null>
     /** `was` is the name it had, or '' for a new skill. `here`: this editor is still the one on the page. */
     onsaved: (skill: HostedSkill, was: string, here: boolean) => void
     onstatus: (skill: HostedSkill, status: 'active' | 'archived') => Promise<void>
@@ -56,8 +58,12 @@
   let base = skill?.updatedAt ?? 0
   /** This page made the version `now`, with the text of `before`. */
   export function rebase(before: number, now: number) { if (base === before) base = now }
+  // The versions that are this page's own: the one it shows, and each one it sent whose answer was lost.
+  // svelte-ignore state_referenced_locally
+  let known: Version[] = skill ? [skill] : []
+  /** The page changed who gets the skill, or may have, when the answer was lost. */
+  export function changed(to: Partial<Version>, sure: boolean) { known = sure ? known.map(had => ({ ...had, ...to })) : perhaps(known, to) }
   const change = (to: Partial<Draft>) => (draft = { ...draft, ...to })
-  const sameFiles = (a: Draft['files'], b: Draft['files']) => a === b || (Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([name, data]) => b[name] === data))
   const dirty = $derived(draft.slug !== kept.slug || draft.content !== kept.content || !sameFiles(draft.files, kept.files))
   $effect(() => { unsaved = dirty })
 
@@ -86,15 +92,14 @@
     const slug = short && prefix ? `${prefix}${short}` : short
     change({ slug, content: writeDraft(draft.content, { name: slug }) })
   }
-  // The name's own line and no other, in a header the fields can't show too.
   function matchName() {
     failed = ''
-    change({ content: draft.content.replace(/^name[ \t]*:.*$/m, () => `name: ${draft.slug}`) })
+    change({ content: underName(draft.content, draft.slug) })
   }
 
   let failed = $state('')
-  // reet holds a version made somewhere else, and `kept` is that one.
-  let elsewhere = $state(false)
+  // reet holds a version the page did not show when the save was pressed, and `kept` is that one: see saveBar.
+  let news = $state<'' | 'theirs' | 'ours'>('')
   // The last save wrote the skill again, as it had been deleted somewhere else.
   let revived = $state(false)
   // What it resolves to is the skill as saved, or null when it was not.
@@ -107,7 +112,7 @@
   let minutes = $state(0)
   $effect(() => { const timer = setInterval(() => minutes++, 30_000); return () => clearInterval(timer) })
   const ago = $derived.by(() => { void minutes; const age = elapsed(savedAt); return age === 'just now' ? age : `${age} ago` })
-  const saveState = $derived(saveBar({ published, saved: !!skill, dirty, busy: !!saving, failed, missing: missing?.says ?? '', elsewhere, revived }))
+  const saveState = $derived(saveBar({ published, active: skill?.status === 'active', saved: !!skill, dirty, busy: !!saving, failed, missing: missing?.says ?? '', news, becomes: renaming ? draft.slug : '', revived }))
   const LABELS = { save: 'Save draft', publish: 'Publish…', update: 'Save and update public page', view: 'View public page' }
 
   const id = $props.id()
@@ -132,13 +137,13 @@
     document.getElementById(`${id}-${field}`)?.focus()
   }
 
-  type Sent = { draft: Draft; description: string; status: 'active' | 'archived'; publish: boolean; /** The name the page has it under. */ was: string }
+  type Sent = { draft: Draft; description: string; status: 'active' | 'archived'; publish: boolean; /** The name the page has it under. */ was: string; revived: boolean; tries: number }
   /** Saves the draft as it is now, after a save already on its way; publish puts it on the public page too. */
   export async function save(publish = false): Promise<HostedSkill | null> {
     while (saving) await saving
     if (!sendable()) return null
-    // Always said: were the skill gone by now, it would be written again, and that is a draft off the machines.
-    const sent: Sent = { draft, description, status: !skill && wanted ? 'active' : 'archived', publish, was: skill?.slug ?? '' }, from = skill
+    // The switch counts for a new skill only: one that is gone by now is written again as a draft off the machines.
+    const sent: Sent = { draft, description, status: !skill && wanted ? 'active' : 'archived', publish, was: skill?.slug ?? '', revived: false, tries: 0 }, from = skill
     saving = inTurn(() => send(sent, from))
     try { return await saving } finally {
       saving = null
@@ -147,68 +152,72 @@
       if (document.activeElement === document.body) bar?.focus()
     }
   }
-  async function send(sent: Sent, from: HostedSkill | null, again = false): Promise<HostedSkill | null> {
+  async function send(sent: Sent, from: HostedSkill | null): Promise<HostedSkill | null> {
     const was = from && latest(from)
     if (was === undefined) return null // deleted here while this waited its turn
     const text = sent.draft
+    // Who gets the words is what the page shows. When more would get them, the save is refused and the person told.
+    const version: Version = { ...text, published: sent.publish || !!was?.published, status: was ? was.status : sent.status }
     try {
       let saved: HostedSkill | null = null
       if (was && was.slug !== text.slug) {
-        const renamed = await renameHostedSkill(was.slug, text.slug, base)
-        kept = textOf(renamed)
-        base = renamed.updatedAt
-        onsaved(renamed, sent.was, here)
-        sent.was = renamed.slug
+        const moved = await renameHostedSkill(was.slug, text.slug, base)
+        adopt(moved, sent)
+        known = [{ ...moved, status: version.status }]
         // The new name was the whole change.
-        if (!sent.publish && renamed.content === text.content && sameFiles(renamed.files, text.files)) saved = renamed
+        if (!sent.publish && moved.content === text.content && sameFiles(moved.files, text.files)) saved = moved
       }
-      saved ??= await saveHostedSkill({ ...text, description: sent.description, status: sent.status, published: sent.publish || !!was?.published, createdAt: 0, ...(was ? { updatedAt: base } : { updatedAt: 0, new: true }) })
-      // What was typed since the press stays, and is unsaved.
-      if (draft === text) kept = draft = textOf(saved)
-      else kept = { ...text, slug: saved.slug }
-      base = saved.updatedAt
-      elsewhere = false
-      revived = again && !from
-      savedAt = Date.now()
-      onsaved(saved, sent.was, here)
-      return saved
+      return done(saved ?? await saveHostedSkill({ ...version, description: sent.description, createdAt: 0, ...(was ? { updatedAt: base } : { updatedAt: 0, new: true }) }), sent)
     } catch (e) {
-      const { code, status } = e instanceof ApiError ? e : { code: '', status: 0 }
-      if (code === 'hosted_skill_changed' || status === 404 || (code === 'hosted_name_taken' && !from)) {
-        const found = await newest(from, text.slug).catch(() => undefined)
-        const mine = !!found && isMine(found, from)
-        if (found) {
-          if (from || mine) { kept = textOf(found); base = found.updatedAt }
-          onsaved(found, sent.was, here && (!!from || mine))
-          if (from || mine) sent.was = found.slug
-        }
-        // Only the answer was lost.
-        if (!again && mine) return send(sent, found, true)
-        // Deleted somewhere else: written again, and public only once that is asked for again.
-        if (!again && found === null && from) return send({ ...sent, publish: false }, null, true)
-        if (found && !mine) {
-          if (from) elsewhere = true
-          else { failed = TAKEN; if (here) void focusOn('name') }
+      const { code, status } = e instanceof ApiError ? e : { code: '', status: 0 }, lost = answerLost(e)
+      if (lost) known = perhaps(isOurs(version, known) ? known : [...known, version], { slug: text.slug })
+      const read = lost || code === 'hosted_skill_changed' || status === 404 || (code === 'hosted_name_taken' && !from)
+      const found = read ? await newest(from, from?.slug ?? text.slug).catch(() => undefined) : undefined
+      if (found && lost && isOurs(found, [version])) return done(found, sent)
+      // Deleted somewhere else: written again, and public only once that is asked for again.
+      if (found === null && from) return send({ ...sent, publish: false, revived: true }, null)
+      if (found) {
+        const ours = isOurs(found, known)
+        if (!ours && !from) {
+          onsaved(found, sent.was, false)
+          failed = TAKEN
+          if (here) void focusOn('name')
           return null
+        }
+        if (!ours || (found.published && !version.published) || (found.status === 'active' && version.status !== 'active')) {
+          // The name it was given there, unless another was typed here.
+          if (!ours && draft.slug === kept.slug) change({ slug: found.slug, content: underName(draft.content, found.slug) })
+          adopt(found, sent)
+          news = ours ? 'ours' : 'theirs'
+          return null
+        }
+        // Based on what an earlier change of this page made, unless this one is all that was lost, and never arrived.
+        if (sent.tries < 2 && !(lost && found.updatedAt === base)) {
+          adopt(found, sent)
+          return send({ ...sent, tries: sent.tries + 1 }, found)
         }
       }
       failed = reason(e)
-      lost = text
       return null
     }
   }
-  // The text of a save that failed. reet may have it even so.
-  let lost: Draft | null = null
-  /** The skill as reet has it now, whatever its name, or else the skill that has its name. */
-  async function newest(from: HostedSkill | null, name: string): Promise<HostedSkill | null> {
-    const { skills } = await getHosting()
-    return skills.find(other => !!from?.itemId && other.itemId === from.itemId) ?? skills.find(other => other.slug === (from?.slug ?? name)) ?? null
+  /** What reet has is what the draft is measured against from here on, and what the page shows. */
+  function adopt(found: HostedSkill, sent: Sent) {
+    kept = textOf(found)
+    known = [found]
+    base = found.updatedAt
+    refused = ''
+    onsaved(found, sent.was, here)
+    sent.was = found.slug
   }
-  // Whether a version of the skill holds only what this page had or sent, under a name it had or sent. A rename writes its
-  // line, and its line ends.
-  function isMine(found: HostedSkill, from: HostedSkill | null) {
-    const nameless = (content: string) => content.replaceAll('\r\n', '\n').replace(/^name[ \t]*:.*$/m, '')
-    return [from?.slug, lost?.slug].includes(found.slug) && found.published === !!from?.published && [lost, kept].some(text => !!text && nameless(text.content) === nameless(found.content) && sameFiles(text.files, found.files))
+  function done(saved: HostedSkill, sent: Sent) {
+    // What was typed since the press stays, and is unsaved.
+    if (draft === sent.draft) draft = textOf(saved)
+    adopt(saved, sent)
+    news = ''
+    revived = sent.revived
+    savedAt = Date.now()
+    return saved
   }
   async function press(action: 'save' | 'publish' | 'update') {
     if (saving) return
@@ -242,7 +251,7 @@
       }
       // A new skill starts as the switch says. With nothing missing it is saved now, as turning on any draft does.
       if (!target) { if (to && !missing) wanted = !!(await save()); return }
-      if (to && !target.published && dirty && !elsewhere && here) target = await save()
+      if (to && !target.published && dirty && !news && here) target = await save()
       if (target) await onstatus(target, to ? 'active' : 'archived')
     } catch (e) {
       refused = `${to ? 'Not switched on' : 'Not switched off'}: ${reason(e)}`
@@ -452,13 +461,13 @@
 
   {#if canWrite}
     <div class="bar" data-floating-clearance role="region" aria-label="Save your skill" tabindex="-1" bind:this={bar} bind:offsetHeight={barHeight}>
-      {#if (failed || (elsewhere && dirty)) && !saving}<p class={failed ? 'bad' : 'warn'} role="alert">{saveState.says}</p>
+      {#if (failed || (news && dirty)) && !saving}<p class={failed ? 'bad' : 'warn'} role="alert">{saveState.says}</p>
       {:else}<p><span role="status">{saveState.says}</span>{#if saveState.says === 'Saved'}{' '}<span>{ago}</span>{/if}</p>{/if}
       <div class="buttons">
         {#each saveState.actions as action (action)}
           {#if action === 'view'}<a class="btn" href={`/${username}/${skill?.slug}`} target="_blank" rel="noopener noreferrer">{LABELS.view}</a>
           {:else}
-            <button type="button" class="btn" class:primary={action !== 'save'} aria-disabled={!!saving} aria-busy={!!saving && action !== 'publish'} onclick={() => press(action)}>{action === 'publish' ? LABELS.publish : elsewhere ? 'Save over it' : renaming ? 'Rename and save' : LABELS[action]}</button>
+            <button type="button" class="btn" class:primary={action !== 'save'} aria-disabled={!!saving} aria-busy={!!saving && action !== 'publish'} onclick={() => press(action)}>{action === 'publish' ? LABELS.publish : news === 'theirs' ? 'Save over it' : renaming ? 'Rename and save' : LABELS[action]}</button>
           {/if}
         {/each}
       </div>

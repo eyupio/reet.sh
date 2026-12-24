@@ -23,7 +23,7 @@
   import SkillEditor, { blankSkill, type Start } from './writing/SkillEditor.svelte'
   import WrittenSkills from './writing/WrittenSkills.svelte'
   import { readText, toBase64 } from './writing/files'
-  import { inTurn, machineLine, reason } from './writing/written'
+  import { answerLost, inTurn, machineLine, reason } from './writing/written'
 
   let { userId, canWrite, timeZone, dateFormat }: { userId: number; canWrite: boolean; timeZone: string; dateFormat: string } = $props()
 
@@ -51,6 +51,11 @@
   }
   // The skill as it is now: a save on its way may have changed it, and its name.
   const latest = (skill: HostedSkill) => skills.find(other => (skill.itemId ? other.itemId === skill.itemId : other.slug === skill.slug))
+  /** The skill as reet has it now, whatever its name, or else the one of this name; null when there is none. */
+  async function newest(skill: HostedSkill | null, name: string) {
+    const { skills } = await getHosting()
+    return skills.find(other => !!skill?.itemId && other.itemId === skill.itemId) ?? skills.find(other => other.slug === name) ?? null
+  }
   const put = (skill: HostedSkill, was = skill.slug) => (skills = [...skills.filter(other => other.slug !== skill.slug && other.slug !== was), skill])
 
   async function load() {
@@ -209,11 +214,29 @@
     address = here()
     void readMachines()
   }
+  // Changes who gets a skill, and tells its editor. An answer that was lost is null when reet says the change was made.
+  async function setTo<T>(skill: HostedSkill, to: { status: 'active' | 'archived' } | { published: boolean }, ask: () => Promise<T>): Promise<T | null> {
+    const tell = (sure: boolean) => { if (open && open === latest(skill)) editor?.changed(to, sure) }
+    try {
+      const out = await ask()
+      tell(true)
+      return out
+    } catch (e) {
+      if (!answerLost(e)) throw e
+      const now = await newest(skill, skill.slug).catch(() => null)
+      const made = !!now && ('status' in to ? now.status === to.status : now.published === to.published)
+      tell(made)
+      if (!made) throw e
+      return null
+    }
+  }
   const setStatus = (skill: HostedSkill, status: 'active' | 'archived') => inTurn(async () => {
-    const page = await setSkillStatus([skill.itemId ?? ''], status)
-    reads++ // a read that began before this one knows less
-    machines = new Map([...machines, ...page.skills.map(row => [row.id, row] as const)])
-    put({ ...(latest(skill) ?? skill), status: machines.get(skill.itemId ?? '')?.status ?? status })
+    const page = await setTo(skill, { status }, () => setSkillStatus([skill.itemId ?? ''], status))
+    if (page) {
+      reads++ // a read that began before this one knows less
+      machines = new Map([...machines, ...page.skills.map(row => [row.id, row] as const)])
+    } else void readMachines()
+    put({ ...(latest(skill) ?? skill), status: (page && machines.get(skill.itemId ?? '')?.status) ?? status })
   })
   async function retry(skill: HostedSkill) {
     await retrySkill(skill.itemId ?? '')
@@ -224,11 +247,11 @@
     unpublishing = null
     try {
       await inTurn(async () => {
-        const { before, updatedAt } = await publishSkill(skill.itemId ?? '', false)
-        editor?.rebase(before, updatedAt)
+        const out = await setTo(skill, { published: false }, () => publishSkill(skill.itemId ?? '', false))
+        if (out) editor?.rebase(out.before, out.updatedAt)
         // Its text is the one here only if this page had the version before.
         const held = latest(skill) ?? skill
-        put({ ...held, published: false, updatedAt: held.updatedAt === before ? updatedAt : held.updatedAt })
+        put({ ...held, published: false, updatedAt: out && held.updatedAt === out.before ? out.updatedAt : held.updatedAt })
       })
       say(`Unpublished ${(latest(skill) ?? skill).slug}. It is a draft again.`)
     } catch (e) {
@@ -266,7 +289,8 @@
     if (claiming) return
     claiming = true
     claimError = ''
-    try { take(await inTurn(() => claimPublishingUsername(wantedName))) } catch (e) { claimError = reason(e) } finally { claiming = false }
+    // Not its list: a skill changed somewhere else would pass for what the page showed.
+    try { const { username, prefix } = await inTurn(() => claimPublishingUsername(wantedName)); take({ username, prefix, skills }) } catch (e) { claimError = reason(e) } finally { claiming = false }
   }
 
   // A library skill edited by its item (imported, or kept from a machine): its SKILL.md as reet holds it, saved as the
@@ -363,7 +387,7 @@
 {:else if view.kind === 'edit'}
   {#key view}
     <SkillEditor bind:this={editor} skill={open} start={view.start} row={machines.get(open?.itemId ?? '')} {username} {prefix} taken={skills.map(skill => skill.slug)} {canWrite} titleId={TITLE} menu={open && canWrite ? menuFor(open) : []}
-      bind:unsaved bind:clearance {latest} onsaved={saved} onstatus={setStatus} onretry={retry} onpublish={name => { opened(); wantedName = claimError = ''; publishing = { slug: name } }} />
+      bind:unsaved bind:clearance {latest} {newest} onsaved={saved} onstatus={setStatus} onretry={retry} onpublish={name => { opened(); wantedName = claimError = ''; publishing = { slug: name } }} />
   {/key}
 {:else if view.kind === 'import'}
   <PageHeader group="Write a skill" groupHref="/hosting" titleId={TITLE} title="Import skills" lede="Bring in skills you already have as files." />

@@ -1704,7 +1704,7 @@ export async function endOtherProfileSessions(): Promise<{ ended: number }> {
   return (await req('/api/v2/profile/sessions/end-others', { method: 'POST', body: json({}) })).json()
 }
 
-export type HostedSkill = { slug: string; description: string; content: string; files: Record<string, string>; published: boolean; createdAt: number; updatedAt: number; /** Its library entry. In a save, status is what a new skill starts with, active when left out; it is ignored for one that exists. */ status?: 'active' | 'archived'; itemId?: string; /** Said by a save of a skill that was never saved. */ new?: boolean }
+export type HostedSkill = { slug: string; description: string; content: string; files: Record<string, string>; published: boolean; createdAt: number; updatedAt: number; /** Its library entry. In a save, status is what a new skill starts with, active when left out. For one that exists it is what the page shows: one shown off the machines is not saved when it is on them. */ status?: 'active' | 'archived'; itemId?: string; /** Said by a save of a skill that was never saved. */ new?: boolean }
 export type Hosting = { username: string; prefix: string; skills: HostedSkill[] }
 export async function getHosting(): Promise<Hosting> { return (await req('/api/v2/hosting')).json() }
 export async function claimPublishingUsername(username: string): Promise<Hosting> {

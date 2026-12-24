@@ -71,6 +71,9 @@ export function writeDraft(content: string, change: { name?: string; description
   return HEADER.exec(out)![0] + newline + body.replaceAll('\n', newline)
 }
 
+/** The text under another name: only the name's line changes, in a header the fields can't show too. */
+export const underName = (content: string, name: string) => (readDraft(content) ? writeDraft(content, { name }) : content.replace(/^name[ \t]*:.*$/m, () => `name: ${name}`))
+
 /** What the server would refuse the draft for, and the field to fill in. */
 export function missingFromDraft(d: Draft): { field: 'name' | 'description' | 'body'; says: string } | null {
   if (!d.slug) return { field: 'name', says: 'Give it a name to save this' }
@@ -93,14 +96,20 @@ export function readyToPublish(d: Draft): { says: string; ok: boolean }[] {
   ]
 }
 
-/** What the save bar says and offers. missing is missingFromDraft's sentence; elsewhere: reet holds a version made somewhere
- *  else, which a save replaces; revived: the last save wrote a skill again that had been deleted somewhere else. The page adds how long ago after Saved. */
-export function saveBar(s: { published: boolean; saved: boolean; dirty: boolean; busy: boolean; failed: string; missing: string; elsewhere: boolean; revived: boolean }): { says: string; actions: ('save' | 'publish' | 'update' | 'view')[] } {
+/** What the save bar says and offers. active: it is on the machines. missing is missingFromDraft's sentence. news: the last save
+ *  was stopped, as reet holds a version the page did not show: made somewhere else, or by a change of ours whose answer was
+ *  lost. becomes: the name a save gives it, when that is another. revived: the last save wrote a skill again that had been
+ *  deleted somewhere else. The page adds how long ago after Saved. */
+export function saveBar(s: { published: boolean; active: boolean; saved: boolean; dirty: boolean; busy: boolean; failed: string; missing: string; news: '' | 'theirs' | 'ours'; becomes: string; revived: boolean }): { says: string; actions: ('save' | 'publish' | 'update' | 'view')[] } {
   const changed = s.dirty || !s.saved
   const [says, actions]: [string, ('save' | 'publish' | 'update' | 'view')[]] = s.published
     ? changed ? ['Unsaved changes. The public page still shows the last version.', ['update']] : ['Published', ['view']]
     : changed ? ['Unsaved changes', ['save', 'publish']] : [s.revived ? 'This skill had been deleted somewhere else, so it was saved again as a draft.' : 'Saved', ['publish']]
-  const over = changed && s.elsewhere ? `This skill was changed somewhere else since you opened it. Saving replaces that version${s.published ? ' and the public page' : ''}. To read it first, open this skill in another tab.` : ''
+  const places = [s.published && 'the public page', s.active && 'your machines'].filter(Boolean).join(' and ')
+  const does = [s.becomes && `names it ${s.becomes}`, places && `puts your words on ${places}`].filter(Boolean).join(' and ')
+  const over = !changed || !s.news ? ''
+    : s.news === 'ours' ? `Your last change did reach reet. Saving now ${does}.`
+    : `This skill was changed somewhere else since you opened it. ${does ? `Saving over it ${does}` : 'Saving replaces that version'}. To read that version first, open it in another tab.`
   return { says: s.busy ? 'Saving…' : s.failed || (changed && s.missing) || over || says, actions: over ? [actions[0]] : actions }
 }
 

@@ -202,6 +202,46 @@ export function startingProgress(sessions: Pick<OutcomeResult, 'state'>[]): stri
   return `Starting session ${Math.min(sessions.length, settled + 1)} of ${sessions.length}. The controller carries on if you close this.`
 }
 
+/** The part of a pipeline's launch the controller's record and note show: its turn, its microVM, its session or its stage. */
+export type OutcomeLaunchPhase = 'queued' | 'vm-wait' | 'vm' | 'session' | 'stage' | 'done' | 'unfollowed' | 'failed'
+export type OutcomeLaunchTone = 'waiting' | 'starting' | 'working' | 'finished' | 'failed'
+export type OutcomeLaunchResult = { state: OutcomeStep; note: string; vm?: { state: string } }
+
+/** Where a pipeline has got to in its launch, read from the controller's own state and note. Nothing is invented. */
+export function outcomeLaunchPhase(item: OutcomeLaunchResult): OutcomeLaunchPhase {
+  const note = item.note || ''
+  if (item.state === 'failed' || item.state === 'cancelled') return 'failed'
+  if (item.state === 'unfollowed') return 'unfollowed'
+  if (item.state === 'done') return 'done'
+  if (item.state === 'waiting') return 'queued'
+  if (/Waiting for a microVM place/i.test(note)) return 'vm-wait'
+  if (item.vm?.state === 'preparing' || /Making this pipeline.s microVM/i.test(note)) return 'vm'
+  if (/Starting the session/i.test(note) || item.state === 'starting') return 'session'
+  return 'stage'
+}
+
+/** The shared status tone for a launch phase: one palette for the card, its mark and its journey. */
+export function outcomeLaunchTone(item: OutcomeLaunchResult, phase = outcomeLaunchPhase(item)): OutcomeLaunchTone {
+  if (phase === 'failed') return 'failed'
+  if (phase === 'unfollowed' || phase === 'queued' || phase === 'vm-wait') return 'waiting'
+  if (phase === 'done') return 'finished'
+  return phase === 'stage' ? 'working' : 'starting'
+}
+
+/** The launch trail once a plan is approved: the microVM when the outcome uses them, then the sessions. */
+export function outcomeLaunchTrail(sessions: OutcomeLaunchResult[], recordState: string, inVm: boolean): { vm: 'skip' | 'waiting' | 'active' | 'done' | 'failed'; start: 'active' | 'done' | 'failed' } {
+  const phases = sessions.map(outcomeLaunchPhase)
+  const vm = !inVm ? 'skip'
+    : phases.some(phase => phase === 'vm' || phase === 'vm-wait') ? 'active'
+    : sessions.some(item => item.vm?.state === 'failed') ? 'failed'
+    : recordState === 'starting' ? (phases.every(phase => phase === 'queued') ? 'waiting' : 'done')
+    : 'done'
+  const start = recordState === 'starting' ? 'active'
+    : sessions.some(item => item.state === 'failed' || item.state === 'cancelled') ? 'failed'
+    : 'done'
+  return { vm, start }
+}
+
 /**
  * The floor's outcomes: the controller's records, each with the followed goals of the sessions it started, then goals
  * that only name an outcome in their text (made before the controller kept records). A goal belongs to one group.

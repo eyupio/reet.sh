@@ -403,6 +403,10 @@ names the start that began that session, until it is dismissed or let go of, so 
 page can say again how it went. Any other is read by its id only. A start's
 session may be in the same answer: the two are one, and `session` names it.
 
+`projectId` is the project a start runs in. A start in a new microVM has none until its
+code is there; until then `askedProjectId` names the saved project it was asked for, if
+there is one.
+
 | Step | A start has it when | `stage` can be |
 | --- | --- | --- |
 | `machine` | Always | `vm`, `connect`, for a new microVM |

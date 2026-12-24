@@ -11,6 +11,7 @@ What changed.
   `StartDetails` where the chat and the context panel will be. Its row is in the sidebar, in the place of its session's.
 - `UserBubble.svelte` is the chat's own message, moved out of `ChatPane` so that a start's prompt is drawn by the same code.
 - The server archives the session of a create that its machine refused, just before the start fails (`archiveRefused`).
+- A start in a new microVM names the saved project that it was asked for, as `askedProjectId`, until it has its own.
 
 Worth knowing.
 
@@ -29,7 +30,7 @@ Worth knowing.
   components go, Svelte runs it once more with the old session; a start that was not read then no longer updates it, and the
   title stays that of the start before.
 - A start has no project in the listing until its code is there, so its row is under its repository's name and moves to the
-  project then. A copy of a saved project into a microVM has no repository either, and is under "No project" until then.
+  project then. A copy of a saved project into a microVM has no repository either: `askedProjectId` is there to name it by.
 - A create on record as `failed` with the code `not_found` was not refused: that is what an observed `lost` or `ended` writes. Its
   session stays listed beside the failed start, as it can come back.
 - The clean-up of microVMs counts every session on one as use of it, also those out of history (`newestSessionOn`).

@@ -35,7 +35,9 @@ type startView struct {
 	Machine    startMachine  `json:"machine"`
 	VM         *startMachine `json:"vm,omitempty"`
 	ProjectID  string        `json:"projectId,omitempty"`
-	Steps      []startStep   `json:"steps"`
+	// AskedProjectID is the saved project it was asked for, while it has none of its own yet.
+	AskedProjectID string      `json:"askedProjectId,omitempty"`
+	Steps          []startStep `json:"steps"`
 	// Why it failed, as the create and clone routes say it, and startFailureOf where the first gives no code. Code and
 	// Field are empty where none is named. A stopped one has a Sentence only when it left something behind.
 	Code      string          `json:"code,omitempty"`
@@ -77,6 +79,9 @@ func (s *server) startViewOf(uid int64, h *heldStart, whole bool) startView {
 	}
 	if job != nil && !job.copy && !job.empty {
 		view.Repo = job.owner + "/" + job.repo
+	}
+	if job != nil && h.project == "" {
+		view.AskedProjectID = job.like.ID
 	}
 	view.Title, _ = terminalproto.ResolveTitle(launch.Title, launch.TitleOrigin, launch.Tool, launch.Prompt, h.dir())
 	if h.session != nil {

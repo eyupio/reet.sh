@@ -40,7 +40,7 @@
       </div>
       {#if factory}
         <div>
-          <button class="btn" type="button" aria-describedby={`${id}-factory`} onclick={event => onchoose('factory', event.currentTarget)}>Deliver a change</button>
+          <button class="btn" class:primary={!quiet} type="button" aria-describedby={`${id}-factory`} onclick={event => onchoose('factory', event.currentTarget)}>Deliver a change</button>
           <p id={`${id}-factory`} class="guidance">Review a plan, then let Factory run it.</p>
         </div>
       {/if}

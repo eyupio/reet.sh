@@ -330,3 +330,37 @@ func endTerminal(t *testing.T, s *Store, uid int64, agent, session string, gener
 		t.Fatal(err)
 	}
 }
+
+// A reopen removes the closed plain shell it replaces from history. An agent's session stays, as its conversation can
+// still be continued, and so does one whose worktree is still there.
+func TestReopenDeskPaneArchivesOnlyTheReplacedShell(t *testing.T) {
+	for _, tc := range []struct {
+		name, set string
+		archived  bool
+	}{
+		{"lost shell", `state='lost'`, true},
+		{"exited shell", `state='exited'`, true},
+		{"running shell", `state='running'`, false},
+		{"agent", `state='lost',tool='claude'`, false},
+		{"worktree", `state='lost',worktree_path='/w'`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, uid, a, c := terminalFixture(t)
+			old, next := createTerminal(t, s, uid, a, c), createTerminal(t, s, uid, a, c)
+			if _, err := s.db.Exec(`UPDATE terminal_sessions SET `+tc.set+` WHERE id=?`, old.ID); err != nil {
+				t.Fatal(err)
+			}
+			d := mustDesk(t, s, uid, Desk{Name: "A", Doc: deskDoc(a.ID, old.ID)})
+			got, err := s.ReopenDeskPaneFor(uid, d.ID, "p1", next.ID, d.Version)
+			if err != nil || got.Doc.Tabs[0].Panes["p1"].Session != next.ID {
+				t.Fatalf("%+v %v", got, err)
+			}
+			if archived, err := s.TerminalArchivedFor(uid, old.ID); err != nil || archived != tc.archived {
+				t.Fatalf("archived %v, want %v (%v)", archived, tc.archived, err)
+			}
+			if archived, err := s.TerminalArchivedFor(uid, next.ID); err != nil || archived {
+				t.Fatalf("the new shell was archived: %v %v", archived, err)
+			}
+		})
+	}
+}

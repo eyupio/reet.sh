@@ -280,6 +280,10 @@ the pane. On a machine with `desk-shell-v1` the new shell loads that pane's own 
 as a plain shell. Nothing that was running in the old shell is restarted: a restart ends processes, and reet brings back
 the place and the history.
 
+The old shell's session is removed from history as the new one takes its pane, so Home and Sessions never list it as a lost
+session. So is a shell that could not start. An agent's session stays in Sessions, where its conversation can still be
+continued.
+
 Before anything is sent the browser checks the session limits; at a limit the pane says so and offers Try again. If
 another window reopened the pane first, nothing is started and the pane shows that shell.
 

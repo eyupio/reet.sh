@@ -492,7 +492,8 @@ func findPane(doc *desk.Doc, pane string) (*desk.Tab, bool) {
 // desk's version, only while the desk is still at version expect (ErrDeskStale
 // otherwise), and makes the pane a shell: an agent pane reopens as a plain
 // shell. A session the machine already reported a folder for gives the pane
-// that folder when it is newer than the pane's.
+// that folder when it is newer than the pane's. The closed shell it replaces is
+// removed from history (archiveDeskShellTx).
 func (s *Store) ReopenDeskPaneFor(uid int64, deskID, pane, session string, expect int64) (Desk, error) {
 	if expect <= 0 || session == "" {
 		return Desk{}, ErrDeskStale
@@ -503,7 +504,8 @@ func (s *Store) ReopenDeskPaneFor(uid int64, deskID, pane, session string, expec
 // UnbindDeskPaneSessionFor clears a pane's session if it is still session (a
 // reopen whose create failed) and gives it back kind ("shell" or "agent"; any
 // other value leaves the kind), bumping the version; otherwise it changes
-// nothing and returns the desk as it is.
+// nothing and returns the desk as it is. The shell that never started is
+// removed from history (archiveDeskShellTx).
 func (s *Store) UnbindDeskPaneSessionFor(uid int64, deskID, pane, session, kind string) (Desk, error) {
 	var saved Desk
 	err := s.withTx(func(tx *sql.Tx) error {
@@ -522,13 +524,30 @@ func (s *Store) UnbindDeskPaneSessionFor(uid int64, deskID, pane, session, kind 
 			p.Kind = kind
 		}
 		t.Panes[pane] = p
-		saved, err = saveDeskDoc(tx, uid, d, true)
-		return err
+		if saved, err = saveDeskDoc(tx, uid, d, true); err != nil {
+			return err
+		}
+		return archiveDeskShellTx(tx, uid, session)
 	})
 	if err != nil {
 		return Desk{}, err
 	}
 	return saved, nil
+}
+
+// archiveDeskShellTx removes from history a closed plain shell that a reopen
+// took off its pane. No desk holds it any more, so Home and Sessions would list
+// it as a lost session, yet it has nothing to go back to: the pane keeps the
+// folder and the command history. An agent's session stays, as its conversation
+// can still be continued, and so does one with a worktree, whose removal has to
+// be asked for.
+func archiveDeskShellTx(tx *sql.Tx, uid int64, session string) error {
+	var closed bool
+	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM terminal_sessions WHERE id=? AND user_id=? AND tool='' AND worktree_path='' AND state IN ('ended','exited','lost'))`, session, uid).Scan(&closed)
+	if err != nil || !closed {
+		return err
+	}
+	return archiveTerminalTx(tx, uid, session)
 }
 
 func deskForTx(tx *sql.Tx, uid int64, deskID string) (Desk, error) {
@@ -559,6 +578,7 @@ func (s *Store) setDeskPaneSession(uid int64, deskID, pane, session string, expe
 			return deskInvalid("a template holds no sessions")
 		}
 		p := t.Panes[pane]
+		replaced := p.Session
 		p.Session = session
 		if shell {
 			p.Kind = "shell"
@@ -576,6 +596,11 @@ func (s *Store) setDeskPaneSession(uid int64, deskID, pane, session string, expe
 		}
 		if saved, err = saveDeskDoc(tx, uid, d, true); err != nil {
 			return err
+		}
+		if shell {
+			if err := archiveDeskShellTx(tx, uid, replaced); err != nil {
+				return err
+			}
 		}
 		return reports.save(tx, uid, deskID)
 	})

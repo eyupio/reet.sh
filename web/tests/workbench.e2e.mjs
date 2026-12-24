@@ -126,6 +126,51 @@ try {
     } finally { await w.context.close() }
   }
 
+  // Deliver a change uses the same accent as Work with an agent in both themes, including hover and focus.
+  for (const theme of ['light', 'dark']) {
+    const w = await open({ width: 1440, theme })
+    try {
+      const { page } = w
+      await page.goto(base)
+      const guide = page.getByRole('region', { name: 'Your first session', exact: true })
+      await expect(guide).toBeVisible()
+      await guide.getByRole('button', { name: 'Not now', exact: true }).click()
+      await expect(guide).toHaveCount(0)
+      const start = workbench(page)
+      const agent = start.getByRole('button', { name: 'Work with an agent', exact: true })
+      const factory = start.getByRole('button', { name: 'Deliver a change', exact: true })
+      const paint = button => button.evaluate(el => { const s = getComputedStyle(el); return { background: s.backgroundColor, ink: s.color, outline: s.outlineColor } })
+      // Dismissing the guide turns both buttons orange over a short transition, so wait for it to finish.
+      await expect(agent).toHaveCSS('background-color', 'rgb(184, 66, 22)')
+      await expect(factory).toHaveCSS('background-color', 'rgb(184, 66, 22)')
+      const restAgent = await paint(agent), restFactory = await paint(factory)
+      expect(restFactory.background).toBe(restAgent.background)
+      expect(restFactory.background).toBe('rgb(184, 66, 22)')
+      expect(restFactory.ink).toBe(restAgent.ink)
+      expect(restFactory.ink).toBe('rgb(255, 255, 255)')
+      await agent.hover()
+      await page.waitForTimeout(250)
+      const hoverAgent = (await paint(agent)).background
+      expect(hoverAgent).not.toBe(restAgent.background)
+      await factory.hover()
+      await page.waitForTimeout(250)
+      expect((await paint(factory)).background).toBe(hoverAgent)
+      await agent.focus()
+      await page.keyboard.press('Tab')
+      await expect(factory).toBeFocused()
+      const focusFactory = await factory.evaluate(el => ({ visible: el.matches(':focus-visible'), color: getComputedStyle(el).outlineColor, style: getComputedStyle(el).outlineStyle }))
+      await page.keyboard.press('Shift+Tab')
+      await expect(agent).toBeFocused()
+      const focusAgent = await agent.evaluate(el => ({ visible: el.matches(':focus-visible'), color: getComputedStyle(el).outlineColor, style: getComputedStyle(el).outlineStyle }))
+      expect(focusFactory.visible).toBe(true)
+      expect(focusFactory.style).not.toBe('none')
+      expect(focusFactory.color).toBe(focusAgent.color)
+      expect(focusFactory.color).toBe(theme === 'light' ? 'rgb(184, 66, 22)' : 'rgb(237, 151, 110)')
+      expect(w.writes).toEqual([])
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+
   // Words typed in Start an agent go on, with the project, to Save for later or to Factory; nothing starts and nothing is written.
   for (const [width, theme] of [[1440, 'light'], [390, 'dark']]) {
     const w = await open({ width, theme })

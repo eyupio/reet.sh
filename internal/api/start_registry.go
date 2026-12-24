@@ -42,6 +42,7 @@ type sessionStarts struct {
 	starts map[string]*heldStart
 	closed bool
 	active sync.WaitGroup
+	tells  sync.WaitGroup // the waits of tellOfStart, each begun while its start still counts in active
 	images startImages
 	done   []string        // the starts whose images unlock deletes
 	gone   map[string]bool // the accounts that were deleted, whose ids no other account gets
@@ -73,6 +74,7 @@ type heldStart struct {
 	vmRemade   bool            // the VM of that one had gone
 	dismissed  bool            // its person wants to see it no more, and whoever asked for it can still read it
 	imagesGone bool            // of a failed one, its images made room for another start's or were lost
+	read       time.Time       // when its own page last read it
 }
 
 func startKey(uid int64, requestID string) string {
@@ -267,6 +269,15 @@ func (r *sessionStarts) get(key string) (heldStart, bool) {
 	return heldStart{}, false
 }
 
+// read notes that the page of the start under key reads it now, also once it has ended, when update changes nothing.
+func (r *sessionStarts) read(key string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if h := r.starts[key]; h != nil {
+		h.read = time.Now()
+	}
+}
+
 // listed is uid's starts that the listing shows beside its sessions, newest first: those still to end, and those that
 // ended with something to see yet; and one that started the session that was asked about, if any. The session of one
 // may be listed too, from the moment that it is asked for: they are one, and the start's view names it. The listing
@@ -320,11 +331,13 @@ func (r *sessionStarts) update(key string, change func(*heldStart)) {
 	}
 }
 
-// close refuses new starts and waits for the running ones, whose context the server has already cancelled.
+// close refuses new starts and waits for the running ones and for the tells, whose context the server has already
+// cancelled.
 func (r *sessionStarts) close() {
 	r.mu.Lock()
 	r.closed = true
 	r.mu.Unlock()
 	r.active.Wait()
+	r.tells.Wait()
 	r.images.close()
 }

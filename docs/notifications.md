@@ -37,8 +37,8 @@ There is no digest in this build. A kind that is on sends immediately; the
 centre keeps it either way. Team membership and list-sharing notices keep
 their own choices under **Teams & organisations → Notifications**.
 
-Sessions are not in this catalogue. A phone or a computer can be told when a
-session needs you or has ended, while reet is closed: see
+A session that has started is not in this catalogue. A phone or a computer can be
+told when a session needs you or has ended, while reet is closed: see
 [Notifications on a device](push-notifications.md).
 
 ## What is recorded
@@ -53,6 +53,7 @@ session needs you or has ended, while reet is closed: see
 | New team ticket | People | A member opened a ticket for a team you manage. |
 | Support ticket reply | People | Somebody replied to a ticket you opened or manage. |
 | Machine went offline | People | A machine of yours with terminal access on has been disconnected for more than ten minutes. One notice for each disconnection, and no more than one an hour for a machine that keeps dropping. None for a machine you paused or removed, and none after a controller restart until the machine has connected again. |
+| A session could not start | People | A session you started from the browser could not start, or needs an answer first, and you did not have its page open in the ten seconds after. Opens that page. Once for each start that fails and for each question. Never emailed. |
 | Gaffer accepted a delivery | People | A pipeline's verify stage found every acceptance criterion passed, with green checks, and Gaffer accepted the delivery by itself. Says how many criteria passed and how many times the work was sent back first, and opens the delivery review. One for each accepted commit. |
 | Password changed | People | Your password was changed or reset. Always on. |
 

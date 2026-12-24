@@ -379,6 +379,14 @@ after the other.
 started that is when its session was there: messages that waited are handed over after it,
 and until they are the start is still `starting`.
 
+A `browser` start that fails, or asks something, tells its person when its page has not read
+it in the 10 seconds after: they may have left while it ran. They get a notification in reet
+that opens the start's page, never an email ([Notifications](notifications.md)). Only
+`GET {id}` counts as the page reading it, and the listing does not. Nobody is told of a
+start that was answered, stopped, dismissed or tried again in that time, of one that
+started, or while the server closes. The other callers' starts tell nobody, as whoever asked
+reads how they went.
+
 `session` names the session from the moment it is asked for, so also while a start is
 `uncertain`. It is absent once nothing came of the session.
 

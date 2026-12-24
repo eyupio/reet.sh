@@ -565,6 +565,7 @@ func (l *terminalLaunch) startIn(p store.FolderProject) {
 // starts the session where the code is.
 func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 	defer s.sessionStarts.active.Done()
+	defer s.tellOfStart(uid, key)
 	note := func(stage string, at time.Time) {
 		s.sessionStarts.update(key, func(h *heldStart) { h.marks = append(h.marks, stageMark{stage, at}) })
 	}

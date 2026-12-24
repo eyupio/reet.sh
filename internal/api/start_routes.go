@@ -159,6 +159,7 @@ func writeStart(w http.ResponseWriter, view startView, fresh bool) {
 func (s *server) terminalStartRead(w http.ResponseWriter, r *http.Request) {
 	uid := s.uid(r)
 	key := startKey(uid, r.PathValue("id"))
+	s.sessionStarts.read(key) // Before it is looked at: a page that saw it run has not read that it failed.
 	h, held := s.sessionStarts.get(key)
 	if !held {
 		errStartNotHeld.write(w)

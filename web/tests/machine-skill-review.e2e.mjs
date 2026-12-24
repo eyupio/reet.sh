@@ -707,6 +707,33 @@ try {
           expect(errors).toEqual([])
         } finally { await context.close() }
       }
+      // Their own change of search or sort moves the rows, not the page: the field they type in stays where it is.
+      if (width < 1200) {
+        const hosts = ['alpha','bravo','charlie','delta','echo','fern','golf','hotel']
+        const {my, page, context, errors, rows, row, poll} = await fleet(width, theme, hosts, 'scan-only')
+        try {
+          const field = page.getByLabel('Search machines'), top = () => field.evaluate(el => Math.round(el.getBoundingClientRect().top))
+          await field.fill('fern')
+          await row('fern').click()
+          await field.click()
+          let before = await top()
+          await field.fill('')
+          await rows(hosts)
+          expect(await top()).toBe(before)
+          await expect(field).toBeFocused()
+          my.modes = {...my.modes,hotel:'legacy'}
+          my.state = {hotel:'failed'}
+          await poll()
+          await row('hotel').click()
+          await rows(['hotel',...hosts.slice(0,-1)])
+          await page.getByRole('button',{name:/^View/}).click()
+          before = await top()
+          await page.getByRole('radio',{name:'Name',exact:true}).check()
+          await rows(hosts)
+          expect(await top()).toBe(before)
+          expect(errors).toEqual([])
+        } finally { await context.close() }
+      }
       // The rows move up as a finished machine leaves, so the second half of a double-click lands on the row after: it does nothing there.
       if (width > 1200) {
         const {page, context, errors, card, rows, row, poll, save} = await fleet(width, theme, ['alpha','bravo','charlie','delta'], 'scan-only', '/machines?show=policy')

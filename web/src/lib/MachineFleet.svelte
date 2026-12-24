@@ -570,17 +570,18 @@
   }
   // The open row can itself be the one that moves: it then loses the focus inside it and its panel's scroll, and the
   // browser, which keeps the page on a row, follows another one and takes the form off the screen. So all three are given
-  // back, and only when the order changes. Last in the script: it runs at once and reads what is declared above.
+  // back when the order changes. Last in the script: it runs at once and reads what is declared above.
   let drawn = ''
   $effect.pre(() => {
     const now = shownMachines.map(machine => machine.host).join('\n')
     if (now === drawn) return
     drawn = now
+    const stay = held?.asked === asked // not after their own change of search, status or sort: they are looking at that. Read now, `held` catches up with it
     const focused = document.activeElement
     const panel = list?.querySelector('.split-detail .panel'), scrolled = panel?.scrollTop ?? 0, box = panel?.getBoundingClientRect()
     queueMicrotask(() => {
       if (panel && scrolled && !panel.scrollTop) panel.scrollTop = scrolled // only a reset: the browser keeps the place itself when something is added above
-      const by = panel?.isConnected && box!.top < innerHeight && box!.bottom > 0 ? panel.getBoundingClientRect().top - box!.top : 0
+      const by = stay && panel?.isConnected && box!.top < innerHeight && box!.bottom > 0 ? panel.getBoundingClientRect().top - box!.top : 0
       if (Math.abs(by) >= 1) scrollBy({ top: by, behavior: 'instant' })
       if (document.activeElement === document.body && focused instanceof HTMLElement && list?.contains(focused)) focused.focus({ preventScroll: true })
     })

@@ -565,7 +565,7 @@ func (s *Store) TerminalSessionEverOn(uid int64, agent string) (ever bool, err e
 }
 
 // NewestTerminalSessionOn is when a session of the account on the enrolment last changed, 0 with none. Like
-// TerminalSessionEverOn it leaves out none.
+// TerminalSessionEverOn it leaves out none: one that is out of history has used the VM all the same.
 func (s *Store) NewestTerminalSessionOn(uid int64, agent string) (at int64, err error) {
 	err = s.db.QueryRow(`SELECT COALESCE(MAX(updated_at),0) FROM terminal_sessions WHERE user_id=? AND agent_id=?`, uid, agent).Scan(&at)
 	return at, err

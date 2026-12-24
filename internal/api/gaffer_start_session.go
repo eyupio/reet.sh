@@ -63,8 +63,8 @@ const noEffort = "-no-effort"
 // and answers the session and where to find it. The server's own start (session_starts.go) is its caller, with the
 // start's request id: the machine is asked under it, so a create it already recorded is answered, not made again.
 // A blank model or effort is filled in from the person's starred default (resolveSessionStart), and the answer's
-// applied says what was.
-func (s *server) createReviewedChat(ctx context.Context, uid int64, agentID, host, requestID string, c terminalproto.Create) (map[string]any, error) {
+// applied says what was. again hears the request id of a second create, just before that is asked for.
+func (s *server) createReviewedChat(ctx context.Context, uid int64, agentID, host, requestID string, c terminalproto.Create, again func(request string)) (map[string]any, error) {
 	tool := c.Tool
 	caps, err := s.st.RemoteCapabilitiesFor(uid, agentID)
 	if err != nil || !caps.Capabilities.TerminalEnabled {
@@ -129,7 +129,9 @@ func (s *server) createReviewedChat(ctx context.Context, uid int64, agentID, hos
 	// stage is. An effort the request named is never dropped.
 	var unconfirmed *terminalbroker.ACPUnavailableError
 	if err != nil && errors.As(err, &unconfirmed) && unconfirmed.EffortNotConfirmed() && c.Effort == "" && create.Effort != "" {
+		s.unlistRefused(uid, agentID, requestID)
 		requestID += noEffort
+		again(requestID)
 		plan = s.resolveSessionStart(startAsk{uid: uid, agentID: agentID, requestID: requestID, create: asked, starred: true})
 		if plan.Blocking != nil {
 			return nil, errors.New("The session did not start. Nothing was started.")

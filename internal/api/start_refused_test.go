@@ -284,40 +284,201 @@ func TestTheSessionOfACreateThatWasNotRefusedStaysListed(t *testing.T) {
 	}
 }
 
-func TestARefusedStartSaysTheSameWhenItsSessionCannotBeRemoved(t *testing.T) {
-	f := serverStarts(t, vmCloneHost{})
-	b, logs := f.browser(), captureLog(t)
+// An agent's start is asked for twice when the starred effort is refused. From then on the second session is its own.
+func TestAStartAsksForTheSessionThatItAskedForLast(t *testing.T) {
+	asked := func(t *testing.T) (m *startMatrix, id string, answer func(terminalproto.Body)) {
+		t.Helper()
+		m = newStartMatrix(t)
+		m.starDefault(t)
+		wait := make(chan terminalproto.Body, 1)
+		answer = func(body terminalproto.Body) { wait <- body }
+		t.Cleanup(func() { m.peer.Close(); close(wait) })
+		m.mu.Lock()
+		m.reply = func(op terminalproto.Create) terminalproto.Body {
+			if op.Effort != "" {
+				return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: terminalproto.ACPEffortUnconfirmedDetail}
+			}
+			return <-wait
+		}
+		m.mu.Unlock()
+		id = cloneID()
+		if _, err := m.srv.s.startAgentSession(m.uid, sessionStartInput{RequestID: id, Machine: m.agent.ID, Folder: matrixDir, Where: "machine", Tool: "opencode", Prompt: matrixPrompt, By: "mcp"}); err != nil {
+			t.Fatal(err)
+		}
+		m.waitSent(t, 2)
+		return m, id, answer
+	}
+	// one checks that the start has one row, and that its session is in state.
+	one := func(t *testing.T, m *startMatrix, state terminalproto.SessionState) startView {
+		t.Helper()
+		m.lists(t, 1, state)
+		sessions, starts := m.rows(t)
+		if len(sessions) != 1 || len(starts) != 1 || starts[0].Session == nil || *starts[0].Session != (startSession{sessions[0].ID, m.agent.ID, sessions[0].Title}) {
+			t.Fatalf("the start %+v and the sessions %+v", starts, sessions)
+		}
+		return starts[0]
+	}
+	t.Run("while it waits, and once it runs", func(t *testing.T) {
+		m, id, answer := asked(t)
+		if got := one(t, m, terminalproto.Creating); got.State != "starting" {
+			t.Errorf("the start: %+v", got)
+		}
+		answer(terminalproto.SessionChanged{State: terminalproto.Running})
+		if got := m.startEnds(t, id); got.State != "started" {
+			t.Errorf("the start: %+v", got)
+		}
+		m.lists(t, 0, terminalproto.Running)
+	})
+	t.Run("refused as well", func(t *testing.T) {
+		m, id, answer := asked(t)
+		answer(terminalproto.Result{Code: terminalproto.LaunchFailed})
+		m.failsAlone(t, id)
+		if got := m.startEnds(t, id); got.Uncertain || got.Session != nil {
+			t.Errorf("the start: %+v", got)
+		}
+	})
+	t.Run("never answered, and then lost", func(t *testing.T) {
+		m, id, answer := asked(t)
+		m.peer.Close()
+		answer(nil)
+		if got := m.startEnds(t, id); got.State != "failed" || !got.Uncertain {
+			t.Errorf("the start: %+v", got)
+		}
+		one(t, m, terminalproto.Creating)
+		// Only a person at the page tries a start again; its caller asks for it under the same id.
+		if code, view, raw := m.again(t, id, cloneID(), ""); code != http.StatusConflict || view.Sentence != errRetryUnavailable.sentence {
+			t.Error(code, raw)
+		}
+		caps, err := m.st.RemoteCapabilitiesFor(m.uid, m.agent.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.connect(t, m.agent, caps.Capabilities).Synchronize(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := one(t, m, terminalproto.Lost); got.State != "failed" {
+			t.Errorf("the start: %+v", got)
+		}
+		if again, err := m.srv.s.startAgentSession(m.uid, sessionStartInput{RequestID: id, By: "mcp"}); err != nil || again.State != "failed" || len(m.sent()) != 2 {
+			t.Errorf("asked for again: %+v %v, and its machine for %+v", again, err, m.sent())
+		}
+	})
+}
+
+// writes changes the store's own file, for what cannot be had through the store.
+func (f *browseAPI) writes(t *testing.T, statement string, args ...any) {
+	t.Helper()
 	db, err := sql.Open("sqlite", "file:"+filepath.Join(f.st.Path(), "reet.db")+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Exec(`CREATE TRIGGER full BEFORE INSERT ON terminal_session_archives BEGIN SELECT RAISE(ABORT,'no room'); END`); err != nil {
+	if _, err := db.Exec(statement, args...); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestARefusedStartSaysTheSameWhenItsSessionCannotBeRemoved(t *testing.T) {
+	for name, c := range map[string]struct{ broken, said string }{
+		"its archive cannot be written": {`CREATE TRIGGER full BEFORE INSERT ON terminal_session_archives BEGIN SELECT RAISE(ABORT,'no room'); END`, "no room"},
+		"its create cannot be read": {`CREATE TRIGGER torn AFTER UPDATE OF state ON terminal_operations WHEN NEW.state='failed'
+			BEGIN UPDATE terminal_operations SET parameters='torn' WHERE request_id=NEW.request_id; END`, terminalproto.ErrInvalid.Error()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := serverStarts(t, vmCloneHost{})
+			b, logs := f.browser(), captureLog(t)
+			f.writes(t, c.broken)
+			f.creating(refusesTheLaunch)
+			id := b.startBegins(t, f.agent, onStudio())
+			if got := b.fails(t, id, "folder_unavailable"); got.Sentence != "That folder isn't available on that machine." || got.Uncertain {
+				t.Errorf("the start: %+v", got)
+			}
+			b.lists(t, 1, terminalproto.Lost)
+			if said := logs.String(); !strings.Contains(said, id) || !strings.Contains(said, c.said) {
+				t.Errorf("the log: %q", said)
+			}
+		})
+	}
+	t.Run("nothing was asked for", func(t *testing.T) {
+		f := serverStarts(t, vmCloneHost{})
+		logs := captureLog(t)
+		in := sessionStartInput{RequestID: cloneID(), Machine: f.agent, ProjectID: f.savedLike(t, "acme/site").ID, Where: "machine", Tool: "cline", Prompt: "Hi", By: "mcp"}
+		if got := f.startAndWait(t, in); got.State != "failed" || len(f.createsSent()) != 0 {
+			t.Errorf("the start: %+v", got)
+		}
+		if said := logs.String(); strings.Contains(said, "could not remove") {
+			t.Errorf("the log: %q", said)
+		}
+	})
+}
+
+// refusedOn has a start on the VM vm refused, whose session is then out of history.
+func (f *browseAPI) refusedOn(t *testing.T, vm string) {
+	t.Helper()
 	f.creating(refusesTheLaunch)
-	id := b.startBegins(t, f.agent, onStudio())
-	if got := b.fails(t, id, "folder_unavailable"); got.Sentence != "That folder isn't available on that machine." || got.Uncertain {
-		t.Errorf("the start: %+v", got)
-	}
-	b.lists(t, 1, terminalproto.Lost)
-	if said := logs.String(); !strings.Contains(said, id) || !strings.Contains(said, "no room") {
-		t.Errorf("the log: %q", said)
-	}
+	f.browser().fails(t, f.browser().startBegins(t, vm, inNamedVM()), "folder_unavailable")
+	f.srv.s.sessionStarts.active.Wait()
+}
+
+// Whether a VM was used cannot be read: it is kept, and looked at again.
+func TestAVMWhoseSessionsCannotBeReadIsKept(t *testing.T) {
+	const torn, whole = `UPDATE terminal_sessions SET updated_at='torn' WHERE agent_id=?`, `UPDATE terminal_sessions SET updated_at=1 WHERE agent_id=?`
+	t.Run("one whose work is all on GitHub", func(t *testing.T) {
+		f, vm, _ := vmHoldingWork(t, vmEndCaps(), terminalproto.VMEndResult{})
+		f.vmAnswers(cleanClone(), terminalproto.VMEndResult{})
+		f.refusedOn(t, vm.ID)
+		f.writes(t, torn, vm.ID)
+		f.srv.s.sweepTemporaryProjects(later())
+		if sent := f.vmEndsSent(); len(sent) != 0 {
+			t.Fatalf("its host was asked %+v", sent)
+		}
+		f.writes(t, whole, vm.ID)
+		f.srv.s.sweepTemporaryProjects(later())
+		if sent := f.vmEndsSent(); len(sent) != 1 {
+			t.Fatalf("its host was asked %+v", sent)
+		}
+	})
+	t.Run("one that a folder was copied into", func(t *testing.T) {
+		f, vm, _, _ := copiedVM(t, func(terminalproto.VMEnd) terminalproto.VMEndResult { return terminalproto.VMEndResult{} })
+		f.refusedOn(t, vm.ID)
+		f.writes(t, torn, vm.ID)
+		f.srv.s.sweepTemporaryProjects(later())
+		f.srv.s.sweepTemporaryProjects(later().Add(time5))
+		if sent := f.vmEndsSent(); len(sent) != 0 {
+			t.Fatalf("its host was asked %+v", sent)
+		}
+		f.writes(t, whole, vm.ID)
+		f.idleTwice(t)
+		if sent := f.vmEndsSent(); len(sent) != 1 {
+			t.Fatalf("its host was asked %+v", sent)
+		}
+	})
+	t.Run("one whose making never finished", func(t *testing.T) {
+		f := vmDestroyFixture(t, vmEndCaps())
+		f.answering(func(terminalproto.Body) terminalproto.Body { return terminalproto.VMEndResult{} })
+		vm := f.addVM(t, f.agent, "vm-left")
+		if err := f.st.VMMaking(f.uid, f.agent, "vm-left"); err != nil {
+			t.Fatal(err)
+		}
+		f.connect(t, vm.ID, cloneRemoveCaps())
+		f.refusedOn(t, vm.ID)
+		f.writes(t, torn, vm.ID)
+		f.srv.s.sweepUnfinishedVMs(time.Now().Add(vmMakingWait + time.Minute))
+		if sent := f.vmEndsSent(); len(sent) != 0 {
+			t.Fatalf("its host was asked %+v", sent)
+		}
+		if making, err := f.st.VMsMaking(); err != nil || len(making) != 1 {
+			t.Errorf("not looked at again: %+v %v", making, err)
+		}
+	})
 }
 
 // A start that was refused in a VM has used it, whether or not its session is listed.
 func TestARefusedStartDoesNotHurryTheCleanUpOfItsVM(t *testing.T) {
-	refused := func(t *testing.T, f *browseAPI, vm string) {
-		t.Helper()
-		f.creating(refusesTheLaunch)
-		f.browser().fails(t, f.browser().startBegins(t, vm, inNamedVM()), "folder_unavailable")
-		f.srv.s.sessionStarts.active.Wait()
-	}
 	t.Run("one that holds work", func(t *testing.T) {
 		f, vm, _ := vmHoldingWork(t, vmEndCaps(), terminalproto.VMEndResult{})
 		f.srv.s.sweepTemporaryProjects(later())
-		refused(t, f, vm.ID)
+		f.refusedOn(t, vm.ID)
 		f.srv.s.sweepTemporaryProjects(later().Add(temporaryGrace))
 		if sent := f.vmEndsSent(); len(sent) != 0 {
 			t.Fatalf("shut down at the first look after it was used: %+v", sent)
@@ -332,7 +493,7 @@ func TestARefusedStartDoesNotHurryTheCleanUpOfItsVM(t *testing.T) {
 		f.srv.s.sweepTemporaryProjects(later())
 		f.answering(func(body terminalproto.Body) terminalproto.Body {
 			if _, ok := body.(terminalproto.VMEnd); !ok {
-				refused(t, f, vm.ID)
+				f.refusedOn(t, vm.ID)
 			}
 			return cleanClone()
 		})
@@ -349,7 +510,7 @@ func TestARefusedStartDoesNotHurryTheCleanUpOfItsVM(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.connect(t, vm.ID, cloneRemoveCaps())
-		refused(t, f, vm.ID)
+		f.refusedOn(t, vm.ID)
 		f.srv.s.sweepUnfinishedVMs(time.Now().Add(vmMakingWait + time.Minute))
 		if sent := f.vmEndsSent(); len(sent) != 0 {
 			t.Fatalf("its host was asked %+v", sent)

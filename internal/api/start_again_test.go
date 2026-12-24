@@ -658,7 +658,7 @@ func TestTryAgainSaysThatTheSessionBeforeIsNotRunning(t *testing.T) {
 				}
 			}
 			id = b.triedAgain(t, id, "")
-			if got := b.fails(t, id, ""); got.Uncertain || (got.Session != nil) != (c.became == "") || got.Sentence != over || len(f.createsSent()) != 1 {
+			if got := b.fails(t, id, ""); got.Uncertain || got.Session == nil || got.Sentence != over || len(f.createsSent()) != 1 {
 				t.Fatalf("the start: %+v, asked for %+v", got, f.createsSent())
 			}
 			b.starts(t, b.triedAgain(t, id, ""), f.agent)

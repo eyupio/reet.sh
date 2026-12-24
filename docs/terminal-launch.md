@@ -388,16 +388,16 @@ told of a start that was answered, stopped, dismissed or tried again in that tim
 that started, or while the server closes. The other callers' starts tell nobody, as whoever
 asked reads how they went.
 
-`session` names the session from the moment it is asked for, so that the two can be shown
-as one. A `failed` start goes on naming one that its machine lost or never had, `uncertain`
-or not, so a session that is named need not run: only a `started` start says that it did. It is
-absent when the machine refused the create, and when the session ran and has ended by the
-time that Try again asks for it.
+`session` names the session from the moment it is asked for, whatever becomes of it, so
+that the two can be shown as one. A session that is named need not run: only a `started`
+start says that it did. It is absent until the machine is asked, and when the machine
+refused. When the machine refuses the effort that an agent's start took from its person's
+starred default, reet asks for a second session without it, and `session` names that one.
 
 When the machine refused the create, its session is taken out of history before the start
-is seen as failed, so that one refusal is one row. A session whose create the machine
-took, or may have taken, is left in the list: when it is `lost` it can come back with its
-machine.
+is seen as failed, or asks for that second one, so that one refusal is one row. A session
+whose create the machine took, or may have taken, is left in the list: when it is `lost` it
+can come back with its machine.
 
 `GET /api/v2/terminal/sessions` lists starts under `starts`: those that have not ended,
 and, until they are dismissed, those that failed and those that started and still hold a

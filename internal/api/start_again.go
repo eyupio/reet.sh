@@ -128,15 +128,18 @@ func (s *server) createUnanswered(uid int64, launch *terminalLaunch) bool {
 	return open || err != nil
 }
 
-// archiveRefused takes the session of uid's create request from the listing, if its machine refused that create: nothing
-// ran, and the failed start says why. A create that failed as not_found was not refused: its session was found to be
-// gone, and one that is only lost can come back with its machine.
-func (s *server) archiveRefused(uid int64, agent, request string) {
+// unlistRefused takes the session of uid's create request from the listing, if its machine refused that create: nothing
+// ran, and the failed start says why, or the create that was sent after it. A create that failed as not_found was not
+// refused: its session was found to be gone, and one that is only lost can come back with its machine.
+func (s *server) unlistRefused(uid int64, agent, request string) {
 	op, err := s.st.TerminalOperationFor(uid, agent, "create", request)
-	if err != nil || op.State != "failed" || op.Code == terminalproto.NotFound {
+	if errors.Is(err, store.ErrRemoteNotFound) || err == nil && (op.State != "failed" || op.Code == terminalproto.NotFound) {
 		return
 	}
-	if err := s.st.ArchiveTerminalFor(uid, op.SessionID); err != nil {
+	if err == nil {
+		err = s.st.ArchiveTerminalFor(uid, op.SessionID)
+	}
+	if err != nil {
 		log.Printf("session starts: could not remove the refused create %s from history: %v", request, err)
 		return
 	}

@@ -99,19 +99,15 @@ func (s *server) startViewOf(uid int64, h *heldStart, whole bool) startView {
 }
 
 // askedSession is the session that uid's start h has asked for and does not have, as the create on record names it, for
-// a reader to tell that the two are one; or nil. It need not run: one that its machine lost is named too. A create that
-// was refused has none in the listing, and one that ran and has ended is no part of the start that asked for it again.
+// a reader to tell that the two are one: whatever became of it, so it need not run. It is nil before the create is sent,
+// and when the machine refused it, whose session is out of the listing.
 func (s *server) askedSession(uid int64, h *heldStart) *startSession {
-	if h.phase != startFailed && (!h.launched || h.phase != startStarting) {
-		return nil
-	}
 	request := h.in.RequestID
 	if h.plan.again != nil {
-		request = h.plan.again.RequestID // the id of the create that was sent first, when it is sent again
+		request = h.plan.again.RequestID // the id of the create that was sent first, or of one sent after that was refused
 	}
 	op, err := s.st.TerminalOperationFor(uid, h.agent(), "create", request)
-	if err != nil || op.Create == nil || op.State == "failed" && op.Code != terminalproto.NotFound ||
-		op.State == "succeeded" && h.phase == startFailed && h.unanswered == nil {
+	if err != nil || op.Create == nil || op.State == "failed" && op.Code != terminalproto.NotFound {
 		return nil
 	}
 	return &startSession{op.SessionID, h.agent(), op.Create.Title}

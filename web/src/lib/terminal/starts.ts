@@ -8,7 +8,7 @@ export type StartAction = 'retry' | 'copy' | 'change' | 'answer' | 'stop' | 'dis
 // A start with no tool ends at a plain shell.
 const tool = (start: SessionStart): string => (start.tool ? toolName(start.tool) : 'the terminal')
 const capital = (start: SessionStart): string => (start.tool ? toolName(start.tool) : 'The terminal')
-const vmName = (start: SessionStart): string => start.vm?.host.split('.')[0] || 'A reet microVM'
+export const vmName = (start: SessionStart): string => start.vm?.host.split('.')[0] || 'A reet microVM'
 
 export function stepText(start: SessionStart, step: StartStep, project?: string): string {
   if (step.state === 'failed' && start.sentence) return start.sentence

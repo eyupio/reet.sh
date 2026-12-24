@@ -1,0 +1,196 @@
+<script lang="ts">
+  import { untrack } from 'svelte'
+  import Sentence from '../Sentence.svelte'
+  import type { SessionStart } from './api'
+  import { look, paletteOn } from './appearance'
+  import { paletteFor } from './themes'
+  import { clock, startActions, startHeading, stepText, stepTime, took, vmName, type StartAction } from './starts'
+
+  // The steps of a start, with what can be done about it. The frame changes how they look and nothing else.
+  let { start, frame, project, busy = false, lost = false, onact }: {
+    start: SessionStart
+    frame: 'card' | 'terminal'
+    /** The name of its project, once that is known. */
+    project?: string
+    /** One of its buttons was pressed and has no answer yet. */
+    busy?: boolean
+    /** The last read of it did not come through. */
+    lost?: boolean
+    onact: (action: StartAction) => void
+  } = $props()
+
+  const id = $props.id()
+  const NAMES = { machine: 'Machine', code: 'Code', skills: 'Skills', agent: 'Agent', shell: 'Shell' }
+  const over = $derived(start.endedAt !== undefined)
+  // The step that asks for the person: its box has the buttons.
+  const asks = $derived(start.state === 'failed' || start.state === 'paused')
+  const actions = $derived(startActions(start))
+  const LABELS = $derived<Record<StartAction, string>>({
+    retry: 'Try again', copy: 'Copy my folder instead', change: 'Change the setup', stop: 'Stop', dismiss: 'Dismiss', sessions: 'Sessions',
+    answer: start.pause?.kind === 'yolo' ? 'Start, asking me first' : 'Start without them',
+  })
+  const unsent = $derived(start.state === 'failed' && !start.uncertain && start.steps.some(step => step.name === 'agent' && step.state === 'waiting'))
+  const foot = $derived.by(() => {
+    if (lost && !over) return 'reet cannot be reached. Trying again…'
+    switch (start.state) {
+      case 'starting': return `You can leave this page. reet carries on${start.by === 'browser' ? ", and tells you if it can't start" : ''}.`
+      case 'stopping': return 'You can leave this page. reet carries on.'
+      case 'failed': return start.by === 'browser' ? `Your prompt and choices are kept for 24 hours.${start.vm ? ` ${vmName(start)} is kept too.` : ''}` : ''
+      case 'stopped': return start.sentence ?? ''
+      default: return ''
+    }
+  })
+
+  // The server's clock, by the reads. A read says it late by the time its answer took, so the furthest on is the
+  // nearest, and a clock never goes back; one far behind means that this computer's own clock was put right.
+  const read = $derived(start.now)
+  let offset = -Infinity
+  const ahead = $derived.by(() => {
+    const now = read - Date.now()
+    return offset = now > offset || now < offset - 5000 ? now : offset
+  })
+  let here = $state(Date.now())
+  const now = $derived(here + ahead)
+  $effect(() => {
+    if (over) return
+    const tick = setInterval(() => { here = Date.now() }, 250)
+    return () => clearInterval(tick)
+  })
+
+  // Said once a step, whatever its clock and its stage do meanwhile.
+  const at = $derived(start.steps.find(step => step.state === 'running' || step.state === 'failed' || step.state === 'paused'))
+  const moment = $derived(`${start.requestId} ${start.state} ${at?.name}`)
+  const said = $derived.by(() => {
+    void moment
+    return untrack(() => {
+      const sentence = at ? stepText(start, at, project) : ''
+      return start.state === 'starting' || start.state === 'paused' ? sentence : start.state === 'failed' ? `${startHeading(start)}. ${sentence}` : startHeading(start)
+    })
+  })
+
+  // The terminal's own colours under the page's names, so that one set of rules draws both frames.
+  const paint = $derived.by(() => {
+    if (frame !== 'terminal') return undefined
+    const theme = paletteOn($look, (start.vm ?? start.machine).agentId), light = paletteFor(theme, false), dark = paletteFor(theme, true)
+    const own = (name: 'background' | 'foreground' | 'brightBlack' | 'green' | 'red' | 'yellow' | 'cursor') => `light-dark(${light[name]}, ${dark[name]})`
+    return `--card:${own('background')};--ink:${own('foreground')};--ink-soft:${own('foreground')};--muted:${own('brightBlack')};--good:${own('green')};--bad:${own('red')};--warn:${own('yellow')};`
+      + `--status-starting:${own('cursor')};--accent-text:${own('cursor')};--focus:${own('cursor')};`
+      + '--line-soft:color-mix(in srgb, var(--ink) 16%, var(--card));--line-strong:color-mix(in srgb, var(--ink) 40%, var(--card));'
+  })
+
+  let heading: HTMLElement
+  let pressed = $state<StartAction>()
+  function act(action: StartAction) {
+    pressed = action
+    // The button may go with its state, and must not take the keyboard's place on the page with it.
+    heading.focus({ preventScroll: true })
+    onact(action)
+  }
+</script>
+
+{#snippet buttons()}
+  {#each actions as action, i (action)}
+    <button type="button" class="btn" class:primary={asks && !i && action !== 'dismiss'} class:quiet={i > 0 && action !== 'copy' && action !== 'stop'} class:stop={start.state === 'starting'}
+      disabled={busy} aria-busy={(busy && pressed === action) || undefined} onclick={() => act(action)}>{LABELS[action]}</button>
+  {/each}
+{/snippet}
+
+<section class="start-steps" class:terminal={frame === 'terminal'} data-state={start.state} style={paint} aria-labelledby={id}>
+  <div class="head">
+    <h2 {id} tabindex="-1" bind:this={heading}>{startHeading(start)}</h2>
+    {#if start.state !== 'started'}<span class="whole">{unsent ? 'Nothing was sent to it' : start.endedAt ? took(start.endedAt - start.createdAt) : clock(now - start.createdAt)}</span>{/if}
+  </div>
+  <ol>
+    {#each start.steps as step, i (step.name)}
+      {@const time = stepTime(step, now)}
+      <li class={step.state} aria-current={step === at ? 'step' : undefined}>
+        <span class="mark" aria-hidden="true">{#if step.state === 'done'}<span class="status-tick"></span>{:else}{step.state === 'failed' || step.state === 'paused' ? '!' : i + 1}{/if}</span>
+        <span class="name">{NAMES[step.name]}</span>
+        <span class="text"><span id={`${id}-${step.name}`}><Sentence text={stepText(start, step, project)} /></span>
+          {#if step.name === 'machine' && start.vmRemade}<span class="note">The microVM from before had gone, so reet made another.</span>{/if}
+          {#if step.state === 'failed' && start.detail}<code>{start.detail}</code>{/if}</span>
+        {#if time}<span class="time">{time}</span>{/if}
+        {#if step.state === 'running'}<span class="bar" aria-hidden="true"><span></span></span>{/if}
+        {#if asks && step === at}<div class="buttons" role="group" aria-labelledby={`${id}-${step.name}`}>{@render buttons()}</div>{/if}
+      </li>
+    {/each}
+  </ol>
+  {#if foot || (!asks && actions.length)}
+    <div class="foot">{#if foot}<p>{foot}</p>{/if}{#if !asks && actions.length}<div class="buttons">{@render buttons()}</div>{/if}</div>
+  {/if}
+  <p class="vh" role="status">{said}</p>
+</section>
+
+<style>
+  .start-steps { position: relative; container-type: inline-size; display: flex; flex-direction: column; gap: 18px; width: 100%; max-width: 704px; padding: 20px clamp(16px, 4%, 22px); border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); color: var(--ink); font: 14px/1.55 var(--sans); overflow-wrap: anywhere; }
+  [data-state='failed'] { border-color: var(--bad); }
+  [data-state='paused'] { border-color: var(--warn); }
+  .head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; }
+  h2 { min-width: 0; margin: 0; font: 600 1.125rem/1.4 var(--sans); }
+  .whole, .time { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+  /* The bar stands in the gap under its row, so that a step that begins or ends moves no other. */
+  ol { display: grid; gap: 18px; margin: 0; padding: 0; list-style: none; }
+  li { --mark: 28px; --gap: 14px; position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--gap); min-width: 0; min-height: var(--mark); color: var(--muted); }
+  .mark { flex: none; display: grid; place-items: center; width: var(--mark); height: var(--mark); border: 2px solid var(--line-strong); border-radius: 50%; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .name { flex: none; width: 60px; color: var(--muted); }
+  .text { flex: 1 1 0; min-width: 0; }
+  .time { min-width: 38px; text-align: right; }
+  .note { display: block; color: var(--muted); }
+  .done .text, .stopped .text { color: var(--ink-soft); }
+  .done .mark { --status: var(--card); border-color: var(--good); background: var(--good); }
+  .running .mark { border-color: var(--status-starting); color: var(--status-starting); }
+  .running .text > :first-child, .failed .text > :first-child, .paused .text > :first-child { color: var(--ink); font-weight: 600; }
+  .running .time { color: var(--status-starting); }
+  .bar { position: absolute; right: 0; bottom: -9px; left: calc(var(--mark) + var(--gap)); height: 4px; border-radius: 4px; background: var(--line-soft); overflow: hidden; }
+  .bar span { display: block; width: 36%; height: 100%; border-radius: inherit; background: var(--status-starting); animation: start-bar 1.8s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+  @keyframes start-bar { from { transform: translateX(-100%); } to { transform: translateX(280%); } }
+
+  /* The step that failed or asks is the box: it has the server's sentence, and what to press. */
+  .failed, .paused { --tone: var(--bad); align-items: flex-start; margin-inline: -12px; padding: 12px; border-radius: 10px; background: color-mix(in srgb, var(--tone) 10%, var(--card)); }
+  .paused { --tone: var(--warn); }
+  :is(.failed, .paused) .mark { border-color: var(--tone); background: var(--tone); color: var(--card); }
+  :is(.failed, .paused) .name { color: var(--tone); }
+  :is(.failed, .paused) .time { color: var(--ink-soft); }
+  :is(.failed, .paused) > :is(.name, .text, .time) { padding-top: calc((var(--mark) - 22px) / 2); }
+  code { display: block; margin-top: 4px; color: var(--ink-soft); font: 14px/1.5 var(--mono); white-space: pre-wrap; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+  li .buttons { flex: 1 0 100%; margin-top: 12px; padding-left: calc(var(--mark) + var(--gap)); }
+  li .quiet { color: var(--ink-soft); }
+
+  .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; min-height: 49px; margin-bottom: -8px; padding-top: 8px; border-top: 1px solid var(--line-soft); color: var(--muted); }
+  .foot p { flex: 1 1 200px; min-width: 0; margin: 0; }
+  .foot .stop { margin-right: -8px; padding-inline: 8px; border-color: transparent; background: none; color: var(--accent-text); text-decoration: underline; }
+
+  /* The names go first, and each row keeps room for two lines: a sentence that gets shorter as its step ends moves none. */
+  @container (max-width: 520px) {
+    .name { display: none; }
+    li { --gap: 12px; min-height: 44px; }
+    ol { gap: 14px; }
+    .bar { bottom: -4px; }
+    .failed, .paused { margin-inline: -8px; padding: 10px 8px; }
+    li .buttons { padding-left: 0; }
+    li .btn { flex: 1 1 auto; }
+    li .quiet { padding-inline: 10px; }
+    .foot { padding-block: 8px; }
+    h2 { font-size: 1rem; }
+  }
+
+  /* The mono face has one weight, so ink alone tells the step that runs. All of it stays at the top, as output does and
+     clear of what floats over the corner, and no wider than the card, so that a time is beside its row. */
+  .terminal { flex: 1 0 auto; max-width: none; font-family: var(--mono); }
+  .terminal > * { max-width: 704px; }
+  .terminal :is(h2, .mark, .text > :first-child) { font: inherit; }
+  .terminal .btn { font-weight: inherit; }
+  .terminal ol { gap: 14px; }
+  .terminal li { --mark: 22px; --gap: 8px; }
+  .terminal .mark { border: 0; background: none; }
+  .terminal .done .mark { --status: var(--good); }
+  .terminal :is(.failed, .paused) .mark { color: var(--tone); }
+  .terminal .name { width: 72px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    /* It is there and still: a part of it would say how far the step has come. */
+    .bar span { width: 100%; animation: none; }
+  }
+</style>

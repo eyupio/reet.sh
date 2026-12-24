@@ -705,6 +705,13 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 		}
 		if s.createUnanswered(uid, &sent) {
 			unanswered = &sent
+			if !fromBrowser {
+				// Told that nothing started, its caller would ask under a new id, for a second agent.
+				out.failure.Sentence = runMemberSentences["unknown_outcome"]
+				if plan.where == "vm" {
+					out.failure.Sentence = "reet made the reet microVM " + host + ". " + out.failure.Sentence
+				}
+			}
 		} else {
 			// Before the start is seen as failed, so that no listing has both by then.
 			s.unlistRefused(uid, sent.AgentID, sent.RequestID)

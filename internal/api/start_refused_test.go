@@ -176,6 +176,43 @@ func TestTheSessionOfARefusedStartIsNotListed(t *testing.T) {
 	})
 }
 
+const mayHaveStarted = "We didn't hear back, so the agent may have started. Check your sessions before retrying."
+
+// Its machine never said what became of a create: whoever asked is not told that nothing started, or would ask for a
+// second agent.
+func TestACallerIsToldThatItsSessionMayHaveStarted(t *testing.T) {
+	starred := func(caps *terminalproto.Capabilities) {
+		caps.AgentsV2, caps.ACPLiveControls, caps.ACPStartOptions = true, true, true
+	}
+	for _, where := range []string{"machine", "vm"} {
+		for name, asked := range map[string]int{"the first create": 1, "the second create": 2} {
+			t.Run(name+", "+where, func(t *testing.T) {
+				f := serverStarts(t, vmCloneHost{guest: starred, caps: func(caps *terminalproto.Capabilities) { starred(caps); vmReady(caps) }})
+				b := f.browser()
+				(&startMatrix{launchAPI: b}).starDefault(t)
+				f.creating(func(c terminalproto.Create) terminalproto.Body {
+					if asked == 2 && c.Effort != "" {
+						return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: terminalproto.ACPEffortUnconfirmedDetail}
+					}
+					return terminalproto.Result{Code: terminalproto.Unavailable}
+				})
+				in := sessionStartInput{RequestID: cloneID(), Machine: f.agent, ProjectID: f.savedLike(t, "acme/site").ID, Where: where, Tool: "opencode", Prompt: "Hi", By: "mcp"}
+				got, want := f.startAndWait(t, in), mayHaveStarted
+				if where == "vm" {
+					want = "reet made the reet microVM " + f.onlyVM(t).Host + ". " + want
+				}
+				if got.State != "failed" || got.Sentence != want || len(f.createsSent()) != asked {
+					t.Errorf("its caller is told %+v, and its machine was asked for %+v", got, f.createsSent())
+				}
+				if view := b.startEnds(t, in.RequestID); !view.Uncertain || view.Session == nil || view.Sentence != want {
+					t.Errorf("the start: %+v", view)
+				}
+				b.lists(t, 1, terminalproto.Creating)
+			})
+		}
+	}
+}
+
 // Its machine answered, and no agent runs: whoever asked is told so, and not that it started.
 func TestASessionThatIsNotThereHasNotStarted(t *testing.T) {
 	const refused = "That machine refused to start the agent. Check the machine, then try again."
@@ -190,7 +227,7 @@ func TestASessionThatIsNotThereHasNotStarted(t *testing.T) {
 		"failed":            {"machine", terminalproto.Result{Code: terminalproto.Failed}, refused, nil},
 		"not found":         {"mcp", terminalproto.Result{Code: terminalproto.NotFound}, sentenceAgentLost, []terminalproto.SessionState{terminalproto.Lost}},
 		"lost":              {"gaffer", terminalproto.SessionChanged{State: terminalproto.Lost}, sentenceAgentLost, []terminalproto.SessionState{terminalproto.Lost}},
-		"still creating it": {"machine", terminalproto.SessionChanged{State: terminalproto.Creating}, "The session did not start: terminal machine is reconnecting", []terminalproto.SessionState{terminalproto.Creating}},
+		"still creating it": {"machine", terminalproto.SessionChanged{State: terminalproto.Creating}, mayHaveStarted, []terminalproto.SessionState{terminalproto.Creating}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := serverStarts(t, vmCloneHost{caps: vmReady})
@@ -359,7 +396,7 @@ func TestAStartAsksForTheSessionThatItAskedForLast(t *testing.T) {
 		if got := one(t, m, terminalproto.Lost); got.State != "failed" {
 			t.Errorf("the start: %+v", got)
 		}
-		if again, err := m.srv.s.startAgentSession(m.uid, sessionStartInput{RequestID: id, By: "mcp"}); err != nil || again.State != "failed" || len(m.sent()) != 2 {
+		if again, err := m.srv.s.startAgentSession(m.uid, sessionStartInput{RequestID: id, By: "mcp"}); err != nil || again.State != "failed" || again.Sentence != mayHaveStarted || len(m.sent()) != 2 {
 			t.Errorf("asked for again: %+v %v, and its machine for %+v", again, err, m.sent())
 		}
 	})

@@ -492,7 +492,9 @@ the notifications, and none of what is only in memory or in `start-images`.
   again, under its first id, so there is no second agent. If the agent was running, the
   start has its session. If no session runs, because none began or because it has ended
   since, that try fails and says that it is not running, and the next press starts one.
-  Such a try cannot be stopped.
+  Such a try cannot be stopped. Any other caller's start has no Try again: its
+  `sentence` says that the agent may have started, and to check the sessions before
+  asking again.
 - **Another microVM**: a start that failed keeps its microVM once the code is in it, and
   Try again starts there. If its project there has gone, Try again makes a new microVM.
   `vmRemade` says that the first one had gone too.

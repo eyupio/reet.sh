@@ -29,8 +29,9 @@ rest of reet went on saying that every machine follows the library. This is the
 
 - `machines` on the Skills page counts the machines that follow the library, not all of them. So do "On 3 machines" on a
   skill's row and the question Add all asks.
-- A delete promises a backup only where a machine that follows the library has the skill, so `onMachines` in
-  `web/src/lib/skills/skillsPage.ts` is false for any skill whose health is `off`, an Active one included.
+- A delete promises a backup only when a machine follows the library, so `onMachines` in
+  `web/src/lib/skills/skillsPage.ts` is false whenever `health.total` is 0, whatever the state. An Active skill reet has
+  no copy of is never `off`: it says how the copy is going.
 - **New on a machine** lists only what machines that follow the library reported.
 - The words for MCP tools are in `mcp/src/server.ts`. `internal/api/mcp_tools.json` and `docs/cli-reference.md` are
   generated; do not edit them by hand.
@@ -44,6 +45,9 @@ rest of reet went on saying that every machine follows the library. This is the
 - A broken link in any skills folder a machine scans, a project's included, stops its report. The state is `incomplete`
   and the mode can't be chosen until the link is mended.
 - A host's VMs take its mode and are not in its list. The page says so.
+
+The delete dialog has a limit too. `health.total` leaves paused machines out, so with the only machine that follows
+paused, the dialog doesn't say that its copy comes off when it resumes.
 
 **Left for later:**
 

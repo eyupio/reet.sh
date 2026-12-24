@@ -333,6 +333,8 @@
 
 <style>
   .sync-page { display: flex; flex-direction: column; gap: 20px; }
+  /* The link in the introduction. Padding of an inline link takes room for a finger and moves no line. */
+  @media (pointer: coarse) { a:not(.btn) { padding-block: 14px; } }
   .notice { margin: 0; font-size: 0.9375rem; color: var(--ink-soft); }
   .notice:empty { display: none; }
   .notice.bad { color: var(--bad); }

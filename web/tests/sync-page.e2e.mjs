@@ -108,6 +108,17 @@ try {
    expect(errors).toEqual([])
    await context.close()
   }
+  // On a phone the link has room for a finger, and the line fits.
+  for (const theme of ['light', 'dark']) {
+   const w = world()
+   w.work = noWork
+   w.machines = [machine('a-think', 'ThinkPad', 'scan-only', {skillPolicy:'scan-only'})]
+   const {context, page, errors} = await open({width:390, height:844, theme, touch:true}, w)
+   expect((await page.locator('main .lede').getByRole('link', {name:'Machines', exact:true}).boundingBox()).height).toBeGreaterThanOrEqual(44)
+   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+   expect(errors).toEqual([])
+   await context.close()
+  }
   passed.push('none-follows')
  }
 

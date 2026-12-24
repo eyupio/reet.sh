@@ -11,7 +11,7 @@ const page = await import(dataUrl(compile('./skillsPage.ts').replace(/(['"])\.\.
 const { arrivedOn, pausedSentence, healthLine, toastText, focusAfterRemoval, deleteConfirm, onMachines, copyPrompt, installCommandFor, syncSentence, matchesSearch, historyWhat, historyLine, versionDay } = page
 
 const h = (state, o = {}) => ({ state, pending: 0, total: 0, hosts: [], machines: [], ...o })
-const row = (o = {}) => ({ id: 'x', name: 'demo', description: 'Demo.', yours: false, published: false, hasCopy: true, origin: 'https://github.com/o/r', health: h('ok'), ...o })
+const row = (o = {}) => ({ id: 'x', name: 'demo', description: 'Demo.', yours: false, published: false, hasCopy: true, origin: 'https://github.com/o/r', health: h('ok', { total: 3 }), ...o })
 
 test('retryText names the skill and the machines it is tried again on', () => {
   assert.equal(page.retryText('seo-cluster', ['ThinkPad']), 'Trying seo-cluster again on ThinkPad.')
@@ -90,17 +90,17 @@ test('focusAfterRemoval', () => {
 test('deleteConfirm', () => {
   const w = deleteConfirm([row({ name: 'reet-babysit', yours: true })])
   assert.equal(w.title, 'Delete reet-babysit?')
-  assert.equal(w.body, 'You wrote this one. Deleting it removes your writing and the skill from machines that follow your library; each keeps a backup for 30 days.')
+  assert.equal(w.body, 'You wrote this one. Deleting it removes your writing and the skill from machines that follow your library; each machine keeps a backup for 30 days.')
   assert.deepEqual([w.writtenConfirmed, w.noCopyConfirmed], [true, false])
   const wp = deleteConfirm([row({ yours: true, published: true })])
-  assert.equal(wp.body, 'You wrote this one. Deleting it removes your writing and its public link, and the skill from machines that follow your library; each keeps a backup for 30 days.')
+  assert.equal(wp.body, 'You wrote this one. Deleting it removes your writing and its public link, and the skill from machines that follow your library; each machine keeps a backup for 30 days.')
   // An Archived skill is on no machine: the dialog does not say Delete takes it off them.
-  const wa = deleteConfirm([row({ yours: true, status: 'archived', health: h('off') })])
+  const wa = deleteConfirm([row({ yours: true, status: 'archived', health: h('off', { total: 3 }) })])
   assert.equal(wa.body, 'You wrote this one. Deleting it removes your writing.')
-  const wpa = deleteConfirm([row({ yours: true, published: true, status: 'archived', health: h('off') })])
+  const wpa = deleteConfirm([row({ yours: true, published: true, status: 'archived', health: h('off', { total: 3 }) })])
   assert.equal(wpa.body, 'You wrote this one. Deleting it removes your writing and its public link.')
   const n = deleteConfirm([row({ hasCopy: false })])
-  assert.equal(n.body, 'reet has no copy of this skill. Deleting removes it from machines that follow your library; each keeps a backup for 30 days.')
+  assert.equal(n.body, 'reet has no copy of this skill. Deleting removes it from machines that follow your library; each machine keeps a backup for 30 days.')
   assert.deepEqual([n.writtenConfirmed, n.noCopyConfirmed], [false, true])
   assert.equal(deleteConfirm([row()]), null)
   assert.equal(deleteConfirm([]), null)
@@ -108,50 +108,61 @@ test('deleteConfirm', () => {
 
 test('deleteConfirm covers both cases together and several rows', () => {
   const both = deleteConfirm([row({ name: 'a', yours: true, hasCopy: false, published: true })])
-  assert.equal(both.body, 'You wrote this one. reet has no copy of this skill. Deleting removes your writing and its public link, and the skill from machines that follow your library; each keeps a backup for 30 days.')
+  assert.equal(both.body, 'You wrote this one. reet has no copy of this skill. Deleting removes your writing and its public link, and the skill from machines that follow your library; each machine keeps a backup for 30 days.')
   assert.deepEqual([both.writtenConfirmed, both.noCopyConfirmed], [true, true])
   const many = deleteConfirm([row({ name: 'a', yours: true }), row({ name: 'b', hasCopy: false }), row({ name: 'c' }), row({ name: 'd', yours: true, published: true }), row({ name: 'e', yours: true })])
   assert.equal(many.title, 'Delete 5 skills?')
-  assert.equal(many.body, 'You wrote a, d and e. reet has no copy of b. Deleting removes them from machines that follow your library, along with your writing and the public links of d; each keeps a backup for 30 days.')
+  assert.equal(many.body, 'You wrote a, d and e. reet has no copy of b. Deleting removes them from machines that follow your library, along with your writing and the public links of d; each machine keeps a backup for 30 days.')
   const four = deleteConfirm([row({ name: 'a', yours: true }), row({ name: 'b', yours: true }), row({ name: 'c', yours: true }), row({ name: 'd', yours: true })])
-  assert.equal(four.body, 'You wrote a, b, c and 1 more. Deleting removes them from machines that follow your library, along with your writing; each keeps a backup for 30 days.')
+  assert.equal(four.body, 'You wrote a, b, c and 1 more. Deleting removes them from machines that follow your library, along with your writing; each machine keeps a backup for 30 days.')
   for (const d of [w1(), both, many, four]) assert.ok(!d.body.includes('nothing can bring it back'))
   function w1() { return deleteConfirm([row({ hasCopy: false })]) }
 })
 
 test('deleteConfirm says which of several skills come off the machines, and never that an Archived one does', () => {
-  const off = h('off')
+  const off = h('off', { total: 3 })
   // Active a and Archived b, both written: only a comes off the machines.
   const mixed = deleteConfirm([row({ name: 'a', yours: true }), row({ name: 'b', yours: true, status: 'archived', health: off })])
-  assert.equal(mixed.body, 'You wrote a and b. Deleting removes them, along with your writing. a comes off machines that follow your library; each keeps a backup for 30 days.')
+  assert.equal(mixed.body, 'You wrote a and b. Deleting removes them, along with your writing. a comes off machines that follow your library; each machine keeps a backup for 30 days.')
   // An Archived skill still coming off a machine is on it until then.
-  const leaving = deleteConfirm([row({ name: 'a', yours: true, status: 'archived', health: h('removing', { pending: 1, hosts: ['studio'] }) }), row({ name: 'b', yours: true, status: 'archived', health: off }), row({ name: 'c', hasCopy: false })])
-  assert.equal(leaving.body, 'You wrote a and b. reet has no copy of c. Deleting removes them, along with your writing. a and c come off machines that follow your library; each keeps a backup for 30 days.')
+  const leaving = deleteConfirm([row({ name: 'a', yours: true, status: 'archived', health: h('removing', { pending: 1, total: 3, hosts: ['studio'] }) }), row({ name: 'b', yours: true, status: 'archived', health: off }), row({ name: 'c', hasCopy: false })])
+  assert.equal(leaving.body, 'You wrote a and b. reet has no copy of c. Deleting removes them, along with your writing. a and c come off machines that follow your library; each machine keeps a backup for 30 days.')
   // None of them is on a machine: no backup is promised.
   const archived = deleteConfirm([row({ name: 'a', yours: true, published: true, status: 'archived', health: off }), row({ name: 'b', hasCopy: false, status: 'archived', health: off })])
   assert.equal(archived.body, "You wrote a. reet has no copy of b. Deleting removes them, along with your writing and the public links of a.")
   // One whose newer text could not be copied, while the older one is still coming off.
-  const stuck = state => [row({ name: 'a', yours: true, status: 'archived', health: h('fetch-failed', { reason: 'no room', machines: [{ host: 'pi', state }] }) })]
-  assert.match(deleteConfirm(stuck('removing')).body, /each keeps a backup for 30 days\.$/)
+  const stuck = state => [row({ name: 'a', yours: true, status: 'archived', health: h('fetch-failed', { total: 1, reason: 'no room', machines: [{ host: 'pi', state }] }) })]
+  assert.match(deleteConfirm(stuck('removing')).body, /each machine keeps a backup for 30 days\.$/)
   assert.doesNotMatch(deleteConfirm(stuck('off')).body, /backup/)
   // A draft that was never on them, and a machine has a skill of its own by that name: deleting the draft leaves that one alone.
-  const never = row({ name: 'a', yours: true, status: 'archived', health: h('untouched', { hosts: ['laptop'] }) })
+  const never = row({ name: 'a', yours: true, status: 'archived', health: h('untouched', { total: 1, hosts: ['laptop'] }) })
   assert.equal(onMachines(never), false)
   assert.equal(deleteConfirm([never]).body, 'You wrote this one. Deleting it removes your writing.')
-  assert.equal(deleteConfirm([never, row({ name: 'b', yours: true })]).body, 'You wrote a and b. Deleting removes them, along with your writing. b comes off machines that follow your library; each keeps a backup for 30 days.')
+  assert.equal(deleteConfirm([never, row({ name: 'b', yours: true })]).body, 'You wrote a and b. Deleting removes them, along with your writing. b comes off machines that follow your library; each machine keeps a backup for 30 days.')
   // One Archived skill reet has no copy of, on no machine.
   assert.equal(deleteConfirm([row({ hasCopy: false, status: 'archived', health: off })]).body, "reet has no copy of this skill. Deleting removes it.")
-  // An Active skill with no machine following the library is on none either: nobody holds a backup of it.
-  const nowhere = (o = {}) => row({ status: 'active', health: off, ...o })
-  assert.equal(onMachines(nowhere()), false)
+})
+
+test('deleteConfirm promises no backup when no machine follows the library, whatever the skill is waiting for', () => {
+  const nowhere = (o = {}) => row({ status: 'active', health: h('off'), ...o })
   assert.equal(deleteConfirm([nowhere({ yours: true })]).body, 'You wrote this one. Deleting it removes your writing.')
   assert.equal(deleteConfirm([nowhere({ yours: true, published: true })]).body, 'You wrote this one. Deleting it removes your writing and its public link.')
-  assert.equal(deleteConfirm([nowhere({ hasCopy: false })]).body, 'reet has no copy of this skill. Deleting removes it.')
   assert.equal(deleteConfirm([nowhere({ name: 'a', yours: true }), nowhere({ name: 'b', yours: true })]).body, 'You wrote a and b. Deleting removes them, along with your writing.')
-  // Among others, only those on a machine come off one: here an Archived one whose copy could not be made.
-  assert.equal(deleteConfirm([nowhere({ name: 'a', yours: true }), row({ name: 'b', yours: true, status: 'archived', health: h('copy-failed', { hosts: ['Elitebook'] }) })]).body, 'You wrote a and b. Deleting removes them, along with your writing. b comes off machines that follow your library; each keeps a backup for 30 days.')
-  // An Archived skill reet could not copy stays on its machine until it is deleted.
-  assert.equal(deleteConfirm([row({ hasCopy: false, status: 'archived', health: h('copy-failed', { hosts: ['Elitebook'] }) })]).body, 'reet has no copy of this skill. Deleting removes it from machines that follow your library; each keeps a backup for 30 days.')
+  // One with no copy is never `off`: it says how the copy is going, and only its total says that no machine follows.
+  for (const state of ['getting', 'copying', 'copy-failed', 'fetch-failed']) {
+    assert.equal(deleteConfirm([nowhere({ hasCopy: false, health: h(state) })]).body, 'reet has no copy of this skill. Deleting removes it.', state)
+  }
+  assert.equal(deleteConfirm([nowhere({ yours: true, hasCopy: false, health: h('fetch-failed', { reason: 'no room' }) })]).body, 'You wrote this one. reet has no copy of this skill. Deleting removes your writing.')
+  assert.equal(deleteConfirm([row({ hasCopy: false, status: 'archived', health: h('copy-failed', { reason: 'over 8 MiB' }) })]).body, 'reet has no copy of this skill. Deleting removes it.')
+})
+
+test('an Archived skill reet could not copy, or is still getting the files of, stays on its machine until it is deleted', () => {
+  for (const state of ['copy-failed', 'getting']) {
+    const held = row({ name: 'b', hasCopy: false, status: 'archived', health: h(state, { total: 1, hosts: ['Elitebook'] }) })
+    assert.equal(deleteConfirm([held]).body, 'reet has no copy of this skill. Deleting removes it from machines that follow your library; each machine keeps a backup for 30 days.', state)
+    // Among others, only those on a machine come off one.
+    assert.equal(deleteConfirm([row({ name: 'a', yours: true, status: 'archived', health: h('off', { total: 1 }) }), held]).body, 'You wrote a. reet has no copy of b. Deleting removes them, along with your writing. b comes off machines that follow your library; each machine keeps a backup for 30 days.', state)
+  }
 })
 
 test('copyPrompt for a skill that is not published never carries a link', () => {
@@ -272,7 +283,7 @@ test('versionDay: the day, with the time when another version shares it', () => 
 })
 
 test('an Archived skill reet left on a machine counts as on that machine', () => {
-  assert.equal(onMachines({ status: 'archived', health: h('untouched') }), true)
+  assert.equal(onMachines({ status: 'archived', health: h('untouched', { total: 1 }) }), true)
 })
 
 test('a skill is grouped under each of its tags or lists, and the ones with none come last', () => {

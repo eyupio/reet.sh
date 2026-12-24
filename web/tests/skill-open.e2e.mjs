@@ -311,8 +311,10 @@ try {
    w.posts.push(['publish', body])
    const {made, ...refused} = (username ? answers.publish?.(++asked.publish) : NEEDED) ?? {made:true}
    if (!made) return route.fulfill(refused)
-   w.rows = w.rows.map(r => r.name === name ? {...r, published:body.public, publicUrl:`https://reet.example/${username}/${name}`} : r)
-   return route.fulfill(refused.status ? refused : {json:{published:body.public, publicUrl:`https://reet.example/${username}/${name}`}})
+   // Its address has the name it has by now.
+   const publicUrl = body.public ? `https://reet.example/${username}/${w.rows.find(r => r.id === `item-${name}`).name}` : ''
+   w.rows = w.rows.map(r => r.id === `item-${name}` ? {...r, published:body.public, publicUrl} : r)
+   return route.fulfill(refused.status ? refused : {json:{published:body.public, publicUrl}})
   })
   await page.route('**/api/v2/skills/status', route => {
    const {made, ...refused} = answers.status?.(++asked.status) ?? {made:true}, body = route.request().postDataJSON()
@@ -452,6 +454,60 @@ try {
    await t.context.close()
   }
   passed.push('publish unknown, then left')
+ }
+
+ // The same, and a second press is refused while reet still can't be read: whether the first one went through is no better known.
+ if (run('publish unknown, then refused')) {
+  for (const read of [false, true]) {
+   const t = await nameless('', 'seo-cluster', {publish: n => (n === 1 ? {...LOST, made:true} : {status:409, json:{code:'not-publishable', error:'reet has no copy of seo-cluster to publish yet.'}})})
+   const unread = route => route.fulfill(LOST)
+   await t.page.route('**/api/v2/skills?status=*', unread)
+   await t.as.fill('sam')
+   await t.go.click()
+   await expect(t.ask.getByRole('alert')).toContainText('may or may not be published')
+   if (read) await t.page.unroute('**/api/v2/skills?status=*', unread)
+   await t.go.click()
+   await expect.poll(() => t.kinds().filter(kind => kind === 'publish').length).toBe(3)
+   if (!read) {
+    await expect(t.go).toBeEnabled()
+    await expect(t.ask.getByRole('alert')).toHaveText('Your username is sam now. reet could not be reached, so this skill may or may not be published. Try again to find out.')
+    await t.ask.getByRole('button', {name:/^(Cancel|Keep as a draft)$/}).click()
+   }
+   await expect(t.ask).toHaveCount(0)
+   await expect(t.page.getByRole('status').filter({hasText:read ? 'Published seo-cluster. Anyone can install it from its public page.' : 'reet could not be reached, so seo-cluster may or may not be published. This page shows which once reet answers.'})).toBeVisible()
+   expect(t.errors).toEqual([])
+   await t.context.close()
+  }
+  passed.push('publish unknown, then refused')
+ }
+
+ // Renamed somewhere else since the page read it: what was published is said by the name it has now.
+ if (run('publish, renamed meanwhile')) {
+  const rename = (t, to) => { t.w.rows = t.w.rows.map(r => r.id === 'item-tidy' ? {...r, name:to} : r) }
+  for (const lost of [false, true]) {
+   const t = await nameless('Archived', 'tidy', {publish: () => (lost ? {...LOST, made:true} : undefined)})
+   await t.on.click()
+   rename(t, 'tidy-up')
+   await t.as.fill('sam')
+   await t.go.click()
+   await expect(t.ask).toHaveCount(0)
+   await expect(t.page.getByRole('status').filter({hasText:'Published tidy-up. Anyone can install it from its public page.'})).toBeVisible()
+   if (!lost) {
+    // With a username there is no dialog.
+    await t.page.reload()
+    const detail = t.page.locator('[data-skill="item-tidy"]')
+    await detail.getByRole('button', {name:'tidy-up', exact:true}).click()
+    await detail.getByRole('button', {name:'Unpublish tidy-up'}).click()
+    await expect(t.page.getByRole('status').filter({hasText:'tidy-up is private again.'})).toBeVisible()
+    rename(t, 'tidy-all')
+    await detail.getByRole('button', {name:'Publish tidy-up'}).click()
+    await t.page.getByRole('dialog', {name:'Publish tidy-up?'}).getByRole('button', {name:'Publish', exact:true}).click()
+    await expect(t.page.getByRole('status').filter({hasText:'Published tidy-all. Anyone can install it from its public page.'})).toBeVisible()
+   }
+   expect(t.errors).toEqual([])
+   await t.context.close()
+  }
+  passed.push('publish, renamed meanwhile')
  }
 
  // Switched on somewhere else while the dialog was open. Its switch is the person's answer, so off ends off, or the page says

@@ -177,8 +177,15 @@
     let saved: HostedSkill | null = null
     try { saved = await saving } finally { saving = null }
     // A skill that reet had already keeps its place, whatever the save says. turn() sees to it itself. A plain save takes nothing
-    // off the machines: it may have been put there somewhere else.
-    if (saved && saved.status !== status && (publish ? saved.published : !from && status === 'active') && !turning) await place(saved, status)
+    // off the machines that the person did not switch off: it may have been put there somewhere else.
+    if (saved && saved.status !== status && (publish ? saved.published : !from && (status === 'active' || turnedOff)) && !turning) await place(saved, status)
+    // The same for words changed since that save, which stopped this one: they are saved once the skill is off the machines.
+    if (!saved && !publish && !from && turnedOff && here && news === 'ours') {
+      news = ''
+      await turn(false)
+      if (here && !refused && !published) return save()
+      news = 'ours'
+    }
     await tick()
     // The button pressed may have gone with what it did.
     if (document.activeElement === document.body) bar?.focus()
@@ -260,6 +267,7 @@
     base = found.updatedAt
     refused = ''
     doubt = false
+    if (found.published) answer = null
     onsaved(found, sent.was, here)
     sent.was = found.slug
   }
@@ -284,7 +292,7 @@
 
   // The Publish dialog is open, on the skill of this name, with its switch starting so unless the person has answered it before.
   let publishing = $state.raw<{ name: string; on: boolean } | null>(null)
-  // Their last answer, until a publish goes through or they use the page's own switch.
+  // Their last answer, until the skill is public or they use the page's own switch.
   let answer = $state<boolean | null>(null)
   // Its row may be from before a publish made here.
   let wasPublic = false
@@ -318,8 +326,7 @@
       }
     }
     const saved = await save({ on })
-    if (saved?.published) answer = null
-    else off = took
+    if (!saved?.published) off = took
     if (unpublished) throw new Error(saveState.says)
     await closePublish()
   }
@@ -327,6 +334,8 @@
   // The switch. One press is one change: it waits for a save on its way, and presses until the answer count for nothing.
   let turning = $state(false)
   let wanted = $state(false)
+  // The person's last press was off. A new skill may be on the machines all the same, by a save whose answer was lost.
+  let turnedOff = false
   let refused = $state('')
   let turned = Promise.resolve()
   const line = $derived(skill && machineLine(skill, row))
@@ -342,13 +351,15 @@
     const status = to ? 'active' : 'archived'
     turning = true
     wanted = to
+    turnedOff = !to
     refused = failed = ''
     off = false
     answer = null
     try {
       let target = skill
       if (saving) {
-        target = await saving
+        // One that reet has already comes off whether or not it was saved.
+        target = (await saving) ?? (to ? null : target)
         if (!target) { wanted = false; return }
       }
       if (!target) {

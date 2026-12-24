@@ -246,7 +246,10 @@ func TestHostedPrefixPreferenceRenameAndShelf(t *testing.T) {
 	}
 	expect("POST", "/api/v2/hosting/username", `{"username":"alice"}`, 200)
 	// The default profile prefixes new hosted skills with reet-.
-	expect("PUT", "/api/v2/hosting/skills/demo", `{"content":"---\nname: demo\ndescription: A skill.\n---\n\nInstructions.\n","files":{}}`, 400)
+	out := expect("PUT", "/api/v2/hosting/skills/demo", `{"content":"---\nname: demo\ndescription: A skill.\n---\n\nInstructions.\n","files":{}}`, 400)
+	if !strings.Contains(out, `"skill names must start with reet-. Add the prefix or change it in Account → Profile."`) {
+		t.Fatalf("save without the prefix says %s", out)
+	}
 	// A custom prefix replaces the default.
 	expect("PATCH", "/api/v2/profile", `{"hostedPrefix":"acme"}`, 200)
 	expect("PUT", "/api/v2/hosting/skills/acme-demo", `{"content":"---\nname: acme-demo\ndescription: A skill.\n---\n\nInstructions.\n","files":{}}`, 200)
@@ -281,7 +284,10 @@ func TestHostedPrefixPreferenceRenameAndShelf(t *testing.T) {
 	if len(detail.Skills) != 1 || detail.Skills[0].Slug != "acme-renamed" {
 		t.Fatalf("rename did not move the list reference: %+v", detail.Skills)
 	}
-	expect("POST", "/api/v2/hosting/skills/acme-renamed/rename", `{"name":"bare"}`, 400)
+	out = expect("POST", "/api/v2/hosting/skills/acme-renamed/rename", `{"name":"bare"}`, 400)
+	if !strings.Contains(out, `"skill names must start with acme-. Add the prefix or change it in Account → Profile."`) {
+		t.Fatalf("rename without the prefix says %s", out)
+	}
 	// Turning the prefix off allows bare names for new skills.
 	expect("PATCH", "/api/v2/profile", `{"hostedPrefix":""}`, 200)
 	expect("PUT", "/api/v2/hosting/skills/bare", `{"content":"---\nname: bare\ndescription: A skill.\n---\n\nInstructions.\n","files":{}}`, 200)

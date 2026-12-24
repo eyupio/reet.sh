@@ -404,10 +404,12 @@
     page.setRow(row.id, { published: out.published, publicUrl: out.publicUrl || undefined })
     return out
   }
+  // What was published, by its address: it may have been renamed somewhere else since this page read it.
+  const publicName = (row: SkillRow, url = '') => url.split('/').pop() || row.name
   async function publish(row: SkillRow, isPublic: boolean) {
     try {
       const out = await setPublic(row, isPublic)
-      say(out.published ? `Published ${row.name}. Anyone can install it from its public page.` : `${row.name} is private again. Its public page is gone.`)
+      say(out.published ? `Published ${publicName(row, out.publicUrl)}. Anyone can install it from its public page.` : `${row.name} is private again. Its public page is gone.`)
     } catch (e) {
       if (!isPublic || !(e instanceof ApiError) || e.code !== 'username-needed') refuse(e)
       const files = await getSkillContent(row.id).then(({ files }) => files.filter(file => file.path !== 'SKILL.md').length, () => null)
@@ -433,9 +435,9 @@
     else if (now !== el) await focusRow(row.id, keepAct())
   }
   // After a change that failed: the row, when reet has it as asked all the same. Throws why it does not, or Unsure when nobody
-  // knows.
+  // knows, be it of this press or of the one before.
   async function madeAnyway(e: unknown, id: string, made: (row: SkillRow) => boolean) {
-    const pages = await Promise.all(TABS.map(t => loadSkillsPage(t.id))).catch(() => { throw answerLost(e) ? new Unsure() : e })
+    const pages = await Promise.all(TABS.map(t => loadSkillsPage(t.id))).catch(() => { throw answerLost(e) || publishing?.unsure ? new Unsure() : e })
     const row = pages.flatMap(({ skills }) => skills).find(row => row.id === id)
     if (!row || !made(row)) throw e
     return row
@@ -443,11 +445,14 @@
   async function publishAs(on: boolean) {
     const { row } = publishing!, status = on ? 'active' : 'archived'
     // Public first, so a refusal leaves the machines as they are: they follow these same files already.
+    let name: string
     try {
-      await setPublic(row, true).catch(async e => {
-        const { published, publicUrl } = await madeAnyway(e, row.id, now => now.published)
-        page.setRow(row.id, { published, publicUrl })
+      const { publicUrl } = await setPublic(row, true).catch(async e => {
+        const now = await madeAnyway(e, row.id, now => now.published)
+        page.setRow(row.id, { published: now.published, publicUrl: now.publicUrl })
+        return now
       })
+      name = publicName(row, publicUrl)
     } catch (e) {
       publishing = { ...publishing!, unsure: e instanceof Unsure }
       throw new Error(outcome(e, 'This skill was not published', 'this skill may or may not be published. Try again to find out.'))
@@ -464,7 +469,7 @@
         await Promise.all(TABS.map(t => read(t.id, true)))
       })
     } catch (e) { more = outcome(e, `It could not be ${on ? 'put on' : 'taken off'} your machines`, 'it may or may not be on your machines.') }
-    await closePublish(`Published ${row.name}. ${more}`)
+    await closePublish(`Published ${name}. ${more}`)
   }
   async function useVersion(row: SkillRow) {
     const from = row.editedOn

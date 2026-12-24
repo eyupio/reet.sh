@@ -45,7 +45,9 @@ tasks 8, 9 and 10 of the [plan](../../superpowers/plans/2026-12-23-lists-setups-
 
 - The switch is one change a press. It waits for a save on its way, saves a draft's unsaved text before it goes on, and
   then shows what the server answered. On a published skill it only changes the status: unsaved text is never published by
-  it, and the machines get the last saved version.
+  it, and the machines get the last saved version. Pressed off, it comes off whatever became of the save: also a new skill
+  that an earlier save had put there with its answer lost, and before it has any words changed since. A switch nobody pressed
+  moves nothing, as the skill may have been switched on in another tab.
 - The page's changes go one at a time (`inTurn` in `written.ts`), so none is made with what an earlier one was about to
   change. A skill changed, renamed or switched on somewhere else keeps the words here and offers **Save over it**, and the
   bar says where the words go: the public page, the machines, another name. The draft takes over a name given there, unless
@@ -64,7 +66,8 @@ tasks 8, 9 and 10 of the [plan](../../superpowers/plans/2026-12-23-lists-setups-
 - Its switch is the person's answer to who gets the words. It starts on for a first publish and as the skill is now for one
   that was public before: `publishesOn` tells by the row's `shelfId`, which is `hosted/…` for good after a first publish. When
   the row was not read nobody knows which it is, and it starts as the skill is now. A skill that came from somewhere else
-  can't be told either, and starts on. An answer given in the editor's dialog is kept until a publish goes through.
+  can't be told either, and starts on. An answer given in the editor's dialog is kept until
+  the page finds the skill public, or its own switch is used.
 - In the editor, off takes an active skill off the machines **before** the publish, as the words are new, and on puts it there
   **after**. The Skills page publishes first and sets the status once, after it: the machines follow those same files
   already, and a refused publish moves nothing. Both use the status route: `/publish` and a save never change the status of a
@@ -86,10 +89,10 @@ tasks 8, 9 and 10 of the [plan](../../superpowers/plans/2026-12-23-lists-setups-
 - A script that sends no `updatedAt`, and a new skill from a page opened before this change, can still replace newer text.
 - A file with both kinds of line end gets one kind once its text is changed here.
 - Publish on the Skills page with a username does not look a lost answer up. Reading the page again shows what it is.
-- A skill renamed in another tab while the Skills page's dialog is open is published under its new name.
-
-**Still to come**, as in the plan: saving a setup from the browser, the Usage rules and page with
-Cline, Skill insights, docs and the last look.
+- A skill renamed in another tab while the Skills page is open is published under its new name, which the page then says. Its
+  row has the old name until it is read again.
+- A new skill whose first save was lost, with reet out of reach, and that is given another name before the next save, is two
+  skills. The first keeps its name, its text and its place on or off the machines, whatever the switch says by then.
 
 **Checked:** `npm run check`; on the last build the browser suites `write-skill` (new), `first-skills`,
 `written-skill-record`, `skill-open`, `empty-states`, `supporting-nav`, `navigation`, `phone-dialogs`, `phone-zoom`,
@@ -104,6 +107,8 @@ without a username: a first publish with the keyboard alone, a reserved and a ta
 switched on in another tab and one deleted while the dialog was open, and a publish from the Skills page. After its review:
 the skills, publishing, `phone-dialogs`, `setups` and `usage` suites again, the hosting tests of `internal/api`, and a real
 server with two tabs for a prefix changed under the dialog, a lost publish that was then left, and a machines read that failed.
+After its second review: `write-skill`, `skill-open`, `first-skills` and `written-skill-record`, every unit test of the client,
+and the skills, hosting and sync tests of `internal/api`.
 
 **Not checked:** the other browser suites, the rest of `internal/api`, the whole Go suite with `-race`, a real
 machine getting a written skill, a screen reader, Safari, Firefox or a real phone.

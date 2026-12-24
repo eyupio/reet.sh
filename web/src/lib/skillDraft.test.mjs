@@ -131,7 +131,10 @@ test('the save bar says where the text stands', () => {
   row({ ...theirs, moved: true, active: true }, `The new name is saved, but not your other changes. ${over('Saving over it puts your words on your machines.')}`, ['save'], 'warn')
   row({ moved: true }, 'Saved', ['publish'])
   // It was taken off the machines for a publish that was then refused, whatever refused it.
-  row({ ...theirs, off: true }, `This skill is off your machines now. ${over('Saving replaces that version.')}`, ['save'], 'warn')
+  row({ ...theirs, off: true }, `This skill is off your machines now. ${over('Saving replaces that version.').replace('This skill', 'It')}`, ['save'], 'warn')
+  row({ off: true, failed: 'This skill was not published: this skill is too big.' }, 'This skill is off your machines now. It was not published: this skill is too big.', ['publish'], 'bad')
+  row({ off: true, failed: 'reet could not be reached, so this skill may or may not be published.' }, 'This skill is off your machines now. reet could not be reached, so it may or may not be published.', ['publish'], 'bad')
+  row({ ...theirs, off: true, moved: true }, `This skill is off your machines now. The new name is saved, but not your other changes. ${over('Saving replaces that version.')}`, ['save'], 'warn')
   row({ dirty: true, off: true, failed: 'No connection' }, 'This skill is off your machines now. No connection', ['save', 'publish'], 'bad')
   row({ off: true }, 'Saved', ['publish'])
   // This page's own change, which it had been told had failed.

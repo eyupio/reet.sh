@@ -1715,6 +1715,36 @@ try {
     await context.close()
   }
 
+  // The publish was lost, and a later save finds that it went through: the answer is used up then too.
+  if (run('answer used, learnt later')) {
+    const server = serve({ skills: off, answers: { save: n => (n === 1 ? DOWN : undefined) } })
+    const { context, page, errors } = await open(server)
+    await page.goto(`${base}/hosting?edit=release-notes`)
+    await expect(card(page)).toContainText('Saved in reet')
+    const { ask, on } = await publish(page, 'release-notes', { on: false })
+    await expect(ask).toHaveCount(0)
+    await expect(bar(page).getByRole('alert')).toContainText('may or may not be published')
+    await words(page).fill('Mine.')
+    await press(page, 'Save draft').click()
+    await expect(bar(page)).toContainText('Your last change did reach reet. Saving now puts your words on the public page.')
+    await press(page, 'Save and update public page').click()
+    await expect(bar(page).getByRole('status')).toHaveText('Published')
+    await pick(page, 'release-notes', 'Unpublish')
+    await page.getByRole('dialog', { name: 'Unpublish release-notes?' }).getByRole('button', { name: 'Unpublish' }).click()
+    await expect(bar(page)).toContainText('Saved')
+    server.elsewhere('release-notes', { status: 'active' })
+    await words(page).fill('Mine too.')
+    await press(page, 'Save draft').click()
+    await expect(bar(page).getByRole('alert')).toContainText('This skill was changed somewhere else')
+    await press(page, 'Save over it').click()
+    await expect(bar(page)).toContainText('Saved just now')
+    await expect(machines(page)).toBeChecked()
+    await press(page, 'Publish…').click()
+    await expect(on).toBeChecked()
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
   // Published here, and the machines can't be read after that: the row is the one from before, which says that there was none.
   if (run('row from before')) {
     let unread = false
@@ -1758,9 +1788,9 @@ try {
   if (run('off, then refused')) {
     const on = () => [written('release-notes', { status: 'active' })]
     for (const [answer, says] of [
-      [() => refuse("reet can't reach its disk.", 500), "This skill was not published: reet can't reach its disk."],
-      [() => DOWN, 'reet could not be reached, so this skill may or may not be published. Try again to find out.'],
-      [null, 'This skill was changed somewhere else since you opened it.'],
+      [() => refuse("reet can't reach its disk.", 500), "It was not published: reet can't reach its disk."],
+      [() => DOWN, 'reet could not be reached, so it may or may not be published. Try again to find out.'],
+      [null, 'It was changed somewhere else since you opened it.'],
     ]) {
       const server = serve({ skills: on(), answers: { save: n => (n === 1 ? answer?.() : undefined) } })
       const { context, page, errors } = await open(server)
@@ -1843,6 +1873,70 @@ try {
       expect(errors).toEqual([])
       await context.close()
     }
+  }
+
+  // The same the other way. The save that was lost had it on, and reet has it so: it comes off, and before it has any new words.
+  if (run('lost, then switched off')) {
+    for (const [how, sent] of [['after', ['save', 'save', 'status']], ['during', ['save', 'save', 'status']], ['new words', ['save', 'save', 'status', 'save']], ['refused', ['save', 'save', 'status']]]) {
+      const gate = hold(), coming = hold(), had = []
+      const server = serve({ answers: {
+        save: n => { had.push(server.find('tidy')?.status); return n === 1 ? gate.until.then(() => DOWN) : undefined },
+        status: () => (how === 'refused' ? refuse("reet can't reach its disk.", 500) : coming.until),
+      } })
+      const { context, page, errors } = await open(server)
+      await page.goto(`${base}/hosting?new`)
+      await machines(page).click()
+      await expect(machines(page)).toBeChecked()
+      await fill(page, 'tidy', 'Use it on Fridays.')
+      await words(page).fill('Sweep.')
+      await press(page, 'Save draft').click()
+      if (how === 'during') await machines(page).click()
+      gate.release()
+      await expect(bar(page).getByRole('alert')).toHaveText(UNSURE)
+      if (how !== 'during') await machines(page).click()
+      await expect(machines(page)).not.toBeChecked()
+      const more = how === 'new words' || how === 'refused'
+      if (more) await words(page).fill('Mop.')
+      await press(page, 'Save draft').click()
+      // Nothing says that the words go on the machines while it is coming off them.
+      if (how !== 'refused') await expect(card(page)).toContainText('Coming off your machines…')
+      if (how === 'new words') await expect(bar(page)).toContainText('Unsaved changes')
+      coming.release()
+      if (how === 'refused') {
+        await expect(card(page)).toContainText("Not switched off: reet can't reach its disk.")
+        await expect(bar(page)).toContainText('Your last change did reach reet. Saving now puts your words on your machines.')
+      } else {
+        await expect(bar(page)).toContainText('Saved just now')
+        await expect(card(page)).toContainText('Saved in reet, not on your machines')
+      }
+      await expect(machines(page)).toBeChecked({ checked: how === 'refused' })
+      expect(server.names(), how).toEqual(sent)
+      expect(had.slice(2), how).toEqual(how === 'new words' ? ['archived'] : [])
+      expect(server.find('tidy'), how).toMatchObject({ status: how === 'refused' ? 'active' : 'archived', content: expect.stringContaining(how === 'new words' ? 'Mop.' : 'Sweep.') })
+      expect(errors).toEqual([])
+      await context.close()
+    }
+  }
+
+  // Switched off during a save that is then refused: it comes off all the same.
+  if (run('switched off, save refused')) {
+    const gate = hold()
+    const server = serve({ skills: [written('release-notes', { status: 'active' })], answers: { save: () => gate.until.then(() => refuse("reet can't reach its disk.", 500)) } })
+    const { context, page, errors } = await open(server)
+    await page.goto(`${base}/hosting?edit=release-notes`)
+    await expect(card(page)).toContainText('On all 3 machines')
+    await words(page).fill('Mine.')
+    await press(page, 'Save draft').click()
+    await expect(bar(page)).toContainText('Saving…')
+    await machines(page).click()
+    gate.release()
+    await expect(bar(page).getByRole('alert')).toContainText("reet can't reach its disk.")
+    await expect(card(page)).toContainText('Saved in reet, not on your machines')
+    await expect(machines(page)).not.toBeChecked()
+    expect(server.names()).toEqual(['save', 'status'])
+    expect(server.find('release-notes')).toMatchObject({ status: 'archived' })
+    expect(errors).toEqual([])
+    await context.close()
   }
 
   // Deleting: an answer that was lost is looked up, and what nobody knows is not said as a fact.

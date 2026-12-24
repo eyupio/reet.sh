@@ -101,7 +101,7 @@ type SaveAction = 'save' | 'publish' | 'update' | 'view'
  *  news: the last save was stopped, as reet holds a version the page did not show: made somewhere else, or by a change of ours
  *  whose answer was lost. moved: that save had given the skill its new name by then. becomes: the name a save gives it, when that
  *  is another. revived: the last save wrote a skill again that had been deleted somewhere else. doubt: whether it is public could
- *  not be read. The page adds how long ago after Saved. */
+ *  not be read. off: it was taken off the machines for a publish that then failed. The page adds how long ago after Saved. */
 export function saveBar(s: { published: boolean; active: boolean; saved: boolean; dirty: boolean; busy: boolean; failed: string; missing: string; news: '' | 'theirs' | 'ours'; moved: boolean; off?: boolean; becomes: string; revived: boolean; doubt: boolean }): { says: string; tone: '' | 'warn' | 'bad'; actions: SaveAction[] } {
   const changed = s.dirty || !s.saved
   const [says, actions]: [string, SaveAction[]] = s.published
@@ -114,7 +114,9 @@ export function saveBar(s: { published: boolean; active: boolean; saved: boolean
     : s.news && `This skill was changed somewhere else since you opened it. ${does ? `Saving over it ${does}` : 'Saving replaces that version'}. To read that version first, open it in another tab.`
   const [now, tone]: [string, '' | 'warn' | 'bad'] = s.busy ? ['Saving…', ''] : s.failed ? [s.failed, 'bad'] : changed && s.missing ? [s.missing, '']
     : over ? [(s.moved ? 'The new name is saved, but not your other changes. ' : '') + over, 'warn'] : [says, '']
-  return { says: s.off && tone ? `This skill is off your machines now. ${now}` : now, tone, actions: over ? [actions[0]] : actions }
+  // Said after that it is off, the rest need not name the skill again.
+  const rest = now.replace(/^This skill/, 'It').replace(/^(reet could not be reached, so) this skill/, '$1 it')
+  return { says: s.off && tone ? `This skill is off your machines now. ${rest}` : now, tone, actions: over ? [actions[0]] : actions }
 }
 
 /** What New skill can start from. A prompt to replace is in [square brackets], which is how readyToPublish finds one left. */

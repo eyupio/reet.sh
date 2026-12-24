@@ -184,7 +184,7 @@ func (s *server) hostedSave(w http.ResponseWriter, r *http.Request) {
 	// A save that names a version is of no new skill: the store refuses it when that skill has gone.
 	newSkill := !existed && sk.UpdatedAt == 0 && profile.HostedPrefix != ""
 	if newSkill && !strings.HasPrefix(sk.Slug, profile.HostedPrefix) {
-		writeErr(w, 400, "skill names must start with "+profile.HostedPrefix+" — change the prefix in Account → Profile")
+		writeErr(w, 400, "skill names must start with "+profile.HostedPrefix+". Add the prefix or change it in Account → Profile.")
 		return
 	}
 	saved, err := s.st.SaveHostedSkill(s.uid(r), sk)
@@ -310,7 +310,7 @@ func (s *server) hostedRename(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if profile.HostedPrefix != "" && !strings.HasPrefix(name, profile.HostedPrefix) {
-		writeErr(w, 400, "skill names must start with "+profile.HostedPrefix+" — change the prefix in Account → Profile")
+		writeErr(w, 400, "skill names must start with "+profile.HostedPrefix+". Add the prefix or change it in Account → Profile.")
 		return
 	}
 	username, err := s.st.PublishingUsername(s.uid(r))

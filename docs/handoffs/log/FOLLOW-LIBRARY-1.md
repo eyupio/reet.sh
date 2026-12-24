@@ -8,7 +8,8 @@ rest of reet went on saying that every machine follows the library. This is the
 
 **What a person gets:**
 
-- **Follow library** in a machine's skill mode, on its Skills tab in Machines, for any machine and as often as they like.
+- **Follow library** in a machine's skill mode, on its Skills tab in Machines, for any machine reet can compare
+  with the library (see Limits), and again after leaving it.
 - Before it can be saved, the page says how many skills it would add there, and names the ones it would replace or take
   off. The button stays off, with the reason above it, until a recent complete scan has been read.
 - The words everywhere else say "machines that follow your library", and what to do when none does. The switch in Write a
@@ -18,10 +19,10 @@ rest of reet went on saying that every machine follows the library. This is the
 
 - `PATCH /api/v2/sync/skills/policy` accepts `legacy`, the stored value of the mode. The value keeps its name, so there is
   no migration. New machines still start as `scan-only`.
-- `GET /api/v2/sync/skills/compare` also answers `library`: a `state` (`compared`, `not_reported`, `incomplete`, `stale`
-  or `paused`), `reportedAt`, the names under `add`, `replace` and `remove` (each with its reason), and how many it would
-  `leave`. It is worked out by `libraryFollow` in `internal/store/store_skill_compare.go`, for the four folders the
-  machine's own pass goes through.
+- `GET /api/v2/sync/skills/compare` also answers `library`: a `state` (`compared`, `not_reported`, `incomplete`,
+  `too_many`, `stale` or `paused`), `reportedAt`, the names under `add`, `replace` and `remove` (each with its reason),
+  and how many it would `leave`. It is worked out by `libraryFollow` in `internal/store/store_skill_compare.go`, for the
+  four folders the machine's own pass goes through.
 - A content report with no folders leaves one row that names no folder (agent and project are empty). Without it a
   machine with no skills folder looked as if it had never reported.
 
@@ -44,10 +45,18 @@ rest of reet went on saying that every machine follows the library. This is the
   deleted, it is moved to the kept copies without being named.
 - A broken link in any skills folder a machine scans, a project's included, stops its report. The state is `incomplete`
   and the mode can't be chosen until the link is mended.
+- The connector reports up to 512 skills (`contentobs.MaxSkills`), counted over every folder and project on the machine.
+  When that cuts a followed folder short the state is `too_many` and the mode can't be chosen. About 128 Active skills in
+  all four folders are enough, so a machine that follows and leaves may not be able to come back from the page. Raising
+  it needs a change to the connector, and to the server's check of its report.
 - A host's VMs take its mode and are not in its list. The page says so.
 
-The delete dialog has a limit too. `health.total` leaves paused machines out, so with the only machine that follows
-paused, the dialog doesn't say that its copy comes off when it resumes.
+The delete dialog has limits too:
+
+- `health.total` leaves paused machines out, so with the only machine that follows paused, the dialog doesn't say that its
+  copy comes off when it resumes.
+- An Archived skill whose files could not be fetched says only "Deleting removes it.", though a machine that has it takes
+  it off.
 
 **Left for later:**
 

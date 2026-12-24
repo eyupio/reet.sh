@@ -5,15 +5,17 @@ export type FollowLook = { library: LibraryFollow; preview: { access: string } }
 
 /**
  * Why `host` can't be set to follow the library, or nothing when it can. `old`: the page has shown this comparison for
- * longer than the server takes one. `again`: a later scan can mend it, so looking again is offered.
+ * longer than the server takes one.
  */
-export function followBlocked(host: string, { library, preview }: FollowLook, old: boolean): { why: string; again: boolean } | undefined {
-  if (preview.access === 'needs-update') return { why: `Update reet on ${host} first. This version can't follow a library.`, again: false }
+export function followBlocked(host: string, { library, preview }: FollowLook, old: boolean): string | undefined {
+  if (preview.access === 'needs-update') return `Update reet on ${host} first. This version can't follow a library.`
+  if (preview.access === 'needs-newer-controller') return `This reet server is older than reet on ${host}. Update the server first.`
   switch (library.state === 'compared' && old ? 'stale' : library.state) {
-    case 'paused': return { why: `Sync is paused on ${host}. Turn it back on first.`, again: false }
-    case 'not_reported': return { why: `reet hasn't had a full scan of ${host} yet, so it can't say what would change. It scans every minute while it is connected.`, again: true }
-    case 'incomplete': return { why: `reet couldn't read every skills folder on ${host}, so it can't say what would change. Look for Incomplete scan under What Reet saw.`, again: true }
-    case 'stale': return { why: `The last scan of ${host} is out of date. This can be saved once it reports again.`, again: true }
+    case 'paused': return `Sync is paused on ${host}. Turn it back on first.`
+    case 'not_reported': return `reet hasn't had a full scan of ${host} yet, so it can't say what would change. It scans every minute while it is connected.`
+    case 'incomplete': return `reet couldn't read every skills folder on ${host}, so it can't say what would change. Look for Incomplete scan under What Reet saw.`
+    case 'too_many': return `reet can compare up to 512 skills across the folders on ${host}, and it has more. It can't say what would change, so this can't be saved.`
+    case 'stale': return `The last scan of ${host} is out of date. This can be saved once it reports again.`
   }
 }
 

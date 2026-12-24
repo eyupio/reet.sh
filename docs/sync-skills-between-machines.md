@@ -46,7 +46,7 @@ Each machine has one mode, on its **Skills** tab in **Machines**. A new machine 
 
 Saving **Scan only**, **Backup only** or **Follow Core** never installs, replaces or removes skills. Saving **Follow library** does, from the machine's next check-in. No mode gives reet permission to write files: that is `reet agent allow-apply on`, run on the machine.
 
-You can change the mode whenever you like. Leaving Follow library stops the changes and leaves the files as they are, and you can choose it again.
+You can change the mode whenever you like. Leaving Follow library stops the changes and leaves the files as they are. You can choose it again, within the limits [below](#what-follow-library-does-first).
 
 ## What Follow library does first
 
@@ -57,12 +57,13 @@ On its first pass, reet goes through `~/.agents/skills`, `~/.claude/skills`, `~/
 - takes off the ones you have Archived or Deleted;
 - leaves alone any skill reet doesn't know.
 
-What it replaces or removes is kept on the machine for 30 days, in `.reet-backups` beside each folder. Nothing happens until the machine has `reet agent allow-apply on`.
+What it takes off is kept on the machine for 30 days, in `.reet-backups` beside each folder. So is what it replaces, except a copy reet installed that nobody edited: your library has that one. Nothing happens until the machine has `reet agent allow-apply on`.
 
 Before you save, the page says how many skills it would add and names the ones it would replace or take off, from the machine's last complete scan. That list has limits:
 
 - A file, or a folder without a `SKILL.md`, is moved to the kept copies too if it has the name of a skill you have, archived or deleted. The page can't name it.
 - A broken link in any skills folder reet scans, Codex's and your projects' included, stops the machine's report. The page can't name anything, or save the choice, until the link is mended.
+- reet compares up to 512 skills on a machine, counted over every folder and project it scans. If that cuts one of the four folders short, the page can't say what would change, or save the choice. About 128 Active skills in all four folders are enough to reach it, so a machine that follows your library and leaves it may not be able to come back from the page.
 - A machine's VMs take its mode. They are not in the list.
 
 ## Choose the Core set

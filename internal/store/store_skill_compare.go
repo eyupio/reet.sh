@@ -24,7 +24,7 @@ type SharedSkillComparison struct {
 
 // LibraryFollow is what following the library would change on one machine, from its last whole report.
 type LibraryFollow struct {
-	State      string                 `json:"state"` // compared | not_reported | incomplete | stale | paused
+	State      string                 `json:"state"` // compared | not_reported | incomplete | too_many | stale | paused
 	ReportedAt int64                  `json:"reportedAt,omitempty"`
 	Add        []string               `json:"add"`
 	Replace    []string               `json:"replace"`
@@ -83,7 +83,7 @@ func libraryFollow(tx *sql.Tx, uid int64, agent string, at time.Time, paused boo
 	}
 	defer rows.Close()
 	folders := map[string]map[string][]contentobs.Skill{} // by folder, then folded name
-	superseded, unnamed, partial, total := false, false, false, 0
+	superseded, unscanned, unnamed, partial, total := false, false, false, false, 0
 	for rows.Next() { // every row is from the last report, so any one says when it came
 		var folder, project, raw string
 		var complete, scanned, changed bool
@@ -106,8 +106,9 @@ func libraryFollow(tx *sql.Tx, uid int64, agent string, at time.Time, paused boo
 			unread = unread || !skill.Complete
 		}
 		superseded = superseded || changed
+		unscanned = unscanned || !scanned
 		// An unreadable skill keeps its folder from being complete, but is named.
-		unnamed = unnamed || !scanned || !complete && !unread
+		unnamed = unnamed || !complete && !unread
 		partial = partial || !complete
 	}
 	if err := rows.Err(); err != nil {
@@ -133,7 +134,10 @@ func libraryFollow(tx *sql.Tx, uid int64, agent string, at time.Time, paused boo
 		if superseded {
 			out.ReportedAt = 0
 		}
-	case unnamed || partial && total == contentobs.MaxSkills:
+	case !unscanned && partial && total == contentobs.MaxSkills:
+		// The connector's report stops there, so it may leave out some of a folder's skills.
+		out.State = "too_many"
+	case unscanned || unnamed:
 		out.State = "incomplete"
 	default:
 		out.State = "compared"

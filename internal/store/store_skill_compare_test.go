@@ -310,6 +310,15 @@ func TestLibraryFollowNamesWhatWouldChange(t *testing.T) {
 	}
 }
 
+// The pass refuses a skill whose digest is not one, so nothing is said of it, there or not.
+func TestLibraryFollowSkipsAnActiveSkillWithNoValidDigest(t *testing.T) {
+	got := libraryFollowLists(DesiredState{Active: []DesiredSkill{{Name: "absent"}, {Name: "held", Digest: "not-a-digest"}}},
+		map[string]map[string][]contentobs.Skill{"agents": {"held": {observed("held", strings.Repeat("b", 64))}}})
+	if want := (LibraryFollow{Add: []string{}, Replace: []string{}, Remove: []LibraryFollowRemoval{}}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v; want %+v", got, want)
+	}
+}
+
 func TestLibraryFollowSaysWhenItCannotCompare(t *testing.T) {
 	s, uid, a, digest, record := followFixture(t)
 	check := func(when string, at time.Time, state string) LibraryFollow {
@@ -399,9 +408,15 @@ func TestLibraryFollowSaysWhenItCannotCompare(t *testing.T) {
 	record(map[string][]contentobs.Skill{"claude": {unread("mine")}, "claude /work": many[1:]})
 	check("one skill under the limit", time.Now(), "compared")
 	record(map[string][]contentobs.Skill{"claude": {unread("mine")}, "claude /work": many})
-	check("the skill limit, and Claude Code's folder not whole", time.Now(), "incomplete")
+	check("the skill limit, and a skill in Claude Code's folder could not be read", time.Now(), "too_many")
 	record(map[string][]contentobs.Skill{"claude": {observed("mine", digest["demo"])}, "claude /work": many})
 	check("the skill limit reached after Claude Code's folder", time.Now(), "compared")
+	short("claude")
+	check("the skill limit cut Claude Code's folder short", time.Now(), "too_many")
+	if _, err := s.db.Exec(`UPDATE environment_scans SET complete=0 WHERE env_id=?`, EnvironmentIDFor(uid, a.Host, "claude", "")); err != nil {
+		t.Fatal(err)
+	}
+	check("the skill limit, and a scan of Claude Code's folder that did not finish", time.Now(), "incomplete")
 
 	record(map[string][]contentobs.Skill{"agents": {}, "claude": {}, "codex": {}})
 	scan("codex", "", true)

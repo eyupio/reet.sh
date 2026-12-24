@@ -40,9 +40,9 @@
   // How long the page has had it, as this clock can be off from the server's.
   // After a refused save only a reload helps, so nothing about the scan is said to be in the way.
   const blocked = $derived(look && !stale ? followBlocked(host, look, now - readAt > FRESH_MS) : undefined)
-  const why = $derived(reading || !look && !failed ? 'Looking at what is there…' : failed ? `Couldn't read what is on ${host}. Try again.` : blocked?.why ?? '')
-  const again = $derived(failed ? 'Try again' : blocked?.again ? 'Check again' : '')
-  const lines = $derived(look?.library.state === 'compared' && look.preview.access !== 'needs-update' ? followLines(look.library) : [])
+  const why = $derived(reading || !look && !failed ? 'Looking at what is there…' : failed ? `Couldn't read what is on ${host}. Try again.` : blocked ?? '')
+  const again = $derived(failed ? 'Try again' : blocked ? 'Check again' : '')
+  const lines = $derived(look && !followBlocked(host, look, false) ? followLines(look.library) : [])
 
   async function readLook(signal: AbortSignal) {
     let next: FollowLook | undefined
@@ -140,7 +140,7 @@
                 {/if}
               </div>
             {/each}
-            <p>{look.library.replace.length ? 'A copy whose files already match is left as it is. ' : ''}Replaced and removed files are kept on {host} for 30 days.</p>
+            <p>{look.library.replace.length ? 'A copy whose files already match is left as it is. ' : ''}What it takes off is kept on {host} for 30 days. So is what it replaces, except a copy reet installed that nobody edited: your library has that one.</p>
             <p>This names skills only. A file or folder there without a SKILL.md is moved aside and kept too if it has the same name as one of your Active, Archived or Deleted skills.</p>
             {#if hostsVMs}<p>Its VMs take this mode too. They are not in this list.</p>{/if}
             <p>{host} must also let reet change its skills. If it does not yet, run this there:</p>

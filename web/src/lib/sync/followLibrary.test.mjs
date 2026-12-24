@@ -23,15 +23,14 @@ test('a line that would say 0 is left out, and no change at all is said in one l
 })
 test('a machine can follow only from a comparison that is not old', () => {
   assert.equal(followBlocked('laptop', look('compared'), false), undefined)
-  assert.match(followBlocked('laptop', look('compared'), true).why, /out of date/)
-  assert.deepEqual(followBlocked('laptop', look('compared'), true), followBlocked('laptop', look('stale'), false))
+  assert.match(followBlocked('laptop', look('compared'), true), /out of date/)
+  assert.equal(followBlocked('laptop', look('compared'), true), followBlocked('laptop', look('stale'), false))
 })
-test('looking again is offered for what a later scan can mend', () => {
-  for (const state of ['not_reported', 'incomplete', 'stale']) assert.equal(followBlocked('laptop', look(state), false).again, true, state)
-  assert.equal(followBlocked('laptop', look('paused', 'paused'), false).again, false)
+test('each reason it cannot be saved is said in words, a reet too old or too new before the scan', () => {
+  assert.equal(followBlocked('laptop', look('too_many'), false), "reet can compare up to 512 skills across the folders on laptop, and it has more. It can't say what would change, so this can't be saved.")
+  for (const state of ['not_reported', 'incomplete', 'paused']) assert.match(followBlocked('laptop', look(state), false), /laptop/, state)
   for (const state of ['compared', 'not_reported']) {
-    const old = followBlocked('laptop', look(state, 'needs-update'), false)
-    assert.equal(old.again, false)
-    assert.equal(old.why, "Update reet on laptop first. This version can't follow a library.", state)
+    assert.equal(followBlocked('laptop', look(state, 'needs-update'), false), "Update reet on laptop first. This version can't follow a library.", state)
+    assert.equal(followBlocked('laptop', look(state, 'needs-newer-controller'), false), 'This reet server is older than reet on laptop. Update the server first.', state)
   }
 })

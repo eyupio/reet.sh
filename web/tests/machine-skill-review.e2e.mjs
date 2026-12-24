@@ -258,6 +258,8 @@ try {
     const held = () => { let send; const answer = new Promise(resolve => { send = resolve }); return {answer, send} }
     const NOT_REPORTED = "reet hasn't had a full scan of studio yet, so it can't say what would change. It scans every minute while it is connected."
     const STALE = 'The last scan of studio is out of date. This can be saved once it reports again.'
+    const PAUSED = 'Sync is paused on studio. Turn it back on first.'
+    const KEPT = 'What it takes off is kept on studio for 30 days. So is what it replaces, except a copy reet installed that nobody edited: your library has that one.'
 
     for (const [width, theme] of [[390,'dark'],[390,'light'],[1440,'dark'],[1440,'light']]) {
       // What would change, by name, then the save.
@@ -276,7 +278,7 @@ try {
           await expect(settings.getByText('From its scan 2 min ago.',{exact:true})).toBeVisible()
           for (const text of ['Adds 3 skills','Replaces 2','Takes off 2','Leaves 4 alone']) await expect(line(text)).toBeVisible()
           expect(await settings.getByRole('listitem').allTextContents()).toEqual(['build-helper','release-checks','old-notes (Archived)','first-draft (Deleted)'])
-          await expect(settings.getByText('A copy whose files already match is left as it is. Replaced and removed files are kept on studio for 30 days.',{exact:true})).toBeVisible()
+          await expect(settings.getByText('A copy whose files already match is left as it is. '+KEPT,{exact:true})).toBeVisible()
           await expect(settings.getByText('This names skills only. A file or folder there without a SKILL.md is moved aside and kept too if it has the same name as one of your Active, Archived or Deleted skills.',{exact:true})).toBeVisible()
           await expect(settings.getByText('Its VMs take this mode too. They are not in this list.',{exact:true})).toBeVisible()
           await expect(settings.getByText('studio must also let reet change its skills. If it does not yet, run this there:',{exact:true})).toBeVisible()
@@ -313,17 +315,19 @@ try {
           await select.selectOption('legacy')
           await expect(line('No skill there changes now.')).toBeVisible()
           await expect(line('Leaves 2 alone')).toBeVisible()
-          await expect(settings.getByText('Replaced and removed files are kept on studio for 30 days.',{exact:true})).toBeVisible()
+          await expect(settings.getByText(KEPT,{exact:true})).toBeVisible()
           await expect(settings.getByText(/^(Adds|Replaces|Takes off) |already match|Its VMs/)).toHaveCount(0)
           await expect(settings.getByRole('listitem')).toHaveCount(0)
           await expect(go).toBeEnabled()
           await shot('nothing')
-          for (const [name, answer, why, again] of [
-            ['not-reported', cannot('not_reported'), NOT_REPORTED, true],
-            ['incomplete', cannot('incomplete'), "reet couldn't read every skills folder on studio, so it can't say what would change. Look for Incomplete scan under What Reet saw.", true],
-            ['stale', cannot('stale'), STALE, true],
-            ['paused', cannot('paused','paused'), 'Sync is paused on studio. Turn it back on first.', false],
-            ['needs-update', {...changes(),preview:{...changes().preview,access:'needs-update'}}, "Update reet on studio first. This version can't follow a library.", false],
+          for (const [name, answer, why] of [
+            ['not-reported', cannot('not_reported'), NOT_REPORTED],
+            ['incomplete', cannot('incomplete'), "reet couldn't read every skills folder on studio, so it can't say what would change. Look for Incomplete scan under What Reet saw."],
+            ['too-many', cannot('too_many'), "reet can compare up to 512 skills across the folders on studio, and it has more. It can't say what would change, so this can't be saved."],
+            ['stale', cannot('stale'), STALE],
+            ['paused', cannot('paused','paused'), PAUSED],
+            ['needs-update', {...changes(),preview:{...changes().preview,access:'needs-update'}}, "Update reet on studio first. This version can't follow a library."],
+            ['needs-newer-controller', {...changes(),preview:{...changes().preview,access:'needs-newer-controller'}}, 'This reet server is older than reet on studio. Update the server first.'],
           ]) {
             await select.selectOption('scan-only')
             await expect(heading).toHaveCount(0)
@@ -335,7 +339,7 @@ try {
             await expect(go).toBeDisabled()
             await expect(settings.getByRole('listitem')).toHaveCount(0)
             await expect(settings.getByText(/kept on studio for 30 days/)).toHaveCount(0)
-            await expect(settings.getByRole('button',{name:'Check again'})).toHaveCount(again ? 1 : 0)
+            await expect(settings.getByRole('button',{name:'Check again'})).toHaveCount(1)
             await go.click({force:true})
             await inside()
             await shot(name)
@@ -398,6 +402,19 @@ try {
           await expect(line('Adds 2 skills')).toBeVisible()
           await expect(line('Adds 1 skill')).toHaveCount(0)
           expect(my.writes).toEqual([])
+
+          // Sync was paused and is turned back on, as the page asks: a new look lets it be saved.
+          await select.selectOption('scan-only')
+          my.answer = cannot('paused','paused')
+          await select.selectOption('legacy')
+          await expect(go).toHaveAccessibleDescription(PAUSED)
+          my.answer = changes()
+          await press(check)
+          await expect(line('Adds 3 skills')).toBeVisible()
+          await expect(settings.getByText(PAUSED,{exact:true})).toHaveCount(0)
+          await press(go)
+          await expect(settings.getByRole('status').filter({hasText:'Saved. studio follows your library from its next check-in.'})).toBeVisible()
+          expect(my.writes).toEqual([{agentId:'studio-id',expected:'scan-only',policy:'legacy'}])
           expect(errors).toEqual([])
         } finally { await context.close() }
       }

@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -690,5 +691,40 @@ func TestAddEventOnceForIsIdempotent(t *testing.T) {
 	}
 	if events, _ := s.ListEventsFor(owner, 10, ""); len(events) != 2 {
 		t.Fatalf("a second session was not recorded: %+v", events)
+	}
+}
+
+// Settings saved together are all saved or none of them are.
+func TestSetSettingsSavesAllOrNone(t *testing.T) {
+	s, err := openTemplateStore(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	values := map[string]string{"refused": "new"}
+	for i := range 30 { // in no order, so that some are written before the one that fails
+		values[fmt.Sprintf("setting_%d", i)] = "new"
+	}
+	if _, err := s.db.Exec(`CREATE TRIGGER refuse BEFORE INSERT ON settings WHEN NEW.key='refused' BEGIN SELECT RAISE(ABORT,'no'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSettings(values); err == nil {
+		t.Fatal("the failed write was not reported")
+	}
+	for key := range values {
+		if got, err := s.GetSetting(key); err != nil || got != "" {
+			t.Fatalf("%s was saved as %q (%v)", key, got, err)
+		}
+	}
+	if _, err := s.db.Exec(`DROP TRIGGER refuse`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSettings(values); err != nil {
+		t.Fatal(err)
+	}
+	for key := range values {
+		if got, err := s.GetSetting(key); err != nil || got != "new" {
+			t.Fatalf("%s is %q (%v)", key, got, err)
+		}
 	}
 }

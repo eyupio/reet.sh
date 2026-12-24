@@ -272,7 +272,7 @@
 </CollectionPanel>
 
 {#if choosing}
-  <AddStatusDialog title={() => `Save ${choosing?.name ?? 'this skill'} to your library`} body="Active puts it on every machine. Archived keeps it in your library, off your machines." confirmLabel="Save"
+  <AddStatusDialog title={() => `Save ${choosing?.name ?? 'this skill'} to your library`} body="Active puts it on machines that follow your library. Archived keeps it in your library, off your machines." confirmLabel="Save"
     onconfirm={(status) => { const skill = choosing; choosing = null; if (skill) void save(skill, status) }} oncancel={() => (choosing = null)} />
 {/if}
 

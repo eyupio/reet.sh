@@ -956,6 +956,50 @@ func (f *browseAPI) deletesAccount(t *testing.T) {
 	}
 }
 
+// disablesAccount has another owner disable f's account, as deletesAccount deletes it.
+func (f *browseAPI) disablesAccount(t *testing.T) {
+	t.Helper()
+	owner, err := f.st.CreateUser("starts-owner@example.test", "Owner", "owner", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.UpdateUserRole(f.uid, "member"); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, raw := f.browser().do(t, terminalLogin(t, f.st, owner.ID), "PATCH", "/api/v2/admin/users", map[string]any{"id": f.uid, "disabled": true}); code != http.StatusOK {
+		t.Fatal(code, raw)
+	}
+}
+
+// Once an account is disabled nothing can be asked of its machines, so what its starts hold goes before that.
+func TestDisablingAnAccountStopsItsStarts(t *testing.T) {
+	t.Run("one that makes a VM, which goes too", func(t *testing.T) {
+		f := skillsVMFixture(t)
+		b := f.browser()
+		id := b.startBegins(t, f.agent, inVM())
+		b.startAt(t, id, stageSkills)
+		f.disablesAccount(t)
+		if ended := f.ended(); !reflect.DeepEqual(ended, []terminalproto.VMEnd{{Name: f.vmAsked(t)}}) {
+			t.Errorf("ended %+v", ended)
+		}
+		if h, _ := f.srv.s.sessionStarts.get(startKey(f.uid, id)); h.phase != startStopped {
+			t.Errorf("the start is %s: %+v", h.phase, h.failure)
+		}
+	})
+	t.Run("one that waits for an answer, in a VM of the person's own", func(t *testing.T) {
+		f, vm := followsLibraryVM(t)
+		id := f.browser().startBegins(t, vm.ID, inNamedVM())
+		f.browser().pausesOn(t, id, "skills", "Its skills had not arrived.", "machine done, code done, skills paused, agent waiting")
+		f.disablesAccount(t)
+		if ended := f.ended(); len(ended) != 0 {
+			t.Errorf("ended %+v", ended)
+		}
+		if h, _ := f.srv.s.sessionStarts.get(startKey(f.uid, id)); h.phase != startStopped {
+			t.Errorf("the start is %s: %+v", h.phase, h.failure)
+		}
+	})
+}
+
 // Everything that a start holds goes with its account: nobody can read it, stop it or dismiss it any more.
 func TestDeletingAnAccountTakesItsStarts(t *testing.T) {
 	gone := func(t *testing.T, f *browseAPI) {

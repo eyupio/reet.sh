@@ -122,11 +122,9 @@ func (s *server) maintenancePut(w http.ResponseWriter, r *http.Request) {
 	if in.MinAgeDays != nil {
 		set[maintWorktreeAgeKey] = strconv.Itoa(*in.MinAgeDays)
 	}
-	for k, v := range set {
-		if err := s.st.SetSetting(k, v); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
-			return
-		}
+	if err := s.st.SetSettings(set); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 	s.event(s.uid(r), eventSource(r), action, "", map[string]any{"by": s.currentUser(r).Name})
 	s.maintenanceGet(w, r)

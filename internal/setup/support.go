@@ -48,7 +48,7 @@ func BuildSupportMatrix() SupportMatrix {
 			"Only the Codex memory database is captured; other memory stores, conversation history, hooks, caches, keychains and device-bound sessions are not.",
 			"Cross-OS restore and application version substitution remain unverified; review plan warnings before applying.",
 			"A fleet setup copy needs Linux or macOS on both machines.",
-			"Skill folders are not captured or restored: your skills come from your reet library, which puts every Active skill on every machine.",
+			"Skill folders are not captured or restored: your skills come from your reet library, which puts every Active skill on each machine that follows it.",
 		},
 	}
 }

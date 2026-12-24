@@ -54,6 +54,7 @@ async function open(options, name, held = starts()) {
   await opened.page.goto(address(name))
   const card = opened.page.locator('.start-steps')
   await expect(card).toBeVisible()
+  await opened.page.evaluate(() => document.fonts.ready) // the fallback font's letters are a hair wider
   return { ...opened, ...server, card, step: (at, change) => server.step(at.length === 32 ? at : idOf(at), change), drop: at => server.drop(idOf(at)) }
 }
 const one = (name, over) => startView({ requestId: idOf(name), ...over })

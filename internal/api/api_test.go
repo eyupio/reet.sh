@@ -9,6 +9,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -598,6 +599,32 @@ func TestAdminStatusAndSettings(t *testing.T) {
 	}
 	if code, b := do(t, srv, "GET", "/api/events?limit=20", ""); code != 200 || !strings.Contains(b, `"action":"settings"`) {
 		t.Fatalf("settings event: %d %s", code, b)
+	}
+}
+
+// A save refused for its number of days changes none of the switches it carried.
+func TestARefusedAdminSettingsSaveChangesNothing(t *testing.T) {
+	srv := newSrv(t, deadFetcher(t), "")
+	settings := func() map[string]any {
+		t.Helper()
+		var status struct{ Settings map[string]any }
+		code, b := do(t, srv, "GET", "/api/admin/status", "")
+		if code != 200 || json.Unmarshal([]byte(b), &status) != nil || len(status.Settings) == 0 {
+			t.Fatalf("status: %d %s", code, b)
+		}
+		return status.Settings
+	}
+	before := settings()
+	in := map[string]any{"instanceName": "Half saved", "pruneServerEnvironmentsDays": 3651}
+	for _, key := range []string{"refreshEnabled", "topicsEnabled", "linkListsEnabled", "rollupIndividual"} {
+		in[key] = before[key] != true
+	}
+	body, _ := json.Marshal(in)
+	if code, b := do(t, srv, "PATCH", "/api/admin/settings", string(body)); code != 400 {
+		t.Fatalf("not refused: %d %s", code, b)
+	}
+	if after := settings(); !reflect.DeepEqual(before, after) {
+		t.Fatalf("a refused save changed the settings:\nbefore %v\nafter  %v", before, after)
 	}
 }
 
@@ -1209,8 +1236,34 @@ func TestSignupOptInContactAndMemberRole(t *testing.T) {
 	if code, body := doClient(t, &http.Client{Jar: mustJar(t)}, open, "POST", "/api/v2/auth/signup", `{"name":"Sam","email":"sam@example.com","password":"long-enough"}`); code != http.StatusConflict || !strings.Contains(body, "already registered") {
 		t.Fatalf("duplicate signup: %d %s", code, body)
 	}
-	if code, _ := doClient(t, &http.Client{Jar: mustJar(t)}, open, "POST", "/api/v2/auth/signup", `{"name":"Bad","email":"bad","password":"long-enough"}`); code != http.StatusBadRequest {
-		t.Fatalf("invalid signup email: %d", code)
+	for _, bad := range []string{"bad", "bad@", "@example.com", "two@at@example.com", "spaced out@example.com", "Bad <bad@example.com>"} {
+		if code, body := doClient(t, &http.Client{Jar: mustJar(t)}, open, "POST", "/api/v2/auth/signup", `{"name":"Bad","email":"`+bad+`","password":"long-enough"}`); code != http.StatusBadRequest || !strings.Contains(body, "valid email") {
+			t.Errorf("signup as %q: %d %s", bad, code, body)
+		}
+	}
+}
+
+// Setup and an invitation take only an address that mail can be sent to, as signing up does.
+func TestSetupAndInvitesRefuseAnAddressMailCannotReach(t *testing.T) {
+	st, err := storetest.Open(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	srv := httptest.NewServer(New(st, deadFetcher(t), "", WithAuthMode(AuthAccounts)))
+	t.Cleanup(srv.Close)
+	owner := &http.Client{Jar: mustJar(t)}
+	setup := func(email string) (int, string) {
+		return doClient(t, owner, srv, "POST", "/api/v2/auth/setup", `{"name":"Owner","email":"`+email+`","password":"long-enough"}`)
+	}
+	if code, body := setup("owner@"); code != http.StatusBadRequest || !strings.Contains(body, "valid email") {
+		t.Fatalf("setup: %d %s", code, body)
+	}
+	if code, body := setup("owner@localhost"); code != 200 {
+		t.Fatalf("setup on a private network: %d %s", code, body)
+	}
+	if code, body := doClient(t, owner, srv, "POST", "/api/v2/admin/invites", `{"email":"a@b@example.com","role":"member"}`); code != http.StatusBadRequest || !strings.Contains(body, "valid email") {
+		t.Fatalf("invite: %d %s", code, body)
 	}
 }
 

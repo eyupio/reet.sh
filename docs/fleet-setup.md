@@ -22,7 +22,7 @@ Copied, for Claude Code, Codex, OpenCode and Pi, from the machine's own global
 | OpenCode | `opencode.json` / `opencode.jsonc` | `permission`, `default_agent`, `theme`, `instructions`, `disabled_providers`, `enabled_providers`, `share`, `autoupdate`, `compaction`, `watcher` |
 | Pi | `settings.json` | `theme` |
 
-Never copied: skills (your library puts every Active skill on every machine), MCP
+Never copied: skills (your library puts every Active skill on each machine that follows it), MCP
 servers and the fields that turn them on, memory, history, project files, model
 defaults (`model`, `defaultModel`, `small_model`, `model_provider`, `model_reasoning_*`,
 `model_verbosity`, `model_context_window`, `model_max_output_tokens`, `defaultProvider`),

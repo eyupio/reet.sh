@@ -329,7 +329,7 @@
   // Where a save goes, for the status it has. Nothing is claimed while that is not known.
   const itemGoes = $derived.by(() => {
     const status = machines.get(itemId)?.status
-    return !status ? '' : status === 'archived' ? 'It is Archived, so it stays in reet. ' : following ? 'It goes on machines using Existing sync. ' : 'No machine installs it by itself. '
+    return !status ? '' : status === 'archived' ? 'It is Archived, so it stays in reet. ' : following ? 'It goes on machines that follow your library. ' : 'No machine installs it by itself. '
   })
   // The front matter's name does not rename the skill: machines keep it under the library's name.
   const itemContentName = $derived(item ? (parseFrontmatter(itemText)?.fields.name ?? '').trim() : '')
@@ -445,7 +445,7 @@
 {#if deleting}
   {@const row = machines.get(deleting.itemId ?? '')}
   <ConfirmDialog title={`Delete ${deleting.slug}?`} confirmLabel="Delete skill" danger oncancel={() => (deleting = null)} onconfirm={remove}
-    body={`${(row && deleteConfirm([row])?.body) ?? 'This permanently deletes your writing and its supporting files, and takes the skill off your machines.'}${deleting.published ? ' Its public page and install command stop working; copies other people installed stay with them.' : ''}`} />
+    body={`${(row && deleteConfirm([row])?.body) ?? 'This permanently deletes your writing and its supporting files, and takes the skill off machines that follow your library.'}${deleting.published ? ' Its public page and install command stop working; copies other people installed stay with them.' : ''}`} />
 {/if}
 {#if unpublishing}
   <ConfirmDialog title={`Unpublish ${unpublishing.slug}?`} confirmLabel="Unpublish" oncancel={() => (unpublishing = null)} onconfirm={unpublish}

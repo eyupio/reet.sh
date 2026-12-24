@@ -322,7 +322,7 @@ func classExportPolicies() []ClassExportPolicy {
 		},
 		{
 			Kind: "skills", Selection: "exclude", Handling: "library",
-			Reason: "Skill folders are not captured or restored: your skills come from your reet library, which puts every Active skill on every machine.",
+			Reason: "Skill folders are not captured or restored: your skills come from your reet library, which puts every Active skill on each machine that follows it.",
 		},
 		{
 			Kind: "behavior", Selection: "unsupported", Handling: "not_implemented",

@@ -93,11 +93,40 @@ try {
   passed.push('sentence')
  }
 
+ // With no machine following, the lede says how to choose one, with the way there.
+ if (run('none-follows')) {
+  for (const [active, go] of [[118, 'your 118 Active skills go'], [1, 'your 1 Active skill goes'], [0, 'your Active skills go']]) {
+   const w = world()
+   w.work = noWork
+   w.active = active
+   w.machines = [machine('a-think', 'ThinkPad', 'scan-only', {skillPolicy:'scan-only'}), machine('a-elite', 'Elitebook', 'backup-only', {skillPolicy:'backup-only'})]
+   const {context, page, errors} = await open({}, w)
+   await expect(page.getByRole('heading', {level:1})).toHaveText('No machine follows your library.')
+   const lede = page.locator('main .lede')
+   await expect(lede).toHaveText(`Choose Follow library on a machine's Skills tab in Machines, and ${go} on it.`)
+   await expect(lede.getByRole('link', {name:'Machines', exact:true})).toHaveAttribute('href', '/machines')
+   expect(errors).toEqual([])
+   await context.close()
+  }
+  // On a phone the link has room for a finger, and the line fits.
+  for (const theme of ['light', 'dark']) {
+   const w = world()
+   w.work = noWork
+   w.machines = [machine('a-think', 'ThinkPad', 'scan-only', {skillPolicy:'scan-only'})]
+   const {context, page, errors} = await open({width:390, height:844, theme, touch:true}, w)
+   expect((await page.locator('main .lede').getByRole('link', {name:'Machines', exact:true}).boundingBox()).height).toBeGreaterThanOrEqual(44)
+   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+   expect(errors).toEqual([])
+   await context.close()
+  }
+  passed.push('none-follows')
+ }
+
  // One row per machine, each with its line; what failed says why; the activity is newest first.
  if (run('rows')) {
   const {context, page, errors, state} = await open()
   await expect(page.getByRole('heading', {level:1})).toHaveText('1 machine needs a look.')
-  await expect(page.getByText("Your 118 Active skills go onto machines using Existing sync. Archived ones come off those machines. Sync is paused on build-box, so reet leaves its skills as they are.")).toBeVisible()
+  await expect(page.getByText("Your 118 Active skills go onto machines that follow your library. Archived ones come off those machines. Sync is paused on build-box, so reet leaves its skills as they are.")).toBeVisible()
   const machines = page.getByRole('list', {name:'Machines'})
   await expect(machines.locator(':scope > li')).toHaveCount(6)
   await expect(row(page, 'ThinkPad')).toContainText('2 skills failed: seo-cluster and seo-profound')

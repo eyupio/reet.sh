@@ -71,15 +71,13 @@ func (s *server) branchPruneSettingPut(w http.ResponseWriter, r *http.Request) {
 	}
 	name := s.currentUser(r).Name
 	at := time.Now().UnixMilli()
-	for key, v := range map[string]string{
+	if err := s.st.SetSettings(map[string]string{
 		branchPruneSettingKey: value,
 		branchPruneByKey:      name,
 		branchPruneAtKey:      strconv.FormatInt(at, 10),
-	} {
-		if err := s.st.SetSetting(key, v); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
-			return
-		}
+	}); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 	s.eventRequest(r, action, "", map[string]any{"afterWorktree": *in.AfterWorktree})
 	out, err := s.branchPruneSetting()

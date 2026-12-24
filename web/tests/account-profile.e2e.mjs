@@ -9,7 +9,7 @@ const only = process.env.REET_E2E_ONLY
 const run = name => !only || only === name
 
 const now = Date.now()
-const makeState = (saved = {}) => {
+const makeState = (saved = {}, user) => {
   let profile = {
     theme: 'system', timezone: 'Europe/London', dateFormat: 'locale', shelfView: 'list', cardsExpanded: false,
     hostedPrefix: 'reet-', terminalRemoveOnClose: false, gafferAnimations: true, updatedAt: now, ...saved,
@@ -33,7 +33,7 @@ const makeState = (saved = {}) => {
           patches.push(body)
           profile = { ...profile, ...body, updatedAt: Date.now() }
         }
-        return { user: { id: 1, name: 'Sam Taylor', email: 'sam@example.test', role: 'owner' }, profile, sessionCount: 1, accounts: true }
+        return { user, profile, sessionCount: 1, accounts: true }
       },
       '/api/v2/profile/model-favourites': request => request.method() === 'POST'
         ? change(({ tool, model }) => { stars.favourites.push({ tool, model, agentDefault: false }) })(request)
@@ -47,9 +47,10 @@ const makeState = (saved = {}) => {
     },
   }
 }
-const open = ({ routes = {}, saved = {}, ...options } = {}) => {
-  const state = makeState(saved)
-  return openWorkspace(browser, { width: 1440, ...options, routes: { ...state.routes, ...routes } }).then((opened) => ({ ...opened, patches: state.patches, stars: state.stars }))
+const open = ({ routes = {}, saved = {}, role = 'owner', ...options } = {}) => {
+  const user = { id: 1, name: 'Sam Taylor', email: 'sam@example.test', role }
+  const state = makeState(saved, user)
+  return openWorkspace(browser, { width: 1440, status: { user }, ...options, routes: { ...state.routes, ...routes } }).then((opened) => ({ ...opened, patches: state.patches, stars: state.stars }))
 }
 const panel = page => page.getByRole('region', { name: 'Your preferences' })
 const count = page => panel(page).getByRole('status').first()
@@ -155,6 +156,25 @@ try {
     })
     await page.reload()
     await expect(page.getByLabel('Gaffer animation', { exact: true })).toHaveValue('false')
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  if (run('read-only account')) {
+    // It chooses how reet looks to it; the settings a writer's sessions go by are shown and stay as they are.
+    const { context, page, errors, patches } = await open({ role: 'viewer', saved: { terminalRemoveOnClose: true } })
+    await page.goto(`${base}/account/profile`)
+    const form = page.locator('#profile-form')
+    await expect(panel(page)).toContainText('This account is read-only, so only Appearance can be changed.')
+    for (const label of ['Name', 'Terminal history default', 'Factory removal default', 'Factory session-end default', 'Prefix new and renamed skills', 'Your skill name prefix']) {
+      await expect(form.getByLabel(label, { exact: label !== 'Name' }).first(), label).toBeDisabled()
+    }
+    await form.getByLabel('Theme').selectOption('dark')
+    await panel(page).getByRole('button', { name: 'Save profile' }).click()
+    await expect(page.getByText('Reet, defaults saved.', { exact: false })).toBeVisible()
+    expect(patches).toHaveLength(1)
+    expect(patches[0]).toMatchObject({ theme: 'dark', terminalRemoveOnClose: true, hostedPrefix: 'reet-' })
+    expect(patches[0]).not.toHaveProperty('name')
     expect(errors).toEqual([])
     await context.close()
   }

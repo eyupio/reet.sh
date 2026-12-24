@@ -52,7 +52,7 @@ try {
       if (request.method() === 'POST') { const body = request.postDataJSON(); posts.push(body); return { json: { ...skill(body.input.split('/').pop()), id: body.input, status: body.status, created: true } } }
       return { skills: [], counts: { all: 0, liked: 0, active: 0, archived: 0 } }
     }
-    for (const [choice, notice] of [['Active', 'Saved pdf to your library as Active · going on every machine'], ['Archived', 'Saved pdf to your library as Archived · kept off your machines']]) {
+    for (const [choice, notice] of [['Active', 'Saved pdf to your library as Active · going on machines that follow your library'], ['Archived', 'Saved pdf to your library as Archived · kept off your machines']]) {
       posts.length = 0
       const { context, page, errors } = await open({ routes: { '/api/community': community, '/api/skills': library } })
       await page.goto(`${base}/community`)
@@ -113,15 +113,15 @@ try {
     } })
     await page.goto(`${base}/lists/7`)
     await page.getByRole('button', { name: 'Add all to my library' }).click()
-    const dialog = page.getByRole('dialog', { name: 'Put 12 skills on all 3 machines?' })
+    const dialog = page.getByRole('dialog', { name: 'Put 12 skills on the 3 machines that follow your library?' })
     await expect(dialog).toBeVisible()
     await expect(dialog.getByRole('radio', { name: /^Active/ })).toBeChecked()
     expect(posts).toEqual([])
     await dialog.getByRole('radio', { name: /^Archived/ }).check()
     await expect(page.getByRole('dialog', { name: 'Add 12 skills to your library as Archived?' })).toBeVisible()
     await page.getByRole('dialog').getByRole('radio', { name: /^Active/ }).check()
-    await page.getByRole('dialog', { name: 'Put 12 skills on all 3 machines?' }).getByRole('button', { name: 'Add all', exact: true }).click()
-    await expect(page.getByText('Added 12 skills to your library as Active · going on every machine')).toBeVisible()
+    await page.getByRole('dialog', { name: 'Put 12 skills on the 3 machines that follow your library?' }).getByRole('button', { name: 'Add all', exact: true }).click()
+    await expect(page.getByText('Added 12 skills to your library as Active · going on machines that follow your library')).toBeVisible()
     expect(posts).toEqual([{ status: 'active' }])
     // Cancel sends nothing.
     await page.getByRole('button', { name: 'Add all to my library' }).click()

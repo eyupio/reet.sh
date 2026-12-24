@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/base64"
@@ -12,10 +13,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/eyupio/reet.sh/internal/agentsoftware"
 	"github.com/eyupio/reet.sh/internal/softwaremirror"
+	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalbroker"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 func mirrorTestArtifact(t *testing.T) (agentsoftware.Artifact, []byte) {
@@ -228,5 +233,50 @@ func TestSoftwareMirrorFirstSetting(t *testing.T) {
 	}
 	if !seen["software-mirror-first-on"] {
 		t.Fatalf("the preference was not audited: %v", seen)
+	}
+}
+
+// A machine enrolled with a personal token has the archive only while its connection is open, which revoking the
+// token closes for good. It sends no token with this request, so its secret alone must not be enough.
+func TestATokenEnrolledMachineDownloadsOnlyWhileItIsConnected(t *testing.T) {
+	srv, st, _, _, _ := privateFixture(t, AuthAccounts, "")
+	uid, _ := st.DefaultOwner()
+	agent, secret, err := st.EnrollSyncAgentVia(uid, "token-box", "test", "", store.EnrolledByToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifact, _ := mirrorTestArtifact(t)
+	srv.s.mirror = softwaremirror.New(t.TempDir(), artifact)
+	if err := st.SetSetting(softwareMirrorKey, "1"); err != nil {
+		t.Fatal(err)
+	}
+	download := func() (int, string) {
+		rec := privateRequest(t, srv.s.privateHandler(), http.MethodGet, "/private/v1/software/artifact/"+artifact.ArchiveSHA256, "", agent.ID, secret, true)
+		return rec.Code, rec.Body.String()
+	}
+	if code, body := download(); code != http.StatusForbidden || !strings.Contains(body, "enrolled with a personal token") {
+		t.Fatalf("with its secret alone: %d %s", code, body)
+	}
+	record, err := st.BeginRemoteConnectionFor(uid, agent.ID, terminalbroker.ID(), worktreeCaps("opencode"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.s.terminals.Connect(uid, agent.ID, record.Generation, true, func(context.Context, terminalproto.Message) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := download(); code != http.StatusOK {
+		t.Fatalf("while connected: %d %s", code, body)
+	}
+	tokens, _ := st.ListAPITokens(uid)
+	r := httptest.NewRequest(http.MethodDelete, "/api/v2/tokens?id="+strconv.FormatInt(tokens[0].ID, 10), nil)
+	r.Header.Set("Origin", "https://reet.example")
+	r.AddCookie(&http.Cookie{Name: sessionCookie, Value: terminalLogin(t, st, uid)})
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, r)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("revoke: %d %s", w.Code, w.Body.String())
+	}
+	if code, body := download(); code != http.StatusForbidden {
+		t.Fatalf("after its token was revoked: %d %s", code, body)
 	}
 }

@@ -56,6 +56,27 @@ func TestTheMCPStartRefusesAReadOnlyConnection(t *testing.T) {
 	}
 }
 
+// The browser's tools are the person's own, and still only read until they choose management for them.
+func TestTheMCPStartRefusesAReadOnlyBrowser(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{})
+	like := f.savedLike(t, "acme/site")
+	access := f.mcpAccess(t, "read")
+	access.Connection = store.MCPConnection{Name: "Browser WebMCP", Scope: "read", Kind: "browser"}
+	args := map[string]any{"machine": f.agent, "agent": "opencode", "project_id": like.ID, "where": "machine", "request_id": strings.Repeat("c", 32)}
+	if _, err := f.mcpStart(t, access, args); err == nil || !strings.Contains(err.Error(), "management access") {
+		t.Fatalf("a read-only browser: %v", err)
+	}
+	f.srv.s.sessionStarts.active.Wait()
+	if sent := f.sentRequests(); len(sent) != 0 {
+		t.Fatalf("the machines were asked %+v", sent)
+	}
+	access.Connection.Scope = "write"
+	if out, err := f.mcpStart(t, access, args); err != nil || out["state"] != "starting" {
+		t.Fatalf("a browser that may manage: %v %v", out, err)
+	}
+	f.srv.s.sessionStarts.active.Wait()
+}
+
 func TestGafferStartWithoutARequestIDGetsOne(t *testing.T) {
 	f := serverStarts(t, vmCloneHost{})
 	like := f.savedLike(t, "acme/site")
@@ -123,6 +144,7 @@ func TestAnAskAgainWithAKnownRequestIDReadsTheStartWithoutConfirm(t *testing.T) 
 		t.Fatalf("asking again: %v %v", out, err)
 	}
 	// A known id read with other fields reads the held start and asks nothing of the machines.
+	f.waitHeld(t, 1) // the start asks for its VM in the background; that is not counted against the reads
 	sent, creates := len(f.sentRequests()), len(f.createsSent())
 	args["machine"], args["agent"], args["prompt"] = "elsewhere", "claude", "Something else"
 	out, err = f.mcpStart(t, access, args)

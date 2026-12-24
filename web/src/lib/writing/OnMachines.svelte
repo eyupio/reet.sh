@@ -5,7 +5,7 @@
     words: string
     busy: boolean
     bad?: boolean
-    /** It is on and no machine installs a skill by itself: how the way on starts, up to Core skills. Said in place of the words. */
+    /** It is on and no machine follows the library: how the way on starts, up to Machines. Said in place of the words. */
     alone?: string
     onchange: (on: boolean) => void
   } = $props()
@@ -19,7 +19,7 @@
     <label id={`${id}-label`} for={id}>On my machines</label>
     <p id={`${id}-words`} class:bad role="status">
       {#if alone}
-        No machine installs skills by itself yet: new machines start in Scan only. {alone} <a href="/skills#core-skills" target="_blank" rel="noopener" aria-describedby={`${id}-tab`}>Core skills</a>, then confirm the install on a machine set to Follow Core.
+        No machine follows your library yet: new machines start in Scan only. {alone} <a href="/machines" target="_blank" rel="noopener" aria-describedby={`${id}-tab`}>Machines</a>, then choose Follow library on a machine's Skills tab.
       {:else}{words}{/if}
     </p>
     {#if alone}<span class="vh" id={`${id}-tab`}>Opens in a new tab</span>{/if}

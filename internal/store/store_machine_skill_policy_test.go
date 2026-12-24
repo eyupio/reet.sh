@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -36,6 +37,48 @@ func TestMachineSkillPolicyExcludesNewMachineFromLegacyWorkAndCapture(t *testing
 		if _, err := s.CreateRemoteImportFor(uid, RemoteImportCreate{AgentID: a.ID, RequestKey: "test-request-policy", Name: "local-tool", SyncSkillID: "legacy-item"}); err != ErrRemoteImport {
 			t.Fatalf("%s accepted legacy capture: %v", mode, err)
 		}
+	}
+}
+
+func TestAMachineCanBeSetToFollowTheLibraryAgain(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	host, vm := vmUnder(t, s, uid)
+	set := func(from, to SkillPolicy) {
+		t.Helper()
+		if err := s.SetMachineSkillPolicyFor(uid, host.ID, from, to); err != nil {
+			t.Fatalf("%s to %s: %v", from, to, err)
+		}
+		for _, id := range []string{host.ID, vm.ID} {
+			if got, err := machineSkillPolicy(s.db, uid, id); err != nil || got != to {
+				t.Fatalf("%s to %s: %s has %s / %v", from, to, id, got, err)
+			}
+		}
+	}
+	set(SkillPolicyLegacy, SkillPolicyScan)
+	set(SkillPolicyScan, SkillPolicyLegacy)
+	set(SkillPolicyLegacy, SkillPolicyScan)
+	if err := s.SetMachineSkillPolicyFor(uid, vm.ID, SkillPolicyScan, SkillPolicyLegacy); !errors.Is(err, ErrVMSetting) {
+		t.Fatalf("a VM was set by itself: %v", err)
+	}
+	if err := s.SetMachineSkillPolicyFor(uid, host.ID, SkillPolicyBackup, SkillPolicyLegacy); !errors.Is(err, ErrSkillPolicyChanged) {
+		t.Fatalf("a stale page set the mode: %v", err)
+	}
+	if err := s.SetMachineSkillPolicyFor(uid, host.ID, SkillPolicyScan, "follow-library"); !errors.Is(err, ErrSkillPolicy) ||
+		err.Error() != "Choose Scan only, Backup only, Follow Core or Follow library." {
+		t.Fatalf("an unknown mode: %v", err)
+	}
+	set(SkillPolicyScan, SkillPolicyCore)
+	for i, state := range []string{"waiting", "added"} {
+		if _, err := s.db.Exec(`INSERT INTO skill_core_add_items(agent_id,user_id,id,position,version,reported_at,name,revision,state,expires_at) VALUES(?,?,?,?,1,1,?,'saved',?,?)`,
+			host.ID, uid, state, i, state, state, now()+60000); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(SkillPolicyCore, SkillPolicyLegacy)
+	got, err := s.CoreAddReceiptFor(uid, host.ID, time.Now())
+	if err != nil || got == nil || got.Items[0].State != "changed" || got.Items[1].State != "added" {
+		t.Fatalf("Core changes after leaving Follow Core: %+v / %v", got, err)
 	}
 }
 

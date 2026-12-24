@@ -185,6 +185,10 @@ mirror before a machine needs it. The cache keeps only the reviewed digest,
 garbage-collects anything else at controller start, and is excluded from
 backups because it can be fetched again.
 
+Only an enrolled machine can download from the mirror, and a VM cannot. One
+enrolled with a personal token must be connected to the controller at the time,
+so revoking that token ends its downloads too.
+
 ## After a restart
 
 On connector start, reet reconciles its managed tree: it removes staging files

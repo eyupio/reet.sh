@@ -1,6 +1,6 @@
 # Machine inventory and library sync
 
-Every connected machine follows the account's Active skills. [Controller sync](controller-sync.md) covers enrollment, local file consent and recovery; [the library workflow](sync-skills-between-machines.md) covers Archive, Restore, Delete and new machine discoveries. Inventory reports describe what was scanned; they do not choose a separate desired skill set.
+Every machine set to **Follow library** follows the account's Active skills. [Controller sync](controller-sync.md) covers enrollment, local file consent and recovery; [the library workflow](sync-skills-between-machines.md) covers Archive, Restore, Delete and new machine discoveries. Inventory reports describe what was scanned; they do not choose a separate desired skill set.
 
 The **Account → Machines → Connect a machine** flow is the starting point: install the binary, make an enrolment code in the connection step, then copy the connection command into that machine's terminal and enter the code when it asks (or set `REET_ENROL_CODE`; `--code` also works, but a command line is visible to other users of the machine). A code enrols one machine, once, within 15 minutes, and opens nothing else. The machine then keeps only its own id and secret, never a personal token. A machine enrolled earlier with a personal token moves to its own credential with `reet agent enroll --again` on it, which keeps its local settings. Personal API tokens, which `reet scan` from a terminal still uses, are made and revoked only from a signed-in browser. Run `reet` and choose **Connect machine** to open the existing enrollment command. Each enrolled machine has its own secret, so removing one machine under Machines revokes it alone. Generated scan/sync commands use the environment rather than embedding the token. After running the scan, use **Check for my scan** to confirm a complete, recent inventory for the selected machine name.
 
@@ -38,9 +38,9 @@ A machine with no skills yet is connected the same way, from **Machines → Add 
 
 ## Choose which skills machines receive
 
-Use **Skills → Active** and **Archived**. Every connected machine receives Active skills and removes Archived or Deleted copies, with backups. There is no per-machine reference snapshot or preview/apply command. `reet sync` prints its replacement and exits without changing files.
+Use **Skills → Active** and **Archived**. Every machine that follows your library receives Active skills and removes Archived or Deleted copies, with backups. There is no per-machine reference snapshot or preview/apply command. `reet sync` prints its replacement and exits without changing files.
 
-An unknown skill waits for Keep or Archive under **New on a machine**. Scanning alone does not add it to the library. Use **Sync** to read progress, retry a failure or see why a machine is waiting.
+On those machines, an unknown skill waits for Keep or Archive under **New on a machine**. Scanning alone does not add it to the library. Use **Sync** to read progress, retry a failure or see why a machine is waiting.
 
 ## Servers
 

@@ -695,3 +695,47 @@ func TestMCPTestConnectionAndLastClient(t *testing.T) {
 		t.Fatalf("cross-origin test: %d", status)
 	}
 }
+
+// A browser may call what it is offered and nothing else, and it is offered what any other connection with its role and
+// access is.
+func TestABrowserCallsOnlyTheToolsItIsOffered(t *testing.T) {
+	ts, st, browser, uid := mcpAccounts(t)
+	for _, role := range []string{"member", "viewer"} {
+		client, id := browser, uid
+		if role == "viewer" {
+			hash, err := auth.HashPassword("viewer password")
+			if err != nil {
+				t.Fatal(err)
+			}
+			viewer, err := st.CreateUser("viewer@example.com", "Viewer", role, hash)
+			if err != nil {
+				t.Fatal(err)
+			}
+			jar, _ := cookiejar.New(nil)
+			client, id = &http.Client{Jar: jar}, viewer.ID
+			mcpJSON(t, client, ts, "POST", "/api/v2/auth/sign-in", map[string]any{"email": "viewer@example.com", "password": "viewer password"}, 200)
+		}
+		mcpJSON(t, client, ts, "PATCH", "/api/v2/mcp", map[string]any{"enabled": true, "browserEnabled": true, "browserScope": "read"}, 200)
+		user, _, err := st.UserByID(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]bool{}
+		for _, tool := range mcpToolsFor(mcpAccess{User: user, Connection: store.MCPConnection{Scope: "read", Kind: "browser"}}) {
+			want[tool.Name] = true
+		}
+		offered := mcpJSON(t, client, ts, "GET", "/api/v2/mcp/browser/tools", nil, 200)["tools"].([]any)
+		if len(offered) != len(want) {
+			t.Errorf("a %s's browser is offered %d tools, and another connection %d", role, len(offered), len(want))
+		}
+		for _, tool := range mcpToolDefinitions {
+			if want[tool.Name] {
+				continue
+			}
+			raw, _ := json.Marshal(map[string]any{"name": tool.Name, "arguments": map[string]any{}})
+			if code, body := doClient(t, client, ts, "POST", "/api/v2/mcp/browser/call", string(raw), "Content-Type", "application/json"); code != 400 || !strings.Contains(body, "not offered") {
+				t.Errorf("a %s's browser called %s: %d %s", role, tool.Name, code, body)
+			}
+		}
+	}
+}

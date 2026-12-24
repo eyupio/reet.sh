@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -291,6 +292,71 @@ func TestProfileDefaultClineSource(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("the audit row did not name the saved source")
+	}
+}
+
+// A save refused for any one field changes none of the others it carried, the account's name among them.
+func TestARefusedProfileSaveChangesNothing(t *testing.T) {
+	f := launchAPIFixture(t, launchCaps("claude"))
+	before, _, err := f.st.UserByID(f.uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for field, bad := range map[string]string{"theme": "sepia", "timezone": strings.Repeat("x", 65), "dateFormat": "ddd", "factoryRemoveMode": "burn", "factorySessionEndMode": "burn"} {
+		if code, _, raw := f.do(t, f.cookie, "PATCH", "/api/v2/profile", map[string]any{"name": "Half saved", field: bad}); code != 400 {
+			t.Errorf("%s was not refused: %d %s", field, code, raw)
+		}
+		if after, _, err := f.st.UserByID(f.uid); err != nil || after.Name != before.Name {
+			t.Fatalf("a save refused for its %s renamed the account to %q (%v)", field, after.Name, err)
+		}
+	}
+	if code, _, raw := f.do(t, f.cookie, "PATCH", "/api/v2/profile", map[string]any{"name": " Whole ", "theme": "dark"}); code != 200 {
+		t.Fatal(code, raw)
+	}
+	after, _, _ := f.st.UserByID(f.uid)
+	if p, err := f.st.ProfileFor(f.uid); err != nil || after.Name != "Whole" || p.Theme != "dark" {
+		t.Fatalf("a good save: %q %+v %v", after.Name, p, err)
+	}
+}
+
+// A read-only account chooses how reet looks to it, and nothing that a writer's sessions, Factory or publishing go by.
+// Its page saves the whole form, so what would stay as it is does not refuse the rest.
+func TestAReadOnlyAccountChangesOnlyHowReetLooks(t *testing.T) {
+	f := launchAPIFixture(t, launchCaps("claude"))
+	viewer, err := f.st.CreateUser("looks@example.test", "Viewer", "viewer", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie := terminalLogin(t, f.st, viewer.ID)
+	patch := func(body map[string]any) (int, string) {
+		code, _, raw := f.do(t, cookie, "PATCH", "/api/v2/profile", body)
+		return code, raw
+	}
+	_, _ = f.st.ProfileFor(viewer.ID) // the first read makes the row, and does not say when
+	before, err := f.st.ProfileFor(viewer.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for field, value := range map[string]any{
+		"defaultTool": "claude", "defaultBaseBranch": "release", "worktreesByDefault": !before.WorktreesByDefault, "pullLatestByDefault": !before.PullLatestByDefault,
+		"defaultClineSource": "cline-pass", "chatAgents": map[string]any{"claude": true}, "gafferStanding": !before.GafferStanding, "gafferAutoMerge": !before.GafferAutoMerge,
+		"terminalRemoveOnClose": !before.TerminalRemoveOnClose, "factoryRemoveMode": "delete", "factorySessionEndMode": "leave", "hostedPrefix": "acme",
+	} {
+		if code, raw := patch(map[string]any{field: value, "theme": "dark"}); code != 403 || !strings.Contains(raw, "read-only accounts can") {
+			t.Errorf("%s: %d %s", field, code, raw)
+		}
+	}
+	if after, err := f.st.ProfileFor(viewer.ID); err != nil || !reflect.DeepEqual(after, before) {
+		t.Fatalf("a refused save changed %+v to %+v (%v)", before, after, err)
+	}
+	if code, raw := patch(map[string]any{
+		"theme": "dark", "timezone": "Europe/London", "dateFormat": "ymd", "shelfView": "board", "cardsExpanded": true, "gafferAnimations": false, "gafferCompact": false,
+		"terminalRemoveOnClose": before.TerminalRemoveOnClose, "factoryRemoveMode": before.FactoryRemoveMode, "factorySessionEndMode": before.FactorySessionEndMode, "hostedPrefix": before.HostedPrefix,
+	}); code != 200 {
+		t.Fatalf("the form that its page saves: %d %s", code, raw)
+	}
+	if after, err := f.st.ProfileFor(viewer.ID); err != nil || after.Theme != "dark" || after.Timezone != "Europe/London" || after.DateFormat != "ymd" || after.ShelfView != "board" || !after.CardsExpanded || after.GafferAnimations || after.GafferCompact {
+		t.Fatalf("its display preferences: %+v %v", after, err)
 	}
 }
 

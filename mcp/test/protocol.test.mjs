@@ -17,7 +17,7 @@ test('stdio discovery declares schemas, strict inputs and correct mutation hints
   }
   assert.equal(tools.find(t => t.name === 'reet_remove_skill').annotations.destructiveHint, true);
   assert.equal(tools.find(t => t.name === 'reet_list_skills').annotations.readOnlyHint, true);
-  // Adding a skill or changing its stage changes what is on every machine, and the tools say so.
+  // Adding a skill or changing its stage changes what is on the machines that follow the library, and the tools say so.
   for (const name of ['reet_add_skill', 'reet_update_skill', 'reet_bulk_update_skills']) {
     assert.match(tools.find(t => t.name === name).description, /every machine that follows the library/, name);
   }
@@ -42,16 +42,18 @@ test('skill tools speak Active, Archived and Delete, and say what happens on mac
   for (const flag of ['noCopyConfirmed', 'writtenConfirmed']) assert.equal(props('reet_remove_skill')[flag].type, 'boolean', flag);
   // Each says in plain words what happens on the machines, and that they keep a backup.
   for (const name of ['reet_update_skill', 'reet_bulk_update_skills']) {
-    assert.match(byName[name].description, /archived.*taken off every machine/s, name);
+    assert.match(byName[name].description, /archived.*taken off every machine that follows the library/s, name);
   }
-  assert.match(byName.reet_remove_skill.description, /removed from every machine/);
+  assert.match(byName.reet_remove_skill.description, /removed from every machine that follows the library/);
   for (const name of ['reet_update_skill', 'reet_bulk_update_skills', 'reet_remove_skill', 'reet_list_archived', 'reet_restore_skill']) {
     assert.match(byName[name].description, /backup for 30 days/, name);
   }
-  assert.match(byName.reet_restore_skill.description, /every machine/);
+  assert.match(byName.reet_restore_skill.description, /every machine that follows the library/);
   // list_archived says which name it shows and how its rows join reet_list_skills.
   assert.match(byName.reet_list_archived.description, /name is the skill’s folder name/);
   assert.match(byName.reet_list_archived.description, /shelfId is its ID in reet_list_skills/);
+  // A machine may not follow the library at all, and the state says so.
+  assert.match(byName.reet_get_sync_status.description, /scan-only, backup-only, follow-core/);
   assert.doesNotMatch(byName.reet_merge_machines.description, /sync plans/);
   // The verify stage of a pipeline with criteria takes skills like any other, so a client can ask what it would be given.
   assert.ok(props('reet_recommend_skills').stage.enum.includes('verify'));
@@ -134,8 +136,8 @@ test('shelf mutation, tags, event history, archive, restore and delete round tri
   const events = await call(client, 'list_events', { skill: added.id, limit: 2 });
   assert.equal(events.events.length, 2);
   assert.ok(events.events.every(event => event.skillId === added.id));
-  // reet has no copy of it, so deleting removes it from every machine: it needs confirming.
-  await assert.rejects(call(client, 'remove_skill', { id: added.id }), { message: 'reet.sh returned HTTP 409 [no-copy]: reet has no copy of new-skill. Deleting removes it from every machine, which keeps a backup for 30 days. Delete it again with noCopyConfirmed to delete it from every machine.' });
+  // reet has no copy of it, so deleting removes it from the machines that follow the library: it needs confirming.
+  await assert.rejects(call(client, 'remove_skill', { id: added.id }), { message: 'reet.sh returned HTTP 409 [no-copy]: reet has no copy of new-skill. Deleting removes it from every machine that follows your library, which keeps a backup for 30 days. Delete it again with noCopyConfirmed to delete it from every machine that follows your library.' });
   assert.equal((await call(client, 'get_skill', { id: added.id })).status, 'active');
   assert.deepEqual(await call(client, 'remove_skill', { id: added.id, noCopyConfirmed: true }), { deleted: 1 });
   assert.ok(!(await call(client, 'list_skills', { status: 'active', limit: 100 })).items.some(s => s.id === added.id));
@@ -261,7 +263,7 @@ test('hosted HTTP and stdio forwarding preserve user scope across SDK languages'
     assert.equal(hosted.total_count, 6);
     const added = await call(remote, 'add_skill', { input: 'demo/skills/http-test', notes: 'HTTP round trip' });
     assert.equal(added.created, true);
-    await assert.rejects(call(remote, 'remove_skill', { id: added.id }), { message: 'reet.sh returned HTTP 409 [no-copy]: reet has no copy of http-test. Deleting removes it from every machine, which keeps a backup for 30 days. Delete it again with noCopyConfirmed to delete it from every machine.' });
+    await assert.rejects(call(remote, 'remove_skill', { id: added.id }), { message: 'reet.sh returned HTTP 409 [no-copy]: reet has no copy of http-test. Deleting removes it from every machine that follows your library, which keeps a backup for 30 days. Delete it again with noCopyConfirmed to delete it from every machine that follows your library.' });
     // The hosted server and the stdio bridge archive, list and restore alike.
     assert.equal((await call(remote, 'update_skill', { id: added.id, status: 'archived' })).status, 'archived');
     const viaBridge = await call(bridge, 'list_archived');

@@ -762,6 +762,8 @@ export async function retrySkill(id: string, withoutBlocked = false): Promise<nu
 }
 /** The Sync page: each machine and what it is doing, and what the machines did, newest first (GET /api/v2/sync/skills). */
 export type SkillPolicy = 'legacy' | 'scan-only' | 'backup-only' | 'follow-core'
+/** What following the library would change on one machine, from its last full scan. The lists are empty unless `compared`. */
+export type LibraryFollow = { state: 'compared' | 'not_reported' | 'incomplete' | 'too_many' | 'stale' | 'paused'; /** The server's clock, in unix milliseconds. */ reportedAt?: number; add: string[]; replace: string[]; remove: { name: string; reason: 'archived' | 'deleted' }[]; /** How many skills reet does not know. */ leave: number }
 export type SyncMachineState = Exclude<SkillPolicy, 'legacy'> | 'ok' | 'installing' | 'removing' | 'updating' | 'failed' | 'offline' | 'blocked' | 'paused' | 'needs-update' | 'needs-newer-controller'
 /** Whether one agent reads the skills a machine holds; note says why when it is not plainly reached. */
 export type SkillReach = { tool: string; label: string; state: 'reached' | 'partly' | 'not'; note: string }

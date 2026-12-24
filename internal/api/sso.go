@@ -373,7 +373,7 @@ func (s *server) ssoSignIn(w http.ResponseWriter, r *http.Request, row store.SSO
 		// provider vouches for it: without that, anybody who can register one
 		// there could claim another person's address here.
 		switch {
-		case email == "" || !strings.Contains(email, "@") || len(email) > 254:
+		case !store.ValidEmail(email):
 			s.ssoFail(w, r, "/", "email_missing")
 			return
 		case !c.EmailVerified:

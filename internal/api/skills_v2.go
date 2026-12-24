@@ -284,11 +284,11 @@ func (s *server) skillsDelete(w http.ResponseWriter, r *http.Request) {
 // writeNoCopy refuses a delete of skills reet holds no copy of, naming them.
 // The hint says how to go ahead, for API and MCP callers.
 func writeNoCopy(w http.ResponseWriter, names []string) {
-	msg := "reet has no copy of " + strings.Join(names, ", ") + ". Deleting removes it from every machine, which keeps a backup for 30 days."
-	hint := "Delete it again with noCopyConfirmed to delete it from every machine."
+	msg := "reet has no copy of " + strings.Join(names, ", ") + ". Deleting removes it from every machine that follows your library, which keeps a backup for 30 days."
+	hint := "Delete it again with noCopyConfirmed to delete it from every machine that follows your library."
 	if len(names) > 1 {
-		msg = fmt.Sprintf("reet has no copy of %d of these skills. Deleting removes them from every machine, which keeps a backup for 30 days.", len(names))
-		hint = "Delete them again with noCopyConfirmed to delete them from every machine."
+		msg = fmt.Sprintf("reet has no copy of %d of these skills. Deleting removes them from every machine that follows your library, which keeps a backup for 30 days.", len(names))
+		hint = "Delete them again with noCopyConfirmed to delete them from every machine that follows your library."
 	}
 	writeJSON(w, 409, map[string]any{"code": "no-copy", "names": names, "error": msg, "message": msg, "hint": hint})
 }

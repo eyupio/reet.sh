@@ -335,7 +335,7 @@ try {
       const { context, page, errors, sent } = await scene({ '/api/skills': { skills: [mine], counts: { all: 1, liked: 0, active: 1, archived: 0 } } })
       await page.goto(`${base}/shared`)
       await addAll(page)
-      const ask = page.getByRole('dialog', { name: 'Put 2 skills on all 3 machines?' })
+      const ask = page.getByRole('dialog', { name: 'Put 2 skills on the 3 machines that follow your library?' })
       await expect(ask).toBeVisible()
       await ask.getByRole('button', { name: 'Cancel' }).click()
       await expect(page.getByRole('button', { name: 'More for Team essentials' })).toBeFocused()
@@ -373,7 +373,7 @@ try {
       await expect(alert).toContainText('could not read that list')
       fail = false
       await alert.getByRole('button', { name: 'Try again' }).click()
-      await expect(page.getByRole('dialog', { name: 'Put 3 skills on all 3 machines?' })).toBeVisible()
+      await expect(page.getByRole('dialog', { name: 'Put 3 skills on the 3 machines that follow your library?' })).toBeVisible()
       await expect(alert).toHaveCount(0)
       expect(sent).toEqual([])
       await context.close()
@@ -541,7 +541,7 @@ try {
     await expect(chip(page, /^Legacy/)).toHaveCount(0)
     await context.close()
   }
-  // Adding a list to the library makes its skills Active, as preselected, and the page says they go on every machine.
+  // Adding a list to the library makes its skills Active, as preselected, and the page says where they go.
   if (run('add all')) {
     const entries = ['pdf', 'docx'].map(name => ({ ...skill(name), useCount: 0, memberCount: 1, note: '' }))
     const detail = { id: 7, ownerId: 1, ownerName: 'Sam', name: 'Launch checklist', description: 'Everything for a release week.', visibility: 'personal', slug: 'launch-checklist', role: 'owner', skillCount: 2, memberCount: 1, createdAt: now, updatedAt: now, skills: entries, members: [], linkEnabled: false, canEdit: true, canManage: true, canTransfer: true }
@@ -549,7 +549,7 @@ try {
     await page.goto(`${base}/lists/7`)
     await page.getByRole('button', { name: 'Add all to my library' }).click()
     await page.getByRole('dialog', { name: 'Add 2 skills to your library?' }).getByRole('button', { name: 'Add all', exact: true }).click()
-    await expect(page.getByText('Added 2 skills to your library as Active · going on every machine')).toBeVisible()
+    await expect(page.getByText('Added 2 skills to your library as Active · going on machines that follow your library')).toBeVisible()
     await expect(page.getByText(/To test/)).toHaveCount(0)
     expect(errors).toEqual([])
     await context.close()
@@ -994,7 +994,7 @@ try {
     await tick(page, 'api-design').check()
     await bar(page).getByRole('button', { name: 'Add to my library' }).click()
     // The question counts what is new from a read of the library, so the library changes only once it is asked.
-    const ask = page.getByRole('dialog', { name: 'Put 2 skills on all 3 machines?' })
+    const ask = page.getByRole('dialog', { name: 'Put 2 skills on the 3 machines that follow your library?' })
     await expect(ask).toBeVisible()
     held = ['code-review', 'api-design']
     await ask.getByRole('button', { name: 'Add', exact: true }).click()
@@ -1005,7 +1005,7 @@ try {
     await expect(row(page, 'release-notes')).not.toContainText('In your library')
 
     await row(page, 'release-notes').getByRole('button', { name: 'Add to my library: release-notes' }).click()
-    await page.getByRole('dialog', { name: 'Put 1 skill on all 3 machines?' }).getByRole('button', { name: 'Cancel' }).click()
+    await page.getByRole('dialog', { name: 'Put 1 skill on the 3 machines that follow your library?' }).getByRole('button', { name: 'Cancel' }).click()
     await row(page, 'release-notes').getByRole('button', { name: 'Add to my library: release-notes' }).click()
     await expect(page.getByRole('dialog')).toBeVisible()
     held = ['code-review', 'api-design', 'release-notes']
@@ -2251,7 +2251,7 @@ try {
       const { context, page, errors, sent } = await scene({ add: () => ({ json: { added: 5, skipped: 1 } }) })
       await start(page)
       await addButton(page, '5 skills').click()
-      await expect(dialog(page).getByRole('heading', { name: 'Put 5 skills on all 3 machines?' })).toBeVisible()
+      await expect(dialog(page).getByRole('heading', { name: 'Put 5 skills on the 3 machines that follow your library?' })).toBeVisible()
       await dialog(page).getByRole('radio', { name: /Archived/ }).check()
       await expect(dialog(page).getByRole('heading', { name: 'Add 5 skills to your library as Archived?' })).toBeVisible()
       await dialog(page).getByRole('button', { name: 'Add 5 skills', exact: true }).click()
@@ -2271,7 +2271,7 @@ try {
       await expect(page.getByText('1 skill · 1 new · 0 already in your library')).toBeVisible()
       await expect(page.getByText('could not be added')).toHaveCount(0)
       await addButton(page, '1 skill').click()
-      await expect(dialog(page).getByRole('heading', { name: 'Put 1 skill on all 3 machines?' })).toBeVisible()
+      await expect(dialog(page).getByRole('heading', { name: 'Put 1 skill on the 3 machines that follow your library?' })).toBeVisible()
       await dialog(page).getByRole('button', { name: 'Add 1 skill', exact: true }).click()
       await expect(page.getByRole('status').filter({ hasText: 'Added 1 skill.' })).toContainText('Left 3 alone: your library already has skills of those names.')
       expect(sent.add).toEqual([{ address, status: 'active', hash: 'h1' }])

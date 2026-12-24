@@ -15,7 +15,7 @@ const (
 )
 
 var (
-	ErrSkillPolicy        = errors.New("Choose Scan only, Backup only or Follow Core.")
+	ErrSkillPolicy        = errors.New("Choose Scan only, Backup only, Follow Core or Follow library.")
 	ErrSkillPolicyChanged = errors.New("The machine setting has changed. Reopen the review before saving.")
 	ErrVMSetting          = errors.New("A VM takes its skill mode from its host.")
 )
@@ -36,10 +36,10 @@ func machineSkillPolicy(q privateSkillQuery, uid int64, agent string) (SkillPoli
 }
 
 // SetMachineSkillPolicyFor changes exactly one enrolment. A stale page cannot
-// replace a more recent choice. Legacy is preserved but cannot be opted into.
+// replace a more recent choice.
 func (s *Store) SetMachineSkillPolicyFor(uid int64, agent string, expected, next SkillPolicy) error {
 	switch next {
-	case SkillPolicyScan, SkillPolicyBackup, SkillPolicyCore:
+	case SkillPolicyLegacy, SkillPolicyScan, SkillPolicyBackup, SkillPolicyCore:
 	default:
 		return ErrSkillPolicy
 	}

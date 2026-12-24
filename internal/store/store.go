@@ -1346,9 +1346,20 @@ func (s *Store) PruneEvents(cutoff int64) error {
 }
 
 func (s *Store) SetSetting(key, value string) error {
-	_, err := s.db.Exec(`INSERT INTO settings(key,value) VALUES(?,?)
-		ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value)
-	return err
+	return s.SetSettings(map[string]string{key: value})
+}
+
+// SetSettings saves settings that belong together: all of them, or none.
+func (s *Store) SetSettings(values map[string]string) error {
+	return s.withTx(func(tx *sql.Tx) error {
+		for key, value := range values {
+			if _, err := tx.Exec(`INSERT INTO settings(key,value) VALUES(?,?)
+				ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (s *Store) GetSetting(key string) (string, error) {

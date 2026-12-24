@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import Sentence from './Sentence.svelte'
   import { MediaQuery } from 'svelte/reactivity'
   import { lockedStatus, runningLine, runningOnMachine } from './machineLock'
@@ -13,7 +13,7 @@
   import { diskPressure, fresh as healthFresh, percent, value } from './terminal/health'
   import type { Machine, SyncAgent, SyncEnvironment, SyncJob, SyncSkills, SyncState } from './api'
   import { ApiError, getSyncState, controlSyncAgent, controlSyncJob, forgetEnvironment, forgetMachine, updateSyncAgent } from './api'
-  import { agentBuild, agentOnline, OFFLINE_AFTER_MS, agentGroups, agentUpdateState, agentUpdateTarget, fleetOrder, groupLabel, machineMatchesSearch, OS_NAMES, REMOVE_MACHINE_BODY, REMOVE_TOKEN_NOTE, updateAvailable, updateJobFor, updateStateLabel, type FleetSort } from './machines'
+  import { agentBuild, agentOnline, OFFLINE_AFTER_MS, agentGroups, agentUpdateState, agentUpdateTarget, fleetOrder, groupLabel, machineMatchesSearch, OS_NAMES, REMOVE_MACHINE_BODY, REMOVE_TOKEN_NOTE, updateAvailable, updateJobFor, updateStateLabel, type FleetPlace, type FleetSort } from './machines'
   import { machineStatus } from './machineSetup'
   import MachineCommands from './MachineCommands.svelte'
   import { reenrolCommand } from './machineJoin'
@@ -132,22 +132,44 @@
     if (pressure(agent)) return 'attention'
     if (agent?.skillPolicy && agent.skillPolicy !== 'legacy') return 'policy'
     const tone = machineSkillStatus(machine, skills, '', agent?.id ?? null).tone
-    return tone === 'working' ? 'working' : tone === 'synced' ? 'synced' : 'attention'
+    // `setup` here is a machine just set to follow the library, waiting for its next check-in.
+    return tone === 'working' || tone === 'setup' ? 'working' : tone === 'synced' ? 'synced' : 'attention'
   }
-  function place(machine: Machine) {
+  function place(machine: Machine): FleetPlace {
     const agent = agentFor(machine), group = fleetGroup(machine)
     const wrong = group === 'attention' && (!!pressure(agent) || !!skills?.machines.find(report => report.agentId === agent?.id)?.failed.length)
     return { host: machine.host, look: wrong ? 0 : LOOK[group], seen: lastReport(machine), disk: value(readingFor(agent)?.connection?.report?.disk.availableBytes) }
   }
+  // The open machine, once the person has opened it or used its detail, keeps its place whatever a save or a poll makes of
+  // it: moving it takes the focus, and a filter it no longer matches would take the form and what it has just said. Its
+  // place is above the machines that were below it, and any new one that sorts there, so going down the list still reaches
+  // them all when others finish or fail.
+  // Their own change of search, status or sort (`asked`) settles the list afresh, and so does leaving the machine.
+  let held = $state<{ host: string; asked: string; place: FleetPlace; below: string[] }>()
+  const asked = $derived(`${view.show} ${view.sort} ${view.q}`)
+  function hold(host: string) {
+    if (held?.host === host && held.asked === asked) return
+    held = undefined // the machine being left settles first, so it is counted below this one if that is where it goes
+    const at = shownMachines.findIndex(machine => sameHost(machine.host, host))
+    held = at < 0 ? undefined : { host, asked, place: place(shownMachines[at]), below: shownMachines.slice(at + 1).map(machine => machine.host) }
+    if (held) chosen = host
+  }
+  $effect(() => { if (held && held.asked !== asked) hold(held.host) })
   // A just-added machine stays visible even while a search or status filter that does not name it is active.
   const shownMachines = $derived.by(() => {
     if (machines.length < 2) return machines
     const order = fleetOrder(view.sort as FleetSort)
-    return machines
-      .filter(machine => sameHost(machine.host, highlight) || (machineMatchesSearch(machine, view.q) && (view.show === 'all' || fleetGroup(machine) === view.show)))
+    const kept = held?.asked === asked ? machines.find(machine => sameHost(machine.host, held!.host)) : undefined
+    const rows = machines
+      .filter(machine => machine !== kept && (sameHost(machine.host, highlight) || (machineMatchesSearch(machine, view.q) && (view.show === 'all' || fleetGroup(machine) === view.show))))
       .map(machine => ({ machine, at: place(machine) }))
       .sort((a, b) => order(a.at, b.at))
       .map(item => item.machine)
+    if (kept) {
+      const next = rows.findIndex(machine => held!.below.some(host => sameHost(machine.host, host)) || order(place(machine), held!.place) > 0)
+      rows.splice(next < 0 ? rows.length : next, 0, kept)
+    }
+    return rows
   })
   const fleetCounts = $derived.by(() => {
     const counts: Record<Group, number> = { attention: 0, working: 0, synced: 0, policy: 0 }
@@ -173,24 +195,32 @@
     return wide.current && view.panel === 'open' ? shownMachines[0]?.host ?? '' : ''
   })
   $effect(() => { if (!chosen && openHost && machines.length > 1) chosen = openHost })
-  $effect(() => { if (highlight) openMachine(highlight) })
+  $effect(() => { if (highlight) untrack(() => openMachine(highlight)) })
   // Beside the list the panel always shows one machine, so pressing the open one leaves it; under its row it shuts.
   const press = (host: string, open: boolean) => (open && !wide.current ? closeMachine() : openMachine(host))
   function openMachine(host: string) {
+    hold(host)
     chosen = host
     soloShut = false
     if (wide.current) view.panel = 'open'
   }
   function closeMachine() {
     const host = openHost
+    const at = shownMachines.findIndex(machine => sameHost(machine.host, host))
+    held = undefined
     chosen = ''
     soloShut = true
     if (wide.current) view.panel = 'closed'
-    void tick().then(() => list?.querySelector<HTMLElement>(`[data-row="${CSS.escape(host)}"]`)?.focus({ preventScroll: true }))
+    // Its row, or the one now in its place when the filter leaves it out, or the way back when it was the last.
+    void tick().then(() => {
+      const rows = [...(list?.querySelectorAll<HTMLElement>('[data-row]') ?? [])]
+      ;(rows.find(row => row.dataset.row === host) ?? rows[Math.min(at, rows.length - 1)] ?? clear)?.focus({ preventScroll: true })
+    })
   }
 
   let list = $state<HTMLElement>()
   let search = $state<HTMLInputElement>()
+  let clear = $state<HTMLButtonElement>()
   function pageKeys(event: KeyboardEvent) {
     if (closeKey(event)) {
       const menu = document.querySelector<HTMLElement>('details.sync-menu[open] > summary')
@@ -538,6 +568,24 @@
       action: async () => { if (await run(`revoke-${agent.id}`, () => controlSyncAgent(agent.id, 'revoke'), (error) => askLoseCopies(agent.host, error, () => controlSyncAgent(agent.id, 'revoke', true)))) onnotice(`${agent.host} is no longer enrolled.`) },
     }
   }
+  // The open row can itself be the one that moves: it then loses the focus inside it and its panel's scroll, and the
+  // browser, which keeps the page on a row, follows another one and takes the form off the screen. So all three are given
+  // back when the order changes. Last in the script: it runs at once and reads what is declared above.
+  let drawn = ''
+  $effect.pre(() => {
+    const now = shownMachines.map(machine => machine.host).join('\n')
+    if (now === drawn) return
+    drawn = now
+    const stay = held?.asked === asked // not after their own change of search, status or sort: they are looking at that. Read now, `held` catches up with it
+    const focused = document.activeElement
+    const panel = list?.querySelector('.split-detail .panel'), scrolled = panel?.scrollTop ?? 0, box = panel?.getBoundingClientRect()
+    queueMicrotask(() => {
+      if (panel && scrolled && !panel.scrollTop) panel.scrollTop = scrolled // only a reset: the browser keeps the place itself when something is added above
+      const by = stay && panel?.isConnected && box!.top < innerHeight && box!.bottom > 0 ? panel.getBoundingClientRect().top - box!.top : 0
+      if (Math.abs(by) >= 1) scrollBy({ top: by, behavior: 'instant' })
+      if (document.activeElement === document.body && focused instanceof HTMLElement && list?.contains(focused)) focused.focus({ preventScroll: true })
+    })
+  })
 </script>
 
 <svelte:window onclick={(event) => { if (!(event.target as Element | null)?.closest('.sync-menu')) closeMenus() }} onkeydowncapture={(event) => slashKey(event, search)} onkeydown={pageKeys} />
@@ -605,8 +653,10 @@
           {@const notes = rowNotes(machine, enrolled)}
           {@const meters = figures(enrolled)}
           {@const lastKnown = !healthFresh(readingFor(enrolled), healthNow)}
-          <article class="machine" class:open class:ticked={selected.includes(machine.host)} class:just-added={sameHost(highlight, machine.host)} aria-labelledby={rowId} oncontextmenu={cardContextMenu}>
-            <header class="machine-head" class:picking={selecting}>
+          <article class="machine" class:open class:ticked={selected.includes(machine.host)} class:just-added={sameHost(highlight, machine.host)} aria-labelledby={rowId} oncontextmenu={cardContextMenu}
+            onfocusin={() => { if (open) hold(machine.host) }} onpointerdown={() => { if (open) hold(machine.host) }}>
+            <!-- Opening a machine can move the rows, so the second half of a double-click may be on another machine's button. -->
+            <header class="machine-head" class:picking={selecting} onclickcapture={(event) => { if (event.detail > 1 && !(event.target as Element).closest('.pick')) { event.preventDefault(); event.stopPropagation() } }}>
               {#if selecting}<label class="pick"><input type="checkbox" bind:group={selected} value={machine.host} aria-label={`Select ${machine.host}`} /></label>{/if}
               {#if locked}<span class="mark head-mark" aria-hidden="true">!</span>{:else}<span class="dot {enrolled ? agentTone(enrolled) : 'empty'}" aria-hidden="true"></span>{/if}
               <div class="who">
@@ -670,7 +720,7 @@
   {:else if machines.length}
     <div class="fleet-empty">
       <p>{view.q.trim() ? `No machine here matches “${view.q}”.` : 'No machine matches that status.'}</p>
-      <button type="button" class="btn" onclick={clearFilters}>Clear filters</button>
+      <button type="button" class="btn" bind:this={clear} onclick={clearFilters}>Clear filters</button>
     </div>
   {/if}
   {#if !storagePressed}{@render controllerStorage()}{/if}

@@ -326,7 +326,7 @@ func TestSkillsPageDeleteNeedsConfirmWithoutCopy(t *testing.T) {
 		Names []string `json:"names"`
 		Error string   `json:"error"`
 	}
-	if err := json.Unmarshal([]byte(raw), &refusal); err != nil || refusal.Code != "no-copy" || !slices.Equal(refusal.Names, []string{"find-skills"}) || refusal.Error == "" {
+	if err := json.Unmarshal([]byte(raw), &refusal); err != nil || refusal.Code != "no-copy" || !slices.Equal(refusal.Names, []string{"find-skills"}) || refusal.Error != "reet has no copy of find-skills. Deleting removes it from every machine that follows your library, which keeps a backup for 30 days." {
 		t.Fatalf("refusal: %s", raw)
 	}
 	if !e.live(t, kept) || !e.live(t, empty) {

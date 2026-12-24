@@ -2,9 +2,11 @@ package api
 
 import (
 	"net/http"
+	"slices"
 
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 var mcpInputSchemas = func() map[string]*jsonschema.Resolved {
@@ -38,23 +40,8 @@ func (s *server) mcpBrowserTools(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	tools := []any{}
-	for _, tool := range mcpToolDefinitions {
-		if mcpWorkerTool(tool.Name) && !access.canWrite() {
-			continue
-		}
-		if mcpContextTool(tool.Name) && access.User.Role == "viewer" {
-			continue
-		}
-		if (mcpFactoryTool(tool.Name) || mcpBuddyTool(tool.Name)) && access.User.Role == "viewer" {
-			continue
-		}
-		if access.canWrite() || tool.Annotations.ReadOnlyHint {
-			tools = append(tools, tool)
-		}
-	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, map[string]any{"tools": tools})
+	writeJSON(w, 200, map[string]any{"tools": mcpToolsFor(access)})
 }
 
 func (s *server) mcpBrowserCall(w http.ResponseWriter, r *http.Request, api http.Handler) {
@@ -77,6 +64,12 @@ func (s *server) mcpBrowserCall(w http.ResponseWriter, r *http.Request, api http
 		writeErr(w, 400, "unknown tool")
 		return
 	}
+	tools := mcpToolsFor(access)
+	at := slices.IndexFunc(tools, func(tool *mcp.Tool) bool { return tool.Name == in.Name })
+	if at < 0 {
+		writeErr(w, 400, "That tool is not offered to this browser: its access only reads, or this account is read-only.")
+		return
+	}
 	if err := schema.ApplyDefaults(&in.Arguments); err != nil {
 		writeErr(w, 400, "invalid tool arguments")
 		return
@@ -91,14 +84,7 @@ func (s *server) mcpBrowserCall(w http.ResponseWriter, r *http.Request, api http
 		return
 	}
 	out := map[string]any{"data": data}
-	wrote := false
-	for _, tool := range mcpToolDefinitions {
-		if tool.Name == in.Name {
-			wrote = !tool.Annotations.ReadOnlyHint
-			break
-		}
-	}
-	raw, err := mcpResultJSON(data, wrote)
+	raw, err := mcpResultJSON(data, !tools[at].Annotations.ReadOnlyHint)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return

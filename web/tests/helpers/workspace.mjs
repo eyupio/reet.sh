@@ -46,7 +46,7 @@ export async function openWorkspace(browser, {width, height=812, theme='light', 
   if(path==='/api/v2/project-work'&&route.request().method()==='GET')return json({items:[]})
   if(path==='/api/environments')return json(inventory)
   // The ignore list went with the old sync: the server answers its routes 410 Gone.
-  if(path==='/api/ignored'||path==='/api/skill/ignore')return route.fulfill({status:410,json:{error:'This was part of the old sync, which is gone: every machine follows your library. Make a skill Active or Archived on the Skills page, and see each machine on the Sync page.'}})
+  if(path==='/api/ignored'||path==='/api/skill/ignore')return route.fulfill({status:410,json:{error:'This was part of the old sync, which is gone: machines that follow your library keep up by themselves. Make a skill Active or Archived on the Skills page, and see each machine on the Sync page.'}})
   if(path==='/api/tags')return json({tags:[]})
   if(path==='/api/v2/lists')return json({lists:[],linkEnabled:false})
   if(path==='/api/v2/sync')return json(sync)

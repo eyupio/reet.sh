@@ -59,4 +59,9 @@ jobs:
           chmod 700 "$fixture_dir/package/bin/opencode"
           echo "REET_OPENCODE_NATIVE=$fixture_dir/package/bin/opencode" >> "$GITHUB_ENV"
       - name: Verify real worker, TUI turns, approvals and attachment lifecycle
-        run: go test -race -count=1 -timeout=3m -run '^TestNative' -v ./internal/acpagent ./internal/terminalhost ./internal/terminalproto ./internal/terminalbroker ./internal/api
+        run: |
+          # A race build beside the real agent takes the processor time its turns need. So compile every
+          # package first, then link and test one package at a time.
+          packages="./internal/acpagent ./internal/terminalhost ./internal/terminalproto ./internal/terminalbroker ./internal/api"
+          go test -race -run '^$' $packages
+          go test -race -p 1 -count=1 -timeout=3m -run '^TestNative' -v $packages

@@ -291,7 +291,7 @@
         <div class="row">
           <div class="copy">
             <strong id={`${id}-pause`}>Pause sync</strong>
-            <small>While paused, this machine is left alone. Resume to follow the library again.</small>
+            <small>While paused, this machine is left alone. Resume to go back to its skill mode.</small>
           </div>
           <button type="button" role="switch" class="switch" aria-checked={agent.paused} aria-labelledby={`${id}-pause`} disabled={busy} onclick={onpause}>
             <span class="knob" aria-hidden="true"></span>

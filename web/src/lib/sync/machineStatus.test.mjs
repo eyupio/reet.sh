@@ -44,3 +44,14 @@ test('a machine another connector keeps says so, not that local writes are off',
   assert.equal(s.label, 'Another connector keeps these skills')
   assert.equal(s.detail, 'Another reet connector on this machine keeps this home folder. Open Sync to see what to do.')
 })
+test('a machine just set to follow the library waits for its check-in, while the report is still from the mode before', () => {
+  const status = (reports, says = '') => machineSkillStatus(machine, reports, says, undefined, 'legacy')
+  for (const mode of ['scan-only', 'backup-only', 'follow-core']) {
+    assert.deepEqual(status(health(mode, { skillPolicy: mode })), { tone: 'setup', label: 'Follow library', detail: 'Starts at the next check-in.' })
+    assert.equal(status(health(mode), 'Skills wait until it is unlocked there.').label, 'Skills wait until it is unlocked there.')
+  }
+  // The next read is the server's own word, and a machine with no report still needs a look.
+  assert.equal(status(health('installing')).label, 'Installing skills…')
+  assert.equal(status(health('offline')).tone, 'attention')
+  for (const none of [null, { active: 3, machines: [] }]) assert.equal(status(none).label, 'Skill sync not confirmed')
+})

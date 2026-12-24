@@ -10,10 +10,10 @@ import (
 )
 
 // executeMCPStartSession is reet_start_agent_session: the controller's own start (session_starts.go), answered at
-// once. A connection needs a writer account, management scope and confirm=true; Gaffer and the browser are the
-// person's own, and the server makes the request id they leave out.
+// once. Every caller needs a writer account and management scope, and a connection confirm=true too; Gaffer and the
+// browser are the person's own, and the server makes the request id they leave out.
 func (s *server) executeMCPStartSession(ctx context.Context, access mcpAccess, args map[string]any) (map[string]any, error) {
-	if access.User.Role == "viewer" || !access.inApp() && !access.canWrite() {
+	if !access.canWrite() {
 		return nil, errors.New("Starting a session needs a writer account and a connection with management access. Nothing was started.")
 	}
 	str := func(key string) string { v, _ := args[key].(string); return strings.TrimSpace(v) }

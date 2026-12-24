@@ -22,7 +22,7 @@ const startWasStopped = "its start was stopped"
 // startPauseWait is how long a start waits for an answer.
 var startPauseWait = 2 * time.Hour
 
-// accountStopWait is how long the deletion of an account waits for the microVMs of its starts to go.
+// accountStopWait is how long deleting or disabling an account waits for the microVMs of its starts to go.
 var accountStopWait = 15 * time.Second
 
 // What a start asks about.
@@ -127,7 +127,7 @@ func (s *server) stopStart(uid int64, id string) (startView, error) {
 }
 
 // stopStarts stops every start of uid's that can be stopped, and waits, up to wait, until the microVMs made for them are
-// gone: once the account is, nothing can be asked of the machines that they are on.
+// gone: once the account is gone or disabled, nothing can be asked of the machines that they are on.
 func (s *server) stopStarts(uid int64, wait time.Duration) {
 	stopping := func(h heldStart) bool { return h.phase == startStopping }
 	for _, h := range s.sessionStarts.listed(uid, "") {

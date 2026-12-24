@@ -294,6 +294,30 @@ func TestProfileDefaultClineSource(t *testing.T) {
 	}
 }
 
+// A save refused for any one field changes none of the others it carried, the account's name among them.
+func TestARefusedProfileSaveChangesNothing(t *testing.T) {
+	f := launchAPIFixture(t, launchCaps("claude"))
+	before, _, err := f.st.UserByID(f.uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for field, bad := range map[string]string{"theme": "sepia", "timezone": strings.Repeat("x", 65), "dateFormat": "ddd", "factoryRemoveMode": "burn", "factorySessionEndMode": "burn"} {
+		if code, _, raw := f.do(t, f.cookie, "PATCH", "/api/v2/profile", map[string]any{"name": "Half saved", field: bad}); code != 400 {
+			t.Errorf("%s was not refused: %d %s", field, code, raw)
+		}
+		if after, _, err := f.st.UserByID(f.uid); err != nil || after.Name != before.Name {
+			t.Fatalf("a save refused for its %s renamed the account to %q (%v)", field, after.Name, err)
+		}
+	}
+	if code, _, raw := f.do(t, f.cookie, "PATCH", "/api/v2/profile", map[string]any{"name": " Whole ", "theme": "dark"}); code != 200 {
+		t.Fatal(code, raw)
+	}
+	after, _, _ := f.st.UserByID(f.uid)
+	if p, err := f.st.ProfileFor(f.uid); err != nil || after.Name != "Whole" || p.Theme != "dark" {
+		t.Fatalf("a good save: %q %+v %v", after.Name, p, err)
+	}
+}
+
 // An older browser can still send a retired agent as a default: it is refused as
 // an unknown agent and nothing is stored.
 func TestRetiredToolIsNotAcceptedAsADefault(t *testing.T) {

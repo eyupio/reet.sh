@@ -147,8 +147,9 @@ admin as usual, and a new person gets the default role.
 An admin disables an account under **Admin, Users**, or through the same API from a signed-in browser
 (`PATCH /api/v2/admin/users` with `{"id": 7, "disabled": true}`; a personal API token is refused, an
 [operator token](operator-tokens.md) is not). That ends the person's sessions and
-personal tokens and closes their open terminals, and the provider can no longer sign them in. It
-works the same for accounts made by single sign-on and by password.
+personal tokens and closes their open terminals, and the provider can no longer sign them in. Sessions
+they were starting are stopped first, and the microVMs made for those removed, which can take up to 15
+seconds. It works the same for accounts made by single sign-on and by password.
 
 ## Errors
 

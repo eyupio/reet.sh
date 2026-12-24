@@ -89,6 +89,9 @@ func (s *server) adminUserUpdate(w http.ResponseWriter, r *http.Request) {
 		s.event(actor.ID, eventSource(r), "user-role", "", map[string]any{"name": target.Name, "email": target.Email, "role": role})
 	}
 	if in.Disabled != nil {
+		if *in.Disabled {
+			s.stopStarts(target.ID, accountStopWait) // before, as their microVMs cannot be ended afterwards
+		}
 		if err := s.st.SetUserDisabled(target.ID, *in.Disabled); err != nil {
 			writeErr(w, 500, err.Error())
 			return
@@ -100,6 +103,7 @@ func (s *server) adminUserUpdate(w http.ResponseWriter, r *http.Request) {
 			_ = s.st.RevokeUserTokens(target.ID)
 			s.cutTokenMachines(target.ID)
 			s.endSessions(ids)
+			s.stopStarts(target.ID, 0) // One may have come meanwhile, and would wait for an answer that nobody can give.
 		}
 		s.event(actor.ID, eventSource(r), "user-disable", "", map[string]any{"name": target.Name, "email": target.Email, "disabled": *in.Disabled})
 	}

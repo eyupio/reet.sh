@@ -520,7 +520,8 @@ func TestTheListingNamesTheStartOfTheSessionAskedAbout(t *testing.T) {
 		t.Fatalf("after dismissal: %+v", got)
 	}
 	// One that another caller started is kept when dismissed, and one whose session has no id is nobody's.
-	for _, h := range []heldStart{{phase: startStarted, session: map[string]any{"id": session}, dismissed: true}, {phase: startStarted, session: map[string]any{"id": ""}}} {
+	for _, h := range []heldStart{{phase: startStarted, session: map[string]any{"id": session}, dismissed: true, ended: time.Now()},
+		{phase: startStarted, session: map[string]any{"id": ""}, ended: time.Now()}} {
 		if _, _, err := f.srv.s.sessionStarts.add(startKey(f.uid, cloneID()), h); err != nil {
 			t.Fatal(err)
 		}

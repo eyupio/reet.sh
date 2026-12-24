@@ -391,6 +391,11 @@ asked reads how they went.
 `session` names the session from the moment it is asked for, so also while a start is
 `uncertain`. It is absent once nothing came of the session.
 
+When the machine refused the create, its session is taken out of history before the start
+is seen as failed, so that one refusal is one row. A session whose create the machine
+took, or may have taken, is left in the list: when it is `lost` it can come back with its
+machine.
+
 `GET /api/v2/terminal/sessions` lists starts under `starts`: those that have not ended,
 and, until they are dismissed, those that failed and those that started and still hold a
 message that the chat's queue refused. Asked with `?session=<id>`, the listing also

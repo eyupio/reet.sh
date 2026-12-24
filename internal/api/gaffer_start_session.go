@@ -55,6 +55,9 @@ var gafferStartSchema = func() *jsonschema.Resolved {
 	panic("reet_start_agent_session is not an MCP tool")
 }()
 
+// noEffort ends the request id of a create that is asked for once more, without the starred effort.
+const noEffort = "-no-effort"
+
 // createReviewedChat starts c on agentID, called host, as a reviewed chat with ordinary approvals: never YOLO, and
 // never past a folder-trust warning. It refuses, starting nothing, when the machine or its agent cannot take the chat,
 // and answers the session and where to find it. The server's own start (session_starts.go) is its caller, with the
@@ -126,7 +129,7 @@ func (s *server) createReviewedChat(ctx context.Context, uid int64, agentID, hos
 	// stage is. An effort the request named is never dropped.
 	var unconfirmed *terminalbroker.ACPUnavailableError
 	if err != nil && errors.As(err, &unconfirmed) && unconfirmed.EffortNotConfirmed() && c.Effort == "" && create.Effort != "" {
-		requestID += "-no-effort"
+		requestID += noEffort
 		plan = s.resolveSessionStart(startAsk{uid: uid, agentID: agentID, requestID: requestID, create: asked, starred: true})
 		if plan.Blocking != nil {
 			return nil, errors.New("The session did not start. Nothing was started.")

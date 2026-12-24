@@ -93,17 +93,10 @@ func vmIdleFor(id string, newest int64, now time.Time) time.Duration {
 	return now.Sub(mark.at)
 }
 
-// newestSessionOn is when a session on agent last changed, 0 with none.
-// shortcut: reads the account's own list of sessions (not a viewer's, the archived or any past the first hundred),
-// upgrade to a query of its own if a VM is ever shut down under such a session.
+// newestSessionOn is when a session on agent last changed, 0 with none. One removed from history counts too: it used
+// the VM all the same.
 func (s *server) newestSessionOn(uid int64, agent string) int64 {
-	sessions, _ := s.st.TerminalSessionsFor(uid)
-	var newest int64
-	for _, t := range sessions {
-		if t.AgentID == agent && t.UpdatedAt > newest {
-			newest = t.UpdatedAt
-		}
-	}
+	newest, _ := s.st.NewestTerminalSessionOn(uid, agent)
 	return newest
 }
 

@@ -10,6 +10,7 @@ What changed.
 - `start=<request id>` in the address opens a start on its session's page: `SessionScreen` with `starting`, and `StartView` and
   `StartDetails` where the chat and the context panel will be. Its row is in the sidebar, in the place of its session's.
 - `UserBubble.svelte` is the chat's own message, moved out of `ChatPane` so that a start's prompt is drawn by the same code.
+- The server archives the session of a create that its machine refused, just before the start fails (`archiveRefused`).
 
 Worth knowing.
 
@@ -29,3 +30,6 @@ Worth knowing.
   title stays that of the start before.
 - A start has no project in the listing until its code is there, so its row is under its repository's name and moves to the
   project then. A copy of a saved project into a microVM has no repository either, and is under "No project" until then.
+- A create on record as `failed` with the code `not_found` was not refused: that is what an observed `lost` or `ended` writes. Its
+  session stays listed beside the failed start, as it can come back.
+- The clean-up of microVMs counts every session on one as use of it, also those out of history (`newestSessionOn`).

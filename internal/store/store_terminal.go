@@ -564,6 +564,13 @@ func (s *Store) TerminalSessionEverOn(uid int64, agent string) (ever bool, err e
 	return ever, err
 }
 
+// NewestTerminalSessionOn is when a session of the account on the enrolment last changed, 0 with none. Like
+// TerminalSessionEverOn it leaves out none.
+func (s *Store) NewestTerminalSessionOn(uid int64, agent string) (at int64, err error) {
+	err = s.db.QueryRow(`SELECT COALESCE(MAX(updated_at),0) FROM terminal_sessions WHERE user_id=? AND agent_id=?`, uid, agent).Scan(&at)
+	return at, err
+}
+
 // listingOutcomeRefs selects the ids of the sessions the account's outcomes name
 // in their pipelines or stages, each with whether its outcome is archived. It is
 // written to be read once for the whole list: a test per listed session read

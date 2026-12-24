@@ -699,6 +699,10 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 		}
 		if s.createUnanswered(uid, &launch) {
 			unanswered = &launch
+		} else {
+			// Before the start is seen as failed, so that no listing has both by then.
+			s.archiveRefused(uid, launch.AgentID, launch.RequestID)
+			s.archiveRefused(uid, launch.AgentID, launch.RequestID+noEffort)
 		}
 		failed(*out.failure)
 		return

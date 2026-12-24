@@ -49,7 +49,7 @@ Deleting a desk with no running shells asks "Its tabs and panes are removed. Not
 running shells asks whether to **End its shells** or **Leave them running in Sessions**, and says what the first means:
 "Its shells are ended and leave Sessions, and their panes' command history is removed." When a shell would not end,
 the page says so after the delete: "Sorted. “`<name>`” is deleted. One of its shells could not be ended. It is still in
-Sessions." (or how many of them).
+Sessions." (or how many of them). A plain shell that had exited or was lost leaves Sessions with the desk either way.
 
 The Desks page reads your desks, sessions and machines every 15 seconds while the page is in view, as Sessions does.
 If a desk cannot be read when you open it, the page says so and offers **Try again** and **All desks**.
@@ -135,7 +135,9 @@ The layout of every tab, its zoomed pane and its focused pane are saved with the
 
 A pane or tab with nothing running closes at once. Closing the last pane of a tab closes the tab. A pane whose shell has
 already ended or was lost is gone for good when it closes: on a machine with `desk-shell-v1` its own command history is
-removed, and the session stays in Sessions as it was. One with a running shell asks "Close “`<name>`”? Its shell is still
+removed, and a plain shell that exited or was lost is removed from Home and Sessions. A shell you had ended yourself
+follows your **Terminal history default**, and an agent's session stays in Sessions, where its conversation can still be
+continued. One with a running shell asks "Close “`<name>`”? Its shell is still
 running on `<machine>`." (a tab asks once for all its running shells) and offers two choices:
 
 - **End the shell** (the default; Enter chooses it): "Stops what is running in it. The session stays in Sessions as
@@ -279,6 +281,10 @@ shell in its folder, or in home when it has none.
 the pane. On a machine with `desk-shell-v1` the new shell loads that pane's own command history. An agent's pane reopens
 as a plain shell. Nothing that was running in the old shell is restarted: a restart ends processes, and reet brings back
 the place and the history.
+
+The old shell's session is removed from history as the new one takes its pane, so Home and Sessions never list it as a lost
+session. So is a shell that could not start. A shell you had ended yourself and an agent's session are kept, as when a pane
+closes.
 
 Before anything is sent the browser checks the session limits; at a limit the pane says so and offers Try again. If
 another window reopened the pane first, nothing is started and the pane shows that shell.

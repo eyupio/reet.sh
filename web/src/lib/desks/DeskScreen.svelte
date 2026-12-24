@@ -352,8 +352,9 @@
   let notice = $state('')
   /** Panes whose shell has already ended or been lost. */
   const ended = (p: Pane) => { const s = p.session ? sessionById.get(p.session) : undefined; return !!s && terminalClosed(s.state) }
-  /** A pane that leaves the desk with its shell already ended: its machine forgets the pane's own command history, and the
-   *  session stays in Sessions as it is. Nothing is said if that fails (the file is the person's own, on their machine). */
+  /** A pane that leaves the desk with its shell already ended: its machine forgets the pane's own command history. The
+   *  controller takes a shell that stopped by itself out of Sessions when the desk is saved without it. Nothing is said if
+   *  this fails (the file is the person's own, on their machine). */
   function forget(panes: Pane[]) {
     for (const p of panes) void endTerminal(p.session, crypto.randomUUID(), false, '', true).catch(() => { /* see above */ })
   }

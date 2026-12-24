@@ -210,6 +210,55 @@ func TestUsageCachesSuccessesAndBrieflyCachesFailures(t *testing.T) {
 	}
 }
 
+// A reader who leaves before the provider answers has not seen it fail, so the next one asks. Our own limit, a reader's
+// deadline and a broken connection are failures, and are kept for the failure window.
+func TestUsageForgetsOnlyAReadItsReaderLeft(t *testing.T) {
+	cases := []struct {
+		name  string
+		first func(t *testing.T, c *Client, srv *httptest.Server, asked <-chan struct{}) context.Context
+		then  State
+	}{
+		{"the reader leaves", func(t *testing.T, _ *Client, _ *httptest.Server, asked <-chan struct{}) context.Context {
+			ctx, cancel := context.WithCancel(t.Context())
+			go func() { <-asked; cancel() }()
+			return ctx
+		}, StateOK},
+		{"our own limit", func(t *testing.T, c *Client, _ *httptest.Server, _ <-chan struct{}) context.Context {
+			c.http.Timeout = 20 * time.Millisecond
+			return t.Context()
+		}, StateUnavailable},
+		{"the reader's deadline", func(t *testing.T, _ *Client, _ *httptest.Server, _ <-chan struct{}) context.Context {
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+			t.Cleanup(cancel)
+			return ctx
+		}, StateUnavailable},
+		{"a broken connection", func(t *testing.T, _ *Client, srv *httptest.Server, asked <-chan struct{}) context.Context {
+			go func() { <-asked; srv.CloseClientConnections() }()
+			return t.Context()
+		}, StateUnavailable},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			asked := make(chan struct{})
+			c, srv := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if calls.Add(1) == 1 {
+					close(asked)
+					<-r.Context().Done()
+					return
+				}
+				fmt.Fprint(w, usageBody)
+			})
+			if got := c.Usage(tc.first(t, c, srv, asked), Range24h); got.State != StateUnavailable {
+				t.Fatalf("first read: %+v", got)
+			}
+			if got := c.Usage(t.Context(), Range24h); got.State != tc.then {
+				t.Fatalf("second read: %+v", got)
+			}
+		})
+	}
+}
+
 func TestUsageHonoursALongRetryAfterOverTheShortFailureWindow(t *testing.T) {
 	var calls atomic.Int32
 	c, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {

@@ -124,8 +124,12 @@ func (c *Client) Usage(ctx context.Context, r Range) Result {
 	if cached, ok := c.cachedFailure(r, checkedAt); ok {
 		return cached
 	}
+	caller := ctx
 	fail := func() Result {
-		c.rememberFailure(base)
+		// A caller who left has not seen the provider fail: the next one asks.
+		if caller.Err() != context.Canceled {
+			c.rememberFailure(base)
+		}
 		return base
 	}
 

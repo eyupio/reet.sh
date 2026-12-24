@@ -38,7 +38,7 @@ export function healthLine(h: SkillHealth, status?: SkillRow['status']): { text:
       return line(h.reason || "Couldn't fetch the files", 'bad', !h.noRetry)
     case 'off':
       // An Active skill is off every machine only when none uses Existing sync.
-      return line(status === 'active' ? 'No machine installs it by itself yet' : 'Off every machine', 'off')
+      return line(status === 'active' ? 'No machine installs it by itself' : 'Off every machine', 'off')
     case 'untouched':
       return line(`Saved in reet, not installed. Still on ${where}.`, 'off')
     default:

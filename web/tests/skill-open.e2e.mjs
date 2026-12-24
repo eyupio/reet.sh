@@ -675,7 +675,7 @@ try {
   // What a save does is said for the status it has; while that is not known, nothing is.
   for (const [edit, where] of [
    [w => { w.rows = w.rows.map(r => r.name === 'seo-cluster' ? {...r, status:'archived'} : r) }, 'It is Archived, so it stays in reet. '],
-   [w => { w.machines = 0 }, 'No machine installs it by itself yet. '],
+   [w => { w.machines = 0 }, 'No machine installs it by itself. '],
    [null, ''],
   ]) {
    const f = await open({edit: edit ?? undefined})

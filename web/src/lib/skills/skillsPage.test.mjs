@@ -49,7 +49,7 @@ test('healthLine words every state', () => {
   for (const s of ['ok', 'installing', 'removing', 'failed', 'offline', 'blocked', 'copying', 'copy-failed', 'getting', 'fetch-failed', 'off', 'untouched']) {
     assert.notEqual(healthLine(h(s)).text, '', s)
   }
-  assert.equal(healthLine(h('off'), 'active').text, 'No machine installs it by itself yet')
+  assert.equal(healthLine(h('off'), 'active').text, 'No machine installs it by itself')
   assert.equal(healthLine(h('off'), 'active').tone, 'off')
   assert.equal(healthLine(h('off'), 'archived').text, 'Off every machine')
   assert.equal(healthLine(h('needs-update')).text, 'Checking')

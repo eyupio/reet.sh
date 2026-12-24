@@ -30,7 +30,7 @@ const states = [
  ['getting', h('getting', {hosts:['Elitebook']}), 'Getting a copy from Elitebook', 'work', false],
  ['fetch-failed', h('fetch-failed'), "Couldn't fetch the files", 'bad', true],
  // An Active skill is off every machine only when none uses Existing sync.
- ['off', h('off'), 'No machine installs it by itself yet', 'off', false],
+ ['off', h('off'), 'No machine installs it by itself', 'off', false],
 ]
 
 try {

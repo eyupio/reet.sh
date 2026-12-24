@@ -413,7 +413,7 @@ try {
     await says(page, 'Add it to')
     // A row has room for less.
     await page.goto(`${base}/hosting`)
-    await expect(row(page, 'tidy')).toContainText('No machine installs it by itself yet')
+    await expect(row(page, 'tidy')).toContainText('No machine installs it by itself')
     await page.goto(`${base}/hosting?import`)
     await expect(card(page)).toContainText('Saved in reet, not on your machines')
     await machines(page).click()

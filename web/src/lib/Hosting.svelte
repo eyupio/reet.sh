@@ -327,7 +327,7 @@
   // Where a save goes, for the status it has. Nothing is claimed while that is not known.
   const itemGoes = $derived.by(() => {
     const status = machines.get(itemId)?.status
-    return !status ? '' : status === 'archived' ? 'It is Archived, so it stays in reet. ' : following === 0 ? 'No machine installs it by itself yet. ' : 'It goes on machines using Existing sync. '
+    return !status ? '' : status === 'archived' ? 'It is Archived, so it stays in reet. ' : following === 0 ? 'No machine installs it by itself. ' : 'It goes on machines using Existing sync. '
   })
   // The front matter's name does not rename the skill: machines keep it under the library's name.
   const itemContentName = $derived(item ? (parseFrontmatter(itemText)?.fields.name ?? '').trim() : '')

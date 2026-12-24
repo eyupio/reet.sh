@@ -35,7 +35,9 @@ type startView struct {
 	Machine    startMachine  `json:"machine"`
 	VM         *startMachine `json:"vm,omitempty"`
 	ProjectID  string        `json:"projectId,omitempty"`
-	Steps      []startStep   `json:"steps"`
+	// AskedProjectID is the saved project it was asked for, while it has none of its own yet.
+	AskedProjectID string      `json:"askedProjectId,omitempty"`
+	Steps          []startStep `json:"steps"`
 	// Why it failed, as the create and clone routes say it, and startFailureOf where the first gives no code. Code and
 	// Field are empty where none is named. A stopped one has a Sentence only when it left something behind.
 	Code      string          `json:"code,omitempty"`
@@ -78,6 +80,9 @@ func (s *server) startViewOf(uid int64, h *heldStart, whole bool) startView {
 	if job != nil && !job.copy && !job.empty {
 		view.Repo = job.owner + "/" + job.repo
 	}
+	if job != nil && h.project == "" {
+		view.AskedProjectID = job.like.ID
+	}
 	view.Title, _ = terminalproto.ResolveTitle(launch.Title, launch.TitleOrigin, launch.Tool, launch.Prompt, h.dir())
 	if h.session != nil {
 		id, _ := h.session["id"].(string)
@@ -93,18 +98,16 @@ func (s *server) startViewOf(uid int64, h *heldStart, whole bool) startView {
 	return view
 }
 
-// askedSession is the session that uid's start h has asked for while it is not known what becomes of it, as the create
-// on record names it, or nil. A create that is known to have come to nothing has none.
+// askedSession is the session that uid's start h has asked for and does not have, as the create on record names it, for
+// a reader to tell that the two are one: whatever became of it, so it need not run. It is nil before the create is sent,
+// and when the machine refused it, whose session is out of the listing.
 func (s *server) askedSession(uid int64, h *heldStart) *startSession {
-	if h.unanswered == nil && (!h.launched || h.phase != startStarting) {
-		return nil
-	}
 	request := h.in.RequestID
 	if h.plan.again != nil {
-		request = h.plan.again.RequestID // the id of the create that was sent first, when it is sent again
+		request = h.plan.again.RequestID // the id of the create that was sent first, or of one sent after that was refused
 	}
 	op, err := s.st.TerminalOperationFor(uid, h.agent(), "create", request)
-	if err != nil || op.State == "failed" || op.Create == nil {
+	if err != nil || op.Create == nil || op.State == "failed" && op.Code != terminalproto.NotFound {
 		return nil
 	}
 	return &startSession{op.SessionID, h.agent(), op.Create.Title}

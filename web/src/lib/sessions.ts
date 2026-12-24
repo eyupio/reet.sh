@@ -242,9 +242,9 @@ export function startedAgo(ms: number): string {
   return `started ${count(Math.floor(ms / DAY), 'day')} ago`
 }
 
-/** The header's line of facts: `agent on machine · model · started …` (a plain shell says Shell). */
-export function headerMeta(s: Pick<TerminalSession, 'tool' | 'model'>, createdAt: number, now: number, host = ''): string {
-  return [`${s.tool ? toolName(s.tool) : 'Shell'}${host ? ` on ${host}` : ''}`, modelLabel(s.model), startedAgo(Math.max(0, now - createdAt))].filter(Boolean).join(' · ')
+/** The header's line of facts: `agent on machine · model · started …` (a plain shell says Shell). One that is still starting has no `createdAt`. */
+export function headerMeta(s: Pick<TerminalSession, 'tool' | 'model'>, createdAt: number | undefined, now: number, host = ''): string {
+  return [`${s.tool ? toolName(s.tool) : 'Shell'}${host ? ` on ${host}` : ''}`, modelLabel(s.model), createdAt !== undefined && startedAgo(Math.max(0, now - createdAt))].filter(Boolean).join(' · ')
 }
 
 /** Decisions in this session. A terminal agent asks in its own terminal; reet sees none of it, so it lists none. */

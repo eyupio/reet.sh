@@ -20,7 +20,7 @@
   import FleetPlanMeters from '../FleetPlanMeters.svelte'
   import { onAttentionChanged } from '../attentionSignal'
   import CopyButton from '../CopyButton.svelte'
-  import { answerStart, createTerminal, dismissStart, folderProjectList, machineHealth, readiness, sessionHref, stopStart, terminalFleet, terminalSessions, updateFolderProject, type FolderProject, type HealthResponse, type LaunchRequest, type SessionStart, type TerminalMachine, type TerminalSession } from './api'
+  import { answerStart, chatEnqueue, createTerminal, dismissStart, folderProjectList, machineHealth, messageStart, newStartId, readiness, readStart, retryStart, sessionHref, stopStart, terminalFleet, terminalInventory, updateFolderProject, type FolderProject, type HealthResponse, type LaunchRequest, type SessionStart, type StartMessage, type TerminalMachine, type TerminalSession } from './api'
   import type { ProjectColour } from '../projectColour'
   import { projectRunning, sessionTabTitle } from '../home'
   import { offDesks, type DeskRef } from '../home/deskSessions'
@@ -29,8 +29,10 @@
   import TerminalPane, { type TerminalActions } from './TerminalPane.svelte'
   import MachineList from './MachineList.svelte'
   import StartPage from './StartPage.svelte'
-  import StartSteps from './StartSteps.svelte'
-  import { startRefusal, type StartAction } from './starts'
+  import StartDetails from './StartDetails.svelte'
+  import StartReady from './StartReady.svelte'
+  import StartView from './StartView.svelte'
+  import { addedTo, letGo, newerView, projectName, reached, sentAs, sessionRuns, standIn, startRefusal, startRows, startTone, startVMs, startWord, type StartAction, type StartLeft, type StartWriting } from './starts'
   import { watchStart } from './watchStart'
   import StatusBar from './StatusBar.svelte'
   import CommandPalette from './CommandPalette.svelte'
@@ -103,7 +105,10 @@
   // A session may be on a VM, which is never one of the machines to start on: `known` is where the machine of a
   // session that exists is looked up, and `machines` stays what is offered.
   let vmList = $state<TerminalMachine[]>([])
-  const known = $derived(sessionMachines(machines, vmList, sessions))
+  // The starts the server holds, and the one on this page, which stays as it was last seen when it is not listed any more. One
+  // that has started stays until a listing for its session does not have it: a listing for another says nothing of it.
+  let starts = $state.raw<SessionStart[]>([])
+  const known = $derived(sessionMachines(machines, [...vmList, ...startVMs(starts)], [...sessions, ...starts.map(standIn)]))
   // The desks, read with the rest of the inventory: a session on a desk leaves the workspace lists, as it leaves Home and
   // the Sessions page, whatever its state. A failed read keeps the last list and says nothing.
   let desks = $state<DeskRef[] | undefined>(), now = $state(Date.now())
@@ -111,9 +116,31 @@
   let projects = $state<FolderProject[] | undefined>()
   let selectedAgent = $state(new URLSearchParams(location.search).get('agent') || '')
   let selectedSession = $state(new URLSearchParams(location.search).get('session') || '')
-  // A start the server runs (start=<id>), whose steps stand where its session will.
-  let selectedStart = $state(new URLSearchParams(location.search).get('start') || '')
-  let startView = $state.raw<SessionStart>(), startLost = $state(''), startBusy = $state(false), startReads = $state(0)
+  // A start the server runs (start=<id>), whose steps stand where its session will. A session in the address goes before it.
+  let selectedStart = $state(!new URLSearchParams(location.search).get('session') && new URLSearchParams(location.search).get('start') || '')
+  // `startGone` is the last one the server let go of, `startPage` counts those opened, and `retries` has the id of the next try of each.
+  let startLost = $state(''), startBusy = $state(false), startReads = $state(0), startGone = $state(''), startGoneAfter = $state(0), startPage = $state(0)
+  const retries = new Map<string,string>()
+  // `startListed` is the last start that had started before a listing was asked for, and `startLeft` what the page of a start
+  // left to its session's chat. `startsRead` are those that were read since they started, for only a read has all of one.
+  let startPane = $state<StartView>(), startListed = $state(''), startLeft = $state.raw<StartLeft>()
+  const startsRead = new Set<string>()
+  // What is written to a start. Its text is kept as any chat's draft is, under the start's id; the rest is in memory alone.
+  class Writing implements StartWriting {
+    #id=''; #text=$state(''); problem=$state(''); message=$state.raw<StartMessage>(); out=$state.raw<Promise<void>>(); unsure=$state(false)
+    constructor(id:string){this.#id=id;this.#text=restoreDraft(id)?.chat??''}
+    get text(){return this.#text}
+    set text(text:string){this.#text=text;keepDraft(this.#id,{chat:text})}
+    moveTo(id:string){keepDraft(this.#id,{chat:''});this.#id=id;keepDraft(id,{chat:this.#text})}
+  }
+  // Those of the starts that were opened here, or whose chats were, by their ids, and the one of the start on this page.
+  const writings = new Map<string,Writing>()
+  function writingOf(id:string){const held=writings.get(id);if(held)return held;const made=new Writing(id);writings.set(id,made);return made}
+  // svelte-ignore state_referenced_locally
+  let startWriting = $state.raw(writingOf(selectedStart)), chatPane = $state<ChatPane>()
+  // Each of these reads all it is made of every time. A component that goes may run them once more with the values from
+  // before, and what they did not read then would not change them any more.
+  const startView = $derived.by(()=>{const id=selectedStart,gone=startGone,start=starts.find(item=>item.requestId===id);return start&&gone===id?letGo(start,startGoneAfter):start})
   // The machine card's Open terminal action (?open=1) is read before remember() rewrites the address, and acted on once.
   const openTerminalIntent = wantsOpenTerminal(location.search)
   const openTerminalLinkedSession = new URLSearchParams(location.search).has('session')
@@ -203,14 +230,14 @@
   const endKeys = new Map<string,{key:string;remove:boolean;factory:FactorySessionEndMode}>()
   let refreshing = false, refreshAgain = false, disposed = false, inventoryVersion = 0
   let refreshRequest: AbortController | undefined
-  const machine = $derived(known.find(item=>item.agentId===selectedAgent))
   // What a new session would start on: never a VM, so a control that starts something names a machine or none.
   const startMachine = $derived(machines.find(item=>item.agentId===selectedAgent))
   const ownSessions = $derived(sessions.filter(item=>item.agentId===selectedAgent))
   // The sessions listed in the workspace: a desk session is never one, whatever its state (the desk is where it is seen).
   // With no desks read, every session is listed (as before desks). The stages the Factory has finished with are left out
   // too: their pipeline is the item that says what became of them, and the stage in hand stays.
-  const listed = $derived(offFinishedFactory(offDesks(sessions, desks), factory))
+  const rows = $derived(startRows(starts.filter(item=>item.requestId!==startGone), sessions))
+  const listed = $derived(offFinishedFactory(offDesks(rows.sessions, desks), factory))
   const listedOwn = $derived(listed.filter(item=>item.agentId===selectedAgent))
   const listedActive = $derived(listed.filter(item=>['creating','running','end_requested'].includes(item.state)))
   // What the "nothing open" screen offers to jump back into: the chosen machine's running sessions, or every machine's
@@ -222,7 +249,16 @@
   const sessionsOn = (agent: string) => sessions.filter(item => running(item) && (item.agentId === agent || vmList.some(vm => vm.agentId === item.agentId && vm.parentId === agent))).length
   const accountActive = $derived(sessions.filter(item=>['creating','running','end_requested'].includes(item.state)).length)
   const createAtQuota=$derived(createActive>=SESSIONS_PER_MACHINE||accountActive>=SESSIONS_PER_ACCOUNT)
-  const session = $derived(ownSessions.find(item=>item.id===selectedSession))
+  const session = $derived.by(()=>{const id=selectedSession;return ownSessions.find(item=>item.id===id)})
+  /** What the session screen draws: the open session, or what stands in for the one that is starting. */
+  const onScreen = $derived.by(()=>{const start=startView;return session ?? (start && standIn(start))})
+  const shownAgent = $derived.by(()=>{const agent=selectedAgent;return onScreen?.agentId ?? agent})
+  const machine = $derived(known.find(item=>item.agentId===shownAgent))
+  const startProject = $derived(startView && projectName(startView, projects))
+  const startRuns = $derived.by(()=>{const start=startView,all=sessions;return !!start&&sessionRuns(start,all)})
+  /** The start that the open session came from, for as long as the listing names it: its line is in the chat. */
+  const opened = $derived.by(()=>{const id=selectedSession,all=starts;return id?all.find(item=>item.state==='started'&&item.session?.id===id):undefined})
+  const startState = $derived(!startView || session ? undefined : { word: startWord(startView), tone: startTone(startView) })
   // How the open session can be continued, by chat history (also for a chat that ended in its TUI) or its terminal resume.
   // A chat or session that ran in a destroyed reet microVM carries on in a new one, fresh: its history went with the disk.
   function newVMFor(target: TerminalSession) {
@@ -253,7 +289,7 @@
     if(next==='terminal')terminalMounted={...terminalMounted,[session.id]:true}
   }
 
-  const machineStatus = $derived(health.machines.find(item=>item.agentId===selectedAgent))
+  const machineStatus = $derived(health.machines.find(item=>item.agentId===shownAgent))
   // A destroyed VM's session has no machine to set up or wait for: its name says what became of it.
   const setup = $derived(machine?.gone ? '' : machine?.locked && session ? SESSION_LOCKED : readiness(machine))
   /** Why an open shell is not live: the lock's own sentence, else that its machine is away. */
@@ -269,9 +305,9 @@
   const linkWord = $derived(!session ? '' : presentation==='terminal' ? terminal ? CONNECTION_WORDS[terminal.state] : ''
     : terminalClosed(session.state) || insightChat?.id !== session.id ? '' : { open: 'Live', connecting: 'Connecting', reconnecting: 'Reconnecting' }[insightChat.state.connection])
   const runningByProject = $derived(projectRunning(listed))
-  const currentProjectId = $derived(session?.projectId ?? '')
+  const currentProjectId = $derived(onScreen?.projectId ?? '')
   // The tab names the work: the session, then its project (or its machine when it has none), then reet.
-  const tabTitle = $derived(sessionTabTitle(session, projects?.find(p => p.id === session?.projectId)?.name, machine?.host))
+  const tabTitle = $derived((startState ? `${startState.word} · ` : '') + sessionTabTitle(onScreen, startState ? startProject : projects?.find(p => p.id === session?.projectId)?.name, machine?.host))
   // The tab names the work, not just the page: two reet tabs are told apart by the session they hold. Coordinating it
   // with the document title owner keeps session names aligned with global attention counts.
   $effect(() => {
@@ -328,35 +364,148 @@
     }
   }
 
-  function remember() { const url=new URL(location.href);if(!selectedAgent&&!selectedSession&&!url.searchParams.has('view'))return;url.searchParams.set('view','terminal');url.searchParams.delete('theatre');url.searchParams.delete('open');url.searchParams.delete('from');if(openingTerminal)url.searchParams.set('new','shell');else url.searchParams.delete('new');if(selectedAgent)url.searchParams.set('agent',selectedAgent);else url.searchParams.delete('agent');if(selectedSession)url.searchParams.set('session',selectedSession);else url.searchParams.delete('session');if(!selectedStart)url.searchParams.delete('start');history.replaceState(null,'',url) }
-  function showStart(view:SessionStart){
-    if(view.requestId!==selectedStart)return
-    startLost=''
-    const before=startView?.requestId===view.requestId?startView:undefined
-    // A read that was asked for before a press may come after its answer, and is the older of the two.
-    if(before&&view.now<before.now)return
-    // Only a read has what the start was asked with. The answer to a press does not, and leaves it as it was.
-    startView=view.launch||!before?view:{...view,launch:before.launch,images:before.images,messages:before.messages}
+  function remember() { const url=new URL(location.href);if(!selectedAgent&&!selectedSession&&!url.searchParams.has('view'))return;url.searchParams.set('view','terminal');url.searchParams.delete('theatre');url.searchParams.delete('open');url.searchParams.delete('from');if(openingTerminal)url.searchParams.set('new','shell');else url.searchParams.delete('new');if(selectedAgent)url.searchParams.set('agent',selectedAgent);else url.searchParams.delete('agent');if(selectedSession)url.searchParams.set('session',selectedSession);else url.searchParams.delete('session');if(selectedStart)url.searchParams.set('start',selectedStart);else url.searchParams.delete('start');history.replaceState(null,'',url) }
+  let startClock=0 // how far this clock is ahead of the server's
+  // What a read or a press answered: of two views the server's clock says which is the newer.
+  function holdStart(view:SessionStart){
+    startClock=Date.now()-view.now
+    const held=starts.find(item=>item.requestId===view.requestId)
+    starts=held?starts.map(item=>item===held?newerView(held,view):item):[view,...starts]
+    if(view.state==='started')void refresh()
   }
   $effect(()=>{
     void startReads
-    if(!selectedStart)return
+    const id=selectedStart
+    if(!id)return
     const watching=new AbortController()
-    watchStart(selectedStart,{signal:watching.signal,onview:showStart,ongone:()=>{selectedStart='';startView=undefined;startLost='';remember()},onlost:e=>{startLost=e instanceof TerminalError&&e.status<500?startRefusal(e):'reet cannot be reached. Trying again…'}})
+    const watch=(which:string,onview:(view:SessionStart)=>void,ongone:()=>void)=>watchStart(which,{signal:watching.signal,onview:view=>{startLost='';onview(view)},ongone,onlost:e=>{startLost=e instanceof TerminalError&&e.status<500?startRefusal(e):'reet cannot be reached. Trying again…'}})
+    const gone=()=>{const last=starts.find(item=>item.requestId===id);startGoneAfter=last?Date.now()-startClock-last.now:0;startGone=id;startLost='';void refresh()}
+    // One that is held no more may have been tried again by a press whose answer was lost.
+    watch(id,holdStart,()=>{const next=retries.get(id);if(next)watch(next,view=>goOn(id,view),gone);else gone()})
     return()=>watching.abort()
   })
+  // An open start that has started is its session from the moment that is listed. One that a listing asked for later does not
+  // have was archived since, and is opened as any that has gone.
+  $effect(()=>{
+    const start=startView,pane=startPane,all=sessions,listed=startListed,writing=startWriting
+    if(start?.state!=='started'||!start.session||!start.launch||!pane||unsettled(start.requestId,writing))return
+    if(listed===start.requestId||all.some(item=>item.id===start.session?.id))untrack(()=>becomeSession(start.session!,pane))
+  })
+  function becomeSession(session:Pick<TerminalSession,'id'|'agentId'>,pane:StartView){
+    const left=pane.leave(),focused=!left.focused&&workspace?.querySelector('.start-view')?.contains(document.activeElement)
+    const draft=left.text&&restoreDraft(session.id)?.chat
+    if(draft){
+      const text=addedTo(draft,left.text),by=text.length-left.text.length,[start,end,direction]=left.cursor
+      Object.assign(left,{text,sentAs:undefined,cursor:[start+by,end+by,direction]})
+    }
+    if(left.text)keepDraft(session.id,{chat:left.text})
+    startWriting.text=''
+    openSession(session)
+    startLeft=left
+    if(focused)void focusPanel('.start-ready button')
+    void tick().then(()=>{startLeft=undefined}) // only the chat that opens now goes on with it
+  }
+  // What was written to a start whose page has been left goes to its session's chat once that is there: into its box, or
+  // while it is not open into its draft, which is there whichever way it is opened.
+  $effect(()=>{
+    const here=selectedStart,open=session,chat=chatPane,all=sessions
+    for(const start of starts){
+      const id=start.requestId,theirs=start.session?.id,shown=open?.id===theirs
+      // One that was not opened here may be open in another tab, which has its text until its chat is opened here.
+      if(!theirs||id===here||!(shown||writings.has(id))||!(start.state==='started'||sessionRuns(start,all)))continue
+      const writing=writingOf(id)
+      if(!writing.text||unsettled(id,writing))continue
+      if(!shown)untrack(()=>toDraft(theirs,writing))
+      else if(chat)untrack(()=>{chat.add(writing.text,sentAs(writing));writing.text=''})
+    }
+  })
+  function toDraft(session:string,writing:StartWriting){
+    if(writing.text)keepDraft(session,{chat:addedTo(restoreDraft(session)?.chat??'',writing.text)})
+    writing.text=''
+  }
+  $effect(()=>{const id=opened?.requestId;if(id)readStarted(id)})
+  function readStarted(id:string){
+    if(startsRead.has(id))return
+    startsRead.add(id)
+    // One that cannot be read now is tried again with the next listing.
+    void readStart(id).then(holdStart,e=>{if(!(e instanceof TerminalError&&e.status===404))startsRead.delete(id)})
+  }
+  /** What has to end before it is known where the text belongs, if anything does. A message whose answer was lost is sent once
+   *  more under its id, for the start says whether it ever had it. */
+  function unsettled(id:string,writing:StartWriting):Promise<void>|undefined{
+    return writing.out??(writing.unsure&&sentAs(writing)?untrack(()=>sendToStart(id,writing,true)):undefined)
+  }
+  function sendToStart(id:string,writing:StartWriting,again=false):Promise<void>{
+    const message=writing.message!
+    writing.unsure=false;writing.problem=''
+    return writing.out=messageStart(id,message.id,message.text).then(view=>{
+      const {launch,images,messages=[]}=starts.find(item=>item.requestId===id)??{}
+      holdStart({...view,launch,images,messages:[...messages.filter(item=>item.id!==message.id),message]})
+      reached(writing)
+    },e=>{
+      writing.unsure=!again&&!(e instanceof TerminalError&&e.status<500)
+      // It has moved on: a read says where to.
+      if(e instanceof TerminalError&&['start_ended','start_not_held'].includes(e.code||''))startReads++
+      else if(!again)writing.problem=startRefusal(e)
+    }).finally(()=>{writing.out=undefined})
+  }
+  /** Gives the messages that did not reach it to its chat once more, under the ids they had, and lets go of the start. */
+  async function sendLost(start:SessionStart):Promise<string>{
+    const focused=workspace?.querySelector('.start-ready')?.contains(document.activeElement)
+    try{
+      for(const message of start.messages??[])if(message.failed)await chatEnqueue(start.session!.id,message.id,message.text,[])
+      await dismissStart(start.requestId).catch(e=>{if(!(e instanceof TerminalError&&e.status===404))throw e})
+    }catch(e){return e instanceof TerminalError?e.message:startRefusal(e)}
+    inventoryVersion++;starts=starts.filter(item=>item.requestId!==start.requestId);void refresh()
+    if(focused)void focusPanel('.chat-pane .composer-input') // the line goes, with the button
+    return ''
+  }
+  function openStart(start:SessionStart){if(selectedStart!==start.requestId)startPage++;showStart(start)}
+  function showStart(start:SessionStart){
+    if(!starts.some(item=>item.requestId===start.requestId))starts=[start,...starts]
+    if(selectedStart!==start.requestId){startLost='';startBusy=false}
+    openingTerminal='';selectedSession='';selectedAgent=start.machine.agentId;selectedStart=start.requestId;startWriting=writingOf(start.requestId);error='';folderNote='';remember();sidePanel.closeDrawer()
+  }
+  // Goes on with a new try of the start `id` in its place. What it was asked with is the same, and only a read has that.
+  function goOn(id:string,view:SessionStart){
+    inventoryVersion++
+    const {launch,images,messages}=starts.find(item=>item.requestId===id)??{}
+    // A listing may have gone on with it already when the answer to the press comes, which is older then.
+    const held=starts.find(item=>item.requestId===view.requestId)
+    starts=[{launch,images,messages,...newerView(held,view)},...starts.filter(item=>item.requestId!==id&&item.requestId!==view.requestId)]
+    const writing=writings.get(id)
+    if(writing){writings.set(view.requestId,writing);writings.delete(id);writing.moveTo(view.requestId)}
+    if(selectedStart===id)showStart(view)
+  }
+  // Back may bring this page as it was left, from the browser's cache, so its buttons must not stay off.
+  function leaveStart(href:string){startBusy=false;location.assign(href)}
   async function actOnStart(action:StartAction){
+    if(action==='change')return
+    if(action==='sessions'){location.assign('/sessions?view=terminal');return}
     const id=selectedStart
     startBusy=true;error=''
+    if(action==='open'){
+      const theirs=startView!.session!,writing=startWriting
+      while(unsettled(id,writing))await writing.out
+      if(selectedStart!==id)return
+      toDraft(theirs.id,writing);leaveStart(sessionHref(theirs))
+      return
+    }
     try{
-      if(action==='stop')showStart(await stopStart(id))
-      else if(action==='answer'&&startView?.pause)showStart(await answerStart(id,startView.pause.kind))
-      else if(action==='dismiss'){await dismissStart(id);location.assign('/sessions?view=terminal');return}
+      if(action==='stop')holdStart(await stopStart(id))
+      else if(action==='answer'){if(startView?.pause)holdStart(await answerStart(id,startView.pause.kind))}
+      else if(action==='dismiss'){await dismissStart(id);writingOf(id).text='';if(selectedStart===id)leaveStart('/sessions?view=terminal');else void refresh();return}
+      else{
+        // Pressed again after an answer that was lost, it asks for the same new start.
+        const next=retries.get(id)??newStartId();retries.set(id,next)
+        goOn(id,await retryStart(id,next,action==='copy'?'folder':undefined))
+        void refresh();return
+      }
     }catch(e){
       // One that has moved on meanwhile, as in another tab, is read again and shows what became of it.
-      if(!(e instanceof TerminalError&&['start_not_held','start_ended','start_too_late','pause_over'].includes(e.code||'')))error=startRefusal(e)
+      if(selectedStart===id&&!(e instanceof TerminalError&&['start_not_held','start_ended','start_too_late','pause_over','retry_unavailable'].includes(e.code||'')))error=startRefusal(e)
     }
-    startBusy=false;startReads++
+    if(selectedStart===id){startBusy=false;startReads++}
   }
   onMount(()=>{
     const showSession=(event:Event)=>{
@@ -381,7 +530,8 @@
     if(sessionLive(selectedSession)){followSeen=selectedSession;return}
     if(followOn&&follow&&followSeen===selectedSession)goFollow()
   })
-  function chooseSession(item: TerminalSession) { openingTerminal='';selectedStart='';startView=undefined;startLost='';selectedAgent=item.agentId;selectedSession=item.id;title=creations[selectedAgent]?.title||'Shell';error='';folderNote='';remember();sidePanel.closeDrawer() }
+  function openSession(item: Pick<TerminalSession,'id'|'agentId'>) { openingTerminal='';selectedStart='';startLost='';selectedAgent=item.agentId;selectedSession=item.id;title=creations[selectedAgent]?.title||'Shell';error='';folderNote='';remember() }
+  function chooseSession(item: TerminalSession) { openSession(item);sidePanel.closeDrawer() }
   // Open terminal on a machine (?open=1) is one action: join a usable session, or start one plain shell. It runs once,
   // after the first listing read, and never on a deep link that already names a session.
   function openTerminalFromCard(){
@@ -416,19 +566,21 @@
     if(signal?.aborted)request.abort()
     signal?.addEventListener('abort',stop,{once:true})
     const timeout=setTimeout(stop,10000)
-    const firstLoad=loading
+    const firstLoad=loading, askedFor=selectedSession, begun=startView?.state==='started'?selectedStart:''
     // The Factory read is a helper: bounded on its own, so a slow one cannot hold up the sessions or fail the refresh.
     const factorySignal=AbortSignal.any([request.signal,AbortSignal.timeout(4000)])
     try {
-      const [nextMachines,nextSessions,nextHealth,nextProjects,nextDesks,nextOutcomes]=await Promise.all([terminalFleet(request.signal),terminalSessions(request.signal,selectedSession),machineHealth(request.signal).then(data=>({data,error:''})).catch(()=>({data:null,error:'Resource readings are temporarily unavailable. Existing readings are marked by their observation time.'})),folderProjectList(request.signal).then(answer=>({projects:answer.projects})).catch(()=>({projects:null})),listDesks(request.signal).then(data=>({data})).catch(()=>({data:undefined})),listGafferOutcomes(factorySignal).then(found=>({found})).catch(()=>({found:undefined}))])
+      const [nextMachines,next,nextHealth,nextProjects,nextDesks,nextOutcomes]=await Promise.all([terminalFleet(request.signal),terminalInventory(request.signal,askedFor),machineHealth(request.signal).then(data=>({data,error:''})).catch(()=>({data:null,error:'Resource readings are temporarily unavailable. Existing readings are marked by their observation time.'})),folderProjectList(request.signal).then(answer=>({projects:answer.projects})).catch(()=>({projects:null})),listDesks(request.signal).then(data=>({data})).catch(()=>({data:undefined})),listGafferOutcomes(factorySignal).then(found=>({found})).catch(()=>({found:undefined}))])
       if(disposed)return
       // A pre-mutation observation must not overwrite a confirmed local result.
       if(version!==inventoryVersion){refreshAgain=true;return}
+      const nextSessions=next.sessions
       statusError='';accessDenied=false
       const selectionBeforeRefresh=selectedSession
       const removedAfterClose=sessions.find(item=>item.id===selectedSession)?.removeHistory&&!nextSessions.some(item=>item.id===selectedSession)
       if(firstLoad&&fromPush&&selectedSession&&!nextSessions.some(item=>item.id===selectedSession)){location.replace('/sessions?view=list&gone=1');return}
-      machines=nextMachines.machines;vmList=nextMachines.vms;sessions=nextSessions;listingLoaded=true;healthIssue=nextHealth.error;now=Date.now()
+      machines=nextMachines.machines;vmList=nextMachines.vms;sessions=nextSessions;starts=[...next.starts.map(view=>newerView(starts.find(item=>item.requestId===view.requestId),view)),...starts.filter(item=>(item.requestId===selectedStart||(item.state==='started'&&item.session?.id!==askedFor&&next.sessions.some(their=>their.id===item.session?.id)))&&!next.starts.some(view=>view.requestId===item.requestId))];startListed=begun;listingLoaded=true;for(const [id,{text}] of writings)if(text&&!starts.some(item=>item.requestId===id))readStarted(id) // a listing for another session does not say that it has started
+      healthIssue=nextHealth.error;now=Date.now()
       // The session says which machine it is on, not the link: a Factory link names a microVM's host, a Usage link none.
       selectedAgent=sessions.find(item=>item.id===selectedSession)?.agentId??selectedAgent
       // A desk read that fails keeps the last list and says nothing; the listing's own onDesk mark still keeps one out.
@@ -438,6 +590,9 @@
       if(nextOutcomes.found)factory=factoryMembers(nextOutcomes.found)
       if(nextProjects.projects)projects=nextProjects.projects
       dismissConfirmedEnds()
+      // The answer to Try again was lost, but the start that it began is there.
+      const again=next.starts.find(item=>item.requestId===retries.get(selectedStart))
+      if(again)goOn(selectedStart,again)
       if(removedAfterClose&&selectedSession===selectionBeforeRefresh){selectedSession='';remember()}
       if(nextHealth.data){health=nextHealth.data;receivedAt=performance.now();elapsed=0}
       const openingAgent = firstLoad && !selectedSession ? openingTerminal : ''
@@ -448,7 +603,7 @@
     } catch(e){
       if(!signal?.aborted&&!disposed){
         statusError=request.signal.aborted?'Status refresh timed out. Your existing shell is preserved.':e instanceof TerminalError?e.message:'Could not refresh machines.'
-        if(e instanceof TerminalError&&[401,403].includes(e.status)){accessDenied=true;machines=[];vmList=[];sessions=[]}
+        if(e instanceof TerminalError&&[401,403].includes(e.status)){accessDenied=true;machines=[];vmList=[];sessions=[];starts=[]}
       }
     }
     finally{
@@ -539,7 +694,7 @@
     // while the folder is the project's; editing the folder clears it, and a validation refusal (422) puts the form back so
     // the person can correct the folder instead of retrying an invalid request forever.
     const agent=terminalAgent,machine=createMachine
-    const originAgent=selectedAgent,originSession=selectedSession
+    const originAgent=selectedAgent,origin=selectedSession||selectedStart
     const operation=creations[agent] || {requestId:crypto.randomUUID(),title:title.trim()||autoName,dir:terminalDir,projectId:terminalProjectId||undefined,error:'',...(terminalVM?{vm:{from:terminalFrom,project:terminalProject}}:{})}
     creations={...creations,[agent]:{...operation,error:''}}
     const forget=()=>{const next={...creations};delete next[agent];creations=next;clearOpenTerminalRequestId(agent)}
@@ -565,7 +720,7 @@
       if(!terminalClosed(created.state))sessions=[created,...sessions.filter(item=>item.id!==created.id)]
       if(creations[agent]?.requestId===operation.requestId){const next={...creations};delete next[agent];creations=next}
       clearOpenTerminalRequestId(agent)
-      if(selectedAgent===originAgent&&selectedSession===originSession){showCreate=false;chooseSession(created)}
+      if(selectedAgent===originAgent&&(selectedSession||selectedStart)===origin){showCreate=false;chooseSession(created)}
       await refresh()
     } catch(e){
       if(disposed)return
@@ -664,7 +819,7 @@
     // One whose reply was lost may be running: it is asked about again before another starts.
     if(creations[agent]){openTerminalStart(agent);return}
     starting=new Set([...starting,agent]);error='';folderNote=''
-    const origin=selectedSession
+    const origin=selectedSession||selectedStart
     let dir=lastFolder(agent),note='',requestId=crypto.randomUUID()
     const start=()=>createTerminal(agent,requestId,titleFor('',dir),100,30,AbortSignal.timeout(15000),dir?{dir}:undefined)
     try{
@@ -678,13 +833,13 @@
       inventoryVersion++
       if(!terminalClosed(created.state))sessions=[created,...sessions.filter(item=>item.id!==created.id)]
       // Someone who has moved on is left where they are: the shell waits in the tabs.
-      if(selectedSession===origin){chooseSession(created);folderNote=note}else openTabs=openTab(openTabs,created.id)
+      if((selectedSession||selectedStart)===origin){chooseSession(created);folderNote=note}else openTabs=openTab(openTabs,created.id)
       await refresh()
     }catch(e){
       if(disposed)return
       if(e instanceof TerminalError&&[400,401,403,409,422].includes(e.status)){refused(e.message);return}
       creations={...creations,[agent]:{requestId,title:titleFor('',dir),dir,error:e instanceof TerminalError?e.message:'Creation could not be confirmed. Retry the same operation.'}}
-      if(selectedSession===origin)openTerminalStart(agent);else refused('That shell may not have started. Press its machine again to check the same request.')
+      if((selectedSession||selectedStart)===origin)openTerminalStart(agent);else refused('That shell may not have started. Press its machine again to check the same request.')
     }finally{starting=new Set([...starting].filter(id=>id!==agent))}
   }
   // Continue a closed session as a new terminal in the same folder, asking the agent to resume its last conversation there.
@@ -949,6 +1104,8 @@
 {#snippet machinesSection(mini: boolean)}
   <MachineList {mini} rows={machineList} {starting} current={selectedSession} onshell={agent=>void quickShell(agent)} onfolder={openTerminalStart} onagent={openAgentStart} onopen={chooseSession} onrefused={refused} />
 {/snippet}
+{#snippet startedLine()}{#if opened}{@const start = opened}<StartReady {start} project={projectName(start, projects)} onagain={() => sendLost(start)} />{/if}{/snippet}
+{#snippet startPanel()}{#if startView}<StartDetails start={startView} project={startProject} />{/if}{/snippet}
 {#snippet sessionDetailsControl()}
   <button class="btn details-toggle" bind:this={contextButton} aria-expanded={sideSession ? false : contextOpen} aria-controls="session-details-panel" aria-label="Session details panel"
     title={sideSession ? 'Close the terminal beside the session to use details' : contextOpen ? 'Hide session details' : 'Show session details'} disabled={!!sideSession}
@@ -958,12 +1115,12 @@
 
 <svelte:window onkeydowncapture={paletteKey} />
 {#if loading}
-  <WorkspaceSkeleton label="Loading your sessions" context={!theatre && (!!selectedSession || !!selectedAgent)} session={!!selectedSession} />
+  <WorkspaceSkeleton label="Loading your sessions" context={!theatre && (!!selectedSession || !!selectedAgent)} session={!!selectedSession || !!selectedStart} />
 {:else}
 <i class="safe-probe" bind:this={safeProbe} aria-hidden="true"></i>
 <section class="workspace" class:theatre class:keyboard class:resizing={sidePanel.resizing} bind:this={workspace} style={`--workspace-height:${workspaceHeight}px;--sidebar-width:${sidePanel.wanted}px;--panel-width:${shown==='mini'?MINI_WIDTH:sidePanel.width}px`} aria-label="Remote terminal workspace">
   <div class="workspace-body" class:docked={shown==='docked'||shown==='mini'} bind:clientWidth={sidePanel.bodyWidth}>
-    {#if shown!=='closed' && !unread}<SessionSidebar bind:this={sessionPanel} {factory} {machines} {known} sessions={listed} {reconnecting} {projects} projectRunning={runningByProject} currentProject={currentProjectId} onprojectstart={startInProject} onprojectnew={newSessionInProject} onprojectadd={openAddProject} onprojectcolour={saveProjectColour} {serverNow} {selectedAgent} {selectedSession} layout={shown} collapseLabel={phone?'Close session navigation':'Shrink sessions to a mini rail'} pinnable={!phone&&sidePanel.viewport<ALWAYS_DOCKED} pinned={sidePanel.keptOpen} onpin={()=>sidePanel.togglePin()} onexpand={expand} onfind={findSessions} onnewsession={newSession} preferenceKey={`${preferenceKey}:sessions`} onnew={quickCreate} cancreate={canCreateFor} onselect={chooseSession} onclose={chevron} onrefresh={()=>void refresh()} onagent={openAgentStart} onaction={openAction} ondisconnect={()=>terminal?.disconnect()} busy={actionBusy} {machinesSection} ondismiss={dismissDrawer} />{/if}
+    {#if shown!=='closed' && !unread}<SessionSidebar bind:this={sessionPanel} {factory} {machines} {known} sessions={listed} starts={rows.starts} {reconnecting} {projects} projectRunning={runningByProject} currentProject={currentProjectId} onprojectstart={startInProject} onprojectnew={newSessionInProject} onprojectadd={openAddProject} onprojectcolour={saveProjectColour} {serverNow} {selectedAgent} {selectedSession} {selectedStart} layout={shown} collapseLabel={phone?'Close session navigation':'Shrink sessions to a mini rail'} pinnable={!phone&&sidePanel.viewport<ALWAYS_DOCKED} pinned={sidePanel.keptOpen} onpin={()=>sidePanel.togglePin()} onexpand={expand} onfind={findSessions} onnewsession={newSession} preferenceKey={`${preferenceKey}:sessions`} onnew={quickCreate} cancreate={canCreateFor} onselect={chooseSession} onstart={openStart} onclose={chevron} onrefresh={()=>void refresh()} onagent={openAgentStart} onaction={openAction} ondisconnect={()=>terminal?.disconnect()} busy={actionBusy} {machinesSection} ondismiss={dismissDrawer} />{/if}
     {#if shown==='drawer'}<div class="drawer-scrim" aria-hidden="true" onclick={dismissDrawer}></div>{/if}
     {#if (shown==='docked'||shown==='mini')&&!unread}
       <!-- A focusable window splitter: drag (pointer capture), Left/Right 16 px, Home the mini rail, End the widest, double-click 248 px. -->
@@ -975,10 +1132,10 @@
     {/if}
     <div class="workspace-main" class:unread inert={shown==='drawer'}>
     <header class="workspace-toolbar">
-      {#if phone && !session}<a class="home-link" href="/sessions" aria-label="Back to sessions">←</a>{/if}
+      {#if phone && !onScreen}<a class="home-link" href="/sessions" aria-label="Back to sessions">←</a>{/if}
       <button class="panel-toggle" aria-expanded={sidePanel.open} aria-controls="terminal-sessions" aria-label="Sessions panel" title={sidePanel.open?'Hide machines and sessions':'Show machines and sessions'} onclick={toggleSidebar}><TerminalIcon name="panel"/></button>
-      {#if !session}<h1>Sessions</h1>{/if}{#if (session || tabSessions.length) && !accessDenied && !phone}<SessionTabs tabs={tabSessions} current={session?.id ?? ''} onselect={chooseSession} onclose={closeSessionTab} onnew={newSession} />{/if}
-      <div class="workspace-actions"><span class="plan-slot"><FleetPlanMeters {machines} max={2}/></span>{#if !session}<button class="btn quiet" aria-label="Help & shortcuts" onclick={() => detailsOpen = true}>Help</button>{/if}<button class="btn primary new-button" disabled={!machines.length} onclick={()=>newSession()} aria-label="New session"><span class="wide-label">New session</span><span class="mobile-label">New</span></button></div>
+      {#if !onScreen}<h1>Sessions</h1>{/if}{#if (onScreen || tabSessions.length) && !accessDenied && !phone}<SessionTabs tabs={tabSessions} current={session?.id ?? ''} onselect={chooseSession} onclose={closeSessionTab} onnew={newSession} />{/if}
+      <div class="workspace-actions"><span class="plan-slot"><FleetPlanMeters {machines} max={2}/></span>{#if !onScreen}<button class="btn quiet" aria-label="Help & shortcuts" onclick={() => detailsOpen = true}>Help</button>{/if}<button class="btn primary new-button" disabled={!machines.length} onclick={()=>newSession()} aria-label="New session"><span class="wide-label">New session</span><span class="mobile-label">New</span></button></div>
     </header>
     {#if preferenceError}<p class="workspace-notice bad" role="status">{preferenceError}</p>{/if}
     {#if statusError && listingLoaded}<p class="workspace-notice bad" role="status">{statusError} <button onclick={()=>void refresh()}>Retry status</button></p>{/if}
@@ -989,9 +1146,10 @@
       {#if accessDenied}<div class="empty"><h2>Terminal access unavailable</h2><p>Your account no longer has terminal access. Sign in again or ask the owner to check your permissions. Existing shells were not ended.</p><button class="btn" onclick={()=>void refresh()}>Check access again</button></div>
       {:else if unread}<div class="empty" role="status"><h2>Your sessions could not be read.</h2><p>Nothing is shown because nothing was read, not because there are no machines or sessions. Sessions that are running are not affected.</p><p class="unread-why">{statusError}</p><button class="btn" type="button" onclick={()=>void refresh()}>Try again</button></div>
       {:else if !machines.length}<div class="empty"><span class="empty-icon" aria-hidden="true">›_</span><h2>Connect your first machine</h2><p>Enroll a machine and enable terminal access locally to open a shell here.</p><a class="btn primary" href="/machines#add-machine">Connect a machine</a></div>
-      {:else if session}
-        <!-- The session screen hosts the live terminal pane, unchanged: tabs and header above it, the context panel beside it. -->
-        {#if follow&&followDismissed!==session.id}
+      {:else if onScreen}
+        <!-- The session screen hosts the live terminal pane, unchanged: tabs and header above it, the context panel beside it.
+             It is one screen for a start and its session, so that it stands still when the one becomes the other. -->
+        {#if session&&follow&&followDismissed!==session.id}
           <div class="follow-bar" role="status">
             <span class="follow-text">{follow.why==='next'?'Next stage running':'Still working'}: <strong>{follow.title}</strong></span>
             <button class="btn primary" type="button" onclick={goFollow}>Switch to it</button>
@@ -999,15 +1157,15 @@
             <button class="follow-close" type="button" aria-label="Dismiss" onclick={()=>followDismissed=session.id}>✕</button>
           </div>
         {/if}
-        <SessionScreen bind:this={sessionScreen} factory={factory.get(session.id)} {session} {sessions} machines={known} health={health.machines} {projects} now={serverNow} {theatre} {keyboard} busy={actionBusy}
-          view={presentation} onview={choosePresentation} nativeAvailable={nativeInfo.key === nativeKey && nativeInfo.info.available} nativePending={nativeInfo.pending} nativeReason={nativeInfo.info.reason} contextControls={sessionDetailsControl} contextKey={`${preferenceKey}:context`} contextId="session-details-panel" bind:contextOpen oncontextclosed={() => contextButton?.focus()} onresizing={active => contextResizing = active}
+        <SessionScreen bind:this={sessionScreen} starting={startState && { ...startState, panel: startPanel }} factory={factory.get(onScreen.id)} session={onScreen} {sessions} machines={known} health={health.machines} {projects} now={serverNow} {theatre} {keyboard} busy={actionBusy}
+          view={session ? presentation : undefined} onview={session ? choosePresentation : undefined} nativeAvailable={nativeInfo.key === nativeKey && nativeInfo.info.available} nativePending={nativeInfo.pending} nativeReason={nativeInfo.info.reason} contextControls={sessionDetailsControl} contextKey={`${preferenceKey}:context`} contextId="session-details-panel" bind:contextOpen oncontextclosed={() => contextButton?.focus()} onresizing={active => contextResizing = active}
           onaction={kind => openAction(kind)} ontheatre={() => theatre = !theatre} tools={phone ? null : terminal} oncommands={() => palette = true} onhelp={() => detailsOpen = true} onrefresh={() => void refresh()} onsignedout={() => { accessDenied = true }}
-          insightChat={insightChat?.id === session.id ? insightChat.state : undefined}
-          insightProgress={insightChat?.id === session.id ? insightChat.progress : undefined}
-          chatBusy={session.structured && chatBusy?.id === session.id ? chatBusy.busy : undefined} onmode={modeSwitched}
-          oncontinue={continuation ? () => void continueSession(session) : undefined} continueChat={continuation?.chat === true} continueNewVM={newVMOffered}
-          onterminal={() => void openPlainTerminal(session)}
-          onside={!phone ? () => void openSideTerminal(session) : undefined}
+          insightChat={insightChat?.id === onScreen.id ? insightChat.state : undefined}
+          insightProgress={insightChat?.id === onScreen.id ? insightChat.progress : undefined}
+          chatBusy={session?.structured && chatBusy?.id === session.id ? chatBusy.busy : undefined} onmode={modeSwitched}
+          oncontinue={session && continuation ? () => void continueSession(session) : undefined} continueChat={continuation?.chat === true} continueNewVM={newVMOffered}
+          onterminal={session ? () => void openPlainTerminal(session) : undefined}
+          onside={session && !phone ? () => void openSideTerminal(session) : undefined}
           showSide={!!sideSession}
           >
           {#snippet side()}
@@ -1019,6 +1177,9 @@
               </div>
             {/if}
           {/snippet}
+          {#if !session}
+            {#key startPage}<StartView bind:this={startPane} start={startView} writing={startWriting} runs={startRuns} project={startProject} busy={startBusy} lost={startLost} gone={startGone === selectedStart} onact={action => void actOnStart(action)} onsend={() => sendToStart(selectedStart, startWriting)} />{/key}
+          {:else}
           {#if setup || session.state === 'end_requested'}<div class="workspace-notice" role="status">{#if session.state === 'end_requested'}End requested. Waiting for this machine to confirm; the shell still counts towards its limit.{:else}<Sentence text={setup} />{/if}<button onclick={() => detailsOpen = true}>View details</button></div>{/if}
           {#if terminalClosed(session.state) && reattach[session.id]?.phase !== 'pending'}<div class="workspace-notice ended-banner" role="status"><span>This session has ended. Its output stays below.</span><span class="ended-banner-actions">{#if !session.structured}<button type="button" disabled={!machines.length || accountActive>=SESSIONS_PER_ACCOUNT} onclick={event=>openAgentStart(session.agentId,event.currentTarget)}>Start a new agent session</button>{/if}<button type="button" disabled={!machines.length || busy} onclick={()=>openTerminalStart()}>New terminal</button></span></div>{/if}
           <!-- Keyed by the session and its mode, so a switch between Gaffer and the OpenCode TUI mounts the other pane. -->
@@ -1026,7 +1187,7 @@
             {#if session.structured}
               {@const reattachable = reconnectable(session)}
               <div class="session-presentation" data-session-presentation="chat" hidden={presentation !== 'chat'} inert={presentation !== 'chat'}>
-              <ChatPane {session} locked={machine?.locked?SESSION_LOCKED:''} project={projects?.find(p => p.id === session.projectId)} planLimits={machine?.capabilities?.agentAccounts===true} planHost={machine?.host??''} usageNote={usageUpdateNote(machine?.capabilities, machine?.host??'')} liveControls={machine?.capabilities?.acpLiveControls??false} reattach={reattach[session.id]} onreattach={reattachable || reattach[session.id] ? () => void reattachSession(session, { auto: false }) : undefined} ontrustreattach={reattachable || reattach[session.id] ? () => void reattachSession(session, { auto: false, trust: true }) : undefined} continuation={continuing[session.id]} oncontinue={continuation?.chat?()=>void continueSession(session):undefined} continueNote={newVMOffered?newVMNote(session):''} continueLabel={newVMOffered?'Continue in a new reet microVM':''} continueOff={actionBusy||accountActive>=SESSIONS_PER_ACCOUNT||!(newVMOffered||machine?.ready||machine?.kept)||machine?.serverEnabled===false} onnewchat={opener=>openAgentStart(session.agentId,opener)} onterminal={()=>sessionScreen?.showTerminal?.()} terminal={sessionScreen?.getTerminalWay?.()} newChatOff={actionBusy||!machines.length||accountActive>=SESSIONS_PER_ACCOUNT} onstate={(state, progress) => { insightChat = { id: session.id, state, progress } }} onbusy={busy => { chatBusy = { id: session.id, busy } }} uploadsSupported={machine?.capabilities?.uploads??false} uploadsOff={machine?.capabilities?.uploadsOff??false} acpImages={structuredAgent(machine?.capabilities, session.tool)?.images??false} acpModel={structuredAgent(machine?.capabilities, session.tool)?.model??false} agentModes={structuredAgent(machine?.capabilities, session.tool)?.modes??[]} />
+              <ChatPane bind:this={chatPane} {session} opening={opened?.launch ? { prompt: opened.launch.prompt, line: startedLine, left: startLeft } : undefined} locked={machine?.locked?SESSION_LOCKED:''} project={projects?.find(p => p.id === session.projectId)} planLimits={machine?.capabilities?.agentAccounts===true} planHost={machine?.host??''} usageNote={usageUpdateNote(machine?.capabilities, machine?.host??'')} liveControls={machine?.capabilities?.acpLiveControls??false} reattach={reattach[session.id]} onreattach={reattachable || reattach[session.id] ? () => void reattachSession(session, { auto: false }) : undefined} ontrustreattach={reattachable || reattach[session.id] ? () => void reattachSession(session, { auto: false, trust: true }) : undefined} continuation={continuing[session.id]} oncontinue={continuation?.chat?()=>void continueSession(session):undefined} continueNote={newVMOffered?newVMNote(session):''} continueLabel={newVMOffered?'Continue in a new reet microVM':''} continueOff={actionBusy||accountActive>=SESSIONS_PER_ACCOUNT||!(newVMOffered||machine?.ready||machine?.kept)||machine?.serverEnabled===false} onnewchat={opener=>openAgentStart(session.agentId,opener)} onterminal={()=>sessionScreen?.showTerminal?.()} terminal={sessionScreen?.getTerminalWay?.()} newChatOff={actionBusy||!machines.length||accountActive>=SESSIONS_PER_ACCOUNT} onstate={(state, progress) => { insightChat = { id: session.id, state, progress } }} onbusy={busy => { chatBusy = { id: session.id, busy } }} uploadsSupported={machine?.capabilities?.uploads??false} uploadsOff={machine?.capabilities?.uploadsOff??false} acpImages={structuredAgent(machine?.capabilities, session.tool)?.images??false} acpModel={structuredAgent(machine?.capabilities, session.tool)?.model??false} agentModes={structuredAgent(machine?.capabilities, session.tool)?.modes??[]} />
               </div>
               {#if terminalMounted[session.id]}
                 <div class="session-presentation" data-session-presentation="terminal" hidden={presentation !== 'terminal'} inert={presentation !== 'terminal'}>
@@ -1038,9 +1199,10 @@
               <TerminalPane bind:actions={terminal} chrome={phone || 'state'} {keyboard} headerTheatre footnote={phone || !session.tool ? '' : `Approvals: ${session.yolo ? 'YOLO' : 'Ask me'}`} holdSize={sidePanel.resizing || contextResizing} sessionsVisible={shown!=='closed'} onsessions={paneSessions} bind:theatre {session} historySupported={machine?.capabilities?.commandHistory??false} uploadsSupported={machine?.capabilities?.uploads??false} uploadsOff={machine?.capabilities?.uploadsOff??false} host={machine?.host || 'Unavailable machine'} user={machine?.capabilities?.osUser || ''} onrename={() => openAction('rename')} onend={() => openAction('end')} onarchive={() => openAction('archive')} archiveDisabled={actionBusy} actionDisabled={actionBusy || machine?.serverEnabled === false} />
             {/if}
           {/key}
+          {/if}
         </SessionScreen>
       {:else if selectedStart}
-        <div class="start-stage">{#if startView}<StartSteps start={startView} frame={startView.structured ? 'card' : 'terminal'} project={projects?.find(p => p.id === (startView?.launch?.projectId || startView?.projectId))?.name} busy={startBusy} lost={startLost} onact={action => void actOnStart(action)} />{:else if startLost}<div class="empty" role="status"><p>{startLost}</p></div>{/if}</div>
+        <StartView writing={startWriting} lost={startLost} gone={startGone === selectedStart} onact={action => void actOnStart(action)} onsend={() => sendToStart(selectedStart, startWriting)} />
       {:else}
         <StartPage heading={startWords.heading} lede={startWords.lede} ondetails={selectedAgent && !selectedSession && setup ? () => detailsOpen = true : undefined} running={resumeSessions} rows={machineList} {machines} {sessionsOn} health={healthIssue ? undefined : health} now={serverNow} {starting}
           factory={!!$gafferChatEntry} agentOff={accountActive >= SESSIONS_PER_ACCOUNT} hostOf={agent => known.find(item => item.agentId === agent)?.host || 'Unavailable machine'}
@@ -1049,7 +1211,7 @@
     </div>
     </div>
   </div>
-  {#if !session && machines.length && !phone && !accessDenied && !unread}
+  {#if !onScreen && machines.length && !phone && !accessDenied && !unread}
     <StatusBar>
       {#snippet facts()}
         <span class="fleet"><b>{machineList.filter(row => row.online).length} of {machineList.length} {machineList.length === 1 ? 'machine' : 'machines'} online</b></span>
@@ -1058,9 +1220,9 @@
       {/snippet}
     </StatusBar>
   {/if}
-  {#if session && !phone && !theatre && !keyboard}
-    <StatusBar host={machine?.host || 'Unavailable machine'} dir={dirLabel(session.worktreePath || session.dir || '')} health={machineStatus} now={serverNow} unavailable={!!healthIssue || !machine?.ready}>
-      {#if session.tool}<span class="approvals" class:yolo={session.yolo}>Approvals: {session.yolo ? 'YOLO' : 'Ask me'}</span>{/if}
+  {#if onScreen && !phone && !theatre && !keyboard}
+    <StatusBar host={machine?.host || 'Unavailable machine'} dir={session ? dirLabel(session.worktreePath || session.dir || '') : ''} health={machineStatus} now={serverNow} unavailable={!!healthIssue || !machine?.ready}>
+      {#if onScreen.tool && (session || startView?.launch)}<span class="approvals" class:yolo={onScreen.yolo}>Approvals: {onScreen.yolo ? 'YOLO' : 'Ask me'}</span>{/if}
       {#if linkWord}<span class="link" data-live={linkWord === 'Live' ? '' : undefined}>{linkWord}</span>{/if}
     </StatusBar>
   {/if}
@@ -1120,7 +1282,6 @@ reet agent service install</pre><CopyButton text={'reet agent stop\nreet agent s
   .details-toggle{display:inline-flex;align-items:center;gap:7px;min-height:30px;padding:4px 10px;font-size:14px;border-color:var(--line-soft);background:none;color:var(--muted)}.details-toggle[aria-expanded=true]{color:var(--ink);background:var(--tint)}
   .link::before{content:'';display:inline-block;width:7px;height:7px;margin-right:6px;border-radius:50%;background:var(--muted)}.link[data-live]::before{background:var(--status-working)}.approvals.yolo{color:var(--warn)}
   .workspace-body{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);flex:1;min-height:0;position:relative}.workspace-body.docked{grid-template-columns:var(--panel-width) 8px minmax(0,1fr)}.workspace-body.docked .workspace-main{border-left:1px solid var(--line-soft)}.terminal-stage{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden}.terminal-stage :global(.pane:not(.maximised)){flex:1;min-height:0;border:0;border-radius:0;box-shadow:none}.empty{display:flex;flex-direction:column;align-items:center;justify-content:safe center;text-align:center;padding:24px;flex:1;min-height:0;overflow:auto;color:var(--muted)}.empty-icon{font:500 2.2rem var(--mono);color:var(--accent-text)}.empty .unread-why{color:var(--bad);overflow-wrap:anywhere}.empty[role=status] p{max-width:60ch}.empty h2{font:500 1.6rem var(--serif);color:var(--ink);margin:12px 0}.empty>p{font-size:0.875rem;max-width:55ch;margin:0 0 20px}.create-form{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;width:100%;text-align:left;align-items:start}.create-form label{display:grid;gap:6px;font-size:0.875rem}.create-form input,.create-form select{width:100%;min-width:0}.create-form p{grid-column:1/-1;font-size:0.875rem;color:var(--muted);line-height:1.5;margin:0 0 16px;font-variant-numeric:tabular-nums}.workspace-notice{margin:0;padding:8px 12px;background:var(--tint);font-size:0.875rem;flex-shrink:0;display:flex;align-items:center;gap:8px;justify-content:space-between}.workspace-notice button{border:0;background:none;text-decoration:underline;cursor:pointer;white-space:nowrap;color:inherit;font:inherit}.bad{color:var(--bad)}.dialog-copy,.setup-notice p,.shortcut-help p{font-size:0.875rem;color:var(--muted);line-height:1.6;margin:0}.setup-notice{border:1px solid var(--line);border-left:3px solid var(--accent);padding:12px;border-radius:8px}.setup-notice pre{font-size:0.875rem;white-space:pre-wrap;overflow-wrap:anywhere}h3{font-size:0.875rem;margin:0 0 8px}.shortcut-help p+p{margin-top:8px}
-  .start-stage{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;align-items:center;padding:clamp(14px,2.5vw,24px)}
   .creation-error{color:var(--bad)!important}
 
   .end-options{display:grid;gap:12px;margin-top:16px;font-size:0.875rem}.end-options .option{display:grid;gap:4px}.end-options label{display:flex;align-items:flex-start;gap:8px;line-height:1.5;cursor:pointer}.end-options input{flex:none;width:16px;height:16px;min-height:0;margin:2px 0 0;padding:0;border:0;background:none;accent-color:var(--accent)}.end-options p,.end-options a{margin:0;font-size:0.875rem;line-height:1.6;color:var(--muted)}.end-options p{margin-left:24px}.end-options a{justify-self:start;color:var(--accent-text)}.factory-end{margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:8px}.factory-end legend{padding:0 4px;font-size:0.875rem;font-weight:600;overflow-wrap:anywhere}.factory-end .option+.option{margin-top:8px}

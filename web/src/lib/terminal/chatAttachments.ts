@@ -19,8 +19,8 @@ export const QUEUE_NOTES = {
 }
 
 /** What the person is told when a message is too long to send, or '' when it fits. */
-export function messageProblem(text: string): string {
-  if (new TextEncoder().encode(text).length > MAX_CHAT_BYTES) return 'That message is too long. Keep it under 2,000 bytes.'
+export function messageProblem(text: string, limit = MAX_CHAT_BYTES): string {
+  if (new TextEncoder().encode(text).length > limit) return `That message is too long. Keep it under ${limit.toLocaleString('en-GB')} bytes.`
   return ''
 }
 

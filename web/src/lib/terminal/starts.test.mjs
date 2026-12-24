@@ -10,6 +10,7 @@ const launch = compile('../agentLaunch.ts')
   .replace("from './catalogue'", `from '${asURL(compile('../catalogue.ts'))}'`)
   .replace("from './clineSource'", `from '${asURL(compile('../clineSource.ts'))}'`)
 const api = await import(apiURL)
+const { sessionMachines } = await import(asURL(compile('../vmHost.ts')))
 const s = await import(asURL(compile('./starts.ts').replace("from '../agentLaunch'", `from '${asURL(launch)}'`).replace("from './api'", `from '${apiURL}'`)))
 
 const start = (over = {}) => ({ requestId: 'r1', state: 'starting', by: 'browser', title: 'Fix it', tool: 'opencode', where: 'vm', structured: true, machine: { agentId: 'm1', host: 'studio' }, steps: [], canStop: true, canRetry: false, canCopy: false, createdAt: 1000, now: 2000, ...over })
@@ -79,7 +80,7 @@ test('heading, pill and sidebar line', () => {
     [start({ state: 'stopping' }), 'Stopping…', 'Stopping'],
     [start({ state: 'failed' }), 'OpenCode did not start', 'Not started'],
     [start({ state: 'stopped' }), 'Stopped before OpenCode started', 'Stopped'],
-    [ready, 'Ready in 1 min 12 s. microVM, code, skills and OpenCode.', ''],
+    [ready, 'Ready in 1 min 12 s. microVM, code, skills and OpenCode.', 'Starting'],
   ]
   for (const [one, heading, pill] of words) {
     assert.equal(s.startHeading(one), heading)
@@ -103,7 +104,7 @@ test('heading, pill and sidebar line', () => {
   assert.equal(s.startLine(start({ state: 'stopping' })), 'Stopping')
   assert.equal(s.startLine(start({ state: 'failed' })), 'Not started')
   assert.equal(s.startLine(start({ state: 'stopped' })), '')
-  assert.equal(s.startLine(ready), '')
+  assert.equal(s.startLine(ready), 'Starting')
 })
 
 test('times', () => {
@@ -142,14 +143,97 @@ test('what can be done with a start', () => {
   assert.deepEqual(actions({ state: 'stopped', by: 'machine' }), ['dismiss'])
   assert.deepEqual(actions({ state: 'started' }), [])
   assert.deepEqual(actions({ state: 'stopping' }), [])
+  // Its session turned out to run: another setup would make a second agent, and only an uncertain one finds it by Try again.
+  const runs = over => s.startActions(start({ state: 'failed', canRetry: true, canStop: false, ...over }), true)
+  assert.deepEqual(runs({ uncertain: true }), ['open', 'retry', 'dismiss'])
+  assert.deepEqual(runs({ uncertain: true, canRetry: false }), ['open', 'dismiss'])
+  assert.deepEqual(runs({}), ['open', 'dismiss'])
+  assert.deepEqual(runs({ by: 'mcp' }), ['open', 'dismiss'])
+})
+
+test('whether the session that a failed start names runs', () => {
+  const failed = start({ state: 'failed', session: { id: 's1' } }), runs = state => s.sessionRuns(failed, state ? [{ id: 's1', state }] : [])
+  assert.deepEqual(['', 'creating', 'lost', 'running', 'end_requested', 'exited'].map(runs), [false, false, false, true, true, true])
+  assert.equal(s.sessionRuns(start({ state: 'failed' }), [{ id: 's1', state: 'running' }]), false)
+})
+
+test('writing to a start', () => {
+  const said = over => s.messageNote(start(over))
+  assert.equal(said({ launch: { yolo: true } }), 'Approvals: YOLO · queued until it starts')
+  assert.equal(said({ state: 'paused', launch: { yolo: false } }), 'Approvals: Ask me · queued until it starts')
+  assert.equal(said({ state: 'failed', canRetry: true }), 'Off until you try again.')
+  assert.equal(said({ state: 'failed', canRetry: true, code: 'tool_not_installed' }), 'Nothing more can be sent to this start.') // it has no Try again
+  for (const state of ['failed', 'stopping', 'stopped']) assert.equal(said({ state }), 'Nothing more can be sent to this start.')
+  const takes = state => s.takesMessages(start({ state }))
+  assert.deepEqual(['starting', 'paused', 'started', 'stopping', 'failed', 'stopped'].map(takes), [true, true, true, false, false, false])
+})
+
+test('the messages that did not reach the agent', () => {
+  const lost = n => s.lostLine(start(), n)
+  assert.equal(lost(1), '1 message did not reach OpenCode.')
+  assert.equal(lost(2), '2 messages did not reach OpenCode.')
 })
 
 test('a start and its session are one row', () => {
-  const session = id => ({ id })
+  const session = id => ({ id, state: 'creating' })
   const starts = ['starting', 'failed', 'started', 'stopped'].map(state => start({ requestId: state, state, session: { id: `s-${state}` } }))
   const rows = s.startRows(starts, [session('s-starting'), session('s-failed'), session('s-started'), session('other')])
   assert.deepEqual(rows.starts.map(one => one.requestId), ['starting', 'failed'])
   assert.deepEqual(rows.sessions.map(one => one.id), ['s-started', 'other'])
+  // A started one keeps its row until its session is listed.
+  assert.deepEqual(s.startRows([starts[2]], [session('other')]).starts.map(one => [one.requestId, one.state]), [['started', 'starting']])
+  // A listing takes ten seconds at the most, so a session that is not in one so long after its start was ended has gone.
+  assert.deepEqual(s.startRows([{ ...starts[2], endedAt: 1000, now: 11_001 }], []).starts, [])
+  assert.equal(s.startRows([{ ...starts[2], endedAt: 1000, now: 11_000 }], []).starts.length, 1)
+  // A failed one, certain or not, gives way to a session that did begin; a lost one may still come back.
+  for (const uncertain of [true, undefined]) {
+    const over = start({ state: 'failed', uncertain, session: { id: 's1' } })
+    for (const state of ['creating', 'lost']) assert.deepEqual(s.startRows([over], [{ id: 's1', state }]), { starts: [over], sessions: [] }, `${uncertain} ${state}`)
+    for (const state of ['running', 'end_requested', 'exited']) assert.deepEqual(s.startRows([over], [{ id: 's1', state }]), { starts: [], sessions: [{ id: 's1', state }] }, `${uncertain} ${state}`)
+  }
+  const alone = start({ state: 'failed' })
+  assert.deepEqual(s.startRows([alone], [{ id: 's1', state: 'running' }]), { starts: [alone], sessions: [{ id: 's1', state: 'running' }] })
+})
+
+test('what the project of a start is called', () => {
+  const projects = [{ id: 'p1', name: 'Importer' }, { id: 'p9', name: 'Its own' }], launch = { projectId: 'p1' }
+  assert.equal(s.projectName(start({ projectId: 'p9', askedProjectId: 'p1' }), projects), 'Its own')
+  assert.equal(s.projectName(start({ askedProjectId: 'p1', repo: 'acme/site' }), projects), 'Importer')
+  // Its own is there and is not listed yet.
+  assert.equal(s.projectName(start({ projectId: 'p5', launch }), projects), 'Importer')
+  assert.equal(s.projectName(start({ projectId: 'p5', repo: 'acme/site' }), projects), 'site')
+  assert.equal(s.projectName(start({ repo: 'acme/site' }), undefined), 'site')
+  assert.equal(s.projectName(start(), projects), '')
+})
+
+test('what is written to a start', () => {
+  const message = { id: 'm1', text: 'Hello' }, lost = { text: ' Hello ', problem: 'Lost', message, unsure: true }
+  assert.deepEqual([s.sentAs(lost), s.sentAs({ ...lost, text: 'Hello there' }), s.sentAs({ text: '', problem: '' })], ['m1', undefined, undefined])
+  // The start has the message: what was typed since stays.
+  const after = text => { const writing = { ...lost, text }; s.reached(writing); return [writing.text, s.sentAs(writing), writing.problem, writing.unsure] }
+  assert.deepEqual([after(' Hello '), after('Hello there')], [['', undefined, '', false], ['Hello there', undefined, '', false]])
+  assert.deepEqual([s.addedTo('A draft', 'Hello'), s.addedTo('', 'Hello'), s.addedTo('A draft', '')], ['A draft\n\nHello', 'Hello', 'A draft'])
+})
+
+test('a start that the server let go of', () => {
+  const minutes = n => n * 60000
+  const said = (one, ago = 1000) => { const last = s.letGo(one, ago); return [s.startWord(last), s.startTone(last), last.code] }
+  assert.deepEqual(said(start()), ['Not started', 'failed', 'start_restarted'])
+  assert.deepEqual(said(start({ session: { id: 's1' } })), ['Lost touch', 'failed', undefined])
+  // One that started is let go of after ten minutes: last seen before that, it may be running.
+  assert.deepEqual(said(start(), minutes(10) - 1), ['Not started', 'failed', 'start_restarted'])
+  assert.deepEqual(said(start(), minutes(10)), ['Lost touch', 'failed', undefined])
+  const over = start({ state: 'failed', endedAt: 3, code: 'invalid_repo' })
+  assert.equal(s.letGo(over, minutes(20)), over)
+})
+
+test('the newer view of a start', () => {
+  const read = start({ now: 5, launch: { prompt: 'Fix it' }, images: [1], messages: [2] }), { launch, images, messages, ...brief } = read
+  assert.equal(s.newerView(undefined, brief), brief)
+  assert.deepEqual(s.newerView(read, { ...brief, now: 6, state: 'stopping' }), { ...read, now: 6, state: 'stopping' })
+  assert.equal(s.newerView(read, { ...brief, now: 4 }), read)
+  // A read that comes after a newer listing still has what the start was asked with.
+  assert.deepEqual(s.newerView({ ...brief, now: 6 }, read), { ...read, now: 6 })
 })
 
 test('the stand-in session', () => {
@@ -158,6 +242,14 @@ test('the stand-in session', () => {
   assert.equal(stand.state, 'creating')
   assert.equal(stand.agentId, 'v1')
   assert.equal(stand.title, 'Fix it')
+  assert.equal(s.standIn(start({ where: 'machine' })).agentId, 'm1')
+})
+
+test('the machine of a start has one name, before its microVM is made and after', () => {
+  const named = starts => sessionMachines([{ agentId: 'm1', host: 'studio' }], s.startVMs(starts), starts.map(s.standIn)).slice(1)
+  assert.deepEqual(named([start()]).map(one => [one.agentId, one.host]), [['start:r1', 'studio · reet microVM']])
+  assert.deepEqual(named([start({ vm })]).map(one => [one.agentId, one.host]), [['v1', 'studio · reet microVM']])
+  assert.deepEqual(named([start({ where: 'machine' })]), [])
 })
 
 test('why a start was refused', () => {
@@ -167,6 +259,8 @@ test('why a start was refused', () => {
   assert.equal(refused(409, 'project_limit', 'You have 100 projects.'), 'You have 100 projects.')
   assert.equal(refused(409, 'launch_unsupported', 'raw'), 'Update reet on that machine to start agents.')
   assert.equal(refused(401, 'start_limit', 'raw'), "You've been signed out. Sign in again to continue.")
+  assert.equal(refused(403, undefined, 'terminal access requires an active browser session'), 'Terminal access requires an active browser session.')
+  assert.equal(refused(403, undefined, 'remote terminals are disabled by the server; monitoring and local shells remain available'), 'Browser terminals are switched off on this server.')
   assert.equal(s.startRefusal(new TypeError('failed to fetch')), "That didn't reach reet. Check your connection, then try again.")
 })
 

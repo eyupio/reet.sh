@@ -317,7 +317,7 @@ what can be done with it. Only `GET {id}` adds `launch` (the prompt and the choi
 | `POST {id}/answer` | `pause`: the question it answers, `skills` or `yolo` | 200 the start, which goes on without them | 404 `start_not_held`; 409 `pause_over` |
 | `POST {id}/retry` | `requestId`: a new id; `from`: `folder` to copy the project's folder, when `canCopy` is true. No other choice can be changed | 202 the new start, which replaces the old; 200 when the new id is held already | 404 `start_not_held`; 409 `start_restarted`, `retry_unavailable`, `images_gone`; 429 `start_limit`, `clone_limit`; 500 `server_error`; 503 `server_closing`; the checks below |
 | `POST {id}/dismiss` | | 204, also when it is not held | 409 `start_running` |
-| `POST {id}/messages` | `id`: 16 to 128 letters, digits, `-` and `_`; `text` | 200 the start; the same `id` again is the same message | 404 `start_not_held`; 409 `chat_only`, `messages_full`, `start_ended` (with the start under `start`, whose session is where to send it) |
+| `POST {id}/messages` | `id`: 16 to 128 letters, digits, `-` and `_`; `text` | 200 the start; the same `id` again is the same message | 404 `start_not_held`; 409 `chat_only`, `messages_full`, `start_ended` (with the start under `start`: once that is `started`, its session is where to send it) |
 | `PUT {id}/images/{n}` | One image, before the start is posted; `n` counts from 0 | 204 | 408 `upload_slow`; 409 `images_taken`, `start_restarted`; 413 `upload_too_large`, `images_too_large`, `images_full`; 415 `upload_type`; 429 `upload_busy`, `upload_rate_limited`; 500 `images_unkept`, `server_error` |
 | `GET {id}/images/{n}` | | 200 the image | 404 with no code |
 
@@ -388,8 +388,16 @@ told of a start that was answered, stopped, dismissed or tried again in that tim
 that started, or while the server closes. The other callers' starts tell nobody, as whoever
 asked reads how they went.
 
-`session` names the session from the moment it is asked for, so also while a start is
-`uncertain`. It is absent once nothing came of the session.
+`session` names the session from the moment it is asked for, whatever becomes of it, so
+that the two can be shown as one. A session that is named need not run: only a `started`
+start says that it did. It is absent until the machine is asked, and when the machine
+refused. When the machine refuses the effort that an agent's start took from its person's
+starred default, reet asks for a second session without it, and `session` names that one.
+
+When the machine refused the create, its session is taken out of history before the start
+is seen as failed, or asks for that second one, so that one refusal is one row. A session
+whose create the machine took, or may have taken, is left in the list: when it is `lost` it
+can come back with its machine.
 
 `GET /api/v2/terminal/sessions` lists starts under `starts`: those that have not ended,
 and, until they are dismissed, those that failed and those that started and still hold a
@@ -397,6 +405,10 @@ message that the chat's queue refused. Asked with `?session=<id>`, the listing a
 names the start that began that session, until it is dismissed or let go of, so that a
 page can say again how it went. Any other is read by its id only. A start's
 session may be in the same answer: the two are one, and `session` names it.
+
+`projectId` is the project a start runs in. A start in a new microVM has none until its
+code is there; until then `askedProjectId` names the saved project it was asked for, if
+there is one.
 
 | Step | A start has it when | `stage` can be |
 | --- | --- | --- |
@@ -480,7 +492,9 @@ the notifications, and none of what is only in memory or in `start-images`.
   again, under its first id, so there is no second agent. If the agent was running, the
   start has its session. If no session runs, because none began or because it has ended
   since, that try fails and says that it is not running, and the next press starts one.
-  Such a try cannot be stopped.
+  Such a try cannot be stopped. Any other caller's start has no Try again: its
+  `sentence` says that the agent may have started, and to check the sessions before
+  asking again.
 - **Another microVM**: a start that failed keeps its microVM once the code is in it, and
   Try again starts there. If its project there has gone, Try again makes a new microVM.
   `vmRemade` says that the first one had gone too.

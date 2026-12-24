@@ -1,7 +1,7 @@
-## START-PAGE-2: A start has a page (24 December 2026)
+## START-PAGE-2: The words and the steps of a start (24 December 2026)
 
-Follows [START-PAGE-1](START-PAGE-1.md), from the same [plan](../../superpowers/plans/2026-12-24-session-start-page.md), tasks 3 to 6.
-Being built: this entry is finished with task 6. No page posts a start yet; that comes with task 7.
+Follows [START-PAGE-1](START-PAGE-1.md), from the same [plan](../../superpowers/plans/2026-12-24-session-start-page.md), tasks 3 and 4.
+It goes on in [START-PAGE-3](START-PAGE-3.md).
 
 What changed.
 

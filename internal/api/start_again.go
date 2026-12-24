@@ -2,11 +2,13 @@ package api
 
 import (
 	"errors"
+	"log"
 	"net/http"
 	"slices"
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 // What a person does with a start that has ended. They try a failed one again, from where it got to; or they dismiss it.
@@ -124,6 +126,24 @@ func (s *server) planRetry(uid int64, old *heldStart, requestID, from string) (h
 func (s *server) createUnanswered(uid int64, launch *terminalLaunch) bool {
 	open, err := s.st.TerminalCreateOpenFor(uid, launch.AgentID, launch.RequestID)
 	return open || err != nil
+}
+
+// unlistRefused takes the session of uid's create request from the listing, if its machine refused that create: nothing
+// ran, and the failed start says why, or the create that was sent after it. A create that failed as not_found was not
+// refused: its session was found to be gone, and one that is only lost can come back with its machine.
+func (s *server) unlistRefused(uid int64, agent, request string) {
+	op, err := s.st.TerminalOperationFor(uid, agent, "create", request)
+	if errors.Is(err, store.ErrRemoteNotFound) || err == nil && (op.State != "failed" || op.Code == terminalproto.NotFound) {
+		return
+	}
+	if err == nil {
+		err = s.st.ArchiveTerminalFor(uid, op.SessionID)
+	}
+	if err != nil {
+		log.Printf("session starts: could not remove the refused create %s from history: %v", request, err)
+		return
+	}
+	s.terminals.CloseChat(uid, op.SessionID)
 }
 
 // takeOver has the new start under key take the place of the one it tries again, old, whose images become its own: from

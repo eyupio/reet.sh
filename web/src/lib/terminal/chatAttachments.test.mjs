@@ -17,6 +17,8 @@ test('a message over 2,000 bytes is refused, counting bytes and not letters', ()
   assert.equal(a.messageProblem('a'.repeat(2000)), '')
   assert.match(a.messageProblem('a'.repeat(2001)), /too long/)
   assert.match(a.messageProblem('é'.repeat(1001)), /too long/)
+  assert.equal(a.messageProblem('é'.repeat(4000), 8000), '')
+  assert.equal(a.messageProblem('é'.repeat(4001), 8000), 'That message is too long. Keep it under 8,000 bytes.')
 })
 
 test('images are checked one by one and each refusal says what is wrong', () => {

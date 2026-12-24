@@ -93,20 +93,6 @@ func vmIdleFor(id string, newest int64, now time.Time) time.Duration {
 	return now.Sub(mark.at)
 }
 
-// newestSessionOn is when a session on agent last changed, 0 with none.
-// shortcut: reads the account's own list of sessions (not a viewer's, the archived or any past the first hundred),
-// upgrade to a query of its own if a VM is ever shut down under such a session.
-func (s *server) newestSessionOn(uid int64, agent string) int64 {
-	sessions, _ := s.st.TerminalSessionsFor(uid)
-	var newest int64
-	for _, t := range sessions {
-		if t.AgentID == agent && t.UpdatedAt > newest {
-			newest = t.UpdatedAt
-		}
-	}
-	return newest
-}
-
 // cloneAnswerStands says the machine answered about the clone itself: busy, timed out, failed and denied say
 // nothing of what the clone holds, and nothing is done to a VM on the strength of them.
 func cloneAnswerStands(state terminalproto.RepoCloneState) bool {
@@ -311,11 +297,15 @@ func (s *server) sweepUnfinishedVMs(now time.Time) {
 }
 
 // endUnfinishedVM destroys the VM id that the start m left, unless something uses it after all, or ever did: its
-// project was saved, or a person took it up. It is false while its host cannot say it is gone.
+// project was saved, or a person took it up. It is false while its host cannot say it is gone, or its sessions cannot
+// be read.
 func (s *server) endUnfinishedVM(m store.VMInMaking, id string) bool {
 	defer endingVM(id)()
-	if s.vmInUse(m.UserID, store.FolderProject{Host: id}) || s.newestSessionOn(m.UserID, id) != 0 {
+	if s.vmInUse(m.UserID, store.FolderProject{Host: id}) {
 		return true
+	}
+	if newest, err := s.st.NewestTerminalSessionOn(m.UserID, id); err != nil || newest != 0 {
+		return err == nil
 	}
 	if !s.terminals.Ready(m.UserID, m.Host) || s.removeVM(m.UserID, id, m.Name, store.SyncAgent{ID: m.Host}) != "" {
 		return false
@@ -391,8 +381,9 @@ func (s *server) vmInUse(uid int64, p store.FolderProject) bool {
 
 // sweepTemporaryProject removes one temporary project with its clone when it
 // is safe now. Nothing happens while it is new or in use, or while its
-// machine cannot be asked (it is tried again later). When the machine says
-// deleting the clone would lose something, the project stays and says why.
+// machine cannot be asked or its sessions cannot be read (it is tried again
+// later). When the machine says deleting the clone would lose something, the
+// project stays and says why.
 func (s *server) sweepTemporaryProject(uid int64, p store.FolderProject, now time.Time) {
 	if !p.Temporary || now.Sub(time.UnixMilli(p.CreatedAt)) < temporaryGrace {
 		return
@@ -420,8 +411,9 @@ func (s *server) sweepTemporaryProject(uid int64, p store.FolderProject, now tim
 	// for two looks. Its host is asked, so a VM that stopped answering is brought back too; one called kept waits
 	// for its owner to start it again.
 	if p.CopiedFrom != "" {
-		if onVM && vm.KeptAt == 0 && s.terminals.Ready(uid, vmHost.ID) &&
-			vmIdleFor(vm.ID, s.newestSessionOn(uid, p.Host), now) >= temporaryCheckEvery && claimTemporary(uid, p) {
+		newest, err := s.st.NewestTerminalSessionOn(uid, p.Host)
+		if err == nil && onVM && vm.KeptAt == 0 && s.terminals.Ready(uid, vmHost.ID) &&
+			vmIdleFor(vm.ID, newest, now) >= temporaryCheckEvery && claimTemporary(uid, p) {
 			defer releaseTemporary(uid, p.ID)
 			// What uses it, and the fence, are looked at once more, under the mark.
 			current, err := s.st.FolderProjectFor(uid, p.ID)
@@ -474,7 +466,10 @@ func (s *server) sweepTemporaryProject(uid int64, p store.FolderProject, now tim
 		return
 	}
 	defer releaseTemporary(uid, p.ID)
-	newest := s.newestSessionOn(uid, p.Host)
+	newest, err := s.st.NewestTerminalSessionOn(uid, p.Host)
+	if err != nil {
+		return
+	}
 	current, err := s.st.FolderProjectFor(uid, p.ID)
 	if err != nil || !current.Temporary || current.Version != p.Version || current.Host != p.Host || current.Dir != p.Dir {
 		return
@@ -496,14 +491,14 @@ func (s *server) sweepTemporaryProject(uid int64, p store.FolderProject, now tim
 	}
 	// The look took a while, and sessions could start: one that did, even one that has ended, makes it out of date.
 	refuseStarts(uid, p)
-	if s.newestSessionOn(uid, p.Host) != newest {
+	if latest, err := s.st.NewestTerminalSessionOn(uid, p.Host); err != nil || latest != newest {
 		return
 	}
 	if !state.Removable() {
 		because := s.cloneStateSentence(uid, p, machine, state)
 		// A VM that holds work and that nothing has used for a while is shut down with its disk kept: it gives
 		// its place on its host back and loses nothing. What uses it, and the fence, are looked at once more.
-		if onVM && cloneAnswerStands(state) && vmIdleFor(vm.ID, s.newestSessionOn(uid, p.Host), now) >= temporaryGrace &&
+		if onVM && cloneAnswerStands(state) && vmIdleFor(vm.ID, newest, now) >= temporaryGrace &&
 			!s.st.Fenced() && !s.temporaryInUse(uid, p) && !s.vmInUse(uid, p) {
 			name, _, _ := strings.Cut(vm.Host, ".")
 			if s.keepVM(uid, vm, vmHost, name, because) {

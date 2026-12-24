@@ -335,7 +335,7 @@ export type StartImage = { mime: string; size: number }
 export type StartMachine = { agentId: string; host: string }
 /** What a start was asked with, as the server holds it: every key is there, empty when it was not set. */
 export type StartLaunch = { agentId: string; requestId: string; title: string; cols: number; rows: number; tool: string; base: string; pullLatest: boolean | null; effort: string; provider: string; yolo: boolean; resume: boolean; model: string; dir: string; prompt: string; worktree: string; project: string; projectId: string; structured: boolean; trust: boolean; resumeAcp: string; titleOrigin: string; deskPane: string; with: { projectId: string; label: string }[] | null }
-export type SessionStart = { requestId: string; state: 'starting' | 'paused' | 'stopping' | 'started' | 'failed' | 'stopped'; by: 'mcp' | 'gaffer' | 'machine' | 'browser'; title: string; tool: string; where: 'vm' | 'machine'; from?: 'github' | 'folder'; repo?: string; structured: boolean; machine: StartMachine; vm?: StartMachine; projectId?: string; steps: StartStep[]
+export type SessionStart = { requestId: string; state: 'starting' | 'paused' | 'stopping' | 'started' | 'failed' | 'stopped'; by: 'mcp' | 'gaffer' | 'machine' | 'browser'; title: string; tool: string; where: 'vm' | 'machine'; from?: 'github' | 'folder'; repo?: string; structured: boolean; machine: StartMachine; vm?: StartMachine; projectId?: string; askedProjectId?: string; steps: StartStep[]
   code?: string; field?: string; sentence?: string; detail?: string; pause?: StartPause; canStop: boolean; canRetry: boolean; canCopy: boolean; uncertain?: boolean; vmRemade?: boolean; session?: { id: string; agentId: string; title: string }
   /** Unix ms, as every time of a start; `now` is the server's clock, which the steps' times are read against. */
   createdAt: number; endedAt?: number; now: number
@@ -354,7 +354,7 @@ export async function stopStart(id: string): Promise<SessionStart> { return (awa
 export async function answerStart(id: string, pause: 'skills' | 'yolo'): Promise<SessionStart> { return (await startPost(`${startPath(id)}/answer`, { pause })).json() }
 export async function retryStart(id: string, requestId: string, from?: 'folder'): Promise<SessionStart> { return (await startPost(`${startPath(id)}/retry`, { requestId, from })).json() }
 export async function dismissStart(id: string): Promise<void> { await startPost(`${startPath(id)}/dismiss`) }
-export async function messageStart(id: string, messageId: string, text: string): Promise<SessionStart> { return (await startPost(`${startPath(id)}/messages`, { id: messageId, text })).json() }
+export async function messageStart(id: string, messageId: string, text: string): Promise<SessionStart> { return (await startPost(`${startPath(id)}/messages`, { id: messageId, text }, AbortSignal.timeout(15000))).json() }
 /** Picture `n` of a start that is about to be posted. Its bytes go as `launchUpload` sends them. */
 export async function putStartImage(id: string, n: number, image: Blob, signal?: AbortSignal): Promise<void> {
   const response = await fetch(`${startPath(id)}/images/${n}`, { method: 'PUT', body: image, headers: new Headers({ 'Content-Type': image.type }), credentials: 'same-origin', cache: 'no-store', signal })

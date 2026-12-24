@@ -107,7 +107,8 @@ type sessionPlan struct {
 	unskilled   bool // the VM it names follows the library, and is not known to have reported skills
 	launch      terminalLaunch
 	// again is the launch as its machine gets it, for a start that is tried again where its code is in place already, or
-	// whose create is sent again. job then only says how the code came to be there, and is not run.
+	// whose create is sent again. job then only says how the code came to be there, and is not run. A start that no
+	// browser made has one once it is asked for a second time, without its starred effort (createReviewedChat).
 	again *terminalLaunch
 	// onMachine is how to start on the machine itself, for a VM the start chose without being asked, so that a VM the
 	// machine then refuses says it as a refusal at planning would.
@@ -671,6 +672,7 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 		return
 	}
 	stages := 0
+	sent := launch // the create that its machine got last
 	var out startOutcome
 	done := make(chan struct{})
 	go func() {
@@ -678,7 +680,11 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 		if fromBrowser {
 			out = s.browserSession(ctx, uid, host, launch, h.launched)
 		} else {
-			out = s.reviewedSession(ctx, uid, host, launch, plan.where == "vm")
+			out = s.reviewedSession(ctx, uid, host, launch, plan.where == "vm", func(request string) {
+				sent.RequestID, sent.Effort = request, ""
+				again := sent
+				s.sessionStarts.update(key, func(h *heldStart) { h.plan.again = &again })
+			})
 		}
 	}()
 	for waiting := true; waiting; {
@@ -697,8 +703,18 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 			// A machine that is there and names no stages: only the refusal says that the last step was reached.
 			s.sessionStarts.update(key, func(h *heldStart) { h.reachLastStep(false) })
 		}
-		if s.createUnanswered(uid, &launch) {
-			unanswered = &launch
+		if s.createUnanswered(uid, &sent) {
+			unanswered = &sent
+			if !fromBrowser {
+				// Told that nothing started, its caller would ask under a new id, for a second agent.
+				out.failure.Sentence = runMemberSentences["unknown_outcome"]
+				if plan.where == "vm" {
+					out.failure.Sentence = "reet made the reet microVM " + host + ". " + out.failure.Sentence
+				}
+			}
+		} else {
+			// Before the start is seen as failed, so that no listing has both by then.
+			s.unlistRefused(uid, sent.AgentID, sent.RequestID)
 		}
 		failed(*out.failure)
 		return
@@ -742,10 +758,10 @@ func (s *server) browserSession(ctx context.Context, uid int64, host string, lau
 	return startOutcome{session: map[string]any{"id": session.ID, "agent_id": launch.AgentID, "title": session.Title, "machine": host, "agent": launch.Tool, "model": launch.Model, "effort": launch.Effort}}
 }
 
-// reviewedSession starts any other caller's session, as a chat that asks before it acts.
-func (s *server) reviewedSession(ctx context.Context, uid int64, host string, launch terminalLaunch, inVM bool) startOutcome {
+// reviewedSession starts any other caller's session, as a chat that asks before it acts. again is createReviewedChat's.
+func (s *server) reviewedSession(ctx context.Context, uid int64, host string, launch terminalLaunch, inVM bool, again func(request string)) startOutcome {
 	out, err := s.createReviewedChat(ctx, uid, launch.AgentID, host, launch.RequestID,
-		terminalproto.Create{Tool: launch.Tool, Model: launch.Model, Effort: launch.Effort, Prompt: launch.Prompt, Dir: launch.Dir, ProjectID: launch.ProjectID})
+		terminalproto.Create{Tool: launch.Tool, Model: launch.Model, Effort: launch.Effort, Prompt: launch.Prompt, Dir: launch.Dir, ProjectID: launch.ProjectID}, again)
 	if err != nil {
 		sentence := err.Error()
 		if inVM {

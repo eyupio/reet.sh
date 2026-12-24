@@ -55,13 +55,16 @@ var gafferStartSchema = func() *jsonschema.Resolved {
 	panic("reet_start_agent_session is not an MCP tool")
 }()
 
+// noEffort ends the request id of a create that is asked for once more, without the starred effort.
+const noEffort = "-no-effort"
+
 // createReviewedChat starts c on agentID, called host, as a reviewed chat with ordinary approvals: never YOLO, and
 // never past a folder-trust warning. It refuses, starting nothing, when the machine or its agent cannot take the chat,
 // and answers the session and where to find it. The server's own start (session_starts.go) is its caller, with the
 // start's request id: the machine is asked under it, so a create it already recorded is answered, not made again.
 // A blank model or effort is filled in from the person's starred default (resolveSessionStart), and the answer's
-// applied says what was.
-func (s *server) createReviewedChat(ctx context.Context, uid int64, agentID, host, requestID string, c terminalproto.Create) (map[string]any, error) {
+// applied says what was. again hears the request id of a second create, just before that is asked for.
+func (s *server) createReviewedChat(ctx context.Context, uid int64, agentID, host, requestID string, c terminalproto.Create, again func(request string)) (map[string]any, error) {
 	tool := c.Tool
 	caps, err := s.st.RemoteCapabilitiesFor(uid, agentID)
 	if err != nil || !caps.Capabilities.TerminalEnabled {
@@ -126,7 +129,9 @@ func (s *server) createReviewedChat(ctx context.Context, uid int64, agentID, hos
 	// stage is. An effort the request named is never dropped.
 	var unconfirmed *terminalbroker.ACPUnavailableError
 	if err != nil && errors.As(err, &unconfirmed) && unconfirmed.EffortNotConfirmed() && c.Effort == "" && create.Effort != "" {
-		requestID += "-no-effort"
+		s.unlistRefused(uid, agentID, requestID)
+		requestID += noEffort
+		again(requestID)
 		plan = s.resolveSessionStart(startAsk{uid: uid, agentID: agentID, requestID: requestID, create: asked, starred: true})
 		if plan.Blocking != nil {
 			return nil, errors.New("The session did not start. Nothing was started.")
@@ -135,6 +140,18 @@ func (s *server) createReviewedChat(ctx context.Context, uid int64, agentID, hos
 		plan.Applied = slices.DeleteFunc(plan.Applied, func(a startApplied) bool { return a.Field == "effort" })
 		create = plan.Create
 		session, started, err = s.terminals.CreateSession(ctx, uid, agentID, requestID, create)
+	}
+	if err == nil {
+		switch session.State {
+		case terminalproto.Creating:
+			err = terminalbroker.ErrOffline // Its machine has the create and has not said what became of it.
+		case terminalproto.Lost, terminalproto.Ended:
+			// Its machine answered, and nothing runs there. The broker has no error for every refusal.
+			if op, e := s.st.TerminalOperationFor(uid, agentID, "create", requestID); e == nil && op.State == "failed" && op.Code != terminalproto.NotFound {
+				return nil, errors.New(runMemberSentences["machine_refused"])
+			}
+			return nil, errors.New(sentenceAgentLost)
+		}
 	}
 	if err != nil {
 		var trust *terminalbroker.ACPTrustError

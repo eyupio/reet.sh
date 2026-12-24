@@ -44,9 +44,11 @@
   // actions. The live terminal is the workspace's (children), and the context panel sits beside it, toggled from the
   // workspace toolbar like the sessions panel. A terminal session shows no steps and no progress bar (R10): only its
   // state word and where that word came from.
-  let { factory = undefined, session, sessions, machines, health, projects, now, theatre = false, keyboard = false, busy = false, chatBusy, insightChat, insightProgress,
+  let { starting = undefined, factory = undefined, session, sessions, machines, health, projects, now, theatre = false, keyboard = false, busy = false, chatBusy, insightChat, insightProgress,
     onaction, ontheatre, onrefresh, onmode, onsignedout, oncontinue, continueChat = false, continueNewVM = false, onterminal, onside, side, showSide = false, contextKey = 'reet-session-context-panel', onresizing, children,
     contextOpen = $bindable(false), contextId, oncontextclosed, contextControls, tools, onhelp, oncommands, view, nativeAvailable = false, nativePending = false, nativeReason = '', onview }: {
+    /** Set while there is only a start to show: its word on the pill, its facts in the panel, and none of a session's controls. */
+    starting?: { word: string; tone: 'starting' | 'waiting' | 'failed' | 'ended'; panel: Snippet }
     /** Set when this session is part of a Factory pipeline. */
     factory?: FactoryMember
     view?: 'chat' | 'terminal'; nativeAvailable?: boolean; nativePending?: boolean; nativeReason?: string; onview?: (view: 'chat' | 'terminal') => void
@@ -83,6 +85,7 @@
   } = $props()
 
   $effect(() => {
+    if (starting) return
     const current = { id: session.id, title: session.title, structured: !!session.structured, model: session.model ?? '', tool: session.tool ?? '' }
     gafferSessionContext.set(current)
     return () => gafferSessionContext.update(value => value === current ? null : value)
@@ -107,7 +110,7 @@
   const terminalShowing = $derived(view ? view === 'terminal' : !chatView)
   // The terminal's tools: the four in the row, or two where the row is short, and the rest in words in Session actions.
   let rowWidth = $state(Infinity)
-  const terminalTools = $derived(terminalShowing && tools !== null ? paneTools(tools) : [])
+  const terminalTools = $derived(terminalShowing && !starting && tools !== null ? paneTools(tools) : [])
   const inRow = $derived(rowWidth < 760 ? TIGHT_TOOLS : ROW_TOOLS)
   const rowTools = $derived(terminalTools.filter(tool => inRow.includes(tool.id)))
   const menuTools = $derived(terminalTools.filter(tool => !inRow.includes(tool.id) && (!!session.tool || tool.id !== 'skills' && tool.id !== 'suggested')))
@@ -168,6 +171,7 @@
   // is re-marked on each refresh but must not signal each time, or every refresh would trigger the next.
   let signalledFor = ''
   $effect(() => {
+    if (starting) return
     const sid = session.id
     if (!session.changedSinceSeen && signalledFor === sid) signalledFor = ''
     if (!sid || (sid === lastMarkedId && !session.changedSinceSeen && session.attention !== 'waiting')) return
@@ -191,7 +195,7 @@
   })
   const status = $derived(reported ? card?.status : undefined)
   const skills = $derived(sync === undefined ? undefined : sync === null ? null : card?.skills ?? null)
-  const away = $derived(status === 'offline')
+  const away = $derived(!starting && status === 'offline')
   const project = $derived(projects?.find(p => p.id === session.projectId)?.name ?? '')
   // The pane's connection, read from its data-connection-state: while it is down the pill says so instead of the session's
   // state ("Running" would claim a live terminal the person cannot reach).
@@ -206,15 +210,15 @@
   })
   const DOWN: Record<string, string> = { reconnecting: 'Reconnecting', detached: 'Disconnected', taken_over: 'Open elsewhere', lost: 'Shell unavailable', access_denied: 'Access denied' }
   const sessionWord = $derived(stateWord(session))
-  const word = $derived(!terminalClosed(session.state) && DOWN[connection] ? { word: DOWN[connection], tone: 'warn' as const, source: "from this browser's connection" } : sessionWord)
-  const statusKind = $derived(!terminalClosed(session.state) && DOWN[connection] ? (connection === 'reconnecting' ? 'starting' : 'failed') : sessionStatus(session))
+  const word = $derived(starting ? { word: starting.word, tone: 'neutral' as const, source: '' } : !terminalClosed(session.state) && DOWN[connection] ? { word: DOWN[connection], tone: 'warn' as const, source: "from this browser's connection" } : sessionWord)
+  const statusKind = $derived(starting ? starting.tone : !terminalClosed(session.state) && DOWN[connection] ? (connection === 'reconnecting' ? 'starting' : 'failed') : sessionStatus(session))
   // On a phone the state is in words. Elsewhere the mark before the name says it, but for one that needs the person or may
   // be out of date.
-  const markOnly = $derived(!phone && !away && statusKind !== 'waiting' && statusKind !== 'failed')
+  const markOnly = $derived(!starting && !phone && !away && statusKind !== 'waiting' && statusKind !== 'failed')
   const source = $derived(word.source.charAt(0).toUpperCase() + word.source.slice(1))
   const target = $derived(worktreeTargetOf(session))
   const serverOff = $derived(machines.find(m => m.agentId === session.agentId)?.serverEnabled === false)
-  const lockedHere = $derived(!!machines.find(m => m.agentId === session.agentId)?.locked)
+  const lockedHere = $derived(!starting && !!machines.find(m => m.agentId === session.agentId)?.locked)
   const live = $derived(!terminalClosed(session.state))
 
   // Approvals: a structured chat can switch between asking for every card and YOLO, which answers each one itself (for Codex, only in the modes that ask the person, not in "Let Codex decide").
@@ -246,7 +250,7 @@
   const yoloLife = new AbortController()
   onMount(() => () => yoloLife.abort())
   $effect(() => {
-    if (!session.structured || yoloRead) return
+    if (starting || !session.structured || yoloRead) return
     yoloRead = true
     void getYoloSetting().then(value => { if (!yoloLife.signal.aborted) yoloSetting = value }).catch(() => { if (!yoloLife.signal.aborted) yoloSetting = null })
   })
@@ -446,7 +450,7 @@
 
 <!-- One grid: the header and status line, then the context panel, then the terminal, so the tab order is header → panel →
      terminal while the panel shows beside the terminal (right column) or over its edge (as a sheet below the header). -->
-<div class="session-screen" class:theatre class:keyboard class:focus={focusOn} class:terminal-view={terminalShowing} class:resizing={contextResizing}
+<div class="session-screen" class:starting={!!starting} class:theatre class:keyboard class:focus={focusOn} class:terminal-view={terminalShowing} class:resizing={contextResizing}
   bind:this={screen} style={`--context-width:${shownContextWidth}px`}>
   <div class="body" class:context-docked={docked && effectiveOpen && !hasSide} class:context-sheet={!theatre && !docked && effectiveOpen && !hasSide} bind:clientWidth={bodyWidth}>
     <!-- Always in the page, so the lock is announced once when it arrives, not read as a notice that appeared with its text. -->
@@ -457,19 +461,19 @@
       <div class="heading">
         <h2 class="title" title={session.title}>{session.title}</h2>
         {#if factory}<a class="factory-mark" href={factory.key ? `/factory#pipeline-${factory.outcomeId}-${factory.key}` : '/factory'} title={`Part of a Factory pipeline: ${factory.pipeline}. Outcome: ${factory.objective}`}>{factoryBadge(factory)}</a>{/if}{#if sessionAgent(factory, session)}{@const agent = sessionAgent(factory, session)!}<span class="control-mark"><AgentControl name={agent.name} client={agent.client} /></span>{/if}
-        <p class="sub">{headerMeta(view === 'terminal' && chatView ? { ...session, model: '' } : session, session.createdAt, now, host)}</p>
+        <p class="sub">{headerMeta(view === 'terminal' && chatView ? { ...session, model: '' } : session, starting ? undefined : session.createdAt, now, host)}</p>
         <p class="location">{[project, host].filter(Boolean).join(' · ')}</p>
         <p class="where-phone">{[word.word, project, host].filter(Boolean).join(' · ')}</p>
       </div>
-      <span class="pill" data-status={statusKind} data-stopped={stoppedWaiting(session) ? '' : undefined} title={source}>{#if statusKind === 'finished' && !stoppedWaiting(session)}<span class="status-tick" aria-hidden="true"></span>{:else if statusKind === 'working' && heldWork(session)}<span class="status-ring" aria-hidden="true"></span>{:else if stoppedWaiting(session)}<span class="status-mark" aria-hidden="true"></span>{:else}<span class="dot" aria-hidden="true"></span>{/if}<span class:unseen={markOnly}>{word.word}</span>{#if away}{' '}<span class="lk">· last known</span>{/if}<span class="vh"> · {word.source}{statusKind === 'working' && heldWork(session) ? `. ${HELD_SENTENCE}` : stoppedWaiting(session) ? `. ${STOPPED_LINE}` : ''}</span></span>
+      <span class="pill" class:start={starting && !phone} data-status={statusKind} data-stopped={stoppedWaiting(session) ? '' : undefined} title={source || undefined}>{#if statusKind === 'finished' && !stoppedWaiting(session)}<span class="status-tick" aria-hidden="true"></span>{:else if statusKind === 'working' && heldWork(session)}<span class="status-ring" aria-hidden="true"></span>{:else if stoppedWaiting(session)}<span class="status-mark" aria-hidden="true"></span>{:else}<span class="dot" aria-hidden="true"></span>{/if}<span class="word" class:unseen={markOnly}>{word.word}</span>{#if away}{' '}<span class="lk">· last known</span>{/if}{#if word.source}<span class="vh"> · {word.source}{statusKind === 'working' && heldWork(session) ? `. ${HELD_SENTENCE}` : stoppedWaiting(session) ? `. ${STOPPED_LINE}` : ''}</span>{/if}</span>
       <div class="header-actions">
         {#if terminalTools.length}<div class="tools" role="toolbar" aria-label={`Terminal tools for ${session.title}`}><PaneToolButtons tools={rowTools} /></div>{/if}
         {#if theatre && !phone}<button type="button" class="tool-action" onclick={() => { ontheatre(); actionsButton?.focus() }}>Exit theatre view</button>{/if}
         {#if onview}<SessionViewSwitch view={view ?? (chatView ? 'chat' : 'terminal')} chat={chatView} terminal={!chatView || nativeAvailable} pending={nativePending} reason={nativeReason && chatView && switchState.enabled ? `${nativeReason} Click to restart it in the ${terminalLabel}.` : nativeReason} chatReason={chatHow.way === 'restart' ? 'Click to restart this session in Gaffer.' : chatHow.reason} {onview} onunavailable={(text, button) => { if ((button === 'chat' ? chatHow : terminalHow).way === 'restart') openSwitch(document.activeElement as HTMLElement | null); else notice = { text } }} />{/if}
         {@render contextControls?.()}
-        {#if (terminalShowing || focusOn) && $gafferChatEntry}<button type="button" class="gaffer-entry" aria-label="Ask Gaffer" aria-haspopup="dialog" title="Ask Gaffer about this session" onclick={event => $gafferChatEntry?.(event.currentTarget)}><GafferCompanionAvatar size={24} /></button>{/if}
-        <button type="button" class="actions-button" data-keeps-focus bind:this={actionsButton} aria-label="Session actions" aria-haspopup="dialog" aria-expanded={actionsOpen}
-          title="Session actions" onclick={() => actionsOpen = true}><span aria-hidden="true">···</span></button>
+        {#if (terminalShowing || focusOn) && !starting && $gafferChatEntry}<button type="button" class="gaffer-entry" aria-label="Ask Gaffer" aria-haspopup="dialog" title="Ask Gaffer about this session" onclick={event => $gafferChatEntry?.(event.currentTarget)}><GafferCompanionAvatar size={24} /></button>{/if}
+        {#if !starting}<button type="button" class="actions-button" data-keeps-focus bind:this={actionsButton} aria-label="Session actions" aria-haspopup="dialog" aria-expanded={actionsOpen}
+          title="Session actions" onclick={() => actionsOpen = true}><span aria-hidden="true">···</span></button>{/if}
         <button type="button" class="focus-button" bind:this={focusButton} aria-pressed={focusOn}
           aria-label={focusOn ? 'Exit focus mode' : 'Focus mode'} title={focusOn ? 'Show the full session screen' : terminalShowing ? 'Give the screen to the terminal' : 'Focus on the conversation and composer'}
           onclick={() => void toggleFocus()}>
@@ -579,12 +583,18 @@
     {#if showSide && side}
       <div class="side-terminal" data-keeps-focus>{@render side()}</div>
     {:else}
-      {#key session.id}
+      {#if starting}
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions (its keys only close the sheet and keep Tab in it) -->
+        <aside class="context-panel start-panel" aria-label="Session context" data-keeps-focus id={panelId} onkeydown={panelKey}>
+          <header><strong>Session workspace</strong><button type="button" class="close-details" onclick={() => void collapseDetails()}>Close details</button></header>
+          <div class="start-facts">{@render starting.panel()}</div>
+        </aside>
+      {:else}{#key session.id}
         <ContextPanel {session} {host} {status} {project} {skills} {now} chat={insightChat} chatProgress={insightProgress} usageNote={usageUpdateNote(machineCaps, host)} supported={!!machineCaps?.inspect} locked={lockedHere}
           docked={docked}
           onterminal={() => { closeSheet(); void tick().then(() => stage?.querySelector<HTMLElement>('.xterm-helper-textarea, textarea.composer-input')?.focus()) }}
           id={panelId} onkeydown={panelKey} onclose={() => void collapseDetails()} />
-      {/key}
+      {/key}{/if}
       {#if docked && effectiveOpen}
         <!-- The right panel's separator, the same control as every other panel: drag (pointer capture), Left widens,
              Right narrows, Home the narrowest, End the widest, double-click 360 px. -->
@@ -637,6 +647,12 @@
   .body.context-docked > :global(.context-panel) { display: flex; grid-column: 3; }
   .body.context-sheet > :global(.context-panel) { display: flex; grid-column: 1; grid-row: 3; justify-self: end; position: relative; z-index: 20; width: min(340px, 100%); box-shadow: var(--shadow); }
   .body.context-sheet > :global(.context-panel .close-details) { display: inline-flex; align-items: center; }
+  .start-panel { box-sizing: border-box; min-height: 0; flex-direction: column; border-left: 1px solid var(--line-soft); background: var(--bg-sunk); color: var(--ink); overflow: hidden; }
+  .start-panel header { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; padding: 12px 16px; border-bottom: 1px solid var(--line); font-size: 14px; }
+  .start-panel .close-details { display: none; min-height: 32px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--card); color: var(--ink); font-size: 14px; }
+  .start-panel .close-details:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+  @media (pointer: coarse) { .start-panel .close-details { min-height: 44px; } }
+  .start-facts { flex: 1; min-height: 0; overflow: auto; padding: 18px 16px; scrollbar-gutter: stable; }
   .session-screen.resizing { cursor: col-resize; user-select: none; }
   .side-terminal { grid-column: 2; grid-row: 1 / -1; width: 340px; min-width: 0; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line-soft); background: var(--bg-sunk); }
   .side-terminal :global(.pane) { flex: 1; min-height: 0; }
@@ -679,13 +695,15 @@
   .theatre-button[aria-pressed=true] { border-color: var(--accent-text); background: var(--line-soft); color: var(--ink); }
   .tool-action:focus-visible, .theatre-button:focus-visible, .focus-button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
   .heading { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 10px; }
+  /* As high as with the session's view switch, which comes when it has started. */
+  @media (pointer: coarse) { .starting:not(.focus) .header-actions, .starting.terminal-view .header-actions { min-height: 50px; } }
   /* Back to the Sessions screen: the phone's slim header has it (the workspace toolbar's arrow gives way there). */
   .back { display: none; flex: none; width: 44px; height: 44px; align-items: center; justify-content: center; color: var(--ink-soft); border-radius: 8px; }
   .back svg { width: 22px; height: 22px; }
   .back:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
   .title { flex: 0 1 auto; min-width: 0; margin: 0; font: 600 14px/1.3 var(--sans); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .sub, .where-phone, .location { min-width: 0; margin: 0; font-size: 14px; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .sub { flex: 0 1000 auto; }
+  .sub { flex: 1 1 0; }
   /* The machine is in the line of facts and in the status bar; a phone has neither. */
   .where-phone, .location { display: none; }
   .pill { order: -1; flex: none; display: inline-flex; align-items: center; gap: 8px; height: 30px; box-sizing: border-box; color: var(--status, var(--muted)); font-size: 14px; white-space: nowrap; }
@@ -693,6 +711,11 @@
   .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--status); }
   .pill .status-ring { --ring: 8px; }
   .pill .status-mark { margin-inline: -3px; }
+  /* A start's mark is where its session's will be, so the name stands still when it comes; the word is at the row's other end. */
+  .pill.start { display: contents; }
+  .pill.start .dot { order: -1; flex: none; }
+  /* Its margin makes it as high as a session's pill. */
+  .pill.start .word { flex: none; margin-block: 3px; padding: 2px 10px; border-radius: 999px; background: var(--status-wash); color: var(--status-ink); font: 600 14px/20px var(--sans); white-space: nowrap; }
   .badge { flex: none; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 6px; font-size: 14px; line-height: 22px; color: var(--muted); }
   .badge.yolo { border-color: var(--warn); color: var(--warn); font-weight: 600; }
   .approvals { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-sunk); }

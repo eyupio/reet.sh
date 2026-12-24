@@ -30,7 +30,7 @@ type startMessage struct {
 
 // messageStart holds m for the chat that uid's start id begins, and answers that start as it is then. An id that the
 // start had before is the same message, whatever became of the start since. With errStartEnded the start is answered too:
-// its session, if it has one, is where m can go.
+// once it is started, its session is where m can go.
 func (s *server) messageStart(uid int64, id string, m startMessage) (startView, error) {
 	if !terminalproto.ValidID(m.ID) || !terminalproto.ValidACPPrompt(m.Text, nil) {
 		return startView{}, terminalproto.ErrInvalid

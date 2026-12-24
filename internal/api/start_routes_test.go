@@ -702,7 +702,7 @@ func TestTheStepsOfABrowserStartOnAMachineThatIsThere(t *testing.T) {
 			if c.sentence != "" {
 				want = "failed"
 			}
-			if got.State != want || got.Code != c.code || got.Sentence != c.sentence || (got.Session != nil) != (want == "started") {
+			if got.State != want || got.Code != c.code || got.Sentence != c.sentence || (got.Session != nil) != (want == "started" || c.answer == lost) {
 				t.Errorf("the start: %+v", got)
 			}
 			steps := stepsOf(got)
@@ -915,4 +915,71 @@ func TestAStartWhoseIDCannotBeSavedKeepsWhy(t *testing.T) {
 	if held := f.srv.s.sessionStarts.listed(f.uid, ""); len(held) != 0 {
 		t.Fatalf("held all the same: %+v", held)
 	}
+}
+
+// Until its code has landed in a VM, a start has no project of its own. The one that was asked for is there to name it by.
+func TestTheListingNamesTheProjectAStartWasAskedFor(t *testing.T) {
+	for name, c := range map[string]struct {
+		by  string
+		ask func(like store.FolderProject) map[string]any // a browser's
+		in  func(like store.FolderProject) sessionStartInput
+	}{
+		"a browser's copy": {by: "browser", ask: func(like store.FolderProject) map[string]any {
+			return map[string]any{"from": "folder", "projectId": like.ID}
+		}},
+		"a browser's clone": {by: "browser", ask: func(like store.FolderProject) map[string]any { return map[string]any{"projectId": like.ID} }},
+		"MCP's copy, by its folder": {by: "mcp", in: func(like store.FolderProject) sessionStartInput {
+			return sessionStartInput{Folder: like.Dir, From: "folder"}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := serverStarts(t, vmCloneHost{caps: copying, refuse: func(string) terminalproto.Body { return nil }})
+			b, like, id := f.browser(), f.savedLike(t, "acme/site"), cloneID()
+			if c.by == "browser" {
+				ask := c.ask(like)
+				ask["where"], ask["tool"], ask["prompt"] = "vm", "claude", launchTestPrompt
+				id = b.startBegins(t, "", ask)
+			} else {
+				in := c.in(like)
+				in.RequestID, in.Machine, in.Tool, in.Prompt, in.By = id, f.agent, "opencode", "Hi", c.by
+				if _, err := f.srv.s.startAgentSession(f.uid, in); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.waitHeld(t, 1)
+			if got := b.listed(t); len(got) != 1 || got[0].AskedProjectID != like.ID || got[0].ProjectID != "" {
+				t.Fatalf("before its code is there: %+v", got)
+			}
+			guest := repoCloneCaps()
+			chatting(&guest)
+			f.connect(t, f.addVM(t, f.agent, f.vmAsked(t)).ID, guest)
+			goOn := f.createsWait(t, nil)
+			f.release(t, terminalproto.VMMakeResult{})
+			f.waitCreates(t, 1)
+			if got := b.listed(t); len(got) != 1 || got[0].AskedProjectID != "" || got[0].ProjectID == "" || got[0].ProjectID == like.ID {
+				t.Errorf("once it is there: %+v", got)
+			}
+			goOn()
+			b.startEnds(t, id)
+		})
+	}
+	t.Run("one that names no saved project", func(t *testing.T) {
+		f := serverStarts(t, vmCloneHost{caps: vmReady, refuse: func(string) terminalproto.Body { return nil }})
+		b := f.browser()
+		b.startBegins(t, f.agent, inVM())
+		f.waitHeld(t, 1)
+		_, _, raw := b.do(t, b.cookie, "GET", "/api/v2/terminal/sessions", "")
+		if strings.Contains(raw, "askedProjectId") || !strings.Contains(raw, `"repo":"acme/site"`) {
+			t.Errorf("the listing: %s", raw)
+		}
+	})
+	t.Run("one in the project itself", func(t *testing.T) {
+		f := serverStarts(t, vmCloneHost{})
+		b, like := f.browser(), f.savedLike(t, "acme/site")
+		f.creating(refusesTheLaunch)
+		b.fails(t, b.startBegins(t, f.agent, map[string]any{"where": "machine", "tool": "claude", "dir": like.Dir, "projectId": like.ID}), "folder_unavailable")
+		if got := b.listed(t); len(got) != 1 || got[0].ProjectID != like.ID || got[0].AskedProjectID != "" {
+			t.Errorf("the listing: %+v", got)
+		}
+	})
 }

@@ -993,8 +993,11 @@ try {
     await tick(page, 'code-review').check()
     await tick(page, 'api-design').check()
     await bar(page).getByRole('button', { name: 'Add to my library' }).click()
+    // The question counts what is new from a read of the library, so the library changes only once it is asked.
+    const ask = page.getByRole('dialog', { name: 'Put 2 skills on all 3 machines?' })
+    await expect(ask).toBeVisible()
     held = ['code-review', 'api-design']
-    await page.getByRole('dialog', { name: 'Put 2 skills on all 3 machines?' }).getByRole('button', { name: 'Add', exact: true }).click()
+    await ask.getByRole('button', { name: 'Add', exact: true }).click()
     await expect(page.getByText(/^Added 2 skills to your library as Active/)).toBeVisible()
     expect(sent).toEqual([['shelf', { status: 'active', ids: ['code-review', 'api-design'].map(demo) }]])
     await expect(bar(page)).toHaveCount(0)
@@ -1004,6 +1007,7 @@ try {
     await row(page, 'release-notes').getByRole('button', { name: 'Add to my library: release-notes' }).click()
     await page.getByRole('dialog', { name: 'Put 1 skill on all 3 machines?' }).getByRole('button', { name: 'Cancel' }).click()
     await row(page, 'release-notes').getByRole('button', { name: 'Add to my library: release-notes' }).click()
+    await expect(page.getByRole('dialog')).toBeVisible()
     held = ['code-review', 'api-design', 'release-notes']
     await page.getByRole('dialog').getByRole('button', { name: 'Add', exact: true }).click()
     await expect(row(page, 'release-notes')).toContainText('In your library')

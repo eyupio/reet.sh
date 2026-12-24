@@ -37,9 +37,10 @@
   ]
 
   // Saved setups and copies live on the fleet routes, which answer accounts only, refuse a viewer and are refused while
-  // remote terminals are off. Without them the page is the command line's setups alone, with no tabs.
-  let terminalsOff = $state(false)
-  const fleet = $derived(accounts && canWrite && !terminalsOff)
+  // remote terminals are unavailable. Without them the page is the command line's setups alone, with no tabs.
+  const allowed = $derived(accounts && canWrite)
+  // What the terminal status said; a status that can't be read counts as on, and the reads then say what failed.
+  let status = $state.raw<{ available: boolean; reason: string }>()
 
   /** What a tab lists. Each is read, and fails, by itself. A failed read keeps what was showing, and one that a later read
    *  has overtaken is let go. */
@@ -75,6 +76,14 @@
     return `Couldn't read the setups from the command line. ${e instanceof Error ? e.message : String(e)}`
   })
   const reads = { saved, copies, 'command-line': records }
+
+  // Whether remote terminals are on: unknown until the status says, or a fleet read has answered. Until then nothing that
+  // needs them is drawn.
+  const terminals = $derived(status?.available ?? (saved.known || copies.known ? true : undefined))
+  const fleet = $derived(allowed && terminals === true)
+  const unknown = $derived(allowed && terminals === undefined)
+  const off = $derived(allowed && terminals === false)
+  const needs: Record<string, string> = { https_required: 'need an HTTPS public URL on this server', accounts_required: 'need accounts sign-in on this server' }
 
   const asked = readView({ tab: '', profile: '' }, { tab: TABS.map((item) => item.id) }, location.search)
   let chosen = $state((asked.tab || 'saved') as Tab)
@@ -344,42 +353,46 @@
     }
   }
 
-  async function first() {
-    // A status that can't be read changes nothing: the reads below say what failed.
-    terminalsOff = await terminalControllerStatus().then((status) => !status.available, () => false)
-    if (terminalsOff) {
-      await records.load()
-      settled = true
-      return
+  // A link that reviews a saved setup, kept until it is known that there is something to review it with.
+  let review = $state.raw<ReturnType<typeof savedSetupReviewRequest>>()
+  $effect(() => {
+    if (review && fleet) {
+      copying = review
+      review = undefined
     }
+  })
+
+  async function first() {
+    // All at once: the reads do not wait for the status.
+    void terminalControllerStatus(AbortSignal.timeout(10_000)).then((said) => (status = said), () => (status = { available: true, reason: '' }))
     void copies.load()
     // A copy that is still waiting, running or stopped is offered again here, as Fleet software does for its batch.
     void readRunning()
-    // /setups?saved=<id>&to=<agentId> (the Add a machine dialog's link) opens the review of that saved setup with that machine ticked.
-    const review = savedSetupReviewRequest(location.search)
-    if (review) {
-      copying = review
-      history.replaceState(history.state, '', location.pathname + location.hash)
-    }
     await Promise.all([saved.load(), records.load(), terminalMachines().then((list) => { machines = list.length }, () => {})])
-    if (!picked && saved.known) chosen = firstSetupTab(fleet, saved.list.length, records.list.length)
+    if (!picked && saved.known) chosen = firstSetupTab(allowed, saved.list.length, records.list.length)
     settled = true
   }
 
   onMount(() => {
     const timer = setInterval(() => (now = Date.now()), 30_000)
-    if (!fleet) void records.load().then(() => (settled = true))
-    else void first()
+    if (!allowed) void records.load().then(() => (settled = true))
+    else {
+      // /setups?saved=<id>&to=<agentId> (the Add a machine dialog's link) opens the review of that saved setup with that machine ticked.
+      review = savedSetupReviewRequest(location.search)
+      if (review) history.replaceState(history.state, '', location.pathname + location.hash)
+      void first()
+    }
     return () => clearInterval(timer)
   })
 </script>
 
 <PageHeader title="Setups" lede="Your agents' settings, kept from one machine and ready for another.">
-  {#snippet actions()}{#if fleet}<button class="btn" type="button" onclick={() => openCopy({})}>Copy to other machines</button> <button class="btn primary" type="button" onclick={openSave}>Save a setup</button>{/if}{/snippet}
+  <!-- While it is unknown they hold their place unseen, so that nothing below moves when they arrive. -->
+  {#snippet actions()}{#if fleet || unknown}<button class="btn" class:unseen={unknown} type="button" onclick={() => openCopy({})}>Copy to other machines</button> <button class="btn primary" class:unseen={unknown} type="button" onclick={openSave}>Save a setup</button>{/if}{/snippet}
 </PageHeader>
 {#if canWrite && !accounts}<p class="muted">Copying a setup to other machines needs an account.</p>{/if}
-{#if terminalsOff}<p class="muted">Saved setups and recent copies need remote terminals, which are off on this server.</p>{/if}
-{#if copyRunning}<p class="notice"><span role="status">A setup copy is in progress.</span> <button class="btn" type="button" onclick={() => openCopy({})}>Open it</button></p>{/if}
+{#if off}<p class="muted">Saved setups and recent copies need remote terminals, which {needs[status?.reason ?? ''] ?? 'are off on this server'}.</p>{/if}
+{#if copyRunning && fleet}<p class="notice"><span role="status">A setup copy is in progress.</span> <button class="btn" type="button" onclick={() => openCopy({})}>Open it</button></p>{/if}
 {#if offered && added.length}<p class="notice"><span role="status">{addedNames} {added.length === 1 ? 'is new and has' : 'are new and have'} not had {offered.name} yet.</span> <button class="btn" type="button" onclick={() => openCopy({ saved: offered.id, to: added.map((machine) => machine.agentId) })}>Review<span class="vh"> {offered.name} on {addedNames}</span></button></p>{/if}
 {#if copying}<FleetSetup {timeZone} {dateFormat} saved={copying?.saved} to={copying?.to} open={copying?.batch} onclose={closedCopy} onsaved={wasSaved} />{/if}
 {#if saveOpen}<SaveSetup onclose={closeSave} {onsaved} {onfailed} oncopy={copySaved} />{/if}
@@ -403,7 +416,9 @@
 {/snippet}
 
 {#snippet body()}
-  {#if record && tab === 'command-line'}
+  {#if unknown}
+    <div class="reading"><Skeleton label="Loading setups…" shape="rows" count={3} /></div>
+  {:else if record && tab === 'command-line'}
     <CommandLineSetups records={records.list} open={record} {canWrite} {now} {timeZone} {dateFormat} {onerror} onchanged={() => void records.load()} />
   {:else}
     {#if read.error}
@@ -469,6 +484,7 @@
 {/if}
 
 <style>
+  .unseen { visibility: hidden; }
   .muted { color: var(--muted); overflow-wrap: anywhere; }
   .notice { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
   .notice span { min-width: 0; overflow-wrap: anywhere; }

@@ -889,7 +889,7 @@
     {/if}
   {:else if isSkillInsights}
     {#if authMode !== 'accounts' || !canWrite}<PageHeader group="Skills & tools" title="Sign in with a writer account to see skill insights."/>
-    {:else}{#await pages.SkillInsights()}<RouteSkeleton variant="cards"/>{:then {default: Page}}<Page/>{:catch}<PageLoadError/>{/await}{/if}
+    {:else}{#await pages.SkillInsights()}<RouteSkeleton variant="cards"/>{:then {default: Page}}<Page {timeZone} {dateFormat}/>{:catch}<PageLoadError/>{/await}{/if}
   {:else if isUsage}
     {#if authMode !== 'accounts'}
       <PageHeader group="Workspace" title="Usage needs an account." />

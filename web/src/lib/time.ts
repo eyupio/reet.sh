@@ -40,7 +40,8 @@ function figures(at: Date, timeZone: string): string {
 /** One absolute timestamp for a title: the person's date order and time zone, without seconds. */
 export function formatWhen(ts: number, timeZone = '', dateFormat = 'locale'): string {
   if (!ts) return ''
-  if (dateFormat === 'ymd') return figures(new Date(ts), timeZone)
+  // An impossible date falls through, and reads as it does in the other orders.
+  if (dateFormat === 'ymd' && !Number.isNaN(new Date(ts).getTime())) return figures(new Date(ts), timeZone)
   const options: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'short' }
   if (timeZone) options.timeZone = timeZone
   try {
@@ -55,8 +56,13 @@ export function formatWhen(ts: number, timeZone = '', dateFormat = 'locale'): st
 export function dayLabel(day: number | string, timeZone = '', dateFormat = 'locale', year = false, long = false): string {
   const at = new Date(day)
   if (Number.isNaN(at.getTime())) return String(day)
-  if (dateFormat === 'ymd' && year) return figures(at, timeZone).slice(0, 10)
-  const month = long && dateFormat !== 'ymd' ? 'long' : 'short'
+  if (dateFormat === 'ymd' && year) {
+    const date = figures(at, timeZone).slice(0, 10)
+    if (!long) return date
+    const weekday: Intl.DateTimeFormatOptions = { weekday: 'long' }
+    try { return `${at.toLocaleDateString('en-US', { ...weekday, timeZone: timeZone || undefined })} ${date}` } catch { return `${at.toLocaleDateString('en-US', weekday)} ${date}` }
+  }
+  const month = long ? 'long' : 'short'
   const options: Intl.DateTimeFormatOptions = { day: 'numeric', month, ...(month === 'long' ? { weekday: 'long' } : {}), ...(year ? { year: 'numeric' } : {}) }
   try { return at.toLocaleDateString(orderOf(dateFormat), { ...options, timeZone: timeZone || undefined }) } catch { return at.toLocaleDateString(orderOf(dateFormat), options) }
 }

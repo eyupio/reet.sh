@@ -125,16 +125,102 @@ const reachable = locator => locator.evaluate(node => { const box = node.getBoun
 const tiny = area => area.evaluate(root => [...root.querySelectorAll('*')].filter(node => node.getClientRects().length && !node.closest('.vh') && [...node.childNodes].some(child => child.nodeType === 3 && child.textContent.trim()) && parseFloat(getComputedStyle(node).fontSize) < 14).map(node => node.textContent.trim()))
 
 try {
-  // Remote terminals are off unless a server switches them on. Its fleet routes then refuse, and the status says why.
-  if (run('terminals off')) {
-    const refused = { status: 403, json: { error: 'remote terminals are disabled by the server; monitoring and local shells remain available' } }
-    const { context, page, errors, state } = await open({ terminalStatus: { configured: false, available: false, reason: 'disabled' }, routes: { ...routes(), '/api/v2/setup/saved': refused, '/api/v2/setup/fleet/batches': refused, '/api/v2/setup/fleet/batches/active': refused } })
-    await page.goto(`${base}/setups`)
-    await expect(panel(page).getByText(names[0], { exact: true })).toBeVisible()
-    await expect(page.getByText('Saved setups and recent copies need remote terminals, which are off on this server.', { exact: true })).toBeVisible()
+  // Remote terminals are off unless a server switches them on. Its fleet routes then refuse, and the status says why. Until
+  // it is known that they are on, the page draws nothing that needs them.
+  const refused = { status: 403, json: { error: 'remote terminals are disabled by the server; monitoring and local shells remain available' } }
+  const fleetPaths = ['/api/v2/setup/saved', '/api/v2/setup/fleet/batches', '/api/v2/setup/fleet/batches/active']
+  const fleetAll = answer => Object.fromEntries(fleetPaths.map(path => [path, answer]))
+  const needs = 'Saved setups and recent copies need remote terminals, which '
+  const stopped = { configured: false, available: false, reason: 'disabled' }
+  const noFleet = async page => {
     await expect(page.getByRole('tab')).toHaveCount(0)
-    await expect(page.getByRole('alert')).toHaveCount(0)
     for (const name of ['Save a setup', 'Copy to other machines']) await expect(page.getByRole('button', { name })).toHaveCount(0)
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+  }
+  const offPage = async (page, why) => {
+    await expect(panel(page).getByText(names[0], { exact: true })).toBeVisible()
+    await expect(page.getByText(needs + why, { exact: true })).toBeVisible()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    await expect(page.locator('.toast')).toHaveCount(0)
+    await noFleet(page)
+  }
+
+  if (run('terminals off')) {
+    for (const [reason, why] of [['disabled', 'are off on this server.'], ['https_required', 'need an HTTPS public URL on this server.']]) {
+      const { context, page, errors } = await open({ terminalStatus: { configured: reason !== 'disabled', available: false, reason }, routes: { ...routes(), ...fleetAll(refused) } })
+      // A link that reviews a saved setup opens nothing here, and the address does not keep it.
+      await page.goto(`${base}/setups?saved=s1&to=a-studio`)
+      await offPage(page, why)
+      await expect(page).toHaveURL(`${base}/setups`)
+      expect(errors).toEqual([])
+      await context.close()
+    }
+  }
+
+  if (run('status held, terminals off')) {
+    const held = gate()
+    let refusals = 0
+    const { context, page, errors } = await open({ routes: { ...routes(), ...fleetAll(() => (refusals++, refused)), '/api/v2/terminal/status': async () => { await held.wait; return stopped } } })
+    await page.goto(`${base}/setups?saved=s1&to=a-studio`)
+    await expect.poll(() => refusals).toBe(3)
+    await expect(page.getByText('Loading setups…')).toBeAttached()
+    await noFleet(page)
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    await expect(page).toHaveURL(`${base}/setups`)
+    held.open()
+    await offPage(page, 'are off on this server.')
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  if (run('status held, terminals on')) {
+    const status = gate(), reads = gate()
+    let asked = 0
+    const { context, page, errors } = await open({ routes: { ...routes(), ...fleetAll(async request => {
+      asked++
+      await reads.wait
+      const path = new URL(request.url()).pathname
+      return { json: path.endsWith('saved') ? { saved: [] } : path.endsWith('batches') ? { batches: [] } : null }
+    }), '/api/v2/terminal/status': async () => { await status.wait; return active } } })
+    await page.goto(`${base}/setups`)
+    // The reads do not wait for the status.
+    await expect.poll(() => asked).toBe(3)
+    await expect(page.getByText('Loading setups…')).toBeAttached()
+    await noFleet(page)
+    // What is under the header does not move when the buttons arrive, on a phone either.
+    await page.setViewportSize({ width: 390, height: 844 })
+    const before = (await panel(page).boundingBox()).y
+    status.open()
+    await expect(page.getByRole('tab')).toHaveCount(3)
+    await expect(page.getByRole('button', { name: 'Save a setup', exact: true }).first()).toBeVisible()
+    expect((await panel(page).boundingBox()).y).toBe(before)
+    reads.open()
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // No status in ten seconds counts as on: a read that answers says so sooner, and refused reads say what failed.
+  if (run('status never answers')) {
+    const never = () => new Promise(() => {})
+    const on = await open({ routes: { ...routes(), '/api/v2/terminal/status': never } })
+    await on.page.goto(`${base}/setups`)
+    await expect(on.page.getByRole('tab')).toHaveCount(3)
+    await on.context.close()
+    const off = await open({ routes: { ...routes(), ...fleetAll(refused), '/api/v2/terminal/status': never } })
+    await off.page.goto(`${base}/setups?tab=saved`)
+    await expect(off.page.getByText('Loading setups…')).toBeAttached()
+    await noFleet(off.page)
+    await expect(off.page.getByRole('tab')).toHaveCount(3, { timeout: 15_000 })
+    await expect(off.page.getByRole('alert')).toContainText('disabled by the server')
+    await off.context.close()
+  }
+
+  if (run('status fails')) {
+    const { context, page, errors } = await open({ routes: { ...routes(), ...fleetAll(refused), '/api/v2/terminal/status': { status: 500, json: { error: 'down' } } } })
+    await page.goto(`${base}/setups?tab=saved`)
+    await expect(page.getByRole('tab')).toHaveCount(3)
+    await expect(page.getByRole('alert')).toContainText('disabled by the server')
+    await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible()
     expect(errors).toEqual([])
     await context.close()
   }

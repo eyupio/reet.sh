@@ -22,7 +22,7 @@ const outcome={id:'e'.repeat(32),revision:1,objective:'Polish the project settin
 try{
  for(const [width,theme]of[[1440,'light'],[390,'dark']]){
   const choices=[],lostSends=[];let system={skills:[unslop,review,...Array.from({length:23},(_,i)=>({...review,id:`builtin:guide-${i}`,name:`Stage guidance ${i+1}`}))],defaults:[unslop,review],version:1}
-  const w=await openWorkspace(browser,{width,height:1000,theme,touch:width<500,terminalStatus:active,terminalMachines:[machine],routes:{
+  const w=await openWorkspace(browser,{width,height:1000,theme,touch:width<500,dateFormat:'ymd',terminalStatus:active,terminalMachines:[machine],routes:{
    '/api/v2/skill-buddy/insights':{records,limit:500,retentionDays:90,sessionUsage:{s1:{reported:true,inputTokens:1000,outputTokens:200,cachedTokens:500}}},
    '/api/admin/status':status,
    '/api/v2/admin/system-skills':r=>{if(r.method()==='PUT'){const body=r.postDataJSON();choices.push(body);system={...system,version:system.version+1,skills:system.skills.map(s=>s.id===body.skill.id?body.skill:s)}}return system},
@@ -53,6 +53,12 @@ try{
   await expect(w.page.getByRole('heading',{name:'Skill insights',exact:true})).toBeVisible()
   await expect(w.page.getByRole('heading',{name:'Skills you reach for'})).toBeVisible()
   await expect(w.page.locator('.receipt')).toHaveCount(12)
+  // Its words in the accent colour can be read on their card, and its times are written as the profile says.
+  const faint=await w.page.evaluate(()=>{const rgb=c=>c.match(/[\d.]+/g).slice(0,3).map(Number),light=c=>rgb(c).map(v=>(v/=255)<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0)
+   return [...document.querySelectorAll('.insights .eyebrow, .panel > a')].map(el=>{let on=el;while(getComputedStyle(on).backgroundColor==='rgba(0, 0, 0, 0)')on=on.parentElement
+    const [a,b]=[light(getComputedStyle(el).color),light(getComputedStyle(on).backgroundColor)].sort((x,y)=>y-x);return [el.textContent.trim(),Math.round((a+.05)/(b+.05)*100)/100]}).filter(([,ratio])=>ratio<4.5)})
+  expect(faint).toEqual([])
+  await expect(w.page.locator('.receipt-state small').first()).toHaveText(/^\d{4}-\d\d-\d\d \d\d:\d\d$/)
   // It is in Skills & tools, and its content starts and ends where the header does.
   await expect(w.page.getByRole('navigation',{name:'Skills & tools',exact:true})).toBeVisible()
   const [head,body]=await Promise.all(['.page-head','.insights'].map(at=>w.page.locator(at).boundingBox()))

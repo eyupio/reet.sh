@@ -43,9 +43,11 @@ test('year, month, day is written in figures, with English words for a day that 
   assert.equal(dayLabel(at, 'UTC', 'ymd'), 'Nov 3')
   assert.equal(dayLabel('2026-11-27', 'UTC', 'ymd', true), '2026-11-27')
   assert.equal(dayLabel(Date.UTC(2026, 10, 3, 2), 'America/New_York', 'ymd', true), '2026-11-02')
-  // The long form is a heading over a day's events: figures when it says the year, words when it does not.
-  assert.equal(dayLabel(at, 'UTC', 'ymd', true, true), '2026-11-03')
-  assert.equal(dayLabel(at, 'UTC', 'ymd', false, true), 'Nov 3')
+  // The long form is a heading over a day's events, which keeps its weekday.
+  assert.equal(dayLabel(at, 'UTC', 'ymd', true, true), 'Tuesday 2026-11-03')
+  assert.equal(dayLabel(at, 'UTC', 'ymd', false, true), 'Tuesday, November 3')
+  assert.equal(dayLabel(Date.UTC(2026, 10, 3, 2), 'America/New_York', 'ymd', true, true), 'Monday 2026-11-02')
+  assert.match(dayLabel(at, 'Not/AZone', 'ymd', true, true), /^(Tuesday|Wednesday) 2026-11-0[34]$/)
   assert.equal(dayLabel('', 'UTC', 'ymd', true), '')
   assert.match(formatWhen(at, 'Not/AZone', 'ymd'), /^2026-11-0[34] \d\d:\d\d$/)
   assert.match(dayLabel(at, 'Not/AZone', 'ymd', true), /^2026-11-0[34]$/)
@@ -58,5 +60,12 @@ test('the other orders read as they did, with and without the year and the time'
     assert.equal(dayLabel(at, 'UTC', order), new Date(at).toLocaleDateString(locale, { timeZone: 'UTC', day: 'numeric', month: 'short' }))
     assert.equal(dayLabel(at, 'UTC', order, true), new Date(at).toLocaleDateString(locale, { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' }))
     assert.equal(dayLabel(at, 'UTC', order, false, true), new Date(at).toLocaleDateString(locale, { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' }))
+  }
+})
+
+test('an impossible date reads the same in every order, and throws in none', () => {
+  for (const order of ['locale', 'dmy', 'mdy', 'ymd']) {
+    assert.equal(formatWhen(1e20, 'UTC', order), 'Invalid Date', order)
+    assert.equal(dayLabel('not a day', 'UTC', order, true, true), 'not a day', order)
   }
 })

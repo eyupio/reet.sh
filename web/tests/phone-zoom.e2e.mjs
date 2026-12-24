@@ -89,7 +89,7 @@ const SCREENS = [
  {name:'machine focus page', path:`/machines?machine=${LONGHOST}`},
  {name:'sync', path:'/sync'},
  {name:'skills', path:'/skills'},
- {name:'setups', path:'/profiles'},
+ {name:'setups', path:'/profiles', action:async page => { await page.getByRole('tab', {name:/^Saved setups/}).waitFor({timeout:3000}) }},
  {name:'setup record', path:'/profiles?tab=command-line&profile=laptop-claude'},
  {name:'lists (shared)', path:'/shared'},
  {name:'list page', path:'/lists/7'},

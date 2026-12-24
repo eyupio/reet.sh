@@ -67,13 +67,15 @@ or a real phone, and a screen reader. No Go code changed, so the Go suite was no
 
 - **Skill insights** says Skills & tools and is as wide as its header. Its two text links are 44 px on coarse pointers.
 - **Year, month, day** was written with Swedish words ("3 nov. 2026"). `time.ts` now writes `2026-11-03 14:05`,
-  `2026-11-03`, and `Nov 3` for a day without its year; the preview in Personal settings and Activity's day headings use
-  the same rule. So in this order an Activity heading in the current year reads `Nov 3`, without a weekday. The other
-  orders are unchanged.
-- **Setups with remote terminals off** (the default) opened on Saved setups with an error: every fleet route answers 403
-  then. The page reads `/api/v2/terminal/status` first and, when terminals are unavailable, shows the command line's setups
-  with no tabs or buttons and one sentence saying what the rest needs. The browser suites that open Setups now say their
-  server has terminals on.
+  `2026-11-03`, and `Nov 3` for a day without its year, as on the chart's axis; the preview in Personal settings uses the
+  same rule. An Activity heading keeps its weekday: `Tuesday, November 3`, or `Tuesday 2026-11-03` in another year. The
+  other orders are unchanged.
+- **Setups with remote terminals unavailable** (off by default, or no HTTPS public URL) opened on Saved setups with an
+  error: every fleet route answers 403 then. The page asks `/api/v2/terminal/status` as it starts the other reads, and
+  draws no tabs, buttons or dialogs until it is known that terminals are on (the status says so, or a fleet read answers).
+  When they are not, it shows the command line's setups and one sentence saying what the rest needs, and a saved setup's
+  review link is dropped from the address. A status that fails or takes over 10 s counts as on. The browser suites that
+  look at the tabbed page answer the status as available; without that the shared mock says terminals are off.
 - The Activity case in `navigation.e2e.mjs` failed just after midnight; its page's clock is pinned to midday.
 - **Left as it is:** on a phone, the foot of Save a setup grows with a refusal and can cover the chosen machine's row.
   Clearing it needs the row scrolled once the message is in, not CSS alone.
@@ -83,4 +85,5 @@ or a real phone, and a screen reader. No Go code changed, so the Go suite was no
 `loading-width`, `phone-zoom` and `phone-dialogs`. Lists, one list, Setups, Usage, Cline usage and Skill insights were
 looked at 1440 px and 390 px, light and dark, against made-up answers, and each one's main control was reached by Tab.
 No Go code changed, so the Go tests were not run. Not checked: a real controller, Safari, Firefox, a real phone or a
-screen reader. Skill insights still writes its receipt times in the device's own format, not the profile's.
+screen reader. Skill insights' receipt times are
+now written in the profile's order and zone, and its accent words use `--accent-text` (6.4 to 1 on the dark card, was 2.7).

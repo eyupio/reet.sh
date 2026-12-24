@@ -130,5 +130,19 @@ try {
    } finally { await context.close() }
   }
  }
+ // A link opens the session it names whatever machine it says: a Factory link names the VM's host, and a Usage link none.
+ for (const [path, id, agentId, title] of [
+  ['/sessions?agent=m-studio&session=sv1', 'sv1', 'vmagent1', 'Fix the importer'],
+  ['/sessions?session=sh1', 'sh1', 'm-studio', 'Review the store'],
+ ]) {
+  const {page, context, errors} = await open({width:1440, theme:'light', path})
+  try {
+   await expect(page.locator('.pane')).toHaveAttribute('data-connection-state','live')
+   await expect(page.locator('.session-screen .head')).toContainText(title)
+   await expect(page.getByText('This session has ended')).toHaveCount(0)
+   await expect(page).toHaveURL(url => url.searchParams.get('agent') === agentId && url.searchParams.get('session') === id)
+   expect(errors).toEqual([])
+  } finally { await context.close() }
+ }
  console.log('vm-session: ok')
 } finally { await browser.close() }

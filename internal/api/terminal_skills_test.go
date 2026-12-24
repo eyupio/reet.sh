@@ -499,6 +499,49 @@ func TestMachineSkillsNamesActiveSkillsTheAgentCannotLoadThere(t *testing.T) {
 	}
 }
 
+// A VM sends no inventory, so its list is what its skills report has in place.
+func TestAVMsSkillsAreTheOnesItReported(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	items := map[string]string{}
+	for _, name := range []string{"alpha", "beta", "delta", "gamma"} {
+		items[name] = strings.TrimPrefix(librarySkillWithFiles(t, f.st, f.uid, name, "Do it."), "library:")
+	}
+	if err := f.st.SetSkillStatusFor(f.uid, []string{items["gamma"]}, store.SkillArchived, time.Now().Add(-2*store.SkillGrace)); err != nil {
+		t.Fatal(err)
+	}
+	// What the machine under the VM has is not the VM's.
+	installOnMachine(t, f, f.agent.Host, "opencode", "beta")
+	vm := enrolTestVM(t, f.st, f.uid, f.agent.ID)
+	list := func() (got []string, out SessionSkills) {
+		t.Helper()
+		code, _, raw := f.do(t, f.cookie, "GET", "/api/v2/machines/"+vm.ID+"/skills?tool=opencode&chat=1", nil)
+		if err := json.Unmarshal([]byte(raw), &out); code != 200 || err != nil {
+			t.Fatal(code, err, raw)
+		}
+		for _, sk := range out.Skills {
+			got = append(got, fmt.Sprintf("%s native=%v agent=%s item=%v %q", sk.Name, sk.Native, sk.Agent, sk.LibraryItem == items[sk.Name], sk.Invocation))
+		}
+		return got, out
+	}
+	if got, out := list(); len(got) != 0 || out.MachineSeen != 0 || fmt.Sprint(out.Missing) != "[alpha beta delta]" {
+		t.Fatalf("before its first report: %v %+v", got, out)
+	}
+	entry := func(folder, name, state string) store.SkillReportEntry {
+		return store.SkillReportEntry{Folder: folder, Name: name, State: state, Digest: strings.Repeat("a", 64)}
+	}
+	const own, shared = "~/.config/opencode/skills", "~/.agents/skills"
+	if err := f.st.RecordSkillReportFor(f.uid, vm.ID, store.SkillReport{Version: "v1", Entries: []store.SkillReportEntry{
+		entry(shared, "alpha", "installed"), entry(own, "alpha", "edited"), entry(shared, "beta", "installed"), entry(own, "delta", "failed"), entry(own, "gamma", "installed"),
+	}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	got, out := list()
+	want := []string{`alpha native=true agent=opencode item=true "Use the alpha skill: about alpha."`, `beta native=false agent=agents item=true ""`}
+	if !slices.Equal(got, want) || out.MachineSeen == 0 || out.Host != vm.Host || fmt.Sprint(out.Missing) != "[beta delta]" {
+		t.Fatalf("got %q missing %v\nwant %q", got, out.Missing, want)
+	}
+}
+
 func TestMachineSkillsCarriesTheNoteForTheChosenAgent(t *testing.T) {
 	f := launchAPIFixture(t, chatCaps())
 	path := "/api/v2/machines/" + f.agent.ID + "/skills?tool=opencode"

@@ -395,6 +395,19 @@ func (s *server) sessionSkillsFor(uid int64, tool string, structured bool, agent
 	if err != nil {
 		return SessionSkills{}, err
 	}
+	now := time.Now()
+	page, err := s.st.SkillsPageFor(uid, store.SkillActive, now)
+	if err != nil {
+		return SessionSkills{}, err
+	}
+	// Except for a VM, which sends no inventory: its skills report says.
+	vm, seen, copies, err := s.st.VMSkillsFor(uid, host)
+	if err != nil {
+		return SessionSkills{}, err
+	}
+	if vm {
+		skills = reportedSkills(page.Skills, copies, host, seen)
+	}
 	news, err := s.st.NewOnMachinesFor(uid)
 	if err != nil {
 		return SessionSkills{}, err
@@ -416,12 +429,7 @@ func (s *server) sessionSkillsFor(uid int64, tool string, structured bool, agent
 	reads, note := sessionReads(tool, structured, agyVersion)
 	out := buildSessionSkills(reads, host, dir, agentID, activeOnly(skills), news, projects...)
 	out.Note = note
-	now := time.Now()
 	desired, err := s.st.DesiredSkillsFor(uid, now)
-	if err != nil {
-		return SessionSkills{}, err
-	}
-	page, err := s.st.SkillsPageFor(uid, store.SkillActive, now)
 	if err != nil {
 		return SessionSkills{}, err
 	}
@@ -456,6 +464,22 @@ func (s *server) sessionSkillsFor(uid int64, tool string, structured bool, agent
 		}
 	}
 	return out, nil
+}
+
+// reportedSkills are the library skills in rows with the copies of each that a
+// VM on host, last heard from at seen, reported, as an inventory would list them.
+func reportedSkills(rows []store.SkillPageRow, copies []store.SkillReportEntry, host string, seen int64) []store.Skill {
+	var out []store.Skill
+	for _, row := range rows {
+		sk := store.Skill{ID: cmp.Or(row.ShelfID, row.ID), Name: row.Name, Description: row.Description, LibraryItemID: row.ID}
+		for _, c := range copies {
+			if strings.EqualFold(c.Name, row.Name) {
+				sk.Environments = append(sk.Environments, store.Environment{Agent: newSkillFolderAgents[c.Folder], Host: host, LastSeen: seen})
+			}
+		}
+		out = append(out, sk)
+	}
+	return out
 }
 
 // activeOnly drops the skills whose library item is Archived: they are coming

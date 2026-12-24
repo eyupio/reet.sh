@@ -19,3 +19,6 @@ both buttons are the same in light and dark, including the white label.
 test could not run here because Chromium is not installed and its download is blocked in this environment.
 
 **Not checked:** light and dark screenshots by eye, a real controller, or the live browser preview.
+
+**Follow-up.** The browser test read the colours while their transition was still running, so it failed in CI. It now waits for
+the finished orange first, and passed three times in a row.

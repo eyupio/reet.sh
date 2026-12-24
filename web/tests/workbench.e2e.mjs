@@ -140,6 +140,9 @@ try {
       const agent = start.getByRole('button', { name: 'Work with an agent', exact: true })
       const factory = start.getByRole('button', { name: 'Deliver a change', exact: true })
       const paint = button => button.evaluate(el => { const s = getComputedStyle(el); return { background: s.backgroundColor, ink: s.color, outline: s.outlineColor } })
+      // Dismissing the guide turns both buttons orange over a short transition, so wait for it to finish.
+      await expect(agent).toHaveCSS('background-color', 'rgb(184, 66, 22)')
+      await expect(factory).toHaveCSS('background-color', 'rgb(184, 66, 22)')
       const restAgent = await paint(agent), restFactory = await paint(factory)
       expect(restFactory.background).toBe(restAgent.background)
       expect(restFactory.background).toBe('rgb(184, 66, 22)')

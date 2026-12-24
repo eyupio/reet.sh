@@ -50,7 +50,7 @@ export type JoinView = { stage: JoinStage; label: string; detail: string; canUse
 /** What was already reporting under the name: connector ids, and the newest complete supported scan (0 if none). */
 export type JoinBaseline = { agentIds: string[]; scannedAt: number } | null
 
-/** A complete scan is enough in modes without automatic skill changes. Existing sync waits for its own report. */
+/** A complete scan is enough in modes without automatic skill changes. One that follows the library waits for its own report. */
 export function joinSyncState(view: JoinView, skills: import('./api').SyncSkills | null = null): JoinView {
   if (view.stage !== 'ready') return view
   const reports = skills?.machines.filter(item => view.connectorIds?.includes(item.agentId)) ?? []

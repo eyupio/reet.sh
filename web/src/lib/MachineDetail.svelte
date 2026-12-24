@@ -227,7 +227,7 @@
         {#if machine.aliases?.length}<div><dt>Also known as</dt><dd>{machine.aliases.join(', ')}</dd></div>{/if}
       </dl>
     {:else if tab === 'skills'}
-      <MachineSkillsReview {groups} agentId={agent?.id} host={machine.host} policy={agent?.skillPolicy} {canWrite} {accounts} {onpolicy} {report} {timeZone} {dateFormat} {oncopy} />
+      <MachineSkillsReview {groups} agentId={agent?.id} host={machine.host} policy={agent?.skillPolicy} hostsVMs={vms.length > 0} {canWrite} {accounts} {onpolicy} {report} {timeZone} {dateFormat} {oncopy} />
     {:else}
       {#if !updateWaits}{@render updater()}{/if}
       <ul class="agents" aria-label={`Agents on ${machine.host}`}>

@@ -51,7 +51,7 @@ func Commands() []Command {
 		{Name: "agent", Title: "Agent", Summary: "Enroll a machine and manage its local agent", Group: "Machines & access", Args: []string{"agent"}, Expand: true, Children: []Command{
 			{Name: "agent enroll", Title: "Connect machine", Summary: "Enroll with a controller", Group: "Machines & access", Args: []string{"agent", "enroll"}},
 			{Name: "agent status", Title: "Agent status", Summary: "This machine's enrollment and daemon", Group: "Machines & access", Args: []string{"agent", "status"}},
-			{Name: "agent run", Title: "Run the agent", Summary: "Report this machine's skills and follow your library; backgrounds by default", Args: []string{"agent", "run"}},
+			{Name: "agent run", Title: "Run the agent", Summary: "Report this machine's skills, and follow your library if it is set to; backgrounds by default", Args: []string{"agent", "run"}},
 			{Name: "agent start", Title: "Start the agent", Summary: "Start the background agent", Args: []string{"agent", "start"}},
 			{Name: "agent stop", Title: "Stop the agent", Summary: "Stop the background agent", Args: []string{"agent", "stop"}},
 			{Name: "agent restart", Title: "Restart the agent", Summary: "Restart the background agent", Args: []string{"agent", "restart"}},
@@ -119,7 +119,7 @@ func Reference(out io.Writer) {
 			fmt.Fprintln(out)
 		}
 	}
-	fmt.Fprint(out, "`reet init` and `reet update` alias `install` and `upgrade`.\n\n`reet sync` and `reet agent library-import` are removed. Every connected machine\nfollows your library, and a skill found on a machine appears on the Skills page\nunder New on a machine. Running either one prints a line saying what replaced it.\n\nThe old dashboard is removed. `reet tui` is not a command. The legacy `--tui`\nflag runs the selected CLI command and offers a return home. It does not create\na second implementation of that command.\n")
+	fmt.Fprint(out, "`reet init` and `reet update` alias `install` and `upgrade`.\n\n`reet sync` and `reet agent library-import` are removed. Machines that follow your\nlibrary keep up by themselves, and a skill found on one of them appears on the\nSkills page under New on a machine. Running either one prints a line saying what\nreplaced it.\n\nThe old dashboard is removed. `reet tui` is not a command. The legacy `--tui`\nflag runs the selected CLI command and offers a return home. It does not create\na second implementation of that command.\n")
 }
 
 // details are kept apart from the catalog so a command's one-line summary stays

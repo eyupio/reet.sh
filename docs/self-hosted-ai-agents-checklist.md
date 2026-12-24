@@ -68,9 +68,9 @@ A process starting is not proof of sign-in or useful progress. Read the terminal
 - [ ] Start with ordinary agent approvals.
 - [ ] Use separate worktrees for concurrent terminal tasks where supported.
 - [ ] Review diffs and run the project’s checks.
-- [ ] Inspect skill-sync previews before approving applies.
+- [ ] Read what **Follow library** would change on a machine before you choose it.
 
-For an explicit skill preview, use **Advanced sync**. The simpler **Sync now** action can install and replace skills automatically, and **Keep synced** maintains the selection on later polls. Enable those flows only where you want that behavior. The destination machine returns a concrete plan, and local remote-apply consent is a separate gate. Keep the distinction between your library, desired selections and installed files clear.
+A new machine starts in **Scan only**, which changes no skills. **Follow library**, on its **Skills** tab in **Machines**, says first how many skills it would add and names the ones it would replace or take off. After that, the machine installs your Active skills and takes off your Archived ones by itself, so choose it only where you want that. `reet agent allow-apply on`, run on the machine, is a separate gate: without it nothing there changes. Keep the distinction between your library, each machine's skill mode and the installed files clear.
 
 [Sync skills between machines](sync-skills-between-machines.md) is a good first trial of that flow.
 

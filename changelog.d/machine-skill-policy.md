@@ -1,1 +1,1 @@
-- New machines start in Scan only. Set a machine's skill mode under its skill review. Backup only uses reviewed private copies; Follow Core saves a preference without applying changes. Existing sync is left in place unless switched.
+- New machines start in Scan only. Choose a machine's skill mode on its Skills tab. Backup only uses reviewed private copies; Follow Core saves a preference without applying changes. A machine that already followed your library keeps doing so unless switched.

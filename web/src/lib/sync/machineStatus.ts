@@ -13,7 +13,10 @@ export function machineSkillStatus(machine: Pick<Machine, 'host'>, skills: SyncS
   }
   if (!report) return { tone: 'attention', label: 'Skill sync not confirmed', detail: 'Open Sync to check the connection and skill reports.' }
   const detail = `${skills!.active} Active ${skills!.active === 1 ? 'skill follows' : 'skills follow'} your library.`
-  if (lockedSays && ['installing', 'removing', 'updating', 'blocked'].includes(report.state)) return { tone: 'setup', label: lockedSays, detail }
+  // Saved a moment ago: this report is still from the mode before. The next read has the server's word on it.
+  const justSaved = policy === 'legacy' && ['scan-only', 'backup-only', 'follow-core'].includes(report.state)
+  if (lockedSays && (justSaved || ['installing', 'removing', 'updating', 'blocked'].includes(report.state))) return { tone: 'setup', label: lockedSays, detail }
+  if (justSaved) return { tone: 'setup', label: 'Follow library', detail: 'Starts at the next check-in.' }
   switch (report.state) {
     case 'ok': return { tone: 'synced', label: 'Skills in sync', detail }
     case 'installing': case 'removing': case 'updating':

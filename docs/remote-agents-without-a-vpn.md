@@ -49,7 +49,7 @@ reet agent enroll --env home-lab --allow-apply
 reet agent run
 ```
 
-`--allow-apply` is optional. It lets reet install and remove skills on this machine so it follows your library. Without it, the machine still reports its skills and nothing on it is changed.
+`--allow-apply` is optional. It lets reet install and remove skills on this machine. A new machine starts in Scan only, so nothing changes until you choose **Follow library** on its **Skills** tab in **Machines**. Without it, the machine still reports its skills and nothing on it is changed.
 
 Run `reet agent run` under the machine's normal process supervisor if it should survive logout. `reet agent status` shows whether it is reporting.
 
@@ -68,7 +68,7 @@ reet.sh is not a general network tunnel. It carries the controller's own protoco
 
 - Use HTTPS for the controller. A controller on plain HTTP exposes tokens and session data.
 - Give each machine its own enrolment and personal token. Do not copy `~/.config/reet/agent.json` between machines.
-- Turn on `--allow-apply` only where you want remote plans to write files.
+- Turn on `--allow-apply` only where you want reet to install and remove skills.
 - Revoke an old enrolment before re-enrolling the same machine with a replacement configuration.
 - Keep the controller's `data/` folder as private as the machines. It holds the SQLite database and the instance's files.
 - A browser terminal keeps the OS account's normal permissions, including `sudo` where that account has it. Use a dedicated account for agent work.

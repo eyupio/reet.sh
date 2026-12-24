@@ -61,9 +61,9 @@ func TestRemovedSkillCommandsNameTheirReplacement(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"sync"}, "reet sync has been removed. Every connected machine now follows your library: archive or restore skills on the Skills page, and machines follow."},
+		{[]string{"sync"}, "reet sync has been removed. Archive or restore skills on the Skills page, and machines that follow your library keep up."},
 		{[]string{"sync", "--apply", "--target", "abc"}, "reet sync has been removed."},
-		{[]string{"agent", "library-import"}, "reet agent library-import has been removed. Skills found on a machine now appear on the Skills page under New on a machine, where you keep or archive them."},
+		{[]string{"agent", "library-import"}, "reet agent library-import has been removed. Skills found on a machine that follows your library appear on the Skills page under New on a machine, where you keep or archive them."},
 		{[]string{"agent", "library-import", "--folder", "/tmp/skills"}, "reet agent library-import has been removed."},
 	} {
 		cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestCLIProbe$", "--"}, tc.args...)...)

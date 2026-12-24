@@ -55,7 +55,7 @@ You return to the client without copying a secret. The connection appears under 
 - **Read only** can search your skills and personal notes, tags, inventories, lists you can access, machines and recent activity.
 - **Read & manage** can also add, edit and remove skills and notes, edit tags, create personal lists and add list skills.
 
-Broader permissions require a new approval in the client. A connection cannot read another person's private skills, manage credentials, passwords, administration, backups or list sharing, or execute skills. A skill it adds or makes Active is installed on every connected machine.
+Broader permissions require a new approval in the client. A connection cannot read another person's private skills, manage credentials, passwords, administration, backups or list sharing, or execute skills. A skill it adds or makes Active is installed on every machine that follows your library.
 
 ## 4. Check it works
 

@@ -440,7 +440,10 @@
             {/if}
           </div>
         {/if}
-        <label class="check"><input type="checkbox" bind:checked={allowApply} /> Keep my shared skill library synced on this machine</label>
+        <div>
+          <label class="check"><input type="checkbox" bind:checked={allowApply} aria-describedby="allow-apply-hint" /> Let reet change skills on this machine</label>
+          <p class="hint" id="allow-apply-hint">It starts in Scan only, so nothing changes yet. Choose Follow library on its Skills tab in Machines.</p>
+        </div>
         <div class="command">
           <div class="command-copy"><span>Enrol and connect</span><CopyButton text={enroll} label="Copy enrolment command" compact /></div>
           <pre>{enroll}</pre>

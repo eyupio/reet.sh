@@ -9,7 +9,7 @@ const dataUrl = code => `data:text/javascript;base64,${Buffer.from(code).toStrin
 const install = dataUrl(compile('../install.ts'))
 const skills = dataUrl(compile('../skills/skillsPage.ts').replace(/(['"])\.\.\/install\1/, JSON.stringify(install)))
 const page = await import(dataUrl(compile('./syncPage.ts').replace(/(['"])\.\.\/skills\/skillsPage\1/, JSON.stringify(skills))))
-const { ago, groupActivity, activityText, machineLine, pageSentence, ledeText, reachText, copyKindLabel, copyDiffText, differingOwnCopy } = page
+const { activeGo, ago, groupActivity, activityText, machineLine, pageSentence, ledeText, reachText, copyKindLabel, copyDiffText, differingOwnCopy } = page
 
 const now = Date.UTC(2026, 10, 19, 12, 0, 0)
 const min = 60_000, hour = 60 * min, day = 24 * hour
@@ -28,8 +28,8 @@ test('ago is short and plain', () => {
 
 test('the page says one sentence', () => {
   assert.equal(pageSentence(work(), 3), 'Everything is in sync.')
-  assert.equal(pageSentence(work(), 3, 3), 'No machines use Existing sync.')
-  assert.equal(pageSentence(work(), 3, 2), 'Existing sync is up to date.')
+  assert.equal(pageSentence(work(), 3, 3), 'No machine follows your library.')
+  assert.equal(pageSentence(work(), 3, 2), 'The machines that follow your library are up to date.')
   assert.equal(pageSentence(work({ failed: 1 }), 3), '1 machine needs a look.')
   assert.equal(pageSentence(work({ installing: 2, updating: 2 }), 3), 'Installing on 2 machines…')
   assert.equal(pageSentence(work({ needsUpdate: 1, needsUpdateHost: 'old-mac' }), 3), 'Update reet on old-mac to keep its skills in sync.')
@@ -38,8 +38,12 @@ test('the page says one sentence', () => {
 })
 
 test('the lede counts the Active skills and names a paused machine', () => {
-  assert.equal(ledeText(118, work()), "Your 118 Active skills go onto machines using Existing sync. Archived ones come off those machines.")
-  assert.equal(ledeText(1, work({ paused: 1, pausedHost: 'build-box' })), "Your 1 Active skill goes onto machines using Existing sync. Archived ones come off those machines. Sync is paused on build-box, so reet leaves its skills as they are.")
+  assert.equal(ledeText(118, work()), "Your 118 Active skills go onto machines that follow your library. Archived ones come off those machines.")
+  assert.equal(ledeText(1, work({ paused: 1, pausedHost: 'build-box' })), "Your 1 Active skill goes onto machines that follow your library. Archived ones come off those machines. Sync is paused on build-box, so reet leaves its skills as they are.")
+  // The same count ends the lede when no machine follows; a new library has none to count.
+  assert.equal(activeGo(118), '118 Active skills go')
+  assert.equal(activeGo(1), '1 Active skill goes')
+  assert.equal(activeGo(0), 'Active skills go')
 })
 
 test('each machine has a line for its state', () => {

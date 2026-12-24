@@ -18,7 +18,7 @@ const patch = {
   liked: z.boolean().optional().describe('Like or unlike this skill.'),
   notes: z.string().max(20_000).optional().describe('Personal notes. Replaces existing notes; empty string clears them.'),
 };
-// A library skill is Active, on every machine that follows the library, or Archived, kept in reet and on no machine.
+// A library skill is Active, on every machine that follows the library, or Archived, kept in reet and off those machines.
 const status = z.enum(['active', 'archived']);
 const compactFields = ['id', 'name', 'source', 'sourceType', 'status', 'liked', 'tags', 'environment_count'] as const;
 const skillOrItemId = id.describe('The skill’s ID from reet_list_skills, or its library ID from reet_list_archived.');
@@ -242,11 +242,11 @@ export function createServer(client: ReetClient, forwarder?: MCPForwarder): McpS
     confirm: confirmed,
   }, factoryConnectionRequired, { write: true, destructive: true });
 
-  tool('list_skills', 'Search your skills', 'Search your skills’ names, IDs, descriptions and notes. A skill with no shelf entry, such as one written in reet and never published, is listed by its library id. Each skill’s status is active (on every machine that follows the library) or archived (kept in reet and taken off every machine). Filters combine with AND; #tag syntax is supported by q. compact=true returns only id, name, source, sourceType, status, liked, tags and environment_count; use it to page a large library. Does not change anything. Example: {status:"archived",compact:true,limit:100}.', {
+  tool('list_skills', 'Search your skills', 'Search your skills’ names, IDs, descriptions and notes. A skill with no shelf entry, such as one written in reet and never published, is listed by its library id. Each skill’s status is active (on every machine that follows the library) or archived (kept in reet and taken off those machines). Filters combine with AND; #tag syntax is supported by q. compact=true returns only id, name, source, sourceType, status, liked, tags and environment_count; use it to page a large library. Does not change anything. Example: {status:"archived",compact:true,limit:100}.', {
     ...pagination,
     q: z.string().max(500).optional().describe('Search text, e.g. testing #development.'),
     tab: z.enum(['all', 'liked']).optional().describe('Optional flag filter.'),
-    status: status.optional().describe('Only Active skills, on every machine that follows the library, or only Archived ones, kept in reet and on no machine.'),
+    status: status.optional().describe('Only Active skills, on every machine that follows the library, or only Archived ones, kept in reet and off those machines.'),
     sort: z.enum(['recent', 'name', 'installs']).default('recent').describe('Order by last update, name, or install popularity.'),
     tags: z.array(z.number().int().positive()).max(50).optional().describe('Require every tag ID; discover IDs using reet_list_tags.'),
     env: environmentId.optional(),
@@ -273,12 +273,12 @@ export function createServer(client: ReetClient, forwarder?: MCPForwarder): McpS
     return skill;
   });
 
-  tool('add_skill', 'Add a skill', 'Add a skills.sh URL or owner/repo/skill reference. Existing skills keep unspecified likes and notes. Metadata fetch is queued by reet.sh. A new skill is Active unless status is archived: reet gets its files and installs it on every machine that follows the library. With status archived it is kept in reet and goes on no machine. Does not add local files. Returns the skill and created flag.', {
+  tool('add_skill', 'Add a skill', 'Add a skills.sh URL or owner/repo/skill reference. Existing skills keep unspecified likes and notes. Metadata fetch is queued by reet.sh. A new skill is Active unless status is archived: reet gets its files and installs it on every machine that follows the library. With status archived it is kept in reet and installed nowhere. Does not add local files. Returns the skill and created flag.', {
     input: z.string().trim().min(1).max(1000).describe('e.g. anthropics/skills/mcp-builder or https://skills.sh/anthropics/skills/mcp-builder'), ...patch,
     status: status.optional().describe('active puts it on every machine that follows the library; archived keeps it in reet only. Omit for active, or to leave a skill already in the library as it is.'),
   }, async args => client.request('/api/skills', 'POST', args), { write: true, destructive: true });
 
-  tool('update_skill', 'Update a skill', 'Change only the fields supplied: liked, notes or status. status archived archives the skill: it is taken off every machine, each of which keeps a backup for 30 days, and it stays in reet to restore. status active makes it Active again, so it is installed on every machine that follows the library. Does not edit tags or lists. Returns the updated skill.', { id: skillOrItemId, ...patch, status: status.optional().describe('archived takes it off every machine (each keeps a backup for 30 days); active puts it back on every machine that follows the library.') }, async ({ id, status, ...fields }) => {
+  tool('update_skill', 'Update a skill', 'Change only the fields supplied: liked, notes or status. status archived archives the skill: it is taken off every machine that follows the library, each of which keeps a backup for 30 days, and it stays in reet to restore. status active makes it Active again, so it is installed on every machine that follows the library. Does not edit tags or lists. Returns the updated skill.', { id: skillOrItemId, ...patch, status: status.optional().describe('archived takes it off every machine that follows the library (each keeps a backup for 30 days); active puts it back on them.') }, async ({ id, status, ...fields }) => {
     if (status === undefined && Object.keys(fields).length === 0) throw new Error('Supply at least one of liked, notes or status.');
     const skill = await librarySkill(id);
     if (!skill.shelf && Object.keys(fields).length) throw new Error('That skill has no likes or notes to change: it is not on your shelf. Only its status can change.');
@@ -293,9 +293,9 @@ export function createServer(client: ReetClient, forwarder?: MCPForwarder): McpS
     return shelfSkill(skill.shelf);
   }, { write: true, destructive: true, idempotent: true });
 
-  tool('remove_skill', 'Delete a skill', 'Delete a skill from your library: it is removed from every machine, each of which keeps a backup for 30 days, and its name is free again. To take it off the machines but keep it in reet, archive it with reet_update_skill instead. When reet has no copy of the skill, only those backups remain, so the call fails with HTTP 409 [no-copy] unless noCopyConfirmed=true. Deleting a skill this account wrote also deletes the writing and any public page, so it fails with HTTP 409 [written] unless writtenConfirmed=true. A refused call changes nothing. Returns {deleted:1}.', {
+  tool('remove_skill', 'Delete a skill', 'Delete a skill from your library: it is removed from every machine that follows the library, each of which keeps a backup for 30 days, and its name is free again. To take it off the machines but keep it in reet, archive it with reet_update_skill instead. When reet has no copy of the skill, only those backups remain, so the call fails with HTTP 409 [no-copy] unless noCopyConfirmed=true. Deleting a skill this account wrote also deletes the writing and any public page, so it fails with HTTP 409 [written] unless writtenConfirmed=true. A refused call changes nothing. Returns {deleted:1}.', {
     id: skillOrItemId,
-    noCopyConfirmed: z.boolean().default(false).describe('Delete it even when reet has no copy: it is removed from every machine, and each machine keeps a backup for 30 days.'),
+    noCopyConfirmed: z.boolean().default(false).describe('Delete it even when reet has no copy: it is removed from every machine that follows the library, and each keeps a backup for 30 days.'),
     writtenConfirmed: z.boolean().default(false).describe('Delete it even though this account wrote it: the writing and any public page go too.'),
   }, async ({ id, noCopyConfirmed, writtenConfirmed }) => {
     const skill = await librarySkill(id);
@@ -331,13 +331,13 @@ export function createServer(client: ReetClient, forwarder?: MCPForwarder): McpS
     throw new Error('Machine health requires a scoped MCP connection to a reet server. Use OAuth or set REET_API_TOKEN to a reet_mcp_ bearer token.');
   });
 
-  tool('get_sync_status', 'Read whether machines have caught up', 'Read whether each enrolled machine has caught up with your library: one row per machine with its state (ok, installing, removing, updating, failed, offline, blocked, paused, needs-update or needs-newer-controller), the skills that failed there with the reason, and those still waiting; plus skills found on a machine that are not in your library yet (new_on_machines). Use it after adding, restoring or archiving a skill to check the change arrived. Does not change anything.', {}, async (): Promise<JsonObject> => {
+  tool('get_sync_status', 'Read whether machines have caught up', 'Read whether each enrolled machine has caught up with your library: one row per machine with its state (ok, installing, removing, updating, failed, offline, blocked, paused, needs-update or needs-newer-controller; or, for one that does not follow the library, its mode: scan-only, backup-only, follow-core), the skills that failed there with the reason, and those still waiting; plus skills found on a machine that follows the library and not in your library yet (new_on_machines). Use it after adding, restoring or archiving a skill to check the change arrived. Does not change anything.', {}, async (): Promise<JsonObject> => {
     const state = await client.request('/api/v2/sync/skills');
     const found = await client.request('/api/v2/skills/new');
     return { machines: state.machines, work: state.work, active: state.active, new_on_machines: found.newOnMachines };
   });
 
-  tool('sync_action', 'Retry, keep or archive synced skills', 'Act on what reet_get_sync_status shows. action=retry asks one machine (agent_id) to try the named failed skills again on its next poll. action=keep makes skills found on a machine Active library skills, which installs them on every machine. action=archive makes them Archived, which removes them from the machines, with a backup. When machines hold different copies of a name, keep needs from: the agent_id whose copy to keep. Returns the names acted on.', {
+  tool('sync_action', 'Retry, keep or archive synced skills', 'Act on what reet_get_sync_status shows. action=retry asks one machine (agent_id) to try the named failed skills again on its next poll. action=keep makes skills found on a machine Active library skills, which installs them on every machine that follows the library. action=archive makes them Archived, which removes them from those machines, with a backup. When machines hold different copies of a name, keep needs from: the agent_id whose copy to keep. Returns the names acted on.', {
     action: z.enum(['retry', 'keep', 'archive']).describe('retry, keep or archive.'),
     names: z.array(z.string().trim().min(1).max(255)).min(1).max(100).describe('Skill names, as reet_get_sync_status gives them.'),
     agent_id: z.string().trim().min(1).max(64).optional().describe('retry only: the machine to ask, its agentId from reet_get_sync_status.'),
@@ -505,7 +505,7 @@ export function createServer(client: ReetClient, forwarder?: MCPForwarder): McpS
     return { id: data.id, name: data.name, skillCount: data.skillCount };
   }, { write: true, destructive: true, idempotent: true });
 
-  tool('bulk_update_skills', 'Update many skills at once', 'Apply a like, a status, tag additions/removals and one list membership to up to 500 skills, selected by ids or by a filter. dry_run=true previews without changing anything. Returns per-item success or failure. status active installs the skills on every machine that follows the library; status archived archives them: they are taken off every machine, each of which keeps a backup for 30 days. Does not edit notes or delete skills.', {
+  tool('bulk_update_skills', 'Update many skills at once', 'Apply a like, a status, tag additions/removals and one list membership to up to 500 skills, selected by ids or by a filter. dry_run=true previews without changing anything. Returns per-item success or failure. status active installs the skills on every machine that follows the library; status archived archives them: they are taken off every machine that follows the library, each of which keeps a backup for 30 days. Does not edit notes or delete skills.', {
     ids: z.array(id).max(500).optional().describe('Skill IDs as reet_list_skills gives them: a shelf skill’s ID, or the library id of a skill with no shelf row, which takes a status change only. Omit when using filter.'),
     filter: z.object({
       q: z.string().max(500).optional().describe('Search text.'),
@@ -518,7 +518,7 @@ export function createServer(client: ReetClient, forwarder?: MCPForwarder): McpS
     }).strict().optional().describe('Select skills instead of listing ids.'),
     add_tags: z.array(z.string().trim().min(1).max(100)).max(50).default([]).describe('Tag names to add.'),
     remove_tag_ids: z.array(z.number().int().positive()).max(50).default([]).describe('Tag IDs to remove.'),
-    status: status.optional().describe('Set the same status for every skill: active puts them on every machine that follows the library, archived takes them off every machine.'),
+    status: status.optional().describe('Set the same status for every skill: active puts them on every machine that follows the library, archived takes them off those machines.'),
     liked: z.boolean().optional(),
     add_to_list_id: z.number().int().positive().optional().describe('Also add every skill to this list.'),
     dry_run: z.boolean().default(false).describe('Preview the per-item result without changing anything.'),
@@ -544,12 +544,12 @@ export function createServer(client: ReetClient, forwarder?: MCPForwarder): McpS
     return client.request('/api/events', 'GET', undefined, query);
   });
 
-  tool('list_archived', 'List Archived skills', 'List your Archived skills: kept in reet and on no machine. Each machine kept a backup for 30 days of what archiving took off it. Each item has its library id; its shelfId, where it has one: shelfId is its ID in reet_list_skills, which shows the skill’s display name; name is the skill’s folder name, the name machines know it by; and its description, where it came from, whether reet holds a copy, and its health. counts gives how many skills are Active and Archived. Restore one with reet_restore_skill. Does not change anything.', pagination, async args => {
+  tool('list_archived', 'List Archived skills', 'List your Archived skills: kept in reet and off every machine that follows the library. Each of those kept a backup for 30 days of what archiving took off it. Each item has its library id; its shelfId, where it has one: shelfId is its ID in reet_list_skills, which shows the skill’s display name; name is the skill’s folder name, the name machines know it by; and its description, where it came from, whether reet holds a copy, and its health. counts gives how many skills are Active and Archived. Restore one with reet_restore_skill. Does not change anything.', pagination, async args => {
     const data = await client.request('/api/v2/skills', 'GET', undefined, new URLSearchParams({ status: 'archived' }));
     return page(collection(data, 'skills'), args, { counts: data.counts });
   });
 
-  tool('restore_skill', 'Restore an Archived skill', 'Make an Archived skill Active again: reet installs it on every machine that follows the library. Each machine kept a backup for 30 days when the skill was archived; restoring leaves that backup where it is. Takes the library id from reet_list_archived or the skill’s ID. Returns the skill’s id, shelfId, name and status.', { id: skillOrItemId }, async ({ id }) => {
+  tool('restore_skill', 'Restore an Archived skill', 'Make an Archived skill Active again: reet installs it on every machine that follows the library. Each of those kept a backup for 30 days when the skill was archived; restoring leaves that backup where it is. Takes the library id from reet_list_archived or the skill’s ID. Returns the skill’s id, shelfId, name and status.', { id: skillOrItemId }, async ({ id }) => {
     const skill = await librarySkill(id);
     const data = await client.request('/api/v2/skills/status', 'POST', { ids: [skill.item], status: 'active' });
     const row = collection(data, 'skills').find(row => row.id === skill.item);

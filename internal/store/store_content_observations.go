@@ -147,7 +147,12 @@ func (s *Store) RecordContentObservationFor(uid int64, agent string, in contento
 		if _, err = tx.Exec(`DELETE FROM content_observation_scopes WHERE agent_id=? AND user_id=?`, agent, uid); err != nil {
 			return err
 		}
-		for _, scope := range in.Scopes {
+		scopes := in.Scopes
+		if len(scopes) == 0 {
+			// A machine with no skills folder still reported: a row that names no folder says so, and when.
+			scopes = []contentobs.Scope{{Complete: true, Skills: []contentobs.Skill{}}}
+		}
+		for _, scope := range scopes {
 			skills, _ := json.Marshal(scope.Skills)
 			if _, err = tx.Exec(`INSERT INTO content_observation_scopes(agent_id,user_id,agent,project,inventory_revision,complete,observed_at,received_at,skills) VALUES(?,?,?,?,?,?,?,?,?)`, agent, uid, scope.Agent, scope.Project, current[scope.Agent+"\x00"+scope.Project], scope.Complete, in.ObservedAt, now(), string(skills)); err != nil {
 				return err

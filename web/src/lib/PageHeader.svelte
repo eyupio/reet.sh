@@ -7,7 +7,8 @@
     group?: string
     groupHref?: string
     title: string
-    lede?: string
+    /** A snippet where it holds a link. */
+    lede?: string | Snippet
     titleId?: string
     sections?: SectionItem[]
     sectionsLabel?: string
@@ -38,7 +39,7 @@
   <header class="page-heading">
     {#if label && (groupHref || !row)}<!-- `eyebrow` is a hook for the browser suites. --><p class="group eyebrow">{#if groupHref}<a href={groupHref}>{label}</a>{:else}{label}{/if}</p>{/if}
     <h1 id={titleId}>{title}{#if badge}{' '}{@render badge()}{/if}</h1>
-    {#if lede}<p class="lede">{lede}</p>{/if}
+    {#if lede}<p class="lede">{#if typeof lede === 'string'}{lede}{:else}{@render lede()}{/if}</p>{/if}
     {#if meta}<div class="meta">{@render meta()}</div>{/if}
     {#if actions}<div class="actions">{@render actions()}</div>{/if}
   </header>

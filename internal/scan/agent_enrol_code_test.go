@@ -2,6 +2,7 @@ package scan
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -123,6 +124,10 @@ func TestEnrolWithACodeKeepsNoPersonalToken(t *testing.T) {
 	var out bytes.Buffer
 	if err := RunAgentInput([]string{"enroll", "--server", c.srv.URL, "--code", c.code(t), "--env", "studio", "--config", config, "--skip-terminal-setup"}, strings.NewReader(""), &out, "test"); err != nil {
 		t.Fatal(err)
+	}
+	// Remote apply is off, so Follow library alone changes nothing here: the message ends with the command that allows it.
+	if !strings.HasSuffix(out.String(), fmt.Sprintf("choose Follow library on its Skills tab in Machines. Then run reet agent allow-apply on --config %q here.\n", config)) {
+		t.Fatalf("the last step is not said: %q", out.String())
 	}
 	noPersonalTokenOnDisk(t, config)
 	saved, err := loadAgentConfig(config)

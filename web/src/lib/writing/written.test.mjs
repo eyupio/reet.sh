@@ -35,7 +35,7 @@ test('where a skill stands is only said when it is known', () => {
   const row = (status, state, over = {}) => ({ id: 'x', status, health: { state, pending: 1, total: 3, hosts: ['pi'], machines: [], ...over } })
   assert.equal(machineLine(skill('x'), undefined), null)
   assert.deepEqual(machineLine(skill('x'), row('archived', 'off')), { text: '', tone: 'off', retry: false })
-  assert.equal(machineLine(skill('x', { status: 'active' }), row('active', 'ok')).text, 'On all 3 machines')
+  assert.equal(machineLine(skill('x', { status: 'active' }), row('active', 'ok')).text, 'On 3 machines')
   // Still coming off, and a row read before the last switch.
   assert.equal(machineLine(skill('x'), row('archived', 'removing')).text, 'Coming off pi')
   assert.equal(machineLine(skill('x', { status: 'active' }), row('archived', 'off')), null)

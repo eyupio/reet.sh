@@ -29,7 +29,7 @@ inspected implicitly just because the command runs inside one.
 | Cursor Agent | `cursor` | `~/.cursor` | `.cursor`, `.cursorrules` |
 
 Skill folders are not Setup locations. Skills come from your reet library, which puts every Active skill on
-every machine, so a Setup neither captures nor restores them.
+each machine that follows it, so a Setup neither captures nor restores them.
 
 Gemini CLI is retired. reet no longer discovers, reads or restores its settings, MCP servers or
 instructions under `~/.gemini`, and nothing on a machine is changed or deleted because of it. Setup history
@@ -612,7 +612,7 @@ push and pull remain CLI-only.
 an older one; restore/verify apply its overrides.
 
 Profiles are local named snapshot revisions. They carry no skill folders: the library is
-where skills live, and it puts every Active skill on every machine. An older revision's
+where skills live, and it puts every Active skill on each machine that follows it. An older revision's
 skill folders are shown but never restored. Broader memory/history adapters, web profile editing and verified
 cross-OS restore remain unimplemented.
 

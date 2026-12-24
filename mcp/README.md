@@ -77,27 +77,27 @@ defaults, mutation hints and return information. Successful calls return
 | `list_context_access`, `get_context` | List only explicitly shared scopes, then read one bounded controller-retained snapshot. Requires a scoped MCP credential and separate per-client grants; legacy API-token/anonymous stdio context reads are unavailable. |
 | `list_skills`, `get_skill` | Search your skills by text, status (`active` or `archived`), like, tags, environment or machine. A skill with no shelf entry, such as one you wrote and never published, is listed by its library id. `compact: true` returns a small shape for paging a large library. |
 | `find_duplicates` | Group skills by normalised name and upstream source, flag local/upstream pairs and suggest a canonical ID. Read-only. |
-| `add_skill`, `update_skill`, `remove_skill` | Add a reference (Active, or Archived with `status: "archived"`), change a skill's like, notes or status, or delete it. `update_skill` with `status: "archived"` takes the skill off every machine, each of which keeps a backup for 30 days; `status: "active"` puts it back. `remove_skill` deletes the skill: it is removed from every machine, each of which keeps a backup for 30 days. When reet has no copy it is refused with HTTP 409 `[no-copy]` unless `noCopyConfirmed: true`; a skill you wrote is refused with HTTP 409 `[written]` unless `writtenConfirmed: true`, since your writing and any public page go too. |
-| `list_archived`, `restore_skill` | List Archived skills (kept in reet, on no machine), with their library `id`, `shelfId` (the ID in `list_skills`) and folder `name`, and make one Active again, which installs it on every machine that follows the library. |
+| `add_skill`, `update_skill`, `remove_skill` | Add a reference (Active, or Archived with `status: "archived"`), change a skill's like, notes or status, or delete it. `update_skill` with `status: "archived"` takes the skill off every machine that follows the library, each of which keeps a backup for 30 days; `status: "active"` puts it back. `remove_skill` deletes the skill: it is removed from every machine that follows the library, each of which keeps a backup for 30 days. When reet has no copy it is refused with HTTP 409 `[no-copy]` unless `noCopyConfirmed: true`; a skill you wrote is refused with HTTP 409 `[written]` unless `writtenConfirmed: true`, since your writing and any public page go too. |
+| `list_archived`, `restore_skill` | List Archived skills (kept in reet, off the machines that follow the library), with their library `id`, `shelfId` (the ID in `list_skills`) and folder `name`, and make one Active again, which installs it on every machine that follows the library. |
 | `list_tags`, `tag_skill`, `create_tag` | Discover tag IDs; add names or remove IDs on a skill; create an empty tag. |
 | `rename_tag`, `delete_tag` | Rename a tag, or delete it from this account after a dry run and confirmation. |
 | `list_machines` | List enrolled machines: online or not, locked, paused, terminal access, build, last seen, open sessions and the last health report. Needs a scoped MCP connection to a reet server. Read-only. |
-| `get_sync_status` | Read whether each machine has caught up with your library: its state, the skills that failed there and why, those waiting, and skills found on a machine that are not in your library yet. Read-only. |
-| `sync_action` | Retry failed skills on one machine, or keep or archive skills found on a machine. Archiving removes them from the machines. Destructive. |
+| `get_sync_status` | Read whether each machine has caught up with your library: its state (or its mode, when it does not follow the library), the skills that failed there and why, those waiting, and skills found on a machine that follows the library and not in your library yet. Read-only. |
+| `sync_action` | Retry failed skills on one machine, or keep or archive skills found on a machine. Archiving removes them from the machines that follow the library. Destructive. |
 | `list_setups`, `compare_setup`, `get_setup_copy` | List saved setups and setup profiles; ask machines how they stand against one saved setup (names, states and field names only, remembered for the Setups page); read one copy of a setup. Need a scoped MCP connection to a reet server, and are not offered to viewers. Read-only: starting or undoing a copy stays on the Setups page. |
 | `list_environments`, `get_environment` | Read scan summaries and paginated inventories, including scan time and completeness, most recently seen first. Filter by `empty_only`, `agent` and `seen_within_days`; `compact: true` leaves out the per-skill content report. |
 | `delete_environment`, `merge_environments` | Preview and apply environment-report deletion or merge. Defaults to dry run; deletion refuses non-empty reports unless `force`. |
 | `list_lists`, `get_list` | Find accessible lists and read skills, list notes and permissions. |
 | `create_list`, `update_list`, `delete_list` | Create a personal list, rename/describe it, or delete it after a dry run and confirmation. |
 | `add_list_skill`, `add_list_skills`, `remove_list_skill` | Add one or many skills (including `local/...` on personal lists) and remove one. Pass `id` for a shelf skill or `input` for an `owner/repo/skill` reference; `add_list_skill` requires exactly one. |
-| `bulk_update_skills` | Apply a like, a status, tags and a list membership to up to 500 skills by ID or filter, with an optional dry run. Archiving takes the skills off every machine, each of which keeps a backup for 30 days. |
+| `bulk_update_skills` | Apply a like, a status, tags and a list membership to up to 500 skills by ID or filter, with an optional dry run. Archiving takes the skills off every machine that follows the library, each of which keeps a backup for 30 days. |
 | `forget_machine`, `merge_machines` | Remove a machine by exact name: its scan reports go and its enrolment ends, so it stops receiving skills until it is enrolled again. Or merge a renamed host into another. Dry run unless `confirm=true`; `forget_machine` refuses a machine that still lists skills, or has open sessions on the hosted endpoint, unless `force=true`. Files on the machine, shelf skills, lists and tags are never touched. |
 | `list_events` | Read audit activity with `skill`, `action`, `source` and `before`/`after` cursors. A change is recorded by how it signed in: `mcp` with the connection name for the hosted endpoint, `token` for a personal API token (this bridge included, which is noted as a claimed client), `ui` for a browser. |
 
 `list_ignored`, `unignore_skill` and `list_sync_targets` were removed. Use
 `list_archived` and `restore_skill` in place of the ignore list: a skill you
 don't want on your machines is Archived. There are no sync plans to read:
-every connected machine follows the library.
+a machine that follows the library gets what is Active.
 
 The account role and list permissions are enforced by reet.sh for every request.
 Use the web UI for sharing/audience changes, administration, backups and tokens.
@@ -106,7 +106,7 @@ timestamps matter: an incomplete or old inventory cannot prove that a skill is
 absent today.
 
 A skill is Active, on every machine that follows the library, or Archived, kept
-in reet and on no machine. `liked` is independent. Updates preserve unspecified
+in reet and off those machines. `liked` is independent. Updates preserve unspecified
 fields; personal notes and shared list notes are separate. Adding an existing
 reference can replace explicitly supplied fields.
 

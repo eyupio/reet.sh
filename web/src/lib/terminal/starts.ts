@@ -1,0 +1,148 @@
+import { refusalText, toolName } from '../agentLaunch'
+import { refusalSentence, type SessionStart, type StartStep, type TerminalSession } from './api'
+
+// The words and rules of a start's page and its row in the sidebar. Pure: no DOM, no fetch.
+
+export type StartAction = 'retry' | 'copy' | 'change' | 'answer' | 'stop' | 'dismiss' | 'sessions'
+
+// A start with no tool ends at a plain shell.
+const tool = (start: SessionStart): string => (start.tool ? toolName(start.tool) : 'the terminal')
+const capital = (start: SessionStart): string => (start.tool ? toolName(start.tool) : 'The terminal')
+const vmName = (start: SessionStart): string => start.vm?.host.split('.')[0] || 'A reet microVM'
+
+export function stepText(start: SessionStart, step: StartStep, project?: string): string {
+  if (step.state === 'failed' && start.sentence) return start.sentence
+  if (step.state === 'paused' && start.pause) return start.pause.sentence
+  if (step.state === 'skipped') return 'Started without your skills'
+  const running = step.state === 'running', done = step.state === 'done'
+  const host = start.machine.host
+  switch (step.name) {
+    case 'machine':
+      if (start.where !== 'vm') return done ? `${host} is connected` : running ? `Reaching ${host}…` : host
+      if (done) return `${vmName(start)} is running on ${host}`
+      if (running) return step.stage === 'connect' ? 'Waiting for the microVM to connect…' : `Starting a reet microVM on ${host}…`
+      return `A new reet microVM on ${host}`
+    case 'code': {
+      if (start.repo) return done ? `${start.repo} is cloned` : running ? `Cloning ${start.repo} from GitHub…` : `Clone ${start.repo}`
+      const name = project || 'the folder', subject = project || 'The folder'
+      if (start.from === 'folder') return done ? `${subject} is copied` : running ? `Copying ${name}…` : `Copy ${name}`
+      if (done) return `${subject} is ready`
+      if (running) return step.stage === 'worktree' ? 'Making a worktree…' : `Opening ${name}…`
+      return `Open ${name}`
+    }
+    case 'skills':
+      return done ? 'Your skills are there' : running ? 'Fetching your skills…' : 'Fetch your skills'
+    default:
+      if (done) return `${capital(start)} is running`
+      if (running) return step.stage === 'confirming' ? `Waiting for ${tool(start)} to answer…` : `Starting ${tool(start)}…`
+      return `Start ${tool(start)}${start.launch?.prompt ? ' and send your prompt' : ''}`
+  }
+}
+
+export function startHeading(start: SessionStart): string {
+  switch (start.state) {
+    case 'stopping': return 'Stopping…'
+    case 'failed': return start.uncertain ? `reet lost touch with ${start.machine.host}` : `${capital(start)} did not start`
+    case 'stopped': return `Stopped before ${tool(start)} started`
+    case 'started': return readyLine(start)
+    default: return `Getting ${tool(start)} ready`
+  }
+}
+
+/** The pill; '' for a started one, which has its session's. */
+export function startWord(start: SessionStart): string {
+  return { starting: 'Starting', paused: 'Needs an answer', stopping: 'Stopping', failed: 'Not started', stopped: 'Stopped', started: '' }[start.state]
+}
+
+export function startLine(start: SessionStart): string {
+  if (start.state === 'stopped') return '' // not listed
+  if (start.state !== 'starting') return startWord(start)
+  const step = start.steps.find(item => item.state === 'running')
+  if (!step) return 'Starting'
+  const doing = {
+    machine: start.where === 'vm' ? 'microVM' : 'machine',
+    code: start.repo ? 'cloning' : start.from === 'folder' ? 'copying' : 'code',
+    skills: 'skills', agent: 'agent', shell: 'terminal',
+  }[step.name]
+  return `Starting · ${doing}`
+}
+
+const two = (n: number): string => String(n).padStart(2, '0')
+const seconds = (ms: number): number => Math.max(0, Math.floor(ms / 1000))
+
+export function clock(ms: number): string {
+  const all = seconds(ms), h = Math.floor(all / 3600), m = Math.floor(all / 60) % 60
+  return h ? `${h}:${two(m)}:${two(all % 60)}` : `${m}:${two(all % 60)}`
+}
+
+export function took(ms: number): string {
+  const all = seconds(ms), h = Math.floor(all / 3600), m = Math.floor(all / 60) % 60, s = all % 60
+  if (h) return m ? `${h} h ${m} min` : `${h} h`
+  if (m) return s ? `${m} min ${s} s` : `${m} min`
+  return `${s} s`
+}
+
+/** How long a finished step took, or the clock of one that has not ended; `now` is the server's. */
+export function stepTime(step: StartStep, now: number): string {
+  if (!step.began) return ''
+  return step.ended ? took(step.ended - step.began) : clock(now - step.began)
+}
+
+export function readyLine(start: SessionStart): string {
+  // A machine that was there was not made, and skills that were skipped are not there.
+  const made = start.steps.filter(step => step.state !== 'skipped' && (step.name !== 'machine' || start.where === 'vm'))
+    .map(step => ({ machine: 'microVM', code: 'code', skills: 'skills', agent: tool(start), shell: tool(start) })[step.name])
+  const last = made.pop() ?? tool(start)
+  return `Ready in ${took((start.endedAt ?? start.createdAt) - start.createdAt)}. ${made.length ? `${made.join(', ')} and ` : ''}${last}.`
+}
+
+// Failures that the same choices would only meet again.
+const NEEDS_CHANGE = new Set(['project_exists', 'tool_not_installed', 'acp_trust_required', 'prompt_too_long', 'yolo_not_allowed', 'yolo_refused', 'tool_unavailable', 'no_chat_for_tool', 'launch_option_unsupported', 'launch_option_needs_update'])
+
+export function startActions(start: SessionStart): StartAction[] {
+  switch (start.state) {
+    case 'starting': return start.canStop ? ['stop'] : []
+    case 'paused': return start.canStop ? ['answer', 'stop'] : ['answer']
+    case 'stopped': return start.by === 'browser' ? ['change', 'dismiss'] : ['dismiss']
+    case 'failed': {
+      if (start.by !== 'browser') return ['dismiss']
+      // Its agent may be running: only the same create again, never another setup.
+      if (start.uncertain) return start.canRetry ? ['retry', 'sessions', 'dismiss'] : ['sessions', 'dismiss']
+      if (!start.canRetry || NEEDS_CHANGE.has(start.code ?? '')) return ['change', 'dismiss']
+      return start.canCopy ? ['retry', 'copy', 'change', 'dismiss'] : ['retry', 'change', 'dismiss']
+    }
+    default: return []
+  }
+}
+
+/** A start and the session it names are one row: the start's until it has started, then the session's. */
+export function startRows(starts: SessionStart[], sessions: TerminalSession[]): { starts: SessionStart[]; sessions: TerminalSession[] } {
+  const shown = starts.filter(start => start.state !== 'started' && start.state !== 'stopped')
+  const named = new Set(shown.map(start => start.session?.id))
+  return { starts: shown, sessions: sessions.filter(session => !named.has(session.id)) }
+}
+
+/** What the session page draws from while there is no session yet. */
+export function standIn(start: SessionStart): TerminalSession {
+  const { launch } = start
+  return {
+    id: `start:${start.requestId}`, agentId: (start.vm ?? start.machine).agentId, title: start.title, state: 'creating',
+    createdAt: start.createdAt, updatedAt: start.endedAt ?? start.createdAt, exitCode: null, tool: start.tool, structured: start.structured,
+    projectId: start.projectId, model: launch?.model, effort: launch?.effort, provider: launch?.provider, yolo: launch?.yolo,
+  }
+}
+
+// The codes of a start and of its clone whose sentence is the server's; project_limit is here as refusalText's is about Projects.
+const SERVER_WORDS = new Set(`start_restarted start_not_held start_ended start_too_late start_running start_limit pause_over pause_expired
+  retry_unavailable chat_only messages_full images_missing images_gone images_taken images_too_large images_full images_unkept
+  upload_slow upload_too_large upload_type upload_busy upload_rate_limited uploads_off upload_unsupported
+  where_unknown not_in_a_new_place empty_for_terminal empty_needs_vm from_unknown copy_needs_project like_needs_vm no_github invalid_repo
+  unknown_machine machine_unavailable machine_offline session_limit server_closing clone_limit project_limit project_not_found
+  project_machine_mismatch project_folder_mismatch with_invalid with_unsupported desk_invalid yolo_not_allowed yolo_refused
+  vm_destroyed vm_locked vm_unsupported vm_copy_unsupported repo_clone_unsupported acp_worktree_unsupported chat_off prompt_too_long`.split(/\s+/))
+
+export function startRefusal(e: unknown): string {
+  const { status, code, message } = (e ?? {}) as { status?: number; code?: string; message?: string }
+  if (status === undefined) return refusalSentence(e)
+  return status !== 401 && code && SERVER_WORDS.has(code) && message ? message : refusalText(status, code, message)
+}

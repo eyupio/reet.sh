@@ -3,7 +3,7 @@
   // messages added up per day and per model, with the cost opencode stored.
   import { onMount } from 'svelte'
   import { ApiError, req, UnauthorizedError } from './api'
-  import { dayLabel } from './clineUsage'
+  import { dayLabel } from './time'
   import SourceRow from './usage/SourceRow.svelte'
   import { sourceRangeQuery, type UsageRange } from './usage'
   import {
@@ -11,7 +11,7 @@
     type OpencodeDay, type OpencodeModel, type OpencodeTokens, type OpencodeUsage,
   } from './opencodeUsage'
 
-  let { range, open = $bindable(false), onsignedout }: { range?: UsageRange; open?: boolean; onsignedout?: (e: unknown) => void } = $props()
+  let { range, dateFormat, open = $bindable(false), onsignedout }: { range?: UsageRange; dateFormat?: string; open?: boolean; onsignedout?: (e: unknown) => void } = $props()
 
   let usage = $state<OpencodeUsage | null>(null)
   // What went wrong: the controller's own reason when the store is there but its layout is not one it reads.
@@ -50,7 +50,7 @@
 
 {#snippet dayRow(day: OpencodeDay)}
   <tr>
-    <th scope="row">{dayLabel(day.date)}</th>
+    <th scope="row">{dayLabel(day.date, 'UTC', dateFormat, true)}</th>
     <td class="num">{number(day.messages)}</td>
     {@render cells(day.tokens)}
     <td class="num">{money(day.cost)}</td>
@@ -115,7 +115,7 @@
     {:else if !usage?.messages}
       <p class="detail">No OpenCode usage was found{range ? ' in this period' : ''} on the reet controller.</p>
     {:else}
-      <p>{summaryLine(usage, range?.tz)}</p>
+      <p>{summaryLine(usage, range?.tz, dateFormat)}</p>
     {/if}
   {/snippet}
 </SourceRow>

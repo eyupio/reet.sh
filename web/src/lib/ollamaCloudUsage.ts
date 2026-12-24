@@ -1,7 +1,8 @@
 // Ollama Cloud usage: which provider range a Usage-page period asks for, what a
 // server answer is allowed to carry, and the words for its figures. Pure on
-// purpose, so the unit test loads this file with the one module it borrows from.
+// purpose, so the unit test loads this file with the two modules it borrows from.
 import { compactTokens } from './gafferOutcome'
+import { dayLabel } from './time'
 
 export type OllamaCloudState = 'ok' | 'no_key' | 'unauthorised' | 'rate_limited' | 'unavailable'
 export type OllamaCloudRange = '24h' | '7d' | '30d'
@@ -63,16 +64,15 @@ export function localUnavailable(range: OllamaCloudRange, checkedAt = Date.now()
   return { state: 'unavailable', range, checkedAt, sentence: UNAVAILABLE_SENTENCE }
 }
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const two = (n: number) => String(n).padStart(2, '0')
 
 /** The provider's own window in UTC, from the answer's from/until; '' when there is no readable window. */
-export function windowLabel(answer: OllamaCloudAnswer): string {
+export function windowLabel(answer: OllamaCloudAnswer, dateFormat?: string): string {
   if (!answer.from || !answer.until) return ''
   const stamp = (iso: string) => {
     const at = new Date(iso)
     if (Number.isNaN(at.getTime())) return ''
-    return `${at.getUTCDate()} ${MONTHS[at.getUTCMonth()]} ${two(at.getUTCHours())}:${two(at.getUTCMinutes())}`
+    return `${dayLabel(iso, 'UTC', dateFormat)} ${two(at.getUTCHours())}:${two(at.getUTCMinutes())}`
   }
   const from = stamp(answer.from), until = stamp(answer.until)
   return from && until ? `${from}–${until} UTC` : ''

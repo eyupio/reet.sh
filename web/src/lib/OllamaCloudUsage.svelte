@@ -10,7 +10,7 @@
   import SourceRow from './usage/SourceRow.svelte'
   import type { UsagePeriod } from './usage'
 
-  let { period, open = $bindable(false), onsignedout }: { period: UsagePeriod; open?: boolean; onsignedout?: (e: unknown) => void } = $props()
+  let { period, dateFormat, open = $bindable(false), onsignedout }: { period: UsagePeriod; dateFormat?: string; open?: boolean; onsignedout?: (e: unknown) => void } = $props()
 
   let answer = $state<OllamaCloudAnswer | null>(null)
   let loading = $state(true)
@@ -51,7 +51,7 @@
 </script>
 
 {#snippet sentence()}<p class="detail" data-ollama-sentence>{answer!.sentence}{#if answer!.state === 'rate_limited' && answer!.retryAfter}{` ${retryText(answer!.retryAfter)}`}{/if}</p>{/snippet}
-{#snippet provided()}{#if answer && windowLabel(answer)}<p class="detail window">Provider window · {windowLabel(answer)}</p>{/if}{/snippet}
+{#snippet provided()}{#if answer && windowLabel(answer, dateFormat)}<p class="detail window">Provider window · {windowLabel(answer, dateFormat)}</p>{/if}{/snippet}
 {#snippet figures()}
   {@render sentence()}
   <dl class="figures">
@@ -60,14 +60,13 @@
     <div><dt>Input tokens</dt><dd>{inputText}</dd></div>
     <div><dt>Output tokens</dt><dd>{used!.outputTokens === undefined ? 'Not reported' : tokenText(used!.outputTokens)}</dd></div>
   </dl>
-  {@render provided()}
 {/snippet}
 
 <!-- An instance with no Ollama key of its own shows nothing here: the account is read on the machines, under Plan limits. -->
 {#if answer?.state !== 'no_key'}
   <SourceRow name="Ollama Cloud" label={period === 'quarter' ? 'Last 30 days' : ''} bind:open details={used ? figures : undefined} data-ollama-cloud>
     {#snippet summary()}
-      {#if used}<p>{used.requestCount.toLocaleString('en-GB')} {used.requestCount === 1 ? 'request' : 'requests'}{used.usageUsd === undefined ? '' : ` · ${spendText(used.usageUsd)}`}</p>
+      {#if used}<p>{used.requestCount.toLocaleString('en-GB')} {used.requestCount === 1 ? 'request' : 'requests'}{used.usageUsd === undefined ? '' : ` · ${spendText(used.usageUsd)}`}</p>{@render provided()}
       {:else if answer}{@render sentence()}{@render provided()}
       {:else if loading}<p class="detail">Reading Ollama Cloud usage…</p>{/if}
     {/snippet}

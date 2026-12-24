@@ -4,6 +4,7 @@
 import { compactTokens } from './gafferOutcome'
 import { limitLines, planEntries, readAgo, type AccountLimit, type AgentAccount, type MachineAccounts, type PlanEntry } from './agentAccounts'
 import { modelLabel } from './models'
+import { dayLabel } from './time'
 
 export type UsagePeriod = 'today' | 'week' | 'month' | 'quarter'
 export type UsageRange = { from: number; to: number; tz: string }
@@ -89,15 +90,6 @@ export function sourceRangeQuery(range?: UsageRange): string {
   return `?${new URLSearchParams({ from: String(range.from), to: String(range.to), tz: range.tz })}`
 }
 
-/** A day in the person's own order and zone, short: "18 Nov". */
-export function dayLabel(at: number, timeZone: string, dateFormat = 'locale', year = false): string {
-  const locale = dateFormat === 'mdy' ? 'en-US' : dateFormat === 'ymd' ? 'sv-SE' : 'en-GB'
-  const options: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', ...(year ? { year: 'numeric' } : {}) }
-  try { return new Date(at).toLocaleDateString(locale, { ...options, timeZone: timeZone || undefined }) } catch { return new Date(at).toLocaleDateString(locale, options) }
-}
-/** The same for a day the controller has already put in the person's zone ("2026-11-27"). */
-export const dateLabel = (date: string, dateFormat = 'locale', year = false) => dayLabel(Date.parse(date), 'UTC', dateFormat, year)
-
 const spent = (a: { input: number; output: number }) => (a.input || 0) + (a.output || 0)
 
 /** An amount an agent reported, in the currency it reported it in. The figures are millionths, so a cost under a penny keeps its
@@ -143,7 +135,7 @@ export function totalsOf(answer: UsageAnswer): { tokens: number; sessions: numbe
 
 /** The period in one sentence, with since when reet has counted when the period starts before. */
 export function totalsLine(answer: UsageAnswer, timeZone: string, dateFormat = 'locale'): string {
-  if (!answer.since) return 'Nothing has been counted yet. reet counts what your agents report from now on.'
+  if (!answer.since) return 'Your agents have not reported anything yet. reet counts what they report from now on.'
   const { tokens: total, sessions, thought, cost } = totalsOf(answer)
   const since = answer.since > answer.from ? ` · counted since ${dayLabel(answer.since, timeZone, dateFormat)}` : ''
   if (!total && !sessions) return `No tokens reported in this period${since}`

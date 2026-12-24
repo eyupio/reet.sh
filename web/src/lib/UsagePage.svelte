@@ -34,14 +34,15 @@
   let chosen = $state<string | null>(null)
   let answer = $state<UsageAnswer | null>(null), answerPeriod = $state<UsagePeriod | null>(null)
   let loading = $state(true), failed = $state(false)
-  let change = $state('')
+  // The period before, and which one it is and when it was read.
+  let then = $state<UsageAnswer | null>(null), thenKey = '', thenAt = 0
   let machines = $state<MachinePlanRead[] | null>(null), machinesFailed = $state(false), checking = $state(false), plansLoading = false, plansSequence = 0
   let now = $state(Date.now()), readAt = 0
   let page = $state<HTMLElement>()
 
   const life = new AbortController()
   let request: AbortController | undefined, sequence = 0
-  let earlier: AbortController | undefined, compared = ''
+  let earlier: AbortController | undefined
   const refused = (e: unknown) => e instanceof TerminalError && e.status === 401
   const signOut = () => { life.abort(); onsignedout?.(new UnauthorizedError()) }
 
@@ -50,6 +51,8 @@
   const planRows = $derived(planTools.map(tool => ({ tool, name: chatToolName(tool), entries: machines ? agentPlans(tool, machines, now) : [] })))
   const low = $derived(lowPlans(planRows, now))
   const stale = $derived(answer !== null && answerPeriod !== period)
+  // From the figures on screen, so the words move when they do.
+  const change = $derived(answer && answerPeriod ? changeWords(answer, then, answerPeriod) : '')
   const totals = $derived(answer ? totalsLine(answer, timeZone, dateFormat) : '')
   const nothing = $derived(answer !== null && !answer.since)
   const rows = $derived(answer ? usageRows(answer, by) : [])
@@ -82,19 +85,22 @@
     }
   }
 
-  /** How the figures just read compare with the period before, which is read at most once an hour. The page never waits for
-   *  it, and says nothing when it can't be read or reet was not counting yet. */
+  /** Reads the period before the one just read, at most once an hour while that stays the same. The page never waits for
+   *  it, and says nothing when it can't be read or reet was not counting yet; one that failed is tried with the next read. */
   async function compare(next: UsageAnswer, asked: UsagePeriod) {
-    const at = Date.now(), before = periodBefore(asked, timeZone, at), key = before ? `${asked} ${before.from} ${Math.floor(at / 3_600_000)}` : ''
-    if (key && key === compared) return
+    const at = Date.now(), before = periodBefore(asked, timeZone, at), key = before && next.since && next.since <= before.from ? `${asked} ${before.from}` : ''
+    if (key && key === thenKey && at - thenAt < 60 * REFRESH) return
     earlier?.abort()
     const mine = earlier = new AbortController()
-    compared = key; change = ''
-    if (!before || !next.since || next.since > before.from) return
+    if (key !== thenKey) then = null
+    thenKey = key; thenAt = at
+    if (!before || !key) return
     try {
-      const then = await usageFor(before.from, before.to, AbortSignal.any([life.signal, mine.signal]))
-      if (!mine.signal.aborted) change = changeWords(next, then, asked)
-    } catch { /* the figures stand without it */ }
+      const read = await usageFor(before.from, before.to, AbortSignal.any([life.signal, mine.signal]))
+      if (!mine.signal.aborted) then = read
+    } catch {
+      if (!mine.signal.aborted) { then = null; thenKey = '' }
+    }
   }
 
   /** Reads which machines report sign-ins and each one's last answer, as the plan chips do. `refresh` has them read again.
@@ -152,6 +158,13 @@
     if (chosen !== null) void go('#usage-sessions')
   }
 
+  /** Shows every session again, back at the row that was chosen, so the next one is at hand. */
+  function unpick() {
+    const from = `[data-usage-row="${CSS.escape(chosen ?? '')}"] .pick`
+    chosen = null
+    void go(from)
+  }
+
   // An address can name a section. What stands above it is still being read, so the section is brought back into view each
   // time the page changes height, until the person moves or the first minute is over.
   let aim = $state(untrack(() => cline) ? VIEW_SECTIONS.sources : VIEW_SECTIONS[new URLSearchParams(location.search).get('view') ?? ''] ?? '')
@@ -170,13 +183,13 @@
     void loadPlans()
     // A quiet refresh each minute while the page is in view, and on coming back to it after a minute or more away.
     const refresh = () => {
-      aim = ''
       if (document.visibilityState !== 'visible') return
       now = Date.now()
       if (!loading) void load(true)
       void loadPlans()
     }
-    const timer = setInterval(refresh, REFRESH)
+    // A tab nobody has seen yet keeps the section its address names, for when they come to it.
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') aim = ''; refresh() }, REFRESH)
     const visible = () => { if (document.visibilityState === 'visible' && Date.now() - readAt >= REFRESH) refresh() }
     document.addEventListener('visibilitychange', visible)
     return () => { life.abort(); request?.abort(); clearInterval(timer); document.removeEventListener('visibilitychange', visible) }
@@ -198,7 +211,7 @@
 
   {#if failed && (!answer || stale || !regrouping)}
     <div class="notice" role="alert">
-      <p>Usage could not be read.{#if answer} The figures below are from the last read{stale ? ', for another period' : ''}.{/if}</p>
+      <p>Usage could not be read.{#if answer}{' '}The figures below are from the last read{stale ? ', for another period' : ''}.{/if}</p>
       <button type="button" class="btn" onclick={() => void load()} disabled={loading}>{loading ? 'Trying…' : 'Try again'}</button>
     </div>
   {/if}
@@ -211,10 +224,12 @@
 
   {#if !answer && loading}
     <Skeleton label="Reading usage…" shape="rows" count={6} />
-  {:else if answer && !nothing}
+  {:else if answer}
     <div class="activity" class:dim={stale} aria-busy={loading}>
-      <UsageTrend {answer} {change} {zone} {dateFormat} longest={answerPeriod === 'quarter'} />
-      <UsageBreakdown {answer} {rows} {by} {chosen} reading={regrouping} {failed} onby={group} onchoose={pick} onretry={() => void load()} />
+      {#if !nothing}
+        <UsageTrend {answer} {change} {zone} {dateFormat} longest={answerPeriod === 'quarter'} />
+        <UsageBreakdown {answer} {rows} {by} {chosen} reading={regrouping} {failed} onby={group} onchoose={pick} onretry={() => void load()} />
+      {/if}
       {#if answer.gaffer.length}
         <section data-usage-gaffer aria-labelledby="usage-gaffer">
           <div class="head"><h2 id="usage-gaffer">Gaffer’s model requests</h2></div>
@@ -237,12 +252,12 @@
   {#if answer && !nothing}
     <div class="activity" class:dim={stale} aria-busy={loading}>
       <UsageSessions sessions={row ? sessionsOf(answer.sessions, by, row.key) : answer.sessions} listed={answer.sessions.length} more={answer.more} only={row ? { by, name: row.name } : null}
-        {nameOf} {timeZone} {dateFormat} onclear={() => { chosen = null; void go('#usage-sessions') }} />
+        {nameOf} {timeZone} {dateFormat} onclear={unpick} />
       <p class="closing">Activity covers reports received from reet sessions. Counts are kept for 90 days. Plain terminals and usage while disconnected can leave gaps.</p>
     </div>
   {/if}
 
-  <ControllerSources {period} {range} {cline} wanted={aim === VIEW_SECTIONS.sources} placed={Boolean((answer || failed) && (machines || machinesFailed))} {onsignedout} />
+  <ControllerSources {period} {range} {dateFormat} {cline} wanted={aim === VIEW_SECTIONS.sources} placed={Boolean((answer || failed) && (machines || machinesFailed))} {onsignedout} />
 </div>
 
 <style>

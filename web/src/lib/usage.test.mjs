@@ -4,11 +4,11 @@ import assert from 'node:assert/strict'
 import ts from 'typescript'
 
 // usage.ts takes its token formatter from gafferOutcome.ts, its plan wording from agentAccounts.ts and its model names
-// from models.ts (which needs catalogue.ts alone), so each is compiled on its own and handed over in place of the import.
+// from models.ts (which needs catalogue.ts alone) and its dates from time.ts, so each is compiled on its own and handed over in place of the import.
 const compile = file => ts.transpileModule(readFileSync(new URL(file, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
 const url = code => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`
 const models = url(compile('./models.ts').replace(`'./catalogue'`, `'${url(compile('./catalogue.ts'))}'`))
-const source = compile('./usage.ts').replace(`'./models'`, `'${models}'`).replace(`'./gafferOutcome'`, `'${url(compile('./gafferOutcome.ts'))}'`).replace(`'./agentAccounts'`, `'${url(compile('./agentAccounts.ts'))}'`)
+const source = compile('./usage.ts').replace(`'./models'`, `'${models}'`).replace(`'./gafferOutcome'`, `'${url(compile('./gafferOutcome.ts'))}'`).replace(`'./time'`, `'${url(compile('./time.ts'))}'`).replace(`'./agentAccounts'`, `'${url(compile('./agentAccounts.ts'))}'`)
 const u = await import(url(source))
 
 const minute = 60_000, hour = 60 * minute, day = 24 * hour
@@ -67,8 +67,8 @@ test('totals are words a person reads, with the counted-since note only when the
   assert.equal(u.totalsLine(answer({ agents: [{ tool: 'claude', name: 'Claude Code', reports: 'chat', input: 900, output: 99, cached: 0, sessions: 1, factoryStages: 0 }] }), 'UTC', 'dmy'), '999 tokens across 1 session · counted since 14 Nov')
   // Counted before, but nothing in this range.
   assert.equal(u.totalsLine(answer({ agents: [] }), 'UTC', 'dmy'), 'No tokens reported in this period · counted since 14 Nov')
-  // Nothing counted at all, ever.
-  assert.equal(u.totalsLine(answer({ since: 0, agents: [] }), 'UTC', 'dmy'), 'Nothing has been counted yet. reet counts what your agents report from now on.')
+  // Nothing reported at all, ever. Gaffer's own requests are counted apart, so it speaks of the agents only.
+  assert.equal(u.totalsLine(answer({ since: 0, agents: [] }), 'UTC', 'dmy'), 'Your agents have not reported anything yet. reet counts what they report from now on.')
   assert.equal(u.tokens(1_234_567), '1.2M')
   assert.equal(u.tokens(12_345), '12k')
   assert.equal(u.tokens(1_234), '1,234')
@@ -366,10 +366,4 @@ test('agents with nothing to show for one reason share a line, in the order they
 
 test('a share of the whole is a whole percentage, and never 0% for something', () => {
   assert.deepEqual([0, 0.0004, 0.005, 0.054, 0.75, 1].map(u.shareText), ['0%', 'under 1%', '1%', '5%', '75%', '100%'])
-})
-
-test('a day is named in the person’s own order, with its year where there is room', () => {
-  assert.equal(u.dateLabel('2026-11-27', 'dmy'), '27 Nov')
-  assert.equal(u.dateLabel('2026-11-27', 'dmy', true), '27 Nov 2026')
-  assert.equal(u.dateLabel('2026-11-27', 'mdy', true), 'Nov 27, 2026')
 })

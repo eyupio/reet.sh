@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { dateLabel, dayLabel, tokens, totalsOf, type UsageAnswer, type UsageDay } from '../usage'
+  import { dayLabel } from '../time'
+  import { tokens, totalsOf, type UsageAnswer, type UsageDay } from '../usage'
 
   // The period in figures, and the tokens of each of its days. Today has one day, so it has no chart.
   let { answer, change, zone, dateFormat, longest }: {
@@ -18,7 +19,7 @@
   const peak = $derived(days.reduce((most, day) => used(day) > used(most) ? day : most, days[0]))
   const middle = $derived(Math.floor(days.length / 2))
   const figure = (day: UsageDay) => `${tokens(used(day))} ${used(day) === 1 ? 'token' : 'tokens'}`
-  const date = (day: UsageDay) => dateLabel(day.date, dateFormat, true)
+  const date = (day: UsageDay) => dayLabel(day.date, 'UTC', dateFormat, true)
   const covers = $derived([
     `${dayLabel(answer.from, zone, dateFormat)}${answer.to - answer.from > 36 * 60 * 60_000 ? ` to ${dayLabel(answer.to - 1, zone, dateFormat)}` : ''}`,
     zone,
@@ -86,9 +87,9 @@
           {/each}
         </div>
         <div class="axis" aria-hidden="true">
-          <span>{dateLabel(days[0].date, dateFormat)}</span>
-          {#if days.length > 14}<span class="mid" style:left={`${100 * (middle + .5) / days.length}%`}>{dateLabel(days[middle].date, dateFormat)}</span>{/if}
-          <span>{dateLabel(days[days.length - 1].date, dateFormat)}</span>
+          <span>{dayLabel(days[0].date, 'UTC', dateFormat)}</span>
+          {#if days.length > 14}<span class="mid" style:left={`${100 * (middle + .5) / days.length}%`}>{dayLabel(days[middle].date, 'UTC', dateFormat)}</span>{/if}
+          <span>{dayLabel(days[days.length - 1].date, 'UTC', dateFormat)}</span>
         </div>
       {/if}
     </div>
@@ -116,7 +117,7 @@
   .plot button { flex: 1 1 0; display: flex; align-items: end; justify-content: center; min-width: 0; padding: 0 1px; border: 0; border-radius: 4px 4px 0 0; background: none; cursor: default; touch-action: inherit; }
   .plot button.on { background: var(--line); }
   .plot button:focus-visible { position: relative; outline-offset: 0; }
-  .plot span { flex: 0 1 24px; min-width: 0; border-radius: 4px 4px 0 0; background: var(--accent); }
+  .plot span { flex: 0 1 24px; min-width: 0; border-radius: 4px 4px 0 0; background: var(--accent-text); }
   .axis { position: relative; display: flex; justify-content: space-between; margin-top: 6px; color: var(--muted); font-size: 14px; }
   .mid { position: absolute; transform: translateX(-50%); }
   .scroll { max-height: 320px; margin-top: 8px; overflow: auto; border: 1px solid var(--line-soft); border-radius: 8px; }

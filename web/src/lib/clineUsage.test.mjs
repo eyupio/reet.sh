@@ -3,10 +3,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import ts from 'typescript'
 
-// clineUsage.ts has no imports, so it compiles on its own.
+// clineUsage.ts takes its dates from time.ts, which has no imports, so each is compiled on its own.
 const compile = file => ts.transpileModule(readFileSync(new URL(file, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
 const url = code => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`
-const c = await import(url(compile('./clineUsage.ts')))
+const c = await import(url(compile('./clineUsage.ts').replace(`'./time'`, `'${url(compile('./time.ts'))}'`)))
 
 const report = (over = {}) => ({
   directories: ['/home/me/.cline/data'],
@@ -21,9 +21,10 @@ const report = (over = {}) => ({
 })
 
 test('the range reads as dates, or as one date when the range is one day', () => {
-  assert.equal(c.rangeSentence(report()), '5 Nov 2026 to 7 Nov 2026')
-  assert.equal(c.rangeSentence(report({ from: '2026-11-05', to: '2026-11-05' })), '5 Nov 2026')
-  assert.equal(c.rangeSentence(report({ from: undefined, to: undefined })), '')
+  assert.equal(c.rangeSentence(report(), 'dmy'), '5 Nov 2026 to 7 Nov 2026')
+  assert.equal(c.rangeSentence(report(), 'mdy'), 'Nov 5, 2026 to Nov 7, 2026')
+  assert.equal(c.rangeSentence(report({ from: '2026-11-05', to: '2026-11-05' }), 'dmy'), '5 Nov 2026')
+  assert.equal(c.rangeSentence(report({ from: undefined, to: undefined }), 'dmy'), '')
 })
 
 test('the totals line counts tokens and tasks, with the token breakdown beside it', () => {

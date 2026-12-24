@@ -3,11 +3,12 @@
   import { terminalRequest, TerminalError } from './terminal/api'
   import { UnauthorizedError } from './api'
   import { sourceRangeQuery, type UsageRange } from './usage'
-  import { dayLabel, emptySentence, modelLabel, rangeSentence, skippedSentence, totalsDetail, totalsLine, type ClineTotals, type ClineUsage } from './clineUsage'
+  import { emptySentence, modelLabel, rangeSentence, skippedSentence, totalsDetail, totalsLine, type ClineTotals, type ClineUsage } from './clineUsage'
+  import { dayLabel } from './time'
   import SourceRow from './usage/SourceRow.svelte'
 
   // Cline's task history on the controller: the days in `range`, or every recorded day without one.
-  let { range, open = $bindable(false), choice, onsignedout }: { range?: UsageRange; open?: boolean; /** What picks the range. */ choice: Snippet; onsignedout?: (e: unknown) => void } = $props()
+  let { range, dateFormat, open = $bindable(false), choice, onsignedout }: { range?: UsageRange; dateFormat?: string; open?: boolean; /** What picks the range. */ choice: Snippet; onsignedout?: (e: unknown) => void } = $props()
   let request: AbortController | undefined
   let report = $state<ClineUsage | null>(null)
   let loading = $state(true)
@@ -49,7 +50,7 @@
   </div>
 {/snippet}
 
-<SourceRow name="Cline" bind:open data-cline-usage>
+<SourceRow name="Cline" label={range ? '' : 'All recorded days'} bind:open data-cline-usage>
   {#snippet summary()}
     {#if error}<div class="failed" role="alert"><p class="bad">{error}</p><button type="button" class="btn" onclick={() => void load()}>Try again</button></div>{/if}
     {#if report}<p>{totalsLine(report) || (range ? 'No usage in this period' : 'No usage recorded yet')}</p>
@@ -61,7 +62,7 @@
       <button type="button" class="btn quiet" disabled={loading} onclick={() => void load()}>{loading ? 'Reading…' : 'Refresh'}</button>
     </div>
     {#if report}
-      <p>{rangeSentence(report) || 'No days with usage'}</p>
+      <p>{rangeSentence(report, dateFormat) || 'No days with usage'}</p>
       <p class="detail">{report.tasks || report.totals.total ? totalsDetail(report) : emptySentence(report)}</p>
       {#if skippedSentence(report.skipped)}<p class="detail">{skippedSentence(report.skipped)}</p>{/if}
       {#if report.directories.length}
@@ -70,7 +71,7 @@
       {/if}
       {#if report.models.length}
         {@render table('By model', '', 'Model', report.models.map(row => ({ ...row, name: modelLabel(row.model) })))}
-        {@render table('By day', range?.tz || 'UTC', 'Day', report.days.map(row => ({ ...row, name: dayLabel(row.date) })))}
+        {@render table('By day', range?.tz || 'UTC', 'Day', report.days.map(row => ({ ...row, name: dayLabel(row.date, 'UTC', dateFormat, true) })))}
       {/if}
     {/if}
   {/snippet}

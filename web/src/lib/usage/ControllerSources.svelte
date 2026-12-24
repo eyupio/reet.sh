@@ -3,12 +3,14 @@
   import ClineUsagePage from '../ClineUsagePage.svelte'
   import OllamaCloudUsage from '../OllamaCloudUsage.svelte'
   import OpencodeUsage from '../OpencodeUsage.svelte'
+  import Skeleton from '../Skeleton.svelte'
   import type { UsagePeriod, UsageRange } from '../usage'
 
   // What the controller reads for itself: the histories on its own disk, and its own Ollama Cloud account.
-  let { period, range, cline, wanted, placed, onsignedout }: {
+  let { period, range, dateFormat, cline, wanted, placed, onsignedout }: {
     period: UsagePeriod
     range: UsageRange
+    dateFormat: string
     /** Opens with Cline's details, on every recorded day. */
     cline: boolean
     /** Read at once rather than when the section is near the screen. */
@@ -37,7 +39,7 @@
   <p class="intro">Controller history may include work outside reet.</p>
   {#if near}
     <ul class="panel sources">
-      <ClineUsagePage range={all ? undefined : range} bind:open={open.cline} {onsignedout}>
+      <ClineUsagePage range={all ? undefined : range} {dateFormat} bind:open={open.cline} {onsignedout}>
         {#snippet choice()}
           <div class="periods" role="group" aria-label="Days of Cline’s history">
             <button type="button" class="period" aria-pressed={!all} onclick={() => (all = false)}>This period</button>
@@ -45,15 +47,14 @@
           </div>
         {/snippet}
       </ClineUsagePage>
-      {#key `${range.from}:${range.to}:${range.tz}`}<OpencodeUsage {range} bind:open={open.opencode} {onsignedout} />{/key}
-      <OllamaCloudUsage {period} bind:open={open.ollama} {onsignedout} />
+      {#key `${range.from}:${range.to}:${range.tz}`}<OpencodeUsage {range} {dateFormat} bind:open={open.opencode} {onsignedout} />{/key}
+      <OllamaCloudUsage {period} {dateFormat} bind:open={open.ollama} {onsignedout} />
     </ul>
   {:else}
-    <div class="later"></div>
+    <Skeleton label="Reading from the controller…" shape="rows" count={3} />
   {/if}
 </section>
 
 <style>
   .sources { margin: 0; padding: 0; list-style: none; }
-  .later { min-height: 180px; }
 </style>

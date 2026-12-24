@@ -12,7 +12,7 @@ reading is never called low.
 ## The period
 
 **Today**, **7 days**, **30 days** and **90 days** use the time zone in your profile and start at local midnight. The
-browser remembers your choice for your account. The first card shows:
+browser remembers your choice for your account. Dates are in the order chosen in your profile. The first card shows:
 
 - **Tokens**, and for 7 and 30 days how that compares with the same number of days before, up to the same time of day.
   The comparison appears only when reet has records for the whole of that earlier period.
@@ -32,10 +32,11 @@ in more than one currency can't be put in order, so that heading then can't be p
 
 **Choose a row** to see its sessions: those whose latest agent, model, machine or project it is, because that is all a
 session records. A session that changed model counts under each one in the table, and only its last one in the list. The
-choice is let go when you pick another grouping, or a period the row is not in.
+choice is let go when you pick another grouping, or a period the row is not in. Clear it above the sessions to go back to
+the row, and choose the next one.
 
 Agents that reported nothing are named underneath, with the reason. **Gaffer's model requests** has its own section when
-Gaffer made any.
+Gaffer made any, also when no agent has reported anything.
 
 ## Plan limits
 
@@ -75,9 +76,9 @@ is read when you scroll to it. **Details** opens a source in place.
   read, and why.
 - **Cline's Details** can switch from **This period** to **All recorded days**, and lists the folders read. **Refresh**
   reads them again.
-- **Ollama Cloud** appears only when the controller has its own `OLLAMA_API_KEY`. It shows that account's requests, spend
-  and tokens for the provider's own rolling window, with the exact interval in UTC. The provider reports 30 days at most,
-  so with 90 days chosen the row says **Last 30 days**.
+- **Ollama Cloud** appears only when the controller has its own `OLLAMA_API_KEY`. It shows that account's requests,
+  spend and tokens for the provider's own rolling window, and names that window in UTC beside them. The provider reports
+  30 days at most, so with 90 days chosen the row says **Last 30 days**.
 
 ## Addresses
 

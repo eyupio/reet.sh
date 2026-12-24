@@ -14,7 +14,7 @@ export const skillsPageOf = (rows, status = 'active', {newOnMachines = [], machi
 // The shelf fixtures a test passes as `skills`, as the Skills page lists them: Active, on no machine yet.
 const shelfRow = s => skillRow(s.name, {id:s.id,shelfId:s.id,description:s.description ?? '',liked:!!s.liked,notes:s.notes ?? '',tags:s.tags ?? [],health:{state:'off',pending:0,total:0,hosts:[],machines:[]}})
 
-export async function openWorkspace(browser, {width, height=812, theme='light', status, skills=[], unread=0, terminalStatus={configured:false,available:false,reason:'disabled'}, terminalMachines=[], hosting={username:'',prefix:'reet-',skills:[]}, sync={environments:[],machines:[],agents:[],targets:[],jobs:[],runs:[],updateJobs:[]}, inventory={environments:[],machines:[]}, routes={}, touch=false, gates={}, sessionFocus, scale} = {}) {
+export async function openWorkspace(browser, {width, height=812, theme='light', dateFormat='', status, skills=[], unread=0, terminalStatus={configured:false,available:false,reason:'disabled'}, terminalMachines=[], hosting={username:'',prefix:'reet-',skills:[]}, sync={environments:[],machines:[],agents:[],targets:[],jobs:[],runs:[],updateJobs:[]}, inventory={environments:[],machines:[]}, routes={}, touch=false, gates={}, sessionFocus, scale} = {}) {
  // `touch` is a phone: a coarse pointer, so the touch-size rules apply.
  const context = await browser.newContext({viewport:{width,height},hasTouch:touch,isMobile:touch,...(scale?{deviceScaleFactor:scale}:{})})
  const page = await context.newPage()
@@ -34,7 +34,7 @@ export async function openWorkspace(browser, {width, height=812, theme='light', 
   if(path==='/api/v2/auth/setup'){state.status={...state.status,setupRequired:false,user:owner};return json(owner)}
   if(path==='/api/v2/profile'){
    if(route.request().method()==='PATCH'){const body=route.request().postDataJSON();state.patches.push(body);if(body.theme)state.theme=body.theme}
-   return json({user:owner,sessionCount:1,accounts:true,profile:{theme:state.theme,timezone:'Europe/London',dateFormat:'',shelfView:'list',cardsExpanded:false,hostedPrefix:'reet-',updatedAt:now}})
+   return json({user:owner,sessionCount:1,accounts:true,profile:{theme:state.theme,timezone:'Europe/London',dateFormat,shelfView:'list',cardsExpanded:false,hostedPrefix:'reet-',updatedAt:now}})
   }
   if(path==='/api/version')return json({version:'test',commit:'fixture'})
   if(path==='/api/skills')return json({skills,counts:{all:skills.length,liked:0,active:skills.filter(s=>s.used).length,archived:0}})

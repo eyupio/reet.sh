@@ -137,7 +137,7 @@
   tbody td { vertical-align: middle; }
   .share > span:first-child { display: inline-block; min-width: 4ch; }
   .share .meter { display: inline-block; width: 96px; margin-left: 12px; vertical-align: middle; }
-  .meter > span { background: var(--accent); }
+  .meter > span { background: var(--accent-text); }
   .cost { white-space: normal; }
   .cards dl { grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.4fr); }
   @media (max-width: 360px) { .cards dl { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

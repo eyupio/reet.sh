@@ -28,7 +28,7 @@
   </div>
   <p class="intro">Allowances apply to each provider account. The machine shown is where reet read it.</p>
   {#if failed}
-    <div class="notice" role="alert"><p>reet could not read your machines’ sign-ins.{#if machines} What is below is from the last read.{/if}</p><button type="button" class="btn" disabled={checking} onclick={() => oncheck(false)}>{checking ? 'Trying…' : 'Try again'}</button></div>
+    <div class="notice" role="alert"><p>reet could not read your machines’ sign-ins.{#if machines}{' '}What is below is from the last read.{/if}</p><button type="button" class="btn" disabled={checking} onclick={() => oncheck(false)}>{checking ? 'Trying…' : 'Try again'}</button></div>
   {/if}
   {#if machines}
     <ul class="panel plans">

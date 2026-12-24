@@ -3,7 +3,7 @@
 // asking), follow the batch, and undo a machine afterwards. The API is answered from fixtures.
 import { chromium, expect } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
-import { openWorkspace, terminalMachine } from './helpers/workspace.mjs'
+import { active, openWorkspace, terminalMachine } from './helpers/workspace.mjs'
 
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] })
@@ -38,6 +38,7 @@ async function open(options, world) {
   const requests = { source: [], start: [], steps: [], save: [], deleted: [] }
   const fixture = await openWorkspace(browser, {
     ...options,
+    terminalStatus: active,
     terminalMachines: options.terminalMachines ?? machines,
     routes: {
       '/api/v2/setup/fleet/source': request => {

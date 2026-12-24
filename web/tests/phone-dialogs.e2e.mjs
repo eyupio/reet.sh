@@ -56,7 +56,7 @@ const keptSite = {...clonedSite, '/api/v2/folder-projects/fp1/clone': {removable
  sentence:"The clone on dev-laptop is kept: reet can't be sure the folder there is still a plain clone of acme/site."}}
 const switchTui = async page => { await page.getByRole('button',{name:'Session actions',exact:true}).click(); await page.getByRole('dialog',{name:'Session actions',exact:true}).getByLabel('Session interface',{exact:true}).selectOption('chat') }
 // Save a setup: the read of the first ready machine.
-const saving = {'/api/v2/setup/saved': {saved:[]}, '/api/v2/setup/fleet/batches': {batches:[]}, '/api/v2/setup/fleet/batches/active': null, '/api/v2/setup/profiles': {profiles:[]},
+const saving = {'/api/v2/terminal/status': {configured:true,available:true,reason:''}, '/api/v2/setup/saved': {saved:[]}, '/api/v2/setup/fleet/batches': {batches:[]}, '/api/v2/setup/fleet/batches/active': null, '/api/v2/setup/profiles': {profiles:[]},
  '/api/v2/setup/fleet/source': {readId:'read-1', expiresAt:4_102_444_800_000, source:{agentId:tmachines[0].agentId, host:LONGHOST, readAt:1}, machines:[], items:[{agent:'claude', kind:'instructions', name:'CLAUDE.md', format:'text', label:`/home/dev/${LONGHOST}/.claude/CLAUDE.md`, bytes:812}]}}
 // field: the text field typed into with the keyboard open. primary: the main action, when it is not the dialog's
 // button.primary or submit button. sheet: how it sits on an upright phone.

@@ -1,7 +1,7 @@
 // The Setups page: saved setups with the machines that match each, recent copies, and what `reet setup profile push` keeps
 // as a table that opens one record at full width. The copy dialog itself is in fleet-setup.e2e.mjs.
 import { chromium, expect } from '@playwright/test'
-import { openWorkspace, terminalMachine } from './helpers/workspace.mjs'
+import { active, openWorkspace, terminalMachine } from './helpers/workspace.mjs'
 
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] })
@@ -27,7 +27,7 @@ const routes = () => ({
   '/api/v2/setup/profiles': { profiles },
   ...Object.fromEntries(names.map(name => [`/api/v2/setup/profiles/${name}`, record(name)])),
 })
-const open = options => openWorkspace(browser, { width: 1440, routes: routes(), ...options })
+const open = options => openWorkspace(browser, { width: 1440, routes: routes(), terminalStatus: active, ...options })
 const panel = page => page.getByRole('region', { name: 'Setups', exact: true })
 const tab = (page, name) => page.getByRole('tab', { name: new RegExp(`^${name}`) })
 const shown = (page, name) => page.getByRole('tabpanel', { name: new RegExp(`^${name}`) })
@@ -125,6 +125,20 @@ const reachable = locator => locator.evaluate(node => { const box = node.getBoun
 const tiny = area => area.evaluate(root => [...root.querySelectorAll('*')].filter(node => node.getClientRects().length && !node.closest('.vh') && [...node.childNodes].some(child => child.nodeType === 3 && child.textContent.trim()) && parseFloat(getComputedStyle(node).fontSize) < 14).map(node => node.textContent.trim()))
 
 try {
+  // Remote terminals are off unless a server switches them on. Its fleet routes then refuse, and the status says why.
+  if (run('terminals off')) {
+    const refused = { status: 403, json: { error: 'remote terminals are disabled by the server; monitoring and local shells remain available' } }
+    const { context, page, errors, state } = await open({ terminalStatus: { configured: false, available: false, reason: 'disabled' }, routes: { ...routes(), '/api/v2/setup/saved': refused, '/api/v2/setup/fleet/batches': refused, '/api/v2/setup/fleet/batches/active': refused } })
+    await page.goto(`${base}/setups`)
+    await expect(panel(page).getByText(names[0], { exact: true })).toBeVisible()
+    await expect(page.getByText('Saved setups and recent copies need remote terminals, which are off on this server.', { exact: true })).toBeVisible()
+    await expect(page.getByRole('tab')).toHaveCount(0)
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    for (const name of ['Save a setup', 'Copy to other machines']) await expect(page.getByRole('button', { name })).toHaveCount(0)
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
   if (run('save a setup')) {
     for (const shape of [phone, { width: 1440 }]) {
       const world = saveWorld(savedSetup('s1', 'Old'))

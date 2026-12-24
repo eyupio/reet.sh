@@ -34,6 +34,7 @@ Worth knowing.
   repository. The sidebar has the row under that name, and in its own project's group once that is listed.
 - The id of a Try again is kept (`retries` in `TerminalWorkspace`). When its answer is lost and the old start is gone, the page
   reads that id, or finds it in the listing, before it says that reet no longer holds the start.
+  An answer that comes after the listing is older than what the page has, so `goOn` keeps the newer of the two.
 - A start names the session it asked for whatever became of it, unless its machine refused (`askedSession`), for the page to show
   one row. So a session that is named need not run: only `started` says that it did. A create on record as `failed` with
   `not_found` was not refused: that is what an observed `lost` or `ended` writes, and its session stays listed.

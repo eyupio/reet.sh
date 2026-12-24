@@ -48,7 +48,7 @@ async function open(options, name, held = starts()) {
   await opened.page.goto(address(name))
   const card = opened.page.locator('.start-steps')
   await expect(card).toBeVisible()
-  return { ...opened, ...server, card, step: (at, change) => server.step(idOf(at), change), drop: at => server.drop(idOf(at)) }
+  return { ...opened, ...server, card, step: (at, change) => server.step(at.length === 32 ? at : idOf(at), change), drop: at => server.drop(idOf(at)) }
 }
 const one = (name, over) => startView({ requestId: idOf(name), ...over })
 const TITLE = 'Fix the flaky importer test', NOT_HELD = 'reet no longer holds this start. If its session began, it is under Sessions.'
@@ -75,6 +75,16 @@ const rows = card => card.locator('ol > li')
 const button = (card, name) => card.getByRole('button', { name, exact: true })
 /** The buttons of the card, in order. */
 const buttons = card => card.getByRole('button').allTextContents()
+/** Keeps the headings that the steps have had, and each time the steps or the message left the page or the start was said to be gone. */
+const watched = page => page.evaluate(() => {
+  const shown = () => document.querySelector('.start-steps h2')?.textContent
+  window.missed = []; window.headings = [shown()]
+  new MutationObserver(() => {
+    for (const part of ['.start-steps', '.row.user .bubble']) if (!document.querySelector(part)) window.missed.push(part)
+    if (document.querySelector('.gone')) window.missed.push(document.querySelector('.gone').textContent)
+    if (shown() !== window.headings.at(-1)) window.headings.push(shown())
+  }).observe(document.body, { childList: true, characterData: true, subtree: true })
+})
 /** Has something happen to a start just before the page's next request to `path` is answered, as from another tab. */
 const meanwhile = (page, path, happens) => page.route(path, route => { happens(); return route.fallback() }, { times: 1 })
 /** Where everything on the card is, to see that nothing moved. */
@@ -715,13 +725,7 @@ try {
     let release
     const released = new Promise(done => { release = done })
     await page.route(/\/starts\/[0-9a-f]{32}$/, async route => { await released; return route.fallback() })
-    await page.evaluate(() => {
-      window.missed = []
-      new MutationObserver(() => {
-        for (const part of ['.start-steps', '.row.user .bubble']) if (!document.querySelector(part)) window.missed.push(part)
-        if (document.querySelector('.gone')) window.missed.push(document.querySelector('.gone').textContent)
-      }).observe(document.body, { childList: true, subtree: true })
-    })
+    await watched(page)
     lose('retry')
     await button(card, 'Try again').click()
     await expect(page.getByRole('alert')).toContainText("That didn't reach reet.")
@@ -736,6 +740,34 @@ try {
     if (first === 'the old start') await expect(heading).toBeFocused()
     await page.waitForTimeout(1200) // the new start is read
     expect(await page.evaluate(() => window.missed), first).toEqual([])
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // The answer may also come after a listing that has the new start. It takes nothing from the page then, and is older than what
+  // the page has read since: a start that failed meanwhile is not read again, so nothing would put that right.
+  for (const fails of [false, true]) {
+    const { context, page, card, seen, hold, step, errors } = await open({ width: 1440 }, 'failed', [one('failed', states.failed)])
+    const heading = card.getByRole('heading', { level: 2 }), headings = ['OpenCode did not start', 'Getting OpenCode ready', ...(fails ? ['OpenCode did not start'] : [])]
+    let release
+    hold('retry', new Promise(done => { release = done }))
+    await watched(page)
+    await button(card, 'Try again').click()
+    await expect.poll(() => seen.retries.length).toBe(1)
+    await page.getByRole('button', { name: 'Refresh status' }).click()
+    await expect(heading).toHaveText(headings[1])
+    const next = seen.retries[0].requestId
+    if (fails) step(next, states.failed)
+    await expect(heading).toHaveText(headings.at(-1))
+    const answered = page.waitForResponse(/\/retry$/)
+    release()
+    await answered
+    await page.waitForTimeout(1200) // longer than a read of it and the listing take
+    expect(await page.evaluate(() => [window.missed, window.headings]), fails ? 'failed' : 'running').toEqual([[], headings])
+    await expect(card).toHaveCount(1)
+    await expect(page.locator('.row.user .bubble')).toHaveText(startView().launch.prompt)
+    await expect(page).toHaveURL(`${base}/sessions?view=terminal&agent=a1&start=${next}`)
+    await expect(rowOf(page)).toHaveCount(1)
     expect(errors).toEqual([])
     await context.close()
   }

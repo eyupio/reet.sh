@@ -370,7 +370,9 @@
   function goOn(id:string,view:SessionStart){
     inventoryVersion++
     const {launch,images,messages}=starts.find(item=>item.requestId===id)??{}
-    starts=[{launch,images,messages,...view},...starts.filter(item=>item.requestId!==id&&item.requestId!==view.requestId)]
+    // A listing may have gone on with it already when the answer to the press comes, which is older then.
+    const held=starts.find(item=>item.requestId===view.requestId)
+    starts=[{launch,images,messages,...newerView(held,view)},...starts.filter(item=>item.requestId!==id&&item.requestId!==view.requestId)]
     if(selectedStart===id)showStart(view)
   }
   async function actOnStart(action:StartAction){

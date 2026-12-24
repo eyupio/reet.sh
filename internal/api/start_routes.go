@@ -75,14 +75,10 @@ func (s *server) startViewOf(uid int64, h *heldStart, whole bool) startView {
 	if !h.ended.IsZero() {
 		view.EndedAt = h.ended.UnixMilli()
 	}
-	dir := launch.Dir
-	if job != nil {
-		dir = job.dir()
-		if !job.copy && !job.empty {
-			view.Repo = job.owner + "/" + job.repo
-		}
+	if job != nil && !job.copy && !job.empty {
+		view.Repo = job.owner + "/" + job.repo
 	}
-	view.Title, _ = terminalproto.ResolveTitle(launch.Title, launch.TitleOrigin, launch.Tool, launch.Prompt, dir)
+	view.Title, _ = terminalproto.ResolveTitle(launch.Title, launch.TitleOrigin, launch.Tool, launch.Prompt, h.dir())
 	if h.session != nil {
 		id, _ := h.session["id"].(string)
 		agent, _ := h.session["agent_id"].(string)
@@ -159,8 +155,7 @@ func writeStart(w http.ResponseWriter, view startView, fresh bool) {
 func (s *server) terminalStartRead(w http.ResponseWriter, r *http.Request) {
 	uid := s.uid(r)
 	key := startKey(uid, r.PathValue("id"))
-	s.sessionStarts.read(key) // Before it is looked at: a page that saw it run has not read that it failed.
-	h, held := s.sessionStarts.get(key)
+	h, held := s.sessionStarts.read(key)
 	if !held {
 		errStartNotHeld.write(w)
 		return

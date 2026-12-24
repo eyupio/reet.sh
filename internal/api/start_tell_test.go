@@ -1,8 +1,10 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -76,7 +78,7 @@ func asksTwice(t *testing.T) (*browseAPI, string) {
 	f := skillsVMFixture(t)
 	f.browser().allowYOLO(t)
 	ask := inVM()
-	ask["title"], ask["yolo"] = "Fix the lamp", true
+	ask["yolo"] = true
 	return f, f.browser().startBegins(t, f.agent, ask)
 }
 
@@ -91,9 +93,7 @@ func TestAStartThatFailsUnreadTellsItsPerson(t *testing.T) {
 	tellsAfter(t, 20*time.Millisecond)
 	f := serverStarts(t, vmCloneHost{caps: vmReady})
 	f.creating(refusesTheLaunch)
-	ask := inVM()
-	ask["title"] = "Fix the lamp"
-	id := f.browser().startBegins(t, f.agent, ask)
+	id := f.browser().startBegins(t, f.agent, inVM())
 	starts, key := &f.srv.s.sessionStarts, startKey(f.uid, id)
 	starts.active.Wait()
 	h, _ := starts.get(key)
@@ -101,24 +101,77 @@ func TestAStartThatFailsUnreadTellsItsPerson(t *testing.T) {
 		t.Fatalf("the start: %+v", h)
 	}
 	// Its link names the machine it was asked for, not the VM that was made there.
-	want := "“Fix the lamp” could not start | " + h.failure.Sentence + " | " + startLink(f.agent, id)
+	want := "“Claude Code · site” could not start | " + h.failure.Sentence + " | " + startLink(f.agent, id)
 	f.tells(t, want)
 	f.srv.s.tellOfStart(f.uid, key)
 	f.tells(t, want)
 
 	silent := cloneID()
-	h = heldStart{in: sessionStartInput{RequestID: silent, By: "browser"}, phase: startFailed, ended: time.Now(), plan: sessionPlan{agent: f.agent, launch: terminalLaunch{Title: "Say nothing"}}}
+	h = heldStart{in: sessionStartInput{RequestID: silent, By: "browser"}, phase: startFailed, ended: time.Now(), plan: sessionPlan{agent: f.agent, launch: terminalLaunch{Title: "Agent"}}}
 	if _, _, err := starts.add(startKey(f.uid, silent), h); err != nil {
 		t.Fatal(err)
 	}
 	f.srv.s.tellOfStart(f.uid, startKey(f.uid, silent))
 	starts.active.Done()
-	f.tells(t, want, "“Say nothing” could not start | Open it to see why. | "+startLink(f.agent, silent))
+	f.tells(t, want, "“Terminal” could not start | Open it to see why. | "+startLink(f.agent, silent))
+}
+
+// Its machine never said what became of its session, so its agent may be running.
+func TestAnUncertainStartTellsItsPersonThatItMayNotHaveStarted(t *testing.T) {
+	tellsAfter(t, 20*time.Millisecond)
+	f := serverStarts(t, vmCloneHost{})
+	f.creating(func(terminalproto.Create) terminalproto.Body { return nil })
+	id := f.browser().startBegins(t, f.agent, onStudio())
+	f.waitCreates(t, 1)
+	f.peers[f.agent].Close()
+	f.tells(t, "“Claude Code · site” may not have started | "+sentenceNeverHeard+" | "+startLink(f.agent, id))
+}
+
+// What a person is told is kept in the database, where nothing of a start's prompt may go. A session is named after it.
+func TestWhatAStartTellsHasNothingOfItsPrompt(t *testing.T) {
+	const prompt = "Zebras outnumber quokkas"
+	folder := onStudio()
+	folder["dir"], folder["title"], folder["titleOrigin"] = "/home/tester/app", terminalproto.PromptTitle(prompt), "prompt"
+	repo := inVM()
+	repo["title"] = ""
+	for name, c := range map[string]struct {
+		ask   map[string]any
+		title string
+	}{
+		"untitled, from a repository":          {repo, "“Claude Code · site” could not start"},
+		"titled after its prompt, in a folder": {folder, "“Claude Code · app” could not start"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tellsAfter(t, 20*time.Millisecond)
+			f := serverStarts(t, vmCloneHost{caps: vmReady})
+			f.creating(refusesTheLaunch)
+			c.ask["prompt"] = prompt
+			id := f.browser().startBegins(t, f.agent, c.ask)
+			f.srv.s.sessionStarts.active.Wait()
+			f.srv.s.sessionStarts.tells.Wait()
+			row, err := f.st.NotificationByKey(f.uid, "start:"+id+":failed")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, word := range strings.Fields(prompt) {
+				if kept := fmt.Sprintf("%+v", row); strings.Contains(strings.ToLower(kept), strings.ToLower(word)) {
+					t.Errorf("%q is kept in %s", word, kept)
+				}
+			}
+			if row.Title != c.title {
+				t.Errorf("the title is %q, not %q", row.Title, c.title)
+			}
+			// The start itself is still named after it, for its page.
+			if view := f.browser().fails(t, id, "folder_unavailable"); view.Title != prompt {
+				t.Errorf("its page calls it %q", view.Title)
+			}
+		})
+	}
 }
 
 func TestAStartThatWaitsUnreadTellsItsPerson(t *testing.T) {
 	asks := func(f *browseAPI, id, sentence string) string {
-		return "“Fix the lamp” is waiting for an answer | " + sentence + " | " + startLink(f.agent, id)
+		return "“Claude Code · site” is waiting for an answer | " + sentence + " | " + startLink(f.agent, id)
 	}
 	told := func(t *testing.T, f *browseAPI, want ...string) {
 		t.Helper()
@@ -163,9 +216,7 @@ func TestAStartThatWasReadSinceItFailedTellsNobody(t *testing.T) {
 	}
 	goOn := f.createsWait(t, refusesTheLaunch)
 	read := b.startBegins(t, f.agent, onStudio())
-	ask := onStudio()
-	ask["title"] = "Left alone"
-	left := b.startBegins(t, f.agent, ask)
+	left := b.startBegins(t, f.agent, onStudio())
 	f.waitCreates(t, 2)
 	reads(left)
 	goOn()
@@ -175,7 +226,7 @@ func TestAStartThatWasReadSinceItFailedTellsNobody(t *testing.T) {
 		t.Fatalf("listed: %+v", starts)
 	}
 	h, _ := f.srv.s.sessionStarts.get(startKey(f.uid, left))
-	f.tells(t, "“Left alone” could not start | "+h.failure.Sentence+" | "+startLink(f.agent, left))
+	f.tells(t, "“Claude Code · site” could not start | "+h.failure.Sentence+" | "+startLink(f.agent, left))
 }
 
 func TestOtherEndsTellNobody(t *testing.T) {

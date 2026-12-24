@@ -89,6 +89,14 @@ func (h *heldStart) agent() string {
 	return h.plan.agent
 }
 
+// dir is the folder that h's session was asked for in: the one its code lands in, or the one it named.
+func (h *heldStart) dir() string {
+	if h.plan.job != nil {
+		return h.plan.job.dir()
+	}
+	return h.plan.launch.Dir
+}
+
 func (h *heldStart) copied() heldStart {
 	c := *h
 	c.marks, c.messages = slices.Clone(h.marks), slices.Clone(h.messages)
@@ -269,13 +277,16 @@ func (r *sessionStarts) get(key string) (heldStart, bool) {
 	return heldStart{}, false
 }
 
-// read notes that the page of the start under key reads it now, also once it has ended, when update changes nothing.
-func (r *sessionStarts) read(key string) {
+// read is get for the page of the start under key, and notes that the page read it, also once it has ended, when update
+// changes nothing.
+func (r *sessionStarts) read(key string) (heldStart, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if h := r.starts[key]; h != nil {
 		h.read = time.Now()
+		return h.copied(), true
 	}
+	return heldStart{}, false
 }
 
 // listed is uid's starts that the listing shows beside its sessions, newest first: those still to end, and those that

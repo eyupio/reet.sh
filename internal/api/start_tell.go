@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/notify"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 // A person may leave the page of a start while it runs. When it then needs them, they are told in reet.
@@ -46,14 +47,18 @@ func (s *server) tellOfStart(uid int64, key string) {
 		if err != nil || !ok || u.DisabledAt != 0 {
 			return
 		}
-		view := s.startViewOf(uid, &h, false)
-		title, body := "“"+view.Title+"” could not start", firstOf(view.Sentence, "Open it to see why.")
-		if view.Pause != nil {
-			title, body = "“"+view.Title+"” is waiting for an answer", view.Pause.Sentence
+		// Not its title, which is mostly made from its prompt: a start's prompt stays in memory, and this is stored.
+		name := terminalproto.AutoTitle(h.plan.launch.Tool, "", h.dir())
+		title, body := "“"+name+"” could not start", firstOf(h.failure.Sentence, "Open it to see why.")
+		switch {
+		case h.pause != nil:
+			title, body = "“"+name+"” is waiting for an answer", h.pause.Sentence
+		case h.unanswered != nil: // Its agent may be running.
+			title = "“" + name + "” may not have started"
 		}
 		s.emit(notify.Event{
-			Type: "session_not_started", Key: "start:" + view.RequestID + ":" + need, Title: title, Body: body,
-			Link: "/sessions?view=terminal&agent=" + url.QueryEscape(view.Machine.AgentID) + "&start=" + view.RequestID, Tone: "warning",
+			Type: "session_not_started", Key: "start:" + h.in.RequestID + ":" + need, Title: title, Body: body,
+			Link: "/sessions?view=terminal&agent=" + url.QueryEscape(h.plan.agent) + "&start=" + h.in.RequestID, Tone: "warning",
 			To: []notify.Recipient{{UserID: u.ID, Role: u.Role}},
 		})
 	})

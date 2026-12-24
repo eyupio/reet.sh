@@ -39,10 +39,11 @@ export function startView(over = {}) {
  * Answers every route of a start on `page` from `starts`, and the session listing with them. `onpost(body)` is what a
  * new start is held with beyond the usual, or a refusal, `{ status, json }`. `session` is listed once a start names it, and
  * `sessions` always. `machines` has the names of the machines a start may be posted to. `step(id, change)` changes a held
- * start, and `drop(id)` lets go of it, as a restart does; `seen` has what the page sent.
+ * start, `drop(id)` lets go of it, as a restart does, and `lose(action)` does what the next such press asks and loses the
+ * answer; `seen` has what the page sent.
  */
 export async function serveStarts(page, { starts = [], onpost, session, sessions = [], machines = [{ agentId: 'a1', host: 'studio' }] } = {}) {
-  const held = new Map(starts.map(start => [start.requestId, start])), images = new Map()
+  const held = new Map(starts.map(start => [start.requestId, start])), images = new Map(), losing = new Set()
   const seen = { posts: [], stops: [], answers: [], retries: [], messages: [], images: [], dismissed: [] }
   const step = (id, change) => {
     const { canStop, canRetry, endedAt, ...was } = held.get(id)
@@ -137,12 +138,13 @@ export async function serveStarts(page, { starts = [], onpost, session, sessions
       }
       return start || action === 'retry' ? actions[action](id, start, body) : notHeld()
     }
-    await route.fulfill(answer())
+    const reply = answer()
+    await (losing.delete(action) ? route.abort() : route.fulfill(reply))
   })
   await page.route(/\/api\/v2\/terminal\/sessions(\?|$)/, route => {
     const asked = new URL(route.request().url()).searchParams.get('session')
     const all = [...held.values()], waits = start => running(start) || start.state === 'failed' || start.messages?.some(m => m.failed)
     return route.fulfill({ json: { sessions: [...sessions, ...(session && all.some(start => start.session?.id === session.id) ? [session] : [])], starts: all.filter(start => waits(start) || (asked && start.session?.id === asked)).map(brief) } })
   })
-  return { seen, step, drop: id => held.delete(id) }
+  return { seen, step, drop: id => held.delete(id), lose: action => losing.add(action) }
 }

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, tick } from 'svelte'
+  import { onDestroy, tick, untrack } from 'svelte'
   import { sessionHref, startImage, type SessionStart } from './api'
   import ImageLightbox from './ImageLightbox.svelte'
   import StartSteps from './StartSteps.svelte'
@@ -14,7 +14,7 @@
     project?: string
     busy?: boolean
     lost?: string
-    /** The server no longer holds it; `start` is what was last seen of it. */
+    /** The server no longer holds it; `start` is what was last seen of it, by `letGo`. */
     gone?: boolean
     onact: (action: StartAction) => void
   } = $props()
@@ -35,7 +35,8 @@
     } catch { URL.revokeObjectURL(url); return null }
   }
   $effect(() => {
-    if (!id || !count) return
+    // Another try has the same ones, under an id of its own.
+    if (!id || !count || untrack(() => pictures?.length)) return
     const of = id, reading = new AbortController()
     // The steps wait for the pictures over them, which would push them down, but not for long.
     const late = setTimeout(() => { pictures ??= [] }, 1000)
@@ -50,8 +51,7 @@
 
   const prompt = $derived(start?.launch?.prompt ?? '')
   const drawn = $derived(!!start?.launch && (!count || !!pictures))
-  // It was under way when it was last seen, and no session was named: a restart is all that ends one like that.
-  const restarted = $derived(!!start && start.endedAt === undefined && !start.session)
+  const restarted = $derived(start?.code === 'start_restarted')
 
   let stage: HTMLElement, notice = $state<HTMLElement>()
   // Under a prompt that is longer than the page, the steps are what is looked at first.
@@ -65,26 +65,30 @@
   {#if drawn && start?.structured && (prompt || count)}
     <UserBubble text={prompt} images={Array.from({ length: count }, (_, n) => ({ ref: `Picture ${n + 1}`, preview: pictures?.[n] ?? null }))} onpreview={(items, index) => { lightbox = { items, index } }} />
   {/if}
-  {#if gone}
-    <div class="gone" role="status" tabindex="-1" bind:this={notice}>
+  {#if drawn && start && !gone}
+    <StartSteps {start} frame={start.structured ? 'card' : 'terminal'} {project} {busy} {lost} {onact} />
+  {/if}
+  <!-- Always in the page, so that what is put into it is said. -->
+  <div class="news" role="status">{#if gone}
+    <div class="gone" tabindex="-1" bind:this={notice}>
       <p>{restarted ? 'reet restarted while this was starting.' : 'reet no longer holds this start. If its session began, it is under Sessions.'}</p>
       {#if restarted && start?.by === 'browser'}<button type="button" class="btn primary" onclick={() => onact('change')}>Change the setup</button>
       {:else if start?.session}<a class="btn" href={sessionHref(start.session)}>Open session</a>
       {:else}<a class="btn" href="/sessions">Sessions</a>{/if}
     </div>
-  {:else if drawn && start}
-    <StartSteps {start} frame={start.structured ? 'card' : 'terminal'} {project} {busy} {lost} {onact} />
-  {:else if lost}<p class="lost" role="status">{lost}</p>{/if}
+  {:else if lost && !drawn}<p class="lost">{lost}</p>{/if}</div>
 </div>
 {#if lightbox}<ImageLightbox items={lightbox.items} index={lightbox.index} onclose={() => (lightbox = null)} />{/if}
 
 <style>
   /* The chat's own log, but that it begins at the top: the prompt stands still while there is little under it. */
   .start-stage { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: 16px clamp(12px, 2.4vw, 24px) 24px; overflow: hidden auto; overscroll-behavior: contain; }
-  .start-stage > :global(.start-steps), .gone { flex: none; box-sizing: border-box; margin-top: 12px; }
+  .start-stage > :global(.start-steps), .gone { box-sizing: border-box; margin-top: 12px; }
+  .start-stage > :global(.start-steps), .news { flex: none; }
+  .news:has(.lost) { margin: auto; }
   .gone { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; width: 100%; max-width: 704px; padding: 20px clamp(16px, 4%, 22px); border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); }
   .gone p { flex: 1 1 260px; min-width: 0; margin: 0; }
   .gone:focus { outline: none; }
-  .lost { margin: auto; max-width: 60ch; color: var(--muted); text-align: center; text-wrap: balance; }
+  .lost { margin: 0; max-width: 60ch; color: var(--muted); text-align: center; text-wrap: balance; }
   @media (max-width: 650px) { .start-stage { padding: 12px 12px 16px; } }
 </style>

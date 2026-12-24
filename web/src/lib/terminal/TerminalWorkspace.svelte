@@ -31,7 +31,7 @@
   import StartPage from './StartPage.svelte'
   import StartDetails from './StartDetails.svelte'
   import StartView from './StartView.svelte'
-  import { newerView, repoName, standIn, startRefusal, startRows, startTone, startVMs, startWord, type StartAction } from './starts'
+  import { letGo, newerView, projectName, standIn, startRefusal, startRows, startTone, startVMs, startWord, type StartAction } from './starts'
   import { watchStart } from './watchStart'
   import StatusBar from './StatusBar.svelte'
   import CommandPalette from './CommandPalette.svelte'
@@ -114,14 +114,14 @@
   let projects = $state<FolderProject[] | undefined>()
   let selectedAgent = $state(new URLSearchParams(location.search).get('agent') || '')
   let selectedSession = $state(new URLSearchParams(location.search).get('session') || '')
-  // A start the server runs (start=<id>), whose steps stand where its session will.
-  let selectedStart = $state(new URLSearchParams(location.search).get('start') || '')
+  // A start the server runs (start=<id>), whose steps stand where its session will. A session in the address goes before it.
+  let selectedStart = $state(!new URLSearchParams(location.search).get('session') && new URLSearchParams(location.search).get('start') || '')
   // `startGone` is the last one the server let go of, `startPage` counts those opened, and `retries` has the id of the next try of each.
   let startLost = $state(''), startBusy = $state(false), startReads = $state(0), startGone = $state(''), startPage = $state(0)
   const retries = new Map<string,string>()
   // Each of these reads all it is made of every time. A component that goes may run them once more with the values from
   // before, and what they did not read then would not change them any more.
-  const startView = $derived.by(()=>{const id=selectedStart;return starts.find(item=>item.requestId===id)})
+  const startView = $derived.by(()=>{const id=selectedStart,gone=startGone,start=starts.find(item=>item.requestId===id);return start&&gone===id?letGo(start):start})
   // The machine card's Open terminal action (?open=1) is read before remember() rewrites the address, and acted on once.
   const openTerminalIntent = wantsOpenTerminal(location.search)
   const openTerminalLinkedSession = new URLSearchParams(location.search).has('session')
@@ -235,11 +235,8 @@
   const onScreen = $derived.by(()=>{const start=startView;return session ?? (start && standIn(start))})
   const shownAgent = $derived.by(()=>{const agent=selectedAgent;return onScreen?.agentId ?? agent})
   const machine = $derived(known.find(item=>item.agentId===shownAgent))
-  const startProject = $derived(startView && (projects?.find(p => p.id === (startView.projectId || startView.launch?.projectId))?.name || repoName(startView)))
-  // One that the server let go of while it ran did not get to start, unless it had named its session.
-  const startState = $derived(!startView || session ? undefined
-    : startGone === selectedStart && startView.endedAt === undefined ? { word: startView.session ? 'Lost touch' : 'Not started', tone: 'failed' as const }
-    : { word: startWord(startView) || 'Starting', tone: startTone(startView) })
+  const startProject = $derived(startView && projectName(startView, projects))
+  const startState = $derived(!startView || session ? undefined : { word: startWord(startView), tone: startTone(startView) })
   // How the open session can be continued, by chat history (also for a chat that ended in its TUI) or its terminal resume.
   // A chat or session that ran in a destroyed reet microVM carries on in a new one, fresh: its history went with the disk.
   function newVMFor(target: TerminalSession) {
@@ -357,7 +354,10 @@
     const id=selectedStart
     if(!id)return
     const watching=new AbortController()
-    watchStart(id,{signal:watching.signal,onview:view=>{startLost='';holdStart(view)},ongone:()=>{startGone=id;startLost='';void refresh()},onlost:e=>{startLost=e instanceof TerminalError&&e.status<500?startRefusal(e):'reet cannot be reached. Trying again…'}})
+    const watch=(which:string,onview:(view:SessionStart)=>void,ongone:()=>void)=>watchStart(which,{signal:watching.signal,onview:view=>{startLost='';onview(view)},ongone,onlost:e=>{startLost=e instanceof TerminalError&&e.status<500?startRefusal(e):'reet cannot be reached. Trying again…'}})
+    const gone=()=>{startGone=id;startLost='';void refresh()}
+    // One that is held no more may have been tried again by a press whose answer was lost.
+    watch(id,holdStart,()=>{const next=retries.get(id);if(next)watch(next,view=>goOn(id,view),gone);else gone()})
     return()=>watching.abort()
   })
   function openStart(start:SessionStart){if(selectedStart!==start.requestId)startPage++;showStart(start)}
@@ -365,6 +365,13 @@
     if(!starts.some(item=>item.requestId===start.requestId))starts=[start,...starts]
     if(selectedStart!==start.requestId){startLost='';startBusy=false}
     openingTerminal='';selectedSession='';selectedAgent=start.machine.agentId;selectedStart=start.requestId;error='';folderNote='';remember();sidePanel.closeDrawer()
+  }
+  // Goes on with a new try of the start `id` in its place. What it was asked with is the same, and only a read has that.
+  function goOn(id:string,view:SessionStart){
+    inventoryVersion++
+    const {launch,images,messages}=starts.find(item=>item.requestId===id)??{}
+    starts=[{launch,images,messages,...view},...starts.filter(item=>item.requestId!==id&&item.requestId!==view.requestId)]
+    if(selectedStart===id)showStart(view)
   }
   async function actOnStart(action:StartAction){
     if(action==='change')return
@@ -378,11 +385,7 @@
       else{
         // Pressed again after an answer that was lost, it asks for the same new start.
         const next=retries.get(id)??newStartId();retries.set(id,next)
-        const view=await retryStart(id,next,action==='copy'?'folder':undefined)
-        inventoryVersion++
-        const {launch,images,messages}=starts.find(item=>item.requestId===id)??{}
-        starts=[{...view,launch,images,messages},...starts.filter(item=>item.requestId!==id&&item.requestId!==view.requestId)]
-        if(selectedStart===id)showStart(view)
+        goOn(id,await retryStart(id,next,action==='copy'?'folder':undefined))
         void refresh();return
       }
     }catch(e){
@@ -474,7 +477,7 @@
       dismissConfirmedEnds()
       // The answer to Try again was lost, but the start that it began is there.
       const again=next.starts.find(item=>item.requestId===retries.get(selectedStart))
-      if(again)showStart(again)
+      if(again)goOn(selectedStart,again)
       if(removedAfterClose&&selectedSession===selectionBeforeRefresh){selectedSession='';remember()}
       if(nextHealth.data){health=nextHealth.data;receivedAt=performance.now();elapsed=0}
       const openingAgent = firstLoad && !selectedSession ? openingTerminal : ''

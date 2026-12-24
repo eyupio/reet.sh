@@ -1,17 +1,17 @@
 <script lang="ts">
   import type { SessionStart } from './api'
-  import { repoName, vmName } from './starts'
+  import { vmName } from './starts'
 
   // The facts of a start, where its session's stand. One that is not known yet has a bar in its place.
-  let { start, project }: { start: SessionStart; /** The name of its project, once that is known. */ project?: string } = $props()
+  let { start, project }: { start: SessionStart; /** What its project is called, once that is known. */ project?: string } = $props()
 
   const vm = $derived(start.where === 'vm')
-  const named = $derived(project || repoName(start))
+  const inProject = $derived(!!(project || start.projectId || start.askedProjectId))
   const facts = $derived([
     ['Machine', vm ? start.vm && vmName(start) : start.machine.host],
     ...(vm ? [['On', start.machine.host]] : []),
-    ['Project', named || 'None'],
-    ...(named || start.projectId ? [['Branch', start.launch?.base]] : []),
+    ['Project', inProject ? project : 'None'],
+    ...(inProject ? [['Branch', start.launch?.base]] : []),
   ])
 </script>
 

@@ -9,8 +9,9 @@ export type StartAction = 'retry' | 'copy' | 'change' | 'answer' | 'stop' | 'dis
 const tool = (start: SessionStart): string => (start.tool ? toolName(start.tool) : 'the terminal')
 const capital = (start: SessionStart): string => (start.tool ? toolName(start.tool) : 'The terminal')
 export const vmName = (start: SessionStart): string => start.vm?.host.split('.')[0] || 'A reet microVM'
-/** What its project is called before it has one: its repository without the owner. */
-export const repoName = (start: SessionStart): string => start.repo?.split('/')[1] ?? ''
+/** What its project is called: its own once that is listed, before that the one it was asked for, or its repository without the owner. */
+export const projectName = (start: SessionStart, projects: { id: string; name: string }[] = []): string =>
+  [start.projectId, start.askedProjectId, start.launch?.projectId].map(id => projects.find(p => p.id === id)).find(Boolean)?.name ?? start.repo?.split('/')[1] ?? ''
 
 export function stepText(start: SessionStart, step: StartStep, project?: string): string {
   if (step.state === 'failed' && start.sentence) return start.sentence
@@ -51,15 +52,19 @@ export function startHeading(start: SessionStart): string {
   }
 }
 
-/** The pill; '' for a started one, which has its session's. */
+/** The pill. A started one has it until its session is opened. */
 export function startWord(start: SessionStart): string {
   // Its agent may be running, so it is not said to have not started.
   if (start.state === 'failed' && start.uncertain) return 'Lost touch'
-  return { starting: 'Starting', paused: 'Needs an answer', stopping: 'Stopping', failed: 'Not started', stopped: 'Stopped', started: '' }[start.state]
+  return { starting: 'Starting', paused: 'Needs an answer', stopping: 'Stopping', failed: 'Not started', stopped: 'Stopped', started: 'Starting' }[start.state]
 }
 
 /** The colour of its pill and its row, as a session's status. */
 export const startTone = (start: SessionStart) => (({ starting: 'starting', paused: 'waiting', stopping: 'starting', started: 'starting', failed: 'failed', stopped: 'ended' }) as const)[start.state]
+
+/** A start that the server let go of, as it is shown: one that was under way when it was last seen began its session, or a restart ended it. */
+export const letGo = (last: SessionStart): SessionStart => last.endedAt !== undefined ? last
+  : { ...last, state: 'failed', uncertain: !!last.session, code: last.session ? undefined : 'start_restarted' }
 
 export function startLine(start: SessionStart): string {
   if (start.state === 'stopped') return '' // not listed
@@ -124,12 +129,12 @@ export function startActions(start: SessionStart): StartAction[] {
 
 /**
  * A start and the session it names are one row: the start's until it has started and the session is listed, then the
- * session's. An uncertain one gives way as soon as its session turns out to run, or nobody would find that.
+ * session's. A failed one gives way once its session turns out to have begun; a lost one still may, by Try again.
  */
 export function startRows(starts: SessionStart[], sessions: TerminalSession[]): { starts: SessionStart[]; sessions: TerminalSession[] } {
   const shown = starts.flatMap(start => {
     const theirs = sessions.find(session => session.id === start.session?.id)
-    if (start.state === 'stopped' || (start.uncertain && theirs && theirs.state !== 'creating')) return []
+    if (start.state === 'stopped' || (start.state === 'failed' && theirs && theirs.state !== 'creating' && theirs.state !== 'lost')) return []
     if (start.state !== 'started') return [start]
     return theirs ? [] : [{ ...start, state: 'starting' as const }]
   })

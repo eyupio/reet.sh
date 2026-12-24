@@ -701,7 +701,7 @@
   .back:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
   .title { flex: 0 1 auto; min-width: 0; margin: 0; font: 600 14px/1.3 var(--sans); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .sub, .where-phone, .location { min-width: 0; margin: 0; font-size: 14px; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .sub { flex: 0 1000 auto; }
+  .sub { flex: 1 1 0; }
   /* The machine is in the line of facts and in the status bar; a phone has neither. */
   .where-phone, .location { display: none; }
   .pill { order: -1; flex: none; display: inline-flex; align-items: center; gap: 8px; height: 30px; box-sizing: border-box; color: var(--status, var(--muted)); font-size: 14px; white-space: nowrap; }

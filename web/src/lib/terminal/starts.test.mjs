@@ -80,7 +80,7 @@ test('heading, pill and sidebar line', () => {
     [start({ state: 'stopping' }), 'Stopping…', 'Stopping'],
     [start({ state: 'failed' }), 'OpenCode did not start', 'Not started'],
     [start({ state: 'stopped' }), 'Stopped before OpenCode started', 'Stopped'],
-    [ready, 'Ready in 1 min 12 s. microVM, code, skills and OpenCode.', ''],
+    [ready, 'Ready in 1 min 12 s. microVM, code, skills and OpenCode.', 'Starting'],
   ]
   for (const [one, heading, pill] of words) {
     assert.equal(s.startHeading(one), heading)
@@ -104,7 +104,7 @@ test('heading, pill and sidebar line', () => {
   assert.equal(s.startLine(start({ state: 'stopping' })), 'Stopping')
   assert.equal(s.startLine(start({ state: 'failed' })), 'Not started')
   assert.equal(s.startLine(start({ state: 'stopped' })), '')
-  assert.equal(s.startLine(ready), '')
+  assert.equal(s.startLine(ready), 'Starting')
 })
 
 test('times', () => {
@@ -146,17 +146,40 @@ test('what can be done with a start', () => {
 })
 
 test('a start and its session are one row', () => {
-  const session = id => ({ id })
+  const session = id => ({ id, state: 'creating' })
   const starts = ['starting', 'failed', 'started', 'stopped'].map(state => start({ requestId: state, state, session: { id: `s-${state}` } }))
   const rows = s.startRows(starts, [session('s-starting'), session('s-failed'), session('s-started'), session('other')])
   assert.deepEqual(rows.starts.map(one => one.requestId), ['starting', 'failed'])
   assert.deepEqual(rows.sessions.map(one => one.id), ['s-started', 'other'])
   // A started one keeps its row until its session is listed.
   assert.deepEqual(s.startRows([starts[2]], [session('other')]).starts.map(one => [one.requestId, one.state]), [['started', 'starting']])
-  // One that reet lost touch with gives way to a session that did begin.
-  const unsure = start({ state: 'failed', uncertain: true, session: { id: 's1' } })
-  assert.deepEqual(s.startRows([unsure], [{ id: 's1', state: 'creating' }]), { starts: [unsure], sessions: [] })
-  assert.deepEqual(s.startRows([unsure], [{ id: 's1', state: 'running' }]), { starts: [], sessions: [{ id: 's1', state: 'running' }] })
+  // A failed one, certain or not, gives way to a session that did begin; a lost one may still come back.
+  for (const uncertain of [true, undefined]) {
+    const over = start({ state: 'failed', uncertain, session: { id: 's1' } })
+    for (const state of ['creating', 'lost']) assert.deepEqual(s.startRows([over], [{ id: 's1', state }]), { starts: [over], sessions: [] }, `${uncertain} ${state}`)
+    for (const state of ['running', 'end_requested', 'exited']) assert.deepEqual(s.startRows([over], [{ id: 's1', state }]), { starts: [], sessions: [{ id: 's1', state }] }, `${uncertain} ${state}`)
+  }
+  const alone = start({ state: 'failed' })
+  assert.deepEqual(s.startRows([alone], [{ id: 's1', state: 'running' }]), { starts: [alone], sessions: [{ id: 's1', state: 'running' }] })
+})
+
+test('what the project of a start is called', () => {
+  const projects = [{ id: 'p1', name: 'Importer' }, { id: 'p9', name: 'Its own' }], launch = { projectId: 'p1' }
+  assert.equal(s.projectName(start({ projectId: 'p9', askedProjectId: 'p1' }), projects), 'Its own')
+  assert.equal(s.projectName(start({ askedProjectId: 'p1', repo: 'acme/site' }), projects), 'Importer')
+  // Its own is there and is not listed yet.
+  assert.equal(s.projectName(start({ projectId: 'p5', launch }), projects), 'Importer')
+  assert.equal(s.projectName(start({ projectId: 'p5', repo: 'acme/site' }), projects), 'site')
+  assert.equal(s.projectName(start({ repo: 'acme/site' }), undefined), 'site')
+  assert.equal(s.projectName(start(), projects), '')
+})
+
+test('a start that the server let go of', () => {
+  const said = one => { const last = s.letGo(one); return [s.startWord(last), s.startTone(last), last.code] }
+  assert.deepEqual(said(start()), ['Not started', 'failed', 'start_restarted'])
+  assert.deepEqual(said(start({ session: { id: 's1' } })), ['Lost touch', 'failed', undefined])
+  const over = start({ state: 'failed', endedAt: 3, code: 'invalid_repo' })
+  assert.equal(s.letGo(over), over)
 })
 
 test('the newer view of a start', () => {

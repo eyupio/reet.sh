@@ -5,7 +5,7 @@
  import InterfaceMark from '../sessions/InterfaceMark.svelte'
  import {onMount,tick,type Snippet} from 'svelte'
  import {terminalArchivable,terminalClosed,type FolderProject,type SessionStart,type TerminalMachine,type TerminalSession} from './api'
- import { repoName, standIn, startLine, startTone } from './starts'
+ import { projectName, standIn, startLine, startTone } from './starts'
  import TerminalIcon from './TerminalIcon.svelte'
  import { toolName } from '../agentLaunch'
  import { modelLabel } from '../models'
@@ -80,10 +80,10 @@
  // pointer to rest, so it never covers the list the way a card that opened on every hover did.
  const rowTitle=(item:TerminalSession)=>`${item.title}\n${projectOf(item)?`${projectOf(item)!.name} · `:''}${machineName(item.agentId)} · ${rowNeed(item)}${item.tool?`\n${toolName(item.tool)}${item.model?` · ${modelLabel(item.model)}`:''}`:''}${item.worktreeBranch?`\n${item.worktreeBranch}`:''}`
  const initial=(title:string)=>(Array.from(title.trim())[0]??'?').toLocaleUpperCase()
- // Until its project is known a start is under its repository's name, which that project will have.
- function projectKey(item:TerminalSession){const start=startOf.get(item.id);return !start||projectOf(item)?projectGroupKey(item):repoName(start)?`repo:${repoName(start)}`:NO_PROJECT}
+ // Until its own project is listed a start is under the name that project will have.
+ function projectKey(item:TerminalSession){const start=startOf.get(item.id);if(!start||projectOf(item))return projectGroupKey(item);const name=projectName(start,projects);return name?`name:${name}`:NO_PROJECT}
  function groupKey(item:TerminalSession){return group==='project'?projectKey(item):group==='machine'?item.agentId:group==='status'?(startOf.get(item.id)?.state==='failed'?'not_started':item.state):group==='colour'?(colors[item.id]||'none'):''}
- const groups=$derived.by(()=>{const out=new Map<string,{key:string;title:string;items:TerminalSession[]}>();for(const item of sorted){const key=groupKey(item);if(!out.has(key))out.set(key,{key,title:group==='project'?(key===NO_PROJECT?'No project':projects?.find(p=>p.id===key)?.name||(key.startsWith('repo:')?key.slice(5):'Unknown project')):group==='machine'?machineName(key):group==='status'?key.replaceAll('_',' '):group==='colour'?(palette.find(c=>c.id===key)?.name||'No colour'):'',items:[]});out.get(key)!.items.push(item)}if(group==='machine')for(const machine of machines){if(!out.has(machine.agentId)&&(!query||machine.host.toLowerCase().includes(query.toLowerCase())))out.set(machine.agentId,{key:machine.agentId,title:machine.host,items:[]})}if(group==='project'){return orderProjectGroups([...out.values()],(projects??[]).map(p=>p.id))}return [...out.values()]})
+ const groups=$derived.by(()=>{const out=new Map<string,{key:string;title:string;items:TerminalSession[]}>();for(const item of sorted){const key=groupKey(item);if(!out.has(key))out.set(key,{key,title:group==='project'?(key===NO_PROJECT?'No project':projects?.find(p=>p.id===key)?.name||(key.startsWith('name:')?key.slice(5):'Unknown project')):group==='machine'?machineName(key):group==='status'?key.replaceAll('_',' '):group==='colour'?(palette.find(c=>c.id===key)?.name||'No colour'):'',items:[]});out.get(key)!.items.push(item)}if(group==='machine')for(const machine of machines){if(!out.has(machine.agentId)&&(!query||machine.host.toLowerCase().includes(query.toLowerCase())))out.set(machine.agentId,{key:machine.agentId,title:machine.host,items:[]})}if(group==='project'){return orderProjectGroups([...out.values()],(projects??[]).map(p=>p.id))}return [...out.values()]})
  // A new agent session starts on the selected session's machine, else the current machine, else the first that can take one.
  // Only a session or machine the person already chose names the machine; the dialog never picks one for them.
  const agentForNew=$derived(allSessions.find(item=>item.id===selectedSession)?.agentId||selectedAgent||'')
@@ -106,7 +106,7 @@
  function action(kind:'rename'|'end'|'archive'){if(!context)return;const item=context.item;closeMenu(false);onaction(kind,item)}
  function colour(id:string){if(!context)return;colors={...colors,[context.item.id]:id};persist()}
  function move(id:string,target:string){if(id===target||sort!=='custom')return;const from=sessions.find(item=>item.id===id),to=sessions.find(item=>item.id===target);if(!from||!to)return;if(groupKey(from)!==groupKey(to)){notice='Move within a group, or choose No grouping to reorder across groups.';return}const ids=[...order,...sorted.map(item=>item.id)].filter((value,index,all)=>value!==id&&!startOf.has(value)&&all.indexOf(value)===index);ids.splice(Math.max(0,ids.indexOf(target)),0,id);order=ids;notice='Session order saved in this browser.';persist()}
- function moveBy(delta:number){if(!context)return;const rows=groups.find(item=>item.key===groupKey(context!.item))?.items||[],index=rows.findIndex(item=>item.id===context!.item.id),target=rows[index+delta];if(!target)return;if(delta<0)move(context.item.id,target.id);else move(target.id,context.item.id)}
+ function moveBy(delta:number){if(!context)return;const rows=(groups.find(item=>item.key===groupKey(context!.item))?.items||[]).filter(item=>!startOf.has(item.id)),index=rows.findIndex(item=>item.id===context!.item.id),target=rows[index+delta];if(!target)return;if(delta<0)move(context.item.id,target.id);else move(target.id,context.item.id)}
  function startDrag(event:DragEvent,item:TerminalSession){if(sort!=='custom'){event.preventDefault();return}dragging=item.id;event.dataTransfer?.setData('application/x-reet-session',item.id);if(event.dataTransfer)event.dataTransfer.effectAllowed='move'}
  function drop(event:DragEvent,item:TerminalSession){event.preventDefault();if(dragging&&event.dataTransfer?.getData('application/x-reet-session')===dragging)move(dragging,item.id);dragging=''}
  // A project's menu opens from its row (right-click), its menu button or Shift+F10. Starting a session and the colour
@@ -273,7 +273,7 @@
  li.needs{border-left-color:var(--warn)}.projects li.needs{border-left-color:var(--warn)}
  li.needs .status-tick{color:var(--warn)}
  li[data-status='waiting'] .session-dot{background:var(--status-waiting);box-shadow:0 0 0 3px color-mix(in srgb,var(--status-waiting) 30%,transparent)}
- /* A start's steps, in the row's own foot: the row is as high as its session's will be. */
+ /* A start's steps, in the row's own foot, where they add nothing to its height. */
  .segments{position:absolute;right:8px;bottom:0;left:7px;display:flex;gap:3px}.segments>*{flex:1;height:2px;border-radius:2px;background:var(--line)}.segments>.done,.segments>.skipped{background:var(--status-working)}.segments>.running,.segments>.paused{background:var(--status)}
  .session-row small.asis{text-transform:none}
  li.needs .session-row small{color:var(--status-waiting);font-weight:600;text-transform:none}

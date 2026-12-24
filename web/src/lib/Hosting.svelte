@@ -16,7 +16,7 @@
   import { SKILLS_CLI } from './install'
   import { MAX_BUNDLE_BYTES, addPrefix, parseFrontmatter, sanitizeSkillName } from './skillImport'
   import { writeDraft } from './skillDraft'
-  import { copyPrompt, deleteConfirm } from './skills/skillsPage'
+  import { copyPrompt, deleteConfirm, followers } from './skills/skillsPage'
   import ImportSkills from './writing/ImportSkills.svelte'
   import NewSkill from './writing/NewSkill.svelte'
   import SkillEditor, { blankSkill, type Start } from './writing/SkillEditor.svelte'
@@ -97,12 +97,14 @@
     const data = await getHosting().catch(() => null)
     if (!data || unsaved || skills !== before) return
     take(data)
-    if (was && latest(was)?.updatedAt !== was.updatedAt) { openAddress(); void moved() }
+    const now = was && latest(was)
+    // The name too: a page from before versions renames without one.
+    if (was && (now?.updatedAt !== was.updatedAt || now.slug !== was.slug)) { openAddress(); void moved() }
   }
 
   // Where each skill stands on the machines, from the Skills page's own reads. It is extra: without it the page works.
   let machines = $state.raw(new Map<string, SkillRow>())
-  // How many machines install Active skills by themselves (Existing sync). Null while that is not known.
+  // How many machines install skills by themselves: see followers. Null too while the page was not read.
   let following = $state<number | null>(null)
   let reads = 0
   async function readMachines() {
@@ -111,7 +113,7 @@
     const some = pages.find(Boolean)
     if (mine !== reads || !some) return
     machines = new Map(pages.flatMap(page => page?.skills ?? []).map(row => [row.id, row]))
-    following = some.machines
+    following = followers(some)
   }
 
   onMount(() => {
@@ -260,7 +262,7 @@
     if (page) {
       reads++ // a read that began before this one knows less
       machines = new Map([...machines, ...page.skills.map(row => [row.id, row] as const)])
-      following = page.machines
+      following = followers(page)
     } else void readMachines()
     put({ ...(latest(skill) ?? skill), status: (page && machines.get(skill.itemId ?? '')?.status) ?? status })
   })
@@ -327,7 +329,7 @@
   // Where a save goes, for the status it has. Nothing is claimed while that is not known.
   const itemGoes = $derived.by(() => {
     const status = machines.get(itemId)?.status
-    return !status ? '' : status === 'archived' ? 'It is Archived, so it stays in reet. ' : following === 0 ? 'No machine installs it by itself. ' : 'It goes on machines using Existing sync. '
+    return !status ? '' : status === 'archived' ? 'It is Archived, so it stays in reet. ' : following ? 'It goes on machines using Existing sync. ' : 'No machine installs it by itself. '
   })
   // The front matter's name does not rename the skill: machines keep it under the library's name.
   const itemContentName = $derived(item ? (parseFrontmatter(itemText)?.fields.name ?? '').trim() : '')

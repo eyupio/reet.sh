@@ -1,7 +1,7 @@
 // Write a skill: the list, the New skill dialog, the editor with its save bar and its switch for the machines, and the import
 // step, on a desktop and on a phone. Nothing a person typed may be lost, and nothing goes on a machine before they say so.
 import { chromium, expect } from '@playwright/test'
-import { openWorkspace, owner, skillRow, skillsPageOf } from './helpers/workspace.mjs'
+import { noWork, openWorkspace, owner, skillRow, skillsPageOf } from './helpers/workspace.mjs'
 
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] })
@@ -23,13 +23,14 @@ const at = state => ({ state, pending: 0, total: 3, hosts: [], machines: [] })
 
 // The routes the page uses, answered as the server does, with every write kept in `sent`. `answers` replaces one: it gets
 // how many times it was asked, and may wait or refuse. `health` is what a skill's machines say.
-// `before`: the skills that were public once, and are not now. `following`: how many machines use Existing sync.
-const serve = ({ username = 'sam', prefix = '', skills = [], answers = {}, health = {}, before = [], following = 3 } = {}) => {
+// `before`: the skills that were public once, and are not now. `following`: how many machines install by themselves; `work`:
+// what the page says of the others.
+const serve = ({ username = 'sam', prefix = '', skills = [], answers = {}, health = {}, before = [], following = 3, work } = {}) => {
   const world = { username, prefix, skills }, sent = []
   // A skill has a public address of its own from its first publish on, which its row on the Skills page keeps.
   const placed = new Set(skills.filter(s => s.published || before.includes(s.slug)).map(s => s.itemId))
   const rowOf = s => skillRow(s.slug, { id: s.itemId, shelfId: placed.has(s.itemId) ? `hosted/reet.example/sam/${s.slug}` : '', status: s.status, originKind: 'written', origin: '', yours: true, published: s.published, health: health[s.slug] ?? at(s.status === 'active' && following ? 'ok' : 'off') })
-  const page = status => skillsPageOf(world.skills.map(rowOf), status, { machines: following })
+  const page = status => skillsPageOf(world.skills.map(rowOf), status, { machines: following, work })
   const find = slug => world.skills.find(s => s.slug === slug)
   const put = (was, skill) => { if (skill.published) placed.add(skill.itemId); world.skills = [...world.skills.filter(s => s.slug !== was && s.slug !== skill.slug), skill]; return skill }
   // A skill's time is its version. A save or a rename based on another one is refused, or on one of a skill that has gone, and
@@ -435,11 +436,35 @@ try {
       const quiet = await open(serve({ answers }))
       await quiet.page.goto(`${base}/hosting?new`)
       await machines(quiet.page).click()
-      await expect(machines(quiet.page)).toHaveAccessibleDescription('Goes on machines using Existing sync when you save it')
+      await expect(machines(quiet.page)).toHaveAccessibleDescription('Goes on machines using Existing sync once it is saved')
       await quiet.page.goto(`${base}/hosting?import`)
       await machines(quiet.page).click()
       await expect(machines(quiet.page)).toHaveAccessibleDescription('Every skill you import goes on machines using Existing sync')
       await quiet.context.close()
+    }
+
+    // One is paused, or it or reet needs an update: the way on is not to leave Existing sync, so nothing sends the person there.
+    for (const waiting of ['paused', 'needsUpdate', 'needsNewerController']) {
+      const held = await open(serve({ following: 0, work: { ...noWork, [waiting]: 1 } })), of = held.page
+      await of.goto(`${base}/hosting?new`)
+      await machines(of).click()
+      await expect(card(of)).toContainText('Goes on machines using Existing sync once it is saved')
+      await fill(of, 'tidy', 'Use it on Fridays.')
+      await words(of).fill('Sweep.')
+      await press(of, 'Save draft').click()
+      await expect(card(of).getByRole('status')).toHaveText('· No machine installs it by itself')
+      // The same from the answer to the switch.
+      await machines(of).click()
+      await expect(card(of)).toContainText('Saved in reet, not on your machines')
+      await machines(of).click()
+      await expect(card(of).getByRole('status')).toHaveText('· No machine installs it by itself')
+      await press(of, 'Publish…').click()
+      await expect(inDialog(of, 'tidy').on).toHaveAccessibleDescription('Install it on machines using Existing sync')
+      await of.goto(`${base}/hosting?import`)
+      await machines(of).click()
+      await expect(card(of).getByRole('status')).toHaveText('Every skill you import goes on machines using Existing sync')
+      expect(held.errors).toEqual([])
+      await held.context.close()
     }
 
     // On a phone the link has room for a finger, and the line fits.
@@ -1177,6 +1202,18 @@ try {
     await press(page, 'Save draft').click()
     await expect(press(page, 'Save over it')).toBeVisible()
     expect(reads, 'the first, the one after coming back, and the refused save\'s').toBe(3)
+    expect(errors).toEqual([])
+    await context.close()
+
+    // A page from before versions renames without one, so only the name tells.
+    server = serve({ skills: three() });
+    ({ context, page, errors } = await open(server))
+    await page.goto(`${base}/hosting?edit=release-notes`)
+    await expect(words(page)).toHaveValue(/Do it/)
+    server.elsewhere('release-notes', { slug: 'ship-notes', updatedAt: server.find('release-notes').updatedAt })
+    await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })))
+    await expect(row(page, 'ship-notes')).toBeVisible()
+    await expect(page.getByRole('alert')).toContainText('That skill is not here any more. It may have been renamed or deleted.')
     expect(errors).toEqual([])
     await context.close()
 

@@ -210,6 +210,16 @@ test('matchesSearch finds what export finds', () => {
   for (const q of ['research', 'tools webmaster', 'tag:missing', 'tag:seo nothing-like-it', 'tag:research']) no(q)
 })
 
+test('followers is the number of machines that install by themselves, and none only when none is paused or needs an update', () => {
+  const work = { failed: 0, installing: 0, removing: 0 }
+  assert.equal(page.followers({ machines: 0, work }), 0)
+  assert.equal(page.followers({ machines: 0, work: { ...work, paused: 0, needsUpdate: 0, needsNewerController: 0 } }), 0)
+  for (const waiting of ['paused', 'needsUpdate', 'needsNewerController']) {
+    assert.equal(page.followers({ machines: 0, work: { ...work, [waiting]: 1 } }), null, waiting)
+    assert.equal(page.followers({ machines: 2, work: { ...work, [waiting]: 1 } }), 2, waiting)
+  }
+})
+
 test('pausedSentence names a paused machine, or counts several, and says nothing when none is paused', () => {
   assert.equal(pausedSentence({ failed: 0, installing: 0, removing: 0, paused: 1, pausedHost: 'ThinkPad' }), 'Sync is paused on ThinkPad.')
   assert.equal(pausedSentence({ failed: 0, installing: 0, removing: 0, paused: 1 }), 'Sync is paused on 1 machine.')

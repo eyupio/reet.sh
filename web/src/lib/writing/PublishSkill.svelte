@@ -12,7 +12,7 @@
     username: string
     /** How many files go with the SKILL.md, or null when that could not be read. */
     files: number | null
-    /** How many machines use Existing sync, or null while that is not known. */
+    /** How many machines install skills by themselves: see followers. Null too while the page was not read. */
     following: number | null
     /** How the switch stands. How it starts: see publishesOn. */
     on: boolean

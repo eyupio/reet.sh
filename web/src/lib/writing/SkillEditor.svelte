@@ -28,7 +28,7 @@
     start: Start
     /** Its row on the Skills page, when that could be read. */
     row?: SkillRow
-    /** How many machines use Existing sync, or null while that is not known. */
+    /** How many machines install skills by themselves: see followers. Null too while the page was not read. */
     following: number | null
     username: string
     prefix: string
@@ -344,7 +344,7 @@
   const on = $derived(turning || !skill ? wanted : skill.status === 'active')
   const machineWords = $derived.by(() => {
     if (refused) return refused
-    if (!skill) return on ? 'Goes on machines using Existing sync when you save it' : 'Stays in reet until you switch this on'
+    if (!skill) return on ? 'Goes on machines using Existing sync once it is saved' : 'Stays in reet until you switch this on'
     if (turning) return on ? 'Switching on…' : 'Coming off your machines…'
     if (line?.text) return `${MARKS[line.tone]} ${line.text}`
     return on ? 'Goes on machines using Existing sync' : 'Saved in reet, not on your machines'

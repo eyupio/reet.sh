@@ -20,7 +20,7 @@
   import FleetPlanMeters from '../FleetPlanMeters.svelte'
   import { onAttentionChanged } from '../attentionSignal'
   import CopyButton from '../CopyButton.svelte'
-  import { answerStart, createTerminal, dismissStart, folderProjectList, machineHealth, newStartId, readiness, retryStart, sessionHref, stopStart, terminalFleet, terminalInventory, updateFolderProject, type FolderProject, type HealthResponse, type LaunchRequest, type SessionStart, type TerminalMachine, type TerminalSession } from './api'
+  import { answerStart, chatEnqueue, createTerminal, dismissStart, folderProjectList, machineHealth, messageStart, newStartId, readiness, readStart, retryStart, sessionHref, stopStart, terminalFleet, terminalInventory, updateFolderProject, type FolderProject, type HealthResponse, type LaunchRequest, type SessionStart, type StartMessage, type TerminalMachine, type TerminalSession } from './api'
   import type { ProjectColour } from '../projectColour'
   import { projectRunning, sessionTabTitle } from '../home'
   import { offDesks, type DeskRef } from '../home/deskSessions'
@@ -30,8 +30,9 @@
   import MachineList from './MachineList.svelte'
   import StartPage from './StartPage.svelte'
   import StartDetails from './StartDetails.svelte'
+  import StartReady from './StartReady.svelte'
   import StartView from './StartView.svelte'
-  import { letGo, newerView, projectName, standIn, startRefusal, startRows, startTone, startVMs, startWord, type StartAction } from './starts'
+  import { letGo, newerView, projectName, sessionRuns, standIn, startRefusal, startRows, startTone, startVMs, startWord, type StartAction, type StartLeft } from './starts'
   import { watchStart } from './watchStart'
   import StatusBar from './StatusBar.svelte'
   import CommandPalette from './CommandPalette.svelte'
@@ -104,7 +105,8 @@
   // A session may be on a VM, which is never one of the machines to start on: `known` is where the machine of a
   // session that exists is looked up, and `machines` stays what is offered.
   let vmList = $state<TerminalMachine[]>([])
-  // The starts the server holds, and the one on this page, which stays as it was last seen when it is not listed any more.
+  // The starts the server holds, and the one on this page, which stays as it was last seen when it is not listed any more. One
+  // that has started stays until a listing for its session does not have it: a listing for another says nothing of it.
   let starts = $state.raw<SessionStart[]>([])
   const known = $derived(sessionMachines(machines, [...vmList, ...startVMs(starts)], [...sessions, ...starts.map(standIn)]))
   // The desks, read with the rest of the inventory: a session on a desk leaves the workspace lists, as it leaves Home and
@@ -119,6 +121,10 @@
   // `startGone` is the last one the server let go of, `startPage` counts those opened, and `retries` has the id of the next try of each.
   let startLost = $state(''), startBusy = $state(false), startReads = $state(0), startGone = $state(''), startPage = $state(0)
   const retries = new Map<string,string>()
+  // `startListed` is the last start that had started before a listing was asked for, and `startLeft` what the page of a start
+  // left to its session's chat. `startsRead` are those that were read since they started, for only a read has all of one.
+  let startPane = $state<StartView>(), startListed = $state(''), startLeft = $state.raw<StartLeft>()
+  const startsRead = new Set<string>()
   // Each of these reads all it is made of every time. A component that goes may run them once more with the values from
   // before, and what they did not read then would not change them any more.
   const startView = $derived.by(()=>{const id=selectedStart,gone=startGone,start=starts.find(item=>item.requestId===id);return start&&gone===id?letGo(start):start})
@@ -236,6 +242,9 @@
   const shownAgent = $derived.by(()=>{const agent=selectedAgent;return onScreen?.agentId ?? agent})
   const machine = $derived(known.find(item=>item.agentId===shownAgent))
   const startProject = $derived(startView && projectName(startView, projects))
+  const startRuns = $derived.by(()=>{const start=startView,all=sessions;return !!start&&sessionRuns(start,all)})
+  /** The start that the open session came from, for as long as the listing names it: its line is in the chat. */
+  const opened = $derived.by(()=>{const id=selectedSession,all=starts;return id?all.find(item=>item.state==='started'&&item.session?.id===id):undefined})
   const startState = $derived(!startView || session ? undefined : { word: startWord(startView), tone: startTone(startView) })
   // How the open session can be continued, by chat history (also for a chat that ended in its TUI) or its terminal resume.
   // A chat or session that ran in a destroyed reet microVM carries on in a new one, fresh: its history went with the disk.
@@ -360,6 +369,49 @@
     watch(id,holdStart,()=>{const next=retries.get(id);if(next)watch(next,view=>goOn(id,view),gone);else gone()})
     return()=>watching.abort()
   })
+  // An open start that has started is its session from the moment that is listed. One that a listing asked for later does not
+  // have was archived since, and is opened as any that has gone.
+  $effect(()=>{
+    const start=startView,pane=startPane,all=sessions,listed=startListed
+    if(start?.state!=='started'||!start.session||!start.launch||!pane||pane.isSending())return
+    if(listed===start.requestId||all.some(item=>item.id===start.session?.id))untrack(()=>becomeSession(start.session!,pane))
+  })
+  function becomeSession(session:Pick<TerminalSession,'id'|'agentId'>,pane:StartView){
+    const left=pane.leave(),focused=!left.focused&&workspace?.querySelector('.start-view')?.contains(document.activeElement)
+    if(left.text)keepDraft(session.id,{chat:left.text})
+    openSession(session)
+    startLeft=left
+    if(focused)void focusPanel('.start-ready button')
+    void tick().then(()=>{startLeft=undefined}) // only the chat that opens now goes on with it
+  }
+  $effect(()=>{
+    const id=opened?.requestId
+    if(!id||startsRead.has(id))return
+    startsRead.add(id)
+    // One that cannot be read now is tried again with the next listing.
+    void readStart(id).then(holdStart,e=>{if(!(e instanceof TerminalError&&e.status===404))startsRead.delete(id)})
+  })
+  async function sendToStart(message:StartMessage):Promise<string|undefined>{
+    const id=selectedStart
+    try{
+      const view=await messageStart(id,message.id,message.text), {launch,images,messages=[]}=starts.find(item=>item.requestId===id)??{}
+      holdStart({...view,launch,images,messages:[...messages.filter(item=>item.id!==message.id),message]})
+      return ''
+    }catch(e){
+      // It has moved on: a read says where to.
+      if(e instanceof TerminalError&&['start_ended','start_not_held'].includes(e.code||'')){startReads++;return}
+      return startRefusal(e)
+    }
+  }
+  /** Gives the messages that did not reach it to its chat once more, under the ids they had, and lets go of the start. */
+  async function sendLost(start:SessionStart):Promise<string>{
+    try{
+      for(const message of start.messages??[])if(message.failed)await chatEnqueue(start.session!.id,message.id,message.text,[])
+      await dismissStart(start.requestId).catch(e=>{if(!(e instanceof TerminalError&&e.status===404))throw e})
+    }catch(e){return e instanceof TerminalError?e.message:startRefusal(e)}
+    inventoryVersion++;starts=starts.filter(item=>item.requestId!==start.requestId);void refresh()
+    return ''
+  }
   function openStart(start:SessionStart){if(selectedStart!==start.requestId)startPage++;showStart(start)}
   function showStart(start:SessionStart){
     if(!starts.some(item=>item.requestId===start.requestId))starts=[start,...starts]
@@ -378,6 +430,12 @@
   async function actOnStart(action:StartAction){
     if(action==='change')return
     if(action==='sessions'){location.assign('/sessions?view=terminal');return}
+    if(action==='open'){
+      const theirs=startView?.session,text=startPane?.leave().text
+      if(theirs&&text)keepDraft(theirs.id,{chat:text})
+      if(theirs)location.assign(sessionHref(theirs))
+      return
+    }
     const id=selectedStart
     startBusy=true;error=''
     try{
@@ -419,7 +477,8 @@
     if(sessionLive(selectedSession)){followSeen=selectedSession;return}
     if(followOn&&follow&&followSeen===selectedSession)goFollow()
   })
-  function chooseSession(item: TerminalSession) { openingTerminal='';selectedStart='';startLost='';selectedAgent=item.agentId;selectedSession=item.id;title=creations[selectedAgent]?.title||'Shell';error='';folderNote='';remember();sidePanel.closeDrawer() }
+  function openSession(item: Pick<TerminalSession,'id'|'agentId'>) { openingTerminal='';selectedStart='';startLost='';selectedAgent=item.agentId;selectedSession=item.id;title=creations[selectedAgent]?.title||'Shell';error='';folderNote='';remember() }
+  function chooseSession(item: TerminalSession) { openSession(item);sidePanel.closeDrawer() }
   // Open terminal on a machine (?open=1) is one action: join a usable session, or start one plain shell. It runs once,
   // after the first listing read, and never on a deep link that already names a session.
   function openTerminalFromCard(){
@@ -454,11 +513,11 @@
     if(signal?.aborted)request.abort()
     signal?.addEventListener('abort',stop,{once:true})
     const timeout=setTimeout(stop,10000)
-    const firstLoad=loading
+    const firstLoad=loading, askedFor=selectedSession, begun=startView?.state==='started'?selectedStart:''
     // The Factory read is a helper: bounded on its own, so a slow one cannot hold up the sessions or fail the refresh.
     const factorySignal=AbortSignal.any([request.signal,AbortSignal.timeout(4000)])
     try {
-      const [nextMachines,next,nextHealth,nextProjects,nextDesks,nextOutcomes]=await Promise.all([terminalFleet(request.signal),terminalInventory(request.signal,selectedSession),machineHealth(request.signal).then(data=>({data,error:''})).catch(()=>({data:null,error:'Resource readings are temporarily unavailable. Existing readings are marked by their observation time.'})),folderProjectList(request.signal).then(answer=>({projects:answer.projects})).catch(()=>({projects:null})),listDesks(request.signal).then(data=>({data})).catch(()=>({data:undefined})),listGafferOutcomes(factorySignal).then(found=>({found})).catch(()=>({found:undefined}))])
+      const [nextMachines,next,nextHealth,nextProjects,nextDesks,nextOutcomes]=await Promise.all([terminalFleet(request.signal),terminalInventory(request.signal,askedFor),machineHealth(request.signal).then(data=>({data,error:''})).catch(()=>({data:null,error:'Resource readings are temporarily unavailable. Existing readings are marked by their observation time.'})),folderProjectList(request.signal).then(answer=>({projects:answer.projects})).catch(()=>({projects:null})),listDesks(request.signal).then(data=>({data})).catch(()=>({data:undefined})),listGafferOutcomes(factorySignal).then(found=>({found})).catch(()=>({found:undefined}))])
       if(disposed)return
       // A pre-mutation observation must not overwrite a confirmed local result.
       if(version!==inventoryVersion){refreshAgain=true;return}
@@ -467,7 +526,7 @@
       const selectionBeforeRefresh=selectedSession
       const removedAfterClose=sessions.find(item=>item.id===selectedSession)?.removeHistory&&!nextSessions.some(item=>item.id===selectedSession)
       if(firstLoad&&fromPush&&selectedSession&&!nextSessions.some(item=>item.id===selectedSession)){location.replace('/sessions?view=list&gone=1');return}
-      machines=nextMachines.machines;vmList=nextMachines.vms;sessions=nextSessions;starts=[...next.starts.map(view=>newerView(starts.find(item=>item.requestId===view.requestId),view)),...starts.filter(item=>item.requestId===selectedStart&&!next.starts.some(view=>view.requestId===selectedStart))];listingLoaded=true;healthIssue=nextHealth.error;now=Date.now()
+      machines=nextMachines.machines;vmList=nextMachines.vms;sessions=nextSessions;starts=[...next.starts.map(view=>newerView(starts.find(item=>item.requestId===view.requestId),view)),...starts.filter(item=>(item.requestId===selectedStart||(item.state==='started'&&item.session?.id!==askedFor&&next.sessions.some(their=>their.id===item.session?.id)))&&!next.starts.some(view=>view.requestId===item.requestId))];startListed=begun;listingLoaded=true;healthIssue=nextHealth.error;now=Date.now()
       // The session says which machine it is on, not the link: a Factory link names a microVM's host, a Usage link none.
       selectedAgent=sessions.find(item=>item.id===selectedSession)?.agentId??selectedAgent
       // A desk read that fails keeps the last list and says nothing; the listing's own onDesk mark still keeps one out.
@@ -991,6 +1050,7 @@
 {#snippet machinesSection(mini: boolean)}
   <MachineList {mini} rows={machineList} {starting} current={selectedSession} onshell={agent=>void quickShell(agent)} onfolder={openTerminalStart} onagent={openAgentStart} onopen={chooseSession} onrefused={refused} />
 {/snippet}
+{#snippet startedLine()}{#if opened}{@const start = opened}<StartReady {start} project={projectName(start, projects)} onagain={() => sendLost(start)} />{/if}{/snippet}
 {#snippet startPanel()}{#if startView}<StartDetails start={startView} project={startProject} />{/if}{/snippet}
 {#snippet sessionDetailsControl()}
   <button class="btn details-toggle" bind:this={contextButton} aria-expanded={sideSession ? false : contextOpen} aria-controls="session-details-panel" aria-label="Session details panel"
@@ -1064,7 +1124,7 @@
             {/if}
           {/snippet}
           {#if !session}
-            {#key startPage}<StartView start={startView} project={startProject} busy={startBusy} lost={startLost} gone={startGone === selectedStart} onact={action => void actOnStart(action)} />{/key}
+            {#key startPage}<StartView bind:this={startPane} start={startView} runs={startRuns} project={startProject} busy={startBusy} lost={startLost} gone={startGone === selectedStart} onact={action => void actOnStart(action)} onsend={sendToStart} />{/key}
           {:else}
           {#if setup || session.state === 'end_requested'}<div class="workspace-notice" role="status">{#if session.state === 'end_requested'}End requested. Waiting for this machine to confirm; the shell still counts towards its limit.{:else}<Sentence text={setup} />{/if}<button onclick={() => detailsOpen = true}>View details</button></div>{/if}
           {#if terminalClosed(session.state) && reattach[session.id]?.phase !== 'pending'}<div class="workspace-notice ended-banner" role="status"><span>This session has ended. Its output stays below.</span><span class="ended-banner-actions">{#if !session.structured}<button type="button" disabled={!machines.length || accountActive>=SESSIONS_PER_ACCOUNT} onclick={event=>openAgentStart(session.agentId,event.currentTarget)}>Start a new agent session</button>{/if}<button type="button" disabled={!machines.length || busy} onclick={()=>openTerminalStart()}>New terminal</button></span></div>{/if}
@@ -1073,7 +1133,7 @@
             {#if session.structured}
               {@const reattachable = reconnectable(session)}
               <div class="session-presentation" data-session-presentation="chat" hidden={presentation !== 'chat'} inert={presentation !== 'chat'}>
-              <ChatPane {session} locked={machine?.locked?SESSION_LOCKED:''} project={projects?.find(p => p.id === session.projectId)} planLimits={machine?.capabilities?.agentAccounts===true} planHost={machine?.host??''} usageNote={usageUpdateNote(machine?.capabilities, machine?.host??'')} liveControls={machine?.capabilities?.acpLiveControls??false} reattach={reattach[session.id]} onreattach={reattachable || reattach[session.id] ? () => void reattachSession(session, { auto: false }) : undefined} ontrustreattach={reattachable || reattach[session.id] ? () => void reattachSession(session, { auto: false, trust: true }) : undefined} continuation={continuing[session.id]} oncontinue={continuation?.chat?()=>void continueSession(session):undefined} continueNote={newVMOffered?newVMNote(session):''} continueLabel={newVMOffered?'Continue in a new reet microVM':''} continueOff={actionBusy||accountActive>=SESSIONS_PER_ACCOUNT||!(newVMOffered||machine?.ready||machine?.kept)||machine?.serverEnabled===false} onnewchat={opener=>openAgentStart(session.agentId,opener)} onterminal={()=>sessionScreen?.showTerminal?.()} terminal={sessionScreen?.getTerminalWay?.()} newChatOff={actionBusy||!machines.length||accountActive>=SESSIONS_PER_ACCOUNT} onstate={(state, progress) => { insightChat = { id: session.id, state, progress } }} onbusy={busy => { chatBusy = { id: session.id, busy } }} uploadsSupported={machine?.capabilities?.uploads??false} uploadsOff={machine?.capabilities?.uploadsOff??false} acpImages={structuredAgent(machine?.capabilities, session.tool)?.images??false} acpModel={structuredAgent(machine?.capabilities, session.tool)?.model??false} agentModes={structuredAgent(machine?.capabilities, session.tool)?.modes??[]} />
+              <ChatPane {session} opening={opened?.launch ? { prompt: opened.launch.prompt, line: startedLine, left: startLeft } : undefined} locked={machine?.locked?SESSION_LOCKED:''} project={projects?.find(p => p.id === session.projectId)} planLimits={machine?.capabilities?.agentAccounts===true} planHost={machine?.host??''} usageNote={usageUpdateNote(machine?.capabilities, machine?.host??'')} liveControls={machine?.capabilities?.acpLiveControls??false} reattach={reattach[session.id]} onreattach={reattachable || reattach[session.id] ? () => void reattachSession(session, { auto: false }) : undefined} ontrustreattach={reattachable || reattach[session.id] ? () => void reattachSession(session, { auto: false, trust: true }) : undefined} continuation={continuing[session.id]} oncontinue={continuation?.chat?()=>void continueSession(session):undefined} continueNote={newVMOffered?newVMNote(session):''} continueLabel={newVMOffered?'Continue in a new reet microVM':''} continueOff={actionBusy||accountActive>=SESSIONS_PER_ACCOUNT||!(newVMOffered||machine?.ready||machine?.kept)||machine?.serverEnabled===false} onnewchat={opener=>openAgentStart(session.agentId,opener)} onterminal={()=>sessionScreen?.showTerminal?.()} terminal={sessionScreen?.getTerminalWay?.()} newChatOff={actionBusy||!machines.length||accountActive>=SESSIONS_PER_ACCOUNT} onstate={(state, progress) => { insightChat = { id: session.id, state, progress } }} onbusy={busy => { chatBusy = { id: session.id, busy } }} uploadsSupported={machine?.capabilities?.uploads??false} uploadsOff={machine?.capabilities?.uploadsOff??false} acpImages={structuredAgent(machine?.capabilities, session.tool)?.images??false} acpModel={structuredAgent(machine?.capabilities, session.tool)?.model??false} agentModes={structuredAgent(machine?.capabilities, session.tool)?.modes??[]} />
               </div>
               {#if terminalMounted[session.id]}
                 <div class="session-presentation" data-session-presentation="terminal" hidden={presentation !== 'terminal'} inert={presentation !== 'terminal'}>

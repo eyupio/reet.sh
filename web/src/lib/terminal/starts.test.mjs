@@ -143,6 +143,35 @@ test('what can be done with a start', () => {
   assert.deepEqual(actions({ state: 'stopped', by: 'machine' }), ['dismiss'])
   assert.deepEqual(actions({ state: 'started' }), [])
   assert.deepEqual(actions({ state: 'stopping' }), [])
+  // Its session turned out to run: another setup would make a second agent, and only an uncertain one finds it by Try again.
+  const runs = over => s.startActions(start({ state: 'failed', canRetry: true, canStop: false, ...over }), true)
+  assert.deepEqual(runs({ uncertain: true }), ['open', 'retry', 'dismiss'])
+  assert.deepEqual(runs({ uncertain: true, canRetry: false }), ['open', 'dismiss'])
+  assert.deepEqual(runs({}), ['open', 'dismiss'])
+  assert.deepEqual(runs({ by: 'mcp' }), ['open', 'dismiss'])
+})
+
+test('whether the session that a failed start names runs', () => {
+  const failed = start({ state: 'failed', session: { id: 's1' } }), runs = state => s.sessionRuns(failed, state ? [{ id: 's1', state }] : [])
+  assert.deepEqual(['', 'creating', 'lost', 'running', 'end_requested', 'exited'].map(runs), [false, false, false, true, true, true])
+  assert.equal(s.sessionRuns(start({ state: 'failed' }), [{ id: 's1', state: 'running' }]), false)
+})
+
+test('writing to a start', () => {
+  const said = over => s.messageNote(start(over))
+  assert.equal(said({ launch: { yolo: true } }), 'Approvals: YOLO · queued until it starts')
+  assert.equal(said({ state: 'paused', launch: { yolo: false } }), 'Approvals: Ask me · queued until it starts')
+  assert.equal(said({ state: 'failed', canRetry: true }), 'Off until you try again.')
+  assert.equal(said({ state: 'failed', canRetry: true, code: 'tool_not_installed' }), 'Nothing more can be sent to this start.') // it has no Try again
+  for (const state of ['failed', 'stopping', 'stopped']) assert.equal(said({ state }), 'Nothing more can be sent to this start.')
+  const takes = state => s.takesMessages(start({ state }))
+  assert.deepEqual(['starting', 'paused', 'started', 'stopping', 'failed', 'stopped'].map(takes), [true, true, true, false, false, false])
+})
+
+test('the messages that did not reach the agent', () => {
+  const lost = n => s.lostLine(start(), n)
+  assert.equal(lost(1), '1 message did not reach OpenCode.')
+  assert.equal(lost(2), '2 messages did not reach OpenCode.')
 })
 
 test('a start and its session are one row', () => {
@@ -153,6 +182,9 @@ test('a start and its session are one row', () => {
   assert.deepEqual(rows.sessions.map(one => one.id), ['s-started', 'other'])
   // A started one keeps its row until its session is listed.
   assert.deepEqual(s.startRows([starts[2]], [session('other')]).starts.map(one => [one.requestId, one.state]), [['started', 'starting']])
+  // A listing takes ten seconds at the most, so a session that is not in one so long after its start was ended has gone.
+  assert.deepEqual(s.startRows([{ ...starts[2], endedAt: 1000, now: 11_001 }], []).starts, [])
+  assert.equal(s.startRows([{ ...starts[2], endedAt: 1000, now: 11_000 }], []).starts.length, 1)
   // A failed one, certain or not, gives way to a session that did begin; a lost one may still come back.
   for (const uncertain of [true, undefined]) {
     const over = start({ state: 'failed', uncertain, session: { id: 's1' } })

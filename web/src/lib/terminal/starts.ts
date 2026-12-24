@@ -3,7 +3,23 @@ import { refusalSentence, type SessionStart, type StartStep, type TerminalMachin
 
 // The words and rules of a start's page and its row in the sidebar. Pure: no DOM, no fetch.
 
-export type StartAction = 'retry' | 'copy' | 'change' | 'answer' | 'stop' | 'dismiss' | 'sessions'
+export type StartAction = 'retry' | 'copy' | 'change' | 'answer' | 'stop' | 'dismiss' | 'sessions' | 'open'
+
+export type StartPicture = { url: string; name: string }
+
+/** What the page of a start leaves to the chat that takes its place: what was written, and where everything stood. */
+export type StartLeft = {
+  text: string
+  /** The id that `text` was sent under, while it is not known whether that came through. */
+  sentAs?: string
+  cursor: [start: number, end: number, direction: 'forward' | 'backward' | 'none']
+  /** How far its text was scrolled, and whether it had the focus. */
+  scroll: number; focused: boolean
+  /** How far the page was scrolled, and whether that was near its end, as a chat has it. */
+  top: number; atEnd: boolean
+  /** Those of the prompt, in order; the chat lets go of them. */
+  pictures: (StartPicture | null)[]
+}
 
 // A start with no tool ends at a plain shell.
 const tool = (start: SessionStart): string => (start.tool ? toolName(start.tool) : 'the terminal')
@@ -108,15 +124,38 @@ export function readyLine(start: SessionStart): string {
   return `Ready in ${took((start.endedAt ?? start.createdAt) - start.createdAt)}. ${made.length ? `${made.join(', ')} and ` : ''}${last}.`
 }
 
+/** The most a message to a start may have, which is more than a chat's own message box takes. */
+export const START_MESSAGE_BYTES = 8000
+
+/** Whether a start takes messages. One that has just started does until its session is on the page: the text goes on with it. */
+export const takesMessages = (start: SessionStart): boolean => ['starting', 'paused', 'started'].includes(start.state)
+
+/** What is said under its message box. */
+export function messageNote(start: SessionStart): string {
+  if (takesMessages(start)) return `Approvals: ${start.launch?.yolo ? 'YOLO' : 'Ask me'} · queued until it starts`
+  return startActions(start).includes('retry') ? 'Off until you try again.' : 'Nothing more can be sent to this start.'
+}
+
+export const lostLine = (start: SessionStart, n: number): string => `${n} ${n === 1 ? 'message' : 'messages'} did not reach ${tool(start)}.`
+
 // Failures that the same choices would only meet again.
 const NEEDS_CHANGE = new Set(['project_exists', 'tool_not_installed', 'acp_trust_required', 'prompt_too_long', 'yolo_not_allowed', 'yolo_refused', 'tool_unavailable', 'no_chat_for_tool', 'launch_option_unsupported', 'launch_option_needs_update'])
 
-export function startActions(start: SessionStart): StartAction[] {
+/** Whether the session that a failed start names turned out to run, or to have run. A lost one still may, by Try again. */
+export function sessionRuns(start: SessionStart, sessions: TerminalSession[]): boolean {
+  const theirs = sessions.find(session => session.id === start.session?.id)
+  return !!theirs && theirs.state !== 'creating' && theirs.state !== 'lost'
+}
+
+/** What can be done with a start; `runs` is `sessionRuns`. */
+export function startActions(start: SessionStart, runs = false): StartAction[] {
   switch (start.state) {
     case 'starting': return start.canStop ? ['stop'] : []
     case 'paused': return start.canStop ? ['answer', 'stop'] : ['answer']
     case 'stopped': return start.by === 'browser' ? ['change', 'dismiss'] : ['dismiss']
     case 'failed': {
+      // Tried again, an uncertain one finds that session; any other would make a second agent.
+      if (runs) return start.uncertain && start.canRetry ? ['open', 'retry', 'dismiss'] : ['open', 'dismiss']
       if (start.by !== 'browser') return ['dismiss']
       // Its agent may be running: only the same create again, never another setup.
       if (start.uncertain) return start.canRetry ? ['retry', 'sessions', 'dismiss'] : ['sessions', 'dismiss']
@@ -127,16 +166,20 @@ export function startActions(start: SessionStart): StartAction[] {
   }
 }
 
+// A listing has its sessions some moments before its starts, and never takes longer than the page waits for it.
+const LISTING_MS = 10_000
+
 /**
  * A start and the session it names are one row: the start's until it has started and the session is listed, then the
- * session's. A failed one gives way once its session turns out to have begun; a lost one still may, by Try again.
+ * session's. A failed one gives way once its session turns out to have begun, and a started one whose session has gone
+ * again has none.
  */
 export function startRows(starts: SessionStart[], sessions: TerminalSession[]): { starts: SessionStart[]; sessions: TerminalSession[] } {
   const shown = starts.flatMap(start => {
-    const theirs = sessions.find(session => session.id === start.session?.id)
-    if (start.state === 'stopped' || (start.state === 'failed' && theirs && theirs.state !== 'creating' && theirs.state !== 'lost')) return []
+    if (start.state === 'stopped' || (start.state === 'failed' && sessionRuns(start, sessions))) return []
     if (start.state !== 'started') return [start]
-    return theirs ? [] : [{ ...start, state: 'starting' as const }]
+    const listed = sessions.some(session => session.id === start.session?.id)
+    return listed || start.now - (start.endedAt ?? start.now) > LISTING_MS ? [] : [{ ...start, state: 'starting' as const }]
   })
   const named = new Set(shown.map(start => start.session?.id))
   return { starts: shown, sessions: sessions.filter(session => !named.has(session.id)) }

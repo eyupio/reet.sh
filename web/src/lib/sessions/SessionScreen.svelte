@@ -450,7 +450,7 @@
 
 <!-- One grid: the header and status line, then the context panel, then the terminal, so the tab order is header → panel →
      terminal while the panel shows beside the terminal (right column) or over its edge (as a sheet below the header). -->
-<div class="session-screen" class:theatre class:keyboard class:focus={focusOn} class:terminal-view={terminalShowing} class:resizing={contextResizing}
+<div class="session-screen" class:starting={!!starting} class:theatre class:keyboard class:focus={focusOn} class:terminal-view={terminalShowing} class:resizing={contextResizing}
   bind:this={screen} style={`--context-width:${shownContextWidth}px`}>
   <div class="body" class:context-docked={docked && effectiveOpen && !hasSide} class:context-sheet={!theatre && !docked && effectiveOpen && !hasSide} bind:clientWidth={bodyWidth}>
     <!-- Always in the page, so the lock is announced once when it arrives, not read as a notice that appeared with its text. -->
@@ -461,7 +461,7 @@
       <div class="heading">
         <h2 class="title" title={session.title}>{session.title}</h2>
         {#if factory}<a class="factory-mark" href={factory.key ? `/factory#pipeline-${factory.outcomeId}-${factory.key}` : '/factory'} title={`Part of a Factory pipeline: ${factory.pipeline}. Outcome: ${factory.objective}`}>{factoryBadge(factory)}</a>{/if}{#if sessionAgent(factory, session)}{@const agent = sessionAgent(factory, session)!}<span class="control-mark"><AgentControl name={agent.name} client={agent.client} /></span>{/if}
-        <p class="sub">{headerMeta(view === 'terminal' && chatView ? { ...session, model: '' } : session, session.createdAt, now, host)}</p>
+        <p class="sub">{headerMeta(view === 'terminal' && chatView ? { ...session, model: '' } : session, starting ? undefined : session.createdAt, now, host)}</p>
         <p class="location">{[project, host].filter(Boolean).join(' · ')}</p>
         <p class="where-phone">{[word.word, project, host].filter(Boolean).join(' · ')}</p>
       </div>
@@ -695,6 +695,8 @@
   .theatre-button[aria-pressed=true] { border-color: var(--accent-text); background: var(--line-soft); color: var(--ink); }
   .tool-action:focus-visible, .theatre-button:focus-visible, .focus-button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
   .heading { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 10px; }
+  /* As high as with the session's view switch, which comes when it has started. */
+  @media (pointer: coarse) { .starting:not(.focus) .header-actions, .starting.terminal-view .header-actions { min-height: 50px; } }
   /* Back to the Sessions screen: the phone's slim header has it (the workspace toolbar's arrow gives way there). */
   .back { display: none; flex: none; width: 44px; height: 44px; align-items: center; justify-content: center; color: var(--ink-soft); border-radius: 8px; }
   .back svg { width: 22px; height: 22px; }
@@ -712,7 +714,8 @@
   /* A start's mark is where its session's will be, so the name stands still when it comes; the word is at the row's other end. */
   .pill.start { display: contents; }
   .pill.start .dot { order: -1; flex: none; }
-  .pill.start .word { flex: none; padding: 2px 10px; border-radius: 999px; background: var(--status-wash); color: var(--status-ink); font: 600 14px/20px var(--sans); white-space: nowrap; }
+  /* Its margin makes it as high as a session's pill. */
+  .pill.start .word { flex: none; margin-block: 3px; padding: 2px 10px; border-radius: 999px; background: var(--status-wash); color: var(--status-ink); font: 600 14px/20px var(--sans); white-space: nowrap; }
   .badge { flex: none; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 6px; font-size: 14px; line-height: 22px; color: var(--muted); }
   .badge.yolo { border-color: var(--warn); color: var(--warn); font-weight: 600; }
   .approvals { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-sunk); }

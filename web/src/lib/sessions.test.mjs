@@ -178,6 +178,7 @@ test('session header: agent · model · started, and the decisions line', () => 
   assert.equal(headerMeta(sessions[0], NOW - 41 * MIN, NOW), 'Claude Code · sonnet · started 41 minutes ago')
   assert.equal(headerMeta(sessions[3], NOW - 2 * MIN, NOW), 'Shell · started 2 minutes ago')
   assert.equal(headerMeta(sessions[0], NOW - 41 * MIN, NOW, 'studio'), 'Claude Code on studio · sonnet · started 41 minutes ago')
+  assert.equal(headerMeta(sessions[0], undefined, NOW, 'studio'), 'Claude Code on studio · sonnet')
   assert.equal(decisionsLine({ yolo: false }), 'Asked in the terminal.')
   assert.equal(decisionsLine({}), 'Asked in the terminal.')
   assert.equal(decisionsLine({ yolo: true, structured: true }), 'YOLO: reet answers yes, this once, to each request.')

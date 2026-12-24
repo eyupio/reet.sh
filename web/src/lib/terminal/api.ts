@@ -354,7 +354,7 @@ export async function stopStart(id: string): Promise<SessionStart> { return (awa
 export async function answerStart(id: string, pause: 'skills' | 'yolo'): Promise<SessionStart> { return (await startPost(`${startPath(id)}/answer`, { pause })).json() }
 export async function retryStart(id: string, requestId: string, from?: 'folder'): Promise<SessionStart> { return (await startPost(`${startPath(id)}/retry`, { requestId, from })).json() }
 export async function dismissStart(id: string): Promise<void> { await startPost(`${startPath(id)}/dismiss`) }
-export async function messageStart(id: string, messageId: string, text: string): Promise<SessionStart> { return (await startPost(`${startPath(id)}/messages`, { id: messageId, text })).json() }
+export async function messageStart(id: string, messageId: string, text: string): Promise<SessionStart> { return (await startPost(`${startPath(id)}/messages`, { id: messageId, text }, AbortSignal.timeout(15000))).json() }
 /** Picture `n` of a start that is about to be posted. Its bytes go as `launchUpload` sends them. */
 export async function putStartImage(id: string, n: number, image: Blob, signal?: AbortSignal): Promise<void> {
   const response = await fetch(`${startPath(id)}/images/${n}`, { method: 'PUT', body: image, headers: new Headers({ 'Content-Type': image.type }), credentials: 'same-origin', cache: 'no-store', signal })

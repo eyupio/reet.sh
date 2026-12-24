@@ -1,6 +1,6 @@
 <script lang="ts">
   import Sentence from '../Sentence.svelte'
- import { onDestroy, onMount, tick, untrack } from 'svelte'
+ import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte'
  import { fly } from 'svelte/transition'
  import { checkQuestionDraft, endedReason, reattachCopy, diffCounts, displayPath, dropQueuedPrompt, editQueuedPrompt, emptyDraft, enqueuePrompt, fieldLabel, formatDuration, initialChat, isWorking, own, pendingPermissions, pendingQuestions, promoteQueuedPrompt, rejectLabel, summarizeAnswers, thoughtPreview, toolLabel, toolState, approvalOutcome, foldApprovals, toolTarget, type ChatState, type ChatItem, type QueuedPrompt, type QuestionAnswers, type QuestionDraft } from '../chat'
  import { signalAttentionChanged } from '../attentionSignal'
@@ -22,6 +22,7 @@ import ImageLightbox from './ImageLightbox.svelte'
  import UserBubble from './UserBubble.svelte'
  import ChatPreview from './ChatPreview.svelte'
  import ChatStatus from './ChatStatus.svelte'
+ import ChatComposer from './ChatComposer.svelte'
  import type { ChatProgressState } from '../gafferProgress'
 import { gafferChatEntry } from '../gafferContext'
 import Dictate from './Dictate.svelte'
@@ -33,6 +34,7 @@ import AgentModeControl from './AgentModeControl.svelte'
 import ChatQueue from './ChatQueue.svelte'
 import CopyButton from '../CopyButton.svelte'
 import { keepDraft, restoreDraft } from './drafts'
+import type { StartLeft } from './starts'
 import InlinePromptMenu from '../prompts/InlinePromptMenu.svelte'
 import PromptPicker from '../prompts/PromptPicker.svelte'
 import { PromptMenu } from '../prompts/promptMenu.svelte'
@@ -50,7 +52,7 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
  import { admitImages, createEchoes, createExpiry, createPictureHold, createQueueDrain, echoOf, imagesRefusal, MAX_CHAT_BYTES, messageProblem, previewsFor, QUEUE_NOTES, removePicture, revokePictures, shownAttachments, uploadPictures, type Picture } from './chatAttachments'
  import { loadModels, pollPlans } from './chatLoaders'
 
- let { session, project, planLimits = false, planHost = '', usageNote = '', liveControls = false, uploadsSupported = false, uploadsOff = false, acpImages = false, acpModel = false, agentModes = [], onbusy, onstate, onnewchat, onterminal, terminal, newChatOff = false, locked = '', oncontinue, continueOff = false, continueNote = '', continueLabel = '', reattach, onreattach, ontrustreattach, continuation }: { session: TerminalSession; project?: { name: string; dir: string; baseBranch?: string }; /** The session's machine reads agent sign-ins, so what is left of this agent's plan can be asked for. */ planLimits?: boolean; /** That machine's name, for the plan's details. */ planHost?: string; /** Said in the status line, while the agent has reported nothing, when this machine's reet cannot report usage. */ usageNote?: string; liveControls?: boolean; uploadsSupported?: boolean; uploadsOff?: boolean; acpImages?: boolean
+ let { session, project, planLimits = false, planHost = '', usageNote = '', liveControls = false, uploadsSupported = false, uploadsOff = false, acpImages = false, acpModel = false, agentModes = [], onbusy, onstate, onnewchat, onterminal, terminal, newChatOff = false, locked = '', oncontinue, continueOff = false, continueNote = '', continueLabel = '', reattach, onreattach, ontrustreattach, continuation, opening }: { session: TerminalSession; project?: { name: string; dir: string; baseBranch?: string }; /** The session's machine reads agent sign-ins, so what is left of this agent's plan can be asked for. */ planLimits?: boolean; /** That machine's name, for the plan's details. */ planHost?: string; /** Said in the status line, while the agent has reported nothing, when this machine's reet cannot report usage. */ usageNote?: string; liveControls?: boolean; uploadsSupported?: boolean; uploadsOff?: boolean; acpImages?: boolean
   /** Whether this agent descriptor permits a confirmed live model switch. */
   acpModel?: boolean
   /** The modes the machine lets this chat be switched between (empty when the agent offers none). */
@@ -80,6 +82,9 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
   ontrustreattach?: () => void
   /** A Continue with history in flight for this chat (machines without in-place reconnect), or why it failed. */
   continuation?: { phase: 'pending' | 'failed'; reason?: string }
+  /** What it was started with: its prompt, which stands in for the chat until that is read, and a line that goes under it
+   *  (first, where there is no prompt). `left` is there when the page of its start was here before: it goes on as that. */
+  opening?: { prompt: string; line: Snippet; left?: StartLeft }
   /** Told whenever the chat starts or stops being busy (a running turn, a waiting approval or question), for the header's TUI
    *  switch; undefined until the stream has opened and its replay has been applied, as the chat cannot say before then. */
   onbusy?: (busy: boolean | undefined) => void; onstate?: (state: ChatState, progress: ChatProgressState) => void } = $props()
@@ -96,7 +101,8 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
  })
  let runtime = $state<ChatControls | null>(null), runtimeNote = $state(''), queuePulse = $state(0)
  let settingSerial = 0
- let queueAttempt: { signature: string; id: string } | null = null
+ const left = untrack(() => opening?.left)
+ let queueAttempt: { signature: string; id: string } | null = left?.sentAs ? { signature: JSON.stringify([left.text.trim(), []]), id: left.sentAs } : null
  const liveModel = $derived(runtime?.options.find(o => o.category === 'model'))
  const modelAvailable = $derived(acpModel || !!liveModel)
  const liveEffort = $derived(runtime?.options.find(o => o.category === 'thought_level'))
@@ -250,7 +256,7 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
   } finally { favouriteBusy = false }
  }
  let dropping = $state(false)
- let draft = $state(''), feedback = $state(''), sending = $state(false), uploading = $state(false), answering = $state('')
+ let draft = $state(left?.text ?? ''), feedback = $state(''), sending = $state(false), uploading = $state(false), answering = $state('')
  let images = $state<Picture[]>([]), imageSeq = 0, attachNote = $state('')
  // Dictation adds each finished phrase to the draft and sends nothing; it stops when the message is sent, and is off
  // whenever the message field is (a send in flight clears the draft when it lands, and would take new words with it).
@@ -410,7 +416,7 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
  const unsent = $derived([...queued.map(item => item.text), ...(draft.trim() ? [draft] : [])])
  const awaiting = createExpiry(4000, () => { awaitingWork = false })
  let log: HTMLElement | undefined = $state()
- let nearBottom = true
+ let nearBottom = left?.atEnd ?? true, placed = left?.top
  // Whether this chat's word on being busy can be trusted: the controller writes a stream's reset and its replay together, so
  // the chat has replayed once what arrived with the reset has been applied (settle, one batch later). Until then, and again
  // while a dropped stream waits for its next reset, the chat says nothing either way.
@@ -484,7 +490,8 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  const imageLimit = $derived(acpImages ? MAX_EMBEDDED_IMAGES : MAX_IMAGES)
 
  function onScroll() {
-  if (!log) return
+  if (!log || log.scrollTop === placed) return // where it was put when it opened, not where the person went
+  placed = undefined
   nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80
  }
  async function scrollToEnd() {
@@ -501,6 +508,18 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
   watcher.observe(el)
   return () => watcher.disconnect()
  })
+ // The prompt that stands in for the first message gives way to it, as one row that never goes, and stays when the line has gone.
+ let prompt = $state(untrack(() => opening?.prompt))
+ $effect.pre(() => { if (opening) prompt = opening.prompt })
+ const lined = $derived(!!opening)
+ $effect(() => { void lined; void scrollToEnd() })
+ const first = $derived(!prompt || chat.truncated ? undefined : chat.items.find(item => item.kind === 'user') ?? { kind: 'user' as const, key: 'opening', text: prompt })
+ const rows = $derived(first && !chat.items.includes(first as ChatItem) ? [first as ChatItem, ...chat.items] : chat.items)
+ /** The pictures of a message; those of the prompt are the ones that the page of its start had. */
+ function picturesOf(item: ChatItem, refs: string[]) {
+  if (item === first && left?.pictures.length) return left.pictures.map((preview, i) => ({ ref: `Picture ${i + 1}`, preview }))
+  return refs.map(ref => ({ ref, preview: previewFor(ref) }))
+ }
  function noteImages(files: File[]) {
   const admitted = admitImages(images, files, imageLimit, imageSeq)
   imageSeq = admitted.lastId
@@ -754,17 +773,24 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
 
  onMount(() => {
   touchModels = matchMedia('(pointer: coarse)').matches
+  if (left) {
+   log?.scrollTo({ top: left.top, behavior: 'instant' })
+   if (placed !== undefined) placed = log?.scrollTop
+   composerInput?.setSelectionRange(...left.cursor)
+   if (left.focused) composerInput?.focus({ preventScroll: true })
+   if (composerInput) composerInput.scrollTop = left.scroll
+  }
   const stream = createChatStream({ url: chatURL(session.id), chat: () => chat, setChat: next => { chat = next }, setReplayed: value => { replayed = value }, changed: () => { void scrollToEnd() } })
   stream.start()
   void loadCommands()
   return () => { skillsLife?.abort(); commandsLife?.abort(); stream.stop() }
  })
- onDestroy(() => { awaiting.clear(); held.releaseAll(images, queued) })
+ onDestroy(() => { awaiting.clear(); held.releaseAll(images, queued); for (const one of left?.pictures ?? []) if (one) URL.revokeObjectURL(one.url) })
 </script>
 
 
 <section class="chat-pane" aria-label={`Gaffer in ${session.title}`} ondragover={(event) => { if (canAttach) { event.preventDefault(); dropping = true } }} ondragleave={(event) => { if (event.currentTarget === event.target || !(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node)) dropping = false }} ondrop={(event) => { dropping = false; dropped(event) }}>
- <div class="chat-status" class:plain={!failed && !reattaching && !ended && chat.connection === 'open' && pending.length === 0}>
+ <div class="chat-status" class:plain={!failed && !reattaching && !ended && (chat.connection === 'open' || !!left && chat.connection === 'connecting') && pending.length === 0}>
  <div class="chat-live" role="status" aria-live="polite">
   <span class="status-dot" class:busy={working || reattaching} class:wait={pending.length > 0} class:down={chat.connection === 'reconnecting'} aria-hidden="true"></span>
   <strong>{statusWord}</strong>
@@ -824,15 +850,17 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  {/if}
  {#if chat.truncated && !reattaching}<p class="notice bad">Earlier messages in this reet session are no longer available.</p>{/if}
  {#if feedback}<p class="notice bad" role="alert">{feedback}</p>{/if}
- <div class="log" role="log" bind:this={log} onscroll={onScroll}>
-  {#if chat.items.length === 0}
+ <div class="log" class:still={!!left} role="log" bind:this={log} onscroll={onScroll}>
+  {#if left}<span class="reach" style:top={`${left.top}px`} aria-hidden="true"></span>{/if}
+  {#if !first}{@render opening?.line()}{/if}
+  {#if rows.length === 0}
    <div class="empty"><h3>Ask {toolName} to change this project.</h3>{#if tool === 'codex'}<p>{#if !agentModes?.length}{toolName} asks you according to its approvals mode. The modes show here once this machine reports them.{:else if codexModesPredate2x(agentModes)}{toolName} runs commands inside its sandbox. It asks only when it wants to leave the sandbox, and in the mode where it decides for itself it may not ask at all. Choose the approvals mode below.{:else}{toolName} starts read only and asks before it changes a file. In the mode where it decides for itself it may not ask at all. Choose the approvals mode below.{/if}</p>{:else}<p>It asks before it edits a file or runs a command. Allow once for one card, or allow that command or file for the rest of this session.</p>{/if}</div>
   {/if}
-  {#each chat.items as item (item.key)}
+  {#each rows as item (item === first ? 'opening' : item.key)}
    {#if item.kind === 'user'}
     {@const att = attachmentsOf(item)}
-    {@const shown = att.refs.map(ref => ({ ref, preview: previewFor(ref) }))}
-    <UserBubble text={att.text} images={shown} onpreview={openPreview} />
+    <UserBubble text={att.text} images={picturesOf(item, att.refs)} onpreview={openPreview} />
+    {#if item === first}{@render opening?.line()}{/if}
    {:else if item.kind === 'agent'}
     <div class="row agent">
      <div class="bubble agent">
@@ -1023,112 +1051,111 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
     if (!skillFits(text)) return false
     draft = insertSkillPrompt(draft, text).text; void tick().then(() => composerInput?.focus()); return true
   }}/></div>
-  <div class="composer" data-floating-clearance onpaste={pasted} class:dropping={dropping}>
-   {#if promptMenu.trigger}
-    <InlinePromptMenu bind:this={promptMenu.el} prompts={promptMenu.library?.prompts ?? []} skills={promptMenu.library?.skills ?? {}} query={promptMenu.trigger.query} context={promptContext} loading={promptMenu.loading} error={promptMenu.error} oninsert={pickPrompt} onclose={() => promptMenu.close(false)} />
-   {/if}
-   {#if liveControls}<ChatQueue sessionId={session.id} controls={runtime} active={!ended} reloadKey={queuePulse} />{/if}
-   {#if runtimeNote}<p class="notice" role="status">{runtimeNote}</p>{/if}
-   {#if queued.length}
-    <section class="queue" aria-label="Queued messages">
-     <header class="queue-head">
-      <span class="queue-title"><span class="queue-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" /></svg></span>Queued <b>{queued.length}</b></span>
-      <span class="queue-said" role="status">{queueNote || (working ? 'Sent when this turn finishes.' : 'Waiting to send…')}</span>
-     </header>
-     <ol class="queue-list">
-      {#each queued as item, i (item.id)}
-       <li class:first={i === 0}>
-        <span class="queue-text" title={item.text}>{item.text || 'Image only'}</span>
-        {#if item.payload.length}<span class="queue-attach" title={`${item.payload.length} images`}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21.4 11.6l-8.5 8.5a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8" /></svg>{item.payload.length}</span>{/if}
-        <span class="queue-actions">
-         {#if queueHalted && i === 0}<button type="button" class="retry" onclick={() => retryQueued(item.id)}>Retry</button>{/if}
-         <button type="button" onclick={() => editQueued(item.id)} aria-label={`Edit queued message: ${item.text.slice(0, 60) || 'image only'}`}>Edit</button>
-         <button type="button" class="remove" onclick={() => removeQueued(item.id)} aria-label={`Remove queued message: ${item.text.slice(0, 60) || 'image only'}`}>Remove</button>
-        </span>
+  <ChatComposer id={`${session.id}-chat-prompt`} label={`Message ${toolName}`} bind:value={draft} bind:input={composerInput} busy={working} {dropping} onpaste={pasted} oninput={typed} placeholder={reattaching ? pendingCopy.status : working || queued.length ? 'Queue a message to steer the next turn…' : `Ask ${toolName} to change this project…`} title={reattaching ? pendingCopy.status : undefined} onkeydown={keydown} onblur={() => promptMenu.close(false)} aria-describedby={[locked ? `${session.id}-locked` : '', reconnecting ? `${session.id}-kept` : ''].filter(Boolean).join(' ') || undefined} disabled={!!locked || reattaching || sending || uploading || changingModel}>
+   {#snippet above()}
+    {#if promptMenu.trigger}
+     <InlinePromptMenu bind:this={promptMenu.el} prompts={promptMenu.library?.prompts ?? []} skills={promptMenu.library?.skills ?? {}} query={promptMenu.trigger.query} context={promptContext} loading={promptMenu.loading} error={promptMenu.error} oninsert={pickPrompt} onclose={() => promptMenu.close(false)} />
+    {/if}
+    {#if liveControls}<ChatQueue sessionId={session.id} controls={runtime} active={!ended} reloadKey={queuePulse} />{/if}
+    {#if runtimeNote}<p class="notice" role="status">{runtimeNote}</p>{/if}
+    {#if queued.length}
+     <section class="queue" aria-label="Queued messages">
+      <header class="queue-head">
+       <span class="queue-title"><span class="queue-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" /></svg></span>Queued <b>{queued.length}</b></span>
+       <span class="queue-said" role="status">{queueNote || (working ? 'Sent when this turn finishes.' : 'Waiting to send…')}</span>
+      </header>
+      <ol class="queue-list">
+       {#each queued as item, i (item.id)}
+        <li class:first={i === 0}>
+         <span class="queue-text" title={item.text}>{item.text || 'Image only'}</span>
+         {#if item.payload.length}<span class="queue-attach" title={`${item.payload.length} images`}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21.4 11.6l-8.5 8.5a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8" /></svg>{item.payload.length}</span>{/if}
+         <span class="queue-actions">
+          {#if queueHalted && i === 0}<button type="button" class="retry" onclick={() => retryQueued(item.id)}>Retry</button>{/if}
+          <button type="button" onclick={() => editQueued(item.id)} aria-label={`Edit queued message: ${item.text.slice(0, 60) || 'image only'}`}>Edit</button>
+          <button type="button" class="remove" onclick={() => removeQueued(item.id)} aria-label={`Remove queued message: ${item.text.slice(0, 60) || 'image only'}`}>Remove</button>
+         </span>
+        </li>
+       {/each}
+      </ol>
+     </section>
+    {/if}
+    {#if acpModel && modelNote}<p class="notice" role="status">{modelNote}</p>{/if}
+    {#if agentModes.length}<AgentModeControl tool={toolName} modes={agentModes} current={agentMode} yolo={session.yolo === true} disabled={working || sending || uploading || changingModel || ended || chat.connection !== 'open'} onchoose={chooseMode} />{/if}
+    {#if images.length}
+     <ul class="attachments" aria-label="Images to attach">
+      {#each images as image, i (image.id)}
+       <li in:fly={{ y: 8, duration: 160 }}>
+        <button type="button" class="tile" aria-label={`Preview ${image.file.name}`} title={`${image.file.name} · ${formatImageSize(image.file.size)}`} onclick={() => openPreview(images.map(item => ({ url: item.preview, name: item.file.name })), i)}><img src={image.preview} alt="" /></button>
+        <span class="tile-name">{image.file.name} · {formatImageSize(image.file.size)}</span>
+        <button type="button" class="tile-remove" aria-label={`Remove ${image.file.name}`} disabled={uploading} onclick={() => removeImage(image.id)}>×</button>
        </li>
       {/each}
-     </ol>
-    </section>
-   {/if}
-   {#if acpModel && modelNote}<p class="notice" role="status">{modelNote}</p>{/if}
-   {#if agentModes.length}<AgentModeControl tool={toolName} modes={agentModes} current={agentMode} yolo={session.yolo === true} disabled={working || sending || uploading || changingModel || ended || chat.connection !== 'open'} onchoose={chooseMode} />{/if}
-   {#if images.length}
-    <ul class="attachments" aria-label="Images to attach">
-     {#each images as image, i (image.id)}
-      <li in:fly={{ y: 8, duration: 160 }}>
-       <button type="button" class="tile" aria-label={`Preview ${image.file.name}`} title={`${image.file.name} · ${formatImageSize(image.file.size)}`} onclick={() => openPreview(images.map(item => ({ url: item.preview, name: item.file.name })), i)}><img src={image.preview} alt="" /></button>
-       <span class="tile-name">{image.file.name} · {formatImageSize(image.file.size)}</span>
-       <button type="button" class="tile-remove" aria-label={`Remove ${image.file.name}`} disabled={uploading} onclick={() => removeImage(image.id)}>×</button>
-      </li>
-     {/each}
-    </ul>
-   {/if}
-   {#if dictating || dictationProblemText}<p class="notice" class:bad={!dictating} role="status">{#if dictating}{dictationInterim ? `${dictationInterim}…` : 'Listening.'} Your browser sends the audio to its own speech service, not to reet.{:else}{dictationProblemText}{/if}</p>{/if}
-   {#if attachNote}<p class="notice" class:bad={/off|does not|at most|more than|Use PNG|Each image|empty/.test(attachNote)}>{attachNote}</p>{/if}
-   {#if locked}<p class="notice" id={`${session.id}-locked`}>{locked}</p>{/if}
-   <!-- The status line above is the live region; this reason stays beside the disabled Send and does not announce again. -->
-   {#if reconnecting}<p class="notice kept" id={`${session.id}-kept`}>Reconnecting. Your message is kept. Send turns on when you are back.</p>{/if}
-   <label class="vh" for={`${session.id}-chat-prompt`}>Message {toolName}</label>
-   <div class="field" class:busy={working}>
-    <span class="field-prompt" aria-hidden="true">›</span>
-    <textarea id={`${session.id}-chat-prompt`} class="composer-input" bind:this={composerInput} bind:value={draft} oninput={typed} rows="1" placeholder={reattaching ? pendingCopy.status : working || queued.length ? 'Queue a message to steer the next turn…' : `Ask ${toolName} to change this project…`} title={reattaching ? pendingCopy.status : undefined} onkeydown={keydown} onblur={() => promptMenu.close(false)} aria-describedby={[locked ? `${session.id}-locked` : '', reconnecting ? `${session.id}-kept` : ''].filter(Boolean).join(' ') || undefined} disabled={!!locked || reattaching || sending || uploading || changingModel}></textarea>
-    <div class="field-actions">
-     {#if working && !reattaching}<button type="button" class="btn stop" onclick={() => void stop()}><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>Stop</button>{/if}
-     <button type="button" class="btn primary send" title={locked || undefined} aria-describedby={reconnecting ? `${session.id}-kept` : undefined} disabled={!!locked || reattaching || sending || uploading || changingModel || modeUnknown || (!draft.trim() && !images.length) || reconnecting} onclick={() => void send()}>{uploading ? 'Uploading…' : sending ? 'Sending…' : working || queued.length ? 'Queue' : 'Send'}{#if working || queued.length}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" /></svg>{:else}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg>{/if}</button>
-    </div>
-   </div>
-   <!-- A live region has to be in the page before its text arrives, or a screen reader may skip it; the visible line is silent. -->
-   <p class="vh" role="status" data-unlisted-status>{unlisted}</p>
-   {#if unlisted}<p class="notice unlisted"><span aria-hidden="true">{unlisted}</span>{#if onterminal && terminal && terminal.way !== 'none'} <button type="button" class="link" onclick={onterminal}>{terminal.way === 'restart' ? 'Restart in terminal…' : 'Open terminal'}</button>{/if}</p>{/if}
-   {#if restoredDraft && draft}<p class="notice kept">Draft from earlier. Edit or send.</p>{/if}
-   <div class="composer-bar">
-    <div class="composer-tools">
-     <button type="button" class="skills-btn" bind:this={promptButton} aria-label="Prompts" aria-haspopup="dialog" title={locked || 'Insert one of your saved prompts · or type \\ in the message'} disabled={promptBlocked} onclick={() => (promptPickerOpen = true)}>Prompts</button>
-     <button type="button" class="skills-btn" aria-label={sheetName} aria-haspopup="dialog" title={skillsOff || (commands.length ? 'Insert a command or skill into your message' : 'Insert a skill into your message')} disabled={!!skillsOff} onclick={() => openSkills()}>+ {sheetName}</button>
-     {#if canAttach}<button type="button" class="icon-btn" aria-label="Attach image" title={locked || 'Attach image · or paste or drop one'} disabled={!!locked || sending || uploading || changingModel || working || images.length >= imageLimit} onclick={() => fileInput?.click()}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.4 11.6l-8.5 8.5a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8" /></svg></button>{/if}
-     <Dictate icon bind:this={dictate} bind:listening={dictating} bind:interim={dictationInterim} bind:problem={dictationProblemText} disabled={!!locked || reattaching || sending || uploading || changingModel} onphrase={phrase => { draft = appendDictation(draft, phrase) }} />
-     {#if liveEffort}<div class="effort-controls" data-keeps-focus>
-      <label for={`${session.id}-effort`}>Effort</label>
-      <select id={`${session.id}-effort`} value={liveEffort.current} disabled={changingModel || runtime?.configuring || chat.connection !== 'open'} onchange={event => void changeSetting(liveEffort!.id, event.currentTarget.value)}>
-       {#if !liveEffort.current}<option value="" disabled>Unconfirmed</option>{/if}
-       {#each liveEffort.values as value}<option {value}>{value}</option>{/each}
-      </select>
-     </div>{/if}
-      {#if modelAvailable}<div class="model-controls" data-keeps-focus>
-       <label for={`${session.id}-model`}>Chat model</label>
-       <button id={`${session.id}-model`} type="button" class="model-picker" title="Model for messages sent from Chat. Terminal has its own native model controls." bind:this={modelButton} aria-label={`Model: ${modelLabel(selectedModel.trim()) || 'Agent default'}`} aria-haspopup="listbox" aria-expanded={modelOpen} disabled={modelBlocked} onclick={() => modelOpen = !modelOpen}>
-        <span class="value">{modelLabel(selectedModel.trim()) || 'Agent default'}</span>
-        {#if changingModel}<span class="chev" aria-hidden="true">…</span>{:else}<span class="chev" aria-hidden="true">▾</span>{/if}
-       </button>
-       <button type="button" class="star" class:on={selectedIsDefault} disabled={!selectedModel.trim() || favouriteBusy || chat.connection !== 'open'} aria-pressed={selectedIsDefault} aria-label={defaultLabel(tool, selectedModel.trim(), selectedIsDefault)} title={selectedIsDefault ? `Default for new ${tool} sessions${savedEffort ? ` (${savedEffort} effort)` : ''}. Click to clear.` : `Make this the default for new ${tool} sessions${savableEffort ? `, at ${savableEffort} effort` : ''}`} onclick={() => void toggleDefault()}>
-        <svg viewBox="0 0 24 24" fill={selectedIsDefault ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9 6.8 19.7l1-5.9L3.5 9.7l5.9-.8z" /></svg>
-        <span class="star-word">{favouriteBusy ? 'Saving…' : selectedIsDefault ? 'Default' : 'Make default'}</span>
-       </button>
-      </div>{/if}
-      {#if offersSource}<div class="source-controls" data-keeps-focus>
-       <label for={`${session.id}-source`}>Source</label>
-       <select id={`${session.id}-source`} value={currentSource} disabled={sourceBlocked} title={working ? 'A source can be changed when the agent is idle.' : undefined} onchange={event => void changeSetting(liveProvider!.id, event.currentTarget.value)}>
-        {#if !currentSource}<option value="" disabled>Unconfirmed</option>{/if}
-        {#each sourceList as choice (choice.id)}<option value={choice.id}>{choice.label}</option>{/each}
-       </select>
-       <button type="button" class="star" class:on={sourceIsDefault} disabled={!currentSource || sourceBusy || chat.connection !== 'open'} aria-pressed={sourceIsDefault} aria-label={sourceIsDefault ? `${sourceLabel(currentSource)} is the default source. Clear it` : `Make ${sourceLabel(currentSource)} the default source`} title={sourceIsDefault ? 'New Cline sessions start on this source. Click to clear.' : 'Make this the source new Cline sessions start on'} onclick={() => void toggleSourceDefault()}>
-        <svg viewBox="0 0 24 24" fill={sourceIsDefault ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9 6.8 19.7l1-5.9L3.5 9.7l5.9-.8z" /></svg>
-        <span class="star-word">{sourceBusy ? 'Saving…' : sourceIsDefault ? 'Default' : 'Make default'}</span>
-       </button>
-      </div>{/if}
-    </div>
-    <span class="hint">Enter to send · Shift + Enter for a new line</span>
-   </div>
-    {#if modelOpen}
-     <SlotPicker label="Model" options={modelChoices} value={selectedModel} sheet={touchModels} opener={modelButton ?? null}
-      filter="Filter models" status={modelStatusLine}
-      other={{ label: 'Other…', field: 'Model name', validate: validateModel }}
-      onpick={value => { selectedModel = value; modelOpen = false; void changeModel() }} onclose={() => modelOpen = false} />
+     </ul>
     {/if}
-    {#if skillsOpen}<SkillPicker data={skillData} loading={skillsLoading} error={skillsError} tool={toolName} initialQuery={skillQuery} {commands} {commandsNote} onpickcommand={command => insertInvocation(`/${command.name} `)} onrefresh={() => void loadSkills()} onpick={skill => insertInvocation(skill.invocation, skill)} onclose={() => void closeSkills()} onretry={() => void loadSkills()} />{/if}
-    {#if promptPickerOpen}<PromptPicker opener={promptButton ?? null} sheet={touchModels} context={promptContext} limit={MAX_CHAT_BYTES} oninsert={usePromptFromPicker} onclose={() => { promptPickerOpen = false; void tick().then(() => composerInput?.focus()) }} />{/if}
-   {#if canAttach}<input class="vh" bind:this={fileInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple onchange={picked} />{/if}
-  </div>
+    {#if dictating || dictationProblemText}<p class="notice" class:bad={!dictating} role="status">{#if dictating}{dictationInterim ? `${dictationInterim}…` : 'Listening.'} Your browser sends the audio to its own speech service, not to reet.{:else}{dictationProblemText}{/if}</p>{/if}
+    {#if attachNote}<p class="notice" class:bad={/off|does not|at most|more than|Use PNG|Each image|empty/.test(attachNote)}>{attachNote}</p>{/if}
+    {#if locked}<p class="notice" id={`${session.id}-locked`}>{locked}</p>{/if}
+    <!-- The status line above is the live region; this reason stays beside the disabled Send and does not announce again. -->
+    {#if reconnecting}<p class="notice kept" id={`${session.id}-kept`}>Reconnecting. Your message is kept. Send turns on when you are back.</p>{/if}
+   {/snippet}
+   {#snippet actions()}
+    {#if working && !reattaching}<button type="button" class="btn stop" onclick={() => void stop()}><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>Stop</button>{/if}
+    <button type="button" class="btn primary send" title={locked || undefined} aria-describedby={reconnecting ? `${session.id}-kept` : undefined} disabled={!!locked || reattaching || sending || uploading || changingModel || modeUnknown || (!draft.trim() && !images.length) || reconnecting} onclick={() => void send()}>{uploading ? 'Uploading…' : sending ? 'Sending…' : working || queued.length ? 'Queue' : 'Send'}{#if working || queued.length}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" /></svg>{:else}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg>{/if}</button>
+   {/snippet}
+   {#snippet below()}
+    <!-- A live region has to be in the page before its text arrives, or a screen reader may skip it; the visible line is silent. -->
+    <p class="vh" role="status" data-unlisted-status>{unlisted}</p>
+    {#if unlisted}<p class="notice unlisted"><span aria-hidden="true">{unlisted}</span>{#if onterminal && terminal && terminal.way !== 'none'} <button type="button" class="link" onclick={onterminal}>{terminal.way === 'restart' ? 'Restart in terminal…' : 'Open terminal'}</button>{/if}</p>{/if}
+    {#if restoredDraft && draft}<p class="notice kept">Draft from earlier. Edit or send.</p>{/if}
+    <div class="composer-bar">
+     <div class="composer-tools">
+      <button type="button" class="skills-btn" bind:this={promptButton} aria-label="Prompts" aria-haspopup="dialog" title={locked || 'Insert one of your saved prompts · or type \\ in the message'} disabled={promptBlocked} onclick={() => (promptPickerOpen = true)}>Prompts</button>
+      <button type="button" class="skills-btn" aria-label={sheetName} aria-haspopup="dialog" title={skillsOff || (commands.length ? 'Insert a command or skill into your message' : 'Insert a skill into your message')} disabled={!!skillsOff} onclick={() => openSkills()}>+ {sheetName}</button>
+      {#if canAttach}<button type="button" class="icon-btn" aria-label="Attach image" title={locked || 'Attach image · or paste or drop one'} disabled={!!locked || sending || uploading || changingModel || working || images.length >= imageLimit} onclick={() => fileInput?.click()}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.4 11.6l-8.5 8.5a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8" /></svg></button>{/if}
+      <Dictate icon bind:this={dictate} bind:listening={dictating} bind:interim={dictationInterim} bind:problem={dictationProblemText} disabled={!!locked || reattaching || sending || uploading || changingModel} onphrase={phrase => { draft = appendDictation(draft, phrase) }} />
+      {#if liveEffort}<div class="effort-controls" data-keeps-focus>
+       <label for={`${session.id}-effort`}>Effort</label>
+       <select id={`${session.id}-effort`} value={liveEffort.current} disabled={changingModel || runtime?.configuring || chat.connection !== 'open'} onchange={event => void changeSetting(liveEffort!.id, event.currentTarget.value)}>
+        {#if !liveEffort.current}<option value="" disabled>Unconfirmed</option>{/if}
+        {#each liveEffort.values as value}<option {value}>{value}</option>{/each}
+       </select>
+      </div>{/if}
+       {#if modelAvailable}<div class="model-controls" data-keeps-focus>
+        <label for={`${session.id}-model`}>Chat model</label>
+        <button id={`${session.id}-model`} type="button" class="model-picker" title="Model for messages sent from Chat. Terminal has its own native model controls." bind:this={modelButton} aria-label={`Model: ${modelLabel(selectedModel.trim()) || 'Agent default'}`} aria-haspopup="listbox" aria-expanded={modelOpen} disabled={modelBlocked} onclick={() => modelOpen = !modelOpen}>
+         <span class="value">{modelLabel(selectedModel.trim()) || 'Agent default'}</span>
+         {#if changingModel}<span class="chev" aria-hidden="true">…</span>{:else}<span class="chev" aria-hidden="true">▾</span>{/if}
+        </button>
+        <button type="button" class="star" class:on={selectedIsDefault} disabled={!selectedModel.trim() || favouriteBusy || chat.connection !== 'open'} aria-pressed={selectedIsDefault} aria-label={defaultLabel(tool, selectedModel.trim(), selectedIsDefault)} title={selectedIsDefault ? `Default for new ${tool} sessions${savedEffort ? ` (${savedEffort} effort)` : ''}. Click to clear.` : `Make this the default for new ${tool} sessions${savableEffort ? `, at ${savableEffort} effort` : ''}`} onclick={() => void toggleDefault()}>
+         <svg viewBox="0 0 24 24" fill={selectedIsDefault ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9 6.8 19.7l1-5.9L3.5 9.7l5.9-.8z" /></svg>
+         <span class="star-word">{favouriteBusy ? 'Saving…' : selectedIsDefault ? 'Default' : 'Make default'}</span>
+        </button>
+       </div>{/if}
+       {#if offersSource}<div class="source-controls" data-keeps-focus>
+        <label for={`${session.id}-source`}>Source</label>
+        <select id={`${session.id}-source`} value={currentSource} disabled={sourceBlocked} title={working ? 'A source can be changed when the agent is idle.' : undefined} onchange={event => void changeSetting(liveProvider!.id, event.currentTarget.value)}>
+         {#if !currentSource}<option value="" disabled>Unconfirmed</option>{/if}
+         {#each sourceList as choice (choice.id)}<option value={choice.id}>{choice.label}</option>{/each}
+        </select>
+        <button type="button" class="star" class:on={sourceIsDefault} disabled={!currentSource || sourceBusy || chat.connection !== 'open'} aria-pressed={sourceIsDefault} aria-label={sourceIsDefault ? `${sourceLabel(currentSource)} is the default source. Clear it` : `Make ${sourceLabel(currentSource)} the default source`} title={sourceIsDefault ? 'New Cline sessions start on this source. Click to clear.' : 'Make this the source new Cline sessions start on'} onclick={() => void toggleSourceDefault()}>
+         <svg viewBox="0 0 24 24" fill={sourceIsDefault ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9 6.8 19.7l1-5.9L3.5 9.7l5.9-.8z" /></svg>
+         <span class="star-word">{sourceBusy ? 'Saving…' : sourceIsDefault ? 'Default' : 'Make default'}</span>
+        </button>
+       </div>{/if}
+     </div>
+     <span class="hint">Enter to send · Shift + Enter for a new line</span>
+    </div>
+     {#if modelOpen}
+      <SlotPicker label="Model" options={modelChoices} value={selectedModel} sheet={touchModels} opener={modelButton ?? null}
+       filter="Filter models" status={modelStatusLine}
+       other={{ label: 'Other…', field: 'Model name', validate: validateModel }}
+       onpick={value => { selectedModel = value; modelOpen = false; void changeModel() }} onclose={() => modelOpen = false} />
+     {/if}
+     {#if skillsOpen}<SkillPicker data={skillData} loading={skillsLoading} error={skillsError} tool={toolName} initialQuery={skillQuery} {commands} {commandsNote} onpickcommand={command => insertInvocation(`/${command.name} `)} onrefresh={() => void loadSkills()} onpick={skill => insertInvocation(skill.invocation, skill)} onclose={() => void closeSkills()} onretry={() => void loadSkills()} />{/if}
+     {#if promptPickerOpen}<PromptPicker opener={promptButton ?? null} sheet={touchModels} context={promptContext} limit={MAX_CHAT_BYTES} oninsert={usePromptFromPicker} onclose={() => { promptPickerOpen = false; void tick().then(() => composerInput?.focus()) }} />{/if}
+    {#if canAttach}<input class="vh" bind:this={fileInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple onchange={picked} />{/if}
+   {/snippet}
+  </ChatComposer>
  {/if}
  {#if toast}{#key toast.id}<Toast message={toast.text} placement="right" tone={toast.bad ? 'bad' : 'ok'} duration={toast.bad ? 7000 : 3600} ondismiss={() => (toast = null)} />{/key}{/if}
  {#if lightbox}<ImageLightbox items={lightbox.items} index={lightbox.index} onclose={() => (lightbox = null)} />{/if}
@@ -1179,14 +1206,17 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  /* A short conversation sits just above the composer instead of leaving a well of empty space below it.
     An auto margin collapses to nothing once the log overflows, so nothing at the top becomes unreachable. */
  .log::before { content: ''; margin-top: auto; }
+ /* One that goes on from the page of its start begins at the top, as that did, and can still be scrolled to where that was. */
+ .log.still { position: relative; }
+ .log.still::before { content: none; }
+ .reach { position: absolute; width: 1px; height: 100%; visibility: hidden; }
  @media (prefers-reduced-motion: reduce) { .log { scroll-behavior: auto; } }
  /* Rows keep their natural height: the log scrolls, it never squashes a tool card to fit. */
  .log > * { flex: none; min-width: 0; max-width: 100%; box-sizing: border-box; }
  /* Everything around the log keeps its height too, so a long reply can never squash or overlay the notice, queue or composer. */
  .chat-pane > :not(.log) { flex: none; min-width: 0; }
  /* The one exception: in a pane too short for all of it, the queue (which scrolls) gives way before the composer is pushed out of reach. */
- .chat-pane > .composer { flex: 0 1 auto; min-height: 0; }
- .composer > :global(:not(.server-queue)) { flex-shrink: 0; }
+ .chat-pane > :global(.composer) { flex: 0 1 auto; min-height: 0; }
  .empty { margin: auto; max-width: 40ch; text-align: center; color: var(--muted); }
  .empty h3 { margin: 0 0 6px; font: 600 17px/1.3 var(--serif); color: var(--ink); }
  .empty p { margin: 0; font-size: 14px; line-height: 1.55; }
@@ -1312,20 +1342,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  .queue-actions .retry { color: var(--accent-text); font-weight: 600; }
  .queue-actions .remove:hover { color: var(--bad); }
  .queue-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-  /* Composer: a raised card holding one clearly bounded input well, then a toolbar. The well is the only place that looks typeable. */
  .skill-buddy-slot { margin: 0 14px 10px; max-height: 35vh; overflow: auto; flex-shrink: 0; }
- .composer { position: relative; display: flex; flex-direction: column; gap: 8px; margin: 0 14px 12px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--card-raised, var(--card)); transition: border-color .15s, box-shadow .15s; }
- .composer.dropping { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent); }
- .field { display: flex; align-items: flex-end; gap: 8px; padding: 8px 8px 8px 12px; border: 1.5px solid var(--line-strong); border-radius: 12px; background: var(--bg-sunk); transition: border-color .15s, box-shadow .15s, background .15s; }
- .field:hover { border-color: color-mix(in srgb, var(--ink) 30%, var(--line-strong)); }
- .field:focus-within { border-color: var(--accent); background: var(--bg); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
- .field.busy { border-style: dashed; }
- .field-prompt { align-self: flex-start; padding-top: 7px; font: 600 18px/1.3 var(--mono); color: var(--accent-text); user-select: none; }
- .composer-input { flex: 1; min-width: 0; min-height: 44px; max-height: 12rem; padding: 7px 0 4px; border: 0; background: none; color: var(--ink); font-size: 14.5px; line-height: 1.5; resize: none; field-sizing: content; }
- .composer-input::placeholder { color: var(--muted); white-space: nowrap; }
- .composer-input:focus-visible { outline: none; }
- .field-actions { display: flex; align-items: center; gap: 6px; flex: none; }
- .field-actions .btn { min-height: 36px; padding: 0 14px; font-size: 14px; display: inline-flex; align-items: center; gap: 6px; }
  .composer-bar { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 0 2px; }
  .composer-tools { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
  .hint { flex: none; font-size: 14px; color: var(--faint); white-space: nowrap; }
@@ -1381,7 +1398,6 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
   .meta { display: none; }
   .hint { display: none; }
   .skill-buddy-slot { margin: 0 14px 10px; max-height: 35vh; overflow: auto; flex-shrink: 0; }
- .composer { margin: 0 8px 8px; padding: 8px; }
   .model-controls label { display: none; }
   .effort-controls label { font-size: 14px; }
   .star-word { display: none; }
@@ -1393,7 +1409,6 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
   .chat-pane > .notice { margin-inline: 12px; }
   .bubble.agent { font-size: 14px; }
   .tool-head { min-height: 42px; }
-  .field-actions .btn { min-height: 40px; }
   .icon-btn { width: 36px; height: 36px; }
   .skills-btn { height: 36px; }
   .composer-bar { flex-wrap: wrap; }
@@ -1403,7 +1418,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  @media (max-width: 650px), (max-height: 500px) and (pointer: coarse) and (orientation: landscape) {
   .chat-pane { overflow-y: auto; overscroll-behavior: contain; }
   .log { flex: 1 1 0; min-height: 8rem; }
-  .chat-pane > .composer { flex: none; position: sticky; bottom: 0; z-index: 2; }
+  .chat-pane > :global(.composer) { flex: none; position: sticky; bottom: 0; z-index: 2; }
  }
  @media (max-width: 767px), (pointer: coarse) { .gaffer-entry { display: inline-flex; } }
  /* Typing on a phone with the keyboard up: the conversation keeps the room. The model, effort and source settings and the
@@ -1418,9 +1433,8 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
   .gaffer-entry { width: 44px; height: 44px; }
   .tool-head { min-height: 44px; }
   /* A touch browser zooms the page in to a field under 16px when it takes focus and leaves it scaled; these set their own size, which wins over the app.css touch rule. */
-  .composer-input, .model-picker, .qfield textarea { font-size: 16px; }
+  .model-picker, .qfield textarea { font-size: 16px; }
   .skills-btn, .icon-btn { min-height: 44px; min-width: 44px; }
-  .field-actions .btn { min-height: 44px; }
   .queue-list li { min-height: 44px; }
   .queue-actions button { min-height: 36px; padding: 0 9px; }
   .queue-actions .retry { min-height: 44px; }

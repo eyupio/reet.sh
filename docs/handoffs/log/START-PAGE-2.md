@@ -1,7 +1,7 @@
 ## START-PAGE-2: A start has a page (24 December 2026)
 
 Follows [START-PAGE-1](START-PAGE-1.md), from the same [plan](../../superpowers/plans/2026-12-24-session-start-page.md), tasks 3 to 6.
-Being built: this entry is finished with task 6. No page posts a start yet; that comes with task 7.
+No page posts a start yet; that comes with task 7.
 
 What changed.
 
@@ -10,6 +10,9 @@ What changed.
 - `start=<request id>` in the address opens a start on its session's page: `SessionScreen` with `starting`, and `StartView` and
   `StartDetails` where the chat and the context panel will be. Its row is in the sidebar, in the place of its session's.
 - `UserBubble.svelte` is the chat's own message, moved out of `ChatPane` so that a start's prompt is drawn by the same code.
+- `ChatComposer.svelte` is the chat's own message box, moved out of `ChatPane` in the same way, for writing to a start.
+- A start that has started becomes its session on the same page: `becomeSession` in `TerminalWorkspace`. `StartReady.svelte` is the
+  line that is left of it in the chat, by the `opening` prop of `ChatPane`.
 - The server archives the session of a create that its machine refused, just before the start fails (`unlistRefused`).
 - A start in a new microVM names the saved project that it was asked for, as `askedProjectId`, until it has its own.
 
@@ -22,8 +25,23 @@ Worth knowing.
 - A row is as high as the tallest sentence it can have, so that none moves while a start goes on. A new stage in `stepText` must
   also be named in `StartSteps`.
 - `web/tests/helpers/starts.mjs` answers the routes of a start as the server does. A change to a route's answer changes both.
-- 'Change the setup' is drawn and does nothing until task 8. A start that has become ready keeps the pill "Starting" until
-  task 6 opens its session.
+- 'Change the setup' is drawn and does nothing until task 8.
+- The page goes on to the session once the session is listed and no message is on its way. With an answer still out it is not
+  known whether the text belongs to the start or in the chat's box.
+- What was typed goes over with its cursor and focus, and with the id it was sent under if that answer was lost, so the chat's
+  queue does not take it twice. `StartLeft` has all of it, and only the chat that opens at that moment gets it.
+- Nothing may move when the page turns: the header, the strip under it, the prompt and the box are as high for a start as for a
+  chat. A change to the height of one of them in `SessionScreen`, `ChatPane` or `StartView` needs the same in the other;
+  `start-page.e2e.mjs` measures every frame. The chat that follows a start begins at the top (`.log.still`), any other at the end.
+- The prompt is one row that never goes: it stands in for the first message until that is read (`first` in `ChatPane`).
+- A listing names a start that has started only when it asks for its session. `refresh` keeps one that it knows until such a
+  listing does not have it, or its line would come and go. In a session that is opened by its row, from a start that the page
+  did not see through, the line comes with the next listing, up to 15 s later.
+- Only a read says which messages the chat did not take, so the page reads the start of an open session once (`startsRead`).
+- A chat's queue knows an id for as long as its session is there. Sending a message again under its id is always safe.
+- A box takes 8,000 bytes for a start and 2,000 for a chat. A longer text that goes over stays in the box, and the chat says so.
+- What is typed on a start's page is not kept when another session is opened before it has started: nothing of a start is stored
+  in the browser.
 - `startRows` decides which of a start and its session has the row. A failed start, certain or not, gives way once its session is
   listed as anything but `creating` or `lost`, because the server settles neither.
 - In `TerminalWorkspace` a derived value that chooses between the session and the start reads both every time. While a session's

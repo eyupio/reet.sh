@@ -6,17 +6,20 @@
   import { paletteFor } from './themes'
   import { clock, startActions, startHeading, stepText, stepTime, took, vmName, type StartAction } from './starts'
 
-  // The steps of a start, with what can be done about it. The frame changes how they look and nothing else.
-  let { start, frame, project, busy = false, lost = '', onact }: {
+  // The steps of a start, with what can be done about it. The frame changes how they look and nothing else, but that a
+  // `plain` one is the steps alone, for what has its own frame and heading.
+  let { start, frame, runs = false, project, busy = false, lost = '', onact }: {
     start: SessionStart
-    frame: 'card' | 'terminal'
+    frame: 'card' | 'terminal' | 'plain'
+    /** `sessionRuns` of it. */
+    runs?: boolean
     /** The name of its project, once that is known. */
     project?: string
     /** One of its buttons was pressed and has no answer yet. */
     busy?: boolean
     /** Why the last read of it did not come through, if it did not. */
     lost?: string
-    onact: (action: StartAction) => void
+    onact?: (action: StartAction) => void
   } = $props()
 
   const id = $props.id()
@@ -24,9 +27,9 @@
   const over = $derived(start.endedAt !== undefined)
   // The step that asks for the person: its box has the buttons.
   const asks = $derived(start.state === 'failed' || start.state === 'paused')
-  const actions = $derived(startActions(start))
+  const actions = $derived(startActions(start, runs))
   const LABELS = $derived<Record<StartAction, string>>({
-    retry: 'Try again', copy: 'Copy my folder instead', change: 'Change the setup', stop: 'Stop', dismiss: 'Dismiss', sessions: 'Sessions',
+    retry: 'Try again', copy: 'Copy my folder instead', change: 'Change the setup', stop: 'Stop', dismiss: 'Dismiss', sessions: 'Sessions', open: 'Open session',
     answer: start.pause?.kind === 'yolo' ? 'Start, asking me first' : 'Start without them',
   })
   const unsent = $derived(start.state === 'failed' && !start.uncertain && start.steps.some(step => step.name === 'agent' && step.state === 'waiting'))
@@ -84,7 +87,7 @@
     .flatMap(state => [start, { ...start, vm: undefined }].map(view => stepText(view, { ...step, state, stage }, project)))))
 
   let card: HTMLElement
-  let heading: HTMLElement
+  let heading = $state<HTMLElement>()
   // A button goes with its state, pressed or not, and must not take the keyboard's place on the page with it.
   $effect.pre(() => {
     void start
@@ -97,8 +100,8 @@
   let pressed = $state<StartAction>()
   function act(action: StartAction) {
     pressed = action
-    heading.focus({ preventScroll: true }) // The button is disabled from here on, which would lose the focus too.
-    onact(action)
+    heading?.focus({ preventScroll: true }) // The button is disabled from here on, which would lose the focus too.
+    onact?.(action)
   }
 </script>
 
@@ -109,11 +112,13 @@
   {/each}
 {/snippet}
 
-<section bind:this={card} class="start-steps" class:terminal={frame === 'terminal'} data-state={start.state} style={paint} aria-labelledby={id}>
-  <div class="head">
-    <h2 {id} tabindex="-1" bind:this={heading}>{startHeading(start)}</h2>
-    {#if start.state !== 'started'}<span class="whole">{unsent ? 'Nothing was sent to it' : start.endedAt ? took(start.endedAt - start.createdAt) : clock(now - start.createdAt)}</span>{/if}
-  </div>
+<section bind:this={card} class="start-steps {frame}" data-state={start.state} style={paint} aria-labelledby={frame === 'plain' ? undefined : id} aria-label={frame === 'plain' ? 'Steps' : undefined}>
+  {#if frame !== 'plain'}
+    <div class="head">
+      <h2 {id} tabindex="-1" bind:this={heading}>{startHeading(start)}</h2>
+      <span class="whole">{start.state === 'started' ? '\u200b' : unsent ? 'Nothing was sent to it' : start.endedAt ? took(start.endedAt - start.createdAt) : clock(now - start.createdAt)}</span>
+    </div>
+  {/if}
   <ol>
     {#each start.steps as step, i (step.name)}
       {@const time = stepTime(step, now)}
@@ -130,10 +135,11 @@
       </li>
     {/each}
   </ol>
-  {#if foot || (!asks && actions.length)}
+  <!-- One that has started is about to give way, and stays as high as it was. -->
+  {#if foot || (!asks && actions.length) || (start.state === 'started' && frame !== 'plain')}
     <div class="foot">{#if foot}<p>{foot}</p>{/if}{#if !asks && actions.length}<div class="buttons">{@render buttons()}</div>{/if}</div>
   {/if}
-  <p class="vh" role="status">{said}</p>
+  {#if frame !== 'plain'}<p class="vh" role="status">{said}</p>{/if}
 </section>
 
 <style>
@@ -142,6 +148,8 @@
   [data-state='paused'] { border-color: var(--warn); }
   .head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; }
   h2 { min-width: 0; margin: 0; font: 600 1.125rem/1.4 var(--sans); }
+  /* Its clock has gone, but not the height that it gave the row. */
+  [data-state='started'] .head { flex-wrap: nowrap; }
   .whole, .time { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
   /* The bar stands in the gap under its row, so that a step that begins or ends moves no other. */
@@ -180,6 +188,7 @@
   li .quiet { color: var(--ink-soft); }
 
   .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; min-height: 53px; margin-bottom: -8px; padding-top: 8px; border-top: 1px solid var(--line-soft); color: var(--muted); }
+  .foot:empty { border-color: transparent; }
   .foot p { flex: 1 1 200px; min-width: 0; margin: 0; }
   .foot .stop { margin-right: -8px; padding-inline: 8px; border-color: transparent; background: none; color: var(--accent-text); text-decoration: underline; }
 
@@ -200,6 +209,8 @@
     .terminal .foot { min-height: 83px; }
     h2 { font-size: 1rem; }
   }
+
+  .plain { padding: 0; border: 0; background: none; }
 
   /* The mono face has one weight, so ink alone tells the step that runs. All of it stays at the top, as output does and
      clear of what floats over the corner, and no wider than the card, so that a time is beside its row. */

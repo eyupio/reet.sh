@@ -1,6 +1,7 @@
 // A start's page, /sessions?view=terminal&agent=…&start=…: its steps as a card and in a terminal's frame, in every state,
 // at phone and desktop widths, light and dark; what its buttons send; that nothing on it moves but its clocks and its bar;
-// the session's page around them, the row in the sidebar, and what is said once reet has let go of a start.
+// the session's page around them, the row in the sidebar, and what is said once reet has let go of a start. Then what a
+// person writes while it starts, and the page becoming the session's: nothing moves, and nothing that was written is lost.
 // REET_E2E_SHOTS names a directory for a picture of each state.
 import { chromium, expect } from '@playwright/test'
 import { openWorkspace, terminalMachine, active } from './helpers/workspace.mjs'
@@ -21,7 +22,6 @@ const states = {
   yolo: { state: 'paused', vm, steps: stepsAt('agent', { state: 'paused' }), pause: { kind: 'yolo', sentence: "That machine doesn't accept YOLO sessions.", until } },
   uncertain: { state: 'failed', vm, uncertain: true, steps: stepsAt('agent', { state: 'failed' }), sentence: 'reet lost touch with that machine and does not know what became of the session. Try again finds out.', session: { id: 's1', agentId: 'v1', title: 'Fix the flaky importer test' } },
   stopped: { state: 'stopped', vm, steps: stepsAt('skills', { state: 'stopped' }), sentence: "vm-42e0 is still on studio: destroy it on Machines." },
-  ready: { state: 'started', vm, steps: stepsAt('agent', { state: 'done' }), session: { id: 's1', agentId: 'v1', title: 'Fix the flaky importer test' } },
   trust: { state: 'failed', vm, steps: stepsAt('agent', { state: 'failed' }), code: 'acp_trust_required', sentence: 'This folder has OpenCode plugins. Start only in a folder you trust.', detail: '.opencode/plugins/a-plugin-with-a-long-name/and-a-long-path-below-it/index.js' },
   remade: { vmRemade: true, steps: stepsAt('machine') },
   long: { ...long, state: 'failed', steps: stepsAt('skills', { state: 'failed' }), sentence: `The microVM ${long.vm.host} went away before your skills were there.` },
@@ -39,6 +39,12 @@ const starts = () => Object.entries(states).map(([name, over]) => startView({ re
 const machine = terminalMachine('a1', 'studio', true)
 const routes = { '/api/v2/terminal/machines': { machines: [machine] }, '/api/v2/terminal/status': active, '/api/v2/projects': { projects: [] }, '/api/v2/yolo': { allowed: false } }
 const address = name => `${base}/sessions?view=terminal&agent=a1&start=${idOf(name)}`
+// The machine of the sessions that starts turn into, which is a microVM: its chat's controls are live.
+const guest = { ...terminalMachine('v1', 'vm-42e0.studio', true), parentId: 'a1' }
+Object.assign(guest.capabilities, { acp: true, acpLiveControls: true, tools: ['opencode'], acpAgents: [{ tool: 'opencode', adapter: 'opencode', state: 'available', model: true }] })
+const there = { ...routes, '/api/v2/settings/yolo': { allowed: false }, '/api/v2/terminal/machines': { machines: [machine], vms: [guest] } }
+const theirs = { id: 's1', agentId: 'v1', title: 'Fix the flaky importer test' }, theirAddress = `${base}/sessions?view=terminal&agent=v1&session=s1`
+const begun = (over, createdAt = Date.now() - 72000) => ({ state: 'started', vm, session: theirs, createdAt, steps: stepsAt('agent', { state: 'done', began: createdAt }), endedAt: createdAt + 72000, ...over })
 
 async function open(options, name, held = starts()) {
   const { before, sessions, session, ...rest } = options
@@ -54,6 +60,48 @@ const one = (name, over) => startView({ requestId: idOf(name), ...over })
 const TITLE = 'Fix the flaky importer test', NOT_HELD = 'reet no longer holds this start. If its session began, it is under Sessions.'
 const site = { id: 'p1', name: 'site', host: 'a1', machine: 'studio', dir: '/home/dev/site', isRepo: true, baseBranch: 'main', worktreeDefault: 'inherit', pullLatest: 'inherit', colour: 'green', defaultTool: '', defaultModel: '', hasStarterPrompt: false, note: '', position: 0, version: 1, createdAt: 1, updatedAt: 1 }
 const working = (id, title, over) => ({ id, agentId: 'a1', title, state: 'running', attention: 'working', createdAt: Date.now() - 7200000, updatedAt: Date.now() - 60000, exitCode: null, tool: 'opencode', structured: true, projectId: 'p1', ...over })
+/** The session that a start turns into, with the chat's stream, which `says` speaks for. */
+const its = over => working('s1', TITLE, { agentId: 'v1', projectId: null, createdAt: Date.now(), ...over })
+const streamed = page => page.addInitScript(() => {
+  window.EventSource = class {
+    heard = {}
+    constructor() { window.chatStream = this; setTimeout(() => this.onopen?.({}), 0) }
+    addEventListener(type, hear) { (this.heard[type] ??= []).push(hear) }
+    close() {}
+  }
+})
+const says = async (page, ...events) => {
+  await page.waitForFunction(() => window.chatStream)
+  await page.evaluate(events => { for (const [type, data] of events) for (const hear of window.chatStream.heard[type] ?? []) hear({ data: JSON.stringify(data) }) }, events)
+}
+const chatOf = (text = startView().launch.prompt) => [['reset', { truncated: false }], ['chat', { seq: 1, kind: 'user', text }], ['chat', { seq: 2, kind: 'status', state: 'working' }]]
+const talk = { routes: there, before: streamed }
+const boxOf = page => page.getByRole('textbox', { name: 'Message OpenCode', exact: true })
+const queuedOf = page => page.locator('.start-view').getByRole('region', { name: 'Queued messages' })
+const lineOf = page => page.locator('.chat-pane .start-ready')
+/** Keeps every place that the parts which must stand still have had, once a frame, and whether one was missing. */
+const recorded = page => page.evaluate(() => {
+  const parts = { head: '.head:has(> .identity-row)', bubble: '.row.user .bubble', card: '.start-stage .start-steps, .start-ready', composer: '.composer', field: '.composer-input' }
+  window.places = {}
+  const look = () => {
+    for (const [name, selector] of Object.entries(parts)) {
+      const all = document.querySelectorAll(selector), { x, y, width, height } = all[0]?.getBoundingClientRect() ?? {}
+      // The steps give way to a line that is lower, and only stands where they stood; the chat's Stop is beside the field.
+      const at = all.length === 1 ? (name === 'card' ? [x, y] : name === 'field' ? [x, y, y + height] : [x, y, x + width, y + height]).map(n => Math.round(n * 100) / 100).join() : `${all.length} of them`
+      if (window.places[name]?.at(-1) !== at) (window.places[name] ??= []).push(at)
+    }
+    window.looking = requestAnimationFrame(look)
+  }
+  look()
+})
+/** The furthest that each part went from where it first was, in px. */
+const travelled = page => page.evaluate(() => {
+  cancelAnimationFrame(window.looking)
+  return Object.fromEntries(Object.entries(window.places).map(([name, all]) => {
+    const from = all[0].split(',').map(Number)
+    return [name, Math.max(...all.map(at => at.includes('of them') ? Infinity : Math.max(...at.split(',').map((n, i) => Math.abs(n - from[i])))))]
+  }))
+})
 const sessions = [working('s-tidy', 'Tidy the import screen'), working('s-store', 'Review the store layer', { tool: 'claude', projectId: null })]
 const picture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
 /** A picture as high as a bubble lets one be. */
@@ -93,12 +141,12 @@ const tops = card => rows(card).evaluateAll(items => items.map(item => Math.roun
 
 /** What holds in every state: nothing runs out of the card or the page, and no text is smaller than the page's least. */
 async function fits(page, card, what) {
-  const out = await page.evaluate(() => {
-    const card = document.querySelector('.start-steps'), edge = card.getBoundingClientRect(), wide = innerWidth, bad = []
+  const out = await card.evaluate(card => {
+    const edge = card.getBoundingClientRect(), wide = innerWidth, bad = []
     if (document.documentElement.scrollWidth > wide) bad.push(`the page is ${document.documentElement.scrollWidth} wide`)
     if (edge.left < 0 || edge.right > wide) bad.push(`the card is at ${edge.left} to ${edge.right}`)
     for (const item of card.querySelectorAll('*')) {
-      if (item.closest('.bar, .vh')) continue
+      if (item.closest('.bar, .vh, .chat-status')) continue
       const box = item.getBoundingClientRect(), range = document.createRange()
       range.selectNodeContents(item)
       const right = Math.max(box.right, range.getBoundingClientRect().right)
@@ -191,12 +239,6 @@ try {
     await at(2, '·', 'Started without your skills', '4 s')
     await at(3, '4', 'Starting OpenCode…', /^\d:\d\d$/)
     expect(await buttons(card)).toEqual([]) // its session is asked for, so it is too late to stop
-
-    await see('ready')
-    await heading('Ready in 1 min 1 s. microVM, code, skills and OpenCode.')
-    await at(3, '✓', 'OpenCode is running', '9 s')
-    expect(await buttons(card)).toEqual([])
-    await expect(card.locator('.bar')).toHaveCount(0)
 
     await see('trust')
     await expect(row(3).locator('code')).toHaveText(states.trust.detail)
@@ -427,7 +469,7 @@ try {
     await expect(pill(page)).toHaveText('Starting')
     await expect(pill(page)).toHaveAttribute('data-status', 'starting')
     await expect(page).toHaveTitle(`Starting · ${TITLE} · site · reet.sh`)
-    if (!phone) await expect(screen.locator('.sub')).toHaveText('OpenCode on studio · reet microVM · deepseek-v4.1-flash · started just now')
+    if (!phone) await expect(screen.locator('.sub')).toHaveText('OpenCode on studio · reet microVM · deepseek-v4.1-flash')
     await expect(bubble).toHaveText(startView().launch.prompt)
     await expect(bubble.getByRole('button', { name: /^Preview picture \d$/ })).toHaveCount(2)
     await bubble.getByRole('button', { name: 'Preview picture 2' }).click()
@@ -438,7 +480,7 @@ try {
     for (const name of ['Session actions', 'Ask Gaffer', 'Chat', 'Terminal']) await expect(screen.getByRole('button', { name, exact: true })).toHaveCount(0)
     await expect(screen.getByRole('toolbar')).toHaveCount(0)
     expect(asked.filter(path => /\/seen$|\/yolo$|\/chat\//.test(path))).toEqual([])
-    await fits(page, screen, `the page at ${width}`)
+    await fits(page, card, `the page at ${width}`)
 
     // The panel is where the session's is, by the same button. A phone has it behind Exit focus, as for a session.
     if (phone) await screen.getByRole('button', { name: 'Exit focus mode' }).click()
@@ -618,8 +660,7 @@ try {
 
   // Its row gives way to its session's: there is never none of the two, and never both.
   {
-    const theirs = { id: 's1', agentId: 'v1', title: TITLE }
-    const { context, page, step } = await open({ width: 1440, sessions, session: working('s1', TITLE, { agentId: 'v1', createdAt: Date.now() }) }, 'code', [one('code', { vm, steps: stepsAt('agent') })])
+    const { context, page, step } = await open({ ...talk, width: 1440, sessions, session: its() }, 'code', [one('code', { vm, steps: stepsAt('agent') })])
     const row = rowOf(page)
     await expect(row.locator('small')).toHaveText('Starting · agent')
     await page.evaluate(title => {
@@ -632,7 +673,7 @@ try {
     await page.getByRole('button', { name: 'Refresh status' }).click()
     expect((await (await listed).json()).sessions).toHaveLength(3)
     await expect(row.locator('small')).toHaveText('Starting · agent')
-    step('code', { state: 'started', session: theirs, steps: stepsAt('agent', { state: 'done' }) })
+    step('code', begun())
     await expect(row.getByRole('button', { name: `Actions for ${TITLE}` })).toHaveCount(1)
     expect(await page.evaluate(() => window.counts)).toEqual([1])
     await context.close()
@@ -863,6 +904,373 @@ try {
     await context.close()
   }
 
+  // Writing to an agent that is still starting: a message waits with the start, and is posted once.
+  for (const [width, yolo] of [[390, true], [1440, false]]) {
+    const { context, page, card, seen, step, lose, errors, state } = await open({ width, touch: width === 390, theme: yolo ? 'dark' : 'light', routes: there }, 'code', [one('code', { launch: { ...startView().launch, yolo } })])
+    const box = boxOf(page), waiting = queuedOf(page), queue = page.locator('.composer').getByRole('button', { name: 'Queue', exact: true }), problem = page.locator('.start-view').getByRole('alert')
+    await expect(box).toHaveAttribute('placeholder', 'Add anything you forgot. OpenCode reads it after your prompt.')
+    await expect(page.getByText(`Approvals: ${yolo ? 'YOLO' : 'Ask me'} · queued until it starts`)).toBeVisible()
+    await expect(queue).toBeDisabled()
+    await expect(waiting).toHaveCount(0)
+    await fits(page, page.locator('.start-view'), `the composer at ${width}`)
+    await box.fill('Keep the old date format')
+    await box.press('Shift+Enter')
+    await box.pressSequentially('and say why.')
+    await box.press('Enter')
+    await expect(waiting.getByRole('listitem')).toHaveText(['Keep the old date format and say why.'])
+    expect(seen.messages.map(sent => sent.message.text)).toEqual(['Keep the old date format\nand say why.'])
+    await expect(waiting).toContainText('Queued 1')
+    expect((await waiting.boundingBox()).y).toBeGreaterThan(await card.evaluate(node => node.getBoundingClientRect().bottom))
+    await expect(box).toHaveValue('')
+    await expect(box).toBeFocused()
+
+    // It did not reach reet: the text stays, and the next press sends it under the same id.
+    const lost = []
+    await page.route(/\/messages$/, route => { lost.push(route.request().postDataJSON()); return route.abort() }, { times: 1 })
+    await box.fill('And check the linter')
+    await queue.click()
+    await expect(problem).toHaveText("That didn't reach reet. Check your connection, then try again.")
+    await expect(box).toHaveValue('And check the linter')
+    await expect(waiting.getByRole('listitem')).toHaveCount(1)
+    await queue.click()
+    await expect(waiting.getByRole('listitem')).toHaveCount(2)
+    await expect(problem).toHaveCount(0)
+    expect(seen.messages[1].message).toEqual(lost[0])
+    expect(lost[0].id).not.toBe(seen.messages[0].message.id)
+    // Only its answer was lost: the next read has the message, so it is not sent again, nor left in the box.
+    lose('messages')
+    await box.fill('And the docs')
+    await box.press('Enter')
+    await expect(waiting.getByRole('listitem')).toHaveText(['Keep the old date format and say why.', 'And check the linter', 'And the docs'])
+    await expect(box).toHaveValue('')
+    await expect(problem).toHaveCount(0)
+    expect(seen.messages).toHaveLength(3)
+
+    // What the server would not take is said here, and the text stays.
+    await box.fill('é'.repeat(4001))
+    await box.press('Enter')
+    await expect(problem).toHaveText('That message is too long. Keep it under 8,000 bytes.')
+    await expect(box).toHaveValue('é'.repeat(4001))
+    expect(seen.messages).toHaveLength(3)
+    for (const text of ['é'.repeat(4000), '5', '6', '7', '8', '9', '10']) { await box.fill(text); await box.press('Enter'); await expect(box).toHaveValue('') }
+    await expect(waiting).toContainText('Queued 10')
+    await expect(waiting.getByRole('listitem').last()).toBeInViewport({ ratio: 1 }) // as the chat does with what one sends
+    await box.fill('One too many')
+    await box.press('Enter')
+    await expect(problem).toHaveText('Ten messages are waiting already.')
+    await expect(box).toHaveValue('One too many')
+
+    // A start that failed keeps them, and takes no more until it is tried again.
+    step('code', states.failed)
+    await expect(card.getByRole('heading', { level: 2 })).toHaveText('OpenCode did not start')
+    await expect(waiting.getByRole('listitem')).toHaveCount(10)
+    await expect(box).not.toBeEditable()
+    await expect(box).toHaveValue('One too many')
+    await expect(queue).toBeDisabled()
+    await expect(page.locator('.start-view')).toContainText('Off until you try again.')
+    await expect(page.locator('.start-view')).not.toContainText('queued until it starts')
+    await button(card, 'Try again').click()
+    await expect(box).toBeEditable()
+    await expect(box).toHaveValue('One too many')
+    await expect(waiting.getByRole('listitem')).toHaveCount(10)
+    if (width === 390) for (const part of [queue, box]) expect((await part.boundingBox()).height).toBeGreaterThanOrEqual(44)
+    expect(errors).toEqual([])
+    expect(state.unexpected).toEqual([])
+    await context.close()
+  }
+
+  // Only a chat has a place for messages, and only a start from the browser holds them.
+  for (const over of [{ structured: false }, { by: 'mcp' }]) {
+    const { context, page } = await open({ width: 1440, routes: there }, 'code', [one('code', over)])
+    await expect(page.getByRole('textbox', { name: /^Message/ })).toHaveCount(0)
+    await context.close()
+  }
+
+  // The start's page becomes the session's: the same document, no step back more, and nothing moves, also while the chat
+  // is slow to be read, with a prompt that is longer than the page, and with what is typed meanwhile.
+  for (const [width, slow, prompt, reducedMotion] of [[390, 0], [390, 1200, 'long'], [820, 1200], [1024, 0], [1440, 1200, '', 'reduce'], [1440, 0, 'long']]) {
+    const what = `${width} px, read after ${slow} ms${prompt ? ', a long prompt' : ''}`, text = prompt ? 'A long line of a prompt that says a great deal.\n'.repeat(40) : startView().launch.prompt
+    const { context, page, card, step, errors } = await open({ ...talk, width, touch: width < 1024, session: its() }, 'code', [one('code', { vm, steps: stepsAt('agent', { began: Date.now() - 72000 }), launch: { ...startView().launch, prompt: text } })])
+    if (reducedMotion) await page.emulateMedia({ reducedMotion })
+    let loads = 0
+    page.on('request', request => { if (request.isNavigationRequest()) loads++ })
+    const box = boxOf(page), words = 'and check the li', long = await page.evaluate(() => history.length)
+    await box.fill(words)
+    await box.evaluate(input => input.setSelectionRange(13, 13))
+    await recorded(page)
+    step('code', begun())
+    await expect(page).toHaveURL(theirAddress)
+    await page.waitForTimeout(slow)
+    await says(page, ...chatOf(text))
+    await expect(page.locator('.chat-pane .chat-live')).toContainText('OpenCode is working…')
+    await page.waitForTimeout(400)
+    const gone = await travelled(page)
+    expect(gone.head, `${what}: the header`).toBe(0)
+    for (const part of ['bubble', 'composer', 'field', 'card']) expect(gone[part], `${what}: ${part} ${await page.evaluate(part => window.places[part].join(' | '), part)}`).toBeLessThanOrEqual(1)
+    await expect(page.locator('.row.user .bubble')).toHaveCount(1)
+    expect([loads, await page.evaluate(() => history.length)], what).toEqual([0, long])
+    await expect(card).toHaveCount(0)
+    // The words, the cursor and the focus are where they were.
+    await expect(box).toHaveValue(words)
+    await expect(box).toBeFocused()
+    expect(await box.evaluate(input => [input.selectionStart, input.selectionEnd])).toEqual([13, 13])
+    await page.keyboard.type('se')
+    await expect(box).toHaveValue('and check these li')
+    await expect(page.getByText('Draft from earlier.')).toHaveCount(0)
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // Its line: how long it took, and the steps again in the same place. It is there after a reload, until the listing does
+  // not name the start any more.
+  for (const [width, theme] of [[390, 'dark'], [1440, 'light']]) {
+    const { context, page, card, step, drop, errors, state } = await open({ ...talk, width, theme, touch: width === 390, session: its({ model: 'deepseek-v4.1-flash' }) }, 'code')
+    step('code', begun())
+    await expect(page).toHaveURL(theirAddress)
+    await says(page, ...chatOf(), ['chat', { seq: 3, kind: 'agent', messageId: 'm1', text: 'Looking at the date rows now.' }])
+    const line = lineOf(page), show = line.getByRole('button', { name: 'Show steps', exact: true })
+    const after = async () => {
+      await expect(line).toContainText('Ready in 1 min 12 s. microVM, code, skills and OpenCode.')
+      const [said, at, reply] = await Promise.all(['.row.user .bubble', '.start-ready', '.bubble.agent'].map(part => page.locator(part).boundingBox()))
+      expect(at.y).toBeGreaterThan(said.y + said.height)
+      expect(reply.y).toBeGreaterThan(at.y + at.height)
+    }
+    await after()
+    await expect(pill(page)).toHaveText(/^Working/)
+    await expect(page).toHaveTitle(/^Fix the flaky importer test · /)
+    if (width === 1440) await expect(page.locator('.session-screen .sub')).toHaveText('OpenCode on studio · reet microVM · deepseek-v4.1-flash · started just now')
+    const at = await line.boundingBox()
+    await show.click()
+    await expect(line.getByRole('listitem')).toHaveCount(4)
+    await expect(line.getByRole('listitem').nth(1).locator('.text')).toContainText('acme/site is cloned')
+    await expect(line.getByRole('heading')).toHaveCount(0)
+    const hide = line.getByRole('button', { name: 'Hide steps', exact: true })
+    await expect(hide).toBeFocused()
+    await expect(hide).toHaveAttribute('aria-expanded', 'true')
+    expect((await line.boundingBox()).y).toBe(at.y)
+    await fits(page, line, `the steps again at ${width}`)
+    if (width === 390) expect((await hide.boundingBox()).height).toBeGreaterThanOrEqual(44)
+    await hide.click()
+    await expect(line.getByRole('listitem')).toHaveCount(0)
+    await expect(show).toHaveAttribute('aria-expanded', 'false')
+
+    await page.reload()
+    await says(page, ...chatOf(), ['chat', { seq: 3, kind: 'agent', messageId: 'm1', text: 'Looking at the date rows now.' }])
+    await after()
+    await expect(page.locator('.row.user .bubble')).toHaveCount(1)
+    drop('code')
+    if (width === 1440) await page.getByRole('button', { name: 'Refresh status' }).click()
+    await expect(line).toHaveCount(0, { timeout: 20000 }) // a phone waits for the next listing
+    await expect(page.locator('.row.user .bubble')).toHaveCount(1)
+    await expect(page.locator('.bubble.agent')).toHaveCount(1)
+    await expect(card).toHaveCount(0)
+    expect(errors).toEqual([])
+    expect(state.unexpected).toEqual([])
+    await context.close()
+  }
+
+  // A chat that was asked for with no prompt: the line comes first.
+  {
+    const { context, page, card, step } = await open({ ...talk, width: 1440, session: its() }, 'code', [one('code', { launch: { ...startView().launch, prompt: '' } })])
+    const at = await card.boundingBox()
+    step('code', begun())
+    await expect(lineOf(page)).toBeVisible()
+    await says(page, ['reset', { truncated: false }], ['chat', { seq: 1, kind: 'agent', messageId: 'm1', text: 'What shall I do?' }])
+    await expect(page.locator('.bubble.agent')).toBeVisible()
+    expect((await lineOf(page).boundingBox()).y).toBe(at.y)
+    await expect(page.locator('.row.user')).toHaveCount(0)
+    await context.close()
+  }
+
+  // Pictures of the prompt are the same ones, and are not read again.
+  {
+    const { context, page, step, seen, errors } = await open({ ...talk, width: 1440, session: its(), before: async page => { await streamed(page); await page.route(/\/images\/\d$/, route => route.fulfill({ contentType: 'image/png', body: picture })) } }, 'code', [one('code', { images: [{ mime: 'image/png', size: 70 }] })])
+    const image = page.locator('.row.user .bubble').getByRole('img'), url = await image.getAttribute('src')
+    step('code', begun({ images: undefined }))
+    await expect(page).toHaveURL(theirAddress)
+    await says(page, ...chatOf())
+    await expect(page.locator('.chat-pane .chat-live')).toContainText('OpenCode is working…')
+    await expect(image).toHaveAttribute('src', url)
+    expect(await image.evaluate(node => node.complete && node.naturalWidth)).toBe(1)
+    await page.locator('.row.user .bubble').getByRole('button', { name: 'Preview picture 1' }).click()
+    await expect(page.getByRole('dialog', { name: 'Image preview: picture 1' })).toBeVisible()
+    expect(seen.images.length).toBe(0) // none was put by this page
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // A message that comes too late: its text is in the chat's composer, and is not sent by itself.
+  {
+    const { context, page, step, seen, errors } = await open({ ...talk, width: 1440, sessions, session: its() }, 'code', [one('code')])
+    const box = boxOf(page)
+    await box.fill('And check the linter')
+    await meanwhile(page, /\/messages$/, () => step('code', begun()))
+    await box.press('Enter')
+    await expect(page).toHaveURL(theirAddress)
+    await says(page, ...chatOf())
+    await expect(box).toHaveValue('And check the linter')
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    expect([seen.messages.length, seen.queued]).toEqual([1, []])
+    await box.press('Enter')
+    await expect(box).toHaveValue('')
+    expect(seen.queued).toEqual([{ id: seen.messages[0].message.id, text: 'And check the linter', images: [] }])
+    // It went over once: the chat that is opened again later does not have it.
+    await rowOf(page, 'Review the store layer').getByRole('button').first().click()
+    await expect(page.getByRole('textbox', { name: 'Message Claude Code', exact: true })).toBeVisible()
+    // A listing for that other session does not name this start. Its line is there all the same, without waiting for one that does.
+    const listed = page.waitForResponse(answer => answer.url().includes('/terminal/sessions?session=s-store'))
+    await page.getByRole('button', { name: 'Refresh status' }).click()
+    await (await listed).finished()
+    await page.waitForTimeout(200)
+    await rowOf(page).getByRole('button').first().click()
+    await expect(lineOf(page)).toBeVisible({ timeout: 1000 })
+    await expect(box).toHaveValue('')
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // The session comes while the answer to a message is still out. The page waits for it: with the answer the message is the
+  // chat's, and without one the text goes over, to be sent under the id that it had.
+  for (const answered of [true, false]) {
+    const { context, page, card, step, seen, hold, lose, queue, errors } = await open({ ...talk, width: 1440, session: its() }, 'code')
+    const box = boxOf(page), waiting = page.getByRole('region', { name: 'Queued messages' })
+    let release
+    hold('messages', new Promise(done => { release = done }))
+    if (!answered) lose('messages')
+    await box.fill('And check the linter')
+    await box.press('Enter')
+    await expect.poll(() => seen.messages.length).toBe(1)
+    step('code', begun())
+    await expect(card.getByRole('heading', { level: 2 })).toHaveText('Ready in 1 min 12 s. microVM, code, skills and OpenCode.')
+    await page.waitForTimeout(500)
+    expect(page.url()).toBe(address('code'))
+    release()
+    await expect(page).toHaveURL(theirAddress)
+    await says(page, ...chatOf())
+    await expect(waiting).toContainText('And check the linter')
+    await expect(box).toHaveValue(answered ? '' : 'And check the linter')
+    if (!answered) { await box.press('Enter'); await expect(box).toHaveValue('') }
+    expect(queue.items.map(item => item.text)).toEqual(['And check the linter'])
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // Messages that wait go to the chat's own queue. Those that it refused are under the line, to be sent again.
+  for (const [width, texts] of [[390, ['And check the linter']], [1440, ['And check the linter', 'Then the docs']]]) {
+    const sent = texts.map((text, i) => ({ id: `message-${i}-0123456789`, text })), kept = { id: 'message-kept-012345', text: 'Keep the old date format' }
+    const { context, page, step, seen, queue, errors } = await open({ ...talk, width, touch: width === 390, session: its() }, 'code', [one('code', { messages: [kept, ...sent] })])
+    await expect(queuedOf(page).getByRole('listitem')).toHaveCount(texts.length + 1)
+    step('code', begun({ messages: [kept, ...sent.map(message => ({ ...message, failed: true }))] }))
+    await expect(page).toHaveURL(theirAddress)
+    await says(page, ...chatOf())
+    const line = lineOf(page), again = line.getByRole('button', { name: texts.length > 1 ? 'Send them again' : 'Send it again', exact: true })
+    await expect(line).toContainText(texts.length > 1 ? '2 messages did not reach OpenCode.' : '1 message did not reach OpenCode.')
+    for (const text of texts) await expect(line).toContainText(text)
+    await expect(line).not.toContainText(kept.text)
+    await fits(page, line, `a message that was lost at ${width}`)
+    if (width === 390) expect((await again.boundingBox()).height).toBeGreaterThanOrEqual(44)
+    // They are there after a reload too: only the start has them.
+    await page.reload()
+    await says(page, ...chatOf())
+    queue.refuse = 'the queue is full; send or remove a message first'
+    await again.click()
+    await expect(line.getByRole('alert')).toContainText(/queue is full/i)
+    for (const text of texts) await expect(line).toContainText(text)
+    expect(seen.dismissed).toEqual([])
+    await again.click()
+    await expect.poll(() => seen.dismissed).toEqual([idOf('code')])
+    expect(queue.items.map(({ id, text }) => ({ id, text }))).toEqual([kept, ...sent])
+    await expect(line).toHaveCount(0)
+    await expect(page.locator('.row.user .bubble')).toHaveCount(1)
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // An agent in a terminal: the steps give way to the terminal, with no line.
+  {
+    const { context, page, card, step, errors } = await open({ width: 1440, routes: there, session: its({ structured: false }), before: async page => {
+      await page.route('**/api/v2/terminal/sessions/*/attachments', route => route.fulfill({ json: { ticket: 'start-page-ticket-0001' } }))
+      await page.context().routeWebSocket('**/api/v2/terminal/socket', socket => { socket.onMessage(message => { if (typeof message === 'string' && JSON.parse(message).ticket) { socket.send('{"type":"ready"}'); socket.send(Buffer.from('ready> ')) } }) })
+    } }, 'code', [one('code', { structured: false })])
+    await expect(card).toHaveClass(/terminal/)
+    await expect(page.getByRole('textbox', { name: /^Message/ })).toHaveCount(0)
+    step('code', begun())
+    await expect(page).toHaveURL(theirAddress)
+    await expect(page.locator('.xterm')).toBeVisible()
+    await expect(card).toHaveCount(0)
+    await expect(page.getByText(/Ready in/)).toHaveCount(0)
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // The page of a start that has worked goes on to its session at once.
+  {
+    const { page, context } = await openWorkspace(browser, { height: 900, width: 1440, routes: there })
+    await serveStarts(page, { starts: [one('code', begun())], session: its(), machines: [machine] })
+    await streamed(page)
+    await page.goto(address('code'))
+    await expect(page).toHaveURL(theirAddress)
+    await expect(lineOf(page)).toContainText('Ready in 1 min 12 s.')
+    await context.close()
+  }
+
+  // A session that has ended and was archived meanwhile, as in another tab: its start is not said to be starting for ever.
+  {
+    const over = begun({ messages: [{ id: 'message-0123456789', text: 'Hello', failed: true }] }, Date.now() - 132000)
+    const { context, page } = await openWorkspace(browser, { height: 900, width: 1440, routes: there })
+    await serveStarts(page, { starts: [one('code', over)], sessions, machines: [machine] })
+    await page.goto(`${base}/sessions?view=terminal&agent=a1&session=s-tidy`)
+    await expect(rowOf(page, 'Tidy the import screen')).toHaveClass(/selected/)
+    await expect(rowOf(page)).toHaveCount(0)
+    await page.goto(address('code'))
+    await expect(page).toHaveURL(theirAddress)
+    await expect(rowOf(page)).toHaveCount(0)
+    await context.close()
+  }
+
+  // A failed start whose session turned out to run: the page stays, with what was written, and offers the session.
+  {
+    const waiting = [{ id: 'message-0123456789', text: 'And check the linter' }]
+    const { context, page, card, errors } = await open({ ...talk, width: 1440, session: its() }, 'uncertain', [one('uncertain', { ...states.uncertain, messages: waiting })])
+    await expect(rowOf(page).getByRole('button', { name: `Actions for ${TITLE}` })).toHaveCount(1) // the session's row
+    expect(await buttons(card)).toEqual(['Open session', 'Try again', 'Dismiss'])
+    await expect(button(card, 'Open session')).toHaveClass(/primary/)
+    await page.waitForTimeout(1200)
+    expect(page.url()).toBe(address('uncertain'))
+    await expect(queuedOf(page)).toContainText('And check the linter')
+    await button(card, 'Open session').click()
+    await expect(page).toHaveURL(/agent=v1&session=s1/)
+    await expect(boxOf(page)).toBeVisible()
+    // The start is still there with its message, one step back.
+    await page.goBack()
+    await expect(queuedOf(page)).toContainText('And check the linter')
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // The keyboard's place on a start's row stays on that row when its project comes, and when its session does.
+  for (const [mini, opened] of [[false, true], [false, false], [true, false]]) {
+    let projects = [site]
+    const { context, page, step } = await open({ ...talk, width: 1440, sessions, session: its({ projectId: 'p9' }), routes: { ...there, '/api/v2/folder-projects': () => ({ projects, savedWaiting: 0 }) } }, 'code', [one('code')])
+    const what = `${mini ? 'the rail' : 'the panel'}, ${opened ? 'its page' : 'another session'} open`
+    if (!opened) { await rowOf(page, 'Tidy the import screen').getByRole('button').first().click(); await expect(page).toHaveURL(/s-tidy/) }
+    if (mini) await page.getByRole('button', { name: 'Shrink sessions to a mini rail' }).click()
+    const row = mini ? page.locator('#terminal-sessions.session-rail').getByRole('button', { name: new RegExp(`^${TITLE}`) }) : rowOf(page).locator('button').first()
+    // The rail has no button for it, and waits for the next listing.
+    const again = async () => { const listed = page.waitForResponse(/\/terminal\/sessions(\?|$)/); if (!mini) await page.getByRole('button', { name: 'Refresh status' }).evaluate(node => node.click()); await listed }
+    await row.focus()
+    projects = [site, { ...site, id: 'p9', name: 'site copy', host: 'v1', position: 1 }]
+    step('code', { vm, projectId: 'p9', session: theirs, steps: stepsAt('agent') })
+    await again()
+    await expect(row, what).toHaveAccessibleName(/agent$/)
+    await expect(row, `${what}: its project`).toBeFocused()
+    step('code', begun())
+    await again()
+    await expect(row, what).toHaveAccessibleName(/, running$/)
+    await expect(row, `${what}: its session`).toBeFocused()
+    await context.close()
+  }
+
   // serveStarts answers as internal/api does where a suite could easily be told otherwise.
   {
     const { context, page, step } = await open({ width: 1440 }, 'code')
@@ -893,7 +1301,15 @@ try {
     expect(await stages('skills')).toEqual([undefined, undefined, 'skills', undefined])
     expect(await stages('trust')).toEqual([undefined, undefined, undefined, undefined]) // a chat's machine names none
     expect(await stages('termfail')).toEqual([undefined, 'clone', undefined, undefined])
+    // Messages: ten in all, each once, none that is empty or too long, none for a terminal, and none once it has ended.
+    const say = async (name, id, text = 'Hello') => { const { status, start } = await ask(`/${idOf(name)}/messages`, { id, text }); return [status, start.code] }
+    const m = n => `message-${String(n).padStart(12, '0')}`
+    expect([await say('code', 'short'), await say('code', m(0), ' '), await say('code', m(0), 'é'.repeat(4001))]).toEqual([[400, undefined], [400, undefined], [400, undefined]])
+    for (let n = 1; n <= 10; n++) expect(await say('code', m(n))).toEqual([200, undefined])
+    expect([await say('code', m(11)), await say('code', m(10)), await say('terminal', m(1)), await say('failed gone', m(1))]).toEqual([[409, 'messages_full'], [200, undefined], [409, 'chat_only'], [404, 'start_not_held']])
+    step('code', begun())
+    expect([await say('code', m(1)), await say('code', m(11))]).toEqual([[200, undefined], [409, 'start_ended']])
     await context.close()
   }
-  console.log('Start page passed: every state at 390 and 1440 px, light and dark, both frames; clocks, steps, screen reader, motion, touch, focus, the buttons and lost reads; its session\'s page, its row, trying again and what reet has let go of.')
+  console.log('Start page passed: every state at 390 and 1440 px, light and dark, both frames; clocks, steps, screen reader, motion, touch, focus, the buttons and lost reads; its session\'s page, its row, trying again and what reet has let go of; what is written to it, and the page becoming its session\'s.')
 } finally { await browser.close() }

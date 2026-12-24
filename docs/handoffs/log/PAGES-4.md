@@ -45,18 +45,19 @@ tasks 8, 9 and 10 of the [plan](../../superpowers/plans/2026-12-23-lists-setups-
 
 - The switch is one change a press. It waits for a save on its way, saves a draft's unsaved text before it goes on, and
   then shows what the server answered. On a published skill it only changes the status: unsaved text is never published by
-  it, and the machines get the last saved version. Pressed off, it comes off whatever became of the save: also a new skill
-  that an earlier save had put there with its answer lost, and before it has any words changed since. A switch nobody pressed
-  moves nothing, as the skill may have been switched on in another tab.
+  it, and the machines get the last saved version. Pressed off during a save, it comes off whether or not that save goes
+  through. Pressed off on a new skill that an earlier save had put there with its answer lost, it comes off with the next
+  save, and words changed since are saved only after that. A switch nobody pressed moves nothing, as the skill may have been
+  switched on in another tab.
 - The page's changes go one at a time (`inTurn` in `written.ts`), so none is made with what an earlier one was about to
   change. A skill changed, renamed or switched on somewhere else keeps the words here and offers **Save over it**, and the
   bar says where the words go: the public page, the machines, another name. The draft takes over a name given there, unless
   one was typed here. One deleted somewhere else is written again as a draft, off the machines, and the bar says so.
 - A change whose answer was lost is looked up at once. When reet can't be read either, the versions it may have made count
   as this page's own (`isOurs` and `perhaps` in `written.ts`), so none reads as "somewhere else". When one of them put the
-  skill on the public page or the machines, the next save stops once and says so.
-- What is typed during a save stays and counts as unsaved. A save that answers after the person has opened another skill
-  updates the list only.
+  skill on the public page, or on the machines and the switch was not turned off since, the next save stops once and says so.
+- What is typed during a save stays and counts as unsaved, but for one case in Known limits. A save that answers after the
+  person has opened another skill updates the list only.
 - Where a skill stands comes from the two reads of the Skills page. When they fail or are slow the list and the editor work
   without that line. They are read again every 15 seconds while something is moving.
 - The editor sets `--gaffer-reserve` to 0: the launcher already rests above the save bar, so room kept under it was empty.
@@ -91,6 +92,8 @@ tasks 8, 9 and 10 of the [plan](../../superpowers/plans/2026-12-23-lists-setups-
 - Publish on the Skills page with a username does not look a lost answer up. Reading the page again shows what it is.
 - A skill renamed in another tab while the Skills page is open is published under its new name, which the page then says. Its
   row has the old name until it is read again.
+- A save that waits until a new skill is off the machines saves the words as they are by then, so what is typed meanwhile
+  goes with it.
 - A new skill whose first save was lost, with reet out of reach, and that is given another name before the next save, is two
   skills. The first keeps its name, its text and its place on or off the machines, whatever the switch says by then.
 
@@ -108,7 +111,7 @@ switched on in another tab and one deleted while the dialog was open, and a publ
 the skills, publishing, `phone-dialogs`, `setups` and `usage` suites again, the hosting tests of `internal/api`, and a real
 server with two tabs for a prefix changed under the dialog, a lost publish that was then left, and a machines read that failed.
 After its second review: `write-skill`, `skill-open`, `first-skills` and `written-skill-record`, every unit test of the client,
-and the skills, hosting and sync tests of `internal/api`.
+and the skills, hosting and sync tests of `internal/api`. After its third: the unit tests, `write-skill` and `skill-open`.
 
 **Not checked:** the other browser suites, the rest of `internal/api`, the whole Go suite with `-race`, a real
 machine getting a written skill, a screen reader, Safari, Firefox or a real phone.

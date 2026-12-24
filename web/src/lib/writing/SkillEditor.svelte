@@ -180,7 +180,7 @@
     // off the machines that the person did not switch off: it may have been put there somewhere else.
     if (saved && saved.status !== status && (publish ? saved.published : !from && (status === 'active' || turnedOff)) && !turning) await place(saved, status)
     // The same for words changed since that save, which stopped this one: they are saved once the skill is off the machines.
-    if (!saved && !publish && !from && turnedOff && here && news === 'ours') {
+    if (!saved && !publish && !from && turnedOff && here && news === 'ours' && !turning) {
       news = ''
       await turn(false)
       if (here && !refused && !published) return save()
@@ -267,7 +267,6 @@
     base = found.updatedAt
     refused = ''
     doubt = false
-    if (found.published) answer = null
     onsaved(found, sent.was, here)
     sent.was = found.slug
   }
@@ -296,7 +295,8 @@
   let answer = $state<boolean | null>(null)
   // Its row may be from before a publish made here.
   let wasPublic = false
-  $effect(() => { if (published) wasPublic = true })
+  // Not while the dialog is open: it shows the answer until the machines are told.
+  $effect(() => { if (published && !publishing) { wasPublic = true; answer = null } })
   let opener: HTMLElement | null = null
   // Why the last publish failed, when there is nothing to see on the page before it is tried again.
   let unpublished = ''
@@ -358,8 +358,8 @@
     try {
       let target = skill
       if (saving) {
-        // One that reet has already comes off whether or not it was saved.
-        target = (await saving) ?? (to ? null : target)
+        // One that reet has, as this save may have found, comes off whether or not it was saved.
+        target = (await saving) ?? (to ? null : here ? skill : target)
         if (!target) { wanted = false; return }
       }
       if (!target) {

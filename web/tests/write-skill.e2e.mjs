@@ -1645,6 +1645,25 @@ try {
     expect(errors).toEqual([])
     await context.close()
 
+    // Public before, off now, and switched on in the dialog: until the machines are told it shows that answer.
+    const gate = hold()
+    server = serve({ skills: draft(), before: ['release-notes'], answers: { status: () => gate.until } });
+    ({ context, page, errors } = await open(server))
+    await page.goto(`${base}/hosting?edit=release-notes`)
+    await expect(card(page)).toContainText('Saved in reet, not on your machines')
+    const { ask, on } = await publish(page, 'release-notes', { on: true })
+    await expect.poll(() => server.names()).toEqual(['save', 'status'])
+    await settled(page)
+    await expect(ask.getByRole('button', { name: 'Publishing…' })).toBeVisible()
+    await expect(on).toBeChecked()
+    await expect(ask).toContainText('Install it on every machine that follows your library')
+    gate.release()
+    await expect(ask).toHaveCount(0)
+    await expect(card(page)).toContainText('On all 3 machines')
+    expect(server.find('release-notes')).toMatchObject({ published: true, status: 'active' })
+    expect(errors).toEqual([])
+    await context.close()
+
     // It could not be taken off first, so nothing is published.
     server = serve({ skills: draft({ status: 'active' }), answers: { status: () => refuse("reet can't reach its disk.", 500) } });
     ({ context, page, errors } = await open(server))
@@ -1913,6 +1932,43 @@ try {
       expect(server.names(), how).toEqual(sent)
       expect(had.slice(2), how).toEqual(how === 'new words' ? ['archived'] : [])
       expect(server.find('tidy'), how).toMatchObject({ status: how === 'refused' ? 'active' : 'archived', content: expect.stringContaining(how === 'new words' ? 'Mop.' : 'Sweep.') })
+      expect(errors).toEqual([])
+      await context.close()
+    }
+  }
+
+  // Switched off during the save that finds the skill the lost one made, and then stops: one change, and no new word gets there.
+  if (run('lost, then switched off')) {
+    for (const [lost, sent, says] of [
+      ['save', ['save', 'save', 'save', 'status'], "reet can't reach its disk."],
+      ['publish', ['save', 'save', 'status'], 'Your last change did reach reet. Saving now puts your words on the public page.'],
+    ]) {
+      const gate = hold(), had = []
+      const server = serve({ answers: { save: n => { had.push(server.find('tidy')?.status); return n === 1 ? DOWN : n === 2 ? gate.until : n === 3 && lost === 'save' ? refuse("reet can't reach its disk.", 500) : undefined } } })
+      const { context, page, errors } = await open(server)
+      await page.goto(`${base}/hosting?new`)
+      await machines(page).click()
+      await fill(page, 'tidy', 'Use it on Fridays.')
+      await words(page).fill('Sweep.')
+      if (lost === 'save') await press(page, 'Save draft').click()
+      else await publish(page, 'tidy', { on: true })
+      await expect(bar(page).getByRole('alert')).toContainText('reet could not be reached')
+      await words(page).fill('Mop.')
+      await press(page, 'Save draft').click()
+      await expect(bar(page)).toContainText('Saving…')
+      await machines(page).click()
+      gate.release()
+      await expect(card(page)).toContainText('Saved in reet, not on your machines')
+      await expect(machines(page)).not.toBeChecked()
+      await expect(machines(page)).toHaveAttribute('aria-busy', 'false')
+      await expect(bar(page).getByRole('alert')).toContainText(says)
+      await settled(page)
+      expect(server.names(), lost).toEqual(sent)
+      await press(page, lost === 'save' ? 'Save draft' : 'Save and update public page').click()
+      await expect(bar(page)).toContainText(lost === 'save' ? 'Saved just now' : 'Published')
+      expect(server.names(), lost).toEqual([...sent, 'save'])
+      expect(had.at(-1), lost).toBe('archived')
+      expect(server.find('tidy'), lost).toMatchObject({ status: 'archived', published: lost === 'publish', content: expect.stringContaining('Mop.') })
       expect(errors).toEqual([])
       await context.close()
     }

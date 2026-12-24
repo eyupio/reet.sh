@@ -509,7 +509,8 @@ try {
    await expect(t.ask).toHaveCount(0)
    await expect(t.page.getByRole('status').filter({hasText:'Published tidy-up. Anyone can install it from its public page.'})).toBeVisible()
    if (!lost) {
-    // With a username there is no dialog.
+    // With a username there is no dialog. The address has the tab a moment after it is chosen, and the reload opens on it.
+    await expect(t.page).toHaveURL(/[?&]tab=archived/)
     await t.page.reload()
     const detail = t.page.locator('[data-skill="item-tidy"]')
     await detail.getByRole('button', {name:'tidy-up', exact:true}).click()

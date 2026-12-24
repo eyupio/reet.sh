@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -334,7 +335,8 @@ func capDirTimes(doc *desk.Doc, at int64) {
 // UpdateDeskFor replaces the name, colour, template flag and document of
 // desk d.ID. expect must be the stored version (ErrDeskStale
 // otherwise, and the caller re-reads). The
-// version goes up by one. Position and CreatedAt are kept.
+// version goes up by one. Position and CreatedAt are kept. A stopped shell whose
+// pane is gone leaves history with it (archiveDeskShellTx).
 func (s *Store) UpdateDeskFor(uid int64, d Desk, expect int64) (Desk, error) {
 	if expect <= 0 {
 		return Desk{}, ErrDeskStale
@@ -388,7 +390,19 @@ func (s *Store) UpdateDeskFor(uid int64, d Desk, expect int64) (Desk, error) {
 		if err := writeDeskSessions(tx, uid, id, d.Doc); err != nil {
 			return err
 		}
-		return reports.save(tx, uid, id)
+		if err := reports.save(tx, uid, id); err != nil {
+			return err
+		}
+		kept := d.Doc.Sessions()
+		for _, session := range cur.Doc.Sessions() {
+			if slices.Contains(kept, session) {
+				continue
+			}
+			if err := archiveDeskShellTx(tx, uid, session); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return Desk{}, err
@@ -396,7 +410,8 @@ func (s *Store) UpdateDeskFor(uid int64, d Desk, expect int64) (Desk, error) {
 	return d, nil
 }
 
-// DeleteDeskFor removes a desk. expect must match its version.
+// DeleteDeskFor removes a desk. expect must match its version. Its stopped
+// shells leave history with it (archiveDeskShellTx).
 func (s *Store) DeleteDeskFor(uid int64, id string, expect int64) error {
 	if expect <= 0 {
 		return ErrDeskStale
@@ -412,6 +427,10 @@ func (s *Store) DeleteDeskFor(uid int64, id string, expect int64) error {
 		if expect != version {
 			return ErrDeskStale
 		}
+		sessions, err := stringsTx(tx, `SELECT session_id FROM desk_sessions WHERE user_id=? AND desk_id=?`, uid, id)
+		if err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`DELETE FROM desk_sessions WHERE user_id=? AND desk_id=?`, uid, id); err != nil {
 			return err
 		}
@@ -426,6 +445,11 @@ func (s *Store) DeleteDeskFor(uid int64, id string, expect int64) error {
 			return err
 		} else if n != 1 {
 			return ErrDeskStale
+		}
+		for _, session := range sessions {
+			if err := archiveDeskShellTx(tx, uid, session); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
@@ -492,8 +516,8 @@ func findPane(doc *desk.Doc, pane string) (*desk.Tab, bool) {
 // desk's version, only while the desk is still at version expect (ErrDeskStale
 // otherwise), and makes the pane a shell: an agent pane reopens as a plain
 // shell. A session the machine already reported a folder for gives the pane
-// that folder when it is newer than the pane's. The closed shell it replaces is
-// removed from history (archiveDeskShellTx).
+// that folder when it is newer than the pane's. The stopped shell it replaces
+// is removed from history (archiveDeskShellTx).
 func (s *Store) ReopenDeskPaneFor(uid int64, deskID, pane, session string, expect int64) (Desk, error) {
 	if expect <= 0 || session == "" {
 		return Desk{}, ErrDeskStale
@@ -535,16 +559,17 @@ func (s *Store) UnbindDeskPaneSessionFor(uid int64, deskID, pane, session, kind 
 	return saved, nil
 }
 
-// archiveDeskShellTx removes from history a closed plain shell that a reopen
-// took off its pane. No desk holds it any more, so Home and Sessions would list
-// it as a lost session, yet it has nothing to go back to: the pane keeps the
-// folder and the command history. An agent's session stays, as its conversation
-// can still be continued, and so does one with a worktree, whose removal has to
-// be asked for.
+// archiveDeskShellTx removes from history a plain shell that stopped by itself
+// (exited or lost) and has left its pane: replaced by a reopen, or closed with
+// its pane or desk. No desk holds it any more, so Home and Sessions would list
+// it, yet there is nothing in it to go back to. Kept are a shell the person
+// ended, which follows their Terminal history default; an agent's session, whose
+// conversation can still be continued; and one with a worktree, whose removal
+// has to be asked for.
 func archiveDeskShellTx(tx *sql.Tx, uid int64, session string) error {
-	var closed bool
-	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM terminal_sessions WHERE id=? AND user_id=? AND tool='' AND worktree_path='' AND state IN ('ended','exited','lost'))`, session, uid).Scan(&closed)
-	if err != nil || !closed {
+	var stopped bool
+	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM terminal_sessions WHERE id=? AND user_id=? AND tool='' AND worktree_path='' AND state IN ('exited','lost'))`, session, uid).Scan(&stopped)
+	if err != nil || !stopped {
 		return err
 	}
 	return archiveTerminalTx(tx, uid, session)

@@ -477,10 +477,10 @@
         {#if canWrite}<button type="button" class="btn" aria-pressed={row.liked} onclick={() => onlike(row)}>{row.liked ? 'Liked' : 'Like'}</button>{/if}
         {#if canWrite}<a class="btn" href={editHref} aria-label={`Edit ${row.name}`}>Edit</a>{/if}
         <CopyButton text={copyPrompt(row)} label="Copy prompt" ariaLabel={`Copy prompt for ${row.name}`} />
-        {#if canWrite && row.published}
-          <button type="button" class="btn" bind:this={publishButton} aria-label={`Unpublish ${row.name}`} aria-busy={publishing} aria-disabled={publishing} onclick={() => publish(false)}>{publishing ? 'Unpublishing…' : 'Unpublish'}</button>
-        {:else if canWrite && publishable}
-          <button type="button" class="btn" bind:this={publishButton} aria-label={`Publish ${row.name}`} aria-busy={publishing} aria-disabled={publishing} onclick={() => { if (!publishing) asking = true }}>{publishing ? 'Publishing…' : 'Publish'}</button>
+        <!-- One button, so it keeps the focus when the page reads that the skill is public now, or is not. -->
+        {#if canWrite && (row.published || publishable)}
+          {@const act = row.published ? 'Unpublish' : 'Publish'}
+          <button type="button" class="btn" bind:this={publishButton} aria-label={`${act} ${row.name}`} aria-busy={publishing} aria-disabled={publishing} onclick={() => { if (row.published) void publish(false); else if (!publishing) asking = true }}>{publishing ? `${act}ing…` : act}</button>
         {/if}
         {#if install}<CopyButton text={install} label="Copy install command" ariaLabel={`Copy install command for ${row.name}`} />{/if}
       </div>

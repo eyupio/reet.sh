@@ -44,7 +44,7 @@ type newSkillCopy struct {
 // files from the first machine that reported the skill, or from the machine
 // from names; when the copies differ, Keep needs from. A live item of the
 // name, matched without case, is joined rather than doubled, and the decision
-// applies to it.
+// applies to it; a draft that was never on (writtenNeverOn) is refused.
 //
 // It only makes the item and ties it to the machine's copy (a shelf row for
 // the copy, sighted in that machine's folder), so the existing capture can ask
@@ -84,15 +84,16 @@ func keepNewSkillTx(tx *sql.Tx, uid int64, name, status, from string, at time.Ti
 	// New is what NewOnMachinesFor lists: reported unknown, not on the
 	// removal list and not a live skill. A live skill that is not Active
 	// (one Archived before reet has a copy, which machines still report) is
-	// joined; an Active one is not new, however stale a report says so.
-	var removal, active int
+	// joined; an Active one is not new, however stale a report says so. A
+	// written one that was never on is not what the machine has.
+	var removal, known int
 	if err = tx.QueryRow(`SELECT count(*) FROM skill_removals WHERE user_id=? AND name=?`, uid, name).Scan(&removal); err != nil {
 		return none, err
 	}
-	if err = tx.QueryRow(`SELECT count(*) FROM library_items WHERE user_id=? AND item_type=? AND deleted_at=0 AND status=? AND lower(name)=lower(?)`, uid, LibrarySkill, SkillActive, name).Scan(&active); err != nil {
+	if err = tx.QueryRow(`SELECT count(*) FROM library_items WHERE user_id=? AND item_type=? AND deleted_at=0 AND (status=? OR `+writtenNeverOn+`) AND lower(name)=lower(?)`, uid, LibrarySkill, SkillActive, name).Scan(&known); err != nil {
 		return none, err
 	}
-	if len(copies) == 0 || removal > 0 || active > 0 {
+	if len(copies) == 0 || removal > 0 || known > 0 {
 		return none, ErrSkillNotNew
 	}
 	chosen, err := chooseNewSkillCopy(copies, status, from)

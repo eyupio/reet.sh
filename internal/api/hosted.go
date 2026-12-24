@@ -103,8 +103,12 @@ func (s *server) hostedUsername(w http.ResponseWriter, r *http.Request) {
 	}
 	name := strings.ToLower(strings.TrimSpace(in.Username))
 	if err := s.st.ClaimPublishingUsername(s.uid(r), name); err != nil {
+		if errors.Is(err, store.ErrNamespaceTaken) {
+			writeErrCode(w, http.StatusConflict, errUsernameTaken, "username", err.Error(), "")
+			return
+		}
 		code := http.StatusBadRequest
-		if errors.Is(err, store.ErrNamespaceTaken) || errors.Is(err, store.ErrNamespaceSet) {
+		if errors.Is(err, store.ErrNamespaceSet) {
 			code = http.StatusConflict
 		}
 		writeErr(w, code, err.Error())
@@ -129,6 +133,22 @@ func (s *server) refuseNotWritten(w http.ResponseWriter, r *http.Request, slug s
 	return false
 }
 
+// hostedConflict answers a save or a rename refused for what reet holds already,
+// and says whether err was one.
+func hostedConflict(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, store.ErrHostedChanged):
+		writeErrCode(w, 409, "hosted_skill_changed", "", err.Error(), "")
+	case errors.Is(err, store.ErrHostedNameTaken):
+		writeErrCode(w, 409, "hosted_name_taken", "", err.Error(), "")
+	case errors.Is(err, store.ErrSkillNameTaken):
+		writeErr(w, 409, err.Error())
+	default:
+		return false
+	}
+	return true
+}
+
 func (s *server) hostedSave(w http.ResponseWriter, r *http.Request) {
 	var sk store.HostedSkill
 	if !decode(w, r, &sk) {
@@ -147,8 +167,8 @@ func (s *server) hostedSave(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	if username == "" {
-		writeErr(w, 400, "claim a publishing username first")
+	if sk.Published && username == "" {
+		writeErrCode(w, 400, errUsernameNeeded, "published", store.ErrPublishUsername.Error(), "")
 		return
 	}
 	profile, err := s.st.ProfileFor(s.uid(r))
@@ -161,14 +181,14 @@ func (s *server) hostedSave(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	newSkill := !existed && profile.HostedPrefix != ""
+	// A save that names a version is of no new skill: the store refuses it when that skill has gone.
+	newSkill := !existed && sk.UpdatedAt == 0 && profile.HostedPrefix != ""
 	if newSkill && !strings.HasPrefix(sk.Slug, profile.HostedPrefix) {
-		writeErr(w, 400, "skill names must start with "+profile.HostedPrefix+" — change the prefix in Account → Profile")
+		writeErr(w, 400, "skill names must start with "+profile.HostedPrefix+". Add the prefix or change it in Account → Profile.")
 		return
 	}
 	saved, err := s.st.SaveHostedSkill(s.uid(r), sk)
-	if errors.Is(err, store.ErrSkillNameTaken) {
-		writeErr(w, 409, err.Error())
+	if hostedConflict(w, err) {
 		return
 	}
 	if err != nil {
@@ -269,7 +289,8 @@ func (s *server) setHostedSkillVisible(r *http.Request, username, slug string, v
 
 func (s *server) hostedRename(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Name string `json:"name"`
+		Name      string `json:"name"`
+		UpdatedAt int64  `json:"updatedAt"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -289,7 +310,7 @@ func (s *server) hostedRename(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if profile.HostedPrefix != "" && !strings.HasPrefix(name, profile.HostedPrefix) {
-		writeErr(w, 400, "skill names must start with "+profile.HostedPrefix+" — change the prefix in Account → Profile")
+		writeErr(w, 400, "skill names must start with "+profile.HostedPrefix+". Add the prefix or change it in Account → Profile.")
 		return
 	}
 	username, err := s.st.PublishingUsername(s.uid(r))
@@ -297,25 +318,25 @@ func (s *server) hostedRename(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	if username == "" {
-		writeErr(w, 400, "claim a publishing username first")
-		return
+	// Without a username the skill has no public address to move.
+	var oldRef, newRef ref.Ref
+	if username != "" {
+		var oldErr, newErr error
+		oldRef, oldErr = s.ownHostedRef(r, username, slug)
+		// The new name stays at the address the row has.
+		host, _, _ := strings.Cut(oldRef.Source, "/")
+		newRef, newErr = ref.ParseAt(strings.TrimSuffix(oldRef.URL, slug)+name, host)
+		if oldErr != nil || newErr != nil || newRef.SourceType != "hosted" {
+			writeErr(w, 400, "that skill name cannot be used")
+			return
+		}
 	}
-	oldRef, oldErr := s.ownHostedRef(r, username, slug)
-	// The new name stays at the address the row has.
-	host, _, _ := strings.Cut(oldRef.Source, "/")
-	newRef, newErr := ref.ParseAt(strings.TrimSuffix(oldRef.URL, slug)+name, host)
-	if oldErr != nil || newErr != nil || newRef.SourceType != "hosted" {
-		writeErr(w, 400, "that skill name cannot be used")
-		return
-	}
-	renamed, err := s.st.RenameHostedSkill(s.uid(r), slug, name, oldRef, newRef)
+	renamed, err := s.st.RenameHostedSkill(s.uid(r), slug, name, oldRef, newRef, in.UpdatedAt)
 	if errors.Is(err, store.ErrNotFound) {
 		writeErr(w, 404, "skill not found")
 		return
 	}
-	if errors.Is(err, store.ErrHostedNameTaken) || errors.Is(err, store.ErrSkillNameTaken) {
-		writeErr(w, 409, err.Error())
+	if hostedConflict(w, err) {
 		return
 	}
 	if err != nil {

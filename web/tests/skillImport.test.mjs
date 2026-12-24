@@ -6,7 +6,7 @@ import ts from 'typescript'
 const { outputText } = ts.transpileModule(readFileSync(new URL('../src/lib/skillImport.ts', import.meta.url), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 })
-const { prepareImports, parseFrontmatter, renameSkillContent, uniqueSkillName, validSupportingPath } = await import(
+const { prepareImports, parseFrontmatter, renameSkillContent, supportingPathProblem, uniqueSkillName } = await import(
   `data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`
 )
 
@@ -142,10 +142,13 @@ test('CRLF and BOM frontmatter is normalised and keeps its instructions', () => 
   assert.doesNotMatch(renamed, /\r/)
 })
 
-test('supporting paths follow the hosted skill rules', () => {
-  for (const path of ['scripts/run.sh', 'references/guide.md', 'a/b/c.txt']) assert.equal(validSupportingPath(path), true)
+test('supporting paths follow the rules a save has, and each refusal says why', () => {
+  for (const path of ['scripts/run.sh', 'references/guide.md', 'a/b/c.txt']) assert.equal(supportingPathProblem(path, ['other.md']), '')
   for (const path of ['', 'SKILL.md', '.hidden/x', 'a//b', '/abs', '../escape', 'a/../b', 'a\\b', 'a/b?.txt', 'a/b#.txt', '.well-known/x']) {
-    assert.equal(validSupportingPath(path), false, path)
+    assert.notEqual(supportingPathProblem(path), '', path)
+  }
+  for (const [path, says] of [['notes: draft.md', 'have : in it'], ['a|b', 'have | in it'], ['notes.', 'end in a dot'], ['a /b', 'end in a dot or a space'], ['com1.txt', 'Windows'], ['A.md', 'clashes with a.md'], ['a\u200bb', "can't be seen"]]) {
+    assert.ok(supportingPathProblem(path, ['a.md']).includes(says), path)
   }
 })
 

@@ -8,6 +8,11 @@ metadata-only shelf adoption. CLI import remains available independently.
 
 A new skill lands Archived: reet holds a copy and installs or removes nothing until you restore it on the Skills page.
 
+To bring in skills you have as files, not on an enrolled machine, use **Write a skill → Import skills**. Drop folders or
+`SKILL.md` files there: each becomes a draft you can edit, with the same limits as one you write, and no username is
+needed. Its **On my machines** switch is off to start, so the drafts stay in reet; switched on, every skill of that
+import goes on the machines that follow your library.
+
 ## User flow
 
 1. Choose a reported machine/agent scope and skill folder. Choose a new private

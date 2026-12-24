@@ -8,7 +8,7 @@ const compile = name => ts.transpileModule(readFileSync(new URL(name, import.met
 const dataUrl = code => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`
 const install = dataUrl(compile('../install.ts'))
 const page = await import(dataUrl(compile('./skillsPage.ts').replace(/(['"])\.\.\/install\1/, JSON.stringify(install))))
-const { arrivedOn, pausedSentence, savedSkillNotice, healthLine, toastText, focusAfterRemoval, deleteConfirm, onMachines, copyPrompt, installCommandFor, syncSentence, matchesSearch, historyWhat, historyLine, versionDay } = page
+const { arrivedOn, pausedSentence, healthLine, toastText, focusAfterRemoval, deleteConfirm, onMachines, copyPrompt, installCommandFor, syncSentence, matchesSearch, historyWhat, historyLine, versionDay } = page
 
 const h = (state, o = {}) => ({ state, pending: 0, total: 0, hosts: [], machines: [], ...o })
 const row = (o = {}) => ({ id: 'x', name: 'demo', description: 'Demo.', yours: false, published: false, hasCopy: true, origin: 'https://github.com/o/r', health: h('ok'), ...o })
@@ -36,6 +36,7 @@ test('healthLine words every state', () => {
     [h('getting'), 'Getting the files', 'work', false],
     [h('fetch-failed'), "Couldn't fetch the files", 'bad', true],
     [h('fetch-failed', { reason: 'The skill is no longer at its original link' }), 'The skill is no longer at its original link', 'bad', true],
+    [h('fetch-failed', { reason: 'reet can\'t keep “notes.”: a name can\'t end in a dot or a space.', noRetry: true }), 'reet can\'t keep “notes.”: a name can\'t end in a dot or a space.', 'bad', false],
     [h('off'), 'Off every machine', 'off', false],
     [h('untouched', { hosts: ['Elitebook'] }), 'Saved in reet, not installed. Still on Elitebook.', 'off', false],
   ]
@@ -48,7 +49,7 @@ test('healthLine words every state', () => {
   for (const s of ['ok', 'installing', 'removing', 'failed', 'offline', 'blocked', 'copying', 'copy-failed', 'getting', 'fetch-failed', 'off', 'untouched']) {
     assert.notEqual(healthLine(h(s)).text, '', s)
   }
-  assert.equal(healthLine(h('off'), 'active').text, 'No machine is following your library yet')
+  assert.equal(healthLine(h('off'), 'active').text, 'No machine installs it by itself')
   assert.equal(healthLine(h('off'), 'active').tone, 'off')
   assert.equal(healthLine(h('off'), 'archived').text, 'Off every machine')
   assert.equal(healthLine(h('needs-update')).text, 'Checking')
@@ -129,6 +130,15 @@ test('deleteConfirm says which of several skills come off the machines, and neve
   // None of them is on a machine: no backup is promised.
   const archived = deleteConfirm([row({ name: 'a', yours: true, published: true, status: 'archived', health: off }), row({ name: 'b', hasCopy: false, status: 'archived', health: off })])
   assert.equal(archived.body, "You wrote a. reet has no copy of b. Deleting removes them, along with your writing and the public links of a. They're already off your machines.")
+  // One whose newer text could not be copied, while the older one is still coming off.
+  const stuck = state => [row({ name: 'a', yours: true, status: 'archived', health: h('fetch-failed', { reason: 'no room', machines: [{ host: 'pi', state }] }) })]
+  assert.match(deleteConfirm(stuck('removing')).body, /each machine keeps a backup for 30 days\.$/)
+  assert.doesNotMatch(deleteConfirm(stuck('off')).body, /backup/)
+  // A draft that was never on them, and a machine has a skill of its own by that name: deleting the draft leaves that one alone.
+  const never = row({ name: 'a', yours: true, status: 'archived', health: h('untouched', { hosts: ['laptop'] }) })
+  assert.equal(onMachines(never), false)
+  assert.equal(deleteConfirm([never]).body, 'You wrote this one. Deleting it removes your writing.')
+  assert.equal(deleteConfirm([never, row({ name: 'b', yours: true })]).body, 'You wrote a and b. Deleting removes them, along with your writing. b comes off your machines; each machine keeps a backup for 30 days.')
   // One Archived skill reet has no copy of, off every machine.
   assert.equal(deleteConfirm([row({ hasCopy: false, status: 'archived', health: off })]).body, "reet has no copy of this skill. Deleting removes it. It's already off your machines.")
   // An Archived skill reet could not copy stays on its machine until it is deleted.
@@ -200,11 +210,14 @@ test('matchesSearch finds what export finds', () => {
   for (const q of ['research', 'tools webmaster', 'tag:missing', 'tag:seo nothing-like-it', 'tag:research']) no(q)
 })
 
-test('a published skill is in the library as Active, not To test', () => {
-  assert.equal(savedSkillNotice(false, true), "Skill published. It's in your library as Active and goes to machines using Existing sync.")
-  assert.match(savedSkillNotice(true, true), /^Renamed and published\..* It's in your library as Active and goes to machines using Existing sync\.$/)
-  assert.equal(savedSkillNotice(false, false), 'Draft saved. Only you can see it.')
-  for (const renamed of [false, true]) for (const published of [false, true]) assert.doesNotMatch(savedSkillNotice(renamed, published), /To test/)
+test('followers is the number of machines that install by themselves, and none only when none is paused or needs an update', () => {
+  const work = { failed: 0, installing: 0, removing: 0 }
+  assert.equal(page.followers({ machines: 0, work }), 0)
+  assert.equal(page.followers({ machines: 0, work: { ...work, paused: 0, needsUpdate: 0, needsNewerController: 0 } }), 0)
+  for (const waiting of ['paused', 'needsUpdate', 'needsNewerController']) {
+    assert.equal(page.followers({ machines: 0, work: { ...work, [waiting]: 1 } }), null, waiting)
+    assert.equal(page.followers({ machines: 2, work: { ...work, [waiting]: 1 } }), 2, waiting)
+  }
 })
 
 test('pausedSentence names a paused machine, or counts several, and says nothing when none is paused', () => {

@@ -697,8 +697,8 @@ export async function tagSkills(ids: string[], add: string[], remove: number[]):
 // The Skills page: one API keyed by library item. Likes, notes, tags and lists keep their endpoints, keyed by each
 // row's shelfId.
 export type HealthState = 'ok' | 'installing' | 'removing' | 'failed' | 'offline' | 'blocked' | 'copying' | 'copy-failed' | 'getting' | 'fetch-failed' | 'off' | 'untouched'
-/** canSkipFile: a file reet will not hold stopped the copy, so it can be copied without it. */
-export type SkillHealth = { state: HealthState; pending: number; total: number; hosts: string[]; reason?: string; canSkipFile?: boolean; machines: { host: string; agentId?: string; state: string; detail?: string }[] }
+/** canSkipFile: a file reet will not hold stopped the copy, so it can be copied without it. noRetry: it has to change first. */
+export type SkillHealth = { state: HealthState; pending: number; total: number; hosts: string[]; reason?: string; canSkipFile?: boolean; noRetry?: boolean; machines: { host: string; agentId?: string; state: string; detail?: string }[] }
 export type SkillRow = {
   id: string
   shelfId: string
@@ -832,8 +832,10 @@ export async function originalChanges(id: string): Promise<OriginalChanges> {
 export async function updateFromOriginal(id: string, digest: string, revision: string): Promise<{ updated: boolean; edited: boolean; publicProblem?: string }> {
   return (await req(`/api/v2/skills/${encodeURIComponent(id)}/original`, { method: 'POST', body: json({ digest, revision }) })).json()
 }
-/** Publish or Unpublish a library skill. It throws an ApiError with code 'not-publishable' and the reason when it can't. */
-export async function publishSkill(id: string, isPublic: boolean): Promise<{ published: boolean; publicUrl: string }> {
+/** Publish or Unpublish a library skill. It throws an ApiError with the reason when it can't: code 'username-needed'
+ *  while the person has no publishing username, else 'not-publishable'. A written skill becomes the version `updatedAt`, with
+ *  the text of the version `before`. */
+export async function publishSkill(id: string, isPublic: boolean): Promise<{ published: boolean; publicUrl: string; before: number; updatedAt: number }> {
   return (await req(`/api/v2/skills/${encodeURIComponent(id)}/publish`, { method: 'POST', body: json({ public: isPublic }) })).json()
 }
 /** A library skill's files at its head revision, for Write a skill. data is base64. */
@@ -1702,17 +1704,19 @@ export async function endOtherProfileSessions(): Promise<{ ended: number }> {
   return (await req('/api/v2/profile/sessions/end-others', { method: 'POST', body: json({}) })).json()
 }
 
-export type HostedSkill = { slug: string; description: string; content: string; files: Record<string, string>; published: boolean; createdAt: number; updatedAt: number }
+export type HostedSkill = { slug: string; description: string; content: string; files: Record<string, string>; published: boolean; createdAt: number; updatedAt: number; /** Its library entry. In a save, status is what a new skill starts with, active when left out. For one that exists it is what the page shows: one shown off the machines is not saved when it is on them. */ status?: 'active' | 'archived'; itemId?: string; /** Said by a save of a skill that was never saved. */ new?: boolean }
 export type Hosting = { username: string; prefix: string; skills: HostedSkill[] }
 export async function getHosting(): Promise<Hosting> { return (await req('/api/v2/hosting')).json() }
 export async function claimPublishingUsername(username: string): Promise<Hosting> {
   return (await req('/api/v2/hosting/username', { method: 'POST', body: json({ username }) })).json()
 }
+/** Saves the skill if it is still the version of its `updatedAt`; otherwise the server answers `hosted_skill_changed`. A new
+ *  one is refused with `hosted_name_taken` when there is a skill of that name. */
 export async function saveHostedSkill(skill: HostedSkill): Promise<HostedSkill> {
   return (await req(`/api/v2/hosting/skills/${encodeURIComponent(skill.slug)}`, { method: 'PUT', body: json(skill) })).json()
 }
-export async function renameHostedSkill(slug: string, name: string): Promise<HostedSkill> {
-  return (await req(`/api/v2/hosting/skills/${encodeURIComponent(slug)}/rename`, { method: 'POST', body: json({ name }) })).json()
+export async function renameHostedSkill(slug: string, name: string, updatedAt: number): Promise<HostedSkill> {
+  return (await req(`/api/v2/hosting/skills/${encodeURIComponent(slug)}/rename`, { method: 'POST', body: json({ name, updatedAt }) })).json()
 }
 export async function deleteHostedSkill(slug: string): Promise<void> {
   await req(`/api/v2/hosting/skills/${encodeURIComponent(slug)}`, { method: 'DELETE' })

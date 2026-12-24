@@ -91,7 +91,7 @@ func TestHostedRenameTellsMachinesToRemoveTheOldName(t *testing.T) {
 	a := reportAgent(t, s, uid, "elitebook")
 	base := time.Now()
 	reportOf(t, s, uid, a, base, installedAt("demo", itemDigest(t, s, uid, item.id)))
-	if _, err := s.RenameHostedSkill(uid, "demo", "demo-two", mustRef(t, "hosted/writer/demo"), mustRef(t, "hosted/writer/demo-two")); err != nil {
+	if _, err := s.RenameHostedSkill(uid, "demo", "demo-two", mustRef(t, "hosted/writer/demo"), mustRef(t, "hosted/writer/demo-two"), 0); err != nil {
 		t.Fatal(err)
 	}
 	r := skillRemovals(t, s, uid)

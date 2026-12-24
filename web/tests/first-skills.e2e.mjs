@@ -1,4 +1,4 @@
-// The first Skills screen has one obvious thing to do, and hosting says what it is before it asks for a permanent username.
+// The first Skills screen has one obvious thing to do, and a first skill of your own needs no username.
 import { chromium, expect } from '@playwright/test'
 import { openWorkspace, skill, skillRow, skillsPageOf } from './helpers/workspace.mjs'
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
@@ -165,32 +165,33 @@ try {
   await context.close()
  }
 
- // Hosting: what it gives you comes first, then the username form.
- // A published skill's editor ends with both ways to hand it on: the install command and the prompt the shelf card offers.
+ // A published skill's menu has both ways to hand it on: the install command and the prompt the shelf card offers.
  if (run('hosting-share')) {
   const now = Date.now()
   const hosting = {username:'sam',prefix:'',skills:[{slug:'ui-refresh',description:'Published.',content:'---\nname: ui-refresh\ndescription: x\n---\nbody',files:{},published:true,createdAt:now,updatedAt:now}]}
   const {context,page,errors} = await open({width:1440,hosting})
   await page.goto(`${base}/hosting?edit=ui-refresh`)
-  await expect(page.getByRole('heading',{name:'Share and install'})).toBeVisible()
-  await expect(page.getByRole('button',{name:'Copy install command'})).toBeVisible()
-  await expect(page.getByRole('button',{name:'Copy prompt for ui-refresh'})).toBeVisible()
+  await page.getByRole('button',{name:'More for ui-refresh'}).click()
+  await expect(page.getByRole('menuitem',{name:'Copy install command'})).toBeVisible()
+  await expect(page.getByRole('menuitem',{name:'Copy prompt'})).toBeVisible()
   expect(errors).toEqual([])
   await context.close()
  }
- // A SKILL.md whose name differs from the skill's is explained beside the editor, fixed in one press, and never silently refused.
+ // A SKILL.md whose name differs from the skill's is explained under the name, fixed in one press, and never silently refused.
  if (run('hosting-name')) {
   const now = Date.now()
   const hosting = {username:'sam',prefix:'',skills:[{slug:'ui-refresh',description:'Draft.',content:'---\nname: ui-refresh\ndescription: x\n---\nbody',files:{},published:false,createdAt:now,updatedAt:now}]}
   const {context,page,errors} = await open({width:1440,hosting,routes:{'/api/v2/hosting/skills/ui-refresh':{status:400,json:{error:'the SKILL.md name must match the skill name in the URL'}}}})
   await page.goto(`${base}/hosting?edit=ui-refresh`)
-  const content = page.locator('#hosted-content')
+  await page.getByRole('button',{name:'More for ui-refresh'}).click()
+  await page.getByRole('menuitem',{name:'Edit as plain SKILL.md'}).click()
+  const content = page.getByRole('textbox',{name:'SKILL.md'})
   await content.fill('---\nname: other-name\ndescription: x\n---\nbody')
-  const warn = page.locator('.notice.warn',{hasText:'SKILL.md says'})
+  const warn = page.getByRole('status').filter({hasText:'SKILL.md says'})
   await expect(warn).toBeVisible()
   await expect(warn).toContainText('other-name')
   await expect(warn).toContainText('ui-refresh')
-  await page.locator('form .actions').getByRole('button',{name:'Save draft'}).click()
+  await page.getByRole('region',{name:'Save your skill'}).getByRole('button',{name:'Save draft'}).click()
   const alert = page.getByRole('alert')
   await expect(alert).toContainText('Make them match to save')
   await page.getByRole('button',{name:'Match name'}).click()
@@ -200,19 +201,29 @@ try {
   expect(errors).toEqual([])
   await context.close()
  }
- // A skill you wrote is in the library without publishing: the Skills page lists it as yours, Active like any other, and
- // the Sync page lists it beside shelf skills, named as a private draft.
+ // A first draft needs no username: the page opens on the writing, and the username is asked for when it is published, with
+ // what it is for and that it is permanent.
  if (run('hosting')) {
-  const {context,page} = await open({width:1440})
+  const sent = []
+  const {context,page,errors} = await open({width:1440,routes:{'/api/v2/hosting/skills/reet-first':request=>{ const body=request.postDataJSON(); sent.push([request.method(),body]); return {status:200,json:{...body,createdAt:Date.now(),updatedAt:Date.now(),itemId:'item-first'}} }}})
   await page.goto(`${base}/hosting`)
-  const gives = page.getByRole('heading',{name:'What publishing gives you'})
-  const claim = page.getByRole('heading',{name:'Choose your publishing username'})
-  await expect(gives).toBeVisible()
-  await expect(claim).toBeVisible()
-  await expect(page.locator('main').getByText(`npx skills@1.7.4 add ${base}/your-username/skill-name`)).toBeVisible()
-  const [a,b] = [await gives.boundingBox(), await claim.boundingBox()]
-  expect(a.y, 'the explanation sits above the username form').toBeLessThan(b.y)
-  await expect(page.getByText(/This username is permanent/)).toBeVisible()
+  await expect(page.getByLabel('Username',{exact:true})).toHaveCount(0)
+  await page.locator('.page-heading').getByRole('button',{name:'New skill',exact:true}).click()
+  await page.getByRole('button',{name:/^Blank/}).click()
+  await page.getByRole('textbox',{name:'Name',exact:true}).fill('first')
+  await page.getByRole('textbox',{name:'When should an agent use it?'}).fill('Use it first.')
+  await page.getByRole('textbox',{name:'Instructions'}).fill('Do it.')
+  const bar = page.getByRole('region',{name:'Save your skill'})
+  await bar.getByRole('button',{name:'Save draft'}).click()
+  await expect(bar).toContainText('Saved just now')
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toEqual(['PUT',expect.objectContaining({slug:'reet-first',published:false,status:'archived'})])
+  await bar.getByRole('button',{name:'Publish…'}).click()
+  const ask = page.getByRole('dialog',{name:'Publish reet-first',exact:true})
+  await expect(ask.getByRole('textbox',{name:'Choose your publishing username'})).toHaveValue('')
+  await expect(ask).toContainText("You choose this once. It can't be changed later, so shared install links always lead to you.")
+  await expect(ask).toContainText(`${new URL(base).host}/your-username/reet-first`)
+  expect(errors).toEqual([])
   await context.close()
  }
  // Liked, Tag, List and where a skill came from sit in Filters, which counts the ones that are on; sorting and grouping sit
@@ -249,5 +260,5 @@ try {
    await context.close()
   }
  }
- console.log('First skills: add leads on an empty library, the tools sit under the list, a skeleton while it loads, a written skill is a row like any other, hosting explains itself before the username.')
+ console.log('First skills: add leads on an empty library, the tools sit under the list, a skeleton while it loads, a written skill is a row like any other, a first draft of your own needs no username.')
 } finally {await browser.close()}

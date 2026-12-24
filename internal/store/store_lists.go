@@ -654,11 +654,12 @@ func (s *Store) TransferList(listID, targetID int64) error {
 
 // AddListToShelf adds missing list skills to the library with status, Active
 // or Archived, and reports how many were added. A skill whose name the library
-// already has is left as it is. With ids only those are added, and none when one
-// is not on the list.
+// already has is left as it is, and one the list does not show (a hosted skill
+// since unpublished or deleted) is not added. With ids only those are added, and
+// none when one is not on the list.
 func (s *Store) AddListToShelf(userID, listID int64, status string, ids ...string) (int, error) {
 	rows, err := s.db.Query(`SELECT s.id,s.source,s.slug,s.source_type,s.url
-		FROM list_skills ls JOIN skills s ON s.id=ls.skill_id WHERE ls.list_id=?`, listID)
+		FROM list_skills ls JOIN skills s ON s.id=ls.skill_id WHERE ls.list_id=? AND s.hidden=0`, listID)
 	if err != nil {
 		return 0, err
 	}
@@ -692,25 +693,25 @@ func (s *Store) AddListToShelf(userID, listID int64, status string, ids ...strin
 
 // AddRefsToShelf adds the skills the library does not have to it with status, Active or Archived. It reports how many
 // were added and how many were left out because the library already has a skill of that name under another source. A
-// skill already on the shelf is neither. The refs are written as they are, so a caller that took them from outside
-// must have rebuilt each one from its address.
+// skill already in the library is neither, and one that was deleted and waits for its purge is added: it comes back as
+// AddWithStatusFor brings it back. The refs are written as they are, so a caller that took them from outside must have
+// rebuilt each one from its address.
 func (s *Store) AddRefsToShelf(userID int64, items []ref.Ref, status string) (added, skipped int, err error) {
 	if !validLibraryStatus(status) {
 		return 0, 0, ErrPrivateSkillInvalid
 	}
 	for _, it := range items {
-		var exists int
-		err := s.db.QueryRow(`SELECT 1 FROM shelf WHERE user_id=? AND skill_id=?`, userID, it.ID).Scan(&exists)
-		if err == nil {
-			continue
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
+		have, err := s.ShelfHas(userID, []string{it.ID})
+		if err != nil {
 			return added, skipped, err
+		}
+		if have[it.ID] {
+			continue
 		}
 		// A skill whose name the library already has is already there. A new
 		// one is added with the chosen status in one transaction, so an
 		// Archived one is never sent to a machine as Active.
-		if _, err := s.upsertForRevive(userID, it.ID, it.Source, it.Slug, it.SourceType, it.URL, it.Slug, Patch{}, false, status); errors.Is(err, ErrSkillNameTaken) {
+		if _, err := s.AddWithStatusFor(userID, it, Patch{}, status); errors.Is(err, ErrSkillNameTaken) {
 			skipped++
 			continue
 		} else if err != nil {
@@ -721,17 +722,18 @@ func (s *Store) AddRefsToShelf(userID int64, items []ref.Ref, status string) (ad
 	return added, skipped, nil
 }
 
-// ShelfHas reports which of the skill ids are on the person's shelf, as AddRefsToShelf counts them.
+// ShelfHas reports which of the skill ids are on the person's shelf, as AddRefsToShelf counts them. A deleted skill
+// keeps its shelf row until the purge, and is not.
 func (s *Store) ShelfHas(userID int64, ids []string) (map[string]bool, error) {
 	have := map[string]bool{}
 	if len(ids) == 0 {
 		return have, nil
 	}
-	args := []any{userID}
+	args := []any{userID, userID}
 	for _, id := range ids {
 		args = append(args, id)
 	}
-	rows, err := s.db.Query(`SELECT skill_id FROM shelf WHERE user_id=? AND skill_id IN (`+placeholders(len(ids))+`)`, args...)
+	rows, err := s.db.Query(`SELECT sh.skill_id FROM shelf sh WHERE sh.user_id=?`+liveShelfRow+` AND sh.skill_id IN (`+placeholders(len(ids))+`)`, args...)
 	if err != nil {
 		return nil, err
 	}

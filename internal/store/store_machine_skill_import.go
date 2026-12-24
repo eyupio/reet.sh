@@ -95,6 +95,17 @@ func (s *Store) saveMachineSkillImportFor(uid int64, enrollment string, in Machi
 		if err := refuseSecondSkillName(tx, uid, result); err != nil {
 			return err
 		}
+		// Files asked for or read by name never become a skill the person wrote, however late they land. An import into a
+		// revision the person named (BundleID) is theirs to make.
+		if in.BundleID == "" {
+			var written int
+			if err := tx.QueryRow(`SELECT count(*) FROM library_aliases a JOIN library_items i ON i.user_id=a.user_id AND i.id=a.item_id WHERE a.user_id=? AND a.kind='bundle' AND a.reference=? AND i.origin='written'`, uid, result.Bundle.ID).Scan(&written); err != nil {
+				return err
+			}
+			if written > 0 {
+				return ErrSkillNameTaken
+			}
+		}
 		policy, err := machineSkillPolicy(tx, uid, enrollment)
 		if err != nil {
 			return err

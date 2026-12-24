@@ -510,7 +510,7 @@ func (s *server) skillUseVersion(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 409, fmt.Sprintf("%s isn't connected right now. Try again when it's back.", host))
 		case errors.Is(err, store.ErrRemoteImportCapacity):
 			remoteImportError(w, err)
-		case errors.Is(err, store.ErrPrivateSkillConflict):
+		case errors.Is(err, store.ErrPrivateSkillConflict) && !errors.Is(err, store.ErrWrittenTextNewer):
 			writeErr(w, 409, "The skill changed just now. Try again.")
 		default:
 			privateSkillError(w, err)

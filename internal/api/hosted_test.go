@@ -55,8 +55,13 @@ func TestHostedSkillsPublicationAndOwnership(t *testing.T) {
 	expect(alice.ID, "POST", "/api/v2/hosting/username", map[string]string{"username": "api"}, 400)
 	expect(alice.ID, "POST", "/api/v2/hosting/username", map[string]string{"username": "docs"}, 400)
 	expect(alice.ID, "POST", "/api/v2/hosting/username", map[string]string{"username": "alice"}, 200)
-	expect(bob.ID, "POST", "/api/v2/hosting/username", map[string]string{"username": "alice"}, 409)
-	expect(alice.ID, "POST", "/api/v2/hosting/username", map[string]string{"username": "new-name"}, 409)
+	// A page that can't read reet afterwards still knows whose name it is: only another person's has the code.
+	if body := expect(bob.ID, "POST", "/api/v2/hosting/username", map[string]string{"username": "alice"}, 409); !strings.Contains(body, `"code":"username-taken"`) {
+		t.Fatalf("a taken username: %s", body)
+	}
+	if body := expect(alice.ID, "POST", "/api/v2/hosting/username", map[string]string{"username": "new-name"}, 409); strings.Contains(body, "username-taken") {
+		t.Fatalf("a second username: %s", body)
+	}
 	expect(bob.ID, "POST", "/api/v2/hosting/username", map[string]string{"username": "bob"}, 200)
 	sk := store.HostedSkill{Content: "---\nname: reet-demo\ndescription: |\n  A hosted skill.\n---\n\nFollow these instructions. <script>alert(1)</script>\n", Files: map[string][]byte{"references/help.md": []byte("Supporting text"), "assets/data.bin": {0, 1, 255}}}
 	expect(alice.ID, "PUT", "/api/v2/hosting/skills/reet-demo", sk, 200)
@@ -241,7 +246,10 @@ func TestHostedPrefixPreferenceRenameAndShelf(t *testing.T) {
 	}
 	expect("POST", "/api/v2/hosting/username", `{"username":"alice"}`, 200)
 	// The default profile prefixes new hosted skills with reet-.
-	expect("PUT", "/api/v2/hosting/skills/demo", `{"content":"---\nname: demo\ndescription: A skill.\n---\n\nInstructions.\n","files":{}}`, 400)
+	out := expect("PUT", "/api/v2/hosting/skills/demo", `{"content":"---\nname: demo\ndescription: A skill.\n---\n\nInstructions.\n","files":{}}`, 400)
+	if !strings.Contains(out, `"skill names must start with reet-. Add the prefix or change it in Account → Profile."`) {
+		t.Fatalf("save without the prefix says %s", out)
+	}
 	// A custom prefix replaces the default.
 	expect("PATCH", "/api/v2/profile", `{"hostedPrefix":"acme"}`, 200)
 	expect("PUT", "/api/v2/hosting/skills/acme-demo", `{"content":"---\nname: acme-demo\ndescription: A skill.\n---\n\nInstructions.\n","files":{}}`, 200)
@@ -276,7 +284,10 @@ func TestHostedPrefixPreferenceRenameAndShelf(t *testing.T) {
 	if len(detail.Skills) != 1 || detail.Skills[0].Slug != "acme-renamed" {
 		t.Fatalf("rename did not move the list reference: %+v", detail.Skills)
 	}
-	expect("POST", "/api/v2/hosting/skills/acme-renamed/rename", `{"name":"bare"}`, 400)
+	out = expect("POST", "/api/v2/hosting/skills/acme-renamed/rename", `{"name":"bare"}`, 400)
+	if !strings.Contains(out, `"skill names must start with acme-. Add the prefix or change it in Account → Profile."`) {
+		t.Fatalf("rename without the prefix says %s", out)
+	}
 	// Turning the prefix off allows bare names for new skills.
 	expect("PATCH", "/api/v2/profile", `{"hostedPrefix":""}`, 200)
 	expect("PUT", "/api/v2/hosting/skills/bare", `{"content":"---\nname: bare\ndescription: A skill.\n---\n\nInstructions.\n","files":{}}`, 200)
@@ -639,5 +650,143 @@ func TestHostedIndexNamesNoExecutableItDoesNotServe(t *testing.T) {
 	}
 	if code != 200 || json.Unmarshal([]byte(body), &got) != nil || len(got.Skills) != 1 || strings.Join(got.Skills[0].Executable, ",") != "scripts/run.sh" {
 		t.Fatalf("index: %d %s", code, body)
+	}
+}
+
+// Only publishing needs a username, on both routes that publish, and a draft started off the machines stays off until
+// the Skills page's own route switches it on.
+func TestHostedDraftNeedsNoUsernameAndStartsWithItsStatus(t *testing.T) {
+	e := newReconcileEnv(t)
+	expect := func(method, path, body string, want int) string {
+		t.Helper()
+		code, out := e.owner(t, method, path, body)
+		if code != want {
+			t.Fatalf("%s %s: %d %s; want %d", method, path, code, out, want)
+		}
+		return out
+	}
+	body := func(name, more string) string {
+		return `{"content":"---\nname: ` + name + `\ndescription: A skill.\n---\n\nInstructions.\n","files":{}` + more + `}`
+	}
+	type saved struct {
+		Slug, Status, ItemID string
+		Published            bool
+	}
+	read := func(raw string) (sk saved) {
+		t.Helper()
+		if err := json.Unmarshal([]byte(raw), &sk); err != nil {
+			t.Fatal(err)
+		}
+		return sk
+	}
+	sent := func() []string {
+		t.Helper()
+		d, err := e.st.DesiredSkillsFor(e.uid, time.Now().Add(store.SkillGrace))
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := []string{}
+		for _, a := range d.Active {
+			names = append(names, a.Name)
+		}
+		return names
+	}
+	const username = `"error":"Choose a publishing username first; it is the first part of every public address."`
+	if out := expect("PUT", "/api/v2/hosting/skills/reet-one", body("reet-one", `,"published":true`), 400); !strings.Contains(out, `"code":"username-needed"`) || !strings.Contains(out, username) {
+		t.Fatal(out)
+	}
+	expect("PUT", "/api/v2/hosting/skills/reet-one", body("reet-one", `,"status":"x"`), 400)
+	one := read(expect("PUT", "/api/v2/hosting/skills/reet-one", body("reet-one", `,"status":"archived"`), 200))
+	if one.Status != "archived" || one.ItemID == "" || one.Published {
+		t.Fatalf("draft: %+v", one)
+	}
+	if out := expect("POST", "/api/v2/skills/"+one.ItemID+"/publish", `{"public":true}`, 409); !strings.Contains(out, `"code":"username-needed"`) || !strings.Contains(out, username) {
+		t.Fatal(out)
+	}
+	expect("POST", "/api/v2/hosting/skills/reet-one/rename", `{"name":"bare"}`, 400)
+	if two := read(expect("POST", "/api/v2/hosting/skills/reet-one/rename", `{"name":"reet-two"}`, 200)); two.Slug != "reet-two" || two.ItemID != one.ItemID || two.Status != "archived" {
+		t.Fatalf("renamed: %+v", two)
+	}
+	var hosting struct{ Skills []saved }
+	if json.Unmarshal([]byte(expect("GET", "/api/v2/hosting", "", 200)), &hosting) != nil || len(hosting.Skills) != 1 || hosting.Skills[0].ItemID != one.ItemID || hosting.Skills[0].Status != "archived" {
+		t.Fatalf("hosting: %+v", hosting)
+	}
+	if got := sent(); len(got) != 0 {
+		t.Fatalf("machines were sent %v", got)
+	}
+	// Edited from the library, the draft has no public page to have fallen behind.
+	revision := struct{ Revision string }{}
+	json.Unmarshal([]byte(expect("GET", "/api/v2/skills/"+one.ItemID+"/content", "", 200)), &revision)
+	files, _ := json.Marshal([]skillbundle.ContentFile{{Path: "SKILL.md", Data: []byte("---\nname: reet-two\ndescription: A skill.\n---\n\nFrom the library.\n")}})
+	if out := expect("PUT", "/api/v2/skills/"+one.ItemID+"/content", `{"revision":"`+revision.Revision+`","files":`+string(files)+`}`, 200); strings.Contains(out, "publicProblem") {
+		t.Fatal(out)
+	}
+	if out := expect("GET", "/api/v2/hosting", "", 200); !strings.Contains(out, "From the library.") {
+		t.Fatalf("Write a skill kept the text from before: %s", out)
+	}
+
+	// Publishing changes who can read it, never what the machines have.
+	expect("POST", "/api/v2/hosting/username", `{"username":"writer"}`, 200)
+	for _, public := range []string{"true", "false", "true"} {
+		expect("POST", "/api/v2/skills/"+one.ItemID+"/publish", `{"public":`+public+`}`, 200)
+	}
+	three := read(expect("PUT", "/api/v2/hosting/skills/reet-three", body("reet-three", `,"published":true,"status":"archived"`), 200))
+	if !three.Published || three.Status != "archived" {
+		t.Fatalf("saved published and off: %+v", three)
+	}
+	for _, sk := range []saved{one, three} {
+		if it := e.item(t, sk.ItemID); it.Status != "archived" {
+			t.Fatalf("publishing switched it on: %+v", it)
+		}
+	}
+	if got := sent(); len(got) != 0 {
+		t.Fatalf("publishing sent machines %v", got)
+	}
+	// The library entry is the owner's business, not a reader's.
+	for _, path := range []string{"/writer/reet-three", "/writer/reet-three/.well-known/agent-skills/index.json"} {
+		_, page := do(t, e.srv, "GET", path, "")
+		if !strings.Contains(page, "reet-three") || strings.Contains(page, "itemId") || strings.Contains(page, three.ItemID) || strings.Contains(page, `"status"`) || strings.Contains(page, "archived") {
+			t.Fatalf("%s: %s", path, page)
+		}
+	}
+	expect("POST", "/api/v2/skills/status", `{"ids":["`+three.ItemID+`"],"status":"active"}`, 200)
+	d, err := e.st.DesiredSkillsFor(e.uid, time.Now().Add(2*store.SkillGrace))
+	if err != nil || len(d.Active) != 1 || d.Active[0].Name != "reet-three" || len(d.Remove) != 0 {
+		t.Fatalf("switched on: %+v %v", d, err)
+	}
+}
+
+// A machine has its own skill by the name of a draft that is off. Nothing a machine sends, and neither decision about
+// a new skill, by the route or by an agent, touches the draft or sends it out.
+func TestKeepLeavesADraftOfTheNameAlone(t *testing.T) {
+	e := newReconcileEnv(t)
+	code, raw := e.owner(t, "PUT", "/api/v2/hosting/skills/reet-tidy", `{"content":"---\nname: reet-tidy\ndescription: A skill.\n---\n\nHalf written.\n","files":{},"status":"archived"}`)
+	var draft store.HostedSkill
+	if code != 200 || json.Unmarshal([]byte(raw), &draft) != nil {
+		t.Fatalf("save: %d %s", code, raw)
+	}
+	e.poll(t, "", true)
+	e.report(t, e.agent.ID, store.SkillReportEntry{Folder: "~/.agents/skills", Name: "reet-tidy", State: "unknown", Digest: strings.Repeat("a", 64)})
+	e.scanImport(t, []string{"reet-tidy"})
+	for _, action := range []string{"keep", "archive"} {
+		if code, raw = e.owner(t, "POST", "/api/v2/skills/new", `{"names":["reet-tidy"],"action":"`+action+`"}`); code != 409 || !strings.Contains(raw, `"code":"not-new"`) {
+			t.Fatalf("%s: %d %s", action, code, raw)
+		}
+	}
+	e.settle()
+	if requests, _, err := e.st.RemoteImportsFor(e.uid); err != nil || len(requests) != 0 {
+		t.Fatalf("the machine was asked for its files: %+v %v", requests, err)
+	}
+	if it := e.item(t, draft.ItemID); it.Status != "archived" {
+		t.Fatalf("the draft: %+v", it)
+	}
+	if code, raw = e.owner(t, "GET", "/api/v2/hosting", ""); code != 200 || !strings.Contains(raw, "Half written.") {
+		t.Fatalf("the draft's text: %d %s", code, raw)
+	}
+	if d, err := e.st.DesiredSkillsFor(e.uid, time.Now().Add(time.Minute)); err != nil || len(d.Active) != 0 || len(d.Remove) != 0 {
+		t.Fatalf("machines are told %+v %v", d, err)
+	}
+	if p := e.page(t, "archived"); len(p.NewOnMachines) != 0 || p.row(t, "reet-tidy").Status != "archived" {
+		t.Fatalf("page: %+v", p)
 	}
 }

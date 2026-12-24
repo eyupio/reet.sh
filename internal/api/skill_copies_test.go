@@ -1091,3 +1091,31 @@ func TestACopyThatFailedIsNotStartedAgainAtStart(t *testing.T) {
 		t.Fatalf("pending accounts: %v %v", pending, err)
 	}
 }
+
+// A written skill with no private copy gets one from its own text on the copy worker's next run, with no page opened. The
+// machine that has a skill of its name is asked for nothing.
+func TestTheCopyWorkerCopiesAWrittenSkillFromItsText(t *testing.T) {
+	e := newReconcileEnv(t)
+	item := e.writtenSkill(t, "demo")
+	e.scanImport(t, []string{"demo"})
+	e.report(t, e.agent.ID, store.SkillReportEntry{Folder: "~/.agents/skills", Name: "demo", State: "unknown", Digest: "d1"})
+	e.settle()
+	db := e.db(t)
+	for _, q := range []string{`DELETE FROM hosted_sync_sources`, `DELETE FROM library_aliases WHERE kind='bundle'`, `DELETE FROM private_skill_revisions`, `DELETE FROM private_skill_bundles`} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if e.item(t, item).HasCopy {
+		t.Fatal("fixture: the skill still has its copy")
+	}
+	e.api.s.kickSkillCopies(e.uid)
+	e.settle()
+	history, err := e.st.SkillHistoryFor(e.uid, item)
+	if err != nil || len(history) != 1 || history[0].Kind != "user" {
+		t.Fatalf("history: %+v %v", history, err)
+	}
+	if asked, _, err := e.st.RemoteImportsFor(e.uid); err != nil || len(asked) != 0 {
+		t.Fatalf("asked machines: %+v %v", asked, err)
+	}
+}

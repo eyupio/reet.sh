@@ -111,12 +111,14 @@ function parseScalar(raw: string): string {
   const value = raw.trim()
   if (!value) return ''
   if (value.startsWith('"') && value.endsWith('"')) {
+    try { return JSON.parse(value) } catch { /* YAML has escapes JSON does not */ }
     return value.slice(1, -1).replace(/\\n/g, '\n').replace(/\\"/g, '"').replace(/\\\\/g, '\\')
   }
   if (value.startsWith("'") && value.endsWith("'")) {
     return value.slice(1, -1).replace(/''/g, "'")
   }
-  return value.replace(/\s+#.*$/, '').trim()
+  const plain = value.replace(/\s+#.*$/, '').trim()
+  return /^(?:~|null|Null|NULL)$/.test(plain) ? '' : plain
 }
 
 function parseYamlFields(yaml: string): Record<string, string> {
@@ -198,12 +200,21 @@ export function renameSkillContent(content: string, name: string): string {
   return `---\n${yaml}\n---\n${frontmatter.body}`
 }
 
-export function validSupportingPath(name: string): boolean {
-  if (!name || encoder.encode(name).length > 240) return false
-  if (name.startsWith('/') || name.includes('\\') || /[\0\r\n?#%]/.test(name)) return false
-  if (name.includes('..') || name === '.' || name.startsWith('.well-known/')) return false
-  if (name.toLowerCase() === 'skill.md') return false
-  return name.split('/').every(part => part && !part.startsWith('.'))
+/** What is wrong with a supporting file's path, or ''. others are the skill's other files. The server has the last word. */
+export function supportingPathProblem(name: string, others: string[] = []): string {
+  const refused = /[?#%\\:<>"|*]/.exec(name)
+  if (refused) return `A name can't have ${refused[0]} in it`
+  if (/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(name)) return "It has a character in it that can\'t be seen"
+  if (name.toLowerCase() === 'skill.md') return 'SKILL.md is the skill itself, which you write under Write'
+  const parts = name.split('/')
+  if (parts.some(part => !part)) return "A path can\'t start or end with /, or have two in a row"
+  if (parts.some(part => part.startsWith('.'))) return "A name can\'t start with a dot"
+  if (name.includes('..')) return "A name can\'t have two dots in a row"
+  if (parts.some(part => /[. ]$/.test(part))) return "A name can\'t end in a dot or a space"
+  if (parts.some(part => /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part))) return 'Windows keeps that name for itself'
+  if (encoder.encode(name).length > 240) return 'The path is too long'
+  const same = others.find(other => other.toLowerCase() === name.toLowerCase())
+  return same ? `It clashes with ${same}: some machines take the two names for one` : ''
 }
 
 function isJunkSupportPath(path: string): boolean {
@@ -252,8 +263,9 @@ export function prepareImports(inputs: ImportInput[], existingNames: Iterable<st
       if (index === group.mainIndex) continue
       const relative = group.root ? pathOf(inputs, index).slice(group.root.length + 1) : pathOf(inputs, index)
       if (isJunkSupportPath(relative)) continue
-      if (!validSupportingPath(relative)) {
-        problem ||= `Invalid supporting file path “${relative}”.`
+      const refused = supportingPathProblem(relative, Object.keys(files))
+      if (refused) {
+        problem ||= `Invalid supporting file path “${relative}”. ${refused}.`
         continue
       }
       if (inputs[index].unread || inputs[index].base64 === undefined) {

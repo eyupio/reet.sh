@@ -548,6 +548,17 @@ func environmentKey(e Environment) string {
 	return e.Host + "\x00" + e.Agent + "\x00" + e.Project + "\x00" + e.Path
 }
 
+// CopyWrittenSkillsFor tries again to copy the written skills whose text has
+// no private copy yet, from that text.
+func (s *Store) CopyWrittenSkillsFor(uid int64) error {
+	var waiting bool
+	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM library_items WHERE user_id=? AND item_type=? AND deleted_at=0 AND origin='written' AND (revision_id='' OR problem<>''))`, uid, LibrarySkill).Scan(&waiting)
+	if err != nil || !waiting {
+		return err
+	}
+	return s.materializeLibraryHosted(uid)
+}
+
 func (s *Store) materializeLibraryHosted(uid int64) error {
 	hosted, err := s.HostedSkillsFor(uid)
 	if err != nil {
@@ -555,7 +566,8 @@ func (s *Store) materializeLibraryHosted(uid int64) error {
 	}
 	for _, skill := range hosted {
 		if _, e := s.hostedPrivateSource(uid, skill); e != nil {
-			if _, err = s.db.Exec(`UPDATE library_items SET problem=? WHERE user_id=? AND id=(SELECT item_id FROM library_aliases WHERE user_id=? AND kind='hosted' AND reference=?)`, e.Error(), uid, uid, skill.Slug); err != nil {
+			// copy_problem is for a skill copied from elsewhere; an earlier reet set it here too.
+			if _, err = s.db.Exec(`UPDATE library_items SET problem=?,copy_problem='' WHERE user_id=? AND id=(SELECT item_id FROM library_aliases WHERE user_id=? AND kind='hosted' AND reference=?)`, e.Error(), uid, uid, skill.Slug); err != nil {
 				return err
 			}
 		}

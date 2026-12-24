@@ -35,16 +35,23 @@ export function healthLine(h: SkillHealth, status?: SkillRow['status']): { text:
     case 'getting':
       return line(hosts.length === 0 ? 'Getting the files' : `Getting a copy from ${where}`, 'work')
     case 'fetch-failed':
-      return line(h.reason || "Couldn't fetch the files", 'bad', true)
+      return line(h.reason || "Couldn't fetch the files", 'bad', !h.noRetry)
     case 'off':
-      // An Active skill is off every machine only when no machine is following the library.
-      return line(status === 'active' ? 'No machine is following your library yet' : 'Off every machine', 'off')
+      // An Active skill is off every machine only when none installs skills by itself now.
+      return line(status === 'active' ? 'No machine installs it by itself' : 'Off every machine', 'off')
     case 'untouched':
       return line(`Saved in reet, not installed. Still on ${where}.`, 'off')
     default:
       return line('Checking', 'work')
   }
 }
+
+/**
+ * How many machines install Active skills by themselves now, or null when none does but one would: its sync is paused, or it
+ * or reet needs an update. Leaving Existing sync for Core is no way on for that one.
+ */
+export const followers = ({ machines, work }: { machines: number; work: MachineWork }): number | null =>
+  machines || (work.paused || work.needsUpdate || work.needsNewerController ? null : 0)
 
 /** Where a skill came from, in a few words. A link is a reference only; reet installs its own copy. */
 export function sourceLabel(row: SkillRow): string {
@@ -112,10 +119,13 @@ export function focusAfterRemoval(order: string[], removed: string[]): string | 
 
 /**
  * Whether a skill is on any machine: an Active one is, and so is an Archived one still coming off, or one reet is
- * copying or could not copy, which stays on its machine until it is deleted.
+ * copying or could not copy, which stays on its machine until it is deleted. A written one that is left alone was never
+ * on them: the copy there is a skill of the machine's own by the same name, which a delete leaves too.
  */
-export function onMachines(r: Pick<SkillRow, 'status' | 'health'>): boolean {
-  return r.status !== 'archived' || ['removing', 'offline', 'failed', 'blocked', 'copying', 'copy-failed', 'untouched'].includes(r.health?.state)
+export function onMachines(r: Pick<SkillRow, 'status' | 'health' | 'yours'>): boolean {
+  // A written skill whose newer text could not be copied says so before how the older one is coming off.
+  const stuck = r.health?.state === 'fetch-failed' && r.health.machines.some(m => m.state !== 'off')
+  return stuck || r.status !== 'archived' || (r.health?.state === 'untouched' ? !r.yours : ['removing', 'offline', 'failed', 'blocked', 'copying', 'copy-failed'].includes(r.health?.state))
 }
 
 function nameList(names: string[]): string {
@@ -235,13 +245,6 @@ export function matchesSearch(row: Pick<SkillRow, 'name' | 'shelfId' | 'descript
   if (!term) return true
   const needle = term.toLowerCase()
   return [row.name, row.shelfId, row.description, row.notes].some(field => (field ?? '').toLowerCase().includes(needle))
-}
-
-/** What Write a skill says after a save: a published skill is in the library as Active, so it goes to machines using Existing sync. */
-export function savedSkillNotice(renamed: boolean, published: boolean): string {
-  const library = "It's in your library as Active and goes to machines using Existing sync."
-  if (renamed) return published ? `Renamed and published. The public URL and install command changed; existing installs are untouched. ${library}` : 'Renamed. Update any private links you shared.'
-  return published ? `Skill published. ${library}` : 'Draft saved. Only you can see it.'
 }
 
 /** When a skill came into the library, as the opened skill shows it beside where it came from: "12 Nov", with the year

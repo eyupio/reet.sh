@@ -58,6 +58,16 @@ func TestListAddAllUsesTheChosenStatus(t *testing.T) {
 	if got := e.libraryNames(t)["listed"]; got.Status != "archived" {
 		t.Fatalf("listed: %+v", got)
 	}
+	// Deleted from the library, it is on the list still, and adding it from there brings it back.
+	if code, raw := e.owner(t, "POST", "/api/v2/skills/delete", `{"ids":["`+e.libraryNames(t)["listed"].ID+`"],"noCopyConfirmed":true}`); code != 200 {
+		t.Fatalf("delete: %d %s", code, raw)
+	}
+	if code, raw := e.owner(t, "POST", "/api/v2/lists/"+strconv.FormatInt(list.ID, 10)+"/add-to-shelf", `{"ids":["a/b/listed"]}`); code != 200 || !strings.Contains(raw, `"added":1`) {
+		t.Fatalf("add a deleted skill: %d %s", code, raw)
+	}
+	if got := e.libraryNames(t)["listed"]; got.Status != "active" {
+		t.Fatalf("added again: %+v", got)
+	}
 	if code, raw := e.owner(t, "POST", "/api/v2/lists/"+strconv.FormatInt(list.ID, 10)+"/add-to-shelf", `{"status":"parked"}`); code != 400 {
 		t.Fatalf("an unknown status: %d %s", code, raw)
 	}

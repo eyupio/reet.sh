@@ -58,6 +58,8 @@ const (
 	errInvalidArgument      = "invalid_argument"
 	errConflict             = "conflict"
 	errInvalidField         = "invalid_field"
+	errUsernameNeeded       = "username-needed"
+	errUsernameTaken        = "username-taken"
 )
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {

@@ -92,6 +92,9 @@ func (s *server) skillContentSave(w http.ResponseWriter, r *http.Request) {
 	res, err := s.st.SetSkillContentFromFor(uid, item, in.Files, store.PrivateSkillOrigin{Kind: "edit"}, *in.Revision)
 	var blocked *skillimport.BlockedError
 	switch {
+	case errors.Is(err, store.ErrWrittenTextNewer):
+		writeErr(w, 409, err.Error())
+		return
 	case errors.Is(err, store.ErrPrivateSkillConflict):
 		writeErr(w, 409, "The skill changed since you opened it. Open it again to edit what is there now.")
 		return
@@ -124,7 +127,8 @@ func (s *server) skillContentSave(w http.ResponseWriter, r *http.Request) {
 
 // skillPublish is POST /api/v2/skills/{item}/publish, body {"public":bool}:
 // Publish and Unpublish on the opened skill. It answers whether the skill is
-// public and its public address, or 409 with why it cannot be published.
+// public and its public address, or 409 with why it cannot be published: code
+// username-needed when all it needs is a publishing username.
 func (s *server) skillPublish(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Public *bool `json:"public"`
@@ -144,6 +148,10 @@ func (s *server) skillPublish(w http.ResponseWriter, r *http.Request) {
 	out, err := s.st.PublishSkillFor(uid, item, *in.Public)
 	if err != nil {
 		var problem store.SkillPublishProblem
+		if errors.Is(err, store.ErrPublishUsername) {
+			writeErrCode(w, 409, errUsernameNeeded, "public", store.ErrPublishUsername.Error(), "")
+			return
+		}
 		if errors.As(err, &problem) {
 			writeErrCode(w, 409, "not-publishable", "public", problem.Reason, "")
 			return
@@ -174,7 +182,7 @@ func (s *server) skillPublish(w http.ResponseWriter, r *http.Request) {
 		url = requestOrigin(r) + "/" + username + "/" + out.Slug
 	}
 	s.eventRequest(r, "skill-publish", item, map[string]any{"public": out.Published})
-	writeJSON(w, 200, map[string]any{"published": out.Published, "publicUrl": url})
+	writeJSON(w, 200, map[string]any{"published": out.Published, "publicUrl": url, "before": out.Before, "updatedAt": out.UpdatedAt})
 }
 
 // publicProblem is SkillPublicProblemFor for an answer: a failure to read it

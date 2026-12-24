@@ -3,7 +3,7 @@
   import SectionNav, { type SectionItem } from './SectionNav.svelte'
   import { PAGE_GROUP, type PageGroupContext } from './shell/pageNav'
 
-  let { group, groupHref, title, lede = '', titleId, sections, sectionsLabel, rowBelow = false, meta, actions }: {
+  let { group, groupHref, title, lede = '', titleId, sections, sectionsLabel, rowBelow = false, badge, meta, actions }: {
     group?: string
     groupHref?: string
     title: string
@@ -13,6 +13,8 @@
     sectionsLabel?: string
     /** Account only: its avatar sits above the row, so the title comes first. */
     rowBelow?: boolean
+    /** A word or two after the title that is part of it: Draft. */
+    badge?: Snippet
     meta?: Snippet
     actions?: Snippet
   } = $props()
@@ -35,7 +37,7 @@
   {#if !rowBelow}{@render siblings()}{/if}
   <header class="page-heading">
     {#if label && (groupHref || !row)}<!-- `eyebrow` is a hook for the browser suites. --><p class="group eyebrow">{#if groupHref}<a href={groupHref}>{label}</a>{:else}{label}{/if}</p>{/if}
-    <h1 id={titleId}>{title}</h1>
+    <h1 id={titleId}>{title}{#if badge}{' '}{@render badge()}{/if}</h1>
     {#if lede}<p class="lede">{lede}</p>{/if}
     {#if meta}<div class="meta">{@render meta()}</div>{/if}
     {#if actions}<div class="actions">{@render actions()}</div>{/if}

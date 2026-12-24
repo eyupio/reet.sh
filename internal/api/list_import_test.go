@@ -354,6 +354,19 @@ func TestListImportTheSameListTwice(t *testing.T) {
 	if lib := e.library("bob"); len(lib) != 2 || lib["ui-polish"].Status != "active" {
 		t.Fatalf("library: %+v", lib)
 	}
+	// Deleted since, it is new again.
+	if code, body := e.as("bob", "POST", "/api/v2/skills/delete", map[string]any{"ids": []string{e.library("bob")["ui-polish"].ID}, "noCopyConfirmed": true}); code != 200 {
+		t.Fatalf("delete: %d %s", code, body)
+	}
+	if third := e.mustPreview("bob", otherPage); third.NewCount != 1 {
+		t.Fatalf("preview after a delete: %+v", third)
+	}
+	if code, body := e.importList("bob", otherPage, "archived", second.Hash); code != 200 || !strings.Contains(body, `"added":1`) {
+		t.Fatalf("add after a delete: %d %s", code, body)
+	}
+	if lib := e.library("bob"); len(lib) != 2 || lib["ui-polish"].Status != "archived" {
+		t.Fatalf("library after a delete: %+v", lib)
+	}
 }
 
 // A skill whose name the library already has under another source is left alone and counted as skipped.

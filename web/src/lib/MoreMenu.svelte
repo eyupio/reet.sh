@@ -1,6 +1,6 @@
 <script module lang="ts">
   /** `note` is a second line, for what a label has no room to say. */
-  export type MenuItem = { label: string; note?: string; run?: () => void; href?: string; danger?: boolean; disabled?: boolean } | 'line'
+  export type MenuItem = { label: string; note?: string; run?: () => void; href?: string; newTab?: boolean; danger?: boolean; disabled?: boolean } | 'line'
 </script>
 
 <script lang="ts">
@@ -40,7 +40,7 @@
   <DeskMenu x={at.x} y={at.y} {label} opener={button} onclose={close}>
     {#each items as item, i (i)}
       {#if item === 'line'}<hr />
-      {:else if item.href && !item.disabled}<a role="menuitem" href={item.href} class:danger={item.danger} onclick={() => pick(item.run)}>{@render words(item)}</a>
+      {:else if item.href && !item.disabled}<a role="menuitem" href={item.href} target={item.newTab ? '_blank' : undefined} rel={item.newTab ? 'noopener noreferrer' : undefined} class:danger={item.danger} onclick={() => pick(item.run)}>{@render words(item)}</a>
       {:else}<button type="button" role="menuitem" class:danger={item.danger} disabled={item.disabled} onclick={() => pick(item.run)}>{@render words(item)}</button>{/if}
     {/each}
   </DeskMenu>

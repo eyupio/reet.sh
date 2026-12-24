@@ -255,7 +255,7 @@ func renamedWrittenSkill(t *testing.T) (*Store, int64) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.RenameHostedSkill(uid, "demo", "renamed", oldRef, newRef); err != nil {
+	if _, err = s.RenameHostedSkill(uid, "demo", "renamed", oldRef, newRef, 0); err != nil {
 		t.Fatal(err)
 	}
 	return s, uid
@@ -336,7 +336,7 @@ func TestHistoryAcrossTwoRenamesAndAPutBackOfTheOldest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.RenameHostedSkill(uid, "renamed", "again", one, two); err != nil {
+	if _, err = s.RenameHostedSkill(uid, "renamed", "again", one, two, 0); err != nil {
 		t.Fatal(err)
 	}
 	items, err := s.LibraryFor(uid)

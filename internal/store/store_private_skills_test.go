@@ -337,6 +337,8 @@ func TestPrivateSkillsMigrationBackupsAndPublicationStaySeparate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A public read does not say what the skill is in its owner's library.
+	published.Status, published.ItemID = "", ""
 	after, err := s.PublishedHostedSkill("publisher", "demo")
 	if err != nil || !reflect.DeepEqual(published, after) {
 		t.Fatal("private import changed publication", err)

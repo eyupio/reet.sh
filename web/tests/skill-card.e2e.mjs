@@ -29,8 +29,8 @@ const states = [
  ['copy-failed', h('copy-failed', {hosts:['Elitebook'], reason:'over 8 MiB'}), "Couldn't copy into reet: over 8 MiB. It stays on Elitebook until you delete it.", 'bad', true],
  ['getting', h('getting', {hosts:['Elitebook']}), 'Getting a copy from Elitebook', 'work', false],
  ['fetch-failed', h('fetch-failed'), "Couldn't fetch the files", 'bad', true],
- // An Active skill is off every machine only when no machine follows the library.
- ['off', h('off'), 'No machine is following your library yet', 'off', false],
+ // An Active skill is off every machine only when none installs skills by itself now.
+ ['off', h('off'), 'No machine installs it by itself', 'off', false],
 ]
 
 try {

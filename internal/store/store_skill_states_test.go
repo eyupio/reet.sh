@@ -868,7 +868,7 @@ func TestSkillStatesRenameRefusesATakenName(t *testing.T) {
 	if _, err := s.db.Exec(`INSERT INTO library_items(user_id,id,item_type,name,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?)`, uid, "taken-1", LibrarySkill, "Taken-Name", SkillActive, 1, 1); err != nil {
 		t.Fatal(err)
 	}
-	_, err := s.RenameHostedSkill(uid, "seo-audit", "taken-name", mustRef(t, "hosted/writer/seo-audit"), mustRef(t, "hosted/writer/taken-name"))
+	_, err := s.RenameHostedSkill(uid, "seo-audit", "taken-name", mustRef(t, "hosted/writer/seo-audit"), mustRef(t, "hosted/writer/taken-name"), 0)
 	if !errors.Is(err, ErrSkillNameTaken) {
 		t.Fatalf("rename onto a library name: %v", err)
 	}

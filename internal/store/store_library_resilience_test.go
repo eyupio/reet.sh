@@ -346,7 +346,7 @@ func TestDeletedWrittenSkillsDoNotKeepTheirBundleSlotForever(t *testing.T) {
 	// Just deleted, the bundles are minutes old at most. A bundle is bound in a
 	// statement of its own after the write commits, so a new one looks unused for a
 	// moment; it is not touched until it has had time to settle.
-	if _, err = s.hostedPrivateSource(uid, fresh); err == nil || !strings.Contains(err.Error(), "private skill storage is full") {
+	if _, err = s.hostedPrivateSource(uid, fresh); err == nil || !strings.Contains(err.Error(), "no room for a copy of fresh-1") {
 		t.Fatalf("a bundle that was only just made was freed: %v", err)
 	}
 

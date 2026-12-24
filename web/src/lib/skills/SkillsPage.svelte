@@ -10,11 +10,13 @@
   import { readKept, readView, showInAddress, viewKeeper } from '../listView'
   import SkillRowView from './SkillRow.svelte'
   import CoreSkills from './CoreSkills.svelte'
+  import PublishSkill from '../writing/PublishSkill.svelte'
+  import { Unsure, answerLost, outcome, publishesOn } from '../writing/written'
   import NewOnMachineDialog from './NewOnMachineDialog.svelte'
   import SkillsBulkBar from './SkillsBulkBar.svelte'
   import UndoToast, { type UndoMessage } from './UndoToast.svelte'
-  import { addListSkill, addListSkills, addSkill, addSkillTags, ApiError, deleteSkills, patchSkill, publishSkill, retryMachineSkills, retrySkill, setSkillStatus, skillNotice, tagSkills, undeleteSkills, UnauthorizedError, updateFromOriginal, useMachineVersion, type ListRef, type SkillRow } from '../api'
-  import { deleteConfirm, focusAfterRemoval, groupRows, onMachines, pausedSentence, retryText, sourceTitle, syncSentence, toastText, type SkillGrouping } from './skillsPage'
+  import { addListSkill, addListSkills, addSkill, addSkillTags, ApiError, deleteSkills, getSkillContent, loadSkillsPage, patchSkill, publishSkill, retryMachineSkills, retrySkill, setSkillStatus, skillNotice, tagSkills, undeleteSkills, UnauthorizedError, updateFromOriginal, useMachineVersion, type ListRef, type SkillRow } from '../api'
+  import { deleteConfirm, focusAfterRemoval, followers, groupRows, onMachines, pausedSentence, retryText, sourceTitle, syncSentence, toastText, type SkillGrouping } from './skillsPage'
   import { other, SkillsPageState, TABS, type Sort, type Tab } from './skillsState.svelte'
   import { skillsExport } from './exportFilters.svelte'
 
@@ -217,13 +219,23 @@
   }
   function release(ids: string[]) { for (const id of ids) pending.delete(id) }
 
+  // The rows leave the tab in view for the other one.
+  async function move(ids: string[], to: Tab) {
+    const from = page.tab
+    const leaves = to !== from
+    await page.writePage(() => setSkillStatus(ids, to, from), from, leaves ? ids : [])
+    if (leaves && openRow && ids.includes(openRow.id)) openAt = ''
+    void read(other(from), true)
+    readAfterGrace()
+  }
+
   // Archive (to archived) or Restore (to active), one row or the selection.
   async function changeStatus(targets: SkillRow[], to: Tab, act: 'archive' | 'restore') {
     const ids = targets.map(r => r.id)
     if (!ids.length || !claim(ids, act)) return
     const names = targets.map(r => r.name), from = page.tab, order = shownOrder()
     try {
-      await page.writePage(() => setSkillStatus(ids, to, from), from, ids)
+      await move(ids, to)
     } catch (e) {
       fail(e)
       return
@@ -231,9 +243,6 @@
       release(ids)
     }
     endSelecting()
-    if (openRow && ids.includes(openRow.id)) openAt = ''
-    void read(other(from), true)
-    readAfterGrace()
     await refocus(order, ids, act)
     say(pruneText(to === 'archived' ? 'archived' : 'restored', names, true), async () => {
       // The rows go back to the tab they left: off the one in view when that is the other tab.
@@ -390,14 +399,77 @@
       refuse(e)
     }
   }
+  async function setPublic(row: SkillRow, isPublic: boolean) {
+    const out = await write(() => publishSkill(row.id, isPublic))
+    page.setRow(row.id, { published: out.published, publicUrl: out.publicUrl || undefined })
+    return out
+  }
+  // What was published, by its address: it may have been renamed somewhere else since this page read it.
+  const publicName = (row: SkillRow, url = '') => url.split('/').pop() || row.name
   async function publish(row: SkillRow, isPublic: boolean) {
     try {
-      const out = await write(() => publishSkill(row.id, isPublic))
-      page.setRow(row.id, { published: out.published, publicUrl: out.publicUrl || undefined })
-      say(out.published ? `Published ${row.name}. Anyone can install it from its public page.` : `${row.name} is private again. Its public page is gone.`)
+      const out = await setPublic(row, isPublic)
+      say(out.published ? `Published ${publicName(row, out.publicUrl)}. Anyone can install it from its public page.` : `${row.name} is private again. Its public page is gone.`)
     } catch (e) {
-      refuse(e)
+      if (!isPublic || !(e instanceof ApiError) || e.code !== 'username-needed') refuse(e)
+      const files = await getSkillContent(row.id).then(({ files }) => files.filter(file => file.path !== 'SKILL.md').length, () => null)
+      await new Promise<void>(done => { publishing = { row, files, username: '', on: publishesOn(row.status, row.shelfId), unsure: false, el: rowEl(row.id), order: shownOrder(), done } })
     }
+  }
+  // Publishing without a username: the dialog of Write a skill asks for one, and the row has its answer once that is closed.
+  // `on` is how its switch stands, and `unsure` that nobody knows whether the last press published the skill.
+  let publishing = $state.raw<{ row: SkillRow; files: number | null; username: string; on: boolean; unsure: boolean; el: HTMLElement | null; order: string[]; done: () => void } | null>(null)
+  async function closePublish(text = '') {
+    const { row, unsure, el, order, done } = publishing!
+    publishing = null
+    done()
+    if (unsure) {
+      text = `reet could not be reached, so ${row.name} may or may not be published. This page shows which once reet answers.`
+      for (const { id } of TABS) void read(id, true)
+    }
+    if (text) say(text)
+    await tick()
+    // The row has the focus back by itself, unless it went to the other tab, or went and came back.
+    const now = rowEl(row.id)
+    if (!now) await refocus(order, [row.id], keepAct())
+    else if (now !== el) await focusRow(row.id, keepAct())
+  }
+  // After a change that failed: the row, when reet has it as asked all the same. Throws why it does not, or Unsure when nobody
+  // knows, be it of this press or of the one before.
+  async function madeAnyway(e: unknown, id: string, made: (row: SkillRow) => boolean) {
+    const pages = await Promise.all(TABS.map(t => loadSkillsPage(t.id))).catch(() => { throw answerLost(e) || publishing?.unsure ? new Unsure() : e })
+    const row = pages.flatMap(({ skills }) => skills).find(row => row.id === id)
+    if (!row || !made(row)) throw e
+    return row
+  }
+  async function publishAs(on: boolean) {
+    const { row } = publishing!, status = on ? 'active' : 'archived'
+    // Public first, so a refusal leaves the machines as they are: they follow these same files already.
+    let name: string
+    try {
+      const { publicUrl } = await setPublic(row, true).catch(async e => {
+        const now = await madeAnyway(e, row.id, now => now.published)
+        page.setRow(row.id, { published: now.published, publicUrl: now.publicUrl })
+        return now
+      })
+      name = publicName(row, publicUrl)
+    } catch (e) {
+      publishing = { ...publishing!, unsure: e instanceof Unsure }
+      throw new Error(outcome(e, 'This skill was not published', 'this skill may or may not be published. Try again to find out.'))
+    }
+    publishing = { ...publishing!, unsure: false }
+    let more = status === row.status ? 'Anyone can install it from its public page.'
+      : on ? (page.machines ? 'It is on its way to your machines too.' : 'It is Active now too.')
+      : page.machines ? 'It is coming off your machines.' : 'It is Archived now.'
+    // Said whatever the row says: it may have been moved somewhere else since the dialog opened.
+    try {
+      await move([row.id], status).catch(async e => {
+        await madeAnyway(e, row.id, now => now.status === status)
+        if (status !== page.tab) openAt = ''
+        await Promise.all(TABS.map(t => read(t.id, true)))
+      })
+    } catch (e) { more = outcome(e, `It could not be ${on ? 'put on' : 'taken off'} your machines`, 'it may or may not be on your machines.') }
+    await closePublish(`Published ${name}. ${more}`)
   }
   async function useVersion(row: SkillRow) {
     const from = row.editedOn
@@ -816,7 +888,7 @@
     {/if}
   </div>
 
-  <CoreSkills {canWrite} />
+  <CoreSkills {canWrite} ready={page.loaded} />
 </div>
 
 {#if selecting && canWrite}
@@ -838,6 +910,11 @@
   <ConfirmDialog title={ask.title} body={ask.body} confirmLabel="Delete" danger
     onconfirm={() => { const a = ask!; ask = null; void remove(a.rows, a.flags, a.order) }}
     oncancel={() => (ask = null)} />
+{/if}
+
+{#if publishing}
+  <PublishSkill name={publishing.row.name} username={publishing.username} files={publishing.files} following={followers(page)} on={publishing.on} cancelLabel="Cancel"
+    onanswer={on => (publishing = publishing && { ...publishing, on })} onpublish={publishAs} onclaimed={username => (publishing = publishing && { ...publishing, username })} oncancel={() => void closePublish()} />
 {/if}
 
 {#if reviewOpen}

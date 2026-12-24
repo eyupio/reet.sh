@@ -219,6 +219,9 @@ func (s *server) runSkillCopies(uid int64) {
 	if err := s.st.PurgeDeletedSkillsFor(uid, time.Now()); err != nil {
 		log.Printf("skill copies: purge: %v", err)
 	}
+	if err := s.st.CopyWrittenSkillsFor(uid); err != nil {
+		log.Printf("skill copies: written skills: %v", err)
+	}
 	needs, unsourced, err := s.st.SkillCopyPlanFor(uid)
 	if err != nil {
 		log.Printf("skill copies: %v", err)
@@ -480,6 +483,10 @@ func (s *server) retrySkillCopies(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	// A written skill is copied from reet's own storage, so the page read after this already shows how it went.
+	if err := s.st.CopyWrittenSkillsFor(s.uid(r)); err != nil {
+		log.Printf("skill copies: written skills: %v", err)
+	}
 	s.kickSkillCopies(s.uid(r))
 	writeJSON(w, 200, map[string]int{"retried": n})
 }
@@ -691,7 +698,7 @@ func (s *server) skillOriginalUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err = s.st.SetSkillContentFromFor(uid, item, res.Files, store.PrivateSkillOrigin{Kind: "original", Reference: res.Origin}, *in.Revision); err != nil {
-		if errors.Is(err, store.ErrPrivateSkillConflict) {
+		if errors.Is(err, store.ErrPrivateSkillConflict) && !errors.Is(err, store.ErrWrittenTextNewer) {
 			writeErr(w, 409, "The skill changed since you looked at it. Review the changes again.")
 			return
 		}

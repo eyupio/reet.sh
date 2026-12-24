@@ -394,6 +394,8 @@
       const removedAfterClose=sessions.find(item=>item.id===selectedSession)?.removeHistory&&!nextSessions.some(item=>item.id===selectedSession)
       if(firstLoad&&fromPush&&selectedSession&&!nextSessions.some(item=>item.id===selectedSession)){location.replace('/sessions?view=list&gone=1');return}
       machines=nextMachines.machines;vmList=nextMachines.vms;sessions=nextSessions;listingLoaded=true;healthIssue=nextHealth.error;now=Date.now()
+      // The session says which machine it is on, not the link: a Factory link names a microVM's host, a Usage link none.
+      selectedAgent=sessions.find(item=>item.id===selectedSession)?.agentId??selectedAgent
       // A desk read that fails keeps the last list and says nothing; the listing's own onDesk mark still keeps one out.
       if(nextDesks.data)desks=nextDesks.data
       // Which sessions belong to a Factory pipeline, so the stages the Factory has finished with leave the lists. A read

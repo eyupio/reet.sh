@@ -244,7 +244,7 @@ Open **More → Write a skill** and press **New skill**: start blank, from a tem
 
 New hosted skills take the name prefix from **Account → Profile** (`reet-` by default, changeable or disablable). Imported folders use the same prefix. Skill names can be renamed later; the public URL and install command move with the name, and shelf, list and tag references follow the new identity.
 
-A new skill is a private draft that needs no username, and it stays off your machines until you switch on **On my machines**. That switch is the skill's Active/Archived status in your library, and publishing is a separate choice: **Publish…** asks for a permanent publishing username the first time, and puts the skill in the shared catalogue. A published skill has a public page at `https://reet.sh/username/skill-name`, with this install command:
+A new skill is a private draft that needs no username, and it stays off your machines until you switch on **On my machines**. That switch is the skill's Active/Archived status in your library, and publishing is a separate choice: **Publish…** shows the skill's public address and what others will be able to read, asks for a permanent publishing username if you have none, and puts the skill in the shared catalogue. Its own **On my machines** switch is on for a first publish; turn it off to publish a skill without installing it. A published skill has a public page at `https://reet.sh/username/skill-name`, with this install command:
 
 ```sh
 npx skills@1.7.4 add https://reet.sh/username/skill-name
@@ -252,7 +252,7 @@ npx skills@1.7.4 add https://reet.sh/username/skill-name
 
 The commands reet copies out name the `skills` CLI version reet itself runs and tests with. Use `npx skills add` before the URL; `npx https://…` alone is not a skills CLI command. Self-hosted instances use their own hostname. Scoped Agent Skills discovery endpoints below the public URL let the CLI download `SKILL.md` and all supporting files. You can also paste the URL or its install command into the shelf.
 
-Choose **Unpublish** in the skill's ⋯ menu, or delete the skill to remove its files. Both stop future downloads immediately; existing installations remain on users' machines. Disabled author accounts stop serving public skills. Publishing usernames cannot change or be reused after account deletion, so old links cannot be claimed by another account. Skill hosting follows the instance's normal write permissions; viewers cannot publish. Bundles live in `reet.db` and are covered by whole-instance database backups. Shelf JSON exports and personal shelf backups contain skill references, not authored bundles.
+**View public page** is in the skill's ⋯ menu while it is published. Choose **Unpublish** there, or delete the skill to remove its files. Both stop future downloads immediately; existing installations remain on users' machines. Disabled author accounts stop serving public skills. Publishing usernames cannot change or be reused after account deletion, so old links cannot be claimed by another account. Skill hosting follows the instance's normal write permissions; viewers cannot publish. Bundles live in `reet.db` and are covered by whole-instance database backups. Shelf JSON exports and personal shelf backups contain skill references, not authored bundles.
 
 ## Skills that fit the work
 

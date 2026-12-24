@@ -45,6 +45,15 @@ export const reason = (e: unknown) => (!(e instanceof Error) ? String(e) : e.nam
 /** Whether a change may have been made although it failed: no answer came, or a server on the way gave one. */
 export const answerLost = (e: unknown) => !(e instanceof Error) || (e.name !== 'UnauthorizedError' && (e.name !== 'ApiError' || (e as Error & { status: number }).status >= 500))
 
+/** A change whose answer was lost, when reet could not be read to see whether it was made. */
+export class Unsure extends Error {}
+/** What to say of a change that failed: why it was refused, or that nobody knows. */
+export const outcome = (e: unknown, refused: string, unknown: string) => (e instanceof Unsure ? `reet could not be reached, so ${unknown}` : `${refused}: ${reason(e)}`)
+
+/** How the Publish dialog's switch starts: on for a first publish, and as it is now for a skill that was public before. That one
+ *  has a public place on the shelf for good. A skill whose row was not read, or that came from somewhere else, can't be told. */
+export const publishesOn = (row?: Pick<SkillRow, 'status' | 'shelfId'>) => row?.status === 'active' || !row?.shelfId.startsWith('hosted/')
+
 /** What a skill says, under which name, and who gets it. */
 export type Version = Pick<HostedSkill, 'slug' | 'content' | 'files' | 'published' | 'status'>
 export const sameFiles = (a: HostedSkill['files'], b: HostedSkill['files']) => a === b || (Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([name, data]) => b[name] === data))

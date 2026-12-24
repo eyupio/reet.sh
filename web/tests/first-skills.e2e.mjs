@@ -219,13 +219,10 @@ try {
   expect(sent).toHaveLength(1)
   expect(sent[0]).toEqual(['PUT',expect.objectContaining({slug:'reet-first',published:false,status:'archived'})])
   await bar.getByRole('button',{name:'Publish…'}).click()
-  const claim = page.getByRole('dialog',{name:'Choose your publishing username'})
-  await expect(claim).toContainText(`${new URL(base).host}/username/skill-name`)
-  await expect(claim.getByText(/This username is permanent/)).toBeVisible()
-  const gives = claim.getByText(`npx skills@1.7.4 add ${base}/your-username/reet-first`)
-  await expect(gives).toBeVisible()
-  const [example, asks] = [await gives.boundingBox(), await claim.getByRole('textbox',{name:'Username'}).boundingBox()]
-  expect(example.y, 'what publishing gives stands above the username form').toBeLessThan(asks.y)
+  const ask = page.getByRole('dialog',{name:'Publish reet-first',exact:true})
+  await expect(ask.getByRole('textbox',{name:'Choose your publishing username'})).toHaveValue('')
+  await expect(ask).toContainText("You choose this once. It can't be changed later, so shared install links always lead to you.")
+  await expect(ask).toContainText(`${new URL(base).host}/your-username/reet-first`)
   expect(errors).toEqual([])
   await context.close()
  }

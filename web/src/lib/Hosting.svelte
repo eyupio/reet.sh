@@ -3,7 +3,7 @@
   // (?edit=, ?new, ?import), and going between them loads no page. ?item= opens a skill they did not write here.
   import { onMount, tick } from 'svelte'
   import {
-    claimPublishingUsername, deleteHostedSkill, getHosting, getSkillContent, loadSkillsPage, publishSkill, retrySkill, saveSkillContent, setSkillStatus, signInEnded,
+    ApiError, deleteHostedSkill, getHosting, getSkillContent, loadSkillsPage, publishSkill, retrySkill, saveSkillContent, setSkillStatus, signInEnded,
     type Hosting, type HostedSkill, type SkillContent, type SkillRow,
   } from './api'
   import ConfirmDialog from './ConfirmDialog.svelte'
@@ -17,13 +17,12 @@
   import { MAX_BUNDLE_BYTES, addPrefix, parseFrontmatter, sanitizeSkillName } from './skillImport'
   import { writeDraft } from './skillDraft'
   import { copyPrompt, deleteConfirm } from './skills/skillsPage'
-  import WorkspaceDialog from './terminal/WorkspaceDialog.svelte'
   import ImportSkills from './writing/ImportSkills.svelte'
   import NewSkill from './writing/NewSkill.svelte'
   import SkillEditor, { blankSkill, type Start } from './writing/SkillEditor.svelte'
   import WrittenSkills from './writing/WrittenSkills.svelte'
   import { readText, toBase64 } from './writing/files'
-  import { answerLost, inTurn, machineLine, reason } from './writing/written'
+  import { Unsure, answerLost, inTurn, machineLine, outcome } from './writing/written'
 
   let { userId, canWrite, timeZone, dateFormat }: { userId: number; canWrite: boolean; timeZone: string; dateFormat: string } = $props()
 
@@ -48,12 +47,17 @@
     username = data.username
     prefix = data.prefix ?? ''
     skills = data.skills
+    behind = false
   }
+  // A change was made, or not, and reet could not be read to see which: the list is read again on the way back to it.
+  let behind = false
   // The skill as it is now: a save on its way may have changed it, and its name.
   const latest = (skill: HostedSkill) => skills.find(other => (skill.itemId ? other.itemId === skill.itemId : other.slug === skill.slug))
   /** The skill as reet has it now, whatever its name, or else the one of this name; null when there is none. */
   async function newest(skill: HostedSkill | null, name: string) {
+    behind = true
     const { skills } = await getHosting()
+    behind = false
     return skills.find(other => !!skill?.itemId && other.itemId === skill.itemId) ?? skills.find(other => other.slug === name) ?? null
   }
   const put = (skill: HostedSkill, was = skill.slug) => (skills = [...skills.filter(other => other.slug !== skill.slug && other.slug !== was), skill])
@@ -70,6 +74,18 @@
     } finally {
       loading = false
     }
+  }
+
+  async function refresh() {
+    const before = skills, data = await getHosting().catch(() => null)
+    if (data && skills === before) take(data)
+  }
+  // The prefix is set on the profile page, which the editor opens beside this one: it is read on the way back here.
+  let prefixAsked = false
+  async function returned() {
+    if (!prefixAsked) return
+    const data = await getHosting().catch(() => null)
+    if (data) prefix = data.prefix ?? ''
   }
 
   // A page restored from the browser's cache shows the skills as they were. Words not saved stay: their save sees to it.
@@ -115,6 +131,7 @@
   let address = here()
   async function moved(from = '') {
     address = here()
+    if (behind && view.kind === 'list') void refresh()
     await tick()
     const row = view.kind === 'list' && from ? document.querySelector<HTMLElement>(`a[data-slug="${CSS.escape(from)}"]`) : null
     if (row) { row.focus(); return }
@@ -171,7 +188,6 @@
   let leaving = $state.raw<(() => void) | null>(null)
   let deleting = $state.raw<HostedSkill | null>(null)
   let unpublishing = $state.raw<HostedSkill | null>(null)
-  let publishing = $state<{ slug: string } | null>(null)
   // A dialog that is removed as it closes gives no focus back by itself.
   let opener: HTMLElement | null = null
   const opened = () => { opener = document.activeElement as HTMLElement | null }
@@ -198,6 +214,7 @@
   function menuFor(skill: HostedSkill): MenuItem[] {
     return [
       ...(skill.published ? [
+        { label: 'View public page', href: `/${username}/${skill.slug}`, newTab: true },
         { label: 'Copy install command', run: () => void copy('install command', skill, `npx ${SKILLS_CLI} add ${publicPage(skill)}`) },
         { label: 'Copy prompt', run: () => void copy('prompt', skill, copyPrompt({ name: skill.slug, description: skill.description, published: true, publicUrl: publicPage(skill) })) },
         { label: 'Unpublish', run: () => (unpublishing = skill) },
@@ -214,19 +231,20 @@
     address = here()
     void readMachines()
   }
-  // Changes who gets a skill, and tells its editor. An answer that was lost is null when reet says the change was made.
+  // Changes who gets a skill, and tells its editor. An answer that was lost is null when reet says the change was made, and
+  // Unsure when reet can't be asked.
   async function setTo<T>(skill: HostedSkill, to: { status: 'active' | 'archived' } | { published: boolean }, ask: () => Promise<T>): Promise<T | null> {
-    const tell = (sure: boolean) => { if (open && open === latest(skill)) editor?.changed(to, sure) }
+    const tell = (sure: boolean, unread = false) => { if (open && open === latest(skill)) editor?.changed(to, sure, unread) }
     try {
       const out = await ask()
       tell(true)
       return out
     } catch (e) {
       if (!answerLost(e)) throw e
-      const now = await newest(skill, skill.slug).catch(() => null)
+      const now = await newest(skill, skill.slug).catch(() => undefined)
       const made = !!now && ('status' in to ? now.status === to.status : now.published === to.published)
-      tell(made)
-      if (!made) throw e
+      tell(made, now === undefined)
+      if (!made) throw now === undefined ? new Unsure() : e
       return null
     }
   }
@@ -255,7 +273,7 @@
       })
       say(`Unpublished ${(latest(skill) ?? skill).slug}. It is a draft again.`)
     } catch (e) {
-      say(`${skill.slug} is still published: ${reason(e)}`, true)
+      say(outcome(e, `${skill.slug} is still published`, `${skill.slug} may or may not still be published. Try again to find out.`), true)
     }
   }
   async function remove() {
@@ -264,7 +282,12 @@
     try {
       await inTurn(async () => {
         skill = latest(skill) ?? skill
-        await deleteHostedSkill(skill.slug)
+        try { await deleteHostedSkill(skill.slug) } catch (e) {
+          // Gone all the same, when the answer was lost or it was deleted somewhere else first.
+          if (!answerLost(e) && !(e instanceof ApiError && e.status === 404)) throw e
+          const now = await newest(skill, skill.slug).catch(() => undefined)
+          if (now !== null) throw now ? e : new Unsure()
+        }
         skills = skills.filter(other => other.slug !== skill.slug)
       })
       say(`Deleted ${skill.slug}.`)
@@ -276,21 +299,8 @@
       await tick()
       if (view.kind === 'list' && document.activeElement === document.body) await moved()
     } catch (e) {
-      say(`${skill.slug} was not deleted: ${reason(e)}`, true)
+      say(outcome(e, `${skill.slug} was not deleted`, `${skill.slug} may or may not be deleted. Try again to find out.`), true)
     }
-  }
-
-  // Publishing asks for the username first when there is none, then once whether to go on.
-  let wantedName = $state('')
-  let claiming = $state(false)
-  let claimError = $state('')
-  async function claim(event: SubmitEvent) {
-    event.preventDefault()
-    if (claiming) return
-    claiming = true
-    claimError = ''
-    // Not its list: a skill changed somewhere else would pass for what the page showed.
-    try { const { username, prefix } = await inTurn(() => claimPublishingUsername(wantedName)); take({ username, prefix, skills }) } catch (e) { claimError = reason(e) } finally { claiming = false }
   }
 
   // A library skill edited by its item (imported, or kept from a machine): its SKILL.md as reet holds it, saved as the
@@ -345,7 +355,7 @@
   }
 </script>
 
-<svelte:window onclickcapture={followed} onpopstate={stepped} onbeforeunload={unload} onpageshow={restored}
+<svelte:window onclickcapture={followed} onpopstate={stepped} onbeforeunload={unload} onpageshow={restored} onfocus={returned}
   ondragover={keepPage} ondrop={keepPage} />
 
 {#if itemId}
@@ -387,7 +397,7 @@
 {:else if view.kind === 'edit'}
   {#key view}
     <SkillEditor bind:this={editor} skill={open} start={view.start} row={machines.get(open?.itemId ?? '')} {username} {prefix} taken={skills.map(skill => skill.slug)} {canWrite} titleId={TITLE} menu={open && canWrite ? menuFor(open) : []}
-      bind:unsaved bind:clearance {latest} {newest} onsaved={saved} onstatus={setStatus} onretry={retry} onpublish={name => { opened(); wantedName = claimError = ''; publishing = { slug: name } }} />
+      bind:unsaved bind:clearance {latest} {newest} onsaved={saved} onstatus={setStatus} onretry={retry} onclaimed={name => (username = name)} onprefix={() => (prefixAsked = true)} />
   {/key}
 {:else if view.kind === 'import'}
   <PageHeader group="Write a skill" groupHref="/hosting" titleId={TITLE} title="Import skills" lede="Bring in skills you already have as files." />
@@ -401,10 +411,11 @@
       {/if}
     {/snippet}
   </PageHeader>
+  {#if username && canWrite}<p class="hint as">Publishing as <strong>{username}</strong></p>{/if}
   <WrittenSkills {skills} {machines} {userId} {canWrite} {loading} {error} {menuFor} {timeZone} {dateFormat} onretry={() => { void load(); void readMachines() }} onnew={() => { opened(); starting = true }} />
 {/if}
 
-<div style:--sync-dock-clearance={view.kind === 'edit' && clearance ? `calc(${clearance}px + var(--bottom-chrome, 0px))` : undefined}>
+<div style:--sync-dock-clearance={view.kind === 'edit' && clearance ? `${clearance}px` : undefined}>
   <FeedbackToast message={said?.text ?? ''} resetKey={saidCount} tone={said?.bad ? 'bad' : 'ok'} duration={said?.bad ? 0 : undefined} ondismiss={() => (said = null)} />
 </div>
 
@@ -424,23 +435,6 @@
   <ConfirmDialog title={`Unpublish ${unpublishing.slug}?`} confirmLabel="Unpublish" oncancel={() => (unpublishing = null)} onconfirm={unpublish}
     body="Its public page and install command stop working, and copies other people installed stay with them. The skill stays here as a draft, and on your machines if it is on them." />
 {/if}
-<!-- shortcut: two plain steps, until the Publish dialog replaces both. -->
-{#if publishing && !username}
-  <WorkspaceDialog title="Choose your publishing username" onclose={() => { publishing = null; closed() }} closeDisabled={claiming}>
-    <form class="claim" onsubmit={claim}>
-      <p>Your skills will live at <code>{location.host}/username/skill-name</code>. This username is permanent, so shared install links keep their owner.</p>
-      <p>Anyone can then install one with a single command: <code>npx {SKILLS_CLI} add {location.origin}/your-username/{publishing.slug}</code></p>
-      <label for="publisher-name">Username</label>
-      <input id="publisher-name" bind:value={wantedName} required pattern="[a-z0-9]+(-[a-z0-9]+)*" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="your-username" readonly={claiming} aria-describedby="publisher-hint" />
-      <p class="hint" id="publisher-hint">Lowercase letters, numbers and single hyphens.</p>
-      {#if claimError}<p class="notice bad" role="alert">{claimError}</p>{/if}
-      <button class="btn primary" aria-disabled={claiming} aria-busy={claiming}>{claiming ? 'Claiming…' : 'Claim username'}</button>
-    </form>
-  </WorkspaceDialog>
-{:else if publishing}
-  <ConfirmDialog title="Publish this skill?" confirmLabel="Publish" oncancel={() => { publishing = null; closed() }} onconfirm={() => { publishing = null; closed(); void editor?.save(true) }}
-    body={`Anyone will be able to read it and its supporting files, and install it from ${location.host}/${username}/${publishing.slug}.`} />
-{/if}
 
 <style>
   .panel { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 24px; min-width: 0; }
@@ -455,13 +449,12 @@
   .file-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 12px; }
   .hint { margin: 0; color: var(--muted); font-size: 0.875rem; }
+  .as { margin: -8px 0 12px; }
   .item-editor code { font-size: 0.875rem; }
   /* Each notice wears its tone in the app's colours, which follow light and dark: done, a warning, a refusal. */
   .notice { margin: 12px 0 0; padding: 8px 12px; border: 1px solid var(--line); border-left-width: 4px; border-radius: 10px; background: var(--card); color: var(--ink); }
   .notice.good { border-color: color-mix(in srgb, var(--good) 45%, var(--line)); border-left-color: var(--good); background: color-mix(in srgb, var(--good) 7%, var(--card)); }
   .notice.bad { border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); border-left-color: var(--bad); background: color-mix(in srgb, var(--bad) 7%, var(--card)); }
   .notice.warn { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); border-left-color: var(--warn); background: color-mix(in srgb, var(--warn) 9%, var(--card)); }
-  .claim p { margin: 0; overflow-wrap: anywhere; }
-  .claim .btn { align-self: flex-start; margin-top: 6px; }
   @media (max-width: 720px) { .panel { padding: 16px; } }
 </style>

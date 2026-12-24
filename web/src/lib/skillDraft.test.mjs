@@ -97,7 +97,7 @@ test('what is missing is said field by field, in the order of the page', () => {
 
 test('the save bar says where the text stands', () => {
   const draft = { published: false, saved: true, dirty: false, busy: false, failed: '', missing: '' }
-  const row = (more, says, actions) => assert.deepEqual(saveBar({ ...draft, ...more }), { says, actions })
+  const row = (more, says, actions, tone = '') => assert.deepEqual(saveBar({ ...draft, ...more }), { says, actions, tone })
   row({ dirty: true }, 'Unsaved changes', ['save', 'publish'])
   row({ dirty: true, missing: 'Say when an agent should use it to save this' }, 'Say when an agent should use it to save this', ['save', 'publish'])
   row({}, 'Saved', ['publish'])
@@ -105,8 +105,12 @@ test('the save bar says where the text stands', () => {
   row({ revived: true, dirty: true }, 'Unsaved changes', ['save', 'publish'])
   row({ published: true, dirty: true }, 'Unsaved changes. The public page still shows the last version.', ['update'])
   row({ published: true }, 'Published', ['view'])
-  row({ dirty: true, failed: 'No connection' }, 'No connection', ['save', 'publish'])
-  row({ published: true, dirty: true, failed: 'No connection' }, 'No connection', ['update'])
+  row({ dirty: true, failed: 'No connection' }, 'No connection', ['save', 'publish'], 'bad')
+  row({ published: true, dirty: true, failed: 'No connection' }, 'No connection', ['update'], 'bad')
+  // Whether it is public is not known: neither is said.
+  row({ published: true, doubt: true }, 'This may or may not be public', ['view'])
+  row({ published: true, dirty: true, doubt: true }, 'Unsaved changes', ['update'])
+  row({ dirty: true, doubt: true }, 'Unsaved changes', ['save', 'publish'])
   // A new skill nobody has saved is not saved, touched or not.
   row({ saved: false }, 'Unsaved changes', ['save', 'publish'])
   row({ published: true, dirty: true, missing: 'Write some instructions to save this' }, 'Write some instructions to save this', ['update'])
@@ -114,18 +118,23 @@ test('the save bar says where the text stands', () => {
   // Changed somewhere else: the one thing to press is the save that replaces that version, and it says what goes with it.
   const over = does => `This skill was changed somewhere else since you opened it. ${does} To read that version first, open it in another tab.`
   const theirs = { dirty: true, news: 'theirs' }
-  row(theirs, over('Saving replaces that version.'), ['save'])
-  row({ ...theirs, published: true }, over('Saving over it puts your words on the public page.'), ['update'])
-  row({ ...theirs, active: true }, over('Saving over it puts your words on your machines.'), ['save'])
-  row({ ...theirs, published: true, active: true }, over('Saving over it puts your words on the public page and your machines.'), ['update'])
-  row({ ...theirs, becomes: 'neat' }, over('Saving over it names it neat.'), ['save'])
-  row({ ...theirs, becomes: 'neat', active: true }, over('Saving over it names it neat and puts your words on your machines.'), ['save'])
-  row({ ...theirs, failed: 'No connection' }, 'No connection', ['save'])
+  row(theirs, over('Saving replaces that version.'), ['save'], 'warn')
+  row({ ...theirs, published: true }, over('Saving over it puts your words on the public page.'), ['update'], 'warn')
+  row({ ...theirs, active: true }, over('Saving over it puts your words on your machines.'), ['save'], 'warn')
+  row({ ...theirs, published: true, active: true }, over('Saving over it puts your words on the public page and your machines.'), ['update'], 'warn')
+  row({ ...theirs, becomes: 'neat' }, over('Saving over it names it neat.'), ['save'], 'warn')
+  row({ ...theirs, becomes: 'neat', active: true }, over('Saving over it names it neat and puts your words on your machines.'), ['save'], 'warn')
+  row({ ...theirs, failed: 'No connection' }, 'No connection', ['save'], 'bad')
   row({ ...theirs, missing: 'Write some instructions to save this' }, 'Write some instructions to save this', ['save'])
   row({ news: 'theirs' }, 'Saved', ['publish'])
+  // Its new name went through before the words were refused.
+  row({ ...theirs, moved: true, active: true }, `The new name is saved, but not your other changes. ${over('Saving over it puts your words on your machines.')}`, ['save'], 'warn')
+  row({ moved: true }, 'Saved', ['publish'])
   // This page's own change, which it had been told had failed.
-  row({ dirty: true, news: 'ours', published: true }, 'Your last change did reach reet. Saving now puts your words on the public page.', ['update'])
-  row({ dirty: true, news: 'ours', active: true }, 'Your last change did reach reet. Saving now puts your words on your machines.', ['save'])
+  row({ dirty: true, news: 'ours', published: true }, 'Your last change did reach reet. Saving now puts your words on the public page.', ['update'], 'warn')
+  row({ dirty: true, news: 'ours', active: true }, 'Your last change did reach reet. Saving now puts your words on your machines.', ['save'], 'warn')
+  // With nobody else getting the words there is nothing to say of it, and both buttons are back.
+  row({ dirty: true, news: 'ours' }, 'Unsaved changes', ['save', 'publish'])
 })
 
 test('a template is ready to publish once its prompts are replaced', () => {

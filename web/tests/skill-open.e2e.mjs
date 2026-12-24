@@ -282,16 +282,121 @@ try {
   await expect.poll(() => posts(w, 'publish')).toEqual([{public:true}, {public:false}])
   await expect(detail.getByRole('button', {name:/Copy install command/})).toHaveCount(0)
   // The server's reason shows beside the button when it refuses.
-  await page.route('**/api/v2/skills/item-seo-cluster/publish', route => route.fulfill({status:409, json:{code:'not-publishable', error:'Choose a publishing username in Write a skill first; it is the first part of every public address.'}}))
+  await page.route('**/api/v2/skills/item-seo-cluster/publish', route => route.fulfill({status:409, json:{code:'not-publishable', error:'reet has no copy of seo-cluster to publish yet.'}}))
   await detail.getByRole('button', {name:'Publish seo-cluster'}).click()
   await page.getByRole('dialog', {name:'Publish seo-cluster?'}).getByRole('button', {name:'Publish', exact:true}).click()
-  await expect(detail.getByRole('alert')).toHaveText('Choose a publishing username in Write a skill first; it is the first part of every public address.')
+  await expect(detail.getByRole('alert')).toHaveText('reet has no copy of seo-cluster to publish yet.')
   const odd = await openRow(page, 'my_skill')
   await expect(odd.getByRole('button', {name:/^Publish/})).toHaveCount(0)
   await expect(odd.getByText('reet.sh can only publish a skill whose name uses lowercase letters, numbers and single hyphens, so my_skill stays private.')).toBeVisible()
   expect(errors).toEqual([])
   await context.close()
   passed.push('publish')
+ }
+
+ // Without a publishing username the first Publish asks for one here, in the dialog Write a skill has: where it will be, what
+ // goes with it, and whether it goes on the machines. What is published is what reet has.
+ if (run('publish without a username')) {
+  const NEEDED = {status:409, json:{code:'username-needed', error:'Choose a publishing username first; it is the first part of every public address.'}}
+  const LOST = {status:502, json:{error:'Bad gateway'}}
+  const file = path => ({path, data:'eA==', executable:false})
+  const nameless = async (tabName, name, answers = {}) => {
+   const f = await open({edit: w => { w.rows.push(skillRow('tidy', {originKind:'written', origin:'', yours:true, shelfId:'', status:'archived'})) }})
+   const {page, w} = f
+   let username = ''
+   const asked = {status:0, publish:0}
+   await page.route('**/api/v2/hosting/username', route => { w.posts.push(['username', route.request().postDataJSON()]); username = route.request().postDataJSON().username; return route.fulfill({json:{username, prefix:'', skills:[]}}) })
+   await page.route(`**/api/v2/skills/item-${name}/content`, route => route.fulfill(answers.content ?? {json:{id:`item-${name}`, name, revision:'r1', files:['SKILL.md', 'a.md', 'b.md'].map(file)}}))
+   await page.route(`**/api/v2/skills/item-${name}/publish`, route => {
+    const body = route.request().postDataJSON()
+    w.posts.push(['publish', body])
+    const {made, ...refused} = (username ? answers.publish?.(++asked.publish) : NEEDED) ?? {made:true}
+    if (!made) return route.fulfill(refused)
+    w.rows = w.rows.map(r => r.name === name ? {...r, published:body.public, publicUrl:`https://reet.example/${username}/${name}`} : r)
+    return route.fulfill(refused.status ? refused : {json:{published:body.public, publicUrl:`https://reet.example/${username}/${name}`}})
+   })
+   await page.route('**/api/v2/skills/status', route => {
+    const {made, ...refused} = answers.status?.(++asked.status) ?? {made:true}, body = route.request().postDataJSON()
+    if (!refused.status) return route.fallback()
+    w.posts.push(['status', body])
+    if (made) w.rows = w.rows.map(r => body.ids.includes(r.id) ? {...r, status:body.status} : r)
+    return route.fulfill(refused)
+   })
+   if (tabName) await page.getByRole('tab', {name:tabName}).click()
+   const detail = await openRow(page, name)
+   const button = detail.getByRole('button', {name:`Publish ${name}`})
+   await button.click()
+   await page.getByRole('dialog', {name:`Publish ${name}?`}).getByRole('button', {name:'Publish', exact:true}).click()
+   const ask = page.getByRole('dialog', {name:`Publish ${name}`, exact:true})
+   return {...f, detail, button, ask, as:ask.getByRole('textbox', {name:'Choose your publishing username'}), on:ask.getByRole('switch', {name:'On my machines'}), go:ask.getByRole('button', {name:'Publish', exact:true}), kinds:() => w.posts.map(([kind]) => kind)}
+  }
+  // One on the machines: it stays there, and the dialog left alone changes nothing.
+  let t = await nameless('', 'seo-cluster')
+  await expect(t.as).toBeFocused()
+  await expect(t.ask.locator('code')).toHaveText(`${new URL(base).host}/your-username/seo-cluster`)
+  await expect(t.ask).toContainText('Anyone can read and install the instructions and 2 files.')
+  await expect(t.on).toBeChecked()
+  await t.page.keyboard.press('Escape')
+  await expect(t.ask).toHaveCount(0)
+  await expect(t.button).toBeFocused()
+  await expect(t.detail.getByRole('alert')).toHaveCount(0)
+  await t.button.click()
+  await t.page.getByRole('dialog', {name:'Publish seo-cluster?'}).getByRole('button', {name:'Publish', exact:true}).click()
+  await t.as.fill('sam')
+  await t.go.click()
+  await expect(t.ask).toHaveCount(0)
+  await expect(t.detail.getByRole('button', {name:'Unpublish seo-cluster'})).toBeFocused()
+  await expect(t.page.getByRole('status').filter({hasText:'Published seo-cluster. Anyone can install it from its public page.'})).toBeVisible()
+  expect(t.kinds()).toEqual(['publish', 'publish', 'username', 'publish'])
+  expect(t.errors).toEqual([])
+  await t.context.close()
+
+  // Off the machines, and never published: on by itself, once the publish is through.
+  t = await nameless('Archived', 'tidy')
+  await expect(t.on).toBeChecked()
+  await t.as.fill('sam')
+  await t.go.click()
+  await expect(t.ask).toHaveCount(0)
+  await expect(t.page.getByRole('status').filter({hasText:'Published tidy. It is on its way to your machines too.'})).toBeVisible()
+  expect(t.kinds()).toEqual(['publish', 'username', 'publish', 'status'])
+  expect(t.w.rows.find(r => r.name === 'tidy')).toMatchObject({published:true, status:'active'})
+  await expect(t.page.locator('[data-skill="item-tidy"]')).toHaveCount(0)
+  await expect.poll(() => t.page.evaluate(() => document.activeElement !== document.body)).toBe(true)
+  expect(t.errors).toEqual([])
+  await t.context.close()
+
+  // Taken off them in the dialog: off first, then public. A refusal after the claim keeps the dialog and the name. A lost
+  // answer is looked up before anything is said: here the change to the machines was made, and so was the last publish.
+  t = await nameless('', 'seo-cluster', {content:LOST, status: () => ({...LOST, made:true}), publish: n => (n === 1 ? {status:500, json:{error:"reet can't reach its disk."}} : {...LOST, made:n === 3})})
+  await expect(t.ask).toContainText('Anyone can read and install the instructions and the files with them.')
+  await t.on.click()
+  await t.as.fill('sam')
+  await t.go.click()
+  await expect(t.ask.getByRole('alert')).toHaveText("Your username is sam now. This skill was not published: reet can't reach its disk.")
+  await expect(t.as).toHaveCount(0)
+  const unread = route => route.fulfill(LOST)
+  await t.page.route('**/api/v2/skills?status=*', unread)
+  await t.go.click()
+  await expect(t.ask.getByRole('alert')).toHaveText('Your username is sam now. reet could not be reached, so this skill may or may not be published. Try again to find out.')
+  await t.page.unroute('**/api/v2/skills?status=*', unread)
+  await t.go.click()
+  await expect(t.ask).toHaveCount(0)
+  await expect(t.page.getByRole('status').filter({hasText:'Published seo-cluster. Anyone can install it from its public page.'})).toBeVisible()
+  expect(t.kinds()).toEqual(['publish', 'username', 'status', 'publish', 'publish', 'publish'])
+  expect(t.w.rows.find(r => r.name === 'seo-cluster')).toMatchObject({published:true, status:'archived'})
+  expect(t.errors).toEqual([])
+  await t.context.close()
+
+  // Published, and the machines were not told.
+  t = await nameless('Archived', 'tidy', {status: () => ({status:500, json:{error:"reet can't reach its disk."}})})
+  await t.as.fill('sam')
+  await t.go.click()
+  await expect(t.ask).toHaveCount(0)
+  await expect(t.page.getByText("Published tidy. It could not be put on your machines: reet can't reach its disk.")).toBeVisible()
+  await expect(t.detail.getByRole('button', {name:'Unpublish tidy'})).toBeVisible()
+  expect(t.errors).toEqual([])
+  await t.context.close()
+  passed.push('publish without a username')
  }
 
  // A published skill whose page can't follow its latest version says so beside Unpublish, from the row and straight

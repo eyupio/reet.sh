@@ -2,7 +2,7 @@
 
 **Why:** Write a skill asked for a permanent username before anything could be written, a first save put a half-written
 skill on every machine, and the list and the editor shared one narrow page. It carries on from [PAGES-2](PAGES-2.md):
-tasks 8 and 9 of the [plan](../../superpowers/plans/2026-12-23-lists-setups-skills-usage.md), from the same
+tasks 8, 9 and 10 of the [plan](../../superpowers/plans/2026-12-23-lists-setups-skills-usage.md), from the same
 [design](../../superpowers/specs/2026-12-23-lists-setups-skills-usage-design.md).
 
 **What changed on the server:**
@@ -33,8 +33,8 @@ tasks 8 and 9 of the [plan](../../superpowers/plans/2026-12-23-lists-setups-skil
 **What changed on the page:**
 
 - `Hosting.svelte` loads, reads which view the address asks for and holds the dialogs. The rest is in `lib/writing/`:
-  `WrittenSkills` (the list), `NewSkill` (the start dialog), `SkillEditor`, `OnMachines` (the switch), `ImportSkills`,
-  `written.ts` and `files.ts`. The rules of a draft and the save bar are in `skillDraft.ts`.
+  `WrittenSkills` (the list), `NewSkill` (the start dialog), `SkillEditor`, `SkillFiles` (its Files tab), `PublishSkill`
+  (the Publish dialog), `OnMachines` (the switch), `ImportSkills`, `written.ts` and `files.ts`. The rules of a draft and the save bar are in `skillDraft.ts`.
 - `?edit=`, `?new`, `?import` and `?item=` open what they did. Going between the list and an editor loads no page, so Back
   and Forward work, and unsaved writing is asked about whichever way it is left.
 - The editor's one truth is the SKILL.md text. The fields read it with `readDraft` and change single lines with
@@ -58,15 +58,31 @@ tasks 8 and 9 of the [plan](../../superpowers/plans/2026-12-23-lists-setups-skil
 - Where a skill stands comes from the two reads of the Skills page. When they fail or are slow the list and the editor work
   without that line. They are read again every 15 seconds while something is moving.
 - The editor sets `--gaffer-reserve` to 0: the launcher already rests above the save bar, so room kept under it was empty.
-- Publish… asks for a username, if there is none, and then once more in a plain dialog. The Publish dialog of task 10
-  replaces both; `onpublish` is where it goes in.
+- `PublishSkill` says the address, what others get, and asks for the username only when there is none. The editor opens
+  it, and so does the Skills page when `/publish` answers `username-needed`. With a username the Skills page keeps its own
+  short confirm, which changes nothing about the machines.
+- Its switch is the person's answer to who gets the words. It starts on for a first publish and as the skill is now for one
+  that was public before: `publishesOn` tells by the row's `shelfId`, which is `hosted/…` for good after a first publish. A
+  row that was not read, or a skill that came from somewhere else, can't be told, and starts on.
+- Off in the dialog takes an active skill off the machines **before** the publish, and on puts it there **after**, by the
+  status route: `/publish` and a save never change the status of a skill that exists. When only that last step fails the
+  bar says that it is published and that it could not be put on the machines.
+- A username whose answer was lost, or that is refused with 409, is read again before anything is said: it may have been
+  taken by that very press. The dialog stays open only when a username was claimed and the publish then failed. Every other
+  failure closes it, so that the bar's sentence is read before Publish… can be pressed again.
+- A change whose answer was lost and could not be looked up is never told as a fact: `Unsure` and `outcome` in `written.ts`
+  make the sentence, and the header leaves out Draft or Published until that is known.
+- The save bar moves up with the end of the page, and the toast rests above it wherever it is (`clearance` is measured from
+  the bar). It lay over the bar's buttons when the page was scrolled to its end.
 
 **Known limits:**
 
 - A script that sends no `updatedAt`, and a new skill from a page opened before this change, can still replace newer text.
 - A file with both kinds of line end gets one kind once its text is changed here.
 
-**Still to come**, as in the plan: the Publish dialog, saving a setup from the browser, the Usage rules and page with
+- Publish on the Skills page with a username does not look a lost answer up. Reading the page again shows what it is.
+
+**Still to come**, as in the plan: saving a setup from the browser, the Usage rules and page with
 Cline, Skill insights, docs and the last look.
 
 **Checked:** `npm run check`; on the last build the browser suites `write-skill` (new), `first-skills`,
@@ -75,6 +91,11 @@ Cline, Skill insights, docs and the last look.
 `internal/api`. It was looked at 390 px and 1440 px wide, light and dark; the suite measures sideways scroll, text size and
 touch targets at 320 px and 390 px. One skill was taken from draft to delete against the real server with a new database:
 saved without a username, a file name refused, switched on and off, renamed, published, unpublished, deleted.
+
+For the Publish dialog, on its last build: `npm run check`, every unit test of the client, and the suites above with
+`account-profile`, `core-skills`, `skills-new` and `lists`. No Go changed. A real server with a new database and two accounts
+without a username: a first publish with the keyboard alone, a reserved and a taken name, published off the machines, a skill
+switched on in another tab and one deleted while the dialog was open, and a publish from the Skills page.
 
 **Not checked:** the other browser suites, the rest of `internal/api`, the whole Go suite with `-race`, a real
 machine getting a written skill, a screen reader, Safari, Firefox or a real phone.

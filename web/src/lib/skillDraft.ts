@@ -96,21 +96,25 @@ export function readyToPublish(d: Draft): { says: string; ok: boolean }[] {
   ]
 }
 
-/** What the save bar says and offers. active: it is on the machines. missing is missingFromDraft's sentence. news: the last save
- *  was stopped, as reet holds a version the page did not show: made somewhere else, or by a change of ours whose answer was
- *  lost. becomes: the name a save gives it, when that is another. revived: the last save wrote a skill again that had been
- *  deleted somewhere else. The page adds how long ago after Saved. */
-export function saveBar(s: { published: boolean; active: boolean; saved: boolean; dirty: boolean; busy: boolean; failed: string; missing: string; news: '' | 'theirs' | 'ours'; becomes: string; revived: boolean }): { says: string; actions: ('save' | 'publish' | 'update' | 'view')[] } {
+type SaveAction = 'save' | 'publish' | 'update' | 'view'
+/** What the save bar says, how loudly, and what it offers. active: it is on the machines. missing is missingFromDraft's sentence.
+ *  news: the last save was stopped, as reet holds a version the page did not show: made somewhere else, or by a change of ours
+ *  whose answer was lost. moved: that save had given the skill its new name by then. becomes: the name a save gives it, when that
+ *  is another. revived: the last save wrote a skill again that had been deleted somewhere else. doubt: whether it is public could
+ *  not be read. The page adds how long ago after Saved. */
+export function saveBar(s: { published: boolean; active: boolean; saved: boolean; dirty: boolean; busy: boolean; failed: string; missing: string; news: '' | 'theirs' | 'ours'; moved: boolean; becomes: string; revived: boolean; doubt: boolean }): { says: string; tone: '' | 'warn' | 'bad'; actions: SaveAction[] } {
   const changed = s.dirty || !s.saved
-  const [says, actions]: [string, ('save' | 'publish' | 'update' | 'view')[]] = s.published
-    ? changed ? ['Unsaved changes. The public page still shows the last version.', ['update']] : ['Published', ['view']]
+  const [says, actions]: [string, SaveAction[]] = s.published
+    ? changed ? [s.doubt ? 'Unsaved changes' : 'Unsaved changes. The public page still shows the last version.', ['update']] : [s.doubt ? 'This may or may not be public' : 'Published', ['view']]
     : changed ? ['Unsaved changes', ['save', 'publish']] : [s.revived ? 'This skill had been deleted somewhere else, so it was saved again as a draft.' : 'Saved', ['publish']]
   const places = [s.published && 'the public page', s.active && 'your machines'].filter(Boolean).join(' and ')
   const does = [s.becomes && `names it ${s.becomes}`, places && `puts your words on ${places}`].filter(Boolean).join(' and ')
-  const over = !changed || !s.news ? ''
-    : s.news === 'ours' ? `Your last change did reach reet. Saving now ${does}.`
-    : `This skill was changed somewhere else since you opened it. ${does ? `Saving over it ${does}` : 'Saving replaces that version'}. To read that version first, open it in another tab.`
-  return { says: s.busy ? 'Saving…' : s.failed || (changed && s.missing) || over || says, actions: over ? [actions[0]] : actions }
+  const over = !changed ? ''
+    : s.news === 'ours' ? does && `Your last change did reach reet. Saving now ${does}.`
+    : s.news && `This skill was changed somewhere else since you opened it. ${does ? `Saving over it ${does}` : 'Saving replaces that version'}. To read that version first, open it in another tab.`
+  const [now, tone]: [string, '' | 'warn' | 'bad'] = s.busy ? ['Saving…', ''] : s.failed ? [s.failed, 'bad'] : changed && s.missing ? [s.missing, '']
+    : over ? [(s.moved ? 'The new name is saved, but not your other changes. ' : '') + over, 'warn'] : [says, '']
+  return { says: now, tone, actions: over ? [actions[0]] : actions }
 }
 
 /** What New skill can start from. A prompt to replace is in [square brackets], which is how readyToPublish finds one left. */

@@ -25,10 +25,12 @@ const at = state => ({ state, pending: 0, total: 3, hosts: [], machines: [] })
 // how many times it was asked, and may wait or refuse. `health` is what a skill's machines say.
 const serve = ({ username = 'sam', prefix = '', skills = [], answers = {}, health = {} } = {}) => {
   const world = { username, prefix, skills }, sent = []
-  const rowOf = s => skillRow(s.slug, { id: s.itemId, status: s.status, originKind: 'written', origin: '', yours: true, published: s.published, health: health[s.slug] ?? at(s.status === 'active' ? 'ok' : 'off') })
+  // A skill has a public address of its own from its first publish on, which its row on the Skills page keeps.
+  const placed = new Set(skills.filter(s => s.published).map(s => s.itemId))
+  const rowOf = s => skillRow(s.slug, { id: s.itemId, shelfId: placed.has(s.itemId) ? `hosted/reet.example/sam/${s.slug}` : '', status: s.status, originKind: 'written', origin: '', yours: true, published: s.published, health: health[s.slug] ?? at(s.status === 'active' ? 'ok' : 'off') })
   const page = status => skillsPageOf(world.skills.map(rowOf), status)
   const find = slug => world.skills.find(s => s.slug === slug)
-  const put = (was, skill) => { world.skills = [...world.skills.filter(s => s.slug !== was && s.slug !== skill.slug), skill]; return skill }
+  const put = (was, skill) => { if (skill.published) placed.add(skill.itemId); world.skills = [...world.skills.filter(s => s.slug !== was && s.slug !== skill.slug), skill]; return skill }
   // A skill's time is its version. A save or a rename based on another one is refused, or on one of a skill that has gone, and
   // so is a new skill with a name in use, unless the text is held already: that is the same save again. So is one that shows
   // the skill off the machines when it is on them.
@@ -55,7 +57,7 @@ const serve = ({ username = 'sam', prefix = '', skills = [], answers = {}, healt
     const url = new URL(request.url()), body = request.postDataJSON?.() ?? null, [, slug, act] = /^\/api\/v2\/hosting\/skills\/([^/]+)(?:\/(rename))?$/.exec(url.pathname) ?? []
     if (url.pathname === '/api/v2/hosting' && down) { down--; return refuse('Bad gateway', 502) }
     if (url.pathname === '/api/v2/hosting') return (await answers.read?.()) ?? { username: world.username, prefix: world.prefix, skills: world.skills }
-    if (url.pathname === '/api/v2/hosting/username') return did('username', body, () => { world.username = body.username; return { username: world.username, prefix: world.prefix, skills: world.skills } })
+    if (url.pathname === '/api/v2/hosting/username') return did('username', body, () => { const no = world.username ? world.username !== body.username && refuse('your publishing username is already set', 409) : body.username === 'taken' ? refuse('that username is already taken', 409) : body.username === 'docs' && refuse('choose a username of lowercase letters, numbers and single hyphens (up to 64 characters)'); if (no) return no; world.username = body.username; return { username: world.username, prefix: world.prefix, skills: world.skills } })
     if (url.pathname === '/api/v2/skills') return (await answers.machines?.()) ?? page(url.searchParams.get('status') || 'active')
     if (url.pathname === '/api/v2/skills/status') return did('status', body, () => { world.skills = world.skills.map(s => (body.ids.includes(s.itemId) ? { ...s, status: body.status } : s)); return page(body.status) })
     if (url.pathname === '/api/v2/skills/retry') return did('retry', body, () => ({ retried: 1 }))
@@ -112,6 +114,18 @@ const fill = async (page, name, description) => {
   await field(page, 'Name').fill(name)
   await when(page).fill(description)
 }
+// The dialog that publishes, and all of it at once: `on` is what its switch is left at.
+const dialog = (page, name) => page.getByRole('dialog', { name: `Publish ${name}`, exact: true })
+const inDialog = (page, name) => { const ask = dialog(page, name); return { ask, as: ask.getByRole('textbox', { name: 'Choose your publishing username' }), on: ask.getByRole('switch', { name: 'On my machines' }), go: ask.getByRole('button', { name: 'Publish', exact: true }) } }
+const publish = async (page, name, { as, on } = {}) => {
+  await press(page, 'Publish…').click()
+  const parts = inDialog(page, name)
+  if (as) await parts.as.fill(as)
+  if (on !== undefined && on !== ((await parts.on.getAttribute('aria-checked')) === 'true')) await parts.on.click()
+  await parts.go.click()
+  return parts
+}
+const UNSURE = 'reet could not be reached, so your changes may or may not be saved. Try again to find out.'
 const file = (name, text, mimeType = 'text/plain') => ({ name, mimeType, buffer: Buffer.isBuffer(text) ? text : Buffer.from(text) })
 const upload = async (page, name, chosen) => {
   const chooser = page.waitForEvent('filechooser')
@@ -498,7 +512,7 @@ try {
     await page.goto(`${base}/hosting?edit=code-review`)
     await expect(bar(page)).toContainText('Published')
     await expect(bar(page).getByRole('link', { name: 'View public page' })).toHaveAttribute('href', '/sam/code-review')
-    expect(await inMenu(page, 'code-review')).toEqual(['Upload a SKILL.md', 'Edit as plain SKILL.md', 'Copy install command', 'Copy prompt', 'Unpublish', 'Delete skill'])
+    expect(await inMenu(page, 'code-review')).toEqual(['Upload a SKILL.md', 'Edit as plain SKILL.md', 'View public page', 'Copy install command', 'Copy prompt', 'Unpublish', 'Delete skill'])
     await pick(page, 'code-review', 'Copy install command')
     await expect(page.getByRole('status').filter({ hasText: 'Copied the install command' })).toBeVisible()
     expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/^npx skills@[\d.]+ add .+\/sam\/code-review$/)
@@ -506,7 +520,13 @@ try {
     await expect(page.getByRole('status').filter({ hasText: 'Copied the prompt' })).toBeVisible()
     expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('/sam/code-review')
 
+    // The way to the public page is still there with changes to save, and leaves them where they are.
     await words(page).fill('# Not for the public yet\n')
+    await expect(bar(page).getByRole('link')).toHaveCount(0)
+    const [shown] = await Promise.all([context.waitForEvent('page'), pick(page, 'code-review', 'View public page')])
+    expect(new URL(shown.url()).pathname).toBe('/sam/code-review')
+    await shown.close()
+    await expect(words(page)).toHaveValue('# Not for the public yet\n')
     await pick(page, 'code-review', 'Unpublish')
     const ask = page.getByRole('dialog', { name: 'Unpublish code-review?' })
     await ask.getByRole('button', { name: 'Cancel' }).click()
@@ -537,7 +557,7 @@ try {
     await page.goBack()
     await expect(rows(page)).toHaveCount(2) // the editor's own menu has the name of the row's
     // A row has the same, without what only an open editor can do.
-    expect(await inMenu(page, 'incident-writeup')).toEqual(['Edit', 'Copy install command', 'Copy prompt', 'Unpublish', 'Delete skill'])
+    expect(await inMenu(page, 'incident-writeup')).toEqual(['Edit', 'View public page', 'Copy install command', 'Copy prompt', 'Unpublish', 'Delete skill'])
     expect(await inMenu(page, 'release-notes')).toEqual(['Edit', 'Delete skill'])
     expect(errors).toEqual([])
     await context.close()
@@ -759,7 +779,7 @@ try {
     gone('code-review')
     await words(page).fill('# Half\n')
     await press(page, 'Save draft').click()
-    await expect(bar(page).getByRole('alert')).toContainText('Bad gateway')
+    await expect(bar(page).getByRole('alert')).toHaveText(UNSURE)
     await words(page).fill('# Half again\n')
     await press(page, 'Save draft').click()
     await expect(bar(page)).toContainText('Saved just now')
@@ -774,10 +794,13 @@ try {
     await page.goto('about:blank')
     await page.goto(`${base}/hosting?edit=release-notes`)
     await press(page, 'Publish…').click()
+    await expect(inDialog(page, 'release-notes').on).toBeChecked()
     gone('release-notes')
-    await page.getByRole('dialog', { name: 'Publish this skill?' }).getByRole('button', { name: 'Publish' }).click()
+    await inDialog(page, 'release-notes').go.click()
+    await expect(dialog(page, 'release-notes')).toHaveCount(0)
     await expect(bar(page).getByRole('status')).toHaveText(said)
     expect(server.find('release-notes')).toMatchObject({ status: 'archived', published: false })
+    await expect(machines(page)).not.toBeChecked()
     // Under another name it is the same, and the new name is not asked of a skill that is not there.
     gone('release-notes')
     await words(page).fill('# Half written\n')
@@ -896,21 +919,32 @@ try {
     expect(errors).toEqual([])
     await context.close()
 
-    // Claiming a username on the way to Publish does not take the change in unseen.
-    server = serve({ username: '', skills: three() });
-    ({ context, page, errors } = await open(server))
-    await page.goto(`${base}/hosting?edit=release-notes`)
-    await words(page).fill('Half a sent')
-    await press(page, 'Publish…').click()
-    on(server, 'release-notes', 'active')
-    const claim = page.getByRole('dialog', { name: 'Choose your publishing username' })
-    await claim.getByRole('textbox', { name: 'Username' }).fill('sam')
-    await claim.getByRole('button', { name: 'Claim username' }).click()
-    await page.getByRole('dialog', { name: 'Publish this skill?' }).getByRole('button', { name: 'Publish' }).click()
-    await expect(bar(page).getByRole('alert')).toContainText(words1)
-    expect(server.find('release-notes')).toMatchObject({ published: false, content: expect.stringContaining('Do it.') })
-    expect(errors).toEqual([])
-    await context.close()
+    // Publish asks where it goes, and the answer holds for what happened meanwhile. Off: no words go to the machines unseen,
+    // with a username claimed on the way or not. On: that is where the person sends them.
+    for (const username of ['', 'sam']) for (const sends of [false, true]) {
+      server = serve({ username, skills: three() });
+      ({ context, page, errors } = await open(server))
+      await page.goto(`${base}/hosting?edit=release-notes`)
+      await words(page).fill('Half a sent')
+      await press(page, 'Publish…').click()
+      const { ask, as, on: goes, go } = inDialog(page, 'release-notes')
+      on(server, 'release-notes', 'active')
+      if (!username) await as.fill('sam')
+      if (!sends) await goes.click()
+      await go.click()
+      await expect(ask).toHaveCount(0)
+      if (sends) {
+        await expect(bar(page)).toContainText('Published')
+        expect(server.names()).toEqual([...(username ? [] : ['username']), 'save'])
+        expect(server.find('release-notes')).toMatchObject({ published: true, status: 'active', content: expect.stringContaining('Half a sent') })
+      } else {
+        await expect(bar(page).getByRole('alert')).toContainText(words1)
+        await expect(press(page, 'Save over it')).toBeVisible()
+        expect(server.find('release-notes')).toMatchObject({ published: false, content: expect.stringContaining('Do it.') })
+      }
+      expect(errors).toEqual([])
+      await context.close()
+    }
 
     // The page's own switch is no change from somewhere else, nor is one whose answer was lost: that is on, and is shown on.
     server = serve({ skills: three(), answers: { status: n => (n === 2 ? LOST : n === 4 ? DOWN : undefined) } });
@@ -932,7 +966,7 @@ try {
     await expect(card(page)).toContainText('Saved in reet, not on your machines')
     // When the page can't tell, the next save asks, as it was told that the switch had failed.
     await machines(page).click()
-    await expect(card(page)).toContainText('Not switched on: Bad gateway')
+    await expect(card(page)).toContainText('reet could not be reached, so this skill may or may not be on your machines. Try again to find out.')
     await words(page).fill('Three.')
     await press(page, 'Save draft').click()
     await expect(bar(page).getByRole('alert')).toHaveText('Your last change did reach reet. Saving now puts your words on your machines.')
@@ -1093,8 +1127,7 @@ try {
     await words(page).fill('Sweep.')
     await press(page, 'Save draft').click()
     await expect(bar(page)).toContainText('Saved just now')
-    await press(page, 'Publish…').click()
-    await page.getByRole('dialog', { name: 'Publish this skill?' }).getByRole('button', { name: 'Publish' }).click()
+    await publish(page, 'tidy', { on: false })
     await expect(bar(page)).toContainText('Published')
     await expect(heading).toContainText('Anyone can read and install this.')
     await field(page, 'Name').fill('tidy-up')
@@ -1124,7 +1157,7 @@ try {
     for (const text of ['One.', 'Two.', 'Three.']) {
       await words(page).fill(text)
       await press(page, 'Save draft').click()
-      await expect(bar(page)).toContainText(text === 'Three.' ? 'Saved just now' : 'Bad gateway')
+      await expect(bar(page)).toContainText(text === 'Three.' ? 'Saved just now' : UNSURE)
     }
     expect(server.find('release-notes').content).toContain('Three.')
     // A text whose save failed once is no pass for that text coming back from somewhere else.
@@ -1142,9 +1175,12 @@ try {
     const server = serve({ skills: three(), answers: { save: n => (n === 1 ? DOWN : undefined) } })
     const { context, page, errors } = await open(server)
     await page.goto(`${base}/hosting?edit=release-notes`)
-    await press(page, 'Publish…').click()
-    await page.getByRole('dialog', { name: 'Publish this skill?' }).getByRole('button', { name: 'Publish' }).click()
-    await expect(bar(page).getByRole('alert')).toContainText('Bad gateway')
+    const { ask } = await publish(page, 'release-notes', { on: false })
+    await expect(ask).toHaveCount(0)
+    await expect(bar(page).getByRole('alert')).toHaveText('reet could not be reached, so this skill may or may not be published. Try again to find out.')
+    // Nor does the page say that only the person can see it.
+    await expect(page.locator('.page-heading')).toContainText('reet could not be reached, so this may or may not be public.')
+    await expect(page.locator('.page-heading')).not.toContainText('Draft')
     await words(page).fill('More, half-written.')
     await press(page, 'Save draft').click()
     await expect(bar(page).getByRole('alert')).toHaveText('Your last change did reach reet. Saving now puts your words on the public page.')
@@ -1164,8 +1200,12 @@ try {
     await page.goto(`${base}/hosting?edit=code-review`)
     await pick(page, 'code-review', 'Unpublish')
     await page.getByRole('dialog', { name: 'Unpublish code-review?' }).getByRole('button', { name: 'Unpublish' }).click()
-    await expect(page.getByRole('alert').filter({ hasText: 'code-review is still published: Bad gateway' })).toBeVisible()
+    await expect(page.getByRole('alert').filter({ hasText: 'reet could not be reached, so code-review may or may not still be published. Try again to find out.' })).toBeVisible()
+    await expect(page.locator('.page-heading')).toContainText('reet could not be reached, so this may or may not be public.')
+    await expect(page.locator('.page-heading')).not.toContainText('Published')
+    await expect(bar(page)).not.toContainText('Published')
     await words(page).fill('More.')
+    await expect(bar(page).getByRole('status')).toHaveText('Unsaved changes')
     await press(page, 'Save and update public page').click()
     await expect(bar(page)).toContainText('Saved just now')
     await expect(page.locator('.page-heading')).toContainText('Only you can see this.')
@@ -1181,13 +1221,13 @@ try {
     await page.goto(`${base}/hosting?edit=release-notes`)
     await words(page).fill('One.')
     await press(page, 'Save draft').click()
-    await expect(bar(page).getByRole('alert')).toContainText('Bad gateway')
+    await expect(bar(page).getByRole('alert')).toHaveText(UNSURE)
     await press(page, 'Save draft').click()
     await expect(bar(page)).toContainText('Saved just now')
     // Typing on before the next try changes nothing: what reet holds is this page's own.
     await words(page).fill('Two.')
     await press(page, 'Save draft').click()
-    await expect(bar(page).getByRole('alert')).toContainText('Bad gateway')
+    await expect(bar(page).getByRole('alert')).toHaveText(UNSURE)
     await words(page).fill('Two. Three.')
     await press(page, 'Save draft').click()
     await expect(bar(page)).toContainText('Saved just now')
@@ -1202,7 +1242,7 @@ try {
     await fill(page, 'tidy', 'Use it on Fridays.')
     await words(page).fill('Sweep.')
     await press(page, 'Save draft').click()
-    await expect(bar(page).getByRole('alert')).toContainText('Bad gateway')
+    await expect(bar(page).getByRole('alert')).toHaveText(UNSURE)
     await words(page).fill('Sweep. Mop.')
     await press(page, 'Save draft').click()
     await expect(bar(page)).toContainText('Saved just now')
@@ -1219,7 +1259,7 @@ try {
       await field(page, 'Name').fill('notes')
       await words(page).fill('# Mine\n')
       await press(page, 'Rename and save').click()
-      await expect(bar(page).getByRole('alert')).toContainText('Bad gateway')
+      await expect(bar(page).getByRole('alert')).toHaveText(UNSURE)
       if (changed) server.elsewhere('notes', { content: md('notes', 'Theirs.', '# Theirs\n') })
       await press(page, 'Rename and save').click()
       await expect(title(page, 'notes')).toBeVisible()
@@ -1238,7 +1278,7 @@ try {
     await page.goto(`${base}/hosting?edit=release-notes`)
     await field(page, 'Name').fill('notes')
     await press(page, 'Rename and save').click()
-    await expect(bar(page).getByRole('alert')).toContainText('Bad gateway')
+    await expect(bar(page).getByRole('alert')).toHaveText(UNSURE)
     await field(page, 'Name').fill('release-notes')
     await words(page).fill('# Mine\n')
     await press(page, 'Save draft').click()
@@ -1273,7 +1313,7 @@ try {
     await expect(page.locator('main')).toContainText('Renaming my-review to my-code-review changes its public URL and install command. Your library, lists and tags move with it.')
     await words(page).fill('# Reviewed\n')
     await press(page, 'Rename and save').click()
-    await expect(bar(page).getByRole('alert')).toContainText('reach its disk')
+    await expect(bar(page).getByRole('alert')).toHaveText("The new name is saved, but not your other changes. reet can't reach its disk.")
     // The name has moved even so, and the next save is of the skill under it.
     await expect(page).toHaveURL(/\?edit=my-code-review$/)
     await press(page, 'Save and update public page').click()
@@ -1301,30 +1341,398 @@ try {
     await context.close()
   }
 
-  // Publishing: a question with a username, the username form without one, and the text goes with it.
+  // Publishing asks once: what it does, where it goes, and the username when there is none. Everything the person wrote, and
+  // where they were, stays when they leave it.
   if (run('publish')) {
     const server = serve({ username: '' })
     const { context, page, errors } = await open(server)
     await page.goto(`${base}/hosting?new`)
     await fill(page, 'release-notes', 'Use when a version ships.')
     await words(page).fill('# Notes\n')
+    await tab(page, 'Files').click()
+    await drop(page, [['template.md', 'x']])
     await press(page, 'Publish…').click()
-    const claim = page.getByRole('dialog', { name: 'Choose your publishing username' })
-    await expect(claim).toContainText('This username is permanent')
-    await claim.getByRole('button', { name: /^Close/ }).click()
-    await expect(press(page, 'Publish…')).toBeFocused()
-    await press(page, 'Publish…').click()
-    await claim.getByRole('textbox', { name: 'Username' }).fill('sam')
-    await claim.getByRole('button', { name: 'Claim username' }).click()
-    const ask = page.getByRole('dialog', { name: 'Publish this skill?' })
-    await expect(ask).toContainText('/sam/release-notes')
-    expect(server.names()).toEqual(['username'])
-    await ask.getByRole('button', { name: 'Publish' }).click()
-    await expect(bar(page)).toContainText('Published')
+    const { ask, as, on, go } = inDialog(page, 'release-notes')
+    await expect(as).toBeFocused()
+    await expect(as).toHaveValue('')
+    await expect(as).toHaveAccessibleDescription("You choose this once. It can't be changed later, so shared install links always lead to you.")
+    const at = new URL(base).host
+    await expect(ask.locator('code')).toHaveText(`${at}/your-username/release-notes`)
+    await expect(ask).toContainText('Anyone can read and install the instructions and 1 file.')
+    await expect(ask).toContainText('You can unpublish it at any time.')
+    await expect(on).toBeChecked()
+    await expect(on).toHaveAccessibleDescription('Install it on every machine that follows your library')
+    // Left by the button, by Escape and by ✕: nothing is sent, and the focus is back where it was.
+    for (const leave of [() => ask.getByRole('button', { name: 'Keep as a draft' }).click(), () => page.keyboard.press('Escape'), () => ask.getByRole('button', { name: /^Close/ }).click()]) {
+      await as.fill('sam')
+      await expect(ask.locator('code')).toHaveText(`${at}/sam/release-notes`)
+      await leave()
+      await expect(ask).toHaveCount(0)
+      await expect(press(page, 'Publish…')).toBeFocused()
+      await expect(bar(page)).toContainText('Unsaved changes')
+      await page.keyboard.press('Enter')
+      await expect(as).toBeFocused()
+      await expect(as).toHaveValue('')
+    }
+    expect(server.sent).toEqual([])
+    // By the keyboard, and one request makes the skill: public, and on the machines, as its switch says.
+    await page.keyboard.type('sam')
+    await page.keyboard.press('Enter')
+    await expect(ask).toHaveCount(0)
+    await expect(bar(page).getByRole('status')).toHaveText('Published')
+    await expect(bar(page)).toBeFocused()
     expect(server.names()).toEqual(['username', 'save'])
+    expect(server.saves()[0]).toMatchObject({ slug: 'release-notes', published: true, status: 'active', files: { 'template.md': expect.any(String) }, content: expect.stringContaining('# Notes') })
+    await expect(page.locator('.page-heading')).toContainText('Anyone can read and install this.')
+    await expect(machines(page)).toBeChecked()
+    // The list says as whom.
+    await page.locator('.page-heading').getByRole('link', { name: 'Write a skill', exact: true }).click()
+    await expect(page.getByText('Publishing as sam', { exact: true })).toBeVisible()
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // With a username there is nothing to type, and Publish has no focus of its own: Enter pressed twice publishes nothing.
+  if (run('publish')) {
+    const gate = hold(), server = serve({ skills: three(), answers: { save: () => gate.until } })
+    const { context, page, errors } = await open(server)
+    await page.goto(`${base}/hosting?new`)
+    await fill(page, 'tidy', 'Use it on Fridays.')
+    await words(page).fill('Sweep.')
+    await press(page, 'Publish…').focus()
+    await page.keyboard.press('Enter')
+    const { ask, as, on, go } = inDialog(page, 'tidy')
+    await expect(ask).toContainText('/sam/tidy')
+    await expect(ask).toContainText('Anyone can read and install the instructions.')
+    await expect(as).toHaveCount(0)
+    await page.keyboard.press('Enter')
+    await expect(ask).toHaveCount(0)
+    expect(server.sent).toEqual([])
+    // Pressed twice it is sent once. The dialog stays until the answer is in, and can't be left meanwhile.
+    await press(page, 'Publish…').click()
+    await on.click()
+    await go.dblclick()
+    await expect(go).toHaveCount(0)
+    await expect(ask.getByRole('button', { name: 'Publishing…' })).toHaveAttribute('aria-busy', 'true')
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
+    await expect(ask).toBeVisible()
+    gate.release()
+    await expect(ask).toHaveCount(0)
+    await expect(bar(page).getByRole('status')).toHaveText('Published')
+    expect(server.names()).toEqual(['save'])
     expect(server.saves()[0]).toMatchObject({ published: true, status: 'archived' })
-    await expect(page.locator('.page-heading')).toContainText('Published')
     await expect(machines(page)).not.toBeChecked()
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // A name that can't be had is said beside the field, and nothing is published.
+  if (run('username')) {
+    let server = serve({ username: '', skills: three().map(s => ({ ...s, published: false })) })
+    let { context, page, errors } = await open(server)
+    await page.goto(`${base}/hosting?edit=release-notes`)
+    await press(page, 'Publish…').click()
+    let { ask, as, go } = inDialog(page, 'release-notes')
+    for (const [name, says] of [['', 'Choose a username to publish with.'], ['Two words', 'Use lowercase letters, numbers and single hyphens, up to 64 characters.'], ['docs', "That username can't be used. Choose another."], ['taken', 'That username is taken. Choose another.']]) {
+      await as.fill(name)
+      await go.click()
+      await expect(ask.getByRole('alert')).toHaveText(says)
+      await expect(as).toHaveAttribute('aria-invalid', 'true')
+      await expect(as).toHaveAccessibleDescription(new RegExp(says.replace('.', '\\.')))
+      await expect(as).toBeFocused()
+      await expect(as).toHaveValue(name)
+    }
+    expect(server.names()).toEqual(['username', 'username'])
+    // The capital a phone writes is not a reason to refuse one.
+    await as.fill(' Sam ')
+    await expect(ask.locator('code')).toContainText('/sam/release-notes')
+    await go.click()
+    await expect(bar(page).getByRole('status')).toHaveText('Published')
+    expect(server.world.username).toBe('sam')
+    expect(errors).toEqual([])
+    await context.close()
+
+    // The answer to the claim was lost, but the name was taken by it: publishing goes on.
+    server = serve({ username: '', skills: three(), answers: { username: () => LOST } });
+    ({ context, page, errors } = await open(server))
+    await page.goto(`${base}/hosting?edit=release-notes`);
+    ({ ask } = await publish(page, 'release-notes', { as: 'sam' }))
+    await expect(ask).toHaveCount(0)
+    await expect(bar(page).getByRole('status')).toHaveText('Published')
+    expect(server.names()).toEqual(['username', 'save', 'status'])
+    expect(errors).toEqual([])
+    await context.close()
+
+    // It never arrived: the reason, and the name is still to be chosen.
+    server = serve({ username: '', skills: three(), answers: { username: n => (n === 1 ? refuse('Bad gateway', 502) : undefined) } });
+    ({ context, page, errors } = await open(server))
+    await page.goto(`${base}/hosting?edit=release-notes`);
+    ({ ask, as, go } = await publish(page, 'release-notes', { as: 'sam' }))
+    await expect(ask.getByRole('alert')).toHaveText('Your username is not set: Bad gateway')
+    await go.click()
+    await expect(bar(page).getByRole('status')).toHaveText('Published')
+    expect(server.names()).toEqual(['username', 'username', 'save', 'status'])
+    expect(errors).toEqual([])
+    await context.close()
+
+    // reet can't be read either, so nobody knows. Another name is then refused, and the one that was taken is shown: the address
+    // is not the one agreed to, so Publish is pressed again.
+    server = serve({ username: '', skills: three(), answers: { username: n => (n === 1 ? DOWN : undefined) } });
+    ({ context, page, errors } = await open(server))
+    await page.goto(`${base}/hosting?edit=release-notes`);
+    ({ ask, as, go } = await publish(page, 'release-notes', { as: 'sam' }))
+    await expect(ask.getByRole('alert')).toHaveText('reet could not be reached, so sam may or may not be your username now. Try again to find out.')
+    await as.fill('samuel')
+    await go.click()
+    await expect(ask.getByRole('alert')).toHaveText('Your username is sam already, and it can\'t be changed. Press Publish to go on with it.')
+    await expect(as).toHaveCount(0)
+    await expect(go).toBeFocused()
+    await expect(ask.locator('code')).toContainText('/sam/release-notes')
+    expect(server.saves()).toEqual([])
+    await go.click()
+    await expect(bar(page).getByRole('status')).toHaveText('Published')
+    expect(server.names()).toEqual(['username', 'username', 'save', 'status'])
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // A username claimed here and then a refusal: the dialog keeps the name, says so, and the next press only publishes.
+  if (run('claimed, then refused')) {
+    let server = serve({ username: '', skills: three(), answers: { save: n => (n === 1 ? refuse("reet can't reach its disk.", 500) : n === 2 ? DOWN : undefined) } })
+    let { context, page, errors } = await open(server)
+    await page.goto(`${base}/hosting?edit=release-notes`)
+    let { ask, as, go } = await publish(page, 'release-notes', { as: 'sam', on: false })
+    await expect(ask.getByRole('alert')).toHaveText("Your username is sam now. This skill was not published: reet can't reach its disk.")
+    await expect(as).toHaveCount(0)
+    await expect(go).toBeFocused()
+    await expect(ask.locator('code')).toContainText('/sam/release-notes')
+    await go.click()
+    await expect(ask.getByRole('alert')).toHaveText('Your username is sam now. reet could not be reached, so this skill may or may not be published. Try again to find out.')
+    await go.click()
+    await expect(ask).toHaveCount(0)
+    await expect(bar(page).getByRole('status')).toHaveText('Published')
+    expect(server.names()).toEqual(['username', 'save', 'save', 'save'])
+    expect(errors).toEqual([])
+    await context.close()
+
+    // Changed somewhere else while it was open, it closes: the page says so before anything can be pressed again.
+    server = serve({ username: '', skills: three() });
+    ({ context, page, errors } = await open(server))
+    await page.goto(`${base}/hosting?edit=release-notes`)
+    await words(page).fill('Mine.')
+    await press(page, 'Publish…').click();
+    ({ ask, as, go } = inDialog(page, 'release-notes'))
+    server.elsewhere('release-notes', { content: md('release-notes', 'Theirs.', 'Theirs.') })
+    await as.fill('sam')
+    await go.click()
+    await expect(ask).toHaveCount(0)
+    await expect(bar(page).getByRole('alert')).toContainText('This skill was changed somewhere else')
+    await expect(words(page)).toHaveValue('Mine.')
+    expect(server.find('release-notes')).toMatchObject({ published: false, content: expect.stringContaining('Theirs.') })
+    expect(errors).toEqual([])
+    await context.close()
+
+    // Without a claim every refusal is the page's to say. Publish… has the focus again.
+    server = serve({ skills: three(), answers: { save: n => (n === 1 ? refuse("reet can't reach its disk.", 500) : undefined) } });
+    ({ context, page, errors } = await open(server))
+    await page.goto(`${base}/hosting?edit=release-notes`);
+    ({ ask } = await publish(page, 'release-notes'))
+    await expect(ask).toHaveCount(0)
+    await expect(bar(page).getByRole('alert')).toHaveText("This skill was not published: reet can't reach its disk.")
+    await expect(press(page, 'Publish…')).toBeFocused()
+    expect(server.names()).toEqual(['save'])
+    expect(errors).toEqual([])
+    await context.close()
+
+    // The name was taken by another skill meanwhile: the dialog closes on the field to change.
+    server = serve({ skills: three() });
+    ({ context, page, errors } = await open(server))
+    await page.goto(`${base}/hosting?new`)
+    await fill(page, 'tidy', 'Use it on Fridays.')
+    await words(page).fill('Sweep.')
+    server.world.skills.push(written('tidy'));
+    ({ ask } = await publish(page, 'tidy'))
+    await expect(ask).toHaveCount(0)
+    await expect(bar(page).getByRole('alert')).toContainText('You already have a skill with this name')
+    await expect(field(page, 'Name')).toBeFocused()
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // Where it goes is the switch's answer: a save for the words, and a change of its own only when the save can't make it.
+  if (run('publish to machines')) {
+    const draft = (over = {}) => [written('release-notes', { description: 'Drafts release notes.', ...over })]
+    const cases = [
+      // Off, never published: on by itself, and one change after the words.
+      [draft(), true, true, ['save', 'status'], 'active'],
+      [draft(), true, false, ['save'], 'archived'],
+      [draft({ status: 'active' }), true, true, ['save'], 'active'],
+      // Off the machines first, so the words never get there.
+      [draft({ status: 'active' }), true, false, ['status', 'save'], 'archived'],
+    ]
+    for (const [skills, starts, on, sent, status] of cases) {
+      const server = serve({ skills })
+      const { context, page, errors } = await open(server)
+      await page.goto(`${base}/hosting?edit=release-notes`)
+      await expect(card(page)).toContainText(skills[0].status === 'active' ? 'On all 3 machines' : 'Saved in reet, not on your machines')
+      await words(page).fill('More.')
+      await press(page, 'Publish…').click()
+      const { ask, on: goes, go } = inDialog(page, 'release-notes')
+      await expect(goes).toBeChecked({ checked: starts })
+      if (on !== starts) await goes.click()
+      await go.click()
+      await expect(ask).toHaveCount(0)
+      await expect(bar(page).getByRole('status')).toHaveText('Published')
+      await expect(machines(page)).toBeChecked({ checked: status === 'active' })
+      expect(server.names()).toEqual(sent)
+      expect(server.find('release-notes')).toMatchObject({ published: true, status, content: expect.stringContaining('More.') })
+      // Published once before, the switch shows how it is now.
+      await pick(page, 'release-notes', 'Unpublish')
+      await page.getByRole('dialog', { name: 'Unpublish release-notes?' }).getByRole('button', { name: 'Unpublish' }).click()
+      await expect(bar(page)).toContainText('Saved')
+      for (const fresh of [false, true]) {
+        if (fresh) { await page.reload(); await expect(card(page)).toContainText(status === 'active' ? 'On all 3 machines' : 'Saved in reet') }
+        await press(page, 'Publish…').click()
+        await expect(goes).toBeChecked({ checked: status === 'active' })
+        await page.keyboard.press('Escape')
+      }
+      expect(errors).toEqual([])
+      await context.close()
+    }
+
+    // Published, and the machines were not told: both are said, and the switch does the rest.
+    let server = serve({ skills: draft(), answers: { status: n => (n === 1 ? refuse("reet can't reach its disk.", 500) : n === 3 ? DOWN : undefined) } })
+    let { context, page, errors } = await open(server)
+    await page.goto(`${base}/hosting?edit=release-notes`)
+    await publish(page, 'release-notes')
+    await expect(dialog(page, 'release-notes')).toHaveCount(0)
+    await expect(bar(page).getByRole('alert')).toHaveText("Published. It could not be put on your machines: reet can't reach its disk.")
+    await expect(bar(page).getByRole('link', { name: 'View public page' })).toBeVisible()
+    await expect(machines(page)).not.toBeChecked()
+    await machines(page).click()
+    await expect(card(page)).toContainText('On all 3 machines')
+    await expect(bar(page).getByRole('status')).toHaveText('Published')
+    // The same when nobody knows whether they were.
+    server.world.skills = draft()
+    await page.goto('about:blank')
+    await page.goto(`${base}/hosting?edit=release-notes`)
+    await publish(page, 'release-notes', { on: true })
+    await expect(bar(page).getByRole('alert')).toHaveText('Published. reet could not be reached, so it may or may not be on your machines.')
+    expect(errors).toEqual([])
+    await context.close()
+
+    // It could not be taken off first, so nothing is published.
+    server = serve({ skills: draft({ status: 'active' }), answers: { status: () => refuse("reet can't reach its disk.", 500) } });
+    ({ context, page, errors } = await open(server))
+    await page.goto(`${base}/hosting?edit=release-notes`)
+    await publish(page, 'release-notes', { on: false })
+    await expect(bar(page).getByRole('alert')).toHaveText("This skill was not published, as it could not be taken off your machines: reet can't reach its disk.")
+    expect(server.names()).toEqual(['status'])
+    expect(server.find('release-notes')).toMatchObject({ published: false, status: 'active' })
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // A press on the switch is never dropped without a word. The first save of a new skill was lost, and reet has it, off.
+  if (run('lost, then switched on')) {
+    for (const by of ['switch', 'save']) {
+      const server = serve({ answers: { save: n => (n === 1 ? DOWN : undefined), status: n => (by === 'save' && n === 1 ? refuse("reet can't reach its disk.", 500) : undefined) } })
+      const { context, page, errors } = await open(server)
+      await page.goto(`${base}/hosting?new`)
+      await fill(page, 'tidy', 'Use it on Fridays.')
+      await words(page).fill('Sweep.')
+      await press(page, 'Save draft').click()
+      await expect(bar(page).getByRole('alert')).toHaveText(UNSURE)
+      if (by === 'save') {
+        // Pressed while there was something missing, it counts from the next save on.
+        await when(page).fill('')
+        await machines(page).click()
+        await when(page).fill('Use it on Fridays.')
+        await press(page, 'Save draft').click()
+        await expect(bar(page).getByRole('alert')).toHaveText("Saved. It could not be put on your machines: reet can't reach its disk.")
+        await expect(machines(page)).not.toBeChecked()
+      }
+      await machines(page).click()
+      await expect(card(page)).toContainText('On all 3 machines')
+      await expect(bar(page)).toContainText('Saved')
+      expect(server.find('tidy')).toMatchObject({ status: 'active', published: false })
+      expect(errors).toEqual([])
+      await context.close()
+    }
+  }
+
+  // Deleting: an answer that was lost is looked up, and what nobody knows is not said as a fact.
+  if (run('lost delete')) {
+    for (const lost of [LOST, DOWN]) {
+      const server = serve({ skills: three(), answers: { delete: n => (n === 1 ? lost : undefined) } })
+      const { context, page, errors } = await open(server)
+      await page.goto(`${base}/hosting?edit=release-notes`)
+      const remove = async () => { await pick(page, 'release-notes', 'Delete skill'); await page.getByRole('dialog', { name: 'Delete release-notes?' }).getByRole('button', { name: 'Delete skill' }).click() }
+      await remove()
+      if (lost === DOWN) {
+        await expect(page.getByRole('alert').filter({ hasText: 'reet could not be reached, so release-notes may or may not be deleted. Try again to find out.' })).toBeVisible()
+        await remove()
+      }
+      await expect(page.getByRole('status').filter({ hasText: 'Deleted release-notes.' })).toBeVisible()
+      await expect(rows(page)).toHaveCount(2)
+      expect(errors).toEqual([])
+      await context.close()
+    }
+    // On the way back to the list it is read again, once something was left open.
+    const server = serve({ skills: three(), answers: { publish: () => DOWN } })
+    const { context, page, errors } = await open(server)
+    await page.goto(`${base}/hosting?edit=code-review`)
+    await pick(page, 'code-review', 'Unpublish')
+    await page.getByRole('dialog', { name: 'Unpublish code-review?' }).getByRole('button', { name: 'Unpublish' }).click()
+    await expect(page.locator('.page-heading')).toContainText('may or may not be public')
+    await page.locator('.page-heading').getByRole('link', { name: 'Write a skill', exact: true }).click()
+    await expect(row(page, 'code-review')).toContainText('Draft')
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // The prefix is set on another page, which opens beside this one. Back here, the new one is used for a skill not saved yet.
+  if (run('prefix')) {
+    const server = serve({ prefix: 'reet-', skills: [written('reet-notes'), written('old')] })
+    const { context, page, errors } = await open(server)
+    await page.goto(`${base}/hosting?new`)
+    await fill(page, 'tidy', 'Use it on Fridays.')
+    await words(page).fill('Sweep.')
+    const change = page.getByRole('link', { name: 'Change it' })
+    await expect(change).toHaveAccessibleDescription('Opens your profile in a new tab')
+    const [profile] = await Promise.all([context.waitForEvent('page'), change.click()])
+    expect(new URL(profile.url()).pathname).toBe('/account/profile')
+    await profile.close()
+    await expect(words(page)).toHaveValue('Sweep.')
+    server.world.prefix = 'team-'
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await expect(page.locator('.prefix')).toHaveText('team-')
+    await expect(field(page, 'Name')).toHaveValue('tidy')
+    await press(page, 'Save draft').click()
+    await expect(title(page, 'team-tidy')).toBeVisible()
+    expect(server.saves()[0]).toMatchObject({ slug: 'team-tidy', content: expect.stringContaining('name: team-tidy') })
+    // None to change where there is none, or for a skill that goes without.
+    await page.goto(`${base}/hosting?edit=old`)
+    await expect(change).toHaveCount(0)
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // An account that may only read is offered none of it.
+  if (run('viewer')) {
+    const server = serve({ prefix: 'reet-', skills: [written('reet-notes'), written('reet-tips', { published: true })] })
+    const { context, page, errors } = await open(server, { status: viewer })
+    await page.goto(`${base}/hosting?edit=reet-notes`)
+    await expect(words(page)).toHaveValue(/Do it/)
+    await expect(bar(page)).toHaveCount(0)
+    await expect(page.getByRole('link', { name: 'Change it' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /Publish/ })).toHaveCount(0)
+    await expect(page.getByRole('switch')).toHaveCount(0)
+    await page.goto(`${base}/hosting`)
+    await expect(rows(page)).toHaveCount(2)
+    await expect(page.getByText(/Publishing as/)).toHaveCount(0)
+    expect(server.sent).toEqual([])
     expect(errors).toEqual([])
     await context.close()
   }

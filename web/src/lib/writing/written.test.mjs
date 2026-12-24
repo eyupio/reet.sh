@@ -9,7 +9,7 @@ const compile = (name, from = {}) => {
   for (const [path, to] of Object.entries(from)) code = code.replaceAll(`'${path}'`, `'${to}'`)
   return url(code)
 }
-const { answerLost, inTurn, isOurs, machineLine, perhaps, reason, shownWritten, writtenCounts } = await import(compile('./written.ts', {
+const { Unsure, answerLost, inTurn, isOurs, machineLine, outcome, perhaps, publishesOn, reason, shownWritten, writtenCounts } = await import(compile('./written.ts', {
   '../lists': compile('../lists.ts'),
   '../skills/skillsPage': compile('../skills/skillsPage.ts', { '../install': compile('../install.ts') }),
 }))
@@ -88,4 +88,19 @@ test('a change whose answer was lost leaves both versions possible, however ofte
 test('an answer is lost when none came or a server on the way gave one, not when reet refused', () => {
   const error = (name, status) => Object.assign(new Error('x'), { name, status })
   assert.deepEqual([error('NetworkError'), error('SyntaxError'), error('ApiError', 502), error('ApiError', 409), error('ApiError', 404), error('UnauthorizedError')].map(answerLost), [true, true, true, false, false, false])
+})
+
+test('what became of a change is said as far as it is known', () => {
+  assert.equal(outcome(new Error('No room.'), 'Not switched on', 'it may or may not be on your machines.'), 'Not switched on: No room.')
+  assert.equal(outcome(new Unsure(), 'Not switched on', 'it may or may not be on your machines.'), 'reet could not be reached, so it may or may not be on your machines.')
+})
+
+test('publishing puts a skill on the machines the first time, and leaves it where it is after that', () => {
+  const placed = { status: 'archived', shelfId: 'hosted/reet.example/sam/tidy' }
+  assert.equal(publishesOn({ ...placed, shelfId: '' }), true)
+  assert.equal(publishesOn(placed), false)
+  assert.equal(publishesOn({ ...placed, status: 'active' }), true)
+  // One from somewhere else has a place on the shelf of its own, which says nothing of a publish; nor does a row not read.
+  assert.equal(publishesOn({ ...placed, shelfId: 'demo/toolkit/tidy' }), true)
+  assert.equal(publishesOn(undefined), true)
 })

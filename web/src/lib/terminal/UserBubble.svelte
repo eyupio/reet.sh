@@ -33,7 +33,8 @@
   .row { flex: none; box-sizing: border-box; max-width: 100%; display: flex; min-width: 0; }
   .row.user { justify-content: flex-end; margin: 12px 0 2px; }
   .bubble { min-width: 0; max-width: min(78ch, 100%); }
-  .bubble.user { padding: 8px 12px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--card-raised, var(--card)); color: var(--ink); font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .bubble.user { padding: 8px 12px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--card-raised, var(--card)); color: var(--ink); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+  .said { white-space: pre-wrap; }
   /* Images in a sent message: thumbnails that open larger. */
   .bubble.user.has-images { display: flex; flex-direction: column; gap: 8px; padding: 6px; }
   .bubble.user.has-images .said { padding: 2px 6px 4px; }

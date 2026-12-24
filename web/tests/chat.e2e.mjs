@@ -170,6 +170,8 @@ try {
   })
   await expect(page.getByRole('region', { name: 'Gaffer in OpenCode · site' }).getByText('Looking at the build.')).toBeVisible()
   await expect(page.locator('.approval .command').filter({ hasText: 'go test ./...' })).toBeVisible()
+  // A person's message is as high as its own words: one line, its padding and its borders.
+  expect((await page.locator('.bubble.user').filter({ hasText: 'fix the failing build' }).boundingBox()).height).toBe(21 + 16 + 2)
   // The agent's markdown is rendered as markdown: a table is a table, lists nest and carry task boxes, and nothing is left as raw syntax.
   const narrative = page.locator('.bubble.agent').filter({ hasText: 'Looking at the build.' })
   await expect(narrative.locator('table th')).toHaveText(['Change', 'Where'])

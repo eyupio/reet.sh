@@ -33,5 +33,5 @@
   strong { color: var(--warn); font-weight: 600; overflow-wrap: anywhere; }
   .meter { margin-top: 4px; }
   .meter > span { background: var(--warn); }
-  .low > .btn { margin-top: 4px; padding-inline: 8px; }
+  .low > .btn { margin-top: 4px; }
 </style>

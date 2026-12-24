@@ -74,34 +74,34 @@ test('totals are words a person reads, with the counted-since note only when the
   assert.equal(u.tokens(1_234), '1,234')
 })
 
-test('each agent says what it used, with the figure first, or why there is nothing', () => {
-  const agent = (over = {}) => ({ tool: 'claude', name: 'Claude Code', reports: 'chat', input: 1_100_000, output: 100_000, cached: 900_000, sessions: 14, factoryStages: 3, ...over })
-  assert.deepEqual(u.agentTokens(agent()), { figure: '1.2M tokens', line: '14 sessions · 3 Factory stages', detail: 'Input 1.1M · Output 100k · Cached (read and written) 900k' })
-  assert.deepEqual(u.agentTokens(agent({ input: 10, output: 5, cached: 0, sessions: 1, factoryStages: 1 })), { figure: '15 tokens', line: '1 session · 1 Factory stage', detail: 'Input 10 · Output 5' })
-  assert.deepEqual(u.agentTokens(agent({ input: 0, output: 0, cached: 0, sessions: 0, factoryStages: 0 })), { figure: '', line: 'No tokens reported in this period.', detail: '' })
-  assert.deepEqual(u.agentTokens(agent({ tool: 'copilot', name: 'GitHub Copilot', reports: 'terminal_only', input: 0, output: 0, cached: 0, sessions: 0, factoryStages: 0 })), { figure: '', line: 'GitHub Copilot runs only in a terminal here, which reports no token counts.', detail: '' })
-  // An agent reet no longer starts keeps its earlier figures, and says why it is still listed.
-  assert.deepEqual(u.agentTokens(agent({ tool: 'old-agent', name: 'Old Agent', reports: 'retired', input: 40, output: 2, cached: 0, sessions: 2, factoryStages: 0 })), { figure: '42 tokens', line: '2 sessions', detail: 'Input 40 · Output 2', note: 'reet no longer starts Old Agent. These figures are from sessions it ran before.' })
+test('an agent with nothing to show says why, and one with any figure has a row', () => {
+  const agent = (over = {}) => ({ tool: 'claude', name: 'Claude Code', reports: 'chat', input: 0, output: 0, cached: 0, sessions: 0, factoryStages: 0, ...over })
+  assert.equal(u.whyNoTokens(agent()), 'No tokens reported in this period.')
+  assert.equal(u.whyNoTokens(agent({ thought: 0, costs: [] })), 'No tokens reported in this period.')
+  assert.equal(u.whyNoTokens(agent({ tool: 'copilot', name: 'GitHub Copilot', reports: 'terminal_only' })), 'GitHub Copilot runs only in a terminal here, which reports no token counts.')
+  // An agent with only a cost (a turn that failed after the agent priced it) is still a report.
+  for (const some of [{ input: 1 }, { output: 1 }, { cached: 1 }, { thought: 1 }, { sessions: 1 }, { costs: [{ currency: 'USD', micros: 0 }] }]) assert.equal(u.whyNoTokens(agent(some)), '', JSON.stringify(some))
 })
 
-test('an agent that reports reasoning tokens and a cost shows them under their own labels, and one that does not shows nothing', () => {
-  const agent = (over = {}) => ({ tool: 'opencode', name: 'OpenCode', reports: 'chat', input: 10_000, output: 2_000, cached: 0, sessions: 3, factoryStages: 0, ...over })
-  // Reasoning is its own figure beside the others, not folded into the output; the cost says whose figure it is.
-  assert.deepEqual(u.agentTokens(agent({ thought: 1_500, costs: [{ currency: 'USD', micros: 41_200 }] })), {
-    figure: '12k tokens', line: '3 sessions', detail: 'Input 10k · Output 2,000 · Reasoning 1,500', cost: 'Cost US$0.04 as reported by the agent',
-  })
+test('a row has the figures behind its tokens, with reasoning and a cost only where the agent reported them', () => {
+  const agent = (over = {}) => ({ tool: 'claude', name: 'Claude Code', reports: 'chat', input: 10_000, output: 2_000, cached: 0, sessions: 3, factoryStages: 0, ...over })
+  const row = over => u.usageRows(report([agent(over)]), 'agent')[0]
+  assert.equal(row({ input: 1_100_000, output: 100_000, cached: 900_000, factoryStages: 3 }).detail, '3 Factory stages · Input 1.1M · Output 100k · Cached (read and written) 900k')
+  assert.equal(row({ input: 10, output: 5, factoryStages: 1 }).detail, '1 Factory stage · Input 10 · Output 5')
+  // Reasoning is its own figure beside the others, not folded into the output.
+  assert.deepEqual([row({ thought: 1_500 }).detail, row({ thought: 1_500 }).tokens], ['Input 10k · Output 2,000 · Reasoning 1,500', 12_000])
   // Each currency is on its own, in the order the controller sent them, and is never added to another.
-  assert.equal(u.agentTokens(agent({ costs: [{ currency: 'GBP', micros: 3_000 }, { currency: 'USD', micros: 1_250_000 }] })).cost, 'Cost £0.003 and US$1.25 as reported by the agent')
-  assert.equal(u.agentTokens(agent({ costs: [{ currency: 'EUR', micros: 5_000_000 }, { currency: 'GBP', micros: 2_500_000 }, { currency: 'USD', micros: 10_000_000 }] })).cost, 'Cost €5.00, £2.50 and US$10.00 as reported by the agent')
-  // A cost the agent reported as nothing is still a cost it reported; none reported leaves no key at all.
-  assert.equal(u.agentTokens(agent({ costs: [{ currency: 'USD', micros: 0 }] })).cost, 'Cost US$0.00 as reported by the agent')
-  for (const quiet of [agent(), agent({ thought: 0, costs: [] }), agent({ costs: undefined })]) {
-    const used = u.agentTokens(quiet)
-    assert.deepEqual(Object.keys(used), ['figure', 'line', 'detail'])
-    assert.doesNotMatch(JSON.stringify(used), /Reasoning|Cost|reported by the agent/)
-  }
-  // An agent with only a cost (a turn that failed after the agent priced it) is still a report.
-  assert.equal(u.agentTokens(agent({ input: 0, output: 0, sessions: 0, costs: [{ currency: 'USD', micros: 5_000 }] })).cost, 'Cost US$0.005 as reported by the agent')
+  const cost = (...costs) => row({ costs: costs.map(([currency, micros]) => ({ currency, micros })) }).cost
+  assert.equal(cost(['USD', 41_200]), 'US$0.04')
+  assert.equal(cost(['GBP', 3_000], ['USD', 1_250_000]), '£0.003 and US$1.25')
+  assert.equal(cost(['EUR', 5_000_000], ['GBP', 2_500_000], ['USD', 10_000_000]), '€5.00, £2.50 and US$10.00')
+  // A cost the agent reported as nothing is still a cost it reported.
+  assert.equal(cost(['USD', 0]), 'US$0.00')
+  assert.deepEqual([row({ input: 0, output: 0, sessions: 0, costs: [{ currency: 'USD', micros: 5_000 }] }).cost, row({ input: 0, output: 0, sessions: 0, costs: [{ currency: 'USD', micros: 5_000 }] }).tokens], ['US$0.005', 0])
+  for (const quiet of [{}, { thought: 0, costs: [] }, { costs: undefined }]) assert.deepEqual([row(quiet).detail, row(quiet).cost, row(quiet).micros], ['Input 10k · Output 2,000', '', null])
+  // An agent reet no longer starts keeps its earlier figures, and says why it is still listed.
+  assert.equal(row({ tool: 'old-agent', name: 'Old Agent', reports: 'retired' }).note, 'reet no longer starts Old Agent. These figures are from sessions it ran before.')
+  assert.equal(row().note, undefined)
 })
 
 test('the period as a whole says cost and reasoning in the same words', () => {
@@ -362,6 +362,14 @@ test('agents with nothing to show for one reason share a line, in the order they
   assert.equal(u.sameWhy([unread('a')])[0].why, "reet can't read this agent's plan.")
   assert.equal(u.sameWhy([unread('a'), unread('b')])[0].why, "reet can't read these agents' plans.")
   assert.deepEqual(u.sameWhy([]), [])
+})
+
+test('the dates a period covers, in the person’s zone and order, with since when reet has counted when that is later', () => {
+  const day = 24 * 60 * 60_000, from = Date.UTC(2026, 10, 12, 5), to = from + 7 * day
+  assert.equal(u.coversLine({ from, to }, 'America/New_York', 'dmy'), '12 Nov to 18 Nov · America/New_York')
+  assert.equal(u.coversLine({ from, to: from + day }, 'America/New_York', 'mdy'), 'Nov 12 · America/New_York')
+  assert.equal(u.coversLine({ from, to, since: from + 2 * day }, 'America/New_York', 'dmy'), '12 Nov to 18 Nov · America/New_York · counted since 14 Nov')
+  assert.equal(u.coversLine({ from, to, since: from - day }, 'America/New_York', 'dmy'), '12 Nov to 18 Nov · America/New_York')
 })
 
 test('a share of the whole is a whole percentage, and never 0% for something', () => {

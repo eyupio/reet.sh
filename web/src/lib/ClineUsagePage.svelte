@@ -6,6 +6,7 @@
   import { emptySentence, modelLabel, rangeSentence, skippedSentence, totalsDetail, totalsLine, type ClineTotals, type ClineUsage } from './clineUsage'
   import { dayLabel } from './time'
   import SourceRow from './usage/SourceRow.svelte'
+  import TryAgain from './usage/TryAgain.svelte'
 
   // Cline's task history on the controller: the days in `range`, or every recorded day without one.
   let { range, dateFormat, open = $bindable(false), choice, onsignedout }: { range?: UsageRange; dateFormat?: string; open?: boolean; /** What picks the range. */ choice: Snippet; onsignedout?: (e: unknown) => void } = $props()
@@ -17,11 +18,11 @@
   async function load() {
     request?.abort()
     const mine = request = new AbortController()
-    loading = true; error = ''
+    loading = true
     try {
       const response = await terminalRequest(`/api/v2/usage/cline${query}`, { signal: AbortSignal.any([mine.signal, AbortSignal.timeout(15000)]) })
       const next = await response.json()
-      if (!mine.signal.aborted) report = next
+      if (!mine.signal.aborted) { report = next; error = '' }
     } catch (e) {
       if (mine.signal.aborted) return
       if (e instanceof TerminalError && e.status === 401) onsignedout?.(new UnauthorizedError())
@@ -33,7 +34,7 @@
   // Other days are another answer: the figures of the days before go, and an answer still on its way for them is let go.
   $effect(() => {
     void query
-    report = null
+    report = null; error = ''
     untrack(() => void load())
     return () => request?.abort()
   })
@@ -50,16 +51,16 @@
   </div>
 {/snippet}
 
-<SourceRow name="Cline" label={range ? '' : 'All recorded days'} bind:open data-cline-usage>
+<SourceRow id="usage-cline" name="Cline" label={range ? '' : 'All recorded days'} bind:open data-cline-usage>
   {#snippet summary()}
-    {#if error}<div class="failed" role="alert"><p class="bad">{error}</p><button type="button" class="btn" onclick={() => void load()}>Try again</button></div>{/if}
+    {#if error}<div class="failed" role="alert"><p class="bad">{error}</p><TryAgain busy={loading} to="usage-cline" onretry={() => void load()} /></div>{/if}
     {#if report}<p>{totalsLine(report) || (range ? 'No usage in this period' : 'No usage recorded yet')}</p>
     {:else if !error}<p class="detail">Reading Cline’s history on the controller…</p>{/if}
   {/snippet}
   {#snippet details()}
     <div class="choices">
       {@render choice()}
-      <button type="button" class="btn quiet" disabled={loading} onclick={() => void load()}>{loading ? 'Reading…' : 'Refresh'}</button>
+      <button type="button" class="btn quiet" aria-disabled={loading} aria-busy={loading} onclick={() => loading || void load()}>{loading ? 'Reading…' : 'Refresh'}</button>
     </div>
     {#if report}
       <p>{rangeSentence(report, dateFormat) || 'No days with usage'}</p>

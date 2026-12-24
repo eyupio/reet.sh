@@ -89,6 +89,10 @@ const row = (page, key) => page.locator(`[data-usage-row="${key}"]`)
 const quiet = (page, tool) => page.locator(`[data-usage-quiet~=${tool}]`)
 const rowKeys = page => page.locator('[data-usage-row]').evaluateAll(all => all.map(el => el.dataset.usageRow))
 const press = (page, group, name) => page.getByRole('group', { name: group }).getByRole('button', { name }).click()
+// An answer that waits until the test lets it go.
+const held = () => { let release; const answer = new Promise(resolve => { release = resolve }); return { answer, release } }
+// Pressed as a keyboard presses it, so that where the focus goes can be followed.
+const enter = async button => { await button.focus(); await button.press('Enter') }
 const noSideways = page => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
 
 try {
@@ -316,7 +320,7 @@ try {
       const { page, context, errors } = await open({ width, touch, theme, usage: daily })
       await press(page, 'Period', '7 days')
       const chart = page.locator('[data-usage-trend]'), bars = chart.locator('.plot button'), shown = chart.locator('[data-usage-day]')
-      // A bar for each day, one with no reports among them as a day with 0.
+      // A bar for each day, one with no reports among them as a gap.
       await expect(bars).toHaveCount(7)
       await expect(chart.locator('.plot button > span')).toHaveCount(6)
       // The daily bars and the share bars are in the accent that stands out from the card in both themes.
@@ -330,7 +334,8 @@ try {
       expect(filled, theme).toEqual([accent, accent])
       const days = await bars.evaluateAll(all => all.map(el => el.getAttribute('aria-label')))
       expect(days[0]).toMatch(/^\d{1,2} [A-Z][a-z]{2,3} \d{4}: 1,000 tokens$/)
-      expect(days[2]).toMatch(/: 0 tokens$/)
+      // A day nothing reported, which can be from before reet was counting, does not read as one that used nothing.
+      expect(days[2]).toMatch(/: no reports$/)
       // Before anything is chosen it says which day was the largest.
       await expect(shown).toHaveText(/^Most on \d{1,2} [A-Z][a-z]{2,3} \d{4} 7,000 tokens$/)
       const read = label => label.replace(': ', ' ')
@@ -745,6 +750,9 @@ try {
       await expect(cline.getByRole('table', { name: 'Cline by day' })).toContainText('2 Mar 2026')
       expect(await noSideways(page)).toBe(true)
       await page.screenshot({ path: `${shots}/cline-${width}-${theme}.png` })
+      // A quiet button is a button: the list of agents with nothing to show does not lend it its style.
+      const box = name => cline.getByRole('button', { name }).evaluate(el => { const style = getComputedStyle(el); return [style.paddingLeft, style.fontSize] })
+      expect(await box('Refresh')).toEqual(await box('Details of Cline'))
       await cline.getByRole('button', { name: 'Refresh' }).click()
       await expect.poll(() => read().length).toBe(2)
       // The period the page is on, with the keyboard still where it was.
@@ -785,8 +793,37 @@ try {
     await none.context.close()
     const slow = await open({ path: '/usage?view=sources', cloud: range => ({ state: 'rate_limited', range, checkedAt: now, sentence: 'Ollama Cloud asked reet to slow down.', retryAfter: 90 }) })
     await expect(slow.page.locator('[data-ollama-cloud] [data-ollama-sentence]')).toHaveText('Ollama Cloud asked reet to slow down. Try again in 2 minutes.')
-    await expect(slow.page.locator('[data-ollama-cloud]').getByRole('button')).toHaveCount(0)
     await slow.context.close()
+    // Whatever kept its figures away, it can be asked again from its own row. Until there is an answer the reason stays.
+    for (const [width, touch, theme] of [[1440, false, 'light'], [390, true, 'dark']]) {
+      const refused = range => ({ state: 'rate_limited', range, checkedAt: now, sentence: 'Ollama Cloud asked reet to slow down.', retryAfter: 90 })
+      const answers = [refused, () => ({ status: 502, json: { error: 'down' } }), ollama], wait = held()
+      let reads = 0
+      const again = await open({ width, touch, theme, path: '/usage?view=sources', cloud: async range => { if (++reads === 3) await wait.answer; return answers[reads - 1](range) } })
+      const cloudRow = again.page.locator('[data-ollama-cloud]'), retry = cloudRow.getByRole('button', { name: 'Try again' })
+      await expect(retry).toBeVisible()
+      await again.page.screenshot({ path: `${shots}/ollama-again-${width}-${theme}.png` })
+      await enter(retry)
+      await expect(cloudRow.locator('[data-ollama-sentence]')).not.toContainText('slow down')
+      await expect(retry).toBeFocused()
+      await retry.press('Enter')
+      const trying = cloudRow.getByRole('button', { name: 'Trying…' })
+      await expect(trying).toBeFocused()
+      await expect(cloudRow.locator('[data-ollama-sentence]')).toBeVisible()
+      // Pressed again while it waits, it asks for nothing more.
+      await trying.press('Enter')
+      wait.release()
+      await expect(cloudRow).toContainText('42 requests')
+      expect(reads).toBe(3)
+      await expect(cloudRow.getByRole('button', { name: /Try/ })).toHaveCount(0)
+      await expect(cloudRow.getByRole('heading', { name: 'Ollama Cloud' })).toBeFocused()
+      await again.context.close()
+    }
+    // An account that has made no requests has answered.
+    const unused = await open({ path: '/usage?view=sources', cloud: range => ({ ...ollama(range), sentence: 'No requests in this window.', totals: { requestCount: 0 } }) })
+    await expect(unused.page.locator('[data-ollama-cloud]')).toContainText('No requests in this window.')
+    await expect(unused.page.locator('[data-ollama-cloud]').getByRole('button')).toHaveCount(0)
+    await unused.context.close()
   }
 
   if (run('cost')) {
@@ -898,6 +935,8 @@ try {
     expect((await totals.boundingBox()).height).toBeGreaterThan(10)
     await expect(page.getByRole('link', { name: 'Open Sessions' })).toHaveAttribute('href', '/sessions')
     await expect(page.locator('[data-usage-trend], [data-usage-where], [data-usage-gaffer], [data-usage-sessions]')).toHaveCount(0)
+    // What is below is for the period all the same, so its dates stand here.
+    await expect(page.locator('[data-usage-dates]')).toHaveText(/^\d{1,2} [A-Z][a-z]{2,3} · Europe\/London$/)
     await expect(noPlan(page, 'claude')).toContainText('No connected machine reports sign-ins.')
     await context.close()
     // Gaffer's own requests are counted apart from the agents, so they show for an account whose agents reported nothing.
@@ -907,6 +946,8 @@ try {
       await expect(gaffer.page.locator('[data-usage-gaffer]')).toContainText('120 replies')
       await expect(gaffer.page.locator('[data-usage-totals]')).toHaveText('Your agents have not reported anything yet. reet counts what they report from now on.')
       await expect(gaffer.page.locator('[data-usage-trend], [data-usage-where], [data-usage-sessions]')).toHaveCount(0)
+      await press(gaffer.page, 'Period', '7 days')
+      await expect(gaffer.page.locator('[data-usage-dates]')).toHaveText(/^\d{1,2} [A-Z][a-z]{2,3} to \d{1,2} [A-Z][a-z]{2,3} · Europe\/London$/)
       await gaffer.page.screenshot({ path: `${shots}/gaffer-alone-${width}-${theme}.png` })
       await gaffer.context.close()
     }
@@ -920,7 +961,7 @@ try {
     }
     await expect(quietDay.page.locator('[data-usage-sessions]')).toContainText('No session reported tokens in this period.')
     await expect(quietDay.page.locator('[data-usage-gaffer]')).toHaveCount(0)
-    await expect(quietDay.page.locator('.closing')).toContainText('Activity covers reports received from reet sessions.')
+    await expect(quietDay.page.locator('.closing')).toContainText('These figures cover reports received from reet sessions.')
     expect(await quietDay.page.locator('.closing').evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(14)
     await quietDay.context.close()
   }
@@ -940,10 +981,19 @@ try {
     await expect(totals).toHaveText('100k tokens across 2 sessions')
     await expect(row(page, 'claude').locator('[data-figure]')).toHaveText('100k')
     await expect(row(page, 'claude').locator('.detail')).toContainText('1 Factory stage')
+    // The next refresh takes the button away by itself: a keyboard that was on it is not sent to the top of the page.
+    down = false
+    await page.getByRole('button', { name: 'Try again' }).focus()
+    await page.clock.runFor(61_000)
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    await expect(page.getByRole('heading', { level: 1, name: 'Usage' })).toBeFocused()
+    down = true
+    await page.clock.runFor(61_000)
+    await expect(page.getByRole('alert')).toHaveCount(1)
     down = false
     await page.getByRole('button', { name: 'Try again' }).click()
     await expect(page.getByRole('alert')).toHaveCount(0)
-    expect(asked.length).toBe(3)
+    expect(asked.length).toBe(5)
     // Another grouping that can't be read says so where its rows would be. The rest is for this period and stands.
     down = true
     await press(page, 'Group by', 'Machine')
@@ -959,6 +1009,8 @@ try {
     const first = await open({ usage: () => ({ status: 500, json: { error: 'down' } }) })
     await expect(first.page.getByRole('alert')).toContainText('Usage could not be read.')
     await expect(first.page.getByRole('button', { name: 'Try again' })).toBeVisible()
+    await expect(first.page.locator('[data-usage-dates]')).toHaveText(/^\d{1,2} [A-Z][a-z]{2,3} · Europe\/London$/)
+    await first.page.screenshot({ path: `${shots}/first-read-failed.png` })
     await expect(first.page.locator('[data-usage-plan-agent]')).toHaveCount(6)
     await expect(first.page.locator('[data-running-low]')).toBeVisible()
     await first.page.locator('[data-usage-sources]').scrollIntoViewIfNeeded()
@@ -1000,6 +1052,148 @@ try {
     await signedOut.context.close()
   }
 
+  if (run('grouping after a failure')) {
+    for (const [width, touch, theme] of [[1440, false, 'light'], [390, true, 'dark']]) {
+      let down = false, wait = held()
+      const { page, context } = await open({ width, touch, theme, path: '', usage: async (from, to, n, by) => {
+        if (by === 'model') await wait.answer
+        return down ? { status: 503, json: { error: 'down' } } : { ...figures(from, to), by, groups: [{ key: 'm', name: 'made-up-large', input: 5, output: 5, cached: 0, turns: 1 }] }
+      } })
+      await page.clock.install({ time: now })
+      await page.goto(`${base}/usage`)
+      await expect(row(page, 'claude')).toBeVisible()
+      down = true
+      await page.clock.runFor(61_000)
+      await expect(page.getByRole('alert')).toContainText('Usage could not be read.')
+      // That failure says nothing of the grouping pressed next: it is being read, until it has failed too.
+      await press(page, 'Group by', 'Model')
+      const where = page.locator('[data-usage-where]'), waiting = where.getByRole('status', { name: 'Reading usage by model…' })
+      await expect(waiting).toBeVisible()
+      await expect(page.getByRole('alert')).toHaveCount(0)
+      await page.screenshot({ path: `${shots}/grouping-held-${width}-${theme}.png` })
+      wait.release()
+      await expect(where.getByRole('alert')).toContainText('Usage by model could not be read.')
+      // A try is seen to be one, and the keyboard stays in the section when its button gives way.
+      down = false
+      wait = held()
+      await enter(where.getByRole('button', { name: 'Try again' }))
+      await expect(waiting).toBeVisible()
+      await expect(where.getByRole('alert')).toHaveCount(0)
+      await expect(where.getByRole('heading', { name: 'Where it went' })).toBeFocused()
+      wait.release()
+      await expect(row(page, 'm')).toBeVisible()
+      await context.close()
+    }
+  }
+
+  if (run('announcements')) {
+    // What a screen reader is told as it happens: text that changes in a live region while the region is on.
+    let input = 100_000
+    const { page, context } = await open({ path: '', usage: (from, to) => { const answer = figures(from, to); answer.agents[0].input = input += 100_000; return answer } })
+    await page.clock.install({ time: now })
+    await page.goto(`${base}/usage`)
+    const tokens = page.locator('[data-total=tokens]'), totals = page.locator('[data-usage-totals]')
+    await expect(tokens).toHaveText('210k')
+    await expect(page.locator('[data-usage-plan-agent]')).toHaveCount(6)
+    await page.evaluate(() => {
+      window.told = []
+      new MutationObserver(all => {
+        for (const { target } of all) {
+          const region = (target.nodeType === 1 ? target : target.parentElement)?.closest('[aria-live], [role=status], [role=alert]')
+          if (region && region.getAttribute('aria-live') !== 'off') window.told.push(region.textContent.trim())
+        }
+      }).observe(document.body, { subtree: true, childList: true, characterData: true })
+    })
+    const told = () => page.evaluate(() => [...new Set(window.told.splice(0))])
+    for (const figure of ['310k', '410k']) {
+      await page.clock.runFor(61_000)
+      await expect(tokens).toHaveText(figure)
+      await expect(totals).toContainText(figure)
+    }
+    expect(await told()).toEqual([])
+    // A period the person chose is told.
+    await press(page, 'Period', '30 days')
+    await expect(totals).toContainText('across 21 sessions')
+    const period = await told()
+    expect(period[0]).toBe('Reading usage for the last 30 days…')
+    expect(period.at(-1)).toMatch(/^\S+ tokens across 21 sessions/)
+    // And the minute after it is not.
+    await page.clock.runFor(61_000)
+    await expect(totals).toContainText(await tokens.textContent())
+    expect(await told()).toEqual([])
+    await context.close()
+  }
+
+  if (run('keyboard focus')) {
+    // A button that is busy keeps the focus, and one that goes hands it to the heading it stood under.
+    let wait = held()
+    const slow = async answer => { await wait.answer; return answer }
+    const next = () => { wait = held() }
+    let down = { usage: true, machines: true, cline: true, opencode: true }, first = true
+    const failure = { status: 500, json: { error: 'down' } }
+    const answers = (name, good) => async () => { const bad = down[name]; if (!first) await wait.answer; return bad ? failure : good }
+    const { page, context } = await open({ path: '/usage?view=sources', usage: async (from, to) => answers('usage', figures(from, to))(), cline: answers('cline', clineUsage), opencode: answers('opencode', opencodeUsage),
+      routes: { '/api/v2/terminal/machines': answers('machines', { machines: [machine('a1', 'studio')] }), '/api/v2/machines/a1/accounts/refresh': () => slow(accounts([claudePlan])) } })
+    const main = page.locator('main'), places = {
+      usage: [page.locator('.usage > .notice'), page.getByRole('heading', { level: 1, name: 'Usage' })],
+      machines: [page.locator('[data-usage-plans] .notice'), page.getByRole('heading', { name: 'Plan limits' })],
+      cline: [page.locator('[data-cline-usage]'), page.locator('[data-cline-usage]').getByRole('heading', { level: 3 })],
+      opencode: [page.locator('[data-opencode-usage]'), page.locator('[data-opencode-usage]').getByRole('heading', { level: 3 })],
+    }
+    await expect(main.getByRole('button', { name: 'Try again' })).toHaveCount(4)
+    first = false
+    for (const [name, [place, heading]] of Object.entries(places)) {
+      // Tried and failed again: the button is where it was, with the focus.
+      const again = place.getByRole('button', { name: 'Try again' }), trying = place.getByRole('button', { name: 'Trying…' })
+      await enter(again)
+      await expect(trying, name).toBeFocused()
+      wait.release(); next()
+      await expect(again, name).toBeFocused()
+      // Tried and answered: the button goes.
+      down[name] = false
+      await again.press('Enter')
+      await expect(trying, name).toBeFocused()
+      wait.release(); next()
+      await expect(place.getByRole('button', { name: /^Try/ }), name).toHaveCount(0)
+      await expect(heading, name).toBeFocused()
+    }
+    const check = page.getByRole('button', { name: /^Check/ })
+    await enter(check)
+    await expect(check).toHaveText('Checking…')
+    await expect(check).toBeFocused()
+    // Two requests, one after the other: the machines, then each one's plans.
+    wait.release()
+    await expect(check).toHaveText('Check plan limits')
+    await expect(check).toBeFocused()
+    next()
+    const cline = page.locator('[data-cline-usage]'), refresh = cline.getByRole('button', { name: /^(Refresh|Reading…)$/ })
+    await cline.getByRole('button', { name: 'Details of Cline' }).click()
+    await enter(refresh)
+    await expect(refresh).toHaveText('Reading…')
+    await expect(refresh).toBeFocused()
+    wait.release(); next()
+    await expect(refresh).toHaveText('Refresh')
+    await expect(refresh).toBeFocused()
+    await context.close()
+  }
+
+  if (run('large text')) {
+    // Text at twice its size, as a phone's own setting makes it: the choices wrap in their box and nothing goes off the side.
+    const { page, context } = await open({ width: 390, touch: true })
+    await page.locator('[data-usage-sources]').scrollIntoViewIfNeeded()
+    await page.getByRole('button', { name: 'Details of Cline' }).click()
+    const size = () => page.getByRole('group', { name: 'Period' }).getByRole('button', { name: 'Today' }).evaluate(el => el.getBoundingClientRect().width)
+    const before = await size()
+    await page.evaluate(() => { document.documentElement.style.webkitTextSizeAdjust = '200%' })
+    await expect.poll(size).toBeGreaterThan(before * 1.3)
+    // Not `innerWidth`: on a phone it grows with what sticks out.
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+    expect(await page.locator('.periods').evaluateAll(all => all.map(el => el.scrollWidth - el.clientWidth))).toEqual([0, 0])
+    await page.evaluate(() => scrollTo(0, 0))
+    await page.screenshot({ path: `${shots}/large-text-390.png` })
+    await context.close()
+  }
+
   if (run('who may see it')) {
     // A viewer and an instance without accounts are told why there is nothing here, at both addresses, and nothing is read.
     for (const path of ['/usage', '/usage/cline']) {
@@ -1028,10 +1222,12 @@ try {
     await strip.click()
     const panel = page.getByRole('dialog', { name: 'Plan limits', exact: true })
     const link = panel.getByRole('link', { name: 'See all usage', exact: true })
-    await expect(link).toHaveAttribute('href', '/usage')
+    // It is asked for among plans, so it lands at the plans.
+    await expect(link).toHaveAttribute('href', '/usage?view=plans')
     await link.click()
-    await expect(page).toHaveURL(`${base}/usage`)
-    await expect(page.getByRole('heading', { level: 1, name: 'Usage' })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: 'Usage' })).toBeAttached()
+    await expect(plan(page, 'claude')).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Plan limits' })).toBeInViewport()
     await context.close()
   }
 
@@ -1041,7 +1237,9 @@ try {
     await expect(page.getByRole('heading', { name: 'Usage', exact: true })).toBeVisible()
     await expect(page.getByRole('checkbox', { name: "Show how much of each agent's plan is left" })).toHaveCount(0)
     await page.locator('[data-usage-note]').getByRole('link', { name: 'See all usage' }).click()
-    await expect(page).toHaveURL(`${base}/usage`)
+    await expect(page).toHaveURL(`${base}/usage?view=plans`)
+    await expect(plan(page, 'claude')).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Plan limits' })).toBeInViewport()
     await context.close()
   }
 

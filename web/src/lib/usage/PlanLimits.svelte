@@ -1,6 +1,7 @@
 <script lang="ts">
   import AgentMark from '../AgentMark.svelte'
   import Skeleton from '../Skeleton.svelte'
+  import TryAgain from './TryAgain.svelte'
   import { readAgo, type PlanEntry } from '../agentAccounts'
   import { planLines, planNote, planSentence, sameWhy, type MachinePlanRead } from '../usage'
 
@@ -24,11 +25,11 @@
 <section data-usage-plans aria-labelledby="usage-plans">
   <div class="head">
     <h2 id="usage-plans" tabindex="-1">Plan limits</h2>
-    <button type="button" class="btn" disabled={checking} aria-busy={checking} onclick={() => oncheck(true)}>{checking ? 'Checking…' : 'Check plan limits'}</button>
+    <button type="button" class="btn" aria-disabled={checking} aria-busy={checking} onclick={() => checking || oncheck(true)}>{checking ? 'Checking…' : 'Check plan limits'}</button>
   </div>
   <p class="intro">Allowances apply to each provider account. The machine shown is where reet read it.</p>
   {#if failed}
-    <div class="notice" role="alert"><p>reet could not read your machines’ sign-ins.{#if machines}{' '}What is below is from the last read.{/if}</p><button type="button" class="btn" disabled={checking} onclick={() => oncheck(false)}>{checking ? 'Trying…' : 'Try again'}</button></div>
+    <div class="notice" role="alert"><p>reet could not read your machines’ sign-ins.{#if machines}{' '}What is below is from the last read.{/if}</p><TryAgain busy={checking} to="usage-plans" onretry={() => oncheck(false)} /></div>
   {/if}
   {#if machines}
     <ul class="panel plans">
@@ -60,7 +61,7 @@
       {/each}
       {#if none.length}
         <li class="without">
-          <ul class="quiet" aria-label="Agents with no plan to read">
+          <ul class="reasons" aria-label="Agents with no plan to read">
             {#each none as line (line.why)}<li data-plan-none={line.tools}>{#if line.names}<strong>{line.names}</strong>{/if}<span data-plan-why>{line.why}</span></li>{/each}
           </ul>
         </li>
@@ -89,7 +90,7 @@
   .low .meter > span { background: var(--warn); }
   .stale .words, .expired .words { color: var(--muted); font-weight: 400; }
   .stale .meter > span, .expired .meter > span { background: var(--muted); }
-  .without .quiet { border-top: 0; }
+  .without .reasons { border-top: 0; }
   .plan + .without { border-top: 1px solid var(--line-soft); }
   @media (max-width: 1100px) { .windows { grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); } }
   @media (max-width: 699px) { .plan { grid-template-columns: minmax(0, 1fr); } .who h3 { width: auto; } }

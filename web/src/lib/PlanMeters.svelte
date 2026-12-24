@@ -113,7 +113,7 @@
         {#if note}<p class="note" class:bad={entry.account.limitsState === 'renew' || entry.account.limitsState === 'refused'}>{note}</p>{/if}
       </section>
     {/each}
-    <footer><span>Allowances apply to each provider account.</span><span class="links"><a href="/usage" data-see-usage>See all usage</a><a href="/machines">Machines</a></span></footer>
+    <footer><span>Allowances apply to each provider account.</span><span class="links"><a href="/usage?view=plans" data-see-usage>See all usage</a><a href="/machines">Machines</a></span></footer>
   </div>
 </span>
 {/if}

@@ -2,12 +2,13 @@
   import { MediaQuery } from 'svelte/reactivity'
   import AgentMark from '../AgentMark.svelte'
   import Skeleton from '../Skeleton.svelte'
-  import { GROUPINGS, agentTokens, sameWhy, shareText, sortRows, tokens, type UsageAnswer, type UsageColumn, type UsageGroupBy, type UsageRow, type UsageSort } from '../usage'
+  import { GROUPINGS, sameWhy, shareText, sortRows, tokens, whyNoTokens, type UsageAnswer, type UsageColumn, type UsageGroupBy, type UsageRow, type UsageSort } from '../usage'
   import SortHead from './SortHead.svelte'
   import SortMenu from './SortMenu.svelte'
+  import TryAgain from './TryAgain.svelte'
 
   // Where the period's tokens went: by agent, model, machine or project. Choosing a row shows its sessions.
-  let { answer, rows, by, chosen, reading, failed, onby, onchoose, onretry }: {
+  let { answer, rows, by, chosen, reading, loading, failed, onby, onchoose, onretry }: {
     answer: UsageAnswer
     rows: UsageRow[]
     by: UsageGroupBy
@@ -15,7 +16,9 @@
     chosen: string | null
     /** The answer is still for another grouping: `rows` says nothing about this one yet. */
     reading: boolean
-    /** And could not be read. */
+    /** A read the person asked for is out. */
+    loading: boolean
+    /** And could not be read. The page's own refresh can have failed before this grouping was asked for. */
     failed: boolean
     onby: (by: UsageGroupBy) => void
     onchoose: (key: string) => void
@@ -37,14 +40,13 @@
   // Amounts of two currencies can't be put in order, so cost stops being a way to sort when a second one arrives.
   const sort = $derived(columns.some(column => column.key === asked.key) ? asked : FIRST)
   const shown = $derived(sortRows(rows, row => ({ name: row.name, tokens: row.tokens, share: row.share, count: row.count, cost: row.micros })[sort.key] ?? null, sort.desc))
-  const note = (key: string) => by === 'agent' ? agentTokens(answer.agents.find(agent => agent.tool === key)!).note : undefined
-  const quiet = $derived(by === 'agent' ? sameWhy(answer.agents.filter(agent => !agentTokens(agent).figure).map(agent => ({ tool: agent.tool, name: agent.name, why: agentTokens(agent).line }))) : [])
+  const without = $derived(by === 'agent' ? sameWhy(answer.agents.map(agent => ({ tool: agent.tool, name: agent.name, why: whyNoTokens(agent) })).filter(agent => agent.why)) : [])
 </script>
 
 {#snippet name(row: UsageRow)}
   <button type="button" class="pick" aria-pressed={chosen === row.key} onclick={() => onchoose(row.key)}>{#if by === 'agent'}<AgentMark tool={row.key} size={18} />{/if}<span>{row.name}</span></button>
   <p class="detail">{row.detail}</p>
-  {#if note(row.key)}<p class="detail" data-retired>{note(row.key)}</p>{/if}
+  {#if row.note}<p class="detail" data-retired>{row.note}</p>{/if}
 {/snippet}
 {#snippet bar(row: UsageRow)}<span class="meter" aria-hidden="true"><span style:width={row.tokens ? `max(3px, ${100 * row.share}%)` : '0'}></span></span>{/snippet}
 {#snippet cost(row: UsageRow)}{#if row.cost}<span data-cost>{row.cost}</span>{:else}<span class="muted">not reported</span>{/if}{/snippet}
@@ -63,8 +65,8 @@
       </div>
       {#if rows.length}<p class="detail">{costs ? 'Cost is what each agent reported. ' : ''}Choose a row to see the sessions that used it last.</p>{/if}
     </div>
-    {#if reading && failed}
-      <div class="line" role="alert"><p class="bad">Usage by {by} could not be read.</p><button type="button" class="btn" onclick={onretry}>Try again</button></div>
+    {#if reading && failed && !loading}
+      <div class="line" role="alert"><p class="bad">Usage by {by} could not be read.</p><TryAgain to="usage-where" {onretry} /></div>
     {:else if reading}
       <div class="waiting"><Skeleton label={`Reading usage by ${by}…`} shape="rows" count={3} /></div>
     {:else if !rows.length}
@@ -107,9 +109,9 @@
         </table>
       </div>
     {/if}
-    {#if quiet.length}
-      <ul class="quiet" aria-label="Agents with no reported tokens">
-        {#each quiet as line (line.why)}<li data-usage-quiet={line.tools}>{#if line.names}<strong>{line.names}</strong>{/if}<span>{line.why}</span></li>{/each}
+    {#if without.length}
+      <ul class="reasons" aria-label="Agents with no reported tokens">
+        {#each without as line (line.why)}<li data-usage-quiet={line.tools}>{#if line.names}<strong>{line.names}</strong>{/if}<span>{line.why}</span></li>{/each}
       </ul>
     {/if}
   </div>

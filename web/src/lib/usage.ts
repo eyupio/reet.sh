@@ -94,15 +94,11 @@ const spent = (a: { input: number; output: number }) => (a.input || 0) + (a.outp
 
 /** An amount an agent reported, in the currency it reported it in. The figures are millionths, so a cost under a penny keeps its
  *  digits; only this display goes through a float, and amounts of two currencies are never added. */
-export function costText(cost: UsageCost): string {
+function costText(cost: UsageCost): string {
   const amount = cost.micros / 1_000_000
   try { return new Intl.NumberFormat('en-GB', { style: 'currency', currency: cost.currency, minimumFractionDigits: 2, maximumFractionDigits: amount > 0 && amount < 0.01 ? 6 : 2 }).format(amount) } catch { return `${amount.toFixed(2)} ${cost.currency}` }
 }
 const costList = (costs: UsageCost[]) => new Intl.ListFormat('en-GB', { style: 'long', type: 'conjunction' }).format(costs.map(costText))
-/** "Cost US$1.25 and £0.50 as reported by the agent": each currency on its own, and nothing at all when no agent reported one. */
-function costLine(costs?: UsageCost[]): string {
-  return costs?.length ? `Cost ${costList(costs)} as reported by the agent` : ''
-}
 /** The figures of one row after its tokens: Reasoning where the agent reported it, and the cost where it reported one. */
 const tokenDetail = (row: { input: number; output: number; cached: number; thought?: number }) =>
   [`Input ${tokens(row.input || 0)}`, `Output ${tokens(row.output || 0)}`, ...(row.thought ? [`Reasoning ${tokens(row.thought)}`] : []), ...(row.cached ? [`Cached (read and written) ${tokens(row.cached)}`] : [])].join(' · ')
@@ -133,6 +129,13 @@ export function totalsOf(answer: UsageAnswer): { tokens: number; sessions: numbe
   }
 }
 
+/** The dates a range covers and the zone they are in, with since when reet has counted when that is later. */
+export function coversLine({ from, to, since = 0 }: { from: number; to: number; since?: number }, zone: string, dateFormat = 'locale'): string {
+  const day = (at: number) => dayLabel(at, zone, dateFormat)
+  // One day can be 25 hours long.
+  return [`${day(from)}${to - from > 36 * 60 * 60_000 ? ` to ${day(to - 1)}` : ''}`, zone, ...(since > from ? [`counted since ${day(since)}`] : [])].join(' · ')
+}
+
 /** The period in one sentence, with since when reet has counted when the period starts before. */
 export function totalsLine(answer: UsageAnswer, timeZone: string, dateFormat = 'locale'): string {
   if (!answer.since) return 'Your agents have not reported anything yet. reet counts what they report from now on.'
@@ -142,21 +145,13 @@ export function totalsLine(answer: UsageAnswer, timeZone: string, dateFormat = '
   return `${tokens(total)} ${total === 1 ? 'token' : 'tokens'} across ${plural(sessions, 'session')}${thought ? ` · Reasoning ${tokens(thought)}` : ''}${cost ? ` · Cost ${cost} as reported by the agent` : ''}${since}`
 }
 
-/** What one agent used in the period: the figure itself (the most prominent thing for an agent with no plan to read),
- *  the sessions behind it, and a quieter detail; or, with no figure, the sentence that says why. An agent reet no
- *  longer starts also has a note saying why it is still listed. */
-export function agentTokens(agent: UsageAgent): { figure: string; line: string; detail: string; cost?: string; note?: string } {
-  if (agent.reports === 'terminal_only') return { figure: '', line: `${agent.name} runs only in a terminal here, which reports no token counts.`, detail: '' }
-  const total = spent(agent)
-  if (!total && !agent.cached && !agent.thought && !agent.costs?.length && !agent.sessions) return { figure: '', line: 'No tokens reported in this period.', detail: '' }
-  const factory = agent.factoryStages ? ` · ${stages(agent.factoryStages)}` : ''
-  const detail = tokenDetail(agent)
-  const cost = costLine(agent.costs)
-  const used = { figure: `${tokens(total)} ${total === 1 ? 'token' : 'tokens'}`, line: `${plural(agent.sessions, 'session')}${factory}`, detail, ...(cost ? { cost } : {}) }
-  return agent.reports === 'retired' ? { ...used, note: `reet no longer starts ${agent.name}. These figures are from sessions it ran before.` } : used
+/** Why an agent has no row under Where it went; '' when it has figures to show. */
+export function whyNoTokens(agent: UsageAgent): string {
+  if (agent.reports === 'terminal_only') return `${agent.name} runs only in a terminal here, which reports no token counts.`
+  return spent(agent) || agent.cached || agent.thought || agent.costs?.length || agent.sessions ? '' : 'No tokens reported in this period.'
 }
 
-export type UsageRow = { key: string; name: string; tokens: number; share: number; count: number; detail: string; cost: string; micros: number | null }
+export type UsageRow = { key: string; name: string; tokens: number; share: number; count: number; detail: string; cost: string; micros: number | null; /** Why an agent reet no longer starts is still listed. */ note?: string }
 
 /** Where the period's tokens went, the largest first. By agent, only those with something to show: one that runs only in
  *  a terminal, or used nothing, has no row. `micros` is what cost sorts by: null for a row with no cost, and for every
@@ -165,7 +160,10 @@ export type UsageRow = { key: string; name: string; tokens: number; share: numbe
  *  (`answer.by`), there is nothing to say of them. The page says it is reading then, never that nothing was used. */
 export function usageRows(answer: UsageAnswer, by: UsageGroupBy): UsageRow[] {
   const found = by === 'agent'
-    ? answer.agents.filter(agent => agentTokens(agent).figure).map(agent => ({ key: agent.tool, name: agent.name, from: agent, count: agent.sessions, detail: [stages(agent.factoryStages), tokenDetail(agent)].filter(Boolean).join(' · ') }))
+    ? answer.agents.filter(agent => !whyNoTokens(agent)).map(agent => ({
+      key: agent.tool, name: agent.name, from: agent, count: agent.sessions, detail: [stages(agent.factoryStages), tokenDetail(agent)].filter(Boolean).join(' · '),
+      ...(agent.reports === 'retired' ? { note: `reet no longer starts ${agent.name}. These figures are from sessions it ran before.` } : {}),
+    }))
     // Groups for another grouping are the last answer's, still on screen while the new one is read.
     : (answer.by === by ? answer.groups ?? [] : []).map(group => ({ key: group.key, name: by === 'model' && group.key ? modelLabel(group.name) : group.name, from: group, count: group.turns, detail: tokenDetail(group) }))
   const total = found.reduce((sum, row) => sum + spent(row.from), 0)

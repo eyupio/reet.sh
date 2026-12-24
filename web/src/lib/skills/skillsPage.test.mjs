@@ -139,6 +139,11 @@ test('deleteConfirm says which of several skills come off the machines, and neve
   assert.equal(onMachines(never), false)
   assert.equal(deleteConfirm([never]).body, 'You wrote this one. Deleting it removes your writing.')
   assert.equal(deleteConfirm([never, row({ name: 'b', yours: true })]).body, 'You wrote a and b. Deleting removes them, along with your writing. b comes off machines that follow your library; each machine keeps a backup for 30 days.')
+  // A machine's own skill too, while reet is still getting the draft's files.
+  const draft = row({ yours: true, hasCopy: false, status: 'archived', health: h('getting', { total: 1 }) })
+  assert.equal(deleteConfirm([draft]).body, 'You wrote this one. reet has no copy of this skill. Deleting removes your writing.')
+  // An Active skill that is off is on no machine, though one follows: it was restored a moment ago.
+  assert.equal(onMachines(row({ status: 'active', health: h('off', { total: 1 }) })), false)
   // One Archived skill reet has no copy of, on no machine.
   assert.equal(deleteConfirm([row({ hasCopy: false, status: 'archived', health: off })]).body, "reet has no copy of this skill. Deleting removes it.")
 })

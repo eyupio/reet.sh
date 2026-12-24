@@ -121,14 +121,15 @@ export function focusAfterRemoval(order: string[], removed: string[]): string | 
  * Whether a skill is on, or on its way to, a machine that follows the library, where a delete takes it off and leaves a
  * backup. None is when no machine follows (`total` is 0), whatever its state: an Active one with no copy is never `off`.
  * Otherwise an Active one is unless it is `off`, and so is an Archived one still coming off, or one reet is getting or
- * copying or could not copy, which stays on its machine until it is deleted. A written one that is left alone was never
- * on them: the copy there is a skill of the machine's own by the same name, which a delete leaves too.
+ * copying or could not copy, which stays on its machine until it is deleted. A written one that is left alone, or that
+ * reet is still getting, was never on them: the copy there is a skill of the machine's own by the same name, which a
+ * delete leaves too.
  */
 export function onMachines(r: Pick<SkillRow, 'status' | 'health' | 'yours'>): boolean {
   if (!r.health?.total) return false
   // A written skill whose newer text could not be copied says so before how the older one is coming off.
   const stuck = r.health.state === 'fetch-failed' && r.health.machines.some(m => m.state !== 'off')
-  return stuck || (r.status !== 'archived' && r.health.state !== 'off') || (r.health.state === 'untouched' ? !r.yours : ['removing', 'offline', 'failed', 'blocked', 'getting', 'copying', 'copy-failed'].includes(r.health.state))
+  return stuck || (r.status !== 'archived' && r.health.state !== 'off') || (['untouched', 'getting'].includes(r.health.state) ? !r.yours : ['removing', 'offline', 'failed', 'blocked', 'copying', 'copy-failed'].includes(r.health.state))
 }
 
 function nameList(names: string[]): string {

@@ -7,7 +7,8 @@ never work. There were two causes, one behind the other.
 - **The check read a record no VM has.** `stageSkillReachOn` read the inventory (`InstalledSkillsFor`), and a VM's
   credential does not open the inventory scan (`vmRoutes`), so every skill held by reference was refused in every VM.
   For a VM it now reads the skills report (`store.VMSkillsFor`), the record `vmAwaitSkills` already waits for before the
-  first stage starts. Machines are judged by the inventory as before.
+  first stage starts. Machines are judged by the inventory as before. A skill Archived or deleted since does not count
+  on either, though a copy is still there.
 - **A new VM had no OpenCode skills to find.** The connector puts skills in `~/.config/opencode/skills` only where
   `~/.config/opencode` is there. OpenCode makes it when it first runs, and in the template it runs only in npm's
   postinstall, under `sudo`, so the folder made is root's. OpenCode chats read no other skills folder

@@ -261,6 +261,17 @@ func TestAStageInAVMIsJudgedByTheVMsSkillsReport(t *testing.T) {
 	if sent := f.sent(); len(sent) != 1 || sent[0].Tool != "opencode" {
 		t.Fatalf("sent: %+v", sent)
 	}
+	// An Archived skill does not count, though the VM still has its copy.
+	items, err := f.st.LibraryFor(f.uid)
+	if err != nil || len(items) != 1 {
+		t.Fatal(items, err)
+	}
+	if err := f.st.SetSkillStatusFor(f.uid, []string{items[0].ID}, store.SkillArchived, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := start(); err == nil || err.Error() != want {
+		t.Fatalf("an Archived skill:\n got %v\nwant %s", err, want)
+	}
 }
 
 // pendingStageOutcome is an outcome on the fixture's machine whose review

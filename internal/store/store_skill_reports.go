@@ -176,13 +176,14 @@ func (s *Store) SkillReportedFor(uid int64, agentID string) (bool, error) {
 }
 
 // VMSkillsFor says whether host is one of the account's microVMs and, for one,
-// when it was last heard from and the skills its last report has in place, by
-// Folder and Name. A VM may send no inventory, so InstalledSkillsFor finds
-// nothing on one.
+// when it was last heard from and the Active library skills its last report has
+// in place, by Folder and Name. A VM may send no inventory, so
+// InstalledSkillsFor finds nothing on one.
 func (s *Store) VMSkillsFor(uid int64, host string) (vm bool, seen int64, copies []SkillReportEntry, err error) {
 	rows, err := s.db.Query(`SELECT a.last_seen,COALESCE(m.folder,''),COALESCE(m.name,'') FROM sync_agents a
 		LEFT JOIN machine_skills m ON m.user_id=a.user_id AND m.agent_id=a.id AND m.state IN ('installed','edited')
-		WHERE a.user_id=? AND a.host=? COLLATE NOCASE AND a.parent_id<>'' AND a.gone_at=0 ORDER BY m.folder,m.name`, uid, host)
+			AND EXISTS(SELECT 1 FROM library_items i WHERE i.user_id=m.user_id AND i.item_type=? AND i.deleted_at=0 AND i.status=? AND lower(i.name)=lower(m.name))
+		WHERE a.user_id=? AND a.host=? COLLATE NOCASE AND a.parent_id<>'' AND a.gone_at=0 ORDER BY m.folder,m.name`, LibrarySkill, SkillActive, uid, host)
 	if err != nil {
 		return false, 0, nil, err
 	}

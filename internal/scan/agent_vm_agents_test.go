@@ -2,6 +2,9 @@ package scan
 
 import (
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -44,6 +47,33 @@ func TestEveryAgentScriptChecksWhatReetStarts(t *testing.T) {
 	for _, a := range vmAgentSetups {
 		if !strings.HasPrefix(a.script, "#!/bin/sh\nset -eu\n") || !strings.Contains(a.script, "\ncommand -v "+a.id) {
 			t.Fatalf("%s's script does not stop on a failure, or does not check its command:\n%s", a.id, a.script)
+		}
+	}
+}
+
+// reet puts skills in OpenCode's folder only where OpenCode has a folder, and OpenCode makes it when it first runs. In a
+// template it runs only as root, under sudo, so the script makes the user's: without it a new VM's OpenCode has no skills.
+func TestATemplatesOpenCodeHasAFolderForItsSkills(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", "")
+	bin, home := t.TempDir(), t.TempDir()
+	for _, name := range []string{"sudo", "opencode"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, a := range vmAgentSetups {
+		if a.id != "opencode" {
+			continue
+		}
+		cmd := exec.Command("sh", "-c", a.script)
+		cmd.Env = []string{"HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin"}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	for i, root := range managedRoots(home, nil) {
+		if managedFolders[i].Agent == "opencode" && !root.agentHome {
+			t.Fatal("a VM made from the template gets no skills for OpenCode")
 		}
 	}
 }

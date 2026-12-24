@@ -175,6 +175,18 @@ func (s *Store) SkillReportedFor(uid int64, agentID string) (bool, error) {
 	return reported, err
 }
 
+// VMSkillFor says whether host is one of the account's microVMs and, for one,
+// whether its last skills report has the skill name in folder. A VM may send no
+// inventory, so InstalledSkillsFor finds nothing on one.
+func (s *Store) VMSkillFor(uid int64, host, folder, name string) (vm, installed bool, err error) {
+	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM machine_skills m WHERE m.user_id=a.user_id AND m.agent_id=a.id AND m.folder=? AND m.name=? AND m.state IN ('installed','edited'))
+		FROM sync_agents a WHERE a.user_id=? AND a.host=? COLLATE NOCASE AND a.parent_id<>'' AND a.gone_at=0`, folder, name, uid, host).Scan(&installed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, false, nil
+	}
+	return err == nil, installed, err
+}
+
 // RecordSkillReportFor replaces the machine's rows with the report (a row's at
 // stays the time it was first seen in its state), keeps the backup of each
 // edited copy (SkillBackupsFor), adds an activity line for each change from

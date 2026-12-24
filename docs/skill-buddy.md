@@ -47,8 +47,11 @@ only for a stage whose agent reads it on that machine: Claude Code from its own
 skills folder, Codex and Cline from the shared `.agents` folder, OpenCode from
 its own. Otherwise the row and the refusal say `<name> is not installed for
 <agent> on <machine> yet. Open Skills to see that machine's progress, then try
-again.` A stage run by Google Antigravity, or another agent reet does not yet
-check, cannot use one. A pin is attached when the plan is approved, before the
+again.` In a reet microVM the skills it last reported are what counts, and the
+sentence says to try again in a moment, or to make the machine's template again
+with `reet agent vm prepare`: a template made before 24 December 2026 has no
+skills folder for OpenCode. A stage run by Google Antigravity, or another agent
+reet does not yet check, cannot use one. A pin is attached when the plan is approved, before the
 stage's agent is known, so the check is made again each time the stage starts,
 for the agent that starts it (after a usage failover or a stage edit too): when
 that agent cannot read the copy, nothing is sent to the machine, the stage

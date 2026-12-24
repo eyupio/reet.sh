@@ -6,6 +6,7 @@ import (
 
 	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/skillbuddy"
+	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
@@ -54,7 +55,8 @@ var errNotAMachine = errors.New("not one of the account's machines")
 // stageSkillReach says whether the agent tool, started on the machine
 // agentID, reads an installed skill called name: "" when it does, otherwise
 // the sentence to show the person. Only the machine's own (not a project's)
-// installed skills count, and a skill Archived in the library does not.
+// installed skills count, and a skill Archived in the library does not. A VM's
+// are read from its skills report, as it sends no inventory.
 func (s *server) stageSkillReach(uid int64, agentID, tool, name string) string {
 	if workerSkillRoot(tool) == "" {
 		return s.stageSkillReachOn(uid, "", tool, name)
@@ -82,6 +84,19 @@ func (s *server) stageSkillReachOn(uid int64, host, tool, name string) string {
 	}
 	if host == "" {
 		return name + " needs its installed copy, and this outcome's machine is not one of your machines."
+	}
+	// The first folder an agent reads is its own; an OpenCode chat reads no other.
+	vm, there, err := s.st.VMSkillFor(uid, host, store.SkillFoldersReadBy(tool)[0], name)
+	if err != nil {
+		return name + " needs its installed copy, and what that machine has installed could not be read. Try again."
+	}
+	if there {
+		return ""
+	}
+	if vm {
+		// Skills shows no VM. One that goes on lacking the skill is likely from a template with no folder for its agent.
+		_, machine, _ := strings.Cut(host, ".")
+		return name + " is not installed for " + terminalproto.ToolName(tool) + " on " + host + " yet. Try again in a moment. If it is still not there, run reet agent vm prepare on " + machine + " and start a new outcome."
 	}
 	installed, err := s.st.InstalledSkillsFor(uid, host)
 	if err != nil {

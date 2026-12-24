@@ -112,6 +112,52 @@ func TestARenameIsBasedOnAVersionToo(t *testing.T) {
 	}
 }
 
+// A page from before versions renames without one and goes on with the version it had read: its next save is the words typed
+// with the new name. A page that names its versions still learns of the rename, and the library has the time of it.
+func TestARenameWithoutAVersionKeepsIt(t *testing.T) {
+	s := newStore(t)
+	uid, _ := s.DefaultOwner()
+	read := mustSaveHosted(t, s, uid, draftFixture("tidy", "One", SkillArchived))
+	entry := func() (at int64) {
+		t.Helper()
+		if err := s.db.QueryRow(`SELECT updated_at FROM library_items WHERE user_id=? AND id=?`, uid, read.ItemID).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	was := entry()
+	renamed, err := s.RenameHostedSkill(uid, "tidy", "neat", ref.Ref{}, ref.Ref{}, 0)
+	if err != nil || renamed.UpdatedAt != read.UpdatedAt || renamed.ItemID != read.ItemID {
+		t.Fatalf("renamed: %+v %v, read at %d", renamed, err, read.UpdatedAt)
+	}
+	if all, err := s.HostedSkillsFor(uid); err != nil || len(all) != 1 || all[0].UpdatedAt != read.UpdatedAt || all[0].Slug != "neat" {
+		t.Errorf("listed: %+v %v", all, err)
+	}
+	if now := entry(); now <= was {
+		t.Errorf("the library entry's time stayed %d", now)
+	}
+	// Another tab has it by its old name.
+	old := draftFixture("tidy", "Theirs", SkillArchived)
+	old.UpdatedAt = read.UpdatedAt
+	if _, err := s.SaveHostedSkill(uid, old); !errors.Is(err, ErrHostedChanged) {
+		t.Errorf("a save under the old name: %v", err)
+	}
+	if _, err := s.RenameHostedSkill(uid, "tidy", "tidier", ref.Ref{}, ref.Ref{}, read.UpdatedAt); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a rename from the old name: %v", err)
+	}
+	words := draftFixture("neat", "Two", "")
+	words.UpdatedAt = read.UpdatedAt
+	saved, err := s.SaveHostedSkill(uid, words)
+	if err != nil || !strings.Contains(saved.Content, "Two") || saved.UpdatedAt <= read.UpdatedAt {
+		t.Errorf("the words after the rename: %+v %v", saved, err)
+	}
+	// From there on the version guards the words as ever.
+	words.Content = strings.Replace(words.Content, "Two", "Three", 1)
+	if _, err := s.SaveHostedSkill(uid, words); !errors.Is(err, ErrHostedChanged) {
+		t.Errorf("saved on the version from before: %v", err)
+	}
+}
+
 // The words of a save go to machines only when its page shows that they do. Shown off and switched on since, that is
 // another version; shown on and switched off since, nothing goes anywhere and the answer says so.
 func TestASaveNeverPutsWordsOnMachinesItsPageShowsItOff(t *testing.T) {

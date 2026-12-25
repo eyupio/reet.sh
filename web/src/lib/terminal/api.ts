@@ -538,8 +538,8 @@ export type FolderProject = {
   copiedFrom?: string
   /** The GitHub repository the project was added from, as `owner/name`; absent for a folder added from a machine. */
   origin?: string
-  /** reet cloned it for one start (A repository from GitHub… in Start an agent or a Factory outcome) and removes it, with
-   *  its clone, once nothing uses it and nothing in the clone would be lost. Absent when false. */
+  /** reet cloned it for one start (A repository from GitHub… in Start an agent or a Factory outcome) and removes it once
+   *  nothing uses it: a clone on a machine only when nothing in it would be lost, a microVM with what is in it. Absent when false. */
   temporary?: boolean
   /** Why reet last left a temporary project and its clone in place, as a sentence; absent when it has not had to. */
   keptBecause?: string
@@ -924,19 +924,30 @@ export async function chatPreview(session: string, id: string, signal?: AbortSig
 }
 
 // Machine maintenance (Account → Maintenance). A scan reads finished sessions' worktrees; a clean removes the ones picked
-// from a scan, and only when the machine still finds nothing unsaved in them.
+// from a scan, and only when the machine still finds nothing unsaved in them. The microVMs are listed from what the
+// controller knows, and destroyed as on Machines.
 export type SweepStatus = 'safe' | 'review' | 'blocked' | 'unreachable' | 'gone'
 export type SweepItem = {
   sessionId: string; agentId: string; host: string; title: string; project: string; repo: string; run: string
   path: string; branch: string; endedAt: number; status: SweepStatus; changed: number; unpushed: number; reason?: string; removed?: boolean
 }
-export type WorktreeMaintenance = { enabled: boolean; intervalHours: number; minAgeDays: number; changedBy?: string }
-export type MaintenanceState = { worktrees: WorktreeMaintenance; lastRun: { at: number; removed: number; review: number; unreachable: number; failed: number } | null }
+export type MaintenanceTask = { enabled: boolean; intervalHours: number; minAgeDays: number; changedBy?: string }
+export type MaintenanceRun = { at: number; removed: number; review: number; unreachable: number; failed: number; /** Found by the first run, and left for the next. */ due?: number }
+export type MaintenanceState = { worktrees: MaintenanceTask; lastRun: MaintenanceRun | null; vms: MaintenanceTask; vmsLastRun: MaintenanceRun | null }
+/** A microVM that exists. `usedBy` is what uses it now, and `because` why it is still there when nothing does; `automatic` ones are the scheduled clean-up's to destroy in time. */
+export type MaintenanceVM = { id: string; name: string; host: string; hostId: string; state: 'running' | 'off' | 'away'; project: string; usedBy: string; because: string; lastUsed: number; diskBytes: number; automatic: boolean }
 export async function maintenanceState(signal?: AbortSignal): Promise<MaintenanceState> {
   return (await terminalRequest('/api/v2/maintenance', { signal: within(signal) })).json()
 }
-export async function setWorktreeMaintenance(change: Partial<Pick<WorktreeMaintenance, 'enabled' | 'intervalHours' | 'minAgeDays'>>, signal?: AbortSignal): Promise<MaintenanceState> {
-  return (await terminalRequest('/api/v2/maintenance/worktrees', { method: 'PUT', signal: within(signal), body: JSON.stringify(change) })).json()
+export async function maintenanceVMs(signal?: AbortSignal): Promise<MaintenanceVM[]> {
+  return (await (await terminalRequest('/api/v2/maintenance/vms', { signal: within(signal) })).json()).items
+}
+/** Destroys a microVM only while nothing uses it: one that came into use is refused with a 409 that says so. No limit of its own, as a copied folder's work is brought back first. */
+export async function destroyUnusedVM(id: string): Promise<void> {
+  await terminalRequest('/api/v2/sync/agents', { method: 'PATCH', body: JSON.stringify({ id, action: 'destroy', unused: true }) })
+}
+export async function setMaintenance(task: 'worktrees' | 'vms', change: Partial<Pick<MaintenanceTask, 'enabled' | 'intervalHours' | 'minAgeDays'>>, signal?: AbortSignal): Promise<MaintenanceState> {
+  return (await terminalRequest(`/api/v2/maintenance/${task}`, { method: 'PUT', signal: within(signal), body: JSON.stringify(change) })).json()
 }
 export async function scanWorktrees(minAgeDays: number, signal?: AbortSignal): Promise<{ items: SweepItem[]; more: boolean; minAgeDays: number }> {
   return (await terminalRequest('/api/v2/maintenance/worktrees/scan', { method: 'POST', signal, body: JSON.stringify({ minAgeDays }) })).json()

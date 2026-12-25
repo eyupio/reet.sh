@@ -61,7 +61,7 @@ type SyncAgent struct {
 	// opened; it is not a VM anywhere that lists or counts them.
 	GoneAt int64 `json:"goneAt,omitempty"`
 	// KeptAt is when a VM was shut down with its disk kept, in Unix milliseconds, because nothing used it and
-	// it held work that is on GitHub nowhere. KeptBecause is the sentence that says which, and KeptBytes what
+	// what it holds may still be wanted (a stopped pipeline's code, a copy's work). KeptBecause is the sentence that says which, and KeptBytes what
 	// its disk takes on its host, where the host said. All three are cleared when the VM is started again.
 	KeptAt      int64  `json:"keptAt,omitempty"`
 	KeptBecause string `json:"keptBecause,omitempty"`

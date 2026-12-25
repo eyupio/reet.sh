@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import ts from 'typescript'
 
 const source = ts.transpileModule(readFileSync(new URL('./vmHost.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
-const { vmHostOff, vmHostLine, vmHostMissing, vmHostDetail, vmAgentsLine, vmsOf, vmCount, sessionMachines, vmChoice } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
+const { vmHostOff, vmHostLine, vmHostMissing, vmHostDetail, vmAgentsLine, vmsOf, vmCount, vmEndWarning, sessionMachines, vmChoice } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
 
 const limits = { maxVMs: 2, cpus: 2, memoryMiB: 4096, diskGiB: 20 }
 const ago = at => `at ${at}`
@@ -13,6 +13,12 @@ test('a machine that reports nothing about VMs gets no line', () => {
   assert.equal(vmHostLine(undefined, ago), '')
   assert.deepEqual(vmHostMissing(undefined), [])
   assert.equal(vmHostDetail(undefined), '')
+})
+
+test('ending a session warns only when a live VM would go with it', () => {
+  const machines = [{ agentId: 'a1' }, { agentId: 'vm-1', parentId: 'a1' }, { agentId: 'vm-2', parentId: 'a1', gone: true }]
+  assert.match(vmEndWarning('vm-1', machines), /microVM.*push any work you want to keep/)
+  for (const id of ['a1', 'vm-2', 'unknown']) assert.equal(vmEndWarning(id, machines), '')
 })
 
 test('a machine that sends no report has VMs off, when its reet has VMs at all', () => {

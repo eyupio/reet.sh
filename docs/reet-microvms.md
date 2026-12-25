@@ -2,8 +2,8 @@
 
 An agent session can run in a **reet microVM**: a virtual machine on one of your machines, started for that session
 from the machine's template. The session's code is cloned from GitHub inside it, or copied from the project's folder
-on the machine. Nothing else of the machine's own files is shared into the VM. When its sessions are done reet destroys it, unless its clone holds work that is not on
-GitHub yet: [that VM is kept](#a-vm-that-holds-work-is-kept).
+on the machine. Nothing else of the machine's own files is shared into the VM. It is for that one thing: when its
+sessions are done reet [destroys it](#a-vm-ends-when-its-work-is-done), with anything in it that is not on GitHub.
 
 Running VMs is off on every machine until its owner turns it on, on the machine. Nothing in reet's web pages can
 turn it on.
@@ -105,6 +105,8 @@ pull request. Without a sign-in for its agent, the agent in a VM starts signed o
   reasons, or **VMs off** with **How to turn on**. A machine that is not on Linux says **No VMs: they need Linux**.
   A machine with terminal access off, or running a reet from before VMs, says nothing. The card also lists the
   machine's VMs, each with **Destroy…**, and one that is kept or not answering with **Start it again**.
+- **Account → Maintenance** lists every VM on all your machines, with what uses it or why it is still there, and
+  destroys the ones you pick ([machine maintenance](machine-maintenance.md#microvms)).
 - **Start an agent**, Home's launch bar, the planning board and its composer, and the desks. On a machine that can run
   VMs, **Runs** offers **In a reet microVM** and **On the machine**, with the VM chosen first. A project with a GitHub
   remote, or a folder on the machine, can go in a VM. After **Start an agent**, the session's page shows the VM, the
@@ -178,8 +180,8 @@ page, with:
 
 **Destroy…** on Machines and **Remove from reet** on the project do the same bring first for a copied VM, and refuse,
 with the reason and what to fix, when the work cannot come back (`reet could not bring the work back to FOLDER: REASON.
-Fix that, then try again.`). A VM whose work could not be read is kept; start it again on Machines to look at it. This
-rule is the same as for [a VM that holds work](#a-vm-that-holds-work-is-kept).
+Fix that, then try again.`). A VM whose work could not be read is kept; start it again on Machines to look at it. See
+[a VM that is kept](#a-vm-that-is-kept).
 
 If the work still cannot come back, for example because the VM never writes it, the refusal comes with a second
 choice: **Destroy and lose its work** on Machines, or **Remove and lose its work** on the project. It asks once more,
@@ -248,18 +250,32 @@ What ends the VM is the same as for an agent: when no session or terminal uses i
 copy's work back first and keeps it if that fails. An empty VM holds nothing to bring back and is simply removed when
 nothing uses it.
 
-## A VM that holds work is kept
+## A VM ends when its work is done
 
-reet never destroys a VM whose clone has work that is not on GitHub: commits that were not pushed, or changes that
-were not committed. The project says why it stayed.
+reet looks at its VMs every five minutes. One that nothing has used for two looks is destroyed, disk and all: no
+session or terminal runs on it, no pipeline works in it and no start is on its way to it. **Commits that were not
+pushed and changes that were not committed go with it**, and it cannot be undone, so push what you want to keep before
+the last session ends. Ending a session on a VM says so first. A VM you started again yourself is given 30 minutes for
+a session to begin.
 
-Once such a VM has had no session and no terminal for about 30 minutes, reet shuts it down and keeps its disk, so it
-stops using the machine's memory and one of its VM places. On **Machines** its row says **kept**, with the disk's
-size and the reason, and has two buttons:
+These are not destroyed that way:
+
+- **A copied folder's VM.** Its work is [brought back](#work-that-comes-back) first, and the VM is kept if that fails.
+- **A Factory pipeline that stopped and can still be tried again.** After 30 minutes its VM is shut down and its disk
+  kept, so **Try again** finds the code as it was. It goes when the outcome is put away.
+- **A project you pressed Keep on**, and a VM made by hand. Those are yours to destroy.
+
+Under this rule is a [scheduled clean-up](machine-maintenance.md#microvms), which destroys what was left behind and has
+not been used for 7 days, a stopped pipeline's VM included.
+
+## A VM that is kept
+
+A kept VM is shut down with its disk, so it stops using the machine's memory and one of its VM places. On **Machines**
+its row says **kept**, with the disk's size and the reason, and has two buttons:
 
 - **Start it again** boots it from its disk, with the same name and the sign-ins the machine hands every VM. Its
   project and its clone are as they were, so the work can be pushed. It counts towards the machine's limit again.
-- **Destroy…** deletes the disk and the work on it. Only you do that: reet never destroys a kept VM.
+- **Destroy…** deletes the disk and the work on it.
 
 Starting a session on a kept VM starts it again too: **Continue** on a session that ran there, a backlog item for
 its project, a session Gaffer starts, or a run of projects with one in the VM. reet boots the VM, waits for it, then
@@ -317,7 +333,7 @@ GitHub) is on a machine that can host VMs, and it is on the machine unless you c
 gives each pipeline a VM of its own, made when its first stage starts and kept for its later stages, so pipelines do not
 share a disk or an installed tool. A plan with more pipelines than the machine has free places is refused at approval,
 and so is one with a merge stage when the machine hands its VMs no `GH_TOKEN`. A pipeline's VM is kept while the
-pipeline is at work, then destroyed by the rule above, and kept if its clone holds work that is not on GitHub.
+pipeline is at work, then destroyed by [the rule above](#a-vm-ends-when-its-work-is-done), with anything in its clone that is not on GitHub.
 Outcomes started from a work order or over MCP run on the machine.
 
 ## Fenced VMs

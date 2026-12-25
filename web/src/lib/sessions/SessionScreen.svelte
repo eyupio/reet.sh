@@ -13,6 +13,7 @@
   import { fleetCards, stateWord, type FleetCard } from '../home'
   import { HELD_SENTENCE, STOPPED_LINE, heldWork, sessionStatus, stoppedWaiting } from '../sessionStatus'
   import type { RunMember } from '../projects'
+  import { vmEndWarning } from '../vmHost'
   import { chatWay, headerMeta, offlineSentence, switchModeState, switchWhy, terminalWay, worktreeTargetOf } from '../sessions'
   import { toolName } from '../agentLaunch'
   import { usageUpdateNote } from '../chatUsage'
@@ -560,7 +561,7 @@
           <section class="panel-section danger-zone">
             <div class="section-heading">
               <h3>End session</h3>
-              <p>This stops the shell and its running jobs. The worktree and its branch stay on the machine.</p>
+              <p>This stops the shell and its running jobs. {vmEndWarning(session.agentId, machines) || 'The worktree and its branch stay on the machine.'}</p>
             </div>
             <div class="control-row">
               {#if terminalArchivable(session.state)}<button type="button" class="tool-action" disabled={busy} onclick={() => act('archive')}><TerminalIcon name="history" />Remove from history…</button>{/if}

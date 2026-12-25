@@ -61,6 +61,12 @@ export function vmsOf(vms: readonly { id: string; host: string; parentId?: strin
   return (vms ?? []).filter(vm => vm.parentId === hostId).map(vm => ({ id: vm.id, name: vm.host.split('.')[0], ...(vm.keptAt ? { kept: { because: vm.keptBecause ?? '', bytes: vm.keptBytes ?? 0 } } : vm.lastSeen !== undefined && vm.lastSeen < quietSince ? { down: true as const } : {}) })).sort((a, b) => a.name.localeCompare(b.name))
 }
 
+/** Said before a session is ended: one in a VM may lose what was not pushed. '' for a session on a machine itself. */
+export function vmEndWarning(agentId: string, machines: readonly { agentId: string; parentId?: string; gone?: boolean }[]): string {
+  const vm = machines.find(m => m.agentId === agentId)
+  return vm?.parentId && !vm.gone ? 'It runs in a reet microVM, which reet may destroy once nothing uses it: push any work you want to keep first.' : ''
+}
+
 export function vmCount(n: number): string {
   return n === 1 ? '1 VM' : `${n} VMs`
 }

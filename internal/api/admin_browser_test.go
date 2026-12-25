@@ -28,6 +28,7 @@ func browserOnlyAdminRoutes(member int64) []adminRoute {
 		{"PATCH", "/api/admin/settings", `{}`},
 		{"PUT", "/api/v2/settings/yolo", `{}`},
 		{"PUT", "/api/v2/maintenance/worktrees", `{}`},
+		{"PUT", "/api/v2/maintenance/vms", `{}`},
 		{"PUT", "/api/v2/settings/branch-prune", `{}`},
 		{"PUT", "/api/v2/settings/software-mirror", `{}`},
 		{"POST", "/api/v2/settings/software-mirror/cache", `{}`},

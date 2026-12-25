@@ -148,13 +148,15 @@ func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		ID, Action  string
 		DiscardWork bool `json:"discard_work"`
+		// Unused has a destroy leave a VM that something uses.
+		Unused bool `json:"unused"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
 	if in.Action == "destroy" {
 		// It makes a machine act, so it takes what a terminal takes: a signed-in browser, not a token.
-		s.featureAccess(vmAccessWords, func(w http.ResponseWriter, r *http.Request) { s.destroyVM(w, r, in.ID, in.DiscardWork) })(w, r)
+		s.featureAccess(vmAccessWords, func(w http.ResponseWriter, r *http.Request) { s.destroyVM(w, r, in.ID, in.DiscardWork, in.Unused) })(w, r)
 		return
 	}
 	if in.Action == "start" {
@@ -226,13 +228,25 @@ func (s *server) vmHostOf(uid int64, id string) (vm, host store.SyncAgent, ok bo
 // only when the host says the VM is gone: a record with no VM is
 // harmless and can be asked about again, and a VM with no record could be
 // removed by nobody from here. With discard, the person chose to lose the work of a copy that a bring failed to bring
-// back (mayLoseWork).
-func (s *server) destroyVM(w http.ResponseWriter, r *http.Request, id string, discard bool) {
+// back (mayLoseWork). With unused, a VM that something uses is left, and nothing starts on it meanwhile.
+func (s *server) destroyVM(w http.ResponseWriter, r *http.Request, id string, discard, unused bool) {
 	uid := s.uid(r)
 	vm, host, ok := s.vmHostOf(uid, id)
 	if !ok {
 		writeErr(w, 400, "Only a VM can be destroyed from here.")
 		return
+	}
+	if unused {
+		defer endingVM(id)()
+		used, err := s.vmCameIntoUse(uid, id)
+		if err != nil {
+			writeErr(w, 500, "reet could not read what uses it just now, so nothing was destroyed. Try again.")
+			return
+		}
+		if used != "" {
+			writeErr(w, 409, used)
+			return
+		}
 	}
 	// A VM is named NAME.HOST, and its host knows it as NAME.
 	name, _, _ := strings.Cut(vm.Host, ".")
@@ -370,7 +384,7 @@ func (s *server) startVMAgain(w http.ResponseWriter, r *http.Request, id string)
 		return
 	}
 	s.clearVMKept(uid, vm, host)
-	vmUsed(id)
+	s.vmStartedAgain(uid, id, time.Now())
 	s.eventRequest(r, "vm-start", "", map[string]string{"agent": id, "vm": name, "host": host.Host})
 	s.syncState(w, r)
 }
@@ -414,6 +428,12 @@ func (s *server) wakeKeptVM(ctx context.Context, uid int64, id string) string {
 	vmUsed(id)
 	s.event(uid, "ui", "vm-start", "", map[string]string{"agent": id, "vm": name, "host": host.Host, "because": "a session was started on it"})
 	return ""
+}
+
+// vmWaking reports whether the kept VM id is being started again for a session.
+func (s *server) vmWaking(id string) bool {
+	lock, ok := s.vmWakes.Load(id)
+	return ok && len(lock.(chan struct{})) > 0
 }
 
 // workIsBack is why host's VM name is not started again: its work came back, and what is done there next would not

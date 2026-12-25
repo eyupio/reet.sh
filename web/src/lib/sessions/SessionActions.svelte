@@ -8,6 +8,7 @@
   import AddToDeskDialog from '../desks/AddToDeskDialog.svelte'
   import { hostLabel } from '../projects'
   import { offlineSentence, tabFromMenu, worktreeTargetOf } from '../sessions'
+  import { vmEndWarning } from '../vmHost'
   import { terminalArchivable, terminalArchiveBody, archiveTerminal, discardWorktreeBody, unreachableWorktreeBody, endTerminal, type UnsavedWorktree, renameTerminal, sessionHref, terminalClosed, TerminalError, validTerminalTitle,
     type TerminalMachine, type TerminalSession } from '../terminal/api'
 
@@ -21,7 +22,7 @@
     /** The agent ids whose machine is not reporting now. */
     offline: ReadonlySet<string>
     /** The machines' terminal records, so a session server turned off disables the actions it would refuse. */
-    terminals?: Pick<TerminalMachine, 'agentId' | 'serverEnabled'>[]
+    terminals?: Pick<TerminalMachine, 'agentId' | 'serverEnabled' | 'parentId' | 'gone'>[]
     /** The profile's choice for a session that ends: remove it from history too. */
     removeDefault?: boolean
     /** The profile's choice for a Factory outcome whose session is ended; the system default when unset. */
@@ -183,7 +184,8 @@
 {#if action?.kind === 'rename'}
   <ConfirmDialog title="Rename session" body="Only the display name changes. The running shell stays the same." confirmLabel="Save name" onconfirm={() => void perform()} oncancel={cancel}><label class="field">Session name<input bind:value={rename} maxlength="80" required /></label></ConfirmDialog>
 {:else if action?.kind === 'end'}
-  <ConfirmDialog title={`End ${action.item.title}?`} body={`${warning ? `${warning} ` : ''}This stops the shell and its running jobs. If the machine is offline, the request stays pending until it reconnects.`} confirmLabel="End session" danger onconfirm={() => void perform()} oncancel={cancel}>
+  {@const inVM = vmEndWarning(action.item.agentId, terminals)}
+  <ConfirmDialog title={`End ${action.item.title}?`} body={`${warning ? `${warning} ` : ''}This stops the shell and its running jobs. ${inVM ? `${inVM} ` : ''}If the machine is offline, the request stays pending until it reconnects.`} confirmLabel="End session" danger onconfirm={() => void perform()} oncancel={cancel}>
     <label class="option"><input type="checkbox" bind:checked={removeOnEnd} disabled={endKeys.has(action.item.id) || action.item.state === 'end_requested'} /><span>Remove from history when this session ends</span></label>
     {#if factoryMember}
       <fieldset class="factory-end" disabled={endKeys.has(action.item.id)}>

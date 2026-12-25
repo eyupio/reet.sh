@@ -465,12 +465,12 @@ func TestAVMWhoseSessionsCannotBeReadIsKept(t *testing.T) {
 		f.vmAnswers(cleanClone(), terminalproto.VMEndResult{})
 		f.refusedOn(t, vm.ID)
 		f.writes(t, torn, vm.ID)
-		f.srv.s.sweepTemporaryProjects(later())
+		f.idleTwice(t)
 		if sent := f.vmEndsSent(); len(sent) != 0 {
 			t.Fatalf("its host was asked %+v", sent)
 		}
 		f.writes(t, whole, vm.ID)
-		f.srv.s.sweepTemporaryProjects(later())
+		f.idleTwice(t)
 		if sent := f.vmEndsSent(); len(sent) != 1 {
 			t.Fatalf("its host was asked %+v", sent)
 		}
@@ -518,25 +518,11 @@ func TestARefusedStartDoesNotHurryTheCleanUpOfItsVM(t *testing.T) {
 		f.refusedOn(t, vm.ID)
 		f.srv.s.sweepTemporaryProjects(later().Add(temporaryGrace))
 		if sent := f.vmEndsSent(); len(sent) != 0 {
-			t.Fatalf("shut down at the first look after it was used: %+v", sent)
+			t.Fatalf("destroyed at the first look after it was used: %+v", sent)
 		}
-		f.srv.s.sweepTemporaryProjects(later().Add(2 * temporaryGrace))
+		f.srv.s.sweepTemporaryProjects(later().Add(temporaryGrace + time5))
 		if sent := f.vmEndsSent(); len(sent) != 1 {
-			t.Fatalf("not shut down after the whole wait: %+v", f.sentRequests())
-		}
-	})
-	t.Run("while its clone is looked at", func(t *testing.T) {
-		f, vm, _ := vmHoldingWork(t, vmEndCaps(), terminalproto.VMEndResult{})
-		f.srv.s.sweepTemporaryProjects(later())
-		f.answering(func(body terminalproto.Body) terminalproto.Body {
-			if _, ok := body.(terminalproto.VMEnd); !ok {
-				f.refusedOn(t, vm.ID)
-			}
-			return cleanClone()
-		})
-		f.srv.s.sweepTemporaryProjects(later().Add(temporaryGrace))
-		if sent := f.vmEndsSent(); len(sent) != 0 {
-			t.Fatalf("ended on a look from before it was used: %+v", sent)
+			t.Fatalf("not destroyed at the second: %+v", f.sentRequests())
 		}
 	})
 	t.Run("one whose making never finished", func(t *testing.T) {

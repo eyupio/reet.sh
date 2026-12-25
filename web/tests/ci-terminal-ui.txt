@@ -34,6 +34,7 @@ admin-email
 admin-notifications
 admin-backups
 admin-settings
+account-maintenance
 admin-activity
 admin-system-skills
 account-sessions

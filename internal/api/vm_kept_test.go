@@ -15,6 +15,7 @@ import (
 // time5 is the time between two looks.
 const time5 = 5 * time.Minute
 
+// What a controller from before finished VMs were destroyed said of one that held work.
 const (
 	vmKeptBecause   = "The clone on vm-1.studio is kept: it holds work that isn't on GitHub."
 	vmKeptOnProject = vmKeptBecause + " reet shut vm-1 down and kept its disk. Start it again on Machines."
@@ -44,17 +45,46 @@ func vmHoldingWork(t *testing.T, host terminalproto.Capabilities, end terminalpr
 	return f, vm, p
 }
 
-// keptVM is that VM once its host has shut it down: its own agent went with it.
+// keptVM is that VM shut down with its work, as a controller from before finished VMs were destroyed left it.
 func keptVM(t *testing.T, host terminalproto.Capabilities) (*browseAPI, store.SyncAgent, store.FolderProject) {
 	t.Helper()
 	f, vm, p := vmHoldingWork(t, host, terminalproto.VMEndResult{DiskBytes: 1 << 30})
-	f.srv.s.sweepTemporaryProjects(later())
-	f.srv.s.sweepTemporaryProjects(later().Add(temporaryGrace))
-	if got := f.vmRecord(t, vm.ID); got.KeptAt == 0 {
-		t.Fatalf("the VM was not kept: %+v, asked %+v", got, f.sentRequests())
+	if err := f.st.MarkVMKept(f.uid, vm.ID, vmKeptBecause, 1<<30, time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.SetFolderProjectKeptFor(f.uid, p.ID, vmKeptOnProject); err != nil {
+		t.Fatal(err)
 	}
 	f.peers[vm.ID].Close()
+	<-f.peers[vm.ID].Done()
 	return f, vm, p
+}
+
+// stoppedPipeline saves an outcome whose one pipeline worked in p's VM and stopped, so it can be tried again there.
+func (f *browseAPI) stoppedPipeline(t *testing.T, p store.FolderProject) store.GafferOutcome {
+	t.Helper()
+	// The controller's own pass would follow it, and this one is to stay as it is.
+	f.srv.s.gafferProviders.Close()
+	o, err := f.st.CreateGafferOutcomeFor(f.uid, store.GafferOutcome{Objective: "Ship it", EachInVM: true, ProjectID: "elsewhere", AgentID: f.agent,
+		Sessions: []store.GafferOutcomeSession{{Key: "a", Title: "Part", Prompt: "Do it.", VM: &store.GafferPipelineVM{ProjectID: p.ID, State: "ready"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err = f.st.UpdateGafferOutcomeFor(f.uid, o.ID, o.Revision, func(o *store.GafferOutcome) bool {
+		o.State, o.Sessions[0].State = "started", "failed"
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return o
+}
+
+// vmToRetry is a connected VM on studio whose pipeline stopped, with nothing using it.
+func vmToRetry(t *testing.T, end terminalproto.VMEndResult) (*browseAPI, store.SyncAgent, store.FolderProject, store.GafferOutcome) {
+	t.Helper()
+	f, vm, p := vmHoldingWork(t, vmEndCaps(), end)
+	return f, vm, p, f.stoppedPipeline(t, p)
 }
 
 func (f *browseAPI) vmRecord(t *testing.T, id string) store.SyncAgent {
@@ -81,50 +111,47 @@ func (f *browseAPI) vmMakesSent() []terminalproto.VMMake {
 	return out
 }
 
-// A VM nothing has used for a while, whose clone holds work, is shut down on
-// its host with its disk kept: it gives its place back and loses nothing.
-func TestTheSweepShutsDownAndKeepsAVMWhoseCloneHoldsWork(t *testing.T) {
-	f, vm, p := vmHoldingWork(t, vmEndCaps(), terminalproto.VMEndResult{DiskBytes: 1 << 30})
+// A VM whose pipeline can still be tried again gives its place back and keeps its disk; once the outcome is put away,
+// nothing can start in it again and it is destroyed.
+func TestTheSweepKeepsAStoppedPipelinesVMUntilItsOutcomeIsPutAway(t *testing.T) {
+	f, vm, p, o := vmToRetry(t, terminalproto.VMEndResult{DiskBytes: 1 << 30})
 	f.srv.s.sweepTemporaryProjects(later())
-	// The first look only starts the wait: someone who stopped to think still has their VM.
+	f.srv.s.sweepTemporaryProjects(later().Add(time5))
+	// Someone who stopped to think still has their VM.
 	if sent := f.vmEndsSent(); len(sent) != 0 || f.vmRecord(t, vm.ID).KeptAt != 0 {
-		t.Fatalf("shut down at the first look: %+v", sent)
+		t.Fatalf("shut down before the whole wait: %+v", sent)
 	}
 	f.srv.s.sweepTemporaryProjects(later().Add(temporaryGrace))
 	if sent := f.vmEndsSent(); len(sent) != 1 || sent[0] != (terminalproto.VMEnd{Name: "vm-1", Keep: true}) {
 		t.Fatalf("the host was asked %+v", f.sentRequests())
 	}
-	if got := f.vmRecord(t, vm.ID); got.KeptAt == 0 || got.KeptBecause != vmKeptBecause || got.KeptBytes != 1<<30 || got.GoneAt != 0 {
+	if got := f.vmRecord(t, vm.ID); got.KeptAt == 0 || got.KeptBecause != vmKeptToRetry || got.KeptBytes != 1<<30 || got.GoneAt != 0 {
 		t.Fatalf("the VM's record: %+v", got)
 	}
-	if got, err := f.st.FolderProjectFor(f.uid, p.ID); err != nil || got.KeptBecause != vmKeptOnProject {
+	if got, err := f.st.FolderProjectFor(f.uid, p.ID); err != nil || got.KeptBecause != vmKeptToRetry+" reet shut vm-1 down and kept its disk for that." {
 		t.Fatalf("the project says %q, %v", got.KeptBecause, err)
 	}
 	rows := projectEvents(t, f.st, f.uid, "vm-keep")
-	if len(rows) != 1 || rows[0]["vm"] != "vm-1" || rows[0]["host"] != "studio" || rows[0]["agent"] != vm.ID || rows[0]["because"] != vmKeptBecause {
+	if len(rows) != 1 || rows[0]["vm"] != "vm-1" || rows[0]["host"] != "studio" || rows[0]["agent"] != vm.ID || rows[0]["because"] != vmKeptToRetry {
 		t.Fatalf("the record of it: %v", rows)
 	}
-	if len(projectEvents(t, f.st, f.uid, "vm-destroy")) != 0 || len(f.enrolled(t)) != 2 {
-		t.Fatal("a VM that holds work was destroyed")
+	f.peers[vm.ID].Close()
+	<-f.peers[vm.ID].Done()
+	f.srv.s.sweepTemporaryProjects(later().Add(3 * temporaryGrace))
+	if len(projectEvents(t, f.st, f.uid, "vm-destroy")) != 0 {
+		t.Fatal("destroyed while its pipeline can still be tried again")
 	}
-}
-
-// Busy, timed out, failed, denied: the VM did not say what its clone holds,
-// so it is left running and asked again.
-func TestTheSweepLeavesAVMRunningWhenItCannotAskAboutItsClone(t *testing.T) {
-	for _, reason := range []terminalproto.RepoCloneReason{terminalproto.RepoCloneBusy, terminalproto.RepoCloneTimedOut, terminalproto.RepoCloneFailed, terminalproto.RepoCloneDenied} {
-		f, vm, _ := vmHoldingWork(t, vmEndCaps(), terminalproto.VMEndResult{})
-		f.vmAnswers(terminalproto.RepoCloneState{Reason: reason}, terminalproto.VMEndResult{})
-		f.srv.s.sweepTemporaryProjects(later())
-		f.srv.s.sweepTemporaryProjects(later().Add(temporaryGrace))
-		if sent := f.vmEndsSent(); len(sent) != 0 || f.vmRecord(t, vm.ID).KeptAt != 0 {
-			t.Fatalf("%s: the host was asked %+v", reason, sent)
-		}
+	if _, err := f.st.UpdateGafferOutcomeFor(f.uid, o.ID, o.Revision, func(o *store.GafferOutcome) bool { o.ArchivedAt = 1; return true }); err != nil {
+		t.Fatal(err)
+	}
+	f.srv.s.sweepTemporaryProjects(later().Add(3*temporaryGrace + time5))
+	if sent := f.vmEndsSent(); len(sent) != 2 || sent[1] != (terminalproto.VMEnd{Name: "vm-1"}) || len(f.enrolled(t)) != 1 {
+		t.Fatalf("once it was put away the host was asked %+v", sent)
 	}
 }
 
 // The wait is from when the VM was last seen in use, not from when it was made.
-func TestTheSweepDoesNotKeepAVMThatWasJustUsed(t *testing.T) {
+func TestTheSweepDoesNotEndAVMThatWasJustUsed(t *testing.T) {
 	f, vm, _ := vmHoldingWork(t, vmEndCaps(), terminalproto.VMEndResult{})
 	f.srv.s.sweepTemporaryProjects(later())
 	other, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: vm.ID, Dir: browseTestHome + "/elsewhere"})
@@ -137,34 +164,17 @@ func TestTheSweepDoesNotKeepAVMThatWasJustUsed(t *testing.T) {
 	}
 	f.srv.s.sweepTemporaryProjects(later().Add(temporaryGrace + time5))
 	if sent := f.vmEndsSent(); len(sent) != 0 {
-		t.Fatalf("shut down %s after it was last used: %+v", time5, sent)
+		t.Fatalf("destroyed at the first look after it was last used: %+v", sent)
 	}
-	f.srv.s.sweepTemporaryProjects(later().Add(2*temporaryGrace + time5))
+	f.srv.s.sweepTemporaryProjects(later().Add(temporaryGrace + 2*time5))
 	if sent := f.vmEndsSent(); len(sent) != 1 {
-		t.Fatalf("never shut down: %+v", f.sentRequests())
-	}
-}
-
-// A session started while the VM was asked about its clone keeps its VM.
-func TestTheSweepLooksAgainBeforeItShutsAVMDown(t *testing.T) {
-	f, vm, _ := vmHoldingWork(t, vmEndCaps(), terminalproto.VMEndResult{})
-	f.srv.s.sweepTemporaryProjects(later())
-	f.answering(func(body terminalproto.Body) terminalproto.Body {
-		if _, ok := body.(terminalproto.VMEnd); ok {
-			return terminalproto.VMEndResult{}
-		}
-		f.openSession(t, vm.ID, browseTestHome+"/elsewhere", terminalproto.Running, "")
-		return unpushedClone()
-	})
-	f.srv.s.sweepTemporaryProjects(later().Add(temporaryGrace))
-	if sent := f.vmEndsSent(); len(sent) != 0 || f.vmRecord(t, vm.ID).KeptAt != 0 {
-		t.Fatalf("a VM with a session on it was shut down: %+v", sent)
+		t.Fatalf("never destroyed: %+v", f.sentRequests())
 	}
 }
 
 func TestAVMStaysAsItIsWhenItsHostDoesNotShutItDown(t *testing.T) {
 	for _, end := range []terminalproto.VMEndResult{{Reason: terminalproto.VMMakeBusy}, {Reason: terminalproto.VMMakeDenied}, {Reason: terminalproto.VMMakeFailed, Detail: "vm-1 would not stop."}} {
-		f, vm, p := vmHoldingWork(t, vmEndCaps(), end)
+		f, vm, p, _ := vmToRetry(t, end)
 		f.srv.s.sweepTemporaryProjects(later())
 		f.srv.s.sweepTemporaryProjects(later().Add(temporaryGrace))
 		if sent := f.vmEndsSent(); len(sent) != 1 {
@@ -173,7 +183,7 @@ func TestAVMStaysAsItIsWhenItsHostDoesNotShutItDown(t *testing.T) {
 		if got := f.vmRecord(t, vm.ID); got.KeptAt != 0 {
 			t.Fatalf("%s: called kept: %+v", end.Reason, got)
 		}
-		if got, _ := f.st.FolderProjectFor(f.uid, p.ID); got.KeptBecause != vmKeptBecause {
+		if got, _ := f.st.FolderProjectFor(f.uid, p.ID); got.KeptBecause != "" {
 			t.Fatalf("%s: the project says %q", end.Reason, got.KeptBecause)
 		}
 	}
@@ -183,7 +193,7 @@ func TestAVMStaysAsItIsWhenItsHostDoesNotShutItDown(t *testing.T) {
 // recorded as kept, so that it can be started again; one that turns out to
 // run is no longer called kept at the next look.
 func TestAVMWhoseHostDidNotSayIsKeptUntilItIsSeenRunning(t *testing.T) {
-	f, vm, _ := vmHoldingWork(t, vmEndCaps(), terminalproto.VMEndResult{Reason: terminalproto.VMMakeTimedOut})
+	f, vm, _, _ := vmToRetry(t, terminalproto.VMEndResult{Reason: terminalproto.VMMakeTimedOut})
 	f.srv.s.sweepTemporaryProjects(later())
 	f.srv.s.sweepTemporaryProjects(later().Add(temporaryGrace))
 	if got := f.vmRecord(t, vm.ID); got.KeptAt == 0 || got.KeptBytes != 0 {
@@ -212,13 +222,20 @@ func TestAKeptVMIsStartedAgain(t *testing.T) {
 	if len(rows) != 1 || rows[0]["vm"] != "vm-1" || rows[0]["host"] != "studio" || rows[0]["agent"] != vm.ID {
 		t.Fatalf("the record of it: %v", rows)
 	}
-	// Started again, it has the whole wait before it is shut down again.
+	// The session it was started for may be a while in coming, and what the VM holds goes with it: it has the wait of a
+	// new VM, and is then finished with like any other.
 	f.connect(t, vm.ID, cloneRemoveCaps())
 	f.vmAnswers(unpushedClone(), terminalproto.VMEndResult{})
-	before := len(f.vmEndsSent())
-	f.srv.s.sweepTemporaryProjects(later().Add(temporaryGrace + time5))
-	if len(f.vmEndsSent()) != before {
-		t.Fatal("shut down again at the next look")
+	f.writes(t, `UPDATE folder_projects SET created_at=1`)
+	for _, after := range []time.Duration{time5, 2 * time5, temporaryGrace - time.Minute} {
+		f.srv.s.sweepTemporaryProjects(time.Now().Add(after))
+	}
+	if sent := f.vmEndsSent(); len(sent) != 0 {
+		t.Fatalf("ended before a session could start in it: %+v", sent)
+	}
+	f.srv.s.sweepTemporaryProjects(time.Now().Add(temporaryGrace + time.Minute))
+	if sent := f.vmEndsSent(); len(sent) != 1 || sent[0] != (terminalproto.VMEnd{Name: "vm-1"}) {
+		t.Fatalf("never destroyed: %+v", sent)
 	}
 }
 
@@ -268,7 +285,8 @@ func TestAKeptVMThatCannotBeStartedSaysWhy(t *testing.T) {
 	}
 }
 
-// Only the person destroys a kept VM, and they still can.
+// A VM kept before finished ones were destroyed was promised its disk: the five-minute look leaves it, and a person can
+// destroy it.
 func TestAKeptVMIsStillDestroyedByAPerson(t *testing.T) {
 	f, vm, _ := keptVM(t, vmAgainCaps())
 	f.srv.s.sweepTemporaryProjects(later().Add(3 * temporaryGrace))
@@ -295,29 +313,11 @@ func TestASessionBetweenTwoLooksStartsTheWaitAgain(t *testing.T) {
 	f.openSession(t, vm.ID, browseTestHome+"/elsewhere", terminalproto.Ended, "")
 	f.srv.s.sweepTemporaryProjects(later().Add(temporaryGrace))
 	if sent := f.vmEndsSent(); len(sent) != 0 {
-		t.Fatalf("shut down straight after a session on it: %+v", sent)
+		t.Fatalf("destroyed straight after a session on it: %+v", sent)
 	}
-	f.srv.s.sweepTemporaryProjects(later().Add(2 * temporaryGrace))
-	if sent := f.vmEndsSent(); len(sent) != 1 {
-		t.Fatalf("never shut down: %+v", f.sentRequests())
-	}
-}
-
-// A VM that was away is not idle for the time it was away: started again by hand, it has the whole wait.
-func TestAVMThatWasAwayHasTheWholeWaitWhenItIsBack(t *testing.T) {
-	f, vm, _ := vmHoldingWork(t, vmEndCaps(), terminalproto.VMEndResult{})
-	f.srv.s.sweepTemporaryProjects(later())
-	f.peers[vm.ID].Close()
-	<-f.peers[vm.ID].Done()
-	f.srv.s.sweepTemporaryProjects(later().Add(time5))
-	f.connect(t, vm.ID, cloneRemoveCaps())
 	f.srv.s.sweepTemporaryProjects(later().Add(temporaryGrace + time5))
-	if sent := f.vmEndsSent(); len(sent) != 0 {
-		t.Fatalf("shut down as soon as it was back: %+v", sent)
-	}
-	f.srv.s.sweepTemporaryProjects(later().Add(2*temporaryGrace + time5))
 	if sent := f.vmEndsSent(); len(sent) != 1 {
-		t.Fatalf("never shut down: %+v", f.sentRequests())
+		t.Fatalf("never destroyed: %+v", f.sentRequests())
 	}
 }
 

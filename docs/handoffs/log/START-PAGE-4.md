@@ -87,7 +87,7 @@ Still open, for a person who uses reet.
 Checked: an independent review of each task and of the whole, the findings fixed, nearly all with a test that failed first. `npm run check`.
 The whole Go suite with the race detector, on `f04c295c`.
 
-SUITES: to be filled in by the controller.
+All browser suites run in the checks of the pull request.
 
 Tried on 25 December 2026, on `a9be2bd3`, against a real server, a real machine process and the relay, on one computer, in Chromium: 30 agent
 starts, no agent twice, every prompt and every queued message once and in order. A folder and a clone, terminal and chat; the page closed

@@ -59,7 +59,7 @@
 | File | What it is for |
 | --- | --- |
 | `web/src/lib/terminal/TerminalForm.svelte` (new) | The New terminal page of Sessions: its fields, moved out of `TerminalWorkspace`, its post and what it says when that fails |
-| `web/src/lib/terminal/starts.ts` | `terminalAsk`, `definite`, `LOST_TERMINAL`, `emptyVM`, `showsSteps`; `readyLine` for a shell |
+| `web/src/lib/terminal/starts.ts` | `terminalAsk`, `definite`, `LOST_TERMINAL`, `showsSteps`; `readyLine` for a shell |
 | `web/src/lib/terminal/api.ts` | `StartAsk.empty`, sent by `postStart` |
 | `web/src/lib/terminal/appearance.ts` | `terminalPaint`, moved out of `StartSteps` |
 | `StartSteps`, `StartDetails`, `StartReady` | A shell's words; `StartReady` in the terminal's colours, with ✕ |
@@ -76,7 +76,6 @@
 
 **Interfaces:**
 - Produces: `StartAsk` gains `empty?: boolean`, and `postStart` sends it only when true.
-- Produces in `starts.ts`: `emptyVM(start: SessionStart): boolean`, a start in a new VM with neither `repo` nor `from`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -87,15 +86,11 @@
 ```js
 assert.equal(readyLine(shell({ where: 'machine', steps: ['machine', 'shell'], took: 1000 })), 'Ready in 1 s. The terminal.')
 assert.equal(readyLine(shell({ where: 'vm', steps: ['machine', 'code', 'shell'], took: 48000 })), 'Ready in 48 s. microVM, code and the terminal.')
-assert.equal(emptyVM(shell({ where: 'vm' })), true)
-assert.equal(emptyVM(shell({ where: 'vm', repo: 'acme/site', from: 'github' })), false)
-assert.equal(emptyVM(shell({ where: 'vm', from: 'folder' })), false)
-assert.equal(emptyVM(shell({ where: 'machine' })), false)
 ```
 
 `shell` is a small maker in the test, from the file's own start fixture with `tool: ''`.
 
-`start-page`, in the block that has `await see('shell')`: the running foot is the one in the table; a failed shell's foot begins "Your choices are kept" and has no "prompt"; the panel beside an empty microVM has no "Changed files", and beside one with code it has.
+`start-page`, in the block that has `await see('shell')`: the running foot is the one in the table; a failed shell's foot begins "Your choices are kept" and has no "prompt"; the panel beside a start with no Code step, an empty microVM or the machine's home folder, has no "Changed files", and beside one with a Code step it has.
 
 - [ ] **Step 2: Run them and see them fail**
 
@@ -103,7 +98,7 @@ assert.equal(emptyVM(shell({ where: 'machine' })), false)
 
 - [ ] **Step 3: Implement**
 
-In `start_tell.go` the sentence depends on `h.plan.launch.Tool == ""`. In `StartSteps` the foot depends on `start.tool`. `StartDetails` leaves out its second section for `emptyVM(start)`. An agent's words do not change. `readyLine` begins with a capital where the terminal is all there is to name.
+In `start_tell.go` the sentence depends on `h.plan.launch.Tool == ""`. In `StartSteps` the foot depends on `start.tool`. `StartDetails` leaves out its second section for a start with no Code step. An agent's words do not change. `readyLine` begins with a capital where the terminal is all there is to name.
 
 - [ ] **Step 4: Run them and see them pass**
 - [ ] **Step 5: Commit** "Say what a starting terminal is doing in its own words"

@@ -100,10 +100,10 @@ export function startWord(start: SessionStart): string {
 /** The colour of its pill and its row, as a session's status. */
 export const startTone = (start: SessionStart) => (({ starting: 'starting', paused: 'waiting', stopping: 'starting', started: 'starting', failed: 'failed', stopped: 'ended' }) as const)[start.state]
 
-// The server lets go of a start this long after it has started.
+// A start that was last seen longer ago than this may well have begun its session before a restart of reet took it.
 const KEPT_MS = 10 * 60_000
-/** A start that the server let go of, as it is shown, last seen `ago` ms before. One that was under way then began its session, or
- *  a restart ended it, which is certain only while the server would still hold one that had started since. */
+/** A start that the server let go of, as it is shown, last seen `ago` ms before. One that was under way then may have
+ *  begun its session since, unless it was seen a moment ago (KEPT_MS): that one a restart ended. */
 export function letGo(last: SessionStart, ago: number): SessionStart {
   if (last.endedAt !== undefined) return last
   const uncertain = !!last.session || ago >= KEPT_MS

@@ -568,82 +568,95 @@ func TestAStartThatIsNotHeldSaysSo(t *testing.T) {
 	}
 }
 
-func TestAFailedStartIsHeldForADay(t *testing.T) {
+func TestHowLongAStartThatEndedIsHeld(t *testing.T) {
 	r := &sessionStarts{}
-	end := func(id, phase string) time.Time {
-		t.Helper()
-		key := startKey(1, id)
-		if _, fresh, err := r.add(key, heldStart{phase: startStarting}); !fresh || err != nil {
-			t.Fatal(fresh, err)
-		}
-		r.active.Done()
-		r.update(key, func(h *heldStart) { h.phase = phase })
-		return time.Now()
-	}
-	held := func(id string) bool { _, ok := r.get(startKey(1, id)); return ok }
-	now := end("failed", startFailed)
-	end("stopped", startStopped)
-	end("started", startStarted)
-	end("paused", startPaused)
-	r.sweep(now.Add(9 * time.Minute))
-	if !held("stopped") || !held("started") {
-		t.Fatal("an ended start went before its ten minutes")
-	}
-	r.sweep(now.Add(11 * time.Minute))
-	if held("stopped") || held("started") || !held("failed") {
-		t.Fatal("after eleven minutes only the failed one is held")
-	}
-	r.sweep(now.Add(23 * time.Hour))
-	if !held("failed") {
-		t.Fatal("a failed start went before its day")
-	}
-	r.sweep(now.Add(25 * time.Hour))
-	if held("failed") || !held("paused") {
-		t.Fatal("after a day the failed one goes, and one that has not ended stays")
-	}
-	for i := range maxStartsEnded {
-		end(strconv.Itoa(i), startFailed)
-	}
-	if !held("0") {
-		t.Fatal("the fiftieth ended start dropped the first")
-	}
-	end("one more", startFailed)
-	if held("0") || !held("1") || !held("one more") || !held("paused") {
-		t.Fatal("the fifty-first ended start drops the oldest, and nothing else")
-	}
-}
-
-// The starts of other callers, which are only read, do not push out what a person may still try again.
-func TestTheStartsOfABrowserAreLetGoOfLast(t *testing.T) {
-	r := &sessionStarts{}
-	end := func(id, by string) {
+	end := func(id, by, phase string) time.Time {
 		t.Helper()
 		key := startKey(1, id)
 		if _, fresh, err := r.add(key, heldStart{in: sessionStartInput{By: by}, phase: startStarting}); !fresh || err != nil {
 			t.Fatal(fresh, err)
 		}
 		r.active.Done()
-		r.update(key, func(h *heldStart) { h.phase = startFailed })
+		r.update(key, func(h *heldStart) { h.phase = phase })
+		return time.Now()
+	}
+	held := func(when string, want ...string) {
+		t.Helper()
+		var got []string
+		for _, id := range []string{"failed", "started", "stopped", "dismissed", "failed for mcp", "started for mcp", "paused"} {
+			if _, ok := r.get(startKey(1, id)); ok {
+				got = append(got, id)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s these are held: %q, not %q", when, got, want)
+		}
+	}
+	now := end("failed", "browser", startFailed)
+	end("started", "browser", startStarted)
+	end("stopped", "browser", startStopped)
+	end("dismissed", "mcp", startFailed)
+	r.starts[startKey(1, "dismissed")].dismissed = true
+	end("failed for mcp", "mcp", startFailed)
+	end("started for mcp", "mcp", startStarted)
+	end("paused", "browser", startPaused)
+	r.sweep(now.Add(9 * time.Minute))
+	held("after nine minutes", "failed", "started", "stopped", "dismissed", "failed for mcp", "started for mcp", "paused")
+	// A browser reads its start only while its page is looked at, which may be hours later.
+	r.sweep(now.Add(11 * time.Minute))
+	held("after eleven minutes", "failed", "started", "failed for mcp", "paused")
+	r.sweep(now.Add(23 * time.Hour))
+	held("after 23 hours", "failed", "started", "failed for mcp", "paused")
+	r.sweep(now.Add(25 * time.Hour))
+	held("after a day", "paused")
+}
+
+// The starts of other callers, which are only read, do not push out what a person may still try again, and nor do those
+// that started.
+func TestWhichOfTooManyStartsAreLetGoOfFirst(t *testing.T) {
+	r := &sessionStarts{}
+	end := func(id, by, phase string) {
+		t.Helper()
+		key := startKey(1, id)
+		if _, fresh, err := r.add(key, heldStart{in: sessionStartInput{By: by}, phase: startStarting}); !fresh || err != nil {
+			t.Fatal(fresh, err)
+		}
+		r.active.Done()
+		r.update(key, func(h *heldStart) { h.phase = phase })
 		time.Sleep(time.Millisecond) // so that each ended after the one before
 	}
 	held := func(id string) bool { _, ok := r.get(startKey(1, id)); return ok }
-	end("mine", "browser")
-	end("mine too", "browser")
+	if _, _, err := r.add(startKey(1, "running"), heldStart{phase: startStarting}); err != nil {
+		t.Fatal(err)
+	}
+	r.active.Done()
+	end("mine", "browser", startFailed)
+	end("mine too", "browser", startFailed)
 	for i := range maxStartsEnded {
-		end(strconv.Itoa(i), []string{"mcp", "gaffer", "machine"}[i%3])
+		end(strconv.Itoa(i), []string{"mcp", "gaffer", "machine"}[i%3], startFailed)
 	}
 	if !held("mine") || !held("mine too") || held("0") || held("1") || !held("2") {
 		t.Fatal("the two oldest that no browser started go first")
 	}
 	for i := range maxStartsEnded - 2 {
-		end("browser "+strconv.Itoa(i), "browser")
+		end("worked "+strconv.Itoa(i), "browser", startStarted)
 	}
-	if !held("mine") || held(strconv.Itoa(maxStartsEnded-1)) {
+	if !held("mine") || !held("worked 0") || held(strconv.Itoa(maxStartsEnded-1)) {
 		t.Fatal("every other goes before the browser's do")
 	}
-	end("one more", "browser")
-	if held("mine") || !held("mine too") || !held("one more") {
-		t.Fatal("of the browser's own the oldest goes first")
+	end("worked last", "browser", startStarted)
+	if !held("mine") || !held("mine too") || held("worked 0") || !held("worked 1") {
+		t.Fatal("of the browser's own the oldest that started goes first")
+	}
+	for i := range maxStartsEnded - 2 {
+		end("failed "+strconv.Itoa(i), "browser", startFailed)
+	}
+	if !held("mine") || held("worked last") {
+		t.Fatal("every one that started goes before a failed one does")
+	}
+	end("one more", "browser", startFailed)
+	if held("mine") || !held("mine too") || !held("one more") || !held("running") {
+		t.Fatal("of the failed ones the oldest goes first, and none that still runs")
 	}
 }
 

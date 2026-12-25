@@ -220,7 +220,7 @@ test('a start that the server let go of', () => {
   const said = (one, ago = 1000) => { const last = s.letGo(one, ago); return [s.startWord(last), s.startTone(last), last.code] }
   assert.deepEqual(said(start()), ['Not started', 'failed', 'start_restarted'])
   assert.deepEqual(said(start({ session: { id: 's1' } })), ['Lost touch', 'failed', undefined])
-  // One that started is let go of after ten minutes: last seen before that, it may be running.
+  // Last seen ten minutes ago or more, it may have begun its session before a restart took it.
   assert.deepEqual(said(start(), minutes(10) - 1), ['Not started', 'failed', 'start_restarted'])
   assert.deepEqual(said(start(), minutes(10)), ['Lost touch', 'failed', undefined])
   const over = start({ state: 'failed', endedAt: 3, code: 'invalid_repo' })

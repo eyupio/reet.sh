@@ -100,6 +100,25 @@ func TestTemporaryProjectWaitsWhileNewOrInUse(t *testing.T) {
 		}
 		f.projectKept(t, p.ID)
 	})
+	t.Run("a Factory outcome stopped with nothing started", func(t *testing.T) {
+		f := browseAPIFixture(t, cloneRemoveCaps())
+		p := f.temporaryProject(t)
+		f.machineClone(cleanClone(), terminalproto.RepoCloneRemoved{Dir: siteCloneDir})
+		f.srv.s.gafferProviders.Close()
+		o, err := f.st.CreateGafferOutcomeFor(f.uid, store.GafferOutcome{Objective: "Ship it", ProjectID: p.ID, AgentID: f.agent, Dir: p.Dir,
+			Sessions: []store.GafferOutcomeSession{{Key: "a", Title: "Part", Prompt: "Do it."}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.srv.s.gafferProviders.StopOutcome(f.uid, o.ID, o.Revision); err != nil {
+			t.Fatal(err)
+		}
+		f.srv.s.sweepTemporaryProjects(later())
+		if sent := f.sentRequests(); len(sent) != 0 {
+			t.Fatalf("asked while it can still be tried again: %+v", sent)
+		}
+		f.projectKept(t, p.ID)
+	})
 	t.Run("a pipeline working in it as its own VM", func(t *testing.T) {
 		f := browseAPIFixture(t, cloneRemoveCaps())
 		p := f.temporaryProject(t)

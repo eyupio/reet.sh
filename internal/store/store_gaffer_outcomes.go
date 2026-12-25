@@ -629,6 +629,12 @@ func (item GafferOutcomeSession) Moving() bool {
 	return false
 }
 
+// LeftUnstarted reports whether the outcome was stopped before the launch that its pipeline item waited for was sent. The
+// item still says waiting or starting then: a stop writes only the outcome's state.
+func (o GafferOutcome) LeftUnstarted(item GafferOutcomeSession) bool {
+	return o.State == "stopped" && (item.State == "waiting" || item.State == "starting") && item.SessionID == "" && item.UnsureRequest == ""
+}
+
 // MaxGafferAutoReports is how many reports Gaffer makes by itself for one outcome.
 const MaxGafferAutoReports = 6
 

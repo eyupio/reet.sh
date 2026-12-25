@@ -273,3 +273,17 @@ test('a pipeline in line for a machine that is away names it, and asks nothing o
   assert.deepEqual(items.map(i => i.section), ['working', 'working'])
   assert.equal(f.factoryItems([record], new Map())[0].chip, 'Waiting its turn')
 })
+
+test('a pipeline is starting while its first session is asked for or its microVM is made, and queued while it only waits', () => {
+  const of = (state, vm, extra = {}) => f.factoryItems([{ id: 'o1', objective: 'x', projectId: 'p', sessions: [piece('a', state, { sessionId: '', vm: vm && { host: 'm1', ...vm }, ...extra })] }], new Map())[0]
+  const at = (...states) => states.map(state => ({ state })), made = at('done', 'done', 'done', 'running')
+  for (const item of [of('starting'), of('starting', { state: 'ready', steps: made }), of('waiting', { state: 'preparing' }), of('waiting', { state: 'preparing', steps: at('running', 'waiting') }), of('waiting', { state: 'ready', steps: made })])
+    assert.deepEqual([item.kind, item.section, item.chip], ['starting', 'working', 'Starting'])
+  // Nothing is at work on it: no microVM yet, or one that is to be made, failed or stands ready.
+  for (const vm of [undefined, { state: 'waiting' }, { state: 'failed', steps: at('done', 'failed') }, { state: 'ready' }, { state: 'ready', steps: at('done', 'waiting') }])
+    assert.equal(of('waiting', vm).kind, 'queued', JSON.stringify(vm))
+  // Its microVM is reused by the later stages, and once there is a session the stage is under way.
+  assert.equal(of('starting', { state: 'ready', steps: made }, { stage: 1 }).kind, 'running')
+  assert.equal(of('waiting', { state: 'ready', steps: made }, { stage: 1 }).kind, 'queued')
+  assert.equal(of('starting', { state: 'ready', steps: made }, { sessionId: 's1' }).kind, 'running')
+})

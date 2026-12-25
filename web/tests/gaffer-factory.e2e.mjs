@@ -1,5 +1,6 @@
 import { chromium, expect } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
+import { stepsAt } from './helpers/starts.mjs'
 import { openWorkspace } from './helpers/workspace.mjs'
 
 // The Factory page: Gaffer's outcomes drawn as production lines, with the numbers that say how each is going, the merge
@@ -591,6 +592,86 @@ try {
       await expect(finished.locator('article.item')).toHaveCount(0)
     } finally { await w.context.close() }
   }
+  // An outcome of four that is being started: one works, one's microVM is cloning, one waits for its turn to make one, and
+  // one starts on the machine itself, which has no steps. The second computer's clock is an hour fast, the third's an hour slow.
+  for(const [width,theme,off] of [[1440,'light',0],[390,'dark',3600000],[390,'light',-3600000],[1440,'dark',0]]){
+    const wide=width>=1100,first=!off&&theme==='light',at=Date.now(),reads=[],id='7'.repeat(32)
+    const piece=(key,title,state,note,extra)=>({key,title,prompt:'p',state,note,updatedAt:at,stage:0,stages:['code','review','test','pr','merge'].map(kind=>st(kind,'claude','','pending')),...extra})
+    const record={...structuredClone(outcomes[0]),id,revision:2,state:'starting',eachInVm:true,decisions:[],report:undefined,createdAt:at-48000,sessions:[
+      piece('a','Export API','following','The code stage is under way.',{sessionId:'s1',conversationId:'1'.repeat(32)}),
+      piece('b','Export button','waiting',"Making this pipeline's microVM…",{vm:{host:'a1',name:'vm-42e0',state:'preparing',repo:'eyupio/billing',steps:stepsAt('code')}}),
+      piece('c','Export docs','waiting','Waiting for its turn to make a microVM.'),
+      piece('d','Export help','starting','Starting the session…'),
+    ]},[working,button,docs,help]=record.sessions
+    working.stages[0].state='running'
+    // The first server says one time for the whole run: the page counts on by itself.
+    const w=await openWorkspace(browser,{width,height:width<500?844:1100,theme,touch:width<500,terminalMachines:[{agentId:'a1',host:'workshop',ready:true,capabilities:{}}],routes:{...routesFor({who:[]}),
+      '/api/v2/gaffer/goals':()=>({goals:[],readAt:first?at:Date.now()}),'/api/v2/gaffer/outcomes':()=>{reads.push(Date.now());return {outcomes:[record]}}}})
+    if(off)await w.page.addInitScript(by=>{const real=Date.now;Date.now=()=>real()+by},off)
+    try {
+      const page=w.page,item=key=>page.locator(`#pipeline-${id}-${key}`),card=item('b'),line=card.locator('.start-line'),said=line.locator('.said'),parts=line.locator('.bar > span')
+      const opener=name=>page.getByRole('button',{name,exact:true}),fits=async()=>expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+      const isStarting=async chip=>{await expect(chip).toHaveText('Starting');expect(await chip.evaluate(el=>{const own=getComputedStyle(el).color;el.style.color='var(--status-starting)';const token=getComputedStyle(el).color;el.style.color='';return own===token})).toBe(true)}
+      await page.goto(base+'/factory')
+      await expect(page.getByText('0 waiting for you · 4 working · 0 finished',{exact:true})).toBeVisible()
+      await page.getByRole('button',{name:/^Working/}).click()
+      await isStarting(card.locator('.chip'))
+      await expect(parts).toHaveClass([/^done/,/^running/,/^waiting/,/^waiting/])
+      await expect(said).toHaveText(/^Cloning eyupio\/billing from GitHub… · 0:(2[789]|3\d)$/)
+      await expect(card).not.toContainText('Making this pipeline')
+      await expect(card.getByRole('list')).toHaveCount(0)
+      // One that has no steps says what it waits for or does, and has no empty bar.
+      await expect(item('c').locator('.chip')).toHaveText('Waiting its turn');await expect(item('c')).toContainText('Waiting for its turn to make a microVM.')
+      await isStarting(item('d').locator('.chip'));await expect(item('d')).toContainText('Starting the session…')
+      await expect(page.locator('.start-line')).toHaveCount(1)
+      await fits()
+      await page.screenshot({path:`${shots}/starting-${width}-${theme}.png`,fullPage:true})
+      if(first){
+        // Its clock runs on between the reads, and never goes back.
+        const seen=[];for(let n=0;n<25;n++){seen.push(Number((await said.textContent()).slice(-2)));await page.waitForTimeout(200)}
+        expect(seen).toEqual(seen.toSorted((a,b)=>a-b));expect(seen.at(-1)-seen[0]).toBeGreaterThanOrEqual(4)
+      }
+      if(wide){
+        // The whole card opens the pipeline. Its name has the sentence, and not the clock, which would be read out each second.
+        await parts.first().click()
+        await expect(opener('Starting: Export button. Cloning eyupio/billing from GitHub…')).toHaveAttribute('aria-pressed','true')
+        await isStarting(page.getByRole('region',{name:'Export button',exact:true}).locator('.name .chip'))
+        await expect(opener('Waiting its turn: Export docs. Waiting for its turn to make a microVM.')).toBeVisible();await expect(opener('Starting: Export help. Starting the session…')).toBeVisible()
+        await expect(opener('Running: Export API')).toBeVisible()
+      }
+      // The bar moves, but not for someone who asked for less motion.
+      const moving=()=>card.evaluate(el=>el.getAnimations({subtree:true}).filter(one=>one.playState==='running').length)
+      expect(await moving()).toBe(1)
+      await page.emulateMedia({reducedMotion:'reduce'});expect(await moving()).toBe(0);await page.emulateMedia({reducedMotion:null})
+      // The time between reads: two seconds while something is starting.
+      const gaps=async count=>{const from=reads.length;await expect.poll(()=>reads.length,{timeout:20000}).toBeGreaterThan(from+count);return reads.slice(from+1).map((time,n)=>time-reads[from+n])}
+      if(first)expect(Math.max(...await gaps(3))).toBeLessThanOrEqual(2500)
+      // The next step, on a phone with a name that takes more than its line; then another try, which has no microVM yet.
+      button.vm.steps=stepsAt('skills')
+      await expect(said).toHaveText(/^Fetching your skills… · 0:0\d$/);await expect(parts).toHaveClass([/^done/,/^done/,/^running/,/^waiting/])
+      Object.assign(button.vm,{repo:`eyupio/${'billing-exports-'.repeat(5)}`,steps:stepsAt('code')})
+      await expect(said).toContainText('billing-exports-')
+      expect(await said.evaluate(el=>el.scrollWidth<=el.clientWidth&&el.getBoundingClientRect().height>2*parseFloat(getComputedStyle(el).fontSize))).toBe(true);await fits()
+      button.vm={host:'a1',state:'preparing',repo:'eyupio/billing',steps:stepsAt('machine',{began:Date.now()})}
+      await expect(said).toHaveText(/^Starting a reet microVM on workshop… · 0:0\d$/)
+      if(first){
+        // Home says the same of it, in its row and in the row's glance.
+        await page.goto(base+'/')
+        const row=page.getByRole('region',{name:'Factory, working without you',exact:true}).getByRole('link',{name:/^Export button, starting: Code · 1 of 5/})
+        await isStarting(row.locator('.chip'));await row.focus()
+        await isStarting(page.getByRole('group',{name:'Details for Export button',exact:true}).locator('.chip'))
+        await page.goto(base+'/factory')
+      }
+      // Once every one has its session or only waits, the page reads as seldom as before. A sentence that only repeats the
+      // chip is not said again.
+      for(const one of [button,help])Object.assign(one,{state:'following',sessionId:'s2',note:'The code stage is under way.'})
+      docs.note='Waiting its turn.'
+      await expect(card.locator('.chip')).toHaveText('Running');await expect(page.locator('.start-line')).toHaveCount(0)
+      if(wide){await expect(opener('Waiting its turn: Export docs')).toBeVisible();await expect(item('c')).not.toContainText('Waiting its turn.')}
+      if(first)expect(Math.min(...await gaps(2))).toBeGreaterThanOrEqual(4500)
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
   // A finished outcome's pipelines sit in Finished or stopped, and the outcome can be archived (kept, hidden, restorable) or deleted (after a confirmation); the account's default only picks which comes first.
   for(const [width,mode] of [[1280,'archive'],[390,'delete']]){
     const box={writes:[],merges:[],reviews:[],added:[],retries:[],moved:[],modes:[],told:[],back:[],who:[]}
@@ -943,5 +1024,5 @@ try {
       expect(w.errors).toEqual([])
     } finally { await w.context.close() }
   }
-  console.log('Factory page: a navigation tab, one line of counts, sections that open, close and are remembered, pipelines with every stage and who does it, a question waiting on the person, a finished pipeline, other sessions without the pipelines’ own goals, the merge decision asked for and sent once, usage and remaining budgets without prices, a stopped pipeline tried again, Gaffer’s report across an outcome with a proposal approved, setup guidance for a new installation and the account’s two Gaffer defaults passed on desktop, phone and dark.')
+  console.log('Factory page: a navigation tab, one line of counts, sections that open, close and are remembered, pipelines with every stage and who does it, a question waiting on the person, a finished pipeline, other sessions without the pipelines’ own goals, the merge decision asked for and sent once, usage and remaining budgets without prices, a stopped pipeline tried again, the step and clock of a pipeline that is starting, Gaffer’s report across an outcome with a proposal approved, setup guidance for a new installation and the account’s two Gaffer defaults passed on desktop, phone and dark.')
 } finally { await browser.close() }

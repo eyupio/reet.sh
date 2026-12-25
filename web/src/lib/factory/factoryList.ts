@@ -4,7 +4,7 @@ import { stageKey, track, waitingDecisions } from '../gafferOutcome'
 import type { Need, TrackNode } from '../gafferOutcome'
 
 export type FactorySection = 'waiting' | 'working' | 'finished'
-export type ItemKind = 'decision' | 'approval' | 'delivery' | 'merge' | 'stopped' | 'failed' | 'uncertain' | 'unwatched' | 'unavailable' | 'blocked' | 'running' | 'checking' | 'controller' | 'queued' | 'done' | 'halted'
+export type ItemKind = 'decision' | 'approval' | 'delivery' | 'merge' | 'stopped' | 'failed' | 'uncertain' | 'unwatched' | 'unavailable' | 'blocked' | 'starting' | 'running' | 'checking' | 'controller' | 'queued' | 'done' | 'halted'
 export type FactoryItem = {
   id: string
   /** The session the pipeline has in hand, '' when none. */
@@ -34,7 +34,7 @@ export type ListRecord = {
   id: string; objective: string; projectId: string; agentId?: string; archivedAt?: number; controllerId?: number; controllerName?: string; controllerClient?: string
   sessions: {
     key: string; title: string; state: string; sessionState?: string; sessionId?: string; conversationId?: string
-    stage?: number; updatedAt: number; note?: string; unsureRequest?: string; after?: string; place?: string; vm?: { agentId?: string; host?: string; state: string }; archivedAt?: number; controllerWait?: number; controllerNote?: string
+    stage?: number; updatedAt: number; note?: string; unsureRequest?: string; after?: string; place?: string; vm?: { agentId?: string; host?: string; state: string; steps?: readonly { state: string }[] }; archivedAt?: number; controllerWait?: number; controllerNote?: string
     /** What the outcome list carries of a pipeline's delivery review, enough to say its status without reading the machine. */
     criteria?: readonly unknown[]; deliveries?: readonly { decision: string }[]
     stages?: { kind: string; part?: string; tool: string; model?: string; effort?: string; effortNotOffered?: string; provider?: string; tier?: string; tierWhy?: string; balanced?: string; nextUsageBackup?: string; nextUsageBackupState?: string; appliedModel?: string; agentState?: string; appliedEffort?: string; agentActiveAt?: number; agentHeldSince?: number; choiceCheck?: string; choiceNote?: string; state: string; summary?: string; closedBy?: string }[]
@@ -46,8 +46,8 @@ export type ListGoal = {
   goal: { state: string; note: string; waitingOnWorker?: boolean; reviewFailed?: boolean; noStep?: boolean; advice?: { choice: string; why: string; text?: string }; updatedAt: number }
 }
 
-const CHIPS: Record<ItemKind, string> = { decision: 'Decision', approval: 'Approval', delivery: 'Delivery review', merge: 'Ready to merge', stopped: 'Agent stopped', failed: 'Failed', uncertain: 'Not sure it started', unwatched: 'Not followed', unavailable: 'Waiting for its machine', blocked: 'Blocked', running: 'Running', checking: 'Checking', controller: 'With your agent', queued: 'Waiting its turn', done: 'Finished', halted: 'Stopped' }
-const SECTIONS: Record<ItemKind, FactorySection> = { decision: 'waiting', approval: 'waiting', delivery: 'waiting', merge: 'waiting', stopped: 'waiting', failed: 'waiting', uncertain: 'waiting', unwatched: 'waiting', unavailable: 'waiting', blocked: 'waiting', running: 'working', checking: 'working', controller: 'working', queued: 'working', done: 'finished', halted: 'finished' }
+const CHIPS: Record<ItemKind, string> = { decision: 'Decision', approval: 'Approval', delivery: 'Delivery review', merge: 'Ready to merge', stopped: 'Agent stopped', failed: 'Failed', uncertain: 'Not sure it started', unwatched: 'Not followed', unavailable: 'Waiting for its machine', blocked: 'Blocked', starting: 'Starting', running: 'Running', checking: 'Checking', controller: 'With your agent', queued: 'Waiting its turn', done: 'Finished', halted: 'Stopped' }
+const SECTIONS: Record<ItemKind, FactorySection> = { decision: 'waiting', approval: 'waiting', delivery: 'waiting', merge: 'waiting', stopped: 'waiting', failed: 'waiting', uncertain: 'waiting', unwatched: 'waiting', unavailable: 'waiting', blocked: 'waiting', starting: 'working', running: 'working', checking: 'working', controller: 'working', queued: 'working', done: 'finished', halted: 'finished' }
 
 /** Whether a pipeline waits on its outcome's controlling agent, which is still acting: once the agent has gone quiet the
  *  goal is the person's (`needs_user`) and the pipeline waits for them instead. */
@@ -72,6 +72,10 @@ export const blocked = (record: { sessions: { key: string; state: string }[] }, 
   piece.state === 'waiting' && piece.place === 'after' && ['failed', 'unfollowed', 'cancelled', undefined].includes(record.sessions.find(other => other.key === piece.after)?.state)
 const BLOCKED: Need['choices'] = [{ id: 'start-anyway', label: 'Start it anyway', primary: true }, { id: 'stop-waiting', label: 'Stop it' }]
 
+/** Whether a pipeline's first session is asked for, or its microVM is being made, which its saved state calls `waiting` as well. */
+const starting = (piece: ListRecord['sessions'][number]) => !piece.stage && !piece.sessionId
+  && (piece.state === 'starting' || piece.state === 'waiting' && (piece.vm?.state === 'preparing' || !!piece.vm?.steps?.some(step => step.state === 'running')))
+
 /** Every pipeline as one item, in record order. `permissions` is the set of session ids that hold a pending permission.
  *  `away` names the machines known not to be connected now, by agent id: a pipeline that failed on one waits for it. */
 export function factoryItems(records: ListRecord[], goals: ReadonlyMap<string, ListGoal>, permissions: ReadonlySet<string> = new Set(), away: ReadonlyMap<string, string> = new Map()): FactoryItem[] {
@@ -94,6 +98,7 @@ export function factoryItems(records: ListRecord[], goals: ReadonlyMap<string, L
       else if (piece.state === 'done') kind = 'done'
       else if (piece.state === 'cancelled' || piece.state === 'unfollowed') kind = 'halted'
       else if (blocked(record, piece)) kind = 'blocked'
+      else if (starting(piece)) kind = 'starting'
       else if (piece.state === 'waiting') kind = 'queued'
       else kind = 'running'
       const stages = piece.stages ?? []

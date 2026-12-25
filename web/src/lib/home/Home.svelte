@@ -726,7 +726,7 @@
             <li onmouseleave={event => hideGlance(event.currentTarget)} onfocusout={event => { if (event.relatedTarget) hideGlance(event.currentTarget) }}>
               <a class="working-row" href={pipelineHref(item)} aria-label={`${item.title}, ${item.chip.toLowerCase()}${item.orchestrator ? `, run by ${item.orchestrator}` : ''}${caption ? `: ${caption}` : ''}. For: ${item.objective}. Open it on the Factory page`}
                 onmouseenter={event => showGlance(event.currentTarget, item.id, true)} onfocus={event => showGlance(event.currentTarget, item.id)}>
-                <strong class="title">{item.title}</strong><span class="chip" class:good={item.kind === 'running'}>{item.chip}</span>
+                <strong class="title">{item.title}</strong><span class="chip" class:good={item.kind === 'running'} class:starting={item.kind === 'starting'}>{item.chip}</span>
                 <span class="where" title={item.objective}>{short(item.objective)}</span>{#if item.orchestrator}<span class="orch"><AgentControl name={item.orchestrator} client={item.orchestratorClient} /></span>{/if}
                 <span class="stagecell"><StagePipeline nodes={item.nodes} at={item.at} size="dots" label={`Stages of ${item.title}`}/></span>
               </a>
@@ -1019,6 +1019,7 @@
   .working-row .stagecell { margin-top: 4px; }
   .chip { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line-strong); font-size: 0.875rem; font-weight: 600; white-space: nowrap; }
   .chip.good { border-color: var(--good); color: var(--good); }
+  .chip.starting { border-color: var(--status-starting); color: var(--status-starting); }
   .factory-foot { margin: 0; padding: 0 4px; font-size: 14px; }
   .factory-foot a { display: inline-flex; align-items: center; min-height: 28px; color: var(--accent-text); font-weight: 600; }
   @media (pointer: coarse) { .factory-foot a { min-height: 44px; } }

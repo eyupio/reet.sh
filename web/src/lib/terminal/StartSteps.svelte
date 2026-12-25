@@ -3,6 +3,7 @@
   import Sentence from '../Sentence.svelte'
   import type { SessionStart, StartStep } from './api'
   import { look, terminalPaint } from './appearance'
+  import { serverClock } from './serverClock.svelte'
   import { clock, startActions, startHeading, stepText, stepTime, took, vmName, type StartAction } from './starts'
 
   // The steps of a start, with what can be done about it. The frame changes how they look and nothing else.
@@ -45,21 +46,8 @@
     }
   })
 
-  // The server's clock, by the reads. A read says it late by the time its answer took, so the furthest on is the
-  // nearest, and a clock never goes back; one far behind means that this computer's own clock was put right.
-  const read = $derived(start.now)
-  let offset = -Infinity
-  const ahead = $derived.by(() => {
-    const now = read - Date.now()
-    return offset = now > offset || now < offset - 5000 ? now : offset
-  })
-  let here = $state(Date.now())
-  const now = $derived(here + ahead)
-  $effect(() => {
-    if (over) return
-    const timer = setInterval(() => { here = Date.now() }, 250)
-    return () => clearInterval(timer)
-  })
+  const server = serverClock(() => start.now, () => over)
+  const now = $derived(server.now)
 
   // Said once a step, whatever its clock and its stage do meanwhile.
   const at = $derived(start.steps.find(step => step.state === 'running' || step.state === 'failed' || step.state === 'paused'))

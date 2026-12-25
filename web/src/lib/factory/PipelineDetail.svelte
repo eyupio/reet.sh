@@ -144,7 +144,7 @@
   const ownModes = $derived((piece.stages ?? []).filter(stage => stage.stageMode).length)
   const hasMerge = $derived(nodes.some(node => node.kind === 'merge'))
   const auto = $derived(helpers.mergesByItself(record, piece))
-  const tone = $derived(item.section === 'waiting' ? 'you' : item.kind === 'running' || item.kind === 'controller' ? 'good' : 'plain')
+  const tone = $derived(item.section === 'waiting' ? 'you' : item.kind === 'starting' ? 'starting' : item.kind === 'running' || item.kind === 'controller' ? 'good' : 'plain')
 
   // GitHub is read from the session in hand, whose folder and branch the whole pipeline shares. The store keeps one
   // observation per session, so every surface asking about this pipeline shares it.
@@ -552,7 +552,7 @@
   @media(pointer:coarse){div.ask button{min-height:44px}}
   .controller{font-size:0.875rem;color:var(--muted)}.controller strong{color:var(--ink);font-weight:600}
   .chip{padding:2px 10px;border-radius:999px;border:1px solid var(--line-strong);font-size:0.875rem;font-weight:600;white-space:nowrap}
-  .chip.you{border-color:var(--accent);color:var(--accent-text)}.chip.good{border-color:var(--good);color:var(--good)}
+  .chip.you{border-color:var(--accent);color:var(--accent-text)}.chip.good{border-color:var(--good);color:var(--good)}.chip.starting{border-color:var(--status-starting);color:var(--status-starting)}
   .head-actions{display:flex;align-items:center;gap:8px}
   .head-actions .btn{min-height:44px;text-decoration:none}
   .menu{position:relative}

@@ -5,7 +5,7 @@
   import { onMount, tick } from 'svelte'
   import { addGafferPipelines, pauseGafferQueue, readGafferFactory, getWorkReport, listGafferOutcomeHistory, type Event as ActivityEvent, sendGafferPipelineBack, setGafferPipelineAutoMerge, getGafferSettings, getProfile, getYoloSetting, archiveGafferOutcome, restoreGafferOutcome, deleteGafferOutcome, archiveGafferPipeline, restoreGafferPipeline, deleteGafferPipeline, listGafferGoals, reviewGafferOutcome, setGafferOutcomeAutomation, setGafferOutcomeYolo, answerGafferApproval, stopGafferOutcome, type GafferGoalOverview, type GafferOutcome as Outcome, type GafferOutcomeSession, type YoloSetting } from '../api'
   import { CATALOGUE } from '../catalogue'
-  import { chatAnswer, chatToolName, folderProjectList, listFolderProjects, listProjectGroups, machineHealth, terminalMachines, terminalSessions, TerminalError, type FolderProject, type ProjectGroup, type TerminalSession } from '../terminal/api'
+  import { chatAnswer, chatToolName, folderProjectList, listFolderProjects, listProjectGroups, machineHealth, terminalMachines, terminalSessions, TerminalError, type FolderProject, type ProjectGroup, type SessionStart, type TerminalSession } from '../terminal/api'
   import { UnauthorizedError } from '../api'
   import { projectRunning, projectWorktrees } from '../home'
   import { clampRailWidth, RAIL_DEFAULT, readWidth } from '../shell/workspaceLayout'
@@ -36,6 +36,7 @@
   import StagePanel from './StagePanel.svelte'
   import PipelineChoices, { mergesByItself, sessionHref, short, usable } from './PipelineChoices.svelte'
   import { factoryItems, inSection, unwatched, sectionSummary, yoloOwners as yoloOwnersOf, type FactoryItem, type FactorySection } from './factoryList'
+  import { pipelineStart } from './pipelineStart'
   import { readSections, writeSections } from './sectionMemory'
 
   // onread hands each fresh read to the app shell, whose bell would otherwise read the same outcomes and goals again.
@@ -83,7 +84,7 @@
   // The project rail, as on Home: the same projects and groups, the same fold and width (kept in this browser). Choosing a
   // project or group narrows the page to its outcomes, and a project is also where the next outcome starts.
   let projects = $state<FolderProject[] | undefined>(), groups = $state<ProjectGroup[] | undefined>(), sessions = $state<TerminalSession[] | undefined>()
-  let projectsFailed = $state(false), sessionsFailed = $state(false), savedWaiting = $state(0), machineReporting = $state(new Map<string, boolean>()), machinesAway = $state(new Map<string, string>())
+  let projectsFailed = $state(false), sessionsFailed = $state(false), savedWaiting = $state(0), machineReporting = $state(new Map<string, boolean>()), machinesAway = $state(new Map<string, string>()), machineHosts = $state(new Map<string, string>())
   let scope = $state<{ kind: 'project' | 'group'; id: string } | null>(null), outcomeProject = $state('')
   const stored = (key: string) => { try { return localStorage.getItem(key) } catch { return null } }
   let railCollapsed = $state(stored('reet.rail.collapsed') === '1')
@@ -136,6 +137,7 @@
       // Only the health report says a machine is not connected: without it nothing is taken to be away.
       if (h.status === 'fulfilled') machinesAway = new Map((h.value.machines ?? []).filter(item => item.state !== 'connected').map(item => [item.agentId, item.host]))
       else if (m.status === 'fulfilled') machineReporting = new Map(m.value.map(item => [item.agentId, item.ready]))
+      if (m.status === 'fulfilled') machineHosts = new Map(m.value.map(item => [item.agentId, item.host]))
       if (m.status === 'fulfilled') planMachines = new Map(m.value.filter(item => item.capabilities?.agentAccounts === true).map(item => [item.agentId, item.host]))
     } finally { if (mine === railGeneration) railLoading = false }
   }
@@ -189,6 +191,8 @@
     } catch (e) { if (mine === epoch && !current.signal.aborted) error = e instanceof Error ? e.message : 'The factory could not be read.' }
     finally { if (mine === epoch) { loading = false; reading = 0 } }
   }
+  // What the timers do: nothing while the page is out of sight, or while something on it would be lost by a read.
+  const refresh = () => { if (!document.hidden && !outcomeOpen && !choices?.holdsRefresh() && !adding && !reporting && !(reading && Date.now() - reading < 30000)) void load() }
   // A pause starts no new session, not even a next stage; the sessions at work go on.
   async function pauseQueue(paused: boolean) {
     if (pausing) return
@@ -217,7 +221,7 @@
     if (new URLSearchParams(location.search).get('outcome') === '1') openOutcome(wanted, initialObjective)
     const named = new URLSearchParams(location.search).get('template')
     if (named) { templateWanted = named; templatesOpen = true }
-    const timer = setInterval(() => { clock = Date.now(); if (!document.hidden && !outcomeOpen && !choices?.holdsRefresh() && !adding && !reporting && !(reading && clock - reading < 30000)) void load() }, 5000)
+    const timer = setInterval(() => { clock = Date.now(); refresh() }, 5000)
     const changed = () => void load()
     window.addEventListener(GAFFER_GOALS_CHANGED, changed)
     // Something was answered or done elsewhere (the bell, another surface): the list and the sessions' approvals are read
@@ -539,6 +543,18 @@
   })
   const railDetail = $derived(new Map((projects ?? []).map(p => [p.id, `${projectCounts.get(p.id)?.waiting ?? 0} waiting · ${projectCounts.get(p.id)?.working ?? 0} working`] as const)))
   const items = $derived(factoryItems(listed, byConversation, new Set(held.keys()), machinesAway).map((item): FactoryItem => item.archived ? { ...item, section: 'finished' } : item).filter(item => showArchived || !item.archived))
+  // How far each pipeline's start is, by its item, against the server's clock of the same read.
+  const starts = $derived(new Map<string, SessionStart>(listed.flatMap(record => record.sessions.flatMap(piece => {
+    const start = pipelineStart(record, piece, readAt, machineHosts.get(piece.vm?.host ?? ''))
+    return start ? [[`${record.id}.${piece.key}`, start] as const] : []
+  }))))
+  // A start goes on faster than a stage, so it is read more often.
+  const anyStarting = $derived(items.some(item => item.kind === 'starting'))
+  $effect(() => {
+    if (!anyStarting) return
+    const timer = setInterval(refresh, 2000)
+    return () => clearInterval(timer)
+  })
   const yoloOwners = $derived(yoloOwnersOf(items))
   const pairs = $derived(new Map<string, { record: Outcome; piece: GafferOutcomeSession }>(listed.flatMap(record => record.sessions.map(piece => [`${record.id}.${piece.key}`, { record, piece }] as const))))
   const byId = $derived(new Map(items.map(item => [item.id, item])))
@@ -708,7 +724,7 @@
 </script>
 
 {#snippet entry(item: FactoryItem)}{@const pair = pairs.get(item.id)}{#if pair}{@const record = pair.record}{@const piece = pair.piece}
-  <WaitingItem {item} layout={narrow ? 'card' : 'compact'} pipeline={narrow ? (item.section === 'finished' ? 'dots' : phone ? 'circles' : 'labelled') : 'dots'} selected={!narrow && item.id === selectedId} {busy}
+  <WaitingItem {item} start={starts.get(item.id)} layout={narrow ? 'card' : 'compact'} pipeline={narrow ? (item.section === 'finished' ? 'dots' : phone ? 'circles' : 'labelled') : 'dots'} selected={!narrow && item.id === selectedId} {busy}
     yolo={record.state !== 'stopped' && yoloOwners.get(record.id) === item.id ? yoloFor(record) : undefined}
     permission={approvalFor(piece.sessionId)} sessionId={piece.sessionId ?? ''} sessionHref={piece.sessionId ? sessionHref(record, piece.sessionId) : ''} sessionLabel={sessionWord(piece)} putaway={putawayFor(record, piece)} usable={choice => usable(choice, piece)} onchoose={choice => choose(choice, record, piece)}
     ondetails={() => open(item.id)} onanswered={answered} onselectstage={index => (stagePanel = { record, piece, at: index })} id={pipelineAnchor(record.id, piece.key)}/>

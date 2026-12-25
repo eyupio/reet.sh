@@ -83,7 +83,7 @@
 
 <div class="stage-glance" role="group" aria-label={`Details for ${item.title}`}>
   <header>
-    <p class="status"><span class="chip" class:good={item.kind === 'running' || item.kind === 'controller'}>{item.chip}</span>{#if current}<span class="sep" aria-hidden="true">·</span><span>{current}</span><span class="sep" aria-hidden="true">·</span><span>stage {item.at + 1} of {item.nodes.length}</span><span class="sep" aria-hidden="true">·</span>{/if}<span>{done} done</span></p>
+    <p class="status"><span class="chip" class:good={item.kind === 'running' || item.kind === 'controller'} class:starting={item.kind === 'starting'}>{item.chip}</span>{#if current}<span class="sep" aria-hidden="true">·</span><span>{current}</span><span class="sep" aria-hidden="true">·</span><span>stage {item.at + 1} of {item.nodes.length}</span><span class="sep" aria-hidden="true">·</span>{/if}<span>{done} done</span></p>
     <h3>{item.title}</h3>
     <p class="objective">{item.objective}</p>
     {#if item.orchestrator}<p class="orch"><AgentControl name={item.orchestrator} client={item.orchestratorClient} /></p>{/if}
@@ -135,6 +135,7 @@
   .status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0; color: var(--muted); font-size: 0.875rem; font-variant-numeric: tabular-nums; }
   .chip { padding: 1px 8px; border: 1px solid var(--line-strong); border-radius: 999px; color: var(--muted); font-weight: 600; white-space: nowrap; }
   .chip.good { border-color: var(--good); color: var(--good); }
+  .chip.starting { border-color: var(--status-starting); color: var(--status-starting); }
   .sep { color: var(--line-strong); }
   h3 { margin: 0; font: 600 1rem/1.3 var(--sans); overflow-wrap: anywhere; }
   .objective { margin: 0; color: var(--ink-soft); overflow-wrap: anywhere; }

@@ -82,7 +82,7 @@ The steps' own sentences are those of `stepText`: "vm-42e0 is running on worksho
 
 ### Task 1: The pipeline's record keeps its steps
 
-**Files:** Modify `internal/store/store_gaffer_outcomes.go`, `internal/api/{start_steps.go,session_starts.go,gaffer_pipeline_vms.go,gaffer_outcomes.go}`, `internal/gaffer/outcome_vm.go`. Test `internal/store/store_gaffer_outcomes_test.go`, `internal/gaffer/outcome_vm_test.go`, `internal/api/vm_clone_test.go`, and the callers of `Make` in `internal/gaffer/outcome_queue_test.go` and `internal/api/vm_lifecycle_test.go`.
+**Files:** Modify `internal/store/store_gaffer_outcomes.go`, `internal/api/{start_steps.go,session_starts.go,gaffer_pipeline_vms.go}`, `internal/gaffer/outcome_vm.go`. Test `internal/store/store_gaffer_outcomes_test.go`, `internal/gaffer/outcome_vm_test.go`, `internal/api/vm_clone_test.go`, and the callers of `Make` in `internal/gaffer/outcome_queue_test.go` and `internal/api/vm_lifecycle_test.go`.
 
 **Interfaces:**
 - Produces in `store`:
@@ -97,8 +97,8 @@ type GafferPipelineVM struct {
 	Steps []StartStep `json:"steps,omitempty"` // Machine, Code, Skills, Agent
 }
 
-// SaveGafferVMStepsFor saves how far a pipeline's microVM is, only while its outcome is starting and the VM is "waiting" or
-// "preparing". It leaves the revision alone.
+// SaveGafferVMStepsFor saves how far a pipeline's microVM is, only while its outcome is starting, the pipeline "waiting" or
+// "starting" and the VM "waiting" or "preparing". It leaves the revision alone.
 func (s *Store) SaveGafferVMStepsFor(uid int64, id, key string, vm GafferPipelineVM) error
 
 // settleSteps ends the step a pipeline's start was at once the start is over, and begins it again on another try.
@@ -107,7 +107,6 @@ func (row *GafferOutcomeSession) settleSteps(stopped bool, at int64)
 
 - Produces in `api`: `type startStep = store.StartStep`; `func (j cloneJob) doneMarks() []stageMark` ("cloned", "noskills" if it went without them, "ready", all at `j.ended`), used by `runSessionStart` too.
 - Produces in `gaffer`: `Make(ctx, uid, host, projectID, resume string, progress func(store.GafferPipelineVM)) (store.GafferPipelineVM, error)`. `progress` gets Host, Name once known, Repo and Steps at every change. With an error, the VM it returns has the steps with the one that failed.
-- Produces in `GET /api/v2/gaffer/outcomes`: `readAt`, the server's clock in Unix ms.
 
 `settleSteps` acts on the first step that is not `done` or `skipped`, and is called for each pipeline in `updateGafferOutcomeFor`, where `Place` is settled:
 
@@ -184,7 +183,7 @@ In `prepareVM`, `TryLock` first, and only where that fails write the note and th
 **Files:** Create `web/src/lib/terminal/serverClock.svelte.ts`, `web/src/lib/factory/{pipelineStart.ts,StartLine.svelte,pipelineStart.test.mjs}`. Modify `web/src/lib/api.ts`, `terminal/StartSteps.svelte`, `factory/{factoryList.ts,WaitingItem.svelte,Factory.svelte}`. Test `factoryList.test.mjs`; suites `gaffer-factory`, `factory-pieces`, `start-page`, `home-waiting`.
 
 **Interfaces:**
-- Consumes: `vm.steps`, `vm.repo`, `readAt` of task 1; `stepText`, `stepTime`, `SessionStart`.
+- Consumes: `vm.steps`, `vm.repo` of task 1; `readAt` of `Factory.svelte`, the server's clock that comes with the goals in the same read; `stepText`, `stepTime`, `SessionStart`.
 - Produces:
 
 ```ts
@@ -196,7 +195,6 @@ export function pipelineStart(record: GafferOutcome, piece: GafferOutcomeSession
 ```
 
 - `ItemKind` gains `'starting'`: section `working`, chip "Starting".
-- `readGafferFactory` returns `readAt?: number`.
 - `WaitingItem` takes `start?: SessionStart` (`PipelineDetail` does in task 4); `Factory.svelte` makes them once, `starts: Map<string, SessionStart>` by item id.
 - `StartLine` props: `start: SessionStart`.
 

@@ -273,6 +273,8 @@ export const startVMs = (starts: SessionStart[]): TerminalMachine[] => starts.fi
 export const definite = (e: unknown): e is TerminalError => e instanceof TerminalError && (e.status < 500 || !!e.code)
 /** Whether a start in the microVM from before was refused because that, or its project, is not there any more. */
 export const keptGone = (e: unknown): boolean => definite(e) && ['project_not_found', 'project_folder_mismatch', 'project_machine_mismatch', 'vm_destroyed'].includes(e.code ?? '')
+/** What a form says where it was to start in that microVM. */
+export const VM_GONE = "The microVM from before can't be used, so reet makes another."
 /** The answer to a plain terminal's start was lost. */
 export const LOST_TERMINAL = "We didn't hear back, so the terminal may have started. Choosing New terminal again asks about the same request."
 

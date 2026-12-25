@@ -2511,6 +2511,9 @@ try {
       await expect(form.folder).toHaveValue('/home/dev/scratch')
       await expect(form.name).toHaveValue('Release notes')
       await form.name.fill('Something else')
+      await form.machine.selectOption('a2')
+      await expect(form.folder).toHaveValue('')
+      await expect(form.name).toHaveValue('Something else') // it is the person's, whichever machine that is on
       await leave()
       await expect(form.dialog).toHaveCount(0)
       await expect(button(card, 'Change the setup')).toBeFocused()
@@ -2587,8 +2590,8 @@ try {
     await context.close()
   }
 
-  // That microVM has gone: the server says so, and the next press makes another. The old start stays when it cannot be let go of. Its
-  // project goes with it, so a form that is opened after that does not name it.
+  // That microVM has gone, which its project not being listed says before the form opens, and otherwise the server: the form says that
+  // the next press makes another, for as long as it is for what that one was made for. The old start stays when it cannot be let go of.
   for (const found of ['post', 'open']) {
     const { it, context, page, form, again, seen, errors } = await setUp(shellOf(left))
     if (found === 'open') it.projects.pop()
@@ -2600,7 +2603,12 @@ try {
       await expect(form.error).toHaveText('vm-42e0.studio was destroyed, so nothing can start on it. What its sessions said is still here to read.')
       await expect(form.start).toBeFocused()
     }
-    await expect(form.runs, found).toContainText(FRESH)
+    await expect(form.runs, found).toContainText(UNFIT)
+    await expect(form.runs).not.toContainText(THERE)
+    await form.radio('Copy my folder').check()
+    await expect(form.runs).toContainText(FRESH)
+    await form.radio('Latest from GitHub').check()
+    await expect(form.runs).toContainText(UNFIT)
     expect(seen.dismissed).toEqual([])
     await page.route(/\/dismiss$/, route => route.abort(), { times: 1 })
     await form.start.click()
@@ -2619,6 +2627,7 @@ try {
   // what was for a microVM stays for one, also for that from before, and what was for its folder on the machine still is.
   for (const [now, start, filled, post] of [
     [{ host: 'a2', machine: 'attic', dir: '/srv/site' }, shellOf({ ...left, vm: undefined, projectId: undefined }), ['a2', '/srv/site'], { agentId: 'a2', where: 'vm', projectId: 'p1', from: 'github' }],
+    [{ dir: '/srv/site' }, shellOf(left), ['a1', '/srv/site'], { agentId: 'a1', where: 'vm', projectId: 'p1', from: 'github' }], // not beside the code of the other folder
     [undefined, shellOf({ ...left, vm: undefined, projectId: undefined }), ['a1', ''], { agentId: 'a1', where: 'vm', empty: true, title: 'Terminal' }],
     [undefined, shellOf(left), ['a1', ''], { agentId: 'v1', where: 'machine', projectId: 'p-vm', dir: '/home/ubuntu/reet/repos/acme/site', title: 'Terminal' }],
     [undefined, shellOf({ ...inMachine, projectId: 'p1', launch: { projectId: 'p1', dir: site.dir } }), ['a1', site.dir], { agentId: 'a1', where: 'machine', dir: site.dir }],
@@ -2635,21 +2644,76 @@ try {
     await context.close()
   }
 
-  // The machine is reconnecting as the form opens, and says nothing of microVMs for a moment: that is no change of the person's.
-  {
+  // The machine is reconnecting as the form opens, and says nothing of microVMs for a moment, or is not in the list yet: that is no
+  // change of the person's.
+  for (const listed of [true, false]) {
     const on = world(), [studio] = on.it.machines, { capabilities } = studio
     Object.assign(studio, { ready: false, capabilities: undefined })
+    if (!listed) on.it.machines.shift()
     const { context, page, form, again, seen, errors } = await setUp(shellOf({ ...left, from: 'folder', repo: undefined }), { on })
     await again()
     await expect(form.start).toBeDisabled()
     await expect(form.runs).toHaveCount(0)
     Object.assign(studio, { ready: true, capabilities })
+    if (!listed) on.it.machines.unshift(studio)
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
-    await expect(form.runs).toContainText(THERE)
+    await expect(form.runs, `listed: ${listed}`).toContainText(THERE)
+    await expect(form.machine).toHaveValue('a1')
     await expect(form.radio('Copy my folder')).toBeChecked()
     await form.start.click()
     await expect(form.dialog).toHaveCount(0)
     expect(seen.posts.map(({ agentId, projectId }) => [agentId, projectId])).toEqual([['v1', 'p-vm']])
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // The machine offers no microVM just then, whether the start left one or not. What would open on the machine itself instead is said
+  // first, and posted by the next press. When microVMs are offered again before that, the press is for one, and it is said anew after
+  // that. Whoever chose On the machine, or another machine or folder, is not asked.
+  const checking = ['It is still checking whether it can run VMs.'], ITSELF = 'The shell now opens on studio itself: press New terminal again if that is right.', onIt = { agentId: 'a1', where: 'machine', projectId: 'p1', dir: site.dir }
+  for (const [kind, start, meant] of [['one was left', shellOf(left), { agentId: 'v1', where: 'machine', projectId: 'p-vm', dir: '/home/ubuntu/reet/repos/acme/site' }], ['none was', shellOf({ ...left, vm: undefined, projectId: undefined }), { agentId: 'a1', where: 'vm', projectId: 'p1', from: 'github' }]]) for (const then of ['pressed', 'offered', 'chosen']) {
+    const what = `${kind}, ${then}`, { it, context, page, form, again, seen, errors } = await setUp(start), { vmHost } = it.machines[0].capabilities
+    const offers = async on => {
+      if (on) delete vmHost.missing; else vmHost.missing = checking
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+      await expect(form.runs, what).toHaveCount(on ? 1 : 0)
+    }
+    await again()
+    if (then === 'chosen') await form.radio('On the machine').check()
+    await offers(false)
+    await expect(form.dialog).toContainText('studio cannot run reet microVMs yet. It is still checking whether it can run VMs.')
+    if (then !== 'chosen') {
+      await form.start.click()
+      await expect(form.error, what).toHaveText(ITSELF)
+      await expect(form.start).toBeFocused()
+      expect([seen.posts, seen.dismissed]).toEqual([[], []])
+    }
+    if (then === 'offered') {
+      await offers(true)
+      await expect(form.error).toHaveCount(0)
+      await offers(false)
+      await expect(form.error).toHaveCount(0)
+      await form.start.click()
+      await expect(form.error).toHaveText(ITSELF)
+      await offers(true)
+      expect(seen.posts).toEqual([])
+    }
+    await form.start.click()
+    await expect(form.dialog).toHaveCount(0)
+    expect(seen.posts, what).toEqual([{ ...asked, ...(then === 'offered' ? meant : onIt) }])
+    expect(seen.dismissed).toEqual([idOf('shell')])
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  for (const [start, choose, post] of [[shellOf(left), form => form.folder.fill('/srv/other'), { agentId: 'a1', where: 'machine', dir: '/srv/other', title: 'Terminal · other' }], [shellOf({ ...left, title: 'Terminal', askedDir: undefined, launch: {} }), form => form.machine.selectOption('a2'), { agentId: 'a2', where: 'machine', title: 'Terminal' }]]) {
+    const { it, context, form, again, seen, errors } = await setUp(start)
+    it.machines[0].capabilities.vmHost.missing = checking
+    await again()
+    await choose(form)
+    await form.start.click()
+    await expect(form.dialog).toHaveCount(0)
+    expect(seen.posts).toEqual([{ ...asked, ...post }])
     expect(errors).toEqual([])
     await context.close()
   }
@@ -2674,6 +2738,8 @@ try {
     step(seen.posts[0].requestId, { state: 'failed', code: 'session_limit', sentence: 'That machine is at its limit.', steps: stepsAt('shell', { state: 'failed', names: ['machine', 'code', 'shell'] }) })
     await again()
     await expect(form.machine).toHaveValue('v1')
+    await expect(form.start).toBeEnabled()
+    await expect(form.dialog).not.toContainText('cannot run a reet microVM') // it is one, so there is nothing to choose
     await form.start.click()
     await expect(form.dialog).toHaveCount(0)
     expect(seen.posts).toEqual([inIt, inIt])

@@ -23,7 +23,7 @@
  import { createFavouriteModels } from './favouriteModels'
  import { agentDefaults, defaultLabel, modelOptions, modelStatus, resolveLaunchDefaults, starLabel, type MachineModels, type ModelFavourite } from './models'
  import { dismissStart, getFolderProject, listFolderProjects, machineModels, messageStart, newStartId, postStart, putStartImage, readiness, refreshMachineModels, TerminalError, type FolderProject, type LaunchRequest, type SessionStart, type StartAsk, type TerminalMachine } from './terminal/api'
- import { addedTo, definite, keptGone, startRefusal, type StartForm } from './terminal/starts'
+ import { addedTo, definite, keptGone, startRefusal, VM_GONE, type StartForm } from './terminal/starts'
  import { keepDraft } from './terminal/drafts'
  import { formatImageSize, imageFiles, MAX_IMAGES, MAX_IMAGE_TOTAL_BYTES, validateImage } from './terminal/upload'
  import { MAX_PROMPT_BYTES, cleanModel, holdEffort, folderChoices, keptLine, modelSuggestions, preselect, refusalField, refusalText, rekey, startPlan, type PlanStep, promptTitle, titleOriginFor, titleFor, toolChoices, toolName, validateDir, validateModel, validatePrompt } from './agentLaunch'
@@ -897,8 +897,7 @@
   try { reread = await getFolderProject(id, life.signal) } catch { /* the page's next read brings it */ }
   yoloChosen = false; yesCode = ''; trustedFor = ''
  }
- const VM_GONE = "The microVM from before can't be used, so reet makes another. "
- function sayVMGone() { message = VM_GONE.trim(); invalidMessage = true }
+ function sayVMGone() { message = VM_GONE; invalidMessage = true }
  /** Reads the project that the code is in the microVM from before, whose folder a start there names. It goes with its microVM,
   *  and one that was moved, which clears where it came from, is not that code any more.
   *  True when that takes it from a form that is still for it. */
@@ -963,7 +962,7 @@
     await tick()
     if (stopped(pressed)) return
     if (unread) { failed = true; message = startRefusal(unread); return }
-    if (vmGone) note = VM_GONE
+    if (vmGone) note = `${VM_GONE} `
    }
    const launch: LaunchRequest & { tool: string } = { tool: chosenTool, titleOrigin: titleOriginFor(prompt) }
    if (structured) launch.structured = true
@@ -1062,7 +1061,7 @@
     operation = null
     // Nothing was started, and the choices are still for a microVM with that code. What stops the next one leaves this line, and
     // moves the keyboard, which the form takes once it is enabled again.
-    if (op.kept && keptGone(e)) { vmGone = true; failed = false; sayVMGone(); await tick(); return start(pressed, VM_GONE) }
+    if (op.kept && keptGone(e)) { vmGone = true; failed = false; sayVMGone(); await tick(); return start(pressed, `${VM_GONE} `) }
     message = startRefusal(e)
     if (e.code === 'start_restarted') restarted = message
     void focusAfter(() => focusFor(refusalField(e.code, e.field)))

@@ -176,8 +176,8 @@ try {
  // polls, which would show it in the end, are stopped until the page is loaded again.
  await openForm()
  await page.evaluate(()=>{for(let id=setTimeout(()=>{});id>0;id--)clearInterval(id)})
- await fields[0].selectOption(agentA)
  await fields[2].fill('Unheard shell')
+ await fields[0].selectOption(agentA) // the name stays, whichever machine it is on
  server.lose('post')
  await press()
  await expect(terminalDialog.getByRole('alert')).toHaveText(LOST)

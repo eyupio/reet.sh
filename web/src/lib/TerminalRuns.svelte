@@ -9,20 +9,22 @@
  // first, and the VM is empty. A folder typed that is no project cannot go into a VM, so nothing is offered for it.
  // A machine set to VM only insists for a project, as for agents; a home-folder shell may still start on it, as the
  // machine's own work (reet agent vm prepare) needs.
- let { id, machine, project, folder = '', disabled = false, was, line, vm = $bindable(false), from = $bindable<RunsSource>('github') }: {
-  id: string; machine: { agentId: string; host: string; capabilities?: Capabilities } | undefined; project: FolderProject | undefined
+ let { id, machine, project, folder = '', disabled = false, was, line, chosen = $bindable(false), vm = $bindable(false), from = $bindable<RunsSource>('github') }: {
+  id: string; machine: { agentId: string; host: string; parentId?: string; capabilities?: Capabilities } | undefined; project: FolderProject | undefined
   folder?: string; disabled?: boolean
   /** What was chosen for the start that is set up again, which is chosen first in place of the above. */
   was?: { inVM: boolean; from?: RunsSource }
   /** What is said of the microVM where it is not a fresh one. */
   line?: string
+  /** Whether the person chose On the machine for it, and not this form. */
+  chosen?: boolean
   /** Whether the terminal starts in a reet microVM. */
   vm?: boolean
   /** Where a project's code comes from in the VM. */
   from?: RunsSource
  } = $props()
  const choice = $derived.by(() => {
-  if (folder.trim() && !project) return undefined
+  if (machine?.parentId || folder.trim() && !project) return undefined // a microVM hosts none
   const c = vmChoice(machine, { repo: project?.origin || project?.remote || '', folder: !!project, shell: true, project: project?.name })
   return c && !project && c.only ? { ...c, only: undefined } : c
  })
@@ -32,11 +34,11 @@
  const machineId = $derived(machine?.agentId), projectId = $derived(project?.id)
  // svelte-ignore state_referenced_locally
  let first = was
- $effect(() => { void machineId; void projectId; untrack(() => { onMachine = first ? !first.inVM : !project; from = first?.from ?? choice?.from ?? 'github'; first = undefined }) })
+ $effect(() => { void machineId; void projectId; untrack(() => { onMachine = first ? !first.inVM : !project; from = first?.from ?? choice?.from ?? 'github'; chosen = false; if (machineId) first = undefined }) })
  // A source that is off, as when the machine reports late, moves to the choice's own: a start never sends one. While no VM is
  // offered none is sent, so what was chosen stays for a machine that is only reconnecting.
  $effect(() => { if (choice?.offer && choice.sources.some(s => s.id === from && s.off)) untrack(() => { from = choice.from }) })
  $effect(() => { vm = !!choice?.offer && (!onMachine || !!choice.only) })
 </script>
 
-<RunsChoice {id} choice={choice && line ? { ...choice, line } : choice} host={machine?.host ?? ''} {onMachine} {from} {disabled} onchange={next => { onMachine = next.onMachine; from = next.from }} />
+<RunsChoice {id} choice={choice && line ? { ...choice, line } : choice} host={machine?.host ?? ''} {onMachine} {from} {disabled} onchange={next => { onMachine = chosen = next.onMachine; from = next.from }} />

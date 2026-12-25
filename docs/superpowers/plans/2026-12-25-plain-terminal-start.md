@@ -37,7 +37,7 @@
 - **Quick shells stay as they are:** a press on a machine, Open terminal, a terminal beside an agent, a desk's shell. They have no page to leave and open in about a second.
 - **A quick shell whose answer was lost is asked about by the same press again**, not in the form. Today it opens the form, locked, with **Retry creation**; the form no longer makes sessions, so that button goes.
 - **The form keeps a lost request while it is open, not after.** A start that was taken is in the sidebar by then.
-- **Steps over the shell.** A shell's screen is redrawn whole when a browser joins it, which would wipe anything written into it, so the steps stand above the screen in the terminal's colours. When the shell opens under the eyes of whoever started it they are open; after a reload, and at 650 px wide or less, they are one line, "Ready in 48 s. microVM, code and the terminal.", that opens them. ✕ puts them away for good.
+- **Steps over the shell.** A shell's screen is redrawn whole when a browser joins it, which would wipe anything written into it, so the steps stand above the screen in the terminal's colours. When the shell opens under the eyes of whoever started it they are open; after a reload, and at 650 px wide or less, they are one line, "Ready in 48 s. microVM, code and the terminal.", that opens them. ✕ puts them away for good. While they are open, **Hide steps** and ✕ stand in a row under them, where the foot was, so nothing above moves. (Picked by the owner from three drawings, 25 December 2026.)
 - **An agent that runs in a terminal gets the same**, as the design says it is drawn as the plain terminal is. In part 3 its steps just went.
 - **No line where nothing was waited for:** a shell in a machine's home folder has no code and no new microVM.
 - **Change the setup starts in the microVM that the failed start left**, while the machine, project, source and Runs choice are unchanged. Any of those changed makes a new one.
@@ -103,7 +103,7 @@ assert.equal(emptyVM(shell({ where: 'machine' })), false)
 
 - [ ] **Step 3: Implement**
 
-In `start_tell.go` the sentence depends on `h.plan.launch.Tool == ""`. In `StartSteps` the foot depends on `start.tool`. `StartDetails` leaves out its second section for `emptyVM(start)`. An agent's words do not change.
+In `start_tell.go` the sentence depends on `h.plan.launch.Tool == ""`. In `StartSteps` the foot depends on `start.tool`. `StartDetails` leaves out its second section for `emptyVM(start)`. An agent's words do not change. `readyLine` begins with a capital where the terminal is all there is to name.
 
 - [ ] **Step 4: Run them and see them pass**
 - [ ] **Step 5: Commit** "Say what a starting terminal is doing in its own words"
@@ -172,7 +172,7 @@ In the workspace, `create`, `Creation`, `vmLine` and every `terminal…` field g
 
 **Interfaces:**
 - Consumes: `setupOf(id, …)` and `machinesFor(…)` of `actOnStart.svelte.ts`, `StartAgain`, `StartForm.keptVM`, `dismissStart(id, signal)`.
-- Produces: `StartForm.title: string`, from `formOf`, which is '' for a name that `titleFor('', dir)` gives by itself; `TerminalForm` prop `again?: StartAgain`; `terminalAsk` form field `kept?: { agentId: string; project: FolderProject }`, which gives `{ agentId: kept.agentId, requestId, title, where: 'machine', projectId, dir }` from that project.
+- Produces: `StartForm.title: string`, from `formOf`, which is '' for a name that `titleFor('', dir)` gives by itself; `TerminalForm` prop `again?: StartAgain`, which the workspace's `terminalForm` holds too; `terminalAsk` form field `kept?: { agentId: string; project: FolderProject }`, which gives `{ agentId: kept.agentId, requestId, title, where: 'machine', projectId, dir }` from that project.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -209,7 +209,7 @@ In the workspace, `create`, `Creation`, `vmLine` and every `terminal…` field g
 `starts.test.mjs`: `showsSteps` for a shell in an empty VM (true), in a folder on the machine (true), in the machine's home folder (false), an agent in a terminal (true), a chat (false).
 
 `start-page`:
-  - A shell opens while its page is looked at, at 1440 px: the three steps with their times are above the prompt; `document.activeElement` is in the terminal; `echo hi` typed without a click reaches the socket.
+  - A shell opens while its page is looked at, at 1440 px: the three steps with their times are above the prompt, with one row under them that has only Hide steps and ✕; `document.activeElement` is in the terminal; `echo hi` typed without a click reaches the socket.
   - The header, the sidebar and the panel keep the boxes they had while it started, and the steps keep their left edge.
   - ✕: the start is dismissed, the line is gone, the shell's box grows by the height the line had, a resize with more rows reaches the socket, and the terminal has the focus.
   - A reload of the open session: one line, "Ready in 48 s. microVM, code and the terminal.", and **Show steps** opens them.
@@ -221,7 +221,7 @@ In the workspace, `create`, `Creation`, `vmLine` and every `terminal…` field g
 - [ ] **Step 2: Run them and see them fail**
 - [ ] **Step 3: Implement**
 
-The line is drawn over `TerminalPane` for `opened` when `showsSteps(opened)` and the session is not structured. `open` is true only when the start's page became this session in this page load, at more than 650 px. `becomeSession` moves the focus to `.start-ready button` for a chat only. ✕ calls `dismissStart` and takes the start out of the list at once; a failed dismissal other than 404 puts it back with `startRefusal`.
+With `terminal`, `StartReady` draws the steps first and its row after them: open, the row has only its buttons; folded, it is the line with Show steps and ✕. It is the same button in both, so the focus stays on it. The line is drawn over `TerminalPane` for `opened` when `showsSteps(opened)` and the session is not structured. `open` is true only when the start's page became this session in this page load, at more than 650 px. `becomeSession` moves the focus to `.start-ready button` for a chat only. ✕ calls `dismissStart` and takes the start out of the list at once; a failed dismissal other than 404 puts it back with `startRefusal`.
 
 - [ ] **Step 4: Run them and see them pass, with `terminal`, `terminal-phone` and `terminal-tabs`**
 - [ ] **Step 5: Commit** "Keep the steps of a start over the shell that it opened"

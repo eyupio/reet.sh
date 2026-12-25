@@ -9,7 +9,7 @@
   let { start, frame, alone = false, runs = false, project, busy = false, lost = '', onact }: {
     start: SessionStart
     frame: 'card' | 'terminal'
-    /** The steps and no more, for what has its own frame and heading. */
+    /** The steps and no more, for what has its own frame and heading. In a terminal's frame the start is over, and they scroll. */
     alone?: boolean
     /** `sessionRuns` of it. */
     runs?: boolean
@@ -72,6 +72,7 @@
     })
   })
 
+  const scrolls = $derived(alone && frame === 'terminal')
   // One set of rules draws both frames.
   const paint = $derived(frame === 'terminal' ? terminalPaint($look, (start.vm ?? start.machine).agentId) : undefined)
 
@@ -106,7 +107,8 @@
   {/each}
 {/snippet}
 
-<section bind:this={card} class="start-steps {frame}" class:alone data-state={start.state} style={paint} aria-labelledby={alone ? undefined : id} aria-label={alone ? 'Steps' : undefined}>
+<!-- svelte-ignore a11y_no_noninteractive_tabindex (steps that scroll must be reachable by keyboard) -->
+<section bind:this={card} class="start-steps {frame}" class:alone tabindex={scrolls ? 0 : undefined} data-state={start.state} style={paint} aria-labelledby={alone ? undefined : id} aria-label={alone ? 'Steps' : undefined}>
   {#if !alone}
     <div class="head">
       <h2 {id} tabindex="-1" bind:this={heading}>{startHeading(start)}</h2>
@@ -120,7 +122,7 @@
         <span class="mark" aria-hidden="true">{#if step.state === 'done'}<span class="status-tick"></span>{:else}{step.state === 'failed' || step.state === 'paused' ? '!' : step.state === 'skipped' ? '·' : i + 1}{/if}</span>
         <span class="name">{NAMES[step.name]}</span>
         <span class="text"><span id={`${id}-${step.name}`}><Sentence text={stepText(start, step, project)} /></span>
-          {#if !asks || step !== at}{#each sentences(step) as text (text)}<span class="room" data-text={text}></span>{/each}{/if}
+          {#if !scrolls && (!asks || step !== at)}{#each sentences(step) as text (text)}<span class="room" data-text={text}></span>{/each}{/if}
           {#if step.name === 'machine' && start.vmRemade}<span class="note">The microVM from before had gone, so reet made another.</span>{/if}
           {#if step.state === 'failed' && start.detail}<code>{start.detail}</code>{/if}</span>
         {#if time}<span class="time">{time.replace(/ (?=[a-z])/g, '\u00a0')}</span>{/if}
@@ -218,6 +220,12 @@
   .terminal .done .mark { --status: var(--good); }
   .terminal :is(.failed, .paused) .mark { color: var(--tone); }
   .terminal .name { width: 72px; }
+  /* Each end that hides steps is shaded: the ground that covers the shade scrolls away with them. */
+  .terminal.alone {
+    flex: 0 1 auto; min-height: 0; border-radius: 0; overflow: auto; overscroll-behavior: contain;
+    background: linear-gradient(var(--card), var(--card)) top / 100% 8px no-repeat local, linear-gradient(var(--card), var(--card)) bottom / 100% 8px no-repeat local,
+      linear-gradient(var(--line-strong), transparent) top / 100% 8px no-repeat, linear-gradient(transparent, var(--line-strong)) bottom / 100% 8px no-repeat;
+  }
 
   @media (prefers-reduced-motion: reduce) {
     /* It is there and still: a part of it would say how far the step has come. */

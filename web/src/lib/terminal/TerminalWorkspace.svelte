@@ -207,7 +207,7 @@
   let removeOnClose=$state(false),removeDefault=$state(false),defaultOn=$state(false),defaultEdited=$state(false),preferenceError=$state('')
   let factoryEndDefault=$state<FactorySessionEndMode>(FACTORY_SESSION_END_DEFAULT),factoryMode=$state<FactorySessionEndMode>(FACTORY_SESSION_END_DEFAULT),factoryEndMember=$state<FactoryMember|undefined>()
   const endKeys = new Map<string,{key:string;remove:boolean;factory:FactorySessionEndMode}>()
-  let refreshing = false, refreshAgain = false, disposed = false, inventoryVersion = 0
+  let refreshing = false, refreshAgain = false, disposed = false, inventoryVersion = 0, listedFor = ''
   let refreshRequest: AbortController | undefined
   // What a new session would start on: never a VM, so a control that starts something names a machine or none.
   const startMachine = $derived(machines.find(item=>item.agentId===selectedAgent))
@@ -239,6 +239,8 @@
   let putAway=$state.raw<string[]>([]), stepsOpen=$state<Record<string,boolean>>({})
   /** The start that the open session came from, for as long as the listing names it: its line is in the chat, or over the terminal. */
   const opened = $derived.by(()=>{const id=selectedSession,all=starts,away=putAway;return id?all.find(item=>item.state==='started'&&item.session?.id===id&&!away.includes(item.requestId)):undefined})
+  /** The one whose steps are over the terminal, which are not true any more once that has ended. */
+  const overShell = $derived(opened && session && showsSteps(opened) && !terminalClosed(session.state) ? opened : undefined)
   const startState = $derived(!startView || session ? undefined : { word: startWord(startView), tone: startTone(startView) })
   // How the open session can be continued, by chat history (also for a chat that ended in its TUI) or its terminal resume.
   // A chat or session that ran in a destroyed reet microVM carries on in a new one, fresh: its history went with the disk.
@@ -441,13 +443,20 @@
     error='';putAway=[...putAway,id];focusShell()
     void dismissStart(id).catch(e=>{
       if(e instanceof TerminalError&&e.status===404)return
-      putAway=putAway.filter(item=>item!==id);error=startRefusal(e)
+      putAway=putAway.filter(item=>item!==id)
+      if(opened?.requestId===id)error=startRefusal(e)
     })
   }
   // On a touch screen the pane has the keyboard and not its input, which would bring the on-screen one up over the shell.
   function focusShell(){void tick().then(()=>{if(matchMedia('(pointer:coarse)').matches)workspace?.querySelector<HTMLElement>('.stage > .pane')?.focus();else terminal?.focus()})}
-  // The steps went by themselves, as they were put away in another tab, with the keyboard on them.
-  $effect.pre(()=>{if(!opened&&workspace?.querySelector('.start-ready.terminal')?.contains(document.activeElement))focusShell()})
+  // The steps go by themselves (put away in another tab, or the shell ended), or are hidden, with the keyboard on them.
+  $effect.pre(()=>{
+    const hidden=theatre||keyboard
+    if((hidden||!overShell)&&workspace?.querySelector('.start-ready.terminal')?.contains(document.activeElement)){if(hidden)void tick().then(()=>terminal?.focus());else focusShell()}
+  })
+  // The terminal knows that its shell has ended before the next listing does.
+  const shellEnded=$derived(!!overShell&&['ended','lost'].includes(terminal?.state??''))
+  $effect(()=>{if(shellEnded)untrack(()=>void refresh())})
   function openStart(start:SessionStart){if(selectedStart!==start.requestId)startPage++;showStart(start)}
   function showStart(start:SessionStart){
     if(!starts.some(item=>item.requestId===start.requestId))starts=[start,...starts]
@@ -533,6 +542,9 @@
     if(sessionLive(selectedSession)){followSeen=selectedSession;return}
     if(followOn&&follow&&followSeen===selectedSession)goFollow()
   })
+  // Only a listing for a session names the start that it came from, or no longer does as its steps were put away in another
+  // tab. A session that is opened here asks for its own, and does not wait for the poll.
+  $effect(()=>{const id=selectedSession;if(!loading&&id&&id!==listedFor)untrack(()=>void refresh())})
   function openSession(item: Pick<TerminalSession,'id'|'agentId'>) { openingTerminal='';selectedStart='';startLost='';selectedAgent=item.agentId;selectedSession=item.id;error='';folderNote='';remember() }
   function chooseSession(item: TerminalSession) { openSession(item);sidePanel.closeDrawer() }
   // Open terminal on a machine (?open=1) is one action: join a usable session, or start one plain shell. It runs once,
@@ -567,7 +579,7 @@
     if(signal?.aborted)request.abort()
     signal?.addEventListener('abort',stop,{once:true})
     const timeout=setTimeout(stop,10000)
-    const firstLoad=loading, askedFor=selectedSession, begun=startView?.state==='started'?selectedStart:''
+    const firstLoad=loading, askedFor=listedFor=selectedSession, begun=startView?.state==='started'?selectedStart:''
     // The Factory read is a helper: bounded on its own, so a slow one cannot hold up the sessions or fail the refresh.
     const factorySignal=AbortSignal.any([request.signal,AbortSignal.timeout(4000)])
     try {
@@ -580,7 +592,11 @@
       const selectionBeforeRefresh=selectedSession
       const removedAfterClose=sessions.find(item=>item.id===selectedSession)?.removeHistory&&!nextSessions.some(item=>item.id===selectedSession)
       if(firstLoad&&fromPush&&selectedSession&&!nextSessions.some(item=>item.id===selectedSession)){location.replace('/sessions?view=list&gone=1');return}
-      machines=nextMachines.machines;vmList=nextMachines.vms;sessions=nextSessions;starts=[...next.starts.map(view=>newerView(starts.find(item=>item.requestId===view.requestId),view)),...starts.filter(item=>(item.requestId===selectedStart||(item.state==='started'&&item.session?.id!==askedFor&&next.sessions.some(their=>their.id===item.session?.id)))&&!next.starts.some(view=>view.requestId===item.requestId))];startListed=begun;listingLoaded=true;for(const [id,{text}] of writings)if(text&&!starts.some(item=>item.requestId===id))readStarted(id) // a listing for another session does not say that it has started
+      const ran=starts.filter(item=>['starting','paused','stopping'].includes(item.state)).map(item=>item.requestId)
+      machines=nextMachines.machines;vmList=nextMachines.vms;sessions=nextSessions;starts=[...next.starts.map(view=>newerView(starts.find(item=>item.requestId===view.requestId),view)),...starts.filter(item=>(item.requestId===selectedStart||(item.state==='started'&&item.session?.id!==askedFor&&next.sessions.some(their=>their.id===item.session?.id)))&&!next.starts.some(view=>view.requestId===item.requestId))];startListed=begun;listingLoaded=true
+      // A listing for another session does not say that a start has started: it only stops naming it.
+      for(const [id,{text}] of writings)if(text)ran.push(id)
+      for(const id of ran)if(!starts.some(item=>item.requestId===id))readStarted(id)
       healthIssue=nextHealth.error;now=Date.now()
       // The session says which machine it is on, not the link: a Factory link names a microVM's host, a Usage link none.
       selectedAgent=sessions.find(item=>item.id===selectedSession)?.agentId??selectedAgent
@@ -1128,8 +1144,8 @@
               {/if}
 
             {:else}
-              {#if opened && showsSteps(opened)}
-                {@const start = opened}
+              {#if overShell}
+                {@const start = overShell}
                 <StartReady {start} project={projectName(start, projects)} terminal bind:open={stepsOpen[start.requestId]} ondismiss={() => putStepsAway(start.requestId)} />
               {/if}
               <TerminalPane bind:actions={terminal} chrome={phone || 'state'} {keyboard} headerTheatre footnote={phone || !session.tool ? '' : `Approvals: ${session.yolo ? 'YOLO' : 'Ask me'}`} holdSize={sidePanel.resizing || contextResizing} sessionsVisible={shown!=='closed'} onsessions={paneSessions} bind:theatre {session} historySupported={machine?.capabilities?.commandHistory??false} uploadsSupported={machine?.capabilities?.uploads??false} uploadsOff={machine?.capabilities?.uploadsOff??false} host={machine?.host || 'Unavailable machine'} user={machine?.capabilities?.osUser || ''} onrename={() => openAction('rename')} onend={() => openAction('end')} onarchive={() => openAction('archive')} archiveDisabled={actionBusy} actionDisabled={actionBusy || machine?.serverEnabled === false} />

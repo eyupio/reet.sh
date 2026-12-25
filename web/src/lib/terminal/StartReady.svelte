@@ -82,7 +82,7 @@
   .terminal .line { flex: none; justify-content: flex-end; gap: 4px; }
   .terminal strong, .terminal .show { font-weight: inherit; }
   .terminal .show { margin: 0; }
-  .terminal .steps { min-height: 0; padding: 8px 0 0; overflow: auto; overscroll-behavior: contain; }
+  .terminal .steps { display: flex; flex-direction: column; min-height: 0; padding: 8px 0 0; }
   .away { flex: none; align-self: stretch; min-width: 30px; margin-right: -8px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--ink-soft); font: inherit; cursor: pointer; }
   .away:hover { color: var(--ink); }
   .terminal button:focus-visible { outline-color: var(--focus); }

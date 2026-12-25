@@ -138,22 +138,29 @@ const itsShell = { id: 's1', agentId: 'v1', title: 'Terminal · site', state: 'r
 const plain = over => one('shell', { ...states.shell, title: itsShell.title, vm, steps: ran('running'), ...over })
 const opens = (steps = ran()) => ({ state: 'started', steps, createdAt: steps[0].began, endedAt: steps.at(-1).ended, session: { id: 's1', agentId: 'v1', title: itsShell.title } })
 /** Its page as it stands, or with `opened` once its shell is open: what is over the shell, and the pane that the shell is in. */
-async function terminal(options, opened = false, start = plain()) {
+async function terminal(options, opened = false, held = [plain()]) {
   let shell
-  const page = await open({ width: 1440, session: itsShell, ...options, routes: { ...there, '/api/v2/terminal/commands': { commands: [] } }, before: async page => { await options.before?.(page); shell = await shelled(page) } }, 'shell', [start])
+  const page = await open({ width: 1440, session: itsShell, ...options, routes: { ...there, '/api/v2/terminal/commands': { commands: [] } }, before: async page => { await options.before?.(page); shell = await shelled(page) } }, 'shell', held)
   const over = page.page.locator('.stage > .start-ready'), pane = page.page.locator('.stage > .pane')
   const lives = () => expect(pane).toHaveAttribute('data-connection-state', 'live')
-  if (opened) { page.step('shell', opens(ran().filter(step => start.steps.some(({ name }) => name === step.name)))); await lives(); await steady(shell) }
-  return { ...page, shell, over, pane, lives, show: button(over, 'Show steps'), hide: button(over, 'Hide steps'), away: button(over, 'Put the steps away') }
+  const sent = n => expect.poll(() => shell.sizes.length).toBe(n), rowsSent = () => shell.sizes.map(size => size.rows)
+  if (opened) { page.step('shell', opens()); await lives() }
+  return { ...page, shell, over, pane, lives, sent, rowsSent, show: button(over, 'Show steps'), hide: button(over, 'Hide steps'), away: button(over, 'Put the steps away') }
 }
-/** Waits until no size has been sent for a while, and says how many there were. */
-async function steady({ sizes }) {
-  for (let n = -1; n !== sizes.length;) { n = sizes.length; await new Promise(done => setTimeout(done, 700)) }
-  return sizes.length
-}
+/** A large screen, for a window on it that is made small: the page takes the browser's window for the whole screen here. */
+const large = page => page.addInitScript(() => { for (const [side, size] of [['width', 1440], ['height', 900]]) Object.defineProperty(screen, side, { get: () => size }) })
+/** Waits until the page has gone on from the answer of `asked`. */
+const taken = async (page, asked) => { await (await asked).finished(); await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))) }
+/** Opens a shell by its row under the machine. */
+const openShell = (page, title) => page.getByRole('list', { name: 'Shells on studio' }).getByRole('button', { name: `Open ${title}`, exact: true }).click()
 const inShell = page => expect.poll(() => page.evaluate(() => document.activeElement?.matches('.stage > .pane .xterm-helper-textarea'))).toBe(true)
 /** The rows of the shell that are in view. */
 const rowsSeen = page => page.evaluate(() => { const grid = document.querySelector('.xterm-screen').getBoundingClientRect(); return Math.floor(document.querySelector('.screen').clientHeight / (grid.height / document.querySelectorAll('.xterm-rows > div').length) + 0.01) })
+/** Whether the lower edge of the steps is shaded, as it is while more of them are under it: it is not the ground beside them. */
+async function shaded(page, steps) {
+  const { x, y, width, height } = await steps.boundingBox(), strip = x => page.screenshot({ clip: { x, y: y + height - 2, width: 20, height: 2 } })
+  return !(await strip(x + width - 130)).equals(await strip(x + width + 10))
+}
 /** The least contrast of a text in `part` with the background of `part`, and that background. */
 const contrastOf = part => part.evaluate(part => {
   const paint = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
@@ -162,6 +169,13 @@ const contrastOf = part => part.evaluate(part => {
   const ground = getComputedStyle(part).backgroundColor, words = [...part.querySelectorAll('*')].filter(item => [...item.childNodes].some(node => node.nodeType === 3 && node.data.trim()))
   return { ground: rgb(ground), least: Math.min(...words.map(word => { const [a, b] = [light(getComputedStyle(word).color), light(ground)].sort((a, b) => b - a); return (a + 0.05) / (b + 0.05) })) }
 })
+/** Light and dark: the ground of what is over a shell is the shell's, and all of its text is read easily on it. */
+async function readable(page, over) {
+  for (const theme of ['dark', 'light']) {
+    await page.evaluate(theme => { document.documentElement.dataset.theme = theme }, theme)
+    await expect.poll(async () => { const [{ ground, least }, frame] = await Promise.all([over, page.locator('.stage > .pane .screen-frame')].map(contrastOf)); return [least >= 4.5, `${ground}` === `${frame.ground}`] }, theme).toEqual([true, true])
+  }
+}
 const sessions = [working('s-tidy', 'Tidy the import screen'), working('s-store', 'Review the store layer', { tool: 'claude', projectId: null, createdAt: Date.now() - 7201000 })] // the older one, so first
 const picture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
 /** A picture as high as a bubble lets one be. */
@@ -1587,8 +1601,8 @@ try {
 
   // A shell that opens while its page is looked at: the steps are over its prompt, where they were, with one row under them,
   // and what is typed goes to the shell. Folding and opening them, and putting them away, are one size each for the shell.
-  for (const theme of ['light', 'dark']) {
-    const { context, page, card, step, seen, shell, over, pane, lives, show, hide, away, errors, state } = await terminal({ theme }, false, plain(states.shell))
+  {
+    const { context, page, card, step, seen, shell, over, pane, lives, sent, rowsSent, show, hide, away, errors, state } = await terminal({}, false, [plain(states.shell)])
     await page.getByRole('button', { name: 'Session details panel' }).click()
     await expect(page.locator('#session-details-panel')).toContainText('vm-42e0')
     const boxes = () => Promise.all(['.head:has(> .identity-row)', '#terminal-sessions', '#session-details-panel'].map(part => page.locator(part).boundingBox()))
@@ -1609,133 +1623,190 @@ try {
     await page.keyboard.type('echo hi')
     await expect.poll(() => shell.typed).toBe('echo hi')
     expect([await boxes(), await left(over)]).toEqual(before)
-    expect(await steady(shell)).toBe(1)
     const [first, line, under, last] = await Promise.all([pane, over, hide, rows(over).last()].map(part => part.boundingBox()))
     expect(line.y + line.height).toBeCloseTo(first.y)
     expect(under.y).toBeGreaterThan(last.y + last.height)
-    await fits(page, over, `the steps over a shell, ${theme}`)
-    const { ground, least } = await contrastOf(over)
-    expect(ground).toEqual((await contrastOf(pane.locator('.screen-frame'))).ground)
-    expect(least).toBeGreaterThanOrEqual(4.5)
+    await fits(page, over, 'the steps over a shell')
+    await readable(page, over)
 
     await hide.click()
     await expect(rows(over)).toHaveCount(0)
     await expect(over.locator('p')).toHaveText('Ready in 48 s. microVM, code and the terminal.')
     await expect(show).toBeFocused()
     await expect(show).toHaveAttribute('aria-expanded', 'false')
-    expect(await steady(shell)).toBe(2)
-    expect((await contrastOf(over)).least).toBeGreaterThanOrEqual(4.5)
+    await readable(page, over)
+    await sent(2)
     await show.press('Enter')
     await expect(rows(over)).toHaveCount(3)
     await expect(hide).toBeFocused()
-    expect(await steady(shell)).toBe(3)
-    expect(shell.sizes[2].rows).toBe(shell.sizes[0].rows)
+    await sent(3)
 
     await away.click()
     await expect(over).toHaveCount(0)
     await inShell(page)
     expect((await pane.boundingBox()).height).toBeCloseTo(first.height + line.height)
-    expect(await steady(shell)).toBe(4)
-    expect(shell.sizes[3].rows).toBeGreaterThan(shell.sizes[1].rows)
+    await sent(4)
     expect(seen.dismissed).toEqual([idOf('shell')])
     await page.reload()
     await lives()
     await expect(over).toHaveCount(0)
+    const [withSteps, withLine, , whole] = rowsSent()
+    expect(rowsSent()).toEqual([withSteps, withLine, withSteps, whole, whole])
+    expect([withLine - withSteps, whole - withLine].every(more => more > 0)).toBe(true)
     expect(errors).toEqual([])
     expect(state.unexpected).toEqual([])
     await context.close()
   }
 
-  // After a reload it is one line, which opens. It is as it was left when the person comes back to it from another session.
+  // A shell whose start's page was left before it opened: its line is there as the shell is, so the prompt does not move under
+  // what is typed. It is as it was left when the person comes back to it, and after a reload it is one line again.
   {
-    const { context, page, shell, over, lives, show, hide, errors } = await terminal({ before: streamed, sessions }, true)
-    const to = async name => { await page.locator('.session-tabs').getByText(name, { exact: true }).click() }
-    await rowOf(page, 'Tidy the import screen').getByRole('button').first().click()
+    const home = { ...itsShell, id: 's-home', title: 'Terminal' }, HOME = idOf('home')
+    const { context, page, step, drop, shell, over, pane, lives, sent, rowsSent, show, errors } = await terminal({ before: streamed, sessions: [...sessions, home] }, false, [plain(),
+      plain({ requestId: HOME, title: home.title, where: 'machine', from: undefined, repo: undefined, ...opens(ran().filter(step => step.name !== 'code')), session: { id: home.id, agentId: 'v1', title: home.title } })])
+    const to = title => page.locator('.session-tabs').getByText(title, { exact: true }).click(), tidy = sessions[0], READY = 'Ready in 48 s. microVM, code and the terminal.'
+    await rowOf(page, tidy.title).getByRole('button').first().click()
+    await expect(page.locator('.chat-pane')).toBeVisible()
+    step('shell', opens())
+    const read = page.waitForResponse(answer => answer.url().endsWith(`/terminal/starts/${idOf('shell')}`))
+    await page.getByRole('button', { name: 'Refresh status' }).click()
+    await taken(page, read)
+    await openShell(page, itsShell.title)
+    await lives()
+    expect(await over.locator('p').allTextContents()).toEqual([READY])
+    await inShell(page)
+    await show.click()
+    await expect(rows(over)).toHaveCount(3)
+    await sent(2)
+    await to(tidy.title)
     await expect(over).toHaveCount(0)
     await to(itsShell.title)
     await lives()
     await expect(rows(over)).toHaveCount(3)
-    await hide.click()
-    await to('Tidy the import screen')
-    await expect(over).toHaveCount(0)
-    await to(itsShell.title)
-    await expect(show).toBeVisible()
-    await show.click()
     await page.reload()
     await lives()
-    await expect(over.locator('p')).toHaveText('Ready in 48 s. microVM, code and the terminal.')
-    await expect(rows(over)).toHaveCount(0)
+    await expect(over.locator('p')).toHaveText(READY)
     await inShell(page)
-    const sent = await steady(shell)
-    await show.click()
-    await expect(rows(over)).toHaveCount(3)
-    expect(await steady(shell)).toBe(sent + 1)
+    const [withLine, withSteps] = rowsSent()
+    expect(rowsSent()).toEqual([withLine, withSteps, withSteps, withLine])
+
+    // On a page that was loaded after the shell opened, the line is there with the answer to a listing, and not the next poll's.
+    await page.goto(`${base}/sessions?view=terminal&agent=a1&session=${tidy.id}`)
+    await openShell(page, itsShell.title)
+    await expect(over.locator('p')).toHaveText(READY)
+    await lives()
+    // The keyboard stays on it when the connection drops and comes back.
+    await show.focus()
+    shell.drop()
+    await expect(pane).not.toHaveAttribute('data-connection-state', 'live')
+    await lives()
+    await expect(show).toBeFocused()
+    // A shell in the machine's home folder: nothing was waited for, so nothing is said of it.
+    const listed = page.waitForResponse(/\/terminal\/sessions\?session=s-home$/)
+    await openShell(page, home.title)
+    await taken(page, listed)
+    await expect(over).toHaveCount(0)
+    // It is put away in another tab, which this page hears of as the shell is opened again, and not with the next poll.
+    drop('shell')
+    await to(itsShell.title)
+    await lives()
+    await expect(over).toHaveCount(0)
     expect(errors).toEqual([])
     await context.close()
   }
 
   // A phone has one line from the start, which steps aside for its keyboard. Its ✕ gives the shell the room and does not
-  // bring the keyboard up over it.
-  for (const theme of ['light', 'dark']) {
-    const { context, page, shell, over, pane, show, hide, away, errors } = await terminal({ width: 390, theme, touch: true }, true)
+  // bring the keyboard up over it, and a start that has gone by then needs no ✕.
+  {
+    const { context, page, over, pane, lives, sent, show, hide, away, errors } = await terminal({ width: 390, touch: true }, true)
     await expect(over.locator('p')).toHaveText('Ready in 48 s. microVM, code and the terminal.')
     await expect(rows(over)).toHaveCount(0)
     for (const one of [show, away]) { const { width, height } = await one.boundingBox(); expect(Math.min(width, height)).toBeGreaterThanOrEqual(44) }
-    await fits(page, over, `the line on a phone, ${theme}`)
-    expect((await contrastOf(over)).least).toBeGreaterThanOrEqual(4.5)
-    const sent = await steady(shell)
+    await fits(page, over, 'the line on a phone')
+    await readable(page, over)
+    await sent(2) // its keys come once it is live
     await inShell(page)
     await page.setViewportSize({ width: 390, height: 480 })
     await expect(page.locator('.site-header')).toBeHidden()
     await expect(over).toBeHidden()
-    expect(await steady(shell)).toBe(sent + 1)
+    await sent(3)
     await page.setViewportSize({ width: 390, height: 900 })
     await expect(over).toBeVisible()
     await show.tap()
     await expect(rows(over)).toHaveCount(3)
-    await fits(page, over, `the steps on a phone, ${theme}`)
+    await fits(page, over, 'the steps on a phone')
+    // They are over, so their rows keep no room for what they said on the way.
+    expect(await over.locator('.text').evaluateAll(all => all.map(text => text.offsetHeight - text.firstElementChild.offsetHeight))).toEqual([0, 0, 0])
     await hide.tap()
     await expect(rows(over)).toHaveCount(0)
     const [{ height }, line] = [await pane.boundingBox(), await over.boundingBox()]
-    await away.tap()
+    await page.route(/\/dismiss$/, route => route.fulfill({ status: 404, json: { error: 'that start is gone' } }))
+    const answered = page.waitForResponse(/\/dismiss$/)
+    await away.evaluate(node => { document.activeElement.blur(); node.click() }) // as where a tap gives a button no focus
+    await taken(page, answered)
     await expect(over).toHaveCount(0)
+    await expect(page.getByRole('alert')).toHaveCount(0)
     expect((await pane.boundingBox()).height).toBeCloseTo(height + line.height)
     await expect(pane).toBeFocused()
+    await lives()
     expect(errors).toEqual([])
     await context.close()
   }
 
-  // Theatre view is for the shell alone, and a small window keeps rows for it: there the steps scroll, with their row in view.
+  // Theatre view is for the shell alone, which has the keyboard then. A small window keeps rows for it: there the steps
+  // scroll, by the keyboard too, with their row in view, and are shaded where there are more of them.
   {
-    const { context, page, shell, over, hide, away, errors } = await terminal({ before: page => page.addInitScript(() => {
-      for (const [side, size] of [['width', 1440], ['height', 900]]) Object.defineProperty(screen, side, { get: () => size }) // whose browser is made smaller
-    }) }, true)
-    await page.getByRole('button', { name: 'Session actions' }).click()
-    await page.getByRole('button', { name: 'Theatre view', exact: true }).click()
+    const { context, page, seen, over, hide, away, errors } = await terminal({ sessions, before: async page => { await streamed(page); await large(page) } }, true)
+    await hide.focus()
+    await page.keyboard.press('Alt+Shift+P')
+    await page.keyboard.type('Theatre')
+    await expect(page.getByRole('option', { name: /^Theatre view/ })).toBeVisible()
+    await page.keyboard.press('Enter')
     await expect(over).toBeHidden()
+    await inShell(page)
     await page.getByRole('button', { name: 'Exit theatre view' }).click()
     await expect(rows(over)).toHaveCount(3)
-    for (const [height, least, whole] of [[600, 8, true], [430, 5, false]]) {
+    const steps = over.locator('.start-steps')
+    for (const [height, least, more] of [[600, 8, false], [430, 5, true]]) {
       await page.setViewportSize({ width: 1024, height })
-      await steady(shell)
+      await expect.poll(() => page.locator('.stage').evaluate(node => node.getBoundingClientRect().bottom <= innerHeight)).toBe(true)
       expect(await rowsSeen(page), `${height} px`).toBeGreaterThanOrEqual(least)
-      expect(await over.locator('.steps').evaluate(node => node.scrollHeight <= node.clientHeight), `${height} px`).toBe(whole)
       for (const one of [hide, away]) await expect(one).toBeInViewport({ ratio: 1 })
+      for (const theme of ['dark', 'light']) {
+        await page.evaluate(theme => { document.documentElement.dataset.theme = theme }, theme)
+        await expect.poll(() => shaded(page, steps), `${height} px, ${theme}`).toBe(more)
+      }
     }
-    expect(errors).toEqual([])
-    await context.close()
-  }
+    await hide.focus()
+    await page.keyboard.press('Shift+Tab')
+    await expect(steps).toBeFocused()
+    await expect(steps).toHaveAttribute('tabindex', '0') // for a browser that does not let the keyboard into what scrolls by itself
+    await page.keyboard.press('End')
+    await expect(rows(over).last()).toBeInViewport({ ratio: 1 })
+    await expect.poll(() => shaded(page, steps)).toBe(false)
+    await page.setViewportSize({ width: 1440, height: 900 })
 
-  // A listing that was asked for before ✕ and answers after it does not bring the steps back. A dismissal that did not come
-  // through does, with why; a start that has gone by then needs none.
-  {
-    const { context, page, seen, over, away, errors } = await terminal({}, true)
-    await page.route(/\/dismiss$/, route => route.fulfill({ status: 503, json: { error: 'down' } }), { times: 1 })
+    // A dismissal that did not come through brings the steps back, with why while their session is the open one.
+    const failing = until => page.route(/\/dismiss$/, async route => { await until; return route.fulfill({ status: 503, json: { error: 'down' } }) }, { times: 1 })
+    await failing()
     await away.click()
     await expect(page.getByRole('alert')).toContainText('That machine is reconnecting. Try again in a moment.')
     await expect(rows(over)).toHaveCount(3)
+    let fail
+    await failing(new Promise(done => { fail = done }))
+    const failed = page.waitForResponse(/\/dismiss$/)
+    await away.click()
+    await rowOf(page, sessions[0].title).getByRole('button').first().click()
+    await expect(page.locator('.chat-pane')).toBeVisible()
+    fail()
+    await taken(page, failed)
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    await openShell(page, itsShell.title)
+    await expect(rows(over)).toHaveCount(3)
+
+    // A listing that was asked for before ✕ and answers after it does not bring them back.
     let answer
-    const until = new Promise(done => { answer = done }), late = { json: { sessions: [itsShell], starts: [plain(opens())] } }
+    const until = new Promise(done => { answer = done }), late = { json: { sessions: [...sessions, itsShell, working('s-late', 'Listed late')], starts: [plain(opens())] } }
     await page.route(/\/terminal\/sessions\?/, async route => { await until; return route.fulfill(late) }, { times: 1 })
     const asked = page.waitForRequest(/\/terminal\/sessions\?/)
     await page.getByRole('button', { name: 'Refresh status' }).click()
@@ -1744,51 +1815,21 @@ try {
     await expect(over).toHaveCount(0)
     await page.evaluate(() => { window.back = 0; new MutationObserver(() => { if (document.querySelector('.start-ready')) window.back++ }).observe(document.querySelector('.stage'), { childList: true, subtree: true }) })
     answer()
-    await page.waitForTimeout(500)
+    await expect(rowOf(page, 'Listed late')).toBeVisible()
     expect(await page.evaluate(() => window.back)).toBe(0)
     expect(seen.dismissed).toEqual([idOf('shell')])
     expect(errors).toEqual([])
     await context.close()
   }
 
-  // The keyboard stays on the steps when the connection drops and comes back. They are put away in another tab: they go here
-  // with the next listing, and the keyboard is the shell's. ✕ on a start that has gone already says nothing.
-  for (const pressed of [false, true]) {
-    const { context, page, drop, shell, over, pane, lives, hide, away, errors } = await terminal({}, true)
-    await hide.focus()
-    shell.drop()
-    await expect(pane).not.toHaveAttribute('data-connection-state', 'live')
-    await lives()
-    await expect(hide).toBeFocused()
-    drop('shell')
-    if (pressed) {
-      await page.route(/\/dismiss$/, route => route.fulfill({ status: 404, json: { error: 'that start is gone' } }))
-      const answered = page.waitForResponse(/\/dismiss$/)
-      await away.evaluate(node => { document.activeElement.blur(); node.click() }) // as where a click gives a button no focus
-      await answered
-    } else await page.getByRole('button', { name: 'Refresh status' }).evaluate(node => node.click())
-    await expect(over).toHaveCount(0)
-    await inShell(page)
-    await page.waitForTimeout(300)
-    await expect(over).toHaveCount(0)
-    await expect(page.getByRole('alert')).toHaveCount(0)
-    expect(errors).toEqual([])
-    await context.close()
-  }
-
-  // A shell in a machine's home folder: nothing was waited for, so nothing is said of it.
+  // An agent in a terminal keeps its steps over it as well. Its prompt's pictures are nowhere, so they are not read. When it
+  // ends, they go: what they say is not so any more. The keyboard that was on them is where a shell that ends leaves it.
   {
-    const { context, over } = await terminal({}, true, plain({ where: 'machine', from: undefined, repo: undefined, steps: ran('running').filter(step => step.name !== 'code') }))
-    await expect(over).toHaveCount(0)
-    await context.close()
-  }
-
-  // An agent in a terminal keeps its steps over it as well. Its prompt's pictures are nowhere, so they are not read.
-  {
-    const pictures = []
-    const { context, page, card, step, errors } = await open({ width: 1440, routes: there, session: its({ structured: false }), before: async page => {
+    const pictures = [], session = its({ structured: false })
+    let shell
+    const { context, page, card, step, errors } = await open({ width: 1440, routes: there, session, before: async page => {
       await page.route(/\/images\/\d$/, route => { pictures.push(route.request().url()); return route.fulfill({ contentType: 'image/png', body: picture }) })
-      await shelled(page)
+      shell = await shelled(page)
     } }, 'code', [one('code', { structured: false, images: [{ mime: 'image/png', size: 70 }] })])
     const over = page.locator('.stage > .start-ready')
     await expect(card).toHaveClass(/terminal/)
@@ -1801,6 +1842,12 @@ try {
     await button(over, 'Hide steps').click()
     await expect(over.locator('p')).toHaveText('Ready in 1 min 12 s. microVM, code, skills and OpenCode.')
     expect(pictures).toEqual([])
+    session.state = 'exited'
+    shell.drop()
+    await expect(page.locator('.stage > .pane')).toHaveAttribute('data-connection-state', 'ended')
+    await expect(over).toHaveCount(0)
+    await expect(page.locator('.ended-banner')).toBeVisible()
+    await inShell(page)
     expect(errors).toEqual([])
     await context.close()
   }
@@ -3051,5 +3098,5 @@ try {
     expect(await queued(m(1))).toEqual([409, 'that reet session is not running'])
     await context.close()
   }
-  console.log('Start page passed: every state at 390 and 1440 px, light and dark, both frames; clocks, steps, screen reader, motion, touch, focus, the buttons and lost reads; its session\'s page, its row, trying again and what reet has let go of; what is written to it, and the page becoming its session\'s; the steps over a shell, folded, opened and put away; changing its setup and starting it again.')
+  console.log('Start page passed: every state at 390 and 1440 px, light and dark, both frames; clocks, steps, screen reader, motion, touch, focus, the buttons and lost reads; its session\'s page, its row, trying again and what reet has let go of; what is written to it, and the page becoming its session\'s; the steps over a shell, folded, opened, put away and there again at once; changing its setup and starting it again.')
 } finally { await browser.close() }

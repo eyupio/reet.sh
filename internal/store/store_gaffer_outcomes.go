@@ -1210,9 +1210,10 @@ func (s *Store) updateGafferOutcomeFor(uid int64, id string, revision int64, cha
 	return o, tx.Commit()
 }
 
-// SaveGafferVMStepsFor saves how far a pipeline's microVM is, only while its outcome is starting and the VM is
-// "preparing", or "waiting": it is still being made after a stop and another try, and is "preparing" again. It leaves the
-// revision alone: a step changes nothing that a person decides on, and their buttons send the revision they saw.
+// SaveGafferVMStepsFor saves how far a pipeline's microVM is, only while its outcome is "starting", the pipeline is
+// "waiting" or "starting", and the VM is "preparing" or "waiting". A VM is "waiting" when the pipeline was stopped and
+// tried again while the VM was being made, and this makes it "preparing" again. It leaves the revision alone: a step
+// changes nothing that a person decides on, and their buttons send the revision they saw.
 func (s *Store) SaveGafferVMStepsFor(uid int64, id, key string, vm GafferPipelineVM) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -1232,7 +1233,7 @@ func (s *Store) SaveGafferVMStepsFor(uid int64, id, key string, vm GafferPipelin
 		return err
 	}
 	i := slices.IndexFunc(o.Sessions, func(p GafferOutcomeSession) bool {
-		return p.Key == key && p.VM != nil && (p.VM.State == "preparing" || p.VM.State == "waiting")
+		return p.Key == key && (p.State == "waiting" || p.State == "starting") && p.VM != nil && (p.VM.State == "preparing" || p.VM.State == "waiting")
 	})
 	if i < 0 {
 		return nil

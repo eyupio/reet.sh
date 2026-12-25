@@ -234,6 +234,11 @@ func TestGafferVMStepsAreSavedWithoutANewRevision(t *testing.T) {
 			t.Fatalf("saved for a VM that is %s: %s", state, says)
 		}
 	}
+	// A stopped pipeline stays stopped in an outcome that starts another one.
+	change(func(o *GafferOutcome) { o.Sessions[1].State, o.Sessions[1].VM.State = "cancelled", "preparing" })
+	if got, says = saved("done"); got.State != "starting" || says != "machine done 10-20, code stopped 20-now" {
+		t.Fatalf("saved for a cancelled pipeline: %s", says)
+	}
 	if err := s.SaveGafferVMStepsFor(uid, strings.Repeat("2", 32), "b", GafferPipelineVM{}); err != nil {
 		t.Fatalf("an outcome that is gone: %v", err)
 	}

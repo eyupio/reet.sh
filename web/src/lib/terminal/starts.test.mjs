@@ -228,7 +228,7 @@ test('a start that the server let go of', () => {
 })
 
 test('the newer view of a start', () => {
-  const read = start({ now: 5, launch: { prompt: 'Fix it' }, images: [1], messages: [2] }), { launch, images, messages, ...brief } = read
+  const read = start({ now: 5, launch: { prompt: 'Fix it' }, images: [1], askedImages: 2, messages: [3] }), { launch, images, askedImages, messages, ...brief } = read
   assert.equal(s.newerView(undefined, brief), brief)
   assert.deepEqual(s.newerView(read, { ...brief, now: 6, state: 'stopping' }), { ...read, now: 6, state: 'stopping' })
   assert.equal(s.newerView(read, { ...brief, now: 4 }), read)
@@ -324,11 +324,11 @@ test("a start's pictures go and come as bytes", async () => {
 test('the form that a start was asked with', () => {
   // As the server holds it: every key is there, empty when it was not set.
   const none = { agentId: 'm1', requestId: 'r1', title: 'Fix it', cols: 100, rows: 30, tool: 'opencode', base: '', pullLatest: null, effort: '', provider: '', yolo: false, resume: false, model: '', dir: '', prompt: 'Fix it', worktree: '', project: '', projectId: '', structured: true, trust: false, resumeAcp: '', titleOrigin: 'prompt', deskPane: '', with: null }
-  const blank = { agentId: 'm1', projectId: '', repo: '', dir: '', inVM: false, from: undefined, keptVM: undefined, tool: 'opencode', structured: true, model: '', effort: '', provider: '', base: '', pullLatest: undefined, with: [], prompt: 'Fix it', yolo: false, trust: false }
+  const blank = { agentId: 'm1', projectId: '', repo: '', dir: '', inVM: false, from: undefined, keptVM: undefined, tool: 'opencode', structured: true, model: '', effort: '', provider: '', pullLatest: undefined, with: [], prompt: 'Fix it', yolo: false, trust: false }
   const failed = (launch, over) => start({ state: 'failed', ...over, launch: { ...none, ...launch } })
   const asked = [
     ['a saved project in a new microVM', failed({ projectId: 'p1', tool: 'claude', structured: false, model: 'opus', effort: 'high', base: 'develop', pullLatest: true, yolo: true }, { from: 'github', repo: 'acme/site', askedProjectId: 'p1' }),
-      { projectId: 'p1', inVM: true, from: 'github', tool: 'claude', structured: false, model: 'opus', effort: 'high', base: 'develop', pullLatest: true, yolo: true }],
+      { projectId: 'p1', inVM: true, from: 'github', tool: 'claude', structured: false, model: 'opus', effort: 'high', pullLatest: true, yolo: true }],
     ['a copy of its folder', failed({ projectId: 'p1' }, { from: 'folder', askedProjectId: 'p1' }), { projectId: 'p1', inVM: true, from: 'folder' }],
     ['a repository in a microVM', failed({ trust: true, yolo: true }, { from: 'github', repo: 'acme/site' }), { repo: 'acme/site', inVM: true, from: 'github', trust: true, yolo: true }],
     ['a repository on the machine', failed({ trust: true }, { where: 'machine', from: 'github', repo: 'acme/site' }), { repo: 'acme/site', from: 'github', trust: true }],
@@ -347,11 +347,13 @@ test('the form that a start was asked with', () => {
   assert.deepEqual(s.formOf(start({ from: 'github', repo: 'acme/site' })), { ...blank, repo: 'acme/site', inVM: true, from: 'github', prompt: '' })
 })
 
-test('the pictures of a start stay known when it needs them no more', () => {
+test('a start that is read whole again says itself what it still has', () => {
   const images = [{ mime: 'image/png', size: 68 }], launch = { prompt: 'Fix it' }
-  const before = start({ launch, images, now: 1 })
-  assert.deepEqual(s.newerView(before, start({ state: 'stopped', launch, now: 2 })).images, images)
-  assert.equal(s.newerView(start({ launch, now: 1 }), start({ launch, now: 2 })).images, undefined)
+  const before = start({ launch, images, askedImages: 1, now: 1 }), after = start({ state: 'stopped', launch, askedImages: 1, now: 2 })
+  assert.equal(s.newerView(before, after), after)
+  // Its row does not say, so what was read stays.
+  const row = s.newerView(before, start({ state: 'stopped', now: 2 }))
+  assert.deepEqual([row.images, row.askedImages], [images, 1])
 })
 
 test('an id and an address', () => {

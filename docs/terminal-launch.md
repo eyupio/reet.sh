@@ -226,13 +226,14 @@ Both were checked with a real tmux and a recording program.
 | One-word prompt for `claude` or `codex` | 422 | `prompt_unsupported` | "Write the opening prompt as at least two words." |
 | Machine did not negotiate `launch-v1` | 409 | `launch_unsupported` | "Update reet on that machine to start agents." |
 | Connector refused and the tool is not in the machine's reported `tools` | 422 | `tool_not_installed` | "That agent isn't installed on that machine." |
+| Chat with a tool that is not in the machine's reported `tools` | 422 | `tool_not_installed` | "That agent isn't installed on that machine." |
 | Connector refused for any other reason | 422 | `folder_unavailable` | "That folder isn't available on that machine." |
 | Malformed request (unknown field, bad tool, model, folder or prompt) | 400 | the existing invalid-request response | |
 
 On the wire the connector has one new result code, `launch_failed`, for a refused
 folder, a missing binary or a refused prompt. It does not say which, so the
-controller decides between the last two rows from the `tools` the machine
-reported. If a tool listed in `tools` disappears before the start, the person sees
+controller decides between `tool_not_installed` and `folder_unavailable` from the
+`tools` the machine reported. If a tool listed in `tools` disappears before the start, the person sees
 the folder sentence; the session still ends `lost` and is never shown as running.
 A session whose launch was refused is recorded as `lost`, and a replay of that
 request id returns the same refusal without contacting the machine.
@@ -307,7 +308,7 @@ those two.
 
 The routes are under `/api/v2/terminal/starts`. "The start" is its state, its steps and
 what can be done with it. Only `GET {id}` adds `launch` (the prompt and the choices),
-`images` and `messages`.
+`images` (those it still holds), `askedImages` (how many it was posted with) and `messages`.
 
 | Route | Takes | Answers | Refuses with |
 | --- | --- | --- | --- |

@@ -1613,7 +1613,7 @@ try {
 
   // What "Change the setup" opens. The machines can do all that the form asks, and no default is what a start below was asked with.
   const other = await tall(), hex = expect.stringMatching(/^[0-9a-f]{32}$/), VM_LINE = 'Starts in vm-42e0, which has the code.'
-  const HAD_GONE = 'The microVM from before had gone, so reet makes another.', LOST = /^We didn't hear back, so the agent may have started\./
+  const NO_BOX = 'A terminal takes no queued messages. Copy what you need into the prompt:', HAD_GONE = 'The microVM from before had gone, so reet makes another.', LOST = /^We didn't hear back, so the agent may have started\./
   const doing = over => ({ launch: true, tools: ['claude', 'codex', 'opencode', 'cline'], worktree: true, agentsV2: true, uploads: true, yolo: true, with: true, repoClone: true, repoList: true,
     acp: true, acpStartOptions: true, acpWorktree: true, acpProvider: true, acpAgents: [['opencode', 'opencode'], ['claude', 'claude-agent-acp'], ['cline', 'cline']].map(([tool, adapter]) => ({ tool, adapter, state: 'available' })), ...over })
   const hosting = { vmMake: true, vmEnd: true, vmHost: { maxVMs: 2, cpus: 2, memoryMiB: 4096, diskGiB: 20, signIns: ['GH_TOKEN'], copy: true } }
@@ -1626,14 +1626,14 @@ try {
     const it = { machines, vms: [inside], projects, profile: { defaultTool: 'codex', defaultModel: 'gpt-5-codex', defaultEffort: 'low', defaultClineSource: 'cline-pass' }, ...over }
     const routes = { ...there, '/api/v2/settings/yolo': { allowed: true, changedBy: 'Sam' }, '/api/v2/terminal/machines': () => ({ machines: it.machines, vms: it.vms }), '/api/v2/folder-projects': () => ({ projects: it.projects, savedWaiting: 0 }), '/api/v2/folder-projects/github-repos': { repos: [], more: false },
       '/api/v2/profile': (_, { theme }) => ({ user: { id: 1, name: 'Sam', email: 'sam@example.test', role: 'owner' }, sessionCount: 1, accounts: true, profile: { theme, timezone: 'Europe/London', dateFormat: '', shelfView: 'list', cardsExpanded: false, hostedPrefix: 'reet-', updatedAt: 1, ...it.profile } }),
-      ...Object.fromEntries(projects.map(({ id }) => [`/api/v2/folder-projects/${id}`, () => it.projects.find(p => p.id === id) ?? { status: 404, json: { error: 'not found' } }])) }
+      ...Object.fromEntries(projects.map(({ id }) => [`/api/v2/folder-projects/${id}`, () => it.projects.find(p => p.id === id) ?? { status: 404, json: { error: "That project isn't on this account.", code: 'project_not_found' } }])) }
     return { it, options: { routes, before: streamed, serves: { machines: () => [...it.machines, ...it.vms], projects: () => it.projects, account: { yolo: true }, onpost: body => it.onpost?.(body) } } }
   }
   /** The form that is open, by what a person sees of it. */
   const formOn = page => {
     const dialog = page.getByRole('region', { name: 'Start an agent', exact: true }), select = name => dialog.getByRole('combobox', { name, exact: true })
     return { dialog, select, radio: name => dialog.getByRole('radio', { name, exact: true }), prompt: dialog.getByRole('textbox', { name: /Opening prompt/ }), model: dialog.getByRole('button', { name: /^Model:/ }),
-      runs: dialog.getByRole('radiogroup', { name: 'Runs', exact: true }), trust: dialog.getByRole('checkbox', { name: /^I trust this folder/ }), pictures: dialog.getByRole('list', { name: 'Images to attach', exact: true }).getByRole('listitem'),
+      runs: dialog.getByRole('radiogroup', { name: 'Runs', exact: true }), fresh: dialog.getByRole('button', { name: 'Use a new microVM', exact: true }), unsent: dialog.getByRole('list', { name: NO_BOX, exact: true }), trust: dialog.getByRole('checkbox', { name: /^I trust this folder/ }), pictures: dialog.getByRole('list', { name: 'Images to attach', exact: true }).getByRole('listitem'),
       start: dialog.getByRole('button', { name: 'Start', exact: true }), again: dialog.getByRole('button', { name: 'Try the same request again', exact: true }), status: dialog.locator('.launch-foot').getByRole('status'),
       plan: dialog.getByRole('list', { name: 'What happens when you press Start', exact: true }).locator('.what'), attach: (...files) => dialog.locator('input[type=file]').setInputFiles(files.map((buffer, n) => ({ name: `${n}.png`, mimeType: 'image/png', buffer }))) }
   }
@@ -1802,10 +1802,10 @@ try {
     await expect(form.trust).toBeChecked()
     await expect(form.radio('YOLO')).toBeChecked()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll').toBe(true)
-    if (width === 390) for (const target of await form.runs.locator('label').all()) expect((await target.boundingBox()).height).toBeGreaterThanOrEqual(44)
+    if (width === 390) for (const target of [...await form.runs.locator('label').all(), form.fresh]) expect((await target.boundingBox()).height).toBeGreaterThanOrEqual(44)
     // As it was, the microVM's own answer is in the form, and nothing is let go of.
     await form.start.click()
-    await expect(form.status).not.toHaveText('')
+    await expect(form.status).toHaveText("That agent isn't installed on that machine.")
     await expect(form.start).toBeEnabled()
     expect([seen.posts.length, seen.posts[0].agentId, seen.dismissed]).toEqual([1, 'v1', []])
     await form.select('Agent').selectOption('claude')
@@ -1829,14 +1829,17 @@ try {
     await context.close()
   }
 
-  // Another machine, project, repository or place is another start: it makes a microVM of its own.
+  // Another machine, project, repository, place or code is another start: it makes a microVM of its own.
   {
-    const { options } = world(), { context, page, step, errors } = await open({ width: 1440, ...options }, 'code', [one('code', { launch: { ...startView().launch, trust: true, yolo: true } })]), form = formOn(page)
-    fails(step, idOf('code'), true)
+    const launch = { ...startView().launch, trust: true, yolo: true }
+    const { options } = world(), { context, page, step, errors } = await open({ width: 1440, ...options }, 'code', [one('code', { launch }), one('saved', { repo: 'acme/shop', launch: { ...launch, projectId: 'p1' } })]), form = formOn(page)
+    for (const name of ['code', 'saved']) fails(step, idOf(name), true)
     const changes = {
       machine: form => form.select('Machine').selectOption('a2'), project: form => form.select('Project').selectOption('p1'), repository: form => form.select('Repository').fill('acme/shop'),
+      code: form => form.radio('Copy my folder').check(), // for a clone of it, the yes was not for what is in the folder
     }
     for (const [what, to] of Object.entries(changes)) {
+      if (what === 'code') await page.goto(address('saved'))
       await change(page)
       await expect(form.runs).toContainText(VM_LINE)
       await expect(form.radio('YOLO')).toBeChecked()
@@ -1857,27 +1860,113 @@ try {
     await context.close()
   }
 
+  // The folder of its project is another one by now, and the yes was not for that. As it was, the yes stays, also for a project that
+  // has no repository to clone, whose code would be a copy in a microVM.
+  for (const moved of [false, true]) {
+    const { it, options } = world(), docs = it.projects[1], launch = { ...startView().launch, projectId: docs.id, dir: docs.dir, trust: true, yolo: true }
+    if (moved) it.projects[1] = { ...docs, dir: '/home/dev/docs-2' }
+    const { context, page, step, seen, errors } = await open({ width: 1440, ...options }, 'code', [one('code', { where: 'machine', from: undefined, repo: undefined, projectId: docs.id, launch, steps: stepsAt('code', { names: ['machine', 'code', 'agent'] }) })]), form = formOn(page)
+    step('code', { state: 'failed', code: 'folder_unavailable', sentence: "That folder isn't available on that machine.", steps: stepsAt('agent', { state: 'failed', names: ['machine', 'code', 'agent'] }) })
+    await change(page)
+    await expect(form.radio(moved ? 'Ask me' : 'YOLO')).toBeChecked()
+    await expect(form.trust).toBeChecked({ checked: !moved })
+    await form.trust.check()
+    await form.start.click()
+    await expect(form.dialog).toHaveCount(0)
+    expect([seen.posts[0].dir, !!seen.posts[0].yolo]).toEqual([it.projects[1].dir, !moved])
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  const fresh = { agentId: 'a1', requestId: hex, title: expect.any(String), cols: 100, rows: 30, tool: 'opencode', structured: true, trust: true, yolo: true, model: 'deepseek-v4.1-flash', effort: 'high', prompt: startView().launch.prompt, titleOrigin: 'prompt', where: 'vm', repo: 'acme/site' }
   // The microVM went away meanwhile: found as the form opens, or by the start itself, which is posted once more for a new one.
-  for (const found of ['open', 'press', 'post']) {
+  for (const found of ['open', 'both', 'press', 'post']) { // `both`: a press while the form reads it
     const { it, options } = world(), { context, page, step, seen, hold, errors } = await open({ width: 1440, ...options }, 'code', [one('code', { launch: { ...startView().launch, trust: true, yolo: true } })]), form = formOn(page)
     fails(step, idOf('code'), true)
     let go
     const until = new Promise(resolve => { go = resolve }), gone = () => { if (found === 'post') it.vms[0].gone = true; else it.projects.pop() }
     it.onpost = () => { hold('post', until) }
-    if (found === 'open') gone()
+    let read
+    const reading = new Promise(resolve => { read = resolve })
+    if (found === 'both') await page.route('**/api/v2/folder-projects/p-vm', async route => { await reading; await route.fallback() })
+    if (found === 'open' || found === 'both') gone()
     if (found === 'press') { const inside = it.projects.pop(); await page.route('**/api/v2/folder-projects/p-vm', route => route.abort(), { times: 1 }); it.projects.push(inside) }
     await change(page)
     if (found === 'open') { await expect(form.status).toHaveText(HAD_GONE); await expect(form.runs).toContainText('A fresh reet microVM') } else await expect(form.runs).toContainText(VM_LINE)
-    if (found !== 'open') { await page.waitForTimeout(300); gone() }
+    if (found === 'press' || found === 'post') { await page.waitForTimeout(300); gone() }
     await form.start.click()
+    if (found === 'both') { await expect(form.status).toHaveText('Looking for vm-42e0…'); read() }
     await expect(form.status, found).toHaveText(`${found === 'open' ? '' : `${HAD_GONE} `}Starting OpenCode on studio…`)
     go()
     await expect(form.dialog).toHaveCount(0)
-    const { posts } = seen, fresh = { agentId: 'a1', requestId: hex, title: expect.any(String), cols: 100, rows: 30, tool: 'opencode', structured: true, trust: true, yolo: true, model: 'deepseek-v4.1-flash', effort: 'high', prompt: startView().launch.prompt, titleOrigin: 'prompt', where: 'vm', repo: 'acme/site' }
+    const { posts } = seen
     expect(posts.map(post => post.agentId), found).toEqual(found === 'post' ? ['v1', 'a1'] : ['a1'])
     expect(posts.at(-1)).toEqual(fresh)
     expect(seen.dismissed).toEqual([idOf('code')])
     await onPageOf(page, form, posts.at(-1).requestId)
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // The person can let go of it too, and all else stays as it was.
+  {
+    const { options } = world(), { context, page, step, seen, errors } = await open({ width: 1440, ...options }, 'code', [one('code', { launch: { ...startView().launch, trust: true, yolo: true } })]), form = formOn(page)
+    fails(step, idOf('code'), true)
+    await change(page)
+    await expect(form.runs).toContainText(VM_LINE)
+    await form.fresh.press('Enter')
+    await expect(form.fresh).toHaveCount(0)
+    await expect(form.radio('In a reet microVM')).toBeFocused()
+    await expect(form.runs).toContainText('A fresh reet microVM')
+    await expect(form.plan.first()).toHaveText('New reet microVM on studio')
+    await expect(form.status).toHaveText('')
+    await form.start.click()
+    await expect(form.dialog).toHaveCount(0)
+    expect(seen.posts).toEqual([fresh])
+    expect(seen.dismissed).toEqual([idOf('code')])
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // A 404 that is not the server's own says nothing of the microVM, and starts nothing by itself.
+  {
+    const { options } = world(), { context, page, step, seen, errors } = await open({ width: 1440, ...options }, 'code', [one('code', { launch: { ...startView().launch, trust: true, yolo: true } })]), form = formOn(page)
+    fails(step, idOf('code'), true)
+    const astray = route => route.fulfill({ status: 404, contentType: 'text/plain', body: 'not found' })
+    await page.route('**/api/v2/folder-projects/p-vm', astray, { times: 1 })
+    await page.route(/\/terminal\/starts$/, astray, { times: 1 })
+    const read = page.waitForResponse('**/api/v2/folder-projects/p-vm')
+    await change(page)
+    await read
+    await form.start.click()
+    await expect(form.status).toHaveClass(/bad/)
+    await expect(form.runs).toContainText(VM_LINE)
+    expect(seen.posts).toEqual([])
+    await form.start.click()
+    await expect(form.dialog).toHaveCount(0)
+    expect(seen.posts.map(post => post.agentId)).toEqual(['v1'])
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // Its machine went away with it: nothing more is started, and nothing says that it is.
+  {
+    const { it, options } = world(), { context, page, step, seen, hold, errors } = await open({ width: 1440, ...options }, 'code', [one('code', { launch: { ...startView().launch, trust: true, yolo: true } })]), form = formOn(page)
+    fails(step, idOf('code'), true)
+    let go
+    hold('post', new Promise(resolve => { go = resolve }))
+    await change(page)
+    it.vms[0].gone = true
+    await form.start.click()
+    await expect(form.status).toHaveText('Starting OpenCode on vm-42e0…')
+    it.machines[0] = { ...it.machines[0], ready: false }
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await expect(form.select('Machine').locator('option:checked')).toContainText('not ready')
+    go()
+    await expect(form.start).toBeDisabled()
+    await expect(form.status).toHaveText(HAD_GONE)
+    await expect(form.select('Machine')).toBeFocused()
+    expect(seen.posts).toHaveLength(1)
     expect(errors).toEqual([])
     await context.close()
   }
@@ -1933,14 +2022,30 @@ try {
     await context.close()
   }
 
-  // A page opened since its pictures made room for others does not know how many there were.
-  {
-    const { options } = world(), { context, page, step, errors } = await open({ width: 1440, ...options }, 'code'), form = formOn(page)
-    step('code', { ...states.failed, canRetry: false })
+  // A page that is opened once it holds no pictures any more says how many it had, and draws none.
+  for (const over of [{ state: 'stopped', steps: stepsAt('code', { state: 'stopped' }) }, { ...states.failed, canRetry: false }]) {
+    const { options } = world(), { context, page, errors } = await open({ width: 1440, ...options }, 'code', [one('code', { ...over, askedImages: 2 })]), form = formOn(page)
+    await expect(page.locator('.row.user .bubble')).toHaveText(startView().launch.prompt)
     await change(page)
-    await expect(form.dialog.getByText('The pictures are gone. Attach them again.')).toBeVisible()
+    await expect(form.dialog.getByText('2 pictures are gone. Attach them again.')).toBeVisible()
     await form.attach(picture)
-    await expect(form.dialog.getByText(/Attach (it|them) again/)).toHaveCount(0)
+    await expect(form.dialog.getByText('1 picture is gone. Attach it again.')).toBeVisible()
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // One that had them drawn keeps them as it is stopped, and none is broken.
+  {
+    const { options } = world(), images = [picture, other].map(({ length: size }) => ({ mime: 'image/png', size }))
+    const { context, page, step, errors } = await open({ width: 1440, ...options, before: async page => {
+      await streamed(page)
+      await page.route(new RegExp(`${idOf('code')}/images/\\d$`), route => route.fulfill({ contentType: 'image/png', body: other }))
+    } }, 'code', [one('code', { images })]), drawn = page.locator('.row.user img')
+    await expect(drawn).toHaveCount(2)
+    step('code', { state: 'stopped', steps: stepsAt('code', { state: 'stopped' }) })
+    await expect(page.locator('.start-steps')).toContainText('Stopped before OpenCode started')
+    await page.waitForTimeout(300)
+    expect(await drawn.evaluateAll(all => all.map(image => image.naturalWidth))).toEqual([600, 600])
     expect(errors).toEqual([])
     await context.close()
   }
@@ -1990,22 +2095,77 @@ try {
     await context.close()
   }
 
-  // What cannot be handed on stays with the start that has it: the new one failed at once, or is a terminal, which takes no messages.
-  // One that the old start says was not taken is not sent again.
-  for (const why of ['failed', 'terminal', 'refused before']) {
-    const { it, options } = world(), message = { id: 'message-1-0000000', text: 'Also the docs', ...(why === 'refused before' ? { failed: true } : {}) }
-    const { context, page, step, seen, errors } = await open({ width: 1440, ...options }, 'code', [one('code', { messages: [message], launch: { ...startView().launch, trust: true } })]), form = formOn(page)
-    fails(step, idOf('code'))
-    if (why === 'failed') it.onpost = () => ({ state: 'failed', code: 'invalid_repo', sentence: refused, steps: stepsAt('code', { state: 'failed' }) })
+  // What a start still held goes with the person: what the new one's chat did not take for certain is text in its box, in the order it
+  // was written and before what was not sent yet. None is tried after one that was not taken. The old start goes, stopped or failed.
+  const held = ['Also the docs', 'And the changelog', 'And the tests'].map((text, n) => ({ id: `message-${n + 1}-0000000`, text })), typed = 'One more thing'
+  for (const [why, tried] of Object.entries({ 'it fails at once': [0], 'one is refused': [0, 1], 'its answers are lost': [0, 1, 1] })) {
+    const { it, options } = world(), { context, page, step, seen, errors } = await open({ width: 1440, ...options }, 'code', [one('code', { messages: held, launch: { ...startView().launch, trust: true } })]), form = formOn(page)
+    await boxOf(page).fill(typed)
+    step('code', { state: 'stopped', steps: stepsAt('code', { state: 'stopped' }) })
+    if (why === 'it fails at once') it.onpost = () => ({ state: 'failed', code: 'invalid_repo', sentence: refused, steps: stepsAt('code', { state: 'failed' }) })
+    const asked = []
+    await page.route(/\/messages$/, route => {
+      const { id } = route.request().postDataJSON()
+      asked.push(id)
+      if (id !== held[1].id) return route.fallback()
+      return why === 'one is refused' ? route.fulfill({ status: 409, json: { error: 'Ten messages are waiting already.', code: 'messages_full' } }) : route.abort()
+    })
     await change(page)
-    if (why === 'terminal') { await form.select('Session').selectOption('terminal'); await form.select('Thinking').selectOption('') } // it offers no level
+    await expect(form.unsent).toHaveCount(0)
     await form.start.click()
     await onPageOf(page, form, await expect.poll(() => seen.posts[0]?.requestId).toBeTruthy().then(() => seen.posts[0].requestId))
-    const kept = why !== 'refused before'
-    expect([seen.messages.length, seen.dismissed.length], why).toEqual(kept ? [1, 0] : [0, 1])
-    await expect(rowOf(page), why).toHaveCount(kept ? 2 : 1)
-    if (kept) { await page.goto(address('code')); await expect(queuedOf(page)).toContainText('Also the docs') }
-    expect(errors).toEqual([])
+    const { requestId: id } = seen.posts[0], rest = why === 'it fails at once' ? held : held.slice(1), text = [...rest.map(message => message.text), typed].join('\n\n')
+    expect(asked, why).toEqual(tried.map(n => held[n].id))
+    await expect(boxOf(page), why).toHaveValue(text)
+    await expect(queuedOf(page).getByRole('listitem'), why).toHaveText(held.slice(0, held.length - rest.length).map(message => message.text))
+    await expect.poll(() => keptOf(page), why).toEqual([[id, text]])
+    expect(seen.dismissed, why).toEqual([idOf('code')])
+    await expect(rowOf(page), why).toHaveCount(1)
+    // It is there to be read under the start that failed, and goes with the next one, where it can be sent.
+    if (why === 'it fails at once') {
+      await expect(boxOf(page)).toBeVisible()
+      await expect(boxOf(page)).toHaveJSProperty('readOnly', true)
+      it.onpost = undefined
+      await change(page)
+      await form.trust.check()
+      await form.start.click()
+      await onPageOf(page, form, await expect.poll(() => seen.posts[1]?.requestId).toBeTruthy().then(() => seen.posts[1].requestId))
+      await expect(boxOf(page)).toHaveValue(text)
+      await expect(boxOf(page)).toHaveJSProperty('readOnly', false)
+      expect([asked.length, seen.dismissed]).toEqual([1, [idOf('code'), id]])
+    }
+    expect(errors, why).toEqual([])
+    await context.close()
+  }
+
+  // A terminal has no box, which the form says before the press, with all that would not go along. The old start is left as it is.
+  for (const why of ['failed', 'stopped', 'restarted']) {
+    const long = { id: 'message-9-0000000', text: `In this order:\n${'one\n'.repeat(12)}and then the rest` }
+    const { options } = world(), { context, page, step, drop, seen, errors } = await open({ width: 1440, ...options }, 'code', [one('code', { messages: [held[0], long], launch: { ...startView().launch, trust: true } })]), form = formOn(page)
+    await boxOf(page).fill(typed)
+    if (why === 'failed') fails(step, idOf('code'))
+    if (why === 'stopped') step('code', { state: 'stopped', steps: stepsAt('code', { state: 'stopped' }) })
+    if (why === 'restarted') drop('code')
+    await change(page)
+    await expect(form.unsent, why).toHaveCount(0)
+    await form.select('Session').selectOption('terminal')
+    await expect(form.unsent, why).toBeVisible()
+    // Whole, and as the person wrote it.
+    expect(await form.unsent.evaluate(list => [...list.children].map(item => { getSelection().selectAllChildren(item); return [getSelection().toString(), item.scrollHeight <= item.clientHeight + 2] })), why).toEqual([held[0].text, long.text, typed].map(text => [text, true]))
+    await form.select('Session').selectOption('reet')
+    await expect(form.unsent, why).toHaveCount(0)
+    await form.select('Session').selectOption('terminal')
+    await form.select('Thinking').selectOption('') // it offers no level
+    await form.start.click()
+    await onPageOf(page, form, await expect.poll(() => seen.posts[0]?.requestId).toBeTruthy().then(() => seen.posts[0].requestId))
+    expect([seen.messages, seen.dismissed], why).toEqual([[], []])
+    if (why === 'failed') {
+      await expect(rowOf(page)).toHaveCount(2)
+      await page.goto(address('code'))
+      await expect(queuedOf(page)).toContainText(held[0].text)
+      await expect(boxOf(page)).toHaveValue(typed)
+    }
+    expect(errors, why).toEqual([])
     await context.close()
   }
 
@@ -2049,6 +2209,24 @@ try {
       expect(errors, lost).toEqual([])
       await context.close()
     }
+  }
+
+  // A linked project that is gone, or that cannot be used where the session runs, is left out, and the form says so.
+  {
+    const launch = { ...startView().launch, projectId: 'p1', dir: site.dir, tool: 'claude', structured: false, model: 'opus', with: [{ projectId: 'p2', label: 'reference' }, { projectId: 'p-gone', label: 'change' }] }
+    const { options } = world(), { context, page, step, seen, errors } = await open({ width: 1440, ...options }, 'code', [one('code', { where: 'machine', from: undefined, repo: undefined, structured: false, tool: 'claude', projectId: 'p1', launch, steps: stepsAt('code', { names: ['machine', 'code', 'agent'] }) })]), form = formOn(page)
+    step('code', { state: 'failed', code: 'folder_unavailable', sentence: "That folder isn't available on that machine.", steps: stepsAt('agent', { state: 'failed', names: ['machine', 'code', 'agent'] }) })
+    await change(page)
+    const out = form.dialog.getByText(/from before (is|are) not offered here/)
+    await expect(out).toHaveText('! A linked project from before is not offered here, so it is left out.')
+    await form.radio('In a reet microVM').check()
+    await expect(out).toHaveText('! 2 linked projects from before are not offered here, so they are left out.')
+    await form.radio('On the machine').check()
+    await form.start.click()
+    await expect(form.dialog).toHaveCount(0)
+    expect(seen.posts[0].with).toEqual([{ projectId: 'p2', label: 'reference' }])
+    expect(errors).toEqual([])
+    await context.close()
   }
 
   // A machine that is reconnecting as the form opens has no agents for a moment, which is no change of the person's.

@@ -57,6 +57,8 @@ type startView struct {
 	Launch    *terminalLaunch `json:"launch,omitempty"`
 	Images    []startImage    `json:"images,omitempty"`   // those it holds yet, with Launch
 	Messages  []startMessage  `json:"messages,omitempty"` // those its chat's queue does not have, with Launch
+	// AskedImages is how many images it was posted with, with Launch, whether it holds them yet or not.
+	AskedImages int `json:"askedImages,omitempty"`
 }
 
 // startViewOf is h, a copy of a held start of uid's, as the browser reads it. whole adds what the start was asked with,
@@ -93,7 +95,7 @@ func (s *server) startViewOf(uid int64, h *heldStart, whole bool) startView {
 		view.Session = s.askedSession(uid, h)
 	}
 	if whole {
-		view.Launch, view.Messages = &launch, h.unsentMessages()
+		view.Launch, view.AskedImages, view.Messages = &launch, h.in.Images, h.unsentMessages()
 	}
 	return view
 }

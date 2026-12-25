@@ -213,13 +213,13 @@ export function startRows(starts: SessionStart[], sessions: TerminalSession[]): 
   return { starts: shown, sessions: sessions.filter(session => !named.has(session.id)) }
 }
 
-/** The newer of two views of one start. Only `readStart` gives what it was asked with, which the other answers leave as it was. */
+/** What only `readStart` says of a start: what it was asked with, and what is held for it. */
+export const wholeOf = ({ launch, images, askedImages, messages }: Partial<SessionStart> = {}) => ({ launch, images, askedImages, messages })
+/** The newer of two views of one start. An answer that does not say all of it leaves that as it was. */
 export function newerView(held: SessionStart | undefined, view: SessionStart): SessionStart {
   if (!held) return view
   const [before, after] = view.now < held.now ? [view, held] : [held, view]
-  // The server says no more of its pictures once it needs them no more.
-  if (after.launch) return before.images && !after.images ? { ...after, images: before.images } : after
-  return before.launch ? { ...after, launch: before.launch, images: before.images, messages: before.messages } : after
+  return !after.launch && before.launch ? { ...after, ...wholeOf(before) } : after
 }
 
 /** What the start form was filled in with for a start. */
@@ -227,7 +227,7 @@ export type StartForm = {
   agentId: string; projectId: string; repo: string; dir: string; inVM: boolean; from?: 'github' | 'folder'
   /** The microVM that its code reached, with the project that the code is there. */
   keptVM?: { agentId: string; host: string; projectId: string }
-  tool: string; structured: boolean; model: string; effort: string; provider: string; base: string; pullLatest?: boolean
+  tool: string; structured: boolean; model: string; effort: string; provider: string; pullLatest?: boolean
   with: { projectId: string; label: 'change' | 'reference' }[]; prompt: string; yolo: boolean; trust: boolean
 }
 export function formOf({ launch, machine, vm, projectId, ...start }: SessionStart): StartForm {
@@ -237,7 +237,7 @@ export function formOf({ launch, machine, vm, projectId, ...start }: SessionStar
     repo: launch?.projectId ? '' : start.repo ?? '',
     dir: launch?.dir ?? '', inVM: start.where === 'vm', from: start.from, keptVM: vm && projectId ? { ...vm, projectId } : undefined,
     tool: launch?.tool || start.tool, structured: launch?.structured ?? start.structured, model: launch?.model ?? '', effort: launch?.effort ?? '', provider: launch?.provider ?? '',
-    base: launch?.base ?? '', pullLatest: launch?.pullLatest ?? undefined, with: (launch?.with ?? []) as StartForm['with'],
+    pullLatest: launch?.pullLatest ?? undefined, with: (launch?.with ?? []) as StartForm['with'],
     prompt: launch?.prompt ?? '', yolo: !!launch?.yolo, trust: !!launch?.trust,
   }
 }

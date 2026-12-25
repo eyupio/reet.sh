@@ -33,7 +33,8 @@
   let pictures = $state.raw<(StartPicture | null)[]>(), left = false
   let lightbox = $state<{ items: StartPicture[]; index: number } | null>(null)
   // A terminal shows no prompt, and so no pictures of it.
-  const request = $derived(start?.requestId), count = $derived(start?.structured ? start.images?.length ?? 0 : 0)
+  // The server lets go of the pictures of one that is over, but not of those drawn here already.
+  const request = $derived(start?.requestId), count = $derived(start?.structured ? start.images?.length || pictures?.length || 0 : 0)
   // Decoded before it is drawn, so that it has its height at once.
   async function picture(of: string, n: number, signal: AbortSignal): Promise<StartPicture | null> {
     let url = ''

@@ -32,7 +32,7 @@
   import StartDetails from './StartDetails.svelte'
   import StartReady from './StartReady.svelte'
   import StartView from './StartView.svelte'
-  import { addedTo, formOf, letGo, newerView, projectName, reached, sentAs, sessionRuns, standIn, startRefusal, startRows, startTone, startVMs, startWord, type StartAction, type StartLeft, type StartWriting } from './starts'
+  import { addedTo, formOf, letGo, newerView, projectName, reached, sentAs, sessionRuns, standIn, startRefusal, startRows, startTone, startVMs, startWord, type StartAction, type StartLeft, type StartWriting, wholeOf } from './starts'
   import { watchStart } from './watchStart'
   import StatusBar from './StatusBar.svelte'
   import CommandPalette from './CommandPalette.svelte'
@@ -442,8 +442,8 @@
     const message=writing.message!
     writing.unsure=false;writing.problem=''
     return writing.out=messageStart(id,message.id,message.text).then(view=>{
-      const {launch,images,messages=[]}=starts.find(item=>item.requestId===id)??{}
-      holdStart({...view,launch,images,messages:[...messages.filter(item=>item.id!==message.id),message]})
+      const whole=wholeOf(starts.find(item=>item.requestId===id))
+      holdStart({...view,...whole,messages:[...(whole.messages??[]).filter(item=>item.id!==message.id),message]})
       reached(writing)
     },e=>{
       writing.unsure=!again&&!(e instanceof TerminalError&&e.status<500)
@@ -473,10 +473,10 @@
   // Goes on with a new try of the start `id` in its place. What it was asked with is the same, and only a read has that.
   function goOn(id:string,view:SessionStart){
     inventoryVersion++
-    const {launch,images,messages}=starts.find(item=>item.requestId===id)??{}
+    const whole=wholeOf(starts.find(item=>item.requestId===id))
     // A listing may have gone on with it already when the answer to the press comes, which is older then.
     const held=starts.find(item=>item.requestId===view.requestId)
-    starts=[{launch,images,messages,...newerView(held,view)},...starts.filter(item=>item.requestId!==id&&item.requestId!==view.requestId)]
+    starts=[{...whole,...newerView(held,view)},...starts.filter(item=>item.requestId!==id&&item.requestId!==view.requestId)]
     const writing=writings.get(id)
     if(writing)moveWriting(id,view.requestId,writing)
     if(selectedStart===id)showStart(view)
@@ -498,11 +498,9 @@
       const start=startView!,{images=[],messages=[]}=start
       const read=(await Promise.all(images.map((_,n)=>startImage(id,n).then(image=>new File([image],`picture ${n+1}`,{type:image.type}),()=>null)))).filter(image=>image!==null)
       if(selectedStart!==id)return
-      // One that cannot be tried again had pictures, which made room for others. A page opened since does not know how many.
-      const unknown=start.state==='failed'&&!start.canRetry&&start.code!=='start_restarted'&&!images.length
       openAgentStart('',null)
-      agentStart={agent:'',opener,again:{form:formOf(start),images:read,lost:unknown?Infinity:images.length-read.length,
-        messages:messages.filter(message=>!message.failed).map(({id,text})=>({id,text})),old:id,typed:!!writing.text.trim()}}
+      agentStart={agent:'',opener,again:{form:formOf(start),images:read,lost:(start.askedImages??0)-read.length,
+        messages:messages.filter(message=>!message.failed).map(({id,text})=>({id,text})),old:id,typed:writing.text.trim()?writing.text:''}}
     }catch(e){if(selectedStart===id)error=startRefusal(e)}
     finally{if(selectedStart===id)startBusy=false}
   }
@@ -805,10 +803,10 @@
   // row follows at once, so the pane swaps, and the listing is read again (an older read in flight is discarded).
   function modeSwitched(id:string,to:'terminal'|'chat'){inventoryVersion++;sessions=sessions.map(item=>item.id===id?{...item,structured:to==='chat'}:item);void refresh()}
   // A start from the form joins the list as a new shell does, and the workspace switches to its page.
-  function agentStarted(start:SessionStart){
-    // What was written to the start that it takes the place of goes with the person. A terminal has no box for it.
-    const old=agentStart?.again?.old,writing=old&&writings.get(old)
-    if(old&&writing&&(start.structured||!writing.text.trim())){writing.problem='';moveWriting(old,start.requestId,writing)}
+  function agentStarted(start:SessionStart,unsent=''){
+    // `unsent` is what the start that it takes the place of still held. The form keeps it as a draft, which a browser may not.
+    if(start.structured)writings.delete(agentStart?.again?.old??'')
+    if(unsent)writingOf(start.requestId).text=unsent
     inventoryVersion++;showCreate=false;openStart(start);void refresh()
   }
   // The Machine page's Open terminal always starts a new plain shell on the selected machine. It never reuses or selects

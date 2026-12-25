@@ -37,7 +37,7 @@ export function startView(over = {}) {
     machine: { agentId: 'a1', host: 'studio' }, canCopy: false,
     // Once its last step runs, its session is asked for.
     canStop: state === 'paused' || state === 'starting' && steps.at(-1).state !== 'running', canRetry: state === 'failed' && by === 'browser', createdAt, now: Date.now(), steps,
-    ...(ended ? { endedAt: steps.findLast(step => step.ended)?.ended } : {}),
+    ...(ended ? { endedAt: steps.findLast(step => step.ended)?.ended } : {}), ...(over.images ? { askedImages: over.images.length } : {}),
     launch: { agentId: 'a1', requestId: START, title: '', cols: 100, rows: 30, tool: 'opencode', base: '', pullLatest: null, effort: 'high', provider: '', yolo: false, resume: false, model: 'deepseek-v4.1-flash', dir: '',
       prompt: 'Fix the flaky importer test and open a pull request. It fails about one run in five on CI, always in the date rows.', worktree: '', project: '', projectId: '', structured: true, trust: false, resumeAcp: '', titleOrigin: '', deskPane: '', with: null },
     ...over,
@@ -96,7 +96,7 @@ export async function serveStarts(page, { starts = [], onpost, onimage, session,
   const begun = () => there ||= !!session && [...held.values()].some(start => start.session?.id === session.id)
   const running = start => ['starting', 'paused', 'stopping'].includes(start.state)
   const whole = start => ({ ...start, now: Date.now() })
-  const brief = ({ launch, images, messages, ...start }) => whole(start)
+  const brief = ({ launch, images, askedImages, messages, ...start }) => whole(start)
   const ok = (json, status = 200) => ({ status, json })
   const no = (status, code, message, more) => ({ status, json: { error: message, code, message, ...more } })
   const GONE = 'reet no longer holds this start. If its session began, it is under Sessions.'
@@ -117,6 +117,7 @@ export async function serveStarts(page, { starts = [], onpost, onimage, session,
       i < first ? { name, state: state === 'skipped' ? state : 'done' } : i > first ? { name, state: 'waiting' } : { name, state: 'running', began: createdAt }) })
   }
 
+  const missing = () => no(422, 'tool_not_installed', "That agent isn't installed on that machine.", { field: 'tool' })
   const isLocked = machine => !!(machine?.locked || machine?.capabilities?.locked)
   /** Why a picture for a start on a machine is not taken there. */
   const uploadsRefused = ({ where, images, agentId }) => {
@@ -161,9 +162,9 @@ export async function serveStarts(page, { starts = [], onpost, onimage, session,
     if (isolated && !caps.worktree) return no(409, 'worktree_unsupported', 'Update reet on that machine to start agents with worktrees.')
     if (others?.length && !caps.with) return no(409, 'with_unsupported', 'Update reet on that machine to start agents with more than one project.')
     // A machine that lists no chats is from before any but OpenCode's.
-    if (structured && !(caps.acp && (caps.acpAgents ? caps.acpAgents.some(chat => chat.tool === tool && chat.state === 'available') : tool === 'opencode'))) return no(409, 'acp_unavailable', 'Update reet on that machine to use Gaffer chats.')
+    if (structured && !(caps.acp && (caps.acpAgents ? caps.acpAgents.some(chat => chat.tool === tool && chat.state === 'available') : tool === 'opencode'))) return caps.launch && !caps.tools?.includes(tool) ? missing() : no(409, 'acp_unavailable', 'Update reet on that machine to use Gaffer chats.')
     if (tool && !caps.launch) return no(409, 'launch_unsupported', 'Update reet on that machine to start agents.')
-    if (tool && !caps.tools?.includes(tool)) return no(422, 'tool_not_installed', "That agent isn't installed on that machine.", { field: 'tool' })
+    if (tool && !caps.tools?.includes(tool)) return missing()
   }
   /** Why a start is not taken in a new microVM, or with a repository to clone: the checks of a clone, and of its launch. */
   const cloneRefused = body => {

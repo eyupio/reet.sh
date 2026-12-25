@@ -528,11 +528,12 @@ the form can't know whether the start was taken. It says:
 > We didn't hear back, so the agent may have started. Check your sessions before starting another.
 > If you close this and start again, a second agent may start.
 
-The fields stay locked and the button reads **Try the same request again**. It sends the same
-request id with exactly the same details. If the start was taken the first time, its page opens and
-nothing is started twice. If you close the form instead, the request is forgotten with it and a new form
-sends a new one, so check your sessions first: a start that was taken is in the sessions list on the next
-refresh, with its steps until the session is there.
+The fields stay locked and the button reads **Try the same request again**. It sends the same request id with exactly
+the same details. If the start was taken the first time, its page opens and nothing is started twice. From then on
+only a refusal with a code, which is reet's own, unlocks the fields: what a proxy answers while reet's server is away
+says nothing of your start. If you close the form instead, the request is forgotten with it and a new form sends a new
+one, so check your sessions first: a start that was taken is in the sessions list on the next refresh, with its steps
+until the session is there.
 
 ## Safety and privacy
 

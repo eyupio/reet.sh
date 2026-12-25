@@ -147,8 +147,9 @@
  // The status line holds an attempt's validation message only until the person edits a field: it never outlives the mistake it named.
  let invalidMessage = false
  // One attempt: the request id and the exact start. Kept while its outcome is unknown, so Retry asks about the same start
- // and a lost reply can never start a second agent. Dropped only when the server has definitely refused it.
- type Operation = { ask: StartAsk & { tool: string }; host: string; plan: PlanStep[]; kept: boolean }
+ // and a lost reply can never start a second agent. Dropped only when the server has definitely refused it. `lost` once an
+ // answer to it was.
+ type Operation = { ask: StartAsk & { tool: string }; host: string; plan: PlanStep[]; kept: boolean; lost?: boolean }
  let operation = $state<Operation | null>(null)
  // Its images are on their way to the server, and nothing is posted yet: the dialog can still be closed.
  let sending = $state(false)
@@ -1041,17 +1042,19 @@
    if (life.signal.aborted) return
    failed = true
    busy = false
-   if (definite(e)) {
+   if (e instanceof TerminalError && e.status === 401 && onsignedout) { const out = onsignedout; shutdown(false); onclose(); out(new UnauthorizedError()); return }
+   // Once an answer was lost, a refusal without a code may be a proxy's too: it does not say what became of the start.
+   if (definite(e) && (e.code || !op.lost)) {
     operation = null
     // Nothing was started, and the choices are still for a microVM with that code. What stops the next one leaves this line, and
     // moves the keyboard, which the form takes once it is enabled again.
     if (op.kept && ['project_not_found', 'project_folder_mismatch', 'project_machine_mismatch', 'vm_destroyed'].includes(e.code ?? '')) { vmGone = true; failed = false; sayVMGone(); await tick(); return start(pressed, VM_GONE) }
     message = startRefusal(e)
     if (e.code === 'start_restarted') restarted = message
-    if (e.status === 401 && onsignedout) { const out = onsignedout; shutdown(false); onclose(); out(new UnauthorizedError()); return }
     void focusAfter(() => focusFor(refusalField(e.code, e.field)))
    } else {
-    message = e instanceof TerminalError && e.status === 503 ? `${refusalText(503)} ${LOST_TAIL}` : LOST
+    op.lost = true
+    message = e instanceof TerminalError && [401, 503].includes(e.status) ? `${refusalText(e.status)} ${LOST_TAIL}` : LOST
     void focusAfter(() => startButton)
    }
   }

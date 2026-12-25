@@ -392,6 +392,42 @@ try {
    expect(posts[2].requestId).not.toBe(posts[0].requestId)
   } finally { await context.close() }
  }
+ // reet took the start and its answer was lost. A refusal without a code after that is a proxy's, whose server is away: it says nothing
+ // of that start, so the request is held and asks about it until reet answers. Before that such a refusal lets go of it, as any does.
+ {
+  const proxy = status => ({status, contentType:'text/html', body:'<h1>No server is available to handle this request</h1>'})
+  let answer = proxy(404)
+  const {page, context, dialog, server, posts, errors} = await open({width:1440, theme:'light', extra:able})
+  // It stands before the server, which is not asked.
+  const sent = []
+  await page.route(/\/terminal\/starts$/, route => { sent.push(route.request().postDataJSON()); return answer ? route.fulfill(answer) : route.fallback() })
+  try {
+   await startOn(dialog)
+   await expect(status(dialog)).toHaveText('Something changed. Check again.')
+   await expect(start(dialog)).toBeFocused()
+   answer = undefined
+   server.lose('post')
+   await start(dialog).click()
+   await expect(status(dialog)).toHaveText(LOST)
+   for (const [code, sentence] of [[404, LOST], [403, LOST], [429, LOST], [401, LOST.replace(/^.*?started\./, "You've been signed out. Sign in again to continue.")]]) {
+    answer = proxy(code)
+    const answered = page.waitForResponse(/\/terminal\/starts$/)
+    await again(dialog).click()
+    await answered
+    await expect(status(dialog), `after a ${code}`).toHaveText(sentence)
+    await expect(again(dialog)).toBeFocused()
+    await expect(dialog.getByRole('textbox', {name:/Opening prompt/})).toBeDisabled()
+   }
+   answer = undefined
+   await again(dialog).click()
+   await onItsPage(page, dialog, posts)
+   expect(sent.slice(2)).toEqual(Array(5).fill(sent[1]))
+   expect(sent[1].requestId).not.toBe(sent[0].requestId)
+   expect(posts, 'reet was asked twice, for one start').toEqual([sent[1], sent[1]])
+   await expect(page.locator('#terminal-sessions nav[aria-label="Terminal sessions"] li')).toHaveCount(1)
+   expect(errors).toEqual([])
+  } finally { await context.close() }
+ }
  // A refusal stays in the form, in the server's words, with the keyboard in the field it is about. What was chosen is still
  // chosen, nothing is held, and the next press is a new start.
  const LOCKED = 'Locked on the machine. Run reet agent unlock there.'
